@@ -81,6 +81,7 @@ import { backfillArchiveIds, sortMessagesByTimestamp } from './shared/messageArr
 import { archiveMoment, revivesArchivedConversation } from './shared/archiveRevival'
 import { noteSavedCopyChanged } from './savedStore'
 import { timedActivation } from '../utils/measure'
+import { cursorLabel, type ChatOpenDetail, type ChatOpenTrace } from '../diagnostics/chatOpen'
 import { isDiagnosticObserved, publishDiagnostic, type ChatOpenStageDiagnostic } from '../diagnostics/channel'
 import { settleOnAbort } from '../utils/deadline'
 
@@ -213,10 +214,10 @@ let activationToken = 0
 let openingChatAbort: AbortController | undefined
 
 type ChatOpenStage = ChatOpenStageDiagnostic['stage']
-type ReportChatOpenStage = (stage: ChatOpenStage) => void
+type ReportChatOpenStage = (stage: ChatOpenStage, detail?: ChatOpenDetail) => void
 const chatOpenStageEvent = (event: ChatOpenStageDiagnostic) => event
 
-type ReadContextLoader = (conversationId: string, marker: string, isCurrent: () => boolean, deadline: AbortSignal) => Promise<void>
+type ReadContextLoader = (conversationId: string, marker: string, isCurrent: () => boolean, deadline: AbortSignal, trace?: ChatOpenTrace) => Promise<void>
 type ReserveReadContext = (...args: Parameters<ReadContextLoader>) => void
 const readContextLoaders = new Set<{ ownsConnection: () => boolean; load: ReadContextLoader; reserve?: ReserveReadContext }>()
 const readContextLoader = () => [...readContextLoaders].reverse().find(candidate => candidate.ownsConnection())
@@ -254,8 +255,20 @@ async function hydrateSyncedChatReadContext(
       if (!loader) return
       attempted.add(marker)
       loadingArchive = true
-      reportStage?.('archive-start')
-      await settleOnAbort(loader.load(id, marker, ownsMarker, wait.signal), wait.signal)
+      if (reportStage) {
+        const state = chatStore.getState()
+        const boundary = state.conversationMeta.get(id)?.readPointer
+        const pointer = boundary?.identity
+        reportStage('archive-start', {
+          phase: 'lookup', cursor: cursorLabel(marker),
+          pointer: pointer?.state === 'addressable' ? cursorLabel(pointer.archiveId) : undefined,
+          gapAfterPointer: boundary && getGapList(state.conversationGaps, id)
+            .some(gap => (gap.end ?? Infinity) > boundary.order.timestamp),
+        })
+      }
+      const trace: ChatOpenTrace | undefined = reportStage
+        ? detail => { if (current() && !wait.signal.aborted) reportStage('archive-detail', detail) } : undefined
+      await settleOnAbort(loader.load(id, marker, ownsMarker, wait.signal, trace), wait.signal)
       if (!wait.signal.aborted && ownsMarker()) {
         if (target() === marker) await settleOnAbort(chatReadTracker.resolvePendingFromCache(id, { afterWrite: true }), wait.signal)
         const displaced = chatStore.getState().conversationMeta.get(id)?.displacedRemoteDisplayedStanzaId
@@ -2488,8 +2501,8 @@ export const chatStore = createStore<ChatState>()(
         openingChatAbort?.abort()
         chatReadTracker.cancelChatOpening()
         const reportStage: ReportChatOpenStage | undefined = isDiagnosticObserved('chat-open-stage')
-          ? stage => publishDiagnostic('chat-open-stage', chatOpenStageEvent, {
-            kind: 'chat-open-stage', activation: token, stage,
+          ? (stage, detail) => publishDiagnostic('chat-open-stage', chatOpenStageEvent, {
+            kind: 'chat-open-stage', activation: token, stage, detail,
           })
           : undefined
         if (id === null || id === get().activeConversationId) {
@@ -2519,11 +2532,12 @@ export const chatStore = createStore<ChatState>()(
           if (!current()) return
 
           const pointer = () => chatReadTracker.chatOpeningEvidence(id)?.pointer ?? get().conversationMeta.get(id)?.readPointer
-          let syncedOpening = !!pending()
+          let syncedOpening = pending()
           const attempted = new Set<string>()
           for (;;) {
-            if (pending()) {
-              syncedOpening = true
+            const marker = pending()
+            if (marker) {
+              syncedOpening ??= marker
               reportStage?.('context-start')
               await hydrateSyncedChatReadContext(id, current, deadline.signal, attempted, reportStage)
               reportStage?.('context-end')
@@ -2548,6 +2562,18 @@ export const chatStore = createStore<ChatState>()(
               : undefined
             reportStage?.('activate')
             get().setActiveConversation(id, gap && anchor ? { anchor, through: gap.start } : undefined)
+            // The tracker commits staged marker evidence only when the landing is active.
+            if (reportStage && syncedOpening && current()) {
+              const remaining = pending()
+              const identity = get().conversationMeta.get(id)?.readPointer?.identity
+              reportStage('archive-detail', {
+                phase: 'marker',
+                cursor: cursorLabel(remaining ?? syncedOpening),
+                pointer: identity?.state === 'addressable' ? cursorLabel(identity.archiveId) : undefined,
+                result: remaining ? (remaining !== syncedOpening ? 'replaced' : 'pending')
+                  : identity?.state === 'addressable' && identity.archiveId === syncedOpening ? 'resolved' : 'cleared',
+              })
+            }
             return
           }
         } finally {

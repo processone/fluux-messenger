@@ -231,7 +231,7 @@ export function setupChatSideEffects(
     })
     contextQueue = queue
     const unregister = registerChatReadContextLoader(connectionCurrent,
-      (id, marker, current, signal) => queue.open({ id, marker }, { current, signal }),
+      (id, marker, current, signal, trace) => queue.open({ id, marker }, { current, signal, trace }),
       (id, marker, current, signal) => queue.reserve({ id, marker }, { current, signal }))
     unregisterReadContextLoader = () => {
       if (contextQueue === queue) contextQueue = undefined

@@ -428,6 +428,19 @@ describe.each<ReadTrackerKind>(['chat', 'room'])('read tracker (%s)', (kind) => 
         ...row, ownArchiveId: row.stanzaId, ownArchiveBy: ALICE,
       }))
 
+      if (kind === 'chat') {
+        it('clears a pending marker matching a cached correction without advancing', () => {
+          const edit = { ...archiveRows[2], correctionRevision: { ids: ['stanza:s2'], supersedes: [] } }
+          const pointer = makeReadPointer(messages[0], kind)
+          const { memory, storage } = memoryStorage({
+            messages: [edit], isActive: false, readPointer: pointer, pendingRemoteMarker: 's2',
+          })
+          makeTracker(storage).applyRemoteDisplayed(ENTITY, 's2')
+          expect(memory.view.pendingRemoteMarker).toBeUndefined()
+          expect(memory.view.readPointer).toEqual(pointer)
+        })
+      }
+
       it('advances a background entity and recounts it from the archive', () => {
         const { memory, storage } = memoryStorage({ messages: archiveRows, isActive: false })
         const tracker = makeTracker(storage)
@@ -655,6 +668,25 @@ describe.each<ReadTrackerKind>(['chat', 'room'])('read tracker (%s)', (kind) => 
       })
 
       if (kind === 'chat') {
+        it('skips a stand-alone edit but can publish an edited original from cache', async () => {
+          const original = { ...messages[1], correctionRevision: { ids: ['stanza:edit'], supersedes: [] } }
+          const replacement = { ...messages[2], correctionRevision: { ids: ['stanza:newer'], supersedes: ['stanza:s2'] } }
+          const pointer = makeReadPointer(replacement, kind)
+          publishCandidates = [original, replacement, messages[3]]
+          const { storage } = memoryStorage({ readPointer: pointer, messages: [], lastMessage: replacement })
+          await expect(makeTracker(storage).resolvePublishPosition(ENTITY)).resolves.toEqual({
+            stanzaId: 's1', readPointer: makeReadPointer(original, kind),
+          })
+        })
+
+        it('does not republish a saved pointer when its resident row proves it was an edit', async () => {
+          const edit = { ...messages[2], correctionRevision: { ids: ['stanza:s2'], supersedes: [] } }
+          const { storage } = memoryStorage({
+            readPointer: makeReadPointer(messages[2], kind), messages: [messages[1], edit], lastMessage: edit,
+          })
+          expect((await makeTracker(storage).resolvePublishPosition(ENTITY))?.stanzaId).toBe('s1')
+        })
+
         it('falls back to the newest archived row at or behind an unarchived pointer', async () => {
           // The resting state of a 1:1 pointer: it names the user's own send, which never gets an
           // archive id. Publishing the newest row behind it keeps the position syncing.

@@ -68,7 +68,8 @@ describe('opening at a synced read position (FLM-1479 review)', () => {
       ])
       reply.send()
       await opening
-      expect(events.slice(5).map(event => event.stage)).toEqual(['archive-end', 'context-end', 'activate'])
+      expect(events.slice(5).map(event => event.stage)).toEqual(['archive-end', 'context-end', 'activate', 'archive-detail'])
+      expect(events.at(-1)?.detail).toMatchObject({ phase: 'marker', result: 'pending' })
       expect(new Set(events.map(event => event.activation)).size).toBe(1)
     } finally {
       reply.send()

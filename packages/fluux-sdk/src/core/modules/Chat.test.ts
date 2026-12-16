@@ -9,6 +9,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { XMPPClient, getInternalSurfaceForTesting, bindStoresForTesting } from '../XMPPClient'
 import { E2EEEncryptionRequiredError } from '../e2ee'
 import { createStoreBindings, type StoreRefs } from '../../bindings/storeBindings'
+import { makeReadPointer } from '../../stores/shared/readPointer'
+import type { Message } from '../types'
 import { chatStore } from '../../stores/chatStore'
 import {
   createMockXmppClient,
@@ -2907,6 +2909,25 @@ describe('XMPPClient Message', () => {
   })
 
   describe('incoming corrections for missing original (XEP-0308)', () => {
+    it('keeps a direct correction visible without publishing its archive ID as a read position', async () => {
+      await connectClient()
+      mockStores.chat.getMessage = vi.fn().mockReturnValue(undefined)
+      mockStores.roster.hasContact.mockReturnValue(true)
+      mockXmppClientInstance._emit('stanza', createMockElement('message', {
+        from: 'contact@example.com/resource', to: 'user@example.com', type: 'chat', id: 'edit',
+      }, [
+        { name: 'body', text: 'Meet at two' },
+        { name: 'replace', attrs: { xmlns: 'urn:xmpp:message-correct:0', id: 'original' } },
+        { name: 'stanza-id', attrs: { xmlns: 'urn:xmpp:sid:0', by: 'user@example.com', id: 'archive-edit' } },
+      ]))
+      const handoff = emitSDKSpy.mock.calls.find(([event]: unknown[]) => event === 'chat:message-updated')?.[1] as { onCorrectionMissing: () => void }
+      handoff.onCorrectionMissing()
+      const { message } = emitSDKSpy.mock.calls.find(([event]: unknown[]) => event === 'chat:message')?.[1] as { message: Message }
+      expect(message).toMatchObject({ id: 'original', body: 'Meet at two', isEdited: true })
+      expect(makeReadPointer(message, 'chat').identity.state).toBe('local')
+      expect(message.stanzaId).toBe('archive-edit')
+    })
+
     it('should use replace target ID when original message is not in store for groupchat', async () => {
       await connectClient()
 

@@ -31,6 +31,7 @@ import {
   hasFloorResolutionEvidence,
   pointerRowRef,
   isAhead,
+  isCorrectionStamp,
   makeReadPointer,
   type PointerSource,
   type ReadPointer,
@@ -925,7 +926,16 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
       // thing: that the id was that room's own assignment for this account, recorded when the
       // pointer was minted. Requiring a row on top would stop publishing a certain position
       // whenever the row is evicted or the cache is unavailable.
-      if (kind === 'chat') return publishableChatPointer(pointer) ?? resolveChatPublishPosition(entityId, pointer, view)
+      if (kind === 'chat') {
+        // A pointer saved by an older client can predate the correction check
+        // in makeReadPointer. Honor contrary evidence without requiring a cache hit.
+        const saved = publishableChatPointer(pointer)
+        if (saved) {
+          const isEdit = (row: PointerSource) => row.id === pointer.identity.messageId && isCorrectionStamp(row, saved.stanzaId)
+          if (!view.messages.some(isEdit) && !(view.lastMessage && isEdit(view.lastMessage))) return saved
+        }
+        return resolveChatPublishPosition(entityId, pointer, view)
+      }
       if (pointer.identity.state === 'addressable' && pointer.identity.unconfirmed === false &&
         pointer.identity.archiveScope?.roomJid === entityId &&
         pointer.identity.archiveScope.accountJid === ownBareJid() && getStorageScopeJid() === ownBareJid()) {

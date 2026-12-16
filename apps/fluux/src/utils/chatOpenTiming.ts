@@ -1,4 +1,4 @@
-import { chatStore, generateUUID, pinnedStore, subscribeDiagnostics } from '@fluux/sdk'
+import { type DiagnosticEvent, chatStore, generateUUID, pinnedStore, subscribeDiagnostics } from '@fluux/sdk'
 
 const OPEN_LIMIT_MS = 15_000
 
@@ -10,7 +10,13 @@ type Click = {
   wallTime: number
 }
 
+type Detail = NonNullable<Extract<DiagnosticEvent, { kind: 'chat-open-stage' }>['detail']>
+type Step = Detail & { ms: number | null }
+
 type Open = {
+  steps: Step[]
+  stepStart: number | null
+  marker?: Detail
   click: Click
   activation: number
   sequence: number
@@ -49,9 +55,18 @@ export function installChatOpenTiming(): void {
   let frame = 0
   let deadline = 0
 
+  // The provider runs sequentially. Stop each step at the next transition,
+  // including when the activation stops waiting for an outstanding IQ.
+  function endStep(target: Open, at: number) {
+    const step = target.steps.at(-1)
+    if (step && target.stepStart !== null) step.ms = Math.round(at - target.stepStart)
+    target.stepStart = null
+  }
+
   function finish(outcome: Outcome) {
     if (!open) return
     const result = open
+    endStep(result, performance.now())
     open = null
     cancelAnimationFrame(frame)
     clearTimeout(deadline)
@@ -69,6 +84,8 @@ export function installChatOpenTiming(): void {
       readContextMs: result.contextMs === null ? null : Math.round(result.contextMs),
       archiveProviderMs: result.archiveMs === null ? null : Math.round(result.archiveMs),
       archivePending: result.archivePending || result.archiveStart !== null,
+      ...(result.steps.length > 0 && { archiveSteps: result.steps }),
+      ...(result.marker && { marker: result.marker.result, markerLabel: result.marker.cursor, pointerLabel: result.marker.pointer }),
       activationMs: elapsed(result.released, result.click.at),
       firstResidentMs: elapsed(result.firstResident, result.click.at),
       // A new resident window can arrive from cache or archive after activation; that wait is not rendering.
@@ -149,6 +166,7 @@ export function installChatOpenTiming(): void {
         chatLabels.set(click.id, chat)
       }
       open = {
+        steps: [], stepStart: null,
         click, activation: event.activation, sequence: ++sequence, chat,
         cacheStart: null, cacheMs: null, contextStart: null, contextMs: null,
         archiveStart: null, archiveMs: null, archivePending: false,
@@ -160,6 +178,13 @@ export function installChatOpenTiming(): void {
       return
     }
     if (!open || event.activation !== open.activation) return
+    if (event.detail || event.stage === 'archive-end' || event.stage === 'context-end') endStep(open, at)
+    if (event.detail?.phase === 'marker') {
+      open.marker = event.detail
+    } else if (event.detail) {
+      open.steps.push({ ...event.detail, ms: null })
+      open.stepStart = at
+    }
     switch (event.stage) {
       case 'cache-start': open.cacheStart = at; break
       case 'cache-end':
