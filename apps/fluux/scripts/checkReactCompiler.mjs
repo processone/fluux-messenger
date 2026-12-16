@@ -12,7 +12,7 @@ export const hotComponents = {
   'components/conversation/ConversationThread.tsx': ['ConversationThread'],
   'hooks/useConversationThread.ts': ['useConversationThread'],
   'components/ChatView.tsx': ['ChatView'],
-  'components/RoomView.tsx': ['RoomView', 'RoomMessageList'],
+  'components/RoomView.tsx': ['RoomView', 'RoomMessageList', 'RoomTimeline'],
   'components/MessageComposer.tsx': ['MessageComposer'],
   'components/sidebar-components/ContactList.tsx': ['ContactList'],
   'components/sidebar-components/ConversationList.tsx': ['ConversationList'],

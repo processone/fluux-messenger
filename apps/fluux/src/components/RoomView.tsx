@@ -28,6 +28,7 @@ import { RoomComposerEditor } from './composer/RoomComposerEditor'
 import { useMentionReferences } from './composer/useMentionReferences'
 import { composerAutocompleteAriaProps } from './composer/autocompleteAria'
 import { usesMobileEnterKey } from './composer/mobileEnter'
+import { TypingIndicator } from './conversation/TypingIndicator'
 import { ConversationThread } from './conversation/ConversationThread'
 import { useConversationThread } from '@/hooks/useConversationThread'
 import { useDraftResumeTarget, type RegisterDraftResume } from '@/hooks/useDraftResumeTarget'
@@ -740,7 +741,27 @@ function createLazyMessageLookup(messages: RoomMessage[]): { get: (id: string) =
   }
 }
 
+const RoomTypingUsers = React.createContext<string[]>([])
+
+function RoomTypingIndicator() {
+  const typingUsers = React.useContext(RoomTypingUsers)
+  return <TypingIndicator typingUsers={typingUsers} variant="compact" maxLines={2} />
+}
+
+// Only visibility changes need a synchronous scroll adjustment. Let the pill
+// read names independently. The viewport observer handles changes in line count.
 export const RoomMessageList = memo(function RoomMessageList({
+  typingUsers,
+  ...timeline
+}: Omit<React.ComponentProps<typeof RoomTimeline>, 'hasTypingUsers'> & { typingUsers: string[] }) {
+  return (
+    <RoomTypingUsers.Provider value={typingUsers}>
+      <RoomTimeline {...timeline} hasTypingUsers={typingUsers.length > 0} />
+    </RoomTypingUsers.Provider>
+  )
+})
+
+const RoomTimeline = memo(function RoomTimeline({
   messages,
   identityMessages = messages,
   loadedMessageCount: suppliedLoadedMessageCount,
@@ -761,7 +782,7 @@ export const RoomMessageList = memo(function RoomMessageList({
   lastOutgoingMessageId,
   replyDisabled = false,
   publicReplyDisabled = false,
-  typingUsers,
+  hasTypingUsers,
   activeReactionPickerMessageId,
   onReactionPickerChange,
   retractMessage,
@@ -827,7 +848,7 @@ export const RoomMessageList = memo(function RoomMessageList({
   lastOutgoingMessageId: string | null
   replyDisabled?: boolean
   publicReplyDisabled?: boolean
-  typingUsers: string[]
+  hasTypingUsers: boolean
   activeReactionPickerMessageId: string | null
   onReactionPickerChange: (messageId: string, isOpen: boolean) => void
   retractMessage: (roomJid: string, messageId: string) => Promise<void>
@@ -1154,7 +1175,7 @@ export const RoomMessageList = memo(function RoomMessageList({
       }}
       target={{ id: targetMessageId, onConsumed: clearTargetMessageId }}
       handleRef={listHandleRef}
-      typing={{ users: typingUsers }}
+      typing={hasTypingUsers ? { indicator: <RoomTypingIndicator /> } : undefined}
       renderMessage={renderMessage}
       formatMessageForCopy={formatMessageForCopy}
       lastSentMessageId={lastSentMessageId}

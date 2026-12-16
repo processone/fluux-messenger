@@ -82,7 +82,6 @@ import { useArrivalOverlap } from './useArrivalOverlap'
 import { ForwardMessageProvider } from './forwardMessageContext'
 
 // Selection is row-identified; an id-less row falls back to its client id.
-const EMPTY_TYPING_USERS: string[] = []
 const getMessageId = (message: BaseMessage) => messageRowId(message) ?? message.id
 
 // ============================================================================
@@ -211,8 +210,7 @@ export function MessageList<T extends BaseMessage>({
     onLiveEdgeMeasured,
   } = readMarkers ?? {}
   const { id: targetMessageId, onConsumed: onTargetMessageConsumed } = target ?? {}
-  const typingUsers = typing?.users ?? EMPTY_TYPING_USERS
-  const formatTypingUser = typing?.format
+  const hasTypingIndicator = !!typing && ('indicator' in typing || typing.users.length > 0)
   const staticMode = !!staticRows
   const getStaticMessageId = staticRows?.getId
   // The loading placeholder replaces the list only while the first load runs.
@@ -646,7 +644,7 @@ export function MessageList<T extends BaseMessage>({
     windowAtLiveEdge,
     isHistoryComplete,
     rowGrowthSignature,
-    hasTypingIndicator: typingUsers.length > 0,
+    hasTypingIndicator,
     typingBandRef,
     lastMessageIsOutgoing: lastMessage?.isOutgoing ?? false,
     lastMessageId,
@@ -1138,13 +1136,15 @@ export function MessageList<T extends BaseMessage>({
           Longer labels are clipped so the band cannot take more space from the message area.
           max-w keeps it clear of the bottom-end FAB, which still floats at its own bottom-4 and so
           does not move when the band appears. */}
-      <div ref={typingBandRef} data-typing-band className={typingUsers.length > 0 ? "shrink-0 px-4 pt-0.5 pb-3.5 pointer-events-none" : "shrink-0"}>
-        {typingUsers.length > 0 && (
+      <div ref={typingBandRef} data-typing-band className={hasTypingIndicator ? "shrink-0 px-4 pt-0.5 pb-3.5 pointer-events-none" : "shrink-0"}>
+        {hasTypingIndicator && (
           <div
             data-typing-pill
             className="inline-block max-w-[calc(100%-4rem)] rounded-full bg-fluux-float border border-fluux-border shadow-lg px-3 py-1.5 animate-toast-in"
           >
-            <TypingIndicator typingUsers={typingUsers} formatUser={formatTypingUser} variant="compact" maxLines={2} />
+            {'indicator' in typing ? typing.indicator : (
+              <TypingIndicator typingUsers={typing.users} formatUser={typing.format} variant="compact" maxLines={2} />
+            )}
           </div>
         )}
       </div>
