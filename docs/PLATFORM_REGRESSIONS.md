@@ -82,6 +82,18 @@ TLS sign-in journey shows the Windows app reaching a WSL-hosted XMPP fixture
 through a disposable CA and refusing an unrelated one, without changing Windows
 certificate stores or firewall settings.
 
+For the tray unread mark, use an interactive Windows desktop and disposable
+accounts. Set Fluux’s presence to Do Not Disturb, then hide it to the tray and
+receive messages from two conversations. Check that the tray icon gains a red
+dot, keeps it after you read the first conversation, and loses it after you read
+the second. Receive another message while hidden, then sign out without reading
+it and check that the tray icon is clear after the sign-in screen reloads.
+For the taskbar check, sign back in, set your presence to Available, turn off
+**Keep Fluux in the system tray**, and minimize to the taskbar. Check that an
+eligible arrival still flashes the button without adding a red badge. Record
+tray placement and display scale; in-window WebDriver checks do not observe
+either Windows icon.
+
 ## Shared application scenarios
 
 Use isolated test accounts on a controlled XMPP server, an isolated application
