@@ -129,11 +129,8 @@ export const MAX_CALIBRATIONS_PER_GEOMETRY = 3
 export interface RowMetrics {
   /** The latest sample; estimates read it without requiring hook state updates. */
   metricsRef: React.RefObject<RowEstimatorContext>
-  /**
-   * The latest real content width ({@link realContentWidthPx}), undefined until a sample reads
-   * one. The height cache's width tag follows it, never the estimator's sampled width.
-   */
-  realWidthPxRef: React.RefObject<number | undefined>
+  /** Scroller width at the latest valid content-width sample, even if the sampled row later leaves. */
+  sampledScrollerWidthRef: React.RefObject<number | undefined>
   sample: () => void
 }
 
@@ -146,9 +143,9 @@ export interface RowMetrics {
  * MAX_COLLAPSED_HEIGHT, so an uncapped prediction stays bounded and collapse or extrapolation
  * cannot inflate the chrome delta. An unusable candidate preserves that shape's previous chrome
  * value (or its fallback); see useRowMetrics.test.tsx for collapsed and expanded cases.
- * Returns the metrics ref, the real content width ref and a sampler called by mounted-row
- * measurement and the width signal. A sample that reads a different real content width calls
- * onRealWidthChange after updating its ref, whatever the estimator geometry does.
+ * Returns the metrics ref, the scroller width at the latest valid content-width sample, and the
+ * sampler called by mounted-row measurement and the width signal. A change to the real content
+ * width calls onRealWidthChange independently of any estimator geometry change.
  * Before the first positive-width text sample, metrics retain the fallback. The first successful sample
  * and subsequent metric changes notify onCalibrated after updating the ref; identical samples do not,
  * and neither do chrome-only changes past MAX_CALIBRATIONS_PER_GEOMETRY. `first` marks the first
@@ -161,6 +158,7 @@ export function useRowMetrics(
 ): RowMetrics {
   const ctxRef = useRef<RowEstimatorContext>(ROW_METRICS_FALLBACK)
   const realWidthPxRef = useRef<number | undefined>(undefined)
+  const sampledScrollerWidthRef = useRef<number | undefined>(undefined)
   const calibrationsRef = useRef(0)
   const onCalibratedRef = useRef(onCalibrated)
   onCalibratedRef.current = onCalibrated
@@ -174,9 +172,12 @@ export function useRowMetrics(
     if (!textEl || textEl.clientWidth <= 0) return
     // Read before the unchanged-geometry return below, so a column change is always reported.
     const realWidthPx = realContentWidthPx(textEl)
-    if (realWidthPx !== undefined && realWidthPx !== realWidthPxRef.current) {
-      realWidthPxRef.current = realWidthPx
-      onRealWidthChangeRef.current?.(realWidthPx)
+    if (realWidthPx !== undefined) {
+      sampledScrollerWidthRef.current = root.clientWidth
+      if (realWidthPx !== realWidthPxRef.current) {
+        realWidthPxRef.current = realWidthPx
+        onRealWidthChangeRef.current?.(realWidthPx)
+      }
     }
     const fontSpec = fontSpecFrom(textEl)
     const contentWidthPx = textEl.clientWidth
@@ -240,5 +241,5 @@ export function useRowMetrics(
 
   useRemeasureOnWidthChange(sample)
 
-  return { metricsRef: ctxRef, realWidthPxRef, sample }
+  return { metricsRef: ctxRef, sampledScrollerWidthRef, sample }
 }

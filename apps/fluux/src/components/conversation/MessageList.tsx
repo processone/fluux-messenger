@@ -94,7 +94,7 @@ export type { MessageListProps } from './messageListBoundary'
 /**
  * Tag a conversation's cached heights with the real content width they were measured at, in
  * 20px buckets that absorb subpixel jitter. Nothing is noted until a sample has read a real
- * width (useRowMetrics' realWidthPxRef), so neither the mount-time fallback nor the own-bubble
+ * width from useRowMetrics, so neither the mount-time fallback nor the own-bubble
  * lower bound can wipe the cache. Returns true when a changed tag wiped the heights.
  */
 function noteRealWidthBucket(conversationId: string, realWidthPx: number | undefined): boolean {
@@ -322,7 +322,7 @@ export function MessageList<T extends BaseMessage>({
   // Font scale changes invalidate row-height assumptions.
   const scalePct = useSettingsStore((s) => s.fontSize)
   const metricsCallbacksRef = useRef({ refresh: (_first: boolean) => {}, reassert: () => {} })
-  const { metricsRef: rowMetricsRef, realWidthPxRef: rowRealWidthPxRef, sample: sampleRowMetrics } = useRowMetrics(scrollContainerRef, first => {
+  const { metricsRef: rowMetricsRef, sampledScrollerWidthRef, sample: sampleRowMetrics } = useRowMetrics(scrollContainerRef, first => {
     metricsCallbacksRef.current.refresh(first)
     if (first) metricsCallbacksRef.current.reassert()
   }, realWidthPx => {
@@ -426,9 +426,9 @@ export function MessageList<T extends BaseMessage>({
     conversationId: string,
     heightDelta: number,
   ) => void>(() => {})
-  const onMeasuredParamsRef = useRef({ conversationId, scalePct, rowMetricsRef, rowRealWidthPxRef, indexById, virtualItems })
+  const onMeasuredParamsRef = useRef({ conversationId, scalePct, rowMetricsRef, indexById, virtualItems })
   useLayoutEffect(() => {
-    onMeasuredParamsRef.current = { conversationId, scalePct, rowMetricsRef, rowRealWidthPxRef, indexById, virtualItems }
+    onMeasuredParamsRef.current = { conversationId, scalePct, rowMetricsRef, indexById, virtualItems }
   })
   const onMeasured = useMemo(
     () =>
@@ -502,11 +502,11 @@ export function MessageList<T extends BaseMessage>({
     const scroller = scrollContainerRef.current
     const snapshotSettledRows = () => {
       if (!scroller) return
-      const { conversationId: cid, scalePct: scale, rowRealWidthPxRef: realWidthRef, virtualItems: items } = onMeasuredParamsRef.current
-      // Note the width-validity tag BEFORE recording, so a genuine width change wipes the
-      // stale map first and the snapshot lands under the new tag. Only from a real content
-      // width — the mount-time fallback must never wipe a real bucket.
-      noteRealWidthBucket(cid, realWidthRef.current)
+      const { conversationId: cid, scalePct: scale, virtualItems: items } = onMeasuredParamsRef.current
+      // Back can collapse the pane before the rows unmount. Compare the list width from the
+      // cache's last valid sample: the text row used for that sample need not still be mounted.
+      const width = scroller.clientWidth
+      if (!width || width !== sampledScrollerWidthRef.current) return
       const settled = collectSettledRowHeights(scroller, items, scale)
       for (const [key, height] of settled) {
         recordMeasuredHeight(cid, key, height)
@@ -523,7 +523,7 @@ export function MessageList<T extends BaseMessage>({
       window.removeEventListener('pagehide', snapshotSettledRows)
       snapshotSettledRows()
     }
-  }, [virtualized])
+  }, [virtualized, sampledScrollerWidthRef])
 
   // Read the live virtualizer window from a stable callback so changes to the
   // rows do not restart the date listener. A separator at the top hides the pill.

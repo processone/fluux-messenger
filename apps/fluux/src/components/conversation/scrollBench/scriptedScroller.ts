@@ -149,7 +149,7 @@ export class ScriptedScroller {
   }
 
   private rowElementHeight(element: HTMLElement): number {
-    const id = element.querySelector<HTMLElement>('[data-message-row-id]')?.dataset.messageRowId
+    const id = element.dataset.messageRowId ?? element.querySelector<HTMLElement>('[data-message-row-id]')?.dataset.messageRowId
     return id === undefined ? this.structuralRowHeight : this.rowHeight(id)
   }
 
@@ -191,7 +191,8 @@ export class ScriptedScroller {
       })
     }
     withFallback('clientHeight', e => isScroller(e) ? self.clientHeight : undefined)
-    withFallback('offsetHeight', e => isScroller(e) ? self.clientHeight : isRow(e) ? self.rowElementHeight(e) : undefined)
+    withFallback('offsetHeight', e => isScroller(e) ? self.clientHeight
+      : isRow(e) || (e.hasAttribute('data-message-row-id') && self.scroller?.contains(e)) ? self.rowElementHeight(e) : undefined)
     withFallback('clientWidth', e => isScroller(e) ? self.width : undefined)
     withFallback('offsetWidth', e => isScroller(e) || isRow(e) ? self.width : undefined)
     withFallback('scrollHeight', e => isScroller(e) ? self.scrollHeight : undefined)
