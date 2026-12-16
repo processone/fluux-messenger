@@ -84,7 +84,7 @@ test('pins and unpins the open conversation with Alt+P', async ({ page }) => {
   await boot(page, 1280)
   await page.locator('[data-nav="messages"]').click()
   await page.getByRole('complementary').getByText('Emma Wilson', { exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Emma Wilson', exact: true })).toBeVisible()
+  await expect(page.locator('[data-conversation-thread="emma@fluux.chat"]')).toBeVisible()
   await page.keyboard.press('Alt+KeyP')
   await expect.poll(() => names(page)).toEqual(['Emma Wilson'])
   // Unpin and pin again with the focus in the message box, where Alt+P must still work.
@@ -165,6 +165,7 @@ for (const { os, navigatorPlatform, modifier, firstKey, range, toggle } of [
     await expect.poll(centerError).toBeLessThan(2)
 
     // Keyboard unpinning leaves the room button focused while the chat before it disappears.
+    await expect(page.locator('[data-conversation-thread="emma@fluux.chat"]')).toBeVisible()
     await page.keyboard.press('Alt+KeyP')
     await expect(emma).toHaveCount(0)
     await expect(design).toBeFocused()
@@ -322,6 +323,32 @@ test('Enter and the keyboard menu act on the focused row despite pointer hover',
   await expect(pinMenuAction(page, 'Unpin chat')).toBeFocused()
 })
 
+function holdChatCache(page: Page, jid: string) {
+  return page.evaluateHandle(heldJid => {
+    const { __chatStore: store } = window as unknown as { __chatStore: typeof chatStore }
+    const { activateConversation, loadMessagesFromCache } = store.getState()
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const starts: string[] = []
+    const reads: string[] = []
+    const held: Promise<void>[] = []
+    store.setState({
+      activateConversation: id => {
+        if (id) starts.push(id)
+        const activation = activateConversation(id)
+        if (id === heldJid) held.push(activation)
+        return activation
+      },
+      loadMessagesFromCache: async (id, opts) => {
+        reads.push(id)
+        if (id === heldJid) await gate
+        return loadMessagesFromCache(id, opts)
+      },
+    })
+    return { starts, reads, release: async () => { release(); await Promise.all(held) } }
+  }, jid)
+}
+
 // FLM-1426: a keyboard pin action follows the row as it moves; Alt+Arrow uses the new visual order.
 test('keyboard pinning follows the chat through reorder and leaves it in Archive when archived', async ({ page }) => {
   await boot(page, 1280)
@@ -366,13 +393,24 @@ test('keyboard pinning follows the chat through reorder and leaves it in Archive
   await expect(jamesRow).toBeFocused()
 
   const emmaChip = chips(page).and(page.locator(`[data-pin-jid="${emma}"]`))
-  await emmaChip.focus()
-  await page.keyboard.press('Enter')
-  await expect(page.getByRole('heading', { name: 'Emma Wilson', exact: true })).toBeVisible()
-  await expect(emmaChip).toBeFocused()
-  await emmaRow.focus()
-  await page.keyboard.press('Control+Alt+ArrowDown')
-  await expect(jamesRow).toBeFocused()
+  const jamesThread = page.getByRole('main').locator(`[data-conversation-thread="${james}"]`)
+  await expect(jamesThread).toBeVisible()
+  const cache = await holdChatCache(page, emma)
+  try {
+    await emmaChip.focus()
+    await page.keyboard.press('Enter')
+    const pending = page.locator(`[data-opening-chat="${emma}"]`)
+    await expect(pending.getByRole('heading', { name: 'Emma Wilson', exact: true })).toBeVisible()
+    await expect(emmaChip).toBeFocused()
+    await emmaRow.focus()
+    await page.keyboard.press('Control+Alt+ArrowDown')
+    await expect(jamesRow).toBeFocused()
+    await expect(pending).toHaveCount(0)
+  } finally {
+    await cache.evaluate(observation => observation.release())
+    await cache.dispose()
+  }
+  await expect(jamesThread).toBeVisible()
   await sidebar(page).locator('.focus-zone').focus()
   await page.keyboard.press('ArrowUp')
   await expect(emmaRow).toBeFocused()
@@ -617,40 +655,23 @@ for (const firstOpen of ['sidebar', 'top bar'] as const) {
     const emma = panelRow(chatRows(page), page, 'Emma Wilson')
     const james = panelRow(chatRows(page), page, 'James Chen')
     const chip = chips(page).and(page.locator(`[data-pin-jid="${avaJid}"]`))
-    const heading = (name: string) => page.getByRole('main').getByRole('heading', { name, exact: true })
+    const main = page.getByRole('main')
+    const heading = (name: string) => main.getByRole('heading', { name, exact: true })
+    const thread = (jid: string) => main.locator(`[data-conversation-thread="${jid}"]`)
     await emma.click()
-    await expect(heading('Emma Wilson')).toBeVisible()
+    await expect(thread('emma@fluux.chat')).toBeVisible()
     await ava.click({ button: 'right' })
     await pinMenuAction(page, 'Pin chat').click()
-    const cache = await page.evaluateHandle(heldJid => {
-      const { __chatStore: store } = window as unknown as { __chatStore: typeof chatStore }
-      const { activateConversation, loadMessagesFromCache } = store.getState()
-      let release!: () => void
-      const gate = new Promise<void>(resolve => { release = resolve })
-      const starts: string[] = []
-      const reads: string[] = []
-      const held: Promise<void>[] = []
-      store.setState({
-        activateConversation: id => {
-          if (id) starts.push(id)
-          const activation = activateConversation(id)
-          if (id === heldJid) held.push(activation)
-          return activation
-        },
-        loadMessagesFromCache: async (id, opts) => {
-          reads.push(id)
-          if (id === heldJid) await gate
-          return loadMessagesFromCache(id, opts)
-        },
-      })
-      return { starts, reads, release: async () => { release(); await Promise.all(held) } }
-    }, avaJid)
+    const cache = await holdChatCache(page, avaJid)
     const log = () => cache.evaluate(({ starts, reads }) => ({ starts, reads }))
     try {
       const [first, other] = firstOpen === 'sidebar' ? [ava, chip] : [chip, ava]
       await first.click()
       await expect(page).toHaveURL(url => url.hash === `#/messages/${encodeURIComponent(avaJid)}`)
-      await expect(heading('Emma Wilson')).toBeVisible()
+      const pending = main.locator(`[data-opening-chat="${avaJid}"]`)
+      await expect(pending.getByRole('heading', { name: 'Ava Martinez', exact: true })).toBeVisible()
+      await expect(heading('Emma Wilson')).toHaveCount(0)
+      await expect(thread('emma@fluux.chat')).toHaveCount(0)
       await first.click()
       await other.click()
       await ava.focus()
@@ -658,9 +679,9 @@ for (const firstOpen of ['sidebar', 'top bar'] as const) {
       expect(await log()).toEqual({ starts: [avaJid], reads: [avaJid] })
 
       await james.click()
-      await expect(heading('James Chen')).toBeVisible()
+      await expect(thread('james@fluux.chat')).toBeVisible()
       await cache.evaluate(observation => observation.release())
-      await expect(heading('James Chen')).toBeVisible()
+      await expect(thread('james@fluux.chat')).toBeVisible()
       await page.goBack()
       await expect(heading('Ava Martinez')).toBeVisible()
       await expect(page.getByRole('main').locator('[data-message-id]').first()).toBeVisible()
@@ -696,10 +717,11 @@ test('reselecting a Messages row preserves the Admin category ahead in history',
 test('opening a Messages row lands at its saved unread boundary', async ({ page }, info) => {
   await boot(page, 1280)
   await page.locator('[data-nav="messages"]').click()
+  const main = page.getByRole('main')
   await panelRow(chatRows(page), page, 'Emma Wilson').click()
-  await expect(page.getByRole('main').getByRole('heading', { name: 'Emma Wilson', exact: true })).toBeVisible()
+  await expect(main.locator('[data-conversation-thread="emma@fluux.chat"]')).toBeVisible()
   const jid = 'ava@fluux.chat'
-  await page.evaluate(jid => {
+  const savedPointer = await page.evaluate(jid => {
     const { __demoClient: client, __chatStore: store } = window as unknown as {
       __demoClient: { emitSDK(event: string, payload: unknown): void }
       __chatStore: typeof chatStore
@@ -714,10 +736,11 @@ test('opening a Messages row lands at its saved unread boundary', async ({ page 
       })
       if (index === 0) store.getState().advanceReadPointer(jid, { id })
     }
+    return store.getState().conversationMeta.get(jid)?.readPointer?.identity.messageId
   }, jid)
+  expect(savedPointer, 'The fixture must save the first deployment message as read before opening Ava').toBe('deployment-review-1')
 
   await panelRow(chatRows(page), page, 'Ava Martinez').click()
-  const main = page.getByRole('main')
   await expect(main.getByRole('heading', { name: 'Ava Martinez', exact: true })).toBeVisible()
   const firstUnread = main.locator('[data-message-id="deployment-review-2"]')
   const divider = firstUnread.locator('[data-new-message-marker]')

@@ -186,18 +186,43 @@ loopback-only WebSocket server at `127.0.0.1` with MAM (`default: always`), PEP,
 roster and offline storage enabled. Create disposable `alice@localhost` and
 `bob@localhost` accounts as mutual roster contacts. Point `FLUUX_LIVE_ACCOUNTS`
 at a private JSON file with `ws` and `users.alice`/`users.bob` objects containing
-`jid` and `password`. Use fresh accounts or a fresh server for each invocation.
+`jid` and `password`. For `held-switch` and `held-switch-keyboard`, also provide `users.carol` as another
+mutual contact of Alice. Use fresh accounts or a fresh server for each invocation.
 The script starts its own local web app.
 
 ```bash
 node e2e/direct-read-position.live.mjs cold
 node e2e/direct-read-position.live.mjs live
+node e2e/direct-read-position.live.mjs held-ordinary
+node e2e/direct-read-position.live.mjs held-pinned
+node e2e/direct-read-position.live.mjs held-back
+node e2e/direct-read-position.live.mjs held-marker
+node e2e/direct-read-position.live.mjs held-account
+node e2e/direct-read-position.live.mjs held-switch
+node e2e/direct-read-position.live.mjs held-switch-keyboard
+node e2e/direct-read-position.live.mjs reconnect
+node e2e/direct-read-position.live.mjs continuation
+node e2e/direct-read-position.live.mjs read-through
 ```
 
 The cold check fetches the published marker before opening the chat on a fresh
 profile. The live control receives the same marker on an already-connected
 profile. Both require the divider and the first unread message in the opening
-viewport without scrolling. `FLUUX_OPENING_PICTURE` optionally saves that view.
+viewport without scrolling. The held checks delay a real archive reply until
+selection and verify that both sidebar entry types show a header and loading
+without a composer or read advance. Each click joins the existing marker probe
+and the resulting page places the first unread row. The Back control releases a
+late reply after returning to the sidebar and checks that no chat or read opens.
+The replacement, switch, and account controls observe a late reply on the old
+transport. The keyboard switch uses Next Unread while the newest unread chat is
+loading. The reconnect control rejoins in the retained browser profile,
+verifies the previously acknowledged pointer, and checks for no extra lookup.
+The continuation control limits the first page to one outgoing row and checks
+that the next request uses the server's returned cursor. The read-through
+control reaches the newest row, reopens with an older synced marker, restores a
+saved position offline, and jumps to an explicit date after reconnecting.
+`FLUUX_OPENING_PICTURE` optionally saves the opening viewport; `FLUUX_PENDING_PICTURE` captures the
+header while the reply is still held.
 
 ### Test concurrency
 

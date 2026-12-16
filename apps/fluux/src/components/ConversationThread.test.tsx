@@ -30,6 +30,7 @@ const h = vi.hoisted(() => ({
   chat: null as Record<string, unknown> | null,
   room: null as Record<string, unknown> | null,
   roomObject: null as unknown,
+  chatActivationTarget: null as string | null,
   listProps: null as unknown,
   composerProps: null as null | Record<string, unknown>,
   headerProps: null as null | Record<string, unknown>,
@@ -68,7 +69,12 @@ vi.mock('@fluux/sdk', async (importOriginal) => {
     useRoomActions: () => ({ joinRoom: vi.fn(), joinResult: vi.fn(), getRoomInfo: vi.fn(), acknowledgeNonAnonymousRoom: vi.fn(), isNonAnonymousRoomAcknowledged: () => false }),
     useRoomEntity: () => (h.roomObject ? { name: 'Room', nickname: 'Me' } : undefined),
     chatStore: {
-      getState: () => ({ triggerAnimation: h.triggerAnimation, setTargetMessageId: h.setTargetMessageId }),
+      getState: () => ({
+        activeConversationId: (h.chat?.activeConversation as { id: string } | undefined)?.id ?? null,
+        activationPending: h.chatActivationTarget !== null,
+        activationTarget: h.chatActivationTarget,
+        triggerAnimation: h.triggerAnimation, setTargetMessageId: h.setTargetMessageId,
+      }),
       subscribe: () => () => {},
     },
     getStorageScopeJid: () => 'me@example.com',
@@ -304,6 +310,7 @@ describe.each(KINDS)('conversation thread: $name view', (kind) => {
     h.composerProps = null
     h.headerProps = null
     h.serverInfo = null
+    h.chatActivationTarget = null
     h.focus = vi.fn()
     h.reportViewport = vi.fn()
     kind.activate(firstId, kind.messages())
@@ -579,6 +586,20 @@ describe.each(KINDS)('conversation thread: $name view', (kind) => {
       expect(h.reportViewport).toHaveBeenNthCalledWith(1, expect.objectContaining({ kind: kind.viewportKind, entityId: firstId }), 7, 'at-edge')
       expect(h.reportViewport).toHaveBeenNthCalledWith(2, expect.objectContaining({ kind: kind.viewportKind, entityId: firstId }), 7, 'away')
     })
+
+    if (kind.name === 'chat') {
+      // FLM-1708: A remains active while B loads, but A's delayed measurement no longer counts.
+      it('does not report a measurement from the previous chat while another chat opens', () => {
+        const previous = kind.mount()
+        const reportLiveEdge = listProps().readMarkers!.onLiveEdgeMeasured!
+        h.chatActivationTarget = secondId
+        previous.unmount()
+
+        reportLiveEdge(true)
+
+        expect(h.reportViewport).not.toHaveBeenCalled()
+      })
+    }
   })
 
   describe('header', () => {

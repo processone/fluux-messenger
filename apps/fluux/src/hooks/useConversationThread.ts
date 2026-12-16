@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo, useImperativeHandle, type RefObject } from 'react'
 import type { GapInterval, Message, MessageRowRef, RoomMessage, ViewportEvidenceKey } from '@fluux/sdk'
-import { currentViewportGeneration, getStorageScopeJid, reportViewport } from '@fluux/sdk'
+import { chatStore, currentViewportGeneration, getStorageScopeJid, reportViewport } from '@fluux/sdk'
 import { useFileUpload, useLinkPreview, useTypeToFocus, useMode, useMessageSelection, useDragAndDrop } from '@/hooks'
 import { useConnectionStore } from '@fluux/sdk/react'
 import { useFindOnPage, type FindOnPageHandle } from '@/hooks/useFindOnPage'
@@ -213,12 +213,6 @@ export function useConversationThread<M extends ThreadMessage>(source: Conversat
     if (id) clearFirstNewMessageId(id)
   }, [id, clearFirstNewMessageId])
 
-  // The read pointer follows the viewport. The observer reports a ROW HANDLE; decoding it keeps
-  // the occupant attached across the SDK boundary instead of collapsing to a client id.
-  const handleMessageSeen = useCallback((rowId: string) => {
-    if (id) advanceReadPointer(id, messageRowRefFromRowId(rowId))
-  }, [id, advanceReadPointer])
-
   // The on-arrival read-pointer advance waits for a real viewport-at-live-edge signal. The SDK's
   // activation is the sole caller of beginViewportGeneration: this view only reads the current
   // generation and reports measured geometry. The key has no time-varying data, so it keeps one
@@ -229,14 +223,25 @@ export function useConversationThread<M extends ThreadMessage>(source: Conversat
     [kind, id],
   )
   const viewportGeneration = viewportEvidenceKey ? currentViewportGeneration(viewportEvidenceKey) : 0
-  // Never read the generation INSIDE this callback: closing over this render's token is what
-  // makes a delayed callback from a previous activation carry the old, correctly rejected one.
+  const chatViewportCanReport = useCallback(() => {
+    if (kind !== 'chat') return true
+    const state = chatStore.getState()
+    return !!viewportEvidenceKey && !state.activationPending && state.activeConversationId === id &&
+      viewportEvidenceKey.accountScope === (getStorageScopeJid() ?? '') &&
+      currentViewportGeneration(viewportEvidenceKey) === viewportGeneration
+  }, [id, kind, viewportEvidenceKey, viewportGeneration])
+
+  const handleMessageSeen = useCallback((rowId: string) => {
+    if (id && chatViewportCanReport()) advanceReadPointer(id, messageRowRefFromRowId(rowId))
+  }, [id, advanceReadPointer, chatViewportCanReport])
+
+  // Delayed callbacks carry the generation of the view that measured the geometry.
   const reportLiveEdge = useCallback(
     (atEdge: boolean) => {
-      if (!viewportEvidenceKey) return
+      if (!viewportEvidenceKey || !chatViewportCanReport()) return
       reportViewport(viewportEvidenceKey, viewportGeneration, atEdge ? 'at-edge' : 'away')
     },
-    [viewportEvidenceKey, viewportGeneration],
+    [viewportEvidenceKey, viewportGeneration, chatViewportCanReport],
   )
 
   const handleSeeReaction = useCallback((messageId: string) => setTargetMessageId(messageId), [setTargetMessageId])

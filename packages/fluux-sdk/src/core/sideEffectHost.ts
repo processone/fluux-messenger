@@ -45,9 +45,18 @@ export interface CatchUpHistoryOptions {
   stitchReadPointer?: boolean
 }
 
+export interface ChatReadContextControls {
+  /** Keep the existing walk and its cursor; only a user opening may take another page. */
+  nextPage(): Promise<boolean>
+}
+
+export type ApplyChatReadContext = (current: () => boolean) => void | Promise<void>
+export type ChatReadContextResult = ApplyChatReadContext | 'unavailable' | void
+
 /** The archive operations background sync and the history side effects drive. */
 export interface MamSideEffectHost {
   captureRoomReplay?(): () => boolean
+  shareChatReadContext?(enqueue: (id: string) => void): () => void
   catchUpAllConversations(options?: {
     concurrency?: number
     exclude?: string | null
@@ -60,7 +69,8 @@ export interface MamSideEffectHost {
   ): Promise<void>
   loadConversationReadContext?(
     conversationId: string, marker: string, isCurrent: () => boolean, connectionCurrent?: () => boolean, deadline?: AbortSignal,
-  ): Promise<void>
+    controls?: ChatReadContextControls,
+  ): Promise<ChatReadContextResult>
   catchUpRoom(roomJid: string, sessionStartTime?: number): Promise<void>
   catchUpRoomHistory(
     roomJid: string,

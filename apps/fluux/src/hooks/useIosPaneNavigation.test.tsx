@@ -105,6 +105,25 @@ describe('iOS pane navigation', () => {
     expect(pane.style.transform).toBe('')
   })
 
+  it.each(['button', 'gesture'] as const)('handles pending chat Back intent before a late archive reply can change the pane key (%s, FLM-1708)', (source) => {
+    const ref = { current: pane }
+    let pending = true
+    let landed = false
+    const back = () => { pending = false }
+    const { result, rerender } = renderHook(({ id }) => useIosPaneNavigation(ref, true, back, id, undefined,
+      () => { if (!pending) return false; back(); return true }), { initialProps: { id: 'previous-chat' } })
+    if (source === 'button') act(() => result.current.back(back))
+    else { start(); move(150); end(150) }
+    if (pending) {
+      landed = true
+      rerender({ id: 'archive-reply' })
+    }
+    act(() => vi.runAllTimers())
+    expect(landed).toBe(false)
+    expect(pending).toBe(false)
+    expect(pane.style.transform).toBe('')
+  })
+
   it('ignores gestures while a dialog is open', () => {
     const back = vi.fn()
     const ref = { current: pane }

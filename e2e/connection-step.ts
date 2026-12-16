@@ -8,7 +8,7 @@
  *
  * Set CONNECTION_STEP_SHOTS=<dir> to also save screenshots of each state.
  */
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Locator, type Page } from '@playwright/test'
 import type { connectionStore, chatStore, roomStore } from '@fluux/sdk/stores'
 import { bootDemo } from './harness/demoBoot'
 
@@ -73,8 +73,16 @@ async function retrievalNotices(page: Page) {
   return page.evaluate(() => (window as W).__retrievalNotices ?? [])
 }
 
-async function headerHeight(page: Page): Promise<number> {
-  return page.locator('main header, header').last().evaluate((el) => el.getBoundingClientRect().height)
+async function activeThreadHeader(page: Page, jid: string, name: string): Promise<Locator> {
+  // The opening header already has the conversation name but can be replaced during measurement.
+  const header = page.locator(`[data-conversation-thread="${jid}"] header`)
+  await expect(header).toBeVisible()
+  await expect(header).toContainText(name)
+  return header
+}
+
+async function headerHeight(header: Locator): Promise<number> {
+  return header.evaluate(el => el.getBoundingClientRect().height)
 }
 
 async function shot(page: Page, name: string) {
@@ -102,10 +110,11 @@ for (const vp of VIEWPORTS) {
           await page.locator('[data-nav="rooms"]').click()
           await page.getByTestId('sidebar-pane').getByText('Team Chat', { exact: true }).first().click()
         }
-        const header = page.locator('header').last()
-        // Read the baseline only once the clicked conversation is open.
-        await expect(header).toContainText(view === 'chat' ? 'Emma Wilson' : 'Team Chat')
-        const baseline = await headerHeight(page)
+        const header = view === 'chat'
+          ? await activeThreadHeader(page, 'emma@fluux.chat', 'Emma Wilson')
+          : await activeThreadHeader(page, 'team@conference.fluux.chat', 'Team Chat')
+        const baseline = await headerHeight(header)
+        expect(baseline).toBeGreaterThan(0)
         const subtitleBefore = await header.innerText()
         await shot(page, `${vp.label}-${view}-1-online`)
 
@@ -118,7 +127,7 @@ for (const vp of VIEWPORTS) {
         const step = header.getByTestId('connection-step')
         await expect(step).toBeVisible({ timeout: 3000 })
         await expect(step).toContainText(/\d+\s?s/)
-        expect(await headerHeight(page)).toBe(baseline)
+        expect(await headerHeight(header)).toBe(baseline)
         await shot(page, `${vp.label}-${view}-2-countdown`)
 
         // A running retry: still 'reconnecting' but no countdown target.
@@ -126,18 +135,18 @@ for (const vp of VIEWPORTS) {
         await expect(step).toContainText('Connecting')
         // Exactly one screen-reader announcer is exposed for the step.
         await expect(page.getByRole('status').filter({ hasText: 'Connecting' })).toHaveCount(1)
-        expect(await headerHeight(page)).toBe(baseline)
+        expect(await headerHeight(header)).toBe(baseline)
         await shot(page, `${vp.label}-${view}-3-connecting`)
 
         await setConnection(page, 'verifying')
         await expect(step).toContainText('Verifying')
-        expect(await headerHeight(page)).toBe(baseline)
+        expect(await headerHeight(header)).toBe(baseline)
 
         // Back online: the normal subtitle returns, same height.
         await setConnection(page, 'online')
         await finishSync(page)
         await expect(page.getByTestId('connection-step')).toHaveCount(0)
-        expect(await headerHeight(page)).toBe(baseline)
+        expect(await headerHeight(header)).toBe(baseline)
         expect(await header.innerText()).toBe(subtitleBefore)
         await shot(page, `${vp.label}-${view}-4-back-online`)
 
@@ -153,13 +162,14 @@ for (const vp of VIEWPORTS) {
         await page.evaluate(() => (window as unknown as { __demoClient: { stopAnimation(): void } }).__demoClient.stopAnimation())
         const nav = view === 'chat' ? 'messages' : 'rooms'
         const name = view === 'chat' ? 'Emma Wilson' : 'Team Chat'
-        const scope = view === 'chat' ? 'chat:emma@fluux.chat' : 'room:team@conference.fluux.chat'
+        const jid = view === 'chat' ? 'emma@fluux.chat' : 'team@conference.fluux.chat'
+        const scope: Scope = `${view}:${jid}`
         await page.locator(`[data-nav="${nav}"]`).click()
         await page.getByTestId('sidebar-pane').getByText(name, { exact: true }).first().click()
         await page.mouse.move(1100, 700)
-        const header = page.locator('header').last()
-        await expect(header).toContainText(name)
-        const baseline = await headerHeight(page)
+        const header = await activeThreadHeader(page, jid, name)
+        const baseline = await headerHeight(header)
+        expect(baseline).toBeGreaterThan(0)
         const normal = await header.innerText()
         const begin = (scopes: Scope[]) => page.evaluate(scopes => {
           const w = window as W
@@ -167,7 +177,7 @@ for (const vp of VIEWPORTS) {
           w.__owners.push(w.__connectionStore!.getState().beginUpdate(scopes))
         }, scopes)
         const end = () => page.evaluate(() => (window as W).__owners!.shift()!())
-        const stable = async () => expect(await headerHeight(page)).toBe(baseline)
+        const stable = async () => expect(await headerHeight(header)).toBe(baseline)
         await observeRetrievalNotices(page)
 
         // Unknown/global preparation and another conversation do not affect this header.
@@ -263,16 +273,17 @@ for (const vp of VIEWPORTS) {
         await expect(header.getByTestId('update-announcement')).toHaveText('')
 
         // ChatHeader and RoomHeader reuse their component instance across targets.
-        const otherName = await page.evaluate(view => {
+        const otherJid = view === 'chat' ? 'sophia@fluux.chat' : 'design@conference.fluux.chat'
+        const otherName = await page.evaluate(({ view, otherJid }) => {
           const w = window as W
           return view === 'chat'
-            ? w.__chatStore!.getState().conversations.get('sophia@fluux.chat')!.name
-            : w.__roomStore!.getState().rooms.get('design@conference.fluux.chat')!.name!
-        }, view)
+            ? w.__chatStore!.getState().conversations.get(otherJid)!.name
+            : w.__roomStore!.getState().rooms.get(otherJid)!.name!
+        }, { view, otherJid })
         if (vp.label === 'iphone') await page.getByRole('button', { name: /back/i }).first().click()
         await page.getByTestId('sidebar-pane').getByText(otherName, { exact: true }).first().click()
-        await expect(header).toContainText(otherName)
-        await expect(header.getByTestId('update-announcement')).toHaveText('')
+        const otherHeader = await activeThreadHeader(page, otherJid, otherName)
+        await expect(otherHeader.getByTestId('update-announcement')).toHaveText('')
         if (vp.label === 'iphone') await page.getByRole('button', { name: /back/i }).first().click()
         await page.getByTestId('sidebar-pane').getByText(name, { exact: true }).first().click()
         await expect(header).toContainText(name)
@@ -330,9 +341,9 @@ for (const vp of VIEWPORTS) {
       await finishSync(page)
       await page.locator('[data-nav="rooms"]').click()
       await page.getByTestId('sidebar-pane').getByText('Team Chat', { exact: true }).first().click()
-      const header = page.locator('header').last()
-      await expect(header).toContainText('Team Chat')
-      const originalHeight = await headerHeight(page)
+      const header = await activeThreadHeader(page, 'team@conference.fluux.chat', 'Team Chat')
+      const originalHeight = await headerHeight(header)
+      expect(originalHeight).toBeGreaterThan(0)
       const topicUrl = 'https://example.org/design-review'
       await page.evaluate(url => (window as W).__roomStore!.getState().updateRoom('team@conference.fluux.chat', { subject: url }), topicUrl)
       await page.context().route(`${new URL(topicUrl).origin}/**`, route => route.fulfill({ status: 200, contentType: 'text/plain', body: 'Disposable topic-link fixture' }))
@@ -352,7 +363,7 @@ for (const vp of VIEWPORTS) {
         await expect(roomInfo.getByRole('button', { name: 'Close', exact: true })).toBeVisible()
         await page.keyboard.press('Escape')
         await expect(roomInfo).toHaveCount(0)
-        expect(await headerHeight(page)).toBe(originalHeight)
+        expect(await headerHeight(header)).toBe(originalHeight)
       }
       await checkWideTarget()
       await page.evaluate(() => {

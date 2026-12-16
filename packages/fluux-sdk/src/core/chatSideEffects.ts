@@ -14,6 +14,9 @@
 import type { SideEffectHost } from './sideEffectHost'
 import type { SessionPhase } from './types'
 import { chatStore, registerChatReadContextLoader } from '../stores/chatStore'
+import { captureStorageScope } from '../utils/storageScope'
+import { isMessageCacheAvailable, readChatMessageByArchiveId } from '../utils/messageCache'
+import { createChatReadContextQueue } from './chatReadContextQueue'
 import { catchUpSeed } from '../stores/shared/messageTimeline'
 import { connectionStore } from '../stores/connectionStore'
 import { NS_MAM } from './namespaces'
@@ -45,7 +48,8 @@ export interface SideEffectsOptions {
  */
 export function setupChatSideEffects(
   client: SideEffectHost,
-  options: SideEffectsOptions = {}
+  options: SideEffectsOptions = {},
+  readContext?: { onReady?: () => void },
 ): () => void {
   const { debug = false } = options
 
@@ -64,6 +68,21 @@ export function setupChatSideEffects(
       getBareJid(jid) === getBareJid(connection.jid) && connection.serverInfo?.features?.includes(NS_MAM) === true
   }
   let unregisterReadContextLoader: (() => void) | undefined
+  let contextQueue: ReturnType<typeof createChatReadContextQueue> | undefined
+  if (readContext) readContext.onReady = () => contextQueue?.ready()
+  const unsubscribeCatchUpContext = readContext && client.internal.mam.shareChatReadContext?.(id => contextQueue?.reconsider(id))
+  const unsubscribeMarkerContext = readContext && client.subscribe('read:displayed-synced', ({ conversationId }) => {
+    contextQueue?.reconsider(conversationId)
+  })
+  const unsubscribeCacheHydration = readContext && chatStore.persist.onFinishHydration(() => contextQueue?.reconsider())
+  const unsubscribeContextChanges = chatStore.subscribe((state, previous) => {
+    const selectionChanged = state.activeConversationId !== previous.activeConversationId ||
+      state.activationTarget !== previous.activationTarget || state.activationPending !== previous.activationPending
+    const membershipChanged = state.conversationEntities !== previous.conversationEntities
+    if (selectionChanged || membershipChanged || state.conversationMeta !== previous.conversationMeta) {
+      contextQueue?.reconsider(undefined, membershipChanged || selectionChanged)
+    }
+  })
 
   /**
    * Triggers MAM fetch for the active conversation if needed.
@@ -183,19 +202,42 @@ export function setupChatSideEffects(
   const unsubscribePhase = client.internal.on('sessionPhase', (next) => {
     phase = next
     unregisterReadContextLoader?.()
-    let registered = true
-    const connectionCurrent = () => registered && phase === next && ownsReadContext()
-    const unregister = registerChatReadContextLoader(connectionCurrent, async (id, marker, isCurrent, deadline) => {
-      if (chatStore.getState().conversations.get(id)?.type !== 'chat') return
-      try {
-        await client.internal.mam.loadConversationReadContext?.(id, marker, isCurrent, connectionCurrent, deadline)
-      } catch (error) {
-        if (connectionCurrent() && isCurrent() && !isConnectionError(error)) {
-          logInfo('Chat: read context unavailable; opening cached history')
-        }
-      }
+    const account = captureStorageScope()
+    const connectionCurrent = () => phase === next && account.isCurrent() &&
+      account.jid === getBareJid(client.getJid?.() ?? '') && ownsReadContext()
+    const opening = (id: string) => {
+      const state = chatStore.getState()
+      return state.activationPending && state.activationTarget === id
+    }
+    const queue = createChatReadContextQueue({
+      current: connectionCurrent,
+      marker: id => chatStore.getState().conversationMeta.get(id)?.pendingRemoteDisplayedStanzaId,
+      ownsMarker: ({ id, marker }) => {
+        const meta = chatStore.getState().conversationMeta.get(id)
+        return meta?.pendingRemoteDisplayedStanzaId === marker || meta?.displacedRemoteDisplayedStanzaId === marker
+      },
+      candidates: () => chatStore.getState().conversationMeta.keys(),
+      eligible: id => {
+        const state = chatStore.getState()
+        return state.conversations.get(id)?.type === 'chat' && !state.archivedConversations.has(id) &&
+          state.activeConversationId !== id && !opening(id)
+      },
+      opening,
+      canSpeculate: () => chatStore.persist.hasHydrated() && isMessageCacheAvailable(),
+      needsContext: async ({ id, marker }) => await readChatMessageByArchiveId(id, marker) === undefined,
+      load: async ({ id, marker }, isCurrent, deadline, controls) =>
+        client.internal.mam.loadConversationReadContext?.(id, marker, isCurrent, connectionCurrent, deadline, controls),
+      observe: ({ source, stage }) => { if (debug) logInfo(`Chat: read context ${source} ${stage}`) },
     })
-    unregisterReadContextLoader = () => { registered = false; unregister() }
+    contextQueue = queue
+    const unregister = registerChatReadContextLoader(connectionCurrent,
+      (id, marker, current, signal) => queue.open({ id, marker }, { current, signal }),
+      (id, marker, current, signal) => queue.reserve({ id, marker }, { current, signal }))
+    unregisterReadContextLoader = () => {
+      if (contextQueue === queue) contextQueue = undefined
+      queue.stop()
+      unregister()
+    }
     if (next.kind === 'resumed') {
       if (debug) console.log('[SideEffects] Chat: SM resumption — skipping MAM catchup')
 
@@ -237,6 +279,7 @@ export function setupChatSideEffects(
         if (debug) console.log('[SideEffects] Chat: Going offline, clearing typing states')
         chatStore.getState().clearAllTyping()
         phase = undefined
+        unregisterReadContextLoader?.()
         fetchInitiated.clear()
       }
 
@@ -251,6 +294,7 @@ export function setupChatSideEffects(
   const unsubscribeServerInfo = connectionStore.subscribe(
     (state) => state.serverInfo,
     (serverInfo) => {
+      contextQueue?.reconsider()
       const hasMAMSupport = serverInfo?.features?.includes(NS_MAM) ?? false
 
       // When MAM support is first discovered (wasn't available before, now it is)
@@ -274,6 +318,10 @@ export function setupChatSideEffects(
   return () => {
     unregisterReadContextLoader?.()
     unsubscribeConversation()
+    unsubscribeContextChanges()
+    unsubscribeCatchUpContext?.()
+    unsubscribeMarkerContext?.()
+    unsubscribeCacheHydration?.()
     unsubscribePhase()
     unsubscribeConnection()
     unsubscribeServerInfo()

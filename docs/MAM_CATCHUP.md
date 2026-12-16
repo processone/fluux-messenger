@@ -316,8 +316,8 @@ results refresh the sidebar previews as they arrive.
   not proof of continuity. Repair rebases coverage conservatively and never
   moves the read pointer. Bounded repair queries and walks carrying message
   modifications cannot certify coverage without a durability proof.
-- For an inactive entity whose XEP-0490 read marker is still unresolved, a
-  second phase looks for the marked message, cheapest place first. The store
+- In rooms and direct-chat SDK consumers without the shared opening queue, for
+  an inactive entity whose XEP-0490 read marker is still unresolved, a second phase looks for the marked message, cheapest place first. The store
   orders the marker from the message cache every time the marker is delivered,
   so the session seed of a marker stashed in an earlier session is enough when
   the message is cached. A migrated floor pointer whose own message the cache
@@ -368,18 +368,25 @@ conversation exists; a marker alone does not create a conversation.
 Direct-chat activation first tries to resolve a pending marker from the local
 cache. On a miss, an online client with MAM reuses verified anchor evidence from
 this account, session and chat, or locates the entry by archive ID. If the
-verified marker is at or behind a resident, exact local read boundary with no
+verified marker is at or behind a cached, exact local read boundary with no
 later known gap, it needs no context page. A verified wrong-chat entry cannot
 hold this chat's pending position or cause another probe on redelivery; a failed
 or inconclusive lookup stays retryable after a short cooldown.
 
-When context is still needed, activation reads forward from the exact cursor in
-the peer's archive. It saves the entry and the bounded landing page as detached
-history, preserving archive gaps rather than inferring coverage. A publication
-that resolves to an earlier row does not cancel an unresolved marker's lookup.
-Activation uses one five-second
-budget and only places the unread divider within the known stretch after the
-synced anchor. If that stretch ends at a gap before any incoming row, the anchor
+In the app, marker-specific catch-up and opening share the same operation.
+After a fresh connection has both cache access and a completed marker seed,
+Fluux can prefetch missing anchors for at most two inactive sidebar chats, one
+at a time, regardless of pin state. Each speculative lookup uses the existing
+anchor probes, at most one context page, and a five-second deadline. Selecting
+a chat adopts matching work and can resume forward from the next cursor using
+the selection's own five-second archive budget, even if the marker changes.
+Coverage catch-up still uses the downloaded edge rather than the read marker.
+
+The selected header shows while Fluux prepares the message pane. Detached
+pages preserve archive gaps rather than inferring coverage. The composer,
+viewport reports, and staged read position wait for activation. A temporary
+legacy alias does not cancel the valid displaced marker's lookup. Activation
+places the unread divider only within the known stretch after the synced anchor. If that stretch ends at a gap before any incoming row, the anchor
 is an automatic fallback for this conversation, not a jump that replaces a saved
 position or an explicit target. With no available anchor, activation falls back
 to local history. This does not change room activation.

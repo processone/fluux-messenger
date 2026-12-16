@@ -189,26 +189,29 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): Shor
     chatStore.getState().activateConversation(id)
   const setActiveRoom = (roomJid: string | null) =>
     roomStore.getState().activateRoom(roomJid)
+  const selectedDirectChatId = (chats: ReturnType<typeof chatStore.getState>) =>
+    chats.activationPending ? chats.activationTarget : chats.activeConversationId
 
   // Navigate to next conversation/room with unread messages
   // Conversations are checked first (priority for direct messages), then rooms sorted by recent activity
   // NOTE: Uses getState() to read current data without creating subscriptions
   const goToNextUnread = () => {
     // Read current state without subscribing
-    const conversations = Array.from(chatStore.getState().conversations.values())
-      .filter(c => !chatStore.getState().archivedConversations.has(c.id))
+    const chats = chatStore.getState()
+    const conversations = Array.from(chats.conversations.values())
+      .filter(c => !chats.archivedConversations.has(c.id))
       .sort((a, b) => {
         const aTime = a.lastMessage?.timestamp instanceof Date ? a.lastMessage.timestamp.getTime() : 0
         const bTime = b.lastMessage?.timestamp instanceof Date ? b.lastMessage.timestamp.getTime() : 0
         return bTime - aTime
       })
-    const activeConversationId = chatStore.getState().activeConversationId
+    const selectedConversationId = selectedDirectChatId(chats)
     const activeRoomJid = roomStore.getState().activeRoomJid
     const joinedRooms = roomStore.getState().joinedRooms()
 
     // First check conversations (sorted by most recent activity)
     const unreadConv = conversations.find(c =>
-      c.unreadCount > 0 && c.id !== activeConversationId
+      c.unreadCount > 0 && c.id !== selectedConversationId
     )
     if (unreadConv) {
       void setActiveRoom(null)
@@ -248,8 +251,8 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): Shor
     const ids = isMessages
       ? messageSidebarOrder(chats.conversationSidebarIds(), pins)
       : roomSidebarOrder(roomSidebarEntries(rooms, pins), pins).ids.filter((jid) => rooms.getRoom(jid)?.joined)
-    const activeId = isMessages ? chats.activeConversationId : rooms.activeRoomJid
-    const index = activeId === null ? -1 : ids.indexOf(activeId)
+    const selectedId = isMessages ? selectedDirectChatId(chats) : rooms.activeRoomJid
+    const index = selectedId === null ? -1 : ids.indexOf(selectedId)
     const id = ids[index + step]
     if (!id) return
     if (isMessages) {

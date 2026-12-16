@@ -70,7 +70,8 @@ function isDefinitivePublishRejection(error: unknown): boolean {
  */
 export function setupMdsSideEffects(
   client: SideEffectHost,
-  options: SideEffectsOptions = {}
+  options: SideEffectsOptions = {},
+  onMarkersReady?: () => void,
 ): () => void {
   const { debug: _debug = false } = options
 
@@ -754,6 +755,7 @@ export function setupMdsSideEffects(
       considerConversations()
       considerRooms()
       retryLegacyMigrations()
+      onMarkersReady?.()
       logInfo('MDS: seeded read positions and enabled publishing')
     })()
   }

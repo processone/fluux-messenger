@@ -90,6 +90,7 @@ function harness(kind: Kind) {
   stores.room.getRoomCoverage.mockImplementation(jid => roomStore.getState().getRoomCoverage(jid))
   stores.chat.getConversationCoverage.mockImplementation(jid => chatStore.getState().getConversationCoverage(jid))
   stores.chat.saveDateLookupPage.mockImplementation((...args) => chatStore.getState().saveDateLookupPage(...args))
+  stores.chat.placeRemoteDisplayedRow = vi.fn(chatStore.getState().placeRemoteDisplayedRow)
   stores.chat.resolveReadContextBehindBoundary = vi.fn(chatStore.getState().resolveReadContextBehindBoundary)
   stores.chat.discardPurgedRemoteDisplayed?.mockImplementation((...args) => chatStore.getState().discardPurgedRemoteDisplayed(...args))
   const collectors = new Map<string, (stanza: Element) => void>()
@@ -158,6 +159,10 @@ function harness(kind: Kind) {
     },
     reconnect: () => { connection++ },
     failNextContextWrite: () => { stores.chat.saveDateLookupPage.mockResolvedValueOnce(false) },
+    loadContext(marker: string, nextPages: Page[], signal: AbortSignal, nextPage: () => Promise<boolean>) {
+      pages = [...nextPages]
+      return mam.loadConversationReadContext(id, marker, () => true, () => true, signal, { nextPage })
+    },
     async openAtArchiveMarker(marker: string, nextPages: Page[]) {
       pages = [...nextPages]
       chatStore.getState().setActiveConversation(null)
@@ -210,6 +215,25 @@ it('does not fetch context past an archived older marker when reopening at a usa
   await h.openAtArchiveMarker('archive-first', [])
   expect(h.sent).toHaveLength(3)
   expect(h.pointer()).toEqual(pointer)
+})
+
+it('lets a click fetch context after a healthy speculative page expires parked (FLM-1708)', async () => {
+  const h = harness('chat')
+  const controller = new AbortController()
+  let parked!: () => void
+  const firstPageSucceeded = new Promise<void>(resolve => { parked = resolve })
+  const speculation = h.loadContext('archive-first', [{ entries: [first] }, { entries: [{ ...receipt, at: 2500 }] }], controller.signal,
+    () => new Promise(resolve => {
+      controller.signal.addEventListener('abort', () => resolve(false), { once: true })
+      parked()
+    })).catch(() => undefined)
+  await firstPageSucceeded
+  controller.abort(new DOMException('Speculative archive deadline', 'TimeoutError'))
+  await speculation
+  await h.openAtArchiveMarker('archive-first', [{ entries: [latest], complete: true }])
+  const after = h.sent.map(iq => iq.getChild('query', NS)?.getChild('set', 'http://jabber.org/protocol/rsm')?.getChildText('after'))
+  expect(after.filter(Boolean)).toEqual(['archive-first', 'archive-first'])
+  expect(chatStore.getState().firstNewMessageMarkers.get(PEER)?.id).toBe(latest.id)
 })
 
 it('retires a verified wrong-chat marker without reprobing it on redelivery (FLM-1708)', async () => {
@@ -326,6 +350,23 @@ it('backs off after the opening deadline without declaring a delayed probe absen
     sendReply()
     vi.useRealTimers()
   }
+})
+
+it('preserves the known-gap landing after an inactive page cannot find an unread successor (FLM-1708)', async () => {
+  const h = harness('chat')
+  chatStore.getState().setActiveConversation(null)
+  const later = { id: 'later', at: 8000, body: 'I made it to the station.' }
+  await cache.saveMessages('chat', [h.row(later) as Message])
+  chatStore.setState({ conversationGaps: new Map([[PEER, [{ start: first.at, end: later.at }]]]) })
+  chatStore.getState().applyRemoteDisplayed(PEER, 'archive-first')
+  const result = await h.loadContext('archive-first', [{ entries: [first] }, { entries: [] }], new AbortController().signal,
+    async () => { throw new Error('An empty incomplete page has no continuation cursor') })
+  if (typeof result === 'function') await result(() => true)
+  expect(chatStore.getState().conversationMeta.get(PEER)?.pendingRemoteDisplayedStanzaId).toBe('archive-first')
+  await chatStore.getState().activateConversation(PEER)
+  const state = chatStore.getState()
+  expect(state.openingReadAnchor?.row.id).toBe(first.id)
+  expect(state.firstNewMessageMarkers.has(PEER)).toBe(false)
 })
 
 it('keeps the gap fallback when the archived marker is behind the held boundary (FLM-1708)', async () => {

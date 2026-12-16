@@ -16,6 +16,7 @@ type DemoWindow = Window & {
   __i18n: { changeLanguage(language: string): Promise<unknown> }
   __releaseHistoryRead?: () => void
   __historyOpening?: Promise<void>
+  __setPlatformForTesting(host: { shell: 'mobile'; os: 'ios' }): void
 }
 
 for (const kind of ['chat', 'room'] as const) {
@@ -75,9 +76,10 @@ test.use({
 })
 
 for (const kind of ['chat', 'room'] as const) {
-  for (const action of ['button', 'browser', 'finish', 'tab'] as const) {
+  for (const action of ['button', 'browser', 'finish', 'tab', ...(kind === 'chat' ? ['swipe'] as const : [])] as const) {
     test(`${kind}: slow cache read handles ${action}`, async ({ page }, testInfo) => {
       await bootDemo(page, '/demo.html?tutorial=false')
+      if (action === 'swipe') await page.evaluate(() => (window as unknown as DemoWindow).__setPlatformForTesting({ shell: 'mobile', os: 'ios' }))
       await page.locator(`[data-nav="${kind === 'chat' ? 'messages' : 'rooms'}"]`).click()
       const sidebar = page.getByTestId('sidebar-pane')
       await expect(sidebar).toBeVisible()
@@ -121,7 +123,34 @@ for (const kind of ['chat', 'room'] as const) {
       await expect(sidebar).toBeHidden()
       await page.screenshot({ path: testInfo.outputPath('history-loading.png') })
 
-      if (action === 'button') await main.getByRole('button', { name: 'Back', exact: true }).click()
+      if (action === 'button') {
+        const name = kind === 'chat' ? 'Back to conversations' : 'Back'
+        await main.getByRole('button', { name, exact: true }).click()
+      }
+      if (action === 'swipe') {
+        // FLM-1708: the reply can land after the reader starts dragging but before Back commits.
+        await expect.poll(() => main.evaluate(pane => pane.style.transform)).toBe('')
+        await main.evaluate(pane => {
+          for (const [type, x] of [['touchstart', 8], ['touchmove', 150]] as const) {
+            const event = new Event(type, { bubbles: true })
+            Object.defineProperty(event, 'touches', { value: [{ identifier: 1, clientX: x, clientY: 120 }] })
+            pane.dispatchEvent(event)
+          }
+        })
+        await expect.poll(() => main.evaluate(pane => pane.style.transform)).toContain('142px')
+        await page.evaluate(async () => {
+          const w = window as unknown as DemoWindow
+          w.__releaseHistoryRead?.()
+          await w.__historyOpening
+        })
+        await expect(main.locator('[data-conversation-thread]')).toBeAttached()
+        await main.evaluate(pane => {
+          const event = new Event('touchend', { bubbles: true })
+          Object.defineProperty(event, 'changedTouches', { value: [{ identifier: 1, clientX: 150, clientY: 120 }] })
+          pane.dispatchEvent(event)
+        })
+        await expect(main).toBeHidden()
+      }
       if (action === 'browser') await page.goBack()
       if (action === 'tab') {
         // The navigation rail shares the hidden sidebar on phones. A wider
@@ -131,7 +160,7 @@ for (const kind of ['chat', 'room'] as const) {
       }
       if (action !== 'finish') await expect(sidebar).toBeVisible()
 
-      await page.evaluate(async () => {
+      if (action !== 'swipe') await page.evaluate(async () => {
         const w = window as unknown as DemoWindow
         w.__releaseHistoryRead?.()
         await w.__historyOpening

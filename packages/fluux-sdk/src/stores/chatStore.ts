@@ -23,8 +23,8 @@ import {
   correctionReferences,
   type CorrectionReferences,
   chatArchiveConflict,
-  chatArchivePair,
   sameChatMessage,
+  sameMessageRow,
   isMessageRow,
   sharesChatRecoveryIdentity,
   identityFieldsEqual,
@@ -56,16 +56,12 @@ import { addPendingRetraction, applyPendingRetractions, removePendingRetraction,
 import { persistPendingRetractionTombstones, redactSavedChatTarget, resolveRetainedChatRetraction, retractChatMessageInStorage, retractUnresidentChatTarget } from './shared/retractionStorage'
 import { pointerRowRef, rowRefOfPointer } from './shared/readPointer'
 import {
-  foldPendingRemoteDisplayed,
-} from './shared/readMarkerSync'
-import {
   deserializeReadPointer,
   makeReadPointer,
   type ReadPointer,
 } from './shared/readPointer'
 import * as notifState from './shared/notificationState'
 import { isRenderableStoredMessage } from '../utils/messageRenderability'
-import { markerDebugLog } from '../utils/markerDebug'
 import { connectionStore } from './connectionStore'
 import { buildScopedStorageKey, captureStorageScope, getStorageScopeJid } from '../utils/storageScope'
 import { logUnreadRaises } from './shared/unreadLog'
@@ -86,7 +82,7 @@ import { archiveMoment, revivesArchivedConversation } from './shared/archiveRevi
 import { noteSavedCopyChanged } from './savedStore'
 import { timedActivation } from '../utils/measure'
 import { isDiagnosticObserved, publishDiagnostic, type ChatOpenStageDiagnostic } from '../diagnostics/channel'
-import { raceDeadline } from '../utils/deadline'
+import { settleOnAbort } from '../utils/deadline'
 
 const STORAGE_KEY_BASE = 'xmpp-chat-storage'
 const CHAT_STORAGE_UNAVAILABLE = Symbol('chat storage unavailable')
@@ -214,85 +210,66 @@ function conversationIdsByActivity(
 // Monotonic token so a slow cache read from a superseded activateConversation
 // call can't overwrite a newer activation when it finally resolves
 let activationToken = 0
+let openingChatAbort: AbortController | undefined
 
 type ChatOpenStage = ChatOpenStageDiagnostic['stage']
 type ReportChatOpenStage = (stage: ChatOpenStage) => void
 const chatOpenStageEvent = (event: ChatOpenStageDiagnostic) => event
 
 type ReadContextLoader = (conversationId: string, marker: string, isCurrent: () => boolean, deadline: AbortSignal) => Promise<void>
-const readContextLoaders = new Set<{ ownsConnection: () => boolean; load: ReadContextLoader }>()
+type ReserveReadContext = (...args: Parameters<ReadContextLoader>) => void
+const readContextLoaders = new Set<{ ownsConnection: () => boolean; load: ReadContextLoader; reserve?: ReserveReadContext }>()
+const readContextLoader = () => [...readContextLoaders].reverse().find(candidate => candidate.ownsConnection())
+const chatOwnsOpeningMarker = (id: string, marker: string) => {
+  const meta = chatStore.getState().conversationMeta.get(id)
+  return meta?.pendingRemoteDisplayedStanzaId === marker || meta?.displacedRemoteDisplayedStanzaId === marker
+}
 
-export function registerChatReadContextLoader(ownsConnection: () => boolean, load: ReadContextLoader): () => void {
-  const loader = { ownsConnection, load }
+export function registerChatReadContextLoader(ownsConnection: () => boolean, load: ReadContextLoader, reserve?: ReserveReadContext): () => void {
+  const loader = { ownsConnection, load, reserve }
   readContextLoaders.add(loader)
   return () => { readContextLoaders.delete(loader) }
 }
 
 async function hydrateSyncedChatReadContext(
-  id: string, startingRead: ConversationMetadata | undefined, activationCurrent: () => boolean,
-  reportStage?: ReportChatOpenStage,
+  id: string, current: () => boolean, deadline: AbortSignal, attempted: Set<string>, reportStage?: ReportChatOpenStage,
 ): Promise<void> {
-  const readMeta = () => chatStore.getState().conversationMeta.get(id)
-  const initial = startingRead?.pendingRemoteDisplayedStanzaId ? startingRead : readMeta()
-
-  const target = () => {
-    const meta = readMeta()
-    // Publication order does not order archive rows. Let the forward-only resolver
-    // decide where the pending marker falls, even if a different marker just resolved.
-    if (meta?.pendingRemoteDisplayedStanzaId) return meta.pendingRemoteDisplayedStanzaId
-    const pointer = meta?.readPointer
-    // A background exact-ID lookup can resolve the marker before its page is cached.
-    if (initial?.pendingRemoteDisplayedStanzaId && pointer !== initial.readPointer && pointer?.identity.state === 'addressable') {
-      return pointer.identity.archiveId
-    }
-  }
-  let waiting = true
-  let loadingMarker: string | undefined
-  const deadline = new AbortController()
-  const current = () => waiting && activationCurrent()
-  const hydrate = async () => {
-    const attempted = new Set<string>()
-    while (current()) {
-      const marker = target()
-      if (!marker) return
-      const meta = readMeta()
-      const pointer = meta?.readPointer?.identity
-      const cached = meta?.pendingRemoteDisplayedStanzaId === marker
-        ? await chatReadTracker.resolvePendingFromCache(id)
-        : pointer?.state === 'addressable' && await messageCache.getChatMessageByArchiveId(id, marker).then(row =>
-          !!row && (pointer.archiveBy
-            ? row.ownArchiveId === marker && row.ownArchiveBy === pointer.archiveBy
-            : !chatArchivePair(row) && row.id === pointer.messageId && row.stanzaId === marker))
-      if (!current()) return
-      if (target() !== marker) continue
-      // A restored marker can use the completed in-flight write, but may not fetch twice.
+  const target = () => chatStore.getState().conversationMeta.get(id)?.pendingRemoteDisplayedStanzaId
+  while (current() && !deadline.aborted) {
+    const marker = target()
+    if (!marker) return
+    const wait = new AbortController()
+    const abort = () => wait.abort(deadline.reason)
+    const ownsMarker = () => current() && chatOwnsOpeningMarker(id, marker)
+    const unsubscribe = chatStore.subscribe(() => { if (!ownsMarker()) wait.abort() })
+    deadline.addEventListener('abort', abort, { once: true })
+    let loadingArchive = false
+    try {
+      chatReadTracker.applyRemoteDisplayed(id, marker)
+      const cached = await settleOnAbort(chatReadTracker.resolvePendingFromCache(id), wait.signal)
+      if (!current() || deadline.aborted) return
+      if (marker !== target()) continue
       if (cached || attempted.has(marker)) return
-
-      const loader = [...readContextLoaders].reverse().find(candidate => candidate.ownsConnection())
+      const loader = readContextLoader()
       if (!loader) return
       attempted.add(marker)
-      // An earlier legacy alias can temporarily park the farther pending marker.
+      loadingArchive = true
       reportStage?.('archive-start')
-      loadingMarker = marker
-      try {
-        await loader.load(id, marker, () => current() &&
-          (target() === marker || readMeta()?.displacedRemoteDisplayedStanzaId === marker), deadline.signal)
-      } finally {
-        loadingMarker = undefined
+      await settleOnAbort(loader.load(id, marker, ownsMarker, wait.signal), wait.signal)
+      if (!wait.signal.aborted && ownsMarker()) {
+        if (target() === marker) await settleOnAbort(chatReadTracker.resolvePendingFromCache(id, { afterWrite: true }), wait.signal)
+        const displaced = chatStore.getState().conversationMeta.get(id)?.displacedRemoteDisplayedStanzaId
+        if (displaced) {
+          await settleOnAbort(chatReadTracker.stageDisplacedChatMarker(id, displaced,
+            () => !wait.signal.aborted && ownsMarker()), wait.signal)
+        }
       }
-      if (!current()) return
-      reportStage?.('archive-end')
-      if (target() === marker) await chatReadTracker.resolvePendingFromCache(id, { afterWrite: true })
+      if (target() === marker) return
+    } finally {
+      unsubscribe()
+      deadline.removeEventListener('abort', abort)
+      if (loadingArchive) reportStage?.('archive-end')
     }
-  }
-  try {
-    // One opening budget even if another device publishes while a request is in flight.
-    await raceDeadline(hydrate(), 5_000, () => {
-      if (current() && loadingMarker && target() === loadingMarker) deadline.abort()
-      waiting = false
-    })
-  } finally {
-    waiting = false
   }
 }
 
@@ -1046,8 +1023,8 @@ interface ChatState {
   /** XEP-0490: order the stashed marker against the message cache. Resolves, once applied, to whether the cache holds it. */
   resolvePendingRemoteDisplayedFromCache: (conversationId: string) => Promise<boolean>
   /** XEP-0490: order the stashed marker against its archived row, fetched by id. Stores nothing. */
-  placeRemoteDisplayedRow: (conversationId: string, stanzaId: string, row: Message) => Promise<void>
-  resolveReadContextBehindBoundary: (conversationId: string, marker: string, row: Message) => boolean
+  placeRemoteDisplayedRow: (conversationId: string, stanzaId: string, row: Message, isCurrent?: () => boolean) => Promise<void>
+  resolveReadContextBehindBoundary: (conversationId: string, marker: string, row: Message, apply?: boolean, isCurrent?: () => boolean) => Promise<boolean>
   /** Whether the coverage record's oldest message is still cached; drops a record whose bottom is gone. */
   verifyConversationCoverageBottom: (conversationId: string) => Promise<boolean>
   hasConversation: (id: string) => boolean
@@ -1327,6 +1304,8 @@ function deferBehindChatArrivals(conversationId: string, retry: () => void, disc
 }
 
 const chatEntityEpoch = new Map<string, number>()
+const isChatReadActive = (state: ChatState, id: string) => !state.activationPending && state.activeConversationId === id
+
 function chatReadView(state: ChatState, conversationId: string): ReadStateView | undefined {
   // `conversations` is a compat map rebuilt from the entity maps on commit, and
   // the persist middleware can restore it without `conversationMeta`: either
@@ -1340,7 +1319,7 @@ function chatReadView(state: ChatState, conversationId: string): ReadStateView |
     mentionsCount: 0,
     messages: state.messages.get(conversationId) ?? [],
     atLiveEdge: state.windowAtLiveEdge.get(conversationId) !== false,
-    isActive: state.activeConversationId === conversationId,
+    isActive: isChatReadActive(state, conversationId),
     divider: state.firstNewMessageMarkers.get(conversationId),
     lastMessage: meta?.lastMessage ?? conv?.lastMessage,
     pendingRemoteMarker: meta?.pendingRemoteDisplayedStanzaId ?? conv?.pendingRemoteDisplayedStanzaId,
@@ -1387,7 +1366,10 @@ export const chatReadTracker = createReadTracker('chat', {
       if (patch.divider !== undefined) {
         next.firstNewMessageMarkers = withDivider(state.firstNewMessageMarkers, conversationId, patch.divider)
       }
-      if (patch.becomesActive) next.activeConversationId = conversationId
+      if (patch.becomesActive) {
+        next.activeConversationId = conversationId
+        if (state.activationTarget === conversationId) next.activationPending = false
+      }
       return next
     }),
   },
@@ -2428,6 +2410,7 @@ function invalidateChatAccountWork(): void {
   chatMessageArrivals.clear()
   chatMetadataWaiters.clear()
   savedChatMetadataRevision = 0
+  openingChatAbort?.abort()
   chatCacheEpoch++
   chatEntityEpoch.clear()
   chatReadTracker.resetForAccountSwitch()
@@ -2476,6 +2459,12 @@ export const chatStore = createStore<ChatState>()(
       },
 
       setActiveConversation: (id, readContext) => {
+        if (id === null && get().activationPending) {
+          ++activationToken
+          openingChatAbort?.abort()
+          chatReadTracker.cancelChatOpening()
+          set({ activationPending: false, activationTarget: null })
+        }
         const prevId = get().activeConversationId
         // Skip if already the active conversation (prevents duplicate side effects).
         if (id === prevId) return
@@ -2494,120 +2483,83 @@ export const chatStore = createStore<ChatState>()(
       },
 
       activateConversation: timedActivation('roomOpen:chat', async (id) => {
+        if (id && get().activationPending && get().activationTarget === id) return
         const token = ++activationToken
+        openingChatAbort?.abort()
+        chatReadTracker.cancelChatOpening()
         const reportStage: ReportChatOpenStage | undefined = isDiagnosticObserved('chat-open-stage')
           ? stage => publishDiagnostic('chat-open-stage', chatOpenStageEvent, {
             kind: 'chat-open-stage', activation: token, stage,
           })
           : undefined
-        set({ activationTarget: id })
-        // Publish after the target is set so the UI can correlate the click without passing an ID through diagnostics.
+        if (id === null || id === get().activeConversationId) {
+          set({ activationTarget: id, activationPending: false })
+          reportStage?.('start')
+          reportStage?.('activate')
+          get().setActiveConversation(id)
+          return
+        }
+        const currentEntity = captureChatCacheRead(id)
+        const current = () => token === activationToken && currentEntity()
+        const deadline = new AbortController()
+        openingChatAbort = deadline
+        chatReadTracker.beginChatOpening(id)
+        set({ activationTarget: id, activationPending: true })
         reportStage?.('start')
-        let readContext: { anchor: MessageRowRef; through: number } | undefined
-        if (id) {
-          const currentEntity = captureChatCacheRead(id)
-          const activationCurrent = () => token === activationToken && currentEntity()
-          const activationCancelled = () => {
-            if (activationCurrent()) return false
-            if (token === activationToken && get().activationTarget === id) {
-              set({ activationPending: false, activationTarget: null })
-            }
-            reportStage?.('cancel')
-            return true
-          }
-          // Signal the hydration window so the UI can hold a neutral surface
-          // instead of flashing the empty state while the cache read is in flight.
-          const startingRead = get().conversationMeta.get(id)
-          set({ activationPending: true })
+        const pending = () => get().conversationMeta.get(id)?.pendingRemoteDisplayedStanzaId
+        // The wait budget belongs to selection, not to whichever marker or query serves it.
+        const timer = setTimeout(() => deadline.abort(new DOMException('Opening archive deadline', 'TimeoutError')), 5_000)
+        const startingMarker = pending()
+        if (startingMarker) readContextLoader()?.reserve?.(id, startingMarker,
+          () => current() && chatOwnsOpeningMarker(id, startingMarker), deadline.signal)
+        try {
           reportStage?.('cache-start')
           await get().loadMessagesFromCache(id, { limit: 100 })
           reportStage?.('cache-end')
-          // A newer activation started while the cache read was in flight: it owns
-          // the pending flag now, so bail without clearing it.
-          if (activationCancelled()) return
-          // XEP-0490: fold any pending remote read position into readPointer
-          // BEFORE setActiveConversation derives the new-message divider. The fresh
-          // session MDS seed runs before messages load, so the marker is stashed as
-          // pendingRemoteDisplayedStanzaId; resolve it now (forward-only, against the
-          // just-loaded messages) so the divider reflects reads synced from other
-          // devices instead of the stale local position. Applied only once per
-          // distinct RESOLVED marker this session — a fold that could not order
-          // the marker against the local pointer stays retryable, while a resolved
-          // one is never re-folded (that would reposition the divider on every
-          // return). Gate + retry policy live in shared/readMarkerSync.
-          const foldOnce = (stage: string) => {
-            const lastSeenBefore = get().conversationMeta.get(id)?.readPointer?.identity.messageId
-            const fold = foldPendingRemoteDisplayed(
-              chatReadTracker.mdsGate,
-              id,
-              () => get().conversationMeta.get(id)?.pendingRemoteDisplayedStanzaId,
-              (stanzaId) => chatReadTracker.applyRemoteDisplayed(id, stanzaId)
-            )
-            if (fold.attempted) {
-              markerDebugLog(`activation fold (XEP-0490 pending → divider, ${stage})`, {
-                conversationId: id,
-                pendingStanzaId: fold.pending,
-                lastSeenBefore,
-                lastSeenAfter: get().conversationMeta.get(id)?.readPointer?.identity.messageId,
-                resolved: fold.resolved,
-              })
-            } else if (fold.pending) {
-              markerDebugLog('activation fold SKIPPED (marker already resolved this session — PEP keeps it live)', {
-                conversationId: id,
-                pendingStanzaId: fold.pending,
-              })
+          if (!current()) return
+
+          const pointer = () => chatReadTracker.chatOpeningEvidence(id)?.pointer ?? get().conversationMeta.get(id)?.readPointer
+          let syncedOpening = !!pending()
+          const attempted = new Set<string>()
+          for (;;) {
+            if (pending()) {
+              syncedOpening = true
+              reportStage?.('context-start')
+              await hydrateSyncedChatReadContext(id, current, deadline.signal, attempted, reportStage)
+              reportStage?.('context-end')
             }
-          }
-          const syncedOpening = !!(startingRead?.pendingRemoteDisplayedStanzaId ??
-            get().conversationMeta.get(id)?.pendingRemoteDisplayedStanzaId)
-          foldOnce('latest slice')
+            if (!current()) return
 
-          if (syncedOpening) {
-            reportStage?.('context-start')
-            await hydrateSyncedChatReadContext(id, startingRead, activationCurrent, reportStage)
-            reportStage?.('context-end')
-            if (activationCancelled()) return
-          }
-
-          // Resume anchor: if the read pointer is deeper than the latest-100
-          // slice, reload the window AROUND it (IndexedDB only) so the entry
-          // scroll can anchor on the divider with the history the user already
-          // read sitting above it. The fold above ran first — it may have
-          // advanced the pointer to the synced position.
-          //
-          // `onActivate` can compare the first renderable incoming row against
-          // an off-slice pointer. Bringing the anchor into the window also
-          // gives a synced opening somewhere to land if a known gap prevents
-          // identifying the first unread row.
-          const pointerRow = rowRefOfPointer(get().conversationMeta.get(id)?.readPointer)
-          if (pointerRow) {
-            const loaded = get().messages.get(id) ?? []
-            if (findMessageRowIndex(loaded, pointerRow) === -1) {
+            const beforeAround = pending()
+            const boundary = pointer()
+            const anchor = rowRefOfPointer(boundary)
+            if (anchor && findMessageRowIndex(get().messages.get(id) ?? [], anchor) === -1) {
               reportStage?.('cache-start')
-              await get().loadMessagesAroundFromCache(id, pointerRow)
+              await get().loadMessagesAroundFromCache(id, anchor)
               reportStage?.('cache-end')
-              if (activationCancelled()) return
-              // Retry against the post-load slice: it may now contain both the
-              // local pointer and remote marker needed for archive-index ordering.
-              foldOnce('around slice')
+              if (!current()) return
+              const marker = pending()
+              if (marker) chatReadTracker.applyRemoteDisplayed(id, marker)
+              if ((marker !== beforeAround && !deadline.signal.aborted) ||
+                !sameMessageRow(rowRefOfPointer(pointer()), anchor)) continue
             }
+            const gap = syncedOpening && boundary && anchor && findMessageRowIndex(get().messages.get(id) ?? [], anchor) !== -1
+              ? getGapList(get().conversationGaps, id).find(gap => (gap.end ?? Infinity) > boundary.order.timestamp)
+              : undefined
+            reportStage?.('activate')
+            get().setActiveConversation(id, gap && anchor ? { anchor, through: gap.start } : undefined)
+            return
           }
-          if (syncedOpening) {
-            const state = get()
-            const pointer = state.conversationMeta.get(id)?.readPointer
-            const anchor = rowRefOfPointer(pointer)
-            if (pointer && anchor && findMessageRowIndex(state.messages.get(id) ?? [], anchor) !== -1) {
-              // A later cached row beyond a known hole cannot identify the first unread row.
-              const gap = getGapList(state.conversationGaps, id).find(gap => (gap.end ?? Infinity) > pointer.order.timestamp)
-              if (gap) readContext = { anchor, through: gap.start }
-            }
+        } finally {
+          clearTimeout(timer)
+          deadline.abort()
+          if (openingChatAbort === deadline) openingChatAbort = undefined
+          if (token === activationToken) {
+            chatReadTracker.cancelChatOpening()
+            if (get().activationPending) set({ activationPending: false, ...(current() ? {} : { activationTarget: null }) })
           }
+          if (!current()) reportStage?.('cancel')
         }
-        // Set active and clear pending atomically (same React commit) so the view
-        // swaps straight from loading surface to content with no empty-state frame.
-        reportStage?.('activate')
-        get().setActiveConversation(id, readContext)
-        set({ activationPending: false })
       }),
 
       addConversation: (conv) => {
@@ -2772,7 +2724,7 @@ export const chatStore = createStore<ChatState>()(
             msg.conversationId,
             msg,
             {
-              isActive: get().activeConversationId === msg.conversationId,
+              isActive: isChatReadActive(get(), msg.conversationId),
               windowVisible: connectionStore.getState().windowVisible,
             },
             { increment: !countedBefore, diagnosticKey: badgeMessageKey(incoming) },
@@ -2850,7 +2802,7 @@ export const chatStore = createStore<ChatState>()(
             const conv = state.conversations.get(msg.conversationId)
             const meta = state.conversationMeta.get(msg.conversationId)
             if (conv && meta) {
-              const isActive = state.activeConversationId === msg.conversationId
+              const isActive = isChatReadActive(state, msg.conversationId)
               const read = chatReadTracker.arrivalCounts(arrivalNote, msg, {
                 isActive,
                 windowVisible: connectionStore.getState().windowVisible,
@@ -2929,10 +2881,14 @@ export const chatStore = createStore<ChatState>()(
       },
 
       markAsRead: (conversationId) => {
+        const state = get()
+        if (state.activationPending && (state.activationTarget === conversationId || state.activeConversationId === conversationId)) return
         chatReadTracker.markAsRead(conversationId)
       },
 
       markReadToNewest: (conversationId) => {
+        const state = get()
+        if (state.activationPending && (state.activationTarget === conversationId || state.activeConversationId === conversationId)) return
         chatReadTracker.markReadToNewest(conversationId)
       },
 
@@ -2945,6 +2901,7 @@ export const chatStore = createStore<ChatState>()(
       },
 
       advanceReadPointer: (conversationId, row) => {
+        if (get().activationPending) return
         chatReadTracker.advance(conversationId, row)
       },
 
@@ -2961,13 +2918,14 @@ export const chatStore = createStore<ChatState>()(
       resolvePendingRemoteDisplayedFromCache: (conversationId) =>
         chatReadTracker.resolvePendingFromCache(conversationId),
 
-      placeRemoteDisplayedRow: async (conversationId, stanzaId, row) => {
+      placeRemoteDisplayedRow: async (conversationId, stanzaId, row, isCurrent = () => true) => {
         const stillCurrent = captureChatCacheRead(conversationId)
         const rows = await withFloorPointerRow(conversationId, row)
-        if (stillCurrent()) chatReadTracker.applyRemoteDisplayed(conversationId, stanzaId, rows, true)
+        if (stillCurrent() && isCurrent()) chatReadTracker.applyRemoteDisplayed(conversationId, stanzaId, rows, true)
       },
 
-      resolveReadContextBehindBoundary: (id, marker, row) => {
+      resolveReadContextBehindBoundary: async (id, marker, row, apply = true, isCurrent = () => true) => {
+        const currentEntity = captureChatCacheRead(id)
         const state = get()
         const meta = state.conversationMeta.get(id)
         const account = getStorageScopeJid()
@@ -2977,16 +2935,22 @@ export const chatStore = createStore<ChatState>()(
           pointer?.order.role !== 'exact' || pointer.identity.state !== 'addressable' || pointer.identity.archiveBy !== account) return false
         const boundary = pointer.identity.archiveId
         const timestamp = pointer.order.timestamp
+        const boundaryMessage = pointer.identity.messageId
         // Equal time only suffices when both the archive identity and the cache order agree.
         const samePosition = +row.timestamp === timestamp && marker === boundary &&
           pointer.order.tiebreak.kind === 'chat' && pointer.order.tiebreak.id === row.id
         if (!(+row.timestamp < timestamp || samePosition)) return false
-        if (!state.messages.get(id)?.some(message => message.ownArchiveBy === account &&
-          message.ownArchiveId === boundary && message.id === pointer.identity.messageId &&
-          +message.timestamp === timestamp && isRenderableStoredMessage(message))) return false
-        // An older marker is irrelevant only if the held boundary can already place this open.
-        if (getGapList(state.conversationGaps, id).some(gap => (gap.end ?? Infinity) > timestamp)) return false
-        chatReadTracker.applyRemoteDisplayed(id, marker, [row], true)
+        const matchesBoundary = (message: Message) => message.ownArchiveBy === account &&
+          message.ownArchiveId === boundary && message.id === boundaryMessage &&
+          +message.timestamp === timestamp && isRenderableStoredMessage(message)
+        const held = state.messages.get(id)?.find(matchesBoundary) ?? await messageCache.readChatMessageByArchiveId(id, boundary)
+        if (!isCurrent() || !currentEntity() || !held || !matchesBoundary(held)) return false
+        const latest = get()
+        const latestMeta = latest.conversationMeta.get(id)
+        if (latest.activeConversationId === id || latestMeta?.readPointer !== pointer || latestMeta.pendingRemoteDisplayedStanzaId !== marker) return false
+        // The boundary must be able to place this open, not just order its marker.
+        if (getGapList(latest.conversationGaps, id).some(gap => (gap.end ?? Infinity) > timestamp)) return false
+        if (apply) chatReadTracker.applyRemoteDisplayed(id, marker, [row], true)
         return true
       },
 
@@ -4178,6 +4142,7 @@ export const chatStore = createStore<ChatState>()(
       },
 
       reset: () => {
+        openingChatAbort?.abort()
         clearReconnectArchiveEdits()
         cancelPreviewLedgerWait()
         pendingPreviewDeliveries.clear()

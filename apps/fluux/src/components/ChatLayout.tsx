@@ -6,6 +6,7 @@ import { navDebugLog } from '@/utils/scrollDebug'
 import { shouldReplaceOnSelect } from '@/utils/navigationHistory'
 import { Sidebar, type SidebarView } from './Sidebar'
 import { ChatView } from './ChatView'
+import { ChatHeader } from './ChatHeader'
 import { RoomView } from './RoomView'
 import { ConfirmDialog } from './ConfirmDialog'
 import { canResumeDraftRequest, type DraftResumeTarget, type RegisterDraftResume } from '@/hooks/useDraftResumeTarget'
@@ -31,7 +32,7 @@ import { BrandMark } from './brand/BrandMark'
 import {
   // Vanilla stores for imperative .getState() access
   chatStore, roomStore, pinnedStore, consoleStore, adminStore, rosterStore, searchStore,
-  useRosterActions, useEvents, useBlocking, getBareJid, getLocalPart, getDomain,
+  useContactIdentities, useRosterActions, useEvents, useBlocking, getBareJid, getLocalPart, getDomain,
   useChatActions, useRoomActions, useXMPPContext, getStorageScopeJid,
   type Contact, type Conversation, type AdminCategory
 } from '@fluux/sdk'
@@ -179,6 +180,17 @@ function ViewLoadingFallback({ onBack }: { onBack?: () => void }) {
   )
 }
 
+function OpeningChatPane({ id, onBack }: { id: string; onBack: () => void }) {
+  const selected = useChatStore(state => state.conversationEntities.get(id))
+  const contact = useContactIdentities().get(id)
+  return (
+    <div className="h-full flex flex-col bg-fluux-chat" data-opening-chat={id}>
+      <ChatHeader name={selected?.name ?? contact?.name ?? getLocalPart(id)} type={selected?.type ?? 'chat'} jid={id} contact={contact} onBack={onBack} opening />
+      <HistoryLoadingStatus />
+    </div>
+  )
+}
+
 /**
  * Keep quick-switcher and shortcut-help subscriptions out of the layout body:
  * opening them must not re-render the sidebar column.
@@ -272,6 +284,7 @@ function ChatLayoutContent() {
   // the main pane would flash the empty-state hero on every content-tab switch.
   // Kept per store, never ORed: each flag only describes the tab that owns it
   // (see activationHoldsMainPane below).
+  const openingChatId = useChatStore((s) => s.activationPending ? s.activationTarget : null)
   const chatActivationPending = useChatStore((s) => s.activationPending)
   const roomActivationPending = useRoomStore((s) => s.activationPending)
   const searchPreviewResult = useSearchStore((s) => s.previewResult)
@@ -826,7 +839,8 @@ function ChatLayoutContent() {
   // priority over the active room/conversation) so Escape doesn't mark a
   // backgrounded conversation read while Settings or a stranger-request preview
   // is what's actually displayed.
-  const isConversationViewDisplayed = sidebarView !== 'settings' && !previewJid
+  const isConversationViewDisplayed = sidebarView !== 'settings' && !previewJid &&
+    !(sidebarView === 'messages' && chatActivationPending)
   // Alt+P pins or unpins the conversation on screen: the room, else the chat, when a conversation view is displayed.
   const appBarShown = useAppBarShown()
   const togglePinOfDisplayedConversation = () => {
@@ -954,7 +968,7 @@ function ChatLayoutContent() {
   const mainViewBack = sidebarView === 'settings' ? handleSettingsBack
     : previewJid ? () => setPreviewJid(null)
     : activeRoomJid ? handleRoomBack
-    : activeConversationId ? handleChatBack
+    : (activeConversationId || openingChatId) ? handleChatBack
     : selectedContact ? handleContactBack
     : sidebarView === 'admin' ? handleAdminBack
     : searchPreviewResult ? () => searchStore.getState().setPreviewResult(null)
@@ -975,16 +989,22 @@ function ChatLayoutContent() {
 
   const mainPane = useIosPaneNavigation(
     mobileMainRef,
-    (sidebarView === 'messages' && !!activeConversationId) ||
+    (sidebarView === 'messages' && !!(activeConversationId || openingChatId)) ||
       (sidebarView === 'rooms' && !!activeRoomJid && !showRoomOccupants) ||
       (settingsHasContent && !mobileEncryptionMethod),
     sidebarView === 'settings' ? handleSettingsBack : sidebarView === 'rooms' ? handleRoomBack : handleChatBack,
-    sidebarView === 'settings' ? settingsCategory : activeRoomJid || activeConversationId,
+    sidebarView === 'settings' ? settingsCategory : sidebarView === 'messages' ? openingChatId ?? activeConversationId : activeRoomJid || activeConversationId,
     {
       shown: hasActiveContent,
       animated: (sidebarView === 'messages' && (!!activeConversationId || chatActivationPending)) ||
         (sidebarView === 'rooms' && (!!activeRoomJid || roomActivationPending)) ||
         settingsHasContent,
+    },
+    () => {
+      // A pending chat can change its pane during an exit animation.
+      if (sidebarView !== 'messages' || previewJid || !chatStore.getState().activationPending) return false
+      handleChatBack()
+      return true
     },
   )
   const previewBack = mainPane.preview
@@ -1324,6 +1344,8 @@ function ChatLayoutContent() {
                 onBack={() => setPreviewJid(null)}
               />
             </Suspense>
+          ) : sidebarView === 'messages' && openingChatId ? (
+            <OpeningChatPane id={openingChatId} onBack={() => mainPane.back(handleChatBack)} />
           ) : activeRoomJid ? (
             <RoomView
               onRegisterDraftResume={registerDraftResume}
