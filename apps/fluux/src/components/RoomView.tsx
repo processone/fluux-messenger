@@ -717,6 +717,18 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
   )
 }
 
+// Built on first read, since only a reply row needs it. The variable is reassigned outside
+// the component because React Compiler refuses to compile a component that reassigns one.
+function createLazyMessageLookup(messages: RoomMessage[]): { get: (id: string) => RoomMessage | undefined } {
+  let lookup: ReturnType<typeof createMessageLookup<RoomMessage>> | undefined
+  return {
+    get: (id) => {
+      lookup ??= createMessageLookup(messages)
+      return lookup.get(id)
+    },
+  }
+}
+
 export const RoomMessageList = memo(function RoomMessageList({
   messages,
   identityMessages = messages,
@@ -880,10 +892,7 @@ export const RoomMessageList = memo(function RoomMessageList({
   // Resolve reply identities once per resident message window. The lookup
   // includes stanza/origin aliases, matching reply resolution elsewhere.
   // Only a reply row reads it, so a window without one never pays for indexing every held message.
-  const messagesById = useMemo(() => {
-    let lookup: ReturnType<typeof createMessageLookup<RoomMessage>> | undefined
-    return { get: (id: string) => (lookup ??= createMessageLookup(messages)).get(id) }
-  }, [messages])
+  const messagesById = useMemo(() => createLazyMessageLookup(messages), [messages])
 
   const [previousMentionColors, setPreviousMentionColors] = useState<ReadonlyMap<string, string>>()
   const identityKey = JSON.stringify([getStorageScopeJid(), room.jid])
