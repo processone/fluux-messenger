@@ -324,12 +324,27 @@ export function useTanstackMessageVirtualizer({
     if (activity.active) reportMotion(instance, top, false)
     else offsetCbRef.current?.(top, false)
   }, [reportMotion])
+  // TanStack notifies on a change of isScrolling even when the visible range
+  // stays put. The list doesn't render that flag, but TanStack must still see
+  // every offset for direction, inertia and write reconciliation.
+  const motionRangeRef = useRef<Virtualizer<HTMLElement, Element>['range']>(null)
   const observeOffset = useCallback(
     (instance: Virtualizer<HTMLElement, Element>, cb: (offset: number, isScrolling: boolean) => void) => {
-      offsetCbRef.current = cb
+      const report = (offset: number, scrolling: boolean) => {
+        const previous = motionRangeRef.current
+        // A held iOS correction can shift every row without changing the range.
+        motionRangeRef.current = instance.isScrolling !== scrolling && !heldOffset(instance)
+          ? instance.range : null
+        try {
+          cb(offset, scrolling)
+        } finally {
+          motionRangeRef.current = previous
+        }
+      }
+      offsetCbRef.current = report
       const activity: ScrollActivity = { active: false }
       scrollActivityRef.current = activity
-      const cleanup = observeElementOffsetWithRaf(instance, cb, activity)
+      const cleanup = observeElementOffsetWithRaf(instance, report, activity)
       return () => {
         offsetCbRef.current = null
         cleanup?.()
@@ -539,6 +554,12 @@ export function useTanstackMessageVirtualizer({
   // Flush once after the whole resize batch, not during its interim scroll reports or refs.
   const onChange = virtualizer.options.onChange
   if (onChange) virtualizer.options.onChange = (instance, sync) => {
+    const before = motionRangeRef.current
+    // A synchronous React commit can itself measure rows. Only the offset
+    // notification is eligible to skip, never a nested measurement or resize.
+    motionRangeRef.current = null
+    if (before && !resizeGrowthPendingRef.current && !heldOffset(instance)
+      && before.startIndex === instance.range?.startIndex && before.endIndex === instance.range.endIndex) return
     const flushGrowth = resizeGrowthPendingRef.current && !committingRef.current && !isMeasuringResizeBatch(instance)
     if (flushGrowth) resizeGrowthPendingRef.current = false
     onChange(instance, sync || flushGrowth)

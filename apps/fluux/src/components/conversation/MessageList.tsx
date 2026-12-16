@@ -138,6 +138,31 @@ const MessageRowContent = memo(function MessageRowContent<T extends BaseMessage>
   )
 }) as <T extends BaseMessage>(props: MessageRowContentProps<T>) => ReactNode
 
+interface VirtualRowProps<T extends BaseMessage> {
+  item: RenderItem<T>
+  index: number
+  start: number
+  measureElement: (element: Element | null) => void
+  renderItem: (item: RenderItem<T>) => ReactNode
+}
+
+// The virtualizer returns fresh window entries on each read. Compare the item's
+// identity and actual placement instead, keeping the measurement ref on the same DOM node.
+const VirtualRow = memo(function VirtualRow<T extends BaseMessage>({
+  item, index, start, measureElement, renderItem,
+}: VirtualRowProps<T>) {
+  return (
+    <div
+      data-index={index}
+      ref={measureElement}
+      // Scroll anchoring and jumps rely on offsetTop, so position with top rather than a transform.
+      style={{ position: 'absolute', top: start, left: 0, width: '100%' }}
+    >
+      {renderItem(item)}
+    </div>
+  )
+}) as <T extends BaseMessage>(props: VirtualRowProps<T>) => ReactNode
+
 export function MessageList<T extends BaseMessage>({
   conversationId,
   timeline,
@@ -791,8 +816,8 @@ export function MessageList<T extends BaseMessage>({
       enabled: !staticMode,
     })
 
-  const rowClass = (id: string) =>
-    copySelectedIds.has(id) ? 'message-row copy-selected' : 'message-row'
+  const rowClass = useCallback((id: string) =>
+    copySelectedIds.has(id) ? 'message-row copy-selected' : 'message-row', [copySelectedIds])
 
   // --------------------------------------------------------------------------
   // RENDER: Message list (always render scroll container to preserve position)
@@ -803,10 +828,59 @@ export function MessageList<T extends BaseMessage>({
   // Detect Mac for keyboard shortcut display
   const isMac = typeof navigator !== 'undefined' && navigator.platform.toUpperCase().indexOf('MAC') >= 0
 
-  // renderItem: render one flattened item by kind (virtualized path). Faithful to the
-  // legacy JSX so the only difference is windowing. NOT memoized — closes over the
-  // current handlers/props.
-  const renderItem = (item: RenderItem<T>): ReactNode => {
+  // Sliding window: when the window is slid up (not at the live edge) the FAB becomes "jump to
+  // latest" — recenter the resident window to the newest slice, then scroll to the bottom. Shown
+  // whenever the window is slid up (newer content exists off-screen), not only past the FAB threshold.
+  const windowSlidUp = windowAtLiveEdge === false
+  const fabVisible = latestJumpVisible(showScrollToBottom, windowSlidUp, interactionMenuOpen)
+  // The FAB badge is the ONE canonical count (never a resident-array or
+  // below-viewport recount) — scrolling is navigation, not read state. Visibility (fabVisible,
+  // above) is purely viewport-driven and independent of this; a fully-read conversation the reader
+  // has scrolled up in shows a visible FAB with NO badge.
+  const canonicalUnreadCount = unreadCount ?? 0
+  // The divider's and pill's PRESENCE is governed solely by firstNewRowId; the count only supplies
+  // their LABEL, and it is the rows under the divider rather than the FAB's unread remainder: the
+  // divider stays put while reading lowers the canonical count. Gating existence on the count
+  // would hide a divider the store already positioned while an async recount settles. `undefined`
+  // falls back to the marker's generic "New messages" label instead of "0 new messages".
+  const dividerSourceCount = firstNewMessageCount ?? canonicalUnreadCount
+  const dividerCount = dividerSourceCount > 0 ? dividerSourceCount : undefined
+  // The history button gets a fresh handler each render. Keep it and other
+  // non-message content out of the renderer shared by all visible messages.
+  const renderMessageItem = useCallback((item: RenderItem<T>): ReactNode => {
+    if (item.kind !== 'message') return null
+    const msg = item.message
+    const rowId = messageRowId(msg) ?? msg.id
+    return (
+      <div
+        className={rowClass(rowId)}
+        data-message-id={msg.id}
+        data-message-row-id={rowId}
+        data-message-row-key={rowKeys.get(msg)}
+        data-message-from={msg.from}
+        data-message-received-at={messageRowReceipt(msg)}
+        data-message-row-alias={msg.localRowRef && messageRowId(msg.localRowRef)}
+        data-stanza-id={msg.stanzaId}
+        data-origin-id={msg.originId}
+        // Bulk-copy selection lives on the outer row and frames quote/reply cards.
+        data-msg-selected={copySelectedIds.has(rowId) ? '' : undefined}
+        style={msg.id === lastSentMessageId ? { animation: 'message-send var(--fluux-duration-slow) var(--fluux-ease-standard)' } : undefined}
+      >
+        {gapMarkers.has(msg) && onCatchUpHistory && (
+          <HistoryGapMarker onLoadMore={() => onCatchUpHistory(gapMarkers.get(msg)!)} isLoading={isCatchingUp ?? false} />
+        )}
+        {item.isFirstNew && (
+          <NewMessageMarker count={dividerCount} provisional={firstNewMessageIsProvisional} labelRef={unreadDividerLabelRef} />
+        )}
+        <MessageRowContent message={msg} index={item.indexInGroup} groupMessages={item.groupMessages} nextInGroup={item.groupMessages[item.indexInGroup + 1]} showNewMarker={item.isFirstNew} renderMessage={renderMessage} onMediaLoad={handleMediaLoad} />
+      </div>
+    )
+  }, [
+    rowClass, copySelectedIds, rowKeys, lastSentMessageId, gapMarkers, onCatchUpHistory,
+    isCatchingUp, dividerCount, firstNewMessageIsProvisional, renderMessage, handleMediaLoad,
+  ])
+
+  const renderOtherItem = (item: RenderItem<T>): ReactNode => {
     switch (item.kind) {
       case 'header':
         return isHistoryComplete ? (
@@ -840,34 +914,6 @@ export function MessageList<T extends BaseMessage>({
             <DateSeparator date={item.date} onSelect={onJumpToDate} />
           </div>
         )
-      case 'message': {
-        const msg = item.message
-        const rowId = messageRowId(msg) ?? msg.id
-        return (
-          <div
-            className={rowClass(rowId)}
-            data-message-id={msg.id}
-            data-message-row-id={rowId}
-            data-message-row-key={rowKeys.get(msg)}
-            data-message-from={msg.from}
-            data-message-received-at={messageRowReceipt(msg)}
-            data-message-row-alias={msg.localRowRef && messageRowId(msg.localRowRef)}
-            data-stanza-id={msg.stanzaId}
-            data-origin-id={msg.originId}
-            // Bulk-copy selection lives on the outer row and frames quote/reply cards.
-            data-msg-selected={copySelectedIds.has(rowId) ? '' : undefined}
-            style={msg.id === lastSentMessageId ? { animation: 'message-send var(--fluux-duration-slow) var(--fluux-ease-standard)' } : undefined}
-          >
-            {gapMarkers.has(msg) && onCatchUpHistory && (
-              <HistoryGapMarker onLoadMore={() => onCatchUpHistory(gapMarkers.get(msg)!)} isLoading={isCatchingUp ?? false} />
-            )}
-            {item.isFirstNew && (
-              <NewMessageMarker count={dividerCount} provisional={firstNewMessageIsProvisional} labelRef={unreadDividerLabelRef} />
-            )}
-            <MessageRowContent message={msg} index={item.indexInGroup} groupMessages={item.groupMessages} nextInGroup={item.groupMessages[item.indexInGroup + 1]} showNewMarker={item.isFirstNew} renderMessage={renderMessage} onMediaLoad={handleMediaLoad} />
-          </div>
-        )
-      }
       case 'footer':
         // Typing indicator is NOT rendered here — it lives in a band BELOW the scrollport (see the
         // typing band after the scroller). Breathing room only; it stays a fixed pb-2 whether or not
@@ -882,23 +928,6 @@ export function MessageList<T extends BaseMessage>({
     }
   }
 
-  // Sliding window: when the window is slid up (not at the live edge) the FAB becomes "jump to
-  // latest" — recenter the resident window to the newest slice, then scroll to the bottom. Shown
-  // whenever the window is slid up (newer content exists off-screen), not only past the FAB threshold.
-  const windowSlidUp = windowAtLiveEdge === false
-  const fabVisible = latestJumpVisible(showScrollToBottom, windowSlidUp, interactionMenuOpen)
-  // The FAB badge is the ONE canonical count (never a resident-array or
-  // below-viewport recount) — scrolling is navigation, not read state. Visibility (fabVisible,
-  // above) is purely viewport-driven and independent of this; a fully-read conversation the reader
-  // has scrolled up in shows a visible FAB with NO badge.
-  const canonicalUnreadCount = unreadCount ?? 0
-  // The divider's and pill's PRESENCE is governed solely by firstNewRowId; the count only supplies
-  // their LABEL, and it is the rows under the divider rather than the FAB's unread remainder: the
-  // divider stays put while reading lowers the canonical count. Gating existence on the count
-  // would hide a divider the store already positioned while an async recount settles. `undefined`
-  // falls back to the marker's generic "New messages" label instead of "0 new messages".
-  const dividerSourceCount = firstNewMessageCount ?? canonicalUnreadCount
-  const dividerCount = dividerSourceCount > 0 ? dividerSourceCount : undefined
   // Track whether the FAB has ever been shown in this mount so the exit animation (whose first
   // keyframe is fully-visible) never runs on a fresh open-at-bottom, which would flash the FAB.
   // MessageList is remounted per conversation via `key`, so this state resets on every open.
@@ -969,16 +998,14 @@ export function MessageList<T extends BaseMessage>({
           commitLayout={commitVirtualizerLayout}
         >
           {virtualizer.getVirtualItems().map((v) => (
-            <div
+            <VirtualRow
               key={virtualItems[v.index].key}
-              data-index={v.index}
-              ref={virtualizer.measureElement}
-              // `top` (not transform) so each row's offsetTop reflects its real position —
-              // the scroll hook's offset math (anchor/jump/restore) depends on offsetTop.
-              style={{ position: 'absolute', top: v.start, left: 0, width: '100%' }}
-            >
-              {renderItem(virtualItems[v.index])}
-            </div>
+              item={virtualItems[v.index]}
+              index={v.index}
+              start={v.start}
+              measureElement={virtualizer.measureElement}
+              renderItem={virtualItems[v.index].kind === 'message' ? renderMessageItem : renderOtherItem}
+            />
           ))}
         </VirtualizerSpacer>
         ) : (

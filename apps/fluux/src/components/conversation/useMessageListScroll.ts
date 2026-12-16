@@ -35,7 +35,7 @@ import {
   planScrollEvent,
   planDirectionalInput,
 } from './scrollEventDecisions'
-import { findBottomAnchor, readViewportGeometry } from './bottomAnchor'
+import { findBottomAnchor, readViewport, readViewportGeometry } from './bottomAnchor'
 import { createPinLoopClaim, type PinLoopClaim } from './pinLoopClaim'
 import { decideRowGrowth } from './rowGrowthDecision'
 import { decideMdsSettle } from './mdsSettleDecision'
@@ -663,7 +663,7 @@ export function useMessageListScroll({
     const session = engine.session
     if (!scroller || !session) return null
     const previous = session.snapshotFor(id)?.geometry
-    const geometry = readViewportGeometry(scroller, session.observedRowIdFor(id))
+    const { geometry, bottomAnchor } = readViewport(scroller, session.observedRowIdFor(id))
     const ownsFling = !input && navigationOwnsFling(id)
     const movement = session.observeGeometry(id, geometry, {
       now: Date.now(),
@@ -679,7 +679,7 @@ export function useMessageListScroll({
       navigationOwnsFling: ownsFling,
     })
     if (movement?.userDelta) {
-      session.recordViewport(id, geometry, findBottomAnchor(scroller))
+      session.recordViewport(id, geometry, bottomAnchor)
       if (!resetInput) observeUserMovement(id, movement.userDelta, scroller)
     }
     rebaseViewportAfterResize(id, scroller, previous, geometry, movement?.userDelta ?? 0)
@@ -846,9 +846,9 @@ export function useMessageListScroll({
           const session = engine.session
           const request = positioningControllerRef.current?.snapshot().active?.request
           const navigation = request?.conversationId === id && request.source.kind === 'user-navigation'
-          const geometry = readViewportGeometry(scroller, navigation ? undefined : session?.observedRowIdFor(id))
+          const { geometry, bottomAnchor } = readViewport(scroller, navigation ? undefined : session?.observedRowIdFor(id))
           session?.recordProgrammaticWrite(id, at, geometry)
-          if (navigation) session?.recordViewport(id, geometry, findBottomAnchor(scroller))
+          if (navigation) session?.recordViewport(id, geometry, bottomAnchor)
         }
       },
       refreshScrollToBottomFab,
@@ -1627,7 +1627,8 @@ export function useMessageListScroll({
     observeDirectionalHistoryScroll()
 
     const el = e.currentTarget
-    const { scrollTop, scrollHeight, clientHeight } = el
+    const { geometry, bottomAnchor } = readViewport(el, engine.session.observedRowIdFor(conversationId))
+    const { top: scrollTop, height: scrollHeight, client: clientHeight } = geometry
     noteScrolled(scrollTop, e.timeStamp)
     const distFromBottom = scrollHeight - scrollTop - clientHeight
     const now = Date.now()
@@ -1639,10 +1640,8 @@ export function useMessageListScroll({
     // Capture the bottom-most-visible anchor on every scroll event so it reflects
     // the latest position — at switch time the DOM is already
     // the new conversation, so this must be captured live during scroll.
-    const bottomAnchor = findBottomAnchor(el)
     rememberReadingWidthAnchor(conversationId, el, bottomAnchor)
     const previousGeometry = engine.session.snapshotFor(conversationId)?.geometry
-    const geometry = readViewportGeometry(el, engine.session.observedRowIdFor(conversationId))
     const ownsFling = navigationOwnsFling(conversationId)
     const viewportObservation = engine.session.observeScroll({
       conversationId,

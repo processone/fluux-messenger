@@ -3,8 +3,10 @@ import { describe, it, expect, vi } from 'vitest'
 import { render } from '@testing-library/react'
 import type { Room, RoomMessage, RoomOccupant } from '@fluux/sdk'
 import { auroraSenderColor } from '@/utils/senderColor'
+import { renderStyledMessage } from '@/utils/messageStyles'
 import { RoomMessageList } from './RoomView'
 
+vi.mock('@/utils/messageStyles', { spy: true })
 vi.mock('@/utils/featureFlags', () => ({ isFeatureEnabled: () => false }))
 
 const props = {
@@ -54,6 +56,20 @@ const expectColor = (container: HTMLElement, color: string) => {
 }
 
 describe('room mention colors across memo boundaries', () => {
+  it('does not render a plain message again when a new nickname appears', () => {
+    const r = room()
+    const messages = [message(r, { body: 'Just a message' }), message(r, { id: 'prefix', body: 'bob: hello' })]
+    const view = render(<RoomMessageList {...props} room={r} messages={messages} isDarkMode />)
+    const renderedBodies = () => vi.mocked(renderStyledMessage).mock.calls.map(([body]) => body)
+    expect(renderedBodies()).toContain('Just a message')
+    vi.mocked(renderStyledMessage).mockClear()
+
+    const joined = { ...r, occupants: new Map([['Bob', occupant('Bob', 'oid-bob')]]) }
+    view.rerender(<RoomMessageList {...props} room={joined} messages={messages} isDarkMode />)
+    expect(renderedBodies()).toContain('bob: hello')
+    expect(renderedBodies()).not.toContain('Just a message')
+  })
+
   it.each([
     { body: 'Hello @Bob', isDarkMode: true },
     { body: 'Hello @bob', isDarkMode: false },
