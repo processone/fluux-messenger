@@ -1,5 +1,6 @@
 import { recordBadgeDiagnostic } from '@/utils/badgeDiagnostics'
 import { useEffect, useRef } from 'react'
+import { invoke } from '@tauri-apps/api/core'
 import { useEvents, computeBadgeCount, chatStore, roomStore } from '@fluux/sdk'
 import { useChatStore, useRoomStore } from '@fluux/sdk/react'
 import { notificationDebug } from '@/utils/notificationDebug'
@@ -22,6 +23,17 @@ async function setTauriBadge(count: number, requestId: string): Promise<void> {
     recordBadgeDiagnostic({ phase: 'badge-result', status: 'failed', count, requestId, badgeTarget: 'desktop-native' })
     // Badge API may not be available on all platforms
   }
+}
+
+let windowsTrayWrite = Promise.resolve()
+
+function setWindowsTrayUnread(unread: boolean): void {
+  // Wait for the previous invoke: Windows IPC can deliver independent writes out of order.
+  windowsTrayWrite = windowsTrayWrite
+    .then(() => invoke<void>('set_tray_unread', { unread }))
+    .catch((error: unknown) => {
+      console.warn('Could not update the Windows tray icon', error)
+    })
 }
 
 let badgeRequestSequence = 0
@@ -109,7 +121,7 @@ class FaviconBadge {
 
 /**
  * Hook to manage notification badges for unread messages and inbox events.
- * - In Tauri: Sets the dock/taskbar badge count
+ * - In Tauri: Sets the dock/taskbar badge count and the Windows tray unread mark
  * - On iOS: Sets the app icon badge through the push plugin and keeps the
  *   widget's unread list current
  * - In Browser: Updates the favicon with a notification indicator
@@ -130,6 +142,21 @@ export function useNotificationBadge(): void {
     }
     return count
   })
+
+  const totalCount = computeBadgeCount({
+    conversationsUnreadCount,
+    roomsWithUnreadCount,
+    eventsPendingCount,
+  })
+  const hasUnread = totalCount > 0
+  const { shell, os } = platform()
+
+  // The same cleanup covers the last read and leaving the signed-in layout.
+  useEffect(() => {
+    if (shell !== 'desktop' || os !== 'windows' || !hasUnread) return
+    setWindowsTrayUnread(true)
+    return () => setWindowsTrayUnread(false)
+  }, [shell, os, hasUnread])
 
   const faviconBadgeRef = useRef<FaviconBadge | null>(null)
 
@@ -154,12 +181,6 @@ export function useNotificationBadge(): void {
 
   // Update badge when any unread count changes
   useEffect(() => {
-    const totalCount = computeBadgeCount({
-      conversationsUnreadCount,
-      roomsWithUnreadCount,
-      eventsPendingCount,
-    })
-
     notificationDebug.dockBadge({
       count: totalCount,
       reason: 'badge-update',
@@ -191,5 +212,5 @@ export function useNotificationBadge(): void {
       // Installed-PWA icon badge (Badging API): exact count while the app runs.
       void setWebAppBadge(totalCount)
     }
-  }, [conversationsUnreadCount, eventsPendingCount, roomsWithUnreadCount])
+  }, [totalCount, conversationsUnreadCount, eventsPendingCount, roomsWithUnreadCount])
 }
