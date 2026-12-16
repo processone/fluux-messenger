@@ -57,6 +57,7 @@ import {
   driveSavedPosition,
   finishExplicitTarget,
   installAnchorRun,
+  reassertLiveEdgeEntry,
   reassertUnreadMarker,
   reconcileDirectional,
   refreshLiveEdge,
@@ -1156,6 +1157,33 @@ export class PositioningController {
         this.cancelExecutionsIfSuperseded()
       },
     })
+  }
+
+  /** A spacer commit may move the bottom before the next scheduled frame.
+   * Only the request that owned the layout before and after the commit can correct it.
+   * Read geometry lazily so scrolling through history adds no forced layout. */
+  reconcileAfterLayout({ request, following, distanceFromBottom, onRelease }: {
+    request: PositionRequest
+    following: boolean
+    distanceFromBottom: () => number
+    onRelease: () => void
+  }): void {
+    const active = this.model.active
+    if (active?.request !== request || active.phase.kind === 'paused-user-input') return
+    const { conversationId, source } = request
+    if (source.kind === 'ambient-live-edge' && source.reason === 'interaction-release') {
+      if (distanceFromBottom() > 1) onRelease()
+      return
+    }
+    if (source.kind !== 'entry' || this.isInputHeld(conversationId)) return
+    if (source.reason === 'unread-marker') {
+      // Preserve the divider as the target even when it initially landed at the bottom.
+      const marker = this.runner.currentRun('unread-marker', conversationId)
+      if (marker?.resolvedAtLiveEdge && distanceFromBottom() > 1) this.reassertUnreadMarker(conversationId)
+    } else if (request.desired.kind === 'live-edge' && following) {
+      const run = this.runner.currentRun('live-edge', conversationId)
+      if (run?.loop && run.lease && distanceFromBottom() > 1) reassertLiveEdgeEntry(this.runner, run)
+    }
   }
 
   reassertUnreadMarker(conversationId: string): void {

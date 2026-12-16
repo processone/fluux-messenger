@@ -146,6 +146,7 @@ export function startLiveEdgeRun(
 export function restartLiveEdge(r: Runner, run: LiveEdgeRun, executor: LiveEdgeExecutor): void {
   r.finishLoop(run)
   run.abortController?.abort()
+  run.lease = null
   completeLiveEdge(r, run, 'restarted')
   run.executor = executor
   run.operation += 1
@@ -195,6 +196,10 @@ function startLiveEdgeLoop(r: Runner, run: LiveEdgeRun): void {
   run.completed = false
   const lease = r.beginOperation(run)
 
+  // Only the original entry operation may correct spacer changes before paint.
+  // Later content updates reuse the request but restart with their own operation.
+  if (run.request.source.kind === 'entry' && lease.operation === 1) run.lease = lease
+
   // Preserve the immediate write used by entry, FAB, outgoing send, and layout stimuli. Only
   // virtualized measurement settling moves to scheduled controller frames.
   const initial = r.position<LiveEdgeFrameResult>(run, 'live-edge-frame', lease, { kind: 'unavailable' })
@@ -212,6 +217,14 @@ function startLiveEdgeLoop(r: Runner, run: LiveEdgeRun): void {
   }
   if (!r.adopt(run, lease)) return
   r.schedule(run, lease)
+}
+
+/** Use the entry write already in flight. Its scheduled frame still owns convergence. */
+export function reassertLiveEdgeEntry(r: Runner, run: LiveEdgeRun): void {
+  const lease = run.lease
+  if (!lease?.isCurrent()) return
+  const result = r.position<LiveEdgeFrameResult>(run, 'live-edge-frame', lease, { kind: 'unavailable' })
+  if (lease.isCurrent() && result.kind === 'positioned' && result.wrote) run.stableFrames = 0
 }
 
 function liveEdgeFrame(r: Runner, run: LiveEdgeRun, lease: Lease): void {

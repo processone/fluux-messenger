@@ -156,7 +156,7 @@ describe('MessageList height cache width tag', () => {
   // its first call, before building its measurement cache. Use the same measured
   // Chromium row fixture and real persisted cache as the width-tag checks above.
   it('supplies persisted row heights on the first adapter call when reopening', () => {
-    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(INCOMING_ROW_PX)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, INCOMING_ROW_PX))
     const view = render(list())
     const incoming = itemIndices(false).slice(0, 19)
     const key = adapter.items[incoming[0]].key
@@ -191,7 +191,7 @@ describe('MessageList height cache width tag', () => {
   })
 
   it('persists a window of own replies under the real width bucket when the list unmounts', () => {
-    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(OWN_ROW_PX)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, OWN_ROW_PX))
     const view = render(list())
     const scale = useSettingsStore.getState().fontSize
     const incoming = itemIndices(false).slice(0, 19)

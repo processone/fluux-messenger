@@ -661,6 +661,16 @@ describe('ImageAttachment onMediaLoad notify gating', () => {
     useCachedMediaUrlSpy.mockReturnValue({ cachedUrl: null, isPeeking: false })
   })
 
+  it('keeps the original ratio in CSS from the loading placeholder through decode', () => {
+    const attachment = { url: 'https://x/a.jpg', mediaType: 'image/jpeg', name: 'a.jpg', width: 1280, height: 800 }
+    useAttachmentUrlSpy.mockReturnValueOnce({ url: null, isLoading: true, error: null })
+    const { container, rerender } = render(<ImageAttachment attachment={attachment} />)
+    const placeholder = container.querySelector<HTMLElement>('[style*="aspect-ratio"]')
+    expect(placeholder?.style.aspectRatio).toBe('1280 / 800')
+    rerender(<ImageAttachment attachment={{ ...attachment }} />)
+    expect(screen.getByRole('img').style.aspectRatio).toBe('1280 / 800')
+  })
+
   it('does NOT notify onLoad when XEP-0446 dimensions are known (box reserved, no shift)', () => {
     const onLoad = vi.fn()
     const sized: FileAttachment = {

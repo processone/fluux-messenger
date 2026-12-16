@@ -2951,3 +2951,74 @@ test.describe('Incoming reaction under a stationary pointer', () => {
     }
   }
 })
+
+for (const { kind, jid, unchanged } of [
+  { kind: 'direct chat', jid: 'james@fluux.chat', unchanged: true },
+  { kind: 'direct chat with a near-bottom unread divider', jid: 'emma@fluux.chat', unchanged: false },
+  { kind: 'room', jid: STRESS_ROOM_JID, unchanged: true },
+]) {
+  test(`opening a ${kind} at latest leaves no first-frame gap or visible drift on return`, async ({ page }) => {
+    await page.setViewportSize({ width: 1270, height: 700 })
+    await loadDemo(page)
+    await activateChat(page, 'sophia@fluux.chat')
+
+    // Reading the divider changes the next visit. Only compare identical histories.
+    let baseline: Record<string, number[]> | undefined
+    const visits = unchanged ? 4 : 2
+    for (let visit = 0; visit < visits; visit++) {
+      const probe = await page.evaluateHandle(async id => {
+        await document.fonts.ready
+        const gaps: number[] = []
+        const frames: Record<string, number[]>[] = []
+        let frame = 0
+        const sample = () => {
+          const list = document.querySelector(`[data-conversation-thread="${id}"]:not([inert]) [data-message-list]`)
+          const rows: Record<string, number[]> = {}
+          if (list?.clientHeight) {
+            const viewport = list.getBoundingClientRect()
+            for (const row of list.querySelectorAll<HTMLElement>('[data-index] .message-row[data-message-id]')) {
+              const box = row.getBoundingClientRect()
+              if (box.height && box.bottom > viewport.top && box.top < viewport.bottom) {
+                rows[row.dataset.messageId!] = [box.top, box.bottom]
+              }
+            }
+            if (list.scrollTop > 0 && Object.keys(rows).length) {
+              gaps.push(list.scrollHeight - list.clientHeight - list.scrollTop)
+            }
+          }
+          if (frames.length || Object.keys(rows).length) frames.push(rows)
+          frame = requestAnimationFrame(sample)
+        }
+        sample()
+        return () => {
+          cancelAnimationFrame(frame)
+          return { gaps, frames }
+        }
+      }, jid)
+      if (jid === STRESS_ROOM_JID) await navigateToStressRoom(page)
+      else await activateChat(page, jid)
+      const { gaps, frames } = await probe.evaluate(stop => stop())
+      await probe.dispose()
+      expect(gaps.length).toBeGreaterThan(1)
+      // WebKit can leave a stable couple of pixels after media layout. Keep
+      // the pin's 4px tolerance, but catch even a brief gap that snaps closed.
+      const peak = Math.max(...gaps)
+      const evidence = `${visit} bottom gaps: ${gaps}`
+      expect(peak, evidence).toBeLessThanOrEqual(4)
+      expect(peak - gaps[gaps.length - 1], evidence).toBeLessThanOrEqual(1)
+      if (unchanged) {
+        baseline ??= frames[frames.length - 1]
+        expect(Object.keys(baseline).length).toBeGreaterThan(1)
+        if (visit > 0) {
+          for (const [index, rows] of frames.entries()) {
+            const context = `return ${visit}, frame ${index}`
+            // Compare both edges exactly. A fractional change above the viewport can
+            // become a full pixel of scroll motion in WebKit.
+            expect(rows, context).toEqual(baseline)
+          }
+        }
+      }
+      if (visit + 1 < visits) await activateChat(page, 'sophia@fluux.chat')
+    }
+  })
+}

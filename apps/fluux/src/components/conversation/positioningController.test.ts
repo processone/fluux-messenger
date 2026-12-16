@@ -664,6 +664,27 @@ describe('positioning controller live-edge ownership', () => {
     expect(controller.reconcileLiveEdge({ conversationId, executor: harness.executor, rearmEligibleFromGeometry: false })).toBe(atLiveEdge)
   })
 
+  it('corrects the entry gap on the same loop and leaves a later append alone', () => {
+    const controller = new PositioningController()
+    const entry = liveEdgeHarness()
+    const request = controller.beginLiveEdgeEntry({ conversationId, entryFacts: liveEntryFacts(), executor: entry.executor })!
+    const layout = { request, following: true, distanceFromBottom: () => 10, onRelease: vi.fn() }
+    controller.reconcileAfterLayout({ ...layout, following: false })
+    controller.reconcileAfterLayout({ ...layout, distanceFromBottom: () => 0 })
+    expect(entry.positionFrame).toHaveBeenCalledOnce()
+    controller.reconcileAfterLayout(layout)
+    expect(entry.positionFrame).toHaveBeenCalledTimes(2)
+    expect(entry.callbacks).toHaveLength(1)
+    expect(entry.finish).not.toHaveBeenCalled()
+
+    const append = liveEdgeHarness()
+    controller.reconcileLiveEdge({ conversationId, executor: append.executor, rearmEligibleFromGeometry: false })
+    controller.reconcileAfterLayout(layout)
+    expect(append.positionFrame).toHaveBeenCalledOnce()
+    expect(append.callbacks).toHaveLength(1)
+    expect(layout.onRelease).not.toHaveBeenCalled()
+  })
+
   it('applies synchronously, then settles after exactly eight stable frames', () => {
     const harness = liveEdgeHarness()
     const controller = new PositioningController()

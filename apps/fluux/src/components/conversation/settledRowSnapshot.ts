@@ -5,7 +5,7 @@ import { heightCacheKey } from './messageHeightCache'
  *
  * @tanstack measures rows via ResizeObserver, but WebKit delivers the settled measurement
  * late — often after the row is windowed out or the list unmounted — so the height cache can
- * hold transient (pre-settle) values. Reading offsetHeight while the rows are still attached
+ * hold transient (pre-settle) values. Reading the same fractional border box as the virtualizer
  * (unmount commit, or pagehide before a reload) yields the settled truth.
  *
  * Returns heightCacheKey(itemKey, scale) -> px for every row that maps to a known item and
@@ -25,7 +25,7 @@ export function collectSettledRowHeights(
   for (const el of rows) {
     const idx = Number(el.dataset.index)
     const item = Number.isNaN(idx) ? undefined : items[idx]
-    const height = el.offsetHeight
+    const height = el.getBoundingClientRect().height
     if (item?.key && !item.isFirstNew && height > 0) {
       result.set(heightCacheKey(item.key, scalePct), height)
     }

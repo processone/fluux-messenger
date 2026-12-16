@@ -112,17 +112,19 @@ export const ImageAttachment = memo(function ImageAttachment({ attachment, onLoa
   // Calculate aspect ratio to reserve space and prevent layout shift
   // Use 4:3 as default for unknown dimensions (common photo ratio)
   const DEFAULT_ASPECT_RATIO = 4 / 3
-  const aspectRatio = hasKnownDimensions
-    ? width / height
-    : DEFAULT_ASPECT_RATIO
+  const ratio = hasKnownDimensions ? width / height : DEFAULT_ASPECT_RATIO
+  // Keep the original operands in CSS. WebKit lays out a 1280 / 800 image
+  // 1/64 px shorter with 1.6 than its placeholder, then truncates the
+  // virtualizer's compensating scroll write by a whole pixel on reopen.
+  const aspectRatio = hasKnownDimensions ? `${width} / ${height}` : DEFAULT_ASPECT_RATIO
 
   // For very wide images (aspect ratio > 3), limit max-width to prevent thin strips
   // spanning the full container width. This makes them more compact thumbnails.
   // The wider the aspect ratio, the more we constrain the width.
   const DEFAULT_MAX_WIDTH = 384 // max-w-sm
-  const maxWidthPx = hasKnownDimensions && aspectRatio > 3
+  const maxWidthPx = hasKnownDimensions && ratio > 3
     // Scale down: 3:1 → 300px, 4:1 → 280px, 5:1 → 260px, 8:1 → 200px
-    ? Math.max(200, Math.round(340 - (aspectRatio - 3) * 20))
+    ? Math.max(200, Math.round(340 - (ratio - 3) * 20))
     : DEFAULT_MAX_WIDTH
 
   // Show tap-to-load placeholder only when deferred AND nothing is cached.
@@ -249,7 +251,7 @@ export const ImageAttachment = memo(function ImageAttachment({ attachment, onLoa
             height={height}
             className="max-w-full rounded-lg object-contain"
             style={{
-              aspectRatio: aspectRatio,
+              aspectRatio,
               maxHeight: '300px',
               ...(reserveBox ? { display: 'block', width: '100%', height: '100%' } : null),
             }}

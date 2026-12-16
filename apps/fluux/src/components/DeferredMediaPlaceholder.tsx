@@ -12,7 +12,7 @@ interface DeferredMediaPlaceholderProps {
   /** Optional file name, shown as a hint of what the media is. */
   name?: string
   /** Box variant only: reserve the loaded media's aspect ratio to avoid layout shift. */
-  aspectRatio?: number
+  aspectRatio?: number | string
   /** Box variant only: max width in px. */
   maxWidthPx?: number
   onLoad: () => void
