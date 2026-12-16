@@ -54,6 +54,21 @@ describe('MessageList row isolation', () => {
     expect(container.querySelectorAll('[data-testid="message-render-error"]')).toHaveLength(1)
   })
 
+  it('updates the previous last row when a message extends its group and renderMessage is unchanged', () => {
+    const messages = createTestMessages(3)
+    const renderMessage = (m: { id: string }, index: number, group: unknown[]) =>
+      <p data-testid={m.id}>{index === group.length - 1 ? 'end' : 'middle'}</p>
+    const view = render(
+      <MessageList messages={messages.slice(0, 2)} conversationId="row-end-conv" renderMessage={renderMessage} staticMode />,
+    )
+    expect(view.getByTestId(messages[1].id).textContent).toBe('end')
+    view.rerender(
+      <MessageList messages={messages} conversationId="row-end-conv" renderMessage={renderMessage} staticMode />,
+    )
+    expect(view.getByTestId(messages[1].id).textContent).toBe('middle')
+    expect(view.getByTestId(messages[2].id).textContent).toBe('end')
+  })
+
   // FLM-6 finding: the virtualizer renders the list several times per arrival with unchanged rows.
   it('does not re-render rows when the list re-renders with the same renderMessage', () => {
     const messages = createTestMessages(5)

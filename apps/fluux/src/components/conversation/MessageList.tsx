@@ -110,6 +110,11 @@ interface MessageRowContentProps<T extends BaseMessage> {
   message: T
   index: number
   groupMessages: T[]
+  /**
+   * The row after this one in its group. `groupMessages` is extended in place when a message
+   * arrives, so its identity cannot tell the previous last row that it no longer ends the group.
+   */
+  nextInGroup: T | undefined
   showNewMarker: boolean
   renderMessage: MessageListProps<T>['renderMessage']
   onMediaLoad: () => void
@@ -124,6 +129,8 @@ interface MessageRowContentProps<T extends BaseMessage> {
 const MessageRowContent = memo(function MessageRowContent<T extends BaseMessage>({
   message, index, groupMessages, showNewMarker, renderMessage, onMediaLoad,
 }: MessageRowContentProps<T>) {
+  // React Compiler would cache the call below on the group array, which an arrival extends in place.
+  'use no memo'
   return (
     <RegionErrorBoundary region="message" variant="message" resetKey={message}>
       {renderMessage(message, index, groupMessages, showNewMarker, onMediaLoad)}
@@ -857,7 +864,7 @@ export function MessageList<T extends BaseMessage>({
             {item.isFirstNew && (
               <NewMessageMarker count={dividerCount} provisional={firstNewMessageIsProvisional} labelRef={unreadDividerLabelRef} />
             )}
-            <MessageRowContent message={msg} index={item.indexInGroup} groupMessages={item.groupMessages} showNewMarker={item.isFirstNew} renderMessage={renderMessage} onMediaLoad={handleMediaLoad} />
+            <MessageRowContent message={msg} index={item.indexInGroup} groupMessages={item.groupMessages} nextInGroup={item.groupMessages[item.indexInGroup + 1]} showNewMarker={item.isFirstNew} renderMessage={renderMessage} onMediaLoad={handleMediaLoad} />
           </div>
         )
       }
@@ -1040,7 +1047,7 @@ export function MessageList<T extends BaseMessage>({
                     {showNewMarker && (
                       <NewMessageMarker count={dividerCount} provisional={firstNewMessageIsProvisional} />
                     )}
-                    <MessageRowContent message={msg} index={idx} groupMessages={group.messages} showNewMarker={showNewMarker} renderMessage={renderMessage} onMediaLoad={handleMediaLoad} />
+                    <MessageRowContent message={msg} index={idx} groupMessages={group.messages} nextInGroup={group.messages[idx + 1]} showNewMarker={showNewMarker} renderMessage={renderMessage} onMediaLoad={handleMediaLoad} />
                   </div>
                 )
               })}
