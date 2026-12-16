@@ -19,6 +19,7 @@ type Timing = {
   open: number
   chat: number
   entry: string
+  pinned: boolean
   clickTimeMs: number
   outcome: string
   headerMs: number | null
@@ -64,20 +65,20 @@ async function open(page: Page, [id, name]: readonly [string, string], source = 
 }
 
 test('reports visible direct chat opens with only a session-local label and timings', async ({ page, browser }) => {
-  // Dev timing decision: compare two pins without revealing their names or message contents.
+  // FLM-1708: compare pinned and ordinary sidebar opens without logging names or message contents.
   const lines = await boot(page)
   await open(page, ava)
   await open(page, james, 'pin-bar')
-  await open(page, ava)
+  await open(page, emma)
   await expect.poll(() => lines.length).toBe(3)
   const logs = lines.map(line => JSON.parse(line) as Timing)
-  expect(logs.map(record => [record.open, record.chat, record.entry, record.outcome])).toEqual([
-    [1, 1, 'sidebar', 'shown'], [2, 2, 'pin-bar', 'shown'], [3, 1, 'sidebar', 'shown'],
+  expect(logs.map(record => [record.open, record.chat, record.entry, record.pinned, record.outcome])).toEqual([
+    [1, 1, 'sidebar', true, 'shown'], [2, 2, 'pin-bar', true, 'shown'], [3, 3, 'sidebar', false, 'shown'],
   ])
   for (const log of logs) {
     expect(log).toEqual({
       session: logs[0].session, open: expect.any(Number), chat: expect.any(Number), entry: expect.any(String),
-      clickTimeMs: expect.any(Number), outcome: 'shown', headerMs: expect.any(Number),
+      pinned: expect.any(Boolean), clickTimeMs: expect.any(Number), outcome: 'shown', headerMs: expect.any(Number),
       firstContentMs: expect.any(Number), cacheMs: expect.any(Number), renderMs: expect.any(Number),
       readContextMs: null, archiveProviderMs: null, archivePending: false,
       activationMs: expect.any(Number), firstResidentMs: log.activationMs,
@@ -143,6 +144,8 @@ test('does not assign late stages from a superseded open to the newer pin', asyn
   try {
     await row(page, james[0]).click()
     await expect.poll(pending).toBe(james[0])
+    await expect(page.getByRole('main').getByRole('heading', { name: james[1], exact: true })).toBeVisible()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     await row(page, james[0]).click()
     await row(page, ava[0]).click()
     await expect.poll(pending).toBe(ava[0])
@@ -152,7 +155,7 @@ test('does not assign late stages from a superseded open to the newer pin', asyn
     await expect(page.getByRole('main').getByRole('heading', { name: ava[1], exact: true })).toBeVisible()
     await expect.poll(() => lines.length).toBe(2)
     const [old, latest] = lines.map(line => JSON.parse(line) as Timing)
-    expect(old).toMatchObject({ open: 1, chat: 1, outcome: 'superseded', headerMs: null, firstContentMs: null, renderMs: null })
+    expect(old).toMatchObject({ open: 1, chat: 1, outcome: 'superseded', headerMs: expect.any(Number), firstContentMs: null, renderMs: null })
     expect(latest).toMatchObject({ open: 2, chat: 2, outcome: 'shown', cacheMs: expect.any(Number) })
     expect(latest.cacheMs!).toBeGreaterThanOrEqual(0)
   } finally {

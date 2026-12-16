@@ -433,6 +433,24 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
     }
   }
 
+  type OpeningEvidence = { marker: string; rows: NotificationMessage[]; cacheAnswer: boolean; pointer?: ReadPointer }
+  let openingChat: {
+    entityId: string
+    evidence: Map<string, OpeningEvidence>
+    unusable?: { marker: string; sessionCurrent?: () => boolean }
+  } | undefined
+  const heldOpeningEvidence = (entityId: string) => {
+    if (openingChat?.entityId !== entityId) return undefined
+    const view = ports.storage.read(entityId)
+    const pending = openingChat.unusable?.marker === view?.pendingRemoteMarker ? undefined
+      : openingChat.evidence.get(view?.pendingRemoteMarker ?? '')
+    let best = pending
+    for (const evidence of openingChat.evidence.values()) {
+      if (evidence.marker !== openingChat.unusable?.marker && evidence.pointer && isAhead(evidence.pointer, best?.pointer)) best = evidence
+    }
+    return best
+  }
+
   /**
    * XEP-0490: another device (or this one, echoed back) published how far the
    * account has read. Advances the pointer forward-only when the marker can be
@@ -450,6 +468,7 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
     stanzaId: string,
     messagesOverride?: NotificationMessage[],
     cacheAnswer = false,
+    write = ports.storage.update,
   ): void => {
     // A marker proven not to name a row for this entity cannot be ordered here.
     // The node keeps serving it until a valid position replaces it; re-stashing
@@ -462,7 +481,7 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
     let redelivered = false
     let supersededStash: string | undefined
     let restoredStash: string | undefined
-    ports.storage.update(entityId, (view) => {
+    write(entityId, (view) => {
       const confirmedCacheMiss = cacheAnswer && messagesOverride?.length === 0
       const messages = confirmedCacheMiss ? view.messages : messagesOverride ?? view.messages
       const resolution = resolveRemoteDisplayed(
@@ -477,11 +496,19 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
         stanzaId,
         kind,
         kind === 'room' ? { isActive: view.isActive, roomJid: entityId, cacheAnswer } : {
-          isActive: view.isActive,
+          isActive: view.isActive && openingChat?.entityId !== entityId,
           cacheAnswer: cacheAnswer && !confirmedCacheMiss,
           requireVerifiedChatArchive: !cacheAnswer,
         },
       )
+      if (openingChat?.entityId === entityId &&
+        (resolution.kind === 'advanced' || resolution.kind === 'clear-pending')) {
+        openingChat.evidence.set(stanzaId, { marker: stanzaId, rows: messages, cacheAnswer,
+          pointer: resolution.kind === 'advanced' ? resolution.readPointer : undefined })
+        // Proven rows can wait separately; they cannot evict an unresolved notification.
+        if (view.pendingRemoteMarker || view.displacedRemoteMarker) return undefined
+        return { pendingRemoteMarker: stanzaId }
+      }
       if (resolution.verifiedMarker && observedChatMarkers.get(entityId)?.stanzaId === stanzaId) {
         noteVerifiedChatMarker(entityId, resolution.verifiedMarker)
       }
@@ -551,7 +578,8 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
     }
     // A slice override is itself the result of a lookup; looking again from it would loop.
     if (restoredStash !== undefined) {
-      void retryRestoredMarker(entityId, restoredStash, cacheAnswer ? undefined : messagesOverride)
+      // A landing commits the evidence it staged; do not move it with a second lookup.
+      if (write === ports.storage.update) void retryRestoredMarker(entityId, restoredStash, cacheAnswer ? undefined : messagesOverride)
     } else if (stashed || (redelivered && !messagesOverride)) void lookUpStashInCache(entityId, stanzaId)
   }
 
@@ -564,6 +592,7 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
     remoteDividerAdvances.reset()
     stashLookups.clear()
     observedChatMarkers.clear()
+    openingChat = undefined
   }
 
   const clearAccountRegistries = (accountScope: string): void => {
@@ -733,6 +762,23 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
       reportLocalRead(entityId, before)
     },
 
+    beginChatOpening(entityId: string): void {
+      openingChat = { entityId, evidence: new Map() }
+    },
+    cancelChatOpening(): void {
+      openingChat = undefined
+    },
+    chatOpeningEvidence: heldOpeningEvidence,
+    async stageDisplacedChatMarker(entityId: string, marker: string, stillOpening: () => boolean): Promise<void> {
+      const opening = openingChat
+      if (opening?.entityId !== entityId) return
+      const current = ports.captureCacheRead(entityId)
+      const rows = await ports.loadStashedMarkerRows(entityId, marker)
+      if (current() && stillOpening() && opening === openingChat && rows?.length && ports.storage.read(entityId)?.displacedRemoteMarker === marker) {
+        applyRemoteDisplayed(entityId, marker, rows, true)
+      }
+    },
+
     applyRemoteDisplayed,
 
     receiveChatDisplayed(entityId: string, stanzaId: string): void {
@@ -775,19 +821,24 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
      * the caller.
      */
     activate(entityId: string, dividerThrough?: number): boolean {
+      const staged = heldOpeningEvidence(entityId)
+      const checked = openingChat?.entityId === entityId ? openingChat.unusable : undefined
+      const discarded = checked?.marker === ports.storage.read(entityId)?.pendingRemoteMarker &&
+        (checked?.sessionCurrent?.() ?? true) ? checked : undefined
+      if (openingChat?.entityId === entityId) openingChat = undefined
       remoteDividerAdvances.clear(entityId)
       // Synchronously, before the write below makes this activation visible to renders: the view
       // only ever reports against the generation this produces.
       beginViewportGeneration(scopeKey(entityId))
       let unreadCount = 0
       let found = false
-      ports.storage.update(entityId, (view) => {
+      const activateView = (view: ReadStateView, remote?: ReadStatePatch): ReadStatePatch => {
         found = true
         // A room resolves the order of a pointer whose row is now loaded, so the divider is
         // placed against the position the pointer actually names.
         const readPointer = kind === 'room' && view.readPointer
           ? resolveRoomReadPointerOrder(view.readPointer, view.messages, findRow(view.messages, pointerRowRef(view.readPointer)))
-          : view.readPointer
+          : remote?.readPointer ?? view.readPointer
         // `onActivate` re-derives the divider from the read boundary; the parked one is passed
         // for completeness, not as an input it reads.
         const activated = onActivate(
@@ -803,18 +854,44 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
         )
         unreadCount = activated.unreadCount
         return {
+          ...(discarded && { pendingRemoteMarker: view.displacedRemoteMarker ?? null, displacedRemoteMarker: null }),
+          ...remote,
           ...(activated.readPointer && { readPointer: activated.readPointer }),
           unreadCount: activated.unreadCount,
           mentionsCount: activated.mentionsCount,
           divider: activated.firstNewMessageRow ?? null,
           becomesActive: true,
         }
-      })
+      }
+      if (staged && !isMarkerPurged(scopeKey(entityId), staged.marker)) {
+        applyRemoteDisplayed(entityId, staged.marker, staged.rows, staged.cacheAnswer,
+          (id, reconcile) => ports.storage.update(id, view => {
+            // A legacy alias may have temporarily parked the farther marker.
+            const markerView = view.displacedRemoteMarker === staged.marker
+              ? { ...view, pendingRemoteMarker: staged.marker, displacedRemoteMarker: discarded ? undefined : view.pendingRemoteMarker }
+              : view.pendingRemoteMarker === staged.marker ? view
+              : { ...view, pendingRemoteMarker: undefined, displacedRemoteMarker: undefined }
+            const remote = reconcile({ ...markerView, isActive: false })
+            // Evidence outside the stash can advance the pointer but cannot replace the stash.
+            return activateView(view, markerView.pendingRemoteMarker === staged.marker ? remote
+              : remote?.readPointer ? { readPointer: remote.readPointer } : undefined)
+          }))
+      } else ports.storage.update(entityId, activateView)
       // The live-edge convergence advances the pointer, and nothing else re-derives the count for
       // an entity already at the newest message: opening one would strand a stale badge for as
       // long as it stays open. A derivation against the current pointer, never an unconditional
       // zero — real unread keeps a real count, and the divider is repositioned, not retired.
-      if (found && unreadCount > 0) ports.recount(entityId, { allowActive: true })
+      if (found && discarded) {
+        notePurgedMarker(scopeKey(entityId), discarded.marker, discarded.sessionCurrent)
+        const restored = ports.storage.read(entityId)?.pendingRemoteMarker
+        if (restored) noteSupersededStash(entityId, restored)
+      }
+      const observed = observedChatMarkers.get(entityId)
+      const retained = ports.storage.read(entityId)?.pendingRemoteMarker
+      const verifiedReplacement = !!staged && !!observed?.verified && observed.stanzaId === staged.marker &&
+        !!retained && retained !== observed.stanzaId
+      if (found && verifiedReplacement) noteSupersededStash(entityId, retained)
+      if (found && (unreadCount > 0 || discarded || verifiedReplacement)) ports.recount(entityId, { allowActive: true })
       return found
     },
 
@@ -863,6 +940,10 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
      * the row still exists in the account archive. Moves no read pointer.
      */
     discardPurgedRemoteDisplayed(entityId: string, stanzaId: string, sessionCurrent?: () => boolean): void {
+      if (openingChat?.entityId === entityId && ports.storage.read(entityId)?.pendingRemoteMarker === stanzaId) {
+        openingChat.unusable = { marker: stanzaId, sessionCurrent }
+        return
+      }
       let discarded = false
       let displaced: string | undefined
       ports.storage.update(entityId, (view) => {

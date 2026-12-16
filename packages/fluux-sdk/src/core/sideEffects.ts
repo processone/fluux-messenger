@@ -45,11 +45,12 @@ export function setupStoreSideEffects(
   client: SideEffectHost,
   options: { debug?: boolean } = {}
 ): () => void {
-  const unsubscribeChat = setupChatSideEffects(client, options)
+  const readContext: { onReady?: () => void } = {}
+  const unsubscribeChat = setupChatSideEffects(client, options, readContext)
   const unsubscribeRoom = setupRoomSideEffects(client, options)
   const unsubscribeSync = setupBackgroundSyncSideEffects(client, options)
   const unsubscribeConversationSync = setupConversationSyncSideEffects(client, options)
-  const unsubscribeMds = setupMdsSideEffects(client, options)
+  const unsubscribeMds = setupMdsSideEffects(client, options, readContext.onReady)
   const unsubscribeSaved = setupSavedMessagesSideEffects(client, options)
   const unsubscribePinned = setupPinnedConversationsSideEffects(client, options)
   const unsubscribeIgnore = setupIgnoreSideEffects(client, options)
