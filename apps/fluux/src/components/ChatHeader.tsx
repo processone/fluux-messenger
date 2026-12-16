@@ -36,6 +36,7 @@ export interface ChatHeaderProps {
   contact?: ContactIdentity
   jid: string
   onBack?: () => void
+  opening?: boolean
   onSearchInConversation?: () => void
   /** Open the jump-to-date dialog. */
   onJumpToDate?: () => void
@@ -75,6 +76,7 @@ export function ChatHeader({
   contact,
   jid,
   onBack,
+  opening,
   onSearchInConversation,
   onJumpToDate,
   onShowSavedInConversation,
@@ -170,7 +172,7 @@ export function ChatHeader({
   const handleMouseDown = (event: React.MouseEvent) => { selectionBeforeClick.current = selectionAtButtonDown(event) }
   const handleContextMenu = (event: React.MouseEvent<HTMLElement>) => {
     const el = event.target instanceof Element ? event.target : null
-    if (isGroupChat || event.shiftKey || event.defaultPrevented || overflowEntries.length === 0) return
+    if (opening || isGroupChat || event.shiftKey || event.defaultPrevented || overflowEntries.length === 0) return
     if (el?.closest('input, textarea, [contenteditable="true"], [data-header-actions]')) return
     const before = selectionBeforeClick.current
     selectionBeforeClick.current = null
@@ -258,7 +260,7 @@ export function ChatHeader({
 
       {/* Trailing action cluster — grouped tightly on mobile (gap-1) so the
           shield reads as part of the menu; desktop keeps the header's md gap. */}
-      <div className="flex items-center gap-1 md:gap-3" data-header-actions="">
+      {!opening && <div className="flex items-center gap-1 md:gap-3" data-header-actions="">
         {/* Encryption status icon — only for 1:1 chats with E2EE on. A contact
             without keys shows none; one whose every key waits shows a warning. */}
         {encryptionState && encryptionState.kind !== 'disabled' &&
@@ -292,7 +294,7 @@ export function ChatHeader({
         <div className={kebabWrapperClass}>
           <HeaderOverflowKebab ariaLabel={t('contacts.actionsMenu')} entries={overflowEntries} />
         </div>
-      </div>
+      </div>}
     </header>
     {contactMenu.isOpen && <ChatHeaderContactMenu menu={contactMenu} entries={overflowEntries} selection={menuSelection} />}
     {confirmConfig && (

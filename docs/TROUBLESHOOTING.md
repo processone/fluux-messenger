@@ -50,7 +50,7 @@ Desktop builds write these lines without any setting, so a report of slowness ca
 
 ### Timing chat switching in Fluux Messenger Dev
 
-Fluux Messenger Dev emits a local `[ChatOpenTiming]` record when you open a pinned direct chat from its sidebar row or top-bar pin. It does not emit this record in a release build. To compare two chats, open each from the same starting conversation and match the click times to the log entries. The log gives each chat a number for the current app session and never includes names, addresses, message or archive IDs, or message content.
+Fluux Messenger Dev emits a local `[ChatOpenTiming]` record when you open a direct chat from the sidebar, pinned or not, or from a top-bar pin. The `pinned` field distinguishes the two chat states. It does not emit this record in a release build. To compare two chats, open each from the same starting conversation and match the click times to the log entries. The log gives each chat a number for the current app session and never includes names, addresses, message or archive IDs, or message content.
 
 `headerMs` and `firstContentMs` start at the click. They end at the first animation frame in which the target header or a message bubble in the target chat's viewport can paint. An unread divider or history-gap marker alone does not count. `activationMs` ends when the SDK releases the chat to the view, and `firstResidentMs` ends when the SDK first has message data at or after release. These are elapsed times from the click, not amounts to add together.
 

@@ -156,12 +156,8 @@ export function useChatActions() {
           await chatStore.getState().loadMessagesFromCache(targetId, { limit: 100 })
         }
 
-        // Latest-first orchestrator (same as chatSideEffects' active-conversation
-        // catch-up). The ACTIVE conversation must not stitch: Phase B's
-        // keep-oldest-evict would trim its resident live edge out from under the
-        // open view. A NON-active target (e.g. background prefetch for a conversation
-        // the user isn't looking at) SHOULD stitch, so its unread region becomes
-        // contiguous with the read pointer instead of leaving a gap.
+        // A displayed conversation keeps its live edge. Only an inactive target
+        // can ask the catch-up orchestrator for missing read context.
         const isActive = targetId === chatStore.getState().activeConversationId
         await client.messages.refreshHistory(conversation.id, {
           stitchReadPointer: !isActive,

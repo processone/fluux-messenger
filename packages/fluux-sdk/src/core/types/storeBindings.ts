@@ -274,11 +274,11 @@ export interface ChatBindings {
   /** XEP-0490: drop a stashed marker proven not to name a row in this chat. */
   discardPurgedRemoteDisplayed?: (conversationId: string, stanzaId: string, sessionCurrent?: () => boolean) => void
   /** XEP-0490: settle a verified marker when the resident read boundary makes a context page unnecessary. */
-  resolveReadContextBehindBoundary?: (conversationId: string, marker: string, row: Message) => boolean
+  resolveReadContextBehindBoundary?: (conversationId: string, marker: string, row: Message, apply?: boolean, isCurrent?: () => boolean) => Promise<boolean>
   /** XEP-0490: order the stashed marker against the message cache. Resolves, once applied, to whether the cache holds it. */
   resolvePendingRemoteDisplayedFromCache?: (conversationId: string) => Promise<boolean>
   /** XEP-0490: order the stashed marker against its archived row, fetched by id. Stores nothing. */
-  placeRemoteDisplayedRow?: (conversationId: string, stanzaId: string, row: Message) => Promise<void>
+  placeRemoteDisplayedRow?: (conversationId: string, stanzaId: string, row: Message, isCurrent?: () => boolean) => Promise<void>
   /**
    * Whether the coverage record's oldest message is still in the message cache. A record whose
    * bottom is gone (local storage cleared underneath it) is dropped and reported false.

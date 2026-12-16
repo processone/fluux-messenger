@@ -68,9 +68,12 @@ export function useIosPaneNavigation(
   onBack: () => void,
   navigationKey?: string | null,
   entry?: IosPaneEntry,
+  consumeBackIntent?: () => boolean,
 ): IosPaneNavigation {
   const onBackRef = useRef(onBack)
   onBackRef.current = onBack
+  const consumeBackIntentRef = useRef(consumeBackIntent)
+  consumeBackIntentRef.current = consumeBackIntent
   const [preview, setPreview] = useState(false)
   const slideRef = useRef<Slide | null>(null)
 
@@ -97,6 +100,7 @@ export function useIosPaneNavigation(
   }, [clear])
 
   const back = useCallback((navigate: () => void) => {
+    if (consumeBackIntentRef.current?.()) { clear(); return }
     if (slideRef.current?.kind === 'exit' || slideRef.current?.kind === 'gone') return
     const pane = paneRef.current
     if (!pane || !isIosSinglePane() || prefersReducedMotion()) {
@@ -145,6 +149,7 @@ export function useIosPaneNavigation(
       start = null
       if (!dragging) return
       dragging = false
+      if (commit && consumeBackIntentRef.current?.()) { clear(); return }
       if (reducedMotion) {
         clear()
         if (commit) onBackRef.current()

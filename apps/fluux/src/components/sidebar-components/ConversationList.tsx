@@ -62,14 +62,14 @@ export function ConversationList({ onSelect }: ConversationListProps) {
   const pins = usePinnedStore(useShallow((s) => s.pins.filter((pin) => pin.kind === 'chat')))
   const conversationIds = useMemo(() => messageSidebarOrder(eligibleIds, pins), [eligibleIds, pins])
   const pinnedJids = useMemo(() => new Set(pins.map((pin) => pin.jid)), [pins])
-  const activeConversationId = useChatStore((s) => s.activeConversationId)
+  const selectedConversationId = useChatStore((s) => s.activationPending ? s.activationTarget : s.activeConversationId)
   const deleteConversation = useChatStore((s) => s.deleteConversation)
   const archiveConversation = useChatStore((s) => s.archiveConversation)
   const listRef = useRef<HTMLDivElement>(null)
   const zoneRef = useSidebarZone()
 
   trackSelectorChange('ConversationList', 'conversationIds', conversationIds)
-  trackSelectorChange('ConversationList', 'activeConversationId', activeConversationId)
+  trackSelectorChange('ConversationList', 'selectedConversationId', selectedConversationId)
 
   const handleFileDrop = useConversationFileDrop(onSelect)
 
@@ -84,7 +84,7 @@ export function ConversationList({ onSelect }: ConversationListProps) {
     itemAttribute: 'data-conv-id',
     zoneRef,
     enableBounce: true,
-    activeItemId: activeConversationId,
+    activeItemId: selectedConversationId,
     focusRows: true,
   })
 
@@ -100,7 +100,7 @@ export function ConversationList({ onSelect }: ConversationListProps) {
               key={id}
               conversationId={id}
               pinned={pinnedJids.has(getBareJid(id))}
-              isActive={id === activeConversationId}
+              isActive={id === selectedConversationId}
               isSelected={index === selectedIndex}
               isKeyboardNav={isKeyboardNav}
               onClick={onSelect}
@@ -127,7 +127,7 @@ export function ArchiveList({ onSelect }: ConversationListProps) {
   const { t } = useTranslation()
   const archivedIds = useChatStore(useShallow((s) => s.archivedConversationSidebarIds()))
   const pinnedJids = usePinnedStore(useShallow((s) => new Set(s.pins.filter((pin) => pin.kind === 'chat').map((pin) => pin.jid))))
-  const activeConversationId = useChatStore((s) => s.activeConversationId)
+  const selectedConversationId = useChatStore((s) => s.activationPending ? s.activationTarget : s.activeConversationId)
   const deleteConversation = useChatStore((s) => s.deleteConversation)
   const unarchiveConversation = useChatStore((s) => s.unarchiveConversation)
   const listRef = useRef<HTMLDivElement>(null)
@@ -142,7 +142,7 @@ export function ArchiveList({ onSelect }: ConversationListProps) {
     itemAttribute: 'data-conv-id',
     zoneRef,
     enableBounce: true,
-    activeItemId: activeConversationId,
+    activeItemId: selectedConversationId,
     focusRows: true,
   })
 
@@ -158,7 +158,7 @@ export function ArchiveList({ onSelect }: ConversationListProps) {
             key={id}
             conversationId={id}
             pinned={pinnedJids.has(getBareJid(id))}
-            isActive={id === activeConversationId}
+            isActive={id === selectedConversationId}
             isSelected={index === selectedIndex}
             isKeyboardNav={isKeyboardNav}
             onClick={onSelect}

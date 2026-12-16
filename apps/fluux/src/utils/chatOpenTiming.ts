@@ -5,6 +5,7 @@ const OPEN_LIMIT_MS = 15_000
 type Click = {
   id: string
   source: 'sidebar' | 'pin-bar'
+  pinned: boolean
   at: number
   wallTime: number
 }
@@ -59,6 +60,7 @@ export function installChatOpenTiming(): void {
       open: result.sequence,
       chat: result.chat,
       entry: result.click.source,
+      pinned: result.click.pinned,
       clickTimeMs: result.click.wallTime,
       outcome,
       headerMs: elapsed(result.header, result.click.at),
@@ -80,10 +82,10 @@ export function installChatOpenTiming(): void {
       frame = requestAnimationFrame(observeFrame)
       return
     }
-    // The other chat can stay mounted throughout activation. Identify the committed thread
-    // without inspecting its text. Row wrappers can extend into the viewport while only a divider is visible.
-    const thread = Array.from(document.querySelectorAll<HTMLElement>('main [data-conversation-thread]'))
-      .find(node => node.dataset.conversationThread === open?.click.id && !node.closest('[inert], [aria-hidden="true"]'))
+    // Row wrappers can intersect the viewport when only a divider is visible.
+    const thread = Array.from(document.querySelectorAll<HTMLElement>('main [data-conversation-thread], main [data-opening-chat]'))
+      .find(node => (node.dataset.conversationThread ?? node.dataset.openingChat) === open?.click.id &&
+        !node.closest('[inert], [aria-hidden="true"]'))
     const viewport = { top: 0, left: 0, right: window.innerWidth, bottom: window.innerHeight }
     const header = thread?.querySelector('header h2')
     if (header && header.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) !== false &&
@@ -113,13 +115,13 @@ export function installChatOpenTiming(): void {
     const target = event.target.closest<HTMLElement>('[data-conv-id], [data-pin-jid]')
     const id = target?.dataset.convId ?? target?.dataset.pinJid
     if (!id) return
-    if (!pinnedStore.getState().pins.some(pin => pin.kind === 'chat' && pin.jid === id)) return
     const state = chatStore.getState()
     if (state.conversations.get(id)?.type !== 'chat' || state.activeConversationId === id) return
     const now = performance.now()
     const at = event.timeStamp > 0 && event.timeStamp <= now ? event.timeStamp : now
     const captured: Click = {
       id, source: target?.dataset.convId ? 'sidebar' : 'pin-bar', at, wallTime: Math.round(Date.now() - (now - at)),
+      pinned: pinnedStore.getState().pins.some(pin => pin.kind === 'chat' && pin.jid === id),
     }
     click = captured
     // Native input can drain microtasks between capture and React's delegated listener.
@@ -138,8 +140,9 @@ export function installChatOpenTiming(): void {
     if (event.kind !== 'chat-open-stage') return
     const at = performance.now()
     if (event.stage === 'start') {
-      finish('superseded')
-      if (!click || click.id !== chatStore.getState().activationTarget) return
+      const target = chatStore.getState().activationTarget
+      finish(target ? 'superseded' : 'cancelled')
+      if (!click || click.id !== target) return
       let chat = chatLabels.get(click.id)
       if (chat === undefined) {
         chat = chatLabels.size + 1
@@ -152,6 +155,7 @@ export function installChatOpenTiming(): void {
         released: null, residentWindowUnchanged: false, firstResident: null, header: null, content: null,
       }
       click = null
+      frame = requestAnimationFrame(observeFrame)
       deadline = window.setTimeout(() => finish('timeout'), OPEN_LIMIT_MS)
       return
     }
@@ -180,7 +184,6 @@ export function installChatOpenTiming(): void {
         open.released = at
         open.residentWindowUnchanged = !!chatStore.getState().messages.get(open.click.id)?.length
         if (open.residentWindowUnchanged) open.firstResident = at
-        frame = requestAnimationFrame(observeFrame)
         break
       case 'cancel': finish('cancelled'); break
     }
