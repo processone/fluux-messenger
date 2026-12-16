@@ -1160,6 +1160,11 @@ html {
   scroll-behavior: auto !important;
 }
 
+/* The nonzero reduced-motion duration must not delay root text sizing. */
+:root[data-motion="reduced"] {
+  transition-property: none;
+}
+
 [data-motion="reduced"] .header-submenu-in {
   animation-delay: 0ms !important;
 }
@@ -1182,6 +1187,10 @@ html {
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
+  }
+
+  :root:not([data-motion="full"]) {
+    transition-property: none;
   }
 
   :root:not([data-motion="full"]) .header-submenu-in {

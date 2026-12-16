@@ -326,3 +326,37 @@ for (const lang of ['en', 'fr']) {
     })
   }
 }
+
+test('reduced motion applies text size without a stale root font', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await boot(page, 'en', 'light')
+  const { settings } = locales.en
+  await page.locator('[data-nav="settings"]').click()
+  await page.getByRole('button', { name: settings.categories.accessibility, exact: true }).click()
+  const slider = page.getByRole('slider', { name: settings.fontSize })
+  await expect(slider).toHaveValue('100')
+  const root = page.locator('html')
+  await expect(root).toHaveAttribute('data-motion', 'reduced')
+  await expect(root).toHaveCSS('font-size', '16px')
+
+  const committedSizes: string[] = []
+  await page.exposeFunction('reportRootFontSize', (size: string) => { committedSizes.push(size) })
+  await page.evaluate(() => {
+    const root = document.documentElement
+    const scope: Window & { reportRootFontSize?: (size: string) => Promise<void> } = window
+    const reportRootFontSize = scope.reportRootFontSize
+    if (!reportRootFontSize) throw new Error('Root font size observer has no reader')
+    let lastSize = root.style.fontSize
+    // Sampling after a paint could hide a transition started by the app's style write.
+    new MutationObserver(() => {
+      if (root.style.fontSize === lastSize) return
+      lastSize = root.style.fontSize
+      void reportRootFontSize(getComputedStyle(root).fontSize)
+    }).observe(root, { attributes: true, attributeFilter: ['style'] })
+  })
+
+  await slider.press('End')
+  await expect.poll(() => committedSizes, { message: 'computed size at the 150% write' }).toEqual(['24px'])
+  await slider.fill('100')
+  await expect.poll(() => committedSizes, { message: 'computed size at the 100% write' }).toEqual(['24px', '16px'])
+})
