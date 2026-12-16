@@ -414,6 +414,39 @@ test.describe('account row (desktop)', () => {
 test.describe('account row (phone)', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 
+  // FLM-960: the Android capture measured 63 physical pixels at 2.625 DPR (24 CSS px).
+  test('keeps the Android gesture edge below the account button without counting it twice', async ({ page, browserName }) => {
+    await boot(page)
+    const clearance = () => row(page).evaluate(button => innerHeight - button.getBoundingClientRect().bottom)
+    const nativeInset = (value: string) => page.evaluate(inset => {
+      document.documentElement.style.setProperty('--android-navigation-inset-bottom', inset)
+    }, value)
+    await expect.poll(clearance, { message: 'ordinary footer gap' }).toBe(8)
+    await nativeInset('24px')
+    await expect.poll(clearance, { message: 'native inset when env() reports zero' }).toBe(32)
+
+    await page.evaluate(() => { document.documentElement.dataset.keyboardDocked = 'true' })
+    await expect.poll(clearance, { message: 'ordinary gap above the docked keyboard' }).toBe(8)
+    await page.evaluate(() => { document.documentElement.dataset.keyboardDocked = 'false' })
+
+    if (browserName === 'chromium') {
+      const session = await page.context().newCDPSession(page)
+      await session.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 24 } })
+      const safeArea = await page.evaluate(() => {
+        const probe = document.body.appendChild(document.createElement('span'))
+        probe.style.paddingBottom = 'env(safe-area-inset-bottom)'
+        const inset = getComputedStyle(probe).paddingBottom
+        probe.remove()
+        return inset
+      })
+      expect(safeArea).toBe('24px')
+      await expect.poll(clearance, { message: 'matching native and WebView insets' }).toBe(32)
+      await nativeInset('0px')
+      await expect.poll(clearance, { message: 'WebView inset without a native inset' }).toBe(32)
+      await session.detach()
+    }
+  })
+
   for (const online of [true, false]) {
     test(`opens a bottom sheet with 44 px rows and Tab wraps once at both ends (${online ? 'online' : 'offline'})`, async ({ page }) => {
       await boot(page)
