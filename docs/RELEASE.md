@@ -360,6 +360,11 @@ For the first release carrying the communication profile, complete the
 candidate before pushing the tag. The tag workflow publishes automatically; it
 does not wait for a later manual test.
 
+For `v0.19.1-beta.2`, complete the [disposable Android smoke test](#beta-2-apk-qualification-and-readback)
+on the selected candidate, verify production Android signing enrollment, and
+obtain separate release approval before pushing the tag or dispatching **Release**.
+A tag push starts the release workflow immediately.
+
 Set `RELEASE_COMMIT` to the exact reviewed release commit on `main`:
 
 ```bash
@@ -384,6 +389,7 @@ Wait for GitHub Actions to finish (~15-25 min), then verify:
 - [ ] A GitHub Release was created at `https://github.com/processone/fluux-messenger/releases/tag/vX.Y.Z`
 - [ ] All platform binaries (macOS `.dmg`, Windows `.msi`/`.exe`, Linux `.deb` and other packages) are attached
 - [ ] For `v0.19.1-beta.1` in the production repository only, no APK or APK checksum entry is present. For every other new release, the one signed `Fluux-Messenger_<full-version>_Android_arm64.apk` is attached and its downloaded bytes match its single `SHA512SUMS` entry.
+- [ ] For `v0.19.1-beta.2`, complete the [production APK readback](#beta-2-apk-qualification-and-readback) on the published prerelease.
 - [ ] `latest.json` is attached for Stable only; Alpha, Beta and RC tags skip it
 - [ ] Release notes render correctly on the GitHub Release page
 - [ ] `latest.json` version matches the tag (download it and inspect)
@@ -985,6 +991,42 @@ must contain exactly one line for the APK, with its SHA-512 hash, two spaces and
 the canonical filename. No unsigned APK, APK signature sidecar or signing
 artifact belongs in the release downloads. There is no Android updater feed or
 backfill of previously published releases.
+
+#### Beta 2 APK qualification and readback
+
+For `v0.19.1-beta.2`, first [build and verify a release candidate with a disposable key](ANDROID_DEVELOPMENT.md#build-and-verify-a-release-candidate).
+Use a private tag in an isolated checkout of the candidate commit. Install and
+launch the signed release APK on clean ARM64 Android, and record the commit,
+APK digest, device type and installed package version. Repeat on the selected
+candidate if the release inputs change. This proves local packaging and
+installation, not production signing, an upgrade, or physical sideload if an
+emulator was used. Never upload the disposable-signed APK.
+
+For the separately approved production release, record these checks against
+one release and its journal-owned assets before marking Android readback complete:
+
+1. Resolve the protected `refs/tags/v0.19.1-beta.2` to the approved candidate
+   commit. Confirm that the journal-owned release is a published prerelease
+   (`draft: false`, `prerelease: true`) with that `tag_name` and that the
+   publisher's producer binding names the same tag and commit.
+2. Download `Fluux-Messenger_0.19.1-beta.2_Android_arm64.apk` and `SHA512SUMS`
+   by their journal-owned asset IDs. Require exactly one APK, with that name.
+   Match each download's SHA-256 to its verified upload receipt. Inspect the
+   downloaded APK with `aapt2 dump badging`: require package
+   `net.processone.fluux`, `versionName` `0.19.1-beta.2`, `versionCode`
+   `1900134`, `arm64-v8a` only, and no `application-debuggable`.
+3. Run `apksigner verify --verbose --print-certs -Werr` on that APK. Require
+   one signer whose certificate SHA-256 equals `certificateSha256` in
+   `scripts/android-release-policy.json` at the reviewed workflow commit.
+   A missing pin or the disposable fingerprint cannot satisfy this check.
+4. Compute SHA-512 from the downloaded APK bytes. Require exactly one entry
+   for its filename in the downloaded `SHA512SUMS`, with that digest followed
+   by two spaces and the exact filename. Record the release and asset IDs,
+   peeled commit, APK metadata, signer fingerprint and computed digest.
+
+If the production run has not been approved, the release is still a draft, or
+any required receipt or asset is missing, record production readback as pending.
+Stop on any mismatch; do not publish or replace assets to make the readback pass.
 
 The tag push uses the protected release tag. Manual dispatch uses the reviewed
 workflow on protected `main` and an explicit, independently protected tag. The
