@@ -94,6 +94,34 @@ eligible arrival still flashes the button without adding a red badge. Record
 tray placement and display scale; in-window WebDriver checks do not observe
 either Windows icon.
 
+When qualifying Windows background message alerts, check the top-level window
+independently of WebView focus. With the tray disabled, minimize Fluux and send
+an eligible message to the selected chat and another chat. Check that the taskbar
+flashes, the window stays minimized and the selected chat stays unread. Repeat
+with Fluux visible but behind another app, hidden to the tray and in front.
+While backgrounded, verify separately that a direct chat stays quiet under
+Fluux Do Not Disturb and that a room with notifications Off stays quiet while
+Online. Restore with the viewport scrolled up, wait for Fluux to apply the
+native foreground change, and verify unread before moving to the bottom.
+Use the [stock Windows GUI harness](../scripts/native-tests/windows-gui/README.md)
+with `wsl.mjs preflight --workspace "$WORK"`, then `wsl.mjs run --workspace
+"$WORK" --journey "$CONFIG" --evidence "$EVIDENCE"` through Node. Adapt the
+existing connection-minimum journey and loopback controller, not the launcher:
+add a bounded fixture action that releases labelled chat and room arrivals to
+an authenticated fixture session, and use the journey's owned WebDriver
+session to read the matching unread state. Record the fixture arrival ID and
+owned app PID for each observation. The stock TLS journey does not deliver
+incoming messages without this fixture action.
+
+Use the harness's owned WebView frames for app state only. It does not
+capture the taskbar. Use only a verified Fluux test window and taskbar
+button; omit native clicks and frames when ownership or overlap cannot be
+established. If no approved observer can verify the taskbar button's flash,
+retain that as missing proof even if the native attention request succeeds.
+Record a successful return from the native toast command separately from what
+Windows chooses to show in a banner or history. Repeat the foreground gate with
+an isolated installed build for native notification qualification.
+
 ## Shared application scenarios
 
 Use isolated test accounts on a controlled XMPP server, an isolated application

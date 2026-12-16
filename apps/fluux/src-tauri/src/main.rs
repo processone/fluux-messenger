@@ -255,6 +255,8 @@ mod linux_deep_link;
 mod linux_tray;
 mod window_behavior;
 #[cfg(target_os = "windows")]
+mod windows_foreground;
+#[cfg(target_os = "windows")]
 mod windows_tray;
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -1685,6 +1687,10 @@ fn main() {
             save_diagnostics,
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             get_tray_status,
+            #[cfg(target_os = "windows")]
+            windows_foreground::get_windows_foreground,
+            #[cfg(target_os = "windows")]
+            notifications::post_windows_message_alert,
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             set_keep_in_tray,
             #[cfg(target_os = "windows")]
@@ -2443,6 +2449,9 @@ fn main() {
 
                 // Hide to tray when close button is clicked
                 let main_window = app.get_webview_window("main").unwrap();
+                if let Err(error) = windows_foreground::observe(&main_window) {
+                    tracing::warn!(%error, "Windows foreground observation unavailable");
+                }
                 let window = main_window.clone();
                 let app_handle = app.handle().clone();
                 let window_hidden_to_tray_for_events = window_hidden_to_tray.clone();
@@ -2483,7 +2492,6 @@ fn main() {
                     // Requesting webview focus again here can sustain a loop (#1418).
                     WindowEvent::Focused(true) => {
                         window_hidden_to_tray_for_events.store(false, Ordering::Relaxed);
-                        let _ = window.request_user_attention(None);
                     }
                     _ => {}
                 });

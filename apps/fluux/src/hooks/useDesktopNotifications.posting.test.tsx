@@ -138,12 +138,15 @@ describe('useDesktopNotifications posting + guard', () => {
     renderHook(() => useDesktopNotifications())
     await handlers.onRoomMessage?.({ jid: 'team@conf.example.com', name: 'Team', nickname: 'me', occupants },
       { id: 'ordinary-room-alert', nick: 'bob', occupantId: 'stable-bob' })
-    expect(invoke.mock.calls.map(([command]) => command).filter(command =>
-      ['prepare_communication_notification', 'finish_communication_notification', 'post_notification'].includes(command),
-    )).toEqual(['post_notification'])
-    expect(invoke).toHaveBeenCalledWith('post_notification', expect.objectContaining({
-      title: os === 'macos' ? 'Team — bob' : 'bob @ Team', body: 'body text', navTarget: 'team@conf.example.com', messageId: 'ordinary-room-alert',
-    }))
+    const command = os === 'windows' ? 'post_windows_message_alert' : 'post_notification'
+    expect(invoke.mock.calls.map(([name]) => name).filter(name =>
+      ['prepare_communication_notification', 'finish_communication_notification', 'post_notification', 'post_windows_message_alert'].includes(name),
+    )).toEqual([command])
+    const title = os === 'macos' ? 'Team — bob' : 'bob @ Team'
+    const target = { navTarget: 'team@conf.example.com', messageId: 'ordinary-room-alert' }
+    expect(invoke).toHaveBeenCalledWith(command, os === 'windows' ? {
+      notification: expect.objectContaining({ title, body: 'body text', target: expect.objectContaining(target) }),
+    } : expect.objectContaining({ title, body: 'body text', ...target }))
   })
 
   // FLM-431 accepted ordinary iOS room alerts; the plugin exposes no subtitle.

@@ -101,6 +101,8 @@ interface ConnectionState {
   mamFulltextSearch: boolean
   // Window visibility - used to determine if user can see new messages
   windowVisible: boolean
+  /** Leave arrivals unread until the view confirms them, even with cached foreground. */
+  requireViewportReadEvidence?: boolean
 
   // Actions - state setters only (connect/disconnect moved to hooks)
   setStatus: (status: ConnectionStatus) => void

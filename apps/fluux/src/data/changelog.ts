@@ -59,6 +59,7 @@ export const changelog: ChangelogEntry[] = [
         'A file upload that stops moving now fails after 60 seconds with a message, instead of keeping the progress ring up for as long as 10 minutes on desktop, and a new Cancel upload button stops an upload at once',
         'Desktop: waiting more than three minutes on the sign-in screen no longer causes Fluux to reload and sign in a second time',
         'Desktop: pressing Cancel reconnection beside your account now leaves you on the login screen with your saved details kept, instead of signing you straight back in',
+        'Windows: eligible messages can flash the taskbar and send a notification while Fluux is minimized, without bringing Fluux to the front',
         'Search results stay accurate when Fluux finishes preparing its search index in the middle of a search, and switching accounts now stops search preparation for the previous one',
         'Rooms: read positions are no longer lost when someone joins, leaves or changes status in the room while Fluux sends or shows them, or when you switch to or away from the Fluux window as one arrives',
         'Rooms: messages no longer jump when you return to a window while Fluux rechecks permission to show who has read through a message',

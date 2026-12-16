@@ -18,9 +18,12 @@ import { getStorageScopeJid } from '../utils/storageScope'
  * Handlers for notification-worthy events.
  */
 export interface NotificationEventHandlers {
+  /** Let the consumer evaluate foreground before deciding alert eligibility. */
+  deferForeground?: boolean
   /**
    * Called when a new message arrives in a 1:1 conversation that warrants notification.
-   * Only fires for incoming messages when window is not visible or conversation is not active.
+   * Fires for incoming messages outside the visible active conversation, unless
+   * the consumer uses {@link deferForeground} to check foreground later.
    * @param conversation - The conversation that received the message
    * @param message - The new message
    */
@@ -172,6 +175,7 @@ export function useNotificationEvents(handlers: NotificationEventHandlers): void
     const pendingRooms = new Map<string, RoomMessage[]>()
     let account = getBareJid(connectionStore.getState().jid ?? '')
     let stopped = false
+    const windowVisible = () => !handlersRef.current.deferForeground && connectionStore.getState().windowVisible
 
     const remove = <T,>(pending: Map<string, T[]>, id: string, message: T) => {
       const remaining = pending.get(id)?.filter(candidate => candidate !== message) ?? []
@@ -184,7 +188,7 @@ export function useNotificationEvents(handlers: NotificationEventHandlers): void
       if (message.isRetracted || !isNotificationMessageUnread(message, conv.readPointer)) return
       if (shouldNotifyConversation(message, {
         isActive: conv.id === activeId,
-        windowVisible: connectionStore.getState().windowVisible,
+        windowVisible: windowVisible(),
         unreadCount: conv.unreadCount,
         readPointer: conv.readPointer,
       })) handlersRef.current.onConversationMessage?.(conv, message)
@@ -199,7 +203,7 @@ export function useNotificationEvents(handlers: NotificationEventHandlers): void
       const recovered = { ...message, isMention }
       const result = shouldNotifyRoom(recovered, {
         isActive: room.jid === state.activeRoomJid,
-        windowVisible: connectionStore.getState().windowVisible,
+        windowVisible: windowVisible(),
       }, resolveNotifyLevel(room))
       if (result.shouldNotify) handlersRef.current.onRoomMessage?.(room, recovered, result.isMention)
     }
@@ -230,7 +234,7 @@ export function useNotificationEvents(handlers: NotificationEventHandlers): void
         prevArrivedMessageIdsRef.current.set(conv.id, arrived.id)
         if (!onConversationMessage || !shouldNotifyConversation(arrived, {
           isActive: conv.id === state.activeConversationId,
-          windowVisible: connectionStore.getState().windowVisible,
+          windowVisible: windowVisible(),
           unreadCount: conv.unreadCount,
           readPointer: conv.readPointer,
         })) continue
@@ -266,7 +270,7 @@ export function useNotificationEvents(handlers: NotificationEventHandlers): void
         if (!isVisibleRoomMessage(room, message, state.messages.get(room.jid), ready)) continue
         const result = shouldNotifyRoom(message, {
           isActive: room.jid === state.activeRoomJid,
-          windowVisible: connectionStore.getState().windowVisible,
+          windowVisible: windowVisible(),
         }, notifyLevelForArrival(room, ready))
         if (!result.shouldNotify) continue
         if (ready) onRoomMessage(room, message, result.isMention)

@@ -31,6 +31,11 @@ impl NavTarget {
 
 /// A notification to present.
 #[derive(Debug, Clone)]
+#[cfg_attr(
+    target_os = "windows",
+    derive(Deserialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct NativeNotification {
     pub title: String,
     pub body: String,

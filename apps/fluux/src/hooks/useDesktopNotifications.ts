@@ -24,13 +24,14 @@ import { useArrivalJumpStore } from '@/stores/arrivalJumpStore'
 import { announcedByPush } from './useNativePush'
 import { dismissNotification } from '@/utils/dismissNotification'
 import { postPluginNotification } from '@/utils/postPluginNotification'
-import { currentAccountId, postNativeDesktopNotification } from '@/utils/nativeNotification'
+import { currentAccountId, postNativeDesktopNotification, postWindowsMessageAlert } from '@/utils/nativeNotification'
 import { createNotificationCoalescer } from './notificationCoalescer'
 import { requestAttention } from '@/utils/attention'
 import { useToastStore, type RoomBanner } from '@/stores/toastStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { iosHaptic } from '@/platform/ios/haptics'
 import { platform } from '@/platform'
+import { usesWindowsForeground, withForegroundDeadline } from '@/utils/windowsForeground'
 
 /** Duration of the post-reconnect window during which offline-delivery
  *  notifications are coalesced to one per conversation. */
@@ -75,7 +76,7 @@ export function useDesktopNotifications(): void {
   const coalescerRef = useRef(
     createNotificationCoalescer<LocalMessageNotification>(),
   )
-  const showNotifRef = useRef<(target: LocalMessageNotification, arrival?: number) => Promise<boolean>>(
+  const showNotifRef = useRef<(target: LocalMessageNotification, arrival?: number, stopAfterBanner?: boolean) => Promise<boolean>>(
     () => Promise.resolve(false),
   )
   const hideBannerRef = useRef<() => void>(() => {})
@@ -231,10 +232,11 @@ export function useDesktopNotifications(): void {
     }
   }, [])
 
+  const windowsForeground = usesWindowsForeground()
   const resolveTarget = async (target: LocalMessageNotification): Promise<LocalMessageNotification | undefined> => {
     const message = await resolveNotificationMessage(target.message)
     if (!message || (!target.message.isRetracted && message.isRetracted)) return undefined
-    const windowVisible = connectionStore.getState().windowVisible
+    const windowVisible = !windowsForeground && connectionStore.getState().windowVisible
     if (target.kind === 'chat' && message.type === 'chat') {
       const state = chatStore.getState()
       const entity = state.conversations.get(target.entity.id)
@@ -294,14 +296,44 @@ export function useDesktopNotifications(): void {
     iosHaptic('selection')
   }
 
-  /** Resolves false only when the arrival is no longer eligible, so a burst can try an older one. */
-  const showMessageNotification = async (original: LocalMessageNotification, arrival = ++arrivalSeqRef.current): Promise<boolean> => {
+  /** A foreground catch-up burst keeps looking until it finds an eligible banner. */
+  const showMessageNotification = async (
+    original: LocalMessageNotification, arrival = ++arrivalSeqRef.current, stopAfterBanner = false,
+  ): Promise<boolean> => {
     const accountId = currentAccountId()
     const generation = accountGenerationRef.current
     const desktop = platform().notificationsManagedByOS
     let target = await resolveTarget(original)
     if (!target) return false
     if (isDnd() || currentAccountId() !== accountId || accountGenerationRef.current !== generation) return true
+    if (windowsForeground) {
+      const permission = getNotificationPermissionGranted()
+      const avatar = target.kind === 'chat' ? rosterStore.getState().getContact(target.entity.id) : target.entity
+      const avatarUrl = permission
+        ? await withForegroundDeadline(getNotificationAvatarUrl(avatar?.avatar, avatar?.avatarHash))
+        : undefined
+      target = await resolveTarget(original)
+      if (!target) return false
+      if (isDnd() || currentAccountId() !== accountId || accountGenerationRef.current !== generation) return true
+      const notification = buildLocalMessageNotification(target, t, i18n?.language ?? 'en', false)
+      if (!notification) return false
+      const { title, body, navType, navTarget, messageId } = notification
+      const inFront = await postWindowsMessageAlert(getNotificationPermissionGranted() ? {
+        title, body, navType, navTarget, messageId, accountId,
+        avatarPath: avatarUrl?.startsWith('file://') ? avatarUrl.slice('file://'.length) : null,
+      } : null)
+      if (inFront) {
+        const latest = await resolveTarget(original)
+        if (!latest) return false
+        if (isDnd() || currentAccountId() !== accountId || accountGenerationRef.current !== generation) return true
+        if (latest.kind === 'chat' ? chatStore.getState().activeConversationId === latest.entity.id : roomStore.getState().activeRoomJid === latest.entity.jid) return false
+        const current = buildLocalMessageNotification(latest, t, i18n?.language ?? 'en', false)
+        if (!current) return false
+        showInAppBanner(current, arrival, accountId, latest)
+        return true
+      }
+      return !stopAfterBanner
+    }
     let notification = buildLocalMessageNotification(target, t, i18n?.language ?? 'en', !desktop)
     if (!notification) return false
     requestAttention()
@@ -428,14 +460,16 @@ export function useDesktopNotifications(): void {
         windowTimerRef.current = null
         const entries = coalescer.flush().map(({ value }) => value)
         // In front there is one banner, so only the newest arrival gets one (and its haptic).
-        if (connectionStore.getState().windowVisible && entries.length > 1) {
+        if ((windowsForeground || connectionStore.getState().windowVisible) && entries.length > 1) {
           // Newest first; the first one still eligible gets the banner.
           // Arrival numbers follow message order, so a fallback never outranks a later live banner.
           entries.sort((a, b) => b.message.timestamp.getTime() - a.message.timestamp.getTime())
           const numbered = entries.map(target => ({ target, arrival: 0 })).reverse()
           for (const item of numbered) item.arrival = ++arrivalSeqRef.current
           void (async () => {
-            for (const { target, arrival } of numbered.reverse()) if (await showNotifRef.current(target, arrival)) return
+            for (const { target, arrival } of numbered.reverse()) {
+              if (await showNotifRef.current(target, arrival, windowsForeground)) return
+            }
           })()
           return
         }
@@ -450,7 +484,7 @@ export function useDesktopNotifications(): void {
       }
       coalescer.drop()
     }
-  }, [status])
+  }, [status, windowsForeground])
 
   // Drop any pending buffer on unmount.
   useEffect(
@@ -501,6 +535,7 @@ export function useDesktopNotifications(): void {
 
   // Subscribe to notification events
   useNotificationEvents({
+    deferForeground: windowsForeground,
     onConversationMessage: handleConversationMessage,
     onRoomMessage: showRoomNotification,
     onConversationRead: handleConversationRead,
