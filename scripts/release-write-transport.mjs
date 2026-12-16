@@ -371,7 +371,7 @@ function verifiedRestMessage(row, commit, actor) {
   return message
 }
 
-function gitTree(entries) {
+export function gitTree(entries) {
   const sorted = [...entries].sort((a, b) => Buffer.compare(Buffer.from(a.name + (a.mode === '40000' ? '/' : '')), Buffer.from(b.name + (b.mode === '40000' ? '/' : ''))))
   return gitObject('tree', Buffer.concat(sorted.map(entry => Buffer.concat([
     Buffer.from(`${entry.mode} ${entry.name}\0`), Buffer.from(entry.oid, 'hex'),

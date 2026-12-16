@@ -49,6 +49,12 @@ function evaluateBinding(binding, scope, context) {
   const expression = match[1].replace(/\.([a-z]+(?:-[a-z]+)+)/g, (_, key) => `[${JSON.stringify(key)}]`)
   return new Function(scope, `return (${expression})`)(context)
 }
+function metadataDispatchEnv(writer) {
+  const {env} = releaseWorkflow()
+  const inputs = {resume_metadata:true, metadata_writer:writer}
+  return Object.fromEntries(['DESKTOP_UPDATE_METADATA_CONTINUATION','DESKTOP_UPDATE_METADATA_WRITER'].map(key =>
+    [key,evaluateBinding(env[key], 'inputs', inputs)]))
+}
 function creatorJobOutputs(workflow, output) {
   const outputs = Object.fromEntries(readFileSync(output, 'utf8').trimEnd().split('\n').map(line => line.split('=')))
   return Object.fromEntries(Object.entries(workflow.jobs['create-release'].outputs).map(([name,binding]) =>
@@ -785,7 +791,7 @@ test('legacy publication can continue metadata but an identical desktop-only dra
   writeFileSync(join(provider.scratch, 'RELEASE_NOTES.md'), notes)
   const output = join(provider.scratch, 'legacy-creator.output')
   const result = await provider.invoke(Buffer.alloc(0), {}, {creatorEnv:{...context(provider),
-    RELEASE_SOURCE_DIRECTORY:provider.scratch, GITHUB_OUTPUT:output, DESKTOP_UPDATE_METADATA_CONTINUATION:'true',
+    RELEASE_SOURCE_DIRECTORY:provider.scratch, GITHUB_OUTPUT:output, ...metadataDispatchEnv(context(provider).GITHUB_WORKFLOW_SHA),
     ANDROID_SIGNING_MODE:'not-enrolled'}})
   assert.equal(result.exitCode, 0, result.stderr)
   assert.match(readFileSync(output, 'utf8'), /^already_published=true$/m)
@@ -833,29 +839,61 @@ async function readPilotMetadata(provider, publisher) {
 }
 
 // The metadata recovery decision permits only a new commit and ref advance after the first Beta tree receipt.
-async function partialFirstBeta(t) {
+async function partialFirstBeta(t, options) {
   const tag = 'v0.19.1-beta.1'
-  const fixture = await releaseLedgerProvider(t, {tag, latestStableTag:'v0.19.0'})
-  const {provider, options, publisher} = await preparedPublisher(t, fixture, false)
+  const fixture = await releaseLedgerProvider(t, {tag, latestStableTag:'v0.19.0', ...options})
+  const {provider, options:publishOptions, publisher} = await preparedPublisher(t, fixture, false)
   const parent = provider.initializeMetadata()
   provider.mode('interrupt-after-publication')
-  await assert.rejects(publishRelease(publisher, tag, {...options, channelsEnabled:true, betaFirstTag:tag}), /Release read failed: 503/)
+  await assert.rejects(publishRelease(publisher, tag, {...publishOptions, channelsEnabled:true, betaFirstTag:tag}), /Release read failed: 503/)
   provider.mode('lost-receipt-response')
-  await assert.rejects(publishRelease(publisher, tag, {...options, resumeMetadata:true}), {code:'write-transport-unknown'})
+  await assert.rejects(publishRelease(publisher, tag, {...publishOptions, resumeMetadata:true}), {code:'write-transport-unknown'})
   const [reservation, claim, receipt] = provider.observed.ledgerAppends.slice(-3)
   assert.deepEqual([reservation.record.type, claim.record.type, receipt.record.type], ['reservation', 'claim', 'receipt'])
-  assert.equal(reservation.record.request.path, `/repos/${options.repository}/git/trees`)
+  assert.equal(reservation.record.request.path, `/repos/${publishOptions.repository}/git/trees`)
   assert.equal(provider.metadataHead,parent)
   assert.equal((await readPilotMetadata(provider, publisher)).feed.version,'0.0.0')
   const release = structuredClone(provider.observed.release)
   assert.equal(release.draft,false)
   provider.mode('success')
-  const continuation = productionClient('publisher', context(provider,'rename-assets',{runId:'2'}), provider.scope.source, provider.enrollment)
+  const env = context(provider,'rename-assets',{runId:'2'})
+  const continuation = productionClient('publisher', {...env,...metadataDispatchEnv(env.GITHUB_WORKFLOW_SHA)}, provider.scope.source, provider.enrollment)
   // The two in-process clients share a cache; a new workflow process would start with a fresh ledger read.
   assert.equal((await continuation.verifiedLedger()).headOid,receipt.oid)
   return {provider, parent, release, continuation, tree:receipt.record.receipt.sha,
-    previous:receipt.oid, resume:() => publishRelease(continuation,tag,{...options,resumeMetadata:true})}
+    previous:receipt.oid, resume:() => publishRelease(continuation,tag,{...publishOptions,resumeMetadata:true})}
 }
+
+// The approver binds the metadata dispatch to the precise workflow commit, not only to main.
+test('first Beta metadata recovery admits only the exact approved writer SHA', async t => {
+  const provider = await releaseLedgerProvider(t,{tag:'v0.19.1-beta.1'})
+  for (const [producer,job] of [['creator','create-release'],['publisher','rename-assets']]) {
+    const env = context(provider,job)
+    const wrongWriter = provider.enrollment.rootOid
+    const reads = provider.observed.requestIds.length
+    for (const approval of ['', 'not-a-commit', wrongWriter]) {
+      assert.throws(() => productionClient(producer, {...env,...metadataDispatchEnv(approval)},
+        provider.scope.source, provider.enrollment), /exact approved writer SHA/)
+    }
+    assert.equal(provider.observed.requestIds.length,reads)
+    const admitted = productionClient(producer, {...env,...metadataDispatchEnv(env.GITHUB_WORKFLOW_SHA)},
+      provider.scope.source, provider.enrollment)
+    assert.equal((await admitted.verifiedLedger()).headOid,provider.enrollment.rootOid)
+  }
+  assert.deepEqual(provider.observed.writeAttempts,[])
+  t.diagnostic('Both writer entry points refused three invalid approvals before provider I/O; the exact approval allowed only a local journal read.')
+})
+
+test('first Beta metadata recovery rejects a receipt ID that does not hash to its two correct blobs', async t => {
+  const {provider,parent,previous,tree,resume} = await partialFirstBeta(t,{wrongMetadataTreeReceipt:true})
+  const writes = provider.observed.writeAttempts.length
+  await assert.rejects(resume(), /Owned Beta metadata tree mismatch/)
+  assert.deepEqual(provider.observed.metadataReads.at(-1),{kind:'trees',oid:tree})
+  assert.equal(provider.observed.writeAttempts.length,writes)
+  assert.equal(provider.head(),previous)
+  assert.equal(provider.metadataHead,parent)
+  t.diagnostic('The receipted tree response had both planned blobs but did not hash to the receipt ID; no ledger or metadata writes followed.')
+})
 
 test('first Beta metadata recovery reuses the receipted tree through bounded append readback', async t => {
   const {provider, parent, release, continuation, tree, previous, resume} = await partialFirstBeta(t)
@@ -1208,7 +1246,7 @@ test('creator command propagates metadata continuation before release or journal
     const output = join(provider.scratch,`creator-${draft}.output`)
     const baseline = {all:provider.observed.writeAttempts.length,release:provider.observed.releaseRequests.length,journal:provider.observed.ledgerAppends.length}
     const result = await provider.invoke(Buffer.alloc(0),{}, {creatorEnv:{...context(provider),
-      RELEASE_SOURCE_DIRECTORY:provider.scratch,GITHUB_OUTPUT:output,DESKTOP_UPDATE_METADATA_CONTINUATION:'true'}})
+      RELEASE_SOURCE_DIRECTORY:provider.scratch,GITHUB_OUTPUT:output,...metadataDispatchEnv(context(provider).GITHUB_WORKFLOW_SHA)}})
     assert.equal(result.exitCode,1)
     assert.equal(result.stdout,'')
     assert.equal(result.stderr.trim(),'Metadata continuation requires an owned published release')

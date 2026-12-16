@@ -32,7 +32,8 @@ export const releaseFixtureFetch = (target, options = {}, maxBytes = 8 * 1024 * 
 // The conditional ref update and all object/tree readings use actual isolated Git.
 // GitHub identity, protection, signatures and GraphQL interpretation remain service stand-ins.
 export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19.1', latestStableTag,
-  repository = 'processone/fluux-messenger', betaRecovery = false, recoverySigning, deletedDraft = false, retainedBeta1 } = {}) {
+  repository = 'processone/fluux-messenger', betaRecovery = false, recoverySigning, deletedDraft = false, retainedBeta1,
+  wrongMetadataTreeReceipt = false } = {}) {
   deletedDraft ||= Boolean(retainedBeta1)
   betaRecovery ||= deletedDraft
   const scratch = mkdtempSync(join(process.env.RELEASE_LEDGER_TEST_ROOT || tmpdir(), 'release-ledger-'))
@@ -409,8 +410,10 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
             const [mode,type,oid,path] = line.split(/[ \t]/)
             return {mode,type,sha:oid,path}
           })
-          const value = {sha,tree,truncated:false}
-          metadataTrees.set(sha,value)
+          // A provider can mislabel an acknowledgement even when its entry list is accurate.
+          const returnedOid = wrongMetadataTreeReceipt ? rootTree : sha
+          const value = {sha:returnedOid,tree,truncated:false}
+          metadataTrees.set(returnedOid,value)
           return json(value,201)
         }
       }

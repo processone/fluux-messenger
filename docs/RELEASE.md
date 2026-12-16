@@ -372,9 +372,9 @@ The tag push triggers GitHub Actions. If you need to run the reviewed workflow
 for an existing eligible protected tag, dispatch **Release** from protected
 `main` and enter the tag explicitly. Normal dispatch uses
 `resume_metadata: false`; metadata-only continuation is not a new release. The
-selected tag still supplies the build commit, not the dispatch branch. For the
-interrupted `v0.19.1-beta.1` publication, do not use a normal dispatch; follow
-[the publisher-only recovery](#one-time-publisher-only-recovery-of-beta-1).
+selected tag still supplies the build commit, not the dispatch branch. Beta 1
+is already published. Do not use a normal dispatch or the historical retained
+archive recovery; follow [the metadata-only continuation](#published-beta-1-metadata-only-continuation).
 
 ### 8. Verify the Release
 
@@ -936,7 +936,10 @@ does not show which comparison failed. Do not rerun either writer or start an
 ordinary build. The original signed inputs, draft `483272609` and completed
 receipts are not interchangeable with newly built or uploaded files.
 
-After the recovery change merges, obtain separate approval for **one** Release
+This procedure applied only before Beta 1 was published. For the published
+release, use [the metadata-only continuation](#published-beta-1-metadata-only-continuation).
+
+The retained-archive recovery required separate approval for **one** Release
 workflow dispatch from protected `main`, naming the exact current writer SHA
 in `recovery_writer`, `tag: v0.19.1-beta.1`, `resume_metadata: false`, and
 `replace_deleted_beta_draft: false`. A nonempty `recovery_writer` disables the
@@ -1102,8 +1105,8 @@ reviewed `replace_deleted_beta_draft` dispatch checked the original receipt,
 protected tag, ledger and Stable baselines, and authenticated draft absence
 before creating the receipted replacement `483272609`. A missing read does not
 authorize replacement on its own. The original full build has already run; do
-not use replacement again or create a release manually. The current path is
-[the publisher-only recovery](#one-time-publisher-only-recovery-of-beta-1).
+not use replacement again or create a release manually. Beta 1 is now
+published; follow [the metadata-only continuation](#published-beta-1-metadata-only-continuation).
 The replacement appended a separately keyed reservation, claim and verified
 receipt without modifying the old records. It reused the private draft payload
 with `make_latest: false`; the creator did not write the source tag or update
@@ -1124,8 +1127,10 @@ Publication records a metadata disposition in its journal intent. Ordinary
 published reruns perform no writes, even if activation or bridge variables have
 changed. A metadata interruption after acknowledged publication remains pending.
 Only an explicit `workflow_dispatch` from protected `main` with
-`resume_metadata: true` may continue the recorded parent, bridge and state/feed
-digests. The creator and publisher reject
+`resume_metadata: true` and `metadata_writer` set to the separately approved
+workflow SHA may continue the recorded parent, bridge and state/feed digests.
+The writer refuses a missing or mismatched SHA before opening the journal.
+The creator and publisher reject
 this mode for absent or draft releases before writing; producers skip a published
 release, and the uploader refuses metadata-only mode. A receipt-owned
 publication that recorded only desktop and web assets keeps its original inventory
@@ -1134,8 +1139,17 @@ Android publication is not a desktop-only release. Continuation cannot adopt a
 new activation plan, silently rebase a changed parent or replay an unknown write.
 The flag is an execution mechanism, not permission to publish or use credentials.
 
-For the published first Beta, a completed tree receipt is reused without a new
-create-tree request. The writer reads the receipted object and verifies that it
+#### Published Beta 1 metadata-only continuation
+
+Obtain separate approval for one Release dispatch at the exact reviewed
+workflow commit on protected `main`. Set `tag: v0.19.1-beta.1`,
+`resume_metadata: true`, `metadata_writer` to that full commit SHA,
+`recovery_writer` to empty, and `replace_deleted_beta_draft: false`. Recheck the
+signed tree receipt, publication and unchanged metadata parent before dispatch.
+This path does not use retained producer archives or change the release.
+
+The writer reuses the completed tree receipt without a new create-tree request.
+It reads the receipted object and verifies that it
 contains exactly the two planned regular blobs and hashes to the recorded tree
 ID. The commit must use that tree and the recorded parent; the ref update is
 non-forced. After a validated first-Beta metadata ledger append, REST and GraphQL
@@ -1143,6 +1157,8 @@ may briefly return its immediate predecessor. The writer polls read-only at
 most four times for both views to report the exact appended head and then
 verifies the ledger entry. Unrelated heads, identity changes and unverified
 receipts are not retried. No append or metadata write is resent.
+
+#### Journal readback and limits
 
 Inside one command, verified ledger prefixes are reused across producer clients.
 Fresh identity, protection and head checks plus conditional appends verify new

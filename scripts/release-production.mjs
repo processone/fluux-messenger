@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import { checkedReleaseSource } from './release-source.mjs'
-import { DELETED_BETA_DRAFT, effectiveDraftClaim, ProtectedReleaseLedger, releaseWriteIntent, sendReleaseWrite } from './release-write-transport.mjs'
+import { DELETED_BETA_DRAFT, effectiveDraftClaim, gitTree, ProtectedReleaseLedger, releaseWriteIntent, sendReleaseWrite } from './release-write-transport.mjs'
 import { workflowRepository, repositoryUrl, releaseIdentity, releaseAssets, releaseProducers, requiresAndroidRelease, allowsUnsignedWindowsInstallers, publishedReleaseNotes } from './update-channel-contract.mjs'
 import { firstBetaPublicationDigest } from './beta-first-publisher.mjs'
 import reviewedEnrollment from './release-ledger-enrollment.json' with { type: 'json' }
@@ -37,6 +37,10 @@ export function productionClient(producer, env = process.env, source = checkedRe
   const repository = workflowRepository(env.GITHUB_REPOSITORY)
   const tag = env.RELEASE_TAG
   releaseIdentity(tag)
+  if (env.DESKTOP_UPDATE_METADATA_CONTINUATION === 'true'
+      && (!oid(env.DESKTOP_UPDATE_METADATA_WRITER) || env.DESKTOP_UPDATE_METADATA_WRITER !== env.GITHUB_WORKFLOW_SHA)) {
+    fail('Metadata continuation requires the exact approved writer SHA')
+  }
   if (!enrollment) fail('Reviewed release ledger enrollment required')
   if (typeof enrollment !== 'object' || enrollment.repository !== repository || String(enrollment.repositoryId) !== env.GITHUB_REPOSITORY_ID
       || !/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ATTEMPT || '')) fail('Release ledger context mismatch')
@@ -131,14 +135,12 @@ export function githubClient(token, repository = workflowRepository(), { journal
         if (route === 'git/trees' && repository === DELETED_BETA_DRAFT.repository && scope.tag === DELETED_BETA_DRAFT.tag) {
           // The first Beta parent has exactly these two files; a reused tree must not carry any other change.
           if (value.truncated !== false || value.tree.length !== 2) fail('Owned Beta metadata tree mismatch')
-          const bytes = Buffer.concat(['beta.json', 'state.json'].flatMap(path => {
-            const entry = value.tree.find(item => item.path === path)
+          const entries = ['beta.json', 'state.json'].map(name => {
+            const entry = value.tree.find(item => item.path === name)
             if (!entry || entry.mode !== '100644' || entry.type !== 'blob' || !oid(entry.sha)) fail('Owned Beta metadata tree mismatch')
-            return [Buffer.from(`100644 ${path}\0`), Buffer.from(entry.sha, 'hex')]
-          }))
-          if (createHash('sha1').update(`tree ${bytes.length}\0`).update(bytes).digest('hex') !== known.receipt.sha) {
-            fail('Owned Beta metadata tree mismatch')
-          }
+            return {name, mode:entry.mode, oid:entry.sha}
+          })
+          if (gitTree(entries) !== known.receipt.sha) fail('Owned Beta metadata tree mismatch')
         }
         return value
       }
