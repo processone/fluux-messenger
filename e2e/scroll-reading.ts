@@ -713,8 +713,15 @@ test.describe('Virtualization scroll invariants', () => {
     const spacerBefore = debugBefore.spacerHeight as number
     expect(spacerBefore, `spacer not found — debug: ${JSON.stringify(debugBefore)}`).toBeGreaterThan(0)
 
-    // Trigger load-older by scrolling to top (handleScroll at scrollTop=0 calls triggerLoadOlder)
-    await scrollToTopAndLoad(page)
+    // Start away from the top so this produces exactly one input. The wheel fallback in
+    // scrollToTopAndLoad can request a second page if it arrives before anchor restoration.
+    expect(debugBefore.scrollTop).toBeGreaterThan(0)
+    const olderCount = () => page.evaluate(jid => {
+      const store = (window as unknown as { __roomStore: typeof roomStore }).__roomStore
+      return store.getState().messages.get(jid)?.filter(message => message.id.startsWith(`${jid}::older-`)).length
+    }, STRESS_ROOM_JID)
+    expect(await olderCount()).toBe(0)
+    await setScrollTop(page, 0)
 
     // Wait for the load-older batch to actually land: 80ms mock network delay + store update +
     // React re-render + useLayoutEffect restore. The threshold must be well ABOVE the spacer
@@ -739,6 +746,8 @@ test.describe('Virtualization scroll invariants', () => {
     // Wait another second idle — confirm spacer height is stable (no runaway re-trigger)
     await page.waitForTimeout(1500)
     await syncEngineGeometry(page)
+    // The demo prepends 50 messages per request. Count them directly as well as checking layout.
+    expect(await olderCount()).toBe(50)
     const spacerFinal = await getSpacerHeight(page)
     const secondGain = spacerFinal - spacerAfter
     expect(secondGain, `spacer kept growing by ${secondGain}px during idle — runaway load-older`).toBeLessThan(1500)

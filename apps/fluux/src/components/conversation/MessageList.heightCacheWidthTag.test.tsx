@@ -94,6 +94,10 @@ const MESSAGES: BaseMessage[] = Array.from({ length: 100 }, (_, i) => ({
 
 let columnPx = COLUMN_AT_1280_PX
 
+function mockSettledRowHeight(height: number): void {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, columnPx, height))
+}
+
 function setClientWidth(node: HTMLElement | null, read: () => number): void {
   if (node) Object.defineProperty(node, 'clientWidth', { configurable: true, get: read })
 }
@@ -156,7 +160,7 @@ describe('MessageList height cache width tag', () => {
   // its first call, before building its measurement cache. Use the same measured
   // Chromium row fixture and real persisted cache as the width-tag checks above.
   it('supplies persisted row heights on the first adapter call when reopening', () => {
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, INCOMING_ROW_PX))
+    mockSettledRowHeight(INCOMING_ROW_PX)
     const view = render(list())
     const incoming = itemIndices(false).slice(0, 19)
     const key = adapter.items[incoming[0]].key
@@ -176,7 +180,7 @@ describe('MessageList height cache width tag', () => {
 
   it('seeds the next open from a same-width snapshot with no ordinary text mounted', () => {
     // FLM-1756: a settled snapshot must still work when only retraction notices are mounted.
-    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(OWN_ROW_PX)
+    mockSettledRowHeight(OWN_ROW_PX)
     const view = render(list())
     showWindow(view, itemIndices(false).slice(0, 19), INCOMING_ROW_PX)
     const retracted = itemIndices(true).slice(-19)
@@ -191,7 +195,7 @@ describe('MessageList height cache width tag', () => {
   })
 
   it('persists a window of own replies under the real width bucket when the list unmounts', () => {
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, OWN_ROW_PX))
+    mockSettledRowHeight(OWN_ROW_PX)
     const view = render(list())
     const scale = useSettingsStore.getState().fontSize
     const incoming = itemIndices(false).slice(0, 19)
