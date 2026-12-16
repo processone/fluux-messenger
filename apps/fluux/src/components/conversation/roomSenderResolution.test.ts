@@ -459,4 +459,19 @@ describe('room mention identity retention', () => {
     rememberRoomNickIdentities(away, [msg({ nick: 'Bob', occupantId: 'oid-bob' })], identities)
     expect(resolveRoomMentionColors(away, new Map(), true, identities, colors)).toBe(colors)
   })
+
+  // FLM-6 finding: a sender who has left (bridged rooms) re-sorts the nick order on every message,
+  // which re-rendered every visible row although no colour changed.
+  it('keeps the color snapshot when absent senders speak in a different order', () => {
+    const identities = new Map<string, RoomNickIdentity>()
+    const older = msg({ nick: 'Ann', occupantId: 'oid-ann', timestamp: new Date('2026-02-01') })
+    const newer = msg({ nick: 'Cy', occupantId: 'oid-cy', timestamp: new Date('2026-02-02') })
+    const empty = room({})
+    rememberRoomNickIdentities(empty, [older, newer], identities)
+    const colors = resolveRoomMentionColors(empty, new Map(), true, identities)
+    expect([...colors.keys()]).toEqual(['me', 'Cy', 'Ann'])
+    rememberRoomNickIdentities(empty, [msg({ nick: 'Ann', occupantId: 'oid-ann', timestamp: new Date('2026-02-03') })], identities)
+    const reordered = resolveRoomMentionColors(empty, new Map(), true, identities, colors)
+    expect(reordered).toBe(colors)
+  })
 })
