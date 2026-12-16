@@ -1169,6 +1169,11 @@ html {
   animation-delay: 0ms !important;
 }
 
+/* A near-zero duration can still leave WebKit on the notice's invisible first keyframe. */
+[data-motion="reduced"] [data-toast-stack] .animate-toast-in {
+  animation-name: none;
+}
+
 [data-motion="reduced"] .message-highlight {
   animation: none;
   background-color: var(--fluux-bg-accent);
@@ -1195,6 +1200,10 @@ html {
 
   :root:not([data-motion="full"]) .header-submenu-in {
     animation-delay: 0ms !important;
+  }
+
+  :root:not([data-motion="full"]) [data-toast-stack] .animate-toast-in {
+    animation-name: none;
   }
 
   :root:not([data-motion="full"]) .message-highlight {

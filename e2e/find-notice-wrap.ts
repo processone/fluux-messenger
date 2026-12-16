@@ -103,40 +103,56 @@ async function waitForRows(page: Page, rows: 1 | 2, from = 0, count = 1) {
   return Number(frameCount)
 }
 
-for (const reducedMotion of ['no-preference', 'reduce'] as const) {
-  test.describe(`Find wrap with ${reducedMotion === 'reduce' ? 'reduced' : 'full'} motion`, () => {
-    test.use({ reducedMotion, viewport: { width: 375, height: 812 } })
+async function addNotice(page: Page) {
+  await page.evaluate(message => {
+    const demo = window as unknown as DemoWindow
+    demo.__demoClient.stopAnimation()
+    const store = demo.__toastStore.getState()
+    for (const toast of store.toasts) store.removeToast(toast.id)
+    store.addToast('info', message, 0)
+  }, NOTICE)
+  const notice = page.locator('[data-toast-stack]').getByRole('status').filter({ hasText: NOTICE })
+  await expect(notice).toBeVisible()
+  return notice
+}
+
+for (const motion of ['full', 'reduced'] as const) {
+  test.describe(`Find wrap with ${motion} motion`, () => {
+    // Opposite OS settings isolate the explicit Reduce and Full choices.
+    test.use({ reducedMotion: motion === 'reduced' ? 'no-preference' : 'reduce', viewport: { width: 375, height: 812 } })
 
     for (const view of ['chat', 'room'] as const) {
       // FLM-858: an active notice must clear Find throughout the wrap, not only once it settles.
       test(`${view}: the same message notice clears the first two-row frame`, async ({ page }, testInfo) => {
-        await page.addInitScript(() => {
+        await page.addInitScript(preference => {
+          localStorage.setItem('fluux-motion', preference)
           localStorage.setItem('i18nextLng', 'fr')
           localStorage.setItem('fluux-theme', 'light')
           localStorage.setItem('fluux-font-size', '150')
-        })
+        }, motion)
         await bootDemo(page, '/demo.html?tutorial=false')
         if (view === 'room') await page.locator('[data-nav="rooms"]').click()
         await page.getByText(view === 'chat' ? 'Emma Wilson' : 'Team Chat', { exact: true }).first().click()
         await expect(page.locator('[data-message-list]')).toBeVisible()
         await expect(page.locator('html')).toHaveCSS('font-size', '24px')
-        await expect(page.locator('html')).toHaveAttribute('data-motion', reducedMotion === 'reduce' ? 'reduced' : 'full')
+        await expect(page.locator('html')).toHaveAttribute('data-motion', motion)
 
         await page.keyboard.press('ControlOrMeta+f')
         const bar = page.locator('[data-find-on-page-bar]')
         const input = bar.locator('input')
         await expect(input).toBeFocused()
-        await page.evaluate(message => {
-          const demo = window as unknown as DemoWindow
-          demo.__demoClient.stopAnimation()
-          const store = demo.__toastStore.getState()
-          for (const toast of store.toasts) store.removeToast(toast.id)
-          store.addToast('info', message, 0)
-        }, NOTICE)
-        const notice = page.locator('[data-toast-stack]').getByRole('status').filter({ hasText: NOTICE })
-        await expect(notice).toBeVisible()
-        // Entry is separate from movement of an already active notice.
-        await notice.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)))
+        const notice = await addNotice(page)
+        const entry = await notice.evaluate(element => {
+          const { animationName, animationDuration } = getComputedStyle(element)
+          return { animationName, animationDuration }
+        })
+        if (motion === 'reduced') {
+          expect(entry.animationName, 'reduced motion skips notice entry rather than shortening it').toBe('none')
+        } else {
+          expect(entry.animationName, 'explicit full motion keeps entry even when the OS reduces motion').toBe('toast-in')
+          expect(parseFloat(entry.animationDuration), 'the OS does not shorten explicit full motion').toBeGreaterThan(0.001)
+          await notice.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)))
+        }
 
         await watchFindWrap(notice)
         let frames: Frame[]
@@ -149,6 +165,7 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
           await waitForRows(page, 1, wrapped, 4)
         } finally {
           frames = await page.evaluate(() => (window as unknown as DemoWindow).findWrapProbe.stop())
+          await testInfo.attach('notice-entry', { body: JSON.stringify(entry), contentType: 'application/json' })
           await testInfo.attach('find-wrap-frames', { body: JSON.stringify(frames, null, 2), contentType: 'application/json' })
         }
         expect(frames.map(frame => frame.rows).filter((rows, i, counts) => i === 0 || rows !== counts[i - 1]),
@@ -160,3 +177,30 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     }
   })
 }
+
+// FLM-1704: the CSS fallback applies before the app sets its root motion attribute.
+test.describe('notice entry follows the OS fallback', () => {
+  test.use({ reducedMotion: 'reduce' })
+
+  test('the stack notice skips entry without a root motion attribute', async ({ page }, testInfo) => {
+    await bootDemo(page, '/demo.html?tutorial=false')
+    const root = page.locator('html')
+    await expect(root).toHaveAttribute('data-motion', 'reduced')
+    const notice = await addNotice(page)
+    const fallback = await notice.evaluate(element => {
+      const root = document.documentElement
+      const motion = root.dataset.motion
+      delete root.dataset.motion
+      try {
+        return {
+          osReducesMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+          animationName: getComputedStyle(element).animationName,
+        }
+      } finally {
+        if (motion !== undefined) root.dataset.motion = motion
+      }
+    })
+    await testInfo.attach('notice-entry-fallback', { body: JSON.stringify(fallback), contentType: 'application/json' })
+    expect(fallback).toEqual({ osReducesMotion: true, animationName: 'none' })
+  })
+})
