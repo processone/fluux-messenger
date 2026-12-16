@@ -360,7 +360,8 @@ For the first release carrying the communication profile, complete the
 candidate before pushing the tag. The tag workflow publishes automatically; it
 does not wait for a later manual test.
 
-For `v0.19.1-beta.2`, complete the [disposable Android smoke test](#beta-2-apk-qualification-and-readback)
+For `v0.19.1-beta.2`, check the [Beta 2 candidate requirements](#beta-2-candidate-and-field-checks),
+complete the [disposable Android smoke test](#beta-2-apk-qualification-and-readback)
 on the selected candidate, verify production Android signing enrollment, and
 obtain separate release approval before pushing the tag or dispatching **Release**.
 A tag push starts the release workflow immediately.
@@ -621,6 +622,43 @@ installation/relaunch on Apple Silicon, Windows MSI and Windows NSIS, preserving
 account/data and the saved Beta choice. A failed repair path stops that rollout.
 Fix and retest Beta-discovered issues before proposing Stable, including the
 Beta-to-newer-Stable transition that must retain the saved Beta choice.
+
+#### Beta 2 candidate and field checks
+
+Use the reviewed, checked commit on protected `main` for `v0.19.1-beta.2`.
+The candidate keeps macOS marketing and bundle versions at `0.19.1` and
+reports `0.19.1-beta.2` in Updates and About. Both Windows installer families
+advance from `0.19.65` to `0.19.66`; the later Stable bridge uses `0.19.127`.
+Keep the existing application identifiers, installer upgrade identity and data
+paths. Verify the four Tauri signatures against the full Beta 2 version and
+the existing public key. The first Beta's unsigned Windows exception does not
+carry forward: require trusted, timestamped Authenticode for Beta 2. Require
+Developer ID launch and notarized Mac packages, the [signed ARM64 APK](#beta-2-apk-qualification-and-readback),
+and receipt-matched checksums before counting a released candidate as verified.
+Before either release trigger, meet the prepublication checks and signing
+requirements above and obtain separate approval for the exact tag and feed advance.
+
+| Profile | Action and result |
+| --- | --- |
+| Apple Silicon, Windows x64 MSI, Windows x64 NSIS | Run each separately from its verified Beta 1 installer in an isolated profile. On a clean profile confirm Beta is seeded and survives restart. With Beta selected, use Settings → Updates to accept the exact Beta 2 offer, install and restart. Confirm Beta 2 in Updates and About, saved Beta, account reconnect and retained local settings and data. A manual Beta 2 install does not count. |
+| Previously configured Stable on a channel-aware client | Confirm a saved Stable selection is preserved. After switching a separate Beta 1 profile to Stable, verify no Beta offer, no stale install action and no downgrade. |
+| Legacy Stable 0.19.0 | Verify GitHub latest and the Stable manifest remain unchanged and no Beta is offered at the old updater URL. Test the positive Stable upgrade separately, only after the bridge is authorized. |
+
+For each journey record installer family, OS version, exact starting and ending
+versions, artifact digest, and the before and after preference and data checks.
+Keep accounts and chat content out of the evidence. Report untested profiles
+separately rather than counting them as passes.
+
+On an unexpected offer, signature, install, startup or data failure, stop
+invitations and hold Stable. With separate approval, pause only Beta as described
+above, then verify the shipped feed URL and a fresh app check. If publication
+succeeded without the feed write, reconcile the tag, release bytes and signed
+receipts before any further action. For users with a broken updater, rehearse a
+higher signed in-place install over the affected build, using the same installer
+family and proving data retention before sharing a direct link and checksum.
+Never advise uninstalling or downgrading, and never replace a published asset or
+tag. A separately approved manual rescue does not extend the two-tag exception
+or count toward the in-app update proof.
 
 ### Qualification before activation
 

@@ -1,4 +1,4 @@
-## What's New in v0.19.1-beta.1
+## What's New in v0.19.1-beta.2
 
 ### Added
 
@@ -30,9 +30,11 @@
 - When you start editing a message, the caret starts at the end and no longer jumps back there after you move it
 - Dragging a file over a chat in the sidebar highlights that chat without covering the open conversation. When uploads are available, a paperclip marks where dropping will attach the file without sending it
 - iOS: sidebar tooltips no longer get in the way when you tap sidebar controls
+- A fresh click or tap opens a sidebar chat after you close its touch-hold menu. Selecting the same chat again while its messages load no longer restarts the load
+- If a reconnect fails and you sign in as someone else, Fluux keeps the two accounts’ profile, devices and server information separate
 - Your picture returns when you reload Fluux on Settings → Profile and the session resumes
 - Editing your profile details or a room's picture now keeps the other information stored with them on the server, including details set by other apps. If Fluux cannot read what is stored, it saves nothing instead of overwriting it
-- The picture you publish now carries the fingerprint and size other XMPP apps expect, and Fluux stops showing your old picture once it has been removed
+- The picture you publish now carries the fingerprint and size other XMPP apps expect. If you remove your picture on another device, Fluux clears it when the live notice arrives or when it next reads your profile
 - Reacting to a message above the newest one no longer pushes the newest message out of view when you were at the bottom of the conversation
 - Keyboard Shortcuts, Server Information, updates, avatar editing and previews, and Reactions now open with focus on their heading, preview or selected reaction instead of the close icon. Existing keyboard dismissal and Tab stops are unchanged
 - A file upload that stops moving now fails after 60 seconds with a message, instead of keeping the progress ring up for as long as 10 minutes on desktop, and a new Cancel upload button stops an upload at once
@@ -45,8 +47,10 @@
 - Last-seen statuses use the correct singular for one week in Arabic, German, Hebrew, Italian and Portuguese
 - Desktop: after you switch accounts or servers, a sign-in or reconnect that falls back from WebSocket to a direct connection now goes to the new account's own server, instead of through a connection set up for the previous one
 - Signing in with a remembered session now stops when the server cannot prove it knows this device's sign-in token, or answers that token with an unexpected error; Fluux then forgets that token so the next sign-in uses your password, or says in the error that it could not. After a temporary server failure, Fluux keeps the token for the next sign-in
+- Rooms: recent discussion history appears in posting order when you join a room without a message archive, even when several messages were posted together
 - Rooms: messages that arrive while the connection briefly drops now count as unread after Fluux reconnects, as they do when it stays connected. When the server starts a new session instead of resuming, this applies to rooms that keep a message archive
 - Chats open at the first unread message after the position you reached on another device, even when that position is older than the messages already loaded
+- Pinned and unpinned chats skip unnecessary server history requests on reopen when the saved read position already covers the synced position
 - Chats: a message you had already received no longer counts as a second unread when the server sends it again after a brief disconnect
 - Web: a crashed tab can recover messages it was still receiving. Messages already saved no longer come back as unread when the resumed connection later ends
 - File cards and the notice in replies with no original message now use the language you selected in Fluux
@@ -62,4 +66,4 @@
 - Desktop: after you press Update Now, Tab stays inside the update dialog while the update downloads and when Restart Now appears
 
 ---
-[Full Changelog](https://github.com/processone/fluux-messenger/blob/main/CHANGELOG.md) | [All changes](https://github.com/processone/fluux-messenger/compare/v0.19.0...v0.19.1-beta.1)
+[Full Changelog](https://github.com/processone/fluux-messenger/blob/main/CHANGELOG.md) | [All changes](https://github.com/processone/fluux-messenger/compare/v0.19.0...v0.19.1-beta.2)
