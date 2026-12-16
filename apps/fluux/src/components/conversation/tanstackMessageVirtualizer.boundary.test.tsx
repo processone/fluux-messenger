@@ -69,7 +69,9 @@ function fixture({
   const items = Array.from({ length: count }, (_, index) => ({ key: `row-${index}` }))
   const measured = vi.fn()
   let renderedItems: ReturnType<ReturnType<typeof useTanstackMessageVirtualizer>['getVirtualItems']> = []
+  const renders = vi.fn()
   const hook = renderHook(({ items }) => {
+    renders()
     const indexById = new Map(items.map((item, index) => [item.key, index]))
     const virtualizer = useTanstackMessageVirtualizer({
       items, indexById, scrollRef: { current: scroller }, estimateSize: size, onMeasured: measured, initialMeasurements,
@@ -87,6 +89,7 @@ function fixture({
   }
   return {
     ...hook,
+    renders,
     items,
     paintedStart: (index: number) => renderedItems.find(item => item.index === index)?.start,
     scroller,
@@ -104,6 +107,28 @@ function paintFrame() {
     }
   })
 }
+
+it('skips motion-only renders but still mounts a changed window and measures growth', () => {
+  const scope = fixture({ client: 390 })
+  paintFrame()
+  paintFrame()
+  const scroll = (top: number) => act(() => {
+    scope.scroller.scrollTop = top
+    scope.scroller.dispatchEvent(new Event('scroll'))
+  })
+  scope.renders.mockClear()
+  // The viewport still covers rows 0–19. The native event begins motion,
+  // then the programmatic read-back reports rest at the same offset.
+  scroll(4)
+  act(() => scope.result.current.scrollToOffset(4))
+  expect(scope.renders).not.toHaveBeenCalled()
+
+  expect(scope.paintedStart(50)).toBeUndefined()
+  scroll(800)
+  expect(scope.paintedStart(50)).toBe(1000)
+  scope.measure(49, 30)
+  expect(scope.paintedStart(50)).toBe(1010)
+})
 
 it('commits the next visible row position in the same resize batch as a late reply quote', () => {
   const scope = fixture({ count: 3, size: 106 })

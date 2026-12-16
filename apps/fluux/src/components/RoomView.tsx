@@ -8,7 +8,7 @@ import { flushSync } from 'react-dom'
 import { shallow } from 'zustand/shallow'
 import { useTranslation } from 'react-i18next'
 import { detectRenderLoop } from '@/utils/renderLoopDetector'
-import { getRoomModerationId, archiveReference, senderReference, useRoomActive, usePolls, useRoomModeration, useRoomManagement, useRoomEntity, useContactIdentities, getBareJid, generateConsistentColorHexSync, createMessageLookup, useReferencedMessage, useRoomMessageSnapshots, resolveRoomMessageSnapshot, isMessageFromIgnoredUser, isReplyToIgnoredUser, filterIgnoredReactions, canKick, canBan, getAvailableAffiliations, getAvailableRoles, getMyReactions, WhisperCounterpartGoneError, getStorageScopeJid, editableForward, type RoomMessage, type QuotedMessage, type Room, type RoomOccupant, type MentionReference, type ChatStateNotification, type ContactIdentity, type FileAttachment, type RoomAffiliation, type RoomRole, type PollData } from '@fluux/sdk'
+import { findMentionRanges, getRoomModerationId, archiveReference, senderReference, useRoomActive, usePolls, useRoomModeration, useRoomManagement, useRoomEntity, useContactIdentities, getBareJid, generateConsistentColorHexSync, createMessageLookup, useReferencedMessage, useRoomMessageSnapshots, resolveRoomMessageSnapshot, isMessageFromIgnoredUser, isReplyToIgnoredUser, filterIgnoredReactions, canKick, canBan, getAvailableAffiliations, getAvailableRoles, getMyReactions, WhisperCounterpartGoneError, getStorageScopeJid, editableForward, type RoomMessage, type QuotedMessage, type Room, type RoomOccupant, type MentionReference, type ChatStateNotification, type ContactIdentity, type FileAttachment, type RoomAffiliation, type RoomRole, type PollData } from '@fluux/sdk'
 import { useConnectionStore, useIgnoreStore, useRoomStore } from '@fluux/sdk/react'
 import { ignoreStore, roomStore, type IgnoredUser } from '@fluux/sdk/stores'
 import { useMentionAutocomplete, useMessageHoverState, useConversationDraft, useTimeFormat, useContextMenu, useWhisperCounterpartPresent, useRoomOccupantCountBelow, occupantsCoverRoom } from '@/hooks'
@@ -107,6 +107,17 @@ interface RoomViewProps {
   renderMobileOccupants?: (panel: React.ReactNode) => React.ReactNode
   /** Animated back navigation for the mobile member panel. */
   onCloseMobileOccupants?: () => void
+}
+
+// Keep room-wide nickname changes out of plain rows. Actions and forwards can
+// expose a different prefix after the bubble strips its fallback text.
+function needsMentionLookup(message: RoomMessage, nickname: string | undefined): boolean {
+  const { body } = message
+  if (message.mentions?.length || message.references?.length || message.forwarded) return true
+  if (!body) return false
+  if (body.includes('@') || body.startsWith('/me ') || /^[\p{L}\p{N}._-]+[,:]/u.test(body)) return true
+  // The SDK also recognizes the user's own bare nickname followed by whitespace.
+  return !!nickname && /[\s,:]/.test(body.charAt(nickname.length)) && findMentionRanges(body, nickname).length > 0
 }
 
 // Max room size for sending typing indicators (to avoid noise in large rooms)
@@ -1002,6 +1013,7 @@ export const RoomMessageList = memo(function RoomMessageList({
       return <RoomSystemLine event={msg.systemEvent} />
     }
 
+    const needsMentions = needsMentionLookup(msg, room.nickname)
     const sender = resolveRoomSender(msg, room, contactsByJid, selfOccupant)
     const rowId = messageRowId(msg) ?? msg.id
     const reactorDetails = Object.fromEntries(Object.values(msg.reactions ?? {}).flat().map((nick) => {
@@ -1064,9 +1076,9 @@ export const RoomMessageList = memo(function RoomMessageList({
         replyAvatarIdentifier={replyAvatarIdentifier}
         replyBareJid={replyBareJid}
         reactorDetails={reactorDetails}
-        knownNicks={knownNicks}
+        knownNicks={needsMentions ? knownNicks : undefined}
         contactsByJid={contactsByJid}
-        mentionColors={mentionColors}
+        mentionColors={needsMentions ? mentionColors : undefined}
         ownAvatar={ownAvatar}
         sendReaction={sendReaction}
         votePoll={votePoll}
@@ -1190,9 +1202,9 @@ interface RoomMessageBubbleWrapperProps {
   // color identical to the sender's main-message color).
   replyBareJid: string | undefined
   reactorDetails: Readonly<Record<string, ReactorDetails>>
-  knownNicks: ReadonlySet<string>
+  knownNicks?: ReadonlySet<string>
   contactsByJid: Map<string, ContactIdentity>
-  mentionColors: ReadonlyMap<string, string>
+  mentionColors?: ReadonlyMap<string, string>
   ownAvatar?: string | null
   sendReaction: (roomJid: string, messageId: string, emojis: string[]) => Promise<void>
   votePoll: (roomJid: string, messageId: string, optionEmoji: string, currentMyReactions: string[], poll: PollData, isClosed?: boolean) => Promise<void>

@@ -12,10 +12,14 @@ import { render, screen } from '@testing-library/react'
 import { FlatMessageList as MessageList } from './MessageList.flat-test-utils'
 import type { BaseMessage, RoomMessage } from '@fluux/sdk'
 import { roomMessageFixture } from '@/test-utils/roomMessages'
-import { findMessageRowElement, messageRowId } from './messageRowIdentity'
+import { findMessageRowElement, messageRowId, messageRowReceipt } from './messageRowIdentity'
 import type { MessageVirtualizer } from './messageVirtualizer'
 import { appliedWrite } from './scrollWriteTestDoubles'
 
+vi.mock('./messageRowIdentity', { spy: true })
+
+const measureRow = vi.fn()
+let shiftedIndex = -1
 const rangeSelectionState = vi.hoisted(() => ({
   selectedIds: new Set<string>(),
 }))
@@ -67,13 +71,13 @@ vi.mock('./tanstackMessageVirtualizer', () => ({
     const items = args.items ?? []
     const stub: MessageVirtualizer = {
       getVirtualItems: () =>
-        items.map((_, index) => ({ index, start: index * 40, size: 40, key: items[index].key })),
+        items.map((_, index) => ({ index, start: index * 40 + (index === shiftedIndex ? 8 : 0), size: 40, key: items[index].key })),
       getTotalSize: () => items.length * 40,
       itemCount: items.length,
       getOffsetForMessageId: () => null,
       getIndexForMessageId: () => null,
       ensureMessageMounted: async () => {},
-      measureElement: () => {},
+      measureElement: measureRow,
       scrollToOffset: () => appliedWrite(),
       scrollToIndex: () => appliedWrite(),
       beginAnimatedScrollToOffset: () => {},
@@ -146,10 +150,49 @@ describe('MessageList — virtualized render path (flag ON)', () => {
 
   beforeEach(() => {
     localStorage.setItem('fluux:flags:enableMessageVirtualization', 'true')
+    shiftedIndex = -1
     _capturedAdapterArgs = {}
     rangeSelectionState.selectedIds = new Set<string>()
   })
   afterEach(() => localStorage.clear())
+
+  it('updates the previous group end through the memoized virtual wrapper on append', () => {
+    const messages = makeMessages(3)
+    const renderMessage = (msg: BaseMessage, index: number, group: BaseMessage[]) =>
+      <span data-testid={msg.id}>{index === group.length - 1 ? 'end' : 'middle'}</span>
+    const props = { conversationId: 'virtual-group-end', renderMessage }
+    const view = render(<MessageList {...props} messages={messages.slice(0, 2)} />)
+    const previous = view.getByTestId('msg-1')
+    expect(previous).toHaveTextContent('end')
+    view.rerender(<MessageList {...props} messages={messages} />)
+    expect(view.getByTestId('msg-1')).toBe(previous)
+    expect(previous).toHaveTextContent('middle')
+    expect(view.getByTestId('msg-2')).toHaveTextContent('end')
+  })
+
+  it('skips unchanged wrappers but applies new offsets and selection without remounting', () => {
+    const messages = makeMessages(3)
+    const props = { messages, conversationId: 'conv-1', renderMessage: (msg: BaseMessage) => msg.body }
+    const { container, rerender } = render(<MessageList {...props} />)
+    const row = container.querySelector<HTMLElement>('[data-message-id="msg-1"]')!
+    const wrapper = row.parentElement!
+    const index = Number(wrapper.dataset.index)
+    expect(measureRow).toHaveBeenCalledWith(wrapper)
+    const receipt = vi.mocked(messageRowReceipt)
+    expect(receipt).toHaveBeenCalledWith(messages[1])
+    receipt.mockClear()
+    rerender(<MessageList {...props} />)
+    expect(receipt).not.toHaveBeenCalled()
+
+    shiftedIndex = index
+    rerender(<MessageList {...props} />)
+    expect(wrapper.style.top).toBe(`${index * 40 + 8}px`)
+    expect(receipt).not.toHaveBeenCalledWith(messages[0])
+    rangeSelectionState.selectedIds = new Set(['msg-1'])
+    rerender(<MessageList {...props} />)
+    expect(row).toHaveAttribute('data-msg-selected')
+    expect(container.querySelector('[data-message-id="msg-1"]')).toBe(row)
+  })
 
   it('renders one windowed message-row per message, with data-message-id + body + a date separator', () => {
     const { container } = render(
