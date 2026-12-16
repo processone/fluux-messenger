@@ -111,7 +111,9 @@ function renderMessage(message: BaseMessage) {
   )
 }
 
-const list = () => <MessageList messages={MESSAGES} conversationId={CONVERSATION} renderMessage={renderMessage} />
+const list = (row = renderMessage) => (
+  <MessageList messages={MESSAGES} conversationId={CONVERSATION} renderMessage={row} />
+)
 
 function itemIndices(own: boolean): number[] {
   return adapter.items.flatMap((item, index) => {
@@ -138,6 +140,9 @@ describe('MessageList height cache width tag', () => {
     localStorage.setItem('fluux:flags:enableMessageVirtualization', 'true')
     __clearHeightCache()
     columnPx = COLUMN_AT_1280_PX
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) {
+      return this.hasAttribute('data-message-list') ? columnPx + 104 : 0
+    })
     isMounted = () => true
     adapterCalls = []
   })
@@ -167,6 +172,22 @@ describe('MessageList height cache width tag', () => {
     const firstReopenCall = adapterCalls.length
     render(list())
     expect(adapterCalls[firstReopenCall].initialMeasurements?.get(key)).toBe(measuredHeight)
+  })
+
+  it('seeds the next open from a same-width snapshot with no ordinary text mounted', () => {
+    // FLM-1756: a settled snapshot must still work when only retraction notices are mounted.
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(OWN_ROW_PX)
+    const view = render(list())
+    showWindow(view, itemIndices(false).slice(0, 19), INCOMING_ROW_PX)
+    const retracted = itemIndices(true).slice(-19)
+    const key = adapter.items[retracted[0]].key
+    isMounted = index => retracted.includes(index)
+    view.rerender(list(() => <div data-msg-column="">This message was retracted</div>))
+    view.unmount()
+
+    const firstReopenCall = adapterCalls.length
+    render(list())
+    expect(adapterCalls[firstReopenCall].initialMeasurements?.get(key)).toBe(OWN_ROW_PX)
   })
 
   it('persists a window of own replies under the real width bucket when the list unmounts', () => {
