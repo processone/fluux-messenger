@@ -34,8 +34,9 @@ each payload, not the loose executable that Tauri restores after bundling. It
 also requires a valid, timestamped NSIS uninstaller: the compiler can continue
 after that signing command fails. A failed check blocks staging.
 
-Only `v0.19.1-beta.1` in the production repository builds both MSI and NSIS
-without the signing overlay, Azure CLI or credentials, or the Authenticode gate.
+Only `v0.19.1-beta.1` and `v0.19.1-beta.2` in the production repository build both
+MSI and NSIS without the signing overlay, Azure CLI or credentials, or the
+Authenticode gate.
 Windows will show an unsigned-publisher warning for these installers. The final
 writer uses the completed Windows build's signing result: it adds the warning
 to the release and Beta update notes for the unsigned build only. A missing
