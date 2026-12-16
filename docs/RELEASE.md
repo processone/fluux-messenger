@@ -360,11 +360,9 @@ For the first release carrying the communication profile, complete the
 candidate before pushing the tag. The tag workflow publishes automatically; it
 does not wait for a later manual test.
 
-For `v0.19.1-beta.2`, check the [Beta 2 candidate requirements](#beta-2-candidate-and-field-checks),
-complete the [disposable Android smoke test](#beta-2-apk-qualification-and-readback)
-on the selected candidate, verify production Android signing enrollment, and
-obtain separate release approval before pushing the tag or dispatching **Release**.
-A tag push starts the release workflow immediately.
+For `v0.19.1-beta.2`, meet the [Beta 2 pre-trigger requirements](#beta-2-candidate-and-field-checks)
+and obtain separate release approval before pushing the tag or dispatching
+**Release**. A tag push starts the release workflow immediately.
 
 Set `RELEASE_COMMIT` to the exact reviewed release commit on `main`:
 
@@ -630,19 +628,32 @@ The candidate keeps macOS marketing and bundle versions at `0.19.1` and
 reports `0.19.1-beta.2` in Updates and About. Both Windows installer families
 advance from `0.19.65` to `0.19.66`; the later Stable bridge uses `0.19.127`.
 Keep the existing application identifiers, installer upgrade identity and data
-paths. Verify the four Tauri signatures against the full Beta 2 version and
-the existing public key. The first Beta's unsigned Windows exception does not
-carry forward: require trusted, timestamped Authenticode for Beta 2. Require
-Developer ID launch and notarized Mac packages, the [signed ARM64 APK](#beta-2-apk-qualification-and-readback),
-and receipt-matched checksums before counting a released candidate as verified.
-Before either release trigger, meet the prepublication checks and signing
-requirements above and obtain separate approval for the exact tag and feed advance.
+paths.
+
+1. **Before requesting release approval:** Record a first-launch, account sign-in
+   or reconnect, and local data smoke result from each verified Beta 1 installer:
+   Apple Silicon, Windows x64 MSI and Windows x64 NSIS. Attribute reported
+   installer success to its tester; it does not fill unreported account or data
+   checks. Complete the applicable release suite, the
+   [local signed macOS launch check](#local-signed-macos-test-before-tagging),
+   the [disposable Android smoke test](#beta-2-apk-qualification-and-readback)
+   on the selected candidate, and verify production signing readiness. Obtain
+   separate approval for the exact tag and Beta feed advance before either trigger.
+2. **Before the workflow publishes the draft:** Verify all four Tauri signatures
+   against the full Beta 2 version and existing public key. The first Beta's
+   unsigned Windows exception does not carry forward: require trusted,
+   timestamped Authenticode. Verify notarized Mac packages, the production-signed
+   ARM64 APK, and the complete draft and checksums.
+3. **After publication:** Verify receipt-matched assets and checksums, including
+   the [production APK readback](#beta-2-apk-qualification-and-readback).
+   Compare GitHub latest and the Stable manifest to the Stable 0.19.0 baseline,
+   and verify the live Beta feed before beginning the in-app journeys.
 
 | Profile | Action and result |
 | --- | --- |
 | Apple Silicon, Windows x64 MSI, Windows x64 NSIS | Run each separately from its verified Beta 1 installer in an isolated profile. On a clean profile confirm Beta is seeded and survives restart. With Beta selected, use Settings → Updates to accept the exact Beta 2 offer, install and restart. Confirm Beta 2 in Updates and About, saved Beta, account reconnect and retained local settings and data. A manual Beta 2 install does not count. |
-| Previously configured Stable on a channel-aware client | Confirm a saved Stable selection is preserved. After switching a separate Beta 1 profile to Stable, verify no Beta offer, no stale install action and no downgrade. |
-| Legacy Stable 0.19.0 | Verify GitHub latest and the Stable manifest remain unchanged and no Beta is offered at the old updater URL. Test the positive Stable upgrade separately, only after the bridge is authorized. |
+| Channel-aware Stable controls | Confirm a preconfigured Stable choice is preserved. On a separate Beta 1 profile, first observe an actionable Beta 2 offer. Switch that same profile to Stable without installing. Verify the offer and install action disappear and Beta 1 stays installed. |
+| Legacy Stable 0.19.0 | Run the updater on the actual Stable 0.19.0 client. Verify it offers no Beta and leaves 0.19.0 installed. Test the positive Stable upgrade separately, only after the bridge is authorized. |
 
 For each journey record installer family, OS version, exact starting and ending
 versions, artifact digest, and the before and after preference and data checks.
