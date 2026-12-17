@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest'
-import { flattenMessageItems } from './flattenMessageItems'
+import { describe, it, expect, vi } from 'vitest'
+import { FlatRowsBuilder, flattenMessageItems } from './flattenMessageItems'
+import * as identity from './messageRowIdentity'
 import { messageRowId } from './messageRowIdentity'
 
 const groups = [
@@ -8,6 +9,62 @@ const groups = [
 ]
 
 describe('flattenMessageItems', () => {
+  it('reuses unchanged handles across a window slide but assigns fresh positions and presentation keys', () => {
+    const first = { id: 'same', occupantId: 'peer', stanzaId: 'first' }
+    const kept = { ...first, stanzaId: 'second' }
+    const occupant = messageRowId({ id: kept.id, occupantId: kept.occupantId })!
+    const before = flattenMessageItems([{ date: 'day', messages: [first, kept] }], {
+      showAvatar: () => true, rowKeys: new Map([[kept, 'old-key']]),
+    })
+    expect(before.indexById.get(occupant)).toBe(1)
+    expect(before.indexById.get('old-key')).toBe(2)
+
+    const encode = vi.spyOn(identity, 'messageRowId')
+    try {
+      const after = flattenMessageItems([{ date: 'day', messages: [kept] }], {
+        showAvatar: () => true, rowKeys: new Map([[kept, 'new-key']]),
+      })
+      // Reusing the message must not construct fresh client or archive references.
+      expect(encode.mock.calls.filter(([ref]) => ref !== kept)).toHaveLength(0)
+      expect(after.indexById.get('new-key')).toBe(1)
+      expect(after.indexById.has('old-key')).toBe(false)
+      expect(after.indexById.has(messageRowId(first)!)).toBe(false)
+      for (const handle of ['same', occupant, messageRowId(kept)!]) expect(after.indexById.get(handle)).toBe(1)
+    } finally {
+      encode.mockRestore()
+    }
+  })
+
+  it('recomputes handles when archive enrichment replaces a message with the same client id', () => {
+    const local = { id: 'archive-row:literal', occupantId: 'author' }
+    const archived = { ...local, stanzaId: 'confirmed' }
+    const options = { showAvatar: () => true }
+    const before = flattenMessageItems([{ date: 'day', messages: [local] }], options)
+    const after = flattenMessageItems([{ date: 'day', messages: [archived] }], options)
+    expect(before.indexById.has(messageRowId(archived)!)).toBe(false)
+    expect(after.indexById.get(messageRowId(archived)!)).toBe(1)
+    expect(after.indexById.get(messageRowId(local)!)).toBe(1)
+    expect(after.indexById.get(messageRowId({ id: local.id })!)).toBe(1)
+    expect(after.indexById.has(local.id)).toBe(false)
+  })
+
+  it('gives a cached occupant handle priority over an earlier local alias on rebuild', () => {
+    const localRowRef = { id: 'shared', occupantId: 'peer' }
+    const earlier = { id: 'other', stanzaId: 'one', localRowRef }
+    const owner = { ...localRowRef, stanzaId: 'two' }
+    const group = { date: 'day', messages: [earlier, owner] }
+    const options = { showAvatar: () => true }
+    const handle = messageRowId(localRowRef)!
+    expect(flattenMessageItems([group], options).indexById.get(handle)).toBe(2)
+
+    const builder = new FlatRowsBuilder<typeof group.messages[number]>(options)
+    builder.appendDate(group.date)
+    expect(builder.appendMessage(earlier, group, 0, true)).toBe(true)
+    expect(builder.indexById.get(handle)).toBe(1)
+    expect(builder.appendMessage(owner, group, 1, true)).toBe(false)
+    expect(flattenMessageItems([group], options).indexById.get(handle)).toBe(2)
+  })
+
   it('resolves a saved occupant handle after archive backfill while keeping exact archive rows distinct', () => {
     const original = { id: 'shared', occupantId: 'peer' }
     const first = { ...original, stanzaId: 'first' }
