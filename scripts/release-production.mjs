@@ -77,7 +77,7 @@ export function githubClient(token, repository = workflowRepository(), { journal
   let slimUploads, sealedDraft
   const assetSnapshot = release => JSON.stringify(release.assets.map(({id, name, size, state, url, digest}) =>
     [id, name, size, state, url, digest]).sort(([a], [b]) => a - b))
-  const request = async (path, method = 'GET', body, binary = false, optional = false, publication, replaces, { slim, inventory, preparatory } = {}) => {
+  const request = async (path, method = 'GET', body, binary = false, optional = false, publication, replaces, { slim, inventory, preparatory, includeReceipt } = {}) => {
     const url = path.startsWith('https://') ? path : `https://api.github.com/repos/${repository}${path}`
     repositoryUrl(url, repository, url.startsWith('https://uploads.github.com/') ? 'uploads.github.com' : 'api.github.com')
     if (method === 'GET') return read(url, binary, optional)
@@ -156,7 +156,7 @@ export function githubClient(token, repository = workflowRepository(), { journal
     const result = await sendReleaseWrite({ repository, url, method, body: bytes, token, journal, publication, replaces, slim, inventory, preparatory,
       contentType: Buffer.isBuffer(body) ? 'application/octet-stream' : 'application/json',
       verifyResponse })
-    return result.body
+    return includeReceipt ? result : result.body
   }
   const client = (path, method, body, binary, optional, publication) => request(path, method, body, binary, optional, publication)
   client.createSlimDraft = body => request('/releases', 'POST', body, false, false, undefined, undefined, {slim:true})
@@ -250,16 +250,22 @@ export function githubClient(token, repository = workflowRepository(), { journal
     if (slimUploads) {
       const {release, draft, files} = slimUploads
       if (!Buffer.isBuffer(bytes) || files.has(name)) fail('Duplicate or invalid slim upload')
+      let response
       try {
-        const asset = await request(release.upload_url.replace('{?name,label}', `?name=${encodeURIComponent(name)}`),
-          'POST', bytes, false, false, undefined, undefined, {preparatory:true})
+        response = await request(release.upload_url.replace('{?name,label}', `?name=${encodeURIComponent(name)}`),
+          'POST', bytes, false, false, undefined, undefined, {preparatory:true, includeReceipt:true})
+        const {body:asset} = response
         if (asset.url !== `https://api.github.com/repos/${repository}/releases/assets/${asset.id}`
             || !(await client(asset.url, 'GET', undefined, true)).equals(bytes)) fail('Owned asset readback mismatch')
         files.set(name, {id:asset.id, size:bytes.length, digest:sha256(bytes)})
         return asset
       } catch (error) {
         await journal.hold()
-        fail(`Upload stopped for draft ${release.id}, run ${draft.record.scope.runId}, upload attempt ${scope.runAttempt}; reconcile before any writes (${error.code ?? error.message})`)
+        const status = response?.receipt.status ?? error.status
+        const requestId = response?.receipt.requestId ?? error.requestId
+        const provider = [error.code ?? error.message, status && `HTTP ${status}`,
+          requestId && `request ${requestId}`].filter(Boolean).join(', ')
+        fail(`Upload stopped for draft ${release.id}, run ${draft.record.scope.runId}, upload attempt ${scope.runAttempt}; reconcile before any writes: ${name} (${provider})`)
       }
     }
     const release = await client.ownedRelease()

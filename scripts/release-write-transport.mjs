@@ -140,12 +140,12 @@ function transmit({ url, method, token, body, contentType, timeoutMs }) {
     let settled = false
     let timer
     let request
-    let requestId
+    let requestId, status
     const finish = (error, value) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
-      if (error) reject(Object.assign(new ReleaseWriteError(error), {requestId}))
+      if (error) reject(Object.assign(new ReleaseWriteError(error), {requestId, status}))
       else resolve(value)
     }
     try {
@@ -161,6 +161,7 @@ function transmit({ url, method, token, body, contentType, timeoutMs }) {
           'Content-Length': body.length,
         },
       }, response => {
+        status = response.statusCode
         const id = response.headers['x-github-request-id']
         if (typeof id === 'string' && /^[A-Za-z0-9:-]{1,200}$/.test(id)) requestId = id
         let size = 0
@@ -217,9 +218,10 @@ export async function sendReleaseWrite({
   }
   const claim = preparatory ? undefined : await journal.claim(intent, bytes)
   if (preparatory) await journal.authorizePreparation(intent, bytes)
+  let response
   try {
     if (claim) consumeSendGrant(claim, intent, journal)
-    const response = await transmit({ url, method, token, body: bytes, contentType, timeoutMs })
+    response = await transmit({ url, method, token, body: bytes, contentType, timeoutMs })
     if (!Number.isInteger(response.status) || response.status < 200 || response.status >= 300) {
       throw new ReleaseWriteError('write-provider-response-held')
     }
@@ -235,13 +237,15 @@ export async function sendReleaseWrite({
     const identity = responseIdentity(await verifyResponse({ status: response.status, body: value }))
     const receipt = { intentDigest: intent.digest, status: response.status, requestId: response.requestId, ...identity }
     if (claim) await journal.complete(claim, receipt)
+    else journal.completePreparation(intent, bytes, identity)
     return { receipt, body: value }
   } catch (error) {
     const code = error instanceof ReleaseWriteError ? error.code : 'write-receipt-unknown'
     try { await journal.hold(claim, code) } catch {
       throw new ReleaseWriteError('write-hold-persistence-unknown')
     }
-    throw new ReleaseWriteError(code)
+    throw Object.assign(new ReleaseWriteError(code), {requestId:response?.requestId ?? error.requestId,
+      status:response?.status ?? error.status})
   }
 }
 
@@ -516,6 +520,7 @@ export class ProtectedReleaseLedger {
   #held = false
   #attempted = new Set()
   #uploadDraft
+  #preparedTree
   #workflow
   #recovery
   #replaceDeletedDraft
@@ -1079,8 +1084,7 @@ export class ProtectedReleaseLedger {
       } else if (op.kind === 'commit') {
         const tree = sameRelease.find(claim => operation(claim.record.request).key === 'metadata:tree')
         if (JSON.stringify(payload.parents) !== JSON.stringify([plan.parent])) ledgerFailure('metadata-disposition-mismatch')
-        if (slim) await this.#verifyMetadataTree(payload.tree, plan)
-        else if (!tree?.receipt || payload.tree !== tree.receipt.sha) ledgerFailure('metadata-disposition-mismatch')
+        if (slim ? !this.#preparedTree || payload.tree !== this.#preparedTree : (!tree?.receipt || payload.tree !== tree.receipt.sha)) ledgerFailure('metadata-disposition-mismatch')
       } else if (op.kind === 'ref') {
         const commit = sameRelease.find(claim => operation(claim.record.request).key === 'metadata:commit')
         if (slim) {
@@ -1184,6 +1188,14 @@ export class ProtectedReleaseLedger {
     const state = verifiedStates.get(this.#cacheKey)
     if (!state || !['asset', 'tree', 'commit'].includes(op.kind)) ledgerFailure('ledger-slim-route-invalid')
     await this.#checkPrerequisites(state, intent, body, true)
+  }
+
+  completePreparation(intent, body, identity) {
+    if (operation(intent).kind !== 'tree') return
+    const tree = JSON.parse(body.toString()).tree
+    const expected = gitTree(tree.map(({path, mode, content}) => ({name:path, mode, oid:gitObject('blob', Buffer.from(content))})))
+    if (identity.sha !== expected) ledgerFailure('metadata-disposition-mismatch')
+    this.#preparedTree = expected
   }
 
   async inspect({ fresh = true } = {}) {

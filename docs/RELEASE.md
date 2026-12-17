@@ -544,7 +544,8 @@ change. Never remove the Windows mapping when pausing Beta.
 
 The release workflow serializes publishers. It validates the tag before creating
 a draft, then builds and verifies all existing platform outputs while the release
-remains a draft. The final job renames artifacts, verifies the updater signature
+remains a draft. The final job uploads assets under their final names for slim
+drafts and renames only legacy assets. It verifies the updater signatures
 against the configured public key for both Mac archives and both Windows
 installers, creates tag-specific metadata and checksums, and only then publishes.
 It includes `windows-x86_64-msi`, `windows-x86_64-nsis` and the legacy
@@ -1029,14 +1030,17 @@ publication and any non-forced feed advance: six signed entries with no feed
 change, nine with a feed change. The publisher does not journal asset uploads,
 rename assets, or journal preparation of unreferenced feed trees and commits.
 The signed publication intent seals the final asset names, IDs, sizes and digests.
-A published retry downloads and compares the sealed inventory and never uploads.
+A published retry checks the receipt-owned live release before looking for
+archives. It verifies the inventory and updater signatures without producer ZIPs
+or uploads.
 An explicit metadata-only continuation still requires the recorded parent and
 exact state and feed bytes. It verifies the prepared Git commit, tree and contents
 against that plan before claiming a ref update.
 
 The publisher starts only with an empty, receipt-owned draft in the same
-workflow run. A later attempt is eligible only if GitHub records that every
-preceding publisher job or upload step was skipped. Once an upload might have
+workflow run. The job verifies archives, manifests and signing before the send
+step. A later attempt is eligible only if GitHub records that every preceding
+publisher job or send step was skipped. Once an upload might have
 started, do not rerun or try to adopt a partial draft, even if its listing is
 empty or its bytes seem to match. Record the protected tag and source, release
 ID, original workflow run and attempt, last provider response and current ledger
@@ -1153,7 +1157,9 @@ New releases require one `Fluux-Messenger_<full-version>_Android_arm64.apk`,
 including the suffix on Alpha, Beta and RC tags. The publisher independently
 verifies the APK certificate, alignment, package and payload against the exact
 unsigned build before sending any assets. After upload, it reads back both that
-APK and `SHA512SUMS` using the journal-owned IDs and verified digests. The sums
+APK and `SHA512SUMS` against the same publisher's verified bytes. A published slim
+release uses the signed inventory seal for readback; legacy releases use asset
+receipt IDs and digests. The sums
 must contain exactly one line for the APK, with its SHA-512 hash, two spaces and
 the canonical filename. No unsigned APK, APK signature sidecar or signing
 artifact belongs in the release downloads. There is no Android updater feed or
@@ -1170,15 +1176,16 @@ installation, not production signing, an upgrade, or physical sideload if an
 emulator was used. Never upload the disposable-signed APK.
 
 For the separately approved production release, record these checks against
-one release and its journal-owned assets before marking Android readback complete:
+one receipt-owned release and its verified assets before marking Android readback complete:
 
 1. Resolve the protected `refs/tags/v0.19.1-beta.2` to the approved candidate
    commit. Confirm that the journal-owned release is a published prerelease
    (`draft: false`, `prerelease: true`) with that `tag_name` and that the
    publisher's producer binding names the same tag and commit.
 2. Download `Fluux-Messenger_0.19.1-beta.2_Android_arm64.apk` and `SHA512SUMS`
-   by their journal-owned asset IDs. Require exactly one APK, with that name.
-   Match each download's SHA-256 to its verified upload receipt. Inspect the
+   by their verified asset IDs. Require exactly one APK, with that name.
+   Verify the signed publication inventory for a slim release, or match each
+   download's SHA-256 to its upload receipt for a legacy release. Inspect the
    downloaded APK with `aapt2 dump badging`: require package
    `net.processone.fluux`, `versionName` `0.19.1-beta.2`, `versionCode`
    `1900134`, `arm64-v8a` only, and no `application-debuggable`.
@@ -1291,7 +1298,7 @@ The full signer fingerprint is pinned; REST’s `verified` flag alone is insuffi
 Missing tooling or changed identity, signature or object data holds the write.
 
 The writer validates the protected append-only history and conditionally appends
-using the expected head. Each operation reserves capacity for three records:
+using the expected head. Each journaled transition or legacy write reserves capacity for three records:
 a reservation, a claim, and its completion receipt. Only verified claim readback
 issues an in-process, exact-request, single-use transmission grant. The sender
 and journal share the same credential binding. A successful response must supply
@@ -1299,8 +1306,10 @@ an identity-checked result and provider request ID before completion is recorded
 
 An unknown reservation, claim, transmission or completion stops that invocation.
 A visible incomplete reservation or claim holds later operations, including in
-new processes. Do not replay an unknown write, delete a claim, recreate the root,
-or infer ownership from matching names, bytes, object IDs, listings or a 404.
+new processes. A slim upload has no claim; the workflow holds subsequent upload
+attempts unless the earlier send step was proven skipped. The hold names the
+canonical asset, draft, run, attempt and any available HTTP status and request
+ID. Do not replay an unknown write, delete a claim, recreate the root, or infer ownership from matching names, bytes, object IDs, listings or a 404.
 Recovery requires reconciliation and separately reviewed authority, not a retry.
 The first `v0.19.1-beta.1` reservation is a reviewed historical exception: the
 failed run committed it before acquiring a send claim. Its exact row must remain

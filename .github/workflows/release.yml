@@ -972,8 +972,15 @@ jobs:
         with:
           node-version: '26'
 
+      - name: Read receipt-owned release state
+        if: env.RETAINED_STABLE_WRITER == ''
+        id: inspect_release
+        run: node scripts/upload-release-artifacts.mjs inspect
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
       - name: Independently bind the exact release source and unsigned build
-        if: env.RETAINED_STABLE_WRITER == '' && needs.create-release.outputs.already_published != 'true' && needs.create-release.outputs.android_required == 'true'
+        if: env.RETAINED_STABLE_WRITER == '' && steps.inspect_release.outputs.slim_published != 'true' && needs.create-release.outputs.already_published != 'true' && needs.create-release.outputs.android_required == 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -982,7 +989,7 @@ jobs:
           printf 'ANDROID_UNSIGNED_INPUT=%s/fluux-unsigned\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: Read the exact unsigned APK for independent verification
-        if: env.RETAINED_STABLE_WRITER == '' && needs.create-release.outputs.already_published != 'true' && needs.create-release.outputs.android_required == 'true'
+        if: env.RETAINED_STABLE_WRITER == '' && steps.inspect_release.outputs.slim_published != 'true' && needs.create-release.outputs.already_published != 'true' && needs.create-release.outputs.android_required == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           artifact-ids: ${{ needs.build-android.outputs.artifact_id }}
@@ -991,17 +998,17 @@ jobs:
 
       - name: Set up Android tools for the ordinary publisher
         uses: ./.github/actions/setup-android-release-tools
-        if: env.RETAINED_STABLE_WRITER == '' && needs.create-release.outputs.already_published != 'true' && needs.create-release.outputs.android_required == 'true'
+        if: env.RETAINED_STABLE_WRITER == '' && steps.inspect_release.outputs.slim_published != 'true' && needs.create-release.outputs.already_published != 'true' && needs.create-release.outputs.android_required == 'true'
 
       - name: Bind exact producer executions and archive IDs
-        if: env.RETAINED_STABLE_WRITER == '' && needs.create-release.outputs.already_published != 'true'
+        if: env.RETAINED_STABLE_WRITER == '' && steps.inspect_release.outputs.slim_published != 'true' && needs.create-release.outputs.already_published != 'true'
         id: bind_producers
         run: node scripts/upload-release-artifacts.mjs bind
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
       - name: Read only the bound producer artifacts
-        if: env.RETAINED_STABLE_WRITER == '' && needs.create-release.outputs.already_published != 'true'
+        if: env.RETAINED_STABLE_WRITER == '' && steps.inspect_release.outputs.slim_published != 'true' && needs.create-release.outputs.already_published != 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           artifact-ids: ${{ steps.bind_producers.outputs.archive_ids }}
@@ -1011,13 +1018,21 @@ jobs:
           digest-mismatch: error
           path: ${{ runner.temp }}/fluux-producer-inputs
 
+      - name: Verify staged producer archives and the signed APK
+        id: prepare_producers
+        if: env.RETAINED_STABLE_WRITER == '' && steps.inspect_release.outputs.slim_published != 'true' && needs.create-release.outputs.already_published != 'true'
+        run: node scripts/upload-release-artifacts.mjs prepare "$RUNNER_TEMP/fluux-producer-inputs" "$RUNNER_TEMP/fluux-producer-staging"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PRODUCER_ARCHIVE_BINDING: ${{ steps.bind_producers.outputs.archive_binding }}
+
       - name: Upload the verified producer set sequentially
         id: upload_producers
-        if: env.RETAINED_STABLE_WRITER == '' && needs.create-release.outputs.already_published != 'true'
-        run: node scripts/upload-release-artifacts.mjs "$RUNNER_TEMP/fluux-producer-inputs"
+        if: env.RETAINED_STABLE_WRITER == '' && steps.inspect_release.outputs.slim_published != 'true' && needs.create-release.outputs.already_published != 'true'
+        run: node scripts/upload-release-artifacts.mjs send "$RUNNER_TEMP/fluux-producer-staging"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PRODUCER_ARCHIVE_BINDING: ${{ steps.bind_producers.outputs.archive_binding }}
+          PRODUCER_STAGING_BINDING: ${{ steps.prepare_producers.outputs.staging_binding }}
           DESKTOP_UPDATE_CHANNELS_ENABLED: ${{ vars.DESKTOP_UPDATE_CHANNELS_ENABLED }}
           DESKTOP_UPDATE_BRIDGE_VERSION: ${{ vars.DESKTOP_UPDATE_BRIDGE_VERSION }}
           DESKTOP_UPDATE_BETA_FIRST_TAG: ${{ vars.DESKTOP_UPDATE_BETA_FIRST_TAG }}
