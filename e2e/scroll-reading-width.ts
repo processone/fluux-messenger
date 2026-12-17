@@ -2,7 +2,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test'
 import type { chatStore, roomStore } from '@fluux/sdk/stores'
 import type { useSettingsStore } from '../apps/fluux/src/stores/settingsStore'
 import {
-  loadDemo, navigateToStressRoom, activateChat, scrollToBottom, settle, assertScrollShadow,
+  loadDemo, navigateToStressRoom, activateChat, settle, assertScrollShadow,
   wheelAwayFromBottom, CLEAR_OF_BOTTOM_PX,
 } from './harness/scrollHarness'
 
@@ -44,9 +44,18 @@ async function fixture(page: Page, kind: 'chat' | 'room', virtualized: boolean) 
   }, { kind, virtualized, room: ROOM, chat: CHAT })
   if (kind === 'room') await navigateToStressRoom(page, virtualized)
   else await activateChat(page, CHAT)
-  await scrollToBottom(page)
-  await expect(page.locator('.message-row[data-message-id="reading-width-79"]')).toBeAttached()
-  return page.locator('[data-message-list]')
+  // Use the reader's jump to latest: a raw scrollTop write can lose to an older-history
+  // restore or land at the bottom without replacing its fixed reading anchor.
+  await page.keyboard.press('End')
+  await settle(page)
+  const list = page.locator('[data-message-list]')
+  await expect(list.locator('.message-row[data-message-id="reading-width-79"]')).toBeInViewport()
+  expect(await distanceFromBottom(list), 'fixture starts at the live edge').toBeLessThanOrEqual(4)
+  return list
+}
+
+function distanceFromBottom(list: Locator) {
+  return list.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop)
 }
 
 async function width(page: Page, value: number | false) {
@@ -104,6 +113,7 @@ for (const kind of ['chat', 'room'] as const) {
       const column = page.locator('[data-conversation-column]')
       await expect(column).toHaveCSS('max-width', 'none')
       expect((await column.boundingBox())!.width).toBeGreaterThan(1120)
+      expect(await distanceFromBottom(list), 'draft setup leaves the reader at the live edge').toBeLessThanOrEqual(4)
       await width(page, 760)
       await expect(column).toHaveCSS('max-width', '760px')
       expect((await column.boundingBox())!.width).toBe(760)
