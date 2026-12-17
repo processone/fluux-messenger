@@ -85,6 +85,7 @@ export const changelog: ChangelogEntry[] = [
         'Web: Fluux now prepares offline access on the first online visit in a fresh Chromium profile',
         'XMPP console: Enter and Space open or close the selected packet once per keypress, and Server Information keeps keyboard focus when it opens',
         'Desktop: after you press Update Now, Tab stays inside the update dialog while the update downloads and when Restart Now appears',
+        '**Windows installer warning:** The MSI and NSIS installers are not Authenticode-signed. Windows will show an unsigned-publisher warning. Fluux still verifies Tauri updater signatures for both installers.',
       ],
     }],
   },
