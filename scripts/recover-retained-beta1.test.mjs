@@ -4,7 +4,6 @@ import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import { assertRetainedDispatch, bindRetainedArchives, preflightRetainedDraft, retainedArchiveIds } from './recover-retained-beta1.mjs'
 import { assertRetainedBeta1Write, releaseWriteIntent } from './release-write-transport.mjs'
-import { selectStagedArtifacts } from './upload-release-artifacts.mjs'
 import hosted from './fixtures/retained-beta1-hosted.json' with { type: 'json' }
 import ledger from './fixtures/retained-beta1-ledger.json' with { type: 'json' }
 import policy from './retained-beta1-policy.json' with { type: 'json' }
@@ -31,14 +30,11 @@ function replay(readings = hosted) {
 }
 
 // FLM-1375: the attempt-2 API relabeled the original producer jobs while their ZIPs stayed at attempt 1.
-test('hosted producer relabeling fails ordinary selection but recovery binds the original jobs and ZIP IDs', async () => {
-  const env = {RELEASE_TAG:tag, GITHUB_REPOSITORY:repository, GITHUB_WORKFLOW_SHA:hosted.base.head_sha}
-  const candidates = hosted.archives.artifacts.map(row => ({manifest:{producer:row.name.split('-').slice(3).join('-'), runAttempt:1}}))
-  const forwarded = hosted.jobs2.jobs.filter(job => job.conclusion === 'success')
-  assert.throws(() => selectStagedArtifacts(candidates, forwarded, env), /Successful producer artifact missing or ambiguous/)
+test('Beta 1 recovery rejects relabeled job rows and binds the pinned original jobs and ZIP IDs', async () => {
+  await assert.rejects(bindRetainedArchives(replay({...hosted, jobs1:hosted.jobs2}), archivedAt), /Original producer job changed/)
   const originalJobs = await bindRetainedArchives(replay(), archivedAt)
-  const selected = selectStagedArtifacts(candidates, originalJobs, env)
-  assert.equal(selected.length, 9)
+  assert.equal(originalJobs.length, 9)
+  assert.ok(originalJobs.every(job => job.run_attempt === 1))
   assert.deepEqual(retainedArchiveIds().split(',').sort(), hosted.archives.artifacts.map(row => String(row.id)).sort())
 })
 
