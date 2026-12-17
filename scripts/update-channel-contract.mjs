@@ -3,7 +3,7 @@ import { createHash, createPublicKey, verify } from 'node:crypto'
 const NUMBER = '(0|[1-9][0-9]*)'
 const TAG = new RegExp(`^v${NUMBER}\\.${NUMBER}\\.${NUMBER}(?:-(alpha|beta|rc)\\.([1-9][0-9]*))?$`)
 export const PRODUCTION_RELEASE_REPOSITORY = 'processone/fluux-messenger'
-export const UNSIGNED_WINDOWS_NOTICE = '**Windows installer warning:** The MSI and NSIS installers are not Authenticode-signed. Windows will show an unsigned-publisher warning. Fluux still verifies Tauri updater signatures for both installers.\n\n'
+export const UNSIGNED_WINDOWS_NOTICE = '**Windows installer warning:** The MSI and NSIS installers are not Authenticode-signed. Windows will show an unsigned-publisher warning. Fluux still verifies Tauri updater signatures for both installers.'
 export const METADATA_BRANCH = 'desktop-update-metadata'
 const RELEASE_PRODUCERS = Object.freeze({
   creator: { job: 'create-release', name: 'Create Release' },
@@ -56,20 +56,50 @@ export function requiresAndroidRelease(tag, repository) {
 }
 
 export function allowsUnsignedWindowsInstallers(tag, repository) {
-  return repository === PRODUCTION_RELEASE_REPOSITORY && (tag === 'v0.19.1-beta.1' || tag === 'v0.19.1-beta.2')
+  return repository === PRODUCTION_RELEASE_REPOSITORY && compareVersions(releaseIdentity(tag).base, '0.21.0') < 0
 }
 
 export function assertWindowsInstallerSigning(tag, repository, signing) {
-  if (allowsUnsignedWindowsInstallers(tag, repository)) {
-    if (signing !== 'authenticode' && signing !== 'unsigned') throw new Error('Completed Windows installer signing mode missing')
-  } else if (signing === 'unsigned') {
+  if (signing !== 'authenticode' && signing !== 'unsigned') throw new Error('Completed Windows installer signing mode missing')
+  if (signing === 'unsigned' && !allowsUnsignedWindowsInstallers(tag, repository)) {
     throw new Error('Unsigned Windows installers are not authorized')
   }
 }
 
-export function publishedReleaseNotes(notes, tag, repository) {
-  if (!allowsUnsignedWindowsInstallers(tag, repository)) return notes
-  return UNSIGNED_WINDOWS_NOTICE + notes
+function isUnsignedWindowsNoticeLine(line) {
+  const text = line.trimEnd()
+  return text === UNSIGNED_WINDOWS_NOTICE || text === `- ${UNSIGNED_WINDOWS_NOTICE}`
+}
+
+export function hasUnsignedWindowsNoticeFooter(notes) {
+  return isUnsignedWindowsNoticeLine(notes.trimEnd().split('\n').at(-1))
+}
+
+const withoutUnsignedWindowsNoticeLines = lines => lines.filter(line => !isUnsignedWindowsNoticeLine(line))
+
+export function withoutUnsignedWindowsNotice(notes) {
+  return withoutUnsignedWindowsNoticeLines(notes.split('\n')).join('\n')
+}
+
+export function unsignedWindowsReleaseNotes(notes) {
+  const lines = notes.split('\n')
+  const withoutWarning = withoutUnsignedWindowsNoticeLines(lines)
+  if (lines.length === withoutWarning.length + 1 && hasUnsignedWindowsNoticeFooter(notes)) return notes
+  const body = withoutWarning.join('\n').trimEnd()
+  const newline = notes.includes('\r\n') ? '\r\n' : '\n'
+  return (body ? body + newline + newline : '') + UNSIGNED_WINDOWS_NOTICE + newline
+}
+
+export function releasePublicationPayload(prerelease, makeLatest, notes) {
+  return {draft:false, prerelease, make_latest:makeLatest ? 'true' : 'false', ...(notes === undefined ? {} : {body:notes})}
+}
+
+export function matchesReleasePublicationNotes(digest, prerelease, notes, {allowBodyless = true} = {}) {
+  const matches = (makeLatest, body) => createHash('sha256')
+    .update(JSON.stringify(releasePublicationPayload(prerelease, makeLatest, body))).digest('hex') === digest
+  // GitHub does not expose the original make_latest choice after publication.
+  return (prerelease ? [false] : [false, true]).some(makeLatest =>
+    (typeof notes === 'string' && matches(makeLatest, notes)) || (allowBodyless && matches(makeLatest, undefined)))
 }
 
 export function releaseProducers(tag, repository) {

@@ -141,7 +141,8 @@ test('publisher ordering verifies pairs before publication and uses one guarded 
   }
   client.ownedRelease = async () => release
   client.uploadOwned = uploadFixture(client, release, data)
-  await publishRelease(client,release.tag_name,{repository,publicKey:encodedKey,channelsEnabled:true})
+  const options = {repository, publicKey:encodedKey, channelsEnabled:true, windowsInstallerSigning:'authenticode'}
+  await publishRelease(client,release.tag_name,options)
   const publication = writes.find(w => w.path === '/releases/42')
   assert.deepEqual(publication.body,{draft:false, prerelease:true,make_latest:'false'})
   const tree = writes.find(w => w.path === '/git/trees').body.tree
@@ -156,7 +157,7 @@ test('publisher ordering verifies pairs before publication and uses one guarded 
   const missing = release.assets.findIndex(asset => asset.name.endsWith('_Windows_x64-setup.exe.sig'))
   release.assets.splice(missing, 1)
   writes.length = 0
-  await assert.rejects(publishRelease(client,release.tag_name,{repository,publicKey:encodedKey,channelsEnabled:true}), /Incomplete updater pair/)
+  await assert.rejects(publishRelease(client,release.tag_name,options), /Incomplete updater pair/)
   assert.equal(writes.length,0)
 })
 
@@ -202,16 +203,17 @@ test('draft rerun verifies pairs and completes an interrupted rename without del
   }
   client.ownedRelease = async () => release
   client.uploadOwned = uploadFixture(client, release, data)
+  const options = {repository:'processone/fluux-messenger', publicKey:encodedKey, windowsInstallerSigning:'authenticode'}
   const original = data.get(target.url)
   data.set(target.url,Buffer.from('interrupted corrupt package'))
-  await assert.rejects(publishRelease(client,release.tag_name,{repository:'processone/fluux-messenger',publicKey:encodedKey}), /Invalid updater signature/)
+  await assert.rejects(publishRelease(client,release.tag_name,options), /Invalid updater signature/)
   assert.equal(writes.length,0)
   data.set(target.url,original)
   release.assets.push({...target, id:101, name:finalName})
-  await assert.rejects(publishRelease(client,release.tag_name,{repository:'processone/fluux-messenger',publicKey:encodedKey}), /Conflicting release asset names/)
+  await assert.rejects(publishRelease(client,release.tag_name,options), /Conflicting release asset names/)
   assert.equal(writes.length,0)
   release.assets.pop()
-  await publishRelease(client,release.tag_name,{repository:'processone/fluux-messenger',publicKey:encodedKey})
+  await publishRelease(client,release.tag_name,options)
   assert.equal(target.name, finalName)
   assert.deepEqual(writes.filter(write => write.path.startsWith('/releases/assets/')),
     [{path:`/releases/assets/${target.id}`, method:'PATCH', body:{name:finalName}}])
@@ -377,7 +379,9 @@ test('workflow-scoped transport and draft creation reject cross-repository write
     return path.startsWith('/releases?') ? [release] : release
   }
   mismatched.ownedRelease = async () => release
-  await assert.rejects(publishRelease(mismatched,release.tag_name,{repository,publicKey:encodedKey}), /destination mismatch/)
+  await assert.rejects(publishRelease(mismatched,release.tag_name,{
+    repository, publicKey:encodedKey, windowsInstallerSigning:'authenticode',
+  }), /destination mismatch/)
   assert.deepEqual(writes,[])
 })
 
