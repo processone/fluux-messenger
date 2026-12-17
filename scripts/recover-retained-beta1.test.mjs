@@ -61,7 +61,7 @@ test('the actual release workflow selects only the recovery publisher for nonemp
   const needs = {'create-release':{result:'success', outputs:{already_published:'true'}}}
   const selected = (job, event, recoveryWriter = on.workflow_dispatch.inputs.recovery_writer.default) => {
     const expression = jobs[job].if.replace('always()', 'true').replace(/\.([a-z]+(?:-[a-z]+)+)/g, (_, key) => `[${JSON.stringify(key)}]`)
-    return Boolean(new Function('github', 'inputs', 'needs', `return (${expression})`)({event_name:event}, {recovery_writer:recoveryWriter}, needs))
+    return Boolean(new Function('github', 'inputs', 'needs', `return (${expression})`)({event_name:event}, {recovery_writer:recoveryWriter, tag:'v0.19.1-beta.1'}, needs))
   }
   for (const name of Object.keys(jobs)) {
     if (name === 'recover-beta1-publisher') assert.equal(jobs[name].needs, undefined)

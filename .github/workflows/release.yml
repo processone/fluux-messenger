@@ -23,7 +23,7 @@ on:
         type: boolean
         default: false
       recovery_writer:
-        description: 'Exact protected main SHA for publisher-only recovery of v0.19.1-beta.1'
+        description: 'Exact protected main SHA for publisher-only recovery of v0.19.1 or v0.19.1-beta.1'
         type: string
         default: ''
 
@@ -921,18 +921,22 @@ jobs:
   # The ordinary publisher starts only after every required producer has passed its complete gate.
   rename-assets:
     if: >-
-      always() && (github.event_name != 'workflow_dispatch' || inputs.recovery_writer == '') &&
+      always() && (
+      (github.event_name == 'workflow_dispatch' && inputs.recovery_writer != '' && inputs.tag == 'v0.19.1') ||
+      ((github.event_name != 'workflow_dispatch' || inputs.recovery_writer == '') &&
       needs.create-release.result == 'success' &&
       (needs.create-release.outputs.already_published == 'true' ||
       (needs.build-macos.result == 'success' && needs.build-windows.result == 'success' &&
       needs.build-linux.result == 'success' && needs.build-linux-rpm.result == 'success' && needs.build-web.result == 'success' &&
       ((needs.create-release.outputs.android_required == 'true' && needs.build-android.result == 'success' && needs.sign-android.result == 'success') ||
-      (needs.create-release.outputs.android_required == 'false' && needs.build-android.result == 'skipped' && needs.sign-android.result == 'skipped'))))
+      (needs.create-release.outputs.android_required == 'false' && needs.build-android.result == 'skipped' && needs.sign-android.result == 'skipped'))))))
     name: Verify and Publish Release Assets
     runs-on: ubuntu-latest
     needs: [create-release, build-macos, build-windows, build-linux, build-linux-rpm, build-web, build-android, sign-android]
     env:
       RELEASE_SOURCE_DIRECTORY: release-source
+      RETAINED_STABLE_WRITER: ${{ inputs.recovery_writer }}
+      REPLACE_DELETED_BETA_DRAFT: ${{ inputs.replace_deleted_beta_draft && 'true' || 'false' }}
       RELEASE_COMMIT: ${{ needs.create-release.outputs.release_commit }}
       ANDROID_BUILD_ATTEMPT: ${{ needs.build-android.outputs.attempt }}
       ANDROID_UNSIGNED_ARTIFACT_ID: ${{ needs.build-android.outputs.artifact_id }}
@@ -969,7 +973,7 @@ jobs:
           node-version: '26'
 
       - name: Independently bind the exact release source and unsigned build
-        if: needs.create-release.outputs.already_published != 'true' && needs.create-release.outputs.android_required == 'true'
+        if: env.RETAINED_STABLE_WRITER == '' && needs.create-release.outputs.already_published != 'true' && needs.create-release.outputs.android_required == 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -978,25 +982,26 @@ jobs:
           printf 'ANDROID_UNSIGNED_INPUT=%s/fluux-unsigned\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: Read the exact unsigned APK for independent verification
-        if: needs.create-release.outputs.already_published != 'true' && needs.create-release.outputs.android_required == 'true'
+        if: env.RETAINED_STABLE_WRITER == '' && needs.create-release.outputs.already_published != 'true' && needs.create-release.outputs.android_required == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           artifact-ids: ${{ needs.build-android.outputs.artifact_id }}
           path: ${{ runner.temp }}/fluux-unsigned
           merge-multiple: true
 
-      - uses: ./.github/actions/setup-android-release-tools
-        if: needs.create-release.outputs.already_published != 'true' && needs.create-release.outputs.android_required == 'true'
+      - name: Set up Android tools for the ordinary publisher
+        uses: ./.github/actions/setup-android-release-tools
+        if: env.RETAINED_STABLE_WRITER == '' && needs.create-release.outputs.already_published != 'true' && needs.create-release.outputs.android_required == 'true'
 
       - name: Bind exact producer executions and archive IDs
-        if: needs.create-release.outputs.already_published != 'true'
+        if: env.RETAINED_STABLE_WRITER == '' && needs.create-release.outputs.already_published != 'true'
         id: bind_producers
         run: node scripts/upload-release-artifacts.mjs bind
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
       - name: Read only the bound producer artifacts
-        if: needs.create-release.outputs.already_published != 'true'
+        if: env.RETAINED_STABLE_WRITER == '' && needs.create-release.outputs.already_published != 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           artifact-ids: ${{ steps.bind_producers.outputs.archive_ids }}
@@ -1007,19 +1012,20 @@ jobs:
           path: ${{ runner.temp }}/fluux-producer-inputs
 
       - name: Upload the verified producer set sequentially
-        if: needs.create-release.outputs.already_published != 'true'
+        if: env.RETAINED_STABLE_WRITER == '' && needs.create-release.outputs.already_published != 'true'
         run: node scripts/upload-release-artifacts.mjs "$RUNNER_TEMP/fluux-producer-inputs"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PRODUCER_ARCHIVE_BINDING: ${{ steps.bind_producers.outputs.archive_binding }}
 
       - name: Verify the reviewed metadata continuation workflow
-        if: env.DESKTOP_UPDATE_METADATA_CONTINUATION == 'true'
+        if: env.RETAINED_STABLE_WRITER == '' && env.DESKTOP_UPDATE_METADATA_CONTINUATION == 'true'
         run: node scripts/android-release-run.mjs metadata-ref
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
       - name: Verify complete artifacts and publish channels
+        if: env.RETAINED_STABLE_WRITER == ''
         run: node scripts/rename-release-assets.js "$RELEASE_TAG"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1027,8 +1033,42 @@ jobs:
           DESKTOP_UPDATE_BRIDGE_VERSION: ${{ vars.DESKTOP_UPDATE_BRIDGE_VERSION }}
           DESKTOP_UPDATE_BETA_FIRST_TAG: ${{ vars.DESKTOP_UPDATE_BETA_FIRST_TAG }}
 
+      - name: Bind the original Stable attempt and protected journal
+        if: env.RETAINED_STABLE_WRITER != ''
+        id: bind_retained_stable
+        run: node scripts/recover-retained-stable.mjs bind
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DESKTOP_UPDATE_CHANNELS_ENABLED: ${{ vars.DESKTOP_UPDATE_CHANNELS_ENABLED }}
+          DESKTOP_UPDATE_BRIDGE_VERSION: ${{ vars.DESKTOP_UPDATE_BRIDGE_VERSION }}
+          DESKTOP_UPDATE_BETA_FIRST_TAG: ${{ vars.DESKTOP_UPDATE_BETA_FIRST_TAG }}
+
+      - name: Download only the retained Stable ZIPs
+        if: env.RETAINED_STABLE_WRITER != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ steps.bind_retained_stable.outputs.archive_ids }}
+          run-id: ${{ steps.bind_retained_stable.outputs.original_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/retained-stable-zips
+          skip-decompress: true
+          digest-mismatch: error
+
+      - name: Set up Android tools for Stable recovery
+        uses: ./.github/actions/setup-android-release-tools
+        if: env.RETAINED_STABLE_WRITER != ''
+
+      - name: Verify the retained Stable bytes and finish the owned draft
+        if: env.RETAINED_STABLE_WRITER != ''
+        run: node scripts/recover-retained-stable.mjs publish "$RUNNER_TEMP/retained-stable-zips"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DESKTOP_UPDATE_CHANNELS_ENABLED: ${{ vars.DESKTOP_UPDATE_CHANNELS_ENABLED }}
+          DESKTOP_UPDATE_BRIDGE_VERSION: ${{ vars.DESKTOP_UPDATE_BRIDGE_VERSION }}
+          DESKTOP_UPDATE_BETA_FIRST_TAG: ${{ vars.DESKTOP_UPDATE_BETA_FIRST_TAG }}
+
   recover-beta1-publisher:
-    if: github.event_name == 'workflow_dispatch' && inputs.recovery_writer != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.recovery_writer != '' && inputs.tag != 'v0.19.1'
     name: Recover Beta 1 from retained producer archives
     runs-on: ubuntu-latest
     timeout-minutes: 50

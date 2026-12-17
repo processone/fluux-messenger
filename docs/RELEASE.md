@@ -400,6 +400,8 @@ for an existing eligible protected tag, dispatch **Release** from protected
 selected tag still supplies the build commit, not the dispatch branch. Beta 1
 is already published. Do not use a normal dispatch or the historical retained
 archive recovery; follow [the metadata-only continuation](#published-beta-1-metadata-only-continuation).
+For the held Stable `v0.19.1` draft, do not use a normal dispatch; use the
+[one-time retained-only recovery](#one-time-publisher-only-recovery-of-stable-0191).
 
 ### 8. Verify the Release
 
@@ -1030,6 +1032,34 @@ A rerun still executes the workflow and writer from the original run's SHA.
 Merging a publisher fix does not change an existing run. Recovery of a run
 created before the fix needs its own reviewed and separately approved path.
 
+### One-time publisher-only recovery of Stable 0.19.1
+
+Do not rerun Release `50100589781` or dispatch the normal build for `v0.19.1`.
+The old run cannot pick up a newer writer. The recovery path uses attempt 1's ten
+producer ZIPs and unsigned Android ZIP to finish the existing draft `486673056`.
+It neither creates a draft nor rebuilds, signs, deletes, or replaces an asset.
+The ordinary publisher may rename assets without changing their bytes.
+
+Obtain separate release approval for **one** Release dispatch from protected
+`main` at the exact reviewed workflow commit. Set `tag: v0.19.1` and
+`recovery_writer` to that commit, leave `metadata_writer` empty, and leave
+`resume_metadata` and `replace_deleted_beta_draft` false. Before requesting
+approval, verify the live settings still enable channels, set the bridge to
+`0.19.1`, and leave the Beta-first selector unset. A nonempty `recovery_writer`
+skips the creator and producers. The Stable publisher refuses reruns, changed
+settings, a different protected tag, or a writer that is not the protected main tip.
+
+The recovery checks the hosted attempt, pinned archive IDs and ZIP digests,
+original staged file digests, Android input and certificate, and four updater
+signature pairs against the tagged key. It checks the exact protected journal
+head, draft and three asset receipts, reads the existing bytes back, and sends
+only missing files through the unchanged writer. Archive expiry, a changed
+baseline, or a REST/GraphQL journal disagreement stops recovery; do not retry
+blindly or bypass the writer. If anything was written before a later failure,
+reconcile the journal and draft before proposing another operation. Verify the
+public release, Stable and Beta feeds, bridge, and final Windows warning after
+a successful run.
+
 ### One-time publisher-only recovery of Beta 1
 
 GitHub's publisher rerun for `v0.19.1-beta.1` reported the copied successful jobs
@@ -1181,8 +1211,10 @@ failed job with its eligible, retained artifacts while they still exist. A
 receipted APK is read back and reused without a second upload. If newly staged
 bytes differ from the APK the draft already owns, stop; use the retained verified
 inputs instead of assuming rebuilt packages are reproducible. A fresh dispatch
-cannot borrow a prior run's APK. If a send has no verified completion, follow the
-journal hold below. Do not delete the draft, replace an asset or move a tag to
+cannot borrow a prior run's APK outside the approved
+[one-time Stable 0.19.1 retained recovery](#one-time-publisher-only-recovery-of-stable-0191).
+That path verifies the retained signed APK against the original unsigned input
+without signing again. If a send has no verified completion, follow the journal hold below. Do not delete the draft, replace an asset or move a tag to
 force a retry. `resume_metadata: true` cannot recover a draft or an APK upload.
 
 ### Pre-existing protected GitHub record

@@ -50,7 +50,7 @@ async function metadataPlan(client, manifest, {bridgeVersion, parent, betaFirst}
 
 export async function publishRelease(client, tag, {
   publicKey, bridgeVersion, channelsEnabled = false, betaFirstTag, resumeMetadata = false,
-  repository = workflowRepository(), taggedNotes, windowsInstallerSigning,
+  repository = workflowRepository(), taggedNotes, windowsInstallerSigning, expectedMetadataParent,
 } = {}) {
   repository = workflowRepository(repository)
   if (client.repository && client.repository !== repository) throw new Error('Repository destination mismatch')
@@ -143,6 +143,7 @@ export async function publishRelease(client, tag, {
     if (channelsEnabled) {
       const branch = await client(`/git/ref/heads/${METADATA_BRANCH}`, 'GET', undefined, false, true)
       if (!branch) throw new Error('Initialize empty channel metadata during the separately authorized activation step')
+      if (expectedMetadataParent !== undefined && branch.object.sha !== expectedMetadataParent) throw new Error('Recovery metadata parent changed')
       plan = await metadataPlan(client, manifest, {bridgeVersion, betaFirst, parent:branch.object.sha})
       if (betaFirst && (await client(`/git/ref/heads/${METADATA_BRANCH}`)).object.sha !== plan.disposition.parent) {
         throw new Error('Beta-first metadata parent changed before publication')

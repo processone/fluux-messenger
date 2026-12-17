@@ -501,8 +501,9 @@ export class ProtectedReleaseLedger {
   #invocationId
   #cacheKey
   #retainedBeta1Fence
+  #writeFence
 
-  constructor({ enrollment, scope, token, workflow, replaceDeletedDraft = false, retainedBeta1Fence }) {
+  constructor({ enrollment, scope, token, workflow, replaceDeletedDraft = false, retainedBeta1Fence, writeFence }) {
     const manifest = releaseLedgerRootManifest(enrollment)
     exactKeys(enrollment, ['repository', 'repositoryId', 'branch', 'actorNodeId', 'capacity', 'nonce', 'rootOid', 'checkpointHeadOid'])
     if (typeof enrollment.rootOid !== 'string' || !OID.test(enrollment.rootOid)
@@ -525,6 +526,11 @@ export class ProtectedReleaseLedger {
       }
       this.#retainedBeta1Fence = retainedBeta1Fence
     }
+    if (writeFence !== undefined && (!OID.test(writeFence?.head) || typeof writeFence.check !== 'function'
+        || workflow.job !== 'rename-assets' || retainedBeta1Fence !== undefined || this.#replaceDeletedDraft)) {
+      ledgerFailure('ledger-write-fence-context-invalid')
+    }
+    this.#writeFence = writeFence
     this.#scope = JSON.parse(JSON.stringify(scope))
     this.#workflow = JSON.parse(JSON.stringify(workflow))
     this.#token = token
@@ -902,6 +908,7 @@ export class ProtectedReleaseLedger {
   async #append(state, fields, intent) {
     if (this.#held || state.sequence >= this.#enrollment.capacity) ledgerFailure('ledger-held')
     if (this.#retainedBeta1Fence && state.head !== this.#retainedBeta1Fence.head) ledgerFailure('ledger-retained-beta1-head-drift')
+    if (this.#writeFence && state.head !== this.#writeFence.head) ledgerFailure('ledger-write-fence-head-drift')
     const record = { schema: 1, sequence: state.sequence + 1, previousHead: state.head, ...fields }
     const text = canonicalJSON(record)
     if (Buffer.byteLength(text) > MAX_RECORD_BYTES) ledgerFailure('ledger-record-too-large')
@@ -927,6 +934,10 @@ export class ProtectedReleaseLedger {
       const expected = (this.#retainedBeta1Fence || beta1Metadata) ? {head:commit.oid, previousHead:state.head} : undefined
       const readback = await this.#readState(expected)
       if (!readback.rows.some(row => row.oid === commit.oid)) ledgerFailure('ledger-append-head-unverified')
+      if (this.#writeFence) {
+        if (readback.head !== commit.oid) ledgerFailure('ledger-write-fence-head-drift')
+        this.#writeFence.head = commit.oid
+      }
       if (this.#retainedBeta1Fence) Object.assign(this.#retainedBeta1Fence, expected)
       return { commitOid: commit.oid, state: readback, requestId: reply.requestId }
     } catch (error) {
@@ -1027,6 +1038,10 @@ export class ProtectedReleaseLedger {
     }
     if (intent.replaces !== undefined) await this.#verifyDeletedDraft(run)
     else await this.#verifyRecovery(state, key, run)
+    if (this.#writeFence) {
+      if (state.head !== this.#writeFence.head) ledgerFailure('ledger-write-fence-head-drift')
+      await this.#writeFence.check(intent, [...state.claims.values()])
+    }
     if (state.sequence + 3 > this.#enrollment.capacity) ledgerFailure('ledger-capacity-completion-required')
     // The verified reservation survives an uncertain claim append, even when that append never becomes visible.
     const reservation = await this.#append(state, { type: 'reservation', scope: this.#scope, workflow: this.#workflow,
@@ -1040,6 +1055,16 @@ export class ProtectedReleaseLedger {
     if (!owned || owned.commitOid !== appended.commitOid || owned.receipt || owned.record.request.digest !== intent.digest) {
       this.#held = true
       ledgerFailure('ledger-claim-not-owned')
+    }
+    if (this.#writeFence) {
+      try {
+        await this.#writeFence.check(intent, [...state.claims.values()])
+        // External reads can outlast the claim readback; both journal views must still agree before the grant.
+        if ((await this.#readState()).head !== appended.commitOid) ledgerFailure('ledger-write-fence-head-drift')
+      } catch (error) {
+        this.#held = true
+        throw error
+      }
     }
     const grant = grantAfterCommittedClaim(intent, { committed: true, kind: 'createCommitOnBranch',
       intentDigest: intent.digest, expectedHeadOid: reservation.commitOid, commitOid: appended.commitOid })
