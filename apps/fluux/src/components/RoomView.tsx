@@ -743,13 +743,14 @@ function createLazyMessageLookup(messages: RoomMessage[]): { get: (id: string) =
 
 const RoomTypingUsers = React.createContext<string[]>([])
 
-function RoomTypingIndicator() {
+function RoomTypingIndicator({ onLayout }: { onLayout: () => void }) {
   const typingUsers = React.useContext(RoomTypingUsers)
+  // A name change can wrap the band without committing the timeline. The held
+  // anchor must clear that extra line before the browser delivers a resize.
+  React.useLayoutEffect(() => { onLayout() }, [onLayout, typingUsers])
   return <TypingIndicator typingUsers={typingUsers} variant="compact" maxLines={2} />
 }
 
-// Only visibility changes need a synchronous scroll adjustment. Let the pill
-// read names independently. The viewport observer handles changes in line count.
 export const RoomMessageList = memo(function RoomMessageList({
   typingUsers,
   ...timeline
@@ -1175,7 +1176,7 @@ const RoomTimeline = memo(function RoomTimeline({
       }}
       target={{ id: targetMessageId, onConsumed: clearTargetMessageId }}
       handleRef={listHandleRef}
-      typing={hasTypingUsers ? { indicator: <RoomTypingIndicator /> } : undefined}
+      typing={hasTypingUsers ? { indicator: RoomTypingIndicator } : undefined}
       renderMessage={renderMessage}
       formatMessageForCopy={formatMessageForCopy}
       lastSentMessageId={lastSentMessageId}
