@@ -102,10 +102,24 @@ test('fr dark: Hide members works while a render-loop warning is visible', async
   await expect(warning).toBeVisible()
   await capture('warning-members-closed')
 
+  // Use the Android gesture edge measured by the account-row navigation-inset test.
+  const ordinaryGap = `${baseFont * 1.5 / 2}px`
+  await expect(warning).toHaveCSS('bottom', ordinaryGap)
+  await page.evaluate(() => {
+    document.documentElement.style.setProperty('--android-navigation-inset-bottom', '24px')
+  })
+  await expect(warning).toHaveCSS('bottom', '24px')
+  await page.evaluate(() => { document.documentElement.dataset.keyboardDocked = 'true' })
+  await expect(warning).toHaveCSS('bottom', ordinaryGap)
+  await page.evaluate(() => {
+    delete document.documentElement.dataset.keyboardDocked
+    document.documentElement.style.removeProperty('--android-navigation-inset-bottom')
+  })
+
   const details = warning.locator('details')
   await details.locator('summary').click()
   await expect(details).toHaveJSProperty('open', true)
-  await expect(warning.getByRole('button', { name: 'Copy diagnostic' })).toBeEnabled()
+  await warning.getByRole('button', { name: 'Copy diagnostic' }).click({ trial: true, timeout: 5000 })
   await capture('warning-selectors-open')
   await warning.getByRole('button', { name: 'Dismiss' }).click()
   await expect(warning).toHaveCount(0)

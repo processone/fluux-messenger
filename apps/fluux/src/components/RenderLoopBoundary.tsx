@@ -324,7 +324,7 @@ export function RenderLoopWarningBanner() {
   return (
     <div
       id="fluux-render-loop-warning"
-      className="pointer-events-none fixed start-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-[9998] w-[calc(100%-1rem)] max-w-sm rounded-lg border border-amber-500/40 bg-fluux-float p-3 text-xs text-fluux-text shadow-lg"
+      className="pointer-events-none fixed start-2 bottom-[max(0.5rem,var(--bottom-safe-area,env(safe-area-inset-bottom,0px)))] z-[9998] w-[calc(100%-1rem)] max-w-sm rounded-lg border border-amber-500/40 bg-fluux-float p-3 text-xs text-fluux-text shadow-lg"
     >
       <div className="mb-2 flex items-start justify-between gap-2">
         <div className="break-words font-semibold">
