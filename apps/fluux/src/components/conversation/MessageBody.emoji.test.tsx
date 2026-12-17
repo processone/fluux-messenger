@@ -1,10 +1,12 @@
 import { render, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
-import type { Message } from '@fluux/sdk'
+import { describe, expect, it, vi } from 'vitest'
+import { buildRoomMessageLink, XMPPProvider, type Message } from '@fluux/sdk'
 import { MessageBody } from './MessageBody'
 import { MessageBubble } from './MessageBubble'
 import { estimateRowHeight, type RowEstimatorContext } from './rowHeightEstimator'
 import { pickChromeSampleEl } from './useRowMetrics'
+
+vi.unmock('@fluux/sdk/react')
 
 const sample: Message = {
   type: 'chat', id: 'alice-1', conversationId: 'alice@example.org', from: 'alice@example.org/phone',
@@ -19,7 +21,7 @@ function bubble(message: Message) {
 
 describe('single emoji messages', () => {
   it('enlarges one emoji including newer and multi-code-point emoji', () => {
-    for (const body of ['🫩', '😊', '👩🏽‍💻', '🇫🇷', '❤️', '1️⃣', '1⃣', '  🎉  ']) {
+    for (const body of ['🫩', '⌚', '😊', '👩🏽‍💻', '🇫🇷', '❤️', '1️⃣', '1⃣', '  🎉  ']) {
       const { container, unmount } = render(bubble({ ...sample, body }))
       const emoji = container.querySelector<HTMLElement>('[data-msg-large-emoji]')
       expect(emoji?.textContent, body).toBe(body)
@@ -52,6 +54,13 @@ describe('single emoji messages', () => {
     expect(file.getByText('📎')).not.toHaveAttribute('data-msg-large-emoji')
   })
 
+  it('keeps an emoji caption small when a room preview comes from a data reference rather than the body', () => {
+    const uri = buildRoomMessageLink('team@conference.example.org', '1731490000123456')
+    const { getByText, getByRole } = render(<XMPPProvider>{bubble({ ...sample, references: [{ type: 'data', uri }] })}</XMPPProvider>)
+    expect(getByRole('link', { name: /Join the room to see it/ })).toHaveAttribute('href', uri)
+    expect(getByText('😊')).not.toHaveAttribute('data-msg-large-emoji')
+  })
+
   it('does not sample the extra height of a large emoji as padding for ordinary rows', () => {
     const { container, getByText } = render(<>
       <div data-msg-chrome="cont"><div><MessageBody body="😊" largeEmoji senderName="Alice" senderColor="#3456ab" /></div></div>
@@ -60,14 +69,14 @@ describe('single emoji messages', () => {
     expect(pickChromeSampleEl(container, 'cont')).toBe(getByText('See you tomorrow').closest('[data-msg-chrome]'))
   })
 
-  it('reserves the enlarged line height before a standalone emoji row mounts', () => {
+  it.each([['😊', 50], ['\n\n😊', 138], ['\r\n\r\n😊', 138]])('reserves the enlarged line height for %j before the row mounts', (body, expected) => {
     const context: RowEstimatorContext = {
       fontSpec: { fontFamily: 'Inter, sans-serif', fontSizePx: 16, fontWeight: 400, fontStyle: 'normal', lineHeightPx: 22, letterSpacingPx: 0, whiteSpace: 'pre-wrap' },
       contentWidthPx: 560, lineBoxPx: 22,
       chrome: { header: 40, continuation: 6, reactionsRow: 28, newMarker: 48, date: 48, loadEarlierHeader: 52, footer: 40 },
     }
     expect(estimateRowHeight({
-      kind: 'message', key: sample.id, message: sample, showAvatar: false, isFirstNew: false, indexInGroup: 1, groupMessages: [sample],
-    }, context)).toBe(50)
+      kind: 'message', key: sample.id, message: { ...sample, body }, showAvatar: false, isFirstNew: false, indexInGroup: 1, groupMessages: [],
+    }, context)).toBe(expected)
   })
 })

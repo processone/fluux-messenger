@@ -78,7 +78,13 @@ export function estimateRowHeight<T extends EmojiMessage & {
   } else if (cls === 'empty') {
     contentPx = ctx.lineBoxPx
   } else if (showsLargeEmoji(m)) {
-    contentPx = Math.floor(ctx.fontSpec.lineHeightPx * LARGE_EMOJI_SCALE)
+    const lineHeightPx = ctx.fontSpec.lineHeightPx * LARGE_EMOJI_SCALE
+    const lineBoxPx = Math.floor(lineHeightPx)
+    contentPx = /[\r\n]/.test(m.body)
+      ? predictBodyTextHeight(m.body.replace(/\r\n?/g, '\n'), {
+        ...ctx, lineBoxPx, fontSpec: { ...ctx.fontSpec, fontSizePx: ctx.fontSpec.fontSizePx * LARGE_EMOJI_SCALE, lineHeightPx },
+      })
+      : lineBoxPx
   } else {
     contentPx = predictBodyTextHeight(m.body, ctx)
   }

@@ -1,6 +1,6 @@
 import emoji from 'emojibase-regex/emoji-loose.js'
 import textPresentation from 'emojibase-regex/text.js'
-import { forwardFallbackRange, type BaseMessage } from '@fluux/sdk'
+import { findRoomMessageLink, forwardFallbackRange, type BaseMessage } from '@fluux/sdk'
 
 export const LARGE_EMOJI_SCALE = 2
 
@@ -19,5 +19,6 @@ export function showsLargeEmoji(message: EmojiMessage): boolean {
   if (message.isRetracted || message.attachment || message.linkPreview || message.poll || message.pollClosed
     || message.forwarded || message.encryptedPayload || message.unsupportedEncryption) return false
   const body = message.body.trim()
-  return emojiOnly.test(body) && !textOnly.test(body) && !standaloneComponent.test(body) && !forwardFallbackRange(message.references)
+  return emojiOnly.test(body) && !textOnly.test(body) && !standaloneComponent.test(body)
+    && !forwardFallbackRange(message.references) && !findRoomMessageLink(body, message.references)
 }
