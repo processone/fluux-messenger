@@ -15,6 +15,7 @@ import { completeManifest, releaseAssets, releaseIdentity } from './update-chann
 import { stageReleaseArtifacts } from './stage-release-artifacts.mjs'
 import { readStagedArtifact, uploadReleaseArtifacts } from './upload-release-artifacts.mjs'
 import { archiveBinding, bindProducerArchives } from './release-producer-archives.mjs'
+import { getNewName } from './release-asset-names.mjs'
 import { publishRelease } from './rename-release-assets.js'
 import { assertStableRecoveryDispatch, assertStableRecoveryLedger, bindStableRecoveryArchives, missingStableUploads, recoverStableDraft } from './recover-retained-stable.mjs'
 import { verifyBetaFirstState } from './beta-first-publisher.mjs'
@@ -1984,4 +1985,146 @@ test('Stable recovery stops on lag expiry, identity drift, CAS conflict and lost
       subtest.diagnostic(`${logs.at(-1).phase}: ${code}; ${extraAttempts} mutation attempts, ${providerWrites} provider sends.`)
     })
   }
+})
+
+async function slimPublisher(t) {
+  const provider = await releaseLedgerProvider(t)
+  const signer = createDisposableSigner()
+  t.after(() => signer.close())
+  await createReleaseDraft(client(provider), provider.scope.tag, notes, {slim:true})
+  const env = {...context(provider, 'rename-assets', {producer:'publisher'}), WINDOWS_INSTALLER_SIGNING:'authenticode',
+    ANDROID_SIGN_ATTEMPT:'1', ANDROID_SIGNED_SHA256:createHash('sha256').update(fixtureBytes).digest('hex')}
+  env.RELEASE_SOURCE_DIRECTORY = provider.scratch
+  const previous = process.cwd()
+  try {
+    process.chdir(provider.scratch)
+    stagePublisherFiles(provider, name => name.endsWith('.sig') ? Buffer.from(signer.sign(fixtureBytes, '0.19.1')) : fixtureBytes)
+  } finally { process.chdir(previous) }
+  const archiveTool = process.platform === 'win32' ? portableArchive : runnerArchive
+  env.PRODUCER_ARCHIVE_BINDING = await downloadPublisherArchives(provider, env, {archiveTool})
+  const publishOptions = {repository:provider.enrollment.repository, publicKey:signer.publicKey, taggedNotes:notes,
+    windowsInstallerSigning:'authenticode'}
+  const publish = (options = {}, beforePublish) => uploadReleaseArtifacts(join(provider.scratch,'release-inputs'), env, {
+    ...protectedOptions(provider), unzip:archiveTool.unzip, verifyAndroid:async () => {},
+    async publish(writer, tag) {
+      beforePublish?.()
+      return publishRelease(writer, tag, {...publishOptions, ...options})
+    },
+  })
+  return {provider, env, publish, publishOptions}
+}
+
+// FLM-1653: signed transitions replace per-asset receipts, but complete final-name inventory still gates publication.
+test('slim ledger seals the delivered inventory in six entries or advances the feed in nine', async t => {
+  for (const channelsEnabled of [false, true]) await t.test(channelsEnabled ? 'feed advance' : 'no feed advance', async t => {
+    const {provider, publish, publishOptions} = await slimPublisher(t)
+    const parent = provider.initializeMetadata()
+    const requestBaseline = provider.observed.requestIds.length
+    await publish({channelsEnabled, bridgeVersion:'0.19.1'})
+    const requests = provider.observed.requestIds.length - requestBaseline
+    const writer = client(provider,'publisher','rename-assets')
+    const ledger = await writer.verifiedLedger()
+    assert.equal(ledger.sequence, channelsEnabled ? 9 : 6)
+    assert.deepEqual(ledger.claims.map(({record}) => record.request.path.split('/').slice(4).join('/')),
+      ['releases', `releases/${provider.observed.release.id}`, ...(channelsEnabled ? ['git/refs/heads/desktop-update-metadata'] : [])])
+    const names = Object.values(required).flatMap(({files}) => files.map(name => getNewName(name,'0.19.1') || name))
+    assert.deepEqual(provider.observed.release.assets.map(asset => asset.name).sort(), [...names,'SHA512SUMS','latest.json'].sort())
+    assert.equal(provider.observed.release.draft, false)
+    assert.equal(provider.metadataHead !== parent, channelsEnabled)
+    const writes = provider.observed.writeAttempts.length
+    await publishRelease(writer, provider.scope.tag, publishOptions)
+    assert.equal(provider.observed.writeAttempts.length, writes)
+    const apk = provider.observed.release.assets.find(asset => asset.name === apkName)
+    provider.observed.assets.set(apk.id, Buffer.alloc(apk.size))
+    await assert.rejects(publishRelease(writer, provider.scope.tag, publishOptions), /Published inventory seal mismatch/)
+    assert.equal(provider.observed.writeAttempts.length, writes)
+    t.diagnostic(`Published ${names.length + 2} final-name assets with ${ledger.sequence} signed records and ${requests} modeled publisher API calls. Published rerun transmitted no writes.`)
+  })
+})
+
+// FLM-1653: do not adopt or resend ambiguous uploads, even if a clean listing hides the original outcome.
+test('slim ledger stops after a lost upload and refuses visible and invisible outcomes on another attempt', async t => {
+  for (const visible of [true,false]) await t.test(visible ? 'matching APK visible' : 'no asset visible', async t => {
+    const {provider, env, publish} = await slimPublisher(t)
+    provider.mode(visible ? 'lost-android-upload-response' : 'lost-upload-without-effect')
+    await assert.rejects(publish(), /Upload stopped for draft \d+, run 1, upload attempt 1; reconcile/)
+    assert.equal(provider.observed.release.assets.some(asset => asset.name === apkName), visible)
+    const baseline = attempts(provider)
+    provider.mode('normal')
+    const writer = client(provider,'publisher','rename-assets')
+    if (visible) await assert.rejects(writer.beginSlimUploads(), /must be empty; reconcile/)
+    else {
+      const retry = productionClient('publisher', {...env,...context(provider,'rename-assets',{producer:'publisher',runAttempt:2})},
+        provider.scope.source, provider.enrollment)
+      await assert.rejects(retry.beginSlimUploads(), /requires original run 1 and proof no earlier attempt reached uploads/)
+    }
+    assert.equal(attempts(provider), baseline)
+    assert.equal(provider.observed.release.draft, true)
+    assert.equal((await writer.verifiedLedger()).sequence, 3)
+    t.diagnostic(`Ambiguous upload held draft ${provider.observed.release.id} with no resend or publish.`)
+  })
+})
+
+// FLM-1653: an acknowledged upload is not a substitute for rechecking the delivered set and digests before public writes.
+test('slim ledger does not publish an incomplete or altered draft inventory', async t => {
+  for (const missing of [true,false]) await t.test(missing ? 'missing package' : 'altered package', async t => {
+    const {provider, publish} = await slimPublisher(t)
+    await assert.rejects(publish({}, () => {
+      const index = provider.observed.release.assets.findIndex(asset => asset.name === apkName)
+      const apk = provider.observed.release.assets[index]
+      if (missing) provider.observed.release.assets.splice(index,1)
+      else provider.observed.assets.set(apk.id,Buffer.alloc(apk.size))
+    }), missing ? /inventory incomplete/ : /does not match this publisher invocation/)
+    assert.equal(provider.observed.release.draft,true)
+    assert.equal((await client(provider,'publisher','rename-assets').verifiedLedger()).sequence,3)
+  })
+})
+
+// FLM-1653: preserve the signed publication claim when GitHub may have applied the write.
+test('slim ledger never replays publication after a lost response', async t => {
+  const {provider, publish, publishOptions} = await slimPublisher(t)
+  provider.mode('lost-publication-response')
+  await assert.rejects(publish(), /write-transport-unknown/)
+  assert.equal(provider.observed.release.draft,false)
+  const writer = client(provider,'publisher','rename-assets')
+  const ledger = await provider.journal({producer:'publisher'}).inspect()
+  assert.equal(ledger.sequence,5)
+  assert.equal(ledger.claims.at(-1).receipt,null)
+  const baseline = attempts(provider)
+  await assert.rejects(publishRelease(writer,provider.scope.tag,publishOptions), /unresolved operation/)
+  assert.equal(attempts(provider),baseline)
+  t.diagnostic('GitHub modeled a public release with an unresolved claim; the next publisher sent no writes.')
+})
+
+// FLM-1653: journal the non-forced feed move, not the preparatory tree or commit.
+test('slim ledger leaves a competing feed advance intact', async t => {
+  const {provider, publish} = await slimPublisher(t)
+  const parent = provider.initializeMetadata()
+  provider.mode('competing-feed-advance')
+  await assert.rejects(publish({channelsEnabled:true,bridgeVersion:'0.19.1'}), /write-provider-response-held/)
+  const ledger = await provider.journal({producer:'publisher'}).inspect()
+  assert.equal(ledger.sequence,8)
+  assert.equal(ledger.claims.at(-1).receipt,null)
+  const reader = client(provider,'publisher','rename-assets')
+  const commit = await reader(`/git/commits/${provider.metadataHead}`)
+  assert.deepEqual(commit.parents,[{sha:parent}])
+  assert.equal(commit.message,'Competing feed advance')
+  assert.equal(provider.observed.release.draft,false)
+  t.diagnostic('One conditional feed request was refused; the competing commit remained at the ref.')
+})
+
+// FLM-1653 keeps the existing offline-signing handoff when the original attempt never reached uploads.
+test('slim ledger permits a later attempt only after a known skipped upload step', async t => {
+  const {provider, env} = await slimPublisher(t)
+  const jobs = provider.observed.actions.get('/actions/runs/1/attempts/1/jobs?per_page=100&page=1')
+  const publisher = jobs.jobs.find(job => job.name === 'Verify and Publish Release Assets')
+  publisher.steps = [{name:'Upload the verified producer set sequentially',status:'completed',conclusion:'skipped'}]
+  const retry = productionClient('publisher', {...env,...context(provider,'rename-assets',{producer:'publisher',runAttempt:2})},
+    provider.scope.source, provider.enrollment)
+  await retry.beginSlimUploads()
+  await retry.uploadOwned(apkName,fixtureBytes)
+  assert.equal(attempts(provider),2)
+  assert.equal((await retry.ownedRelease()).assets[0].name,apkName)
+  assert.equal((await retry.verifiedLedger()).sequence,3)
+  t.diagnostic('A hosting record proved the previous upload step was skipped; the same run could upload without an asset receipt.')
 })

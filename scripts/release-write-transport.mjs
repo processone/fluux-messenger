@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as wait } from 'node:timers/promises'
-import { releaseAssets, releaseIdentity, workflowRepository } from './update-channel-contract.mjs'
+import { releaseAssets, releaseIdentity, releaseProducers, workflowRepository } from './update-channel-contract.mjs'
 import retainedBeta1 from './retained-beta1-policy.json' with { type: 'json' }
 
 const METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE'])
@@ -75,7 +75,7 @@ function destination(repository, value) {
   return url
 }
 
-export function releaseWriteIntent({ repository, url, method, body, contentType = 'application/json', publication, replaces }) {
+export function releaseWriteIntent({ repository, url, method, body, contentType = 'application/json', publication, replaces, slim, inventory }) {
   if (!METHODS.has(method) || !Buffer.isBuffer(body)
       || !['application/json', 'application/octet-stream'].includes(contentType)) {
     throw new ReleaseWriteError('invalid-write-intent')
@@ -119,6 +119,9 @@ export function releaseWriteIntent({ repository, url, method, body, contentType 
     intent.replaces = replaces
     operation(intent)
   }
+  if (slim !== undefined) intent.slim = slim
+  if (inventory !== undefined) intent.inventory = inventory
+  validateSlimFields(intent)
   return { ...intent, digest: digestJSON(intent) }
 }
 
@@ -197,7 +200,7 @@ function transmit({ url, method, token, body, contentType, timeoutMs }) {
 }
 
 export async function sendReleaseWrite({
-  repository, url, method, body, token, journal, verifyResponse, publication, replaces,
+  repository, url, method, body, token, journal, verifyResponse, publication, replaces, slim, inventory, preparatory = false,
   contentType = 'application/json', timeoutMs = 60_000,
 }) {
   if (!Buffer.isBuffer(body) || typeof token !== 'string' || !token || /[\r\n]/.test(token)
@@ -207,14 +210,15 @@ export async function sendReleaseWrite({
     throw new ReleaseWriteError('write-configuration-required')
   }
   const bytes = Buffer.from(body)
-  const intent = releaseWriteIntent({ repository, url, method, body: bytes, contentType, publication, replaces })
+  const intent = releaseWriteIntent({ repository, url, method, body: bytes, contentType, publication, replaces, slim, inventory })
   const invocation = ledgerInvocations.get(journal)
   if (!invocation || invocation.repository !== repository || invocation.credentialSha256 !== createHash('sha256').update(token).digest('hex')) {
     throw new ReleaseWriteError('ledger-invocation-token-required')
   }
-  const claim = await journal.claim(intent, bytes)
+  const claim = preparatory ? undefined : await journal.claim(intent, bytes)
+  if (preparatory) await journal.authorizePreparation(intent, bytes)
   try {
-    consumeSendGrant(claim, intent, journal)
+    if (claim) consumeSendGrant(claim, intent, journal)
     const response = await transmit({ url, method, token, body: bytes, contentType, timeoutMs })
     if (!Number.isInteger(response.status) || response.status < 200 || response.status >= 300) {
       throw new ReleaseWriteError('write-provider-response-held')
@@ -230,7 +234,7 @@ export async function sendReleaseWrite({
     }
     const identity = responseIdentity(await verifyResponse({ status: response.status, body: value }))
     const receipt = { intentDigest: intent.digest, status: response.status, requestId: response.requestId, ...identity }
-    await journal.complete(claim, receipt)
+    if (claim) await journal.complete(claim, receipt)
     return { receipt, body: value }
   } catch (error) {
     const code = error instanceof ReleaseWriteError ? error.code : 'write-receipt-unknown'
@@ -413,9 +417,16 @@ function validateScope(scope, enrollment) {
       || !Number.isSafeInteger(scope.runAttempt) || scope.runAttempt < 1
       || typeof scope.producer !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(scope.producer)) ledgerFailure('ledger-scope-invalid')
 }
+function validateSlimFields(intent) {
+  if (intent.slim !== undefined && (intent.slim !== true || operation(intent).key !== 'release:create')
+      || intent.inventory !== undefined && (typeof intent.inventory !== 'string' || !DIGEST.test(intent.inventory)
+        || operation(intent).key !== 'release:publish')) ledgerFailure('ledger-slim-intent-invalid')
+}
 function validateIntent(intent, enrollment) {
   exactKeys(intent, ['repository', 'host', 'path', 'method', 'contentType', 'bytes', 'bodySha256', 'digest',
-    ...(intent.publication === undefined ? [] : ['publication']), ...(intent.replaces === undefined ? [] : ['replaces'])])
+    ...(intent.publication === undefined ? [] : ['publication']), ...(intent.replaces === undefined ? [] : ['replaces']),
+    ...(intent.slim === undefined ? [] : ['slim']), ...(intent.inventory === undefined ? [] : ['inventory'])])
+  validateSlimFields(intent)
   if (intent.publication !== undefined) {
     if (operation(intent).key !== 'release:publish') ledgerFailure('publication-disposition-invalid')
     validatePublication(intent.publication)
@@ -504,6 +515,7 @@ export class ProtectedReleaseLedger {
   #lastHead
   #held = false
   #attempted = new Set()
+  #uploadDraft
   #workflow
   #recovery
   #replaceDeletedDraft
@@ -1008,7 +1020,7 @@ export class ProtectedReleaseLedger {
     }
   }
 
-  #checkPrerequisites(state, intent, body) {
+  async #checkPrerequisites(state, intent, body, preparatory = false) {
     const scope = this.#scope
     const sameRelease = [...state.claims.values()].filter(claim => claim.record.scope.tag === scope.tag)
     if (sameRelease.some(claim => claim.record.scope.source !== scope.source)) ledgerFailure('ledger-release-source-drift')
@@ -1028,6 +1040,13 @@ export class ProtectedReleaseLedger {
       return
     }
     const creator = effectiveDraftClaim(sameRelease)
+    const slim = creator?.record.request.slim === true
+    if (op.key === 'release:publish' && (slim !== (intent.inventory !== undefined)
+        || slim && (this.#uploadDraft !== creator.receipt?.id || JSON.parse(body.toString()).draft !== false))) {
+      ledgerFailure('ledger-inventory-seal-required')
+    }
+    const preparation = op.key.startsWith('asset:upload:') || ['metadata:tree', 'metadata:commit'].includes(op.key)
+    if (preparatory !== (slim && preparation) || slim && /^asset:(rename|delete):/.test(op.key)) ledgerFailure('ledger-slim-route-invalid')
     if (!creator?.receipt || creator.receipt.kind !== 'release') ledgerFailure('ledger-owned-release-required')
     const parsed = new URL(`https://${intent.host}${intent.path}`)
     const route = parsed.pathname.slice(`/repos/${intent.repository}/`.length)
@@ -1035,7 +1054,13 @@ export class ProtectedReleaseLedger {
     if (releaseId && Number(releaseId) !== creator.receipt.id) ledgerFailure('ledger-release-identity-mismatch')
     if (op.key.startsWith('asset:upload:')) {
       const name = parsed.searchParams.get('name')
-      if ((!this.#retainedBeta1Fence && this.#workflow.job !== 'rename-assets')
+      if (preparatory) {
+        if (this.#uploadDraft !== creator.receipt.id || scope.producer !== 'publisher'
+            || !Object.keys(releaseProducers(scope.tag, this.#enrollment.repository)).concat('publisher').some(producer =>
+              releaseAssets(producer, scope.tag, this.#enrollment.repository).some(asset => asset.finalName === name))) {
+          ledgerFailure('ledger-slim-upload-forbidden')
+        }
+      } else if ((!this.#retainedBeta1Fence && this.#workflow.job !== 'rename-assets')
           || !releaseAssets(scope.producer, scope.tag, this.#enrollment.repository).some(asset => asset.name === name)) ledgerFailure('ledger-producer-asset-forbidden')
     }
     const publication = sameRelease.find(claim => operation(claim.record.request).key === 'release:publish')
@@ -1053,10 +1078,22 @@ export class ProtectedReleaseLedger {
         }
       } else if (op.kind === 'commit') {
         const tree = sameRelease.find(claim => operation(claim.record.request).key === 'metadata:tree')
-        if (!tree?.receipt || payload.tree !== tree.receipt.sha || JSON.stringify(payload.parents) !== JSON.stringify([plan.parent])) ledgerFailure('metadata-disposition-mismatch')
+        if (JSON.stringify(payload.parents) !== JSON.stringify([plan.parent])) ledgerFailure('metadata-disposition-mismatch')
+        if (slim) await this.#verifyMetadataTree(payload.tree, plan)
+        else if (!tree?.receipt || payload.tree !== tree.receipt.sha) ledgerFailure('metadata-disposition-mismatch')
       } else if (op.kind === 'ref') {
         const commit = sameRelease.find(claim => operation(claim.record.request).key === 'metadata:commit')
-        if (!commit?.receipt || payload.sha !== commit.receipt.sha) ledgerFailure('metadata-disposition-mismatch')
+        if (slim) {
+          if (!OID.test(payload.sha)) ledgerFailure('metadata-disposition-mismatch')
+          const base = `/repos/${this.#enrollment.repository}/git`
+          const {value} = await this.#api(`${base}/commits/${payload.sha}`)
+          if (value.sha !== payload.sha || value.parents?.length !== 1 || value.parents[0].sha !== plan.parent) ledgerFailure('metadata-disposition-mismatch')
+          await this.#verifyMetadataTree(value.tree?.sha, plan)
+          const {value: ref} = await this.#api(`${base}/ref/heads/desktop-update-metadata`)
+          if (ref.ref !== 'refs/heads/desktop-update-metadata' || ref.object?.type !== 'commit' || ref.object.sha !== plan.parent) {
+            ledgerFailure('metadata-parent-changed')
+          }
+        } else if (!commit?.receipt || payload.sha !== commit.receipt.sha) ledgerFailure('metadata-disposition-mismatch')
       } else ledgerFailure('metadata-disposition-mismatch')
     }
     if (published && !op.key.startsWith('metadata:')) ledgerFailure('ledger-published-assets-immutable')
@@ -1077,6 +1114,78 @@ export class ProtectedReleaseLedger {
     }
   }
 
+  async #verifyMetadataTree(sha, plan) {
+    if (!OID.test(sha)) ledgerFailure('metadata-disposition-mismatch')
+    const base = `/repos/${this.#enrollment.repository}`
+    const {value} = await this.#api(`${base}/git/trees/${sha}`)
+    if (value.sha !== sha || value.truncated !== false || value.tree?.length !== 2) ledgerFailure('metadata-disposition-mismatch')
+    const entries = []
+    for (const [path, digest] of [['beta.json', plan.betaDigest], ['state.json', plan.stateDigest]]) {
+      const entry = value.tree.find(candidate => candidate.path === path)
+      if (entry?.mode !== '100644' || entry.type !== 'blob' || !OID.test(entry.sha)) ledgerFailure('metadata-disposition-mismatch')
+      const {value: blob} = await this.#api(`${base}/git/blobs/${entry.sha}`)
+      const bytes = Buffer.from(blob.content ?? '', 'base64')
+      if (blob.encoding !== 'base64' || gitObject('blob', bytes) !== entry.sha
+          || createHash('sha256').update(bytes).digest('hex') !== digest) ledgerFailure('metadata-disposition-mismatch')
+      entries.push({name:path, mode:entry.mode, oid:entry.sha})
+    }
+    if (gitTree(entries) !== sha) ledgerFailure('metadata-disposition-mismatch')
+  }
+
+  async openSlimUploads(releaseId) {
+    if (this.#held || this.#uploadDraft || this.#workflow.job !== 'rename-assets' || this.#scope.producer !== 'publisher') {
+      ledgerFailure('ledger-slim-upload-context-invalid')
+    }
+    await this.#verifyRun()
+    await this.#tagSource(false)
+    const state = await this.#readState()
+    const claims = [...state.claims.values()]
+    const draft = effectiveDraftClaim(claims.filter(({record}) => record.scope.tag === this.#scope.tag))
+    if (claims.some(claim => !claim.receipt) || draft?.record.request.slim !== true || draft.receipt?.id !== releaseId
+        || draft.record.scope.source !== this.#scope.source || draft.record.scope.runId !== this.#scope.runId
+        || draft.record.scope.runAttempt > this.#scope.runAttempt || draft.record.workflow.sha !== this.#workflow.sha
+        || draft.record.workflow.ref !== this.#workflow.ref) ledgerFailure('ledger-slim-original-run-required')
+    // Offline signing can resume later in the same run, but only if every prior publisher was unable to send.
+    for (let attempt = draft.record.scope.runAttempt; attempt < this.#scope.runAttempt; attempt++) {
+      const run = `/repos/${this.#enrollment.repository}/actions/runs/${this.#scope.runId}/attempts/${attempt}`
+      const {value: previous} = await this.#api(run)
+      if (String(previous.id) !== this.#scope.runId || previous.run_attempt !== attempt || previous.status !== 'completed'
+          || previous.head_sha !== this.#workflow.sha || previous.repository?.id !== this.#enrollment.repositoryId) {
+        ledgerFailure('ledger-slim-prior-attempt-unverified')
+      }
+      const {value} = await this.#api(`${run}/jobs?per_page=100&page=1`)
+      if (!Array.isArray(value.jobs) || value.jobs.length !== value.total_count || value.jobs.length >= 100) {
+        ledgerFailure('ledger-slim-prior-jobs-unverified')
+      }
+      const matches = value.jobs.filter(job => job.name === 'Verify and Publish Release Assets')
+      const job = matches[0]
+      if (matches.length !== 1 || String(job.run_id) !== this.#scope.runId || job.run_attempt !== attempt
+          || job.head_sha !== this.#workflow.sha || job.status !== 'completed') ledgerFailure('ledger-slim-prior-publisher-unverified')
+      const upload = job.steps?.filter(step => step.name === 'Upload the verified producer set sequentially')
+      if (job.conclusion !== 'skipped' && (upload?.length !== 1 || upload[0].status !== 'completed' || upload[0].conclusion !== 'skipped')) {
+        ledgerFailure('ledger-slim-prior-upload-not-excluded')
+      }
+    }
+    this.#uploadDraft = releaseId
+  }
+
+  async authorizePreparation(intent, body) {
+    if (this.#held) ledgerFailure('ledger-held')
+    validateIntent(intent, this.#enrollment)
+    const op = operation(intent)
+    const key = operationKey(this.#scope, intent)
+    if (this.#attempted.has(key)) ledgerFailure('ledger-claim-already-attempted')
+    this.#attempted.add(key)
+    if (op.kind !== 'asset') {
+      await this.#verifyRun()
+      await this.#tagSource(false)
+      await this.#readState()
+    }
+    const state = verifiedStates.get(this.#cacheKey)
+    if (!state || !['asset', 'tree', 'commit'].includes(op.kind)) ledgerFailure('ledger-slim-route-invalid')
+    await this.#checkPrerequisites(state, intent, body, true)
+  }
+
   async inspect({ fresh = true } = {}) {
     const cached = verifiedStates.get(this.#cacheKey)
     const state = !fresh && cached && (!this.#writeFence || cached.head === this.#stableExpected().head)
@@ -1095,7 +1204,7 @@ export class ProtectedReleaseLedger {
     const run = await this.#verifyRun()
     await this.#tagSource(intent.replaces !== undefined || Boolean(this.#retainedBeta1Fence))
     const state = await this.#readState(undefined, 'before-claim')
-    this.#checkPrerequisites(state, intent, body)
+    await this.#checkPrerequisites(state, intent, body)
     if (this.#retainedBeta1Fence) {
       if (state.head !== this.#retainedBeta1Fence.head) ledgerFailure('ledger-retained-beta1-head-drift')
       await this.#verifyRetainedBeta1Writer(run, state)
@@ -1151,7 +1260,7 @@ export class ProtectedReleaseLedger {
   }
 
   async hold() {
-    // Every admitted send already has an incomplete GitHub claim; never manufacture a missing provider receipt.
+    // Leave any transition claim unresolved. Preparatory writes stop this invocation without manufacturing a receipt.
     this.#held = true
   }
 }

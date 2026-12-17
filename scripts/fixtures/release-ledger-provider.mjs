@@ -393,6 +393,10 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
         const entry = tree?.tree.find(entry => entry.path === `${metadataFile[1]}.json`)
         return entry ? json({content:git(['cat-file','blob',entry.sha]).toString('base64')}) : json({},404)
       }
+      const blob = new RegExp(`^${prefix}/git/blobs/([a-f0-9]{40})$`).exec(request.url)
+      if (request.method === 'GET' && blob) {
+        return json({sha:blob[1], encoding:'base64', content:git(['cat-file','blob',blob[1]]).toString('base64')})
+      }
       for (const [kind, values] of [['trees',metadataTrees],['commits',metadataCommits]]) {
         const endpoint = `${prefix}/git/${kind}`
         if (request.method === 'GET' && request.url.startsWith(endpoint + '/')) {
@@ -428,7 +432,11 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
       if (request.method === 'PATCH' && request.url === `${prefix}/git/refs/heads/desktop-update-metadata`) {
         const payload = JSON.parse(bytes.toString())
         assert.equal(payload.force,false)
-        assert.equal(metadataCommits.get(payload.sha)?.parents[0]?.sha,metadataHead)
+        if (mode === 'competing-feed-advance') {
+          metadataHead = metadataCommit(metadataCommits.get(metadataHead).tree.sha, [metadataHead], 'Competing feed advance').sha
+          git(['update-ref','refs/heads/desktop-update-metadata',metadataHead])
+        }
+        if (metadataCommits.get(payload.sha)?.parents[0]?.sha !== metadataHead) return json({message:'Not a fast forward'},422)
         metadataHead = payload.sha
         git(['update-ref','refs/heads/desktop-update-metadata',metadataHead])
         return json({ref:'refs/heads/desktop-update-metadata',object:{type:'commit',sha:metadataHead}})
@@ -474,6 +482,10 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
         const name = new URL(`https://uploads.github.com${request.url}`).searchParams.get('name')
         const asset = { id: 813817235 + observed.assets.size, name, size: bytes.length, state:'uploaded',
           digest:`sha256:${createHash('sha256').update(bytes).digest('hex')}`, url:`https://api.github.com/repos/${enrollment.repository}/releases/assets/${813817235 + observed.assets.size}` }
+        if (mode === 'lost-upload-without-effect') {
+          observed.releaseRequests.push({method:request.method, path:request.url})
+          request.socket.destroy(); return
+        }
         const delivered = Buffer.from(bytes)
         if (mode === 'corrupt-upload-readback') delivered[0] ^= 1
         observed.assets.set(asset.id,delivered)
@@ -508,6 +520,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
         if (payload.draft === false) {
           if (retainedBeta1) observed.checksumsBeforePublish = observed.checksumReads.slice()
           targetRelease.published_at = targetRelease.created_at
+          if (mode === 'lost-publication-response') { request.socket.destroy(); return }
         }
         return json(targetRelease)
       }

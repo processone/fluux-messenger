@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkedReleaseSource, productionClient } from './release-production.mjs'
+import { publishProductionRelease } from './rename-release-assets.js'
 import { archiveBinding, bindProducerArchives } from './release-producer-archives.mjs'
 import { assertWindowsInstallerSigning, releaseAssets, releaseProducers, workflowRepository } from './update-channel-contract.mjs'
 import { assertProtectedReleaseRef, unsignedAndroidApk, verifyAndroidCandidate } from './android-release-run.mjs'
@@ -69,7 +70,7 @@ async function publisherReader(env, enrollment, tagRulesetId) {
 export async function uploadReleaseArtifacts(root, env = process.env, {
   verifyAndroid = (path, context) => verifyAndroidCandidate(unsignedAndroidApk(context.ANDROID_UNSIGNED_INPUT, context), path, context),
   unzip = (args, options) => execFileSync('unzip', args, options),
-  enrollment, tagRulesetId,
+  enrollment, tagRulesetId, publish = publishProductionRelease,
 } = {}) {
   const { reader, source } = await publisherReader(env, enrollment, tagRulesetId)
   const archives = await bindProducerArchives(reader, env)
@@ -85,7 +86,21 @@ export async function uploadReleaseArtifacts(root, env = process.env, {
       }
       await verifyAndroid(join(android.filesRoot, apk.name), env)
     }
-    if (!await assertReusableRelease(reader, selected)) return
+    const slim = await reader.slimDraft()
+    if (slim) {
+      if ((await reader.ownedRelease())?.draft === false) return false
+      await reader.beginSlimUploads()
+      for (const artifact of selected) {
+        const files = releaseAssets(artifact.manifest.producer, env.RELEASE_TAG, env.GITHUB_REPOSITORY)
+        for (const file of artifact.manifest.files) {
+          const { finalName } = files.find(item => item.name === file.name)
+          await reader.uploadOwned(finalName, readStagedBytes(artifact, file))
+        }
+      }
+      await publish(reader, env.RELEASE_TAG, env)
+      return true
+    }
+    if (!await assertReusableRelease(reader, selected)) return false
     // Every remaining send still requires a new protected claim; preflight cannot authorize a write.
     for (const artifact of selected) {
       const client = productionClient(artifact.manifest.producer, env, source, enrollment)
@@ -184,6 +199,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       const archives = await bindProducerArchives(reader, env)
       for (const archive of archives) console.log(`${archive.producer}: attempt ${archive.attempt}, job ${archive.jobId}, archive ${archive.id}`)
       appendFileSync(env.GITHUB_OUTPUT, `archive_ids=${archives.map(({ id }) => id).join(',')}\narchive_binding=${archiveBinding(archives)}\n`)
-    } else await uploadReleaseArtifacts(resolve(process.argv[2]), env)
+    } else if (await uploadReleaseArtifacts(resolve(process.argv[2]), env)) {
+      appendFileSync(env.GITHUB_OUTPUT, 'published_in_upload_step=true\n')
+    }
   } catch (error) { console.error(error.message); process.exitCode = 1 }
 }
