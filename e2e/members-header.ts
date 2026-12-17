@@ -102,27 +102,35 @@ test('fr dark: Hide members works while a render-loop warning is visible', async
   await expect(warning).toBeVisible()
   await capture('warning-members-closed')
 
-  // Use the Android gesture edge measured by the account-row navigation-inset test.
-  const ordinaryGap = `${baseFont * 1.5 / 2}px`
-  await expect(warning).toHaveCSS('bottom', ordinaryGap)
-  await page.evaluate(() => {
-    document.documentElement.style.setProperty('--android-navigation-inset-bottom', '24px')
-  })
-  await expect(warning).toHaveCSS('bottom', '24px')
-  await page.evaluate(() => { document.documentElement.dataset.keyboardDocked = 'true' })
-  await expect(warning).toHaveCSS('bottom', ordinaryGap)
-  await page.evaluate(() => {
-    delete document.documentElement.dataset.keyboardDocked
-    document.documentElement.style.removeProperty('--android-navigation-inset-bottom')
-  })
-
   const details = warning.locator('details')
   await details.locator('summary').click()
   await expect(details).toHaveJSProperty('open', true)
   await warning.getByRole('button', { name: 'Copy diagnostic' }).click({ trial: true, timeout: 5000 })
+
+  const shell = page.locator('.chrome-shell')
+  const composer = page.locator('.composer-form [contenteditable="true"]')
+  const expectWarningBelowApp = async () => {
+    await expect.poll(async () => {
+      const appBox = (await shell.boundingBox())!
+      const warningBox = (await warning.boundingBox())!
+      return appBox.y + appBox.height <= warningBox.y && warningBox.height <= page.viewportSize()!.height * 0.4
+    }, 'expanded diagnostics occupy a bounded row below the app').toBe(true)
+  }
+  await expectWarningBelowApp()
+  await page.getByTestId('account-row').click({ trial: true, timeout: 5000 })
+  await page.locator('[data-nav="settings"]').click({ trial: true, timeout: 5000 })
+  await composer.click({ trial: true, timeout: 5000 })
   await capture('warning-selectors-open')
+
+  await page.setViewportSize({ width: 390, height: 600 })
+  await expectWarningBelowApp()
+  await capture('warning-selectors-narrow')
+  await composer.click({ timeout: 5000 })
+  await expect(composer).toBeFocused()
+  const handsetHeightWithWarning = (await shell.boundingBox())!.height
   await warning.getByRole('button', { name: 'Dismiss' }).click()
   await expect(warning).toHaveCount(0)
+  await expect.poll(async () => (await shell.boundingBox())!.height).toBeGreaterThan(handsetHeightWithWarning)
 })
 
 for (const lang of ['en', 'fr']) {

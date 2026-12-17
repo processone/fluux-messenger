@@ -1384,7 +1384,7 @@ html, body {
 }
 
 /* Android's native navigation inset and the WebView safe area describe one edge.
-   Viewport-fixed controls need the native fallback only when the keyboard does not cover that edge. */
+   The footer and development warning only need the fallback when the viewport reaches that edge. */
 [data-conversation-tail] .composer-form,
 :root:not([data-keyboard-docked="true"]) .sidebar-account-footer,
 :root:not([data-keyboard-docked="true"]) #fluux-render-loop-warning {

@@ -1,4 +1,4 @@
-import { Component, useEffect, useState, type ReactNode } from 'react'
+import { Component, Fragment, useEffect, useState, type ReactNode } from 'react'
 import i18n from 'i18next'
 import { isRenderLoopError } from '@/utils/renderLoopError'
 import { resetRenderLoopDetector, getRenderStats, getSelectorHistory } from '@/utils/renderLoopDetector'
@@ -236,11 +236,19 @@ export class RenderLoopBoundary extends Component<Props, State> {
   }
 }
 
-/**
- * Development builds mount this for the detector's nonfatal warning. Keep it
- * off the app header, and let only its controls and scrollable log take pointer
- * input, so it remains possible to use the app while collecting a diagnostic.
- */
+function DevelopmentRenderLoopWarningLayout({ children }: Props) {
+  return (
+    <div className="flex h-full flex-col">
+      <div className="min-h-0 flex-1 overflow-clip">{children}</div>
+      <RenderLoopWarningBanner />
+    </div>
+  )
+}
+
+// Release builds keep the existing app layout and never mount the diagnostic.
+export const RenderLoopWarningLayout = import.meta.env.DEV ? DevelopmentRenderLoopWarningLayout : Fragment
+
+/** Reserve a bounded row instead of covering app controls while inspecting the warning. */
 export function RenderLoopWarningBanner() {
   const [warning, setWarning] = useState<{ componentName: string; renderCount: number; windowMs: number } | null>(null)
   const [history, setHistory] = useState<SelectorHistoryEntry[]>([])
@@ -324,7 +332,7 @@ export function RenderLoopWarningBanner() {
   return (
     <div
       id="fluux-render-loop-warning"
-      className="pointer-events-none fixed start-2 bottom-[max(0.5rem,var(--bottom-safe-area,env(safe-area-inset-bottom,0px)))] z-[9998] w-[calc(100%-1rem)] max-w-sm rounded-lg border border-amber-500/40 bg-fluux-float p-3 text-xs text-fluux-text shadow-lg"
+      className="pb-safe-2 max-h-[40%] shrink-0 overflow-y-auto overscroll-contain border-t border-amber-500/40 bg-fluux-float px-3 pt-2 text-xs text-fluux-text"
     >
       <div className="mb-2 flex items-start justify-between gap-2">
         <div className="break-words font-semibold">
@@ -333,17 +341,17 @@ export function RenderLoopWarningBanner() {
         <button
           type="button"
           onClick={() => setDismissed(true)}
-          className="pointer-events-auto shrink-0 rounded px-2 py-0.5 hover:bg-amber-500/20"
+          className="shrink-0 rounded px-2 py-0.5 hover:bg-amber-500/20"
           aria-label="Dismiss"
         >
           ✕
         </button>
       </div>
       <details>
-        <summary className="pointer-events-auto w-fit cursor-pointer text-fluux-text-secondary">
+        <summary className="w-fit cursor-pointer text-fluux-text-secondary">
           Recent selectors ({history.length})
         </summary>
-        <pre className="pointer-events-auto my-2 max-h-[min(10rem,30dvh)] overflow-auto whitespace-pre-wrap break-words rounded bg-fluux-bg p-2 text-[10px] leading-tight text-fluux-text-secondary">
+        <pre className="my-2 max-h-[min(6rem,15dvh)] overflow-auto whitespace-pre-wrap break-words rounded bg-fluux-bg p-2 text-[10px] leading-tight text-fluux-text-secondary md:max-h-[min(8rem,22dvh)]">
           {last.length === 0
             ? '(no tracked selectors)'
             : last.map((e) => {
@@ -355,7 +363,7 @@ export function RenderLoopWarningBanner() {
         <button
           type="button"
           onClick={handleCopy}
-          className="pointer-events-auto rounded border border-amber-500/40 px-3 py-1 hover:bg-amber-500/20"
+          className="rounded border border-amber-500/40 px-3 py-1 hover:bg-amber-500/20"
         >
           {copyStatus === 'copied' ? 'Copied ✓' : copyStatus === 'failed' ? 'Copy failed' : 'Copy diagnostic'}
         </button>
