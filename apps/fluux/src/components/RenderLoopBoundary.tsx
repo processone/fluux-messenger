@@ -237,14 +237,9 @@ export class RenderLoopBoundary extends Component<Props, State> {
 }
 
 /**
- * Non-blocking on-screen warning banner for render-loop warnings (before they
- * become fatal). Listens for the `fluux:render-loop-warning` CustomEvent
- * dispatched by the detector and shows a dismissible overlay with the recent
- * selector history, plus a copy-to-clipboard button so the user can paste the
- * diagnostic back without opening DevTools — essential on mobile.
- *
- * Dev-only: the event is only ever dispatched when NODE_ENV === 'development'
- * (via trackSelectorChange and the detector's own guards).
+ * Development builds mount this for the detector's nonfatal warning. Keep it
+ * off the app header, and let only its controls and scrollable log take pointer
+ * input, so it remains possible to use the app while collecting a diagnostic.
  */
 export function RenderLoopWarningBanner() {
   const [warning, setWarning] = useState<{ componentName: string; renderCount: number; windowMs: number } | null>(null)
@@ -329,26 +324,26 @@ export function RenderLoopWarningBanner() {
   return (
     <div
       id="fluux-render-loop-warning"
-      className="fixed inset-x-2 top-2 z-[9998] rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs shadow-lg backdrop-blur"
+      className="pointer-events-none fixed start-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-[9998] w-[calc(100%-1rem)] max-w-sm rounded-lg border border-amber-500/40 bg-fluux-float p-3 text-xs text-fluux-text shadow-lg"
     >
       <div className="mb-2 flex items-start justify-between gap-2">
-        <div className="font-semibold text-amber-300">
+        <div className="break-words font-semibold">
           ⚠️ Render loop warning: {warning.componentName} ({warning.renderCount} renders/{warning.windowMs}ms)
         </div>
         <button
           type="button"
           onClick={() => setDismissed(true)}
-          className="shrink-0 rounded px-2 py-0.5 text-amber-200 hover:bg-amber-500/20"
+          className="pointer-events-auto shrink-0 rounded px-2 py-0.5 hover:bg-amber-500/20"
           aria-label="Dismiss"
         >
           ✕
         </button>
       </div>
-      <details className="mb-2" open>
-        <summary className="cursor-pointer text-amber-200/80">
+      <details>
+        <summary className="pointer-events-auto w-fit cursor-pointer text-fluux-text-secondary">
           Recent selectors ({history.length})
         </summary>
-        <pre className="mt-1 max-h-40 overflow-auto rounded bg-black/30 p-2 text-[10px] leading-tight text-amber-100/80">
+        <pre className="pointer-events-auto my-2 max-h-[min(10rem,30dvh)] overflow-auto whitespace-pre-wrap break-words rounded bg-fluux-bg p-2 text-[10px] leading-tight text-fluux-text-secondary">
           {last.length === 0
             ? '(no tracked selectors)'
             : last.map((e) => {
@@ -357,14 +352,14 @@ export function RenderLoopWarningBanner() {
                 return `+${String(dt).padStart(4)}ms  ${e.componentName}.${e.selectorName} = ${String(e.value)}${extra}`
               }).join('\n')}
         </pre>
+        <button
+          type="button"
+          onClick={handleCopy}
+          className="pointer-events-auto rounded border border-amber-500/40 px-3 py-1 hover:bg-amber-500/20"
+        >
+          {copyStatus === 'copied' ? 'Copied ✓' : copyStatus === 'failed' ? 'Copy failed' : 'Copy diagnostic'}
+        </button>
       </details>
-      <button
-        type="button"
-        onClick={handleCopy}
-        className="rounded border border-amber-400/40 bg-amber-500/10 px-3 py-1 text-amber-200 hover:bg-amber-500/20"
-      >
-        {copyStatus === 'copied' ? 'Copied ✓' : copyStatus === 'failed' ? 'Copy failed' : 'Copy diagnostic'}
-      </button>
     </div>
   )
 }

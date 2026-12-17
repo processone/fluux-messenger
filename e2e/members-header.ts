@@ -54,19 +54,68 @@ async function resizeSidebar(page: Page, width: number) {
   await expect(sidebar).toHaveCSS('width', `${width}px`)
 }
 
+async function bootMembersRoom(page: Page, lang: string, mode: string) {
+  await page.setViewportSize({ width: 1024, height: 812 })
+  await page.addInitScript(lang => localStorage.setItem('i18nextLng', lang), lang)
+  await bootDemo(page, '/demo.html?tutorial=false')
+  await page.evaluate(mode => {
+    const w = window as any
+    w.__demoClient.stopAnimation()
+    w.__settingsStore.getState().setThemeMode(mode)
+  }, mode)
+  await navigateToStressRoom(page, false, ROOM_JID)
+}
+
+test('fr dark: Hide members works while a render-loop warning is visible', async ({ page }) => {
+  await bootMembersRoom(page, 'fr', 'dark')
+  await resizeSidebar(page, 288)
+  const baseFont = await page.locator('html').evaluate(el => parseFloat(getComputedStyle(el).fontSize))
+  await page.evaluate(() => (window as any).__settingsStore.getState().setFontSize(150))
+  await expect(page.locator('html')).toHaveCSS('font-size', `${baseFont * 1.5}px`)
+  const words = locales.fr.rooms
+  const show = page.getByRole('button', { name: words.showMembers, exact: true })
+  const hide = page.getByRole('button', { name: words.hideMembers, exact: true })
+  const heading = page.getByRole('heading', { name: words.members, exact: true })
+  await show.click()
+  await page.keyboard.press('Control+f')
+  await expect(page.locator('[data-find-on-page-bar]')).toBeVisible()
+  await page.getByRole('button', { name: words.closePanel, exact: true }).click()
+  await expect(heading).toHaveCount(0)
+  await show.click()
+  await expect(heading).toBeVisible()
+
+  // Replay the warning observed in the failed WebKit journey without depending on its render timing.
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('fluux:render-loop-warning', {
+    detail: { componentName: 'MessageList', renderCount: 30, windowMs: 1000 },
+  })))
+  const warning = page.locator('#fluux-render-loop-warning')
+  await expect(warning.getByText('Render loop warning: MessageList', { exact: false })).toBeVisible()
+  const capture = async (name: string) => {
+    if (process.env.FLUUX_MEMBERS_HEADER_PROOF) {
+      await page.screenshot({ path: test.info().outputPath(`${name}.png`) })
+    }
+  }
+  await capture('warning-members-open')
+  await hide.click({ timeout: 5000 })
+  await expect(heading).toHaveCount(0)
+  await expect(show).toBeVisible()
+  await expect(warning).toBeVisible()
+  await capture('warning-members-closed')
+
+  const details = warning.locator('details')
+  await details.locator('summary').click()
+  await expect(details).toHaveJSProperty('open', true)
+  await expect(warning.getByRole('button', { name: 'Copy diagnostic' })).toBeEnabled()
+  await capture('warning-selectors-open')
+  await warning.getByRole('button', { name: 'Dismiss' }).click()
+  await expect(warning).toHaveCount(0)
+})
+
 for (const lang of ['en', 'fr']) {
   for (const mode of ['light', 'dark']) {
     test(`${lang} ${mode}: docked Members leaves room identity and both close controls usable`, async ({ page }) => {
       const words = locales[lang]
-      await page.setViewportSize({ width: 1024, height: 812 })
-      await page.addInitScript(lang => localStorage.setItem('i18nextLng', lang), lang)
-      await bootDemo(page, '/demo.html?tutorial=false')
-      await page.evaluate(mode => {
-        const w = window as any
-        w.__demoClient.stopAnimation()
-        w.__settingsStore.getState().setThemeMode(mode)
-      }, mode)
-      await navigateToStressRoom(page, false, ROOM_JID)
+      await bootMembersRoom(page, lang, mode)
       const baseFont = await page.locator('html').evaluate(el => parseFloat(getComputedStyle(el).fontSize))
       const show = page.getByRole('button', { name: words.rooms.showMembers, exact: true })
       const hide = page.getByRole('button', { name: words.rooms.hideMembers, exact: true })
