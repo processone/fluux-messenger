@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bootDemo } from './harness/demoBoot'
-import { navigateToStressRoom, settle, STRESS_ROOM_JID } from './harness/scrollHarness'
+import { activateChat, navigateToStressRoom, settle, STRESS_ROOM_JID } from './harness/scrollHarness'
 
 const FIXTURE_DIR = fileURLToPath(new URL('./fixtures/media', import.meta.url))
 const FIXTURES = [
@@ -258,3 +258,46 @@ for (const mode of ['images-with-size', 'images-without-size', 'text-only'] as M
     }
   })
 }
+
+test('inline previews preserve photo limits and fit wide screenshots to the chat', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await bootDemo(page, '/demo.html?tutorial=false')
+  for (const [width, height, expectedWidth, expectedHeight] of [
+    // Portrait and square photos fit inside the existing 384 × 300 element.
+    [600, 800, 384, 300],
+    [800, 800, 384, 300],
+    [1280, 720, 384, 216],
+    [160, 20, 160, 20],
+    [821, 86, 640, 67],
+  ]) {
+    const id = `inline-${width}`
+    await page.evaluate(({ width, height, id }) => {
+      const scope = window as any
+      scope.__demoClient.stopAnimation()
+      scope.__settingsStore.getState().setMediaAutoDownload('always')
+      const canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = height
+      const jid = 'emma@fluux.chat'
+      scope.__demoClient.emitSDK('chat:message', { message: {
+        type: 'chat', id, conversationId: jid, from: jid, body: '', timestamp: new Date(), isOutgoing: false,
+        attachment: { url: canvas.toDataURL(), name: id, mediaType: 'image/png', width, height },
+      }, isLiveArrival: true })
+    }, { width, height, id })
+    await activateChat(page, 'emma@fluux.chat')
+    const image = page.getByAltText(id)
+    await expect(image).toBeVisible()
+    await expect(image).toHaveCSS('object-fit', 'contain')
+    await image.evaluate((img: HTMLImageElement) => img.decode())
+    const box = (await image.boundingBox())!
+    expect(box.width).toBeCloseTo(expectedWidth, 0)
+    expect(box.height).toBeCloseTo(expectedHeight, 0)
+  }
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  const strip = page.getByAltText('inline-821')
+  await expect(strip).toBeVisible()
+  const box = (await strip.boundingBox())!
+  expect(box.x + box.width).toBeLessThanOrEqual(390)
+  expect(box.height).toBeCloseTo(box.width * 86 / 821, 0)
+})
