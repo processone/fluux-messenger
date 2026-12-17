@@ -19,7 +19,8 @@ vi.mock('../stores/settingsStore', () => ({
 
 // Shared mock state that tests can modify
 const mockState = {
-  conversations: [] as Array<{ id: string; unreadCount: number }>,
+  conversations: [] as Array<{ id: string; unreadCount: number; lastMessage?: { timestamp: Date } }>,
+  pendingChatId: null as string | null,
   activeConversationId: null as string | null,
   joinedRooms: [] as Array<{ jid: string; mentionsCount: number; unreadCount: number }>,
   // The resident window lives in its own store map; these fixtures carry no
@@ -27,10 +28,6 @@ const mockState = {
   roomMessages: new Map<string, Array<{ timestamp?: Date }>>(),
   activeRoomJid: null as string | null,
   archivedConversations: new Set<string>(),
-  setActiveConversation: vi.fn(),
-  setActiveRoom: vi.fn(),
-  chatLoadMessagesFromCache: vi.fn((_id?: string, _opts?: { limit?: number }) => Promise.resolve([])),
-  roomLoadMessagesFromCache: vi.fn((_jid?: string, _opts?: { limit?: number }) => Promise.resolve([])),
 }
 
 // Mock SDK - vanilla stores only
@@ -41,15 +38,10 @@ vi.mock('@fluux/sdk', () => ({
     getState: () => ({
       conversations: new Map(mockState.conversations.map(c => [c.id, c])),
       activeConversationId: mockState.activeConversationId,
+      activationPending: mockState.pendingChatId !== null,
+      activationTarget: mockState.pendingChatId,
       archivedConversations: mockState.archivedConversations,
       conversationSidebarIds: () => mockState.conversations.filter(({ id }) => !mockState.archivedConversations.has(id)).map(({ id }) => id),
-      setActiveConversation: mockState.setActiveConversation,
-      loadMessagesFromCache: mockState.chatLoadMessagesFromCache,
-      // Mirrors the real store action: hydrate from cache, then set active
-      activateConversation: async (id: string | null) => {
-        if (id) await mockState.chatLoadMessagesFromCache(id, { limit: 100 })
-        mockState.setActiveConversation(id)
-      },
     }),
   },
   roomStore: {
@@ -59,71 +51,19 @@ vi.mock('@fluux/sdk', () => ({
       getRoom: (jid: string) => mockState.joinedRooms.find((r) => r.jid === jid) && { joined: true },
       activeRoomJid: mockState.activeRoomJid,
       messages: mockState.roomMessages,
-      setActiveRoom: mockState.setActiveRoom,
-      loadMessagesFromCache: mockState.roomLoadMessagesFromCache,
-      // Mirrors the real store action: hydrate from cache, then set active
-      activateRoom: async (roomJid: string | null) => {
-        if (roomJid) await mockState.roomLoadMessagesFromCache(roomJid, { limit: 100 })
-        mockState.setActiveRoom(roomJid)
-      },
     }),
   },
-}))
-
-// Mock React store hooks (from @fluux/sdk/react)
-vi.mock('@fluux/sdk/react', () => ({
-  useChatStore: Object.assign(
-    (selector: (s: unknown) => unknown) => {
-      const state = {
-        setActiveConversation: mockState.setActiveConversation,
-        conversations: new Map(mockState.conversations.map(c => [c.id, c])),
-        activeConversationId: mockState.activeConversationId,
-        archivedConversations: mockState.archivedConversations,
-      }
-      return selector(state)
-    },
-    {
-      getState: () => ({
-        conversations: new Map(mockState.conversations.map(c => [c.id, c])),
-        activeConversationId: mockState.activeConversationId,
-        archivedConversations: mockState.archivedConversations,
-      }),
-    }
-  ),
-  useRoomStore: Object.assign(
-    (selector: (s: unknown) => unknown) => {
-      const state = {
-        setActiveRoom: mockState.setActiveRoom,
-        joinedRooms: () => mockState.joinedRooms,
-        activeRoomJid: mockState.activeRoomJid,
-      }
-      return selector(state)
-    },
-    {
-      getState: () => ({
-        joinedRooms: () => mockState.joinedRooms,
-        activeRoomJid: mockState.activeRoomJid,
-      }),
-    }
-  ),
-  useConnectionStore: (selector: (s: { status: string }) => unknown) =>
-    selector({ status: 'online' }),
-  useContactTime: () => null, useLastActivity: vi.fn(),
 }))
 
 describe('useKeyboardShortcuts', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    // Reset mock state before each test
     mockState.conversations = []
     mockState.activeConversationId = null
-    mockState.setActiveConversation = vi.fn()
+    mockState.pendingChatId = null
     mockState.joinedRooms = []
     mockState.roomMessages = new Map()
     mockState.activeRoomJid = null
-    mockState.setActiveRoom = vi.fn()
-    mockState.chatLoadMessagesFromCache = vi.fn(() => Promise.resolve([]))
-    mockState.roomLoadMessagesFromCache = vi.fn(() => Promise.resolve([]))
     mockState.archivedConversations = new Set()
     mockSettingsState.themeMode = 'system'
     mockSettingsState.setThemeMode = vi.fn((mode: string) => { mockSettingsState.themeMode = mode as 'light' | 'dark' | 'system' })
@@ -142,16 +82,12 @@ describe('useKeyboardShortcuts', () => {
     onOpenPresenceMenu: vi.fn(),
     sidebarView: 'messages' as const,
     onSidebarViewChange: vi.fn(),
-    navigateToMessages: vi.fn(),
-    navigateToRooms: vi.fn(),
+    onOpenConversation: vi.fn(),
   })
 
-  // Activation is async: the cache hydration (loadMessagesFromCache) resolves
-  // before the store setter runs. Flush pending microtasks so assertions see it.
-  const flushActivation = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
-
+  // Separate shortcut fix: keep target selection here and share the explicit open with the sidebar.
   describe('Next Unread (Cmd+U)', () => {
-    it('should navigate to conversation with unread messages', async () => {
+    it('should navigate to conversation with unread messages', () => {
       mockState.conversations = [
         { id: 'user1@example.com', unreadCount: 0 },
         { id: 'user2@example.com', unreadCount: 3 },
@@ -168,18 +104,15 @@ describe('useKeyboardShortcuts', () => {
       )
       expect(nextUnreadShortcut).toBeDefined()
       nextUnreadShortcut!.action()
-      await flushActivation()
 
-      expect(mockState.setActiveConversation).toHaveBeenCalledWith('user2@example.com')
-      expect(mockState.setActiveRoom).toHaveBeenCalledWith(null)
-      expect(options.navigateToMessages).toHaveBeenCalledWith('user2@example.com')
+      expect(options.onOpenConversation).toHaveBeenCalledExactlyOnceWith('messages', 'user2@example.com')
     })
 
-    it('should navigate to room with mentions', async () => {
+    it('should navigate to room with mentions', () => {
       mockState.conversations = [] // No unread conversations
       mockState.joinedRooms = [
         { jid: 'room1@conference.example.com', mentionsCount: 0, unreadCount: 0 },
-        { jid: 'room2@conference.example.com', mentionsCount: 2, unreadCount: 5 },
+        { jid: 'room2@conference.example.com', mentionsCount: 2, unreadCount: 0 },
       ]
       mockState.activeRoomJid = 'room1@conference.example.com'
 
@@ -192,14 +125,11 @@ describe('useKeyboardShortcuts', () => {
         s => s.key === 'u' && s.modifiers?.includes('meta')
       )
       nextUnreadShortcut!.action()
-      await flushActivation()
 
-      expect(mockState.setActiveRoom).toHaveBeenCalledWith('room2@conference.example.com')
-      expect(mockState.setActiveConversation).toHaveBeenCalledWith(null)
-      expect(options.navigateToRooms).toHaveBeenCalledWith('room2@conference.example.com')
+      expect(options.onOpenConversation).toHaveBeenCalledExactlyOnceWith('rooms', 'room2@conference.example.com')
     })
 
-    it('should navigate to room with unreadCount when notifyAll is enabled (regression test)', async () => {
+    it('should navigate to room with unreadCount when notifyAll is enabled (regression test)', () => {
       mockState.conversations = [] // No unread conversations
       mockState.joinedRooms = [
         { jid: 'room1@conference.example.com', mentionsCount: 0, unreadCount: 0 },
@@ -216,18 +146,17 @@ describe('useKeyboardShortcuts', () => {
         s => s.key === 'u' && s.modifiers?.includes('meta')
       )
       nextUnreadShortcut!.action()
-      await flushActivation()
 
-      // Should navigate to room2 because it has unreadCount > 0
-      expect(mockState.setActiveRoom).toHaveBeenCalledWith('room2@conference.example.com')
-      expect(mockState.setActiveConversation).toHaveBeenCalledWith(null)
-      expect(options.navigateToRooms).toHaveBeenCalledWith('room2@conference.example.com')
+      expect(options.onOpenConversation).toHaveBeenCalledExactlyOnceWith('rooms', 'room2@conference.example.com')
     })
 
-    it('should prioritize conversations over rooms', async () => {
+    it('opens the newest eligible unread direct chat before a room', () => {
       mockState.conversations = [
-        { id: 'user1@example.com', unreadCount: 5 },
+        { id: 'user2@example.com', unreadCount: 3, lastMessage: { timestamp: new Date('2026-04-15T10:00:00Z') } },
+        { id: 'user1@example.com', unreadCount: 5, lastMessage: { timestamp: new Date('2026-04-15T11:00:00Z') } },
+        { id: 'user3@example.com', unreadCount: 2, lastMessage: { timestamp: new Date('2026-04-15T12:00:00Z') } },
       ]
+      mockState.archivedConversations.add('user3@example.com')
       mockState.joinedRooms = [
         { jid: 'room1@conference.example.com', mentionsCount: 3, unreadCount: 10 },
       ]
@@ -243,16 +172,11 @@ describe('useKeyboardShortcuts', () => {
         s => s.key === 'u' && s.modifiers?.includes('meta')
       )
       nextUnreadShortcut!.action()
-      await flushActivation()
 
-      // Should navigate to conversation first, not room
-      expect(mockState.setActiveConversation).toHaveBeenCalledWith('user1@example.com')
-      expect(mockState.setActiveRoom).toHaveBeenCalledWith(null)
-      expect(options.navigateToMessages).toHaveBeenCalledWith('user1@example.com')
-      expect(options.navigateToRooms).not.toHaveBeenCalled()
+      expect(options.onOpenConversation).toHaveBeenCalledExactlyOnceWith('messages', 'user1@example.com')
     })
 
-    it('should skip current conversation when finding next unread', async () => {
+    it('should skip current conversation when finding next unread', () => {
       mockState.conversations = [
         { id: 'user1@example.com', unreadCount: 5 },
         { id: 'user2@example.com', unreadCount: 3 },
@@ -268,20 +192,22 @@ describe('useKeyboardShortcuts', () => {
         s => s.key === 'u' && s.modifiers?.includes('meta')
       )
       nextUnreadShortcut!.action()
-      await flushActivation()
 
-      // Should navigate to user2, not stay on user1
-      expect(mockState.setActiveConversation).toHaveBeenCalledWith('user2@example.com')
-      expect(options.navigateToMessages).toHaveBeenCalledWith('user2@example.com')
+      expect(options.onOpenConversation).toHaveBeenCalledExactlyOnceWith('messages', 'user2@example.com')
     })
 
-    it('should skip current room when finding next unread', async () => {
-      mockState.conversations = []
+    it('opens the newest unread joined room other than the active room', () => {
       mockState.joinedRooms = [
         { jid: 'room1@conference.example.com', mentionsCount: 5, unreadCount: 10 },
+        { jid: 'room3@conference.example.com', mentionsCount: 0, unreadCount: 3 },
         { jid: 'room2@conference.example.com', mentionsCount: 2, unreadCount: 5 },
       ]
-      mockState.activeRoomJid = 'room1@conference.example.com' // Current has unread but should skip
+      mockState.roomMessages = new Map([
+        ['room1@conference.example.com', [{ timestamp: new Date('2026-04-15T12:00:00Z') }]],
+        ['room2@conference.example.com', [{ timestamp: new Date('2026-04-15T11:00:00Z') }]],
+        ['room3@conference.example.com', [{ timestamp: new Date('2026-04-15T10:00:00Z') }]],
+      ])
+      mockState.activeRoomJid = 'room1@conference.example.com'
 
       const options = createDefaultOptions()
       const { result } = renderHook(() =>
@@ -292,11 +218,8 @@ describe('useKeyboardShortcuts', () => {
         s => s.key === 'u' && s.modifiers?.includes('meta')
       )
       nextUnreadShortcut!.action()
-      await flushActivation()
 
-      // Should navigate to room2, not stay on room1
-      expect(mockState.setActiveRoom).toHaveBeenCalledWith('room2@conference.example.com')
-      expect(options.navigateToRooms).toHaveBeenCalledWith('room2@conference.example.com')
+      expect(options.onOpenConversation).toHaveBeenCalledExactlyOnceWith('rooms', 'room2@conference.example.com')
     })
 
     it('should do nothing when no unread items exist', () => {
@@ -317,11 +240,7 @@ describe('useKeyboardShortcuts', () => {
       )
       nextUnreadShortcut!.action()
 
-      // Should not navigate anywhere
-      expect(mockState.setActiveConversation).not.toHaveBeenCalled()
-      expect(mockState.setActiveRoom).not.toHaveBeenCalledWith(expect.any(String))
-      expect(options.navigateToMessages).not.toHaveBeenCalled()
-      expect(options.navigateToRooms).not.toHaveBeenCalled()
+      expect(options.onOpenConversation).not.toHaveBeenCalled()
     })
   })
 
@@ -657,7 +576,7 @@ describe('useKeyboardShortcuts', () => {
   })
 
   describe('Alt+Arrow Navigation (Previous/Next Item)', () => {
-    it('should navigate to previous conversation with Alt+Up', async () => {
+    it('should navigate to previous conversation with Alt+Up', () => {
       mockState.conversations = [
         { id: 'user1@example.com', unreadCount: 0 },
         { id: 'user2@example.com', unreadCount: 0 },
@@ -665,42 +584,37 @@ describe('useKeyboardShortcuts', () => {
       ]
       mockState.activeConversationId = 'user2@example.com'
 
-      const { result } = renderHook(() =>
-        useKeyboardShortcuts(createDefaultOptions())
-      )
+      const options = createDefaultOptions()
+      const { result } = renderHook(() => useKeyboardShortcuts(options))
 
       const prevShortcut = result.current.find(
         s => s.key === 'ArrowUp' && s.modifiers?.includes('alt')
       )
       expect(prevShortcut).toBeDefined()
       prevShortcut!.action()
-      await flushActivation()
 
-      expect(mockState.setActiveConversation).toHaveBeenCalledWith('user1@example.com')
-      expect(mockState.setActiveRoom).toHaveBeenCalledWith(null)
+      expect(options.onOpenConversation).toHaveBeenCalledExactlyOnceWith('messages', 'user1@example.com')
     })
 
-    it('should navigate to next conversation with Alt+Down', async () => {
+    it('uses the pending direct chat as the cursor for the next arrow press', () => {
       mockState.conversations = [
         { id: 'user1@example.com', unreadCount: 0 },
         { id: 'user2@example.com', unreadCount: 0 },
         { id: 'user3@example.com', unreadCount: 0 },
       ]
-      mockState.activeConversationId = 'user2@example.com'
+      mockState.activeConversationId = 'user1@example.com'
+      mockState.pendingChatId = 'user2@example.com'
 
-      const { result } = renderHook(() =>
-        useKeyboardShortcuts(createDefaultOptions())
-      )
+      const options = createDefaultOptions()
+      const { result } = renderHook(() => useKeyboardShortcuts(options))
 
       const nextShortcut = result.current.find(
         s => s.key === 'ArrowDown' && s.modifiers?.includes('alt')
       )
       expect(nextShortcut).toBeDefined()
       nextShortcut!.action()
-      await flushActivation()
 
-      expect(mockState.setActiveConversation).toHaveBeenCalledWith('user3@example.com')
-      expect(mockState.setActiveRoom).toHaveBeenCalledWith(null)
+      expect(options.onOpenConversation).toHaveBeenCalledExactlyOnceWith('messages', 'user3@example.com')
     })
 
     it('should stop at first item when pressing Alt+Up (no wrap)', () => {
@@ -710,18 +624,15 @@ describe('useKeyboardShortcuts', () => {
       ]
       mockState.activeConversationId = 'user1@example.com' // Already at first
 
-      const { result } = renderHook(() =>
-        useKeyboardShortcuts(createDefaultOptions())
-      )
+      const options = createDefaultOptions()
+      const { result } = renderHook(() => useKeyboardShortcuts(options))
 
       const prevShortcut = result.current.find(
         s => s.key === 'ArrowUp' && s.modifiers?.includes('alt')
       )
       prevShortcut!.action()
 
-      // Should NOT navigate (stay at first, no wrap to last)
-      expect(mockState.setActiveConversation).not.toHaveBeenCalled()
-      expect(mockState.setActiveRoom).not.toHaveBeenCalled()
+      expect(options.onOpenConversation).not.toHaveBeenCalled()
     })
 
     it('should stop at last item when pressing Alt+Down (no wrap)', () => {
@@ -731,38 +642,33 @@ describe('useKeyboardShortcuts', () => {
       ]
       mockState.activeConversationId = 'user2@example.com' // Already at last
 
-      const { result } = renderHook(() =>
-        useKeyboardShortcuts(createDefaultOptions())
-      )
+      const options = createDefaultOptions()
+      const { result } = renderHook(() => useKeyboardShortcuts(options))
 
       const nextShortcut = result.current.find(
         s => s.key === 'ArrowDown' && s.modifiers?.includes('alt')
       )
       nextShortcut!.action()
 
-      // Should NOT navigate (stay at last, no wrap to first)
-      expect(mockState.setActiveConversation).not.toHaveBeenCalled()
-      expect(mockState.setActiveRoom).not.toHaveBeenCalled()
+      expect(options.onOpenConversation).not.toHaveBeenCalled()
     })
 
-    it('should select first item when Alt+Down pressed with no selection', async () => {
+    it('should select first item when Alt+Down pressed with no selection', () => {
       mockState.conversations = [
         { id: 'user1@example.com', unreadCount: 0 },
         { id: 'user2@example.com', unreadCount: 0 },
       ]
       mockState.activeConversationId = null // No selection
 
-      const { result } = renderHook(() =>
-        useKeyboardShortcuts(createDefaultOptions())
-      )
+      const options = createDefaultOptions()
+      const { result } = renderHook(() => useKeyboardShortcuts(options))
 
       const nextShortcut = result.current.find(
         s => s.key === 'ArrowDown' && s.modifiers?.includes('alt')
       )
       nextShortcut!.action()
-      await flushActivation()
 
-      expect(mockState.setActiveConversation).toHaveBeenCalledWith('user1@example.com')
+      expect(options.onOpenConversation).toHaveBeenCalledExactlyOnceWith('messages', 'user1@example.com')
     })
 
     it('should stop at first room when pressing Alt+Up in rooms view (no wrap)', () => {
@@ -780,9 +686,7 @@ describe('useKeyboardShortcuts', () => {
       )
       prevShortcut!.action()
 
-      // Should NOT navigate (stay at first, no wrap to last)
-      expect(mockState.setActiveRoom).not.toHaveBeenCalled()
-      expect(mockState.setActiveConversation).not.toHaveBeenCalled()
+      expect(options.onOpenConversation).not.toHaveBeenCalled()
     })
 
     it('should stop at last room when pressing Alt+Down in rooms view (no wrap)', () => {
@@ -800,87 +704,7 @@ describe('useKeyboardShortcuts', () => {
       )
       nextShortcut!.action()
 
-      // Should NOT navigate (stay at last, no wrap to first)
-      expect(mockState.setActiveRoom).not.toHaveBeenCalled()
-      expect(mockState.setActiveConversation).not.toHaveBeenCalled()
-    })
-  })
-
-  // Regression: switching with Cmd+Opt+Arrow used the raw store setters, which
-  // skip the IndexedDB cache hydration every other activation path performs.
-  // The newly active room/conversation rendered empty (only live messages are
-  // kept in memory) until a manual scroll triggered a history load.
-  describe('Cache hydration on keyboard activation', () => {
-    it('loads cached room history before activating the room (Alt+Down in rooms view)', async () => {
-      mockState.joinedRooms = [
-        { jid: 'room1@conference.example.com', mentionsCount: 0, unreadCount: 0 },
-        { jid: 'room2@conference.example.com', mentionsCount: 0, unreadCount: 0 },
-      ]
-      mockState.activeRoomJid = 'room1@conference.example.com'
-
-      const options = { ...createDefaultOptions(), sidebarView: 'rooms' as const }
-      const { result } = renderHook(() => useKeyboardShortcuts(options))
-
-      const nextShortcut = result.current.find(
-        s => s.key === 'ArrowDown' && s.modifiers?.includes('alt')
-      )
-      nextShortcut!.action()
-      await flushActivation()
-
-      expect(mockState.roomLoadMessagesFromCache).toHaveBeenCalledWith(
-        'room2@conference.example.com', { limit: 100 }
-      )
-      expect(mockState.setActiveRoom).toHaveBeenCalledWith('room2@conference.example.com')
-      // Hydration must complete BEFORE activation so the conversation-switch
-      // scroll effect sees the full message list and the unread marker is
-      // computed with historical context.
-      expect(mockState.roomLoadMessagesFromCache.mock.invocationCallOrder[0])
-        .toBeLessThan(mockState.setActiveRoom.mock.invocationCallOrder[0])
-    })
-
-    it('loads cached conversation history before activating it (Alt+Up in messages view)', async () => {
-      mockState.conversations = [
-        { id: 'user1@example.com', unreadCount: 0 },
-        { id: 'user2@example.com', unreadCount: 0 },
-      ]
-      mockState.activeConversationId = 'user2@example.com'
-
-      const { result } = renderHook(() => useKeyboardShortcuts(createDefaultOptions()))
-
-      const prevShortcut = result.current.find(
-        s => s.key === 'ArrowUp' && s.modifiers?.includes('alt')
-      )
-      prevShortcut!.action()
-      await flushActivation()
-
-      expect(mockState.chatLoadMessagesFromCache).toHaveBeenCalledWith(
-        'user1@example.com', { limit: 100 }
-      )
-      expect(mockState.setActiveConversation).toHaveBeenCalledWith('user1@example.com')
-      expect(mockState.chatLoadMessagesFromCache.mock.invocationCallOrder[0])
-        .toBeLessThan(mockState.setActiveConversation.mock.invocationCallOrder[0])
-    })
-
-    it('loads cached history before activating via Cmd+U (next unread)', async () => {
-      mockState.conversations = [
-        { id: 'user1@example.com', unreadCount: 0 },
-        { id: 'user2@example.com', unreadCount: 3 },
-      ]
-      mockState.activeConversationId = 'user1@example.com'
-
-      const { result } = renderHook(() => useKeyboardShortcuts(createDefaultOptions()))
-
-      const nextUnreadShortcut = result.current.find(
-        s => s.key === 'u' && s.modifiers?.includes('meta')
-      )
-      nextUnreadShortcut!.action()
-      await flushActivation()
-
-      expect(mockState.chatLoadMessagesFromCache).toHaveBeenCalledWith(
-        'user2@example.com', { limit: 100 }
-      )
-      expect(mockState.chatLoadMessagesFromCache.mock.invocationCallOrder[0])
-        .toBeLessThan(mockState.setActiveConversation.mock.invocationCallOrder[0])
+      expect(options.onOpenConversation).not.toHaveBeenCalled()
     })
   })
 

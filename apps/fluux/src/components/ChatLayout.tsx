@@ -917,8 +917,7 @@ function ChatLayoutContent() {
     onOpenPresenceMenu: handleTogglePresenceMenu,
     sidebarView,
     onSidebarViewChange: handleSidebarViewChange,
-    navigateToMessages,
-    navigateToRooms,
+    onOpenConversation: selectInSidebar,
     onFindOnPage: () => {
       const handle = findOnPageRef.current
       if (handle?.isOpen) {
