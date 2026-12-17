@@ -50,6 +50,7 @@
     "test:local": "node scripts/test-local.mjs",
     "test:local:policy": "node --test scripts/test-local.test.mjs scripts/test-tls-policy-selection.test.mjs",
     "test:install-lock": "node --test scripts/check-install-lock.test.mjs",
+    "test:fast": "npm run test:run -w @fluux/sdk -w @xmpp/fluux -- --maxWorkers=5",
     "test:parallel": "node scripts/test-parallel.mjs",
     "test:coverage": "npm run test:coverage --workspaces --if-present",
     "test:e2e": "npx playwright test --config e2e/playwright.e2e.config.ts",

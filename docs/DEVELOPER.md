@@ -241,6 +241,13 @@ feature guard, Node runtime smoke test, type checks, lint, documentation checks,
 anomaly build audits, and selector checks. The workspace worker limits also apply
 in CI.
 
+For a dedicated run on a machine with spare CPU and memory, build the SDK
+with `npm run build:sdk` and run `npm run test:fast`. This runs all SDK and app
+Vitest files sequentially by workspace with up to five workers per workspace.
+File isolation stays enabled. Use the defaults on a busy machine. The command
+covers only those two workspaces. Keep using `npm test` for the other workspace
+and policy checks.
+
 `npm run test:parallel` shares that worker budget between the two suites: on a
 machine with at least three available CPUs it runs one worker per suite. With a
 budget of one worker, it runs the suites in sequence. This budget applies to one

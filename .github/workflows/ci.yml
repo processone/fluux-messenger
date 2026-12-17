@@ -518,10 +518,14 @@ jobs:
           - { browser: chromium, group: chromium-rest, shard: 4, shards: 4 }
           - { browser: webkit, group: webkit-scroll-reading, shard: 1, shards: 2 }
           - { browser: webkit, group: webkit-scroll-reading, shard: 2, shards: 2 }
-          - { browser: webkit, group: webkit-rest, shard: 1, shards: 4 }
-          - { browser: webkit, group: webkit-rest, shard: 2, shards: 4 }
-          - { browser: webkit, group: webkit-rest, shard: 3, shards: 4 }
-          - { browser: webkit, group: webkit-rest, shard: 4, shards: 4 }
+          - { browser: webkit, group: webkit-rest, shard: 1, shards: 8 }
+          - { browser: webkit, group: webkit-rest, shard: 2, shards: 8 }
+          - { browser: webkit, group: webkit-rest, shard: 3, shards: 8 }
+          - { browser: webkit, group: webkit-rest, shard: 4, shards: 8 }
+          - { browser: webkit, group: webkit-rest, shard: 5, shards: 8 }
+          - { browser: webkit, group: webkit-rest, shard: 6, shards: 8 }
+          - { browser: webkit, group: webkit-rest, shard: 7, shards: 8 }
+          - { browser: webkit, group: webkit-rest, shard: 8, shards: 8 }
 
     steps:
       - name: Checkout
