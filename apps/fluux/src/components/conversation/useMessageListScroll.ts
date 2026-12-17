@@ -257,6 +257,7 @@ export interface UseMessageListScrollOptions {
 
 export interface UseMessageListScrollResult {
   beginInteractionHold: (rowId: string, control?: HTMLElement) => boolean
+  refreshInteractionHold: () => void
   activateInteractionQuickReaction: (rowId: string, emoji: string) => void
   releaseInteractionHold: (resume: boolean) => void
   setInteractionMenuOpen: (open: boolean) => void
@@ -2628,12 +2629,9 @@ export function useMessageListScroll({
   )
 
   // Reconcile each committed layout, including arrivals that intentionally skip live-follow.
-  const refreshInteractionHold = () => {
-    if (!staticMode && positioningControllerRef.current?.hasInteractionHold()) {
-      reconcileInteractionHold()
-      refreshScrollToBottomFab()
-    }
-  }
+  const refreshInteractionHold = useStableCallback(() => {
+    if (!staticMode && reconcileInteractionHold()) refreshScrollToBottomFab()
+  })
 
   // ==========================================================================
   // COMMIT EVENTS - one pure plan, run in plan order
@@ -2727,6 +2725,7 @@ export function useMessageListScroll({
 
   return {
     beginInteractionHold,
+    refreshInteractionHold,
     activateInteractionQuickReaction,
     releaseInteractionHold,
     setInteractionMenuOpen,

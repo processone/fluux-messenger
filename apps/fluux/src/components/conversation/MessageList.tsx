@@ -599,6 +599,7 @@ export function MessageList<T extends BaseMessage>({
   const cancelInteractionRef = useRef<() => void>(() => {})
   const {
     beginInteractionHold,
+    refreshInteractionHold,
     activateInteractionQuickReaction,
     releaseInteractionHold,
     setInteractionMenuOpen,
@@ -1142,7 +1143,7 @@ export function MessageList<T extends BaseMessage>({
             data-typing-pill
             className="inline-block max-w-[calc(100%-4rem)] rounded-full bg-fluux-float border border-fluux-border shadow-lg px-3 py-1.5 animate-toast-in"
           >
-            {'indicator' in typing ? typing.indicator : (
+            {'indicator' in typing ? <typing.indicator onLayout={refreshInteractionHold} /> : (
               <TypingIndicator typingUsers={typing.users} formatUser={typing.format} variant="compact" maxLines={2} />
             )}
           </div>
