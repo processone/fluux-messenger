@@ -160,6 +160,7 @@ for (const [drawerName, width, height] of [
     if (!tablet) await expect(page.getByTestId('slide-over-backdrop')).toBeVisible()
     await expect(drawer).toBeVisible()
     const warning = await replayRenderWarning(page)
+    await warning.locator('summary').click({ timeout: 5000 })
     await captureWarningProof(page, 'drawer-with-warning')
     await warning.getByRole('button', { name: 'Dismiss' }).click({ timeout: 5000 })
     await expect(warning).toHaveCount(0)
@@ -167,6 +168,25 @@ for (const [drawerName, width, height] of [
     await captureWarningProof(page, 'drawer-after-dismiss')
   })
 }
+
+test('the last account menu action stays clickable with the render-loop warning expanded', async ({ page }) => {
+  await bootMembersRoom(page, 'fr', 'dark')
+  await page.setViewportSize({ width: 1024, height: 480 })
+  const baseFont = await page.locator('html').evaluate(el => parseFloat(getComputedStyle(el).fontSize))
+  await page.evaluate(() => (window as any).__settingsStore.getState().setFontSize(150))
+  await expect(page.locator('html')).toHaveCSS('font-size', `${baseFont * 1.5}px`)
+  const warning = await replayRenderWarning(page)
+  const details = warning.locator('details')
+  await details.locator('summary').click()
+  await page.getByTestId('account-row').click()
+  const logOut = page.getByRole('menuitem', { name: locales.fr.menu.logOut, exact: true })
+  await expect(logOut).toBeVisible()
+  await captureWarningProof(page, 'warning-account-menu')
+  await logOut.click({ timeout: 5000 })
+  await expect(page.getByText(locales.fr.menu.logoutConfirm, { exact: true })).toBeVisible()
+  await expect(details).toHaveJSProperty('open', true)
+  await captureWarningProof(page, 'warning-account-confirmation')
+})
 
 for (const lang of ['en', 'fr']) {
   for (const mode of ['light', 'dark']) {

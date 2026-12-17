@@ -1,4 +1,4 @@
-import { Component, Fragment, useEffect, useState, type ReactNode } from 'react'
+import { Component, Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import i18n from 'i18next'
 import { isRenderLoopError } from '@/utils/renderLoopError'
 import { resetRenderLoopDetector, getRenderStats, getSelectorHistory } from '@/utils/renderLoopDetector'
@@ -237,10 +237,11 @@ export class RenderLoopBoundary extends Component<Props, State> {
 }
 
 function DevelopmentRenderLoopWarningLayout({ children }: Props) {
+  const appAreaRef = useRef<HTMLDivElement>(null)
   return (
     <div className="flex h-full flex-col">
-      <div className="development-app-area min-h-0 flex-1 overflow-clip">{children}</div>
-      <RenderLoopWarningBanner />
+      <div ref={appAreaRef} className="min-h-0 flex-1 overflow-clip">{children}</div>
+      <RenderLoopWarningBanner appAreaRef={appAreaRef} />
     </div>
   )
 }
@@ -249,7 +250,8 @@ function DevelopmentRenderLoopWarningLayout({ children }: Props) {
 export const RenderLoopWarningLayout = import.meta.env.DEV ? DevelopmentRenderLoopWarningLayout : Fragment
 
 /** Reserve a bounded row instead of covering app controls while inspecting the warning. */
-export function RenderLoopWarningBanner() {
+export function RenderLoopWarningBanner({ appAreaRef }: { appAreaRef?: RefObject<HTMLDivElement | null> }) {
+  const rowRef = useRef<HTMLDivElement>(null)
   const [warning, setWarning] = useState<{ componentName: string; renderCount: number; windowMs: number } | null>(null)
   const [history, setHistory] = useState<SelectorHistoryEntry[]>([])
   const [stats, setStats] = useState<Record<string, { count: number; windowMs: number; triggered: boolean }>>({})
@@ -269,6 +271,22 @@ export function RenderLoopWarningBanner() {
     window.addEventListener('fluux:render-loop-warning', handler)
     return () => window.removeEventListener('fluux:render-loop-warning', handler)
   }, [])
+
+  const visible = warning !== null && !dismissed
+  useLayoutEffect(() => {
+    const row = rowRef.current
+    const app = appAreaRef?.current
+    if (!visible || !row || !app) return
+    const inset = '--fluux-render-warning-height'
+    const sync = () => app.style.setProperty(inset, `${row.getBoundingClientRect().height}px`)
+    sync()
+    const observer = new ResizeObserver(sync)
+    observer.observe(row, { box: 'border-box' })
+    return () => {
+      observer.disconnect()
+      app.style.removeProperty(inset)
+    }
+  }, [appAreaRef, visible])
 
   if (!warning || dismissed) return null
 
@@ -331,6 +349,7 @@ export function RenderLoopWarningBanner() {
 
   return (
     <div
+      ref={rowRef}
       id="fluux-render-loop-warning"
       className="pb-safe-2 max-h-[40%] shrink-0 overflow-y-auto overscroll-contain border-t border-amber-500/40 bg-fluux-float px-3 pt-2 text-xs text-fluux-text"
     >
