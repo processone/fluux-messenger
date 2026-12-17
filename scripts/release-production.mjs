@@ -3,8 +3,8 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import { checkedReleaseSource } from './release-source.mjs'
 import { DELETED_BETA_DRAFT, effectiveDraftClaim, gitTree, ProtectedReleaseLedger, releaseWriteIntent, sendReleaseWrite } from './release-write-transport.mjs'
-import { workflowRepository, repositoryUrl, releaseIdentity, releaseAssets, releaseProducers, requiresAndroidRelease, allowsUnsignedWindowsInstallers, publishedReleaseNotes } from './update-channel-contract.mjs'
-import { firstBetaPublicationDigest } from './beta-first-publisher.mjs'
+import { allowsUnsignedWindowsInstallers, matchesReleasePublicationNotes, releaseAssets, releaseIdentity, releaseProducers, repositoryUrl, requiresAndroidRelease, unsignedWindowsReleaseNotes, withoutUnsignedWindowsNotice, workflowRepository } from './update-channel-contract.mjs'
+import { isProductionBetaFirstTag, legacyBetaFirstUnsignedNotes, matchesBetaFirstPublicationNotes } from './beta-first-publisher.mjs'
 import reviewedEnrollment from './release-ledger-enrollment.json' with { type: 'json' }
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -28,8 +28,12 @@ export function readTaggedReleaseNotes(env = process.env) {
 export function assertTaggedReleaseNotes(release, notes, tag, repository) {
   if (typeof notes !== 'string') fail('Tagged release notes missing')
   if (release.body === notes) return
-  // Publication may have used either successful Windows build path; drafts must retain the tag's body.
-  if (release.draft === false && release.body === publishedReleaseNotes(notes, tag, repository)) return
+  if (release.draft === false) {
+    if (release.body === withoutUnsignedWindowsNotice(notes)) return
+    if (allowsUnsignedWindowsInstallers(tag, repository) && release.body === unsignedWindowsReleaseNotes(notes)) return
+    // Previously published Beta notes still bind the prefix in their publication receipt.
+    if (isProductionBetaFirstTag(repository, tag) && release.body === legacyBetaFirstUnsignedNotes(notes)) return
+  }
   fail('Owned release content changed')
 }
 
@@ -188,10 +192,11 @@ export function githubClient(token, repository = workflowRepository(), { journal
     if (!release.draft) {
       const publication = publicationReceipt(records, release.id)
       if (!publication) fail('Publication receipt missing')
-      if (allowsUnsignedWindowsInstallers(scope.tag, repository)
-          && publication.record.request.bodySha256 !== firstBetaPublicationDigest(release.body)) {
-        fail('Owned release notes do not match publication receipt')
-      }
+      const digest = publication.record.request.bodySha256
+      const notesMatch = isProductionBetaFirstTag(repository, scope.tag)
+        ? matchesBetaFirstPublicationNotes(digest, release.body)
+        : matchesReleasePublicationNotes(digest, releaseIdentity(scope.tag).kind !== 'stable', release.body)
+      if (!notesMatch) fail('Owned release notes do not match publication receipt')
     }
     repositoryUrl(release.upload_url.replace('{?name,label}', ''), repository, 'uploads.github.com')
     if (new URL(release.upload_url.replace('{?name,label}', '')).pathname !== `/repos/${repository}/releases/${release.id}/assets`) fail('Owned release upload URL mismatch')
