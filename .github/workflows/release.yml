@@ -307,7 +307,7 @@ jobs:
           projectPath: apps/fluux
           args: --config ../../release-workflow/apps/fluux/src-tauri/tauri.release-signing.conf.json
 
-      - name: Build Beta Windows installers without Authenticode
+      - name: Build Windows installers without Authenticode
         id: unsigned_windows
         if: needs.create-release.outputs.allow_unsigned_windows == 'true'
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f

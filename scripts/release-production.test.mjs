@@ -36,8 +36,9 @@ const required = {
 const apkName = required['android-arm64'].files[0]
 const notes = 'Stable release with channel selection.'
 const betaNotes = 'First opt-in desktop Beta with channel selection.'
-const betaWarning = '**Windows installer warning:** The MSI and NSIS installers are not Authenticode-signed. Windows will show an unsigned-publisher warning. Fluux still verifies Tauri updater signatures for both installers.\n\n'
-const betaNotesWithWarning = betaWarning + betaNotes
+const windowsWarning = '**Windows installer warning:** The MSI and NSIS installers are not Authenticode-signed. Windows will show an unsigned-publisher warning. Fluux still verifies Tauri updater signatures for both installers.'
+const betaNotesWithWarning = `${betaNotes}\n\n${windowsWarning}\n`
+const stableNotesWithLinks = `## What's New in v0.19.1\n\n### Fixed\n\n- ${notes}\n\n---\n[Full Changelog](https://github.com/processone/fluux-messenger/blob/main/CHANGELOG.md)\n`
 function releaseWorkflow() {
   const require = createRequire(import.meta.url)
   const {parse} = createRequire(require.resolve('patch-package/package.json'))('yaml')
@@ -335,7 +336,7 @@ test('final uploader rejects failed, missing and unverified Android inputs, then
       provider.observed.jobs.push({ id: provider.observed.jobs.length + 1, run_id: 1, run_attempt: 1,
         head_sha: provider.scope.source, name: owner.name, status: 'completed', conclusion: 'success' })
     }
-    const env = {...context(provider, 'rename-assets'), ANDROID_SIGN_ATTEMPT: '1',
+    const env = {...context(provider, 'rename-assets'), ANDROID_SIGN_ATTEMPT: '1', WINDOWS_INSTALLER_SIGNING: 'unsigned',
       ANDROID_SIGNED_SHA256: createHash('sha256').update(fixtureBytes).digest('hex')}
     const apkPartition = join('release-inputs', 'release-1-1-android-arm64')
     const releaseId = provider.observed.release.id
@@ -380,9 +381,8 @@ test('final uploader rejects failed, missing and unverified Android inputs, then
   } finally { process.chdir(previous) }
 })
 
-// The Beta exception is driven by actual creator outputs, not by a general prerelease or operator switch.
-// Intent: the production Windows exception covers exactly Beta 1 and Beta 2; Beta 2 still requires Android.
-test('Windows releases omit Azure and Authenticode only for production 0.19.1 Beta 1 and Beta 2', async t => {
+// Intent: require Windows Authenticode from production base version 0.21.0, while Stable 0.19.1 ships unsigned.
+test('production Windows releases require Authenticode starting at base version 0.21.0', async t => {
   const workflow = releaseWorkflow()
   const windows = workflow.jobs['build-windows']
   const buildSteps = steps => steps.filter(step => step.uses?.startsWith('tauri-apps/tauri-action@'))
@@ -392,7 +392,8 @@ test('Windows releases omit Azure and Authenticode only for production 0.19.1 Be
     const builds = buildSteps(steps)
     assert.equal(builds.length, 1, label)
     const [build] = builds
-    assert.equal(completedWindowsSigning(workflow, build), allowUnsigned ? 'unsigned' : 'authenticode', label)
+    const installerSigning = completedWindowsSigning(workflow, build)
+    assert.equal(installerSigning, allowUnsigned ? 'unsigned' : 'authenticode', label)
     const usesAzure = Object.entries({...workflow.env, ...windows.env, ...build.env}).some(([key, value]) =>
       key.startsWith('AZURE_') || String(value).includes('secrets.AZURE_'))
     assert.equal(usesAzure, !allowUnsigned, label)
@@ -407,28 +408,57 @@ test('Windows releases omit Azure and Authenticode only for production 0.19.1 Be
     const sign = steps.find(step => step.name === 'Bind updater signatures to full Desktop version')
     const stage = steps.find(step => step.name === 'Stage verified release artifacts')
     assert.ok(sign && stage && steps.indexOf(build) < steps.indexOf(sign) && steps.indexOf(sign) < steps.indexOf(stage), label)
+    if (!allowUnsigned) {
+      const verifier = steps.find(step => step.name === signingSteps.at(-1))
+      assert.ok(steps.indexOf(build) < steps.indexOf(verifier) && steps.indexOf(verifier) < steps.indexOf(sign), label)
+    }
     t.diagnostic(`${label}: ${build.name}; Azure inputs ${usesAzure ? 'bound' : 'absent'}; ${selectedSigning.at(-1) ?? 'no Authenticode verifier'}; updater signer before staging`)
+    return installerSigning
   }
   for (const [tag, repository, allowUnsigned] of [
     ['v0.19.1-beta.1', 'processone/fluux-messenger', true],
     ['v0.19.1-beta.2', 'processone/fluux-messenger', true],
-    ['v0.19.1-beta.3', 'processone/fluux-messenger', false],
-    ['v0.20.0-beta.1', 'processone/fluux-messenger', false],
-    ['v0.19.1-rc.1', 'processone/fluux-messenger', false],
-    ['v0.19.1', 'processone/fluux-messenger', false],
-    ['v0.19.1-beta.1', 'disposable-owner/desktop-updater-proof', false],
-    ['v0.19.1-beta.2', 'disposable-owner/desktop-updater-proof', false],
+    ['v0.19.1-beta.3', 'processone/fluux-messenger', true],
+    ['v0.19.1-rc.1', 'processone/fluux-messenger', true],
+    ['v0.19.1', 'processone/fluux-messenger', true],
+    ['v0.20.0-beta.1', 'processone/fluux-messenger', true],
+    ['v0.20.9', 'processone/fluux-messenger', true],
+    ['v0.21.0-beta.1', 'processone/fluux-messenger', false],
+    ['v0.21.0', 'processone/fluux-messenger', false],
+    ['v0.21.1', 'processone/fluux-messenger', false],
+    ['v1.0.0', 'processone/fluux-messenger', false],
+    ['v0.19.1', 'disposable-owner/desktop-updater-proof', false],
   ]) {
     const label = `${repository} ${tag}`
     await t.test(label, async subtest => {
       const provider = await releaseLedgerProvider(subtest, {tag, repository})
-      writeFileSync(join(provider.scratch, 'RELEASE_NOTES.md'), tag.includes('-') ? betaNotes : notes)
+      const taggedNotes = tag.includes('-') ? betaNotes : notes
+      writeFileSync(join(provider.scratch, 'RELEASE_NOTES.md'), taggedNotes)
       const output = join(provider.scratch, 'creator.output')
       const result = await provider.invoke(Buffer.alloc(0), {}, {withTagRules:true, creatorEnv:{...context(provider),
         RELEASE_SOURCE_DIRECTORY:provider.scratch, GITHUB_OUTPUT:output}})
       assert.equal(result.exitCode, 0, result.stderr)
       const outputs = creatorJobOutputs(workflow, output)
-      assertWindowsPolicy(outputs, allowUnsigned, label)
+      const signing = assertWindowsPolicy(outputs, allowUnsigned, label)
+      const emptyStage = join(provider.scratch, 'empty-stage')
+      mkdirSync(emptyStage)
+      const publisher = client(provider, 'publisher', 'rename-assets')
+      const uploadEnv = {...context(provider, 'rename-assets'), RELEASE_COMMIT:outputs.release_commit,
+        RELEASE_SOURCE_DIRECTORY:provider.scratch}
+      const writes = provider.observed.writeAttempts.length
+      for (const [mode, error] of [
+        [signing, null],
+        ...(!allowUnsigned ? [['unsigned', /Unsigned Windows installers are not authorized/]] : []),
+        ['', /Completed Windows installer signing mode missing/],
+        ['unexpected', /Completed Windows installer signing mode missing/],
+      ]) {
+        await assert.rejects(uploadReleaseArtifacts(emptyStage, {...uploadEnv, WINDOWS_INSTALLER_SIGNING:mode},
+          protectedOptions(provider)), error ?? /Successful producer job missing/)
+        await assert.rejects(publishRelease(publisher, tag, {repository, taggedNotes, windowsInstallerSigning:mode}),
+          error ?? /inventory incomplete/)
+        assert.equal(provider.observed.writeAttempts.length, writes)
+        subtest.diagnostic(`${mode || '(missing)'}: ${error?.source ?? 'passed both policy guards and reached inventory checks'}; no final-writer mutations`)
+      }
       if (tag === 'v0.19.1-beta.2') {
         assert.equal(outputs.android_required, 'true')
         subtest.diagnostic('Android remains required')
@@ -657,12 +687,12 @@ test('an APK present after a lost response does not authorize an Android resend 
   assert.equal(provider.metadataHead, metadataHead)
 })
 
-async function preparedPublisher(t, existingProvider, includeAndroid = true, wrongVersionSignature) {
+async function preparedPublisher(t, existingProvider, includeAndroid = true, {wrongVersionSignature, taggedNotes = notes} = {}) {
   const signer = createDisposableSigner()
   t.after(() => signer.close())
   const provider = existingProvider || await releaseLedgerProvider(t)
   const {tag} = provider.scope
-  await create(provider)
+  await createReleaseDraft(client(provider), tag, taggedNotes)
   for (const [producer,owner] of Object.entries(required)) {
     if (!includeAndroid && producer === 'android-arm64') continue
     const uploader = client(provider,producer,'rename-assets')
@@ -675,8 +705,8 @@ async function preparedPublisher(t, existingProvider, includeAndroid = true, wro
   }
   const repository = provider.enrollment.repository
   const firstProductionBeta = tag === 'v0.19.1-beta.1' && repository === 'processone/fluux-messenger'
-  return {provider, signer, options:{publicKey:signer.publicKey, repository,
-    ...(firstProductionBeta ? {taggedNotes:notes, windowsInstallerSigning:'unsigned'} : {})}, publisher:client(provider,'publisher','rename-assets')}
+  return {provider, signer, options:{publicKey:signer.publicKey, repository, taggedNotes,
+    windowsInstallerSigning:firstProductionBeta ? 'unsigned' : 'authenticode'}, publisher:client(provider,'publisher','rename-assets')}
 }
 
 // A successful Authenticode fallback must not tell Beta users that their installers are unsigned.
@@ -693,7 +723,7 @@ test('first Beta omits the warning when the missing creator output selects the s
   assert.equal(manifest.notes, notes)
   assert.equal((await readPilotMetadata(provider, publisher)).feed.notes, notes)
   assert.equal(provider.observed.release.draft, false)
-  await assertPublishedNotesDriftRejected(provider, publisher, {...options, windowsInstallerSigning:undefined}, betaWarning + notes)
+  await assertPublishedNotesDriftRejected(provider, publisher, {...options, windowsInstallerSigning:undefined}, `${notes}\n\n${windowsWarning}\n`)
   t.diagnostic(`${build.name}: the original release and feed notes stayed unchanged, and an added warning was refused on reread`)
 })
 
@@ -703,7 +733,7 @@ test('first Beta rejects each Windows signature bound to the wrong version befor
     await t.test(family, async subtest => {
       const tag = 'v0.19.1-beta.1'
       const fixture = await releaseLedgerProvider(subtest, {tag, latestStableTag:'v0.19.0'})
-      const {provider, options, publisher} = await preparedPublisher(subtest, fixture, false, suffix)
+      const {provider, options, publisher} = await preparedPublisher(subtest, fixture, false, {wrongVersionSignature:suffix})
       const parent = provider.initializeMetadata()
       const baseline = provider.observed.writeAttempts.length
       await assert.rejects(publishRelease(publisher, tag, {...options, channelsEnabled:true, betaFirstTag:tag}), /Signed version mismatch/)
@@ -741,12 +771,16 @@ test('real publisher refuses each missing required artifact and changed delivere
   assert.equal(provider.observed.release.draft,true)
 })
 
-// Intent: a completed publication without activation must not acquire metadata writes on any ordinary rerun.
-test('real published rerun ignores later activation variables and sends zero mutations', async t => {
-  const {provider,options,publisher} = await preparedPublisher(t)
+// Intent: the Stable 0.19.1 warning must follow generated changelog links without duplication, including on read-only reruns.
+test('unsigned Stable moves the changelog warning after links in both outputs', async t => {
+  const taggedNotes = stableNotesWithLinks.replace('\n\n---', `\n- ${windowsWarning}\n\n---`)
+  const expected = `${stableNotesWithLinks}\n${windowsWarning}\n`
+  const {provider,options,publisher} = await preparedPublisher(t, undefined, true, {taggedNotes})
+  const {tag} = provider.scope
   const parent = provider.initializeMetadata()
-  await publishRelease(publisher,provider.scope.tag,options)
+  await publishRelease(publisher,tag,{...options, windowsInstallerSigning:'unsigned'})
   assert.equal(provider.observed.release.draft,false)
+  assert.equal(provider.observed.release.body,expected)
   assert.equal(provider.observed.release.assets.length, 23)
   const apk = provider.observed.release.assets.find(asset => asset.name === apkName)
   const sums = provider.observed.release.assets.find(asset => asset.name === 'SHA512SUMS')
@@ -755,16 +789,75 @@ test('real published rerun ignores later activation variables and sends zero mut
   assert.ok(provider.observed.assetReads.filter(id => id === apk.id).length >= 3)
   assert.ok(provider.observed.assetReads.filter(id => id === sums.id).length >= 2)
   const latest = provider.observed.release.assets.find(asset => asset.name === 'latest.json')
-  assert.equal(Object.keys(JSON.parse(provider.observed.assets.get(latest.id)).platforms).some(platform => platform.includes('android')), false)
+  const manifest = JSON.parse(provider.observed.assets.get(latest.id))
+  assert.equal(manifest.notes,expected)
+  assert.equal(Object.keys(manifest.platforms).some(platform => platform.includes('android')), false)
   const baseline = provider.observed.writeAttempts.length
-  await publishRelease(client(provider,'publisher','rename-assets'),provider.scope.tag,{...options,channelsEnabled:true,bridgeVersion:'0.19.1'})
-  await publishRelease(client(provider,'publisher','rename-assets'),provider.scope.tag,{...options,channelsEnabled:true,bridgeVersion:'0.19.1',resumeMetadata:true})
+  const rerun = {...options, windowsInstallerSigning:undefined, channelsEnabled:true, bridgeVersion:'0.19.1'}
+  assert.equal((await createReleaseDraft(client(provider), tag, taggedNotes)).alreadyPublished, true)
+  await publishRelease(client(provider,'publisher','rename-assets'),tag,rerun)
+  await publishRelease(client(provider,'publisher','rename-assets'),tag,{...rerun,resumeMetadata:true})
+  await assertPublishedNotesDriftRejected(provider,publisher,rerun,taggedNotes)
   const index = provider.observed.release.assets.indexOf(apk)
   provider.observed.release.assets.splice(index, 1)
   await assert.rejects(publishRelease(publisher,provider.scope.tag,options), /inventory incomplete/)
   provider.observed.release.assets.splice(index, 0, apk)
   assert.equal(provider.observed.writeAttempts.length,baseline)
   assert.equal(provider.metadataHead,parent)
+  t.diagnostic(`Release body and latest.json both end with:\n${manifest.notes.trimEnd().split('\n').slice(-3).join('\n')}\nPublisher reruns made no writes.`)
+})
+
+// Intent: append a missing Windows warning and preserve an existing final warning, in both unsigned Stable outputs.
+test('unsigned Stable appends or keeps exactly one final warning in both outputs', async t => {
+  const finalBullet = `${stableNotesWithLinks}\n- ${windowsWarning}\n\n`
+  for (const [label, taggedNotes, expected] of [
+    ['no warning', stableNotesWithLinks, `${stableNotesWithLinks}\n${windowsWarning}\n`],
+    ['already last', finalBullet, finalBullet],
+  ]) {
+    await t.test(label, async subtest => {
+      const {provider,options,publisher} = await preparedPublisher(subtest, undefined, true, {taggedNotes})
+      await publishRelease(publisher,provider.scope.tag,{...options, windowsInstallerSigning:'unsigned'})
+      const release = await publisher.ownedRelease()
+      const latest = release.assets.find(asset => asset.name === 'latest.json')
+      const manifest = JSON.parse((await publisher(latest.url, 'GET', undefined, true)).toString())
+      assert.equal(release.body,expected)
+      assert.equal(manifest.notes,expected)
+      subtest.diagnostic(`Release body and latest.json match. Final line: ${manifest.notes.trimEnd().split('\n').at(-1)}`)
+    })
+  }
+})
+
+// Intent: signed fallback must not tell Stable users that their Windows installers are unsigned.
+test('signed Stable fallback removes only the unsigned warning from both outputs', async t => {
+  const taggedNotes = stableNotesWithLinks.replace('\n\n---', `\n- ${windowsWarning}\n\n---`)
+  const {provider,options,publisher} = await preparedPublisher(t, undefined, true, {taggedNotes})
+  const {tag} = provider.scope
+  const workflow = releaseWorkflow()
+  const build = selectedWindowsSteps(workflow, {}).find(step => step.uses?.startsWith('tauri-apps/tauri-action@'))
+  const windowsInstallerSigning = completedWindowsSigning(workflow, build)
+  await publishRelease(publisher,tag,{...options, windowsInstallerSigning})
+  const release = await publisher.ownedRelease()
+  const latest = release.assets.find(asset => asset.name === 'latest.json')
+  const manifest = JSON.parse((await publisher(latest.url, 'GET', undefined, true)).toString())
+  assert.equal(release.body,stableNotesWithLinks)
+  assert.equal(manifest.notes,stableNotesWithLinks)
+  assert.equal((await createReleaseDraft(client(provider), tag, taggedNotes)).alreadyPublished, true)
+})
+
+// Intent: already published Beta notes with the original warning prefix still match their receipts.
+test('historical Beta warning prefix remains readable without a publication write', async t => {
+  const tag = 'v0.19.1-beta.1'
+  const provider = await releaseLedgerProvider(t, {tag})
+  const draft = await createReleaseDraft(client(provider), tag, betaNotes)
+  const publisher = client(provider,'publisher','rename-assets')
+  const historicalBody = `${windowsWarning}\n\n${betaNotes}`
+  await publisher(`/releases/${draft.releaseId}`, 'PATCH', {
+    draft:false, prerelease:true, make_latest:'false', body:historicalBody,
+  }, false, false, {mode:'none'})
+  const writes = provider.observed.writeAttempts.length
+  assert.equal((await publisher.ownedRelease()).body,historicalBody)
+  assert.equal((await createReleaseDraft(client(provider), tag, betaNotes)).alreadyPublished,true)
+  assert.equal(provider.observed.writeAttempts.length,writes)
 })
 
 // Intent: the Android requirement applies to new drafts without invalidating older, receipted desktop publications.
@@ -1049,7 +1142,8 @@ test('Beta-first pilot advances both previews with updater signatures and Window
   assert.deepEqual(firstMeta.state,{paused:false,beta:firstMeta.feed,watermark:'0.19.1-beta.1',packages:{'0.19.65':'0.19.1-beta.1'}})
   assert.equal(firstMeta.feed.version,'0.19.1-beta.1')
   const prerelease = {draft:false, prerelease:true, make_latest:'false'}
-  const firstPublication = {...prerelease, body:betaWarning + notes}
+  const previewNotes = `${notes}\n\n${windowsWarning}\n`
+  const firstPublication = {...prerelease, body:previewNotes}
   assert.deepEqual(pilotWrites(provider),{publications:[firstPublication],advances:1})
 
   provider.selectTag(secondTag)
@@ -1068,7 +1162,7 @@ test('Beta-first pilot advances both previews with updater signatures and Window
   assert.deepEqual(secondMeta.state,{paused:false,beta:secondMeta.feed,watermark:'0.19.1-beta.2',
     packages:{'0.19.65':'0.19.1-beta.1','0.19.66':'0.19.1-beta.2'}})
   assert.equal(secondMeta.feed.version,'0.19.1-beta.2')
-  assert.equal(secondMeta.feed.notes, betaWarning + notes)
+  assert.equal(secondMeta.feed.notes, previewNotes)
   const windowsAssets = provider.observed.release.assets.map(asset => asset.name).filter(name => name.includes('_Windows_')).sort()
   assert.deepEqual(windowsAssets, [
     'Fluux-Messenger_0.19.1-beta.2_Windows_x64-setup.exe',
@@ -1078,7 +1172,7 @@ test('Beta-first pilot advances both previews with updater signatures and Window
   ])
   assert.ok(provider.observed.release.assets.some(asset => asset.name === 'Fluux-Messenger_0.19.1-beta.2_Android_arm64.apk'))
   assert.equal(provider.observed.release.assets.some(asset => asset.name === 'latest.json'),false)
-  const secondPublication = {...prerelease, body:betaWarning + notes}
+  const secondPublication = {...prerelease, body:previewNotes}
   assert.deepEqual(pilotWrites(provider),{publications:[firstPublication,secondPublication],advances:2})
   t.diagnostic(`Beta 2 published locally with ${windowsAssets.join(', ')} and the Android APK; release and Beta feed notes: ${secondMeta.feed.notes.trim()}`)
   const completedAttempts = provider.observed.writeAttempts.length

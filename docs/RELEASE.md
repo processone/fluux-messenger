@@ -13,11 +13,18 @@ checks. GitHub installers retain their own update path.
 
 ## Windows production signing
 
-Public release jobs require Windows Authenticode signing by default. The signed
-build sets `WINDOWS_CODE_SIGNING_REQUIRED=true`; a repository variable or missing
-creator output cannot turn this gate off. Missing signing credentials, an
-unavailable signing service, unsigned artifacts, invalid signatures or missing
-timestamps must fail the job before upload.
+Production releases with base version `0.21.0` or later require Authenticode
+for both Windows installers (MSI and NSIS), including prereleases of those
+versions. Production releases below `0.21.0`, including Stable `0.19.1` and
+`0.20.x`, use the unsigned build without the signing overlay, Azure CLI,
+credentials or Authenticode verifier. Other repositories do not get this
+exception.
+
+The signed build sets `WINDOWS_CODE_SIGNING_REQUIRED=true`. A missing or invalid
+creator output selects the signed build, and a repository variable cannot turn
+that gate off. Missing signing credentials, an unavailable signing service,
+unsigned artifacts, invalid signatures or missing timestamps must fail the
+signed job before upload.
 
 The Windows job builds the commit resolved from the protected release tag. It
 stages from the exact reviewed workflow revision, which also supplies the signing
@@ -34,20 +41,21 @@ each payload, not the loose executable that Tauri restores after bundling. It
 also requires a valid, timestamped NSIS uninstaller: the compiler can continue
 after that signing command fails. A failed check blocks staging.
 
-Only `v0.19.1-beta.1` and `v0.19.1-beta.2` in the production repository build both
-MSI and NSIS without the signing overlay, Azure CLI or credentials, or the
-Authenticode gate.
-Windows will show an unsigned-publisher warning for these installers. The final
-writer uses the completed Windows build's signing result: it adds the warning
-to the release and Beta update notes for the unsigned build only. A missing
-creator decision selects the signed build, and a missing Windows build result
-blocks Beta asset uploads. The writer refuses edited draft notes before
-publication and checks published Beta notes against their publication receipt.
+Windows will show an unsigned-publisher warning for installers built without
+Authenticode. For new unsigned builds, the publisher puts one warning last in
+both the GitHub release notes and updater notes. It keeps an existing final
+warning and moves a changelog warning that precedes the generated links. A
+signed build omits this warning from both outputs, including on signed fallback.
+The already published Beta 1 and Beta 2 notes retain their original format and
+remain checked against their publication receipts.
 
-Full-version Tauri updater signatures remain mandatory on both installers,
-including for this exception. Apple notarization and separate release approval
-also remain required. The separate unsigned Windows Test Build workflow is not
-a production release or evidence of trusted signing.
+The final writer requires a recognized signing result from the completed
+Windows build before uploading or publishing a draft. It rejects an unsigned
+result wherever Authenticode is required. Full-version Tauri updater signatures
+remain mandatory on both installers regardless of Authenticode. Apple
+notarization and separate release approval also remain required. The separate
+unsigned Windows Test Build workflow is not a production release or evidence of
+trusted signing.
 
 ## macOS communication profile and update check
 
@@ -309,6 +317,11 @@ SDK and the OMEMO library before `npm test` and `npm run typecheck`:
 - [ ] Tests pass: `npm test`
 - [ ] Typecheck passes: `npm run typecheck`
 - [ ] Changelog entry is finalized in `apps/fluux/src/data/changelog.ts`, with the real release date set by hand
+- [ ] Check the [Windows signing policy](#windows-production-signing) for the
+  candidate's base version. For production releases below `0.21.0`, expect a
+  final warning in the published notes only if the Windows build completes
+  without Authenticode. From `0.21.0`, confirm Authenticode readiness for both
+  installers.
 - [ ] `git log main..HEAD` shows all intended commits (and nothing unintended)
 - [ ] No uncommitted or untracked files remain beyond what this release will commit
 - [ ] Screenshots and the auto-generated hero are up to date (if applicable)
@@ -388,6 +401,11 @@ Wait for GitHub Actions to finish (~15-25 min), then verify:
 - [ ] The workflow run for the tag is green (check https://github.com/processone/fluux-messenger/actions)
 - [ ] A GitHub Release was created at `https://github.com/processone/fluux-messenger/releases/tag/vX.Y.Z`
 - [ ] All platform binaries (macOS `.dmg`, Windows `.msi`/`.exe`, Linux `.deb` and other packages) are attached
+- [ ] Verify Tauri updater signatures for both Windows installers against the
+  full release version. For new unsigned production releases below `0.21.0`,
+  verify one final warning in both the release and updater notes. From `0.21.0`,
+  verify Authenticode signatures and timestamps for both installers and their
+  payloads.
 - [ ] For `v0.19.1-beta.1` in the production repository only, no APK or APK checksum entry is present. For every other new release, the one signed `Fluux-Messenger_<full-version>_Android_arm64.apk` is attached and its downloaded bytes match its single `SHA512SUMS` entry.
 - [ ] For `v0.19.1-beta.2`, complete the [production APK readback](#beta-2-apk-qualification-and-readback) on the published prerelease.
 - [ ] `latest.json` is attached for Stable only; Alpha, Beta and RC tags skip it
@@ -421,7 +439,8 @@ git push origin --delete release/0.9.0
 3. Desktop updater assets and any required APK use separate signing identities while the release remains a draft
 4. `rename-release-assets.js` verifies all updater pairs and creates Stable `latest.json` with:
    - Version number
-   - Tag-specific release notes (from the draft body)
+   - The same final release notes as GitHub, with one final Windows warning
+     only when the completed build was unsigned
    - Download URLs and signatures for each platform
 5. Complete metadata and checksums are uploaded to the draft before publication; enabled Beta metadata advances atomically afterward
 
@@ -644,7 +663,7 @@ paths.
 2. **Before the workflow publishes the draft:** Verify all four Tauri signatures
    against the full Beta 2 version and existing public key. Follow the
    [Windows signing policy](#windows-production-signing) for both MSI and NSIS.
-   If the build uses the Beta 2 exception, the publisher must add the
+   For the unsigned Beta 2 build, the historical pilot publisher adds the
    unsigned-publisher warning to the release and Beta update notes. Verify
    notarized Mac packages, the production-signed ARM64 APK, and the complete
    draft and checksums.
@@ -672,8 +691,8 @@ receipts before any further action. For users with a broken updater, rehearse a
 higher signed in-place install over the affected build, using the same installer
 family and proving data retention before sharing a direct link and checksum.
 Never advise uninstalling or downgrading, and never replace a published asset or
-tag. A separately approved manual rescue does not extend the two-tag exception
-or count toward the in-app update proof.
+tag. A separately approved manual rescue does not extend the two-tag Beta
+activation pilot or count toward the in-app update proof.
 
 ### Qualification before activation
 
