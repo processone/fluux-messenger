@@ -26,7 +26,7 @@ function Fixture() {
   const [nested, setNested] = useState(false)
   const close = () => setView(null)
   const state: UpdateState = {
-    available: true, version: '0.19.0', releaseNotes: 'Keyboard accessibility improvements.',
+    available: true, version: '0.19.0', releaseNotes: '### Fixed' + '\n- **Keyboard** accessibility improvements.'.repeat(24),
     checking: false, downloading: view === 'busy', downloaded: view === 'ready', progress: 42 + revision, error: null,
   }
   return <>

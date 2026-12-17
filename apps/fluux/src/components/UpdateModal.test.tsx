@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router'
+import { UpdateModal } from './UpdateModal'
 import App from '../App'
 import { setPlatformForTesting } from '@/platform'
 
@@ -32,6 +33,31 @@ vi.mock('../hooks/useFinishSendsInBackground', () => ({ useFinishSendsInBackgrou
 vi.mock('../hooks/useAccountScopeRehydration', () => ({ useAccountScopeRehydration: () => {} }))
 vi.mock('../hooks/useMcpBridge', () => ({ useMcpBridge: () => {} }))
 afterEach(cleanup)
+
+it('renders Markdown release notes with web links and no embedded content', async () => {
+  const releaseNotes = [
+    "## What's New in v0.20.0",
+    '',
+    '### Fixed',
+    '- **Keyboard** [shortcuts](https://example.org/keys)',
+    '- [Local](file:///private/example) ![image](https://example.org/image.png) <img src="remote">',
+  ].join('\n')
+  render(<UpdateModal
+    state={{
+      available: true, version: '0.20.0', releaseNotes, checking: false,
+      downloading: false, downloaded: false, progress: 0, error: null,
+    }}
+    onDownload={vi.fn()} onRelaunch={vi.fn()} onDismiss={vi.fn()}
+  />)
+  expect(await screen.findByRole('heading', { name: 'Fixed' })).toBeVisible()
+  expect(screen.queryByText(/What's New in/)).not.toBeInTheDocument()
+  expect(screen.getByText('update.version')).toBeVisible()
+  expect(screen.queryByText('update.newVersionAvailable')).not.toBeInTheDocument()
+  expect(screen.getAllByRole('listitem')).toHaveLength(2)
+  expect(screen.getByText('Keyboard').tagName).toBe('STRONG')
+  expect(screen.getByRole('link')).toHaveAttribute('href', 'https://example.org/keys')
+  expect(screen.getByRole('dialog').querySelector('img')).toBeNull()
+})
 
 it('keeps App installation rejection visible after removing the offer, notes and Install action', async () => {
   const restore = setPlatformForTesting({shell:'desktop',os:'macos'})
