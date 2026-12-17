@@ -1034,9 +1034,10 @@ created before the fix needs its own reviewed and separately approved path.
 
 ### One-time publisher-only recovery of Stable 0.19.1
 
-Do not rerun Release `50100589781` or dispatch the normal build for `v0.19.1`.
-The old run cannot pick up a newer writer. The recovery path uses attempt 1's ten
-producer ZIPs and unsigned Android ZIP to finish the existing draft `486673056`.
+Do not rerun Release `50100589781` or `50144699462`, or dispatch the normal
+build for `v0.19.1`. The old runs cannot pick up a newer writer. The recovery
+path uses attempt 1's ten producer ZIPs and unsigned Android ZIP to finish the
+existing draft `486673056`.
 It neither creates a draft nor rebuilds, signs, deletes, or replaces an asset.
 The ordinary publisher may rename assets without changing their bytes.
 
@@ -1051,14 +1052,24 @@ settings, a different protected tag, or a writer that is not the protected main 
 
 The recovery checks the hosted attempt, pinned archive IDs and ZIP digests,
 original staged file digests, Android input and certificate, and four updater
-signature pairs against the tagged key. It checks the exact protected journal
-head, draft and three asset receipts, reads the existing bytes back, and sends
-only missing files through the unchanged writer. Archive expiry, a changed
-baseline, or a REST/GraphQL journal disagreement stops recovery; do not retry
-blindly or bypass the writer. If anything was written before a later failure,
-reconcile the journal and draft before proposing another operation. Verify the
-public release, Stable and Beta feeds, bridge, and final Windows warning after
-a successful run.
+signature pairs against the tagged key. It starts only at signed receipt 256
+(`cb9d38331ea4e550ea06ef298e445b26c9e6f03e`) with no open operation. It checks the
+original creator and three original uploads separately from the five recovery
+uploads, verifies all eight existing asset bodies, and sends only missing files
+through the journal-backed writer.
+
+Only after a validated conditional append can the Stable fence retry a read.
+Both REST and GraphQL must reach its exact acknowledged commit, including after
+the late metadata and draft checks before a send. Only the exact predecessor
+allows a retry: at most three read-only retries (0.5, 1.5 and 3 seconds), within
+15 elapsed seconds including read I/O. Archive expiry, a changed baseline, an
+unexpected head or an uncertain write stops recovery. Never retry a mutation.
+If anything was written before a later failure, reconcile the journal and draft
+before proposing another operation. If GitHub
+publication succeeded but Beta metadata did not advance, reconcile the
+publication receipt and metadata state; never rerun the draft writer. After a
+successful run, verify the public release, Stable and Beta feeds, bridge, and
+final Windows warning.
 
 ### One-time publisher-only recovery of Beta 1
 

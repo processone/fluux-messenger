@@ -33,7 +33,7 @@ export const releaseFixtureFetch = (target, options = {}, maxBytes = 8 * 1024 * 
 // GitHub identity, protection, signatures and GraphQL interpretation remain service stand-ins.
 export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19.1', latestStableTag,
   repository = 'processone/fluux-messenger', betaRecovery = false, recoverySigning, deletedDraft = false, retainedBeta1,
-  wrongMetadataTreeReceipt = false } = {}) {
+  wrongMetadataTreeReceipt = false, stableRetained = false } = {}) {
   deletedDraft ||= Boolean(retainedBeta1)
   betaRecovery ||= deletedDraft
   const scratch = mkdtempSync(join(process.env.RELEASE_LEDGER_TEST_ROOT || tmpdir(), 'release-ledger-'))
@@ -111,16 +111,18 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
   const releases = new Map()
   const runs = new Map()
   const token = betaRecovery ? `disposable-beta-test-${randomBytes(16).toString('hex')}` : 'disposable-local-test-token'
+  const stableWriter = stableRetained ? commit(rootTree, source, 'Isolated Stable recovery writer') : null
   const argumentsFor = (overrides = {}, enrollmentOverrides = {}) => {
     const actualScope = { ...scope, ...overrides }
-    const ref = betaRecovery ? 'refs/heads/main' : `refs/tags/${scope.tag}`
+    const onMain = betaRecovery || stableRetained && actualScope.runId !== scope.runId
+    const ref = onMain ? 'refs/heads/main' : `refs/tags/${scope.tag}`
     const workflow = { ref: `${enrollment.repository}/.github/workflows/release.yml@${ref}`,
-      sha: betaRecovery ? source : actualScope.source,
+      sha: betaRecovery ? source : onMain ? stableWriter : actualScope.source,
       job: retainedBeta1 ? RETAINED_BETA1_JOB : actualScope.producer === 'creator' ? 'create-release' : 'rename-assets' }
     runs.set(actualScope.runId, { id: Number(actualScope.runId), run_attempt: Math.max(actualScope.runAttempt, runs.get(actualScope.runId)?.run_attempt ?? 0),
       repository: { id: enrollment.repositoryId, full_name: enrollment.repository }, head_sha: workflow.sha,
-      path: '.github/workflows/release.yml', head_branch: betaRecovery ? 'main' : scope.tag,
-      event: betaRecovery ? 'workflow_dispatch' : 'push', status: 'in_progress',
+      path: '.github/workflows/release.yml', head_branch: onMain ? 'main' : scope.tag,
+      event: onMain ? 'workflow_dispatch' : 'push', status: 'in_progress',
       ...(retainedBeta1 ? {workflow_id:retainedPolicy.workflowId, head_repository:{id:enrollment.repositoryId}} : {}) })
     return { enrollment: { ...enrollment, ...enrollmentOverrides }, scope: actualScope,
       token, workflow }
@@ -332,6 +334,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
         const { query, variables } = JSON.parse(bytes.toString())
         if (query.startsWith('query ReleaseLedgerSnapshot')) {
           const oid = observedHead('graphql', variables.after)
+          if (mode === 'stable-stall-graphql') return
           const historyOid = variables.head ?? oid
           const cursorPrefix = `${historyOid}:`
           if (variables.after && !variables.after.startsWith(cursorPrefix)) return json({errors:[{message:'Invalid history cursor'}]})

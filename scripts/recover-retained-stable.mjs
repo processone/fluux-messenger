@@ -34,7 +34,8 @@ export function assertStableRecoveryDispatch(env) {
   if (env.GITHUB_REPOSITORY !== repository || env.GITHUB_REPOSITORY_ID !== repositoryId
       || env.GITHUB_JOB !== 'rename-assets' || env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.RELEASE_TAG !== tag
       || env.GITHUB_REF !== 'refs/heads/main' || env.GITHUB_REF_PROTECTED !== 'true' || env.GITHUB_WORKFLOW_REF !== `${workflowRef}refs/heads/main`
-      || env.GITHUB_RUN_ATTEMPT !== '1' || !/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ID) || env.GITHUB_RUN_ID === policy.originalRun
+      || env.GITHUB_RUN_ATTEMPT !== '1' || !/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ID)
+      || [policy.originalRun, policy.recoveryRun].includes(env.GITHUB_RUN_ID)
       || !/^[a-f0-9]{40}$/.test(env.GITHUB_WORKFLOW_SHA) || env.GITHUB_WORKFLOW_SHA === policy.source
       || env.RETAINED_STABLE_WRITER !== env.GITHUB_WORKFLOW_SHA || env.REPLACE_DELETED_BETA_DRAFT !== 'false'
       || env.DESKTOP_UPDATE_METADATA_CONTINUATION !== 'false' || env.DESKTOP_UPDATE_METADATA_WRITER !== ''
@@ -97,46 +98,61 @@ async function extractArchives(root, work, archives, origin, unzip) {
   return selected
 }
 
-function originalClaim(record, producer, job, origin) {
-  const {scope, workflow:writer} = record
-  return String(scope.repositoryId) === origin.GITHUB_REPOSITORY_ID && scope.source === origin.GITHUB_WORKFLOW_SHA && scope.tag === tag
-    && scope.runId === origin.GITHUB_RUN_ID && scope.runAttempt === 1 && scope.producer === producer
-    && writer.sha === origin.GITHUB_WORKFLOW_SHA && writer.ref === origin.GITHUB_WORKFLOW_REF && writer.job === job
+function matchesReceipt(claim, pin, origin, {run, sha, ref, job, kind, host, path}) {
+  if (!claim) return false
+  const {scope, workflow:writer, request} = claim.record
+  return claim.reservationCommitOid === pin.reservation && claim.commitOid === pin.claim && claim.receiptCommitOid === pin.receipt
+    && claim.receipt?.id === pin.id && claim.receipt.kind === kind
+    && String(scope.repositoryId) === origin.GITHUB_REPOSITORY_ID && scope.source === origin.GITHUB_WORKFLOW_SHA && scope.tag === tag
+    && scope.runId === run && scope.runAttempt === 1 && scope.producer === pin.producer
+    && writer.sha === sha && writer.ref === ref && writer.job === job
+    && request.host === host && request.method === 'POST' && request.path === path
+}
+
+function pinnedUploads(pins) {
+  return {...pins.originalUploads, ...pins.recoveryUploads}
 }
 
 export async function assertStableRecoveryLedger(client, pins = policy, origin = original) {
-  // The unmodified production reader must agree on REST and GraphQL before it returns this snapshot.
-  const {headOid, sequence} = await client.verifiedLedger()
+  const {headOid, sequence, claims} = await client.verifiedLedger()
   if (headOid !== pins.ledgerHead || sequence !== pins.ledgerSequence) fail('Retained Stable ledger head changed')
-  const claims = await client.records()
-  const creator = effectiveDraftClaim(claims)
-  if (claims.length !== Object.keys(pins.uploads).length + 1 || creator?.receipt?.id !== pins.draftId
-      || creator.receipt.kind !== 'release' || !originalClaim(creator.record, 'creator', 'create-release', origin)) {
+  const sameRelease = claims.filter(({record}) => record.scope.tag === tag)
+  const originalWriter = {run:origin.GITHUB_RUN_ID, sha:origin.GITHUB_WORKFLOW_SHA, ref:origin.GITHUB_WORKFLOW_REF}
+  const recoveryWriter = {run:pins.recoveryRun, sha:pins.recoveryWriter, ref:`${workflowRef}refs/heads/main`}
+  const releasePath = `/repos/${repository}/releases`
+  if (sameRelease.length !== Object.keys(pinnedUploads(pins)).length + 1 || pins.creator.id !== pins.draftId
+      || !matchesReceipt(effectiveDraftClaim(sameRelease), pins.creator, origin,
+        {...originalWriter, job:'create-release', kind:'release', host:'api.github.com', path:releasePath})) {
     fail('Retained Stable draft receipts changed')
   }
-  return claims
+  for (const [uploads, writer] of [[pins.originalUploads, originalWriter], [pins.recoveryUploads, recoveryWriter]]) {
+    for (const [name, pin] of Object.entries(uploads)) {
+      const claim = sameRelease.find(({receipt}) => receipt?.kind === 'asset' && receipt.id === pin.id)
+      if (!matchesReceipt(claim, pin, origin, {...writer, job:'rename-assets', kind:'asset', host:'uploads.github.com',
+        path:`${releasePath}/${pins.draftId}/assets?name=${encodeURIComponent(name)}`})) fail(`Retained Stable receipt changed: ${name}`)
+    }
+  }
+  return sameRelease
 }
 
 export async function missingStableUploads(client, selected, notes, pins = policy, origin = original) {
   const claims = await assertStableRecoveryLedger(client, pins, origin)
-  const releasePath = `/repos/${repository}/releases/${pins.draftId}`
+  const uploads = pinnedUploads(pins)
   const draft = await client.ownedRelease()
   if (draft?.id !== pins.draftId || draft.tag_name !== tag || draft.target_commitish !== 'main' || draft.draft !== true
       || draft.prerelease !== false || draft.published_at !== null || draft.name !== `Fluux Messenger ${tag}` || draft.body !== notes
-      || draft.assets.length !== Object.keys(pins.uploads).length) fail('Retained Stable draft changed')
+      || draft.assets.length !== Object.keys(uploads).length) fail('Retained Stable draft changed')
   const missing = [], reused = new Set()
   for (const artifact of selected) {
     for (const file of artifact.manifest.files) {
-      if (!Object.hasOwn(pins.uploads, file.name)) {
+      if (!Object.hasOwn(uploads, file.name)) {
         missing.push({artifact, file})
         continue
       }
-      const id = pins.uploads[file.name]
+      const {id, producer} = uploads[file.name]
       const upload = claims.find(claim => claim.receipt?.kind === 'asset' && claim.receipt.id === id)
       const asset = draft.assets.find(asset => asset.id === id)
-      if (reused.has(id) || !upload || !originalClaim(upload.record, artifact.manifest.producer, 'rename-assets', origin)
-          || upload.record.request.method !== 'POST' || upload.record.request.host !== 'uploads.github.com'
-          || upload.record.request.path !== `${releasePath}/assets?name=${encodeURIComponent(file.name)}`
+      if (reused.has(id) || producer !== artifact.manifest.producer
           || upload.record.request.bytes !== file.size || upload.record.request.bodySha256 !== file.sha256
           || asset?.name !== file.name || asset.state !== 'uploaded' || asset.size !== file.size || asset.digest !== `sha256:${file.sha256}`
           || !(await client(asset.url, 'GET', undefined, true)).equals(readStagedBytes(artifact, file))) {
@@ -145,7 +161,7 @@ export async function missingStableUploads(client, selected, notes, pins = polic
       reused.add(id)
     }
   }
-  if (reused.size !== Object.keys(pins.uploads).length) fail('Retained Stable upload set incomplete')
+  if (reused.size !== Object.keys(uploads).length) fail('Retained Stable upload set incomplete')
   return missing
 }
 
@@ -190,6 +206,7 @@ function stableWriteFence(reader, pins, notes) {
   const releasePath = `/repos/${repository}/releases/${pins.draftId}`
   return {
     head: pins.ledgerHead,
+    sequence: pins.ledgerSequence,
     async check(intent, claims) {
       const completed = claims.filter(({record, receipt}) => receipt && record.scope.tag === tag)
       const published = completed.some(({record}) => record.request.path === releasePath && record.request.method === 'PATCH')
@@ -258,7 +275,8 @@ async function main(mode, root, env) {
   await verifyReleaseBaselines(reader, policy)
   const archives = await bindStableRecoveryArchives(reader)
   if (mode === 'bind') {
-    await assertStableRecoveryLedger(productionClient('publisher', env, policy.source))
+    const fence = stableWriteFence(reader, policy)
+    await assertStableRecoveryLedger(productionClient('publisher', env, policy.source, enrollment, undefined, fence))
     appendFileSync(env.GITHUB_OUTPUT, `archive_ids=${archives.map(({id}) => id).join(',')}\noriginal_run=${policy.originalRun}\n`)
     return
   }
