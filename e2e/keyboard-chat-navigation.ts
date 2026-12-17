@@ -10,7 +10,7 @@ const james = 'james@fluux.chat'
 const mia = 'mia@fluux.chat'
 
 type View = 'messages' | 'rooms'
-type DemoWindow = Window & {
+type DemoWindow = typeof window & {
   __demoClient: DemoClient
   __chatStore: typeof chatStore
   __roomStore: typeof roomStore
@@ -258,8 +258,8 @@ test('next unread leaves offscreen unread messages in both outgoing tabs', async
   await scrollAwayFromLatest(page)
   // Deactivation recounts from the actual message history, not a seeded badge count.
   await page.evaluate(id => (window as DemoWindow).__chatStore.getState().addMessage({
-    type: 'chat', id: 'demo-keyboard-chat-arrival', stanzaId: 'demo-keyboard-chat-arrival', from: id,
-    conversationId: id, body: 'I sent the revised plan for tomorrow.', timestamp: new Date(), isOutgoing: false,
+    type: 'chat', id: 'demo-keyboard-chat-arrival', stanzaId: 'demo-keyboard-chat-arrival', originId: undefined,
+    from: id, conversationId: id, body: 'I sent the revised plan for tomorrow.', timestamp: new Date(), isOutgoing: false,
   }), james)
   await seedRoomUnread(page, ROOM_JID)
   const unread = () => page.evaluate(({ james, team }) => {
@@ -277,7 +277,8 @@ test('next unread leaves offscreen unread messages in both outgoing tabs', async
   await scrollAwayFromLatest(page)
   await page.evaluate(id => (window as DemoWindow).__roomStore.getState().addMessage(id, {
     type: 'groupchat', id: 'demo-keyboard-room-arrival', stanzaId: 'demo-keyboard-room-arrival',
-    from: `${id}/Emma`, nick: 'Emma', roomJid: id, body: 'You: can you check the revised plan tomorrow?',
+    originId: undefined, occupantId: undefined, from: `${id}/Emma`, nick: 'Emma', roomJid: id,
+    body: 'You: can you check the revised plan tomorrow?',
     timestamp: new Date(), isOutgoing: false,
   }, { incrementMentions: true }), ROOM_JID)
   await expect.poll(unread).toMatchObject({ room: 1, mentions: 1 })
