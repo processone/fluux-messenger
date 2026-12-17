@@ -1,14 +1,13 @@
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { appendFileSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assertProtectedReleaseRef, assertUnsignedAndroidArtifact, unsignedAndroidApk, verifyAndroidCandidate } from './android-release-run.mjs'
 import { bindProducerArchives } from './release-producer-archives.mjs'
 import { checkedReleaseSource, githubClient, productionClient, readTaggedReleaseNotes } from './release-production.mjs'
 import { effectiveDraftClaim } from './release-write-transport.mjs'
-import { readStagedArtifact, readStagedBytes } from './upload-release-artifacts.mjs'
-import { PLATFORMS, releaseAssets, verifyUpdaterSignature } from './update-channel-contract.mjs'
+import { extractBoundArchive, readStagedArtifact, readStagedBytes } from './upload-release-artifacts.mjs'
+import { PLATFORMS, releaseAssets, unsignedWindowsReleaseNotes, verifyUpdaterSignature } from './update-channel-contract.mjs'
 import { publishRelease } from './rename-release-assets.js'
 import enrollment from './release-ledger-enrollment.json' with { type: 'json' }
 import policy from './retained-stable-policy.json' with { type: 'json' }
@@ -28,7 +27,6 @@ const original = {
 }
 const originPath = `/actions/runs/${policy.originalRun}`
 const unsignedName = `android-unsigned-${policy.originalRun}-1`
-const releasePath = `/repos/${repository}/releases/${policy.draftId}`
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const fail = message => { throw new Error(message) }
 
@@ -64,9 +62,9 @@ export async function bindStableRecoveryArchives(reader, now = Date.now()) {
         && row.total_count !== Object.keys(policy.archives).length + 1) fail('Original Stable archive set changed')
     return row
   }, original, now)
-  for (const {producer, id, digest, jobId} of archives) {
+  for (const {producer, id, digest, jobId, size} of archives) {
     const expected = policy.archives[producer]
-    if (expected?.id !== id || `sha256:${expected.sha256}` !== digest || expected.jobId !== jobId) {
+    if (expected?.id !== id || `sha256:${expected.sha256}` !== digest || expected.jobId !== jobId || size !== expected.size) {
       fail(`Original Stable archive binding changed: ${producer}`)
     }
   }
@@ -79,70 +77,64 @@ export async function bindStableRecoveryArchives(reader, now = Date.now()) {
     }
     return row
   }, original)
-  return [...archives, {name:unsignedName, id:policy.unsigned.id}]
+  return [...archives, {name:unsignedName, id:policy.unsigned.id, digest:`sha256:${policy.unsigned.sha256}`, size:policy.unsigned.size}]
 }
 
-function extractArchives(root, work, archives) {
+async function extractArchives(root, work, archives, origin, unzip) {
   const names = archives.map(({name}) => name).sort()
   if (readdirSync(root).sort().join('\n') !== names.join('\n')) fail('Retained Stable ZIP directories changed')
-  for (const {name, producer} of archives) {
-    const dir = join(root, name)
-    if (!lstatSync(dir).isDirectory()) fail('Invalid retained Stable ZIP directory')
-    const members = readdirSync(dir)
-    if (members.length !== 1) fail('Expected exactly one retained Stable ZIP per directory')
-    const zip = join(dir, members[0])
-    const stat = lstatSync(zip)
-    const expected = producer ? policy.archives[producer] : policy.unsigned
-    if (!stat.isFile() || stat.size !== expected.size || sha256(readFileSync(zip)) !== expected.sha256) {
-      fail(`Retained Stable ZIP bytes changed: ${name}`)
-    }
-    // Extract only the pinned archive bytes, never an unverified ZIP supplied by a download step.
-    execFileSync('unzip', ['-q', '-n', zip, '-d', join(work, name)], {stdio:['ignore', 'ignore', 'inherit'], timeout:60_000})
+  const selected = []
+  for (const archive of archives) {
+    const expected = archive.producer
+      ? ['manifest.json', ...releaseAssets(archive.producer, tag, repository).map(file => `files/${file.name}`)]
+      : ['unsigned.apk']
+    const dest = await extractBoundArchive(root, work, archive, expected, unzip)
+    if (!archive.producer) continue
+    const artifact = readStagedArtifact(dest, origin, origin.GITHUB_WORKFLOW_SHA)
+    if (artifact.manifest.producer !== archive.producer) fail(`Retained Stable producer partition changed: ${archive.name}`)
+    selected.push(artifact)
   }
-  return archives.filter(({producer}) => producer).map(({name, producer}) => {
-    const artifact = readStagedArtifact(join(work, name), original, policy.source)
-    if (artifact.manifest.producer !== producer) fail(`Retained Stable producer partition changed: ${name}`)
-    return artifact
-  })
+  return selected
 }
 
-function originalClaim(record, producer, job) {
+function originalClaim(record, producer, job, origin) {
   const {scope, workflow:writer} = record
-  return String(scope.repositoryId) === repositoryId && scope.source === policy.source && scope.tag === tag
-    && scope.runId === original.GITHUB_RUN_ID && scope.runAttempt === 1 && scope.producer === producer
-    && writer.sha === original.GITHUB_WORKFLOW_SHA && writer.ref === original.GITHUB_WORKFLOW_REF && writer.job === job
+  return String(scope.repositoryId) === origin.GITHUB_REPOSITORY_ID && scope.source === origin.GITHUB_WORKFLOW_SHA && scope.tag === tag
+    && scope.runId === origin.GITHUB_RUN_ID && scope.runAttempt === 1 && scope.producer === producer
+    && writer.sha === origin.GITHUB_WORKFLOW_SHA && writer.ref === origin.GITHUB_WORKFLOW_REF && writer.job === job
 }
 
-export async function assertStableRecoveryLedger(client) {
+export async function assertStableRecoveryLedger(client, pins = policy, origin = original) {
   // The unmodified production reader must agree on REST and GraphQL before it returns this snapshot.
   const {headOid, sequence} = await client.verifiedLedger()
-  if (headOid !== policy.ledgerHead || sequence !== policy.ledgerSequence) fail('Retained Stable ledger head changed')
+  if (headOid !== pins.ledgerHead || sequence !== pins.ledgerSequence) fail('Retained Stable ledger head changed')
   const claims = await client.records()
   const creator = effectiveDraftClaim(claims)
-  if (claims.length !== Object.keys(policy.uploads).length + 1 || creator?.receipt?.id !== policy.draftId
-      || creator.receipt.kind !== 'release' || !originalClaim(creator.record, 'creator', 'create-release')) {
+  if (claims.length !== Object.keys(pins.uploads).length + 1 || creator?.receipt?.id !== pins.draftId
+      || creator.receipt.kind !== 'release' || !originalClaim(creator.record, 'creator', 'create-release', origin)) {
     fail('Retained Stable draft receipts changed')
   }
   return claims
 }
 
-export async function missingStableUploads(client, selected, notes) {
-  const claims = await assertStableRecoveryLedger(client)
+export async function missingStableUploads(client, selected, notes, pins = policy, origin = original) {
+  const claims = await assertStableRecoveryLedger(client, pins, origin)
+  const releasePath = `/repos/${repository}/releases/${pins.draftId}`
   const draft = await client.ownedRelease()
-  if (draft?.id !== policy.draftId || draft.tag_name !== tag || draft.target_commitish !== 'main' || draft.draft !== true
+  if (draft?.id !== pins.draftId || draft.tag_name !== tag || draft.target_commitish !== 'main' || draft.draft !== true
       || draft.prerelease !== false || draft.published_at !== null || draft.name !== `Fluux Messenger ${tag}` || draft.body !== notes
-      || draft.assets.length !== Object.keys(policy.uploads).length) fail('Retained Stable draft changed')
+      || draft.assets.length !== Object.keys(pins.uploads).length) fail('Retained Stable draft changed')
   const missing = [], reused = new Set()
   for (const artifact of selected) {
     for (const file of artifact.manifest.files) {
-      if (!Object.hasOwn(policy.uploads, file.name)) {
+      if (!Object.hasOwn(pins.uploads, file.name)) {
         missing.push({artifact, file})
         continue
       }
-      const id = policy.uploads[file.name]
+      const id = pins.uploads[file.name]
       const upload = claims.find(claim => claim.receipt?.kind === 'asset' && claim.receipt.id === id)
       const asset = draft.assets.find(asset => asset.id === id)
-      if (reused.has(id) || !upload || !originalClaim(upload.record, artifact.manifest.producer, 'rename-assets')
+      if (reused.has(id) || !upload || !originalClaim(upload.record, artifact.manifest.producer, 'rename-assets', origin)
           || upload.record.request.method !== 'POST' || upload.record.request.host !== 'uploads.github.com'
           || upload.record.request.path !== `${releasePath}/assets?name=${encodeURIComponent(file.name)}`
           || upload.record.request.bytes !== file.size || upload.record.request.bodySha256 !== file.sha256
@@ -153,7 +145,7 @@ export async function missingStableUploads(client, selected, notes) {
       reused.add(id)
     }
   }
-  if (reused.size !== Object.keys(policy.uploads).length) fail('Retained Stable upload set incomplete')
+  if (reused.size !== Object.keys(pins.uploads).length) fail('Retained Stable upload set incomplete')
   return missing
 }
 
@@ -180,11 +172,81 @@ async function verifyHostedContext(reader, env) {
   }
   const row = await reader(`/actions/runs/${env.GITHUB_RUN_ID}`)
   if (!matchesRun(row, env, 'main', 'in_progress')) fail('Stable recovery run identity changed')
+}
+
+async function verifyReleaseBaselines(reader, pins, published = false) {
   const metadata = await reader('/git/ref/heads/desktop-update-metadata')
-  const stable = await reader('/releases/latest')
   if (metadata.ref !== 'refs/heads/desktop-update-metadata' || metadata.object?.type !== 'commit'
-      || metadata.object.sha !== policy.metadataHead || stable.id !== policy.stableId || stable.tag_name !== 'v0.19.0'
-      || stable.draft !== false || stable.prerelease !== false) fail('Stable or metadata baseline changed')
+      || metadata.object.sha !== pins.metadataHead) fail('Stable metadata baseline changed')
+  if (!published) {
+    const stable = await reader('/releases/latest')
+    if (stable.id !== pins.stableId || stable.tag_name !== 'v0.19.0' || stable.draft !== false || stable.prerelease !== false) {
+      fail('Stable latest baseline changed')
+    }
+  }
+}
+
+function stableWriteFence(reader, pins, notes) {
+  const releasePath = `/repos/${repository}/releases/${pins.draftId}`
+  return {
+    head: pins.ledgerHead,
+    async check(intent, claims) {
+      const completed = claims.filter(({record, receipt}) => receipt && record.scope.tag === tag)
+      const published = completed.some(({record}) => record.request.path === releasePath && record.request.method === 'PATCH')
+      if (intent.path === releasePath && intent.method === 'PATCH'
+          && (intent.publication?.parent !== pins.metadataHead || intent.publication?.bridgeVersion !== version)) {
+        fail('Stable recovery publication plan changed')
+      }
+      await verifyReleaseBaselines(reader, pins, published)
+      const release = await reader(`/releases/${pins.draftId}`)
+      const uploads = completed.filter(({record}) => record.request.host === 'uploads.github.com')
+      if (release.id !== pins.draftId || release.tag_name !== tag || release.target_commitish !== 'main'
+          || release.name !== `Fluux Messenger ${tag}` || release.prerelease !== false || release.draft !== !published
+          || (published ? !Number.isFinite(Date.parse(release.published_at)) : release.published_at !== null)
+          || release.body !== (published ? unsignedWindowsReleaseNotes(notes) : notes)
+          || release.assets.length !== uploads.length || new Set(release.assets.map(({id}) => id)).size !== uploads.length) {
+        fail('Retained Stable draft changed before a write')
+      }
+      for (const {record, receipt} of uploads) {
+        const path = `/repos/${repository}/releases/assets/${receipt.id}`
+        const originalName = new URL(`https://${record.request.host}${record.request.path}`).searchParams.get('name')
+        const rename = completed.some(({record}) => record.request.method === 'PATCH' && record.request.path === path)
+        const name = rename ? releaseAssets(record.scope.producer, tag, repository).find(asset => asset.name === originalName)?.finalName : originalName
+        const asset = release.assets.find(({id}) => id === receipt.id)
+        if (asset?.name !== name || asset.url !== `https://api.github.com${path}` || asset.size !== record.request.bytes
+            || asset.state !== 'uploaded' || asset.digest !== `sha256:${record.request.bodySha256}`) {
+          fail(`Retained Stable asset changed before a write: ${originalName}`)
+        }
+      }
+    },
+  }
+}
+
+export async function recoverStableDraft(root, archives, env, {
+  pins = policy, origin = original, ledgerEnrollment = enrollment, notes, publicKey,
+  verifyAndroid = verifyAndroidCandidate, unzip,
+}) {
+  const reader = githubClient(env.GITHUB_TOKEN, repository)
+  const fence = stableWriteFence(reader, pins, notes)
+  const clientFor = producer => productionClient(producer, env, origin.GITHUB_WORKFLOW_SHA, ledgerEnrollment, undefined, fence)
+  const publisher = clientFor('publisher')
+  const work = mkdtempSync(join(env.RUNNER_TEMP, 'retained-stable-'))
+  try {
+    const selected = await extractArchives(resolve(root), work, archives, origin, unzip)
+    const android = selected.find(({manifest}) => manifest.producer === 'android-arm64')
+    const unsigned = archives.find(({producer}) => !producer)
+    await verifyAndroid(unsignedAndroidApk(join(work, unsigned.name), origin), join(android.filesRoot, android.manifest.files[0].name), env)
+    verifyUpdaterFiles(selected, publicKey)
+    const missing = await missingStableUploads(publisher, selected, notes, pins, origin)
+    console.log(`Verified ${selected.length} retained producer archives, the unsigned Android input and four updater pairs; ${missing.length} assets remain to upload.`)
+    for (const {artifact, file} of missing) {
+      await clientFor(artifact.manifest.producer).uploadOwned(file.name, readStagedBytes(artifact, file))
+    }
+    return await publishRelease(publisher, tag, {repository, publicKey, taggedNotes:notes,
+      windowsInstallerSigning:'unsigned', channelsEnabled:true, bridgeVersion:version, expectedMetadataParent:pins.metadataHead})
+  } finally {
+    rmSync(work, {recursive:true, force:true})
+  }
 }
 
 async function main(mode, root, env) {
@@ -193,36 +255,17 @@ async function main(mode, root, env) {
       || checkedReleaseSource({...env, RELEASE_SOURCE_DIRECTORY:'.'}) !== env.GITHUB_WORKFLOW_SHA) fail('Stable recovery checkout changed')
   const reader = githubClient(env.GITHUB_TOKEN, repository)
   await verifyHostedContext(reader, env)
+  await verifyReleaseBaselines(reader, policy)
   const archives = await bindStableRecoveryArchives(reader)
-  const publisher = productionClient('publisher', env, policy.source)
   if (mode === 'bind') {
-    await assertStableRecoveryLedger(publisher)
+    await assertStableRecoveryLedger(productionClient('publisher', env, policy.source))
     appendFileSync(env.GITHUB_OUTPUT, `archive_ids=${archives.map(({id}) => id).join(',')}\noriginal_run=${policy.originalRun}\n`)
     return
   }
   if (mode !== 'publish' || !root) fail('Expected bind or publish with a retained Stable ZIP directory')
-  const work = mkdtempSync(join(env.RUNNER_TEMP, 'retained-stable-'))
-  try {
-    const selected = extractArchives(resolve(root), work, archives)
-    const android = selected.find(({manifest}) => manifest.producer === 'android-arm64')
-    verifyAndroidCandidate(unsignedAndroidApk(join(work, unsignedName), original), join(android.filesRoot, android.manifest.files[0].name), env)
-    const notes = readTaggedReleaseNotes(env)
-    const publicKey = JSON.parse(readFileSync(join(env.RELEASE_SOURCE_DIRECTORY, 'apps/fluux/src-tauri/tauri.conf.json'), 'utf8')).plugins.updater.pubkey
-    verifyUpdaterFiles(selected, publicKey)
-    const missing = await missingStableUploads(publisher, selected, notes)
-    await verifyHostedContext(reader, env)
-    await assertStableRecoveryLedger(publisher)
-    console.log(`Verified ${selected.length} retained producer archives, the unsigned Android input and four updater pairs; ${missing.length} assets remain to upload.`)
-    for (const {artifact, file} of missing) {
-      const producer = productionClient(artifact.manifest.producer, env, policy.source)
-      await producer.uploadOwned(file.name, readStagedBytes(artifact, file))
-    }
-    await verifyHostedContext(reader, env)
-    await publishRelease(publisher, tag, {repository, publicKey, taggedNotes:notes,
-      windowsInstallerSigning:'unsigned', channelsEnabled:true, bridgeVersion:version})
-  } finally {
-    rmSync(work, {recursive:true, force:true})
-  }
+  const notes = readTaggedReleaseNotes(env)
+  const publicKey = JSON.parse(readFileSync(join(env.RELEASE_SOURCE_DIRECTORY, 'apps/fluux/src-tauri/tauri.conf.json'), 'utf8')).plugins.updater.pubkey
+  await recoverStableDraft(root, archives, env, {notes, publicKey})
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

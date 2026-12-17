@@ -400,6 +400,8 @@ for an existing eligible protected tag, dispatch **Release** from protected
 selected tag still supplies the build commit, not the dispatch branch. Beta 1
 is already published. Do not use a normal dispatch or the historical retained
 archive recovery; follow [the metadata-only continuation](#published-beta-1-metadata-only-continuation).
+For the held Stable `v0.19.1` draft, do not use a normal dispatch; use the
+[one-time retained-only recovery](#one-time-publisher-only-recovery-of-stable-0191).
 
 ### 8. Verify the Release
 

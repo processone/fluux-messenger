@@ -440,7 +440,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
         if (deletedDraft) return json({ ...recovery.releases[mode === 'replacement-stable-drift' ? 1 : 0], prerelease: false })
         const latest = [...releases.values()].find(release => !release.draft && release.make_latest === 'true')
         if (latest) return json(latest)
-        return latestStableTag && mode !== 'no-latest-stable' ? json({tag_name:latestStableTag,draft:false,prerelease:false}) : json({},404)
+        return latestStableTag && mode !== 'no-latest-stable' ? json({id:463729693,tag_name:latestStableTag,draft:false,prerelease:false}) : json({},404)
       }
       const releaseId = /^\/releases\/([0-9]+)(?:\/assets\?|$)/.exec(request.url.slice(prefix.length))?.[1]
       const targetRelease = releases.get(Number(releaseId))
@@ -466,7 +466,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
       if (request.method === 'POST' && targetRelease && request.url.startsWith(`${prefix}/releases/${releaseId}/assets?`)) {
         const name = new URL(`https://uploads.github.com${request.url}`).searchParams.get('name')
         const asset = { id: 813817235 + observed.assets.size, name, size: bytes.length, state:'uploaded',
-          url:`https://api.github.com/repos/${enrollment.repository}/releases/assets/${813817235 + observed.assets.size}` }
+          digest:`sha256:${createHash('sha256').update(bytes).digest('hex')}`, url:`https://api.github.com/repos/${enrollment.repository}/releases/assets/${813817235 + observed.assets.size}` }
         const delivered = Buffer.from(bytes)
         if (mode === 'corrupt-upload-readback') delivered[0] ^= 1
         observed.assets.set(asset.id,delivered)
@@ -480,7 +480,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
         observed.releaseRequests.push({ method: request.method, path: request.url, body: payload })
         // The release shape uses the observed public release ID; this is only an isolated provider namespace.
         const id = deletedDraft ? oldDraftId + 1 + releases.size : 463729693 + releases.size
-        observed.release = { id, tag_name: payload.tag_name, draft: payload.draft, name: payload.name,
+        observed.release = { id, tag_name: payload.tag_name, draft: payload.draft, name: payload.name, target_commitish:'main',
           body: payload.body || '', prerelease: payload.prerelease, assets: [], published_at: null, created_at: '2026-12-02T00:00:00Z',
           upload_url: `https://uploads.github.com/repos/${enrollment.repository}/releases/${id}/assets{?name,label}` }
         releases.set(id,observed.release)
@@ -498,8 +498,8 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
         const payload = JSON.parse(bytes.toString())
         observed.releaseRequests.push({ method: request.method, path: request.url, body: payload })
         Object.assign(targetRelease,payload)
-        if (retainedBeta1 && payload.draft === false) {
-          observed.checksumsBeforePublish = observed.checksumReads.slice()
+        if (payload.draft === false) {
+          if (retainedBeta1) observed.checksumsBeforePublish = observed.checksumReads.slice()
           targetRelease.published_at = targetRelease.created_at
         }
         return json(targetRelease)

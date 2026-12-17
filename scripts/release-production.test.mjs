@@ -16,7 +16,7 @@ import { stageReleaseArtifacts } from './stage-release-artifacts.mjs'
 import { readStagedArtifact, uploadReleaseArtifacts } from './upload-release-artifacts.mjs'
 import { archiveBinding, bindProducerArchives } from './release-producer-archives.mjs'
 import { publishRelease } from './rename-release-assets.js'
-import { assertStableRecoveryDispatch, bindStableRecoveryArchives, missingStableUploads } from './recover-retained-stable.mjs'
+import { assertStableRecoveryDispatch, bindStableRecoveryArchives, missingStableUploads, recoverStableDraft } from './recover-retained-stable.mjs'
 import { verifyBetaFirstState } from './beta-first-publisher.mjs'
 import { createDisposableSigner } from './fixtures/updater-signer.mjs'
 import deletedDraftHistory from './fixtures/deleted-beta-draft-receipt.json' with { type: 'json' }
@@ -1700,4 +1700,104 @@ test('Stable recovery makes no release write when its protected reader sees disa
   assert.deepEqual(provider.observed.releaseRequests, [])
   assert.deepEqual(provider.observed.ledgerAppends, [])
   t.diagnostic('REST/GraphQL disagreement: no journal appends and no release writes.')
+})
+
+// Retain-signed approval: read bound archives, keep the same draft and three asset IDs, and never write on drift.
+test('Stable recovery publishes the same draft from bound archives and stops on late drift', async t => {
+  const provider = await releaseLedgerProvider(t, {latestStableTag:'v0.19.0'})
+  const signer = createDisposableSigner()
+  t.after(() => signer.close())
+  const expectedNotes = stableNotesWithLinks
+  const origin = context(provider, 'rename-assets')
+  const {releaseId} = await createReleaseDraft(client(provider), tag, expectedNotes)
+  const metadataState = {paused:false, beta:null, watermark:'0.19.1-beta.2', packages:{}}
+  const metadataHead = provider.initializeMetadata(metadataState)
+  const stagedBytes = name => name.endsWith('.sig') ? Buffer.from(signer.sign(fixtureBytes, '0.19.1')) : fixtureBytes
+  const retains = new Map()
+  for (const [producer, name] of [
+    ['creator', required.creator.files[0]], ['macos-aarch64', required['macos-aarch64'].files[0]],
+    ['macos-aarch64', required['macos-aarch64'].files[1]],
+  ]) retains.set(name, await client(provider, producer, 'rename-assets').uploadOwned(name, stagedBytes(name)))
+  const journal = await client(provider, 'publisher', 'rename-assets').verifiedLedger()
+  const pins = {draftId:releaseId, ledgerHead:journal.headOid, ledgerSequence:journal.sequence, metadataHead, stableId:463729693,
+    uploads:Object.fromEntries([...retains].map(([name, asset]) => [name, asset.id]))}
+  const archiveTool = process.platform === 'win32' ? portableArchive : runnerArchive
+  const cwd = process.cwd()
+  let archives
+  try {
+    process.chdir(provider.scratch)
+    stagePublisherFiles(provider, stagedBytes)
+    await downloadPublisherArchives(provider, origin, {archiveTool})
+    archives = await bindProducerArchives(client(provider, 'publisher', 'rename-assets'), origin)
+  } finally { process.chdir(cwd) }
+  const root = join(provider.scratch, 'release-inputs')
+  const unsignedName = `android-unsigned-${origin.GITHUB_RUN_ID}-1`
+  const unsignedFolder = join(root, unsignedName)
+  mkdirSync(unsignedFolder)
+  writeFileSync(join(provider.scratch, 'unsigned.apk'), fixtureBytes)
+  const unsignedZip = archiveTool === runnerArchive
+    ? execFileSync('zip', ['-q', '-', 'unsigned.apk'], {cwd:provider.scratch})
+    : Buffer.from(JSON.stringify([['unsigned.apk', fixtureBytes.toString('base64')]]))
+  writeFileSync(join(unsignedFolder, 'artifact'), unsignedZip)
+  archives.push({name:unsignedName, id:unsignedId, size:unsignedZip.length, digest:`sha256:${createHash('sha256').update(unsignedZip).digest('hex')}`})
+  Object.assign(origin,{ANDROID_BUILD_ATTEMPT:'1', ANDROID_UNSIGNED_ARTIFACT_ID:String(unsignedId),
+    ANDROID_UNSIGNED_ARCHIVE_DIGEST:createHash('sha256').update(unsignedZip).digest('hex'),
+    ANDROID_UNSIGNED_SHA256:createHash('sha256').update(fixtureBytes).digest('hex')})
+  const fresh = {...context(provider, 'rename-assets', {runId:'2'}), RUNNER_TEMP:provider.scratch}
+  const recover = () => recoverStableDraft(root, archives, fresh, {pins, origin, ledgerEnrollment:provider.enrollment,
+    notes:expectedNotes, publicKey:signer.publicKey, unzip:archiveTool.unzip,
+    verifyAndroid(unsigned, signed) {
+      assert.deepEqual(readFileSync(unsigned), fixtureBytes)
+      assert.deepEqual(readFileSync(signed), fixtureBytes)
+    }})
+  const writes = provider.observed.writeAttempts.length
+  const zipPath = join(root, archives.find(({producer}) => producer === 'windows').name, 'artifact')
+  const originalZip = readFileSync(zipPath)
+  const changedZip = Buffer.from(originalZip)
+  changedZip[0] ^= 1
+  writeFileSync(zipPath, changedZip)
+  await assert.rejects(recover(), /Bound producer ZIP digest mismatch/)
+  assert.equal(provider.observed.writeAttempts.length, writes)
+  writeFileSync(zipPath, originalZip)
+
+  const injectAfterReadback = change => {
+    const reads = provider.observed.assetReads.length
+    provider.ledgerViews((api, current) => {
+      if (api === 'rest' && provider.observed.assetReads.length >= reads + retains.size) {
+        provider.ledgerViews(undefined)
+        change()
+      }
+      return current
+    })
+  }
+  injectAfterReadback(() => provider.initializeMetadata({...metadataState, paused:true}))
+  await assert.rejects(recover(), /Stable metadata baseline changed/)
+  assert.equal(provider.observed.writeAttempts.length, writes)
+  assert.equal(provider.initializeMetadata(metadataState), metadataHead)
+
+  let removed
+  injectAfterReadback(() => { removed = provider.observed.release.assets.pop() })
+  await assert.rejects(recover(), /Retained Stable draft changed before a write/)
+  assert.equal(provider.observed.writeAttempts.length, writes)
+  provider.observed.release.assets.push(removed)
+
+  const requests = provider.observed.releaseRequests.length
+  const manifest = await recover()
+  const release = await client(provider, 'publisher', 'rename-assets').ownedRelease()
+  assert.equal(release.id, releaseId)
+  assert.equal(release.draft, false)
+  assert.equal(release.body.split('\n').filter(Boolean).at(-1), windowsWarning)
+  const {state, feed} = await readPilotMetadata(provider, client(provider, 'publisher', 'rename-assets'))
+  assert.equal(state.bridge, '0.19.1')
+  assert.equal(state.watermark, '0.19.1')
+  assert.deepEqual(feed, manifest)
+  const uploads = provider.observed.releaseRequests.slice(requests).filter(({method, path}) => method === 'POST' && path.includes('/assets?'))
+  const uploaded = uploads.map(({path}) => new URL(`https://uploads.github.com${path}`).searchParams.get('name'))
+  assert.deepEqual(uploaded.sort(), [...Object.values(required).flatMap(({files}) => files).filter(name => !retains.has(name)), 'SHA512SUMS', 'latest.json'].sort())
+  for (const {id} of retains.values()) {
+    assert.ok(release.assets.some(asset => asset.id === id))
+    assert.deepEqual(provider.observed.assets.get(id), fixtureBytes)
+  }
+  t.diagnostic(`${archiveTool === runnerArchive ? 'Raw ZIP' : 'Portable archive'} recovery published draft ${releaseId}; retained IDs ${[...retains.values()].map(({id}) => id).join(', ')} and bytes; uploaded ${uploads.length} missing/generated files.`)
+  t.diagnostic('Changed archive bytes, late metadata drift and late loss of a retained asset added zero writes.')
 })
