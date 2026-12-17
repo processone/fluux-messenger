@@ -5,7 +5,7 @@ import { iosHaptic } from '@/platform/ios/haptics'
  * Uses composition to handle view-specific rendering while sharing
  * the common bubble structure.
  */
-import { useState, useMemo, useCallback, useRef, useEffect, useLayoutEffect, useContext, memo, type CSSProperties, type ReactNode } from 'react'
+import { useState, useDeferredValue, useMemo, useCallback, useRef, useEffect, useLayoutEffect, useContext, memo, type CSSProperties, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { format } from 'date-fns'
 import { Bookmark, CornerUpRight, AlertCircle, RefreshCw, Shield, ShieldCheck, ShieldX, ShieldAlert, Ear, UserX } from 'lucide-react'
@@ -15,7 +15,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { Avatar } from '../Avatar'
 import { NickText, NickSentence } from '../NickText'
 import { AvatarLightbox } from '../AvatarLightbox'
-import { MessageToolbar } from './MessageToolbar'
+import { MessageToolbar, type MessageToolbarProps } from './MessageToolbar'
 import { useForwardMessage } from './forwardMessageContext'
 import { ForwardedCopyCard } from './ForwardedCopyCard'
 import { RoomMessageLinkPreview } from './RoomMessageLinkPreview'
@@ -64,6 +64,16 @@ function replyQuoteCardStyle(senderColor: string): ReplyQuoteCardStyle {
     borderColor: senderColor,
     '--fluux-quote-frame-color': senderColor,
   }
+}
+
+// The absolute toolbar contributes nothing to row measurement. Defer only its
+// initial mount so the virtualizer can position the list first. Keep the update
+// local to this boundary and mount even idle controls for keyboard navigation.
+function DeferredMessageToolbar(props: MessageToolbarProps) {
+  const ready = useDeferredValue(true, false)
+  if (!ready && props.isHovered === false && !props.isSelected && !props.interactionHeld
+    && !props.showReactionPicker && !props.showMoreMenu) return null
+  return <MessageToolbar {...props} />
 }
 
 export interface MessageBubbleProps {
@@ -782,7 +792,7 @@ export const MessageBubble = memo(function MessageBubble({
 
       {/* Floating hover toolbar - hidden when user is composing or message is retracted */}
       {!message.isRetracted && (
-        <MessageToolbar
+        <DeferredMessageToolbar
           onReaction={handleReaction}
           onReply={onReply}
           onEdit={onEdit}
