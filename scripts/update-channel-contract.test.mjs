@@ -15,7 +15,12 @@ import { createDisposableSigner } from './fixtures/updater-signer.mjs'
 const signer = createDisposableSigner()
 after(() => signer.close())
 const encodedKey = signer.publicKey
-const packageBytes = readFileSync(new URL('../RELEASE_NOTES.md', import.meta.url))
+// Use an excerpt from 0.19.1-beta.2 so signed drafts do not inherit the current release's unsigned warning.
+const fixtureNotes = `### Fixed
+
+- Desktop: after you press Update Now, Tab stays inside the update dialog while the update downloads and when Restart Now appears
+`
+const packageBytes = Buffer.from(fixtureNotes)
 const signed = (bytes, version = '0.16.0-beta.5') => signer.sign(bytes, version)
 function releaseFixture(version, draft = true, repository = 'processone/fluux-messenger') {
   const data = new Map()
@@ -29,7 +34,7 @@ function releaseFixture(version, draft = true, repository = 'processone/fluux-me
       data.set(url, bytes)
     }
   }
-  return {release:{id:42, tag_name:`v${version}`, body:packageBytes.toString(), created_at:'2026-12-02T00:00:00Z', draft, assets, upload_url:`https://uploads.github.com/repos/${repository}/releases/42/assets{?name,label}`}, data}
+  return {release:{id:42, tag_name:`v${version}`, body:fixtureNotes, created_at:'2026-12-02T00:00:00Z', draft, assets, upload_url:`https://uploads.github.com/repos/${repository}/releases/42/assets{?name,label}`}, data}
 }
 
 function addFixtureAsset(release, data, name, bytes) {
@@ -83,7 +88,7 @@ test('complete metadata verifies real Ed25519 signatures and all four package pa
   const manifest = await completeManifest(release.tag_name, release, async asset => data.get(asset.url), encodedKey, 'processone/fluux-messenger')
   assert.equal(Object.keys(manifest.platforms).length,5)
   assert.equal(manifest.platforms['windows-x86_64'].url, 'https://github.com/processone/fluux-messenger/releases/download/v0.16.0-beta.5/Fluux-Messenger_0.16.0-beta.5_Windows_x64.msi')
-  assert.equal(manifest.notes, packageBytes.toString())
+  assert.equal(manifest.notes, fixtureNotes)
   verifyUpdaterSignature(packageBytes, signed(packageBytes), encodedKey)
   assert.throws(() => verifyUpdaterSignature(packageBytes, Buffer.from(signed(packageBytes), 'base64').toString('utf8'), encodedKey), /Base64/)
   assert.throws(() => verifyUpdaterSignature(Buffer.concat([packageBytes,Buffer.from('changed')]),signed(packageBytes),encodedKey), /Invalid updater signature/)
@@ -367,7 +372,7 @@ test('workflow-scoped transport and draft creation reject cross-repository write
     return {id:42, ...body}
   }
   draftClient.ownedRelease = async () => null
-  const created = await createReleaseDraft(draftClient, 'v0.20.0-beta.5', packageBytes.toString())
+  const created = await createReleaseDraft(draftClient, 'v0.20.0-beta.5', fixtureNotes)
   assert.equal(created.releaseId,42)
   assert.equal(creation.length,1)
   assert.equal(creation[0].path,'/releases')
