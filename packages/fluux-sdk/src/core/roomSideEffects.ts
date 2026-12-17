@@ -15,9 +15,9 @@
  */
 
 import type { SideEffectHost } from './sideEffectHost'
-import type { SessionPhase } from './types'
+import type { RoomMessage, SessionPhase } from './types'
 import type { SideEffectsOptions } from './chatSideEffects'
-import { roomStore } from '../stores/roomStore'
+import { latestRoomActivationSlice, roomStore } from '../stores/roomStore'
 import { catchUpSeed } from '../stores/shared/messageTimeline'
 import { connectionStore } from '../stores/connectionStore'
 import { logInfo } from './logger'
@@ -117,7 +117,11 @@ export function setupRoomSideEffects(
    * latest-first orchestrator (`client.internal.mam.catchUpRoomHistory`) after
    * loading the IndexedDB cache.
    */
-  async function fetchMAMForRoom(roomJid: string, replayCurrent = captureRoomReplay(roomJid)): Promise<void> {
+  async function fetchMAMForRoom(
+    roomJid: string,
+    replayCurrent = captureRoomReplay(roomJid),
+    activationSlice?: RoomMessage[],
+  ): Promise<void> {
     if (disposed) return
     const room = roomStore.getState().rooms.get(roomJid)
     if (!room) {
@@ -189,12 +193,10 @@ export function setupRoomSideEffects(
 
     const endUpdate = connectionStore.getState().beginUpdate([`room:${roomJid}`, 'rooms'])
     try {
-      // Load IndexedDB cache first to ensure we have the latest messages
-      // before deciding the MAM query direction. Without this, a foreground
-      // trigger can race with the active-room subscriber's cache load, and
-      // the resident window may be empty — causing a backward "before:''" query
-      // instead of a forward catch-up from the newest cached message.
-      const latestCached = await roomStore.getState().loadMessagesFromCache(roomJid, { limit: MAM_CACHE_LOAD_LIMIT })
+      // Join and capability events can start independently of activation.
+      // They still need a fresh cursor even when the visible window is parked.
+      const latestCached = activationSlice ??
+        await roomStore.getState().loadMessagesFromCache(roomJid, { limit: MAM_CACHE_LOAD_LIMIT })
 
       if (!isRoomFetchOwnerCurrent(roomJid, fetchOwner)) {
         return
@@ -307,14 +309,13 @@ export function setupRoomSideEffects(
         }
 
         const replayCurrent = captureRoomReplay(activeRoomJid)
-        // Step 1: Load from IndexedDB cache (deduplication is handled by loadMessagesFromCache).
-        // Covers paths that set the active room WITHOUT a cache load (e.g. CommandPalette's
-        // setActiveRoom, session restore) and the first activation / post-reconnect catch-up.
-        if (debug) console.log('[SideEffects] Room: Loading from cache')
-        await roomStore.getState().loadMessagesFromCache(activeRoomJid, { limit: MAM_CACHE_LOAD_LIMIT })
+        // Direct setActiveRoom (session restore, command palette) has no
+        // activation slice. Resident rows alone do not prove a cache read.
+        const latestCached = await (latestRoomActivationSlice(activeRoomJid) ??
+          roomStore.getState().loadMessagesFromCache(activeRoomJid, { limit: MAM_CACHE_LOAD_LIMIT }))
         if (disposed) return
 
-        // Step 2: Background MAM fetch for catchup. Skip only if this room's archive
+        // Background MAM fetch for catchup. Skip only if this room's archive
         // was actually fetched this session. Guard on hasQueried, NOT just
         // fetchInitiated: an SM resume can mark a room "initiated" without it ever
         // being fetched (e.g. a backgrounded autojoin), and skipping on that alone
@@ -332,7 +333,7 @@ export function setupRoomSideEffects(
           return
         }
 
-        await fetchMAMForRoom(activeRoomJid, replayCurrent)
+        await fetchMAMForRoom(activeRoomJid, replayCurrent, latestCached)
       })()
     },
     { fireImmediately: false }
@@ -439,8 +440,9 @@ export function setupRoomSideEffects(
     },
     // Handler: runs when supportsMAM changes for active room
     (current, previous) => {
-      // If supportsMAM just became true for the active room
-      if (current.supportsMAM && !previous.supportsMAM && current.jid) {
+      // Switching JIDs also changes this selector. The activation subscriber
+      // already owns that fetch, including the direct setActiveRoom path.
+      if (current.jid && current.jid === previous.jid && current.supportsMAM && !previous.supportsMAM) {
         if (!fetchInitiated.has(current.jid)) {
           if (debug) console.log('[SideEffects] Room: MAM support discovered for active room', current.jid)
           void fetchMAMForRoom(current.jid)

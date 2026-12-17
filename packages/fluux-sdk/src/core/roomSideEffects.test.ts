@@ -1539,6 +1539,52 @@ describe('setupRoomSideEffects', () => {
       mockClient._emitSDK('room:joined', { roomJid: ROOM, joined: true })
     }
 
+    it.each(['activateRoom', 'setActiveRoom'] as const)('reads the latest slice once for %s including archive catch-up', async open => {
+      cleanup = setupRoomSideEffects(mockClient)
+      simulateFreshSession(mockClient)
+      addBackgroundRoom()
+      confirmBackgroundJoin()
+      const load = vi.fn(async (): Promise<RoomMessage[]> => [])
+      const { loadMessagesFromCache } = roomStore.getState()
+      roomStore.setState({ loadMessagesFromCache: load })
+      try {
+        await roomStore.getState()[open](ROOM)
+        await vi.waitFor(() => expect(mockClient.internal.mam.catchUpRoomHistory).toHaveBeenCalledOnce())
+        expect(load).toHaveBeenCalledExactlyOnceWith(ROOM, { limit: 100 })
+      } finally {
+        roomStore.setState({ loadMessagesFromCache })
+      }
+    })
+
+    it('uses the latest activation slice for catch-up without moving a parked reading window', async () => {
+      cleanup = setupRoomSideEffects(mockClient)
+      simulateFreshSession(mockClient)
+      addBackgroundRoom()
+      confirmBackgroundJoin()
+      const message = (id: string, time: number): RoomMessage => ({
+        type: 'groupchat', roomJid: ROOM, id, stanzaId: id, originId: undefined, occupantId: undefined,
+        from: `${ROOM}/alice`, nick: 'alice', body: id, timestamp: new Date(time), isOutgoing: false,
+      })
+      const parked = [message('anchor', 1000)]
+      const latest = [message('newest', 2000)]
+      const { loadMessagesFromCache } = roomStore.getState()
+      const load = vi.fn(async () => latest)
+      roomStore.setState(state => ({
+        messages: new Map(state.messages).set(ROOM, parked),
+        windowAtLiveEdge: new Map(state.windowAtLiveEdge).set(ROOM, false),
+        loadMessagesFromCache: load,
+      }))
+      try {
+        await roomStore.getState().activateRoom(ROOM)
+        await vi.waitFor(() => expect(mockClient.internal.mam.catchUpRoomHistory)
+          .toHaveBeenCalledWith(ROOM, latest, expect.anything()))
+        expect(load).toHaveBeenCalledOnce()
+        expect(roomStore.getState().messages.get(ROOM)).toBe(parked)
+      } finally {
+        roomStore.setState({ loadMessagesFromCache })
+      }
+    })
+
     it('fetches the archive when opening a background-autojoined room (fresh session)', async () => {
       cleanup = setupRoomSideEffects(mockClient)
       simulateFreshSession(mockClient) // online, fetchInitiated cleared, no active room
