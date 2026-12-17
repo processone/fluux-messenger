@@ -7,7 +7,8 @@
  * 2. A delayed arrival — offline replay, gateway/MUC history, the MAM `{ids}` fetch — reaches the
  *    LIVE path carrying an OLD timestamp, so `appendLive` sorts it into the MIDDLE of the resident
  *    array. Landing above the reader it pushes the reading position down by the inserted height:
- *    the reader drifts backwards in time.
+ *    the reader drifts backwards in time. At capacity even an in-order arrival removes content
+ *    above the reader by evicting the oldest row, moving the reading point in the other direction.
  *
  * Nothing else covers case 2. Media-growth compensation is reachable only from `onMediaLoad` and an
  * insertion fires no media event; the new-message effect deliberately does nothing for an incoming

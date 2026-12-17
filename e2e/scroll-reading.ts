@@ -2896,6 +2896,32 @@ test.describe('Insertion drift while scrolled up', () => {
     ).toBeLessThan(INSERTION_DRIFT_PX)
   })
 
+  test('live tail evictions keep the same room message at its reading position', async ({ page }) => {
+    await openScrolledUp(page, FULL_WINDOW_INSERTION_URL)
+    const before = (await readView(page))!
+    expect(before.ids).toHaveLength(200)
+    expect(before.distFromBottom).toBeGreaterThan(CLEAR_OF_BOTTOM_PX)
+    const anchor = before.visible[Math.floor(before.visible.length / 2)]
+    const ids = Array.from({ length: 8 }, (_, i) => `tail-${i}`)
+    await page.evaluate(async ({ jid, ids, last }) => {
+      const store = (window as unknown as { __roomStore: typeof roomStore }).__roomStore
+      for (const [i, id] of ids.entries()) {
+        store.getState().addMessage(jid, {
+          type: 'groupchat', roomJid: jid, id, stanzaId: `sid-${id}`, from: `${jid}/Sender`,
+          nick: 'Sender', occupantId: 'sender', originId: id, body: id,
+          timestamp: new Date(last + i + 1), isOutgoing: false,
+        })
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+      }
+    }, { jid: STRESS_ROOM_JID, ids, last: before.stamps.at(-1)! })
+    await settle(page)
+    const after = (await readView(page))!
+    expect(after.ids).toEqual([...before.ids.slice(ids.length), ...ids])
+    const retained = after.visible.find(row => row.id === anchor.id)
+    expect(retained).toBeDefined()
+    expect(Math.abs(retained!.top - anchor.top)).toBeLessThanOrEqual(2)
+  })
+
   test('invariant-14e: user input takes over insertion preservation', async ({ page }) => {
     await openScrolledUp(page)
     const r = await insertAboveViewport(

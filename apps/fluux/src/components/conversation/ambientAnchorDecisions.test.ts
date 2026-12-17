@@ -234,16 +234,15 @@ describe('decideInsertionMutation', () => {
         call(batchAtBound, { directionalLoadLanding: true, trackedFirstRowIndex: 50 }),
       ).toEqual({ kind: 'retrack' })
     })
+  })
 
-    it('is told apart from a live-edge arrival at the bound, which evicts the old first row', () => {
-      // The same three scalars move: the first id, the last id, and not the count.
-      expect(
-        call(
-          { firstMessageId: 'm-1', lastMessageId: 'm-200' },
-          { trackedFirstRowIndex: -1 },
-        ),
-      ).toEqual({ kind: 'retrack' })
-    })
+  it('holds a reader when a tail arrival evicts the head, unless another owner is positioning', () => {
+    const slide = { firstMessageId: 'm-1', lastMessageId: 'm-200' }
+    expect(call(slide)).toEqual({ kind: 'preserve' })
+    expect(call(slide, { hasAnchor: false })).toEqual({ kind: 'retrack' })
+    expect(call(slide, { directionalLoadLanding: true })).toEqual({ kind: 'retrack' })
+    // An enriched first row can change handles without leaving the window.
+    expect(call(slide, { trackedFirstRowIndex: 0 })).toEqual({ kind: 'retrack' })
   })
 
   it('treats an interior placement bump as authoritative even when the bottom moved', () => {
