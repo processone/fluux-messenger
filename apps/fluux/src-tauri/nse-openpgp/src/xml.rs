@@ -339,6 +339,30 @@ fn strip_quoted_lines(text: &str) -> String {
     let remaining = remaining.trim_end();
     if remaining.is_empty() { text.trim().to_string() } else { remaining.to_string() }
 }
+const PREVIEW_CHARS: usize = 240;
+
+pub(crate) fn plaintext_preview(text: &str) -> String {
+    // Even an accepted archive body can overflow Swift's result buffer after JSON escaping.
+    if text.chars().nth(PREVIEW_CHARS).is_none() {
+        return text.to_owned();
+    }
+    let body = strip_quoted_lines(text);
+    let indent = &body[..body.len() - body.trim_start().len()];
+    let mut body = body.as_str();
+    if indent.chars().nth(PREVIEW_CHARS - 1).is_some() {
+        // If leading whitespace would fill the preview, keep only its last character
+        // so an indented `>` does not become a quote for Swift's second filter.
+        if let Some((start, _)) = indent.char_indices().next_back() {
+            body = &body[start..];
+        }
+    }
+    let mut positions = body.char_indices();
+    match positions.nth(PREVIEW_CHARS - 1) {
+        Some((end, _)) if positions.next().is_some() => format!("{}…", body[..end].trim_end()),
+        _ => body.to_owned(),
+    }
+}
+
 fn preview_text(text: &str) -> String {
     // Quote lines are recognized on the original text, like every other surface. Control
     // characters then become spaces, never disappear: a removed tab or control byte in front
@@ -347,7 +371,7 @@ fn preview_text(text: &str) -> String {
     strip_quoted_lines(&text)
         .chars()
         .map(|c| if c.is_control() && c != '\n' { ' ' } else { c })
-        .take(240)
+        .take(PREVIEW_CHARS)
         .collect()
 }
 #[cfg(test)]
