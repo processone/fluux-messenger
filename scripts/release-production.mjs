@@ -196,6 +196,7 @@ export function githubClient(token, repository = workflowRepository(), { journal
     return state
   }
   client.verifiedLedger = () => verifiedLedger(true)
+  client.assertTransitionCapacity = () => journal.assertTransitionCapacity()
   const verifiedClaims = async () => (await verifiedLedger(false)).claims
   client.records = async () => {
     const records = (await verifiedClaims()).filter(claim => claim.record.scope.tag === scope.tag)

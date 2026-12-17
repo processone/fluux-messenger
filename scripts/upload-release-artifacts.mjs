@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { checkedReleaseSource, productionClient } from './release-production.mjs'
+import { assertTaggedReleaseNotes, checkedReleaseSource, productionClient, readTaggedReleaseNotes } from './release-production.mjs'
 import { publishProductionRelease } from './rename-release-assets.js'
 import { archiveBinding, bindProducerArchives } from './release-producer-archives.mjs'
 import { assertWindowsInstallerSigning, releaseAssets, releaseProducers, workflowRepository } from './update-channel-contract.mjs'
@@ -78,6 +78,12 @@ async function prepareReleaseArtifacts(root, output, env, {
   enrollment, tagRulesetId,
 } = {}) {
   const { reader, source } = await publisherReader(env, enrollment, tagRulesetId)
+  if (await reader.slimDraft()) {
+    const release = await reader.ownedRelease()
+    if (release?.draft !== true) throw new Error('Owned draft required for producer preparation')
+    assertTaggedReleaseNotes(release, readTaggedReleaseNotes(env), env.RELEASE_TAG, reader.repository)
+    await reader.assertTransitionCapacity()
+  }
   const archives = await bindProducerArchives(reader, env)
   if (env.PRODUCER_ARCHIVE_BINDING !== archiveBinding(archives)) throw new Error('Producer archive binding changed since download')
   const selected = await selectStagedArtifacts(root, output, archives, env, source, unzip)

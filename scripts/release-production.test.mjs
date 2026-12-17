@@ -1987,8 +1987,8 @@ test('Stable recovery stops on lag expiry, identity drift, CAS conflict and lost
   }
 })
 
-async function slimPublisher(t, {slim = true, signer} = {}) {
-  const provider = await releaseLedgerProvider(t)
+async function slimPublisher(t, {slim = true, signer, capacity} = {}) {
+  const provider = await releaseLedgerProvider(t,{capacity})
   if (!signer) {
     signer = createDisposableSigner()
     t.after(() => signer.close())
@@ -1997,6 +1997,7 @@ async function slimPublisher(t, {slim = true, signer} = {}) {
   const env = {...context(provider, 'rename-assets', {producer:'publisher'}), WINDOWS_INSTALLER_SIGNING:'authenticode',
     ANDROID_SIGN_ATTEMPT:'1', ANDROID_SIGNED_SHA256:createHash('sha256').update(fixtureBytes).digest('hex')}
   env.RELEASE_SOURCE_DIRECTORY = provider.scratch
+  writeFileSync(join(provider.scratch,'RELEASE_NOTES.md'),notes)
   const previous = process.cwd()
   try {
     process.chdir(provider.scratch)
@@ -2170,7 +2171,9 @@ test('slim ledger continues an acknowledged publication without archives or rele
   await assert.rejects(publish({channelsEnabled:true,bridgeVersion:'0.19.1'}), /Release read failed: 503/)
   assert.equal(provider.observed.release.draft,false)
   const writer = client(provider,'publisher','rename-assets')
-  assert.equal((await writer.verifiedLedger()).sequence,6)
+  const sealed = await writer.verifiedLedger()
+  assert.equal(sealed.sequence,6)
+  const disposition = sealed.claims.find(({record}) => record.request.path.endsWith(`/releases/${provider.observed.release.id}`)).record.request.publication
   const releaseWrites = attempts(provider)
   const writes = provider.observed.writeAttempts.length
   rmSync(join(provider.scratch,'release-inputs'), {recursive:true,force:true})
@@ -2179,7 +2182,7 @@ test('slim ledger continues an acknowledged publication without archives or rele
   await publish({},undefined,2)
   assert.equal(provider.observed.writeAttempts.length,writes)
   provider.mode('replacement-metadata-drift')
-  await assert.rejects(publish({resumeMetadata:true},undefined,2), /Release read failed: 404|Metadata parent changed|Publication metadata disposition changed/)
+  await assert.rejects(publish({resumeMetadata:true},undefined,2), /Metadata parent changed; continuation held/)
   assert.equal(provider.observed.writeAttempts.length,writes)
   provider.mode('normal')
   mkdirSync(join(provider.scratch,'apps/fluux/src-tauri'),{recursive:true})
@@ -2192,8 +2195,12 @@ test('slim ledger continues an acknowledged publication without archives or rele
   assert.equal((await writer.verifiedLedger()).sequence,9)
   const commit = await writer(`/git/commits/${provider.metadataHead}`)
   assert.deepEqual(commit.parents,[{sha:parent}])
-  const state = await writer(`/contents/state.json?ref=${provider.metadataHead}`)
-  assert.equal(JSON.parse(Buffer.from(state.content,'base64')).bridge,'0.19.1')
+  for (const [file, digest] of [['state.json',disposition.stateDigest],['beta.json',disposition.betaDigest]]) {
+    const delivered = await writer(`/contents/${file}?ref=${provider.metadataHead}`)
+    const actual = createHash('sha256').update(Buffer.from(delivered.content,'base64')).digest('hex')
+    assert.equal(actual,digest,file)
+    t.diagnostic(`${file}: delivered ${actual} matches signed publication ${digest}.`)
+  }
   t.diagnostic(`Stale draft output and missing ZIPs did not block readback; continuation used parent ${parent} and recorded bridge 0.19.1 with zero release writes.`)
 })
 
@@ -2234,4 +2241,30 @@ test('slim ledger saves requests versus full journaling and preserves legacy upl
     t.diagnostic(slim ? 'Slim: reconcile logged asset, draft and original run against the bound ZIP and delivered bytes.'
       : 'Full: the unresolved signed claim supplies the attempted name and digest; the maintainer still resolves the outcome.')
   })
+})
+
+// FLM-1653: preserve the empty draft for safe retries rather than send assets for an impossible publication.
+test('slim ledger stops before uploads when capacity or tagged notes cannot support publication', async t => {
+  for (const problem of ['capacity','notes']) await t.test(problem, async t => {
+    const {provider,publish} = await slimPublisher(t,problem === 'capacity' ? {capacity:5} : {})
+    if (problem === 'notes') provider.observed.release.body = `${notes} Changed after tagging.`
+    const before = provider.observed.writeAttempts.length
+    await assert.rejects(publish(),problem === 'capacity' ? /ledger-capacity-completion-required/ : /Owned release content changed/)
+    assert.equal(provider.observed.writeAttempts.length,before)
+    assert.deepEqual(provider.observed.release.assets,[])
+    t.diagnostic(`${problem} rejected in preflight: no upload, claim or publication sent.`)
+  })
+})
+
+// FLM-1653: leave the signed feed plan pending if the journal cannot accept its claim and receipt.
+test('slim ledger reserves no feed objects when the feed transition cannot fit', async t => {
+  const {provider,publish} = await slimPublisher(t,{capacity:8})
+  const parent = provider.initializeMetadata()
+  await assert.rejects(publish({channelsEnabled:true,bridgeVersion:'0.19.1'}), /ledger-capacity-completion-required/)
+  const state = await client(provider,'publisher','rename-assets').verifiedLedger()
+  assert.equal(state.sequence,6)
+  assert.equal(provider.observed.release.draft,false)
+  assert.equal(provider.metadataHead,parent)
+  assert.equal(provider.observed.writeAttempts.some(({path}) => /\/git\/(trees|commits|refs)\b/.test(path)),false)
+  t.diagnostic('Publication completed, but the ledger lacked three feed entries: no tree, commit or ref mutation was sent.')
 })

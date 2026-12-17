@@ -400,8 +400,8 @@ for an existing eligible protected tag, dispatch **Release** from protected
 selected tag still supplies the build commit, not the dispatch branch. Beta 1
 is already published. Do not use a normal dispatch or the historical retained
 archive recovery; follow [the metadata-only continuation](#published-beta-1-metadata-only-continuation).
-For the held Stable `v0.19.1` draft, do not use a normal dispatch; use the
-[one-time retained-only recovery](#one-time-publisher-only-recovery-of-stable-0191).
+Stable `v0.19.1` is already published. Do not dispatch it again or reuse its
+[historical retained-only recovery](#one-time-publisher-only-recovery-of-stable-0191).
 
 ### 8. Verify the Release
 
@@ -1030,18 +1030,14 @@ publication and any non-forced feed advance: six signed entries with no feed
 change, nine with a feed change. The publisher does not journal asset uploads,
 rename assets, or journal preparation of unreferenced feed trees and commits.
 The signed publication intent seals the final asset names, IDs, sizes and digests.
-A published retry checks the receipt-owned live release before looking for
-archives. It verifies the inventory and updater signatures without producer ZIPs
-or uploads.
-An explicit metadata-only continuation still requires the recorded parent and
-exact state and feed bytes. It verifies the prepared Git commit, tree and contents
-against that plan before claiming a ref update.
 
 The publisher starts only with an empty, receipt-owned draft in the same
-workflow run. The job verifies archives, manifests and signing before the send
-step. A later attempt is eligible only if GitHub records that every preceding
-publisher job or send step was skipped. Once an upload might have
-started, do not rerun or try to adopt a partial draft, even if its listing is
+workflow run. Before sending, the job verifies the bound archives and manifests,
+checks the signed Android APK against the unsigned build, checks tagged draft
+notes, and requires room in the ledger for the publication transition. It then
+checks delivered updater signatures before publication. A later attempt is
+eligible only if GitHub records that every preceding publisher job or send step
+was skipped. Once an upload might have started, do not rerun or try to adopt a partial draft, even if its listing is
 empty or its bytes seem to match. Record the protected tag and source, release
 ID, original workflow run and attempt, last provider response and current ledger
 head. Compare the authenticated draft inventory, IDs and downloaded bytes with
@@ -1049,6 +1045,19 @@ the original bound Actions artifact IDs, ZIP digests and manifests. Keep the
 draft and its evidence for a separately reviewed recovery; if ownership cannot
 be established, fix forward with a separately approved release. Do not delete the
 draft or its assets, change the tag, or publish based on a matching listing alone.
+
+### Published slim readback
+
+The publisher checks the receipt-owned live release before looking for producer
+archives. The published path downloads the complete release inventory, compares
+canonical names, IDs, lengths and SHA-256 digests with the signed publication
+seal, and verifies all updater signatures without producer ZIPs or uploads. A
+partial download cannot verify that seal.
+
+An explicit metadata-only continuation still requires the recorded parent and
+exact state and feed bytes. It verifies the prepared Git commit, tree and contents
+against that plan before claiming a ref update. A full journal leaves the plan
+pending without preparing a tree or commit.
 
 ### Legacy release lineages
 
@@ -1066,19 +1075,15 @@ created before the fix needs its own reviewed and separately approved path.
 
 ### One-time publisher-only recovery of Stable 0.19.1
 
-Do not rerun Release `50100589781` or `50144699462`, or dispatch the normal
-build for `v0.19.1`. The old runs cannot pick up a newer writer. The recovery
-path uses attempt 1's ten producer ZIPs and unsigned Android ZIP to finish the
-existing draft `486673056`.
-It neither creates a draft nor rebuilds, signs, deletes, or replaces an asset.
-The ordinary publisher may rename assets without changing their bytes.
+The one-time recovery completed and published Stable `v0.19.1`. Do not dispatch
+its pinned writer or rerun Release `50100589781` or `50144699462`. The recovery
+used attempt 1's ten producer ZIPs and unsigned Android ZIP to finish draft
+`486673056` without a new draft, build, signature, deletion, or replacement asset.
 
-Obtain separate release approval for **one** Release dispatch from protected
-`main` at the exact reviewed workflow commit. Set `tag: v0.19.1` and
-`recovery_writer` to that commit, leave `metadata_writer` empty, and leave
-`resume_metadata` and `replace_deleted_beta_draft` false. Before requesting
-approval, verify the live settings still enable channels, set the bridge to
-`0.19.1`, and leave the Beta-first selector unset. A nonempty `recovery_writer`
+The approved dispatch used protected `main` and the exact reviewed workflow
+commit as `recovery_writer`, with `tag: v0.19.1`, no `metadata_writer`, and both
+`resume_metadata` and `replace_deleted_beta_draft` false. It enabled channels,
+recorded the `0.19.1` bridge and left the Beta-first selector unset. A nonempty `recovery_writer`
 skips the creator and producers. The Stable publisher refuses reruns, changed
 settings, a different protected tag, or a writer that is not the protected main tip.
 
@@ -1184,8 +1189,9 @@ one receipt-owned release and its verified assets before marking Android readbac
    publisher's producer binding names the same tag and commit.
 2. Download `Fluux-Messenger_0.19.1-beta.2_Android_arm64.apk` and `SHA512SUMS`
    by their verified asset IDs. Require exactly one APK, with that name.
-   Verify the signed publication inventory for a slim release, or match each
-   download's SHA-256 to its upload receipt for a legacy release. Inspect the
+   For a slim release, verify the seal with the [complete published readback](#published-slim-readback),
+   not these two downloads alone. For a legacy release, match each download's
+   SHA-256 to its upload receipt. Inspect the
    downloaded APK with `aapt2 dump badging`: require package
    `net.processone.fluux`, `versionName` `0.19.1-beta.2`, `versionCode`
    `1900134`, `arm64-v8a` only, and no `application-debuggable`.

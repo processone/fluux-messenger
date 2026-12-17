@@ -220,7 +220,7 @@ export async function sendReleaseWrite({
   if (preparatory) await journal.authorizePreparation(intent, bytes)
   let response
   try {
-    if (claim) consumeSendGrant(claim, intent, journal)
+    if (!preparatory) consumeSendGrant(claim, intent, journal)
     response = await transmit({ url, method, token, body: bytes, contentType, timeoutMs })
     if (!Number.isInteger(response.status) || response.status < 200 || response.status >= 300) {
       throw new ReleaseWriteError('write-provider-response-held')
@@ -236,7 +236,7 @@ export async function sendReleaseWrite({
     }
     const identity = responseIdentity(await verifyResponse({ status: response.status, body: value }))
     const receipt = { intentDigest: intent.digest, status: response.status, requestId: response.requestId, ...identity }
-    if (claim) await journal.complete(claim, receipt)
+    if (!preparatory) await journal.complete(claim, receipt)
     else journal.completePreparation(intent, bytes, identity)
     return { receipt, body: value }
   } catch (error) {
@@ -1143,6 +1143,7 @@ export class ProtectedReleaseLedger {
     await this.#verifyRun()
     await this.#tagSource(false)
     const state = await this.#readState()
+    this.#assertTransitionCapacity(state.sequence)
     const claims = [...state.claims.values()]
     const draft = effectiveDraftClaim(claims.filter(({record}) => record.scope.tag === this.#scope.tag))
     if (claims.some(claim => !claim.receipt) || draft?.record.request.slim !== true || draft.receipt?.id !== releaseId
@@ -1183,7 +1184,8 @@ export class ProtectedReleaseLedger {
     if (op.kind !== 'asset') {
       await this.#verifyRun()
       await this.#tagSource(false)
-      await this.#readState()
+      const state = await this.#readState()
+      this.#assertTransitionCapacity(state.sequence)
     }
     const state = verifiedStates.get(this.#cacheKey)
     if (!state || !['asset', 'tree', 'commit'].includes(op.kind)) ledgerFailure('ledger-slim-route-invalid')
@@ -1196,6 +1198,15 @@ export class ProtectedReleaseLedger {
     const expected = gitTree(tree.map(({path, mode, content}) => ({name:path, mode, oid:gitObject('blob', Buffer.from(content))})))
     if (identity.sha !== expected) ledgerFailure('metadata-disposition-mismatch')
     this.#preparedTree = expected
+  }
+
+  #assertTransitionCapacity(sequence) {
+    if (sequence + 3 > this.#enrollment.capacity) ledgerFailure('ledger-capacity-completion-required')
+  }
+
+  async assertTransitionCapacity() {
+    const {sequence} = await this.inspect({fresh:false})
+    this.#assertTransitionCapacity(sequence)
   }
 
   async inspect({ fresh = true } = {}) {
@@ -1228,7 +1239,7 @@ export class ProtectedReleaseLedger {
     if (checkFence && (await this.#readState(undefined, 'before-reservation', checkFence)).head !== state.head) {
       ledgerFailure('ledger-write-fence-head-drift')
     }
-    if (state.sequence + 3 > this.#enrollment.capacity) ledgerFailure('ledger-capacity-completion-required')
+    this.#assertTransitionCapacity(state.sequence)
     // The verified reservation survives an uncertain claim append, even when that append never becomes visible.
     const reservation = await this.#append(state, { type: 'reservation', scope: this.#scope, workflow: this.#workflow,
       invocationId: this.#invocationId, operationKey: key, request: intent }, intent)
