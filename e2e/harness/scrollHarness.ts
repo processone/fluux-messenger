@@ -178,8 +178,8 @@ export async function captureTargetHighlight(
 // ── Shared setup ─────────────────────────────────────────────────────────────
 
 /** Load demo, wait for demo to be fully ready (sidebar + stores populated). */
-export async function loadDemo(page: Page): Promise<void> {
-  await bootDemo(page, DEMO_URL)
+export async function loadDemo(page: Page, mode?: 'backfill'): Promise<void> {
+  await bootDemo(page, mode ? `${DEMO_URL},mode:${mode}` : DEMO_URL)
   await page.evaluate(() => {
     ;(
       window as Window & {

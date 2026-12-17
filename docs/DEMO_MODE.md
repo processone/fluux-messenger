@@ -154,6 +154,18 @@ Each scene is tagged `variant: 'reel'` (appears in both videos) or `variant: 'fu
 - Sets MAM query state to "history complete" so no loading spinners appear
 - Serves the XEP-0490 MDS PEP node from an in-memory registry, so `client.mds.publishDisplayed/fetchAllDisplayed/retractDisplayed` round-trip in demo mode
 
+### Room stress scenarios
+
+Open `/demo.html?tutorial=false&stress=rooms:1,messages:5000,occupants:97,activate:1,msgStep:0&perf=1`
+to measure a large room. The default `mode:chronological` gives each successive message in
+a room a timestamp one millisecond later. Later rooms have older histories. `msgStep:0`
+delivers the backlog in one task without changing the timestamps.
+
+- Add `,mode:backfill` to the stress parameter to reproduce the original equal-timestamp
+  workload. Rotating senders force repeated sorting. Start small because 5,000 messages
+  can exceed WebKit's memory limit.
+- Use `,mode:live` for timestamps that advance across rooms and exercise sidebar reordering.
+
 ### Simulating cross-device read sync (XEP-0490 MDS)
 
 Seeded and stress-generated messages carry a deterministic XEP-0359 stanza-id
@@ -165,7 +177,7 @@ Example, reproduce the unread divider position after catching up elsewhere:
 
 ```js
 // 1. Seed a deep room backlog (1000 messages, stanza-ids sid-stress-0-0 … sid-stress-0-999)
-await __demoClient.runStressScenario({ kind: 'room-join', rooms: 1, occupants: 5, messagesPerRoom: 1000, mode: 'backfill', msgStepMs: 0 }).done
+await __demoClient.runStressScenario({ kind: 'room-join', rooms: 1, occupants: 5, messagesPerRoom: 1000, msgStepMs: 0 }).done
 
 // 2. Watch marker decisions in the console
 localStorage.setItem('fluux:scroll-debug', '1')

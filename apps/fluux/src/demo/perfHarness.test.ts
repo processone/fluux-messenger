@@ -9,6 +9,11 @@ describe('parseStressParam', () => {
     const s = parseStressParam(new URLSearchParams('stress=rooms:15,messages:150,occupants:80,mode:backfill'))
     expect(s).toEqual({ kind: 'room-join', rooms: 15, messagesPerRoom: 150, occupants: 80, mode: 'backfill' })
   })
+  it('accepts explicit chronological history and live delivery', () => {
+    for (const mode of ['chronological', 'live']) {
+      expect(parseStressParam(new URLSearchParams(`stress=mode:${mode}`))?.mode).toBe(mode)
+    }
+  })
   it('ignores unknown keys and clamps invalid numbers', () => {
     const s = parseStressParam(new URLSearchParams('stress=rooms:abc,foo:bar,messages:10'))
     expect(s).toEqual({ kind: 'room-join', messagesPerRoom: 10 })
