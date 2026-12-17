@@ -16,6 +16,22 @@ const senderTrigger = (dialog: Locator, value: string) => dialog.getByRole('butt
 const removeChipName = (label: string) => t('search.chip.remove', { label })
 const senderChipName = removeChipName(t('search.chip.from', { name: senderNick }))
 
+async function observeScrollEnd(scroller: Locator) {
+  const completion = await scroller.evaluateHandle(element => {
+    const state = { top: null as number | null }
+    element.addEventListener('scrollend', () => { state.top = element.scrollTop }, { once: true })
+    return state
+  })
+  return async (message: string) => {
+    try {
+      await expect.poll(() => completion.evaluate(state => state.top), { message }).not.toBeNull()
+      return (await completion.evaluate(state => state.top))!
+    } finally {
+      await completion.dispose()
+    }
+  }
+}
+
 for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
   test.describe(`search at ${viewport.width}px`, () => {
     test.use({ viewport, locale: 'fr-FR' })
@@ -107,14 +123,16 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await expect(anyoneTrigger).toBeFocused()
       await anyoneTrigger.press('Enter')
       await expect(picker).toHaveValue('')
+      const scroller = list.locator('[role="presentation"]')
+      // A changed scrollTop does not mean ArrowUp's scrollend has been delivered.
+      const keyboardEnd = await observeScrollEnd(scroller)
       await picker.press('ArrowUp')
+      expect(await keyboardEnd('ArrowUp finishes scrolling the sender list')).toBeGreaterThan(0)
       await expect(picker).toBeFocused()
       const activeId = await picker.getAttribute('aria-activedescendant')
       expect(activeId).toBeTruthy()
       const active = page.locator(`[id="${activeId}"]`)
       await expect(active).toBeVisible()
-      const scroller = list.locator('[role="presentation"]')
-      await expect.poll(() => scroller.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
       const shortcutIds = await Promise.all([panel.anyone, panel.me].map(name =>
         list.getByRole('option', { name, exact: true }).getAttribute('id'),
       ))
@@ -150,14 +168,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       const bottom = await scroller.evaluate(element => element.scrollTop)
       await page.mouse.move(bounds!.x + 20, bounds!.y + 20)
       // WebKit wheel motion continues after the first changed offset; hover must follow its completion.
-      const wheelEnd = await scroller.evaluateHandle(element => ({
-        done: new Promise<number>(resolve => {
-          element.addEventListener('scrollend', () => resolve(element.scrollTop), { once: true })
-        }),
-      }))
+      const wheelEnd = await observeScrollEnd(scroller)
       await page.mouse.wheel(0, -37)
-      const manualScroll = await wheelEnd.evaluate(({ done }) => done)
-      await wheelEnd.dispose()
+      const manualScroll = await wheelEnd('Wheel finishes scrolling the sender list')
       expect(manualScroll).toBeLessThan(bottom)
       await page.mouse.move(bounds!.x + 24, bounds!.y + 3)
       expect(await scroller.evaluate(element => element.scrollTop)).toBe(manualScroll)
