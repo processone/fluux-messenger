@@ -1,3 +1,4 @@
+import { MAM_CACHE_LOAD_LIMIT } from '../utils/mamCatchUpUtils'
 import { saveDateLookupPage } from './shared/dateLookupCache'
 import { badgeMessageKey } from '../diagnostics/badgeIdentity'
 import { handoffMessageUpdate, messageUpdateFields } from './shared/messageUpdateHandoff'
@@ -694,6 +695,17 @@ const EMPTY_SIDEBAR_JIDS: string[] = []
 // Monotonic token so a slow cache read from a superseded activateRoom call
 // can't overwrite a newer activation when it finally resolves
 let activationToken = 0
+
+// Hand the latest slice to the synchronous active-room subscriber only. A
+// pointer-centred load may have replaced the resident window in the meantime.
+// Key by operation, never by JID: even an empty slice belongs to just one open.
+const activationSlices = new WeakMap<NonNullable<RoomState['pendingActivation']>, RoomMessage[]>()
+
+export function latestRoomActivationSlice(roomJid: string): RoomMessage[] | undefined {
+  const activation = roomStore.getState().pendingActivation
+  return activation?.roomJid === roomJid ? activationSlices.get(activation) : undefined
+}
+
 const roomOpenStageEvent = (event: RoomOpenStageDiagnostic) => event
 
 // Selector memoization caches.
@@ -3202,9 +3214,11 @@ export const roomStore = createStore<RoomState>()(
     if (roomJid) {
       // Signal the hydration window so the UI can hold a neutral surface
       // instead of flashing the empty state while the cache read is in flight.
-      set({ activationPending: true, pendingActivation: { roomJid } })
+      const activation = { roomJid }
+      const isCurrent = captureRoomCacheRead(roomJid)
+      set({ activationPending: true, pendingActivation: activation })
       report?.('cache-start')
-      await get().loadMessagesFromCache(roomJid, { limit: 100 })
+      const latest = await get().loadMessagesFromCache(roomJid, { limit: MAM_CACHE_LOAD_LIMIT })
       report?.('cache-end')
       // A newer activation started while the cache read was in flight: it owns
       // the pending flag now, so bail without clearing it.
@@ -3269,6 +3283,7 @@ export const roomStore = createStore<RoomState>()(
           foldOnce('around slice')
         }
       }
+      if (isCurrent()) activationSlices.set(activation, latest)
     }
     // Set active and clear pending atomically (same React commit) so the view
     // swaps straight from loading surface to content with no empty-state frame.
