@@ -256,8 +256,8 @@ export interface UseMessageListScrollOptions {
 }
 
 export interface UseMessageListScrollResult {
+  onTypingBandLayout: (visible: boolean) => void
   beginInteractionHold: (rowId: string, control?: HTMLElement) => boolean
-  refreshInteractionHold: () => void
   activateInteractionQuickReaction: (rowId: string, emoji: string) => void
   releaseInteractionHold: (resume: boolean) => void
   setInteractionMenuOpen: (open: boolean) => void
@@ -373,7 +373,7 @@ export function useMessageListScroll({
   windowAtLiveEdge,
   isHistoryComplete,
   rowGrowthSignature,
-  hasTypingIndicator = false,
+  hasTypingIndicator,
   typingBandRef,
   lastMessageIsOutgoing = false,
   lastMessageId,
@@ -2564,7 +2564,7 @@ export function useMessageListScroll({
   // re-windows rather than taking a raw scrollTop write. Two safeguards: a live-geometry gate (not
   // the latchable isAtBottomRef) and a same-conversation check. Only the false→true edge re-pins;
   // typing stopping GROWS the scroller back, which the browser clamps scrollTop for on its own.
-  const typingIndicator = ({ sameConversation, hadTypingIndicator }: { sameConversation: boolean; hadTypingIndicator: boolean }) => {
+  const typingIndicator = ({ sameConversation, hadTypingIndicator }: { sameConversation: boolean; hadTypingIndicator: boolean }, hasTypingIndicator: boolean) => {
     if (typingBandRef && positioningControllerRef.current?.hasInteractionHold()) return
     const scroller = scrollerRef.current
     const decision = decideTypingIndicator({
@@ -2641,7 +2641,7 @@ export function useMessageListScroll({
   // `planCommit` returns the ordered events the commit owes (commitPlan.ts, with its rule table in
   // docs/2026-07-23-scroll-positioning-contract.md). The layout effect runs the layout events before
   // paint and keeps the passive ones for the passive effect, which runs after the paint, as before.
-  const facts: CommitFacts = {
+  const getFacts = (hasTypingIndicator: boolean): CommitFacts => ({
     conversationId,
     messageCount,
     firstMessageId,
@@ -2677,9 +2677,9 @@ export function useMessageListScroll({
       reconcileLiveEdge,
       reconcileMessageTargetAfterResize,
     },
-  }
+  })
 
-  const runLayoutEvent = (event: CommitEvent) => {
+  const runLayoutEvent = (event: CommitEvent, current: CommitFacts) => {
     switch (event.kind) {
       case 'enter-conversation': return enterConversation()
       case 'late-synced-read': return lateSyncedRead()
@@ -2689,7 +2689,7 @@ export function useMessageListScroll({
       case 'restore-directional-window': return restoreDirectionalWindow()
       case 'arrival': return arrival()
       case 'row-growth': return rowGrowth()
-      case 'typing-indicator': return typingIndicator(event)
+      case 'typing-indicator': return typingIndicator(event, current.hasTypingIndicator)
       case 'refresh-interaction-hold': return refreshInteractionHold()
     }
   }
@@ -2706,11 +2706,33 @@ export function useMessageListScroll({
     }
   }
 
+  // Child layout effects run before ours. On a shared commit, cleanup has removed
+  // the listener, so the band only records visibility and the normal plan owns
+  // ordering. On a band-only commit, run just the layout delta before paint.
+  const bandVisible = useRef(false)
+  const commitBand = useRef<((visible: boolean) => void) | null>(null)
+  const onTypingBandLayout = useCallback((visible: boolean) => {
+    bandVisible.current = visible
+    commitBand.current?.(visible)
+  }, [])
+
   useLayoutEffect(() => {
-    const events = planCommit(flow.previousFacts, facts)
-    flow.previousFacts = facts
+    const current = getFacts(hasTypingIndicator ?? bandVisible.current)
+    const events = planCommit(flow.previousFacts, current)
+    flow.previousFacts = current
     flow.passiveEvents = passiveEvents(events)
-    for (const event of layoutEvents(events)) runLayoutEvent(event)
+    for (const event of layoutEvents(events)) runLayoutEvent(event, current)
+    commitBand.current = visible => {
+      const previous = flow.previousFacts
+      if (!previous) return
+      // Changing names can wrap the pill without changing visibility. Keep a
+      // pressed action and its captured tail clear on the first painted frame.
+      if (previous.hasTypingIndicator === visible) return refreshInteractionHold()
+      const next = { ...previous, hasTypingIndicator: visible }
+      flow.previousFacts = next
+      for (const event of layoutEvents(planCommit(previous, next))) runLayoutEvent(event, next)
+    }
+    return () => { commitBand.current = null }
   })
 
   useEffect(() => {
@@ -2724,8 +2746,8 @@ export function useMessageListScroll({
   // ==========================================================================
 
   return {
+    onTypingBandLayout,
     beginInteractionHold,
-    refreshInteractionHold,
     activateInteractionQuickReaction,
     releaseInteractionHold,
     setInteractionMenuOpen,
