@@ -1372,6 +1372,13 @@ html, body {
   padding-top: calc(2 * var(--fluux-hinge-margin, 0px));
 }
 
+/* Android's native navigation inset and the WebView safe area describe one edge.
+   The account footer only needs the fallback when the viewport reaches that edge. */
+[data-conversation-tail] .composer-form,
+:root:not([data-keyboard-docked="true"]) .sidebar-account-footer {
+  --bottom-safe-area: max(env(safe-area-inset-bottom, 0px), var(--android-navigation-inset-bottom, 0px));
+}
+
 /* Utility: extend padding-bottom by the iOS/Android safe-area inset. */
 /* Use on bottom-aligned bars (composer, action bars) so their background */
 /* extends into the home-indicator zone while content stays above it. */
@@ -1392,11 +1399,11 @@ html, body {
 
 @supports (padding-bottom: env(safe-area-inset-bottom)) {
   .pb-safe {
-    padding-bottom: calc(1rem + var(--composer-safe-area-bottom, env(safe-area-inset-bottom)));
+    padding-bottom: calc(1rem + var(--bottom-safe-area, env(safe-area-inset-bottom)));
   }
 
   .pb-safe-2 {
-    padding-bottom: calc(0.5rem + var(--composer-safe-area-bottom, env(safe-area-inset-bottom)));
+    padding-bottom: calc(0.5rem + var(--bottom-safe-area, env(safe-area-inset-bottom)));
   }
 
   .pb-safe-3 {
@@ -1684,16 +1691,11 @@ html, body {
 }
 :root[data-compact-landscape] .composer-form.pb-safe,
 :root[data-compact-landscape] .composer-form.pb-safe-2 {
-  padding-bottom: max(0.5rem, var(--composer-safe-area-bottom, env(safe-area-inset-bottom, 0px)));
+  padding-bottom: max(0.5rem, var(--bottom-safe-area, env(safe-area-inset-bottom, 0px)));
 }
 :root[data-compact-landscape][data-keyboard-docked="true"] [data-conversation-tail] .composer-form.pb-safe,
 :root[data-compact-landscape][data-keyboard-docked="true"] [data-conversation-tail] .composer-form.pb-safe-2 {
   padding-bottom: 0.5rem;
-}
-
-/* Android's native navigation inset and WebView's safe area describe the same edge. */
-[data-conversation-tail] .composer-form {
-  --composer-safe-area-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-navigation-inset-bottom, 0px));
 }
 
 /* The native keyboard covers the gesture edge even when the safe-area value stays non-zero.
@@ -1718,10 +1720,10 @@ html, body {
     }
     @supports (padding-bottom: env(safe-area-inset-bottom)) {
       .composer-form.pb-safe {
-        padding-bottom: calc(0.5rem + var(--composer-safe-area-bottom, env(safe-area-inset-bottom)));
+        padding-bottom: calc(0.5rem + var(--bottom-safe-area, env(safe-area-inset-bottom)));
       }
       .composer-form.pb-safe-2 {
-        padding-bottom: calc(0.25rem + var(--composer-safe-area-bottom, env(safe-area-inset-bottom)));
+        padding-bottom: calc(0.25rem + var(--bottom-safe-area, env(safe-area-inset-bottom)));
       }
     }
     [data-keyboard-docked="true"] [data-conversation-tail] .composer-form.pb-safe {

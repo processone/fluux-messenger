@@ -210,6 +210,11 @@ This covers WebViews that expose zero without counting the navigation area twice
 the WebView already reports it. The docked-keyboard override still omits that area;
 focus alone does not identify whether the keyboard is visible.
 
+The sidebar account footer also uses the larger value when the keyboard is closed,
+keeping the account button above the navigation area without widening the gap twice.
+When the keyboard is docked, the footer keeps its ordinary WebView spacing. The icon
+rail and other sidebar surfaces do not use the native fallback.
+
 ## Proxy, generated configuration and limitations
 
 The proxy supports STARTTLS, direct TLS and SRV discovery using Android's active

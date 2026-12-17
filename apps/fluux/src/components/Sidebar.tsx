@@ -472,7 +472,7 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
         </div>
 
         {/* User panel: one account row; the menu holds presence, status, profile and the general items */}
-        <div className="px-2 pt-2 pb-safe-2 bg-fluux-sidebar border-t border-fluux-bg">
+        <div className="sidebar-account-footer px-2 pt-2 pb-safe-2 bg-fluux-sidebar border-t border-fluux-bg">
           <AccountMenu
             zoneRef={accountRef}
             onOpenProfile={() => navigateToSettings('profile')}
