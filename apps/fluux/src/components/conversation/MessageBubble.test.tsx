@@ -14,7 +14,7 @@ import { createPluginStorage, InMemoryStorageBackend } from '@fluux/sdk'
 import { TrustRecordStore } from '@fluux/openpgp-plugin'
 import { setOpenPGPTrustView } from '@/e2ee/openpgpTrustView'
 import type { DensityMode } from '@/stores/settingsStore'
-import { useRef, type ReactNode } from 'react'
+import { Profiler, useRef, type ReactNode } from 'react'
 import { MessageToolbar, type MessageToolbarProps } from './MessageToolbar'
 import { MessageInteractionContext, useMessageInteractionHold } from './useMessageInteractionHold'
 
@@ -466,6 +466,23 @@ describe('MessageBubble', () => {
       formatTime.mockClear()
       rerender(<MessageBubble {...props} />)
       expect(formatTime).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      { isHovered: false, isSelected: false, expected: 0 },
+      { isHovered: true, isSelected: false, expected: 1 },
+      { isHovered: false, isSelected: true, expected: 1 },
+    ])('mounts only active toolbars in the first commit ($isHovered, $isSelected)', ({ isHovered, isSelected, expected }) => {
+      const props = createDefaultProps({ isHovered, isSelected, showToolbarForSelection: isSelected })
+      const counts: number[] = []
+      const view = render(
+        <Profiler id="bubble" onRender={() => counts.push(document.querySelectorAll('[data-message-toolbar]').length)}>
+          <MessageBubble {...props} />
+        </Profiler>
+      )
+      expect(counts[0]).toBe(expected)
+      // Idle controls must still become reachable without any pointer event.
+      expect(view.container.querySelector('[data-message-toolbar] button')).toBeInTheDocument()
     })
 
     it('keeps visual hover independent of the toolbar intent state', () => {
