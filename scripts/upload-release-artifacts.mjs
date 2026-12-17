@@ -107,31 +107,8 @@ async function selectStagedArtifacts(root, output, archives, env, source, unzip)
   }
   const selected = []
   for (const { name, producer, attempt, id, digest: expectedDigest, size } of archives) {
-    const folder = join(root, name)
-    directory(folder)
-    const members = readdirSync(folder)
-    if (members.length !== 1) throw new Error(`Bound producer ZIP missing or unexpected: ${id}`)
-    const zip = join(folder, members[0])
-    if (regular(zip).size !== size) throw new Error(`Bound producer ZIP size mismatch: ${id}`)
-    const hash = createHash('sha256')
-    for await (const chunk of createReadStream(zip)) hash.update(chunk)
-    if (`sha256:${hash.digest('hex')}` !== expectedDigest) throw new Error(`Bound producer ZIP digest mismatch: ${id}`)
-
     const expected = ['manifest.json', ...releaseAssets(producer, env.RELEASE_TAG, env.GITHUB_REPOSITORY).map(file => `files/${file.name}`)]
-    const entries = unzip(['-Z1', zip], { encoding: 'utf8', timeout: 60_000, maxBuffer: 65_536 })
-      .replace(/\r?\n$/, '').split(/\r?\n/)
-    const files = entries.filter(entry => entry !== 'files/')
-    if (entries.length - files.length > 1 || files.sort().join('\n') !== expected.slice().sort().join('\n')) {
-      throw new Error(`Bound producer ZIP members unexpected: ${id}`)
-    }
-    const destination = join(output, name)
-    mkdirSync(join(destination, 'files'), { recursive: true })
-    // Stream only expected members to files we opened, never to paths or links selected by the ZIP.
-    for (const member of expected) {
-      const fd = openSync(join(destination, member), 'wx')
-      try { unzip(['-p', zip, member], { stdio: ['ignore', fd, 'inherit'], timeout: 120_000 }) }
-      finally { closeSync(fd) }
-    }
+    const destination = await extractBoundArchive(root, output, {name, id, digest:expectedDigest, size}, expected, unzip)
     const artifact = readStagedArtifact(destination, env, source)
     if (artifact.manifest.producer !== producer || artifact.manifest.runAttempt !== attempt) {
       throw new Error('Artifact manifest does not match the bound producer execution')
@@ -139,6 +116,36 @@ async function selectStagedArtifacts(root, output, archives, env, source, unzip)
     selected.push(artifact)
   }
   return selected
+}
+
+export async function extractBoundArchive(root, output, {name, id, digest:expectedDigest, size}, expected,
+  unzip = (args, options) => execFileSync('unzip', args, options)) {
+  const folder = join(root, name)
+  directory(folder)
+  const members = readdirSync(folder)
+  if (members.length !== 1) throw new Error(`Bound producer ZIP missing or unexpected: ${id}`)
+  const zip = join(folder, members[0])
+  if (regular(zip).size !== size) throw new Error(`Bound producer ZIP size mismatch: ${id}`)
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(zip)) hash.update(chunk)
+  if (`sha256:${hash.digest('hex')}` !== expectedDigest) throw new Error(`Bound producer ZIP digest mismatch: ${id}`)
+
+  const entries = unzip(['-Z1', zip], { encoding: 'utf8', timeout: 60_000, maxBuffer: 65_536 })
+    .replace(/\r?\n$/, '').split(/\r?\n/)
+  const files = expected.some(member => member.startsWith('files/')) ? entries.filter(entry => entry !== 'files/') : entries
+  if (entries.length - files.length > 1 || files.sort().join('\n') !== expected.slice().sort().join('\n')) {
+    throw new Error(`Bound producer ZIP members unexpected: ${id}`)
+  }
+  const destination = join(output, name)
+  mkdirSync(destination)
+  if (expected.some(member => member.startsWith('files/'))) mkdirSync(join(destination, 'files'))
+  // Stream only expected members to files we opened, never to paths or links selected by the ZIP.
+  for (const member of expected) {
+    const fd = openSync(join(destination, member), 'wx')
+    try { unzip(['-p', zip, member], { stdio: ['ignore', fd, 'inherit'], timeout: 120_000 }) }
+    finally { closeSync(fd) }
+  }
+  return destination
 }
 
 async function assertReusableRelease(reader, selected) {

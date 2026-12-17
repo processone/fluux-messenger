@@ -37,7 +37,7 @@ export function assertTaggedReleaseNotes(release, notes, tag, repository) {
   fail('Owned release content changed')
 }
 
-export function productionClient(producer, env = process.env, source = checkedReleaseSource(env), enrollment = reviewedEnrollment, retainedBeta1Fence) {
+export function productionClient(producer, env = process.env, source = checkedReleaseSource(env), enrollment = reviewedEnrollment, retainedBeta1Fence, writeFence) {
   const repository = workflowRepository(env.GITHUB_REPOSITORY)
   const tag = env.RELEASE_TAG
   releaseIdentity(tag)
@@ -52,7 +52,7 @@ export function productionClient(producer, env = process.env, source = checkedRe
   const scope = { repositoryId: enrollment.repositoryId, tag, source, runId: env.GITHUB_RUN_ID,
     runAttempt: Number(env.GITHUB_RUN_ATTEMPT), producer }
   const workflow = { ref: env.GITHUB_WORKFLOW_REF, sha: env.GITHUB_WORKFLOW_SHA, job: env.GITHUB_JOB }
-  const journal = new ProtectedReleaseLedger({ enrollment, scope, workflow, token: env.GITHUB_TOKEN, retainedBeta1Fence,
+  const journal = new ProtectedReleaseLedger({ enrollment, scope, workflow, token: env.GITHUB_TOKEN, retainedBeta1Fence, writeFence,
     replaceDeletedDraft: producer === 'creator' && env.REPLACE_DELETED_BETA_DRAFT === 'true' })
   return githubClient(env.GITHUB_TOKEN, repository, { journal, scope })
 }

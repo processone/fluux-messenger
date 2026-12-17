@@ -1,0 +1,84 @@
+{
+  "originalRun": "50100589781",
+  "workflowId": 227129364,
+  "source": "1690a7ea1b38a08af133e4a83ad338fc01fdd631",
+  "tagObject": "c6d9e4d8e22603e91279ea67fdc9078eb420b3c8",
+  "draftId": 486673056,
+  "ledgerHead": "e35aac49c39aa384d443cd8566538cb653ffc2e9",
+  "ledgerSequence": 241,
+  "metadataHead": "99126c35b8cef8c957cabee8a0fcbeb0e89911e0",
+  "stableId": 463729693,
+  "uploads": {
+    "fluux-messenger-0.19.1-source.tar.gz": 896793319,
+    "Fluux.Messenger_0.19.1_aarch64.dmg": 896794526,
+    "Fluux.Messenger_0.19.1_aarch64.app.tar.gz": 896795553
+  },
+  "unsigned": {
+    "id": 17139682989,
+    "sha256": "c03ec31fab150e4a5473d186d9f12c77edc8286a496fdf9d9054dfe5cc630f7a",
+    "size": 20458797,
+    "apkSha256": "d0066d4b1fe8389f9c5ebd5090914fb1c5319d54a5194b6561ac6c0e4ebaa40a"
+  },
+  "archives": {
+    "creator": {
+      "jobId": 154470839983,
+      "id": 17136629462,
+      "sha256": "a61fa0d203b9a4a7fabe86d9b555993abe8c423906a0daaa24c2e9d53e7ceda5",
+      "size": 60363422
+    },
+    "macos-aarch64": {
+      "jobId": 154472852142,
+      "id": 17140318214,
+      "sha256": "02f5226172c31a11b2fd97c0d37d2d1ff7fbbf6fc54637c91556c2a4cb431ab6",
+      "size": 30642940
+    },
+    "macos-x86_64": {
+      "jobId": 154472852214,
+      "id": 17140940587,
+      "sha256": "00e20727bc1164e608de95ae8898c60ce2eeae8ec8a5578540cd33e3de3451dd",
+      "size": 32371452
+    },
+    "windows": {
+      "jobId": 154472852233,
+      "id": 17139906197,
+      "sha256": "93f8607fe72da9867b80063b0ad064c02f8e5423a81ca77ce16b84a738bbe75c",
+      "size": 27962211
+    },
+    "linux-aarch64": {
+      "jobId": 154472852160,
+      "id": 17137134378,
+      "sha256": "b740ebd873acb2af8111e6057fdc71972301d10e32dc59a7ff50e3583f6e080a",
+      "size": 38180525
+    },
+    "linux-x86_64": {
+      "jobId": 154472852363,
+      "id": 17140141276,
+      "sha256": "7ca9591ad8d82c3b1a01a359677eda93f834515b4dccc85943dfc125a849a82b",
+      "size": 39341785
+    },
+    "rpm-aarch64": {
+      "jobId": 154472852222,
+      "id": 17139438582,
+      "sha256": "14dca9156c51eb820f13efb8ea93f6f2ca4e130652460f6c12f5e69c3f0679ba",
+      "size": 14536641
+    },
+    "rpm-x86_64": {
+      "jobId": 154472852381,
+      "id": 17138916739,
+      "sha256": "5a7781cc4ff7ccee63e784da294901c96ba31371e5c0ff6a3872e1ffbfb89748",
+      "size": 14825198
+    },
+    "web": {
+      "jobId": 154472852330,
+      "id": 17139090683,
+      "sha256": "b89b6b9f7aa53a18064d01c6dffc97db0663778c72e498bef182d8904fe4a089",
+      "size": 6762131
+    },
+    "android-arm64": {
+      "jobId": 154479693062,
+      "id": 17138476985,
+      "sha256": "28d43a35048c71cb61ebcf995315f07bbfcc21364043acafb296263f215a6d75",
+      "size": 20471301
+    }
+  }
+}
