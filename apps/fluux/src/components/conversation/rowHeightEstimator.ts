@@ -2,6 +2,7 @@ import type { RenderItem } from './messageListItems'
 import { predictMessageTextHeight, type FontSpec } from '@/utils/messageHeight/predictMessageTextHeight'
 import { classifyMessageBody } from '@/utils/messageHeight/classifyMessageBody'
 import { MAX_COLLAPSED_HEIGHT } from './collapsedContentHeight'
+import { LARGE_EMOJI_SCALE, showsLargeEmoji, type EmojiMessage } from './largeEmoji'
 
 export interface RowChrome {
   header: number          // sender header block (avatar row + nick + timestamp) above the text
@@ -55,9 +56,8 @@ export function predictBodyTextHeight(
  * sampled chrome constants. The virtualizer measures the real row on mount, so this only needs to
  * be close enough to stop the estimate-snap.
  */
-export function estimateRowHeight<T extends {
-  id: string; body: string; reactions?: Record<string, string[]>
-  attachment?: unknown; linkPreview?: unknown; poll?: unknown; isRetracted?: boolean
+export function estimateRowHeight<T extends EmojiMessage & {
+  id: string; reactions?: Record<string, string[]>
 }>(item: RenderItem<T>, ctx: RowEstimatorContext): number {
   if (item.kind === 'date') return ctx.chrome.date
   if (item.kind === 'header') return ctx.chrome.loadEarlierHeader
@@ -77,6 +77,8 @@ export function estimateRowHeight<T extends {
     contentPx = reservedCodeHeight(m.body, ctx.lineBoxPx)
   } else if (cls === 'empty') {
     contentPx = ctx.lineBoxPx
+  } else if (showsLargeEmoji(m)) {
+    contentPx = Math.floor(ctx.fontSpec.lineHeightPx * LARGE_EMOJI_SCALE)
   } else {
     contentPx = predictBodyTextHeight(m.body, ctx)
   }

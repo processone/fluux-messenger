@@ -1,10 +1,10 @@
 import { memo, type ReactNode } from 'react'
-import emojiRegex from 'emoji-regex'
 import { useTranslation } from 'react-i18next'
 import { renderStyledMessage } from '@/utils/messageStyles'
 import { auroraSenderColor } from '@/utils/senderColor'
 import type { MentionReference } from '@fluux/sdk'
 import type { WrapIdentity } from '@/stores/wrappedCodeBlocksStore'
+import { LARGE_EMOJI_SCALE } from './largeEmoji'
 
 // Check if message is a /me action message
 function isActionMessage(body: string | undefined): boolean {
@@ -15,10 +15,6 @@ function isActionMessage(body: string | undefined): boolean {
 function getActionText(body: string): string {
   return body.slice(4) // Remove "/me "
 }
-
-// Use the Unicode sequence data without requiring RegExp's v flag in older WebViews.
-const singleEmojiPattern = new RegExp(`^(?:${emojiRegex().source})$`)
-const loneTextOrComponent = /^(?:\P{Emoji_Presentation}|\p{Emoji_Component})$/u
 
 export interface MessageBodyProps {
   /** Message body text (already processed by SDK - OOB URLs stripped) */
@@ -35,8 +31,7 @@ export interface MessageBodyProps {
   moderatedBy?: string
   /** Reason provided for the moderation */
   moderationReason?: string
-  /** Whether this body is accompanied by message content such as an attachment */
-  hasOtherContent?: boolean
+  largeEmoji?: boolean
   /** Whether to disable text styling (code blocks, links, etc.) */
   noStyling?: boolean
   /** Sender display name (for /me actions) */
@@ -81,7 +76,7 @@ export const MessageBody = memo(function MessageBody({
   isModerated,
   moderatedBy,
   moderationReason,
-  hasOtherContent,
+  largeEmoji,
   noStyling,
   senderName,
   senderColor,
@@ -142,12 +137,10 @@ export const MessageBody = memo(function MessageBody({
     )
   }
 
-  const text = body.trim()
-  const largeEmoji = !hasOtherContent && !loneTextOrComponent.test(text) && singleEmojiPattern.test(text)
   const content = wrap(noStyling ? body : renderStyledMessage(body, mentions, nickname, knownNicks, isDarkMode, mentionColor, wrapIdentity))
   return (
     <div dir="auto" data-msg-text className="text-fluux-text break-words whitespace-pre-wrap leading-[1.375]">
-      {largeEmoji ? <span data-msg-large-emoji className="text-[2em]">{content}</span> : content}
+      {largeEmoji ? <span data-msg-large-emoji style={{ fontSize: `${LARGE_EMOJI_SCALE}em` }}>{content}</span> : content}
       {isEdited && <EditedIndicator originalBody={originalBody} />}
     </div>
   )
