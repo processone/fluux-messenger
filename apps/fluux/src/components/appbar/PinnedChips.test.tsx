@@ -258,7 +258,7 @@ describe('PinnedChips', () => {
       three()
       chatStore.setState({ activeConversationId: cara.jid })
       render(<PinnedChips availableWidth={widthForTwo()} onOpen={open} />)
-      expect(document.querySelector('[data-pin-more]')?.className).toContain('bg-fluux-hover')
+      expect(document.querySelector('[data-pin-more]')).toHaveClass('app-bar-pin-current')
     })
 
     it('folds everything into +N when no chip fits', () => {
@@ -564,7 +564,7 @@ describe('PinnedChips', () => {
       act(() => roomStore.getState().updateRoom(team.jid, { mentionsCount: 1 }))
       expect(more.querySelector('[data-pin-more-dot]')).not.toBeNull()
       act(() => chatStore.setState({ activeConversationId: bob.jid }))
-      expect(more.className.split(' ')).toContain('bg-fluux-hover')
+      expect(more).toHaveClass('app-bar-pin-current')
     })
   })
 
@@ -588,7 +588,7 @@ describe('PinnedChips', () => {
     const openRoom = (jid: string | null) => () => roomStore.setState({ activeRoomJid: jid })
     const more = () => document.querySelector('[data-pin-more]') as HTMLElement
     const dot = () => more().querySelector('[data-pin-more-dot]')
-    const lit = () => more().className.split(' ').includes('bg-fluux-hover')
+    const lit = () => more().classList.contains('app-bar-pin-current')
 
     beforeEach(() => {
       commits = 0
