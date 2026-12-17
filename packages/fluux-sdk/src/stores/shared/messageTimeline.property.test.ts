@@ -19,6 +19,7 @@ import { describe, expect, it } from 'vitest'
 import fc from 'fast-check'
 import {
   appendLive,
+  findResidentsSharingIdentity,
   mergeArchive,
   loadOlderSlice,
   loadNewerSlice,
@@ -362,6 +363,37 @@ describe('archive merge laws', () => {
 })
 
 describe('appendLive', () => {
+  it('matches a fresh identity scan after each room arrival, eviction and backfill', () => {
+    fc.assert(
+      fc.property(
+        fc.array(messageArbFor('room'), { minLength: 4, maxLength: 20 }),
+        fc.integer({ min: 1, max: 4 }),
+        fc.subarray(IDS),
+        (arrivals, windowSize, hidden) => {
+          const config = { ...configFor('room', windowSize), isHidden: (m: TestMessage) => hidden.some(id => id === m.id) }
+          let resident: TestMessage[] = []
+          for (const incoming of arrivals) {
+            const before = resident
+            const result = appendLive(before, incoming, true, config)
+            if (result.kind === 'appended' || result.kind === 'duplicate-backfilled') resident = result.messages
+            // Probe both retained and removed keys, including archive and origin aliases alone.
+            for (const message of [...before, incoming]) {
+              const client = { id: message.id, from: message.from, timestamp: message.timestamp }
+              const probes: TestMessage[] = [client]
+              if (message.stanzaId) probes.push({ ...client, id: 'probe', stanzaId: message.stanzaId })
+              if (message.originId) probes.push({ ...client, id: 'probe', originId: message.originId })
+              for (const probe of probes) {
+                const expected = resident.filter(row => config.sameMessage(row, probe))
+                expect(findResidentsSharingIdentity(resident, probe, getKeys)).toEqual(expected)
+              }
+            }
+          }
+        },
+      ),
+      { numRuns: 200 },
+    )
+  })
+
   it('never appends away from the live edge', () => {
     fc.assert(
       fc.property(scenarioArb, ({ kind, windowSize, residents, incoming }) => {
