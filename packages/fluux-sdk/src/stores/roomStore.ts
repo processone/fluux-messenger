@@ -96,6 +96,7 @@ import { createCacheLoaders, type CacheLoaderAdapter } from './shared/cacheLoade
 import { lastMessageTimestamp, clearCoverageEntry, clearGapAnchor } from './shared/keyedMapEdits'
 import { sortMessagesByTimestamp } from './shared/messageArrayUtils'
 import { noteSavedCopyChanged } from './savedStore'
+import { isDiagnosticObserved, publishDiagnostic, type RoomOpenStageDiagnostic } from '../diagnostics/channel'
 import { timedActivation } from '../utils/measure'
 
 /**
@@ -693,6 +694,7 @@ const EMPTY_SIDEBAR_JIDS: string[] = []
 // Monotonic token so a slow cache read from a superseded activateRoom call
 // can't overwrite a newer activation when it finally resolves
 let activationToken = 0
+const roomOpenStageEvent = (event: RoomOpenStageDiagnostic) => event
 
 // Selector memoization caches.
 // Store selectors (joinedRooms, allRooms, etc.) are called on every Zustand subscription check.
@@ -3190,12 +3192,20 @@ export const roomStore = createStore<RoomState>()(
 
   activateRoom: timedActivation('roomOpen:room', async (roomJid) => {
     const token = ++activationToken
+    const report = isDiagnosticObserved('room-open-stage')
+      ? (stage: RoomOpenStageDiagnostic['stage']) => publishDiagnostic('room-open-stage', roomOpenStageEvent, {
+          kind: 'room-open-stage', activation: token, stage,
+        })
+      : undefined
     set({ activationTarget: roomJid })
+    report?.(roomJid ? 'start' : 'cancel')
     if (roomJid) {
       // Signal the hydration window so the UI can hold a neutral surface
       // instead of flashing the empty state while the cache read is in flight.
       set({ activationPending: true, pendingActivation: { roomJid } })
+      report?.('cache-start')
       await get().loadMessagesFromCache(roomJid, { limit: 100 })
+      report?.('cache-end')
       // A newer activation started while the cache read was in flight: it owns
       // the pending flag now, so bail without clearing it.
       if (token !== activationToken) return
@@ -3250,7 +3260,9 @@ export const roomStore = createStore<RoomState>()(
       if (pointerRow) {
         const loaded = get().messages.get(roomJid) ?? []
         if (findMessageRowIndex(loaded, pointerRow) === -1) {
+          report?.('cache-start')
           await get().loadMessagesAroundFromCache(roomJid, pointerRow)
+          report?.('cache-end')
           if (token !== activationToken) return
           // Retry against the post-load slice: it may now contain both the
           // local pointer and remote marker needed for archive-index ordering.
@@ -3261,6 +3273,7 @@ export const roomStore = createStore<RoomState>()(
     // Set active and clear pending atomically (same React commit) so the view
     // swaps straight from loading surface to content with no empty-state frame.
     get().setActiveRoom(roomJid)
+    if (roomJid && token === activationToken) report?.('activate')
     set({ activationPending: false, pendingActivation: null })
   }),
 

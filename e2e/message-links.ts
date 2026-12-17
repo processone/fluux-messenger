@@ -56,6 +56,56 @@ test('copy a room message link and jump to it from another chat', async ({ page 
   expect(page.context().pages()).toHaveLength(1)
 })
 
+test('a room link stays clickable when the preview loads during a press', async ({ page }) => {
+  await bootDemo(page, `/demo.html?tutorial=false#/rooms/${encodeURIComponent(ROOM)}`)
+  const targetId = 'demo-room-whisper-pub'
+  const peer = 'emma@fluux.chat'
+  type Scope = Window & { __demoClient: DemoClient; __roomStore: typeof roomStore; releasePreview: () => void }
+  const target = await page.evaluate(async ({ room, targetId }) => {
+    const scope = window as unknown as Scope
+    scope.__demoClient.stopAnimation()
+    await scope.__roomStore.getState().activateRoom(room)
+    const row = scope.__roomStore.getState().messages.get(room)!.find(message => message.id === targetId)!
+    return { body: row.body, link: `xmpp:${room}?join;msg=${encodeURIComponent(row.stanzaId!)}` }
+  }, { room: ROOM, targetId })
+  await activateChat(page, peer)
+  await page.evaluate(({ peer, link, room }) => {
+    const scope = window as unknown as Scope
+    // A background cache reload can repopulate the inactive room. Exercise the
+    // async lookup even when it finished after the switch.
+    const messages = new Map(scope.__roomStore.getState().messages)
+    messages.delete(room)
+    scope.__roomStore.setState({ messages })
+    const client = scope.__demoClient
+    const read = client.messages.readRoomMessagePreview.bind(client.messages)
+    const gate = new Promise<void>(resolve => { scope.releasePreview = resolve })
+    client.messages.readRoomMessagePreview = async (...args) => {
+      const result = await read(...args)
+      await gate
+      return result
+    }
+    client.emitSDK('chat:message', { message: {
+      type: 'chat', id: 'pending-room-link', conversationId: peer, from: peer, body: link,
+      stanzaId: undefined, originId: undefined, timestamp: new Date(), isOutgoing: false,
+    }, isLiveArrival: true })
+  }, { peer, link: target.link, room: ROOM })
+  const row = page.locator('[data-message-id="pending-room-link"][data-message-body]')
+  const link = row.getByRole('link', { name: target.link, exact: true })
+  const preview = row.locator('[data-room-message-preview]')
+  await expect(preview).toContainText('Open message in room')
+  await stableFrames(page, 'pending-room-link')
+  await link.hover()
+  await page.mouse.down()
+  await page.evaluate(() => (window as unknown as Scope).releasePreview())
+  await expect(preview).toContainText(target.body)
+  await stableFrames(page, 'pending-room-link')
+  // Navigation still belongs to the native click, never to pointerdown.
+  await expect(page).toHaveURL(new RegExp(`/messages/${encodeURIComponent(peer)}$`))
+  await page.mouse.up()
+  await expect(page).toHaveURL(new RegExp(`/rooms/${encodeURIComponent(ROOM)}$`))
+  await expect(page.locator(`[data-message-id="${targetId}"].message-highlight`)).toBeInViewport()
+})
+
 // Approved preview piece: the reader builds the quote from its own room copy;
 // an unjoined room discloses only its address and the deliberate Join action.
 test('shared links show member quotes, deleted targets and non-member Join chips', async ({ page }) => {

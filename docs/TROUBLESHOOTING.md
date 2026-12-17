@@ -48,6 +48,22 @@ Desktop builds write these lines without any setting, so a report of slowness ca
 | `[Resources]` | Linux and Windows: at start, every 10 minutes, and beside a slow line (at most one a minute) | Fluux's resident memory (and swapped memory on Linux), the web engine's processes and their resident memory, total and available system memory, swap (Linux) or page file (Windows) size and use |
 | `[SlowStage]` | A store operation took 100 ms or more, or a cache read or conversation or room opening was awaited that long (at most one per 5 s for each) | Stage name and duration. `persist` and `mergeArchive` are time the interface was blocked; `cacheLoad:chat`, `cacheLoad:room`, `roomOpen:chat` and `roomOpen:room` are waiting time, during which it may have stayed responsive |
 
+### Reading a slow cached room switch
+
+Look for `[SlowStage] stage=roomVisible:room`. It covers activation through the first frame with a message bubble in the viewport. It can cross the 100 ms threshold even when the SDK's `roomOpen:room` wait finishes sooner. The two lines overlap and have separate five-second cooldowns.
+
+```text
+[SlowStage] stage=roomVisible:room durationMs=218 slowest=reactCommitWait cacheMs=49 otherActivationMs=3 reactCommitWaitMs=141 visibleFrameWaitMs=25 reactRenderMs=na
+```
+
+- `slowest` names the longest elapsed interval. `otherActivationMs` covers the store work outside the cache loads, including read-position handling.
+- `cacheMs` totals the latest-window load and any second load around the read position, including queueing and publication. Background catch-up reads are excluded.
+- `reactCommitWaitMs` runs from the store releasing cached messages to the first React layout effect with mounted message bubbles. It includes scheduling and commit work. In this example, investigate the list mount first.
+- `visibleFrameWaitMs` runs from that commit to the browser's first positive viewport intersection for a message bubble. This estimates the first visible frame. It cannot tell when the display presented pixels.
+- `reactRenderMs` sums React Profiler render durations for the room timeline during the switch. It overlaps the other intervals. Standard release builds report `na` because React disables profiling.
+
+The sampler skips rooms with no messages at release, drops superseded or backgrounded switches and stops waiting after 15 seconds. The demo enables it with `?slowMoments=1`.
+
 ### Timing chat switching in Fluux Messenger Dev
 
 Fluux Messenger Dev emits a local `[ChatOpenTiming]` record when you open a direct chat from the sidebar, pinned or not, or from a top-bar pin. The `pinned` field distinguishes the two chat states. It does not emit this record in a release build. To compare two chats, open each from the same starting conversation and match the click times to the log entries. The log gives each chat a number for the current app session and never includes names, addresses, message or archive IDs, or message content.
