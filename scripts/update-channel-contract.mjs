@@ -56,7 +56,7 @@ export function requiresAndroidRelease(tag, repository) {
 }
 
 export function allowsUnsignedWindowsInstallers(tag, repository) {
-  return repository === PRODUCTION_RELEASE_REPOSITORY && tag === 'v0.19.1-beta.1'
+  return repository === PRODUCTION_RELEASE_REPOSITORY && (tag === 'v0.19.1-beta.1' || tag === 'v0.19.1-beta.2')
 }
 
 export function assertWindowsInstallerSigning(tag, repository, signing) {

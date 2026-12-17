@@ -381,7 +381,8 @@ test('final uploader rejects failed, missing and unverified Android inputs, then
 })
 
 // The Beta exception is driven by actual creator outputs, not by a general prerelease or operator switch.
-test('Windows releases omit Azure and Authenticode only for production Beta 0.19.1-beta.1', async t => {
+// Intent: the production Windows exception covers exactly Beta 1 and Beta 2; Beta 2 still requires Android.
+test('Windows releases omit Azure and Authenticode only for production 0.19.1 Beta 1 and Beta 2', async t => {
   const workflow = releaseWorkflow()
   const windows = workflow.jobs['build-windows']
   const buildSteps = steps => steps.filter(step => step.uses?.startsWith('tauri-apps/tauri-action@'))
@@ -410,11 +411,13 @@ test('Windows releases omit Azure and Authenticode only for production Beta 0.19
   }
   for (const [tag, repository, allowUnsigned] of [
     ['v0.19.1-beta.1', 'processone/fluux-messenger', true],
-    ['v0.19.1-beta.2', 'processone/fluux-messenger', false],
+    ['v0.19.1-beta.2', 'processone/fluux-messenger', true],
+    ['v0.19.1-beta.3', 'processone/fluux-messenger', false],
     ['v0.20.0-beta.1', 'processone/fluux-messenger', false],
     ['v0.19.1-rc.1', 'processone/fluux-messenger', false],
     ['v0.19.1', 'processone/fluux-messenger', false],
     ['v0.19.1-beta.1', 'disposable-owner/desktop-updater-proof', false],
+    ['v0.19.1-beta.2', 'disposable-owner/desktop-updater-proof', false],
   ]) {
     const label = `${repository} ${tag}`
     await t.test(label, async subtest => {
@@ -424,7 +427,12 @@ test('Windows releases omit Azure and Authenticode only for production Beta 0.19
       const result = await provider.invoke(Buffer.alloc(0), {}, {withTagRules:true, creatorEnv:{...context(provider),
         RELEASE_SOURCE_DIRECTORY:provider.scratch, GITHUB_OUTPUT:output}})
       assert.equal(result.exitCode, 0, result.stderr)
-      assertWindowsPolicy(creatorJobOutputs(workflow, output), allowUnsigned, label)
+      const outputs = creatorJobOutputs(workflow, output)
+      assertWindowsPolicy(outputs, allowUnsigned, label)
+      if (tag === 'v0.19.1-beta.2') {
+        assert.equal(outputs.android_required, 'true')
+        subtest.diagnostic('Android remains required')
+      }
     })
   }
   assertWindowsPolicy({}, false, 'missing output')
@@ -992,12 +1000,13 @@ function pilotWrites(provider) {
   }
 }
 
-// Intent: FLM-1368 approved exactly two previews before a real Stable bridge.
-test('Beta-first pilot advances both signed previews on one protected ledger', async t => {
+// Intent: advance exactly two previews before the Stable bridge, with updater signatures and the approved Windows warning.
+test('Beta-first pilot advances both previews with updater signatures and Windows warnings on one protected ledger', async t => {
   const firstTag = 'v0.19.1-beta.1', secondTag = 'v0.19.1-beta.2'
   const provider = await releaseLedgerProvider(t,{tag:secondTag,latestStableTag:'v0.19.0'})
   const second = await preparedPublisher(t,provider)
-  const publishSecond = () => publishRelease(second.publisher,secondTag,{...second.options,channelsEnabled:true,betaFirstTag:secondTag})
+  const secondOptions = {...second.options, taggedNotes:notes, windowsInstallerSigning:'unsigned', channelsEnabled:true, betaFirstTag:secondTag}
+  const publishSecond = () => publishRelease(second.publisher,secondTag,secondOptions)
   const emptyHead = provider.initializeMetadata()
   const signature = provider.observed.release.assets.findIndex(asset => asset.name.endsWith('.sig'))
   const [missing] = provider.observed.release.assets.splice(signature,1)
@@ -1059,11 +1068,21 @@ test('Beta-first pilot advances both signed previews on one protected ledger', a
   assert.deepEqual(secondMeta.state,{paused:false,beta:secondMeta.feed,watermark:'0.19.1-beta.2',
     packages:{'0.19.65':'0.19.1-beta.1','0.19.66':'0.19.1-beta.2'}})
   assert.equal(secondMeta.feed.version,'0.19.1-beta.2')
+  assert.equal(secondMeta.feed.notes, betaWarning + notes)
+  const windowsAssets = provider.observed.release.assets.map(asset => asset.name).filter(name => name.includes('_Windows_')).sort()
+  assert.deepEqual(windowsAssets, [
+    'Fluux-Messenger_0.19.1-beta.2_Windows_x64-setup.exe',
+    'Fluux-Messenger_0.19.1-beta.2_Windows_x64-setup.exe.sig',
+    'Fluux-Messenger_0.19.1-beta.2_Windows_x64.msi',
+    'Fluux-Messenger_0.19.1-beta.2_Windows_x64.msi.sig',
+  ])
   assert.ok(provider.observed.release.assets.some(asset => asset.name === 'Fluux-Messenger_0.19.1-beta.2_Android_arm64.apk'))
   assert.equal(provider.observed.release.assets.some(asset => asset.name === 'latest.json'),false)
-  assert.deepEqual(pilotWrites(provider),{publications:[firstPublication,prerelease],advances:2})
+  const secondPublication = {...prerelease, body:betaWarning + notes}
+  assert.deepEqual(pilotWrites(provider),{publications:[firstPublication,secondPublication],advances:2})
+  t.diagnostic(`Beta 2 published locally with ${windowsAssets.join(', ')} and the Android APK; release and Beta feed notes: ${secondMeta.feed.notes.trim()}`)
   const completedAttempts = provider.observed.writeAttempts.length
-  await publishRelease(second.publisher,secondTag,{...second.options,resumeMetadata:true})
+  await publishRelease(second.publisher,secondTag,{...secondOptions,resumeMetadata:true})
   assert.equal(provider.observed.writeAttempts.length,completedAttempts)
 
   provider.selectTag('v0.19.1')
@@ -1076,7 +1095,7 @@ test('Beta-first pilot advances both signed previews on one protected ledger', a
   const latest = await stable.publisher('/releases/latest')
   const stableManifest = latest.assets.find(asset => asset.name === 'latest.json')
   assert.deepEqual(JSON.parse((await stable.publisher(stableManifest.url,'GET',undefined,true)).toString()),feed)
-  assert.deepEqual(pilotWrites(provider),{publications:[firstPublication,prerelease,{draft:false,prerelease:false,make_latest:'true'}],advances:3})
+  assert.deepEqual(pilotWrites(provider),{publications:[firstPublication,secondPublication,{draft:false,prerelease:false,make_latest:'true'}],advances:3})
   await assert.rejects(verifyBetaFirstState(second.publisher,'0.19.1-beta.2',state,feed,{}), /closed once a Stable bridge/)
 })
 

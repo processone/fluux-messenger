@@ -34,8 +34,9 @@ each payload, not the loose executable that Tauri restores after bundling. It
 also requires a valid, timestamped NSIS uninstaller: the compiler can continue
 after that signing command fails. A failed check blocks staging.
 
-Only `v0.19.1-beta.1` in the production repository builds both MSI and NSIS
-without the signing overlay, Azure CLI or credentials, or the Authenticode gate.
+Only `v0.19.1-beta.1` and `v0.19.1-beta.2` in the production repository build both
+MSI and NSIS without the signing overlay, Azure CLI or credentials, or the
+Authenticode gate.
 Windows will show an unsigned-publisher warning for these installers. The final
 writer uses the completed Windows build's signing result: it adds the warning
 to the release and Beta update notes for the unsigned build only. A missing
@@ -637,13 +638,16 @@ paths.
    checks. Complete the applicable release suite, the
    [local signed macOS launch check](#local-signed-macos-test-before-tagging),
    the [disposable Android smoke test](#beta-2-apk-qualification-and-readback)
-   on the selected candidate, and verify production signing readiness. Obtain
-   separate approval for the exact tag and Beta feed advance before either trigger.
+   on the selected candidate, and verify production signing readiness for macOS,
+   Android and the Tauri updater. Obtain separate approval for the exact tag and
+   Beta feed advance before either trigger.
 2. **Before the workflow publishes the draft:** Verify all four Tauri signatures
-   against the full Beta 2 version and existing public key. The first Beta's
-   unsigned Windows exception does not carry forward: require trusted,
-   timestamped Authenticode. Verify notarized Mac packages, the production-signed
-   ARM64 APK, and the complete draft and checksums.
+   against the full Beta 2 version and existing public key. Follow the
+   [Windows signing policy](#windows-production-signing) for both MSI and NSIS.
+   If the build uses the Beta 2 exception, the publisher must add the
+   unsigned-publisher warning to the release and Beta update notes. Verify
+   notarized Mac packages, the production-signed ARM64 APK, and the complete
+   draft and checksums.
 3. **After publication:** Verify receipt-matched assets and checksums, including
    the [production APK readback](#beta-2-apk-qualification-and-readback).
    Compare GitHub latest and the Stable manifest to the Stable 0.19.0 baseline,
