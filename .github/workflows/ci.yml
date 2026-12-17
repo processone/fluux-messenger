@@ -80,6 +80,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Check XEP documentation against DOAP
+        run: npm run check:xeps
+
       # The gatekeeper validates itself before it gates anything. Sub-second.
       - name: Test the classifier
         run: scripts/ci-changed-scopes.test.sh

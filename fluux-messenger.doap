@@ -156,6 +156,15 @@
       </xmpp:SupportedXep>
     </implements>
 
+    <!-- XEP-0092: Software Version -->
+    <implements>
+      <xmpp:SupportedXep>
+        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0092.html"/>
+        <xmpp:status>partial</xmpp:status>
+        <xmpp:note>The admin panel queries the server for its software name and version</xmpp:note>
+      </xmpp:SupportedXep>
+    </implements>
+
     <!-- XEP-0115: Entity Capabilities -->
     <implements>
       <xmpp:SupportedXep>
@@ -498,12 +507,30 @@
       </xmpp:SupportedXep>
     </implements>
 
+    <!-- XEP-0426: Character counting in message bodies -->
+    <implements>
+      <xmpp:SupportedXep>
+        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0426.html"/>
+        <xmpp:status>complete</xmpp:status>
+        <xmpp:note>Counts Unicode code points for message references and fallback ranges</xmpp:note>
+      </xmpp:SupportedXep>
+    </implements>
+
     <!-- XEP-0428: Fallback Indication -->
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0428.html"/>
         <xmpp:status>complete</xmpp:status>
         <xmpp:note>Used with message replies for client compatibility</xmpp:note>
+      </xmpp:SupportedXep>
+    </implements>
+
+    <!-- XEP-0441: Message Archive Management Preferences -->
+    <implements>
+      <xmpp:SupportedXep>
+        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0441.html"/>
+        <xmpp:status>complete</xmpp:status>
+        <xmpp:note>Privacy settings show and update the archiving default. The SDK reads and writes per-JID exceptions</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
 

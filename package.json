@@ -19,6 +19,7 @@
     "build:sdk": "npm run build -w @fluux/sdk",
     "prebuild:app": "npm run guard:sdk-link",
     "build:app": "npm run build -w @xmpp/fluux",
+    "check:xeps": "python3 scripts/check-xeps.py",
     "check:comments": "node --test scripts/check-comment-provenance.test.mjs scripts/check-orphaned-jsdoc.test.mjs && node scripts/check-comment-provenance.mjs && node scripts/check-orphaned-jsdoc.mjs",
     "anomaly:review": "node scripts/anomaly-review.mjs",
     "check:anomaly-review": "node --test scripts/anomaly-review.test.mjs",
