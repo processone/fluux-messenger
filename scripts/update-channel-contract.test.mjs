@@ -277,7 +277,8 @@ test('release upload configuration remains draft-only and the actual final condi
     'create-release': ['node scripts/create-release-draft.mjs'],
     'rename-assets': [
       'node scripts/android-release-run.mjs tag "$RELEASE_COMMIT"\nnode scripts/android-release-run.mjs unsigned-binding\nprintf \'ANDROID_UNSIGNED_INPUT=%s/fluux-unsigned\\n\' "$RUNNER_TEMP" >> "$GITHUB_ENV"',
-      'node scripts/upload-release-artifacts.mjs release-inputs',
+      'node scripts/upload-release-artifacts.mjs bind',
+      'node scripts/upload-release-artifacts.mjs "$RUNNER_TEMP/fluux-producer-inputs"',
       'node scripts/android-release-run.mjs metadata-ref',
       'node scripts/rename-release-assets.js "$RELEASE_TAG"',
     ],
@@ -311,6 +312,25 @@ test('release upload configuration remains draft-only and the actual final condi
     }
   }
   const final = workflow.jobs['rename-assets']
+  // FLM-1807: the download must consume the read-only binder's IDs, and both steps must remain draft-only.
+  const bind = final.steps.find(step => step.id === 'bind_producers')
+  const download = final.steps.find(step => step.name === 'Read only the bound producer artifacts')
+  const upload = final.steps.find(step => step.name === 'Upload the verified producer set sequentially')
+  const outputs = {archive_ids:'17139906197', archive_binding:JSON.stringify([
+    ['windows',1,154472852233,17139906197,'sha256:93f8607fe72da9867b80063b0ad064c02f8e5423a81ca77ce16b84a738bbe75c'],
+  ])}
+  const evaluate = expression => new Function('steps', 'github', `return (${expression.slice(4, -3)})`)(
+    {[bind.id]:{outputs}}, {run_id:'50100589781'})
+  assert.equal(evaluate(download.with['artifact-ids']), outputs.archive_ids)
+  assert.equal(evaluate(download.with['run-id']), '50100589781')
+  assert.equal(evaluate(upload.env.PRODUCER_ARCHIVE_BINDING), outputs.archive_binding)
+  assert.equal(download.with['digest-mismatch'], 'error')
+  assert.equal(download.with.pattern, undefined)
+  assert.ok(final.steps.indexOf(bind) < final.steps.indexOf(download) && final.steps.indexOf(download) < final.steps.indexOf(upload))
+  for (const step of [bind, download, upload]) {
+    assert.equal(conditionWithNeeds(step.if)(createNeeds('true','true')), false, step.name)
+    assert.equal(conditionWithNeeds(step.if)(createNeeds('false','true')), true, step.name)
+  }
   const continuation = final.steps.find(step => step.run === 'node scripts/android-release-run.mjs metadata-ref')
   assert.equal(continuation.if, "env.DESKTOP_UPDATE_METADATA_CONTINUATION == 'true'")
   const allowed = conditionWithNeeds(final.if)

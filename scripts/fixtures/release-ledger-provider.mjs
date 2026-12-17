@@ -126,7 +126,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
       token, workflow }
   }
   const observed = { historyQueries:0, historyRows:0, ledgerHeads:[], assetReads:[], checksumReads:[], checksumsBeforePublish:[],
-    stableReadDigests:[], restCommitReads:[], inventoryPages: [], ledgerAppends: [], releaseRequests: [], release: null, requestIds: [], writeAttempts: [], metadataReads: [], assets: new Map(), jobs: [] }
+    stableReadDigests:[], restCommitReads:[], inventoryPages: [], ledgerAppends: [], releaseRequests: [], release: null, requestIds: [], writeAttempts: [], metadataReads: [], assets: new Map(), actions: new Map() }
   let viewOverride
   const observedHead = (api, after) => {
     const current = head()
@@ -225,6 +225,8 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
       observed.requestIds.push(requestId)
       response.setHeader('X-GitHub-Request-Id', requestId)
       const json = (value, status = 200) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(value)) }
+      const prefix = `/repos/${enrollment.repository}`
+      const apiPath = request.url.startsWith(`${prefix}/`) ? request.url.slice(prefix.length) : ''
       if (request.method === 'GET' && request.url === `/repos/${enrollment.repository}/branches/${enrollment.branch}`) {
         if (mode === 'missing-ledger') return json({ message: 'Not Found' }, 404)
         return json({ name: enrollment.branch, protected: true, commit: { sha: observedHead('rest') } })
@@ -256,8 +258,8 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
       if (deletedDraft && request.method === 'GET' && request.url === `/repos/${repository}/git/tags/${betaTagObject}`) {
         return json({ tag, sha: betaTagObject, object: { type: 'commit', sha: scope.source } })
       }
-      if (request.method === 'GET' && request.url.startsWith(`/repos/${enrollment.repository}/actions/runs/`) && /^\d+$/.test(request.url.split('/').at(-1))) {
-        const runId = request.url.split('/').at(-1)
+      const runId = /^\/actions\/runs\/(\d+)$/.exec(apiPath)?.[1]
+      if (request.method === 'GET' && runId) {
         const run = structuredClone(runId === String(originalRun?.id) ? originalRun : runs.get(runId))
         if (!run) return json({ message: 'Not Found' }, 404)
         if (mode === 'recovery-original-running' && run.id === originalRun.id) run.status = 'in_progress'
@@ -372,7 +374,6 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
           return json({ data: { createCommitOnBranch: result } })
         }
       }
-      const prefix = `/repos/${enrollment.repository}`
       if (request.method === 'GET' && request.url === `${prefix}/git/ref/heads/desktop-update-metadata`) {
         if (mode === 'interrupt-after-publication' && observed.release?.draft === false) return json({}, 503)
         return metadataHead ? json({ref:'refs/heads/desktop-update-metadata', object:{type:'commit',
@@ -425,7 +426,9 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
         git(['update-ref','refs/heads/desktop-update-metadata',metadataHead])
         return json({ref:'refs/heads/desktop-update-metadata',object:{type:'commit',sha:metadataHead}})
       }
-      if (request.method === 'GET' && request.url.startsWith(`/repos/${enrollment.repository}/actions/runs/1/jobs?`)) return json({ jobs: new URL(`https://api.github.com${request.url}`).searchParams.get('page') === '1' ? observed.jobs : [] })
+      if (request.method === 'GET' && observed.actions.has(apiPath)) {
+        return json(observed.actions.get(apiPath))
+      }
       if (request.method === 'GET' && request.url.startsWith(`${prefix}/releases?`)) return json([...releases.values()])
       if (request.method === 'GET' && request.url === `${prefix}/releases/latest`) {
         if (deletedDraft) return json({ ...recovery.releases[mode === 'replacement-stable-drift' ? 1 : 0], prerelease: false })

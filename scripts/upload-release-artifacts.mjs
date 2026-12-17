@@ -1,8 +1,9 @@
-import { lstatSync, readFileSync, readdirSync } from 'node:fs'
+import { appendFileSync, lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkedReleaseSource, productionClient } from './release-production.mjs'
+import { archiveBinding, bindProducerArchives } from './release-producer-archives.mjs'
 import { assertWindowsInstallerSigning, releaseAssets, releaseProducers, workflowRepository } from './update-channel-contract.mjs'
 import { assertProtectedReleaseRef, unsignedAndroidApk, verifyAndroidCandidate } from './android-release-run.mjs'
 
@@ -52,36 +53,25 @@ export function readStagedArtifact(folder, env, source) {
   return { manifest, filesRoot }
 }
 
-async function successfulJobs(client, env) {
-  const jobs = []
-  for (let page = 1; page <= 20; page++) {
-    const response = await client(`/actions/runs/${env.GITHUB_RUN_ID}/jobs?filter=all&per_page=100&page=${page}`)
-    if (!Array.isArray(response.jobs) || response.jobs.length > 100) throw new Error('Workflow job evidence invalid')
-    jobs.push(...response.jobs)
-    if (response.jobs.length < 100) return jobs.filter(job => String(job.run_id) === env.GITHUB_RUN_ID && job.status === 'completed' && job.conclusion === 'success')
-  }
-  throw new Error('Workflow job evidence exceeds bound')
+async function publisherReader(env, enrollment, tagRulesetId) {
+  if (env.DESKTOP_UPDATE_METADATA_CONTINUATION === 'true') throw new Error('Metadata continuation cannot upload release artifacts')
+  if (env.GITHUB_JOB !== 'rename-assets') throw new Error('Producer uploads require the ordinary release publisher')
+  assertWindowsInstallerSigning(env.RELEASE_TAG, env.GITHUB_REPOSITORY, env.WINDOWS_INSTALLER_SIGNING)
+  const source = checkedReleaseSource(env)
+  if (source !== env.RELEASE_COMMIT) throw new Error('Release source does not match the creator output')
+  const reader = productionClient('publisher', env, source, enrollment)
+  await assertProtectedReleaseRef(reader, env, source, tagRulesetId)
+  return { reader, source }
 }
 
 export async function uploadReleaseArtifacts(root, env = process.env, {
   verifyAndroid = (path, context) => verifyAndroidCandidate(unsignedAndroidApk(context.ANDROID_UNSIGNED_INPUT, context), path, context),
   enrollment, tagRulesetId,
 } = {}) {
-  if (env.DESKTOP_UPDATE_METADATA_CONTINUATION === 'true') throw new Error('Metadata continuation cannot upload release artifacts')
-  assertWindowsInstallerSigning(env.RELEASE_TAG, env.GITHUB_REPOSITORY, env.WINDOWS_INSTALLER_SIGNING)
-  directory(root)
-  const source = checkedReleaseSource(env)
-  if (source !== env.RELEASE_COMMIT) throw new Error('Release source does not match the creator output')
-  const reader = productionClient('publisher', env, source, enrollment)
-  await assertProtectedReleaseRef(reader, env, source, tagRulesetId)
-  const jobs = await successfulJobs(reader, env)
-  const candidates = []
-  for (const name of readdirSync(root)) {
-    const artifact = readStagedArtifact(join(root, name), env, source)
-    if (name !== `release-${artifact.manifest.runId}-${artifact.manifest.runAttempt}-${artifact.manifest.producer}`) throw new Error('Artifact name mismatch')
-    candidates.push(artifact)
-  }
-  const selected = selectStagedArtifacts(candidates, jobs, env)
+  const { reader, source } = await publisherReader(env, enrollment, tagRulesetId)
+  const archives = await bindProducerArchives(reader, env)
+  if (env.PRODUCER_ARCHIVE_BINDING !== archiveBinding(archives)) throw new Error('Producer archive binding changed since download')
+  const selected = selectStagedArtifacts(root, archives, env, source)
   const android = selected.find(artifact => artifact.manifest.producer === 'android-arm64')
   if (android) {
     const [apk] = android.manifest.files
@@ -89,13 +79,9 @@ export async function uploadReleaseArtifacts(root, env = process.env, {
       throw new Error('Signed Android artifact binding mismatch')
     }
     await verifyAndroid(join(android.filesRoot, apk.name), env)
-    const priorApk = (await reader.records()).find(({record}) => record.scope.producer === 'android-arm64'
-      && record.request.host === 'uploads.github.com')
-    if (priorApk && (priorApk.record.request.bodySha256 !== apk.sha256 || priorApk.record.request.bytes !== apk.size)) {
-      throw new Error('Owned Android APK bytes changed')
-    }
   }
-  // Validate every producer before the first release upload; only the final job owns the sequential release-write path.
+  await assertReusableDraft(reader, selected)
+  // Every remaining send still requires a new protected claim; preflight cannot authorize a write.
   for (const artifact of selected) {
     const client = productionClient(artifact.manifest.producer, env, source, enrollment)
     for (const file of artifact.manifest.files) await client.uploadOwned(file.name, readStagedBytes(artifact, file))
@@ -108,24 +94,48 @@ export function readStagedBytes(artifact, file) {
   return bytes
 }
 
-export function selectStagedArtifacts(candidates, jobs, env) {
-  const selected = []
-  for (const [producer, owner] of Object.entries(releaseProducers(env.RELEASE_TAG, env.GITHUB_REPOSITORY))) {
-    const completed = jobs.filter(job => job.name === owner.name && job.head_sha === env.GITHUB_WORKFLOW_SHA)
-    if (!completed.length || completed.some(job => !Number.isSafeInteger(job.run_attempt) || job.run_attempt < 1)) throw new Error('Successful producer job missing')
-    const latestAttempt = Math.max(...completed.map(job => job.run_attempt))
-    if (producer === 'android-arm64') {
-      const current = completed.filter(job => job.run_attempt === latestAttempt)
-      if (current.length !== 1 || !Number.isSafeInteger(current[0].id) || current[0].id < 1) throw new Error('Successful Android signing job ambiguous')
-    }
-    const matches = candidates.filter(artifact => artifact.manifest.producer === producer && artifact.manifest.runAttempt === latestAttempt)
-    if (matches.length !== 1) throw new Error('Successful producer artifact missing or ambiguous')
-    selected.push(matches[0])
+function selectStagedArtifacts(root, archives, env, source) {
+  directory(root)
+  if (readdirSync(root).sort().join('\n') !== archives.map(archive => archive.name).sort().join('\n')) {
+    throw new Error('Bound producer artifact missing or unexpected')
   }
-  return selected
+  return archives.map(({ name, producer, attempt }) => {
+    const artifact = readStagedArtifact(join(root, name), env, source)
+    if (artifact.manifest.producer !== producer || artifact.manifest.runAttempt !== attempt) {
+      throw new Error('Artifact manifest does not match the bound producer execution')
+    }
+    return artifact
+  })
+}
+
+async function assertReusableDraft(reader, selected) {
+  // A fresh protected read stops even if a lost write response left matching bytes visible on the draft.
+  await reader.verifiedLedger()
+  const draft = await reader.ownedRelease()
+  if (draft?.draft !== true) throw new Error('Owned draft required for producer uploads')
+  const files = new Map(selected.flatMap(({ manifest }) => manifest.files.map(file => [file.name, { ...file, producer: manifest.producer }])))
+  const records = await reader.records()
+  const seen = new Set()
+  for (const { record, receipt } of records) {
+    if (record.request.host !== 'uploads.github.com' || record.scope.producer === 'publisher') continue
+    const name = new URL(`https://uploads.github.com${record.request.path}`).searchParams.get('name')
+    const file = files.get(name)
+    if (!file || seen.has(name) || record.scope.producer !== file.producer || record.request.bodySha256 !== file.sha256
+        || record.request.bytes !== file.size || !draft.assets.some(asset => asset.id === receipt.id)) {
+      throw new Error(`Owned producer asset does not match staged bytes: ${name}`)
+    }
+    seen.add(name)
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try { await uploadReleaseArtifacts(resolve(process.argv[2])) }
-  catch (error) { console.error(error.message); process.exitCode = 1 }
+  try {
+    const env = process.env
+    if (process.argv[2] === 'bind') {
+      const { reader } = await publisherReader(env)
+      const archives = await bindProducerArchives(reader, env)
+      for (const archive of archives) console.log(`${archive.producer}: attempt ${archive.attempt}, job ${archive.jobId}, archive ${archive.id}`)
+      appendFileSync(env.GITHUB_OUTPUT, `archive_ids=${archives.map(({ id }) => id).join(',')}\narchive_binding=${archiveBinding(archives)}\n`)
+    } else await uploadReleaseArtifacts(resolve(process.argv[2]), env)
+  } catch (error) { console.error(error.message); process.exitCode = 1 }
 }

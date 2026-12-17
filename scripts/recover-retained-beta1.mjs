@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { assertProtectedReleaseRef } from './android-release-run.mjs'
 import { checkedReleaseSource, githubClient, productionClient, readTaggedReleaseNotes } from './release-production.mjs'
 import { assertRetainedBeta1StableFeed, DELETED_BETA_DRAFT as pin, effectiveDraftClaim, RETAINED_BETA1_JOB } from './release-write-transport.mjs'
-import { readStagedArtifact, readStagedBytes, selectStagedArtifacts } from './upload-release-artifacts.mjs'
+import { readStagedArtifact, readStagedBytes } from './upload-release-artifacts.mjs'
 import { releaseAssets, releaseProducers, PLATFORMS, verifyUpdaterSignature } from './update-channel-contract.mjs'
 import { publishRelease } from './rename-release-assets.js'
 import policy from './retained-beta1-policy.json' with { type: 'json' }
@@ -81,13 +81,13 @@ export function retainedArchiveIds() {
   return Object.keys(producers).map(producer => policy.archives[producer].id).join(',')
 }
 
-export function selectRetainedFiles(root, output, jobs) {
+export function selectRetainedFiles(root, output) {
   const names = Object.keys(producers).map(archiveName).sort()
   if (readdirSync(root).sort().join('\n') !== names.join('\n')) fail('Unexpected retained archive directories')
   const env = { GITHUB_REPOSITORY:pin.repository, GITHUB_REPOSITORY_ID:String(enrollment.repositoryId), RELEASE_TAG:pin.tag,
     GITHUB_RUN_ID:policy.originalRun, GITHUB_RUN_ATTEMPT:String(policy.attempt), GITHUB_WORKFLOW_REF:workflowRef,
     GITHUB_WORKFLOW_SHA:policy.originalWriter }
-  const candidates = Object.keys(producers).map(producer => {
+  return Object.keys(producers).map(producer => {
     const folder = join(root, archiveName(producer))
     if (!lstatSync(folder).isDirectory()) fail('Invalid retained archive directory')
     const members = readdirSync(folder)
@@ -106,7 +106,6 @@ export function selectRetainedFiles(root, output, jobs) {
     if (artifact.manifest.producer !== producer || artifact.manifest.runAttempt !== policy.attempt) fail('Retained manifest partition or attempt mismatch')
     return artifact
   })
-  return selectStagedArtifacts(candidates, jobs, env)
 }
 
 const releasePath = `/repos/${pin.repository}/releases/${policy.draftId}`
@@ -244,7 +243,7 @@ async function main(mode, root, env) {
       || checkedReleaseSource({...env, RELEASE_SOURCE_DIRECTORY:'.'}) !== env.GITHUB_WORKFLOW_SHA) fail('Recovery checkout does not match the reviewed writer and source')
   const reader = githubClient(env.GITHUB_TOKEN, pin.repository)
   await verifyHostedContext(reader, env)
-  const jobs = await bindRetainedArchives(reader)
+  await bindRetainedArchives(reader)
   if (mode === 'bind') {
     appendFileSync(env.GITHUB_OUTPUT, `archive_ids=${retainedArchiveIds()}\noriginal_run=${policy.originalRun}\n`)
     return
@@ -252,7 +251,7 @@ async function main(mode, root, env) {
   if (mode !== 'publish' || !root) fail('Expected bind or publish with a retained archive directory')
   const output = mkdtempSync(join(env.RUNNER_TEMP, 'retained-beta1-'))
   try {
-    const selected = selectRetainedFiles(resolve(root), output, jobs)
+    const selected = selectRetainedFiles(resolve(root), output)
     const taggedNotes = readTaggedReleaseNotes(env)
     const publicKey = JSON.parse(readFileSync(join(env.RELEASE_SOURCE_DIRECTORY, 'apps/fluux/src-tauri/tauri.conf.json'), 'utf8')).plugins.updater.pubkey
     await publishRetainedBeta1(env, reader, selected, taggedNotes, publicKey)
