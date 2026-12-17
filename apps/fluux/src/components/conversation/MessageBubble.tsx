@@ -914,6 +914,7 @@ export const MessageBubble = memo(function MessageBubble({
             <MessageBody
               wrapIdentity={wrapIdentity}
               body={shown.body}
+              hasOtherContent={!!(message.attachment || message.linkPreview || message.poll || message.pollClosed || hasForwardFallback || copyShown)}
               isEdited={message.isEdited}
               originalBody={message.originalBody}
               isRetracted={message.isRetracted}
