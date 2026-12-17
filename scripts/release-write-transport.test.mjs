@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import childProcess, { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import https from 'node:https'
-import { registerHooks } from 'node:module'
+import { registerHooks, syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createMessage, generateKey, sign } from 'openpgp'
@@ -493,6 +493,57 @@ async function loadFixtureWriter(instance, keyring, fingerprint) {
   })
   try { return { ...await import(client), ...await import(isolated) } } finally { hook.deregister() }
 }
+
+// FLM-1812: REST fallback verification shares the Stable append's elapsed deadline.
+test('Stable recovery kills a stalled REST verifier within the remaining budget', async t => {
+  const {privateKey, publicKey} = await generateKey({format:'object', type:'ecc', curve:'ed25519',
+    userIDs:[{name:'Disposable ledger fixture', email:'release-fixture@example.invalid'}]})
+  const f = await releaseLedgerProvider(t, {tag:betaTag, deletedDraft:true,
+    recoverySigning: async payload => sign({message:await createMessage({binary:Buffer.from(payload)}), signingKeys:privateKey, detached:true})})
+  f.selectTag('v0.19.1')
+  const fingerprint = (await publicKey.getSigningKey()).getFingerprint().toUpperCase()
+  const {ProtectedReleaseLedger:Journal, githubClient:client} = await loadFixtureWriter('stable-deadline', join(f.scratch, 'fixture-signers.gpg'), fingerprint)
+  const args = f.argumentsFor()
+  const {scope, token} = args
+  let stall = false
+  let verifierTimeout
+  let elapsed
+  const now = performance.now.bind(performance)
+  const {ledgerAppends, restCommitReads, releaseRequests} = f.observed
+  const systemExec = childProcess.execFileSync
+  const exec = t.mock.method(childProcess, 'execFileSync', (file, argv, options) => {
+    if (file !== 'gpgv') return systemExec(file, argv, options)
+    if (!stall) return `[GNUPG:] VALIDSIG ${fingerprint} fixture\n`
+    verifierTimeout = options.timeout
+    const start = now()
+    try {
+      return systemExec(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], options)
+    } finally { elapsed = now() - start }
+  })
+  syncBuiltinESMExports()
+  t.after(() => { exec.mock.restore(); syncBuiltinESMExports() })
+  await createReleaseDraft(client(token, repository, {journal:new Journal(args), scope}), scope.tag,
+    'Stable release with channel selection.')
+  const before = {appends:ledgerAppends.length, sends:releaseRequests.length}
+  const clock = t.mock.method(performance, 'now', () => {
+    const reserved = ledgerAppends[before.appends]
+    if (reserved && restCommitReads.includes(reserved.oid)) stall = true
+    return now() + (stall ? 14_000 : 0)
+  })
+  t.after(() => clock.mock.restore())
+  const fence = {head:f.head(), sequence:ledgerAppends.at(-1).record.sequence, check:async () => {}}
+  const journal = new Journal({...args, workflow:{...args.workflow, job:'rename-assets'}, writeFence:fence})
+  const stderr = t.mock.method(console, 'error', () => {})
+  await assert.rejects(client(token, repository, {journal, scope}).uploadOwned('fluux-messenger-0.19.1-source.tar.gz',
+    Buffer.from('retained transport fixture')), {code:'ledger-write-fence-head-not-converged'})
+  assert.deepEqual(ledgerAppends.slice(before.appends).map(({record}) => record.type), ['reservation'])
+  assert.equal(releaseRequests.length, before.sends)
+  const diagnostic = JSON.parse(stderr.mock.calls[0].arguments[1])
+  assert.ok(f.observed.requestIds.includes(diagnostic.signatureRequestId))
+  assert.ok(verifierTimeout > 0 && verifierTimeout <= 1000 && elapsed < 2500,
+    `Verifier received ${verifierTimeout} ms and ran for ${Math.round(elapsed)} ms`)
+  t.diagnostic(`REST signature readback received ${verifierTimeout} ms; stopped after ${Math.round(elapsed)} ms with no provider send.`)
+})
 
 betaTest('Beta recovery verifies every newly signed row through REST, including receipt in a fresh reader', async t => {
   const { privateKey, publicKey } = await generateKey({ format: 'object', type: 'rsa', rsaBits: 2048,

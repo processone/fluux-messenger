@@ -202,12 +202,13 @@ async function verifyReleaseBaselines(reader, pins, published = false) {
   }
 }
 
-function stableWriteFence(reader, pins, notes) {
+function stableWriteFence(token, pins, notes) {
   const releasePath = `/repos/${repository}/releases/${pins.draftId}`
   return {
     head: pins.ledgerHead,
     sequence: pins.ledgerSequence,
-    async check(intent, claims) {
+    async check(intent, claims, readTimeout) {
+      const reader = githubClient(token, repository, {readTimeout})
       const completed = claims.filter(({record, receipt}) => receipt && record.scope.tag === tag)
       const published = completed.some(({record}) => record.request.path === releasePath && record.request.method === 'PATCH')
       if (intent.path === releasePath && intent.method === 'PATCH'
@@ -243,8 +244,7 @@ export async function recoverStableDraft(root, archives, env, {
   pins = policy, origin = original, ledgerEnrollment = enrollment, notes, publicKey,
   verifyAndroid = verifyAndroidCandidate, unzip,
 }) {
-  const reader = githubClient(env.GITHUB_TOKEN, repository)
-  const fence = stableWriteFence(reader, pins, notes)
+  const fence = stableWriteFence(env.GITHUB_TOKEN, pins, notes)
   const clientFor = producer => productionClient(producer, env, origin.GITHUB_WORKFLOW_SHA, ledgerEnrollment, undefined, fence)
   const publisher = clientFor('publisher')
   const work = mkdtempSync(join(env.RUNNER_TEMP, 'retained-stable-'))
@@ -275,7 +275,7 @@ async function main(mode, root, env) {
   await verifyReleaseBaselines(reader, policy)
   const archives = await bindStableRecoveryArchives(reader)
   if (mode === 'bind') {
-    const fence = stableWriteFence(reader, policy)
+    const fence = stableWriteFence(env.GITHUB_TOKEN, policy)
     await assertStableRecoveryLedger(productionClient('publisher', env, policy.source, enrollment, undefined, fence))
     appendFileSync(env.GITHUB_OUTPUT, `archive_ids=${archives.map(({id}) => id).join(',')}\noriginal_run=${policy.originalRun}\n`)
     return

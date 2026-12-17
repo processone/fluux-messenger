@@ -16,7 +16,7 @@ import { stageReleaseArtifacts } from './stage-release-artifacts.mjs'
 import { readStagedArtifact, uploadReleaseArtifacts } from './upload-release-artifacts.mjs'
 import { archiveBinding, bindProducerArchives } from './release-producer-archives.mjs'
 import { publishRelease } from './rename-release-assets.js'
-import { assertStableRecoveryDispatch, bindStableRecoveryArchives, missingStableUploads, recoverStableDraft } from './recover-retained-stable.mjs'
+import { assertStableRecoveryDispatch, assertStableRecoveryLedger, bindStableRecoveryArchives, missingStableUploads, recoverStableDraft } from './recover-retained-stable.mjs'
 import { verifyBetaFirstState } from './beta-first-publisher.mjs'
 import { createDisposableSigner } from './fixtures/updater-signer.mjs'
 import deletedDraftHistory from './fixtures/deleted-beta-draft-receipt.json' with { type: 'json' }
@@ -1657,7 +1657,7 @@ test('Stable recovery makes no release write when its protected reader sees disa
   t.diagnostic('REST/GraphQL disagreement: no journal appends and no release writes.')
 })
 
-async function retainedStableFixture(t) {
+async function retainedStableReceipts(t, {historicalAttempt = 1} = {}) {
   const provider = await releaseLedgerProvider(t, {latestStableTag:'v0.19.0', stableRetained:true})
   const signer = createDisposableSigner()
   t.after(() => signer.close())
@@ -1673,7 +1673,9 @@ async function retainedStableFixture(t) {
   const recovery = context(provider, 'rename-assets', {runId:'2'})
   for (const [producer, {files}] of Object.entries(required)) {
     for (const name of files) {
-      const env = originalFiles.includes(name) ? origin : recoveryFiles.includes(name) ? recovery : null
+      const env = originalFiles.includes(name)
+        ? name === originalFiles.at(-1) && historicalAttempt !== 1 ? context(provider, 'rename-assets', {runAttempt:historicalAttempt}) : origin
+        : recoveryFiles.includes(name) ? recovery : null
       if (!env) continue
       const uploader = productionClient(producer, env, origin.GITHUB_WORKFLOW_SHA, provider.enrollment)
       retains.set(name, await uploader.uploadOwned(name, stagedBytes(name)))
@@ -1690,6 +1692,23 @@ async function retainedStableFixture(t) {
   const pins = {draftId:releaseId, ledgerHead:ledgerAppends.at(-1).oid, ledgerSequence:27, metadataHead, stableId:463729693,
     creator:pin(releaseId, 'creator'), recoveryRun:recovery.GITHUB_RUN_ID,
     recoveryWriter:recovery.GITHUB_WORKFLOW_SHA, originalUploads:group(originalFiles), recoveryUploads:group(recoveryFiles)}
+  return {provider, signer, origin, expectedNotes, releaseId, retains, metadataState, metadataHead, stagedBytes, pins}
+}
+
+// FLM-1812: matching the reservation, claim and receipt cannot substitute for attempt-1 provenance.
+test('Stable recovery rejects an exact historical upload triplet from attempt 2', async t => {
+  const {provider, pins, origin} = await retainedStableReceipts(t, {historicalAttempt:2})
+  const writer = client(provider, 'publisher', 'rename-assets')
+  const writes = provider.observed.writeAttempts.length
+  await assert.rejects(assertStableRecoveryLedger(writer, pins, origin), /Retained Stable receipt changed: .*aarch64.app.tar.gz/)
+  assert.equal(provider.observed.writeAttempts.length, writes)
+  t.diagnostic('A signed upload triplet with matching OIDs and asset ID was rejected solely because its run attempt was 2.')
+})
+
+async function retainedStableFixture(t) {
+  const fixture = await retainedStableReceipts(t)
+  const {provider, signer, origin, expectedNotes, pins} = fixture
+  const {stagedBytes} = fixture
   const archiveTool = process.platform === 'win32' ? portableArchive : runnerArchive
   const cwd = process.cwd()
   let archives
@@ -1720,7 +1739,7 @@ async function retainedStableFixture(t) {
       assert.deepEqual(readFileSync(signed), fixtureBytes)
     }})
   const zipPath = join(root, archives.find(({producer}) => producer === 'windows').name, 'artifact')
-  return {provider, recover, releaseId, retains, archiveTool, zipPath, metadataState, metadataHead, pins, stagedBytes}
+  return {...fixture, recover, archiveTool, zipPath}
 }
 
 // Retain-signed approval: read bound archives, keep the same draft and eight asset IDs, and never write on drift.
@@ -1867,6 +1886,44 @@ test('Stable recovery withholds the send grant and leaves the claim unresolved o
   }
 })
 
+// FLM-1812: neither reservation nor send may use an external baseline read before a predecessor retry.
+test('Stable recovery rechecks the baseline when the final journal pair retries', async t => {
+  for (const phase of ['before-reservation', 'post-claim']) {
+    await t.test(phase, async subtest => {
+      const {provider, recover, metadataState} = await retainedStableFixture(subtest)
+      const {ledgerAppends, releaseRequests} = provider.observed
+      const before = {appends:ledgerAppends.length, sends:releaseRequests.length}
+      const firstReceipt = phase === 'before-reservation'
+      let drifted = false
+      const fetch = globalThis.fetch
+      subtest.mock.method(globalThis, 'fetch', async (url, opts) => {
+        const response = await fetch(url, opts)
+        const entry = ledgerAppends.at(-1)
+        if (!drifted && ledgerAppends.length === before.appends + (firstReceipt ? 3 : 2)
+            && new URL(url).pathname === `/repos/${repo}/git/ref/heads/desktop-update-metadata`) {
+          provider.ledgerViews((api, current) => {
+            if (api !== 'graphql' || current !== entry.oid) return current
+            provider.ledgerViews(undefined)
+            provider.initializeMetadata({...metadataState, paused:true})
+            drifted = true
+            return entry.record.previousHead
+          })
+        }
+        return response
+      })
+      const stderr = subtest.mock.method(console, 'error', () => {})
+      await assert.rejects(recover(), /Stable metadata baseline changed/)
+      assert.equal(drifted, true)
+      const lag = stderr.mock.calls.map(({arguments:args}) => JSON.parse(args[1])).find(({outcome}) => outcome === 'ledger-expected-head-lag')
+      assert.equal(lag.phase, phase)
+      assert.deepEqual(ledgerAppends.slice(before.appends).map(({record}) => record.type),
+        firstReceipt ? ['reservation', 'claim', 'receipt'] : ['reservation', 'claim'])
+      assert.equal(releaseRequests.length - before.sends, firstReceipt ? 1 : 0)
+      subtest.diagnostic(`${phase}: metadata changed during predecessor read; no further journal append or provider send.`)
+    })
+  }
+})
+
 // FLM-1812: the retained Stable fence never replays an append or sends past an unverified claim or receipt.
 test('Stable recovery stops on lag expiry, identity drift, CAS conflict and lost acknowledgements', async t => {
   for (const [mode, code, entries, providerWrites, extraAttempts] of [
@@ -1907,12 +1964,16 @@ test('Stable recovery stops on lag expiry, identity drift, CAS conflict and lost
       const logs = stderr.mock.calls.map(({arguments:args}) => JSON.parse(args[1]))
       assert.equal(logs.at(-1).outcome, code)
       assert.equal(logs.at(-1).phase, `append-${mode === 'lost-receipt-response' ? 'receipt' : mode === 'lost-claim-response' ? 'claim' : 'reservation'}`)
-      assert.doesNotMatch(JSON.stringify(logs), /disposable-local-test-token|Bearer|invocationId|bodySha256/)
+      assert.doesNotMatch(JSON.stringify(logs), /disposable-local-test-token|Bearer|invocationId|bodySha256|private-fixture-payload/)
       if (mode.startsWith('stable-')) {
         const reads = logs.filter(({attempt}) => attempt)
         assert.equal(reads.length, mode === 'stable-persistent-predecessor' ? 4 : 2)
         assert.equal(reads[0].graphql, ledgerAppends[before.appends].record.previousHead)
         assert.equal(reads.at(-1).graphql, mode === 'stable-stall-graphql' ? null : reads[0].graphql)
+        if (mode === 'stable-stall-graphql') {
+          assert.equal(reads.at(-1).failedRequestId, provider.observed.requestIds.at(-1))
+          subtest.diagnostic(`Partial HTTP response retained request ID ${reads.at(-1).failedRequestId}, without its body.`)
+        }
       }
       if (entries.length) {
         provider.mode(undefined)

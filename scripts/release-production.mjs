@@ -57,17 +57,17 @@ export function productionClient(producer, env = process.env, source = checkedRe
   return githubClient(env.GITHUB_TOKEN, repository, { journal, scope })
 }
 
-export function githubClient(token, repository = workflowRepository(), { journal, scope } = {}) {
+export function githubClient(token, repository = workflowRepository(), { journal, scope, readTimeout = () => 60_000 } = {}) {
   repository = workflowRepository(repository)
   async function read(url, binary, optional) {
     const headers = { Authorization: `Bearer ${token}`, Accept: binary ? 'application/octet-stream' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' }
-    let response = await fetch(url, { headers, redirect: 'manual', signal: AbortSignal.timeout(60_000) })
+    let response = await fetch(url, { headers, redirect: 'manual', signal: AbortSignal.timeout(readTimeout()) })
     if (binary && response.status === 302) {
       const target = new URL(response.headers.get('location'))
       if (target.protocol !== 'https:' || target.username || target.password
           || !['release-assets.githubusercontent.com', 'objects.githubusercontent.com'].includes(target.hostname)) fail('Asset redirect refused')
       // A signed download URL is not given the repository credential and is never retained as a receipt.
-      response = await fetch(target, { redirect: 'error', signal: AbortSignal.timeout(60_000) })
+      response = await fetch(target, { redirect: 'error', signal: AbortSignal.timeout(readTimeout()) })
     }
     if (response.status === 404 && optional) return null
     if (!response.ok) fail(`Release read failed: ${response.status}`)

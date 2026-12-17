@@ -137,11 +137,12 @@ function transmit({ url, method, token, body, contentType, timeoutMs }) {
     let settled = false
     let timer
     let request
+    let requestId
     const finish = (error, value) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
-      if (error) reject(new ReleaseWriteError(error))
+      if (error) reject(Object.assign(new ReleaseWriteError(error), {requestId}))
       else resolve(value)
     }
     try {
@@ -157,6 +158,8 @@ function transmit({ url, method, token, body, contentType, timeoutMs }) {
           'Content-Length': body.length,
         },
       }, response => {
+        const id = response.headers['x-github-request-id']
+        if (typeof id === 'string' && /^[A-Za-z0-9:-]{1,200}$/.test(id)) requestId = id
         let size = 0
         const chunks = []
         response.on('data', chunk => {
@@ -173,7 +176,7 @@ function transmit({ url, method, token, body, contentType, timeoutMs }) {
           if (!response.complete) return finish('write-response-interrupted')
           finish(null, {
             status: response.statusCode,
-            requestId: response.headers['x-github-request-id'],
+            requestId,
             link: response.headers.link,
             bytes: Buffer.concat(chunks),
           })
@@ -338,7 +341,7 @@ function exactKeys(value, keys) {
 function gitObject(type, bytes) {
   return createHash('sha1').update(`${type} ${bytes.length}\0`).update(bytes).digest('hex')
 }
-function verifiedRestMessage(row, commit, actor) {
+function verifiedRestMessage(row, commit, actor, remaining) {
   const invalid = () => ledgerFailure('ledger-entry-authority-invalid')
   const info = commit?.commit?.verification
   if (commit?.sha !== row.oid || commit.author?.node_id !== actor || commit.author.id !== 41898282
@@ -367,10 +370,13 @@ function verifiedRestMessage(row, commit, actor) {
     writeFileSync(payload, info.payload)
     const status = execFileSync('gpgv', ['--homedir', home, '--keyring', GITHUB_WEB_FLOW_KEYRING,
       '--status-fd', '1', '--', signature, payload], { env: { PATH: process.env.PATH },
-      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 })
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: Math.min(5000, remaining?.() ?? 5000), ...(remaining && {killSignal:'SIGKILL'}) })
     const signers = [...status.matchAll(/^\[GNUPG:\] VALIDSIG ([A-F0-9]+) /gm)]
     if (signers.length !== 1 || signers[0][1] !== GITHUB_WEB_FLOW_SIGNER) invalid()
-  } catch { invalid() } finally { rmSync(home, { recursive: true, force: true }) }
+  } catch {
+    remaining?.()
+    invalid()
+  } finally { rmSync(home, { recursive: true, force: true }) }
   return message
 }
 
@@ -775,7 +781,7 @@ export class ProtectedReleaseLedger {
     return stableAcknowledgements.get(this.#writeFence) ?? {head, sequence}
   }
 
-  async #readState(expected = this.#writeFence ? this.#stableExpected() : this.#retainedBeta1Fence, phase = 'inspect') {
+  async #readState(expected = this.#writeFence ? this.#stableExpected() : this.#retainedBeta1Fence, phase = 'inspect', checkFence) {
     const stable = Boolean(this.#writeFence)
     const deadline = stable && expected.previousHead ? performance.now() + STABLE_HEAD_DEADLINE_MS : Infinity
     const remaining = () => {
@@ -786,13 +792,14 @@ export class ProtectedReleaseLedger {
     for (let attempt = 0; ; attempt++) {
       const observed = {rest:null, graphql:null}
       try {
+        if (checkFence) await checkFence(remaining)
         const state = await this.#readSnapshot(expected, observed, remaining)
         remaining()
         return state
       } catch (error) {
         let code = error.code
         const lag = code === 'ledger-expected-head-lag'
-        if (stable && (code === 'write-deadline-unknown' && deadline !== Infinity
+        if (stable && (performance.now() >= deadline || code === 'write-deadline-unknown' && deadline !== Infinity
             || lag && (attempt === LEDGER_HEAD_BACKOFF_MS.length || performance.now() + LEDGER_HEAD_BACKOFF_MS[attempt] >= deadline))) {
           code = 'ledger-write-fence-head-not-converged'
         }
@@ -891,8 +898,9 @@ export class ProtectedReleaseLedger {
           || row.signature?.isValid !== true || row.signature?.wasSignedByGitHub !== true
           || typeof message !== 'string' || !message.startsWith(ENTRY_PREFIX)) {
         if (!this.#recovery) ledgerFailure('ledger-entry-authority-invalid')
-        const { value } = await this.#api(`/repos/${e.repository}/commits/${row.oid}`, 'GET', undefined, false, remaining())
-        message = verifiedRestMessage(row, value, e.actorNodeId)
+        const {value, requestId} = await this.#api(`/repos/${e.repository}/commits/${row.oid}`, 'GET', undefined, false, remaining())
+        observed.signatureRequestId = requestId
+        message = verifiedRestMessage(row, value, e.actorNodeId, this.#writeFence && expected.previousHead ? remaining : undefined)
       }
       const text = message.slice(ENTRY_PREFIX.length).replace(/\n$/, '')
       if (Buffer.byteLength(text) > MAX_RECORD_BYTES) ledgerFailure('ledger-record-too-large')
@@ -1094,10 +1102,10 @@ export class ProtectedReleaseLedger {
     }
     if (intent.replaces !== undefined) await this.#verifyDeletedDraft(run)
     else await this.#verifyRecovery(state, key, run)
-    if (this.#writeFence) {
-      if (state.head !== this.#stableExpected().head) ledgerFailure('ledger-write-fence-head-drift')
-      await this.#writeFence.check(intent, [...state.claims.values()])
-      if ((await this.#readState(undefined, 'before-reservation')).head !== state.head) ledgerFailure('ledger-write-fence-head-drift')
+    // A retry can outlast the external checks. Refresh them before reading the final pair again.
+    const checkFence = this.#writeFence && (remaining => this.#writeFence.check(intent, [...state.claims.values()], remaining))
+    if (checkFence && (await this.#readState(undefined, 'before-reservation', checkFence)).head !== state.head) {
+      ledgerFailure('ledger-write-fence-head-drift')
     }
     if (state.sequence + 3 > this.#enrollment.capacity) ledgerFailure('ledger-capacity-completion-required')
     // The verified reservation survives an uncertain claim append, even when that append never becomes visible.
@@ -1115,9 +1123,7 @@ export class ProtectedReleaseLedger {
     }
     if (this.#writeFence) {
       try {
-        await this.#writeFence.check(intent, [...state.claims.values()])
-        // External reads can outlast the claim readback; both journal views must still agree before the grant.
-        if ((await this.#readState(undefined, 'post-claim')).head !== appended.commitOid) ledgerFailure('ledger-write-fence-head-drift')
+        if ((await this.#readState(undefined, 'post-claim', checkFence)).head !== appended.commitOid) ledgerFailure('ledger-write-fence-head-drift')
       } catch (error) {
         this.#held = true
         throw error

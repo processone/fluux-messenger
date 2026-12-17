@@ -253,7 +253,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
       const refTag = request.url.slice(`/repos/${enrollment.repository}/git/ref/tags/`.length)
       if (request.method === 'GET' && request.url.startsWith(`/repos/${enrollment.repository}/git/ref/tags/`) && releaseRuns.has(refTag)) {
         const taggedSource = betaRecovery ? releaseRuns.get(refTag).source : git(['rev-parse', `refs/tags/${refTag}`]).toString().trim()
-        const object = deletedDraft && mode !== 'moved-release-tag' ? { type: 'tag', sha: betaTagObject }
+        const object = deletedDraft && refTag === tag && mode !== 'moved-release-tag' ? { type: 'tag', sha: betaTagObject }
           : { type: 'commit', sha: mode === 'moved-release-tag' ? enrollment.rootOid : taggedSource }
         return json({ ref: `refs/tags/${refTag}`, object })
       }
@@ -334,7 +334,11 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
         const { query, variables } = JSON.parse(bytes.toString())
         if (query.startsWith('query ReleaseLedgerSnapshot')) {
           const oid = observedHead('graphql', variables.after)
-          if (mode === 'stable-stall-graphql') return
+          if (mode === 'stable-stall-graphql') {
+            response.writeHead(200, {'Content-Type':'application/json'})
+            response.write('{"private":"private-fixture-payload",')
+            return
+          }
           const historyOid = variables.head ?? oid
           const cursorPrefix = `${historyOid}:`
           if (variables.after && !variables.after.startsWith(cursorPrefix)) return json({errors:[{message:'Invalid history cursor'}]})
