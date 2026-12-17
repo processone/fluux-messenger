@@ -47,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A file upload that stops moving now fails after 60 seconds with a message, instead of keeping the progress ring up for as long as 10 minutes on desktop, and a new Cancel upload button stops an upload at once
 - Desktop: waiting more than three minutes on the sign-in screen no longer causes Fluux to reload and sign in a second time
 - Desktop: pressing Cancel reconnection beside your account now leaves you on the login screen with your saved details kept, instead of signing you straight back in
+- Windows: eligible messages can flash the taskbar and send a notification while Fluux is minimized, without bringing Fluux to the front
 - Search results stay accurate when Fluux finishes preparing its search index in the middle of a search, and switching accounts now stops search preparation for the previous one
 - Rooms: read positions are no longer lost when someone joins, leaves or changes status in the room while Fluux sends or shows them, or when you switch to or away from the Fluux window as one arrives
 - Rooms: messages no longer jump when you return to a window while Fluux rechecks permission to show who has read through a message
@@ -58,6 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Rooms: messages that arrive while the connection briefly drops now count as unread after Fluux reconnects, as they do when it stays connected. When the server starts a new session instead of resuming, this applies to rooms that keep a message archive
 - Chats open at the first unread message after the position you reached on another device, even when that position is older than the messages already loaded
 - Pinned and unpinned chats skip unnecessary server history requests on reopen when the saved read position already covers the synced position
+- A direct chat now shows its header as soon as you select it, pinned or not. Messages and the composer wait until Fluux can open at the right position
 - Chats: a message you had already received no longer counts as a second unread when the server sends it again after a brief disconnect
 - Web: a crashed tab can recover messages it was still receiving. Messages already saved no longer come back as unread when the resumed connection later ends
 - File cards and the notice in replies with no original message now use the language you selected in Fluux
@@ -1108,7 +1110,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - First commit: Initial XMPP web client with React SDK
 
-[0.19.1]: https://github.com/processone/fluux-messenger/compare/v0.19.0...v0.19.1-beta.2
+[0.19.1]: https://github.com/processone/fluux-messenger/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/processone/fluux-messenger/compare/v0.18.3...v0.19.0
 [0.18.3]: https://github.com/processone/fluux-messenger/compare/v0.18.2...v0.18.3
 [0.18.2]: https://github.com/processone/fluux-messenger/compare/v0.18.1...v0.18.2
