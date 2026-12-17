@@ -137,3 +137,67 @@ describe.each<Kind>(['chat', 'room'])('%s correction refresh', kind => {
     expect((await reconcile(kind, [base], () => current))[0]).toMatchObject({ body: '', isRetracted: true })
   })
 })
+
+describe('adaptive room reconciliation', () => {
+  const page = () => Array.from({ length: 100 }, (_, i) => ({
+    ...message('room', i), originId: `origin-${i}`,
+  }))
+
+  it('reads one fresh room snapshot and preserves the exact identity rules', async () => {
+    const rows = page()
+    await save('room', rows)
+    expect(await reconcile('room', rows)).toHaveLength(100)
+    await save('room', rows.map((row, i) => {
+      if (i === 17) return { ...row, body: 'edited', isEdited: true, correctionTimestamp: 1800000000000 }
+      return i % 3 === 0 ? { ...row, body: '', isRetracted: true } : row
+    }))
+    const incoming = rows.map((row, i) => {
+      if (i === 0) return { ...row, occupantId: 'different' }
+      if (i === 3) return { ...row, stanzaId: 'conflict' }
+      if (i === 6) return { ...row, stanzaId: undefined, id: 'alias' }
+      return row
+    })
+    const reads = vi.spyOn(IDBIndex.prototype, 'getAll')
+    const result = await reconcile('room', incoming)
+    expect(result[0].isRetracted).not.toBe(true)
+    expect(result[3].isRetracted).not.toBe(true)
+    expect(result[6].isRetracted).toBe(true)
+    expect(result[17].body).toBe('edited')
+    expect(result[99].isRetracted).toBe(true)
+    expect(reads).toHaveBeenCalledExactlyOnceWith(ROOM, 200)
+    reads.mockRestore()
+
+    // Single-row requests always use the exact identity index.
+    const exact = []
+    for (const row of incoming) exact.push(...await reconcile('room', [row]))
+    expect(result).toEqual(exact)
+  })
+
+  it('keeps exact lookups for mixed rooms and small pages', async () => {
+    const rows = page().map((row, i) => i === 99 ? { ...row, roomJid: 'other@conference.example.test' } : row)
+    await save('room', rows.map(row => ({ ...row, body: '', isRetracted: true })))
+    const probes = vi.spyOn(IDBIndex.prototype, 'getAllKeys')
+    for (const batch of [rows, rows.slice(0, 10)]) {
+      const result = await reconcile('room', batch)
+      expect(result.map(row => row.isRetracted)).toEqual(batch.map(() => true))
+    }
+    expect(probes).not.toHaveBeenCalled()
+  })
+
+  it('falls back on overflow and skips future size probes for a large room', async () => {
+    const rows = page()
+    await save('room', rows)
+    await reconcile('room', rows)
+    await save('room', [
+      ...Array.from({ length: 101 }, (_, i) => message('room', i + 100)),
+      { ...rows[99], body: '', isRetracted: true },
+    ])
+    const probes = vi.spyOn(IDBIndex.prototype, 'getAllKeys')
+    const reads = vi.spyOn(IDBIndex.prototype, 'getAll')
+    for (let visit = 0; visit < 2; visit++) {
+      expect((await reconcile('room', rows))[99].isRetracted).toBe(true)
+      expect(reads).not.toHaveBeenCalledWith(ROOM, expect.anything())
+      expect(probes).toHaveBeenCalledExactlyOnceWith(ROOM, 201)
+    }
+  })
+})

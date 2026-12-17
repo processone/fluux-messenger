@@ -765,8 +765,10 @@ export function _setMigrationFaultForTesting(on: boolean): void {
   migrationFaultForTesting = on
 }
 
+type RoomIdentityIndex = { getAll(key: string): Promise<StoredRoomMessage[]> }
+
 type RoomIdentityStore = {
-  index(name: 'identityKeys'): { getAll(key: string): Promise<StoredRoomMessage[]> }
+  index(name: 'identityKeys'): RoomIdentityIndex
   index(name: 'ids'): { getAll(key: string): Promise<StoredRoomMessage[]> }
   index(name: 'roomJid'): { getAll(key: string): Promise<StoredRoomMessage[]> }
 }
@@ -783,7 +785,7 @@ type RoomStoreLike = RoomIdentityStore & {
  * by cacheKey.
  */
 async function findRoomRowsByIdentity(
-  store: RoomIdentityStore,
+  identityIndex: RoomIdentityIndex,
   m: StoredRoomMessage,
   excludeKey?: string
 ): Promise<StoredRoomMessage[]> {
@@ -791,7 +793,7 @@ async function findRoomRowsByIdentity(
   const referencePrefix = tierKey(roomScope(m.roomJid), 'correctionStanzaId', '')
   const orderedKeys = [...currentKeys, ...m.identityKeys.filter((key) => !key.startsWith(referencePrefix) && !currentKeys.includes(key))]
   return findRoomIdentityComponent(
-    store.index('identityKeys'),
+    identityIndex,
     m.roomJid,
     orderedKeys,
     m,
@@ -800,7 +802,7 @@ async function findRoomRowsByIdentity(
 }
 
 async function findRoomIdentityComponent(
-  identityIndex: { getAll(key: string): Promise<StoredRoomMessage[]> },
+  identityIndex: RoomIdentityIndex,
   roomJid: string,
   orderedKeys: readonly string[],
   incoming: RoomIdentityFields & { timestamp?: Date | number; body?: string },
@@ -903,7 +905,7 @@ async function upsertStoredRoomRow(
   excludeKey?: string,
   scopeJid?: string | null
 ): Promise<StoredRoomMessage> {
-  const matches = await findRoomRowsByIdentity(store, incoming, excludeKey)
+  const matches = await findRoomRowsByIdentity(store.index('identityKeys'), incoming, excludeKey)
   let merged = incoming
   for (const row of matches) merged = roomMergeRows(merged, row)
   const collision = await store.get(merged.cacheKey)
@@ -1487,7 +1489,7 @@ export async function resolveMessagesForIndex(
     const incoming = message.type === 'chat' ? serializeMessage(message) : serializeRoomMessage(message)
     const matches = message.type === 'chat'
       ? await findChatRowsByIdentity(tx.objectStore(MESSAGES_STORE), incoming as StoredMessage)
-      : await findRoomRowsByIdentity(tx.objectStore(ROOM_MESSAGES_STORE), incoming as StoredRoomMessage)
+      : await findRoomRowsByIdentity(tx.objectStore(ROOM_MESSAGES_STORE).index('identityKeys'), incoming as StoredRoomMessage)
     const candidates = matches.filter(row => !(message.type === 'chat' ? chatArchiveConflict : archiveIdentityConflict)(row, incoming) &&
       (message.type === 'chat' ? chatMessageAuthor(row, { actorJid: message.from })
         : roomMessageAuthor(row as StoredRoomMessage, { actorJid: message.from, actorOccupantId: message.occupantId })))
@@ -1615,6 +1617,51 @@ function reconcileRoomRetractionRow(page: StoredRoomMessage, held: StoredRoomMes
   })
 }
 
+// Only remember that a room was too large. A stale hint after a purge costs
+// the optimization, never freshness. Closing the account DB retires its hints.
+const largeRoomsByDB = new WeakMap<IDBPDatabase<MessageCacheSchema>, Set<string>>()
+const MAX_LARGE_ROOM_HINTS = 128
+const MAX_ROOM_SNAPSHOT_ROWS = 200
+
+async function roomHistoryIdentityIndex(
+  db: IDBPDatabase<MessageCacheSchema>,
+  store: IDBPObjectStore<MessageCacheSchema, [typeof ROOM_MESSAGES_STORE], typeof ROOM_MESSAGES_STORE, 'readonly'>,
+  rows: StoredRoomMessage[],
+): Promise<RoomIdentityIndex> {
+  const exact = store.index('identityKeys')
+  if (rows.length < 32 || rows.length > MAX_ROOM_SNAPSHOT_ROWS / 2) return exact
+  const jid = rows[0].roomJid
+  const large = largeRoomsByDB.get(db)
+  if (large?.has(jid) || rows.some(row => row.roomJid !== jid)) return exact
+
+  // Probe keys only. Never count an unbounded archive or deserialize a large
+  // room to discover its size. Both reads share the same transaction snapshot.
+  const room = store.index('roomJid')
+  const keys = await room.getAllKeys(jid, MAX_ROOM_SNAPSHOT_ROWS + 1)
+  if (keys.length > MAX_ROOM_SNAPSHOT_ROWS) {
+    const hints = large ?? new Set<string>()
+    if (hints.size >= MAX_LARGE_ROOM_HINTS) hints.delete(hints.values().next().value!)
+    hints.add(jid)
+    largeRoomsByDB.set(db, hints)
+    return exact
+  }
+  const limit = rows.length * 2
+  if (keys.length > limit) return exact
+
+  // Both indexes order equal keys by primary key. Recreate the multiEntry
+  // buckets in that order, including absorbed aliases, and let the existing
+  // resolver apply identity tiers, author checks and occupant ambiguity.
+  const buckets = new Map<string, StoredRoomMessage[]>()
+  for (const cached of await room.getAll(jid, limit)) {
+    for (const key of new Set(cached.identityKeys)) {
+      const bucket = buckets.get(key)
+      if (bucket) bucket.push(cached)
+      else buckets.set(key, [cached])
+    }
+  }
+  return { getAll: async key => buckets.get(key) ?? [] }
+}
+
 async function roomReconcileHistoryMessages(
   messages: RoomMessage[],
   resident: () => readonly RoomMessage[],
@@ -1628,7 +1675,8 @@ async function roomReconcileHistoryMessages(
       const db = await getDB(scopeJid)
       const tx = db.transaction(ROOM_MESSAGES_STORE)
       void tx.done.catch(() => {})
-      await reconcileHistoryCacheRows(rows, row => findRoomRowsByIdentity(tx.store, row),
+      const index = await roomHistoryIdentityIndex(db, tx.store, rows)
+      await reconcileHistoryCacheRows(rows, row => findRoomRowsByIdentity(index, row),
         (row, cached) => roomStanzaIdsMergeable(row, cached) && !archiveIdentityConflict(backfillRoomStanzaId(row, cached), backfillRoomStanzaId(cached, row)) && roomMessageAuthor(cached, { actorJid: row.from, actorOccupantId: row.occupantId }),
         reconcile)
       await tx.done
@@ -3083,7 +3131,7 @@ async function roomFindMessageCopies(
     const found = new Map<string, StoredRoomMessage>()
     const queue = [serializeRoomMessage(message)]
     for (let index = 0; index < queue.length; index++) {
-      const matches = await findRoomRowsByIdentity(store, queue[index])
+      const matches = await findRoomRowsByIdentity(store.index('identityKeys'), queue[index])
       for (const row of matches) {
         if (row.roomJid !== roomJid || found.has(row.cacheKey)) continue
         found.set(row.cacheKey, row)
