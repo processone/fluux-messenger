@@ -1702,8 +1702,7 @@ test('Stable recovery makes no release write when its protected reader sees disa
   t.diagnostic('REST/GraphQL disagreement: no journal appends and no release writes.')
 })
 
-// Retain-signed approval: read bound archives, keep the same draft and three asset IDs, and never write on drift.
-test('Stable recovery publishes the same draft from bound archives and stops on late drift', async t => {
+async function retainedStableFixture(t) {
   const provider = await releaseLedgerProvider(t, {latestStableTag:'v0.19.0'})
   const signer = createDisposableSigner()
   t.after(() => signer.close())
@@ -1750,8 +1749,14 @@ test('Stable recovery publishes the same draft from bound archives and stops on 
       assert.deepEqual(readFileSync(unsigned), fixtureBytes)
       assert.deepEqual(readFileSync(signed), fixtureBytes)
     }})
-  const writes = provider.observed.writeAttempts.length
   const zipPath = join(root, archives.find(({producer}) => producer === 'windows').name, 'artifact')
+  return {provider, recover, releaseId, retains, archiveTool, zipPath, metadataState, metadataHead}
+}
+
+// Retain-signed approval: read bound archives, keep the same draft and three asset IDs, and never write on drift.
+test('Stable recovery publishes the same draft from bound archives and stops on late drift', async t => {
+  const {provider, recover, releaseId, retains, archiveTool, zipPath, metadataState, metadataHead} = await retainedStableFixture(t)
+  const writes = provider.observed.writeAttempts.length
   const originalZip = readFileSync(zipPath)
   const changedZip = Buffer.from(originalZip)
   changedZip[0] ^= 1
@@ -1800,4 +1805,37 @@ test('Stable recovery publishes the same draft from bound archives and stops on 
   }
   t.diagnostic(`${archiveTool === runnerArchive ? 'Raw ZIP' : 'Portable archive'} recovery published draft ${releaseId}; retained IDs ${[...retains.values()].map(({id}) => id).join(', ')} and bytes; uploaded ${uploads.length} missing/generated files.`)
   t.diagnostic('Changed archive bytes, late metadata drift and late loss of a retained asset added zero writes.')
+})
+
+
+// Retain-signed approval: a drift during post-claim reads cannot authorize the provider send.
+test('Stable recovery withholds the send grant and leaves the claim unresolved on post-claim drift', async t => {
+  for (const [label, expected] of [['metadata', /Stable metadata baseline changed/], ['journal', {code:'ledger-identity-or-head-drift'}]]) {
+    await t.test(label, async subtest => {
+      const {provider, recover, releaseId, metadataState} = await retainedStableFixture(subtest)
+      const {releaseRequests, ledgerAppends} = provider.observed
+      const before = {providerWrites:releaseRequests.length, appends:ledgerAppends.length}
+      const triggerPath = `/repos/${repo}/${label === 'metadata' ? 'git/ref/heads/desktop-update-metadata' : `releases/${releaseId}`}`
+      let triggered = false
+      const fetch = globalThis.fetch
+      subtest.mock.method(globalThis, 'fetch', async (target, options) => {
+        if (!triggered && new URL(target).pathname === triggerPath && ledgerAppends.at(-1)?.record.type === 'claim') {
+          triggered = true
+          const claim = ledgerAppends.at(-1)
+          assert.deepEqual(provider.observed.ledgerHeads.slice(-2).map(({api, oid}) => [api, oid]),
+            [['rest',claim.oid], ['graphql',claim.oid]])
+          if (label === 'metadata') provider.initializeMetadata({...metadataState, paused:true})
+          else provider.ledgerViews((api, current) => api === 'graphql' ? claim.record.previousHead : current)
+        }
+        return fetch(target, options)
+      })
+      await assert.rejects(recover(), expected)
+      assert.equal(triggered, true)
+      assert.equal(releaseRequests.length, before.providerWrites)
+      assert.deepEqual(ledgerAppends.slice(before.appends).map(({record}) => record.type), ['reservation','claim'])
+      provider.ledgerViews(undefined)
+      await assert.rejects(client(provider, 'publisher', 'rename-assets').verifiedLedger(), /unresolved operation/)
+      subtest.diagnostic(`Post-claim ${label} drift: zero provider writes, one unresolved protected claim.`)
+    })
+  }
 })

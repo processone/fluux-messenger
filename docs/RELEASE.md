@@ -1211,8 +1211,10 @@ failed job with its eligible, retained artifacts while they still exist. A
 receipted APK is read back and reused without a second upload. If newly staged
 bytes differ from the APK the draft already owns, stop; use the retained verified
 inputs instead of assuming rebuilt packages are reproducible. A fresh dispatch
-cannot borrow a prior run's APK. If a send has no verified completion, follow the
-journal hold below. Do not delete the draft, replace an asset or move a tag to
+cannot borrow a prior run's APK outside the approved
+[one-time Stable 0.19.1 retained recovery](#one-time-publisher-only-recovery-of-stable-0191).
+That path verifies the retained signed APK against the original unsigned input
+without signing again. If a send has no verified completion, follow the journal hold below. Do not delete the draft, replace an asset or move a tag to
 force a retry. `resume_metadata: true` cannot recover a draft or an APK upload.
 
 ### Pre-existing protected GitHub record

@@ -1056,8 +1056,16 @@ export class ProtectedReleaseLedger {
       this.#held = true
       ledgerFailure('ledger-claim-not-owned')
     }
-    // Do not admit a provider send if the external baseline changed while acquiring the claim.
-    if (this.#writeFence) await this.#writeFence.check(intent, [...state.claims.values()])
+    if (this.#writeFence) {
+      try {
+        await this.#writeFence.check(intent, [...state.claims.values()])
+        // External reads can outlast the claim readback; both journal views must still agree before the grant.
+        if ((await this.#readState()).head !== appended.commitOid) ledgerFailure('ledger-write-fence-head-drift')
+      } catch (error) {
+        this.#held = true
+        throw error
+      }
+    }
     const grant = grantAfterCommittedClaim(intent, { committed: true, kind: 'createCommitOnBranch',
       intentDigest: intent.digest, expectedHeadOid: reservation.commitOid, commitOid: appended.commitOid })
     Object.assign(sendGrants.get(grant), { issuer: this, key, claimCommitOid: appended.commitOid, completed: false })
