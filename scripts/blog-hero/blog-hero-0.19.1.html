@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<!-- Render with: node scripts/blog-hero/render.mjs 0.19.1
+     Capture sources: Fluux's Showcase demo in dark mode. Pin Emma Ward and Design Studio.
+     Open Design Studio from the desktop app bar; on the phone, stay in the Rooms list. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fluux Messenger 0.19.1 release thumbnail</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+  body { background: #0b1020; color: #f2f4ff; }
+  .frame {
+    background: radial-gradient(circle 650px at 140px 0, #38e0c438, transparent),
+      radial-gradient(circle 650px at 1040px 725px, #a78bfa38, transparent);
+  }
+  .copy { position: absolute; left: 64px; top: 96px; width: 430px; }
+  .logo { display: block; width: 300px; height: auto; margin-bottom: 36px; }
+  .version {
+    display: inline-block; margin-bottom: 22px; padding: 5px 18px; border-radius: 999px;
+    background: linear-gradient(100deg, #38e0c4, #7c8cff); color: #0b1020;
+    font-size: 22px; font-weight: 700;
+  }
+  h1 {
+    font: 700 68px/1.08 'Inter Display', sans-serif;
+    letter-spacing: -0.025em;
+  }
+  h1 span {
+    background: linear-gradient(100deg, #38e0c4, #7c8cff 65%, #a78bfa);
+    background-clip: text; color: transparent;
+  }
+  .summary { margin-top: 24px; color: #bdc6e8; font-size: 21px; line-height: 1.5; }
+  .desktop, .phone, .app-bar {
+    position: absolute; display: block; border-radius: 12px;
+    box-shadow: 0 24px 60px #0008, 0 0 0 1px #7c8cff55;
+  }
+  .desktop { left: 508px; top: 181px; width: 465px; }
+  .phone { left: 994px; top: 142px; width: 154px; border-radius: 14px; }
+  .label { position: absolute; color: #bdc6e8; font-size: 18px; font-weight: 600; }
+  .desktop-label { left: 508px; top: 87px; color: #85ede0; }
+  .phone-label { left: 994px; top: 87px; line-height: 1.25; }
+  .phone-label strong { color: #f2f4ff; }
+  .app-bar { left: 508px; top: 118px; width: 392px; height: 48px; overflow: hidden; }
+  /* The 48px crop height is the captured 40px bar at 1.2×; it excludes the room below. */
+  .app-bar img { display: block; width: 1104px; max-width: none; }
+  .tls {
+    position: absolute; left: 508px; top: 462px; width: 640px; padding: 18px 20px;
+    display: flex; align-items: center; gap: 18px; border-radius: 18px;
+    background: linear-gradient(150deg, #262f4c, #181f34); border: 1px solid #414b72;
+    box-shadow: 0 24px 60px #0006;
+  }
+  .lock {
+    display: grid; place-items: center; width: 52px; height: 52px; flex: none;
+    border-radius: 14px; background: #183a43; border: 1px solid #326770; color: #7de5d8;
+  }
+  .tls h2 { font-size: 25px; line-height: 1.2; }
+  .tls p { margin-top: 4px; color: #bdc6e8; font-size: 18px; }
+</style>
+</head>
+<body>
+<main class="frame">
+  <div class="copy">
+    <img class="logo" src="../../assets/readme/fluux-logo.svg" alt="Fluux">
+    <div class="version">0.19.1</div>
+    <h1>Pin it once.<br><span>Find it fast.</span></h1>
+    <p class="summary">One click in the desktop app bar.<br>The same pins on your phone.</p>
+  </div>
+
+  <p class="label desktop-label">Desktop app bar</p>
+  <div class="app-bar">
+    <img src="../../screenshots/release-0.19.1-desktop-pins.png" alt="Enlarged app bar with Back and Forward, followed by the Emma Ward pin and the active Design Studio pin">
+  </div>
+  <img class="desktop" src="../../screenshots/release-0.19.1-desktop-pins.png" alt="Fluux desktop demo showing Design Studio open below its active pin in the app bar">
+  <p class="label phone-label"><strong>Design Studio</strong><br>Pinned on phone</p>
+  <img class="phone" src="../../screenshots/release-0.19.1-phone-pins.png" alt="Fluux phone layout showing Design Studio first in Rooms with its pin icon">
+
+  <section class="tls">
+    <div class="lock" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+        <rect x="4" y="10" width="16" height="12" rx="3"/>
+        <path d="M8 10V6a4 4 0 0 1 8 0v4m-4 5v2"/>
+      </svg>
+    </div>
+    <div>
+      <h2>See what secures your connection</h2>
+      <p>Check TLS details for your server connection.</p>
+    </div>
+  </section>
+</main>
+</body>
+</html>
