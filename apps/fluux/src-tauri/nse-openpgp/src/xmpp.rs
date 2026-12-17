@@ -2206,6 +2206,20 @@ mod tests {
         assert_eq!(body.chars().count(), 240);
         assert!(body.ends_with('…'));
     }
+    // A long indentation must not leave the ellipsis as the only visible content.
+    #[test]
+    fn archive_preview_leaves_room_for_text_after_indent() {
+        let indentation = " ".repeat(239);
+        let source = entry("platform", 0).replace(
+            "<openpgp xmlns='urn:xmpp:openpgp:0'>c3ludGhldGlj</openpgp>",
+            &format!("<body>{indentation}&gt; Porte B, rendez-vous à 18 h 42.</body>"),
+        );
+        let batch = pages(vec![source + &fin(0, true)]).unwrap();
+        assert_eq!(
+            batch.entries[0].plaintext.as_deref(),
+            Some(" > Porte B, rendez-vous à 18 h 42.")
+        );
+    }
     #[test]
     fn framing_survives_chunked_utf8_and_rejects_mismatched_tags() {
         let bytes = "<message><body>é</body></message>".as_bytes();

@@ -349,7 +349,8 @@ pub(crate) fn plaintext_preview(text: &str) -> String {
     let body = strip_quoted_lines(text);
     let indent = &body[..body.len() - body.trim_start().len()];
     let mut body = body.as_str();
-    if indent.chars().nth(PREVIEW_CHARS - 1).is_some() {
+    let content_chars = PREVIEW_CHARS - 1; // Reserve one character for the ellipsis.
+    if indent.chars().nth(content_chars - 1).is_some() {
         // If leading whitespace would fill the preview, keep only its last character
         // so an indented `>` does not become a quote for Swift's second filter.
         if let Some((start, _)) = indent.char_indices().next_back() {
@@ -357,7 +358,7 @@ pub(crate) fn plaintext_preview(text: &str) -> String {
         }
     }
     let mut positions = body.char_indices();
-    match positions.nth(PREVIEW_CHARS - 1) {
+    match positions.nth(content_chars) {
         Some((end, _)) if positions.next().is_some() => format!("{}…", body[..end].trim_end()),
         _ => body.to_owned(),
     }
