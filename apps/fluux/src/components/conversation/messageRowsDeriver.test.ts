@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import fc from 'fast-check'
 import { findMessageRowIndex, type MessageRowRef } from '@fluux/sdk'
-import { MessageRowsDeriver } from './messageRowsDeriver'
+import { MessageRowsDeriver, type BaseRows, type ItemRows } from './messageRowsDeriver'
 import { buildMessageListItems } from './messageListItems'
 import { groupMessagesByDate, shouldShowAvatar } from './messageGrouping'
-import { messageRowKey, messageRowKeys } from './messageRowIdentity'
+import { messageRowId, messageRowKey, messageRowKeys } from './messageRowIdentity'
 
 // Intent (FLM-6 spec item 1): a live arrival must not re-derive the rows already held, and the
 // rows must equal the from-scratch derivation whatever the arrival order.
@@ -38,7 +38,7 @@ function fromScratch(messages: TestMessage[], opts: { firstNewRowId?: string; sh
   return { deduplicated, groups, rowKeys, items, indexById }
 }
 
-function describeRows(r: ReturnType<typeof fromScratch>) {
+function describeRows(r: BaseRows<TestMessage> & ItemRows<TestMessage>) {
   return {
     deduplicated: r.deduplicated.map((m) => m.id + '/' + (m.stanzaId ?? '')),
     groups: r.groups.map((g) => [g.date, g.messages.map((m) => m.id + '/' + (m.stanzaId ?? ''))]),
@@ -92,10 +92,54 @@ describe('MessageRowsDeriver', () => {
         const itemRows = deriver.items(base, opts)
         const expected = fromScratch(messages, opts)
         const actual = { ...base, ...itemRows }
-        expect(describeRows(actual as never)).toEqual(describeRows(expected))
+        expect(describeRows(actual)).toEqual(describeRows(expected))
         for (const ref of refs) expect(deriver.findRowIndex(ref)).toBe(findMessageRowIndex(expected.deduplicated, ref))
       }
     }), { numRuns: 300 })
+  })
+
+  it('reuses unchanged days and only visits the outgoing and incoming identities on a slide', () => {
+    const rows = roomRows(8, 4)
+    const deriver = new MessageRowsDeriver<TestMessage>()
+    const opts = { showHeader: true, showFooter: true }
+    const visited = new Set<TestMessage>()
+    const key = (m: TestMessage) => { visited.add(m); return dedupeKey(m) }
+    const first = deriver.items(deriver.derive(rows.slice(0, 7), key), opts)
+    visited.clear()
+    const next = deriver.items(deriver.derive(rows.slice(1), key), opts)
+    expect(visited).toEqual(new Set([rows[0], rows[7]]))
+    expect(next.items.at(-3)).toBe(first.items.at(-2))
+    expect(next.indexById.get('r0')).toBeUndefined()
+    expect(next.indexById.get('r1')).toBe(2)
+  })
+
+  it('matches fresh rows across slides, date boundaries, identity changes and appends', () => {
+    fc.assert(fc.property(fc.integer({ min: 2, max: 16 }), fc.boolean(), fc.integer({ min: 0, max: 6 }), (perDay, chrome, variant) => {
+      const rows = roomRows(16, perDay)
+      if (variant === 0) rows.forEach(m => { delete m.stanzaId })
+      if (variant === 1) rows[4].id = rows[1].id
+      if (variant === 2) rows[3].localRowRef = { id: rows[0].id }
+      if (variant === 3) rows[3].id = ''
+      if (variant === 4) rows[4] = rows[1]
+      if (variant === 5) rows.forEach(m => { m.type = 'chat' })
+      const deriver = new MessageRowsDeriver<TestMessage>()
+      const refs = [{ id: 'r1' }, { id: 'r5' }, { id: 'r10' }]
+      const marker = messageRowId(rows[5])
+      for (let start = 0; start <= 9; start++) {
+        if (variant === 6 && start === 2) rows[4] = { ...rows[4], stanzaId: 'updated' }
+        const messages = rows.slice(start, start + (start < 8 ? 6 : 7))
+        const opts = { showHeader: chrome, showFooter: chrome, firstNewRowId: marker }
+        const base = deriver.derive(messages, dedupeKey)
+        const actual = { ...base, ...deriver.items(base, opts) }
+        const expected = fromScratch(messages, opts)
+        expect(describeRows(actual)).toEqual(describeRows(expected))
+        for (const [handle, index] of expected.indexById) expect(actual.indexById.get(handle)).toBe(index)
+        for (const item of actual.items) {
+          if (item.kind === 'message') expect(item.groupMessages[item.indexInGroup]).toBe(item.message)
+        }
+        for (const ref of refs) expect(deriver.findRowIndex(ref)).toBe(findMessageRowIndex(expected.deduplicated, ref))
+      }
+    }))
   })
 
   it('keeps the rows already derived when messages arrive at the end', () => {
@@ -116,3 +160,10 @@ describe('MessageRowsDeriver', () => {
     expect(second.indexById).toBe(first.indexById)
   })
 })
+
+function roomRows(count: number, perDay: number): TestMessage[] {
+  return Array.from({ length: count }, (_, i) => ({
+    type: 'groupchat', id: `r${i}`, from: 'a', body: 'hello', stanzaId: `s${i}`, occupantId: 'a',
+    timestamp: new Date(Date.UTC(2026, 5, 1, 12) + Math.floor(i / perDay) * DAY + i * 1000),
+  }))
+}

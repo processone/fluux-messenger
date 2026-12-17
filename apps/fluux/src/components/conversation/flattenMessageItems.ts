@@ -50,6 +50,23 @@ function additionalHandles(message: FlattenMessage): readonly string[] {
   return claims
 }
 
+export type RowIndex = Pick<ReadonlyMap<string, number>, 'get' | 'size'> & Iterable<[string, number]>
+
+// Store positions in the original coordinate space so a head eviction never
+// needs to rewrite every retained handle. A new view invalidates memoized lookups.
+function shiftedIndex(positions: ReadonlyMap<string, number>, shift: number): RowIndex {
+  return {
+    get size() { return positions.size },
+    get(id) {
+      const position = positions.get(id)
+      return position === undefined ? undefined : position - shift
+    },
+    *[Symbol.iterator]() {
+      for (const [id, position] of positions) yield [id, position - shift] as [string, number]
+    },
+  }
+}
+
 /**
  * The flat item list and handle index, built one row at a time so a live arrival at the end of the
  * list adds its row without visiting the others. `flattenMessageItems` is this builder run over
@@ -63,6 +80,9 @@ function additionalHandles(message: FlattenMessage): readonly string[] {
 export class FlatRowsBuilder<T extends FlattenMessage> {
   readonly items: MessageListItem<T>[] = []
   readonly indexById = new Map<string, number>()
+  index: RowIndex = this.indexById
+  private shifted = 0
+  private uniqueRoomRows = true
   private firstNewAssigned = false
   private readonly aliasKeys = new Set<string>()
 
@@ -79,12 +99,18 @@ export class FlatRowsBuilder<T extends FlattenMessage> {
     // positional fallback the row rendering already uses.
     const rowId = messageRowId(message) ?? `pos:${group.date}:${i}`
     const key = opts.rowKeys?.get(message) ?? messageRowKey(message) ?? rowId
-    const at = items.length + this.indexOffset
+    const at = items.length + this.indexOffset + this.shifted
     const claims: string[] = [key, rowId]
     for (const handle of additionalHandles(message)) claims.push(handle)
 
     if (aliasesNow && claims.some(claim => this.aliasKeys.has(claim))) return false
-    for (const claim of claims) if (!indexById.has(claim)) indexById.set(claim, at)
+    // A competing claim or alias could become the new winner on eviction.
+    if (message.type !== 'groupchat' || !message.id || message.localRowRef) this.uniqueRoomRows = false
+    for (const claim of claims) {
+      const owner = indexById.get(claim)
+      if (owner === undefined) indexById.set(claim, at)
+      else if (owner !== at) this.uniqueRoomRows = false
+    }
     const isFirstNew = !this.firstNewAssigned && opts.firstNewRowId !== undefined && rowId === opts.firstNewRowId
     if (isFirstNew) this.firstNewAssigned = true
     items.push({
@@ -100,10 +126,34 @@ export class FlatRowsBuilder<T extends FlattenMessage> {
     return true
   }
 
+  /** Remove one unambiguous row, keeping its date separator and the remaining days. */
+  dropFirst(message: T, group: FlattenGroup<T>): boolean {
+    const first = this.items[1]
+    if (!this.uniqueRoomRows || first?.kind !== 'message' || first.message !== message ||
+        first.isFirstNew || group.messages.length < 2) return false
+
+    this.indexById.delete(first.key)
+    this.indexById.delete(messageRowId(message)!)
+    for (const handle of additionalHandles(message)) this.indexById.delete(handle)
+    this.index = shiftedIndex(this.indexById, ++this.shifted)
+    this.items.splice(1, 1)
+    group.messages = group.messages.slice(1)
+    // Only the first survivor has a different predecessor. Replace items so
+    // previously returned rows keep their original group and position.
+    for (let i = 0; i < group.messages.length; i++) {
+      const item = this.items[i + 1] as MessageItem<T>
+      this.items[i + 1] = {
+        ...item, groupMessages: group.messages, indexInGroup: i,
+        showAvatar: i === 0 ? this.opts.showAvatar(group.messages, i) : item.showAvatar,
+      }
+    }
+    return true
+  }
+
   /** Alias handles of every row, after all rows' own handles are claimed (the full-build order). */
   addAllAliases(): void {
     this.items.forEach((item, index) => {
-      if (item.kind === 'message') this.addAliases(item, index + this.indexOffset)
+      if (item.kind === 'message') this.addAliases(item, index + this.indexOffset + this.shifted)
     })
   }
 
