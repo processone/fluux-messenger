@@ -1,0 +1,156 @@
+name: WebKit throughput trial
+on:
+  push:
+    branches: [mr/fluux-test-throughput-trial]
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: WebKit ${{ matrix.shard }}/${{ matrix.shards }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { browser: webkit, group: webkit-rest, shard: 1, shards: 4 }
+          - { browser: webkit, group: webkit-rest, shard: 2, shards: 4 }
+          - { browser: webkit, group: webkit-rest, shard: 3, shards: 4 }
+          - { browser: webkit, group: webkit-rest, shard: 4, shards: 4 }
+          - { browser: webkit, group: webkit-rest, shard: 1, shards: 8 }
+          - { browser: webkit, group: webkit-rest, shard: 2, shards: 8 }
+          - { browser: webkit, group: webkit-rest, shard: 3, shards: 8 }
+          - { browser: webkit, group: webkit-rest, shard: 4, shards: 8 }
+          - { browser: webkit, group: webkit-rest, shard: 5, shards: 8 }
+          - { browser: webkit, group: webkit-rest, shard: 6, shards: 8 }
+          - { browser: webkit, group: webkit-rest, shard: 7, shards: 8 }
+          - { browser: webkit, group: webkit-rest, shard: 8, shards: 8 }
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      # No Build SDK step: the Playwright webServer runs `npm run build:e2e`, which builds
+      # the SDK and then the bundled demo the suites load. That build keeps development
+      # semantics — the harness relies on import.meta.env.DEV seams (__fluuxGetVirtOffset /
+      # __fluuxTriggerLoadOlder / __fluuxTriggerMediaLoad) that a production build strips —
+      # and asserts those seams are present before the suites start.
+
+      # Restore the browser binaries (~/.cache/ms-playwright) so a slow CDN can't add minutes to
+      # the download. The key is the one playwright-cache.yml seeds from main, covering both
+      # engines. Restore-only: a pull request that saved its own copy would only duplicate
+      # the main one. The fallback lets a Playwright bump start from the previous cache and
+      # download only the changed browsers.
+      # The key and its fallback name the image's Ubuntu release ($ImageOS): Playwright installs
+      # each release's own WebKit build into the same folder and never replaces it, so a 24.04
+      # build restored on 26.04 cannot find the 24.04 libraries it links against.
+      - name: Compute Playwright browser cache key
+        id: playwright-cache-key
+        run: echo "prefix=$RUNNER_OS-$ImageOS-playwright-" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.playwright-cache-key.outputs.prefix }}${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ steps.playwright-cache-key.outputs.prefix }}
+
+      - name: Install Playwright browsers
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install ${{ matrix.browser }}
+
+      # The OS-level deps (apt) live on the ephemeral runner, so `install-deps` must run every
+      # time — but the azure apt mirror can be very slow at certain times of day, so the
+      # downloaded .deb files are cached and pre-seeded into apt's archive dir. apt validates
+      # cached debs by hash and re-downloads only what changed, so a stale cache degrades
+      # gracefully. Keyed on the runner image version (package versions roll with it, ~weekly);
+      # restore-only here — the shared cache is seeded from main by playwright-cache.yml.
+      - name: Compute apt package cache key
+        id: apt-cache-key
+        run: echo "key=apt-debs-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+
+      - name: Restore apt package cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.apt-debs
+          key: ${{ steps.apt-cache-key.outputs.key }}
+          restore-keys: |
+            apt-debs-
+
+      - name: Seed apt archives from cache
+        run: |
+          if [ -d "$HOME/.apt-debs" ]; then
+            sudo cp "$HOME"/.apt-debs/*.deb /var/cache/apt/archives/ 2>/dev/null || true
+            echo "Seeded $(ls "$HOME"/.apt-debs/*.deb 2>/dev/null | wc -l) cached .deb file(s)"
+          fi
+
+      # A stalled mirror is cut and retried rather than left to the 30-minute backstop. The
+      # wrapper runs as root so its timeout can kill apt itself, not only sudo.
+      - name: Install Playwright OS dependencies
+        env:
+          CI_RETRY_CLEANUP: scripts/ci-apt-cleanup.sh
+        run: |
+          scripts/ci-browser-apt.sh
+          sudo --preserve-env=CI_RETRY_CLEANUP env "PATH=$PATH" scripts/ci-retry.sh 3 300 \
+            npx playwright install-deps ${{ matrix.browser }}
+
+      # Each job runs against its own bundled demo. The dedicated Chromium reading
+      # jobs split one test file across runners, with two parallel workers per job.
+      #
+      # The composer half cannot be unit tested: jsdom has no layout, so the autosize
+      # unit tests mock scrollHeight — and a mocked measurement can never contradict
+      # the real box model, which is where both shipped composer bugs lived. WebKit
+      # matters specifically: it reserves scrollbar gutters differently from Blink,
+      # and it is the engine the desktop app runs.
+      #
+      # CI=true is set by GitHub Actions → the config enables retries(2), forbidOnly,
+      # failOnFlakyTests, and the github + html reporters. Blocks the PR if any invariant
+      # regresses, including one that only regressed on its first attempt: a retry says
+      # whether a failure is intermittent, not whether it counts.
+      # --shard divides each selected group test by test (fullyParallel in the config).
+      - name: Run browser invariants (${{ matrix.group || matrix.browser }} ${{ matrix.shard }}/${{ matrix.shards }})
+        env:
+          PLAYWRIGHT_HTML_OPEN: never
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/pw.json
+          PLAYWRIGHT_PROJECT: ${{ endsWith(matrix.group, '-scroll-reading') && format('scroll-reading-{0}', matrix.browser) || format('*-{0}', matrix.browser) }}
+          FLUUX_E2E_EXCLUDE_CHROMIUM_SCROLL_READING: ${{ matrix.group == 'chromium-rest' && '1' || '' }}
+          FLUUX_E2E_EXCLUDE_WEBKIT_SCROLL_READING: ${{ matrix.group == 'webkit-rest' && '1' || '' }}
+        run: npm run test:e2e -- --project="$PLAYWRIGHT_PROJECT" --reporter=github,html,json --shard=${{ matrix.shard }}/${{ matrix.shards }}
+
+      - name: Collect case outcomes
+        if: always()
+        run: |
+          node <<'JS'
+          const fs = require('node:fs')
+          const dir = process.env.RUNNER_TEMP
+          const report = JSON.parse(fs.readFileSync(dir + '/pw.json', 'utf8'))
+          const rows = []
+          function visit(s, titles) {
+            const path = [...titles, s.title]
+            for (const spec of s.specs) for (const t of spec.tests) {
+              rows.push([t.projectName, spec.file, spec.line, ...path, spec.title, t.status, t.results.map(r => r.status)])
+            }
+            for (const child of s.suites || []) visit(child, path)
+          }
+          for (const s of report.suites) visit(s, [])
+          if (!rows.length) throw Error('Empty shard')
+          fs.writeFileSync(dir + '/cases.json', JSON.stringify(rows))
+          JS
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: cases-${{ github.run_attempt }}-${{ matrix.shards }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/cases.json
+          if-no-files-found: error
+          retention-days: 7
