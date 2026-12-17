@@ -378,6 +378,13 @@ For `v0.19.1-beta.2`, meet the [Beta 2 pre-trigger requirements](#beta-2-candida
 and obtain separate release approval before pushing the tag or dispatching
 **Release**. A tag push starts the release workflow immediately.
 
+For the separately approved Stable bridge only, verify that
+`DESKTOP_UPDATE_CHANNELS_ENABLED` is `true` before creating or pushing the tag.
+Run the `gh variable` commands printed by release preparation to set
+`DESKTOP_UPDATE_BRIDGE_VERSION` to the full Stable version without `v` and, when
+leaving the Beta-first rollout, delete `DESKTOP_UPDATE_BETA_FIRST_TAG`. See
+[the bridge activation procedure](#activation-is-a-separate-release-operation).
+
 Set `RELEASE_COMMIT` to the exact reviewed release commit on `main`:
 
 ```bash
