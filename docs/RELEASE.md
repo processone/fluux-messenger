@@ -1011,17 +1011,21 @@ number to successful producers without executing them again. The publisher uses
 their job and upload-step times to identify each original execution and checks
 that execution in its own attempt. A genuinely rerun producer must succeed in
 its new execution; missing evidence never falls back to an older archive.
-The publisher downloads only the exact archive IDs from the same run, checks
-the download digest and rebinds the IDs and digests before verifying manifests
-and staged bytes. Missing, ambiguous, changed or expired inputs stop it.
+A newer archive that contradicts a carried-over job also stops the publisher.
+The publisher downloads only the exact archive IDs from the same run, rebinds
+the evidence, and checks each raw ZIP against the bound digest before extracting
+and verifying its manifest and staged bytes. Missing, ambiguous, changed or
+expired inputs stop it.
 Artifact manifests are provenance checks within the reviewed workflow, not an
 independent attestation of the build or signing environment.
 
 Before the first upload, the publisher reads the protected journal and checks
 that staged producer files agree with any existing upload receipts for that
-draft. It reuses receipt-owned IDs only after byte readback. A reservation or
-claim without a completion receipt stops the writer even if the asset exists;
-do not retry the write, delete the asset, or rebuild to work around that hold.
+release. It reuses receipt-owned IDs only after byte readback. A publisher-only
+retry after receipted publication verifies the delivered bytes without writing.
+A reservation or claim without a completion receipt stops the writer even if
+its asset exists. Do not retry the write, delete the asset, or rebuild to work
+around that hold.
 A rerun still executes the workflow and writer from the original run's SHA.
 Merging a publisher fix does not change an existing run. Recovery of a run
 created before the fix needs its own reviewed and separately approved path.

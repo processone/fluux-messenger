@@ -1,5 +1,7 @@
-import { appendFileSync, lstatSync, readFileSync, readdirSync } from 'node:fs'
+import { appendFileSync, closeSync, createReadStream, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkedReleaseSource, productionClient } from './release-production.mjs'
@@ -71,21 +73,24 @@ export async function uploadReleaseArtifacts(root, env = process.env, {
   const { reader, source } = await publisherReader(env, enrollment, tagRulesetId)
   const archives = await bindProducerArchives(reader, env)
   if (env.PRODUCER_ARCHIVE_BINDING !== archiveBinding(archives)) throw new Error('Producer archive binding changed since download')
-  const selected = selectStagedArtifacts(root, archives, env, source)
-  const android = selected.find(artifact => artifact.manifest.producer === 'android-arm64')
-  if (android) {
-    const [apk] = android.manifest.files
-    if (String(android.manifest.runAttempt) !== env.ANDROID_SIGN_ATTEMPT || apk.sha256 !== env.ANDROID_SIGNED_SHA256) {
-      throw new Error('Signed Android artifact binding mismatch')
+  const output = mkdtempSync(join(env.RUNNER_TEMP || tmpdir(), 'fluux-producer-'))
+  try {
+    const selected = await selectStagedArtifacts(root, output, archives, env, source)
+    const android = selected.find(artifact => artifact.manifest.producer === 'android-arm64')
+    if (android) {
+      const [apk] = android.manifest.files
+      if (String(android.manifest.runAttempt) !== env.ANDROID_SIGN_ATTEMPT || apk.sha256 !== env.ANDROID_SIGNED_SHA256) {
+        throw new Error('Signed Android artifact binding mismatch')
+      }
+      await verifyAndroid(join(android.filesRoot, apk.name), env)
     }
-    await verifyAndroid(join(android.filesRoot, apk.name), env)
-  }
-  await assertReusableDraft(reader, selected)
-  // Every remaining send still requires a new protected claim; preflight cannot authorize a write.
-  for (const artifact of selected) {
-    const client = productionClient(artifact.manifest.producer, env, source, enrollment)
-    for (const file of artifact.manifest.files) await client.uploadOwned(file.name, readStagedBytes(artifact, file))
-  }
+    if (!await assertReusableRelease(reader, selected)) return
+    // Every remaining send still requires a new protected claim; preflight cannot authorize a write.
+    for (const artifact of selected) {
+      const client = productionClient(artifact.manifest.producer, env, source, enrollment)
+      for (const file of artifact.manifest.files) await client.uploadOwned(file.name, readStagedBytes(artifact, file))
+    }
+  } finally { rmSync(output, { recursive: true, force: true }) }
 }
 
 export function readStagedBytes(artifact, file) {
@@ -94,25 +99,52 @@ export function readStagedBytes(artifact, file) {
   return bytes
 }
 
-function selectStagedArtifacts(root, archives, env, source) {
+async function selectStagedArtifacts(root, output, archives, env, source) {
   directory(root)
   if (readdirSync(root).sort().join('\n') !== archives.map(archive => archive.name).sort().join('\n')) {
     throw new Error('Bound producer artifact missing or unexpected')
   }
-  return archives.map(({ name, producer, attempt }) => {
-    const artifact = readStagedArtifact(join(root, name), env, source)
+  const selected = []
+  for (const { name, producer, attempt, id, digest: expectedDigest, size } of archives) {
+    const folder = join(root, name)
+    directory(folder)
+    const members = readdirSync(folder)
+    if (members.length !== 1) throw new Error(`Bound producer ZIP missing or unexpected: ${id}`)
+    const zip = join(folder, members[0])
+    if (regular(zip).size !== size) throw new Error(`Bound producer ZIP size mismatch: ${id}`)
+    const hash = createHash('sha256')
+    for await (const chunk of createReadStream(zip)) hash.update(chunk)
+    if (`sha256:${hash.digest('hex')}` !== expectedDigest) throw new Error(`Bound producer ZIP digest mismatch: ${id}`)
+
+    const expected = ['manifest.json', ...releaseAssets(producer, env.RELEASE_TAG, env.GITHUB_REPOSITORY).map(file => `files/${file.name}`)]
+    const entries = execFileSync('unzip', ['-Z1', zip], { encoding: 'utf8', timeout: 60_000, maxBuffer: 65_536 })
+      .replace(/\r?\n$/, '').split(/\r?\n/)
+    const files = entries.filter(entry => entry !== 'files/')
+    if (entries.length - files.length > 1 || files.sort().join('\n') !== expected.slice().sort().join('\n')) {
+      throw new Error(`Bound producer ZIP members unexpected: ${id}`)
+    }
+    const destination = join(output, name)
+    mkdirSync(join(destination, 'files'), { recursive: true })
+    // Stream only expected members to files we opened, never to paths or links selected by the ZIP.
+    for (const member of expected) {
+      const fd = openSync(join(destination, member), 'wx')
+      try { execFileSync('unzip', ['-p', zip, member], { stdio: ['ignore', fd, 'inherit'], timeout: 120_000 }) }
+      finally { closeSync(fd) }
+    }
+    const artifact = readStagedArtifact(destination, env, source)
     if (artifact.manifest.producer !== producer || artifact.manifest.runAttempt !== attempt) {
       throw new Error('Artifact manifest does not match the bound producer execution')
     }
-    return artifact
-  })
+    selected.push(artifact)
+  }
+  return selected
 }
 
-async function assertReusableDraft(reader, selected) {
-  // A fresh protected read stops even if a lost write response left matching bytes visible on the draft.
+async function assertReusableRelease(reader, selected) {
+  // A fresh protected read stops even if a lost write response left matching bytes visible on the release.
   await reader.verifiedLedger()
-  const draft = await reader.ownedRelease()
-  if (draft?.draft !== true) throw new Error('Owned draft required for producer uploads')
+  const release = await reader.ownedRelease()
+  if (typeof release?.draft !== 'boolean') throw new Error('Owned release required for producer uploads')
   const files = new Map(selected.flatMap(({ manifest }) => manifest.files.map(file => [file.name, { ...file, producer: manifest.producer }])))
   const records = await reader.records()
   const seen = new Set()
@@ -120,12 +152,20 @@ async function assertReusableDraft(reader, selected) {
     if (record.request.host !== 'uploads.github.com' || record.scope.producer === 'publisher') continue
     const name = new URL(`https://uploads.github.com${record.request.path}`).searchParams.get('name')
     const file = files.get(name)
+    const asset = release.assets.find(item => item.id === receipt.id)
     if (!file || seen.has(name) || record.scope.producer !== file.producer || record.request.bodySha256 !== file.sha256
-        || record.request.bytes !== file.size || !draft.assets.some(asset => asset.id === receipt.id)) {
+        || record.request.bytes !== file.size || !asset) {
       throw new Error(`Owned producer asset does not match staged bytes: ${name}`)
+    }
+    if (!release.draft) {
+      const bytes = await reader(asset.url, 'GET', undefined, true)
+      if (bytes.length !== file.size || digest(bytes) !== file.sha256) throw new Error(`Owned producer asset readback mismatch: ${name}`)
     }
     seen.add(name)
   }
+  // The creator's output may still say draft on a publisher-only rerun, after publication has its own receipt.
+  if (!release.draft && seen.size !== files.size) throw new Error('Published release is missing a producer receipt')
+  return release.draft
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

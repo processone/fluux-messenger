@@ -317,13 +317,14 @@ test('release upload configuration remains draft-only and the actual final condi
   const download = final.steps.find(step => step.name === 'Read only the bound producer artifacts')
   const upload = final.steps.find(step => step.name === 'Upload the verified producer set sequentially')
   const outputs = {archive_ids:'17139906197', archive_binding:JSON.stringify([
-    ['windows',1,154472852233,17139906197,'sha256:93f8607fe72da9867b80063b0ad064c02f8e5423a81ca77ce16b84a738bbe75c'],
+    ['windows',1,154472852233,17139906197,'sha256:93f8607fe72da9867b80063b0ad064c02f8e5423a81ca77ce16b84a738bbe75c',19567843],
   ])}
   const evaluate = expression => new Function('steps', 'github', `return (${expression.slice(4, -3)})`)(
     {[bind.id]:{outputs}}, {run_id:'50100589781'})
   assert.equal(evaluate(download.with['artifact-ids']), outputs.archive_ids)
   assert.equal(evaluate(download.with['run-id']), '50100589781')
   assert.equal(evaluate(upload.env.PRODUCER_ARCHIVE_BINDING), outputs.archive_binding)
+  assert.equal(download.with['skip-decompress'], true)
   assert.equal(download.with['digest-mismatch'], 'error')
   assert.equal(download.with.pattern, undefined)
   assert.ok(final.steps.indexOf(bind) < final.steps.indexOf(download) && final.steps.indexOf(download) < final.steps.indexOf(upload))

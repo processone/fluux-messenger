@@ -1002,6 +1002,7 @@ jobs:
           artifact-ids: ${{ steps.bind_producers.outputs.archive_ids }}
           run-id: ${{ github.run_id }}
           github-token: ${{ github.token }}
+          skip-decompress: true
           digest-mismatch: error
           path: ${{ runner.temp }}/fluux-producer-inputs
 

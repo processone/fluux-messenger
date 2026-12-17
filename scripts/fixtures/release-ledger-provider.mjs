@@ -427,7 +427,13 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
         return json({ref:'refs/heads/desktop-update-metadata',object:{type:'commit',sha:metadataHead}})
       }
       if (request.method === 'GET' && observed.actions.has(apiPath)) {
-        return json(observed.actions.get(apiPath))
+        const value = observed.actions.get(apiPath)
+        if (Buffer.isBuffer(value)) {
+          response.writeHead(200, { 'Content-Type': 'application/zip' })
+          response.end(value)
+          return
+        }
+        return json(value)
       }
       if (request.method === 'GET' && request.url.startsWith(`${prefix}/releases?`)) return json([...releases.values()])
       if (request.method === 'GET' && request.url === `${prefix}/releases/latest`) {

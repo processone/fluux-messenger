@@ -13,7 +13,7 @@ import { createReleaseDraft } from './create-release-draft.mjs'
 import { completeManifest, releaseAssets, releaseIdentity } from './update-channel-contract.mjs'
 import { stageReleaseArtifacts } from './stage-release-artifacts.mjs'
 import { readStagedArtifact, uploadReleaseArtifacts } from './upload-release-artifacts.mjs'
-import { bindProducerArchives } from './release-producer-archives.mjs'
+import { archiveBinding, bindProducerArchives } from './release-producer-archives.mjs'
 import { publishRelease } from './rename-release-assets.js'
 import { verifyBetaFirstState } from './beta-first-publisher.mjs'
 import { createDisposableSigner } from './fixtures/updater-signer.mjs'
@@ -98,7 +98,7 @@ function actionResponses(rows) {
   ])
 }
 
-function replayPublisherActions(provider, env) {
+function replayPublisherActions(provider, env, {android = true, staged = false} = {}) {
   const rows = structuredClone(stableRerun)
   const run = { id:Number(env.GITHUB_RUN_ID), head_sha:env.GITHUB_WORKFLOW_SHA, head_branch:env.RELEASE_TAG,
     repository:{id:provider.enrollment.repositoryId}, head_repository:{id:provider.enrollment.repositoryId} }
@@ -107,7 +107,7 @@ function replayPublisherActions(provider, env) {
   for (const { jobs } of [rows['jobs-1'], rows['jobs-2']]) {
     for (const job of jobs) Object.assign(job, {run_id:run.id, head_sha:run.head_sha})
   }
-  const producers = Object.keys(required).filter(producer => producer !== 'android-arm64' || env.RELEASE_TAG === 'v0.19.1')
+  const producers = Object.keys(required).filter(producer => producer !== 'android-arm64' || android)
   const prefix = `release-${stableRerun['run-1'].id}-1-`
   const archives = producers.map(producer => rows.artifacts.artifacts.find(artifact => artifact.name === prefix + producer))
   for (const [index, artifact] of archives.entries()) {
@@ -117,15 +117,34 @@ function replayPublisherActions(provider, env) {
   }
   rows.artifacts = {artifacts:archives, total_count:archives.length}
   provider.observed.actions = actionResponses(rows)
-  return JSON.stringify(archives.map(({id,digest}, index) => {
-    const producer = producers[index]
-    const job = rows['jobs-1'].jobs.find(row => row.name === required[producer].name)
-    return [producer, 1, job.id, id, digest]
-  }))
+  if (staged) {
+    for (const archive of archives) {
+      const cwd = join(provider.scratch, 'release-staged', archive.name)
+      const zip = execFileSync('zip', ['-q', '-r', '-', 'manifest.json', 'files'], {cwd})
+      archive.size_in_bytes = zip.length
+      archive.digest = `sha256:${createHash('sha256').update(zip).digest('hex')}`
+      provider.observed.actions.set(`/actions/artifacts/${archive.id}/zip`, zip)
+    }
+  }
+}
+
+async function downloadPublisherArchives(provider, env, {android = true} = {}) {
+  replayPublisherActions(provider, env, {android, staged:true})
+  const reader = client(provider, 'publisher', 'rename-assets')
+  const selected = await bindProducerArchives(reader, env)
+  const root = join(provider.scratch, 'release-inputs')
+  rmSync(root, {recursive:true, force:true})
+  for (const {id, name} of selected) {
+    const dir = join(root, name)
+    mkdirSync(dir, {recursive:true})
+    // The pinned download action uses this name when the blob response has no Content-Disposition.
+    writeFileSync(join(dir, 'artifact'), await reader(`/actions/artifacts/${id}/zip`, 'GET', undefined, true))
+  }
+  return archiveBinding(selected)
 }
 
 function stagePublisherFiles(provider, bytesFor, {android = true} = {}) {
-  mkdirSync('release-inputs')
+  mkdirSync('release-staged')
   for (const [producer, {job, files}] of Object.entries(required)) {
     if (!android && producer === 'android-arm64') continue
     const directory = join('producer-input', producer)
@@ -137,7 +156,7 @@ function stagePublisherFiles(provider, bytesFor, {android = true} = {}) {
     })
     const env = context(provider, job)
     stageReleaseArtifacts(producer, paths, env)
-    renameSync(join('release-stage', producer), join('release-inputs', `release-${env.GITHUB_RUN_ID}-1-${producer}`))
+    renameSync(join('release-stage', producer), join('release-staged', `release-${env.GITHUB_RUN_ID}-1-${producer}`))
   }
 }
 
@@ -394,7 +413,13 @@ test('the recorded Stable publisher retry binds the ten original producer jobs a
 
   const windows = rows => rows['jobs-2'].jobs.find(job => job.name === 'Build Windows')
   const archive = rows => rows.artifacts.artifacts.find(item => item.name.endsWith('-windows'))
+  const addNewArchive = rows => {
+    rows.artifacts.artifacts.push({...archive(rows), name:'release-50100589781-2-windows', id:17139906198,
+      created_at:'2026-12-17T16:53:49Z'})
+    rows.artifacts.total_count++
+  }
   for (const [change, error] of [
+    [addNewArchive, /Newer producer archive contradicts effective execution/],
     [rows => { windows(rows).conclusion = 'failure' }, /Successful producer job missing/],
     [rows => { windows(rows).steps[0].number++ }, /does not match carry-over/],
     [rows => { rows['jobs-1'].total_count++ }, /Incomplete producer jobs evidence/],
@@ -412,12 +437,10 @@ test('the recorded Stable publisher retry binds the ten original producer jobs a
   Object.assign(windows(rebuilt), { started_at:'2026-12-17T16:53:46Z', completed_at:'2026-12-17T16:53:51Z' })
   Object.assign(windows(rebuilt).steps[0], { started_at:'2026-12-17T16:53:48Z', completed_at:'2026-12-17T16:53:50Z' })
   await assert.rejects(bind(rebuilt), /archive missing or ambiguous.*-2-windows/)
-  rebuilt.artifacts.artifacts.push({...archive(rebuilt), name:'release-50100589781-2-windows', id:17139906198,
-    created_at:'2026-12-17T16:53:49Z'})
-  rebuilt.artifacts.total_count++
+  addNewArchive(rebuilt)
   const latest = (await bind(rebuilt)).find(row => row.producer === 'windows')
   assert.deepEqual([latest.attempt, latest.id], [2, 17139906198])
-  t.diagnostic('Rejected failed and ambiguous jobs, an incomplete result, expired or foreign archives, and a rebuild without its own archive')
+  t.diagnostic('Rejected a newer contradictory archive, failed and ambiguous jobs, expired or foreign evidence, and a rebuild without its own archive')
 })
 
 // Intent: the Android release plan requires independent verification; FLM-1807 keeps receipted bytes on the publisher rerun.
@@ -430,7 +453,7 @@ test('final uploader rejects failed, missing and unverified Android inputs, then
     stagePublisherFiles(provider, () => fixtureBytes)
     const env = {...context(provider, 'rename-assets'), ANDROID_SIGN_ATTEMPT: '1', WINDOWS_INSTALLER_SIGNING: 'unsigned',
       ANDROID_SIGNED_SHA256: createHash('sha256').update(fixtureBytes).digest('hex')}
-    env.PRODUCER_ARCHIVE_BINDING = replayPublisherActions(provider, env)
+    env.PRODUCER_ARCHIVE_BINDING = await downloadPublisherArchives(provider, env)
     const currentJobs = provider.observed.actions.get('/actions/runs/1/attempts/1/jobs?per_page=100&page=1')
     const signer = currentJobs.jobs.find(job => job.name === 'Sign Android ARM64 release')
     const apkPartition = join('release-inputs', 'release-1-1-android-arm64')
@@ -461,34 +484,53 @@ test('final uploader rejects failed, missing and unverified Android inputs, then
     archives.artifacts.at(-1).id++
     await assert.rejects(uploadReleaseArtifacts('release-inputs', env, protectedOptions(provider)), /Producer archive binding changed since download/)
     assertUntouched()
-    archives.artifacts.at(-1).id--
+    const apkArchive = archives.artifacts.at(-1)
+    apkArchive.id--
+    const originalDigest = apkArchive.digest
+    delete apkArchive.digest
+    await assert.rejects(uploadReleaseArtifacts('release-inputs', env, protectedOptions(provider)), /archive identity mismatch/)
+    assertUntouched()
+    apkArchive.digest = originalDigest
+    const zip = join(apkPartition, 'artifact')
+    const downloaded = readFileSync(zip)
+    const changedZip = Buffer.from(downloaded)
+    changedZip[0] ^= 1
+    writeFileSync(zip, changedZip)
+    await assert.rejects(uploadReleaseArtifacts('release-inputs', env, protectedOptions(provider)), /ZIP digest mismatch/)
+    assertUntouched()
+    writeFileSync(zip, downloaded)
+    t.diagnostic(`Archive ${apkArchive.id}: missing digest and changed ZIP each produced zero writes; bound ${originalDigest}`)
     await assert.rejects(uploadReleaseArtifacts('release-inputs', {...env, ANDROID_SIGN_ATTEMPT: '2'}, protectedOptions(provider)), /Signed Android artifact binding mismatch/)
     assertUntouched()
     // The test double rejects at the Android verifier boundary; these transport bytes are not an APK.
     await assert.rejects(uploadReleaseArtifacts('release-inputs', env, {...protectedOptions(provider), verifyAndroid() { throw new Error('Rejected Android candidate') }}), /Rejected Android candidate/)
     assertUntouched()
     const admit = path => {
-      assert.equal(path, join(apkPartition, 'files', apkName))
+      assert.equal(path.split(/[\\/]/).at(-1), apkName)
       assert.deepEqual(readFileSync(path), fixtureBytes)
     }
     const apk = await client(provider, 'android-arm64', 'rename-assets').uploadOwned(apkName, fixtureBytes)
     const rerun = {...env, ...context(provider, 'rename-assets', {runAttempt:2})}
-    const manifestPath = join(apkPartition, 'manifest.json')
+    const stagedApk = join('release-staged', 'release-1-1-android-arm64')
+    const manifestPath = join(stagedApk, 'manifest.json')
     const manifest = readFileSync(manifestPath)
     writeFileSync(manifestPath, JSON.stringify({...JSON.parse(manifest), runAttempt:2}))
+    rerun.PRODUCER_ARCHIVE_BINDING = await downloadPublisherArchives(provider, rerun)
     const baseline = provider.observed.writeAttempts.length
     await assert.rejects(uploadReleaseArtifacts('release-inputs', rerun, protectedOptions(provider)), /manifest does not match the bound producer execution/)
     writeFileSync(manifestPath, manifest)
-    const apkPath = join(apkPartition, 'files', apkName)
+    const apkPath = join(stagedApk, 'files', apkName)
     const different = Buffer.concat([fixtureBytes, fixtureBytes])
     const changed = createHash('sha256').update(different).digest('hex')
     writeFileSync(apkPath, different)
     writeFileSync(manifestPath, JSON.stringify({...JSON.parse(manifest), files:[{name:apkName, size:different.length, sha256:changed}]}))
+    rerun.PRODUCER_ARCHIVE_BINDING = await downloadPublisherArchives(provider, rerun)
     await assert.rejects(uploadReleaseArtifacts('release-inputs', {...rerun, ANDROID_SIGNED_SHA256:changed},
       {...protectedOptions(provider), verifyAndroid:path => assert.deepEqual(readFileSync(path), different)}), /Owned producer asset does not match staged bytes/)
     assert.equal(provider.observed.writeAttempts.length, baseline)
     writeFileSync(apkPath, fixtureBytes)
     writeFileSync(manifestPath, manifest)
+    rerun.PRODUCER_ARCHIVE_BINDING = await downloadPublisherArchives(provider, rerun)
     await uploadReleaseArtifacts('release-inputs', rerun, {...protectedOptions(provider), verifyAndroid:admit})
     assert.equal(provider.observed.release.assets.length, 21)
     assert.equal(attempts(provider), 22)
@@ -497,7 +539,12 @@ test('final uploader rejects failed, missing and unverified Android inputs, then
     assert.equal(provider.metadataHead, metadataHead)
     assert.deepEqual(provider.observed.release.assets.filter(asset => asset.name === apkName).map(asset => asset.id), [apk.id])
     assert.equal(provider.observed.releaseRequests.some(request => request.method === 'DELETE'), false)
-    t.diagnostic(`Isolated attempt 2 retained draft ${releaseId} and APK asset ${apk.id}; 20 new uploads, no duplicate APK or deletion; metadata unchanged`)
+    const windowsArchive = provider.observed.actions.get('/actions/runs/1/artifacts?per_page=100&page=1').artifacts.find(row => row.name.endsWith('-windows'))
+    const windowsFile = required.windows.files[0]
+    const windowsUpload = provider.observed.releaseRequests.find(request => request.path.endsWith(`?name=${windowsFile}`))
+    assert.equal(windowsUpload.bodyDigest, createHash('sha256').update(fixtureBytes).digest('hex'))
+    t.diagnostic(`Isolated attempt 2 loaded ZIP ${windowsArchive.id} (${windowsArchive.digest}); ${windowsFile} arrived at the writer as sha256:${windowsUpload.bodyDigest}`)
+    t.diagnostic(`Retained draft ${releaseId} and APK asset ${apk.id}; 20 new uploads, no duplicate APK or deletion; metadata unchanged`)
   } finally { process.chdir(previous) }
 })
 
@@ -565,6 +612,9 @@ test('production Windows releases require Authenticode starting at base version 
       const publisher = client(provider, 'publisher', 'rename-assets')
       const uploadEnv = {...context(provider, 'rename-assets'), RELEASE_COMMIT:outputs.release_commit,
         RELEASE_SOURCE_DIRECTORY:provider.scratch}
+      replayPublisherActions(provider, uploadEnv, {android:outputs.android_required === 'true'})
+      const jobs = provider.observed.actions.get('/actions/runs/1/attempts/1/jobs?per_page=100&page=1').jobs
+      jobs.find(job => job.name === 'Build Windows').conclusion = 'failure'
       const writes = provider.observed.writeAttempts.length
       for (const [mode, error] of [
         [signing, null],
@@ -643,6 +693,10 @@ test('first Beta reuses its draft, then publishes a warned desktop release with 
   const signing = completedWindowsSigning(workflow, build)
 
   const previous = process.cwd()
+  const options = {...protectedOptions(provider), verifyAndroid() { assert.fail('Desktop-only upload called the APK verifier') }}
+  const env = {...context(provider, 'rename-assets'), RELEASE_COMMIT:boundSource, WINDOWS_INSTALLER_SIGNING:signing,
+    RELEASE_SOURCE_DIRECTORY:provider.scratch}
+  const input = join(provider.scratch, 'release-inputs')
   try {
     process.chdir(provider.scratch)
     stagePublisherFiles(provider, name => name.endsWith('.sig') ? Buffer.from(signer.sign(fixtureBytes, tag.slice(1))) : fixtureBytes,
@@ -653,9 +707,7 @@ test('first Beta reuses its draft, then publishes a warned desktop release with 
       {code:'ledger-producer-asset-forbidden'})
     assert.equal(attempts(provider), 1)
 
-    const options = {...protectedOptions(provider), verifyAndroid() { assert.fail('Desktop-only upload called the APK verifier') }}
-    const env = {...context(provider, 'rename-assets'), RELEASE_COMMIT:boundSource, WINDOWS_INSTALLER_SIGNING:signing}
-    env.PRODUCER_ARCHIVE_BINDING = replayPublisherActions(provider, env)
+    env.PRODUCER_ARCHIVE_BINDING = await downloadPublisherArchives(provider, env, {android:false})
     const writes = provider.observed.writeAttempts.length
     await assert.rejects(uploadReleaseArtifacts('release-inputs', {...env, WINDOWS_INSTALLER_SIGNING:''}, options),
       /Completed Windows installer signing mode missing/)
@@ -674,10 +726,8 @@ test('first Beta reuses its draft, then publishes a warned desktop release with 
       assert.equal(attempts(provider), 1)
     }
     provider.mode('success')
-    const unexpected = join('release-inputs', 'release-1-1-android-arm64')
-    mkdirSync(join(unexpected, 'files'), {recursive:true})
-    const manifest = JSON.parse(readFileSync(join('release-inputs', 'release-1-1-windows', 'manifest.json'), 'utf8'))
-    writeFileSync(join(unexpected, 'manifest.json'), JSON.stringify({...manifest, producer:'android-arm64', job:'sign-android'}))
+    const unexpected = join(input, 'release-1-1-android-arm64')
+    mkdirSync(unexpected)
     await assert.rejects(uploadReleaseArtifacts('release-inputs', env, options), /Bound producer artifact missing or unexpected/)
     assert.equal(attempts(provider), 1)
     rmSync(unexpected, {recursive:true})
@@ -741,6 +791,19 @@ test('first Beta reuses its draft, then publishes a warned desktop release with 
   }
   assert.equal((await readPilotMetadata(provider, publisher)).feed.notes, betaNotesWithWarning)
   const writes = provider.observed.writeAttempts.length
+  // A publisher-only retry may still have the creator's pre-publication output.
+  assert.equal(creatorOutputs.already_published, 'false')
+  const staleCreator = {...env, GITHUB_RUN_ATTEMPT:'2'}
+  const signedAsset = release.assets.find(asset => asset.name.endsWith('Windows_x64-setup.exe.sig'))
+  const signedBytes = provider.observed.assets.get(signedAsset.id)
+  const corrupt = Buffer.from(signedBytes)
+  corrupt[0] ^= 1
+  provider.observed.assets.set(signedAsset.id, corrupt)
+  await assert.rejects(uploadReleaseArtifacts(input, staleCreator, options), /Owned producer asset readback mismatch/)
+  provider.observed.assets.set(signedAsset.id, signedBytes)
+  await uploadReleaseArtifacts(input, staleCreator, options)
+  assert.equal(provider.observed.writeAttempts.length, writes)
+  t.diagnostic('A stale creator draft output verified the published producer bytes without any new writes')
   const publishedOutput = join(provider.scratch, 'creator-published.output')
   const reread = await provider.invoke(Buffer.alloc(0), {}, {creatorEnv:{...creatorEnv, GITHUB_OUTPUT:publishedOutput}, withTagRules:true})
   assert.equal(reread.exitCode, 0, reread.stderr)
@@ -792,7 +855,7 @@ test('an APK present after a lost response does not authorize an Android resend 
     stagePublisherFiles(provider, () => fixtureBytes)
     const env = {...context(provider, 'rename-assets', {runAttempt:2}), ANDROID_SIGN_ATTEMPT:'1', WINDOWS_INSTALLER_SIGNING:'unsigned',
       ANDROID_SIGNED_SHA256:createHash('sha256').update(fixtureBytes).digest('hex')}
-    env.PRODUCER_ARCHIVE_BINDING = replayPublisherActions(provider, env)
+    env.PRODUCER_ARCHIVE_BINDING = await downloadPublisherArchives(provider, env)
     const writes = provider.observed.writeAttempts.length
     const appends = provider.observed.ledgerAppends.length
     await assert.rejects(uploadReleaseArtifacts('release-inputs', env, {...protectedOptions(provider),

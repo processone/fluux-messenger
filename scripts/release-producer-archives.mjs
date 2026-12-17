@@ -97,7 +97,17 @@ export async function bindProducerArchives(client, env, now = Date.now()) {
         fail(`Original producer execution does not match carry-over: ${name}`)
       }
     }
-    const archiveName = `release-${env.GITHUB_RUN_ID}-${origin}-${producer}`
+    const prefix = `release-${env.GITHUB_RUN_ID}-`
+    const suffix = `-${producer}`
+    const archiveName = `${prefix}${origin}${suffix}`
+    for (const { name: observed } of archives) {
+      if (typeof observed !== 'string') fail('Producer archive name invalid')
+      if (!observed.startsWith(prefix) || !observed.endsWith(suffix)) continue
+      const label = observed.slice(prefix.length, -suffix.length)
+      if (/^[1-9][0-9]*$/.test(label) && Number(label) > origin) {
+        fail(`Newer producer archive contradicts effective execution: ${observed}`)
+      }
+    }
     const matches = archives.filter(item => item.name === archiveName)
     if (matches.length !== 1) fail(`Producer archive missing or ambiguous: ${archiveName}`)
     const [archive] = matches
@@ -111,11 +121,12 @@ export async function bindProducerArchives(client, env, now = Date.now()) {
     const created = time(archive.created_at)
     // The artifact service can record creation after the upload step's timestamp, but not after the job ended.
     if (created < original.uploadStarted || created > original.completed) fail(`Producer archive is outside its upload job: ${archiveName}`)
-    selected.push({ producer, attempt: origin, jobId: original.jobId, name: archiveName, id: archive.id, digest: archive.digest })
+    selected.push({ producer, attempt: origin, jobId: original.jobId, name: archiveName, id: archive.id,
+      digest: archive.digest, size: archive.size_in_bytes })
   }
   return selected
 }
 
 export function archiveBinding(archives) {
-  return JSON.stringify(archives.map(({ producer, attempt, jobId, id, digest }) => [producer, attempt, jobId, id, digest]))
+  return JSON.stringify(archives.map(({ producer, attempt, jobId, id, digest, size }) => [producer, attempt, jobId, id, digest, size]))
 }
