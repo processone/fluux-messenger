@@ -68,6 +68,7 @@ async function publisherReader(env, enrollment, tagRulesetId) {
 
 export async function uploadReleaseArtifacts(root, env = process.env, {
   verifyAndroid = (path, context) => verifyAndroidCandidate(unsignedAndroidApk(context.ANDROID_UNSIGNED_INPUT, context), path, context),
+  unzip = (args, options) => execFileSync('unzip', args, options),
   enrollment, tagRulesetId,
 } = {}) {
   const { reader, source } = await publisherReader(env, enrollment, tagRulesetId)
@@ -75,7 +76,7 @@ export async function uploadReleaseArtifacts(root, env = process.env, {
   if (env.PRODUCER_ARCHIVE_BINDING !== archiveBinding(archives)) throw new Error('Producer archive binding changed since download')
   const output = mkdtempSync(join(env.RUNNER_TEMP || tmpdir(), 'fluux-producer-'))
   try {
-    const selected = await selectStagedArtifacts(root, output, archives, env, source)
+    const selected = await selectStagedArtifacts(root, output, archives, env, source, unzip)
     const android = selected.find(artifact => artifact.manifest.producer === 'android-arm64')
     if (android) {
       const [apk] = android.manifest.files
@@ -99,7 +100,7 @@ export function readStagedBytes(artifact, file) {
   return bytes
 }
 
-async function selectStagedArtifacts(root, output, archives, env, source) {
+async function selectStagedArtifacts(root, output, archives, env, source, unzip) {
   directory(root)
   if (readdirSync(root).sort().join('\n') !== archives.map(archive => archive.name).sort().join('\n')) {
     throw new Error('Bound producer artifact missing or unexpected')
@@ -117,7 +118,7 @@ async function selectStagedArtifacts(root, output, archives, env, source) {
     if (`sha256:${hash.digest('hex')}` !== expectedDigest) throw new Error(`Bound producer ZIP digest mismatch: ${id}`)
 
     const expected = ['manifest.json', ...releaseAssets(producer, env.RELEASE_TAG, env.GITHUB_REPOSITORY).map(file => `files/${file.name}`)]
-    const entries = execFileSync('unzip', ['-Z1', zip], { encoding: 'utf8', timeout: 60_000, maxBuffer: 65_536 })
+    const entries = unzip(['-Z1', zip], { encoding: 'utf8', timeout: 60_000, maxBuffer: 65_536 })
       .replace(/\r?\n$/, '').split(/\r?\n/)
     const files = entries.filter(entry => entry !== 'files/')
     if (entries.length - files.length > 1 || files.sort().join('\n') !== expected.slice().sort().join('\n')) {
@@ -128,7 +129,7 @@ async function selectStagedArtifacts(root, output, archives, env, source) {
     // Stream only expected members to files we opened, never to paths or links selected by the ZIP.
     for (const member of expected) {
       const fd = openSync(join(destination, member), 'wx')
-      try { execFileSync('unzip', ['-p', zip, member], { stdio: ['ignore', fd, 'inherit'], timeout: 120_000 }) }
+      try { unzip(['-p', zip, member], { stdio: ['ignore', fd, 'inherit'], timeout: 120_000 }) }
       finally { closeSync(fd) }
     }
     const artifact = readStagedArtifact(destination, env, source)
