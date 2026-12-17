@@ -1,4 +1,4 @@
-import type { ComponentType, ReactNode, Ref } from 'react'
+import type { Context, ReactNode, Ref } from 'react'
 import type { BaseMessage, GapInterval, MessageRowRef } from '@fluux/sdk'
 import type { CopyMessageMeta } from '@/utils/buildCopyText'
 import type { ViewportMetrics } from '@/utils/viewportMetrics'
@@ -153,8 +153,8 @@ export interface MessageListProps<T extends BaseMessage> {
    * virtualized path: a multi-message copy is rebuilt from the in-memory array.
    */
   formatMessageForCopy?: (message: T) => CopyMessageMeta
-  /** A self-updating indicator must notify the list in its layout effect, before resize delivery. */
-  typing?: { users: string[]; format?: (user: string) => string } | { indicator: ComponentType<{ onLayout: () => void }> }
+  /** A context lets the typing band update independently of the timeline. */
+  typing?: { users: string[] | Context<string[]>; format?: (user: string) => string }
   /** ID of the last message sent by the user (for send animation). */
   lastSentMessageId?: string | null
   /** Shown instead of the list while the first load runs. */

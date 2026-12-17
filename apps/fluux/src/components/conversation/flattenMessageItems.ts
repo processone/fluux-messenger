@@ -28,6 +28,28 @@ export interface FlattenOpts<T> {
  */
 type FlattenMessage = { type?: 'chat' | 'groupchat'; id: string; occupantId?: string; stanzaId?: string; originId?: string; localRowRef?: MessageRowRef; timestamp?: Date; receivedAt?: Date }
 
+// Messages are replaced on identity enrichment. Cache the handles derived from
+// temporary references on the immutable message, never on a reusable client id.
+// The presentation key, position and precedence of competing claims depend on the window.
+const handlesByMessage = new WeakMap<FlattenMessage, readonly string[]>()
+
+function additionalHandles(message: FlattenMessage): readonly string[] {
+  const cached = handlesByMessage.get(message)
+  if (cached) return cached
+
+  const claims: string[] = []
+  const clientRowId = messageRowId({ id: message.id })
+  if (clientRowId) claims.push(clientRowId)
+  if (message.type !== 'chat' && message.stanzaId) {
+    for (const stanzaId of [undefined, message.stanzaId]) {
+      const previousRowId = messageRowId({ id: message.id, occupantId: message.occupantId, stanzaId })
+      if (previousRowId) claims.push(previousRowId)
+    }
+  }
+  handlesByMessage.set(message, claims)
+  return claims
+}
+
 /**
  * The flat item list and handle index, built one row at a time so a live arrival at the end of the
  * list adds its row without visiting the others. `flattenMessageItems` is this builder run over
@@ -59,15 +81,7 @@ export class FlatRowsBuilder<T extends FlattenMessage> {
     const key = opts.rowKeys?.get(message) ?? messageRowKey(message) ?? rowId
     const at = items.length + this.indexOffset
     const claims: string[] = [key, rowId]
-    const clientRowId = messageRowId({ id: message.id })
-    if (clientRowId) claims.push(clientRowId)
-    if (message.type !== 'chat' && message.stanzaId) {
-      for (const stanzaId of [undefined, message.stanzaId]) {
-        const previousRowId = messageRowId({ id: message.id, occupantId: message.occupantId, stanzaId })
-        if (previousRowId) claims.push(previousRowId)
-      }
-    }
-    
+    for (const handle of additionalHandles(message)) claims.push(handle)
 
     if (aliasesNow && claims.some(claim => this.aliasKeys.has(claim))) return false
     for (const claim of claims) if (!indexById.has(claim)) indexById.set(claim, at)

@@ -12,7 +12,7 @@ import { latestJumpVisible } from './fabVisibility'
  * Scroll behavior is handled by useMessageListScroll under
  * docs/2026-07-23-scroll-positioning-contract.md.
  */
-import { memo, useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback, useImperativeHandle, type ReactNode } from 'react'
+import { memo, use, type RefObject, useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback, useImperativeHandle, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { BaseMessage } from '@fluux/sdk'
 import { useMessageCopyFormatter, useMessageRangeSelection } from '@/hooks'
@@ -211,7 +211,6 @@ export function MessageList<T extends BaseMessage>({
     onLiveEdgeMeasured,
   } = readMarkers ?? {}
   const { id: targetMessageId, onConsumed: onTargetMessageConsumed } = target ?? {}
-  const hasTypingIndicator = !!typing && ('indicator' in typing || typing.users.length > 0)
   const staticMode = !!staticRows
   const getStaticMessageId = staticRows?.getId
   // The loading placeholder replaces the list only while the first load runs.
@@ -599,8 +598,8 @@ export function MessageList<T extends BaseMessage>({
   const typingBandRef = useRef<HTMLDivElement>(null)
   const cancelInteractionRef = useRef<() => void>(() => {})
   const {
+    onTypingBandLayout,
     beginInteractionHold,
-    refreshInteractionHold,
     activateInteractionQuickReaction,
     releaseInteractionHold,
     setInteractionMenuOpen,
@@ -646,7 +645,6 @@ export function MessageList<T extends BaseMessage>({
     windowAtLiveEdge,
     isHistoryComplete,
     rowGrowthSignature,
-    hasTypingIndicator,
     typingBandRef,
     lastMessageIsOutgoing: lastMessage?.isOutgoing ?? false,
     lastMessageId,
@@ -1139,18 +1137,7 @@ export function MessageList<T extends BaseMessage>({
           Longer labels are clipped so the band cannot take more space from the message area.
           max-w keeps it clear of the bottom-end FAB, which still floats at its own bottom-4 and so
           does not move when the band appears. */}
-      <div ref={typingBandRef} data-typing-band className={hasTypingIndicator ? "shrink-0 px-4 pt-0.5 pb-3.5 pointer-events-none" : "shrink-0"}>
-        {hasTypingIndicator && (
-          <div
-            data-typing-pill
-            className="inline-block max-w-[calc(100%-4rem)] rounded-full bg-fluux-float border border-fluux-border shadow-lg px-3 py-1.5 animate-toast-in"
-          >
-            {'indicator' in typing ? <typing.indicator onLayout={refreshInteractionHold} /> : (
-              <TypingIndicator typingUsers={typing.users} formatUser={typing.format} variant="compact" maxLines={2} />
-            )}
-          </div>
-        )}
-      </div>
+      <TypingBand typing={typing} typingBandRef={typingBandRef} onTypingBandLayout={onTypingBandLayout} />
 
       {/* Scroll to bottom FAB with spring animation */}
       <div
@@ -1185,5 +1172,29 @@ export function MessageList<T extends BaseMessage>({
     </RowLayoutContext.Provider>
     </LiveEdgeGrowthContext.Provider>
     </ForwardMessageProvider>
+  )
+}
+
+function TypingBand({ typing, typingBandRef, onTypingBandLayout }: {
+  typing: MessageListProps<BaseMessage>['typing']
+  typingBandRef: RefObject<HTMLDivElement | null>
+  onTypingBandLayout: (visible: boolean) => void
+}) {
+  const source = typing?.users ?? []
+  const users = Array.isArray(source) ? source : use(source)
+  const visible = users.length > 0
+  useLayoutEffect(() => onTypingBandLayout(visible))
+
+  return (
+    <div ref={typingBandRef} data-typing-band className={visible ? "shrink-0 px-4 pt-0.5 pb-3.5 pointer-events-none" : "shrink-0"}>
+      {visible && (
+        <div
+          data-typing-pill
+          className="inline-block max-w-[calc(100%-4rem)] rounded-full bg-fluux-float border border-fluux-border shadow-lg px-3 py-1.5 animate-toast-in"
+        >
+          <TypingIndicator typingUsers={users} formatUser={typing?.format} variant="compact" maxLines={2} />
+        </div>
+      )}
+    </div>
   )
 }

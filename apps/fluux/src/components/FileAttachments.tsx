@@ -118,13 +118,12 @@ export const ImageAttachment = memo(function ImageAttachment({ attachment, onLoa
   // virtualizer's compensating scroll write by a whole pixel on reopen.
   const aspectRatio = hasKnownDimensions ? `${width} / ${height}` : DEFAULT_ASPECT_RATIO
 
-  // For very wide images (aspect ratio > 3), limit max-width to prevent thin strips
-  // spanning the full container width. This makes them more compact thumbnails.
-  // The wider the aspect ratio, the more we constrain the width.
-  const DEFAULT_MAX_WIDTH = 384 // max-w-sm
-  const maxWidthPx = hasKnownDimensions && ratio > 3
-    // Scale down: 3:1 → 300px, 4:1 → 280px, 5:1 → 260px, 8:1 → 200px
-    ? Math.max(200, Math.round(340 - (ratio - 3) * 20))
+  // Give wide screenshots more room for text, up to 640px at 7:1.
+  // Cap the loading box at the source width too, so small strips don't shrink on decode.
+  const DEFAULT_MAX_WIDTH = 384
+  const isWide = hasKnownDimensions && ratio > 3
+  const maxWidthPx = isWide
+    ? Math.min(width, 640, Math.round(DEFAULT_MAX_WIDTH + (ratio - 3) * 64))
     : DEFAULT_MAX_WIDTH
 
   // Show tap-to-load placeholder only when deferred AND nothing is cached.
@@ -151,9 +150,9 @@ export const ImageAttachment = memo(function ImageAttachment({ attachment, onLoa
       <div className="pt-2" style={{ maxWidth: `${maxWidthPx}px` }}>
         <div
           className="rounded-lg bg-fluux-hover/60 flex items-center justify-center"
-          style={{ aspectRatio, maxHeight: '300px', minHeight: '100px' }}
+          style={{ aspectRatio, maxHeight: '300px', minHeight: isWide ? '0px' : '100px' }}
         >
-          <Loader2 className="size-6 text-fluux-muted animate-spin" />
+          <Loader2 className="size-6 max-h-full text-fluux-muted animate-spin" />
         </div>
       </div>
     )

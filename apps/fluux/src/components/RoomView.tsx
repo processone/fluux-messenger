@@ -29,7 +29,6 @@ import { RoomComposerEditor } from './composer/RoomComposerEditor'
 import { useMentionReferences } from './composer/useMentionReferences'
 import { composerAutocompleteAriaProps } from './composer/autocompleteAria'
 import { usesMobileEnterKey } from './composer/mobileEnter'
-import { TypingIndicator } from './conversation/TypingIndicator'
 import { ConversationThread } from './conversation/ConversationThread'
 import { useConversationThread } from '@/hooks/useConversationThread'
 import { useDraftResumeTarget, type RegisterDraftResume } from '@/hooks/useDraftResumeTarget'
@@ -744,22 +743,15 @@ function createLazyMessageLookup(messages: RoomMessage[]): { get: (id: string) =
 
 const RoomTypingUsers = React.createContext<string[]>([])
 
-function RoomTypingIndicator({ onLayout }: { onLayout: () => void }) {
-  const typingUsers = React.useContext(RoomTypingUsers)
-  // A name change can wrap the band without committing the timeline. The held
-  // anchor must clear that extra line before the browser delivers a resize.
-  React.useLayoutEffect(() => { onLayout() }, [onLayout, typingUsers])
-  return <TypingIndicator typingUsers={typingUsers} variant="compact" maxLines={2} />
-}
-
+// Only the band consumes typing updates. The timeline can skip even the first and last typer.
 export const RoomMessageList = memo(function RoomMessageList({
   typingUsers,
   ...timeline
-}: Omit<React.ComponentProps<typeof RoomTimeline>, 'hasTypingUsers'> & { typingUsers: string[] }) {
+}: React.ComponentProps<typeof RoomTimeline> & { typingUsers: string[] }) {
   return (
     <RoomTypingUsers.Provider value={typingUsers}>
       <React.Profiler id="room-timeline" onRender={(_, __, duration) => roomTimelineRendered(timeline.room.jid, duration)}>
-        <RoomTimeline {...timeline} hasTypingUsers={typingUsers.length > 0} />
+        <RoomTimeline {...timeline} />
       </React.Profiler>
     </RoomTypingUsers.Provider>
   )
@@ -786,7 +778,6 @@ const RoomTimeline = memo(function RoomTimeline({
   lastOutgoingMessageId,
   replyDisabled = false,
   publicReplyDisabled = false,
-  hasTypingUsers,
   activeReactionPickerMessageId,
   onReactionPickerChange,
   retractMessage,
@@ -852,7 +843,6 @@ const RoomTimeline = memo(function RoomTimeline({
   lastOutgoingMessageId: string | null
   replyDisabled?: boolean
   publicReplyDisabled?: boolean
-  hasTypingUsers: boolean
   activeReactionPickerMessageId: string | null
   onReactionPickerChange: (messageId: string, isOpen: boolean) => void
   retractMessage: (roomJid: string, messageId: string) => Promise<void>
@@ -1179,7 +1169,7 @@ const RoomTimeline = memo(function RoomTimeline({
       }}
       target={{ id: targetMessageId, onConsumed: clearTargetMessageId }}
       handleRef={listHandleRef}
-      typing={hasTypingUsers ? { indicator: RoomTypingIndicator } : undefined}
+      typing={{ users: RoomTypingUsers }}
       renderMessage={renderMessage}
       formatMessageForCopy={formatMessageForCopy}
       lastSentMessageId={lastSentMessageId}

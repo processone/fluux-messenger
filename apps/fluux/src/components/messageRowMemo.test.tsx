@@ -322,7 +322,7 @@ describe('message-row memo bailout (render-perf regression guard)', () => {
     }
   })
 
-  it('updates typing names without rendering the room timeline until visibility changes', () => {
+  it('shows, updates and hides typing names without rendering the room timeline', () => {
     const messages = roomMessages(3)
     const list = (typingUsers: string[]) =>
       <RoomMessageList {...ROOM_PROPS} messages={messages} typingUsers={typingUsers} />
@@ -330,19 +330,20 @@ describe('message-row memo bailout (render-perf regression guard)', () => {
     const pill = () => view.container.querySelector('[data-typing-pill]')
     const listRenders = () => vi.mocked(useRenderCostProbe).mock.calls.filter(([name]) => name === 'MessageList').length
     expect(pill()).toBeNull()
+    const initialRenders = listRenders()
+    expect(initialRenders).toBeGreaterThan(0)
     view.rerender(list(['Alice']))
     expect(pill()).toHaveTextContent('Alice')
-    const visibleRenders = listRenders()
-    expect(visibleRenders).toBeGreaterThan(0)
+    expect(listRenders()).toBe(initialRenders)
     view.rerender(list(['Alice', 'Bob']))
     expect(pill()).toHaveTextContent(/Alice.*Bob/)
     view.rerender(list(['Bob']))
     expect(pill()).toHaveTextContent('Bob')
     expect(pill()).not.toHaveTextContent('Alice')
-    expect(listRenders()).toBe(visibleRenders)
+    expect(listRenders()).toBe(initialRenders)
     view.rerender(list([]))
     expect(pill()).toBeNull()
-    expect(listRenders()).toBeGreaterThan(visibleRenders)
+    expect(listRenders()).toBe(initialRenders)
   })
 
   it('RoomMessageList: appending a message does not re-render existing rows', () => {

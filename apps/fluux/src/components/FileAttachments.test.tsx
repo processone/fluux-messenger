@@ -649,7 +649,7 @@ describe('MessageAttachments own-message threading', () => {
 // "conversation drifts older every visit" bug). A load into an already-reserved box
 // must NOT notify the scroll layer; only a genuinely-unsized image (whose decode
 // can change the reserved box) should.
-describe('ImageAttachment onMediaLoad notify gating', () => {
+describe('ImageAttachment sizing and onMediaLoad notify gating', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     __resetApprovedMediaUrlsForTest()
@@ -659,6 +659,31 @@ describe('ImageAttachment onMediaLoad notify gating', () => {
       error: null,
     })
     useCachedMediaUrlSpy.mockReturnValue({ cachedUrl: null, isPeeking: false })
+  })
+
+  it.each([
+    [600, 900, 384],
+    [800, 800, 384],
+    [1920, 1080, 384],
+    [1200, 400, 384],
+    [2000, 400, 512],
+    [821, 86, 640],
+    [4000, 100, 640],
+    [160, 20, 160],
+  ])('limits a %i × %i preview to %i px from loading through decode', (width, height, limit) => {
+    const attachment = { url: 'https://x/a.png', mediaType: 'image/png', width, height }
+    useAttachmentUrlSpy.mockReturnValueOnce({ url: null, isLoading: true, error: null })
+    const { container, rerender } = render(<ImageAttachment attachment={attachment} />)
+    const placeholder = container.querySelector<HTMLElement>('[style*="aspect-ratio"]')!
+    expect(placeholder.parentElement?.style.maxWidth).toBe(`${limit}px`)
+    if (width > 3 * height) expect(placeholder.style.minHeight).toBe('0px')
+
+    rerender(<ImageAttachment attachment={{ ...attachment }} />)
+    const image = screen.getByRole('img')
+    expect(image.closest('button')?.style.maxWidth).toBe(`${limit}px`)
+    expect(image.style.maxHeight).toBe('300px')
+    expect(image.style.aspectRatio).toBe(`${width} / ${height}`)
+    expect(image.classList.contains('max-w-full')).toBe(true)
   })
 
   it('keeps the original ratio in CSS from the loading placeholder through decode', () => {
