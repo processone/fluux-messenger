@@ -1,6 +1,7 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import type { DemoClient } from '@fluux/sdk/demo'
 import type { chatStore, roomStore } from '@fluux/sdk/stores'
+import { DESIGN_ROOM } from '../apps/fluux/src/demo/showcase/constants'
 import { bootDemo } from './harness/demoBoot'
 
 // Sidebar hierarchy: give names the first line without widening the sidebar.
@@ -284,7 +285,9 @@ for (const mode of ['light', 'dark'] as const) {
       for (const view of ['messages', 'rooms'] as const) {
         await page.locator(`[data-nav="${view}"]`).click()
         await expect(rows(page, view)).toHaveCount(view === 'messages' ? 6 : 3)
-        const row = rows(page, view).nth(1)
+        const row = view === 'rooms'
+          ? page.locator(`[data-room-jid="${DESIGN_ROOM}"]`)
+          : rows(page, view).nth(1)
         const id = (await row.getAttribute(view === 'messages' ? 'data-conv-id' : 'data-room-jid'))!
         const order = await rows(page, view).evaluateAll(elements => elements.map(e => e.getAttribute('data-conv-id') ?? e.getAttribute('data-room-jid')))
         const minimumReadings = []

@@ -15,6 +15,14 @@ not a mobile browser. iOS support is experimental. See the
 [release media notes](../docs/blog/fluux-messenger-0.18.0-media.md) for reproduction
 and the [blog thumbnail](./blog-hero-0.18.0.png).
 
+## Pinned conversations in 0.19.1
+
+| Desktop app bar | Phone room list |
+| --- | --- |
+| <a href="./showcase/09-pinned-desktop-dark.png"><img src="./showcase/09-pinned-desktop-dark.png" width="600" alt="Emma Ward and Design Studio pinned in the desktop app bar, with Design Studio open and marked with a pin in Rooms"/></a> | <a href="./showcase/09-pinned-phone-dark.png"><img src="./showcase/09-pinned-phone-dark.png" width="170" alt="Design Studio first under Joined in the phone's Rooms list, with a pin icon beside its name"/></a> |
+
+Pin a chat or room to keep it at the top of its list section. The same pins appear as shortcuts in the desktop app bar and sync across devices.
+
 ## Core Experience
 
 | 1:1 Chat                                                                                    | Group Chat with Members                                                                                   |

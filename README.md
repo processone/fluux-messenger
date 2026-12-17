@@ -69,7 +69,7 @@
 | <a href="screenshots/showcase/06-saved-dark.png"><img src="screenshots/showcase/06-saved-dark.png" width="380" alt="Saved messages: the list of five entries beside the selected message, highlighted in its conversation with the nearby replies"/></a> | <a href="screenshots/showcase/07-search-dark.png"><img src="screenshots/showcase/07-search-dark.png" width="380" alt="Message search for poster narrowed to messages with an image, with the match highlighted in a preview of the conversation"/></a> |
 | *Keep a private copy of any message, one click from the original* | *Search chats and rooms, and filter by sender, date or content* |
 
-[See all screenshots in the visual overview](screenshots/OVERVIEW.md)
+[See pinned conversations on desktop and phone](screenshots/OVERVIEW.md#pinned-conversations-in-0191) · [See the full visual overview](screenshots/OVERVIEW.md)
 
 </div>
 

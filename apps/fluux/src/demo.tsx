@@ -19,7 +19,7 @@ import { demoShareInbox } from './demo/shareInbox'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { HashRouter } from 'react-router'
-import { XMPPProvider, E2EEManager, InMemoryStorageBackend, subscribeDiagnostics } from '@fluux/sdk'
+import { XMPPProvider, E2EEManager, InMemoryStorageBackend, pinnedStore, subscribeDiagnostics } from '@fluux/sdk'
 import { DemoClient, setResidentWindowSize } from '@fluux/sdk/demo'
 import { adminStore, cacheMigrationStore, chatStore, connectionStore, eventsStore, ignoreStore, roomStore, savedStore } from '@fluux/sdk/stores'
 import { DemoOpenPGPPlugin } from './demo/DemoOpenPGPPlugin'
@@ -38,6 +38,7 @@ import { ROUTER_USE_TRANSITIONS } from './config/routerTransitions'
 import { DemoTutorialProvider } from './demo/tutorial/DemoTutorialProvider'
 import { buildDemoData, buildDemoAnimation } from './demo/demoData'
 import { buildShowcaseData, seedShowcaseSaved, SHOWCASE_SELF_NAME } from './demo/showcase'
+import { DESIGN_ROOM, EMMA } from './demo/showcase/constants'
 import { getDiscoverableRooms } from './demo/rooms'
 import { parseStressParam, installPerfHarness } from './demo/perfHarness'
 import { startRecountDeferralTally } from './utils/recountDeferralTally'
@@ -134,6 +135,10 @@ demoClient.populateDemo(demoData)
 if (showcaseScene) {
   connectionStore.getState().setOwnNickname(SHOWCASE_SELF_NAME)
   seedShowcaseSaved(demoData)
+  // Keep the showcase defaults in memory so booting the demo writes no pin preferences.
+  pinnedStore.setState({
+    pins: [{ jid: EMMA, kind: 'chat' }, { jid: DESIGN_ROOM, kind: 'room' }],
+  })
 }
 demoClient.setDiscoverableRooms(getDiscoverableRooms())
 // Make MAM scroll-up ("load older") prepend synthetic older messages in demo mode, so the
