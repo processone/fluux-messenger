@@ -513,7 +513,7 @@ if (shouldTag) {
   try {
     execSync(`git tag -a v${version} -m "Release v${version}"`, { cwd: ROOT, stdio: 'inherit' })
     console.log(`  Created tag: v${version}`)
-    console.log(`\n  To push: git push origin v${version}`)
+    if (version !== baseVersion) console.log(`\n  To push: git push origin v${version}`)
   } catch (e) {
     console.error(`  Error creating tag: ${e.message}`)
   }
@@ -523,10 +523,16 @@ console.log('\n--- Release preparation complete ---\n')
 console.log('Next steps:')
 console.log('  1. Review the changes: git diff')
 console.log('  2. Commit: git add -A && git commit -m "chore: bump version to ' + version + '"')
-if (!shouldTag) {
-  console.log('  3. Create tag: git tag -a v' + version + ' -m "Release v' + version + '"')
-  console.log('  4. Push: git push origin main && git push origin v' + version)
-} else {
-  console.log('  3. Push: git push origin main && git push origin v' + version)
+let step = 3
+if (version === baseVersion) {
+  console.log(`  ${step++}. For the approved Stable bridge only, check the release variables before tagging (or before pushing if already tagged):`)
+  console.log('     Verify that DESKTOP_UPDATE_CHANNELS_ENABLED is true.')
+  console.log(`     gh variable set DESKTOP_UPDATE_BRIDGE_VERSION --body ${version} --repo processone/fluux-messenger`)
+  console.log('     If leaving the Beta-first rollout, clear its override:')
+  console.log('     gh variable delete DESKTOP_UPDATE_BETA_FIRST_TAG --repo processone/fluux-messenger')
 }
+if (!shouldTag) {
+  console.log(`  ${step++}. Create tag: git tag -a v${version} -m "Release v${version}"`)
+}
+console.log(`  ${step}. Push: git push origin main && git push origin v${version}`)
 console.log('')
