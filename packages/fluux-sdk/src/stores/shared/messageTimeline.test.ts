@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { appendLive, mergeArchive, loadOlderSlice, loadNewerSlice, latestSlice, aroundSlice, catchUpSeed, type TimelineConfig } from './messageTimeline'
+import { appendLive, findResidentsSharingIdentity, mergeArchive, loadOlderSlice, loadNewerSlice, latestSlice, aroundSlice, catchUpSeed, type TimelineConfig } from './messageTimeline'
 import { mergeableOccupantCandidates } from '../../utils/messageIdentity'
 import { sortMessagesByTimestamp, trimMessages } from './messageArrayUtils'
 
@@ -71,6 +71,40 @@ describe('messageTimeline', () => {
         return counted
       }
       expect(reads(2000)).toBe(reads(50))
+    })
+
+    it('keeps the room index across evictions when moderation removes no interior rows', () => {
+      const reads: TestMsg[] = []
+      const room: TimelineConfig<TestMsg> = {
+        ...cfg, kind: 'room', isHidden: m => m.id === 'spam',
+        getKeys: m => { reads.push(m); return getKeys(m) },
+      }
+      const [old, kept, last, incoming] = ['a', 'b', 'c', 'd'].map((id, i) =>
+        msg(id, new Date(1000 + i).toISOString(), { stanzaId: id, originId: id }))
+      const original = [old, kept, last]
+      const result = appendLive(original, incoming, true, room)
+      if (result.kind !== 'appended') throw new Error(result.kind)
+      reads.length = 0
+      const probe = { ...kept, id: 'copy' }
+      expect(findResidentsSharingIdentity(result.messages, probe, room.getKeys)).toEqual([kept])
+      expect(reads).toEqual([probe])
+      expect(findResidentsSharingIdentity(result.messages, old, room.getKeys)).toEqual([])
+      expect(findResidentsSharingIdentity(result.messages, incoming, room.getKeys)).toEqual([incoming])
+      // A caller retaining the old snapshot must still see its original membership.
+      expect(findResidentsSharingIdentity(original, old, room.getKeys)).toEqual([old])
+      expect(findResidentsSharingIdentity(original, incoming, room.getKeys)).toEqual([])
+    })
+
+    it('drops the moderated row from identity lookup while retaining the oldest anchor', () => {
+      const room: TimelineConfig<TestMsg> = { ...cfg, kind: 'room', isHidden: m => m.id === 'spam' }
+      const [anchor, hidden, last, incoming] = ['a', 'spam', 'c', 'd'].map((id, i) =>
+        msg(id, new Date(1000 + i).toISOString(), { stanzaId: id }))
+      const result = appendLive([anchor, hidden, last], incoming, true, room)
+      if (result.kind !== 'appended') throw new Error(result.kind)
+      expect(result.messages).toEqual([anchor, last, incoming])
+      expect(findResidentsSharingIdentity(result.messages, hidden, room.getKeys)).toEqual([])
+      expect(findResidentsSharingIdentity(result.messages, anchor, room.getKeys)).toEqual([anchor])
+      expect(appendLive(result.messages, incoming, true, room).kind).toBe('duplicate-unchanged')
     })
 
     it('keeps finding duplicates across arrivals and after the window drops old rows', () => {

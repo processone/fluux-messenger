@@ -209,8 +209,13 @@ export function appendLive<T extends TimelineMessage>(
   const sorted = inPlace
     ? [...messages, incoming]
     : sortMessagesByTimestamp([...messages, incoming], config.kind)
-  const trimmed = trimWindow(sorted, config)
-  if (inPlace) carryIdentityIndex(messages, trimmed, sorted, incoming, config)
+  const compacted = compactHidden(sorted, config)
+  const trimmed = trimMessages(compacted, config.windowSize)
+  // compactHidden only filters. Equal lengths prove no interior row left, so
+  // trimming removed exactly a prefix even when the room has a moderation filter.
+  if (inPlace && compacted.length === sorted.length) {
+    carryIdentityIndex(messages, trimmed, sorted, incoming, config)
+  }
   // An in-place arrival is the last row when kept, so search from the end.
   const residentIndex = inPlace ? trimmed.lastIndexOf(incoming) : trimmed.indexOf(incoming)
   if (observation && residentIndex >= 0) {
@@ -234,8 +239,6 @@ function carryIdentityIndex<T extends TimelineMessage>(
   const index = residentIdentityIndexes.get(messages) as ResidentIdentityIndex<T> | undefined
   if (!index || index.getKeys !== config.getKeys) return
   const dropped = sorted.length - trimmed.length
-  const plainPrefix = dropped === 0 || (!(config.isHidden && sorted.length > config.windowSize) && trimmed[0] === sorted[dropped])
-  if (!plainPrefix) return
   residentIdentityIndexes.delete(messages)
   for (let i = 0; i < dropped; i++) removeFromIndex(index.byKey, sorted[i], config.getKeys)
   if (trimmed[trimmed.length - 1] === incoming) addToIndex(index.byKey, incoming, config.getKeys)
