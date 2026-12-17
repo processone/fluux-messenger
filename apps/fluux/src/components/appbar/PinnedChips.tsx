@@ -19,6 +19,7 @@ import { formatUnreadCount } from '@/utils/formatUnreadCount'
 const DRAG_THRESHOLD_PX = 4
 /** How far below or above the chip row a drag may be released and still count as dropped on the bar. */
 const DROP_SLACK_PX = 8
+const CURRENT_PIN_STYLE = 'app-bar-pin-current bg-fluux-brand/10'
 
 type PinView = 'messages' | 'rooms'
 
@@ -318,7 +319,7 @@ export const PinnedChips = memo(function PinnedChips({ availableWidth, onOpen }:
               onPointerCancel={(e) => endDrag(e, false)}
               style={dragging ? { transform: `translateX(${drag.dx}px)`, zIndex: 20 } : undefined}
               className={`flex items-center gap-1.5 h-7 px-1.5 rounded-md text-fluux-text transition-colors touch-none ${
-                pin.open ? 'bg-fluux-hover' : 'hover:bg-fluux-bg/60'
+                pin.open ? CURRENT_PIN_STYLE : 'hover:bg-fluux-bg/60'
               } ${dragging ? 'opacity-80 shadow-md' : ''}`}
             >
               <PinFace pin={pin} showName />
@@ -344,8 +345,10 @@ export const PinnedChips = memo(function PinnedChips({ availableWidth, onOpen }:
             const rect = event.currentTarget.getBoundingClientRect()
             event.currentTarget.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rect.left, clientY: rect.bottom + 4 }))
           }}
-          className={`relative flex items-center justify-center h-7 min-w-8 px-1.5 rounded-md text-xs font-medium text-fluux-muted transition-colors ${
-            folded.open || moreMenu.isOpen ? 'bg-fluux-hover text-fluux-text' : 'hover:bg-fluux-bg/60 hover:text-fluux-text'
+          className={`relative flex items-center justify-center h-7 min-w-8 px-1.5 rounded-md text-xs font-medium transition-colors ${
+            folded.open ? `${CURRENT_PIN_STYLE} text-fluux-text`
+              : moreMenu.isOpen ? 'bg-fluux-hover text-fluux-text'
+                : 'text-fluux-muted hover:bg-fluux-bg/60 hover:text-fluux-text'
           }`}
         >
           +{hidden.length}

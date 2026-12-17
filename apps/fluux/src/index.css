@@ -1021,6 +1021,17 @@ em-emoji-picker {
 .fluux-accent-tint { background-color: color-mix(in srgb, var(--fluux-bg-accent) 16%, transparent); }
 .fluux-accent-tint:hover { background-color: color-mix(in srgb, var(--fluux-bg-accent) 24%, transparent); }
 
+.app-bar-pin-current { position: relative; }
+.app-bar-pin-current::after {
+  content: '';
+  position: absolute;
+  inset-inline: 6px;
+  inset-block-start: 100%;
+  border-block-end: 2px solid var(--fluux-focus-ring);
+  border-radius: 2px;
+  pointer-events: none;
+}
+
 /* Reaction chips under a message: the chat surface with a hairline, like the date pills. An own
    reaction adds .fluux-accent-tint and a border drawn from the accent. */
 .reaction-chip {
