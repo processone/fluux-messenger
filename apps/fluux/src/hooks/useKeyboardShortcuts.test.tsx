@@ -23,8 +23,7 @@ const mockState = {
   pendingChatId: null as string | null,
   activeConversationId: null as string | null,
   joinedRooms: [] as Array<{ jid: string; mentionsCount: number; unreadCount: number }>,
-  // The resident window lives in its own store map; these fixtures carry no
-  // messages, so an empty map yields the zero timestamp the sort already expects.
+  // Room activity is read from the resident message window, not the room summary.
   roomMessages: new Map<string, Array<{ timestamp?: Date }>>(),
   activeRoomJid: null as string | null,
   archivedConversations: new Set<string>(),
@@ -85,7 +84,6 @@ describe('useKeyboardShortcuts', () => {
     onOpenConversation: vi.fn(),
   })
 
-  // Separate shortcut fix: keep target selection here and share the explicit open with the sidebar.
   describe('Next Unread (Cmd+U)', () => {
     it('should navigate to conversation with unread messages', () => {
       mockState.conversations = [

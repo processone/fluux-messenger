@@ -917,7 +917,8 @@ function ChatLayoutContent() {
     onOpenPresenceMenu: handleTogglePresenceMenu,
     sidebarView,
     onSidebarViewChange: handleSidebarViewChange,
-    onOpenConversation: selectInSidebar,
+    // Explicit keyboard opens leave unread messages and Admin history intact.
+    onOpenConversation: (view, jid) => navigateToView(view, jid, { preserveUnread: true }),
     onFindOnPage: () => {
       const handle = findOnPageRef.current
       if (handle?.isOpen) {
