@@ -125,16 +125,16 @@ export function formatSlowStage(name: string, durationMs: number, held: number):
 export function createSlowStageLogger(
   log: (line: string) => void,
   now: () => number,
-): (name: string, durationMs: number) => void {
+): (name: string, durationMs: number, details?: string) => void {
   const stages = new Map<string, { lineAt: number; held: number }>()
-  return (name, durationMs) => {
+  return (name, durationMs, details) => {
     const stage = stages.get(name)
     if (stage && now() - stage.lineAt < SLOW_STAGE_COOLDOWN_MS) {
       stage.held++
       return
     }
     stages.set(name, { lineAt: now(), held: 0 })
-    log(formatSlowStage(name, durationMs, stage?.held ?? 0))
+    log(formatSlowStage(name, durationMs, stage?.held ?? 0) + (details ? ' ' + details : ''))
   }
 }
 

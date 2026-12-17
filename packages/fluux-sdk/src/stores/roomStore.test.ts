@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { roomStore, _resetRoomArchiveSavesForTesting, _resetRoomReadStateForTesting } from './roomStore'
+import { subscribeDiagnostics } from '../diagnostics/channel'
 import { connectionStore } from './connectionStore'
 import type { Room, RoomMessage, RoomMetadata } from '../core/types'
 import { resolveNotifyLevel } from '../core/notifyLevel'
@@ -2725,6 +2726,25 @@ describe('roomStore', () => {
 
       expect(roomStore.getState().activeRoomJid).toBe(roomJid)
       expect(messagesAtActivation?.map((m) => m.id)).toEqual(['cached-1'])
+    })
+
+    it('reports the cache boundary and release without room identifiers', async () => {
+      const jid = 'timed@conference.example.com'
+      roomStore.getState().addRoom(createRoom(jid))
+      vi.mocked(messageCache.getMessages).mockResolvedValue([])
+      const events: unknown[] = []
+      const stop = subscribeDiagnostics(event => {
+        if (event.kind === 'room-open-stage') events.push(event)
+      })
+      try {
+        await roomStore.getState().activateRoom(jid)
+        await roomStore.getState().activateRoom(null)
+      } finally {
+        stop()
+      }
+      expect(events).toEqual(['start', 'cache-start', 'cache-end', 'activate', 'cancel'].map(stage => ({
+        kind: 'room-open-stage', stage, activation: expect.any(Number),
+      })))
     })
 
     it('should deactivate immediately without touching the cache when passed null', async () => {

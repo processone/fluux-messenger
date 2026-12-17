@@ -17,6 +17,7 @@ import { useTranslation } from 'react-i18next'
 import type { BaseMessage } from '@fluux/sdk'
 import { useMessageCopyFormatter, useMessageRangeSelection } from '@/hooks'
 import { useMessageCopy } from '@/hooks/useMessageCopy'
+import { roomListCommitted } from '@/utils/roomOpenTiming'
 import { markUserScrollIntent } from '@/utils/scrollbarReveal'
 import { measureElementViewport } from '@/utils/viewportMetrics'
 import { useStaticContextLanding } from './useStaticContextLanding'
@@ -947,6 +948,7 @@ export function MessageList<T extends BaseMessage>({
 
   // Committed row offsets can move the unread label or an inline date pill without scrolling.
   useLayoutEffect(() => {
+    if (!staticMode && hasContent) roomListCommitted(conversationId, scrollContainerRef.current)
     if (virtualized) {
       refreshUnreadOverlapRef.current?.()
       refreshDatePillsCoveredByFind(scrollContainerRef.current)

@@ -10,7 +10,7 @@ import type { DemoClient } from '@fluux/sdk/demo'
 import { GESTURE_IDLE_MS } from '../apps/fluux/src/components/conversation/scrollGestureSampler'
 import { LONG_FRAME_COOLDOWN_MS } from '../apps/fluux/src/utils/slowMomentLogs'
 import { bootDemo } from './harness/demoBoot'
-import { activateChat, settle } from './harness/scrollHarness'
+import { activateChat, navigateToStressRoom, settle } from './harness/scrollHarness'
 import { publishWheelListener } from './harness/wheelInput'
 
 type Demo = Window & { __demoClient: DemoClient }
@@ -38,6 +38,26 @@ const wheelBurst = async (page: Page, count: number, gapMs: number, afterFirst?:
     await page.waitForTimeout(gapMs)
   }
 }
+
+test('a slow cached room reports cache, React commit and a visible message frame without identifiers', async ({ page }) => {
+  const lines: string[] = []
+  page.on('console', message => {
+    if (message.text().startsWith('[SlowStage] stage=roomVisible:room ')) lines.push(message.text())
+  })
+  await bootDemo(page, '/demo.html?tutorial=false&virt=1&slowMoments=1&stress=rooms:1,messages:150,msgStep:0')
+  await page.evaluate(() => {
+    const store = (window as unknown as { __roomStore: typeof import('@fluux/sdk/stores').roomStore }).__roomStore
+    const load = store.getState().loadMessagesFromCache
+    store.setState({ loadMessagesFromCache: async (...args) => {
+      await new Promise(resolve => setTimeout(resolve, 130))
+      return load(...args)
+    } })
+  })
+  await navigateToStressRoom(page)
+  await expect.poll(() => lines.length).toBe(1)
+  expect(lines[0]).toMatch(/^\[SlowStage\] stage=roomVisible:room durationMs=\d+ slowest=(cache|otherActivation|reactCommitWait|visibleFrameWait) cacheMs=\d+ otherActivationMs=\d+ reactCommitWaitMs=\d+ visibleFrameWaitMs=\d+ reactRenderMs=(\d+|na)$/)
+  expect(Number(/cacheMs=(\d+)/.exec(lines[0])?.[1])).toBeGreaterThanOrEqual(120)
+})
 
 test.describe('slow-moment [ScrollGesture] line', () => {
   test('a forced 140 ms stall during a wheel gesture logs a line with the worst gap and input count', async ({ page }) => {

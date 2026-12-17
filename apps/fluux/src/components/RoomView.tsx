@@ -4,6 +4,7 @@ import { SpamModerationOption } from './SpamModerationOption'
 import { RoomReadBadge, roomReadMarkerPresentation } from './RoomReadMarkers'
 import type { GapInterval, MessageRowRef, RoomReadMarkers } from '@fluux/sdk'
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useId, useMemo, useSyncExternalStore, memo, type RefObject } from 'react'
+import { roomTimelineRendered } from '@/utils/roomOpenTiming'
 import { flushSync } from 'react-dom'
 import { shallow } from 'zustand/shallow'
 import { useTranslation } from 'react-i18next'
@@ -757,7 +758,9 @@ export const RoomMessageList = memo(function RoomMessageList({
 }: Omit<React.ComponentProps<typeof RoomTimeline>, 'hasTypingUsers'> & { typingUsers: string[] }) {
   return (
     <RoomTypingUsers.Provider value={typingUsers}>
-      <RoomTimeline {...timeline} hasTypingUsers={typingUsers.length > 0} />
+      <React.Profiler id="room-timeline" onRender={(_, __, duration) => roomTimelineRendered(timeline.room.jid, duration)}>
+        <RoomTimeline {...timeline} hasTypingUsers={typingUsers.length > 0} />
+      </React.Profiler>
     </RoomTypingUsers.Provider>
   )
 })

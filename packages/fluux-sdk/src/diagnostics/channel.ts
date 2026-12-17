@@ -272,7 +272,14 @@ export interface ChatOpenStageDiagnostic {
     | 'archive-start' | 'archive-end' | 'archive-detail' | 'activate' | 'cancel'
 }
 
+export interface RoomOpenStageDiagnostic {
+  kind: 'room-open-stage'
+  activation: number
+  stage: 'start' | 'cache-start' | 'cache-end' | 'activate' | 'cancel'
+}
+
 export type DiagnosticEvent =
+  | RoomOpenStageDiagnostic
   | ChatOpenStageDiagnostic
   | BadgeDecisionDiagnostic
   | ApplicationStanzaOutDiagnostic
@@ -293,6 +300,7 @@ type DiagnosticIsolators = {
 }
 
 const diagnosticIsolators: DiagnosticIsolators = {
+  'room-open-stage': (event) => ({ ...event }),
   'chat-open-stage': (event) => event.detail ? { ...event, detail: { ...event.detail } } : { ...event },
   'badge-decision': (event) => ({ ...event }),
   'application-stanza-out': (event) => ({
@@ -335,6 +343,7 @@ function createDiagnosticRegistry(): DiagnosticRegistry {
   return {
     catchAll: new Set(),
     byKind: {
+      'room-open-stage': new Set(),
       'chat-open-stage': new Set(),
       'badge-decision': new Set(),
       'application-stanza-out': new Set(),
@@ -349,10 +358,13 @@ function createDiagnosticRegistry(): DiagnosticRegistry {
 const registry = (diagnosticsGlobal[diagnosticHandlersKey] ??=
   createDiagnosticRegistry()) as DiagnosticRegistry
 // An older SDK entry point can have created this process-wide registry first.
+registry.byKind['room-open-stage'] ??= new Set()
 registry.byKind['chat-open-stage'] ??= new Set()
 
 function isolateDiagnostic(event: DiagnosticEvent): DiagnosticEvent {
   switch (event.kind) {
+    case 'room-open-stage':
+      return diagnosticIsolators[event.kind](event)
     case 'chat-open-stage':
       return diagnosticIsolators[event.kind](event)
     case 'badge-decision':
