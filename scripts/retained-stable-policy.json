@@ -4,14 +4,78 @@
   "source": "1690a7ea1b38a08af133e4a83ad338fc01fdd631",
   "tagObject": "c6d9e4d8e22603e91279ea67fdc9078eb420b3c8",
   "draftId": 486673056,
-  "ledgerHead": "e35aac49c39aa384d443cd8566538cb653ffc2e9",
-  "ledgerSequence": 241,
   "metadataHead": "99126c35b8cef8c957cabee8a0fcbeb0e89911e0",
   "stableId": 463729693,
-  "uploads": {
-    "fluux-messenger-0.19.1-source.tar.gz": 896793319,
-    "Fluux.Messenger_0.19.1_aarch64.dmg": 896794526,
-    "Fluux.Messenger_0.19.1_aarch64.app.tar.gz": 896795553
+  "ledgerHead": "cb9d38331ea4e550ea06ef298e445b26c9e6f03e",
+  "ledgerSequence": 256,
+  "recoveryRun": "50144699462",
+  "recoveryWriter": "f86306e4dfe23897fb073d7741c1a58e2c7289f7",
+  "creator": {
+    "id": 486673056,
+    "producer": "creator",
+    "reservation": "59fe354a3594523aa58ee9434b6086382c1acd8e",
+    "claim": "c8d1a752d5a3babf443228b90c3f771a87ca58da",
+    "receipt": "4a9e0a7b325ae4229e42caf727be979aacae4404"
+  },
+  "originalUploads": {
+    "fluux-messenger-0.19.1-source.tar.gz": {
+      "id": 896793319,
+      "producer": "creator",
+      "reservation": "b15f8b912687826951c91c6d304083cf092b76b2",
+      "claim": "35ab9c4ec735498b54c372317e6d672f4a0949ab",
+      "receipt": "0851dd3813bd2b17c5b63c0d8e424addf51cc6c2"
+    },
+    "Fluux.Messenger_0.19.1_aarch64.dmg": {
+      "id": 896794526,
+      "producer": "macos-aarch64",
+      "reservation": "e97a9e41f47199ba8818f92202a335f7a38cf1ee",
+      "claim": "315d6efaff264566d732d4557e9b4b6c73079789",
+      "receipt": "cd14d7ee50cf74becb4fe2aff2a91c00e0ddcaa2"
+    },
+    "Fluux.Messenger_0.19.1_aarch64.app.tar.gz": {
+      "id": 896795553,
+      "producer": "macos-aarch64",
+      "reservation": "dba6c94b8a3e29b4b3deae7fd85af404424ea6d9",
+      "claim": "74935d53ef00fa7b93236fc0cee440de13cc15d9",
+      "receipt": "e35aac49c39aa384d443cd8566538cb653ffc2e9"
+    }
+  },
+  "recoveryUploads": {
+    "Fluux.Messenger_0.19.1_aarch64.app.tar.gz.sig": {
+      "id": 897600550,
+      "producer": "macos-aarch64",
+      "reservation": "68ec482ec3bdd7d05276c742bf31db5af1a7fdde",
+      "claim": "86b3163533c5389d1793a95ca4e96e0c5ea67e41",
+      "receipt": "7e4936d85fc3a4b90aa22579663739ba94bbff80"
+    },
+    "Fluux.Messenger_0.19.1_x64.dmg": {
+      "id": 897601803,
+      "producer": "macos-x86_64",
+      "reservation": "aab9ad3acdcf0a0db334589036bc8f53e5a819ac",
+      "claim": "97c09465e09803adec0f8c5d6a16e147651c54d4",
+      "receipt": "f88c385bd8ba52baba20bf315e448828472ab284"
+    },
+    "Fluux.Messenger_0.19.1_x64.app.tar.gz": {
+      "id": 897603174,
+      "producer": "macos-x86_64",
+      "reservation": "83abd599edd13b3b729fb4cb32cbca3a958b68f3",
+      "claim": "1c0ed5a1283d322b9c3650b6df08167f20632078",
+      "receipt": "b583a59000c9ea5995b2b43d3995814f784b5dfc"
+    },
+    "Fluux.Messenger_0.19.1_x64.app.tar.gz.sig": {
+      "id": 897604512,
+      "producer": "macos-x86_64",
+      "reservation": "1996bf621df58c901464ebec223d4a1a1bde9729",
+      "claim": "f4d37d6c4efab76450c2f0260a04ec8e7699c149",
+      "receipt": "c5570c5425f5af338fb52a834f46d5e37cb47acb"
+    },
+    "Fluux.Messenger_0.19.127_x64-setup.exe": {
+      "id": 897605589,
+      "producer": "windows",
+      "reservation": "9076b7bf1d9a253cfa75bafc32be93827150a43e",
+      "claim": "29f52db9319d55b6dc5f224faede29084078e66c",
+      "receipt": "cb9d38331ea4e550ea06ef298e445b26c9e6f03e"
+    }
   },
   "unsigned": {
     "id": 17139682989,

@@ -16,7 +16,7 @@ import { stageReleaseArtifacts } from './stage-release-artifacts.mjs'
 import { readStagedArtifact, uploadReleaseArtifacts } from './upload-release-artifacts.mjs'
 import { archiveBinding, bindProducerArchives } from './release-producer-archives.mjs'
 import { publishRelease } from './rename-release-assets.js'
-import { assertStableRecoveryDispatch, bindStableRecoveryArchives, missingStableUploads, recoverStableDraft } from './recover-retained-stable.mjs'
+import { assertStableRecoveryDispatch, assertStableRecoveryLedger, bindStableRecoveryArchives, missingStableUploads, recoverStableDraft } from './recover-retained-stable.mjs'
 import { verifyBetaFirstState } from './beta-first-publisher.mjs'
 import { createDisposableSigner } from './fixtures/updater-signer.mjs'
 import deletedDraftHistory from './fixtures/deleted-beta-draft-receipt.json' with { type: 'json' }
@@ -1604,7 +1604,7 @@ test('Stable recovery rejects a rerun, another ref, changed writer or conflictin
     DESKTOP_UPDATE_BRIDGE_VERSION:'0.19.1', DESKTOP_UPDATE_BETA_FIRST_TAG:''}
   assert.doesNotThrow(() => assertStableRecoveryDispatch(env))
   for (const [key, value] of Object.entries({RELEASE_TAG:'v0.19.2', GITHUB_RUN_ATTEMPT:'2', GITHUB_REF:'refs/heads/feature',
-    GITHUB_REF_PROTECTED:'false', GITHUB_WORKFLOW_SHA:originalSource, REPLACE_DELETED_BETA_DRAFT:'true', DESKTOP_UPDATE_METADATA_CONTINUATION:'true',
+    GITHUB_REF_PROTECTED:'false', GITHUB_RUN_ID:'50144699462', GITHUB_WORKFLOW_SHA:originalSource, REPLACE_DELETED_BETA_DRAFT:'true', DESKTOP_UPDATE_METADATA_CONTINUATION:'true',
     DESKTOP_UPDATE_METADATA_WRITER:writer, DESKTOP_UPDATE_BRIDGE_VERSION:'', DESKTOP_UPDATE_BETA_FIRST_TAG:'v0.19.1-beta.2'})) {
     assert.throws(() => assertStableRecoveryDispatch({...env, [key]:value}), /exact protected-main writer dispatch/, key)
   }
@@ -1627,6 +1627,8 @@ test('Stable recovery binds ten original producer ZIPs and the one unsigned Andr
   const result = await bindStableRecoveryArchives(replayStableRecovery(stableRerun), retentionReadTime)
   assert.deepEqual(result.map(({id}) => id), [17136629462, 17140318214, 17140940587, 17139906197,
     17137134378, 17140141276, 17139438582, 17138916739, 17139090683, 17138476985, 17139682989])
+  await assert.rejects(bindStableRecoveryArchives(replayStableRecovery(stableRerun),
+    Date.parse('2026-12-25T00:00:00Z')), /expired|unusable|provenance|invalid/i)
   t.diagnostic(`Attempt 1 archive IDs: ${result.map(({id}) => id).join(', ')}`)
   for (const [change, error] of [
     [rows => { rows.artifacts.artifacts.find(row => row.id === 17139906197).id++ }, /archive binding changed: windows/],
@@ -1644,53 +1646,6 @@ test('Stable recovery binds ten original producer ZIPs and the one unsigned Andr
   }
 })
 
-// Retain-signed approval: exactly the three receipted IDs are read back, and only missing producer files are selected.
-test('Stable recovery selects missing files and rejects changed draft bytes or receipts', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'stable-recovery-test-'))
-  t.after(() => rmSync(root, {recursive:true, force:true}))
-  const bytes = readFileSync(new URL('../RELEASE_NOTES.md', import.meta.url))
-  const append = readFileSync(new URL('../LICENSE', import.meta.url))
-  const inputs = [
-    ['creator', 'fluux-messenger-0.19.1-source.tar.gz', 896793319, bytes],
-    ['macos-aarch64', 'Fluux.Messenger_0.19.1_aarch64.dmg', 896794526, append],
-    ['macos-aarch64', 'Fluux.Messenger_0.19.1_aarch64.app.tar.gz', 896795553, Buffer.concat([bytes, append])],
-    ['macos-aarch64', 'Fluux.Messenger_0.19.1_aarch64.app.tar.gz.sig', null, bytes],
-  ]
-  const scope = producer => ({repositoryId:1142496791, tag, source:originalSource, runId:'50100589781', runAttempt:1, producer})
-  const identity = job => ({sha:originalSource, ref:`${workflow}refs/tags/${tag}`, job})
-  const claims = [{record:{scope:scope('creator'), workflow:identity('create-release'), request:{repository:repo, host:'api.github.com', method:'POST', path:`/repos/${repo}/releases`}}, receipt:{kind:'release', id:486673056}}]
-  const draft = {id:486673056, tag_name:tag, target_commitish:'main', draft:true, prerelease:false, published_at:null,
-    name:`Fluux Messenger ${tag}`, body:bytes.toString(), assets:[]}
-  const selected = [], contents = new Map(), reads = []
-  for (const [producer, name, id, data] of inputs) {
-    const file = {name, size:data.length, sha256:createHash('sha256').update(data).digest('hex')}
-    writeFileSync(join(root, name), data)
-    selected.push({manifest:{producer, files:[file]}, filesRoot:root})
-    if (!id) continue
-    const url = `https://api.github.com/repos/${repo}/releases/assets/${id}`
-    contents.set(url, data)
-    draft.assets.push({url, id, name, state:'uploaded', size:file.size, digest:`sha256:${file.sha256}`})
-    claims.push({record:{scope:scope(producer), workflow:identity('rename-assets'), request:{host:'uploads.github.com', method:'POST',
-      path:`/repos/${repo}/releases/486673056/assets?name=${encodeURIComponent(name)}`, bytes:file.size, bodySha256:file.sha256}}, receipt:{kind:'asset', id}})
-  }
-  const client = Object.assign(async (url, method, _body, binary) => {
-    assert.equal(method, 'GET')
-    assert.equal(binary, true)
-    reads.push(url)
-    return contents.get(url)
-  }, {verifiedLedger:async () => ({headOid:'e35aac49c39aa384d443cd8566538cb653ffc2e9', sequence:241}),
-    records:async () => claims, ownedRelease:async () => draft})
-  const missing = await missingStableUploads(client, selected, draft.body)
-  assert.deepEqual(reads, draft.assets.map(asset => asset.url))
-  assert.deepEqual(missing.map(({file}) => file.name), ['Fluux.Messenger_0.19.1_aarch64.app.tar.gz.sig'])
-  t.diagnostic(`Reused ${draft.assets.map(({id}) => id).join(', ')}; selected only ${missing[0].file.name} for upload.`)
-  contents.set(draft.assets[1].url, bytes)
-  await assert.rejects(missingStableUploads(client, selected, draft.body), /upload or receipt changed: .*aarch64.dmg/)
-  contents.set(draft.assets[1].url, append)
-  claims[1].record.scope.runAttempt = 2
-  await assert.rejects(missingStableUploads(client, selected, draft.body), /upload or receipt changed: fluux-messenger/)
-})
-
 // Retain-signed approval: a REST/GraphQL disagreement stops the actual protected reader before draft work.
 test('Stable recovery makes no release write when its protected reader sees disagreeing heads', async t => {
   const provider = await releaseLedgerProvider(t)
@@ -1702,8 +1657,8 @@ test('Stable recovery makes no release write when its protected reader sees disa
   t.diagnostic('REST/GraphQL disagreement: no journal appends and no release writes.')
 })
 
-async function retainedStableFixture(t) {
-  const provider = await releaseLedgerProvider(t, {latestStableTag:'v0.19.0'})
+async function retainedStableReceipts(t, {historicalAttempt = 1} = {}) {
+  const provider = await releaseLedgerProvider(t, {latestStableTag:'v0.19.0', stableRetained:true})
   const signer = createDisposableSigner()
   t.after(() => signer.close())
   const expectedNotes = stableNotesWithLinks
@@ -1713,13 +1668,47 @@ async function retainedStableFixture(t) {
   const metadataHead = provider.initializeMetadata(metadataState)
   const stagedBytes = name => name.endsWith('.sig') ? Buffer.from(signer.sign(fixtureBytes, '0.19.1')) : fixtureBytes
   const retains = new Map()
-  for (const [producer, name] of [
-    ['creator', required.creator.files[0]], ['macos-aarch64', required['macos-aarch64'].files[0]],
-    ['macos-aarch64', required['macos-aarch64'].files[1]],
-  ]) retains.set(name, await client(provider, producer, 'rename-assets').uploadOwned(name, stagedBytes(name)))
-  const journal = await client(provider, 'publisher', 'rename-assets').verifiedLedger()
-  const pins = {draftId:releaseId, ledgerHead:journal.headOid, ledgerSequence:journal.sequence, metadataHead, stableId:463729693,
-    uploads:Object.fromEntries([...retains].map(([name, asset]) => [name, asset.id]))}
+  const originalFiles = [...required.creator.files, ...required['macos-aarch64'].files.slice(0, 2)]
+  const recoveryFiles = [required['macos-aarch64'].files[2], ...required['macos-x86_64'].files, required.windows.files[0]]
+  const recovery = context(provider, 'rename-assets', {runId:'2'})
+  for (const [producer, {files}] of Object.entries(required)) {
+    for (const name of files) {
+      const env = originalFiles.includes(name)
+        ? name === originalFiles.at(-1) && historicalAttempt !== 1 ? context(provider, 'rename-assets', {runAttempt:historicalAttempt}) : origin
+        : recoveryFiles.includes(name) ? recovery : null
+      if (!env) continue
+      const uploader = productionClient(producer, env, origin.GITHUB_WORKFLOW_SHA, provider.enrollment)
+      retains.set(name, await uploader.uploadOwned(name, stagedBytes(name)))
+    }
+  }
+  const {ledgerAppends} = provider.observed
+  const pin = (id, producer) => {
+    const receipt = ledgerAppends.find(({record}) => record.type === 'receipt' && record.receipt.id === id)
+    const claim = ledgerAppends.find(({oid}) => oid === receipt.record.claimCommitOid)
+    return {id, producer, reservation:claim.record.reservationCommitOid, claim:claim.oid, receipt:receipt.oid}
+  }
+  const group = files => Object.fromEntries(files.map(name => [name, pin(retains.get(name).id,
+    Object.keys(required).find(producer => required[producer].files.includes(name)))]))
+  const pins = {draftId:releaseId, ledgerHead:ledgerAppends.at(-1).oid, ledgerSequence:27, metadataHead, stableId:463729693,
+    creator:pin(releaseId, 'creator'), recoveryRun:recovery.GITHUB_RUN_ID,
+    recoveryWriter:recovery.GITHUB_WORKFLOW_SHA, originalUploads:group(originalFiles), recoveryUploads:group(recoveryFiles)}
+  return {provider, signer, origin, expectedNotes, releaseId, retains, metadataState, metadataHead, stagedBytes, pins}
+}
+
+// FLM-1812: matching the reservation, claim and receipt cannot substitute for attempt-1 provenance.
+test('Stable recovery rejects an exact historical upload triplet from attempt 2', async t => {
+  const {provider, pins, origin} = await retainedStableReceipts(t, {historicalAttempt:2})
+  const writer = client(provider, 'publisher', 'rename-assets')
+  const writes = provider.observed.writeAttempts.length
+  await assert.rejects(assertStableRecoveryLedger(writer, pins, origin), /Retained Stable receipt changed: .*aarch64.app.tar.gz/)
+  assert.equal(provider.observed.writeAttempts.length, writes)
+  t.diagnostic('A signed upload triplet with matching OIDs and asset ID was rejected solely because its run attempt was 2.')
+})
+
+async function retainedStableFixture(t) {
+  const fixture = await retainedStableReceipts(t)
+  const {provider, signer, origin, expectedNotes, pins} = fixture
+  const {stagedBytes} = fixture
   const archiveTool = process.platform === 'win32' ? portableArchive : runnerArchive
   const cwd = process.cwd()
   let archives
@@ -1742,21 +1731,38 @@ async function retainedStableFixture(t) {
   Object.assign(origin,{ANDROID_BUILD_ATTEMPT:'1', ANDROID_UNSIGNED_ARTIFACT_ID:String(unsignedId),
     ANDROID_UNSIGNED_ARCHIVE_DIGEST:createHash('sha256').update(unsignedZip).digest('hex'),
     ANDROID_UNSIGNED_SHA256:createHash('sha256').update(fixtureBytes).digest('hex')})
-  const fresh = {...context(provider, 'rename-assets', {runId:'2'}), RUNNER_TEMP:provider.scratch}
-  const recover = () => recoverStableDraft(root, archives, fresh, {pins, origin, ledgerEnrollment:provider.enrollment,
+  const fresh = {...context(provider, 'rename-assets', {runId:'3'}), RUNNER_TEMP:provider.scratch}
+  const recover = (candidate = pins) => recoverStableDraft(root, archives, fresh, {pins:candidate, origin, ledgerEnrollment:provider.enrollment,
     notes:expectedNotes, publicKey:signer.publicKey, unzip:archiveTool.unzip,
     verifyAndroid(unsigned, signed) {
       assert.deepEqual(readFileSync(unsigned), fixtureBytes)
       assert.deepEqual(readFileSync(signed), fixtureBytes)
     }})
   const zipPath = join(root, archives.find(({producer}) => producer === 'windows').name, 'artifact')
-  return {provider, recover, releaseId, retains, archiveTool, zipPath, metadataState, metadataHead}
+  return {...fixture, recover, archiveTool, zipPath}
 }
 
-// Retain-signed approval: read bound archives, keep the same draft and three asset IDs, and never write on drift.
+// Retain-signed approval: read bound archives, keep the same draft and eight asset IDs, and never write on drift.
 test('Stable recovery publishes the same draft from bound archives and stops on late drift', async t => {
-  const {provider, recover, releaseId, retains, archiveTool, zipPath, metadataState, metadataHead} = await retainedStableFixture(t)
+  const {provider, recover, releaseId, retains, archiveTool, zipPath, metadataState, metadataHead, pins, stagedBytes} = await retainedStableFixture(t)
   const writes = provider.observed.writeAttempts.length
+  const windowsName = required.windows.files[0]
+  const windows = retains.get(windowsName)
+  for (const [candidate, expected] of [
+    [{...pins, ledgerHead:pins.creator.receipt}, {code:'ledger-write-fence-head-drift'}],
+    [{...pins, ledgerSequence:pins.ledgerSequence - 1}, /ledger head changed/],
+    [{...pins, recoveryWriter:pins.ledgerHead}, /Retained Stable receipt changed/],
+    [{...pins, recoveryUploads:{...pins.recoveryUploads,
+      [windowsName]:{...pins.recoveryUploads[windowsName], claim:pins.creator.claim}}}, /Retained Stable receipt changed: .*setup.exe/],
+    [{...pins, creator:{...pins.creator, receipt:pins.ledgerHead}}, /Retained Stable draft receipts changed/],
+  ]) {
+    await assert.rejects(recover(candidate), expected)
+    assert.equal(provider.observed.writeAttempts.length, writes)
+  }
+  provider.observed.assets.set(windows.id, Buffer.from('different retained bytes'))
+  await assert.rejects(recover(), /upload or receipt changed: .*setup.exe/)
+  provider.observed.assets.set(windows.id, stagedBytes(windowsName))
+  assert.equal(provider.observed.writeAttempts.length, writes)
   const originalZip = readFileSync(zipPath)
   const changedZip = Buffer.from(originalZip)
   changedZip[0] ^= 1
@@ -1786,8 +1792,46 @@ test('Stable recovery publishes the same draft from bound archives and stops on 
   assert.equal(provider.observed.writeAttempts.length, writes)
   provider.observed.release.assets.push(removed)
 
-  const requests = provider.observed.releaseRequests.length
+  const {releaseRequests, ledgerAppends, writeAttempts, ledgerHeads, requestIds} = provider.observed
+  const requests = releaseRequests.length
+  const appends = ledgerAppends.length
+  let receiptLag = true
+  const fetch = globalThis.fetch
+  let lateClaim
+  t.mock.method(globalThis, 'fetch', async (target, options) => {
+    const entry = ledgerAppends[appends + 1]
+    if (!lateClaim && entry?.oid === provider.head() && new URL(target).pathname === `/repos/${repo}/releases/${releaseId}`) {
+      lateClaim = entry
+      assert.deepEqual(ledgerHeads.slice(-2).map(({oid}) => oid), [entry.oid, entry.oid])
+      const writesAtClaim = writeAttempts.length
+      provider.ledgerViews((api, current) => {
+        if (current === entry.oid && ledgerHeads.length < 4) {
+          assert.equal(writeAttempts.length, writesAtClaim)
+          if (api === 'graphql' && ledgerHeads.length === 1) return entry.record.previousHead
+        }
+        if (api === 'rest' && ledgerAppends[appends + 2]?.oid === current && receiptLag) {
+          receiptLag = false
+          assert.equal(writeAttempts.length, writesAtClaim + 2)
+          return ledgerAppends[appends + 2].record.previousHead
+        }
+        return current
+      })
+    }
+    return fetch(target, options)
+  })
+  const stderr = t.mock.method(console, 'error', () => {})
   const manifest = await recover()
+  const receipt = ledgerAppends[appends + 2]
+  const journalLogs = stderr.mock.calls.map(({arguments:args}) => JSON.parse(args[1]))
+  assert.deepEqual(journalLogs.map(({phase, sequence, expected, rest, graphql, outcome}) => [phase, sequence, expected, rest, graphql, outcome]), [
+    ['post-claim', lateClaim.record.sequence, lateClaim.oid, lateClaim.oid, lateClaim.record.previousHead, 'ledger-expected-head-lag'],
+    ['append-receipt', receipt.record.sequence, receipt.oid, receipt.record.previousHead, receipt.oid, 'ledger-expected-head-lag'],
+  ])
+  for (const {restRequestId, graphqlRequestId, appendRequestId} of journalLogs) {
+    assert.ok([restRequestId, graphqlRequestId, appendRequestId].every(id => requestIds.includes(id)))
+  }
+  assert.equal(receiptLag, false)
+  for (const entry of journalLogs) t.diagnostic(JSON.stringify(entry))
   const release = await client(provider, 'publisher', 'rename-assets').ownedRelease()
   assert.equal(release.id, releaseId)
   assert.equal(release.draft, false)
@@ -1796,23 +1840,25 @@ test('Stable recovery publishes the same draft from bound archives and stops on 
   assert.equal(state.bridge, '0.19.1')
   assert.equal(state.watermark, '0.19.1')
   assert.deepEqual(feed, manifest)
-  const uploads = provider.observed.releaseRequests.slice(requests).filter(({method, path}) => method === 'POST' && path.includes('/assets?'))
+  const releaseWrites = releaseRequests.slice(requests)
+  assert.ok(releaseWrites.every(({method, path}) => method !== 'DELETE' && !(method === 'POST' && path.endsWith('/releases'))))
+  const uploads = releaseWrites.filter(({method, path}) => method === 'POST' && path.includes('/assets?'))
   const uploaded = uploads.map(({path}) => new URL(`https://uploads.github.com${path}`).searchParams.get('name'))
   assert.deepEqual(uploaded.sort(), [...Object.values(required).flatMap(({files}) => files).filter(name => !retains.has(name)), 'SHA512SUMS', 'latest.json'].sort())
-  for (const {id} of retains.values()) {
+  for (const [name, {id}] of retains) {
     assert.ok(release.assets.some(asset => asset.id === id))
-    assert.deepEqual(provider.observed.assets.get(id), fixtureBytes)
+    assert.deepEqual(provider.observed.assets.get(id), stagedBytes(name))
   }
   t.diagnostic(`${archiveTool === runnerArchive ? 'Raw ZIP' : 'Portable archive'} recovery published draft ${releaseId}; retained IDs ${[...retains.values()].map(({id}) => id).join(', ')} and bytes; uploaded ${uploads.length} missing/generated files.`)
-  t.diagnostic('Changed archive bytes, late metadata drift and late loss of a retained asset added zero writes.')
+  t.diagnostic('Wrong receipt pins or bytes, changed ZIP bytes, late metadata drift and late loss of an asset added zero writes.')
 })
 
 
 // Retain-signed approval: a drift during post-claim reads cannot authorize the provider send.
 test('Stable recovery withholds the send grant and leaves the claim unresolved on post-claim drift', async t => {
-  for (const [label, expected] of [['metadata', /Stable metadata baseline changed/], ['journal', {code:'ledger-identity-or-head-drift'}]]) {
+  for (const [label, expected] of [['metadata', /Stable metadata baseline changed/], ['journal', {code:'ledger-write-fence-head-drift'}]]) {
     await t.test(label, async subtest => {
-      const {provider, recover, releaseId, metadataState} = await retainedStableFixture(subtest)
+      const {provider, recover, releaseId, metadataState, pins} = await retainedStableFixture(subtest)
       const {releaseRequests, ledgerAppends} = provider.observed
       const before = {providerWrites:releaseRequests.length, appends:ledgerAppends.length}
       const triggerPath = `/repos/${repo}/${label === 'metadata' ? 'git/ref/heads/desktop-update-metadata' : `releases/${releaseId}`}`
@@ -1825,7 +1871,7 @@ test('Stable recovery withholds the send grant and leaves the claim unresolved o
           assert.deepEqual(provider.observed.ledgerHeads.slice(-2).map(({api, oid}) => [api, oid]),
             [['rest',claim.oid], ['graphql',claim.oid]])
           if (label === 'metadata') provider.initializeMetadata({...metadataState, paused:true})
-          else provider.ledgerViews((api, current) => api === 'graphql' ? claim.record.previousHead : current)
+          else provider.ledgerViews((api, current) => api === 'graphql' ? pins.creator.receipt : current)
         }
         return fetch(target, options)
       })
@@ -1836,6 +1882,106 @@ test('Stable recovery withholds the send grant and leaves the claim unresolved o
       provider.ledgerViews(undefined)
       await assert.rejects(client(provider, 'publisher', 'rename-assets').verifiedLedger(), /unresolved operation/)
       subtest.diagnostic(`Post-claim ${label} drift: zero provider writes, one unresolved protected claim.`)
+    })
+  }
+})
+
+// FLM-1812: neither reservation nor send may use an external baseline read before a predecessor retry.
+test('Stable recovery rechecks the baseline when the final journal pair retries', async t => {
+  for (const phase of ['before-reservation', 'post-claim']) {
+    await t.test(phase, async subtest => {
+      const {provider, recover, metadataState} = await retainedStableFixture(subtest)
+      const {ledgerAppends, releaseRequests} = provider.observed
+      const before = {appends:ledgerAppends.length, sends:releaseRequests.length}
+      const firstReceipt = phase === 'before-reservation'
+      let drifted = false
+      const fetch = globalThis.fetch
+      subtest.mock.method(globalThis, 'fetch', async (url, opts) => {
+        const response = await fetch(url, opts)
+        const entry = ledgerAppends.at(-1)
+        if (!drifted && ledgerAppends.length === before.appends + (firstReceipt ? 3 : 2)
+            && new URL(url).pathname === `/repos/${repo}/git/ref/heads/desktop-update-metadata`) {
+          provider.ledgerViews((api, current) => {
+            if (api !== 'graphql' || current !== entry.oid) return current
+            provider.ledgerViews(undefined)
+            provider.initializeMetadata({...metadataState, paused:true})
+            drifted = true
+            return entry.record.previousHead
+          })
+        }
+        return response
+      })
+      const stderr = subtest.mock.method(console, 'error', () => {})
+      await assert.rejects(recover(), /Stable metadata baseline changed/)
+      assert.equal(drifted, true)
+      const lag = stderr.mock.calls.map(({arguments:args}) => JSON.parse(args[1])).find(({outcome}) => outcome === 'ledger-expected-head-lag')
+      assert.equal(lag.phase, phase)
+      assert.deepEqual(ledgerAppends.slice(before.appends).map(({record}) => record.type),
+        firstReceipt ? ['reservation', 'claim', 'receipt'] : ['reservation', 'claim'])
+      assert.equal(releaseRequests.length - before.sends, firstReceipt ? 1 : 0)
+      subtest.diagnostic(`${phase}: metadata changed during predecessor read; no further journal append or provider send.`)
+    })
+  }
+})
+
+// FLM-1812: the retained Stable fence never replays an append or sends past an unverified claim or receipt.
+test('Stable recovery stops on lag expiry, identity drift, CAS conflict and lost acknowledgements', async t => {
+  for (const [mode, code, entries, providerWrites, extraAttempts] of [
+    ['stable-persistent-predecessor', 'ledger-write-fence-head-not-converged', ['reservation'], 0, 1],
+    ['stable-stall-graphql', 'ledger-write-fence-head-not-converged', ['reservation'], 0, 1],
+    ['identity-drift', 'ledger-identity-drift', ['reservation'], 0, 1],
+    ['cas-conflict', 'ledger-graphql-outcome-held', [], 0, 1],
+    ['lost-claim-response', 'write-transport-unknown', ['reservation','claim'], 0, 2],
+    ['lost-receipt-response', 'write-transport-unknown', ['reservation','claim','receipt'], 1, 4],
+  ]) {
+    await t.test(mode, async subtest => {
+      const {provider, recover} = await retainedStableFixture(subtest)
+      const {ledgerAppends, writeAttempts, releaseRequests} = provider.observed
+      const before = {appends:ledgerAppends.length, writes:writeAttempts.length, sends:releaseRequests.length}
+      let lagStart
+      if (['stable-persistent-predecessor', 'stable-stall-graphql', 'identity-drift'].includes(mode)) {
+        let reads = 0
+        provider.ledgerViews((api, current) => {
+          const reserved = ledgerAppends[before.appends]
+          if (api !== 'graphql' || reserved?.oid !== current) return current
+          reads++
+          lagStart ??= performance.now()
+          if (mode === 'identity-drift' || mode === 'stable-stall-graphql' && reads === 2) provider.mode(mode)
+          return reserved.record.previousHead
+        })
+      } else provider.mode(mode)
+      const stderr = subtest.mock.method(console, 'error', () => {})
+      await assert.rejects(recover(), {code})
+      if (mode === 'stable-stall-graphql') {
+        const elapsed = Math.round(performance.now() - lagStart)
+        assert.ok(elapsed >= 13_500 && elapsed < 18_000, `Stalled retry ended after ${elapsed} ms`)
+        subtest.diagnostic(`The stalled retry I/O ended after ${elapsed} ms.`)
+      }
+      assert.deepEqual(ledgerAppends.slice(before.appends).map(({record}) => record.type), entries)
+      assert.equal(releaseRequests.length - before.sends, providerWrites)
+      assert.equal(writeAttempts.length - before.writes, extraAttempts)
+      assert.ok(stderr.mock.calls.length)
+      const logs = stderr.mock.calls.map(({arguments:args}) => JSON.parse(args[1]))
+      assert.equal(logs.at(-1).outcome, code)
+      assert.equal(logs.at(-1).phase, `append-${mode === 'lost-receipt-response' ? 'receipt' : mode === 'lost-claim-response' ? 'claim' : 'reservation'}`)
+      assert.doesNotMatch(JSON.stringify(logs), /disposable-local-test-token|Bearer|invocationId|bodySha256|private-fixture-payload/)
+      if (mode.startsWith('stable-')) {
+        const reads = logs.filter(({attempt}) => attempt)
+        assert.equal(reads.length, mode === 'stable-persistent-predecessor' ? 4 : 2)
+        assert.equal(reads[0].graphql, ledgerAppends[before.appends].record.previousHead)
+        assert.equal(reads.at(-1).graphql, mode === 'stable-stall-graphql' ? null : reads[0].graphql)
+        if (mode === 'stable-stall-graphql') {
+          assert.equal(reads.at(-1).failedRequestId, provider.observed.requestIds.at(-1))
+          subtest.diagnostic(`Partial HTTP response retained request ID ${reads.at(-1).failedRequestId}, without its body.`)
+        }
+      }
+      if (entries.length) {
+        provider.mode(undefined)
+        provider.ledgerViews(undefined)
+        await assert.rejects(recover(), {code:'ledger-write-fence-head-drift'})
+        assert.equal(writeAttempts.length - before.writes, extraAttempts)
+      }
+      subtest.diagnostic(`${logs.at(-1).phase}: ${code}; ${extraAttempts} mutation attempts, ${providerWrites} provider sends.`)
     })
   }
 })
