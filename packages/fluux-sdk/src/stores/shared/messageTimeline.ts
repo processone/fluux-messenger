@@ -189,35 +189,19 @@ export function appendLive<T extends TimelineMessage>(
 
   if (!atLiveEdge) return { kind: 'gated' }
 
-  // Sort before trimming.
-  // Live arrivals land in ARRIVAL order, but the cache orders same-millisecond
-  // rows by the shared `compareExact` / `makeCacheOrderKey` comparator. The
-  // viewport observer advances the read pointer by index, so an unsorted array can place a
-  // same-ms sibling later than the cache would — the pointer then advances
-  // past it while the cache walk still counts it as unread: a silent
-  // under-count, the unrecoverable direction. `sortMessagesByTimestamp` is the
-  // SAME comparator `loadOlderSlice`/`loadNewerSlice`/`latestSlice` already use
-  // here, so all resident-array construction paths agree with the cache walk.
-  //
-  // The resident window is kept in that order, so an arrival that sorts at or
-  // after the newest resident row (the common live case) is already in place:
-  // the sort is stable and equal positions keep arrival order. Only an arrival
-  // older than the newest row (a delayed or out-of-order delivery) needs it.
-  const newest = messages[messages.length - 1]
-  const inPlace = newest === undefined ||
-    compareExact(exactPosition(newest, config.kind), exactPosition(incoming, config.kind)) <= 0
-  const sorted = inPlace
-    ? [...messages, incoming]
-    : sortMessagesByTimestamp([...messages, incoming], config.kind)
+  // Place before trimming so a delayed arrival older than the entire window
+  // can itself drop out. Use the same exact order as the cache and read pointer.
+  const at = insertionIndex(messages, incoming, config.kind)
+  const sorted = messages.slice()
+  sorted.splice(at, 0, incoming)
   const compacted = compactHidden(sorted, config)
   const trimmed = trimMessages(compacted, config.windowSize)
-  // compactHidden only filters. Equal lengths prove no interior row left, so
-  // trimming removed exactly a prefix even when the room has a moderation filter.
-  if (inPlace && compacted.length === sorted.length) {
-    carryIdentityIndex(messages, trimmed, sorted, incoming, config)
-  }
-  // An in-place arrival is the last row when kept, so search from the end.
-  const residentIndex = inPlace ? trimmed.lastIndexOf(incoming) : trimmed.indexOf(incoming)
+  // compactHidden only filters. Equal lengths prove that only a prefix was
+  // trimmed, so both the insertion position and index membership are known.
+  const prefixOnly = compacted.length === sorted.length
+  const dropped = sorted.length - trimmed.length
+  if (prefixOnly) carryIdentityIndex(messages, trimmed, sorted, at, config)
+  const residentIndex = prefixOnly ? at - dropped : trimmed.indexOf(incoming)
   if (observation && residentIndex >= 0) {
     observation.placement =
       residentIndex === trimmed.length - 1 ? 'live-edge' : 'interior'
@@ -228,20 +212,39 @@ export function appendLive<T extends TimelineMessage>(
   }
 }
 
+/** Upper bound in the resident array. A stable sort puts the new row after all equal positions. */
+function insertionIndex<T extends TimelineMessage>(messages: T[], incoming: T, kind: TimelineConfig<T>['kind']): number {
+  if (!messages.length) return 0
+  const position = exactPosition(incoming, kind)
+  let high = messages.length - 1
+  // The common live arrival needs just one comparison.
+  if (compareExact(exactPosition(messages[high], kind), position) <= 0) return messages.length
+
+  let low = 0
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2)
+    if (compareExact(exactPosition(messages[mid], kind), position) <= 0) low = mid + 1
+    else high = mid
+  }
+  return low
+}
+
 /**
  * Hand the index of `messages` to its successor `trimmed` (`messages` plus `incoming`, minus
  * the oldest rows the window dropped). Skipped when the drop is not a plain prefix (hidden-row
  * compaction), in which case the successor rebuilds its index on first use.
  */
 function carryIdentityIndex<T extends TimelineMessage>(
-  messages: T[], trimmed: T[], sorted: T[], incoming: T, config: TimelineConfig<T>,
+  messages: T[], trimmed: T[], sorted: T[], at: number, config: TimelineConfig<T>,
 ): void {
   const index = residentIdentityIndexes.get(messages) as ResidentIdentityIndex<T> | undefined
   if (!index || index.getKeys !== config.getKeys) return
   const dropped = sorted.length - trimmed.length
   residentIdentityIndexes.delete(messages)
-  for (let i = 0; i < dropped; i++) removeFromIndex(index.byKey, sorted[i], config.getKeys)
-  if (trimmed[trimmed.length - 1] === incoming) addToIndex(index.byKey, incoming, config.getKeys)
+  for (let i = 0; i < dropped; i++) {
+    if (i !== at) removeFromIndex(index.byKey, sorted[i], config.getKeys)
+  }
+  if (at >= dropped) addToIndex(index.byKey, sorted[at], config.getKeys)
   residentIdentityIndexes.set(trimmed, index)
 }
 

@@ -73,6 +73,57 @@ describe('messageTimeline', () => {
       expect(reads(2000)).toBe(reads(50))
     })
 
+    it('locates a tied arrival without reading the whole window or rebuilding its index', () => {
+      const at = new Date('2024-01-15T10:00:00Z')
+      let positions = 0
+      const resident = Array.from({ length: 1024 }, (_, i) => ({
+        id: String(i).padStart(4, '0'), from: 'room/a',
+        get timestamp() { positions++; return at },
+      }))
+      const keysRead: TestMsg[] = []
+      const room: TimelineConfig<TestMsg> = {
+        ...cfg, kind: 'room', windowSize: resident.length,
+        getKeys: m => { keysRead.push(m); return getKeys(m) },
+      }
+      const incoming = msg('0512a', at.toISOString(), { from: 'room/a', stanzaId: 'late' })
+      const result = appendLive(resident, incoming, true, room)
+      if (result.kind !== 'appended') throw new Error(result.kind)
+      expect(positions).toBeLessThanOrEqual(1 + Math.ceil(Math.log2(resident.length)))
+      expect(result.messages[512]).toBe(incoming)
+      keysRead.length = 0
+      const probe = { ...incoming, id: 'copy' }
+      expect(findResidentsSharingIdentity(result.messages, probe, room.getKeys)).toEqual([incoming])
+      expect(keysRead).toEqual([probe])
+      expect(findResidentsSharingIdentity(result.messages, resident[0], room.getKeys)).toEqual([])
+      expect(findResidentsSharingIdentity(resident, incoming, room.getKeys)).toEqual([])
+      expect(findResidentsSharingIdentity(resident, resident[0], room.getKeys)).toEqual([resident[0]])
+    })
+
+    it('inserts after equal positions and keeps shared identity candidates in resident order', () => {
+      const at = '2024-01-15T10:00:00Z'
+      const first = msg('same', at, { occupantId: 'a' })
+      const last = msg('same', '2024-01-15T10:01:00Z', { occupantId: 'b' })
+      const incoming = msg('same', at, { occupantId: 'c' })
+      // Chat order ties on id, while the conflicting occupants keep the three rows distinct.
+      const result = appendLive([first, last], incoming, true, cfg)
+      if (result.kind !== 'appended') throw new Error(result.kind)
+      expect(findResidentsSharingIdentity(result.messages, incoming, getKeys)).toEqual([first, incoming, last])
+      expect(appendLive(result.messages, incoming, true, cfg).kind).toBe('duplicate-unchanged')
+    })
+
+    it('does not index an arrival that is itself trimmed with older residents', () => {
+      const [old, incoming, kept, last] = ['a', 'b', 'c', 'd'].map((id, i) =>
+        msg(id, new Date(1000 + i).toISOString(), { stanzaId: id }))
+      const observation: { placement?: 'live-edge' | 'interior' } = {}
+      const result = appendLive([old, kept, last], incoming, true, { ...cfg, windowSize: 2 }, observation)
+      if (result.kind !== 'appended') throw new Error(result.kind)
+      expect(observation.placement).toBeUndefined()
+      expect(result.messages).toEqual([kept, last])
+      expect(findResidentsSharingIdentity(result.messages, old, getKeys)).toEqual([])
+      expect(findResidentsSharingIdentity(result.messages, incoming, getKeys)).toEqual([])
+      expect(findResidentsSharingIdentity(result.messages, kept, getKeys)).toEqual([kept])
+    })
+
     it('keeps the room index across evictions when moderation removes no interior rows', () => {
       const reads: TestMsg[] = []
       const room: TimelineConfig<TestMsg> = {
@@ -308,10 +359,8 @@ describe('messageTimeline', () => {
     //
     // A "delayed" arrival reaches appendLive on the LIVE path but carries an
     // older timestamp: offline replay, gateway/MUC history, the MAM `{ids}`
-    // fetch behind deferred poll-closed verification. appendLive's sort is a total
-    // order over the whole resident array, so it does not distinguish these
-    // from same-millisecond siblings — it repositions them too. The two tests
-    // below pin that consequence, which no test covered before.
+    // fetch behind deferred poll-closed verification. The cache order places
+    // delayed messages and same-millisecond siblings by the same rules.
     // ------------------------------------------------------------------------
 
     it('places a DELAYED arrival in timestamp order rather than at the end of the resident array', () => {
@@ -352,7 +401,7 @@ describe('messageTimeline', () => {
       // message it just accepted is absent from the array it received.
       expect(result.kind).toBe('appended')
       if (result.kind === 'appended') {
-        // The sort puts it at index 0, then keep-newest(3) drops it again: the
+        // Insertion puts it at index 0, then keep-newest(3) drops it again: the
         // resident array comes back with exactly its prior contents.
         expect(result.messages.map((m) => m.id)).toEqual(['live-1', 'live-2', 'live-3'])
         expect(result.messages.some((m) => m.id === 'offline-replay')).toBe(false)
