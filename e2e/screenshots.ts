@@ -16,7 +16,7 @@ import type { DemoClient } from '@fluux/sdk/demo'
 import type { subscribeDiagnostics } from '@fluux/sdk'
 import type { chatStore } from '@fluux/sdk/stores'
 import { waitForActions } from './harness/messageInteraction'
-import { LAUNCH_ROOM, OLIVIA } from '../apps/fluux/src/demo/showcase/constants'
+import { DESIGN_ROOM, EMMA, LAUNCH_ROOM, OLIVIA } from '../apps/fluux/src/demo/showcase/constants'
 
 const DEMO_URL = '/demo.html?tutorial=false'
 const OUTPUT_DIR = 'screenshots'
@@ -1081,6 +1081,30 @@ test.describe('Showcase', () => {
     await expect(page.getByRole('button', { name: 'Show room info: Launch Crew' })).toBeVisible()
     await expect(page.locator('[data-message-id="showcase-launch-3"].message-highlight')).toBeInViewport()
     expect(new URL(page.url()).hash).toContain(encodeURIComponent(LAUNCH_ROOM))
+  })
+
+  test('showcase — pinned conversations on desktop', async ({ page }) => {
+    await page.setViewportSize({ width: 1100, height: 620 })
+    await openShowcase(page)
+    const pins = page.getByRole('group', { name: 'Pinned conversations' })
+    await expect(pins.locator(`[data-pin-jid="${EMMA}"]`)).toHaveText('Emma Ward')
+    const roomPin = pins.locator(`[data-pin-jid="${DESIGN_ROOM}"]`)
+    await roomPin.click()
+    await expect(roomPin).toHaveAttribute('aria-current', 'true')
+    await expect(page.getByRole('button', { name: 'Show room info: Design Studio' })).toBeVisible()
+    const roomRow = page.locator(`[data-room-jid="${DESIGN_ROOM}"]`)
+    await expect(roomRow.getByRole('img', { name: 'Pinned', exact: true })).toBeVisible()
+    await capture(page, 'showcase/09-pinned-desktop-dark')
+  })
+
+  test('showcase — pinned rooms on phone', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await openShowcase(page)
+    await navigateTo(page, 'rooms')
+    const roomRows = page.locator('[data-room-jid]')
+    await expect(roomRows.first()).toHaveAttribute('data-room-jid', DESIGN_ROOM)
+    await expect(roomRows.first().getByRole('img', { name: 'Pinned', exact: true })).toBeVisible()
+    await capture(page, 'showcase/09-pinned-phone-dark')
   })
 })
 
