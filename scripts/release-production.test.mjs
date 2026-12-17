@@ -16,6 +16,7 @@ import { stageReleaseArtifacts } from './stage-release-artifacts.mjs'
 import { readStagedArtifact, uploadReleaseArtifacts } from './upload-release-artifacts.mjs'
 import { archiveBinding, bindProducerArchives } from './release-producer-archives.mjs'
 import { publishRelease } from './rename-release-assets.js'
+import { assertStableRecoveryDispatch, bindStableRecoveryArchives, missingStableUploads } from './recover-retained-stable.mjs'
 import { verifyBetaFirstState } from './beta-first-publisher.mjs'
 import { createDisposableSigner } from './fixtures/updater-signer.mjs'
 import deletedDraftHistory from './fixtures/deleted-beta-draft-receipt.json' with { type: 'json' }
@@ -1557,4 +1558,146 @@ test('creator command propagates metadata continuation before release or journal
     assert.deepEqual({all:provider.observed.writeAttempts.length,release:provider.observed.releaseRequests.length,journal:provider.observed.ledgerAppends.length},baseline)
     assert.equal(provider.observed.release?.draft,draft ? true : undefined)
   }
+})
+
+const originalSource = '1690a7ea1b38a08af133e4a83ad338fc01fdd631'
+const repo = 'processone/fluux-messenger'
+const tag = 'v0.19.1'
+const workflow = `${repo}/.github/workflows/release.yml@`
+const writer = 'ddfb833d48f18a221ee7d017309a8e1d90036c45'
+const originalStableRunPath = '/actions/runs/50100589781'
+const unsignedId = 17139682989
+const retentionReadTime = Date.parse('2026-12-17T17:00:00Z')
+
+// Retain-signed approval: recovery selects only the existing publisher; no creator, builder, or signer runs.
+test('Stable recovery routes only to its guarded publisher steps', () => {
+  const {jobs} = releaseWorkflow()
+  const inputs = {recovery_writer:writer, tag}
+  const github = {event_name:'workflow_dispatch'}
+  const needs = Object.fromEntries(jobs['rename-assets'].needs.map(job => [job, {result:'skipped', outputs:{}}]))
+  const env = {RETAINED_STABLE_WRITER:writer, DESKTOP_UPDATE_METADATA_CONTINUATION:'true'}
+  const selected = expression => !expression || Boolean(new Function('github', 'inputs', 'needs', 'env',
+    `return (${expression.replaceAll('always()', 'true').replace(/needs\.([a-z-]+)/g, (_, job) => `needs['${job}']`)})`)(github, inputs, needs, env))
+  assert.deepEqual(Object.keys(jobs).filter(name => selected(jobs[name].if) &&
+    (name === 'rename-assets' || [jobs[name].needs].flat().every(job => !job || needs[job].result === 'success'))), ['rename-assets'])
+  const steps = jobs['rename-assets'].steps.filter(step => selected(step.if))
+  assert.deepEqual(steps.filter(step => step.env?.GITHUB_TOKEN).map(step => step.run), [
+    'node scripts/recover-retained-stable.mjs bind',
+    'node scripts/recover-retained-stable.mjs publish "$RUNNER_TEMP/retained-stable-zips"',
+  ])
+  assert.deepEqual(steps.filter(step => step.uses === './.github/actions/setup-android-release-tools').map(step => step.name),
+    ['Set up Android tools for Stable recovery'])
+  const download = steps.find(step => step.with?.['artifact-ids'])
+  assert.equal(download.with['run-id'], '${{ steps.bind_retained_stable.outputs.original_run }}')
+  assert.equal(download.with['artifact-ids'], '${{ steps.bind_retained_stable.outputs.archive_ids }}')
+  assert.equal(download.with['skip-decompress'], true)
+  assert.equal(download.with['digest-mismatch'], 'error')
+})
+
+// Retain-signed approval: fresh first attempt from the exact approved writer, without conflicting settings.
+test('Stable recovery rejects a rerun, another ref, changed writer or conflicting release inputs', () => {
+  const env = {GITHUB_REPOSITORY:repo, GITHUB_REPOSITORY_ID:'1142496791', RELEASE_TAG:tag, GITHUB_JOB:'rename-assets',
+    GITHUB_EVENT_NAME:'workflow_dispatch', GITHUB_REF:'refs/heads/main', GITHUB_REF_PROTECTED:'true',
+    GITHUB_WORKFLOW_REF:`${workflow}refs/heads/main`, GITHUB_RUN_ATTEMPT:'1', GITHUB_RUN_ID:'50100589782',
+    GITHUB_WORKFLOW_SHA:writer, RETAINED_STABLE_WRITER:writer, REPLACE_DELETED_BETA_DRAFT:'false',
+    DESKTOP_UPDATE_METADATA_CONTINUATION:'false', DESKTOP_UPDATE_METADATA_WRITER:'', DESKTOP_UPDATE_CHANNELS_ENABLED:'true',
+    DESKTOP_UPDATE_BRIDGE_VERSION:'0.19.1', DESKTOP_UPDATE_BETA_FIRST_TAG:''}
+  assert.doesNotThrow(() => assertStableRecoveryDispatch(env))
+  for (const [key, value] of Object.entries({RELEASE_TAG:'v0.19.2', GITHUB_RUN_ATTEMPT:'2', GITHUB_REF:'refs/heads/feature',
+    GITHUB_REF_PROTECTED:'false', GITHUB_WORKFLOW_SHA:originalSource, REPLACE_DELETED_BETA_DRAFT:'true', DESKTOP_UPDATE_METADATA_CONTINUATION:'true',
+    DESKTOP_UPDATE_METADATA_WRITER:writer, DESKTOP_UPDATE_BRIDGE_VERSION:'', DESKTOP_UPDATE_BETA_FIRST_TAG:'v0.19.1-beta.2'})) {
+    assert.throws(() => assertStableRecoveryDispatch({...env, [key]:value}), /exact protected-main writer dispatch/, key)
+  }
+})
+
+function replayStableRecovery(rows) {
+  return async path => {
+    if (path === originalStableRunPath || path === `${originalStableRunPath}/attempts/1`) return {
+      ...(path === originalStableRunPath ? rows['run-2'] : rows['run-1']), workflow_id:227129364, conclusion:'failure',
+    }
+    if (path === `${originalStableRunPath}/attempts/1/jobs?per_page=100&page=1`) return rows['jobs-1']
+    if (path === `${originalStableRunPath}/artifacts?per_page=100&page=1`) return rows.artifacts
+    if (path === `/actions/artifacts/${unsignedId}`) return rows.artifacts.artifacts.find(row => row.id === unsignedId)
+    throw new Error(`Unexpected hosted read: ${path}`)
+  }
+}
+
+// Retain-signed approval: recover exact original archive IDs, not jobs carried over from attempt 2.
+test('Stable recovery binds ten original producer ZIPs and the one unsigned Android input', async t => {
+  const result = await bindStableRecoveryArchives(replayStableRecovery(stableRerun), retentionReadTime)
+  assert.deepEqual(result.map(({id}) => id), [17136629462, 17140318214, 17140940587, 17139906197,
+    17137134378, 17140141276, 17139438582, 17138916739, 17139090683, 17138476985, 17139682989])
+  t.diagnostic(`Attempt 1 archive IDs: ${result.map(({id}) => id).join(', ')}`)
+  for (const [change, error] of [
+    [rows => { rows.artifacts.artifacts.find(row => row.id === 17139906197).id++ }, /archive binding changed: windows/],
+    [rows => { rows['jobs-1'].jobs.find(row => row.id === 154479693062).id++ }, /archive binding changed: android-arm64/],
+    [rows => { rows.artifacts.artifacts.find(row => row.id === unsignedId).expired = true }, /Unsigned Android artifact provenance mismatch/],
+    [rows => { rows['run-2'].run_attempt++ }, /Original Stable Release run changed/],
+    [rows => {
+      rows.artifacts.total_count++
+      rows.artifacts.artifacts.push({...rows.artifacts.artifacts[0], id:17140940588, name:'release-50100589781-2-macos-x86_64'})
+    }, /Original Stable archive set changed/],
+  ]) {
+    const rows = structuredClone(stableRerun)
+    change(rows)
+    await assert.rejects(bindStableRecoveryArchives(replayStableRecovery(rows), retentionReadTime), error)
+  }
+})
+
+// Retain-signed approval: exactly the three receipted IDs are read back, and only missing producer files are selected.
+test('Stable recovery selects missing files and rejects changed draft bytes or receipts', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'stable-recovery-test-'))
+  t.after(() => rmSync(root, {recursive:true, force:true}))
+  const bytes = readFileSync(new URL('../RELEASE_NOTES.md', import.meta.url))
+  const append = readFileSync(new URL('../LICENSE', import.meta.url))
+  const inputs = [
+    ['creator', 'fluux-messenger-0.19.1-source.tar.gz', 896793319, bytes],
+    ['macos-aarch64', 'Fluux.Messenger_0.19.1_aarch64.dmg', 896794526, append],
+    ['macos-aarch64', 'Fluux.Messenger_0.19.1_aarch64.app.tar.gz', 896795553, Buffer.concat([bytes, append])],
+    ['macos-aarch64', 'Fluux.Messenger_0.19.1_aarch64.app.tar.gz.sig', null, bytes],
+  ]
+  const scope = producer => ({repositoryId:1142496791, tag, source:originalSource, runId:'50100589781', runAttempt:1, producer})
+  const identity = job => ({sha:originalSource, ref:`${workflow}refs/tags/${tag}`, job})
+  const claims = [{record:{scope:scope('creator'), workflow:identity('create-release'), request:{repository:repo, host:'api.github.com', method:'POST', path:`/repos/${repo}/releases`}}, receipt:{kind:'release', id:486673056}}]
+  const draft = {id:486673056, tag_name:tag, target_commitish:'main', draft:true, prerelease:false, published_at:null,
+    name:`Fluux Messenger ${tag}`, body:bytes.toString(), assets:[]}
+  const selected = [], contents = new Map(), reads = []
+  for (const [producer, name, id, data] of inputs) {
+    const file = {name, size:data.length, sha256:createHash('sha256').update(data).digest('hex')}
+    writeFileSync(join(root, name), data)
+    selected.push({manifest:{producer, files:[file]}, filesRoot:root})
+    if (!id) continue
+    const url = `https://api.github.com/repos/${repo}/releases/assets/${id}`
+    contents.set(url, data)
+    draft.assets.push({url, id, name, state:'uploaded', size:file.size, digest:`sha256:${file.sha256}`})
+    claims.push({record:{scope:scope(producer), workflow:identity('rename-assets'), request:{host:'uploads.github.com', method:'POST',
+      path:`/repos/${repo}/releases/486673056/assets?name=${encodeURIComponent(name)}`, bytes:file.size, bodySha256:file.sha256}}, receipt:{kind:'asset', id}})
+  }
+  const client = Object.assign(async (url, method, _body, binary) => {
+    assert.equal(method, 'GET')
+    assert.equal(binary, true)
+    reads.push(url)
+    return contents.get(url)
+  }, {verifiedLedger:async () => ({headOid:'e35aac49c39aa384d443cd8566538cb653ffc2e9', sequence:241}),
+    records:async () => claims, ownedRelease:async () => draft})
+  const missing = await missingStableUploads(client, selected, draft.body)
+  assert.deepEqual(reads, draft.assets.map(asset => asset.url))
+  assert.deepEqual(missing.map(({file}) => file.name), ['Fluux.Messenger_0.19.1_aarch64.app.tar.gz.sig'])
+  t.diagnostic(`Reused ${draft.assets.map(({id}) => id).join(', ')}; selected only ${missing[0].file.name} for upload.`)
+  contents.set(draft.assets[1].url, bytes)
+  await assert.rejects(missingStableUploads(client, selected, draft.body), /upload or receipt changed: .*aarch64.dmg/)
+  contents.set(draft.assets[1].url, append)
+  claims[1].record.scope.runAttempt = 2
+  await assert.rejects(missingStableUploads(client, selected, draft.body), /upload or receipt changed: fluux-messenger/)
+})
+
+// Retain-signed approval: a REST/GraphQL disagreement stops the actual protected reader before draft work.
+test('Stable recovery makes no release write when its protected reader sees disagreeing heads', async t => {
+  const provider = await releaseLedgerProvider(t)
+  const publisher = client(provider, 'publisher', 'rename-assets')
+  provider.ledgerViews((api, current) => api === 'graphql' ? '1'.repeat(40) : current)
+  await assert.rejects(missingStableUploads(publisher, [], ''), {code:'ledger-identity-or-head-drift'})
+  assert.deepEqual(provider.observed.releaseRequests, [])
+  assert.deepEqual(provider.observed.ledgerAppends, [])
+  t.diagnostic('REST/GraphQL disagreement: no journal appends and no release writes.')
 })

@@ -263,8 +263,8 @@ test('release upload configuration remains draft-only and the actual final condi
   ])
   const androidJobs = ['build-android', 'sign-android']
   const conditionWithNeeds = expression => {
-    const evaluate = new Function('needs', 'github', 'inputs', `return (${expression.replaceAll('always()', 'true').replace(/needs\.([a-z-]+)/g, (_,job) => `needs['${job}']`)})`)
-    return (needs, github = {event_name:'push'}, inputs = {recovery_writer:''}) => evaluate(needs, github, inputs)
+    const evaluate = new Function('needs', 'github', 'inputs', 'env', `return (${expression.replaceAll('always()', 'true').replace(/needs\.([a-z-]+)/g, (_,job) => `needs['${job}']`)})`)
+    return (needs, github = {event_name:'push'}, inputs = {recovery_writer:''}, env = {RETAINED_STABLE_WRITER:''}) => evaluate(needs, github, inputs, env)
   }
   const createNeeds = (alreadyPublished, androidRequired) => ({'create-release':{outputs:{already_published:alreadyPublished,android_required:androidRequired}}})
   for (const [name,job] of [...producers, ['sign-android', signerJob]]) {
@@ -281,6 +281,8 @@ test('release upload configuration remains draft-only and the actual final condi
       'node scripts/upload-release-artifacts.mjs "$RUNNER_TEMP/fluux-producer-inputs"',
       'node scripts/android-release-run.mjs metadata-ref',
       'node scripts/rename-release-assets.js "$RELEASE_TAG"',
+      'node scripts/recover-retained-stable.mjs bind',
+      'node scripts/recover-retained-stable.mjs publish "$RUNNER_TEMP/retained-stable-zips"',
     ],
     'recover-beta1-publisher': [
       'node scripts/recover-retained-beta1.mjs bind',
@@ -333,7 +335,9 @@ test('release upload configuration remains draft-only and the actual final condi
     assert.equal(conditionWithNeeds(step.if)(createNeeds('false','true')), true, step.name)
   }
   const continuation = final.steps.find(step => step.run === 'node scripts/android-release-run.mjs metadata-ref')
-  assert.equal(continuation.if, "env.DESKTOP_UPDATE_METADATA_CONTINUATION == 'true'")
+  const continuationSelected = conditionWithNeeds(continuation.if)
+  assert.equal(continuationSelected({}, undefined, undefined, {RETAINED_STABLE_WRITER:'', DESKTOP_UPDATE_METADATA_CONTINUATION:'true'}), true)
+  assert.equal(continuationSelected({}, undefined, undefined, {RETAINED_STABLE_WRITER:'', DESKTOP_UPDATE_METADATA_CONTINUATION:'false'}), false)
   const allowed = conditionWithNeeds(final.if)
   const needs = Object.fromEntries(final.needs.map(job => [job,{result:'success'}]))
   needs['create-release'].outputs = createNeeds('false','true')['create-release'].outputs
@@ -359,7 +363,7 @@ test('release upload configuration remains draft-only and the actual final condi
   }
   delete needs['create-release'].outputs.android_required
   assert.equal(allowed(needs),false)
-  for (const step of final.steps.filter(step => step.name?.includes('unsigned') || step.uses === './.github/actions/setup-android-release-tools')) {
+  for (const step of final.steps.filter(step => step.name?.includes('unsigned') || step.name === 'Set up Android tools for the ordinary publisher')) {
     const enabled = conditionWithNeeds(step.if)
     assert.equal(enabled(createNeeds('false','false')),false,step.name)
     assert.equal(enabled(createNeeds('false','true')),true,step.name)
