@@ -1,5 +1,5 @@
 import { dateKey, groupMessagesByDate, shouldShowAvatar, type GroupableMessage, type MessageGroup } from './messageGrouping'
-import { FlatRowsBuilder } from './flattenMessageItems'
+import { FlatRowsBuilder, type RowIndex } from './flattenMessageItems'
 import type { RenderItem } from './messageListItems'
 import { findMessageRowIndex, type MessageRowRef } from '@fluux/sdk'
 import { messageRowKey, messageRowKeys, messageRowId } from './messageRowIdentity'
@@ -16,7 +16,7 @@ export interface BaseRows<T extends GroupableMessage> {
 
 export interface ItemRows<T extends { id: string }> {
   items: RenderItem<T>[]
-  indexById: Map<string, number>
+  indexById: RowIndex
 }
 
 export interface ItemOpts {
@@ -27,10 +27,8 @@ export interface ItemOpts {
 
 /**
  * Derives a message list's rows (deduplicated messages, date groups, mount keys, virtual items and
- * the handle index) and extends them in place when the list only grew at its end, which is how a
- * live message arrives. Each derivation is then independent of how many messages are held;
- * any other change (older history, an edit, a reorder, a reused client id) rebuilds from scratch,
- * so the result always equals the from-scratch derivation.
+ * the handle index) and extends them in place when the list grows at its end or a live arrival
+ * evicts the oldest room message. Other changes rebuild from scratch.
  *
  * The derived groups, key map and index are extended in place and shared between calls, which is
  * why one deriver serves one list and its results are read only by the render that asked.
@@ -69,6 +67,7 @@ export class MessageRowsDeriver<T extends RowMessage> {
         return this.base()
       }
     }
+    if (previous && this.dedupeKey === dedupeKey && this.slide(previous, messages)) return this.base()
     this.rebuild(messages, dedupeKey)
     return this.base()
   }
@@ -95,19 +94,23 @@ export class MessageRowsDeriver<T extends RowMessage> {
     this.builder = flat
     this.builderOpts = opts
     this.pending = []
+    this.syncItems(flat, opts)
+    return this.result()
+  }
+
+  private syncItems(flat: FlatRowsBuilder<T>, opts: ItemOpts): void {
     this.all = []
     if (opts.showHeader) this.all.push({ kind: 'header', key: '__header' })
     for (const item of flat.items) this.all.push(item)
     if (opts.showFooter) this.all.push(FOOTER)
-    return this.result()
   }
 
   private result(): ItemRows<T> {
-    return { items: this.all.slice(), indexById: this.builder!.indexById }
+    return { items: this.all.slice(), indexById: this.builder!.index }
   }
 
   private baseRows: BaseRows<T> | null = null
-  /** Counts rebuilds: rows only grow at the end within one epoch. */
+  /** Counts rebuilds and slides: rows only grow at the end within one epoch. */
   private epoch = 0
   private readonly rowIndexes = new WeakMap<MessageRowRef, { epoch: number; length: number; index: number }>()
 
@@ -151,6 +154,31 @@ export class MessageRowsDeriver<T extends RowMessage> {
     this.builder = null
     this.pending = null
     return false
+  }
+
+  private slide(previous: readonly T[], messages: readonly T[]): boolean {
+    if (!this.builder || !this.builderOpts || this.pending?.length !== 0 ||
+        messages.length < 2 || messages.length !== previous.length ||
+        previous.length !== this.deduplicated.length) return false
+    const incoming = messages[messages.length - 1]
+    if (incoming.type !== 'groupchat' || !incoming.id || incoming.localRowRef) return false
+    // An enriched or edited message has a new object even if its client id is unchanged.
+    for (let i = 1; i < previous.length; i++) if (previous[i] !== messages[i - 1]) return false
+
+    const outgoing = previous[0]
+    if (!this.builder.dropFirst(outgoing, this.groups[0])) return false
+    // Any failure here falls through to a full rebuild, including a duplicate arrival.
+    const added: AddedRow<T>[] = []
+    if (!this.append(incoming, added) || !added.length) return false
+    this.seen.delete(this.dedupeKey!(outgoing))
+    this.rowKeys.delete(outgoing)
+    this.source = messages
+    this.deduplicated = messages.slice()
+    this.baseRows = null
+    this.epoch++
+    this.syncItems(this.builder, this.builderOpts)
+    this.pending = added
+    return true
   }
 
   /** Adds one more message to the base rows; `false` when only a rebuild gets the same result. */

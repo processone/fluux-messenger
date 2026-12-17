@@ -170,7 +170,7 @@ interface Args {
   /** Only the stable `key` per row is needed — the adapter is agnostic to item kind
    *  (date/message/header/footer all window uniformly). The caller renders by kind. */
   items: readonly { key: string }[]
-  indexById: Map<string, number>
+  indexById: Pick<ReadonlyMap<string, number>, 'get'>
   scrollRef: React.RefObject<HTMLElement | null>
   /** Flat constant (px) or a per-index function. Default: 64.
    *  See refreshEstimates for applying changed metrics to unmeasured rows. */
