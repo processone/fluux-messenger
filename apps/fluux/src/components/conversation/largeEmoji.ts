@@ -9,7 +9,7 @@ export const LARGE_EMOJI_SCALE = 2
 const emojiOnly = new RegExp(`^(?:${emoji.source})$`)
 const textOnly = new RegExp(`^(?:${textPresentation.source})$`)
 // Regional indicators, skin tones and hair are components, not standalone emoji.
-const standaloneComponent = /^[\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\u{1F9B0}-\u{1F9B3}]$/u
+const standaloneComponent = /^(?:[\u{1F1E6}-\u{1F1FF}]|[\u{1F3FB}-\u{1F3FF}]|[\u{1F9B0}-\u{1F9B3}])$/u
 
 export type EmojiMessage = Pick<BaseMessage, 'body' | 'isRetracted' | 'references'> & Partial<Record<
   'attachment' | 'linkPreview' | 'poll' | 'pollClosed' | 'forwarded' | 'encryptedPayload' | 'unsupportedEncryption', unknown
