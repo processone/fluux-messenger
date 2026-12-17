@@ -28,7 +28,7 @@ export function parseStressParam(params: URLSearchParams): ParsedStress | null {
       case 'rooms': if (Number.isFinite(n)) scenario.rooms = n; break
       case 'messages': if (Number.isFinite(n)) scenario.messagesPerRoom = n; break
       case 'occupants': if (Number.isFinite(n)) scenario.occupants = n; break
-      case 'mode': if (value === 'backfill' || value === 'live') scenario.mode = value; break
+      case 'mode': if (value === 'chronological' || value === 'backfill' || value === 'live') scenario.mode = value; break
       case 'msgStep': if (Number.isFinite(n)) scenario.msgStepMs = n; break
       case 'roomStep': if (Number.isFinite(n)) scenario.roomStepMs = n; break
       case 'activate': scenario.activate = value === '1' || value === 'true'; break
@@ -282,7 +282,7 @@ export async function installPerfHarness(opts: { scan?: boolean } = {}): Promise
     '  Single scenario: await __perf.scenario("presenceFlap")  // rosterStorm | presenceFlap | chatMessageInactive | roomMessageInactive | toggleModal\n' +
     '  Cumulative render counts: __perf.tally()   (reset: __perf.resetTally())\n' +
     '  react-scan attribution is opt-in: load with ?perf=scan\n' +
-    '  Single big-room repro: __demoClient.runStressScenario({ kind:"room-join", rooms:1, occupants:97, messagesPerRoom:1000, mode:"backfill", msgStepMs:0 })\n' +
+    '  Single big-room repro: __demoClient.runStressScenario({ kind:"room-join", rooms:1, occupants:97, messagesPerRoom:1000, msgStepMs:0 })\n' +
     '  then: await __perf.measureSwitch("stress-0@conference.<your-demo-domain>")'
   )
 }

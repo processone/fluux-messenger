@@ -2276,7 +2276,7 @@ test.describe('Jump-to-last-read pill', () => {
   // was still parked at the live edge put this test one scroll event away from the read-through
   // clear, and which engine won that race decided whether it passed (see the wheel step).
   test('divider holds its planted position through a genuine scroll (never moved, never cleared)', async ({ page }) => {
-    await loadDemo(page)
+    await loadDemo(page, 'backfill')
     await navigateToStressRoom(page)
 
     // Entry parks this room at the live edge. Wait for THAT rather than for a duration: every step

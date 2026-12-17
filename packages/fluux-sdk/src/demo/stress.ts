@@ -5,7 +5,8 @@ export interface StressScenario {
   rooms?: number
   occupants?: number
   messagesPerRoom?: number
-  mode?: 'backfill' | 'live'
+  /** Chronological by default. Backfill ties all timestamps in a room to stress out-of-order insertion. */
+  mode?: 'chronological' | 'backfill' | 'live'
   roomStepMs?: number
   msgStepMs?: number
 }
@@ -25,7 +26,6 @@ export interface StressContext {
 
 // Fixed epoch base so backfill ordering is deterministic and never "now".
 const BASE_TS = 1577836800000 // 2020-01-01T00:00:00Z
-// Each room is placed one minute earlier so rooms never share timestamps.
 const MS_PER_MINUTE = 60_000
 
 export function buildStressEvents(scenario: StressScenario, ctx: StressContext): StressEvent[] {
@@ -34,7 +34,9 @@ export function buildStressEvents(scenario: StressScenario, ctx: StressContext):
   // Guard against 0 so message nick math is valid.
   const occ = Math.max(1, occupants)
   const messagesPerRoom = scenario.messagesPerRoom ?? 30
-  const mode = scenario.mode ?? 'backfill'
+  const mode = scenario.mode ?? 'chronological'
+  // Keep later rooms older even when a chronological history spans more than a minute.
+  const roomSpacing = mode === 'chronological' ? Math.max(MS_PER_MINUTE, messagesPerRoom) : MS_PER_MINUTE
   const roomStepMs = scenario.roomStepMs ?? 50
   const msgStepMs = scenario.msgStepMs ?? 10
   const domain = ctx.selfJid.split('@')[1] ?? 'fluux.chat'
@@ -43,6 +45,7 @@ export function buildStressEvents(scenario: StressScenario, ctx: StressContext):
   let globalMsg = 0
   for (let i = 0; i < rooms; i++) {
     const base = i * roomStepMs
+    const roomStart = BASE_TS - i * roomSpacing
     const roomJid = `stress-${i}@${ctx.conferenceService}`
     const room: Room = {
       jid: roomJid, name: `Stress ${i}`, nickname: ctx.selfNick, joined: true,
@@ -59,9 +62,8 @@ export function buildStressEvents(scenario: StressScenario, ctx: StressContext):
     }
     events.push({ delayMs: base, type: 'room:occupants-batch', payload: { roomJid, occupants: occList } })
     for (let m = 0; m < messagesPerRoom; m++) {
-      // backfill: fixed, distinct-per-room, older for later rooms -> no reorder.
-      // live: globally increasing -> each message becomes newest -> reorders.
-      const ts = mode === 'backfill' ? BASE_TS - i * MS_PER_MINUTE : BASE_TS + globalMsg + 1
+      // Message time is independent of delivery delay. Only live mode advances across rooms.
+      const ts = mode === 'live' ? BASE_TS + globalMsg + 1 : roomStart + (mode === 'chronological' ? m : 0)
       const nick = `U${i}_${m % occ}`
       const message: RoomMessage = {
         type: 'groupchat', id: `stress-${i}-${m}`, from: `${roomJid}/${nick}`, nick,

@@ -18,6 +18,30 @@ describe('buildStressEvents (room-join)', () => {
     expect(ev).toHaveLength(2 * (4 + 4))
   })
 
+  it('defaults to chronological delivery within disjoint room histories, even for an instant seed', () => {
+    const scenario = { kind: 'room-join', rooms: 2, messagesPerRoom: 5000, msgStepMs: 0 } as const
+    const messages = buildStressEvents(scenario, ctx).filter(e => e.type === 'room:message')
+    const stamps = messages.map(e => e.payload.message.timestamp.getTime())
+    expect(stamps).toHaveLength(10000)
+    for (const start of [0, 5000]) {
+      const room = stamps.slice(start, start + 5000)
+      expect(room.every((stamp, i) => i === 0 || stamp > room[i - 1])).toBe(true)
+      expect(messages[start].delayMs).toBe(messages[start + 4999].delayMs)
+    }
+    expect(stamps[9999]).toBeLessThan(stamps[0])
+    expect(messages[4999].payload.message.stanzaId).toBe('sid-stress-0-4999')
+  })
+
+  it('keeps the original timestamp collisions available with explicit backfill', () => {
+    const events = buildStressEvents({ kind: 'room-join', rooms: 1, messagesPerRoom: 100 }, ctx)
+    const tied = buildStressEvents({ kind: 'room-join', rooms: 1, messagesPerRoom: 100, mode: 'backfill' }, ctx)
+    const rows = tied.filter(e => e.type === 'room:message')
+    expect(new Set(rows.map(e => +e.payload.message.timestamp))).toEqual(new Set([Date.UTC(2020, 0, 1)]))
+    const deliveries = (batch: typeof events) => batch.filter(e => e.type === 'room:message')
+      .map(e => [e.delayMs, e.payload.message.id, e.payload.message.nick, e.payload.message.stanzaId])
+    expect(deliveries(tied)).toEqual(deliveries(events))
+  })
+
   it('backfill mode keeps a stable, non-increasing order (later rooms older)', () => {
     const ev = buildStressEvents({ kind: 'room-join', rooms: 3, messagesPerRoom: 2, mode: 'backfill' }, ctx)
     const tsOf = (i: number) => {
