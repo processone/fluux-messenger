@@ -1,9 +1,11 @@
-import { useId, useRef } from 'react'
+import { lazy, Suspense, useId, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { X, Download, RefreshCw, CheckCircle, AlertCircle } from 'lucide-react'
 import { Tooltip } from './Tooltip'
 import { ModalOverlay } from './ModalOverlay'
 import type { UpdateState } from '@/hooks'
+
+const Markdown = lazy(() => import('react-markdown'))
 
 interface UpdateModalProps {
   state: UpdateState
@@ -16,20 +18,32 @@ export function UpdateModal({ state, onDownload, onRelaunch, onDismiss }: Update
   const { t } = useTranslation()
   const headingRef = useRef<HTMLHeadingElement>(null)
   const headingId = useId()
+  const notes = !state.downloading && !state.downloaded ? state.releaseNotes : null
+  // Only strip the release template's title when the header shows the same version.
+  const releaseNotes = notes?.replace(/^## What's New in v(\S+)[ \t]*(?:\r?\n|$)/,
+    (title, version) => version === state.version ? '' : title)
 
   return (
     <ModalOverlay
       focusRef={headingRef}
       panelProps={{ role: 'dialog', 'aria-modal': true, 'aria-labelledby': headingId }}
       onClose={onDismiss}
-      panelClassName="overflow-hidden"
+      width={releaseNotes ? 'max-w-3xl' : 'max-w-sm'}
+      panelClassName="flex max-h-[calc(100%-2rem)] flex-col overflow-hidden"
       dismissable={!state.downloading}
     >
       {({ close }) => (
         <>
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-fluux-hover">
-          <h2 ref={headingRef} id={headingId} tabIndex={-1} className="text-lg font-semibold text-fluux-text no-focus-ring">{t('update.title')}</h2>
+          <div className="flex flex-wrap items-baseline gap-x-3">
+            <h2 ref={headingRef} id={headingId} tabIndex={-1} className="text-lg font-semibold text-fluux-text no-focus-ring">{t('update.title')}</h2>
+            {releaseNotes && state.version && (
+              <span className="text-sm text-fluux-muted">
+                {t('update.version', { version: state.version })}
+              </span>
+            )}
+          </div>
           {!state.downloading && (
             <Tooltip content={t('common.close')}>
               <button
@@ -45,36 +59,50 @@ export function UpdateModal({ state, onDownload, onRelaunch, onDismiss }: Update
         </div>
 
         {/* Content */}
-        <div className="p-6">
-          {/* Version info */}
-          <div className="text-center mb-4">
-            <div className="size-12 mx-auto mb-3 rounded-full bg-fluux-brand/10 flex items-center justify-center">
-              {state.downloaded ? (
-                <CheckCircle className="size-6 text-fluux-green" />
-              ) : state.error ? (
-                <AlertCircle className="size-6 text-fluux-error" />
-              ) : (
-                <Download className="size-6 text-fluux-brand" />
+        <div className="flex flex-col overflow-y-auto p-6">
+          {!releaseNotes && (
+            <div className="text-center mb-4">
+              <div className="size-12 mx-auto mb-3 rounded-full bg-fluux-brand/10 flex items-center justify-center">
+                {state.downloaded ? (
+                  <CheckCircle className="size-6 text-fluux-green" />
+                ) : state.error ? (
+                  <AlertCircle className="size-6 text-fluux-error" />
+                ) : (
+                  <Download className="size-6 text-fluux-brand" />
+                )}
+              </div>
+              <h3 className="text-lg font-semibold text-fluux-text mb-1">
+                {state.downloaded
+                  ? t('update.readyToInstall')
+                  : state.error && !state.available ? t('common.error') : t('update.newVersionAvailable')}
+              </h3>
+              {state.version && (
+                <p className="text-fluux-muted text-sm">
+                  {t('update.version', { version: state.version })}
+                </p>
               )}
             </div>
-            <h3 className="text-lg font-semibold text-fluux-text mb-1">
-              {state.downloaded
-                ? t('update.readyToInstall')
-                : state.error && !state.available ? t('common.error') : t('update.newVersionAvailable')}
-            </h3>
-            {state.version && (
-              <p className="text-fluux-muted text-sm">
-                {t('update.version', { version: state.version })}
-              </p>
-            )}
-          </div>
+          )}
 
           {/* Release notes */}
-          {state.releaseNotes && !state.downloading && !state.downloaded && (
-            <div className="mb-4 max-h-32 overflow-y-auto rounded bg-fluux-bg p-3">
-              <p className="text-sm text-fluux-text whitespace-pre-wrap">
-                {state.releaseNotes}
-              </p>
+          {releaseNotes && (
+            <div className="mb-4 min-h-20 max-h-[72dvh] overflow-y-auto rounded bg-fluux-bg p-4 text-sm text-fluux-text
+              [overflow-wrap:anywhere] space-y-2 [&_:is(h1,h2,h3,h4,h5,h6)]:font-semibold
+              [&_ul]:list-disc [&_ol]:list-decimal [&_:is(ul,ol)]:pl-5 [&_li+li]:mt-1
+              [&_pre]:whitespace-pre-wrap [&_blockquote]:border-l-2 [&_blockquote]:pl-2">
+              <Suspense fallback={null}>
+                <Markdown
+                  skipHtml
+                  components={{
+                    img: ({ alt }) => alt,
+                    a: ({ href, children }) => href && /^https?:\/\//.test(href)
+                      ? <a href={href} className="text-fluux-link underline">{children}</a>
+                      : <>{children}</>,
+                  }}
+                >
+                  {releaseNotes}
+                </Markdown>
+              </Suspense>
             </div>
           )}
 

@@ -56,6 +56,16 @@ for (const [view, role, name] of cases) {
     await expect(target).toBeFocused()
     if (role === 'tab') await expect(target).not.toHaveCSS('outline-style', 'none')
     else await expect(target).toHaveCSS('outline-style', 'none')
+    if (view === 'update') {
+      await expect(overlay.getByRole('heading', { name: 'Fixed' })).toBeVisible()
+      await expect(overlay.getByRole('listitem').first()).toHaveCSS('list-style-type', 'disc')
+      const notes = overlay.getByRole('list')
+      await expect.poll(() => notes.evaluate(el => el.clientWidth)).toBeGreaterThan(600)
+      await expect.poll(() => notes.evaluate(el => el.parentElement!.clientHeight)).toBeGreaterThan(520)
+      await page.setViewportSize({ width: 390, height: 520 })
+      await expect(overlay.getByRole('button', { name: 'Update Now' })).toBeInViewport({ ratio: 1 })
+      await page.setViewportSize({ width: 1280, height: 800 })
+    }
     await shot(page, view)
     const dialog = page.getByRole('dialog').last()
     await expect(dialog).toHaveAccessibleName(view === 'preview' || view === 'fallback' ? 'Alice' : view === 'reactions' || view === 'empty' ? 'Reactions' : name)
