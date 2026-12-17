@@ -239,7 +239,7 @@ export class RenderLoopBoundary extends Component<Props, State> {
 function DevelopmentRenderLoopWarningLayout({ children }: Props) {
   return (
     <div className="flex h-full flex-col">
-      <div className="min-h-0 flex-1 overflow-clip">{children}</div>
+      <div className="development-app-area min-h-0 flex-1 overflow-clip">{children}</div>
       <RenderLoopWarningBanner />
     </div>
   )

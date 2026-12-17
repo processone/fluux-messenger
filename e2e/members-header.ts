@@ -66,6 +66,22 @@ async function bootMembersRoom(page: Page, lang: string, mode: string) {
   await navigateToStressRoom(page, false, ROOM_JID)
 }
 
+async function replayRenderWarning(page: Page) {
+  // Replay the warning observed in the failed WebKit journey without depending on its render timing.
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('fluux:render-loop-warning', {
+    detail: { componentName: 'MessageList', renderCount: 30, windowMs: 1000 },
+  })))
+  const warning = page.locator('#fluux-render-loop-warning')
+  await expect(warning.getByText('Render loop warning: MessageList', { exact: false })).toBeVisible()
+  return warning
+}
+
+async function captureWarningProof(page: Page, name: string) {
+  if (process.env.FLUUX_MEMBERS_HEADER_PROOF) {
+    await page.screenshot({ path: test.info().outputPath(`${name}.png`) })
+  }
+}
+
 test('fr dark: Hide members works while a render-loop warning is visible', async ({ page }) => {
   await bootMembersRoom(page, 'fr', 'dark')
   await resizeSidebar(page, 288)
@@ -84,23 +100,13 @@ test('fr dark: Hide members works while a render-loop warning is visible', async
   await show.click()
   await expect(heading).toBeVisible()
 
-  // Replay the warning observed in the failed WebKit journey without depending on its render timing.
-  await page.evaluate(() => window.dispatchEvent(new CustomEvent('fluux:render-loop-warning', {
-    detail: { componentName: 'MessageList', renderCount: 30, windowMs: 1000 },
-  })))
-  const warning = page.locator('#fluux-render-loop-warning')
-  await expect(warning.getByText('Render loop warning: MessageList', { exact: false })).toBeVisible()
-  const capture = async (name: string) => {
-    if (process.env.FLUUX_MEMBERS_HEADER_PROOF) {
-      await page.screenshot({ path: test.info().outputPath(`${name}.png`) })
-    }
-  }
-  await capture('warning-members-open')
+  const warning = await replayRenderWarning(page)
+  await captureWarningProof(page, 'warning-members-open')
   await hide.click({ timeout: 5000 })
   await expect(heading).toHaveCount(0)
   await expect(show).toBeVisible()
   await expect(warning).toBeVisible()
-  await capture('warning-members-closed')
+  await captureWarningProof(page, 'warning-members-closed')
 
   const details = warning.locator('details')
   await details.locator('summary').click()
@@ -120,18 +126,47 @@ test('fr dark: Hide members works while a render-loop warning is visible', async
   await page.getByTestId('account-row').click({ trial: true, timeout: 5000 })
   await page.locator('[data-nav="settings"]').click({ trial: true, timeout: 5000 })
   await composer.click({ trial: true, timeout: 5000 })
-  await capture('warning-selectors-open')
+  await captureWarningProof(page, 'warning-selectors-open')
 
   await page.setViewportSize({ width: 390, height: 600 })
   await expectWarningBelowApp()
-  await capture('warning-selectors-narrow')
+  await captureWarningProof(page, 'warning-selectors-narrow')
   await composer.click({ timeout: 5000 })
   await expect(composer).toBeFocused()
   const handsetHeightWithWarning = (await shell.boundingBox())!.height
   await warning.getByRole('button', { name: 'Dismiss' }).click()
   await expect(warning).toHaveCount(0)
   await expect.poll(async () => (await shell.boundingBox())!.height).toBeGreaterThan(handsetHeightWithWarning)
+  await captureWarningProof(page, 'warning-dismissed-narrow')
 })
+
+// The approved warning row must remain separate from the app even with an in-app drawer open.
+for (const [drawerName, width, height] of [
+  ['tablet Members', 1023, 812],
+  ['landscape room list', 667, 375],
+] as const) {
+  test(`Dismissing the render-loop warning leaves the ${drawerName} drawer open`, async ({ page }) => {
+    await bootMembersRoom(page, 'fr', 'dark')
+    await page.setViewportSize({ width, height })
+    const words = locales.fr.rooms
+    const tablet = drawerName === 'tablet Members'
+    const drawer = tablet
+      ? page.getByRole('heading', { name: words.members, exact: true })
+      : page.getByTestId('sidebar-list-column')
+    const opener = tablet
+      ? page.getByRole('button', { name: words.showMembers, exact: true })
+      : page.locator('[data-nav="rooms"]')
+    await opener.click()
+    if (!tablet) await expect(page.getByTestId('slide-over-backdrop')).toBeVisible()
+    await expect(drawer).toBeVisible()
+    const warning = await replayRenderWarning(page)
+    await captureWarningProof(page, 'drawer-with-warning')
+    await warning.getByRole('button', { name: 'Dismiss' }).click({ timeout: 5000 })
+    await expect(warning).toHaveCount(0)
+    await expect(drawer).toBeVisible()
+    await captureWarningProof(page, 'drawer-after-dismiss')
+  })
+}
 
 for (const lang of ['en', 'fr']) {
   for (const mode of ['light', 'dark']) {

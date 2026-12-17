@@ -1383,6 +1383,11 @@ html, body {
   padding-top: calc(2 * var(--fluux-hinge-margin, 0px));
 }
 
+/* While the warning reserves space, fixed in-app drawers must use the app area, not the viewport. */
+.development-app-area:has(+ #fluux-render-loop-warning) {
+  contain: layout;
+}
+
 /* Android's native navigation inset and the WebView safe area describe one edge.
    The footer and development warning only need the fallback when the viewport reaches that edge. */
 [data-conversation-tail] .composer-form,
