@@ -274,13 +274,15 @@ We have a lot planned for Fluux Messenger, and we welcome questions, feedback, a
 
 ## Frequently Asked Questions
 
+See the [Technical FAQ](docs/TECHNICAL_FAQ.md) for help with self-signed XMPP server certificates.
+
 *Have suggestions for this FAQ? Ask questions or propose additions in our [Q&A Discussions](https://github.com/processone/fluux-messenger/discussions/categories/q-a).*
 
 ### Installation & Compatibility
 
 #### Which XMPP servers are compatible with Fluux Messenger?
 
-We aim to create an XMPP client that respects standards, but currently the project has been tested **exclusively with [ejabberd](https://github.com/processone/ejabberd)**. We're eager to receive feedback on compatibility with other servers.
+We test Fluux with [ejabberd](https://github.com/processone/ejabberd). We've also verified sign-in to [Prosody](https://prosody.im/) over direct TLS and STARTTLS with a self-signed certificate. Compatibility can vary by server and feature, so we welcome feedback on other servers.
 
 #### Will there be other installations methods? Can I run it on my own server?
 
