@@ -53,9 +53,9 @@ export function useMessageInteractionHold({
   const pressing = useRef(false)
   const nativeDragging = useRef(false)
   const capturedPress = useRef<{
-    control: HTMLButtonElement; pointerId: number; bounds: DOMRect; x: number; y: number
+    control: HTMLButtonElement | HTMLAnchorElement; pointerId: number; bounds: DOMRect; x: number; y: number
   } | null>(null)
-  const cancelledClick = useRef<HTMLButtonElement | null>(null)
+  const cancelledClick = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null)
   const touchPointer = useRef(false)
   const keyboard = useRef(true)
   const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -167,9 +167,15 @@ export function useMessageInteractionHold({
       cancelledClick.current = null
       if (touchPointer.current || !hasHover() || !event.isTrusted) return
       const source = event.composedPath()[0]
-      const control = source instanceof Element ? source.closest('button') : null
-      if (!(control instanceof HTMLButtonElement) || control.disabled ||
-        !(event.target instanceof Element) || !event.target.closest('[data-message-toolbar]') || !rowFor(event.target)) return
+      if (!(source instanceof Element)) return
+      const control = source.closest('button, a[href]')
+      if (control instanceof HTMLAnchorElement) {
+        // Resolving a room quote can move both its card and the inline link
+        // between down and up. Leave unrelated links and text selection alone.
+        const preview = rowFor(control)?.querySelector<HTMLAnchorElement>('[data-room-message-preview] a[href]')
+        if (!preview || preview.href !== control.href) return
+      } else if (!(control instanceof HTMLButtonElement) || control.disabled ||
+        !control.closest('[data-message-toolbar]') || !rowFor(control)) return
       // Native capture keeps the original click target through layout motion without synthesizing a click.
       capturedPress.current = { control, pointerId: event.pointerId, bounds: control.getBoundingClientRect(), x: event.clientX, y: event.clientY }
       control.setPointerCapture(event.pointerId)
