@@ -280,8 +280,8 @@ export class OmemoAccount {
       await this.store.saveTrust(peer, rid, { ...existing, identityKey: ik })
     } else if (!sameIdentity(existing.identityKey, ik)) {
       // A replacement in one version must not remove a decision still used by the other version.
-      const other = await this.sessionPeerKey(peer, rid, protocol === 'legacy' ? 'omemo2' : 'legacy')
-      if (other && sameIdentity(existing.identityKey, other)) return
+      const others = await this.sessionPeerKeys(peer, rid, protocol === 'legacy' ? 'omemo2' : 'legacy')
+      if (others.some((key) => sameIdentity(existing.identityKey, key))) return
       await this.store.saveTrust(peer, rid, { state: 'untrusted', identityKey: ik })
     }
   }
@@ -301,7 +301,7 @@ export class OmemoAccount {
         protocol === 'legacy' || !this.store.listSessions || bytesEqual(session.key, bundle.ik))
       if (existing && !opts?.replace) return false
       const { meta, ratchet } = this.initBundleSession(bundle, protocol)
-      await this.store.saveSession(sessionKey, rid, packSession(meta, serializeRatchet(ratchet)), bundle.ik)
+      await this.store.saveSession(sessionKey, rid, packSession(meta, serializeRatchet(ratchet)), protocol === 'legacy' ? undefined : bundle.ik)
       await this.bindRemoteIdentity(peer, rid, bundle.ik, protocol)
       return true
     })
@@ -632,7 +632,7 @@ export class OmemoAccount {
     const saveDrain = async (result: ReturnType<typeof authenticateDrain>) => {
       if (!opts?.archive) {
         const meta = { ...existing!.meta, provisional: { ...drain!, ratchet: [...serializeRatchet(result.state)] } }
-        await this.store.saveSession(sessionKey, sid, packSession(meta, existing!.ratchet), existing!.key)
+        await this.store.saveSession(sessionKey, sid, packSession(meta, existing!.ratchet))
       }
       return { content: result.content, senderIdentityKey: result.senderIdentityKey }
     }
@@ -770,7 +770,7 @@ export class OmemoAccount {
         const start = lostPendingCrossing ? this.now() : kept.confirmedAt!
         kept.provisional = { meta, ratchet: [...serializeRatchet(opened.state)], drainUntil: start + CROSSED_START_WINDOW_MS }
       }
-      await this.store.saveSession(sessionKey, sid, packSession(kept, existing.ratchet), existing.key)
+      await this.store.saveSession(sessionKey, sid, packSession(kept, existing.ratchet), legacy ? undefined : existing.key)
     }
     if (persist) {
       if (meta.provisional?.drainUntil !== undefined && !withinCrossingWindow(this.now(), meta.provisional.drainUntil - CROSSED_START_WINDOW_MS)) {
@@ -789,7 +789,7 @@ export class OmemoAccount {
         }
         await this.bindRemoteIdentity(senderJid, sid, newSession.ik, protocol)
       }
-      await this.store.saveSession(sessionKey, sid, packSession(meta, serializeRatchet(opened.state)), senderIdentityKey)
+      await this.store.saveSession(sessionKey, sid, packSession(meta, serializeRatchet(opened.state)), legacy ? undefined : senderIdentityKey)
     }
     return { content: opened.content, senderIdentityKey }
   }
