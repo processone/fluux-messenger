@@ -13,12 +13,13 @@
 import { E2EEPluginError, getStorageScopeJid, type E2EEManager } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
 import { platform } from '@/platform'
-import { isOpenpgpEnabled, loadOmemoEnabled, useEncryptionSettingsStore } from '../stores/encryptionSettingsStore'
+import { isOpenpgpEnabled, useEncryptionSettingsStore } from '../stores/encryptionSettingsStore'
 import { loadConversationPlaintextOverrides } from '../stores/conversationPlaintextOverrideStore'
 import { classifyBoundaryError, OPENPGP_DESCRIPTOR, SequoiaPgpPlugin } from '@fluux/openpgp-plugin'
 import { createAppDesktopHost } from './appDesktopHost'
 import { setOpenPGPTrustView, type OpenPGPTrustView } from './openpgpTrustView'
 import { OMEMO_ID } from './registerOmemo'
+import { omemoEnabledForAccount } from './omemoSendPolicy'
 import { installOmemoProtocolPreference } from './omemoProtocolPreference'
 
 /**
@@ -39,7 +40,7 @@ export function configureAccountEncryption(manager: E2EEManager): void {
   manager.setPlaintextGuard(async (peer) => {
     const current = getStorageScopeJid() === account
     const state = useEncryptionSettingsStore.getState()
-    if (!loadOmemoEnabled(account) && !(current && state.omemoEnabled)) return
+    if (!omemoEnabledForAccount(account)) return
     const plugin = manager.getPlugin(OMEMO_ID)
     if (!current || !state.omemoRegistered || !plugin) {
       throw new E2EEPluginError('transient', 'omemo-not-ready', 'OMEMO protection is not ready')

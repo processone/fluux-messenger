@@ -114,7 +114,7 @@ This document lists the XMPP Extension Protocols (XEPs) and related RFCs support
 | [XEP-0374](https://xmpp.org/extensions/xep-0374.html) | OpenPGP for XMPP Instant Messaging (OX-IM)   | ✅ Implemented | `<signcrypt>` envelope for 1:1 and MUC messages; processes incoming payload extensions from compatible clients (corrections, replies and fallbacks, receipts, markers, chat states); send-policy negotiation; MAM history decryption; capability discovery via caps (`urn:xmpp:openpgp:im:0`, advertised only while OpenPGP is enabled) |
 | [XEP-0384](https://xmpp.org/extensions/xep-0384.html) | OMEMO Encryption | 🟡 Partial | Experimental OMEMO 2 for one-to-one desktop chats, off by default. No legacy messaging, rooms, web or mobile. |
 | [XEP-0380](https://xmpp.org/extensions/xep-0380.html) | Explicit Message Encryption                   | ✅ Implemented | `<encryption>` element appended to outgoing encrypted messages so legacy clients display a meaningful fallback                                        |
-| [XEP-0454](https://xmpp.org/extensions/xep-0454.html) | OMEMO Media Sharing                           | 🟡 Partial     | `aesgcm://` URIs (AES-256 key + IV in the URL fragment) for encrypted file attachments, carried inside the OpenPGP E2EE envelope (adapted for OX, not OMEMO) |
+| [XEP-0454](https://xmpp.org/extensions/xep-0454.html) | OMEMO Media Sharing                           | 🟡 Partial     | `aesgcm://` URIs (AES-256 key + IV in the URL fragment) for encrypted file attachments, carried inside the direct chat’s OpenPGP or OMEMO 2 encrypted envelope |
 
 ## Administration
 

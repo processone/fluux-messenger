@@ -21,6 +21,7 @@ function setup(host: Parameters<typeof setPlatformForTesting>[0], availability =
   const records = new Map<string, string>()
   native.invoke.mockImplementation(async (command: string, args: { account: string; namespace: string; key: string; valueB64: string; prefix: string }) => {
     if (command === 'e2ee_omemo_availability') return availability
+    if (command === 'e2ee_store_account_key') return args.account
     if (args.account !== account || args.namespace !== 'omemo') throw new Error('Wrong sealed store scope')
     switch (command) {
       case 'e2ee_store_get': return records.get(args.key) ?? null

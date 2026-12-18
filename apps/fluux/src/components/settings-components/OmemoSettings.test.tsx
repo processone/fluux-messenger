@@ -1,12 +1,17 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { useToastStore } from '@/stores/toastStore'
 import { useAdvancedModeStore } from '@/stores/advancedModeStore'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { OmemoSettings } from './OmemoSettings'
 
 const account = 'camille@example.org'
 const label = 'settings.encryption.omemo'
-const client = { getJid: () => `${account}/laptop`, e2ee: { getAccountJid: () => account } }
+const withdrawIdentity = vi.fn()
+const unregister = vi.fn()
+const client = { getJid: () => `${account}/laptop`, e2ee: { getAccountJid: () => account,
+  getPlugin: () => ({ withdrawIdentity }), unregister,
+} }
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke }))
 vi.mock('@/platform', () => ({ platform: () => ({ shell: 'desktop' }) }))
@@ -16,10 +21,13 @@ vi.mock('@fluux/sdk', async (original) => ({
   useXMPPContext: () => ({ client }),
   useConnectionStatus: () => ({ jid: client.getJid(), status: 'online' }),
 }))
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string, opts?: { defaultValue?: string }) => opts?.defaultValue ?? key }) }))
 
 beforeEach(() => {
-  invoke.mockReset().mockResolvedValue('available')
+  invoke.mockReset().mockImplementation(async (command, args) => command === 'e2ee_store_account_key' ? args.account : 'available')
+  withdrawIdentity.mockReset()
+  unregister.mockReset()
+  useToastStore.setState({ toasts: [] })
   useAdvancedModeStore.setState({ advancedMode: true })
   useEncryptionSettingsStore.setState({ omemoEnabled: false })
 })
@@ -52,4 +60,20 @@ it('erases only the confirmed account and warns first (FLM-1201 part 3)', async 
   const [, confirm] = screen.getAllByRole('button', { name: `${label}.eraseAction` })
   fireEvent.click(confirm)
   await waitFor(() => expect(invoke).toHaveBeenLastCalledWith('e2ee_store_erase_account', { account, confirmed: true }))
+})
+
+it('erases an unreadable sealed store and reports failed server withdrawal separately (FLM-1201 part 3)', async () => {
+  useEncryptionSettingsStore.setState({ omemoEnabled: true })
+  withdrawIdentity.mockRejectedValueOnce(new Error('Sealed identity unreadable'))
+  render(<OmemoSettings />)
+  fireEvent.click(await screen.findByRole('button', { name: `${label}.eraseAction` }))
+  const [, confirm] = screen.getAllByRole('button', { name: `${label}.eraseAction` })
+  fireEvent.click(confirm)
+  await waitFor(() => expect(useToastStore.getState().toasts).toEqual(expect.arrayContaining([
+    expect.objectContaining({ type: 'error', message: `${label}.failure.omemo-withdraw-list` }),
+    expect.objectContaining({ type: 'success', message: `${label}.erased` }),
+  ])))
+  expect(unregister).toHaveBeenCalledWith('omemo:2')
+  expect(invoke).toHaveBeenLastCalledWith('e2ee_store_erase_account', { account, confirmed: true })
+  expect(useEncryptionSettingsStore.getState().omemoEnabled).toBe(false)
 })

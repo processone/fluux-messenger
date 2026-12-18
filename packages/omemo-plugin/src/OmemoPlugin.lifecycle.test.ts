@@ -102,7 +102,10 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     await alice.plugin.ensureIdentity()
     const fp = fixture.fingerprints[String(phone)]
     const inactiveSince = Date.parse('2026-12-01T10:00:00Z')
-    await alice.plugin.refuseOwnFingerprint(fp, { deviceId: phone, label: 'Old phone', inactiveSince })
+    await alice.plugin.refuseOwnFingerprint(fp, { deviceId: phone, label: 'Old phone' })
+    expect(await alice.plugin.listLegacyOwnIdentities()).toEqual([expect.not.objectContaining({ inactiveSince: expect.any(Number) })])
+    vi.spyOn(Date, 'now').mockReturnValueOnce(inactiveSince)
+    await alice.plugin.listLegacyOwnIdentities([])
     const reopened = await alice.restart()
     expect(await reopened.listLegacyOwnIdentities()).toEqual([expect.objectContaining({
       deviceId: phone, fingerprint: fp, trust: 'untrusted', inactiveSince, allowedDecisions: ['tofu'],
@@ -111,6 +114,24 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     expect(await reopened.listLegacyOwnIdentities()).toEqual([expect.objectContaining({
       deviceId: phone, fingerprint: fp, trust: 'tofu', inactiveSince, allowedDecisions: ['untrusted'],
     })])
+  })
+
+  it('blocks an OMEMO send if the verified recipient left after protocol selection (FLM-1201 part 3)', async () => {
+    const alice = await ready(aliceJid)
+    const publisher = referencePublisher(alice.net)
+    await publisher.bundle(laptop)
+    await publisher.bundle(phone)
+    await publisher.list([laptop, phone])
+    const devices = await alice.plugin.listPeerIdentities(bobJid)
+    const verified = devices.find((row) => row.deviceId === laptop)!
+    const accepted = devices.find((row) => row.deviceId === phone)!
+    await alice.plugin.setIdentityTrust(bobJid, accepted.id, 'tofu')
+    await alice.plugin.setIdentityTrust(bobJid, verified.id, 'verified')
+    const chosen = await alice.plugin.openConversation(target())
+    await publisher.list([phone])
+    await expect(alice.plugin.encrypt(chosen, body('Protected notes'), { requireVerifiedRecipient: true }))
+      .rejects.toMatchObject({ code: 'omemo-device-list-changed' })
+    expect(recipients(await send(alice, 'Allowed without verified-method policy'))).toEqual([{ jid: bobJid, rid: phone }])
   })
 
   it('notifies the conversation only after a departure is committed (FLM-1201 part 3)', async () => {

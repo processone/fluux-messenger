@@ -521,6 +521,7 @@ export type {
   E2EEProtocolDescriptor,
   E2EEReconnectInfo,
   EncryptedPayload,
+  OutboundEncryptionOptions,
   IdentityInfo,
   InboundDecryptContext,
   InboundSource,

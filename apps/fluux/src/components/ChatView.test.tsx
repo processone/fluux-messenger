@@ -399,10 +399,11 @@ vi.mock('date-fns', () => ({
 
 // Mock lucide-react icons
 vi.mock('lucide-react', async (importOriginal) => {
-  const { Pin, PinOff } = await importOriginal<typeof import('lucide-react')>()
+  const { Pin, PinOff, X } = await importOriginal<typeof import('lucide-react')>()
   return {
     Pin,
     PinOff,
+    X,
     Hash: () => <span data-testid="icon-hash">Hash</span>,
     ArrowLeft: () => <span data-testid="icon-back">Back</span>,
     SmilePlus: () => <span data-testid="icon-emoji">Emoji</span>,
@@ -1093,6 +1094,19 @@ describe('ChatView', () => {
       expect(mockSendMessage).not.toHaveBeenCalled()
       expect(screen.getByTestId('pending-attachment')).toHaveTextContent(file.name)
     })
+  })
+
+  it('only announces a protocol change after the conversation confirms it (FLM-1201 part 3)', () => {
+    mockActiveConversation = { id: 'camille@example.com', name: 'Camille', type: 'chat', unreadCount: 0 }
+    window.HTMLElement.prototype.scrollTo = vi.fn()
+    mockEncryptionState = { kind: 'encrypted', protocolId: 'openpgp', displayName: 'OpenPGP', trust: 'verified' }
+    const view = render(<ChatView />)
+    mockEncryptionState = { kind: 'encrypted', protocolId: 'omemo:2', displayName: 'OMEMO', trust: 'unknown', listError: { retry: vi.fn() } }
+    view.rerender(<ChatView />)
+    expect(screen.queryByText('chat.encryption.protocolChanged')).toBeNull()
+    mockEncryptionState = { kind: 'encrypted', protocolId: 'omemo:2', displayName: 'OMEMO', trust: 'verified' }
+    view.rerender(<ChatView />)
+    expect(screen.getByText('chat.encryption.protocolChanged')).toBeInTheDocument()
   })
 
   describe('Attachments when the contact\'s keys could not be listed', () => {

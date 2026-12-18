@@ -1697,6 +1697,7 @@ fn main() {
             set_keep_in_tray,
             #[cfg(target_os = "windows")]
             windows_tray::set_tray_unread,
+            e2ee_store::commands::e2ee_store_account_key,
             e2ee_store::commands::e2ee_store_get,
             e2ee_store::commands::e2ee_store_put,
             e2ee_store::commands::e2ee_store_delete,

@@ -25,7 +25,7 @@ import {
   type ThumbnailResult,
 } from '@/utils/thumbnail'
 import { encryptionSendErrorKey } from '@/e2ee/encryptionSendError'
-import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import { assertPlaintextWithoutE2EE, omemoEnabledForAccount } from '@/e2ee/omemoSendPolicy'
 import { platform } from '@/platform'
 import { uploadFileTauri } from '@/utils/tauriUpload'
 import {
@@ -92,7 +92,7 @@ async function uploadBlobViaSlot(
   requestSlot: RequestSlot,
   onProgress: (percent: number) => void,
   signal: AbortSignal,
-  beforeTransfer?: () => Promise<void>,
+  beforeTransfer?: () => Promise<() => void>,
 ): Promise<SlotUploadOutcome> {
   const uploadFilename = encrypt ? `${crypto.randomUUID()}.bin` : filename
   const uploadMimeType = encrypt ? 'application/octet-stream' : mimeType
@@ -100,16 +100,15 @@ async function uploadBlobViaSlot(
 
   // Reading the file's preview can outlast a Cancel, and a slot request tells the server about the file.
   throwIfCancelled(signal)
-  await beforeTransfer?.()
+  const validateSlot = await beforeTransfer?.()
   throwIfCancelled(signal)
+  validateSlot?.()
   const slot = await requestSlot(uploadFilename, uploadSize, uploadMimeType)
   // A slot that arrives after Cancel must not start a transfer.
   throwIfCancelled(signal)
 
   if (platform().nativeUploads) {
-    await beforeTransfer?.()
     const bytes = await blob.arrayBuffer()
-    await beforeTransfer?.()
     throwIfCancelled(signal)
     const encryption = await uploadFileTauri({
       bytes,
@@ -117,6 +116,7 @@ async function uploadBlobViaSlot(
       contentType: uploadMimeType,
       headers: slot.headers,
       encrypt,
+      beforeTransfer,
       onProgress,
       signal,
     })
@@ -132,8 +132,9 @@ async function uploadBlobViaSlot(
     encryption = { cipher: 'aes-256-gcm', key: enc.key, iv: enc.iv }
     uploadBlob = new Blob([enc.ciphertext as BlobPart], { type: uploadMimeType })
   }
-  await beforeTransfer?.()
+  const validateUpload = await beforeTransfer?.()
   throwIfCancelled(signal)
+  validateUpload?.()
   await uploadWithXHR(
     slot.putUrl,
     new File([uploadBlob], uploadFilename, { type: uploadMimeType }),
@@ -221,6 +222,10 @@ export function useFileUpload() {
     const direct = options?.directRecipient && platform().shell === 'desktop'
       ? { kind: 'direct' as const, peer: options.directRecipient } : null
     const account = direct ? getStorageScopeJid() : null
+    let securityRevision = 0
+    const unsubscribe = direct && manager?.onConversationSecurityChanged((peer) => {
+      if (peer === null || peer === direct.peer) securityRevision++
+    })
     const checkAccount = () => {
       if (client.e2ee !== manager || getStorageScopeJid() !== account || (manager && manager.getAccountJid() !== account)) {
         throw new E2EEPluginError('transient', 'omemo-not-ready', 'The upload account changed')
@@ -228,7 +233,10 @@ export function useFileUpload() {
     }
     const readProtection = async (target: NonNullable<typeof direct>) => {
       checkAccount()
-      if (!manager) throw new E2EEPluginError('transient', 'omemo-not-ready', 'OMEMO protection is not ready')
+      if (!manager) {
+        if (account) assertPlaintextWithoutE2EE(account, target.peer)
+        return false
+      }
       const selected = await manager.selectStrategy(target)
       if (!selected) await manager.assertPlaintextPermitted(target)
       checkAccount()
@@ -236,14 +244,21 @@ export function useFileUpload() {
     }
 
     const transfer = async () => {
-      const liveProtection = !!direct && useEncryptionSettingsStore.getState().omemoEnabled && await readProtection(direct)
+      const liveProtection = !!direct && omemoEnabledForAccount(account) && await readProtection(direct)
       const shouldEncrypt = options?.encrypt === true || liveProtection
       // Slot negotiation and preparing file bytes both yield. If protection changes
       // before a PUT, discard a clear upload rather than releasing its bytes.
       const beforeTransfer = direct ? async () => {
         checkAccount()
-        if (!shouldEncrypt && useEncryptionSettingsStore.getState().omemoEnabled && await readProtection(direct)) {
-          throw new E2EEPluginError('transient', 'omemo-not-ready', 'Upload protection changed')
+        const optedIn = omemoEnabledForAccount(account)
+        const revision = securityRevision
+        const forced = manager?.isForcedPlaintext(direct)
+        const changed = () => new E2EEPluginError('transient', 'omemo-not-ready', 'Upload protection changed')
+        if (!shouldEncrypt && optedIn && await readProtection(direct)) throw changed()
+        return () => {
+          checkAccount()
+          if (!shouldEncrypt && (optedIn !== omemoEnabledForAccount(account) ||
+            revision !== securityRevision || forced !== manager?.isForcedPlaintext(direct))) throw changed()
         }
       } : undefined
       let thumbnailResult: ThumbnailResult | null = null
@@ -378,6 +393,7 @@ export function useFileUpload() {
       setState({ isUploading: false, progress: 0, error: message })
       return null
     } finally {
+      if (unsubscribe) unsubscribe()
       running.current.delete(controller)
     }
   }, [httpUploadService, t, requestUploadSlot, client])

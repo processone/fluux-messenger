@@ -6,7 +6,7 @@ import { SettingsSection } from '@/components/ui/SettingsSection'
 import { Toggle } from '@/components/ui/Toggle'
 import { getOmemoAvailability, type OmemoAvailability } from '@/e2ee/omemoAvailability'
 import { eraseSealedAccount } from '@/e2ee/TauriKeychainStorageBackend'
-import { registerOmemo, turnOffOmemo } from '@/e2ee/registerOmemo'
+import { registerOmemo, turnOffOmemo, unregisterOmemoForAccount } from '@/e2ee/registerOmemo'
 import { platform } from '@/platform'
 import { useAdvancedModeStore } from '@/stores/advancedModeStore'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
@@ -64,10 +64,20 @@ export function OmemoSettings() {
     if (!manager || manager.getAccountJid() !== confirmAccount) return
     setBusy(true)
     try {
-      if (enabled) await turnOffOmemo(client)
-      await eraseSealedAccount(confirmAccount, () => {
+      const checkAccount = () => {
         if (client.e2ee !== manager || getBareJid(client.getJid() ?? '') !== confirmAccount) throw new Error('Account changed')
-      })
+      }
+      if (enabled) {
+        try {
+          await turnOffOmemo(client)
+        } catch (error) {
+          const code = error instanceof E2EEPluginError ? error.code : undefined
+          addToast('error', t(`${key}.failure.${code}`, { defaultValue: t(`${key}.failure.omemo-withdraw-list`) }))
+          checkAccount()
+          await unregisterOmemoForAccount(manager)
+        }
+      }
+      await eraseSealedAccount(confirmAccount, checkAccount)
       addToast('success', t(`${key}.erased`))
       setConfirmAccount(null)
     } catch {

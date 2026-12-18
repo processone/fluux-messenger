@@ -293,7 +293,7 @@ export function ChatView({ onBack, onSwitchToMessages, onSearchInConversation, o
       }
       aboveList={
         <>
-          {myBareJid && activeConversation.type === 'chat' && encryptionState.kind === 'encrypted' && (
+          {myBareJid && activeConversation.type === 'chat' && encryptionState.kind === 'encrypted' && !encryptionState.listError && (
             <EncryptionProtocolNotice account={myBareJid} peer={activeConversation.id} protocol={encryptionState.protocolId} />
           )}
           {/* Why some or all of the contact's keys receive no messages: a verified

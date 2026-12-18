@@ -633,6 +633,11 @@ export interface PluginContext {
   reportLocalKeyStateChanged?(): void
 }
 
+export interface OutboundEncryptionOptions {
+  /** Require a currently verified recipient on the peer's account in the resulting ciphertext. */
+  requireVerifiedRecipient?: boolean
+}
+
 /**
  * The E2EE plugin trait. All methods are async to accommodate both pure-TS
  * plugins and ones bridged over Tauri/WASM boundaries.
@@ -662,7 +667,7 @@ export interface E2EEPlugin {
   closeConversation(handle: ConversationHandle): Promise<void>
 
   /** Encrypt plaintext bytes for the conversation. */
-  encrypt(handle: ConversationHandle, plaintext: Uint8Array): Promise<EncryptedPayload>
+  encrypt(handle: ConversationHandle, plaintext: Uint8Array, options?: OutboundEncryptionOptions): Promise<EncryptedPayload>
   /**
    * Decrypt a live encrypted payload. `context` carries optional
    * message-level metadata the plugin may need (e.g. the stanza

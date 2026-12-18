@@ -164,6 +164,32 @@ describe('XMPPClient Connection', () => {
       expect(ready).toHaveBeenLastCalledWith({ accountJid: 'other@example.invalid' })
     })
 
+    it('guards direct sends made by the first online subscriber before the manager is ready (FLM-1201 part 3)', async () => {
+      const account = 'camille@example.invalid'
+      const protectedPeer = 'robin@example.invalid'
+      const explicitPlaintext = 'sasha@example.invalid'
+      xmppClient = new XMPPClient({
+        assertPlaintextWithoutE2EE: (owner, peer) => {
+          if (owner === account && peer !== explicitPlaintext) throw new Error('OMEMO protection is not ready')
+        },
+      })
+      bindStoresForTesting(xmppClient, mockStores)
+      const attempts: Promise<unknown>[] = []
+      xmppClient.subscribe('connection:status', ({ status }) => {
+        if (status !== 'online' || attempts.length) return
+        attempts.push(xmppClient.messages.sendMessage(protectedPeer, 'Protected notes').catch((error: unknown) => error))
+        attempts.push(xmppClient.messages.sendMessage(explicitPlaintext, 'Open notes'))
+      })
+      const connected = xmppClient.connect({ jid: account, password: 'fixture-only', server: 'wss://example.invalid/xmpp' })
+      mockXmppClientInstance._emit('online')
+      await connected
+      expect(await Promise.all(attempts)).toEqual([expect.objectContaining({ message: 'OMEMO protection is not ready' }), expect.any(String)])
+      const destinations = mockXmppClientInstance.send.mock.calls.flatMap(([stanza]) =>
+        stanza.name === 'message' ? [stanza.attrs.to] : [])
+      expect(destinations).not.toContain(protectedPeer)
+      expect(destinations).toContain(explicitPlaintext)
+    })
+
     it('waits for SASL verification when inline binding announces online first', async () => {
       const authenticated = vi.fn()
       xmppClient.subscribe('connection:authenticated', authenticated)

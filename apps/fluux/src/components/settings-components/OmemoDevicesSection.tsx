@@ -52,12 +52,13 @@ export function OmemoDevicesSection({ onTurnOff }: { onTurnOff?: () => void } = 
     const mine = ++readCounter.current
     setState({ kind: 'loading' })
     try {
-      const [lists, identities, legacyIdentities, localId] = await Promise.all([
+      const [lists, identities, localId] = await Promise.all([
         readOwnDeviceLists(pepAccessFor(client), accountJid),
         plugin?.listPeerIdentities(accountJid).catch(() => []) ?? [],
-        plugin?.listLegacyOwnIdentities().catch(() => []) ?? [],
         plugin?.getLocalDeviceId().catch(() => null) ?? null,
       ])
+      if (mine !== readCounter.current) return
+      const legacyIdentities = await (plugin?.listLegacyOwnIdentities(lists.legacy.ok ? lists.legacy.devices : undefined).catch(() => []) ?? [])
       if (mine === readCounter.current) setState({ kind: 'loaded', lists, identities, legacyIdentities, localId })
     } catch {
       if (mine === readCounter.current) setState({ kind: 'failed' })

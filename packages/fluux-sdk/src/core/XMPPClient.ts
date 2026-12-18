@@ -284,6 +284,7 @@ export class XMPPClient {
   private privacyOptions?: PrivacyOptions
   private readonly e2eePlugins?: readonly string[]
   private readonly configureE2EE?: XMPPClientConfig['configureE2EE']
+  private readonly assertPlaintextWithoutE2EE?: XMPPClientConfig['assertPlaintextWithoutE2EE']
   private stateSnapshot?: StateSnapshot
   private readonly storageWrites = new AccountStorageWrites()
   private snapshotRefresh?: SnapshotRefresh
@@ -559,6 +560,7 @@ export class XMPPClient {
     this.privacyOptions = config.privacyOptions
     this.e2eePlugins = config.e2eePlugins
     this.configureE2EE = config.configureE2EE
+    this.assertPlaintextWithoutE2EE = config.assertPlaintextWithoutE2EE
 
     // Initialize presence actor with persistence
     // Try to restore from persisted snapshot (sessionStorage if available)
@@ -792,7 +794,11 @@ export class XMPPClient {
       streamManagementMaxSeconds: this.streamManagementMaxSeconds,
       registerMAMCollector: (queryId: string, collector: (stanza: Element) => void) => this.registerMAMCollector(queryId, collector),
       privacyOptions: this.privacyOptions,
-      getE2EEManager: () => this.e2ee,
+      getE2EEManager: () => this.e2ee?.getAccountJid() === getBareJid(this.currentJid ?? '') ? this.e2ee : null,
+      assertPlaintextWithoutE2EE: (peer: string) => {
+        const account = getStorageScopeJid() ?? getBareJid(this.currentJid ?? '')
+        if (account) this.assertPlaintextWithoutE2EE?.(account, peer)
+      },
       recoverCorrection: (...args: Parameters<DeferredDecryptEngine['recoverCorrection']>) => this.deferredDecrypt?.recoverCorrection(...args),
       shouldAutoReconnect: this.shouldAutoReconnect,
       retryUnloadedChatAccount,

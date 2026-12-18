@@ -9,6 +9,7 @@ import { useFileUpload, formatBytes, type FileAttachment } from './useFileUpload
 const mockRequestUploadSlot = vi.fn()
 const mockClient = { server: { requestUploadSlot: mockRequestUploadSlot }, e2ee: {
   getAccountJid: () => 'sasha@example.org', selectStrategy: vi.fn(), assertPlaintextPermitted: vi.fn(),
+  onConversationSecurityChanged: () => () => {}, isForcedPlaintext: () => false,
 } }
 let mockHttpUploadService: { jid: string; maxFileSize?: number } | null = null
 
@@ -17,8 +18,9 @@ vi.mock('@fluux/sdk', async (original) => ({
   useXMPP: () => ({ client: mockClient }),
 }))
 
-const nativeUpload = vi.hoisted(() => vi.fn())
-vi.mock('@/utils/tauriUpload', () => ({ uploadFileTauri: nativeUpload }))
+const { nativeUpload, listenUpload } = vi.hoisted(() => ({ nativeUpload: vi.fn(), listenUpload: vi.fn() }))
+vi.mock('@tauri-apps/api/core', () => ({ invoke: nativeUpload }))
+vi.mock('@tauri-apps/api/event', () => ({ listen: listenUpload }))
 
 vi.mock('@fluux/sdk/react', () => ({
   useConnectionStore: (selector: (state: { httpUploadService: typeof mockHttpUploadService }) => typeof mockHttpUploadService) => {
@@ -202,7 +204,8 @@ describe('useFileUpload', () => {
     it('does not request a clear slot while OMEMO protection is unresolved (FLM-1201 part 3)', async () => {
       const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
       setStorageScopeJid('sasha@example.org')
-      useEncryptionSettingsStore.setState({ omemoEnabled: true })
+      useEncryptionSettingsStore.getState().setOmemoEnabled(true)
+      useEncryptionSettingsStore.setState({ omemoEnabled: false })
       mockClient.e2ee.selectStrategy.mockResolvedValue(null)
       mockClient.e2ee.assertPlaintextPermitted.mockRejectedValue(new E2EEPluginError('transient', 'omemo-not-ready', 'OMEMO is not ready'))
       try {
@@ -216,33 +219,39 @@ describe('useFileUpload', () => {
         expect(mockRequestUploadSlot).not.toHaveBeenCalled()
         expect(nativeUpload).not.toHaveBeenCalled()
       } finally {
-        useEncryptionSettingsStore.setState({ omemoEnabled: false })
+        useEncryptionSettingsStore.getState().setOmemoEnabled(false)
         setStorageScopeJid(null)
         restore()
       }
     })
 
-    it('stops a clear PUT when the peer becomes encryptable during slot negotiation (FLM-1201 part 3)', async () => {
+    it('stops a clear PUT when protection changes during native listener registration (FLM-1201 part 3)', async () => {
       const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
       setStorageScopeJid('sasha@example.org')
-      useEncryptionSettingsStore.setState({ omemoEnabled: true })
+      useEncryptionSettingsStore.getState().setOmemoEnabled(true)
+      useEncryptionSettingsStore.setState({ omemoEnabled: false })
       mockClient.e2ee.selectStrategy.mockResolvedValue(null)
       mockClient.e2ee.assertPlaintextPermitted.mockResolvedValue(undefined)
-      mockRequestUploadSlot.mockImplementationOnce(async () => {
+      mockRequestUploadSlot.mockResolvedValueOnce({ putUrl: 'https://upload.example.org/put/1', getUrl: 'https://upload.example.org/get/1', headers: {} })
+      const unlisten = vi.fn()
+      listenUpload.mockImplementationOnce(async () => {
         mockClient.e2ee.selectStrategy.mockResolvedValue({ descriptor: { id: 'omemo:2' } })
-        return { putUrl: 'https://upload.example.org/put/1', getUrl: 'https://upload.example.org/get/1' }
+        return unlisten
       })
       try {
         const { result } = renderHook(() => useFileUpload())
-        const file = new File(['minutes'], 'meeting.txt', { type: 'text/plain' })
+        const bytes = new TextEncoder().encode('minutes')
+        const file = Object.assign(new File([bytes], 'meeting.txt', { type: 'text/plain' }), { arrayBuffer: async () => bytes.buffer })
         await act(async () => {
           expect(await result.current.uploadFile(file, { directRecipient: 'camille@example.org' })).toBeNull()
         })
         expect(result.current.error).toBe('chat.encryption.omemoNotReady')
         expect(mockRequestUploadSlot).toHaveBeenCalledOnce()
+        expect(listenUpload).toHaveBeenCalledOnce()
         expect(nativeUpload).not.toHaveBeenCalled()
+        expect(unlisten).toHaveBeenCalledOnce()
       } finally {
-        useEncryptionSettingsStore.setState({ omemoEnabled: false })
+        useEncryptionSettingsStore.getState().setOmemoEnabled(false)
         setStorageScopeJid(null)
         restore()
       }

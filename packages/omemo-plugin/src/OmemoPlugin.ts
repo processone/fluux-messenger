@@ -22,6 +22,7 @@ import type {
   ConversationTarget,
   ConversationHandle,
   EncryptedPayload,
+  OutboundEncryptionOptions,
   DecryptResult,
   DeviceIdentifier,
   InboundDecryptContext,
@@ -321,7 +322,7 @@ export class OmemoPlugin implements E2EEPlugin {
     }
   }
 
-  private async filterWrappedKeys(msg: OmemoMessage, lists: Map<string, CurrentDevices>): Promise<void> {
+  private async filterWrappedKeys(msg: OmemoMessage, lists: Map<string, CurrentDevices>, verifiedPeer?: string): Promise<void> {
     const states = new Map(await Promise.all([...lists.keys()].map(async (owner) =>
       [owner, await this.trust.read(owner)] as const)))
     for (const list of lists.values()) list.checkCurrent()
@@ -330,6 +331,12 @@ export class OmemoPlugin implements E2EEPlugin {
       const state = states.get(jid)
       return !!fp && !!state && canSend(state, rid, fp)
     })
+    if (verifiedPeer && !msg.keys.some(({ jid, rid }) => {
+      const fp = lists.get(jid)?.state.devices[rid]?.fingerprint
+      return jid === verifiedPeer && !!fp && states.get(jid)?.keys[fp]?.decision === 'verified'
+    })) {
+      throw new E2EEPluginError('transient', 'omemo-device-list-changed', 'No verified OMEMO recipient remains for this send')
+    }
   }
 
   private recordHandoff(msg: OmemoMessage, lists: Map<string, CurrentDevices>): void {
@@ -410,8 +417,14 @@ export class OmemoPlugin implements E2EEPlugin {
     await this.setOwnFingerprintDecision(fingerprint, 'untrusted', legacy)
   }
 
-  async listLegacyOwnIdentities(): Promise<OmemoPeerIdentity[]> {
-    const state = await this.trust.read(canonicalOwner(this.ctx.account.jid))
+  async listLegacyOwnIdentities(listed?: ReadonlyArray<{ id: number; fingerprint?: string }>): Promise<OmemoPeerIdentity[]> {
+    const state = await this.trust.update(canonicalOwner(this.ctx.account.jid), (snapshot) => {
+      if (!listed) return
+      for (const [fingerprint, row] of Object.entries(snapshot.ownLegacyRows ?? {})) {
+        if (listed.some((d) => d.id === row.deviceId && (!d.fingerprint || d.fingerprint === fingerprint))) delete row.inactiveSince
+        else row.inactiveSince ??= Date.now()
+      }
+    })
     return Object.entries(state.ownLegacyRows ?? {}).map(([fingerprint, row]) => {
       const trust = surface(state.keys[fingerprint])
       return { id: fingerprint, fingerprint, ...row, trust, usedForEncryption: false,
@@ -515,7 +528,7 @@ export class OmemoPlugin implements E2EEPlugin {
     return new E2EEPluginError('transient', code, `OMEMO: no usable OMEMO devices (${code})`)
   }
 
-  async encrypt(handle: ConversationHandle, plaintext: Uint8Array): Promise<EncryptedPayload> {
+  async encrypt(handle: ConversationHandle, plaintext: Uint8Array, options?: OutboundEncryptionOptions): Promise<EncryptedPayload> {
     const acc = await this.ensureAccount()
     const peer = this.peerOf(handle)
     const own = canonicalOwner(this.ctx.account.jid)
@@ -534,7 +547,7 @@ export class OmemoPlugin implements E2EEPlugin {
     const children = parsePayloadEnvelope(new TextDecoder().decode(plaintext)) ?? []
     const envelope = buildEnvelope(children, { to: peer, from: own, timeIso: new Date().toISOString() }, this.rng)
     const msg = await acc.encrypt(recipients, new TextEncoder().encode(envelope.toString()), { authorize: this.authorizeSend(lists) })
-    await this.filterWrappedKeys(msg, lists)
+    await this.filterWrappedKeys(msg, lists, options?.requireVerifiedRecipient ? peer : undefined)
     if (!msg.keys.some((k) => k.jid === peer)) throw this.noRecipients(await this.trust.read(peer))
     const payload = {
       protocolId: this.descriptor.id,

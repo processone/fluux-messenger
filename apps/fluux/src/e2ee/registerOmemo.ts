@@ -79,6 +79,10 @@ export async function turnOffOmemo(client: XMPPClient): Promise<void> {
   const plugin = await getOrRegisterOmemo(client, manager, checkAccount)
   await plugin.withdrawIdentity(checkAccount)
   checkAccount()
+  await unregisterOmemoForAccount(manager)
+}
+
+export async function unregisterOmemoForAccount(manager: Manager): Promise<void> {
   settings().setOmemoEnabled(false)
   settings().setOmemoRegistration(false)
   published.delete(manager)

@@ -100,6 +100,23 @@ async fn run<R: Runtime, T: Send + 'static>(
 }
 
 #[tauri::command]
+pub fn e2ee_store_account_key(account: String) -> Result<String, String> {
+    super::canonical_account(&account).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+#[test]
+fn omemo_fence_uses_the_canonical_store_account() {
+    // FLM-1201 part 3: erasure retires aliases of the account, not other accounts.
+    let alias = e2ee_store_account_key("Ｃamille@EXAMPLE.ORG.".into()).unwrap();
+    assert_eq!(alias, "camille@example.org");
+    assert_ne!(
+        alias,
+        e2ee_store_account_key("robin@example.org".into()).unwrap()
+    );
+}
+
+#[tauri::command]
 pub async fn e2ee_store_get<R: Runtime>(
     app: AppHandle<R>,
     account: String,

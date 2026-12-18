@@ -53,16 +53,20 @@ export function installOmemoProtocolPreference(manager: E2EEManager, accountIsCu
     const omemo = candidates.find(({ descriptor }) => descriptor.id === OMEMO_ID)
     if (!omemo && !pgp) return null
     let chosen: Protocol = omemo ? OMEMO_ID : PGP_ID
+    let requireVerifiedRecipient = false
     if (pgp && omemo) {
       const [pgpKeys, omemoDevices] = await Promise.all([
-        pgp.listPeerIdentities?.(target.peer).catch(() => []),
+        pgp.listPeerIdentities?.(target.peer).catch(() => undefined),
         omemo.listPeerIdentities?.(target.peer).catch(() => undefined),
       ])
       const verifiedRecipient = ({ trust, usedForEncryption }: { trust: string; usedForEncryption: boolean }) =>
         trust === 'verified' && usedForEncryption
-      if (pgpKeys?.some(verifiedRecipient) && omemoDevices && !omemoDevices.some(verifiedRecipient)) chosen = PGP_ID
+      if (!pgpKeys || pgpKeys.some(verifiedRecipient)) {
+        if (omemoDevices?.some(verifiedRecipient)) requireVerifiedRecipient = true
+        else chosen = PGP_ID
+      }
     }
     if (!accountIsCurrent() || !manager.getPlugin(chosen)) return null
-    return chosen
+    return requireVerifiedRecipient ? { id: chosen, requireVerifiedRecipient } : chosen
   })
 }

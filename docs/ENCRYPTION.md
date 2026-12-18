@@ -115,7 +115,7 @@ Treat the backup code like the recovery phrase of a cryptocurrency wallet: write
 
 ## Media and file sharing
 
-When E2EE is on, images, videos, audio clips, and other files you attach to a conversation are protected the same way your messages are. Fluux follows the approach described in [XEP-0454](https://xmpp.org/extensions/xep-0454.html), adapted to work with OpenPGP:
+When E2EE is on, images, videos, audio clips, and other files you attach to a conversation are protected the same way your messages are. Fluux follows the approach described in [XEP-0454](https://xmpp.org/extensions/xep-0454.html), used with OpenPGP and experimental OMEMO 2 in direct chats:
 
 1. **Your device encrypts the file.** Before the file leaves your machine, Fluux encrypts its bytes with a fresh AES-256-GCM key. A new key is generated for every file you send, and keys are never reused.
 2. **Only ciphertext is uploaded.** The upload server (the XMPP HTTP File Upload service) receives only the encrypted bytes. The filename, size, and type sent to the upload service are also stripped: the server sees `application/octet-stream` with a random name.
@@ -202,7 +202,7 @@ If you had published a backup, restore it: open Settings → Encryption → Open
 **Will this work with OMEMO?**
 On supported desktops, turn on Advanced mode and go to **Settings → Encryption → OMEMO** to try [OMEMO 2](https://xmpp.org/extensions/xep-0384.html). It is experimental and off by default. It does not enable OMEMO on web or mobile, in rooms, or for legacy OMEMO clients. Flatpak cannot enable it with Btrfs app storage because the sandbox hides the mount records needed to protect the original key.
 
-When both methods are available, Fluux prefers OMEMO unless you verified the contact with OpenPGP and have not yet verified an OMEMO device. The chat notes the change of method. Saved Messages sealing still uses OpenPGP only.
+When both methods are available, Fluux prefers OMEMO unless you verified the contact with OpenPGP and no verified OMEMO device can currently receive the message. The chat notes the change of method. Saved Messages sealing still uses OpenPGP only.
 
 ## Reference
 
