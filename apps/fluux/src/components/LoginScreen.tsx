@@ -113,7 +113,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   const formRevision = useRef(0)
   const retireFormAttempt = useCallback(() => {
     formRevision.current++
-    if (platform().shell !== 'mobile') return
+    if (!platform().nativeXmppProxy) return
     setReviewAttempt(value => value + 1)
     void withdrawInFlight().catch(() => undefined)
   }, [withdrawInFlight])
@@ -531,9 +531,9 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
         {/* Login Form */}
         <form ref={loginFormRef} onSubmit={e => {
           e.preventDefault()
-          if (platform().shell !== 'mobile') { void submitLogin(); return }
+          if (!nativeLogin) { void submitLogin(); return }
           setReviewAttempt(value => value + 1)
-          const revision = formRevision.current
+          const revision = ++formRevision.current
           void withdrawInFlight().then(() => submitLogin(undefined, revision)).catch(() => undefined)
         }} name="login" className="bg-fluux-sidebar rounded-xl p-7 space-y-4 border border-[color:var(--fluux-surface-divider)] shadow-[var(--fluux-shadow-overlay)]">
           {/* JID Field */}
@@ -715,7 +715,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
 
           {/* Error Message */}
           {error && (
-            <LoginErrorPanel key={platform().shell === 'mobile' ? JSON.stringify([server, reviewAttempt]) : undefined} kind={errorKind ?? classifyConnectionError(error)} rawError={error} discoveryFailure={discoveryFailure}
+            <LoginErrorPanel key={platform().nativeXmppProxy ? JSON.stringify([server, reviewAttempt]) : undefined} kind={errorKind ?? classifyConnectionError(error)} rawError={error} discoveryFailure={discoveryFailure}
               account={jidValidation.valid ? jid.trim() : undefined} onCancelApproval={challenge => {
                 if (approvalInFlight.current?.challenge === challenge) approvalInFlight.current = null
               }} onRetry={approval => {

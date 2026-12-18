@@ -1,8 +1,8 @@
-// Intent: the desktop certificate-trust flow (Review certificate, Trust and retry, Certificate changed, Forget certificate,
+// Intent: the desktop certificate-trust flow (Review certificate, Trust and retry, Server key changed, Forget server key,
 // the connection details identity line) works in the real app window, on Linux and on Windows, against disposable servers.
 // Used by linux-gui/run.mjs and windows-gui/wsl.mjs through their --journey option; see README.md.
 import assert from 'node:assert/strict'
-import { appendFile, readFile, writeFile } from 'node:fs/promises'
+import { appendFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -94,7 +94,7 @@ export async function run(client, config, evidence, appPid, picture) {
   async function review(expectedFingerprint) {
     await click('[data-testid="certificate-open"]')
     const shown = await until(async () => (await text('[data-testid="certificate-fingerprint"]')) || assert.fail('no fingerprint'), 'The fingerprint did not appear')
-    assert.equal(normalize(shown), expectedFingerprint, 'The review shows another certificate than the server serves')
+    assert.equal(normalize(shown), expectedFingerprint, 'The review shows a key different from the server’s SPKI')
     return shown
   }
   const trustButtonDisabled = () => client.execute('return document.querySelector("[data-testid=certificate-trust]").disabled')
@@ -154,8 +154,8 @@ export async function run(client, config, evidence, appPid, picture) {
     assert.equal(result.signedIn, true, `${label}: trusting must sign in`)
     signedIn[server] = (signedIn[server] ?? 0) + 1
     const line = await identityLine()
-    assert.match(line, /certificate you trusted/i)
-    assert.ok(await stored(account), 'The certificate was not saved after the fresh handshake')
+    assert.match(line, /trusted server key/i)
+    assert.equal((await stored(account))?.pinKind, 'spki-sha256', 'The fresh handshake did not save a key pin')
     await note(`${label}-trusted`, { identity: line })
     await forgetInProfile()
     assert.equal(await stored(account), null)
@@ -185,18 +185,27 @@ export async function run(client, config, evidence, appPid, picture) {
   await freshLogin()
   await native('forget_trusted_certificate', { account: other })
 
-  // 4. A different certificate where the trusted one was: Certificate changed, with both fingerprints, no sign-in and no automatic retry.
+  // FLM-1853: change the certificate while keeping the private-authority leaf's key.
+  for (const route of ['tls', 'tcp']) {
+    const result = await signIn(account, url(route, data.ports.renewed[route]))
+    assert.equal(result.signedIn, true, `${route}: renewal must sign in without review`)
+    signedIn.renewed = (signedIn.renewed ?? 0) + 1
+    assert.deepEqual(await stored(account), privateRecord, 'Renewal rewrote an already saved key')
+    await note(`same-key-renewal-${route}`, { identity: await identityLine() })
+  }
+
+  // 4. Key rotation: no sign-in and no automatic retry.
   const changed = await signIn(account, url('tls', data.ports.changed.tls))
   assert.equal(changed.signedIn, false)
-  assert.equal(changed.review, 'changed')
+  assert.equal(changed.review, 'key-changed')
   assert.equal(normalize(await text('[data-testid="certificate-saved-fingerprint"]')), data.fingerprints.private)
   assert.equal(normalize(await text('[data-testid="certificate-sent-fingerprint"]')), data.fingerprints.changed)
   assert.equal(await find('[data-testid="certificate-forget"]'), true)
-  await picture('certificate-changed')
+  await picture('server-key-changed')
   // An absence claim needs a bounded observation: a reconnect loop would show in the fixture's or Prosody's log.
   await delay(8000)
   assert.equal(await find('[data-nav="settings"]'), false)
-  await note('certificate-changed', { alert: changed.alert })
+  await note('server-key-changed', { alert: changed.alert })
   await click('[data-testid="certificate-forget"]')
   await until(async () => assert.equal(await stored(account), null), 'Forget certificate on the panel did not remove the record')
   await picture('changed-forgotten')

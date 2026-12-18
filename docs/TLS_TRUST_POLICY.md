@@ -45,12 +45,9 @@ choice accepts, and includes all three levels even when a build cannot offer one
 Its choices still depend on the build's enforcement capability, not the current
 connection. The shared glossary requires verified server identity, an approved suite
 and an approved key exchange, and distinguishes hybrid key exchange from server
-authentication. A certificate explicitly trusted for the account counts as verified
-identity whether or not its fingerprint was compared (see the `pinned` identity below).
-This applies on desktop and, starting with the release that ships optional phone entry,
-on iPhone and Android. The connection still has to meet the encryption
-requirements of the level. The live guide also explains that Level 0 is not a selectable
-minimum.
+authentication. A server key trusted for the account can verify server identity.
+The connection still has to meet the encryption requirements of the level. The live guide
+also explains that Level 0 is not a selectable minimum.
 Opening either guide changes no selection or saved preference. Neither guide appears
 on the web. The browser remains reporting-only for
 minimum enforcement. Mobile builds enforce the same gate but list a level only when
@@ -281,57 +278,53 @@ is refused like any other untrusted certificate, under every minimum. The number
 not change and no level accepts such a certificate: a level still ranks only the measured
 encryption, and a certificate nobody vouched for stays outside the levels.
 
-On macOS, Windows, Linux, iPhone and Android the sign-in refusal panel instead offers **Review certificate**,
-with Advanced mode on or off, when the only fault is an unknown issuer. The panel shows the
-64-digit SHA-256 fingerprint of the certificate the server presented. The person may check
-it against the one the server's administrator gave them by typing or pasting it (case,
-colons and whitespace are ignored). Any nonblank entry must match exactly to enable
-**Trust and retry**. Leaving the field blank trusts the certificate shown without
-independently checking the server’s identity. The review warns about that risk and
-focuses **Cancel** by default.
+On macOS, Windows, Linux, iPhone and Android, the sign-in refusal offers **Review certificate**
+when the issuer is unknown and the certificate is valid for the account’s XMPP name and
+current time. The review shows the 64 hexadecimal digits of SHA-256 over the leaf’s complete
+DER SubjectPublicKeyInfo (SPKI). It is not the certificate hash, the issuer fingerprint,
+or the hash of the raw key bits. Compare it with the key fingerprint from the server
+administrator over a trusted channel (case, colons and whitespace are ignored). Desktop,
+iPhone and Android can leave the field blank. The warning explains that this trusts the
+shown key without an independent identity check. Any nonblank entry must match exactly.
+Cancel is the default.
 
-Desktop already allows blank entry. **0.19.1** requires an exact match on iPhone and
-Android. Starting with the release that ships optional phone entry, both phone apps
-also allow blank entry for first trust and eligible replacements.
+- **Exact-leaf approval.** The explicit retry carries a single-use native challenge bound
+  to the account, window, XMPP domain, endpoint, port, direct TLS or STARTTLS route, the
+  presented SPKI digest and the exact reviewed leaf. It checks that exact leaf on a fresh
+  handshake, even if a different leaf contains the same key. Other endpoints cannot use
+  the approval. Withdrawal, a new attempt or the two-minute expiry retires the approval.
+- **Check before secrets.** Both pinned and enrolling handshakes check the XMPP name,
+  certificate dates and TLS 1.2/1.3 handshake signature. They disable TLS resumption and
+  early data. The measured TLS level must meet the chosen minimum before saving the pin
+  or releasing any password, FAST token or XMPP stream resumption request. The pin builds
+  no chain and is never a CA root. The developer bypass still meets no minimum.
+- **One per account, native only.** A pinned account uses native TLS only: no WebSocket
+  discovery, explicit WebSocket address or WebSocket fallback. A valid same-key renewal
+  connects silently on the next handshake. A different key stops sign-in and automatic
+  reconnect with **Server key changed** and both key fingerprints. Review is available
+  only for a valid candidate; Profile › Account and the warning can remove saved trust.
+- **Legacy pins.** A v1 certificate hash still authorizes only the original DER leaf. If
+  that leaf completes a fresh handshake at the required level, Fluux derives its SPKI
+  and atomically upgrades that account to the key pin. If the certificate has already
+  been replaced, the legacy hash cannot prove the replacement key: **Certificate
+  changed** shows the two leaf fingerprints, and Review shows the presented SPKI
+  separately. A failed write does not replace the record, and a stale attempt cannot
+  overwrite Forget or a newer approval. The v2 store tags both legacy and SPKI records;
+  older builds reject the store version. An invalid or unsupported record does not permit
+  unpinned sign-in.
 
-- **Native decision.** The refusal creates a single-use challenge in the native proxy. The
-  newest refusal for an account replaces the earlier challenge and withdraws its approval,
-  except on desktop, where a refusal from another endpoint of the same sign-in leaves
-  the approval available for its matching endpoint. Trusting sends the reviewed leaf digest
-  if the field is blank, or the matching entry as typed. The native command checks it
-  against the refusal and approves the challenge for that account, window, XMPP domain,
-  address, port and route (direct TLS or STARTTLS). On iPhone and Android, only the explicit retry can claim the
-  approval; it fails if the approval was withdrawn, has expired, or names another endpoint.
-  On desktop the next matching handshake consumes it. The approval expires after two minutes,
-  and nothing is trusted until the fresh handshake succeeds.
-- **Check before secrets.** The handshake that consumes the challenge compares the leaf's
-  SHA-256 exactly, checks the name and dates, and verifies the handshake signature against
-  the leaf's key. Only then is the certificate saved, after the minimum-level gate. No
-  password, token or session resumption is sent before the check passes, and resumption and
-  early data are off for pinned handshakes. The pin builds no chain: rustls-webpki rejects a
-  self-signed authority certificate used as the server's own, so a hash is compared instead.
-- **One per account.** Native storage keeps at most one certificate per account, following
-  the XMPP domain. Another account, or the same account on a different domain, is untouched.
-- **Native only.** A trusted account connects over native TLS only: no WebSocket discovery,
-  no `wss://` address and no WebSocket fallback.
-- **Changed certificate.** A different certificate for a trusted account stops sign-in with
-  *Certificate changed*, shows both fingerprints and ends automatic reconnection. The panel
-  offers Review (when the new certificate is still valid for the name) and **Forget
-  certificate**. Expired certificates and wrong names are never offered for trust.
-- **Forget.** Profile › Account and the panel remove the record. The next sign-in uses
-  the usual checks.
+Connection details report `pinned` as **Trusted server key** and rank it like `verified`:
+the level describes measured encryption, not whether the person compared a fingerprint.
 
-Identity reporting adds a `pinned` identity, shown as *Server identity: certificate you
-trusted*. It ranks like `verified`: the level stays the measured encryption, so a
-trusted certificate meets the numbered minimums its encryption reaches, whether or not the
-person checked its fingerprint against the administrator's. The
-developer flag `--dangerous-insecure-tls` remains a bypass that meets no minimum.
-
-On iPhone, the protected notification snapshot carries the saved fingerprint for its account.
-The helper checks the same exact leaf, name, dates and handshake signature before sign-in.
-A certificate change retires the matching account’s shared snapshot and native policy generation before the app replaces or removes the pin.
-A preview without a pin still uses the helper’s bundled roots; unpinned app sign-in still uses
-Apple trust on iPhone and the bundled public roots on Android.
+On iPhone, the foreground app and notification helper use the same typed verifier. The
+protected snapshot carries the typed SPKI digest in `trusted_fingerprint` as
+`spki-sha256:<hex>`, so older helpers reject it instead of falling back to roots. Untagged
+legacy digests still match the exact leaf only. Before promotion, replacement or Forget,
+the native app retires only that account’s generation and protected snapshot. Old requests
+cannot write credentials or publish under retired authority. Until publication succeeds
+under the current policy, or if the helper cannot prove trust, the notification stays generic.
+Unpinned helper lookup still uses bundled roots; unpinned app sign-in still uses Apple trust
+on iPhone and the bundled public roots on Android.
 
 The web cannot do this, because the browser owns TLS; wss:// in the built-in browser,
 uploads and link previews are unchanged.

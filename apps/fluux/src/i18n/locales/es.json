@@ -24,16 +24,19 @@
     },
     "login": {
         "certificate": {
+            "keyChangedTitle": "La clave del servidor ha cambiado",
+            "trustedKey": "Clave del servidor de confianza",
+            "forgetKey": "Olvidar clave del servidor",
             "mobileIntro": "Compara la huella SHA-256 con la que te dé el administrador del servidor por un canal de confianza. No copies la huella que se muestra aquí.",
             "review": "Revisar certificado",
-            "intro": "Fluux no pudo comprobar quién emitió este certificado. Si el administrador del servidor te dio su huella SHA-256, puedes comprobarla a continuación. Tu contraseña se envía solo después de que confíes en el certificado y se compruebe la conexión.",
+            "intro": "Compara la huella de la clave con la que te dio el administrador del servidor.",
             "account": "Cuenta",
             "domain": "Servidor",
             "address": "Dirección",
             "validity": "Válido del {{from}} al {{to}}",
-            "fingerprint": "Huella SHA-256",
+            "fingerprint": "Huella de la clave del servidor (SHA-256)",
             "paste": "Huella del administrador del servidor (opcional)",
-            "risk": "Si lo dejas vacío, confías en el certificado mostrado sin comprobarlo. Cualquiera que pueda interceptar esta conexión podría presentar un certificado distinto.",
+            "risk": "Sin comparar la huella, quien intercepte la conexión podría presentar otra clave.",
             "mismatch": "La huella no coincide.",
             "trust": "Confiar y reintentar",
             "cancel": "Cancelar",
@@ -41,7 +44,7 @@
             "trusted": "Certificado en el que confiaste",
             "sent": "Certificado que envió el servidor",
             "forget": "Olvidar certificado",
-            "forgotten": "Certificado olvidado. El próximo inicio de sesión usará las comprobaciones de certificado habituales.",
+            "forgotten": "El próximo inicio de sesión usará las comprobaciones de certificado habituales.",
             "notReviewable": "Este certificado ha caducado o se emitió para otro nombre, por lo que no se puede confiar en él.",
             "failed": "No se pudo completar este paso: {{error}}"
         },
@@ -78,11 +81,12 @@
             "timeoutBody": "El servidor no respondió a tiempo. Comprueba tu red y la dirección del servidor, y vuelve a intentarlo.",
             "refusedBody": "El servidor rechazó la conexión. Comprueba la dirección y el puerto del servidor, y vuelve a intentarlo.",
             "cert": {
+                "retryLeaf": "El servidor no presentó el certificado que acaba de revisar. Vuelva a conectarse para comprobar el certificado actual.",
                 "expired": "El certificado del servidor ha caducado. Contacta con el administrador del servidor. Si la dirección es incorrecta, edita el campo del servidor a continuación.",
                 "nameMismatch": "El certificado del servidor fue emitido para un nombre de host diferente. Comprueba la dirección del servidor a continuación o contacta con el administrador del servidor.",
                 "untrusted": "El certificado del servidor está autofirmado o emitido por una autoridad desconocida, por lo que no se puede confiar en él. Comprueba la dirección del servidor o contacta con el administrador del servidor.",
                 "generic": "No se pudo verificar el certificado de seguridad del servidor. Comprueba la dirección del servidor a continuación o contacta con el administrador del servidor.",
-                "changed": "El servidor envió un certificado distinto del que habías aceptado para esta cuenta, así que se detuvo el inicio de sesión. Consulta con el administrador del servidor antes de confiar en el nuevo."
+                "changed": "No se pudo verificar el certificado de seguridad del servidor. Comprueba la dirección del servidor a continuación o contacta con el administrador del servidor."
             }
         },
         "advancedMode": "Modo avanzado"
@@ -1468,6 +1472,7 @@
         "copyVersionInfo": "Copiar info de versión"
     },
     "profile": {
+        "trustedServerKeyDescription": "{{domain}} · SHA-256: {{fingerprint}}",
         "trustedCertificate": "Certificado de confianza",
         "trustedCertificateDescription": "Confiaste en este certificado del servidor para {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Autenticación",
@@ -1521,7 +1526,7 @@
             "suite": "Suite de cifrado",
             "group": "Grupo de intercambio de claves",
             "identity": "Identidad del servidor",
-            "identity_pinned": "Certificado en el que confiaste",
+            "identity_pinned": "Clave del servidor de confianza",
             "identity_verified": "Verificada",
             "identity_bypassed": "Omitida",
             "identity_unknown": "No disponible",
@@ -2191,8 +2196,8 @@
         "minimumTitle": "Acerca de los niveles mínimos",
         "rule": "Si estableces un mínimo, Fluux bloquea el inicio de sesión si la conexión no lo cumple.",
         "scope": "Estos niveles describen TLS entre Fluux y tu servidor, no el cifrado de extremo a extremo de los mensajes ni las conexiones entre servidores.",
-        "requirements": "Los niveles 1–3 requieren una identidad de servidor verificada, un conjunto de cifrado aprobado y un método de intercambio de claves aprobado. En la aplicación de escritorio, también vale un certificado en el que confiaste para la cuenta, aunque no hayas comparado su huella.",
-        "requirementsMobile": "Los niveles 1–3 requieren una identidad de servidor verificada, un conjunto de cifrado aprobado y un método de intercambio de claves aprobado. Un certificado en el que confías para esta cuenta sirve para verificar la identidad del servidor, aunque no hayas comparado su huella. La conexión aún debe cumplir los requisitos de cifrado del nivel.",
+        "requirements": "Los niveles 1–3 requieren una identidad de servidor verificada, un conjunto de cifrado aprobado y un método de intercambio de claves aprobado. Una clave de confianza para esta cuenta puede verificar la identidad del servidor.",
+        "requirementsMobile": "Los niveles 1–3 requieren una identidad de servidor verificada, un conjunto de cifrado aprobado y un método de intercambio de claves aprobado. Una clave de confianza para esta cuenta puede verificar la identidad del servidor. La conexión aún debe cumplir los requisitos de cifrado del nivel.",
         "level": "Nivel {{level}}",
         "level1": "TLS 1.2 con intercambio de claves clásico.",
         "level2": "TLS 1.3 con intercambio de claves clásico.",

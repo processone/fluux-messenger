@@ -24,7 +24,6 @@ function run(argv) {
   const has = (text, name) => names(name).some(candidate => text.toLowerCase().includes(candidate))
   const isLabel = (text, name) => names(name).some(candidate => { const value = text.trim().toLowerCase(); return value.startsWith(candidate) && !/\p{L}/u.test(value.slice(candidate.length, candidate.length + 1)) })
   const named = (item, name) => [item.title, item.desc].some(text => isLabel(text, name))
-  const proc = se.processes.byName('fluux')
   const account = `${data.user}@${data.domain}`
   const [binary, home] = [argv[3], argv[4]]
   const records = `${home}/Library/Application Support/net.processone.fluux.startup-lab/trusted-certificates.json`
@@ -33,7 +32,11 @@ function run(argv) {
   let reconnects = 0
   const log = (step, value) => append(`${evidence}/journey.jsonl`, JSON.stringify(Object.assign({ step }, value || {})) + '\n')
   const must = (condition, message) => { if (!condition) throw new Error(message) }
-  const win = () => { proc.frontmost = true; return proc.windows[0] }
+  const win = () => {
+    const proc = se.applicationProcesses.whose({ unixId: Number(instance.pid) })[0]
+    proc.frontmost = true
+    return proc.windows[0]
+  }
   const attr = (el, name) => { try { return el[name]() } catch (e) { return null } }
   // Batch Apple events so reading a large accessibility tree does not spend the driver's deadline on per-attribute round trips.
   function walk(el, found, depth) {
@@ -76,10 +79,10 @@ function run(argv) {
   const REFUSAL = /Connection error:|handshake failed/
   const T = {
     jid: L('login.jidLabel'), connect: L('login.connect'), advanced: L('login.advancedMode'), remember: L('login.rememberMe'), review: L('login.certificate.review'),
-    trust: L('login.certificate.trust'), forget: L('login.certificate.forget'), trusted: L('login.certificate.trusted').concat(L('profile.tls.identity_pinned')),
-    changed: L('login.certificate.changedTitle'), fingerprint: L('login.certificate.fingerprint'), saved: L('login.certificate.trusted'),
-    sent: L('login.certificate.sent'), settings: L('sidebar.settings'), profile: L('settings.categories.profile'),
-    connection: L('profile.connection'), savedRow: L('profile.trustedCertificateDescription').map(text => text.split('{{')[0].trim()),
+    trust: L('login.certificate.trust'), forget: L('login.certificate.forgetKey'), trusted: L('profile.tls.identity_pinned'),
+    changed: L('login.certificate.keyChangedTitle'), fingerprint: L('login.certificate.fingerprint'), saved: L('login.certificate.trustedKey'),
+    sent: L('login.certificate.fingerprint'), settings: L('sidebar.settings'), profile: L('settings.categories.profile'),
+    connection: L('profile.connection'), savedRow: [data.domain],
     noMinimum: L('connectionMinimum.none'), atLeast: L('connectionMinimum.atLeast'), belowMinimum: L('connectionMinimum.refusal.server.title'),
   }
   // A fingerprint can wrap between any two bytes, so the window may expose one field as several neighbouring texts. A field ends at
@@ -94,7 +97,7 @@ function run(argv) {
   }
   // The Account row is one sentence, with the value after "SHA-256:".
   const fingerprintInRow = (list, sentence) => {
-    const at = list.findIndex(text => has(text, sentence))
+    const at = list.findIndex(text => has(text, sentence) && /SHA-256\s*:/.test(text))
     const rest = at < 0 ? undefined : list[at].split(/SHA-256\s*:/)[1]
     return rest === undefined ? null : fieldFrom(list, at, rest)
   }
@@ -194,7 +197,7 @@ function run(argv) {
   const oneOff = digits => digits.slice(0, -1) + (digits.endsWith('0') ? '1' : '0')
   function trust(name, mode, picture) {
     press(T.review)
-    must(fingerprintUnder(texts(), T.fingerprint) === data.fingerprints[name], 'The review shows another certificate than the server serves')
+    must(fingerprintUnder(texts(), T.fingerprint) === data.fingerprints[name], 'The review shows a key different from the server’s SPKI')
     if (mode === 'typed') {
       type(awaited('fingerprint', typedField), oneOff(data.fingerprints[name]))
       must(attr(button(T.trust).el, 'enabled') === false, 'A fingerprint one digit off must keep Trust and retry disabled')
@@ -269,9 +272,17 @@ function run(argv) {
   must(record(account) === first, 'The first account record changed')
   log('other-account-trusted-separately')
 
+  // FLM-1853: both routes accept a fresh certificate with the same key and keep the saved record.
+  for (const route of ['tls', 'tcp']) {
+    must(signIn(account, url(route, data.ports.renewed[route])).signedIn, `${route}: valid same-key renewal should not prompt`)
+    countSignIn('renewed')
+    must(record(account) === first, 'A same-key renewal rewrote the pin')
+    log(`same-key-renewal-${route}`, { identity: profile(`renewal-${route}`).identity })
+  }
+
   // 4. A different certificate where the trusted one was: Certificate changed, both fingerprints, no sign-in and no automatic retry.
   const changed = signIn(account, url('tls', data.ports.changed.tls))
-  must(!changed.signedIn && changed.review === 'changed', 'A different certificate must read Certificate changed')
+  must(!changed.signedIn && changed.review === 'changed', 'A different key must read Server key changed')
   const panel = texts()
   must(fingerprintUnder(panel, T.saved) === data.fingerprints.private && fingerprintUnder(panel, T.sent) === data.fingerprints.changed,
     'Certificate changed must show the trusted and the sent fingerprint under their labels')
@@ -281,7 +292,7 @@ function run(argv) {
   const attempts = connections()
   must(attempts > 0, 'The app log shows no connection')
   sleep(8)
-  must(!isSignedIn() && texts().some(text => has(text, T.changed)) && connections() === attempts, 'The app must not sign in or reconnect after Certificate changed')
+  must(!isSignedIn() && texts().some(text => has(text, T.changed)) && connections() === attempts, 'The app must not sign in or reconnect after Server key changed')
   press(T.forget)
   waitFor('Forget on the changed panel', () => !hasButton(T.forget), 20)
   shot('changed-forgotten')

@@ -24,16 +24,19 @@
     },
     "login": {
         "certificate": {
+            "keyChangedTitle": "La chiave del server è cambiata",
+            "trustedKey": "Chiave del server attendibile",
+            "forgetKey": "Dimentica la chiave del server",
             "mobileIntro": "Confronta l’impronta SHA-256 con quella ottenuta dall’amministratore del server tramite un canale fidato. Non copiare l’impronta mostrata qui.",
             "review": "Esamina il certificato",
-            "intro": "Fluux non ha potuto verificare chi ha emesso questo certificato. Se l’amministratore del server ti ha dato la sua impronta SHA-256, puoi verificarla qui sotto. La password viene inviata solo dopo che hai considerato attendibile il certificato e la connessione è stata verificata.",
+            "intro": "Confronta l’impronta della chiave con quella fornita dall’amministratore del server.",
             "account": "Account",
             "domain": "Server",
             "address": "Indirizzo",
             "validity": "Valido dal {{from}} al {{to}}",
-            "fingerprint": "Impronta SHA-256",
+            "fingerprint": "Impronta della chiave del server (SHA-256)",
             "paste": "Impronta fornita dall’amministratore del server (facoltativa)",
-            "risk": "Se lasci questo campo vuoto, consideri attendibile il certificato mostrato senza verificarlo. Chiunque sia in grado di intercettare questa connessione potrebbe presentare un certificato diverso.",
+            "risk": "Senza questo confronto, chi intercetta la connessione potrebbe presentare un’altra chiave.",
             "mismatch": "L’impronta non corrisponde.",
             "trust": "Considera attendibile e riprova",
             "cancel": "Annulla",
@@ -41,7 +44,7 @@
             "trusted": "Certificato che hai considerato attendibile",
             "sent": "Certificato inviato dal server",
             "forget": "Dimentica il certificato",
-            "forgotten": "Certificato dimenticato. Il prossimo accesso userà i consueti controlli sui certificati.",
+            "forgotten": "Il prossimo accesso userà i consueti controlli sui certificati.",
             "notReviewable": "Questo certificato è scaduto o è stato emesso per un altro nome, quindi non può essere considerato attendibile.",
             "failed": "Impossibile completare questo passaggio: {{error}}"
         },
@@ -78,11 +81,12 @@
             "timeoutBody": "Il server non ha risposto in tempo. Controlla la rete e l'indirizzo del server, poi riprova.",
             "refusedBody": "Il server ha rifiutato la connessione. Controlla l'indirizzo e la porta del server, poi riprova.",
             "cert": {
+                "retryLeaf": "Il server non ha presentato il certificato che hai appena verificato. Connettiti di nuovo per controllare il certificato attuale.",
                 "expired": "Il certificato del server è scaduto. Contatta l'amministratore del server. Se l'indirizzo è errato, modifica il campo server in basso.",
                 "nameMismatch": "Il certificato del server è stato emesso per un nome host diverso. Controlla l'indirizzo del server in basso o contatta l'amministratore del server.",
                 "untrusted": "Il certificato del server è auto-firmato o emesso da un'autorità sconosciuta, quindi non può essere considerato affidabile. Controlla l'indirizzo del server o contatta l'amministratore del server.",
                 "generic": "Impossibile verificare il certificato di sicurezza del server. Controlla l'indirizzo del server in basso o contatta l'amministratore del server.",
-                "changed": "Il server ha inviato un certificato diverso da quello che avevi considerato attendibile per questo account, quindi l’accesso è stato interrotto. Verifica con l’amministratore del server prima di fidarti del nuovo."
+                "changed": "Impossibile verificare il certificato di sicurezza del server. Controlla l'indirizzo del server in basso o contatta l'amministratore del server."
             }
         },
         "advancedMode": "Modalità avanzata"
@@ -1469,6 +1473,7 @@
         "copyVersionInfo": "Copia info versione"
     },
     "profile": {
+        "trustedServerKeyDescription": "{{domain}} · SHA-256: {{fingerprint}}",
         "trustedCertificate": "Certificato attendibile",
         "trustedCertificateDescription": "Hai considerato attendibile questo certificato del server per {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Autenticazione",
@@ -1522,7 +1527,7 @@
             "suite": "Suite crittografica",
             "group": "Gruppo di scambio delle chiavi",
             "identity": "Identità del server",
-            "identity_pinned": "Certificato che hai considerato attendibile",
+            "identity_pinned": "Chiave del server attendibile",
             "identity_verified": "Verificata",
             "identity_bypassed": "Aggirata",
             "identity_unknown": "Non disponibile",
@@ -2192,8 +2197,8 @@
         "minimumTitle": "Informazioni sui livelli minimi",
         "rule": "Se imposti un minimo, Fluux blocca l’accesso quando la connessione non lo soddisfa.",
         "scope": "Questi livelli descrivono TLS tra Fluux e il tuo server, non la crittografia end-to-end dei messaggi o le connessioni tra server.",
-        "requirements": "I livelli 1–3 richiedono un’identità del server verificata, una suite crittografica approvata e un metodo di scambio delle chiavi approvato. Nell’app desktop vale anche un certificato che hai considerato attendibile per l’account, anche se non ne hai confrontato l’impronta.",
-        "requirementsMobile": "I livelli 1–3 richiedono un’identità del server verificata, una suite crittografica approvata e un metodo di scambio delle chiavi approvato. Un certificato considerato attendibile per questo account vale come identità verificata, anche se non ne hai confrontato l’impronta. La connessione deve comunque soddisfare i requisiti di cifratura del livello.",
+        "requirements": "I livelli 1–3 richiedono un’identità del server verificata, una suite crittografica approvata e un metodo di scambio delle chiavi approvato. Una chiave attendibile per questo account può verificare l’identità del server.",
+        "requirementsMobile": "I livelli 1–3 richiedono un’identità del server verificata, una suite crittografica approvata e un metodo di scambio delle chiavi approvato. Una chiave attendibile per questo account può verificare l’identità del server. La connessione deve comunque soddisfare i requisiti di cifratura del livello.",
         "level": "Livello {{level}}",
         "level1": "TLS 1.2 con scambio di chiavi classico.",
         "level2": "TLS 1.3 con scambio di chiavi classico.",

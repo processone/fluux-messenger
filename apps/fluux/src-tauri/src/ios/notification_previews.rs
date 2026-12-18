@@ -115,9 +115,11 @@ static SNAPSHOT_WRITE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(()
 pub(crate) async fn change_certificate(
     app: &tauri::AppHandle,
     account: &str,
+    check: impl FnOnce() -> Result<(), String>,
     edit: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     let _writing = SNAPSHOT_WRITE.lock().await;
+    check()?;
     replace_certificate_authority(
         account,
         tauri_plugin_push::preview_owner(app),
@@ -161,7 +163,10 @@ fn policy_key(account: &str) -> String {
 }
 
 #[cfg(target_os = "ios")]
-fn certificate_fingerprint(account: &str, domain: &str) -> Result<Option<String>, String> {
+fn certificate_pin(
+    account: &str,
+    domain: &str,
+) -> Result<Option<tls_trust_policy::certificate_pin::Pin>, String> {
     use crate::xmpp_proxy::trusted;
     trusted::get(account)?
         .map(|record| {
@@ -194,7 +199,7 @@ pub async fn ios_notification_preview_publish(
     if values.get("minimum").and_then(|v| v.as_u64()) != Some(u64::from(policy.level)) {
         return Err(POLICY_CHANGED.to_string());
     }
-    let pin = certificate_fingerprint(jid, &domain)?;
+    let pin = certificate_pin(jid, &domain)?.map(|pin| pin.preview_value());
     values.insert("domain".into(), serde_json::Value::String(domain));
     values.insert("trusted_fingerprint".into(), serde_json::json!(pin));
     tauri_plugin_push::write_preview(&app, snapshot).await
@@ -271,7 +276,7 @@ pub async fn ios_notification_preview_material(
     let secret = state
         .notification_subkeys(&account_jid)
         .map_err(|_| KEY_UNAVAILABLE.to_string())?;
-    let pinned = certificate_fingerprint(&account_jid, &domain)?.is_some();
+    let pinned = certificate_pin(&account_jid, &domain)?.is_some();
     let endpoints = resolve_endpoints(&domain, &server, policy.level, pinned).await?;
     // A floor change during resolution makes this material stale before it exists.
     if !still_current(&policy_account, policy) {
@@ -380,7 +385,7 @@ async fn engine_request(
     let account = policy_key(account_jid);
     let policy = held(&account, policy_generation)?;
     let domain = account_domain(account_jid)?;
-    let pin = certificate_fingerprint(account_jid, &domain)?;
+    let pin = certificate_pin(account_jid, &domain)?;
     let endpoints = resolve_endpoints(&domain, server, policy.level, pin.is_some()).await?;
     let mut request: fluux_nse_openpgp::Request = serde_json::from_value(serde_json::json!({
         "account": account_jid,
@@ -391,9 +396,9 @@ async fn engine_request(
         "endpoints": endpoints,
         "minimum": policy.level,
         "hybrid_policy": preview_hybrid_policy(policy.level),
-        "trusted_fingerprint": pin,
     }))
     .map_err(|_| "Invalid notification preview request".to_string())?;
+    request.trusted_fingerprint = pin;
     // Asked after each socket's TLS result and before every credential write, so a change
     // while features or a FAST verdict are pending still sends nothing.
     request.gate = Some(Arc::new(move |write| admit(&account, policy, write)));

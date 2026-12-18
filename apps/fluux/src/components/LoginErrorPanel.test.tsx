@@ -129,6 +129,13 @@ describe('LoginErrorPanel certificate review', () => {
     render(<LoginErrorPanel kind="tls-certificate" rawError={`tls-error: ${sub}`} account="me@example.org" onRetry={retry} />)
     expect(screen.queryByText('review-offered')).toBeNull()
   })
+  // FLM-1853: a stale exact-leaf retry is not a mismatch with the saved pin.
+  it('explains why the reviewed leaf must be checked again without showing a pin mismatch', () => {
+    render(<LoginErrorPanel kind="tls-certificate" rawError="tls-error: certificate-retry-leaf"
+      account="me@example.org" onRetry={retry} />)
+    expect(screen.getByText('login.errors.cert.retryLeaf')).toBeTruthy()
+    expect(screen.queryByText('review-offered')).toBeNull()
+  })
   it('shows the changed-certificate text', () => {
     render(<LoginErrorPanel kind="tls-certificate" rawError="tls-error: certificate-changed" />)
     expect(screen.getByText('login.errors.cert.changed')).toBeTruthy()

@@ -1,22 +1,22 @@
 /**
- * Native certificate trust: one server certificate an account trusts, by the fingerprint of the
- * certificate shown to them. The native proxy owns every decision; these calls only carry what the person confirms and read
+ * Native certificate trust: one server key or unmigrated leaf per account. The native proxy owns every decision; these calls only carry what the person confirms and read
  * what the refused attempt presented. The web has no such commands.
  */
 
 export interface CertificateReview {
   /** Single-use native challenge from the refused attempt. */
   challenge: string
-  kind: 'unknown-issuer' | 'changed'
+  kind: 'unknown-issuer' | 'changed' | 'key-changed'
   account: string
   domain: string
   host: string
   port: number
   route: 'direct-tls' | 'starttls'
-  /** SHA-256 of the certificate the server presented, 64 lowercase hex digits. */
+  /** SHA-256 of the presented leaf’s DER SubjectPublicKeyInfo, 64 lowercase hex digits. */
   fingerprint: string
-  /** The saved certificate's fingerprint, when this refusal is a change. */
+  /** The saved fingerprint; the refusal kind says whether it was a leaf or key pin. */
   savedFingerprint: string | null
+  presentedLeafFingerprint: string
   /** Unix seconds. */
   notBefore: number
   notAfter: number
@@ -25,6 +25,7 @@ export interface CertificateReview {
 }
 
 export interface TrustedCertificate {
+  pinKind: 'leaf-sha256' | 'spki-sha256'
   domain: string
   fingerprint: string
   host: string

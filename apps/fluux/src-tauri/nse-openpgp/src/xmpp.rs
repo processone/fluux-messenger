@@ -390,15 +390,14 @@ fn config(r: &Request, floor: Minimum) -> Result<rustls::ClientConfig> {
     let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&versions)?;
     let mut config = if let Some(pin) = &r.trusted_fingerprint {
-        use tls_trust_policy::certificate_pin::{normalize_fingerprint, PinnedVerifier};
+        use tls_trust_policy::certificate_pin::PinnedVerifier;
         let (_, account_domain) = r
             .account
             .rsplit_once('@')
             .context("invalid pinned account")?;
         let account_name = preview_certificate_name(account_domain)?;
         ensure!(
-            normalize_fingerprint(pin).as_ref() == Some(pin)
-                && preview_certificate_name(&r.domain)? == account_name
+            preview_certificate_name(&r.domain)? == account_name
                 && r.endpoints
                     .iter()
                     .all(|endpoint| preview_certificate_name(&endpoint.tls_name).is_ok_and(|name| name == account_name)),
@@ -583,6 +582,8 @@ fn each_endpoint<T>(
                 Err(e) if e.is::<PolicyRetired>() => return Err(e),
                 // The provider is the same for every endpoint, so no other one can succeed.
                 Err(e) if e.is::<PolicyUnsupported>() => return Err(e),
+                // A pinned identity rejection cannot become a preview through another route.
+                Err(e) if r.trusted_fingerprint.is_some() && is_untrusted(&e) => return Err(e),
                 Err(e) if is_untrusted(&e) => untrusted = Some(e),
                 Err(e) => {
                     policy_refused |= e.is::<PolicyRefused>();
@@ -1254,12 +1255,17 @@ mod tests {
         script: Option<Script>,
         connections: usize,
     ) -> (SocketAddr, std::thread::JoinHandle<Vec<u8>>) {
+        serve_certificate(version, include_bytes!("../tests/fixtures/server.pem"), script, connections)
+    }
+
+    fn serve_certificate(
+        version: &'static rustls::SupportedProtocolVersion,
+        certificate: &[u8],
+        script: Option<Script>,
+        connections: usize,
+    ) -> (SocketAddr, std::thread::JoinHandle<Vec<u8>>) {
         use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
-        let chain =
-            vec![
-                CertificateDer::from_pem_slice(include_bytes!("../tests/fixtures/server.pem"))
-                    .unwrap(),
-            ];
+        let chain = vec![CertificateDer::from_pem_slice(certificate).unwrap()];
         let key =
             PrivateKeyDer::from_pem_slice(include_bytes!("../tests/fixtures/server.key")).unwrap();
         let server = Arc::new(
@@ -1382,28 +1388,45 @@ mod tests {
         );
     }
 
-    // The phone trust plan requires the helper to use the exact leaf even if its roots
-    // would otherwise accept the server. These SHA-256 values come from the fixture PEMs.
+    // FLM-1853: snapshot digest kind controls TLS before the helper can send a stream header.
     #[test]
-    fn protected_preview_pin_selects_the_exact_leaf_before_xmpp() {
+    fn protected_preview_pin_distinguishes_legacy_leaf_and_public_key() {
         let leaf = "afb87d3a58a70a240fb1c6d94893aa8fb76ecfd426cd9907f7676b1fa1b7ad09";
         let issuer = "97812e45ade5ce13331aa3c0a0d84a6423998411b2f82b11d605fe32f8a24722";
-        for (pin, permits_stream) in [(leaf, true), (issuer, false)] {
-            let mut request = Request {
-                trusted_fingerprint: Some(pin.into()),
-                account: "bob@NSE.invalid。".into(),
-                domain: "NSE.invalid。".into(),
-                endpoints: vec![Endpoint {
-                    address: "127.0.0.1:0".into(),
+        // Independent openssl x509 -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256.
+        let key = "spki-sha256:5ec427f0d102e9d7449cf5a9fb1de1c3c0d67e12d372c78e4298e6fa440e71e5";
+        let other_key = format!("spki-sha256:{issuer}");
+        let original = include_bytes!("../tests/fixtures/server.pem").as_slice();
+        let renewal = include_bytes!("../tests/fixtures/server-renewed.pem").as_slice();
+        let mut wire = serde_json::to_value(with_minimum(0)).unwrap();
+        wire["account"] = "bob@NSE.invalid。".into();
+        wire["domain"] = "NSE.invalid。".into();
+        wire["endpoints"] = serde_json::json!([{"address":"127.0.0.1:0", "tls_name":"nse.invalid", "direct_tls":true}]);
+        for malformed in ["", "spki-sha256:123", "unknown:0123456789", "LEAF-SHA256:123"] {
+            wire["trusted_fingerprint"] = malformed.into();
+            assert!(serde_json::from_value::<Request>(wire.clone()).is_err());
+        }
+        // Older helpers only accept a canonical untagged hex digest in this same field.
+        assert_eq!(tls_trust_policy::certificate_pin::normalize_fingerprint(key), None);
+        for (pin, certificate, permits_stream) in [
+            (leaf, original, true), (issuer, original, false), (leaf, renewal, false),
+            (key, original, true), (key, renewal, true), (other_key.as_str(), original, false),
+        ] {
+            wire["trusted_fingerprint"] = pin.into();
+            let mut request: Request = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(serde_json::to_value(&request).unwrap()["trusted_fingerprint"], pin);
+            config(&request, Minimum::None).expect("preview must use the normalized account name");
+            let (address, server) = serve_certificate(&rustls::version::TLS13, certificate, None, 1);
+            request.endpoints[0].address = address.to_string();
+            let alternate = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            alternate.set_nonblocking(true).unwrap();
+            if !permits_stream {
+                request.endpoints.push(Endpoint {
+                    address: alternate.local_addr().unwrap().to_string(),
                     tls_name: "nse.invalid".into(),
                     direct_tls: true,
-                }],
-                ..with_minimum(0)
-            };
-            // Reject invalid identity configuration before creating a listener that must see a socket.
-            config(&request, Minimum::None).expect("the routed preview must accept the normalized account name");
-            let (address, server) = serve_fixture(&rustls::version::TLS13);
-            request.endpoints[0].address = address.to_string();
+                });
+            }
             let error = each_endpoint(
                 &request,
                 Instant::now() + Duration::from_secs(3),
@@ -1415,10 +1438,11 @@ mod tests {
             .unwrap_err();
             let seen = server.join().unwrap();
             if permits_stream {
-                assert!(String::from_utf8_lossy(&seen).contains("<stream:stream"));
+                assert!(String::from_utf8_lossy(&seen).contains("<stream:stream"), "{error:#}");
             } else {
                 assert!(is_untrusted(&error), "{error:#}");
                 assert!(seen.is_empty());
+                assert_eq!(alternate.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
             }
         }
     }
