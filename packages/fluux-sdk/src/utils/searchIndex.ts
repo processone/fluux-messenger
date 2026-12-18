@@ -898,6 +898,7 @@ async function rejectRetracted(
  * Opens (or creates) the IndexedDB database.
  */
 export async function initSearchIndex(scopeJid: string): Promise<void> {
+  messageCache.resumeMessageCache(scopeJid)
   if (searchWriteSessions.get(scopeJid)?.retired) searchWriteSessions.delete(scopeJid)
   void resumeSearchErasures().catch(error => console.warn('[searchIndex] Could not resume erasures:', error))
   await drainSearchErasures(scopeJid)
@@ -2162,7 +2163,7 @@ const ERASURES = 'pending'
 const ERASED_THROUGH = 'erased-through'
 const ERASURE_REVISION = 'erasure-revision'
 class UncreatedErasureDB extends Error {}
-type SearchErasure = { kind: 'account' } | { kind: 'logout' } | { kind: 'chat' | 'room'; conversationId: string }
+type SearchErasure = { kind: 'account' } | { kind: 'chat' | 'room'; conversationId: string }
 type ScopedErasure = { scope: string; erasure: SearchErasure }
 interface ErasureSchema extends DBSchema {
   [ERASURES]: { key: number; value: ScopedErasure; indexes: { scope: string } }
@@ -2219,11 +2220,6 @@ async function readScopeErasures(scope: string | null) {
 async function applySearchErasure(tx: SearchWriteTx, erasure: SearchErasure) {
   if (erasure.kind === 'chat' || erasure.kind === 'room') return eraseConversation(tx, erasure.kind, erasure.conversationId)
   await clearIndexStores(tx)
-  if (erasure.kind === 'logout') {
-    // The disconnect-triggered reload may interrupt the separate message-cache
-    // wipe. Startup must not automatically bring that cache back into search.
-    await tx.objectStore(META_STORE).put({ key: BACKFILL_KEY, value: BACKFILL_FORMAT })
-  }
 }
 
 async function withErasureTransaction(scope: string | null, apply: (tx: SearchWriteTx) => Promise<void>) {
@@ -2357,19 +2353,22 @@ export async function resumeSearchErasures(): Promise<void> {
   }))
 }
 
-/** Stop this session's search writers and save its purge before disconnect can reload the page. */
+/** Confirm the session's cache wipe and search purge intent before disconnect can reload the page. */
 export async function prepareSearchLogout(scope: string | null): Promise<void> {
   if (!isIndexedDBAvailable()) return
   captureSearchWrites(scope)
   const session = searchWriteSessions.get(scope)!
   session.retired = true
   if (openRoomBatch?.scopeJid === scope) openRoomBatch = undefined
+  let releaseCache: (() => void) | undefined
   try {
-    if (await recordSearchErasure(scope, { kind: 'logout' }, false)) {
+    releaseCache = await messageCache.prepareMessageCacheLogout(scope)
+    if (await recordSearchErasure(scope, { kind: 'account' }, false)) {
       void attemptErasure(scope).catch(error => console.warn('[searchIndex] Pending storage erasure could not commit:', error))
     }
   } catch (error) {
     if (searchWriteSessions.get(scope) === session) searchWriteSessions.delete(scope)
+    releaseCache?.()
     throw error
   }
 }

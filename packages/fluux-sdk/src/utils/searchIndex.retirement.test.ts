@@ -253,12 +253,17 @@ describe('retiring the version-6 search lists', () => {
     } finally { db.close() }
   })
 
-  it('does not restore erased text from the same account’s cache on startup after logout', async () => {
-    await cache.saveMessages('chat', [original])
+  it('does not restore erased text during same-account startup or a manual rebuild after logout', async () => {
+    const another = 'other@example.test'
+    setStorageScopeJid(another)
+    expect(await cache.saveMessages('chat', [added])).toBe(true)
+    setStorageScopeJid(SCOPE)
+    expect(await cache.saveMessages('chat', [original])).toBe(true)
     await initSearchIndex(SCOPE)
     await backfillFromMessageCache()
     expect(await resultIds()).toEqual([original.id])
     await prepareSearchLogout(SCOPE)
+    expect(await cache.saveMessages('chat', [added])).toBe(false)
     await resumeSearchErasures()
     await closeSearchIndex()
     vi.resetModules()
@@ -267,11 +272,16 @@ describe('retiring the version-6 search lists', () => {
     const freshScope = await import('./storageScope')
     freshScope.setStorageScopeJid(SCOPE)
     try {
-      expect(await freshCache.getTotalMessageCount('chat')).toBe(1)
+      expect(await freshCache.getTotalMessageCount('chat')).toBe(0)
       await freshIndex.initSearchIndex(SCOPE)
       await freshIndex.backfillFromMessageCache()
       await freshIndex.migrateSearchPostings()
       expect(await freshIndex.search('review')).toEqual([])
+      expect(await freshIndex.rebuildSearchIndex()).toBe(0)
+      expect(await freshIndex.search('review')).toEqual([])
+      expect(await freshCache.saveMessages('chat', [added])).toBe(true)
+      freshScope.setStorageScopeJid(another)
+      expect(await freshCache.getTotalMessageCount('chat')).toBe(1)
     } finally { await freshIndex.closeSearchIndex() }
   })
 

@@ -1,5 +1,6 @@
 import 'fake-indexeddb/auto'
 import { IDBFactory, IDBObjectStore, IDBTransaction } from 'fake-indexeddb'
+import * as messageCache from '../../../../packages/fluux-sdk/src/utils/messageCache'
 import * as searchIndex from '../../../../packages/fluux-sdk/src/utils/searchIndex'
 import { setStorageScopeJid } from '../../../../packages/fluux-sdk/src/utils/storageScope'
 import type { Message } from '@fluux/sdk'
@@ -82,6 +83,7 @@ describe('performLogout', () => {
   beforeEach(() => {
     vi.stubGlobal('indexedDB', new IDBFactory())
     searchIndex._resetDBForTesting()
+    messageCache._resetDBForTesting()
     setStorageScopeJid(JID)
     localStorage.clear()
     sessionStorage.clear()
@@ -223,6 +225,23 @@ describe('performLogout', () => {
       expect(disconnect).toHaveBeenCalledOnce()
       expect(await searchIndex.search('review')).toEqual([])
     }
+  })
+
+  it('keeps the session and push when the account cache cannot be cleared', async () => {
+    await messageCache.saveMessages('chat', [reviewMessage])
+    const clear = IDBObjectStore.prototype.clear
+    const fault = vi.spyOn(IDBObjectStore.prototype, 'clear').mockImplementation(function (this: IDBObjectStore) {
+      if (this.transaction.db.name === `fluux-message-cache:${JID}`) throw new DOMException('Cache could not be cleared', 'AbortError')
+      return clear.call(this)
+    })
+    const disconnect = vi.fn(async () => {})
+    try {
+      await expect(performLogout({ jid: JID, shouldCleanLocalData: true, disconnect })).rejects.toMatchObject({ name: 'AbortError' })
+      expect(disconnect).not.toHaveBeenCalled()
+      expect(previewCleanup.purge).not.toHaveBeenCalled()
+      expect(getReconnectIntent()).toBe('active')
+      expect(await messageCache.getTotalMessageCount('chat')).toBe(1)
+    } finally { fault.mockRestore() }
   })
 
   it('purges notification secrets before disconnect and bounds stalled native cleanup', async () => {

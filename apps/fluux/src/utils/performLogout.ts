@@ -47,8 +47,8 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
   }
   // Navigation links still waiting for this account must not replay for the next one.
   clearQueuedDeepLinks()
-  // Keep the disconnect-triggered reload behind the search write fence and
-  // confirmed erasure. A blocked search database does not hold this handoff.
+  // Confirm the cache wipe and save the search purge before disconnect can
+  // reload the page. A blocked search database does not hold this handoff.
   if (shouldCleanLocalData) {
     try { await prepareSearchLogout(scope) } catch (error) {
       if (logoutStillCurrent()) markConnectActive()

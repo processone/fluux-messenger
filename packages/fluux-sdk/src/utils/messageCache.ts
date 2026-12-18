@@ -233,6 +233,7 @@ interface MessageCacheSchema extends DBSchema {
 
 let dbPromise: Promise<IDBPDatabase<MessageCacheSchema>> | null = null
 let dbNameForPromise: string | null = null
+const retiredCacheScopes = new Map<string | null, symbol>()
 
 let failedCorrectionScope = captureStorageScope()
 let failedCorrections = new WeakMap<IDBPDatabase<MessageCacheSchema>, Map<string, MessageImplState>>()
@@ -279,7 +280,10 @@ function getScopedDbName(scopeJid: string | null): string {
 /**
  * Get or initialize the IndexedDB database for the current account scope.
  */
-function getDB(scopeJid: string | null = getStorageScopeJid()): Promise<IDBPDatabase<MessageCacheSchema>> {
+function getDB(scopeJid: string | null = getStorageScopeJid(), clearingLogout = false): Promise<IDBPDatabase<MessageCacheSchema>> {
+  if (!clearingLogout && retiredCacheScopes.has(scopeJid)) {
+    return Promise.reject(new DOMException('Message cache session logged out', 'AbortError'))
+  }
   // A read, delete or other write must stay between the saves on either side.
   openRoomBatch = undefined
   if (!isIndexedDBAvailable()) {
@@ -288,18 +292,18 @@ function getDB(scopeJid: string | null = getStorageScopeJid()): Promise<IDBPData
 
   const targetDbName = getScopedDbName(scopeJid)
 
-  if (dbPromise && dbNameForPromise === targetDbName) {
+  if (!clearingLogout && dbPromise && dbNameForPromise === targetDbName) {
     return dbPromise
   }
 
-  if (dbPromise && dbNameForPromise && dbNameForPromise !== targetDbName) {
+  if (!clearingLogout && dbPromise && dbNameForPromise && dbNameForPromise !== targetDbName) {
     const previousPromise = dbPromise
     dbPromise = null
     dbNameForPromise = null
     void previousPromise.then((db) => db.close()).catch(() => {})
   }
 
-  dbNameForPromise = targetDbName
+  if (!clearingLogout) dbNameForPromise = targetDbName
   const scope = captureStorageScope()
   let migration: ReturnType<typeof beginCacheMigration> | undefined
   const opening = openGuarded((hooks) => openDB<MessageCacheSchema>(targetDbName, DB_VERSION, {
@@ -420,7 +424,7 @@ function getDB(scopeJid: string | null = getStorageScopeJid()): Promise<IDBPData
     await ensureRetractionLedger(scopeJid)
     return db
   })
-  dbPromise = ready
+  if (!clearingLogout) dbPromise = ready
   void ready.then(() => migration?.finish(), () => {
     migration?.finish()
     // An interrupted upgrade must be retryable. A superseded account's failure
@@ -4038,16 +4042,52 @@ async function roomDeleteMessages(roomJid: string): Promise<void> {
 // Utility Functions
 // =============================================================================
 
-/**
- * Clear all cached messages (both chat and room).
- */
+async function clearCacheRows(db: IDBPDatabase<MessageCacheSchema>, options?: IDBTransactionOptions): Promise<void> {
+  const stores = [MESSAGES_STORE, ROOM_MESSAGES_STORE, ARCHIVE_SIGNALS_STORE] as const
+  const tx = db.transaction(stores, 'readwrite', options)
+  void tx.done.catch(() => {})
+  try { await Promise.all([...stores.map(store => tx.objectStore(store).clear()), tx.done]) } catch (error) {
+    try { tx.abort() } catch { /* The failed request may already have aborted. */ }
+    await tx.done.catch(() => {})
+    throw error
+  }
+}
+
+/** Retire this page's cache connection and confirm the scoped wipe before logout can reload it. */
+export async function prepareMessageCacheLogout(scope: string | null): Promise<() => void> {
+  if (!isIndexedDBAvailable()) return () => {}
+  const token = Symbol()
+  retiredCacheScopes.set(scope, token)
+  const release = () => { if (retiredCacheScopes.get(scope) === token) retiredCacheScopes.delete(scope) }
+  const previous = dbNameForPromise === getScopedDbName(scope) ? dbPromise : null
+  try {
+    // Closing forbids new transactions through existing handles. Already
+    // queued writes finish before the overlapping clear on the new connection.
+    if (previous) {
+      forgetConnection(previous)
+      await previous.then(db => db.close(), () => {})
+    }
+    const db = await getDB(scope, true)
+    try { await clearCacheRows(db, { durability: 'strict' }) } finally { db.close() }
+    await clearRetractionLedger(scope)
+    return release
+  } catch (error) {
+    release()
+    throw error
+  }
+}
+
+/** A new session can use the cache; a failed clean logout also releases its fence. */
+export function resumeMessageCache(scope: string | null): void {
+  retiredCacheScopes.delete(scope)
+}
+
+/** Clear all cached messages for the active account. */
 export async function clearAllMessages(): Promise<void> {
   const scopeJid = getStorageScopeJid()
+  if (retiredCacheScopes.has(scopeJid)) return
   try {
-    const db = await getDB(scopeJid)
-    const tx = db.transaction([MESSAGES_STORE, ROOM_MESSAGES_STORE, ARCHIVE_SIGNALS_STORE], 'readwrite')
-    await Promise.all([tx.objectStore(MESSAGES_STORE).clear(), tx.objectStore(ROOM_MESSAGES_STORE).clear(), tx.objectStore(ARCHIVE_SIGNALS_STORE).clear()])
-    await tx.done
+    await clearCacheRows(await getDB(scopeJid))
   } catch (error) {
     if (isIndexedDBAvailable()) {
       console.warn('Failed to clear all messages:', error)
@@ -4327,6 +4367,7 @@ export function isMessageCacheAvailable(): boolean {
  * @internal
  */
 export function _resetDBForTesting(): void {
+  retiredCacheScopes.clear()
   dbPromise = null
   dbNameForPromise = null
   resetCacheMigration()
