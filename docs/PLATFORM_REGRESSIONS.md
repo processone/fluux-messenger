@@ -124,8 +124,9 @@ an isolated installed build for native notification qualification.
 
 For Windows toast cleanup, verify the installed Start-menu sender identity, then
 send two toasts each to a direct chat and a room. Restoring while scrolled up
-must leave both groups intact. After a confirmed read, only that conversation’s
-new grouped entries should disappear. Verify the retained room alert still
+and leaving that tab without reading must leave both groups intact, even if the
+badge resets. After a confirmed read, only that conversation’s new grouped
+entries should disappear. Verify the retained room alert still
 navigates to the room, a fresh unread alert is retained, and a synced read and
 read after relaunch clear the matching group. Repeat from the tray. Check an
 ungrouped entry and the live banner separately; Windows may save a notification

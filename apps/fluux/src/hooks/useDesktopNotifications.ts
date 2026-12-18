@@ -536,16 +536,13 @@ export function useDesktopNotifications(): void {
     await showConversationNotification(conv, message)
   }
 
-  // Dismiss the native notification when an entity is read — including a
-  // synced cross-device read marker (MDS), which the navigation/focus paths
-  // never see. Also drop any still-buffered catch-up notification so the
-  // post-reconnect flush does not re-post a banner for a conversation the user
-  // has since read/opened.
-  const dismissAfterRead = (kind: WindowsMessageToastKind, target: string) => {
+  const dismissAfterRead = (kind: WindowsMessageToastKind, target: string, confirmed: boolean) => {
     if (!usesWindowsForeground()) {
       void dismissNotification(kind, target, { read: true })
       return
     }
+    // Leaving a scrolled-up view can reset the badge without advancing the read pointer.
+    if (!confirmed) return
     const accountId = currentAccountId()
     const entity = () => kind === 'conversation' ? chatStore.getState().conversations.get(target) : roomStore.getState().rooms.get(target)
     const read = entity()
@@ -563,24 +560,24 @@ export function useDesktopNotifications(): void {
     }).catch(() => {})
   }
 
-  const handleConversationRead = (conversationId: string) => {
+  // Keep the existing banner and buffered-alert behavior for badge resets.
+  const handleConversationRead = (conversationId: string, confirmed = false) => {
     coalescerRef.current.delete(conversationId)
     hideBanner('conversation', conversationId)
-    dismissAfterRead('conversation', conversationId)
+    dismissAfterRead('conversation', conversationId, confirmed)
   }
 
-  const handleRoomRead = (roomJid: string) => {
+  const handleRoomRead = (roomJid: string, confirmed = false) => {
     coalescerRef.current.delete(`room:${roomJid}`)
     hideBanner('room', roomJid)
-    dismissAfterRead('room', roomJid)
+    dismissAfterRead('room', roomJid, confirmed)
   }
 
-  // A read that settled during catch-up never crosses unread > 0 → 0: the message and a
-  // XEP-0490 marker from another client arrive together after a fresh session.
+  // Archive settlement covers synced markers, even when the badge was already zero.
   useEffect(() => {
     const onRead = (kind: 'chat' | 'room', conversationId: string) => {
-      if (kind === 'chat') handleConversationRead(conversationId)
-      else handleRoomRead(conversationId)
+      if (kind === 'chat') handleConversationRead(conversationId, true)
+      else handleRoomRead(conversationId, true)
     }
     const stopSettled = subscribeSettledReads(({ kind, conversationId }) => onRead(kind, conversationId))
     const stopLiveEdge = subscribeWindowsLiveEdgeReads(onRead)

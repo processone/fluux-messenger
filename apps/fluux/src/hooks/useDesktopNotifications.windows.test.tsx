@@ -4,7 +4,7 @@ import { chatStore, connectionStore, roomStore } from '@fluux/sdk/stores'
 import type { NotificationEventHandlers } from '@fluux/sdk'
 import { setPlatformForTesting } from '@/platform'
 import { dismissNotification } from '@/utils/dismissNotification'
-import { messageRowId } from '@/components/conversation/messageRowIdentity'
+import { messageRowId, messageRowRefFromRowId } from '@/components/conversation/messageRowIdentity'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useToastStore } from '@/stores/toastStore'
 import { FOREGROUND_DEADLINE_MS } from '@/utils/windowsForeground'
@@ -14,13 +14,14 @@ import { chatNotificationFixture, resetNotificationFixtures, roomNotificationFix
 import { useDesktopNotifications } from './useDesktopNotifications'
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
-type CapturedEvents = Pick<NotificationEventHandlers, 'onConversationRead'> & {
+type CapturedEvents = NotificationEventHandlers & {
   onConversationMessage?: (...args: ReturnType<typeof chatNotificationFixture>) => Promise<unknown>
   onRoomMessage?: (...args: ReturnType<typeof roomNotificationFixture>) => Promise<unknown>
 }
 let events: CapturedEvents
 let settled: (event: { kind: 'chat' | 'room'; conversationId: string }) => void
 let status: 'reconnecting' | 'online'
+let observeStore: boolean
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }))
@@ -32,7 +33,15 @@ vi.mock('@fluux/sdk', async importOriginal => ({
 }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 vi.mock('./useNavigateToTarget', () => ({ useNavigateToTarget: () => ({}) }))
-vi.mock('./useNotificationEvents', () => ({ useNotificationEvents: (handlers: CapturedEvents) => { events = handlers } }))
+vi.mock('./useNotificationEvents', async importOriginal => {
+  const actual = await importOriginal<typeof import('./useNotificationEvents')>()
+  return {
+    useNotificationEvents: (handlers: CapturedEvents) => {
+      events = handlers
+      actual.useNotificationEvents(observeStore ? handlers : {})
+    },
+  }
+})
 vi.mock('./useNotificationPermission', () => ({ useNotificationPermission: () => {}, getNotificationPermissionGranted: () => true }))
 vi.mock('@/utils/notificationAvatar', () => ({ getNotificationAvatarUrl: vi.fn() }))
 
@@ -61,7 +70,7 @@ function deliverRoom() {
 
 function readChat() {
   chatStore.getState().markReadToNewest(peer)
-  events.onConversationRead?.(peer)
+  settled({ kind: 'chat', conversationId: peer })
 }
 
 // FLM-1906: only confirmed reads clear the matching Windows conversation toast group.
@@ -70,6 +79,7 @@ describe('Windows message alert cleanup', () => {
   beforeEach(() => {
     resetNotificationFixtures()
     status = 'online'
+    observeStore = false
     chatStore.getState().resetMAMStates()
     roomStore.getState().resetRoomMAMStates()
     connectionStore.setState({ jid: `${accountId}/laptop` })
@@ -93,6 +103,52 @@ describe('Windows message alert cleanup', () => {
       settled({ kind: 'room', conversationId: room })
     })
     await waitFor(() => expect(operations().slice(2)).toEqual([[clearCommand, { navType: 'room', navTarget: room, accountId }]]))
+  })
+
+  it.each(['chat', 'room'] as const)('keeps the Windows %s toast when departure only resets the badge', async kind => {
+    observeStore = true
+    const address = kind === 'chat' ? peer : room
+    renderHook(() => useDesktopNotifications())
+    const [entity, latest] = kind === 'chat'
+      ? chatNotificationFixture({ id: peer }, { id: 'notes', body: 'The notes are ready.' })
+      : roomNotificationFixture({ jid: room }, { id: 'notes', body: 'The notes are ready.' })
+    await waitFor(() => expect(operations().map(([command]) => command)).toEqual([postCommand]))
+    const current = () => kind === 'chat' ? chatStore.getState().conversations.get(peer) : roomStore.getState().rooms.get(room)
+    expect(entity.unreadCount).toBe(1)
+    const pointerBefore = current()?.readPointer
+    await act(async () => {
+      // Tab departure uses markAsRead even when viewport evidence cannot advance the pointer.
+      if (kind === 'chat') {
+        chatStore.setState({ activeConversationId: peer })
+        chatStore.getState().markAsRead(peer)
+        chatStore.setState({ activeConversationId: null })
+      } else {
+        roomStore.setState({ activeRoomJid: room })
+        roomStore.getState().markAsRead(room)
+        roomStore.setState({ activeRoomJid: null })
+      }
+    })
+    expect(current()?.unreadCount).toBe(0)
+    expect(current()?.readPointer).toBe(pointerBefore)
+    expect(operations().map(([command]) => command)).toEqual([postCommand])
+
+    const covered = { isLoading: false, error: null, hasQueried: true, isHistoryComplete: false, isCaughtUpToLive: true }
+    const row = messageRowId(latest)!
+    await act(async () => {
+      connectionStore.setState({ windowVisible: true })
+      if (kind === 'chat') {
+        chatStore.setState({ activeConversationId: peer, mamQueryStates: new Map([[peer, covered]]) })
+        chatStore.getState().advanceReadPointer(peer, messageRowRefFromRowId(row))
+      } else {
+        roomStore.setState({ activeRoomJid: room, mamQueryStates: new Map([[room, covered]]) })
+        roomStore.getState().advanceReadPointer(room, messageRowRefFromRowId(row))
+      }
+      reportWindowsLiveEdgeRead(kind, address, row, () => true)
+    })
+    expect(current()?.readPointer).not.toBe(pointerBefore)
+    expect(operations().slice(1)).toEqual([[clearCommand, {
+      navType: kind === 'chat' ? 'conversation' : 'room', navTarget: address, accountId,
+    }]])
   })
 
   it('orders a clear after the old native post and before a newer unread post', async () => {
