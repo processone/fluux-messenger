@@ -152,7 +152,7 @@ async function waitForRetirement(retiring?: Promise<void>) {
   } finally { clearTimeout(timer) }
 }
 
-async function reconcile(owner: Account, previous: NativeStatus, adapter: AndroidPushProvider, xmpp: XmppPushRegistration) {
+async function reconcile(owner: Account, requested: number, previous: NativeStatus, adapter: AndroidPushProvider, xmpp: XmppPushRegistration) {
   const { account, revision } = owner
   const generation = crypto.randomUUID()
   const stillCurrent = () => owner === current && owner.revision === revision && online(account)
@@ -165,7 +165,7 @@ async function reconcile(owner: Account, previous: NativeStatus, adapter: Androi
     }
     const attempt = { registration, generation }
     const enabling: NonNullable<Account['enabling']> = {
-      attempt, previous: isRegistration(previous) ? previous : undefined, requested: owner.requested,
+      attempt, previous: isRegistration(previous) ? previous : undefined, requested,
     }
     let activated = false
     // enable dispatches before awaiting its IQ reply. A retirement can send
@@ -255,7 +255,7 @@ async function refresh(register = false): Promise<void> {
     owner.failed = false
     publish({ provider: adapter.route, optedIn, phase: 'pending' })
     try {
-      const activated = await reconcile(owner, snapshot, adapter, xmpp)
+      const activated = await reconcile(owner, requested, snapshot, adapter, xmpp)
       if (activated) owner.handled = requested
     } finally { owner.busy = false }
     await refresh(owner.requested !== requested)
@@ -397,8 +397,13 @@ async function disarmUnsupported(owner: Account) {
   if (current === owner) void refresh(!owner.unsupported)
 }
 
-export async function endAndroidPushAccount(): Promise<void> {
-  if (!provider) return
+let logout: Promise<void> | undefined
+export function endAndroidPushAccount(): Promise<void> {
+  if (!provider) return Promise.resolve()
+  return logout ??= retireAndroidAccount().finally(() => { logout = undefined })
+}
+
+async function retireAndroidAccount(): Promise<void> {
   const change = ++accountChange
   const owner = current
   if (owner) owner.ending = true

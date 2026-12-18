@@ -75,8 +75,11 @@ let invalidation: Promise<void> | undefined
 let activation: Promise<void> | undefined
 let lostInvalidation: string | undefined
 let lease: string
+let holdStatus: Promise<void> | undefined
+let revokeGate: Promise<void> | undefined
+let endpointChanged: () => void
 
-beforeAll(() => installAndroidPushProvider({ route, register, revoke }))
+beforeAll(() => installAndroidPushProvider({ route, register, revoke, onChange: callback => { endpointChanged = callback } }))
 beforeEach(async () => {
   vi.clearAllMocks()
   register.mockReset().mockResolvedValue(registration)
@@ -88,6 +91,8 @@ beforeEach(async () => {
   activation = undefined
   lostInvalidation = undefined
   lease = 'native-owner-lease'
+  holdStatus = undefined
+  revokeGate = undefined
   holdEnable = undefined
   holdDisable = undefined
   optedIn = false
@@ -100,6 +105,8 @@ beforeEach(async () => {
     operations.push(args.operation)
     if (bridgeReject === args.operation) throw new Error("Unavailable fixture bridge")
     if (!available) return { available: false }
+    if (args.operation === 'status') await holdStatus
+    if (args.operation === 'revoke') await revokeGate
     if (args.operation === 'preference') optedIn = args.optedIn === true
     if (args.operation === 'revoke') optedIn = false
     if (args.operation === 'status' && args.fenceActivation === lease) lease = 'fenced-owner-lease'
@@ -348,6 +355,47 @@ it('refuses logout without touching the server if native revocation is unconfirm
   } finally { bridgeReject = undefined }
 })
 
+it.each(['acknowledged', 'rejected'] as const)('shares a held native logout result when %s', async outcome => {
+  await vi.waitFor(() => expect(readAndroidPushStatus().phase).toBe('off'))
+  await setAndroidPushOptIn(true)
+  await vi.waitFor(() => expect(readAndroidPushStatus().phase).toBe('active'))
+  const previous = generation
+  let read!: () => void
+  let settle!: () => void
+  holdStatus = new Promise(resolve => { read = resolve })
+  revokeGate = new Promise((resolve, reject) => {
+    settle = outcome === 'acknowledged' ? resolve : () => reject(new Error('Native revoke not executed'))
+  })
+  operations.length = 0
+  let completed = 0
+  const first = endAndroidPushAccount().then(() => { completed++ })
+  const second = endAndroidPushAccount().then(() => { completed++ })
+  const results = Promise.allSettled([first, second])
+  try {
+    await vi.waitFor(() => expect(operations).toContain('status'))
+    expect(completed).toBe(0)
+    read()
+    await vi.waitFor(() => expect(operations).toContain('revoke'))
+    expect(completed).toBe(0)
+    expect(retirement).toEqual([])
+  } finally {
+    read()
+    settle()
+    await results
+    revokeGate = undefined
+  }
+  expect(operations.filter(operation => operation === 'revoke')).toHaveLength(1)
+  if (outcome === 'acknowledged') {
+    expect(await results).toEqual([{ status: 'fulfilled', value: undefined }, { status: 'fulfilled', value: undefined }])
+    expect(retirement).toEqual(['native acknowledgment', 'XMPP disable', 'adapter revoke'])
+    expect(revoke).toHaveBeenCalledExactlyOnceWith(previous, expect.any(Number))
+  } else {
+    expect(await results).toEqual(Array.from({ length: 2 }, () => ({ status: 'rejected', reason: expect.objectContaining({ message: 'Could not confirm Android push logout' }) })))
+    expect(generation).toBe(previous)
+    expect(retirement).toEqual([])
+  }
+})
+
 it('retires the armed generation without waiting for a replacement endpoint', async () => {
   await vi.waitFor(() => expect(readAndroidPushStatus().phase).toBe('off'))
   await setAndroidPushOptIn(true)
@@ -473,7 +521,7 @@ it('includes an outstanding old-node retirement in online logout', async () => {
   expect(revoke).toHaveBeenCalledTimes(2)
 })
 
-it('keeps the generation Android armed when the activation acknowledgment times out', async () => {
+it.each(['no newer request', 'endpoint changed'] as const)('recovers the lost activation reply with %s', async pending => {
   await vi.waitFor(() => expect(readAndroidPushStatus().phase).toBe('off'))
   await setAndroidPushOptIn(true)
   await vi.waitFor(() => expect(readAndroidPushStatus().phase).toBe('active'))
@@ -481,21 +529,37 @@ it('keeps the generation Android armed when the activation acknowledgment times 
   const next = { ...registration, node: 'devices/replacement' }
   let acknowledge!: () => void
   activation = new Promise(resolve => { acknowledge = resolve })
-  register.mockResolvedValueOnce(next)
+  let finish!: (node: typeof registration) => void
+  register.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  const latest = { ...registration, node: 'devices/latest' }
   vi.useFakeTimers()
   try {
     transition('online')
     pushState('available')
-    await vi.waitFor(() => expect(generation).toBe(register.mock.calls[1]?.[0]))
+    await vi.waitFor(() => expect(register).toHaveBeenCalledTimes(2))
+    if (pending === 'endpoint changed') {
+      register.mockResolvedValueOnce(latest)
+      endpointChanged()
+    }
+    finish(next)
+    await vi.waitFor(() => expect(generation).toBe(register.mock.calls[1][0]))
     expect(retirement).toEqual([])
+    activation = undefined
     await vi.advanceTimersByTimeAsync(1500)
-    await vi.waitFor(() => expect(revoke).toHaveBeenCalledExactlyOnceWith(previous, expect.any(Number)))
     expect(lease).toBe('fenced-owner-lease')
-    expect(generation).toBe(register.mock.calls[1][0])
     expect(iq[2]?.getChild('disable', 'urn:xmpp:push:0')?.attrs).toMatchObject(registration)
-    await retryAndroidPush()
+    expect(revoke.mock.calls[0]?.[0]).toBe(previous)
     await vi.waitFor(() => expect(readAndroidPushStatus().phase).toBe('active'))
-    expect(register).toHaveBeenCalledTimes(2)
+    if (pending === 'endpoint changed') {
+      expect(register).toHaveBeenCalledTimes(3)
+      expect(iq[3]?.getChild('enable', 'urn:xmpp:push:0')?.attrs).toMatchObject(latest)
+      expect(generation).toBe(register.mock.calls[2][0])
+      expect(revoke.mock.calls.map(([id]) => id)).toEqual([previous, register.mock.calls[1][0]])
+    } else {
+      expect(register).toHaveBeenCalledTimes(2)
+      expect(generation).toBe(register.mock.calls[1][0])
+      expect(revoke).toHaveBeenCalledExactlyOnceWith(previous, expect.any(Number))
+    }
   } finally {
     acknowledge()
     vi.useRealTimers()
