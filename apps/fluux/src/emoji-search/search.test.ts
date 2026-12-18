@@ -65,6 +65,21 @@ it.each([
   expect((await search(query))?.[0]?.id).toBe('birthday')
 })
 
+// Approved ranking safeguards: do not boost single-code-point matches or displace an exact English ID.
+it('preserves the catalog order of tied Chinese single-character matches', async () => {
+  const search = createLocalizedEmojiSearch(loadPack('zh-CN'))
+  const results = await search('生')
+  expect(results?.slice(0, 6).map(({ id }) => id)).toEqual([
+    'mask', 'face_with_thermometer', 'face_vomiting', 'sneezing_face', 'partying_face', 'face_holding_back_tears',
+  ])
+})
+
+it('ranks the exact English train ID ahead of the French name of a different emoji', async () => {
+  const search = createLocalizedEmojiSearch(loadPack('fr'))
+  const results = await search('train')
+  expect(results?.slice(0, 2).map(({ id }) => id)).toEqual(['train', 'train2'])
+})
+
 it('folds Latin accents but retains Arabic combining marks', async () => {
   const french = createLocalizedEmojiSearch(loadPack('fr'))
   expect((await french('visage stupefait'))?.[0]?.id).toBe('astonished')
