@@ -23,6 +23,9 @@ vi.mock('@fluux/omemo-plugin/devices', () => ({
 let mockStatus = 'online'
 const plugin = {
   listPeerIdentities: vi.fn<() => Promise<OmemoPeerIdentity[]>>(),
+  listLegacyOwnIdentities: vi.fn<() => Promise<OmemoPeerIdentity[]>>(),
+  getLocalDeviceId: vi.fn<() => Promise<number | null>>(),
+  setOwnFingerprintDecision: vi.fn<() => Promise<void>>(),
   refuseOwnFingerprint: vi.fn<(fingerprint: string) => Promise<void>>(),
   setIdentityTrust: vi.fn<(contact: string, id: string, decision: string) => Promise<void>>(),
 }
@@ -62,6 +65,9 @@ beforeEach(() => {
   useToastStore.setState({ toasts: [] })
   useEncryptionSettingsStore.setState({ omemoRegistered: false })
   plugin.listPeerIdentities.mockReset().mockResolvedValue([])
+  plugin.listLegacyOwnIdentities.mockReset().mockResolvedValue([])
+  plugin.getLocalDeviceId.mockReset().mockResolvedValue(101)
+  plugin.setOwnFingerprintDecision.mockReset().mockResolvedValue(undefined)
   plugin.refuseOwnFingerprint.mockReset().mockResolvedValue(undefined)
   plugin.setIdentityTrust.mockReset().mockResolvedValue(undefined)
 })
@@ -159,6 +165,7 @@ describe('OmemoDevicesSection', () => {
 
   it('offers Turn off on this device and Trust on a refused inactive device (FLM-1201 part 3)', async () => {
     const turnOff = vi.fn()
+    plugin.getLocalDeviceId.mockResolvedValue(111)
     useEncryptionSettingsStore.setState({ omemoRegistered: true })
     plugin.listPeerIdentities.mockResolvedValue([
       { id: 'local', deviceId: 111, fingerprint: FP, trust: 'verified', usedForEncryption: false, allowedDecisions: [], isThisDevice: true },
@@ -174,6 +181,32 @@ describe('OmemoDevicesSection', () => {
     expect(within(inactive).getAllByRole('button').map((button) => button.textContent)).toEqual(['settings.encryption.omemoDevices.trust'])
     fireEvent.click(within(inactive).getByRole('button'))
     expect(plugin.setIdentityTrust).toHaveBeenCalledWith('me@example.com', 'lost', 'tofu')
+    expect(removeOwnDevices).not.toHaveBeenCalled()
+    expect(await screen.findByText('settings.encryption.omemoDevices.inactive')).toBeTruthy()
+  })
+
+  it('protects the sealed local ID when the trust listing fails (FLM-1201 part 3)', async () => {
+    useEncryptionSettingsStore.setState({ omemoRegistered: true })
+    plugin.getLocalDeviceId.mockResolvedValue(111)
+    plugin.listPeerIdentities.mockRejectedValue(new Error('Device trust unavailable'))
+    render(<OmemoDevicesSection onTurnOff={() => {}} />)
+    const local = (await screen.findByText('settings.encryption.omemoDevices.thisDevice')).closest('li')!
+    expect(within(local).getAllByRole('button').map((button) => button.textContent)).toEqual(['settings.encryption.omemoDevices.turnOff'])
+  })
+
+  it('offers Trust on a removed legacy device without adding it back (FLM-1229)', async () => {
+    useEncryptionSettingsStore.setState({ omemoRegistered: true })
+    readOwnDeviceLists.mockResolvedValue({ ...lists(), legacy: { ok: true, devices: [] } })
+    const inactiveSince = Date.parse('2026-12-01T10:00:00Z')
+    plugin.listLegacyOwnIdentities.mockResolvedValue([
+      { id: FP, deviceId: 333, label: 'Old laptop', fingerprint: FP, trust: 'untrusted',
+        usedForEncryption: false, allowedDecisions: ['tofu'], inactiveSince },
+    ])
+    render(<OmemoDevicesSection />)
+    const row = (await screen.findByText('Old laptop')).closest('li')!
+    expect(within(row).getByText('settings.encryption.omemoDevices.inactive')).toBeTruthy()
+    fireEvent.click(within(row).getByRole('button', { name: 'settings.encryption.omemoDevices.trust' }))
+    expect(plugin.setOwnFingerprintDecision).toHaveBeenCalledWith(FP, 'tofu', { deviceId: 333, label: 'Old laptop', inactiveSince })
     expect(removeOwnDevices).not.toHaveBeenCalled()
     expect(await screen.findByText('settings.encryption.omemoDevices.inactive')).toBeTruthy()
   })

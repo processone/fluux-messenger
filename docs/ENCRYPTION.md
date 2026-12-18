@@ -2,15 +2,15 @@
 
 This guide explains how end-to-end encryption (E2EE) works in Fluux Messenger and walks you through enabling it, sharing your identity with contacts, backing up your key, and moving to a new device.
 
-If you just want the short version: turn it on in **Settings → Encryption → OpenPGP**, write down the backup code the app shows you, and keep it somewhere safe. That's the one thing that (if lost) cannot be recovered.
+For OpenPGP, turn it on in **Settings → Encryption → OpenPGP** and keep your backup code somewhere safe. For experimental desktop OMEMO 2, turn on Advanced mode and go to **Settings → Encryption → OMEMO**.
 
 ## What end-to-end encryption means
 
 When E2EE is on, the messages you send and receive are scrambled on your device before they leave it, and only the people in the conversation can read them. Your XMPP server relays the ciphertext but cannot decrypt it. Neither can anyone who intercepts the traffic between servers, nor an administrator with access to server logs.
 
-Fluux supports experimental **OMEMO 2** for one-to-one chats on desktop. The OpenPGP instructions below describe the separate **OpenPGP for XMPP** method, standardised as [XEP-0373](https://xmpp.org/extensions/xep-0373.html) (often called *"OX"*), the modern redesign of OpenPGP encryption for XMPP. If you have come across [XEP-0027](https://xmpp.org/extensions/xep-0027.html) (the older "Current Jabber OpenPGP Usage"), that is a different, now-deprecated approach with known security weaknesses: no authenticated message envelope, signed-plaintext exposure, and no multi-device story. Fluux implements XEP-0373 only. XEP-0373 uses a proper content-encryption layer ([XEP-0420](https://xmpp.org/extensions/xep-0420.html)) that authenticates the full message context and hides metadata from the server. It is built on the same OpenPGP cryptography used by email tools like GnuPG, adapted correctly to fit instant messaging.
+Fluux supports experimental **OMEMO 2** for one-to-one chats on desktop. The OpenPGP instructions below describe the separate **OpenPGP for XMPP** method, standardised as [XEP-0373](https://xmpp.org/extensions/xep-0373.html) (often called *"OX"*), the modern redesign of OpenPGP encryption for XMPP. If you have come across [XEP-0027](https://xmpp.org/extensions/xep-0027.html) (the older "Current Jabber OpenPGP Usage"), that is a different, now-deprecated approach with known security weaknesses: no authenticated message envelope, signed-plaintext exposure, and no multi-device story. Fluux uses XEP-0373 rather than XEP-0027 for OpenPGP. XEP-0373 uses a proper content-encryption layer ([XEP-0420](https://xmpp.org/extensions/xep-0420.html)) that authenticates the full message context and hides metadata from the server. It is built on the same OpenPGP cryptography used by email tools like GnuPG, adapted correctly to fit instant messaging.
 
-## How it works, in plain terms
+## How OpenPGP works, in plain terms
 
 Each account has a **key pair**:
 

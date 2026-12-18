@@ -797,6 +797,7 @@
             "omemoNoReachableDevices": "Skilaboðin voru ekki send. Ekkert OMEMO-tæki getur tekið á móti þeim núna.",
             "omemoDeviceListUnavailable": "Skilaboðin voru ekki send. Ekki tókst að lesa OMEMO-tækjalistann.",
             "omemoDeviceListChanged": "Skilaboðin voru ekki send. OMEMO-listinn eða traustið breyttist. Reyndu aftur.",
+            "omemoNotReady": "Ekki sent. OMEMO-vörnin er ekki tilbúin. Athugaðu dulkóðunarstillingarnar og reyndu aftur.",
             "sendBlockedGeneric": "Skilaboð ekki send. Dulkóðun mistókst.",
             "sendBlockedKeysDistrusted": "Skilaboð ekki send. Þú treystir engum lykli þessa tengiliðs. Treystu einum þeirra áður en þú sendir.",
             "sendBlockedTrustPending": "Skilaboð ekki send. Lyklar þessa tengiliðs bíða eftir traustákvörðunum þínum úr eldri útgáfu eða frá öðrum tækjum þínum. Reyndu aftur eftir smástund.",

@@ -44,9 +44,9 @@ interface EncryptionSettingsState {
 const STORAGE_KEY_BASE = 'fluux-e2ee-openpgp-enabled'
 const OMEMO_STORAGE_KEY_BASE = 'fluux-e2ee-omemo-enabled'
 
-function loadOmemoEnabled(): boolean {
+export function loadOmemoEnabled(account?: string): boolean {
   try {
-    return localStorage.getItem(buildScopedStorageKey(OMEMO_STORAGE_KEY_BASE)) === '1'
+    return localStorage.getItem(buildScopedStorageKey(OMEMO_STORAGE_KEY_BASE, account)) === '1'
   } catch {
     return false
   }
@@ -54,6 +54,12 @@ function loadOmemoEnabled(): boolean {
 
 export const anyEncryptionEnabled = (state: Pick<EncryptionSettingsState, 'openpgpEnabled' | 'omemoEnabled'>): boolean =>
   state.openpgpEnabled || state.omemoEnabled
+
+export function encryptionEnabledForMessage(state: Pick<EncryptionSettingsState, 'openpgpEnabled' | 'omemoEnabled'>, protocolId?: string): boolean {
+  if (protocolId === 'omemo:2') return state.omemoEnabled
+  if (protocolId === 'openpgp') return state.openpgpEnabled
+  return anyEncryptionEnabled(state)
+}
 
 function getScopedKey(): string {
   return buildScopedStorageKey(STORAGE_KEY_BASE)

@@ -801,6 +801,7 @@
             "omemoNoReachableDevices": "Mesajul nu a fost trimis. Niciun dispozitiv OMEMO nu îl poate primi acum.",
             "omemoDeviceListUnavailable": "Mesajul nu a fost trimis. Lista dispozitivelor OMEMO nu a putut fi citită.",
             "omemoDeviceListChanged": "Mesajul nu a fost trimis. Lista OMEMO sau încrederea s-a schimbat. Încearcă din nou.",
+            "omemoNotReady": "Nu s-a trimis. Protecția OMEMO nu este gata. Verifică setările de criptare și încearcă din nou.",
             "sendBlockedGeneric": "Mesaj netrimis. Criptarea a eșuat.",
             "sendBlockedKeysDistrusted": "Mesaj netrimis. Nu ai încredere în nicio cheie a acestui contact. Acordă încredere uneia dintre ele înainte de a trimite.",
             "sendBlockedTrustPending": "Mesaj netrimis. Cheile acestui contact așteaptă deciziile tale de încredere dintr-o versiune anterioară sau de pe celelalte dispozitive ale tale. Încearcă din nou peste câteva momente.",

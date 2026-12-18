@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { E2EEManager, InMemoryStorageBackend } from '@fluux/sdk'
+import { buildScopedStorageKey, E2EEManager, InMemoryStorageBackend } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
 import { NS_BUNDLES } from '@fluux/omemo-plugin'
 import { setPlatformForTesting } from '@/platform'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { createMockPluginContext } from '../../../../packages/omemo-plugin/src/testing/MockPluginContext'
 import { DummyPlaintextPlugin } from '../../../../packages/fluux-sdk/src/core/e2ee/DummyPlaintextPlugin'
+import { configureAccountEncryption } from './registerPlugins'
+import { setStorageScopeJid } from '../../../../packages/fluux-sdk/src/utils/storageScope'
 import { OMEMO_ID, registerOmemo, turnOffOmemo } from './registerOmemo'
 
 const native = vi.hoisted(() => ({ invoke: vi.fn() }))
@@ -74,4 +76,29 @@ describe('Desktop OMEMO opt-in (FLM-1201 part 3)', () => {
       expect(useEncryptionSettingsStore.getState().omemoRegistrationError?.code ?? null).toBe(error)
     } finally { restore() }
   })
+})
+
+it('blocks plaintext before OMEMO starts or when sealed reads fail, but preserves an explicit override (FLM-1201 part 3)', async () => {
+  const { client, manager, restore } = setup({ shell: 'desktop', os: 'macos' })
+  const overrideKey = buildScopedStorageKey('fluux-e2ee-plaintext-overrides', account)
+  const allowed = { kind: 'direct' as const, peer: 'robin@example.org' }
+  const other = { kind: 'direct' as const, peer: 'sasha@example.org' }
+  setStorageScopeJid(account)
+  try {
+    useEncryptionSettingsStore.getState().setOmemoEnabled(true)
+    localStorage.setItem(overrideKey, JSON.stringify({ [allowed.peer]: true }))
+    configureAccountEncryption(manager)
+    await expect(manager.assertPlaintextPermitted(other)).rejects.toMatchObject({ code: 'omemo-not-ready' })
+    await expect(manager.assertPlaintextPermitted(allowed)).resolves.toBeUndefined()
+    await registerOmemo(client)
+    await expect(manager.assertPlaintextPermitted(other)).resolves.toBeUndefined()
+    native.invoke.mockRejectedValue(new Error('Sealed store unavailable'))
+    await expect(manager.assertPlaintextPermitted(other)).rejects.toMatchObject({ code: 'omemo-not-ready' })
+    await expect(manager.assertPlaintextPermitted(allowed)).resolves.toBeUndefined()
+  } finally {
+    useEncryptionSettingsStore.getState().setOmemoEnabled(false)
+    localStorage.removeItem(overrideKey)
+    setStorageScopeJid(null)
+    restore()
+  }
 })

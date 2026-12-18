@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { getStorageScopeJid, roomStore, rosterStore, useChatActions, useConnectionStatus } from '@fluux/sdk'
 import { useRoomStore, useRosterStore } from '@fluux/sdk/react'
 import { platform } from '@/platform'
+import { encryptionSendErrorKey } from '@/e2ee/encryptionSendError'
 import { useFileUpload } from '@/hooks/useFileUpload'
 import { usePendingAttachment } from '@/hooks/usePendingAttachment'
 import { encryptionSendBlock, useConversationEncryptionState } from '@/hooks/useConversationEncryptionState'
@@ -56,6 +57,7 @@ function SharedItemDialog({ item, api, onRemoved }: {
   const [text, setText] = useState(item.text)
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState(false)
+  const [sendError, setSendError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [sent, setSent] = useState(false)
   const busyRef = useRef(false)
@@ -96,6 +98,7 @@ function SharedItemDialog({ item, api, onRemoved }: {
   const remove = async () => { await api.remove(item.id); await onRemoved() }
   const cancel = () => {
     if (busyRef.current) return
+    setSendError(null)
     busyRef.current = true
     setBusy(true)
     void remove().catch(() => setError(true)).finally(() => { busyRef.current = false; setBusy(false) })
@@ -107,6 +110,7 @@ function SharedItemDialog({ item, api, onRemoved }: {
   const send = async (body: string) => {
     if (!target || busyRef.current || sent) return false
     if (encryption.kind === 'keyLocked') { unlock(); return false }
+    setSendError(null)
     busyRef.current = true
     setBusy(true)
     setError(false)
@@ -127,7 +131,10 @@ function SharedItemDialog({ item, api, onRemoved }: {
             if (!room?.joined || room.selfOccupant?.role === 'visitor') throw new Error('Room unavailable')
           }
         },
-        upload: f => upload.uploadFile(f, { encrypt: encryption.kind === 'encrypted' }),
+        upload: f => upload.uploadFile(f, {
+          encrypt: encryption.kind === 'encrypted',
+          ...(target.type === 'chat' && { directRecipient: target.jid }),
+        }),
         send: (value, attachment) => sendMessage(target.jid, value, { attachment }),
         sent: () => {
           setSent(true)
@@ -138,7 +145,12 @@ function SharedItemDialog({ item, api, onRemoved }: {
         remove,
       }))
       return true
-    } catch { setError(!uploadCancelled.current); return false }
+    } catch (error) {
+      const encryptionError = encryptionSendErrorKey(error)
+      setSendError(encryptionError)
+      setError(!uploadCancelled.current)
+      return false
+    }
     finally { busyRef.current = false; setBusy(false) }
   }
   return <ModalShell align="top" dialogLabel={t('sharing.title')} title={t('sharing.title')} onClose={cancel} width="max-w-md" panelClassName="max-h-[80dvh] flex flex-col">
@@ -156,7 +168,7 @@ function SharedItemDialog({ item, api, onRemoved }: {
       </div>}
       {!target && <p className="whitespace-pre-wrap break-words max-h-32 overflow-y-auto">{item.text}</p>}
       {!target && item.name && <p className="break-words">{item.name}</p>}
-      {error && <p role="alert" className="text-fluux-red text-sm">{t('contacts.error')}</p>}
+      {error && <p role="alert" className="text-fluux-red text-sm">{t(sendError ?? 'contacts.error')}</p>}
       {!loaded && error && <button type="button" onClick={() => void load()}>{t('chat.retry')}</button>}
       {target && !sent && <MessageComposer
         placeholder={t('chat.messageTo', { name: target.name })}

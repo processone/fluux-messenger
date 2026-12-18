@@ -797,6 +797,7 @@
             "omemoNoReachableDevices": "Bericht niet verzonden. Geen OMEMO-apparaat kan het nu ontvangen.",
             "omemoDeviceListUnavailable": "Bericht niet verzonden. Kon de OMEMO-apparatenlijst niet lezen.",
             "omemoDeviceListChanged": "Bericht niet verzonden. De OMEMO-lijst of het vertrouwen is gewijzigd. Probeer het opnieuw.",
+            "omemoNotReady": "Niet verzonden. OMEMO-bescherming is nog niet klaar. Controleer de versleutelingsinstellingen en probeer het opnieuw.",
             "sendBlockedGeneric": "Bericht niet verzonden. Versleuteling mislukt.",
             "sendBlockedKeysDistrusted": "Bericht niet verzonden. Je vertrouwt geen enkele sleutel van dit contact. Vertrouw er een voordat je verzendt.",
             "sendBlockedTrustPending": "Bericht niet verzonden. De sleutels van dit contact wachten op je vertrouwensbeslissingen uit een eerdere versie of van je andere apparaten. Probeer het zo meteen opnieuw.",

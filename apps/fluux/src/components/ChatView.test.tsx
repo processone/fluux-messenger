@@ -1071,7 +1071,7 @@ describe('ChatView', () => {
 
       fireEvent.click(screen.getByTestId('send-button'))
 
-      expect(mockUploadFile).toHaveBeenCalledExactlyOnceWith(file, { encrypt: false })
+      expect(mockUploadFile).toHaveBeenCalledExactlyOnceWith(file, { encrypt: false, directRecipient: 'alice@example.com' })
       expect(mockSendMessage).not.toHaveBeenCalled()
       expect(screen.getByTestId('pending-attachment')).toHaveTextContent(file.name)
 
@@ -1089,7 +1089,7 @@ describe('ChatView', () => {
 
       await act(async () => { fireEvent.click(screen.getByTestId('send-button')) })
 
-      expect(mockUploadFile).toHaveBeenCalledExactlyOnceWith(file, { encrypt: false })
+      expect(mockUploadFile).toHaveBeenCalledExactlyOnceWith(file, { encrypt: false, directRecipient: 'alice@example.com' })
       expect(mockSendMessage).not.toHaveBeenCalled()
       expect(screen.getByTestId('pending-attachment')).toHaveTextContent(file.name)
     })
@@ -1114,8 +1114,7 @@ describe('ChatView', () => {
 
       await act(async () => { fireEvent.click(screen.getByTestId('send-button')) })
 
-      expect(mockUploadFile).toHaveBeenCalledExactlyOnceWith(file, { encrypt: true })
-      expect(mockUploadFile).not.toHaveBeenCalledWith(expect.anything(), { encrypt: false })
+      expect(mockUploadFile).toHaveBeenCalledExactlyOnceWith(file, { encrypt: true, directRecipient: 'alice@example.com' })
     })
 
     it('uploads and sends nothing while the own key is locked', async () => {

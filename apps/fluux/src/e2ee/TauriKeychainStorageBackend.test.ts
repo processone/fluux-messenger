@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { invoke } from '@tauri-apps/api/core'
-import { TauriKeychainStorageBackend } from './TauriKeychainStorageBackend'
+import { eraseSealedAccount, TauriKeychainStorageBackend } from './TauriKeychainStorageBackend'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 
@@ -42,4 +42,34 @@ describe('TauriKeychainStorageBackend command contract', () => {
       ['e2ee_store_delete', { ...scope, key }],
     ])
   })
+})
+
+it('drains native calls and rejects writes from older adapters after confirmed erasure (FLM-1201 part 3)', async () => {
+  native.mockReset()
+  const account = 'camille@example.org'
+  const adapter = new TauriKeychainStorageBackend(account, 'omemo')
+  const sibling = new TauriKeychainStorageBackend(account, 'omemo')
+  let finish!: () => void
+  const blocked = new Promise<void>((resolve) => { finish = resolve })
+  let started!: () => void
+  const start = new Promise<void>((resolve) => { started = resolve })
+  native.mockImplementation(async (command) => {
+    if (command === 'e2ee_store_put') {
+      started()
+      await blocked
+    }
+  })
+  const key = 'e2ee/omemo:2\0session/robin@example.org/83'
+  const put = adapter.put(key, Uint8Array.of(42))
+  await start
+  const erase = eraseSealedAccount(account, () => {})
+  try {
+    await expect(sibling.put(key, Uint8Array.of(43))).rejects.toThrow('Sealed account storage has been closed')
+    expect(native.mock.calls.map(([command]) => command)).toEqual(['e2ee_store_put'])
+  } finally { finish() }
+  await Promise.all([put, erase])
+  await expect(adapter.put(key, Uint8Array.of(44))).rejects.toThrow('Sealed account storage has been closed')
+  expect(native.mock.calls.map(([command]) => command)).toEqual(['e2ee_store_put', 'e2ee_store_erase_account'])
+  await new TauriKeychainStorageBackend(account, 'omemo').put(key, Uint8Array.of(45))
+  expect(native).toHaveBeenLastCalledWith('e2ee_store_put', { account, namespace: 'omemo', key, valueB64: 'LQ==' })
 })

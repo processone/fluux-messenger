@@ -26,7 +26,8 @@ function save(key: string, selection: Selection) {
   useSelections.setState(({ selections }) => ({ selections: { ...selections, [key]: selection } }))
 }
 
-function recordSelection(account: string, peer: string, current: Protocol) {
+export function recordProtocolSelection(account: string, peer: string, current: string) {
+  if (!isProtocol(current)) return
   const key = storageKey(account, peer)
   const last = useSelections.getState().selections[key] ?? load(key)
   if (last?.current === current) return
@@ -53,14 +54,15 @@ export function installOmemoProtocolPreference(manager: E2EEManager, accountIsCu
     if (!omemo && !pgp) return null
     let chosen: Protocol = omemo ? OMEMO_ID : PGP_ID
     if (pgp && omemo) {
-      const [pgpTrust, omemoDevices] = await Promise.all([
-        pgp.getPeerTrust(target.peer).catch(() => null),
-        omemo.listPeerIdentities?.(target.peer).catch(() => []),
+      const [pgpKeys, omemoDevices] = await Promise.all([
+        pgp.listPeerIdentities?.(target.peer).catch(() => []),
+        omemo.listPeerIdentities?.(target.peer).catch(() => undefined),
       ])
-      if (pgpTrust === 'verified' && !omemoDevices?.some(({ trust }) => trust === 'verified')) chosen = PGP_ID
+      const verifiedRecipient = ({ trust, usedForEncryption }: { trust: string; usedForEncryption: boolean }) =>
+        trust === 'verified' && usedForEncryption
+      if (pgpKeys?.some(verifiedRecipient) && omemoDevices && !omemoDevices.some(verifiedRecipient)) chosen = PGP_ID
     }
     if (!accountIsCurrent() || !manager.getPlugin(chosen)) return null
-    recordSelection(manager.getAccountJid(), target.peer, chosen)
     return chosen
   })
 }

@@ -29,7 +29,7 @@ import { startRecountDeferralTally } from './utils/recountDeferralTally'
 import { registerServiceWorker } from './utils/serviceWorkerUpdate'
 import { requestPersistentStorage } from './utils/persistStorage'
 import { sweepExpiredPassphrases } from '@fluux/openpgp-plugin'
-import { E2EE_PLUGIN_IDS } from './e2ee/registerPlugins'
+import { E2EE_PLUGIN_IDS, configureAccountEncryption } from './e2ee/registerPlugins'
 import { getReconnectIntent } from './utils/reconnectIntent'
 import { captureWebLoginPrefill } from './utils/loginPrefillSources'
 import { useLoginPrefillStore } from './stores/loginPrefillStore'
@@ -200,6 +200,7 @@ const renderApp = () => ReactDOM.createRoot(document.getElementById('root')!).re
         streamManagementMaxSeconds={streamManagementMaxSeconds(platform())}
         shouldAutoReconnect={() => getReconnectIntent() === 'active'}
         e2eePlugins={E2EE_PLUGIN_IDS}
+        configureE2EE={configureAccountEncryption}
       >
         {AnomalyInstaller ? (
           <React.Suspense fallback={null}>

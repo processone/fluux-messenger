@@ -803,6 +803,7 @@
             "omemoNoReachableDevices": "Sporočilo ni bilo poslano. Nobena naprava OMEMO ga trenutno ne more prejeti.",
             "omemoDeviceListUnavailable": "Sporočilo ni bilo poslano. Seznama naprav OMEMO ni bilo mogoče prebrati.",
             "omemoDeviceListChanged": "Sporočilo ni bilo poslano. Seznam OMEMO ali zaupanje se je spremenilo. Poskusite znova.",
+            "omemoNotReady": "Ni poslano. Zaščita OMEMO ni pripravljena. Preverite nastavitve šifriranja in poskusite znova.",
             "sendBlockedGeneric": "Sporočilo ni bilo poslano. Šifriranje ni uspelo.",
             "sendBlockedKeysDistrusted": "Sporočilo ni bilo poslano. Ne zaupate nobenemu ključu tega stika. Pred pošiljanjem zaupajte enemu od njih.",
             "sendBlockedTrustPending": "Sporočilo ni bilo poslano. Ključi tega stika čakajo na vaše odločitve o zaupanju iz starejše različice ali z vaših drugih naprav. Poskusite znova čez trenutek.",

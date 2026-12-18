@@ -5,6 +5,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { Toggle } from '@/components/ui/Toggle'
 import { getOmemoAvailability, type OmemoAvailability } from '@/e2ee/omemoAvailability'
+import { eraseSealedAccount } from '@/e2ee/TauriKeychainStorageBackend'
 import { registerOmemo, turnOffOmemo } from '@/e2ee/registerOmemo'
 import { platform } from '@/platform'
 import { useAdvancedModeStore } from '@/stores/advancedModeStore'
@@ -64,9 +65,9 @@ export function OmemoSettings() {
     setBusy(true)
     try {
       if (enabled) await turnOffOmemo(client)
-      const { invoke } = await import('@tauri-apps/api/core')
-      if (client.e2ee !== manager || getBareJid(client.getJid() ?? '') !== confirmAccount) throw new Error('Account changed')
-      await invoke('e2ee_store_erase_account', { account: confirmAccount, confirmed: true })
+      await eraseSealedAccount(confirmAccount, () => {
+        if (client.e2ee !== manager || getBareJid(client.getJid() ?? '') !== confirmAccount) throw new Error('Account changed')
+      })
       addToast('success', t(`${key}.erased`))
       setConfirmAccount(null)
     } catch {

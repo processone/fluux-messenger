@@ -26,6 +26,8 @@ export function encryptionSendErrorKey(err: unknown): string | null {
         return 'chat.encryption.sendBlockedKeyLocked'
       case 'own-key-conflict':
         return 'chat.encryption.sendBlockedKeyConflict'
+      case 'omemo-not-ready':
+        return 'chat.encryption.omemoNotReady'
       case 'omemo-no-active-devices':
         return 'chat.encryption.omemoNoActiveDevices'
       case 'omemo-no-trusted-devices':

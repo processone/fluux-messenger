@@ -11,6 +11,7 @@
 import type { StorageAdapter } from './types/storage'
 import type { ProxyAdapter } from './types/proxy'
 import type { PresenceOptions, PrivacyOptions } from './types/client'
+import type { E2EEManager } from './e2ee/E2EEManager'
 import type { FastTokenStorageAdapter } from './fastTokenStorage'
 
 /**
@@ -131,4 +132,6 @@ export interface XMPPClientConfig {
    * ```
    */
   e2eePlugins?: readonly string[]
+  /** Configure account-specific policy before this manager handles traffic. */
+  configureE2EE?: (manager: E2EEManager) => void
 }

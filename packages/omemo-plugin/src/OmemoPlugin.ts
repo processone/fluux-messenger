@@ -169,6 +169,11 @@ export class OmemoPlugin implements E2EEPlugin {
     }
   }
 
+  async getLocalDeviceId(): Promise<number | null> {
+    const stored = await new PluginStorageOmemoStore(this.ctx.storage).loadIdentity()
+    return stored?.deviceId ?? null
+  }
+
   /**
    * Read-only OMEMO identity fingerprint (hex), for the verify dialog's
    * own-fingerprint display. Loads/creates the local account but NEVER
@@ -214,7 +219,13 @@ export class OmemoPlugin implements E2EEPlugin {
       if (this.watched.get(owner) !== watch) return
       ++watch.revision
       const at = Date.now()
-      void this.trust.update(owner, (state) => applyDeviceList(state, ids, at)).catch((err) => {
+      let changed = false
+      void this.trust.update(owner, (state) => {
+        changed = state.ids.length !== ids.length || state.ids.some((id, i) => id !== ids[i])
+        applyDeviceList(state, ids, at)
+      }).then(() => {
+        if (changed && this.watched.get(owner) === watch) this.ctx.reportPeerIdentitiesChanged?.(owner)
+      }).catch((err) => {
         this.ctx.logger.warn('OMEMO: could not save a device list notification', err)
       })
     }) }
@@ -395,17 +406,34 @@ export class OmemoPlugin implements E2EEPlugin {
   }
 
   /** Remove's refusal applies to the fingerprint shown at confirmation, not the current key under that ID. */
-  async refuseOwnFingerprint(fingerprint: string): Promise<void> {
+  async refuseOwnFingerprint(fingerprint: string, legacy?: { deviceId: number; label?: string; inactiveSince?: number }): Promise<void> {
+    await this.setOwnFingerprintDecision(fingerprint, 'untrusted', legacy)
+  }
+
+  async listLegacyOwnIdentities(): Promise<OmemoPeerIdentity[]> {
+    const state = await this.trust.read(canonicalOwner(this.ctx.account.jid))
+    return Object.entries(state.ownLegacyRows ?? {}).map(([fingerprint, row]) => {
+      const trust = surface(state.keys[fingerprint])
+      return { id: fingerprint, fingerprint, ...row, trust, usedForEncryption: false,
+        allowedDecisions: trust === 'untrusted' ? ['tofu'] : ['untrusted'] }
+    })
+  }
+
+  async setOwnFingerprintDecision(fingerprint: string, decision: 'tofu' | 'untrusted', legacy?: {
+    deviceId: number; label?: string; inactiveSince?: number
+  }): Promise<void> {
     const ownFingerprint = await this.getOwnFingerprint()
     if (!ownFingerprint || !/^[a-f0-9]{64}$/.test(fingerprint) || ownFingerprint === fingerprint) {
-      throw new E2EEPluginError('permanent', 'omemo-invalid-own-refusal', 'Refusal requires another device’s fingerprint')
+      throw new E2EEPluginError('permanent', 'omemo-invalid-own-refusal', 'A decision requires another device’s fingerprint')
     }
     const owner = canonicalOwner(this.ctx.account.jid)
     await this.trust.update(owner, (state) => {
-      state.keys[fingerprint] = { decision: 'untrusted', by: 'user' }
       const watch = this.watched.get(owner)
       if (watch) ++watch.revision
-    })
+      if (decision === 'tofu' && state.keys[fingerprint]?.decision !== 'untrusted') return
+      state.keys[fingerprint] = { decision, by: 'user' }
+      if (legacy) (state.ownLegacyRows ??= {})[fingerprint] = legacy
+    }, true)
     this.ctx.reportPeerIdentitiesChanged?.(owner)
   }
 

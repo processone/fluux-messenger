@@ -104,6 +104,7 @@ export class E2EEEncryptionRequiredError extends Error {
 export class E2EEManager {
   private readonly plugins = new Map<string, E2EEPlugin>()
   private readonly pins = new Map<string, PinnedStrategy>()
+  private plaintextGuard?: (peer: BareJID) => Promise<void>
   private strategyPinPolicy: ((target: ConversationTarget, candidates: readonly E2EEPlugin[]) => Promise<PinnedStrategy>) | null = null
   private readonly capabilityCache: CapabilityCache
   // Advanced on every new session: a probe started before it must not
@@ -482,7 +483,13 @@ export class E2EEManager {
       // rather than silently permitting plaintext.
       const established = await this.hasEstablishedTrust(target.peer)
       if (established) throw new E2EEEncryptionRequiredError(target)
+      await this.plaintextGuard?.(target.peer)
     }
+  }
+
+  /** Add an account policy for cases where an unavailable key store cannot answer trust queries. */
+  setPlaintextGuard(guard: (peer: BareJID) => Promise<void>): void {
+    this.plaintextGuard = guard
   }
 
   /**

@@ -803,6 +803,7 @@
             "omemoNoReachableDevices": "Zpráva nebyla odeslána. Žádné zařízení OMEMO ji nyní nemůže přijmout.",
             "omemoDeviceListUnavailable": "Zpráva nebyla odeslána. Seznam zařízení OMEMO se nepodařilo načíst.",
             "omemoDeviceListChanged": "Zpráva nebyla odeslána. Seznam OMEMO nebo důvěra se změnily. Zkuste to znovu.",
+            "omemoNotReady": "Neodesláno. Ochrana OMEMO není připravena. Zkontrolujte nastavení šifrování a zkuste to znovu.",
             "sendBlockedGeneric": "Zpráva nebyla odeslána. Šifrování selhalo.",
             "sendBlockedKeysDistrusted": "Zpráva nebyla odeslána. Nedůvěřujete žádnému klíči tohoto kontaktu. Před odesláním jednomu z nich důvěřujte.",
             "sendBlockedTrustPending": "Zpráva nebyla odeslána. Klíče tohoto kontaktu čekají na vaše rozhodnutí o důvěře ze starší verze nebo z vašich dalších zařízení. Zkuste to za chvíli znovu.",

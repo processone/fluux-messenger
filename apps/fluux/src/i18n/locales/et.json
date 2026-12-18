@@ -799,6 +799,7 @@
             "omemoNoReachableDevices": "Sõnumit ei saadetud. Ükski OMEMO-seade ei saa seda praegu vastu võtta.",
             "omemoDeviceListUnavailable": "Sõnumit ei saadetud. OMEMO-seadmete loendit ei õnnestunud lugeda.",
             "omemoDeviceListChanged": "Sõnumit ei saadetud. OMEMO-loend või usaldus muutus. Proovi uuesti.",
+            "omemoNotReady": "Saatmata. OMEMO kaitse pole valmis. Kontrolli krüptimisseadeid ja proovi uuesti.",
             "sendBlockedGeneric": "Sõnumit ei saadetud. Krüpteerimine ebaõnnestus.",
             "sendBlockedKeysDistrusted": "Sõnumit ei saadetud. Sa ei usalda ühtegi selle kontakti võtit. Usalda enne saatmist üht neist.",
             "sendBlockedTrustPending": "Sõnumit ei saadetud. Selle kontakti võtmed ootavad sinu usaldusotsuseid varasemast versioonist või sinu teistest seadmetest. Proovi hetke pärast uuesti.",

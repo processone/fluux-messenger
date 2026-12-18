@@ -283,6 +283,7 @@ export class XMPPClient {
   private streamManagementMaxSeconds?: number
   private privacyOptions?: PrivacyOptions
   private readonly e2eePlugins?: readonly string[]
+  private readonly configureE2EE?: XMPPClientConfig['configureE2EE']
   private stateSnapshot?: StateSnapshot
   private readonly storageWrites = new AccountStorageWrites()
   private snapshotRefresh?: SnapshotRefresh
@@ -557,6 +558,7 @@ export class XMPPClient {
     // Store privacy options for avatar fetching behavior
     this.privacyOptions = config.privacyOptions
     this.e2eePlugins = config.e2eePlugins
+    this.configureE2EE = config.configureE2EE
 
     // Initialize presence actor with persistence
     // Try to restore from persisted snapshot (sessionStorage if available)
@@ -2054,6 +2056,7 @@ export class XMPPClient {
       logger: e2eeLogger,
       ...(this.e2eePlugins && { expectedPlugins: this.e2eePlugins }),
     })
+    this.configureE2EE?.(this.e2ee)
     // Route plugin-reported security upgrades (e.g. a late-arriving
     // sender key flipping a previously-untrusted message to trusted)
     // onto the SDK event surface so store bindings can patch messages

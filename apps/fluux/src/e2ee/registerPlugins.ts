@@ -10,15 +10,16 @@
  * Called when the account's E2EE manager is ready so plugins see a valid JID.
  */
 
-import { E2EEPluginError } from '@fluux/sdk'
+import { E2EEPluginError, getStorageScopeJid, type E2EEManager } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
 import { platform } from '@/platform'
-import { isOpenpgpEnabled, useEncryptionSettingsStore } from '../stores/encryptionSettingsStore'
-import { useConversationPlaintextOverrideStore } from '../stores/conversationPlaintextOverrideStore'
+import { isOpenpgpEnabled, loadOmemoEnabled, useEncryptionSettingsStore } from '../stores/encryptionSettingsStore'
+import { loadConversationPlaintextOverrides } from '../stores/conversationPlaintextOverrideStore'
 import { classifyBoundaryError, OPENPGP_DESCRIPTOR, SequoiaPgpPlugin } from '@fluux/openpgp-plugin'
 import { createAppDesktopHost } from './appDesktopHost'
 import { setOpenPGPTrustView, type OpenPGPTrustView } from './openpgpTrustView'
 import { OMEMO_ID } from './registerOmemo'
+import { installOmemoProtocolPreference } from './omemoProtocolPreference'
 
 /**
  * Expected plugin IDs are declared before login so messages for a disabled plugin stay pending.
@@ -27,6 +28,31 @@ import { OMEMO_ID } from './registerOmemo'
 export const E2EE_PLUGIN_IDS: readonly string[] = platform().shell === 'desktop'
   ? [OPENPGP_DESCRIPTOR.id, OMEMO_ID]
   : [OPENPGP_DESCRIPTOR.id]
+
+export function configureAccountEncryption(manager: E2EEManager): void {
+  const account = manager.getAccountJid()
+  for (const jid of Object.keys(loadConversationPlaintextOverrides(account))) {
+    manager.setForcedPlaintext({ kind: 'direct', peer: jid }, true)
+  }
+  if (platform().shell !== 'desktop') return
+  installOmemoProtocolPreference(manager, () => getStorageScopeJid() === account)
+  manager.setPlaintextGuard(async (peer) => {
+    const current = getStorageScopeJid() === account
+    const state = useEncryptionSettingsStore.getState()
+    if (!loadOmemoEnabled(account) && !(current && state.omemoEnabled)) return
+    const plugin = manager.getPlugin(OMEMO_ID)
+    if (!current || !state.omemoRegistered || !plugin) {
+      throw new E2EEPluginError('transient', 'omemo-not-ready', 'OMEMO protection is not ready')
+    }
+    // A failed sealed read is not proof the peer has no OMEMO devices or trust.
+    const support = await plugin.probePeer(peer).catch((cause) => {
+      throw new E2EEPluginError('transient', 'omemo-not-ready', 'OMEMO protection could not be checked', cause)
+    })
+    if (support.supported) {
+      throw new E2EEPluginError('transient', 'omemo-not-ready', 'OMEMO protection changed before the send')
+    }
+  })
+}
 
 const pendingRegistrations = new WeakMap<NonNullable<XMPPClient['e2ee']>, Promise<void>>()
 
@@ -108,12 +134,6 @@ async function registerPluginsOnManager(
     // Signal React that the plugin is ready so probe effects re-run reliably.
     useEncryptionSettingsStore.getState().notifyPluginRegistered()
 
-    // Re-apply per-conversation plaintext overrides from the persistent store.
-    // The E2EEManager is rebuilt on each login so in-memory state is lost.
-    const { plaintextJids } = useConversationPlaintextOverrideStore.getState()
-    for (const jid of Object.keys(plaintextJids)) {
-      manager.setForcedPlaintext({ kind: 'direct', peer: jid }, true)
-    }
     phase = 'complete'
     progress('ready')
   } catch (err) {

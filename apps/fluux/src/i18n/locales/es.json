@@ -801,6 +801,7 @@
             "omemoNoReachableDevices": "Mensaje no enviado. Ningún dispositivo OMEMO puede recibirlo ahora.",
             "omemoDeviceListUnavailable": "Mensaje no enviado. No se pudo leer la lista de dispositivos OMEMO.",
             "omemoDeviceListChanged": "Mensaje no enviado. Cambió la lista OMEMO o la confianza. Inténtalo de nuevo.",
+            "omemoNotReady": "No se ha enviado. La protección OMEMO no está lista. Revisa la configuración de cifrado e inténtalo de nuevo.",
             "sendBlockedGeneric": "Mensaje no enviado. El cifrado ha fallado.",
             "sendBlockedKeysDistrusted": "Mensaje no enviado. No confías en ninguna clave de este contacto. Confía en una de ellas antes de enviar.",
             "sendBlockedTrustPending": "Mensaje no enviado. Las claves de este contacto esperan tus decisiones de confianza de una versión anterior o de tus otros dispositivos. Vuelve a intentarlo en un momento.",

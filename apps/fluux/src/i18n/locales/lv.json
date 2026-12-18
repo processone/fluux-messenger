@@ -800,6 +800,7 @@
             "omemoNoReachableDevices": "Ziņa nav nosūtīta. Neviena OMEMO ierīce to pašlaik nevar saņemt.",
             "omemoDeviceListUnavailable": "Ziņa nav nosūtīta. Neizdevās nolasīt OMEMO ierīču sarakstu.",
             "omemoDeviceListChanged": "Ziņa nav nosūtīta. OMEMO saraksts vai uzticamība mainījās. Mēģiniet vēlreiz.",
+            "omemoNotReady": "Nav nosūtīts. OMEMO aizsardzība nav gatava. Pārbaudiet šifrēšanas iestatījumus un mēģiniet vēlreiz.",
             "sendBlockedGeneric": "Ziņojums nav nosūtīts. Šifrēšana neizdevās.",
             "sendBlockedKeysDistrusted": "Ziņojums nav nosūtīts. Jūs neuzticaties nevienai šī kontakta atslēgai. Pirms sūtīšanas uzticieties vienai no tām.",
             "sendBlockedTrustPending": "Ziņojums nav nosūtīts. Šī kontakta atslēgas gaida jūsu uzticēšanās lēmumus no iepriekšējās versijas vai no jūsu citām ierīcēm. Mēģiniet vēlreiz pēc brīža.",

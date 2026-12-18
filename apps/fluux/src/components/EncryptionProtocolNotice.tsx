@@ -1,10 +1,12 @@
+import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { X } from 'lucide-react'
-import { dismissProtocolSwitch, OMEMO_ID, useProtocolSwitch } from '@/e2ee/omemoProtocolPreference'
+import { dismissProtocolSwitch, OMEMO_ID, recordProtocolSelection, useProtocolSwitch } from '@/e2ee/omemoProtocolPreference'
 
 export function EncryptionProtocolNotice({ account, peer, protocol }: { account: string; peer: string; protocol: string }) {
   const { t } = useTranslation()
   const selection = useProtocolSwitch(account, peer)
+  useEffect(() => { recordProtocolSelection(account, peer, protocol) }, [account, peer, protocol])
   if (!selection?.previous || selection.current !== protocol) return null
   const name = (id: string) => id === OMEMO_ID ? 'OMEMO 2' : 'OpenPGP'
   return (

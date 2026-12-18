@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next'
 import {
   useXMPP,
   encryptFile,
+  E2EEPluginError,
+  getStorageScopeJid,
   type FileAttachment,
   type FileEncryption,
   type ThumbnailInfo,
@@ -22,6 +24,8 @@ import {
   getEffectiveMimeType,
   type ThumbnailResult,
 } from '@/utils/thumbnail'
+import { encryptionSendErrorKey } from '@/e2ee/encryptionSendError'
+import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { platform } from '@/platform'
 import { uploadFileTauri } from '@/utils/tauriUpload'
 import {
@@ -48,6 +52,7 @@ type RequestSlot = (filename: string, size: number, contentType: string) => Prom
 
 export interface FileUploadOptions {
   encrypt?: boolean
+  directRecipient?: string
   suggestedRetentionSeconds?: number
   /** Covers the main file and thumbnail; undefined means at least one duration is unknown. */
   onRetentionApplied?: (seconds: number | undefined) => void
@@ -87,6 +92,7 @@ async function uploadBlobViaSlot(
   requestSlot: RequestSlot,
   onProgress: (percent: number) => void,
   signal: AbortSignal,
+  beforeTransfer?: () => Promise<void>,
 ): Promise<SlotUploadOutcome> {
   const uploadFilename = encrypt ? `${crypto.randomUUID()}.bin` : filename
   const uploadMimeType = encrypt ? 'application/octet-stream' : mimeType
@@ -94,13 +100,19 @@ async function uploadBlobViaSlot(
 
   // Reading the file's preview can outlast a Cancel, and a slot request tells the server about the file.
   throwIfCancelled(signal)
+  await beforeTransfer?.()
+  throwIfCancelled(signal)
   const slot = await requestSlot(uploadFilename, uploadSize, uploadMimeType)
   // A slot that arrives after Cancel must not start a transfer.
   throwIfCancelled(signal)
 
   if (platform().nativeUploads) {
+    await beforeTransfer?.()
+    const bytes = await blob.arrayBuffer()
+    await beforeTransfer?.()
+    throwIfCancelled(signal)
     const encryption = await uploadFileTauri({
-      bytes: await blob.arrayBuffer(),
+      bytes,
       putUrl: slot.putUrl,
       contentType: uploadMimeType,
       headers: slot.headers,
@@ -120,6 +132,8 @@ async function uploadBlobViaSlot(
     encryption = { cipher: 'aes-256-gcm', key: enc.key, iv: enc.iv }
     uploadBlob = new Blob([enc.ciphertext as BlobPart], { type: uploadMimeType })
   }
+  await beforeTransfer?.()
+  throwIfCancelled(signal)
   await uploadWithXHR(
     slot.putUrl,
     new File([uploadBlob], uploadFilename, { type: uploadMimeType }),
@@ -184,7 +198,6 @@ export function useFileUpload() {
    * optional encryption metadata, or null on failure.
    */
   const uploadFile = useCallback(async (file: File, options?: FileUploadOptions): Promise<FileAttachment | null> => {
-    const shouldEncrypt = options?.encrypt === true
     const requestSlot: RequestSlot = options?.suggestedRetentionSeconds === undefined ? requestUploadSlot
       : (filename, size, contentType) => client.server.requestUploadSlot(filename, size, contentType, { suggestedRetentionSeconds: options.suggestedRetentionSeconds })
     if (!httpUploadService) {
@@ -204,9 +217,35 @@ export function useFileUpload() {
     const { signal } = controller
     running.current.add(controller)
 
+    const manager = client.e2ee
+    const direct = options?.directRecipient && platform().shell === 'desktop'
+      ? { kind: 'direct' as const, peer: options.directRecipient } : null
+    const account = direct ? getStorageScopeJid() : null
+    const checkAccount = () => {
+      if (client.e2ee !== manager || getStorageScopeJid() !== account || (manager && manager.getAccountJid() !== account)) {
+        throw new E2EEPluginError('transient', 'omemo-not-ready', 'The upload account changed')
+      }
+    }
+    const readProtection = async (target: NonNullable<typeof direct>) => {
+      checkAccount()
+      if (!manager) throw new E2EEPluginError('transient', 'omemo-not-ready', 'OMEMO protection is not ready')
+      const selected = await manager.selectStrategy(target)
+      if (!selected) await manager.assertPlaintextPermitted(target)
+      checkAccount()
+      return selected !== null
+    }
+
     const transfer = async () => {
-      // Generate thumbnail for images and videos (non-blocking, can fail silently)
-      // Also extract original dimensions for XEP-0446 file metadata
+      const liveProtection = !!direct && useEncryptionSettingsStore.getState().omemoEnabled && await readProtection(direct)
+      const shouldEncrypt = options?.encrypt === true || liveProtection
+      // Slot negotiation and preparing file bytes both yield. If protection changes
+      // before a PUT, discard a clear upload rather than releasing its bytes.
+      const beforeTransfer = direct ? async () => {
+        checkAccount()
+        if (!shouldEncrypt && useEncryptionSettingsStore.getState().omemoEnabled && await readProtection(direct)) {
+          throw new E2EEPluginError('transient', 'omemo-not-ready', 'Upload protection changed')
+        }
+      } : undefined
       let thumbnailResult: ThumbnailResult | null = null
       let duration: number | undefined
       let width: number | undefined
@@ -268,6 +307,7 @@ export function useFileUpload() {
         requestSlot,
         (progress) => progressReporter.setMain(progress),
         signal,
+        beforeTransfer,
       )
 
       // Upload thumbnail if generated. Encrypted attachments get an
@@ -285,6 +325,7 @@ export function useFileUpload() {
           requestSlot,
           (progress) => progressReporter.setThumbnail(progress),
           signal,
+          beforeTransfer,
         )
 
         appliedRetentionSeconds = appliedRetentionSeconds !== undefined && thumb.appliedRetentionSeconds !== undefined
@@ -315,7 +356,7 @@ export function useFileUpload() {
       // `url` is always the plain HTTPS URL of the (cipher)text on the
       // upload server. Encryption params ride in `encryption`. Chat.ts
       // converts this to an `aesgcm://` URI only at stanza-assembly time,
-      // where the URI goes inside the OpenPGP `<payload/>`. Keeping the
+      // where the URI goes inside the encrypted payload. Keeping the
       // local form separate means UI code can fetch the URL directly and
       // renderers reason about encryption as an explicit field.
       return {
@@ -330,7 +371,8 @@ export function useFileUpload() {
         ...(main.encryption && { encryption: main.encryption }),
       }
     } catch (err) {
-      let message: string | null = err instanceof Error ? err.message : t('upload.failed')
+      const encryptionError = encryptionSendErrorKey(err)
+      let message: string | null = encryptionError ? t(encryptionError) : err instanceof Error ? err.message : t('upload.failed')
       if (err instanceof UploadTimeoutError) message = t('upload.timedOut')
       if (err instanceof UploadCancelledError) message = null
       setState({ isUploading: false, progress: 0, error: message })

@@ -803,6 +803,7 @@
             "omemoNoReachableDevices": "Nie wysłano wiadomości. Żadne urządzenie OMEMO nie może jej teraz odebrać.",
             "omemoDeviceListUnavailable": "Nie wysłano wiadomości. Nie udało się odczytać listy urządzeń OMEMO.",
             "omemoDeviceListChanged": "Nie wysłano wiadomości. Lista OMEMO lub zaufanie się zmieniły. Spróbuj ponownie.",
+            "omemoNotReady": "Nie wysłano. Ochrona OMEMO nie jest gotowa. Sprawdź ustawienia szyfrowania i spróbuj ponownie.",
             "sendBlockedGeneric": "Wiadomość nie została wysłana. Szyfrowanie nie powiodło się.",
             "sendBlockedKeysDistrusted": "Wiadomość nie została wysłana. Nie ufasz żadnemu kluczowi tego kontaktu. Zaufaj jednemu z nich przed wysłaniem.",
             "sendBlockedTrustPending": "Wiadomość nie została wysłana. Klucze tego kontaktu czekają na Twoje decyzje dotyczące zaufania z wcześniejszej wersji lub z Twoich innych urządzeń. Spróbuj ponownie za chwilę.",

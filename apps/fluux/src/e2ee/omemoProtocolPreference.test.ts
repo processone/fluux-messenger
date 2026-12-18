@@ -1,12 +1,11 @@
 import { afterEach, expect, it } from 'vitest'
-import { E2EEManager, InMemoryStorageBackend, type PeerIdentity, type TrustState } from '@fluux/sdk'
+import { E2EEManager, InMemoryStorageBackend, type PeerIdentity } from '@fluux/sdk'
 import { DummyPlaintextPlugin } from '../../../../packages/fluux-sdk/src/core/e2ee/DummyPlaintextPlugin'
 import { createMockPluginContext } from '../../../../packages/omemo-plugin/src/testing/MockPluginContext'
-import { dismissProtocolSwitch, installOmemoProtocolPreference, OMEMO_ID } from './omemoProtocolPreference'
+import { dismissProtocolSwitch, installOmemoProtocolPreference, OMEMO_ID, recordProtocolSelection } from './omemoProtocolPreference'
 
 class AvailableMethod extends DummyPlaintextPlugin {
   declare readonly descriptor: DummyPlaintextPlugin['descriptor']
-  trust: TrustState = 'tofu'
   devices: PeerIdentity[] = []
 
   constructor(id: string, securityLevel: number) {
@@ -14,7 +13,6 @@ class AvailableMethod extends DummyPlaintextPlugin {
     this.descriptor = { ...this.descriptor, id, securityLevel }
   }
 
-  override async getPeerTrust() { return this.trust }
   async listPeerIdentities() { return this.devices }
 }
 
@@ -28,21 +26,31 @@ it('pins OMEMO over an unverified OpenPGP key, but keeps verified OpenPGP until 
   const manager = new E2EEManager({ xmpp: ctx.xmpp, account: ctx.account, storage: new InMemoryStorageBackend() })
   const pgp = new AvailableMethod('openpgp', 100)
   const omemo = new AvailableMethod(OMEMO_ID, 80)
-  await manager.register(pgp)
-  await manager.register(omemo)
-  installOmemoProtocolPreference(manager, () => true)
-  expect(await manager.selectStrategy(target)).toBe(omemo)
-  pgp.trust = 'verified'
-  expect(await manager.selectStrategy(target)).toBe(pgp)
-  omemo.trust = 'untrusted'
-  omemo.devices = [
-    { id: '832', fingerprint: 'cd'.repeat(32), trust: 'untrusted', usedForEncryption: false, allowedDecisions: ['tofu'] },
-    { id: '1099', fingerprint: '1a'.repeat(32), trust: 'verified', usedForEncryption: true, allowedDecisions: ['untrusted'] },
-  ]
-  expect(await manager.selectStrategy(target)).toBe(omemo)
   const key = `fluux:encryption-method:${JSON.stringify([account, target.peer])}`
+  installOmemoProtocolPreference(manager, () => true)
+  await manager.register(pgp)
+  const baseline = await manager.selectStrategy(target)
+  expect(baseline).toBe(pgp)
+  expect(localStorage.getItem(key)).toBeNull()
+  recordProtocolSelection(account, target.peer, baseline!.descriptor.id)
+  await manager.register(omemo)
+  expect(await manager.selectStrategy(target)).toBe(omemo)
+  expect(JSON.parse(localStorage.getItem(key) ?? 'null')).toEqual({ current: 'openpgp' })
+  pgp.devices = [
+    { id: 'existing', fingerprint: 'cd'.repeat(32), trust: 'verified', usedForEncryption: true, allowedDecisions: ['untrusted'] },
+    { id: 'new', fingerprint: '1c'.repeat(32), trust: 'unknown', usedForEncryption: false, allowedDecisions: ['tofu'] },
+  ]
+  expect(await manager.selectStrategy(target)).toBe(pgp)
+  const verified = { id: '1099', fingerprint: '1a'.repeat(32), trust: 'verified', usedForEncryption: true, allowedDecisions: ['untrusted'] } as const
+  omemo.devices = [{ ...verified, allowedDecisions: ['untrusted'] }]
+  const chosen = await manager.selectStrategy(target)
+  expect(chosen).toBe(omemo)
+  recordProtocolSelection(account, target.peer, chosen!.descriptor.id)
   expect(JSON.parse(localStorage.getItem(key) ?? 'null')).toEqual({ current: 'omemo:2', previous: 'openpgp' })
   dismissProtocolSwitch(account, target.peer)
-  expect(await manager.selectStrategy(target)).toBe(omemo)
+  recordProtocolSelection(account, target.peer, chosen!.descriptor.id)
+  expect(JSON.parse(localStorage.getItem(key) ?? 'null')).toEqual({ current: 'omemo:2' })
+  omemo.devices = [{ ...verified, usedForEncryption: false, allowedDecisions: ['untrusted'] }]
+  expect(await manager.selectStrategy(target)).toBe(pgp)
   expect(JSON.parse(localStorage.getItem(key) ?? 'null')).toEqual({ current: 'omemo:2' })
 })

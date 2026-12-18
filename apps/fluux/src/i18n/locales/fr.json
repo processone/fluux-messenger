@@ -826,6 +826,7 @@
             "omemoNoReachableDevices": "Message non envoyé. Aucun appareil OMEMO ne peut le recevoir actuellement.",
             "omemoDeviceListUnavailable": "Message non envoyé. Impossible de lire la liste des appareils OMEMO.",
             "omemoDeviceListChanged": "Message non envoyé. La liste OMEMO ou la confiance a changé. Réessayez.",
+            "omemoNotReady": "Envoi bloqué. La protection OMEMO n’est pas prête. Vérifiez les réglages de chiffrement, puis réessayez.",
             "sendBlockedGeneric": "Message non envoyé. Le chiffrement a échoué.",
             "sendBlockedKeysDistrusted": "Message non envoyé. Vous ne faites confiance à aucune clé de ce contact. Faites confiance à l'une d'elles avant d'envoyer.",
             "sendBlockedTrustPending": "Message non envoyé. Les clés de ce contact attendent vos décisions de confiance d'une version précédente ou de vos autres appareils. Réessayez dans un instant.",

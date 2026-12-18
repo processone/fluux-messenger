@@ -823,6 +823,7 @@
             "omemoNoReachableDevices": "메시지를 보내지 못했습니다. 지금 받을 수 있는 OMEMO 기기가 없습니다.",
             "omemoDeviceListUnavailable": "메시지를 보내지 못했습니다. OMEMO 기기 목록을 읽을 수 없습니다.",
             "omemoDeviceListChanged": "메시지를 보내지 못했습니다. OMEMO 목록이나 신뢰 상태가 바뀌었습니다. 다시 시도하세요.",
+            "omemoNotReady": "보내지 못했습니다. OMEMO 보호가 준비되지 않았습니다. 암호화 설정을 확인한 후 다시 시도하세요.",
             "sendBlockedGeneric": "메시지가 전송되지 않았습니다. 암호화 실패.",
             "sendBlockedKeysDistrusted": "메시지가 전송되지 않았습니다. 이 연락처의 키를 하나도 신뢰하지 않습니다. 전송하기 전에 키 하나를 신뢰하세요.",
             "sendBlockedTrustPending": "메시지가 전송되지 않았습니다. 이 연락처의 키는 이전 버전이나 다른 기기의 신뢰 결정을 기다리고 있습니다. 잠시 후 다시 시도하세요.",

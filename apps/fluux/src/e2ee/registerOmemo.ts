@@ -4,7 +4,7 @@ import type { OmemoPlugin } from '@fluux/omemo-plugin'
 import { platform } from '@/platform'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { getOmemoAvailability } from './omemoAvailability'
-import { installOmemoProtocolPreference, OMEMO_ID } from './omemoProtocolPreference'
+import { OMEMO_ID } from './omemoProtocolPreference'
 
 export { OMEMO_ID } from './omemoProtocolPreference'
 
@@ -38,7 +38,6 @@ async function getOrRegisterOmemo(client: XMPPClient, manager: Manager, checkAcc
   // The native namespace accepts lowercase ASCII names; the SDK ID also versions the plugin’s record prefix.
   client.setE2EEStorageBackend(new TauriKeychainStorageBackend(manager.getAccountJid(), 'omemo'), OMEMO_ID)
   const plugin = new OmemoPlugin()
-  installOmemoProtocolPreference(manager, () => belongsToSession(client, manager))
   await manager.register(plugin)
   return plugin
 }

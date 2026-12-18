@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Lock, LockOpen, Loader2 } from 'lucide-react'
 import { useWebKeyLocked } from '@/hooks/useWebKeyLocked'
 import { useWebUnlockDialogStore } from '@/stores/webUnlockDialogStore'
-import { anyEncryptionEnabled, useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import { encryptionEnabledForMessage, useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { OMEMO_ID } from '@/e2ee/registerOmemo'
 import { useRouteSync } from '@/hooks/useRouteSync'
 import { Tooltip } from '@/components/Tooltip'
@@ -29,7 +29,7 @@ export interface EncryptedPlaceholderProps {
  * is set — meaning the SDK received an E2EE-claimed stanza but could not
  * decrypt it. Three visual states:
  *
- * - **OpenPGP disabled** (toggle off in Settings): a click routes to
+ * - **Message method disabled** (toggle off in Settings): a click routes to
  *   `/settings/encryption` so the user can re-enable explicitly.
  *   We intentionally don't offer the unlock dialog here — turning the
  *   toggle on republishes the key and flips the send policy, which the
@@ -52,8 +52,7 @@ export const EncryptedPlaceholder = memo(function EncryptedPlaceholder(
   const omemo = props.protocolId === OMEMO_ID
   const webKeyLocked = useWebKeyLocked()
   const locked = !omemo && webKeyLocked
-  const enabled = useEncryptionSettingsStore((state) => omemo ? state.omemoEnabled
-    : props.protocolId === 'openpgp' ? state.openpgpEnabled : anyEncryptionEnabled(state))
+  const enabled = useEncryptionSettingsStore((state) => encryptionEnabledForMessage(state, props.protocolId))
   const registered = useEncryptionSettingsStore((state) => omemo ? state.omemoRegistered
     : state.pluginRegisteredAt > 0 || (!props.protocolId && state.omemoRegistered))
   const registrationError = useEncryptionSettingsStore((s) => omemo ? s.omemoRegistrationError : s.registrationError)

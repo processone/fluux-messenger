@@ -797,6 +797,7 @@
             "omemoNoReachableDevices": "Viestiä ei lähetetty. Yksikään OMEMO-laite ei voi vastaanottaa sitä nyt.",
             "omemoDeviceListUnavailable": "Viestiä ei lähetetty. OMEMO-laiteluetteloa ei voitu lukea.",
             "omemoDeviceListChanged": "Viestiä ei lähetetty. OMEMO-luettelo tai luottamus muuttui. Yritä uudelleen.",
+            "omemoNotReady": "Ei lähetetty. OMEMO-suojaus ei ole valmis. Tarkista salausasetukset ja yritä uudelleen.",
             "sendBlockedGeneric": "Viestiä ei lähetetty. Salaus epäonnistui.",
             "sendBlockedKeysDistrusted": "Viestiä ei lähetetty. Et luota yhteenkään tämän yhteyshenkilön avaimeen. Luota johonkin niistä ennen lähettämistä.",
             "sendBlockedTrustPending": "Viestiä ei lähetetty. Tämän yhteyshenkilön avaimet odottavat luottamuspäätöksiäsi aiemmasta versiosta tai muilta laitteiltasi. Yritä hetken kuluttua uudelleen.",

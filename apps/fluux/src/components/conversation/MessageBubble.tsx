@@ -907,7 +907,7 @@ export const MessageBubble = memo(function MessageBubble({
           {/* Encryption placeholders take precedence over body text so the
               sender's plaintext fallback never reaches the UI. encryptedPayload:
               an E2EE stanza we couldn't decrypt. unsupportedEncryption: a
-              protocol no registered plugin handles (e.g. OMEMO). */}
+              protocol this installation cannot handle (for example, legacy OMEMO). */}
           {message.encryptedPayload ? (
             <EncryptedPlaceholder reason={message.securityContext?.failureReason} protocolId={message.securityContext?.protocolId} />
           ) : message.unsupportedEncryption ? (

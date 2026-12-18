@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
+import { E2EEPluginError } from '@fluux/sdk'
 import { setPlatformForTesting } from '@/platform'
 import { nativeShareInbox } from '@/utils/shareInbox'
 import { sharedPhoto } from '@/utils/nativePhoto'
@@ -8,7 +9,8 @@ import { ShareInbox } from './ShareInbox'
 import type { ShareInbox as InboxAPI } from '@/utils/shareInbox'
 
 const mocks = vi.hoisted(() => ({ send: vi.fn(), upload: vi.fn(), cancelUpload: vi.fn(), toChat: vi.fn(), toRoom: vi.fn(), account: 'me@example.com', rosterLoaded: true, encryption: { kind: 'disabled' } as Record<string, unknown> }))
-vi.mock('@fluux/sdk', () => ({
+vi.mock('@fluux/sdk', async (original) => ({
+  ...await original<typeof import('@fluux/sdk')>(),
   getStorageScopeJid: () => mocks.account,
   useConnectionStatus: () => ({ jid: mocks.account, isConnected: true }),
   useChatActions: () => ({ sendMessage: mocks.send }),
@@ -244,15 +246,15 @@ describe('imported shares', () => {
       expect(api.file).not.toHaveBeenCalled()
     } finally { restore() }
   })
-  it('retains a failed send and offers a retry', async () => {
-    mocks.send.mockRejectedValueOnce(new Error('offline'))
+  it('explains unavailable OMEMO protection and retains the share for retry (FLM-1201 part 3)', async () => {
+    mocks.send.mockRejectedValueOnce(new E2EEPluginError('transient', 'omemo-not-ready', 'OMEMO is not ready'))
     const api = inbox()
     render(<ShareInbox api={api} />)
     fireEvent.click(await screen.findByText('Friend'))
     const send = await screen.findByRole('button', { name: 'Send https://fluux.io' })
     await waitFor(() => expect(send).toBeEnabled())
     fireEvent.click(send)
-    await screen.findByRole('alert')
+    expect(await screen.findByRole('alert')).toHaveTextContent('chat.encryption.omemoNotReady')
     expect(api.remove).not.toHaveBeenCalled()
     await waitFor(() => expect(send).toBeEnabled())
     fireEvent.click(send)

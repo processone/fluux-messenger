@@ -5,6 +5,7 @@ import { E2EEManager, InMemoryStorageBackend, createPluginStorage, parsePayloadE
 import { xml } from '@xmpp/client'
 import { MemoryStore, OmemoAccount } from '@fluux/omemo'
 import { OmemoPlugin } from './OmemoPlugin'
+import { DeviceTrustStore } from './deviceTrust'
 import { PluginStorageOmemoStore } from './store'
 import { bundleFromXml, fetchBundle, publishBundle } from './pep'
 import { buildEncrypted, parseEncrypted } from './encryptedElement'
@@ -94,6 +95,42 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     const reopened = await alice.restart()
     expect(await reopened.ensureIdentity()).toEqual(first)
     expect((await alice.ctx.xmpp.queryPEP(aliceJid, NS_BUNDLES)).map(({ id }) => id)).toEqual([String(phone), ownId])
+  })
+
+  it('keeps an unlisted legacy own-device refusal reversible through reload (FLM-1229)', async () => {
+    const alice = await ready(aliceJid)
+    await alice.plugin.ensureIdentity()
+    const fp = fixture.fingerprints[String(phone)]
+    const inactiveSince = Date.parse('2026-12-01T10:00:00Z')
+    await alice.plugin.refuseOwnFingerprint(fp, { deviceId: phone, label: 'Old phone', inactiveSince })
+    const reopened = await alice.restart()
+    expect(await reopened.listLegacyOwnIdentities()).toEqual([expect.objectContaining({
+      deviceId: phone, fingerprint: fp, trust: 'untrusted', inactiveSince, allowedDecisions: ['tofu'],
+    })])
+    await reopened.setOwnFingerprintDecision(fp, 'tofu', { deviceId: phone, label: 'Old phone', inactiveSince })
+    expect(await reopened.listLegacyOwnIdentities()).toEqual([expect.objectContaining({
+      deviceId: phone, fingerprint: fp, trust: 'tofu', inactiveSince, allowedDecisions: ['untrusted'],
+    })])
+  })
+
+  it('notifies the conversation only after a departure is committed (FLM-1201 part 3)', async () => {
+    const alice = await ready(aliceJid)
+    const publisher = referencePublisher(alice.net)
+    await publisher.bundle(laptop)
+    await publisher.list([laptop])
+    await alice.plugin.listPeerIdentities(bobJid)
+    const trust = new DeviceTrustStore(createPluginStorage(alice.storage, 'e2ee/omemo:2'))
+    const notified = vi.fn()
+    const stop = alice.manager.onConversationSecurityChanged((peer) => {
+      if (peer === bobJid) notified(trust.read(bobJid))
+    })
+    try {
+      await publisher.list([])
+      await vi.waitFor(() => expect(notified).toHaveBeenCalledOnce())
+      await expect(notified.mock.calls[0][0]).resolves.toMatchObject({ ids: [], devices: {
+        [laptop]: { inactiveSince: expect.any(Number) },
+      } })
+    } finally { stop() }
   })
 
   it('refuses the shown own-device fingerprint without deciding about a replacement', async () => {

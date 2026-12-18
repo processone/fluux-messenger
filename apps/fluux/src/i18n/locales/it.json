@@ -802,6 +802,7 @@
             "omemoNoReachableDevices": "Messaggio non inviato. Nessun dispositivo OMEMO può riceverlo ora.",
             "omemoDeviceListUnavailable": "Messaggio non inviato. Impossibile leggere l’elenco dei dispositivi OMEMO.",
             "omemoDeviceListChanged": "Messaggio non inviato. L’elenco OMEMO o la fiducia sono cambiati. Riprova.",
+            "omemoNotReady": "Invio non riuscito. La protezione OMEMO non è pronta. Controlla le impostazioni di cifratura e riprova.",
             "sendBlockedGeneric": "Messaggio non inviato. Cifratura non riuscita.",
             "sendBlockedKeysDistrusted": "Messaggio non inviato. Non ti fidi di nessuna chiave di questo contatto. Fidati di una di esse prima di inviare.",
             "sendBlockedTrustPending": "Messaggio non inviato. Le chiavi di questo contatto attendono le tue decisioni di fiducia di una versione precedente o degli altri tuoi dispositivi. Riprova tra un momento.",

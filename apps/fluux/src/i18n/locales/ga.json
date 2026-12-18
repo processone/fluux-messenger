@@ -803,6 +803,7 @@
             "omemoNoReachableDevices": "Níor seoladh an teachtaireacht. Ní féidir le gléas OMEMO ar bith í a fháil anois.",
             "omemoDeviceListUnavailable": "Níor seoladh an teachtaireacht. Níorbh fhéidir liosta na ngléasanna OMEMO a léamh.",
             "omemoDeviceListChanged": "Níor seoladh an teachtaireacht. D’athraigh liosta OMEMO nó an iontaoibh. Bain triail eile as.",
+            "omemoNotReady": "Níor seoladh é. Níl cosaint OMEMO réidh. Seiceáil na socruithe criptithe agus bain triail eile as.",
             "sendBlockedGeneric": "Níor seoladh an teachtaireacht. Theip ar an gcriptiú.",
             "sendBlockedKeysDistrusted": "Níor seoladh an teachtaireacht. Níl iontaoibh agat as aon cheann d'eochracha an teagmhálaí seo. Bíodh iontaoibh agat as ceann acu sula seolann tú.",
             "sendBlockedTrustPending": "Níor seoladh an teachtaireacht. Tá eochracha an teagmhálaí seo ag fanacht ar do chinntí muiníne ó leagan níos luaithe nó ó do ghléasanna eile. Bain triail eile as i gceann tamaillín.",

@@ -799,6 +799,7 @@
             "omemoNoReachableDevices": "Poruka nije poslana. Nijedan OMEMO uređaj trenutačno je ne može primiti.",
             "omemoDeviceListUnavailable": "Poruka nije poslana. Nije moguće pročitati popis OMEMO uređaja.",
             "omemoDeviceListChanged": "Poruka nije poslana. Popis ili povjerenje se promijenilo. Pokušajte ponovno.",
+            "omemoNotReady": "Nije poslano. Zaštita OMEMO nije spremna. Provjerite postavke šifriranja i pokušajte ponovno.",
             "sendBlockedGeneric": "Poruka nije poslana. Šifriranje nije uspjelo.",
             "sendBlockedKeysDistrusted": "Poruka nije poslana. Ne vjerujete nijednom ključu ovog kontakta. Prije slanja vjerujte jednom od njih.",
             "sendBlockedTrustPending": "Poruka nije poslana. Ključevi ovog kontakta čekaju vaše odluke o povjerenju iz starije verzije ili s vaših drugih uređaja. Pokušajte ponovno za trenutak.",

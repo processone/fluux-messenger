@@ -805,6 +805,7 @@
             "omemoNoReachableDevices": "Il-messaġġ ma ntbagħatx. Bħalissa l-ebda apparat OMEMO ma jista’ jirċevih.",
             "omemoDeviceListUnavailable": "Il-messaġġ ma ntbagħatx. Il-lista tal-apparati OMEMO ma setgħetx tinqara.",
             "omemoDeviceListChanged": "Il-messaġġ ma ntbagħatx. Il-lista OMEMO jew il-fiduċja nbidlet. Erġa’ pprova.",
+            "omemoNotReady": "Ma ntbagħatx. Il-protezzjoni OMEMO għadha mhix lesta. Iċċekkja s-settings tal-kriptaġġ u erġa’ pprova.",
             "sendBlockedGeneric": "Il-messaġġ ma ntbagħatx. L-encryption falla.",
             "sendBlockedKeysDistrusted": "Il-messaġġ ma ntbagħatx. Ma tafda l-ebda ċavetta ta' dan il-kuntatt. Afda waħda minnhom qabel ma tibgħat.",
             "sendBlockedTrustPending": "Il-messaġġ ma ntbagħatx. Iċ-ċwievet ta' dan il-kuntatt qed jistennew id-deċiżjonijiet ta' fiduċja tiegħek minn verżjoni preċedenti jew mill-apparati l-oħra tiegħek. Erġa' pprova ftit wara.",
