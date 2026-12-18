@@ -37,7 +37,7 @@ import {
   Bookmark,
   CircleArrowUp,
 } from 'lucide-react'
-import { performLogout } from '@/utils/performLogout'
+import { PartialLogoutCleanupError, performLogout } from '@/utils/performLogout'
 
 // Import extracted sidebar components
 import {
@@ -485,7 +485,9 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
                   return
                 }
                 console.warn('[Fluux] Logout could not confirm local data erasure:', error)
-                useToastStore.getState().addToast('error', `${t('menu.cleanLocalData')}: ${t('contacts.error')}`)
+                useToastStore.getState().addToast('error', error instanceof PartialLogoutCleanupError
+                  ? t('menu.partialLogoutCleanup', { defaultValue: 'Cached messages were cleared, but the local search index was not. Retry signing out with Clear local data.' })
+                  : `${t('menu.cleanLocalData')}: ${t('contacts.error')}`)
               })
             }
           />

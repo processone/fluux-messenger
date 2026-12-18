@@ -505,7 +505,7 @@ function App() {
   // reset left status/jid/error unchanged (it already does after disconnect()).
   // The status transition emitted by disconnect() is the reliable re-render trigger.
   // A terminal socket error can reach this route before logout calls disconnect.
-  // Login mounts a desktop reload effect, so it must wait for the local disk writes.
+  // Login mounts a desktop reload effect, so it must wait for the logout handoff.
   if (!startupPending && !preparingLogout && (status === 'disconnected' || status === 'error' || (status !== 'online' && !hasSession))) {
     return (
       <>

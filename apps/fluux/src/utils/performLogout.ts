@@ -22,6 +22,12 @@ export interface PerformLogoutDeps {
   shouldCleanLocalData: boolean
 }
 
+export class PartialLogoutCleanupError extends Error {
+  constructor(cause: unknown) {
+    super('The local message cache was cleared, but search erasure could neither be saved nor applied', { cause })
+  }
+}
+
 /**
  * Single, idempotent logout operation.
  *
@@ -48,41 +54,43 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
   }
   // Navigation links still waiting for this account must not replay for the next one.
   clearQueuedDeepLinks()
-  // Confirm the cache wipe and save the search purge before disconnect can
-  // reload the page. A blocked search database does not hold this handoff.
-  if (shouldCleanLocalData) {
-    logoutPreparation.setState(true, true)
-    try {
-      await prepareSearchLogout(scope, () => {
-        if (!logoutStillCurrent() || getStorageScopeJid() !== scope) return
-        const chat = chatStore.getState()
-        const rooms = roomStore.getState()
-        for (const id of chat.conversationCoverage.keys()) chat.clearConversationCoverage(id)
-        for (const id of rooms.roomCoverage.keys()) rooms.clearRoomCoverage(id)
-      })
-    } catch (error) {
-      // A terminal drop has already ended the connection. Do not reopen it
-      // through the keychain when releasing the deferred login screen.
-      const { status } = connectionStore.getState()
-      if (logoutStillCurrent() && status !== 'error' && status !== 'disconnected') markConnectActive()
-      throw error
-    } finally {
-      logoutPreparation.setState(false, true)
+  let disconnecting: Promise<void>
+  if (shouldCleanLocalData) logoutPreparation.setState(true, true)
+  try {
+    if (shouldCleanLocalData) {
+      let cacheCleared = false
+      try {
+        await prepareSearchLogout(scope, () => {
+          cacheCleared = true
+          if (!logoutStillCurrent() || getStorageScopeJid() !== scope) return
+          const chat = chatStore.getState()
+          const rooms = roomStore.getState()
+          for (const id of chat.conversationCoverage.keys()) chat.clearConversationCoverage(id)
+          for (const id of rooms.roomCoverage.keys()) rooms.clearRoomCoverage(id)
+        })
+      } catch (error) {
+        // A terminal drop has already ended the connection. Do not reopen it
+        // through the keychain when releasing the deferred login screen.
+        const { status } = connectionStore.getState()
+        if (logoutStillCurrent() && status !== 'error' && status !== 'disconnected') markConnectActive()
+        if (cacheCleared) throw new PartialLogoutCleanupError(error)
+        throw error
+      }
     }
-  }
-  if (!logoutStillCurrent()) return
-  await endPushSession(push)
-  if (!logoutStillCurrent()) return
-  // Forget any 24h-cached web passphrase: a deliberate logout should not leave
-  // the key unlockable without re-entry. Best-effort; never blocks logout. On
-  // desktop there is no record, so this is a harmless no-op.
-  if (jid) void clearCachedPassphrase(getBareJid(jid))
+    if (!logoutStillCurrent()) return
+    await endPushSession(push)
+    if (!logoutStillCurrent()) return
+    if (jid) void clearCachedPassphrase(getBareJid(jid))
 
-  // 2. Always attempt disconnect first. Request FAST token invalidation
-  //    (XEP-0484 §6) so the server drops any stored token instead of leaving
-  //    it usable until expiry.
+    // Disconnect removes the local FAST token synchronously. An automatic
+    // reload must wait for that handoff, but not for the server round-trip.
+    disconnecting = disconnect({ invalidateFastToken: true })
+  } finally {
+    if (shouldCleanLocalData) logoutPreparation.setState(false, true)
+  }
+
   const disconnectSettled = await Promise.race([
-    disconnect({ invalidateFastToken: true })
+    disconnecting
       .then(() => 'done' as const)
       .catch(() => 'error' as const),
     new Promise<'timeout'>((resolve) => {

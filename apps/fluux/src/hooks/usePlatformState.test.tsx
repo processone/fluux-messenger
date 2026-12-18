@@ -163,9 +163,11 @@ vi.mock('@fluux/sdk', () => {
   }
 })
 
-vi.mock('@/utils/reconnectIntent', () => ({
+vi.mock('@/utils/reconnectIntent', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/utils/reconnectIntent')>(),
   getReconnectIntent: () => mockGetReconnectIntent(),
 }))
+import { logoutPreparation } from '@/utils/reconnectIntent'
 
 // Import after mocks are set up
 import { setPlatformForTesting } from '@/platform'
@@ -727,7 +729,7 @@ describe('usePlatformState', () => {
       clearReloadMarker()
     })
 
-    it('routes a long visibility-wake reload through maybeReloadOnLongWake (writes the reload marker)', async () => {
+    it.each([false, true])('reloads on a long visibility wake only outside clean logout (logout pending: %s)', async (pending) => {
       const reloadSpy = vi.fn()
       Object.defineProperty(window, 'location', {
         configurable: true,
@@ -745,17 +747,21 @@ describe('usePlatformState', () => {
         await Promise.resolve()
       })
 
-      // Advance the clock past SLEEP_THRESHOLD_MS so both hidden-span AND
-      // heartbeat-gap exceed it (real sleep), then show the page.
       vi.setSystemTime(new Date(start + 200_000))
-      await act(async () => {
-        Object.defineProperty(document, 'hidden', { configurable: true, value: false })
-        document.dispatchEvent(new Event('visibilitychange'))
-        await Promise.resolve()
-      })
-
-      expect(reloadSpy).toHaveBeenCalled()
-      expect(readReloadMarker()).toBeGreaterThan(0)
+      logoutPreparation.setState(pending, true)
+      try {
+        await act(async () => {
+          Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+          document.dispatchEvent(new Event('visibilitychange'))
+        })
+        if (pending) {
+          expect(reloadSpy).not.toHaveBeenCalled()
+          expect(readReloadMarker()).toBe(0)
+        } else {
+          expect(reloadSpy).toHaveBeenCalledOnce()
+          expect(readReloadMarker()).toBeGreaterThan(0)
+        }
+      } finally { logoutPreparation.setState(false, true) }
     })
   })
 

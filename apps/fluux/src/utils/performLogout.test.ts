@@ -7,7 +7,7 @@ import type { Message } from '@fluux/sdk'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { chatStore, roomStore, hasFastToken, ROOM_READ_MARKERS_STORAGE_KEY } from '@fluux/sdk'
 import roomFixture from '../../../../packages/fluux-sdk/src/core/modules/fixtures/roomReadMarkers.json'
-import { performLogout } from './performLogout'
+import { PartialLogoutCleanupError, performLogout } from './performLogout'
 import { deleteCredentials } from '@/utils/keychain'
 import { setPlatformForTesting } from '@/platform'
 import { getReconnectIntent, logoutPreparation, markConnectActive } from './reconnectIntent'
@@ -222,7 +222,7 @@ describe('performLogout', () => {
     const disconnect = vi.fn(async () => {})
     const logout = performLogout({ jid: JID, shouldCleanLocalData: true, disconnect, push })
     if (blocked) {
-      await expect(logout).rejects.toThrow('The local message cache was cleared, but search erasure could neither be saved nor applied')
+      await expect(logout).rejects.toBeInstanceOf(PartialLogoutCleanupError)
       expect(await messageCache.getTotalMessageCount('chat')).toBe(0)
       expect(chatStore.getState().getConversationCoverage(reviewMessage.conversationId)).toBeUndefined()
       expect(roomStore.getState().getRoomCoverage(roomFixture.room)).toBeUndefined()
@@ -236,6 +236,41 @@ describe('performLogout', () => {
       expect(disconnect).toHaveBeenCalledOnce()
       expect(await searchIndex.search('review')).toEqual([])
     }
+  })
+
+  it('keeps terminal login gated through delayed notification cleanup and synchronous disconnect', async () => {
+    expect(await messageCache.saveMessages('chat', [reviewMessage])).toBe(true)
+    let entered!: () => void
+    const notificationCleanup = new Promise<void>(resolve => { entered = resolve })
+    let release!: () => void
+    previewCleanup.purge.mockImplementationOnce(() => {
+      connection.status = 'error'
+      entered()
+      return new Promise<void>(resolve => { release = resolve })
+    })
+    let guardedAtDisconnect: boolean | undefined
+    let releaseTransport!: () => void
+    const transportSettled = new Promise<void>(resolve => { releaseTransport = resolve })
+    let enteredDisconnect!: () => void
+    const disconnectStartedSignal = new Promise<void>(resolve => { enteredDisconnect = resolve })
+    const disconnect = vi.fn(() => {
+      guardedAtDisconnect = logoutPreparation.getState()
+      enteredDisconnect()
+      return transportSettled
+    })
+    const logout = performLogout({ jid: JID, shouldCleanLocalData: true, disconnect })
+    await notificationCleanup
+    const guardedDuringNotifications = logoutPreparation.getState()
+    const disconnectStarted = disconnect.mock.calls.length
+    release()
+    await disconnectStartedSignal
+    const guardedAfterDisconnect = logoutPreparation.getState()
+    releaseTransport()
+    await logout
+    expect(disconnectStarted).toBe(0)
+    expect(guardedDuringNotifications).toBe(true)
+    expect(guardedAtDisconnect).toBe(true)
+    expect(guardedAfterDisconnect).toBe(false)
   })
 
   it('keeps terminal-login preparation pending while a populated cache wipe can still abort', async () => {

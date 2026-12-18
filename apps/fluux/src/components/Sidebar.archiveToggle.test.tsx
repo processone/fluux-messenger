@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 
 // Mock ConversationList and ArchiveList before importing Sidebar
@@ -19,7 +19,9 @@ vi.mock('./sidebar-components', () => ({
   SIDEBAR_DEFAULT_WIDTH: 280,
   SIDEBAR_WIDTH_KEY: 'sidebar-width',
   IconRailNavLink: () => null,
-  AccountMenu: () => null,
+  AccountMenu: ({ onLogout }: { onLogout: (clear: boolean) => void }) => (
+    <button type="button" onClick={() => onLogout(true)}>Log out and clear data</button>
+  ),
   ConversationList: () => <div data-testid="active-list" />,
   ArchiveList: () => <div data-testid="archived-list" />,
   ContactList: () => null,
@@ -54,7 +56,9 @@ vi.mock('./settings-components', () => ({
   SettingsSidebar: () => null,
   DEFAULT_SETTINGS_CATEGORY: 'profile',
 }))
-vi.mock('@/utils/performLogout', () => ({ performLogout: vi.fn() }))
+vi.mock('@/utils/performLogout', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/utils/performLogout')>(), performLogout: vi.fn(),
+}))
 
 // Mock SDK stores and hooks
 vi.mock('@fluux/sdk', () => ({
@@ -113,6 +117,8 @@ vi.mock('@/hooks', () => ({
 
 import React from 'react'
 import { Sidebar } from './Sidebar'
+import { PartialLogoutCleanupError, performLogout } from '@/utils/performLogout'
+import { ToastContainer } from './ToastContainer'
 
 describe('Sidebar archive toggle', () => {
   beforeEach(() => {
@@ -132,6 +138,18 @@ describe('Sidebar archive toggle', () => {
         dispatchEvent: vi.fn(),
       }),
     })
+  })
+
+  it('tells the user what was removed and what to retry after partial cleanup', async () => {
+    vi.mocked(performLogout).mockRejectedValueOnce(new PartialLogoutCleanupError(new Error('Search purge failed')))
+    render(
+      <MemoryRouter initialEntries={['/messages']}>
+        <Sidebar onViewChange={vi.fn()} savedOpener={{ problems: {}, open: vi.fn() }} />
+        <ToastContainer />
+      </MemoryRouter>
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Log out and clear data' }))
+    await waitFor(() => expect(screen.getByText('Cached messages were cleared, but the local search index was not. Retry signing out with Clear local data.')).toBeInTheDocument())
   })
 
   it('toggles between active and archived conversation lists from the Messages header', () => {
