@@ -117,6 +117,71 @@ describe('searchIndex', () => {
   // tokenize
   // ===========================================================================
 
+  it('batches room arrival probes and writes while keeping every matching document searchable', async () => {
+    const rows = Array.from({ length: 101 }, (_, i) => createRoomMessage('burst@example.com', {
+      id: String(i), stanzaId: 'sid-' + i, body: 'shared needle ' + i,
+    }))
+    await messageCache.saveMessages('room', rows)
+    await initSearchIndex('test@example.com')
+    const probes = vi.spyOn(messageCache, 'areRetractedInCache')
+    const resolves = vi.spyOn(messageCache, 'resolveMessagesForIndex')
+    onTestFinished(() => { vi.restoreAllMocks() })
+    await Promise.all(rows.map(row => indexMessage(row)))
+    expect(probes.mock.calls.map(([batch]) => batch.length)).toEqual([50, 50, 1])
+    expect(resolves.mock.calls.map(([batch]) => batch.length)).toEqual([50, 50, 1])
+    const hits = await search('"shared needle"', { limit: 110, conversationId: rows[0].roomJid })
+    expect(hits.map(hit => hit.body).sort()).toEqual(rows.map(row => row.body).sort())
+  })
+
+  it('orders a removal between bursts and excludes private and tombstoned arrivals', async () => {
+    const room = 'burst@example.com'
+    const a = createRoomMessage(room, { stanzaId: 'old', body: 'needle obsolete' })
+    const b = createRoomMessage(room, { body: 'needle survivor' })
+    const secret = { ...createRoomMessage(room, { body: 'needle secret' }), noLocalStore: true }
+    const gone = createRoomMessage(room, { body: 'needle deleted', stanzaId: 'deleted' })
+    await messageCache.saveMessages('room', [{ ...gone, isRetracted: true }])
+    await Promise.all([
+      indexMessage(a), removeMessage(a), indexMessage(b), indexMessage(gone),
+      indexMessage(secret),
+    ])
+    expect((await search('needle')).map(hit => hit.body)).toEqual([b.body])
+  })
+
+  it('isolates a failed posting without losing neighboring arrivals or overtaking later removals', async () => {
+    const rows = ['first', 'broken', 'last'].map(word => createRoomMessage('burst@example.com', { stanzaId: word, body: 'needle ' + word }))
+    const put = IDBObjectStore.prototype.put
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
+      if (this.name === 'search-tokens' && args[0].token === 'broken') throw new Error('failed posting')
+      return put.apply(this, args)
+    })
+    onTestFinished(() => { vi.restoreAllMocks() })
+    const indexing = rows.map(row => indexMessage(row))
+    const removal = removeMessage(rows[0])
+    expect((await Promise.allSettled(indexing)).map(r => r.status)).toEqual(['fulfilled', 'rejected', 'fulfilled'])
+    await removal
+    expect((await search('needle')).map(hit => hit.body)).toEqual([rows[2].body])
+  })
+
+  it('keeps archive identities apart through duplicate deliveries and a correction', async () => {
+    const first = createRoomMessage('burst@example.com', { id: 'shared', stanzaId: 'one', body: 'needle old' })
+    const other = { ...first, stanzaId: 'two', body: 'needle other' }
+    await Promise.all([indexMessage(first), indexMessage(other), indexMessage(first)])
+    expect((await search('needle')).map(hit => hit.body).sort()).toEqual([first.body, other.body])
+    await updateMessage({ ...first, body: 'needle revised' })
+    expect(await search('old')).toEqual([])
+    expect((await search('needle')).map(hit => hit.body).sort()).toEqual([other.body, 'needle revised'])
+  })
+
+  it('keeps the original account when the scope changes during a burst', async () => {
+    const first = createRoomMessage('burst@example.com', { stanzaId: 'same', body: 'needle first' })
+    const pending = indexMessage(first)
+    setStorageScopeJid('other@example.com')
+    await Promise.all([pending, indexMessage({ ...first, body: 'needle second' })])
+    expect((await search('needle')).map(hit => hit.body)).toEqual(['needle second'])
+    setStorageScopeJid('test@example.com')
+    expect((await search('needle')).map(hit => hit.body)).toEqual([first.body])
+  })
+
   // FLM-1236: deleting one archived occurrence must not discard another with the same bare ID.
   it('keeps the other archived chat searchable after deleting a selected message with a shared stanza ID', async () => {
     const peer = 'travel@example.com'

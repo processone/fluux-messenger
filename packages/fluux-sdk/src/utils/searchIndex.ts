@@ -91,6 +91,8 @@ async function maintainIndex<T>(scopeJid: string | null, operation: () => Promis
 }
 
 async function mutateIndex(scopeJid: string | null, mutation: () => Promise<void>): Promise<void> {
+  // Never join an arrival to a batch on the other side of a removal or edit.
+  openRoomBatch = undefined
   const previous = pendingMutations.get(scopeJid) ?? Promise.resolve()
   const pending = previous.catch(() => {}).then(mutation)
   pendingMutations.set(scopeJid, pending)
@@ -848,6 +850,7 @@ export async function indexMessage(
 ): Promise<void> {
   if (!isIndexedDBAvailable()) return
   if (message.isRetracted || isNoLocalStore(message)) return
+  if (message.type === 'groupchat') return enqueueRoomArrival(message, scopeJid)
   if (await isRetractedElsewhere(message, scopeJid)) return
 
   await writeIndexBatch([message], scopeJid)
@@ -859,6 +862,61 @@ export async function indexMessage(
  * with many awaits can exceed this window and silently fail.
  */
 const INDEX_BATCH_SIZE = 50
+
+interface RoomArrival {
+  message: RoomMessage
+  resolve: () => void
+  reject: (error: unknown) => void
+}
+
+let openRoomBatch: {
+  scopeJid: string | null
+  scope: ReturnType<typeof captureStorageScope>
+  arrivals: RoomArrival[]
+} | undefined
+
+/** Reserve the mutation position before any async cache reads so a later
+ * removal cannot run first. Only contiguous arrivals share the transaction. */
+function enqueueRoomArrival(message: RoomMessage, scopeJid: string | null): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const batch = openRoomBatch
+    const arrival = { message, resolve, reject }
+    if (batch && batch.scopeJid === scopeJid && batch.scope.isCurrent() &&
+        batch.arrivals[0].message.roomJid === message.roomJid && batch.arrivals.length < INDEX_BATCH_SIZE) {
+      batch.arrivals.push(arrival)
+      return
+    }
+
+    const arrivals = [arrival]
+    const scope = captureStorageScope()
+    queueMicrotask(() => {
+      if (openRoomBatch?.arrivals === arrivals) openRoomBatch = undefined
+    })
+    void mutateIndex(scopeJid, async () => {
+      const write = async (rows: RoomMessage[]) => {
+        const eligible = await rejectRetracted(rows, false, scopeJid)
+        if (eligible.length) await commitIndexBatch(eligible, scopeJid)
+      }
+      try {
+        await write(arrivals.map(item => item.message))
+        for (const item of arrivals) item.resolve()
+      } catch (error) {
+        if (arrivals.length === 1) return reject(error)
+        // The transaction rolled back. Isolate a bad document before letting
+        // later mutations proceed, preserving each caller's result.
+        for (const item of arrivals) {
+          try {
+            await write([item.message])
+            item.resolve()
+          } catch (failure) {
+            item.reject(failure)
+          }
+        }
+      }
+    })
+    openRoomBatch = { scopeJid, scope, arrivals }
+  })
+}
 
 /** Options for {@link indexMessages}. */
 export interface IndexMessagesOptions {
@@ -894,123 +952,129 @@ export async function indexMessages(
   }
 }
 
+function writeIndexBatch(...args: Parameters<typeof commitIndexBatch>): Promise<void> {
+  return mutateIndex(args[1], () => commitIndexBatch(...args))
+}
+
 /**
  * Index a small batch of messages in a single transaction.
  * Kept small enough that the IDB transaction won't auto-commit.
  */
-async function writeIndexBatch(
+async function commitIndexBatch(
   messages: (Message | RoomMessage)[],
   scopeJid: string | null,
   removal?: { message: Message | RoomMessage; identityClosure?: RoomIdentityClosure | ChatIdentityClosure },
   transition?: { previous: Message[]; current: Message },
 ): Promise<void> {
-  await mutateIndex(scopeJid, async () => {
-    const resolved = messages.length ? await messageCache.resolveMessagesForIndex(messages, scopeJid) : []
-    const db = await getDB(scopeJid)
-    const chatIds = new Set<string>()
-    if (removal && !messages.length && removal.message.type === 'chat') {
-      for (const id of getChatRemovalIds(removal.message, removal.identityClosure)) chatIds.add(id)
+  const resolved = messages.length ? await messageCache.resolveMessagesForIndex(messages, scopeJid) : []
+  const db = await getDB(scopeJid)
+  const chatIds = new Set<string>()
+  if (removal && !messages.length && removal.message.type === 'chat') {
+    for (const id of getChatRemovalIds(removal.message, removal.identityClosure)) chatIds.add(id)
+  }
+  for (let i = 0; i < resolved.length; i++) {
+    const entry = resolved[i]
+    if (entry?.message.type !== 'chat' || !entry.cached && !removal) continue
+    for (const id of getChatRemovalIds(entry.message, removal?.identityClosure, messages[i])) chatIds.add(id)
+  }
+  // For room writes, open the transaction without yielding the connection
+  // to a concurrent account switch for an empty set of chat lookups.
+  const chatDocs = chatIds.size
+    ? (await Promise.all([...chatIds].map(id => db.get(DOCS_STORE, id))))
+      .filter((doc): doc is DocEntry => !!doc && !doc.isRoom)
+    : []
+  const chatOwners = chatDocs.length ? await messageCache.resolveMessagesForIndex(chatDocs.map(docToMessage), scopeJid) : []
+  const ownedChatDocs = new Map(chatDocs.flatMap((doc, i) => {
+    const owner = chatOwners[i]
+    return owner ? [[doc.indexId, createDocEntry(owner.message, doc.indexId, doc.tokens)] as const] : []
+  }))
+  const tx = db.transaction([TOKENS_STORE, DOCS_STORE, POSTINGS_STORE, META_STORE], 'readwrite')
+  void tx.done.catch(() => {})
+  const tokensStore = tx.objectStore(TOKENS_STORE)
+  const docsStore = tx.objectStore(DOCS_STORE)
+  const writer = createDocumentWriter(tx)
+  const postings = new Map<string, { before: string[]; after: Set<string> }>()
+  const getPostings = async (token: string): Promise<Set<string>> => {
+    let entry = postings.get(token)
+    if (!entry) {
+      const before = (await tokensStore.get(token))?.postings ?? []
+      entry = { before, after: new Set(before) }
+      postings.set(token, entry)
     }
+    return entry.after
+  }
+  const remove = (message: Message | RoomMessage, closure?: RoomIdentityClosure | ChatIdentityClosure, source?: Message | RoomMessage, keep?: DocEntry) =>
+    removeMessageEntries(tx, writer, message, getPostings, ownedChatDocs, closure, source, keep)
+  try {
+    if (transition) {
+      const { previous, current } = transition
+      const nextId = getIndexId(current)
+      for (const before of previous) {
+        const ids = new Set([getIndexId(before), chatIndexIdForKey(before.conversationId, canonicalKey(CHAT_SCOPE, before))])
+        for (const oldId of ids) {
+          const doc = await docsStore.get(oldId)
+          if (!doc || !docBelongsToChat(doc, before)) continue
+          await writer.delete(doc)
+          for (const token of doc.tokens) (await getPostings(token)).delete(oldId)
+          if (current.isRetracted || isNoLocalStore(current) || await docsStore.get(nextId)) continue
+          await writer.put({ ...doc, indexId: nextId, messageId: current.id,
+            stanzaId: current.stanzaId, originId: current.originId, timestamp: current.timestamp.getTime(),
+            ownArchiveId: current.ownArchiveId, ownArchiveBy: current.ownArchiveBy })
+          for (const token of doc.tokens) (await getPostings(token)).add(nextId)
+        }
+      }
+    }
+    if (removal && !messages.length) await remove(removal.message, removal.identityClosure)
     for (let i = 0; i < resolved.length; i++) {
       const entry = resolved[i]
-      if (entry?.message.type !== 'chat' || !entry.cached && !removal) continue
-      for (const id of getChatRemovalIds(entry.message, removal?.identityClosure, messages[i])) chatIds.add(id)
-    }
-    const chatDocs = (await Promise.all([...chatIds].map(id => db.get(DOCS_STORE, id))))
-      .filter((doc): doc is DocEntry => !!doc && !doc.isRoom)
-    const chatOwners = chatDocs.length ? await messageCache.resolveMessagesForIndex(chatDocs.map(docToMessage), scopeJid) : []
-    const ownedChatDocs = new Map(chatDocs.flatMap((doc, i) => {
-      const owner = chatOwners[i]
-      return owner ? [[doc.indexId, createDocEntry(owner.message, doc.indexId, doc.tokens)] as const] : []
-    }))
-    const tx = db.transaction([TOKENS_STORE, DOCS_STORE, POSTINGS_STORE, META_STORE], 'readwrite')
-    void tx.done.catch(() => {})
-    const tokensStore = tx.objectStore(TOKENS_STORE)
-    const docsStore = tx.objectStore(DOCS_STORE)
-    const writer = createDocumentWriter(tx)
-    const postings = new Map<string, { before: string[]; after: Set<string> }>()
-    const getPostings = async (token: string): Promise<Set<string>> => {
-      let entry = postings.get(token)
-      if (!entry) {
-        const before = (await tokensStore.get(token))?.postings ?? []
-        entry = { before, after: new Set(before) }
-        postings.set(token, entry)
-      }
-      return entry.after
-    }
-    const remove = (message: Message | RoomMessage, closure?: RoomIdentityClosure | ChatIdentityClosure, source?: Message | RoomMessage, keep?: DocEntry) =>
-      removeMessageEntries(tx, writer, message, getPostings, ownedChatDocs, closure, source, keep)
-    try {
-      if (transition) {
-        const { previous, current } = transition
-        const nextId = getIndexId(current)
-        for (const before of previous) {
-          const ids = new Set([getIndexId(before), chatIndexIdForKey(before.conversationId, canonicalKey(CHAT_SCOPE, before))])
-          for (const oldId of ids) {
-            const doc = await docsStore.get(oldId)
-            if (!doc || !docBelongsToChat(doc, before)) continue
-            await writer.delete(doc)
-            for (const token of doc.tokens) (await getPostings(token)).delete(oldId)
-            if (current.isRetracted || isNoLocalStore(current) || await docsStore.get(nextId)) continue
-            await writer.put({ ...doc, indexId: nextId, messageId: current.id,
-              stanzaId: current.stanzaId, originId: current.originId, timestamp: current.timestamp.getTime(),
-              ownArchiveId: current.ownArchiveId, ownArchiveBy: current.ownArchiveBy })
-            for (const token of doc.tokens) (await getPostings(token)).add(nextId)
+      if (!entry) continue
+      const { message, cached } = entry
+      let indexId = getIndexId(message)
+      const collision = await docsStore.get(indexId)
+      if (message.type === 'groupchat' && collision && !docBelongsToRoom(collision, message)) {
+        if (getRoomModerationId(message) && !getRoomModerationId(roomDocumentIdentity(collision))) {
+          const relocatedId = roomCollisionIndexId(roomDocumentIdentity(collision))
+          await writer.relocate(collision, relocatedId)
+          for (const token of collision.tokens) {
+            const posting = await getPostings(token)
+            posting.delete(indexId)
+            posting.add(relocatedId)
           }
+        } else {
+          indexId = roomCollisionIndexId(message)
         }
       }
-      if (removal && !messages.length) await remove(removal.message, removal.identityClosure)
-      for (let i = 0; i < resolved.length; i++) {
-        const entry = resolved[i]
-        if (!entry) continue
-        const { message, cached } = entry
-        let indexId = getIndexId(message)
-        const collision = await docsStore.get(indexId)
-        if (message.type === 'groupchat' && collision && !docBelongsToRoom(collision, message)) {
-          if (getRoomModerationId(message) && !getRoomModerationId(roomDocumentIdentity(collision))) {
-            const relocatedId = roomCollisionIndexId(roomDocumentIdentity(collision))
-            await writer.relocate(collision, relocatedId)
-            for (const token of collision.tokens) {
-              const posting = await getPostings(token)
-              posting.delete(indexId)
-              posting.add(relocatedId)
-            }
-          } else {
-            indexId = roomCollisionIndexId(message)
-          }
+      const doc = message.isRetracted || isNoLocalStore(message) || isKnownRetracted(message, scopeJid)
+        ? undefined : createDocEntry(message, indexId, uniqueTokens(message.body))
+      if (cached || removal) await remove(message, removal?.identityClosure, messages[i], doc)
+      if (!doc) continue
+      const existing = await docsStore.get(indexId)
+      if (existing) {
+        const sameOwner = message.type === 'groupchat' ? docBelongsToRoom(existing, message) : docBelongsToChat(existing, message)
+        if (sameOwner && existing.body === doc.body &&
+          (existing.filterContentUnknown || existing.filterBuild !== FILTERS_BUILD)) {
+          await writer.put({ ...existing, filterTokens: doc.filterTokens, filterBuild: FILTERS_BUILD, filterContentUnknown: false })
         }
-        const doc = message.isRetracted || isNoLocalStore(message) || isKnownRetracted(message, scopeJid)
-          ? undefined : createDocEntry(message, indexId, uniqueTokens(message.body))
-        if (cached || removal) await remove(message, removal?.identityClosure, messages[i], doc)
-        if (!doc) continue
-        const existing = await docsStore.get(indexId)
-        if (existing) {
-          const sameOwner = message.type === 'groupchat' ? docBelongsToRoom(existing, message) : docBelongsToChat(existing, message)
-          if (sameOwner && existing.body === doc.body &&
-            (existing.filterContentUnknown || existing.filterBuild !== FILTERS_BUILD)) {
-            await writer.put({ ...existing, filterTokens: doc.filterTokens, filterBuild: FILTERS_BUILD, filterContentUnknown: false })
-          }
-          continue
-        }
-        await writer.put(doc)
-        for (const token of doc.tokens) (await getPostings(token)).add(indexId)
+        continue
       }
-      for (const [token, { before, after }] of postings) {
-        if (before.length === after.size && before.every(id => after.has(id))) continue
-        if (after.size) await tokensStore.put({ token, postings: [...after] })
-        else await tokensStore.delete(token)
-      }
-      await writer.flush()
-      await tx.done
-      if (writer.repaired && getStorageScopeJid() === scopeJid) notifyFilterIndex()
-    } catch (error) {
-      try { tx.abort() } catch {
-        // An already completed or aborted transaction cannot be aborted again.
-      }
-      await tx.done.catch(() => {})
-      throw error
+      await writer.put(doc)
+      for (const token of doc.tokens) (await getPostings(token)).add(indexId)
     }
-  })
+    for (const [token, { before, after }] of postings) {
+      if (before.length === after.size && before.every(id => after.has(id))) continue
+      if (after.size) await tokensStore.put({ token, postings: [...after] })
+      else await tokensStore.delete(token)
+    }
+    await writer.flush()
+    await tx.done
+    if (writer.repaired && getStorageScopeJid() === scopeJid) notifyFilterIndex()
+  } catch (error) {
+    try { tx.abort() } catch {
+      // An already completed or aborted transaction cannot be aborted again.
+    }
+    await tx.done.catch(() => {})
+    throw error
+  }
 }
 
 export async function reconcileChatIndexKeys(previous: Message[], current: Message, scopeJid: string | null): Promise<void> {
