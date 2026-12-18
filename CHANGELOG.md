@@ -5,6 +5,12 @@ All notable changes to Fluux Messenger are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Native XMPP accounts now remember the server’s public key instead of its certificate. A valid certificate renewal with the same key no longer prompts; a different key stops sign-in for review. The same trust applies to iPhone notification previews.
+
 ## [0.19.1] - 2026-12-17
 
 ### Added

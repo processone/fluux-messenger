@@ -6,9 +6,11 @@ import { formatFingerprint } from '@/utils/certificateTrust'
 // Source: FLM-1215 fingerprint-check answer, then the captain's reply that checking is up to the
 // user: the field starts empty, Trust and retry works on an empty or exactly matching field and
 // not on a differing one, Cancel is the default, and the panel saves nothing itself.
-// SHA-256 digests of the checked-in nse-openpgp server and emudhra control leaves.
-const FINGERPRINT = 'afb87d3a58a70a240fb1c6d94893aa8fb76ecfd426cd9907f7676b1fa1b7ad09'
-const SAVED_FINGERPRINT = '811ef59d74d536eb9c59c42e3948e3f746b18107b8a7d53dc2b2daf383b45ab4'
+// OpenSSL SHA-256 digests of the disposable Rust TLS fixtures.
+const FINGERPRINT = '17596809a6250e4953dd25deaea73b75714fc09c7fa1e17b3602c61030f2eeb9'
+const LEAF = '5fac0a301a572ee320089b63b405d3ee34fe1e55f9958a8424a44461ccfc5b2a'
+const OLD_LEAF = '1a8d2c7c1e72a296b4d808f22a5c89db884ee45286e3443abd1d457342d4b3bb'
+const OLD_KEY = '777b9c94e709e92fd79a380430f95c2ee2166d7dd298ca36b98dc4d13172284a'
 const api = vi.hoisted(() => ({
   getCertificateReview: vi.fn(), trustCertificate: vi.fn(), withdrawCertificateReview: vi.fn(),
   forgetTrustedCertificate: vi.fn(),
@@ -21,7 +23,7 @@ vi.mock('@/utils/certificateTrust', async (original) => ({ ...(await original<ob
 const review = (over = {}) => ({
   challenge: 'c1', kind: 'unknown-issuer', account: 'me@example.org', domain: 'example.org',
   host: 'xmpp.example.org', port: 5223, route: 'direct-tls', fingerprint: FINGERPRINT,
-  savedFingerprint: null, notBefore: 1_700_000_000, notAfter: 1_800_000_000, reviewable: true, ...over,
+  presentedLeafFingerprint: LEAF, savedFingerprint: null, notBefore: 1_700_000_000, notAfter: 1_800_000_000, reviewable: true, ...over,
 })
 
 beforeEach(() => {
@@ -44,15 +46,16 @@ describe('CertificateReview', () => {
     fireEvent.change(field, { target: { value: FINGERPRINT.toUpperCase().match(/.{2}/g)!.join(':') } })
     expect(trust.disabled).toBe(false)
     fireEvent.click(trust)
-    await waitFor(() => expect(onRetry).toHaveBeenCalled())
+    await waitFor(() => expect(onRetry).toHaveBeenCalledExactlyOnceWith('c1'))
     expect(api.trustCertificate).toHaveBeenCalledWith('me@example.org', 'c1', FINGERPRINT.toUpperCase().match(/.{2}/g)!.join(':'))
   })
 
-  // FLM-1852: a phone can approve the shown leaf without an administrator comparison.
+  // FLM-1852: a phone can approve the shown key without an administrator comparison.
   it.each([
     { kind: 'unknown-issuer', savedFingerprint: null, entry: '' },
-    { kind: 'changed', savedFingerprint: SAVED_FINGERPRINT, entry: '   ' },
-  ])('approves a $kind leaf from a blank phone field with an explicit warning', async ({ entry, ...refusal }) => {
+    { kind: 'key-changed', savedFingerprint: OLD_KEY, entry: '   ' },
+    { kind: 'changed', savedFingerprint: OLD_LEAF, entry: '' },
+  ])('approves the $kind key from a blank phone field with an explicit warning', async ({ entry, ...refusal }) => {
     shell.current = 'mobile'
     api.getCertificateReview.mockResolvedValue(review(refusal))
     const onRetry = vi.fn()
@@ -72,7 +75,7 @@ describe('CertificateReview', () => {
     expect(api.trustCertificate).toHaveBeenCalledExactlyOnceWith('me@example.org', 'c1', FINGERPRINT)
   })
 
-  // FLM-1852: an entry is optional, but if supplied, it must be the exact leaf digest.
+  // FLM-1852: an entry is optional, but if supplied, it must be the exact SPKI digest.
   it('rejects invalid phone entries and forwards a matching entry without rewriting it', async () => {
     shell.current = 'mobile'
     api.getCertificateReview.mockResolvedValue(review())
@@ -81,7 +84,7 @@ describe('CertificateReview', () => {
     fireEvent.click(await screen.findByText('login.certificate.review'))
     const field = screen.getByRole('textbox')
     const trust = screen.getByText('login.certificate.trust')
-    for (const invalid of [' : : ', FINGERPRINT.slice(0, -1), `${FINGERPRINT.slice(0, -1)}z`, SAVED_FINGERPRINT]) {
+    for (const invalid of [' : : ', FINGERPRINT.slice(0, -1), `${FINGERPRINT.slice(0, -1)}z`, LEAF, OLD_KEY]) {
       fireEvent.change(field, { target: { value: invalid } })
       expect(screen.getByRole('alert')).toHaveTextContent('login.certificate.mismatch')
       expect(field).toHaveAttribute('aria-invalid', 'true')
@@ -90,7 +93,7 @@ describe('CertificateReview', () => {
       expect(api.trustCertificate).not.toHaveBeenCalled()
       expect(onRetry).not.toHaveBeenCalled()
     }
-    const entry = ' AF:B8:7D:3A:58:A7:0A:24: 0F:B1:C6:D9:48:93:AA:8F: b7:6e:cf:d4:26:cd:99:07:f7:67:6b:1f:a1:b7:ad:09 '
+    const entry = ` ${formatFingerprint(FINGERPRINT)} `
     fireEvent.change(field, { target: { value: entry } })
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.queryByText('login.certificate.risk')).not.toBeInTheDocument()
@@ -118,7 +121,7 @@ describe('CertificateReview', () => {
     expect(onRetry).not.toHaveBeenCalled()
   })
 
-  it('trusts the shown certificate when the field is left empty', async () => {
+  it('submits the shown key for one explicit retry when the desktop field is empty', async () => {
     api.getCertificateReview.mockResolvedValue(review())
     const onRetry = vi.fn()
     render(<CertificateReview account="me@example.org" rawError="e" onRetry={onRetry} />)
@@ -126,7 +129,7 @@ describe('CertificateReview', () => {
     expect(screen.getByText('login.certificate.risk')).toBeTruthy()
     expect((screen.getByText('login.certificate.trust') as HTMLButtonElement).disabled).toBe(false)
     fireEvent.click(screen.getByText('login.certificate.trust'))
-    await waitFor(() => expect(onRetry).toHaveBeenCalled())
+    await waitFor(() => expect(onRetry).toHaveBeenCalledExactlyOnceWith('c1'))
     expect(api.trustCertificate).toHaveBeenCalledWith('me@example.org', 'c1', FINGERPRINT)
   })
 
@@ -139,19 +142,29 @@ describe('CertificateReview', () => {
     expect(api.trustCertificate).not.toHaveBeenCalled()
   })
 
-  it('shows both fingerprints for a changed certificate and Forget certificate', async () => {
-    const saved = SAVED_FINGERPRINT
-    api.getCertificateReview.mockResolvedValue(review({ kind: 'changed', savedFingerprint: saved }))
+  // FLM-1853: a key mismatch and a legacy leaf mismatch compare like with like.
+  it.each([
+    ['key-changed', OLD_KEY, FINGERPRINT, 'keyChangedTitle', 'trustedKey', 'forgetKey'],
+    ['changed', OLD_LEAF, LEAF, 'changedTitle', 'trusted', 'forget'],
+  ])('labels and compares the saved and presented digests for %s', async (kind, saved, sent, title, trustedLabel, forget) => {
+    api.getCertificateReview.mockResolvedValue(review({ kind, savedFingerprint: saved }))
     render(<CertificateReview account="me@example.org" rawError="e" onRetry={vi.fn()} />)
-    expect(await screen.findByText('login.certificate.changedTitle')).toBeTruthy()
+    expect(await screen.findByText(`login.certificate.${title}`)).toBeTruthy()
+    expect(screen.getByText(`login.certificate.${trustedLabel}`).closest('div')).toContainElement(screen.getByTestId('certificate-saved-fingerprint'))
     expect(screen.getByTestId('certificate-saved-fingerprint').textContent).toBe(formatFingerprint(saved))
-    expect(screen.getByTestId('certificate-sent-fingerprint').textContent).toBe(formatFingerprint(FINGERPRINT))
-    fireEvent.click(screen.getByText('login.certificate.forget'))
+    expect(screen.getByTestId('certificate-sent-fingerprint').textContent).toBe(formatFingerprint(sent))
+    if (kind === 'changed') {
+      fireEvent.click(screen.getByText('login.certificate.review'))
+      expect(screen.getByText('login.certificate.fingerprint').closest('div')).toContainElement(screen.getByTestId('certificate-fingerprint'))
+      expect(screen.getByTestId('certificate-fingerprint').textContent).toBe(formatFingerprint(FINGERPRINT))
+      fireEvent.click(screen.getByText('login.certificate.cancel'))
+    }
+    fireEvent.click(screen.getByText(`login.certificate.${forget}`))
     await waitFor(() => expect(api.forgetTrustedCertificate).toHaveBeenCalledWith('me@example.org'))
   })
 
   it('offers no review for an expired or wrong-name certificate', async () => {
-    api.getCertificateReview.mockResolvedValue(review({ kind: 'changed', savedFingerprint: 'x', reviewable: false }))
+    api.getCertificateReview.mockResolvedValue(review({ kind: 'changed', savedFingerprint: OLD_LEAF, reviewable: false }))
     render(<CertificateReview account="me@example.org" rawError="e" onRetry={vi.fn()} />)
     await screen.findByText('login.certificate.notReviewable')
     expect(screen.queryByText('login.certificate.review')).toBeNull()

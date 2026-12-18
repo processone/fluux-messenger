@@ -1,7 +1,6 @@
-//! One server certificate an account trusts, by the exact fingerprint of the certificate shown to the person.
+//! Native XMPP pins compare the leaf's DER SubjectPublicKeyInfo, or the exact leaf for legacy trust.
 //!
-//! The pinned verifier compares the exact SHA-256 of the server's own certificate,
-//! then checks its name, its dates and the handshake signature. It builds no chain
+//! The verifier still checks the certificate's name, dates and handshake signature. It builds no chain
 //! with the pin as a root: rustls-webpki refuses a self-signed authority certificate
 //! as the server's own (`CaUsedAsEndEntity`), which is exactly what a self-signed
 //! server sends.
@@ -20,11 +19,13 @@ pub fn certificate_name(encoded: &str) -> Option<&str> {
     let host = encoded.strip_suffix('.').unwrap_or(encoded);
     (!host.is_empty()
         && host.split('.').all(|label| !label.is_empty())
-        && host.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_')))
-        .then_some(host)
+        && host
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_')))
+    .then_some(host)
 }
 
-/// What the person is shown and compares: the server certificate's own SHA-256.
+/// SHA-256 of the complete leaf (legacy pins and exact-leaf approval retries).
 pub fn fingerprint(der: &[u8]) -> String {
     Sha256::digest(der)
         .iter()
@@ -40,6 +41,72 @@ pub fn normalize_fingerprint(input: &str) -> Option<String> {
         .map(|c| c.to_ascii_lowercase())
         .collect();
     (digits.len() == 64 && digits.bytes().all(|b| b.is_ascii_hexdigit())).then_some(digits)
+}
+
+/// Hash the complete DER SPKI, including its algorithm identifier, not just the key bits.
+pub fn spki_fingerprint(leaf: &CertificateDer<'_>) -> Result<String, Error> {
+    let cert = webpki::EndEntityCert::try_from(leaf)
+        .map_err(|_| Error::InvalidCertificate(CertificateError::BadEncoding))?;
+    Ok(fingerprint(cert.subject_public_key_info().as_ref()))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pin {
+    Leaf(String),
+    Spki(String),
+}
+
+impl Pin {
+    pub fn parse_legacy(value: &str) -> Option<Self> {
+        canonical(value).then(|| Self::Leaf(value.to_owned()))
+    }
+
+    pub fn parse_tagged(value: &str) -> Option<Self> {
+        let (kind, digest) = value.split_once(':')?;
+        match kind {
+            "leaf-sha256" => Self::parse_legacy(digest),
+            "spki-sha256" if canonical(digest) => Some(Self::Spki(digest.to_owned())),
+            _ => None,
+        }
+    }
+
+    pub fn parse_preview(value: &str) -> Option<Self> {
+        Self::parse_legacy(value).or_else(|| match Self::parse_tagged(value)? {
+            pin @ Self::Spki(_) => Some(pin),
+            Self::Leaf(_) => None,
+        })
+    }
+
+    pub fn digest(&self) -> &str {
+        match self {
+            Self::Leaf(digest) | Self::Spki(digest) => digest,
+        }
+    }
+
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Leaf(_) => "leaf-sha256",
+            Self::Spki(_) => "spki-sha256",
+        }
+    }
+
+    pub fn tagged(&self) -> String {
+        format!("{}:{}", self.kind(), self.digest())
+    }
+
+    pub fn preview_value(&self) -> String {
+        match self {
+            Self::Leaf(digest) => digest.clone(),
+            Self::Spki(_) => self.tagged(),
+        }
+    }
+}
+
+fn canonical(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Validity of a certificate as unix seconds.
@@ -153,6 +220,7 @@ fn name_and_dates_ok(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Presented {
     pub fingerprint: String,
+    pub leaf_fingerprint: String,
     /// Present only when the name and the dates are fine, which is what makes it reviewable.
     pub validity: Option<Validity>,
 }
@@ -232,9 +300,13 @@ impl ServerCertVerifier for CapturingVerifier {
                 now,
             )
         }) {
-            if let Ok(validity) = name_and_dates_ok(end_entity, server_name, now) {
+            if let (Ok(validity), Ok(spki)) = (
+                name_and_dates_ok(end_entity, server_name, now),
+                spki_fingerprint(end_entity),
+            ) {
                 *self.slot.lock().unwrap() = Some(Presented {
-                    fingerprint: fingerprint(end_entity),
+                    fingerprint: spki,
+                    leaf_fingerprint: fingerprint(end_entity),
                     validity: Some(validity),
                 });
             }
@@ -265,21 +337,21 @@ impl ServerCertVerifier for CapturingVerifier {
     }
 }
 
-/// Marker the handshake error carries for a pinned account whose server sent another certificate.
+/// Stable error marker for native clients; presentation uses the saved pin's kind.
 pub const CHANGED_MARKER: &str = "certificate changed";
 
-/// Accepts exactly one certificate. `changed` receives what the server sent instead.
+/// Accepts only the saved key (or exact leaf). `changed` receives what the server sent instead.
 #[derive(Debug)]
 pub struct PinnedVerifier {
     provider: Arc<rustls::crypto::CryptoProvider>,
-    pin: String,
+    pin: Pin,
     changed: PresentedSlot,
 }
 
 impl PinnedVerifier {
     pub fn new(
         provider: Arc<rustls::crypto::CryptoProvider>,
-        pin: String,
+        pin: Pin,
         changed: PresentedSlot,
     ) -> Self {
         Self {
@@ -299,15 +371,19 @@ impl ServerCertVerifier for PinnedVerifier {
         _ocsp_response: &[u8],
         now: UnixTime,
     ) -> Result<ServerCertVerified, Error> {
-        let presented = fingerprint(end_entity);
-        if presented != self.pin {
+        let spki = spki_fingerprint(end_entity)?;
+        let leaf = fingerprint(end_entity);
+        let presented = match &self.pin {
+            Pin::Leaf(_) => &leaf,
+            Pin::Spki(_) => &spki,
+        };
+        if presented != self.pin.digest() {
             *self.changed.lock().unwrap() = Some(Presented {
-                fingerprint: presented.clone(),
+                fingerprint: spki,
+                leaf_fingerprint: leaf,
                 validity: name_and_dates_ok(end_entity, server_name, now).ok(),
             });
-            return Err(Error::General(format!(
-                "{CHANGED_MARKER}: the server sent {presented}"
-            )));
+            return Err(Error::General(CHANGED_MARKER.to_owned()));
         }
         name_and_dates_ok(end_entity, server_name, now)?;
         Ok(ServerCertVerified::assertion())

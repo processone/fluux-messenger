@@ -24,16 +24,19 @@
     },
     "login": {
         "certificate": {
+            "keyChangedTitle": "A chave do servidor mudou",
+            "trustedKey": "Chave do servidor de confiança",
+            "forgetKey": "Esquecer chave do servidor",
             "mobileIntro": "Compare a impressão digital SHA-256 com a que recebeu do administrador do servidor por um canal de confiança. Não copie a impressão digital apresentada aqui.",
             "review": "Rever certificado",
-            "intro": "O Fluux não conseguiu verificar quem emitiu este certificado. Se o administrador do servidor lhe deu a impressão digital SHA-256, pode verificá-la abaixo. A sua palavra-passe só é enviada depois de confiar no certificado e de a ligação ser verificada.",
+            "intro": "Compare a impressão digital da chave com a fornecida pelo administrador do servidor.",
             "account": "Conta",
             "domain": "Servidor",
             "address": "Endereço",
             "validity": "Válido de {{from}} a {{to}}",
-            "fingerprint": "Impressão digital SHA-256",
+            "fingerprint": "Impressão digital da chave do servidor (SHA-256)",
             "paste": "Impressão digital do administrador do servidor (opcional)",
-            "risk": "Se deixar este campo vazio, confia no certificado apresentado sem o verificar. Qualquer pessoa capaz de intercetar esta ligação poderia apresentar um certificado diferente.",
+            "risk": "Sem essa comparação, alguém que intercepte a ligação pode apresentar outra chave.",
             "mismatch": "A impressão digital não corresponde.",
             "trust": "Confiar e tentar novamente",
             "cancel": "Cancelar",
@@ -41,7 +44,7 @@
             "trusted": "Certificado em que confiou",
             "sent": "Certificado enviado pelo servidor",
             "forget": "Esquecer certificado",
-            "forgotten": "Certificado esquecido. O próximo início de sessão usará as verificações de certificado habituais.",
+            "forgotten": "O próximo início de sessão usará as verificações de certificado habituais.",
             "notReviewable": "Este certificado expirou ou foi emitido para outro nome, pelo que não é de confiança.",
             "failed": "Não foi possível concluir este passo: {{error}}"
         },
@@ -78,11 +81,12 @@
             "timeoutBody": "O servidor não respondeu a tempo. Verifique a sua rede e o endereço do servidor, e tente novamente.",
             "refusedBody": "O servidor recusou a ligação. Verifique o endereço e a porta do servidor, e tente novamente.",
             "cert": {
+                "retryLeaf": "O servidor não apresentou o certificado que acabou de verificar. Volte a ligar-se para verificar o certificado atual.",
                 "expired": "O certificado do servidor expirou. Contacte o administrador do servidor. Se o endereço estiver errado, edite o campo do servidor abaixo.",
                 "nameMismatch": "O certificado do servidor foi emitido para um nome de anfitrião diferente. Verifique o endereço do servidor abaixo ou contacte o administrador do servidor.",
                 "untrusted": "O certificado do servidor é auto-assinado ou emitido por uma autoridade desconhecida, pelo que não é de confiança. Verifique o endereço do servidor ou contacte o administrador do servidor.",
                 "generic": "Não foi possível verificar o certificado de segurança do servidor. Verifique o endereço do servidor abaixo ou contacte o administrador do servidor.",
-                "changed": "O servidor enviou um certificado diferente daquele em que confiou para esta conta, por isso o início de sessão foi interrompido. Consulte o administrador do servidor antes de confiar no novo."
+                "changed": "Não foi possível verificar o certificado de segurança do servidor. Verifique o endereço do servidor abaixo ou contacte o administrador do servidor."
             }
         },
         "advancedMode": "Modo avançado"
@@ -1469,6 +1473,7 @@
         "copyVersionInfo": "Copiar informações de versão"
     },
     "profile": {
+        "trustedServerKeyDescription": "{{domain}} · SHA-256: {{fingerprint}}",
         "trustedCertificate": "Certificado de confiança",
         "trustedCertificateDescription": "Confiou neste certificado do servidor para {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Autenticação",
@@ -1522,7 +1527,7 @@
             "suite": "Conjunto de cifras",
             "group": "Grupo de troca de chaves",
             "identity": "Identidade do servidor",
-            "identity_pinned": "Certificado em que confiou",
+            "identity_pinned": "Chave do servidor de confiança",
             "identity_verified": "Verificada",
             "identity_bypassed": "Ignorada",
             "identity_unknown": "Indisponível",
@@ -2192,8 +2197,8 @@
         "minimumTitle": "Sobre os níveis mínimos",
         "rule": "Se definir um mínimo, o Fluux bloqueia o início de sessão quando a ligação não o cumpre.",
         "scope": "Estes níveis descrevem o TLS entre o Fluux e o seu servidor, não a encriptação ponto a ponto das mensagens nem as ligações entre servidores.",
-        "requirements": "Os níveis 1–3 exigem uma identidade do servidor verificada, um conjunto de cifras aprovado e um método de troca de chaves aprovado. Na aplicação para computador, um certificado em que confiou para a conta também conta, mesmo que não tenha comparado a impressão digital.",
-        "requirementsMobile": "Os níveis 1–3 exigem uma identidade do servidor verificada, um conjunto de cifras aprovado e um método de troca de chaves aprovado. Um certificado em que confia para esta conta conta como identidade verificada, mesmo que não tenha comparado a sua impressão digital. A ligação continua a ter de cumprir os requisitos de cifragem do nível.",
+        "requirements": "Os níveis 1–3 exigem uma identidade do servidor verificada, um conjunto de cifras aprovado e um método de troca de chaves aprovado. Uma chave de confiança para esta conta pode verificar a identidade do servidor.",
+        "requirementsMobile": "Os níveis 1–3 exigem uma identidade do servidor verificada, um conjunto de cifras aprovado e um método de troca de chaves aprovado. Uma chave de confiança para esta conta pode verificar a identidade do servidor. A ligação continua a ter de cumprir os requisitos de cifragem do nível.",
         "level": "Nível {{level}}",
         "level1": "TLS 1.2 com troca de chaves clássica.",
         "level2": "TLS 1.3 com troca de chaves clássica.",

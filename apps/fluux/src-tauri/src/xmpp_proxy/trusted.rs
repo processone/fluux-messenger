@@ -1,4 +1,4 @@
-//! Native record of the one certificate each account trusts, and the single-use
+//! Native record of the one server pin each account trusts, and the single-use
 //! challenge that turns a refused attempt into that record.
 //!
 //! The challenge exists only in native memory: a refused handshake creates it, the
@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
+use tls_trust_policy::certificate_pin::Pin;
 
 pub(crate) const FILE_NAME: &str = "trusted-certificates.json";
 /// An approval nobody used within this time is gone; the person starts again.
@@ -33,14 +34,27 @@ impl From<super::ConnectionMode> for Route {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct TrustedCertificate {
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct TrustedCertificate<P = Pin> {
     pub domain: String,
-    pub fingerprint: String,
+    pub fingerprint: P,
     pub host: String,
     pub port: u16,
     pub route: Route,
     pub saved_at: u64,
+}
+
+impl<P> TrustedCertificate<P> {
+    fn with_pin<Q>(self, fingerprint: Q) -> TrustedCertificate<Q> {
+        TrustedCertificate {
+            domain: self.domain,
+            fingerprint,
+            host: self.host,
+            port: self.port,
+            route: self.route,
+            saved_at: self.saved_at,
+        }
+    }
 }
 
 /// Desktop records keep their existing bare, lowercase key; phones normalize the localpart
@@ -91,9 +105,38 @@ struct Records {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RecordFile {
     version: u32,
-    entries: BTreeMap<String, TrustedCertificate>,
+    #[serde(deserialize_with = "unique_records")]
+    entries: BTreeMap<String, TrustedCertificate<String>>,
+}
+
+fn unique_records<'de, D: serde::Deserializer<'de>>(
+    reader: D,
+) -> Result<BTreeMap<String, TrustedCertificate<String>>, D::Error> {
+    struct Entries;
+    impl<'de> serde::de::Visitor<'de> for Entries {
+        type Value = BTreeMap<String, TrustedCertificate<String>>;
+
+        fn expecting(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            out.write_str("one trust record per account")
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut source: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut entries = BTreeMap::new();
+            while let Some((account, record)) = source.next_entry()? {
+                if entries.insert(account, record).is_some() {
+                    return Err(serde::de::Error::custom("duplicate account trust record"));
+                }
+            }
+            Ok(entries)
+        }
+    }
+    reader.deserialize_map(Entries)
 }
 
 impl Records {
@@ -102,10 +145,21 @@ impl Records {
             Ok(bytes) => {
                 let file: RecordFile = serde_json::from_slice(&bytes)
                     .map_err(|e| format!("Trusted certificate records are unreadable: {e}"))?;
-                if file.version != 1 {
-                    return Err("Trusted certificate records have an unsupported version".into());
-                }
+                let parse = match file.version {
+                    1 => Pin::parse_legacy,
+                    2 => Pin::parse_tagged,
+                    _ => {
+                        return Err("Trusted certificate records have an unsupported version".into())
+                    }
+                };
                 file.entries
+                    .into_iter()
+                    .map(|(key, entry)| {
+                        let pin = parse(&entry.fingerprint)
+                            .ok_or("Trusted certificate records contain an invalid pin")?;
+                        Ok((key, entry.with_pin(pin)))
+                    })
+                    .collect::<Result<_, String>>()?
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
             Err(e) => return Err(format!("Trusted certificate records cannot be read: {e}")),
@@ -119,15 +173,23 @@ impl Records {
     /// The in-memory records move only when the write succeeded.
     fn change(
         &self,
-        edit: impl FnOnce(&mut BTreeMap<String, TrustedCertificate>),
+        edit: impl FnOnce(&mut BTreeMap<String, TrustedCertificate>) -> Result<(), String>,
     ) -> Result<(), String> {
         use std::io::Write;
         let mut entries = self.entries.lock().unwrap();
         let mut next = entries.clone();
-        edit(&mut next);
+        edit(&mut next)?;
         let bytes = serde_json::to_vec(&RecordFile {
-            version: 1,
-            entries: next.clone(),
+            version: 2,
+            entries: next
+                .iter()
+                .map(|(account, entry)| {
+                    (
+                        account.clone(),
+                        entry.clone().with_pin(entry.fingerprint.tagged()),
+                    )
+                })
+                .collect(),
         })
         .map_err(|e| e.to_string())?;
         if let Some(dir) = self.path.parent() {
@@ -186,20 +248,35 @@ pub(crate) fn get(account: &str) -> Result<Option<TrustedCertificate>, String> {
         .cloned())
 }
 
-/// Replaces the account's record; an account never keeps more than one.
-pub(crate) fn save(account: &str, certificate: &TrustedCertificate) -> Result<(), String> {
+/// Compare under the write lock so Forget or a newer approval cannot be overwritten.
+pub(crate) fn replace(
+    account: &str,
+    expected: Option<&TrustedCertificate>,
+    certificate: TrustedCertificate,
+) -> Result<(), String> {
     let key = account_key(account);
-    let certificate = certificate.clone();
-    store()?.change(move |entries| {
+    store()?.change(|entries| {
+        if entries.get(&key) != expected {
+            return Err("The server trust record changed during sign-in".into());
+        }
         entries.insert(key, certificate);
+        Ok(())
     })
 }
 
+#[cfg(test)]
+pub(crate) fn save(account: &str, certificate: &TrustedCertificate) -> Result<(), String> {
+    replace(account, get(account)?.as_ref(), certificate.clone())
+}
+
 pub(crate) fn forget(account: &str) -> Result<(), String> {
-    withdraw_all(account);
+    let mut state = STATE.lock().unwrap();
     let key = account_key(account);
-    store()?.change(move |entries| {
+    state.refusals.remove(&key);
+    state.approvals.remove(&key);
+    store()?.change(|entries| {
         entries.remove(&key);
+        Ok(())
     })
 }
 
@@ -215,6 +292,7 @@ pub(crate) fn now_secs() -> u64 {
 pub(crate) enum ReviewKind {
     UnknownIssuer,
     Changed,
+    KeyChanged,
 }
 
 /// Everything a refused attempt binds an approval to.
@@ -228,7 +306,8 @@ pub(crate) struct Refusal {
     pub port: u16,
     pub route: Route,
     pub fingerprint: String,
-    pub saved_fingerprint: Option<String>,
+    pub leaf_fingerprint: String,
+    pub saved: Option<TrustedCertificate>,
     pub not_before: i64,
     pub not_after: i64,
     /// A changed certificate with a wrong name or expired dates is shown but never approved.
@@ -237,9 +316,7 @@ pub(crate) struct Refusal {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Approval {
-    #[cfg(any(target_os = "ios", target_os = "android", test))]
-    challenge: String,
-    #[cfg(any(target_os = "ios", target_os = "android", test))]
+    pub(super) challenge: String,
     claimed: bool,
     window: String,
     domain: String,
@@ -247,6 +324,8 @@ pub(crate) struct Approval {
     port: u16,
     route: Route,
     pub fingerprint: String,
+    pub leaf_fingerprint: String,
+    pub saved: Option<TrustedCertificate>,
     created: Instant,
 }
 
@@ -258,26 +337,12 @@ struct State {
 
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| Mutex::new(State::default()));
 
-/// The newest refusal replaces the account's earlier challenge and approval. Only desktop
-/// keeps an approval while SRV tries another endpoint before the one the person approved.
+/// A new refusal supersedes the earlier challenge and any approval.
 pub(crate) fn record_refusal(account: &str, mut refusal: Refusal) -> Refusal {
     refusal.challenge = uuid::Uuid::new_v4().to_string();
     let mut state = STATE.lock().unwrap();
     let key = account_key(account);
-    #[cfg(any(target_os = "ios", target_os = "android"))]
-    let other_endpoint = false;
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    let other_endpoint = state.approvals.get(&key).is_some_and(|approval| {
-        approval.created.elapsed() <= APPROVAL_TTL
-            && approval.window == refusal.window
-            && same_domain(&approval.domain, &refusal.domain)
-            && !(approval.host.eq_ignore_ascii_case(&refusal.host)
-                && approval.port == refusal.port
-                && approval.route == refusal.route)
-    });
-    if !other_endpoint {
-        state.approvals.remove(&key);
-    }
+    state.approvals.remove(&key);
     state.refusals.insert(key, refusal.clone());
     refusal
 }
@@ -303,7 +368,6 @@ pub(crate) fn withdraw(account: &str, challenge: &str) {
         state.refusals.remove(&key);
         state.approvals.remove(&key);
     }
-    #[cfg(any(target_os = "ios", target_os = "android", test))]
     if state
         .approvals
         .get(&key)
@@ -342,16 +406,14 @@ pub(crate) fn approve(
         return Err("This certificate cannot be trusted".to_owned());
     }
     if typed != refusal.fingerprint {
-        return Err("The fingerprint does not match the certificate".to_owned());
+        return Err("The fingerprint does not match the server key".to_owned());
     }
     // Single use: the challenge cannot approve twice.
     state.refusals.remove(&key);
     state.approvals.insert(
         key,
         Approval {
-            #[cfg(any(target_os = "ios", target_os = "android", test))]
             challenge: refusal.challenge,
-            #[cfg(any(target_os = "ios", target_os = "android", test))]
             claimed: false,
             window: refusal.window,
             domain: refusal.domain,
@@ -359,13 +421,14 @@ pub(crate) fn approve(
             port: refusal.port,
             route: refusal.route,
             fingerprint: refusal.fingerprint,
+            leaf_fingerprint: refusal.leaf_fingerprint,
+            saved: refusal.saved,
             created: Instant::now(),
         },
     );
     Ok(())
 }
 
-#[cfg(any(target_os = "ios", target_os = "android", test))]
 pub(crate) fn claim_approval(
     account: &str,
     window: &str,
@@ -376,7 +439,9 @@ pub(crate) fn claim_approval(
     let approval = state
         .approvals
         .get(&key)
-        .filter(|approval| !approval.claimed && approval.challenge == challenge && approval.window == window)
+        .filter(|approval| {
+            !approval.claimed && approval.challenge == challenge && approval.window == window
+        })
         .ok_or("Certificate approval is no longer current; review it again")?;
     if !approval.current() {
         state.approvals.remove(&key);
@@ -387,7 +452,6 @@ pub(crate) fn claim_approval(
     Ok(approval.clone())
 }
 
-#[cfg(any(target_os = "ios", target_os = "android", test))]
 pub(crate) fn finish_approval(
     account: &str,
     approval: &Approval,
@@ -418,32 +482,6 @@ impl Approval {
     }
 }
 
-/// Takes the account's approval when this handshake is the one it was given for. An
-/// approval that names another window, endpoint or domain stays untouched.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-pub(crate) fn consume_approval(
-    account: &str,
-    window: &str,
-    domain: &str,
-    host: &str,
-    port: u16,
-    route: Route,
-) -> Option<Approval> {
-    let mut state = STATE.lock().unwrap();
-    let key = account_key(account);
-    let approval = state.approvals.get(&key)?;
-    if !approval.current() {
-        state.approvals.remove(&key);
-        return None;
-    }
-    let matches = approval.window == window && approval.names_endpoint(domain, host, port, route);
-    if matches {
-        state.approvals.remove(&key)
-    } else {
-        None
-    }
-}
-
 #[cfg(test)]
 pub(crate) fn reset_for_tests(path: std::path::PathBuf) {
     *STATE.lock().unwrap() = State::default();
@@ -452,6 +490,29 @@ pub(crate) fn reset_for_tests(path: std::path::PathBuf) {
 
 #[cfg(test)]
 pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
+pub(crate) struct TestStoreDir(std::path::PathBuf);
+
+#[cfg(test)]
+impl TestStoreDir {
+    pub(crate) fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!("fluux-pins-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        Self(dir)
+    }
+
+    pub(crate) fn store(&self) -> std::path::PathBuf {
+        self.0.join(FILE_NAME)
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestStoreDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -467,17 +528,18 @@ mod tests {
             port: 5223,
             route: Route::DirectTls,
             fingerprint: fingerprint.to_owned(),
-            saved_fingerprint: None,
+            leaf_fingerprint: fingerprint.to_owned(),
+            saved: None,
             not_before: 0,
             not_after: i64::MAX,
             reviewable: true,
         }
     }
 
-    // FLM-1215 phone scope: only the retry bearing this approval may claim it,
+    // FLM-1853: only the retry bearing this approval may claim it,
     // and cancellation, expiration or a prior claim never returns another approval.
     #[test]
-    fn phone_approval_cannot_outlive_its_explicit_retry() {
+    fn approval_cannot_outlive_its_explicit_retry() {
         let _lock = TEST_LOCK.lock().unwrap();
         let account = "retry@chat.example.test";
         let fingerprint = "98".repeat(32);
@@ -504,14 +566,22 @@ mod tests {
         ));
         assert!(claim_approval(account, "login", &first).is_err());
         withdraw(account, &first);
-        assert!(finish_approval(account, &approval, || panic!("cancelled approval reached save")).is_err());
+        assert!(finish_approval(account, &approval, || panic!(
+            "cancelled approval reached save"
+        ))
+        .is_err());
         let superseded = create();
         let old = claim_approval(account, "login", &superseded).unwrap();
         let replacement = create();
-        assert!(finish_approval(account, &old, || panic!("superseded approval reached save")).is_err());
+        assert!(
+            finish_approval(account, &old, || panic!("superseded approval reached save")).is_err()
+        );
         let active = claim_approval(account, "login", &replacement).unwrap();
         assert!(finish_approval(account, &active, || Ok(())).is_ok());
-        assert!(finish_approval(account, &active, || panic!("consumed approval reached save")).is_err());
+        assert!(finish_approval(account, &active, || panic!(
+            "consumed approval reached save"
+        ))
+        .is_err());
         let cancelled = create();
         withdraw(account, &cancelled);
         assert!(claim_approval(account, "login", &cancelled).is_err());
@@ -573,46 +643,32 @@ mod tests {
         )
         .is_err());
 
-        // Another window, endpoint, port or route cannot use it; the right handshake can, once.
-        let take = |window, host, port, route| {
-            consume_approval(
-                "me@chat.example.test",
-                window,
-                "chat.example.test",
-                host,
-                port,
-                route,
-            )
-        };
-        assert!(take("other", "xmpp.example.test", 5223, Route::DirectTls).is_none());
-        assert!(take("main", "evil.example.test", 5223, Route::DirectTls).is_none());
-        assert!(take("main", "xmpp.example.test", 5222, Route::DirectTls).is_none());
-        assert!(take("main", "xmpp.example.test", 5223, Route::Starttls).is_none());
-        let used = take("main", "xmpp.example.test", 5223, Route::DirectTls).unwrap();
+        let used = claim_approval("me@chat.example.test", "main", &issued.challenge).unwrap();
         assert_eq!(used.fingerprint, fingerprint);
-        assert!(take("main", "xmpp.example.test", 5223, Route::DirectTls).is_none());
-    }
-
-    // A domain whose SRV lists direct TLS and STARTTLS refuses at the first endpoint before the
-    // approved one is tried: that refusal must not take the approval away.
-    #[test]
-    fn a_refusal_from_another_endpoint_of_the_retry_keeps_the_approval() {
-        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        reset_for_tests(scratch("two-endpoints"));
-        let fingerprint = "34".repeat(32);
-        let account = "me@chat.example.test";
-        let mut starttls = refusal("main", &fingerprint);
-        starttls.port = 5222;
-        starttls.route = Route::Starttls;
-        let review = record_refusal(account, starttls);
-        approve(account, "main", &review.challenge, &fingerprint).unwrap();
-        // The retry meets the direct TLS endpoint first, and is refused there.
-        record_refusal(account, refusal("main", &fingerprint));
-        let take = |host, port, route| {
-            consume_approval(account, "main", "chat.example.test", host, port, route)
-        };
-        assert!(take("xmpp.example.test", 5223, Route::DirectTls).is_none());
-        assert!(take("xmpp.example.test", 5222, Route::Starttls).is_some());
+        assert!(!used.names_endpoint(
+            "another.example.test",
+            "xmpp.example.test",
+            5223,
+            Route::DirectTls
+        ));
+        assert!(!used.names_endpoint(
+            "chat.example.test",
+            "another.example.test",
+            5223,
+            Route::DirectTls
+        ));
+        assert!(!used.names_endpoint(
+            "chat.example.test",
+            "xmpp.example.test",
+            5222,
+            Route::DirectTls
+        ));
+        assert!(used.names_endpoint(
+            "chat.example.test",
+            "xmpp.example.test",
+            5223,
+            Route::DirectTls
+        ));
     }
 
     // A refusal from the approved endpoint itself is a new attempt and withdraws the approval.
@@ -625,15 +681,7 @@ mod tests {
         let review = record_refusal(account, refusal("main", &fingerprint));
         approve(account, "main", &review.challenge, &fingerprint).unwrap();
         record_refusal(account, refusal("main", &fingerprint));
-        assert!(consume_approval(
-            account,
-            "main",
-            "chat.example.test",
-            "xmpp.example.test",
-            5223,
-            Route::DirectTls
-        )
-        .is_none());
+        assert!(claim_approval(account, "main", &review.challenge).is_err());
     }
 
     // A new refusal, a withdrawal and Cancel all take the approval away.
@@ -652,15 +700,7 @@ mod tests {
         .unwrap();
         let second = record_refusal("me@chat.example.test", refusal("main", &fingerprint));
         assert_ne!(first.challenge, second.challenge);
-        assert!(consume_approval(
-            "me@chat.example.test",
-            "main",
-            "chat.example.test",
-            "xmpp.example.test",
-            5223,
-            Route::DirectTls
-        )
-        .is_none());
+        assert!(claim_approval("me@chat.example.test", "main", &first.challenge).is_err());
 
         withdraw("me@chat.example.test", &second.challenge);
         assert!(approve(
@@ -672,6 +712,81 @@ mod tests {
         .is_err());
     }
 
+    // FLM-1853: unknown versions, malformed digests and a version downgrade are storage errors.
+    #[test]
+    fn invalid_pin_storage_never_reads_as_an_unpinned_account() {
+        use super::super::pinned_fixtures::{SELF_LEAF, SELF_SPKI};
+        let dir = TestStoreDir::new();
+        let path = dir.store();
+        let tagged = format!("spki-sha256:{SELF_SPKI}");
+        for (version, digest) in [
+            (3, SELF_LEAF),
+            (1, &tagged),
+            (2, SELF_LEAF),
+            (2, "spki-sha256:invalid"),
+        ] {
+            let records = serde_json::json!({"version":version, "entries":{"me@chat.fixture.test":{
+                "domain":"chat.fixture.test", "fingerprint":digest, "host":"127.0.0.1", "port":5223,
+                "route":"direct-tls", "savedAt":1
+            }}});
+            std::fs::write(&path, serde_json::to_vec(&records).unwrap()).unwrap();
+            assert!(
+                Records::open(path.clone()).is_err(),
+                "accepted version {version} with {digest}"
+            );
+        }
+    }
+
+    #[test]
+    fn duplicate_account_records_refuse_the_store() {
+        use super::super::pinned_fixtures::{SECOND_LEAF, SELF_LEAF};
+        let dir = TestStoreDir::new();
+        let path = dir.store();
+        let account = "me@chat.fixture.test";
+        let entry = |digest| {
+            serde_json::json!({"domain":"chat.fixture.test", "fingerprint":digest,
+            "host":"127.0.0.1", "port":5223, "route":"direct-tls", "savedAt":1})
+        };
+        let file = format!(
+            r#"{{"version":1,"entries":{{"{account}":{},"{account}":{}}}}}"#,
+            entry(SELF_LEAF),
+            entry(SECOND_LEAF)
+        );
+        std::fs::write(&path, file).unwrap();
+        assert!(Records::open(path)
+            .err()
+            .unwrap()
+            .contains("duplicate account trust record"));
+    }
+
+    // FLM-1853: the record checked by the handshake must still be the record on disk when saved.
+    #[test]
+    fn a_stale_migration_cannot_overwrite_forget_or_a_new_approval() {
+        use super::super::pinned_fixtures::{SECOND_SPKI, SELF_LEAF, SELF_SPKI};
+        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = TestStoreDir::new();
+        reset_for_tests(dir.store());
+        let account = "me@chat.fixture.test";
+        let legacy = TrustedCertificate {
+            domain: "chat.fixture.test".into(),
+            fingerprint: Pin::Leaf(SELF_LEAF.into()),
+            host: "127.0.0.1".into(),
+            port: 5223,
+            route: Route::DirectTls,
+            saved_at: 1,
+        };
+        save(account, &legacy).unwrap();
+        let pending = legacy.clone().with_pin(Pin::Spki(SELF_SPKI.into()));
+        forget(account).unwrap();
+        assert!(replace(account, Some(&legacy), pending.clone()).is_err());
+        assert!(get(account).unwrap().is_none());
+        let newer = legacy.clone().with_pin(Pin::Spki(SECOND_SPKI.into()));
+        replace(account, None, newer.clone()).unwrap();
+        assert!(replace(account, Some(&legacy), pending).is_err());
+        open(dir.store());
+        assert_eq!(get(account).unwrap(), Some(newer));
+    }
+
     // Each account keeps at most one record, keyed by its bare address.
     #[test]
     fn an_account_keeps_one_record_and_forgetting_removes_it() {
@@ -681,7 +796,7 @@ mod tests {
         reset_for_tests(path.clone());
         let record = |fingerprint: &str| TrustedCertificate {
             domain: "chat.example.test".into(),
-            fingerprint: fingerprint.into(),
+            fingerprint: Pin::Spki(fingerprint.repeat(32)),
             host: "xmpp.example.test".into(),
             port: 5223,
             route: Route::DirectTls,
@@ -692,14 +807,14 @@ mod tests {
         save("me@chat.example.test", &record("bb")).unwrap();
         assert_eq!(
             get("me@chat.example.test").unwrap().unwrap().fingerprint,
-            "bb"
+            Pin::Spki("bb".repeat(32))
         );
         assert_eq!(get("other@chat.example.test").unwrap(), None);
         // The record survives a restart.
         open(path.clone());
         assert_eq!(
             get("me@chat.example.test").unwrap().unwrap().fingerprint,
-            "bb"
+            Pin::Spki("bb".repeat(32))
         );
         forget("me@chat.example.test").unwrap();
         assert_eq!(get("me@chat.example.test").unwrap(), None);

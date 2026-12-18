@@ -18,11 +18,11 @@ async function view(child: React.ReactNode, language = 'en', host: Parameters<ty
   return render(<I18nextProvider i18n={i18n}>{child}</I18nextProvider>)
 }
 
-// The approved inline help explains how the app reports TLS levels; the native verifier classifies them.
+// The approved inline help covers disclosure and wording; FLM-1853 changes the identity pin to the server key.
 describe('TLS inline reference', () => {
   it.each([
-    ['en', 'About TLS levels', 'These levels describe TLS between Fluux and your server, not end-to-end message encryption or connections between servers.', 'Levels 1–3 require verified server identity, an approved cipher suite and an approved key exchange method. In the desktop app, a certificate you trusted for the account counts too, even if you did not compare its fingerprint.', 'TLS 1.2 with classical key exchange.', 'TLS 1.3 with classical key exchange.', 'TLS 1.3 with hybrid post-quantum key exchange (classical and ML-KEM).', 'Level 0 warns about an obsolete algorithm; it isn’t a minimum you can choose.'],
-    ['fr', 'À propos des niveaux TLS', 'Ces niveaux décrivent la liaison TLS entre Fluux et votre serveur, pas le chiffrement de bout en bout des messages ni les connexions entre serveurs.', 'Les niveaux 1 à 3 exigent une identité de serveur vérifiée ainsi qu’une suite cryptographique et une méthode d’échange de clés autorisées. Dans l’application de bureau, un certificat que vous avez approuvé pour le compte compte aussi, même si vous n’avez pas comparé son empreinte.', 'TLS 1.2 avec échange de clés classique.', 'TLS 1.3 avec échange de clés classique.', 'TLS 1.3 avec échange de clés hybride post-quantique (classique et ML-KEM).', 'Le niveau 0 signale un algorithme obsolète ; il ne peut pas être choisi comme minimum.'],
+    ['en', 'About TLS levels', 'These levels describe TLS between Fluux and your server, not end-to-end message encryption or connections between servers.', 'Levels 1–3 require verified server identity, an approved cipher suite and an approved key exchange method. A server key you trusted for this account can verify the server’s identity.', 'TLS 1.2 with classical key exchange.', 'TLS 1.3 with classical key exchange.', 'TLS 1.3 with hybrid post-quantum key exchange (classical and ML-KEM).', 'Level 0 warns about an obsolete algorithm; it isn’t a minimum you can choose.'],
+    ['fr', 'À propos des niveaux TLS', 'Ces niveaux décrivent la liaison TLS entre Fluux et votre serveur, pas le chiffrement de bout en bout des messages ni les connexions entre serveurs.', 'Les niveaux 1 à 3 exigent une identité de serveur vérifiée ainsi qu’une suite cryptographique et une méthode d’échange de clés autorisées. Une clé approuvée pour ce compte peut vérifier l’identité du serveur.', 'TLS 1.2 avec échange de clés classique.', 'TLS 1.3 avec échange de clés classique.', 'TLS 1.3 avec échange de clés hybride post-quantique (classique et ML-KEM).', 'Le niveau 0 signale un algorithme obsolète ; il ne peut pas être choisi comme minimum.'],
   ])('renders the approved %s live glossary only after expansion', async (language, title, ...copy) => {
     await view(<TlsLevelHelp />, language)
     const summary = screen.getByText(title)
@@ -67,11 +67,11 @@ describe('TLS inline reference', () => {
     expect(onChange).not.toHaveBeenCalled()
   })
 
-  // FLM-1852: a phone can count explicit certificate trust without a fingerprint comparison, but still enforces the encryption floor.
+  // FLM-1853: the trusted key does not replace the encryption requirements.
   it.each([
-    ['ios', 'en', false, 'About TLS levels', 'A certificate you trust for this account counts as verified identity, even if you did not compare its fingerprint. The connection must still meet the encryption requirements of the level.'],
-    ['android', 'fr', true, 'À propos des niveaux minimaux', 'Un certificat approuvé pour ce compte permet de vérifier l’identité du serveur, même si vous n’avez pas comparé son empreinte. La connexion doit toujours respecter les exigences de chiffrement du niveau.'],
-  ] as const)('explains phone certificate identity on %s in %s', async (os, language, minimum, title, explanation) => {
+    ['ios', 'en', false, 'About TLS levels', 'A server key you trusted for this account can verify the server’s identity, even if you did not compare its fingerprint. The connection must still meet the encryption requirements of the level.'],
+    ['android', 'fr', true, 'À propos des niveaux minimaux', 'Une clé approuvée pour ce compte peut vérifier l’identité du serveur, même si vous n’avez pas comparé son empreinte. La connexion doit toujours respecter les exigences de chiffrement du niveau.'],
+  ] as const)('explains phone server key identity on %s in %s', async (os, language, minimum, title, explanation) => {
     await view(<TlsLevelHelp minimum={minimum} />, language, { shell: 'mobile', os })
     const summary = screen.getByRole('button', { name: title })
     fireEvent.click(summary)

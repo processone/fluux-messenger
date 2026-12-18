@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Opt-in certificate-review journey against disposable loopback servers: three Prosody instances (self-signed, private-authority leaf,
-# a second self-signed certificate), a TLS-only fixture (wrong name, expired, TLS 1.2 only) and, on Linux, a private DNS resolver for SRV.
+# Opt-in certificate-review journey against disposable loopback servers: four Prosody instances (self-signed, private-authority leaf,
+# a same-key renewal and a different key), a TLS-only fixture (wrong name, expired, TLS 1.2 only) and, on Linux, a private DNS resolver for SRV.
 usage='usage: run.sh linux|windows|servers|hold WORK_DIR NEW_EVIDENCE_DIR [WINDOWS_WORKSPACE]   (env: PROSODY, PROSODYCTL, PORT_BASE, SRV=1)'
 [[ $# -ge 3 ]] || { echo "$usage" >&2; exit 2; }
 abs() { case $1 in /*) printf %s "$1" ;; *) printf %s "$PWD/$1" ;; esac; }
@@ -41,12 +41,16 @@ leaf() { # name san [extra x509 arguments]
   openssl x509 -req -in "$cert/$1.csr" -CA "$cert/ca.pem" -CAkey "$cert/ca.key" -CAcreateserial -extfile "$cert/$1.ext" "${@:3}" -out "$cert/$1.pem" >>"$work/openssl.log" 2>&1
 }
 leaf private "$domain" -days 3
+openssl x509 -req -in "$cert/private.csr" -CA "$cert/ca.pem" -CAkey "$cert/ca.key" -CAserial "$cert/ca.srl" \
+  -extfile "$cert/private.ext" -days 4 -out "$cert/renewed.pem" >>"$work/openssl.log" 2>&1
+cat "$cert/renewed.pem" "$cert/ca.pem" >"$cert/renewed-chain.pem"
 leaf wrongName other.fixture.test -days 3
 leaf expired "$domain" -not_before 20200101000000Z -not_after 20200102000000Z
 cat "$cert/private.pem" "$cert/ca.pem" >"$cert/private-chain.pem"
 # The harnesses make the journey CA the app's only trusted roots, so it must not be the private authority: a root that signs nothing.
 key "$cert/journey-root.key" -x509 -days 3 -subj '/CN=Fluux certificate-review unrelated root' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -out "$cert/journey-root.pem"
-fp() { openssl x509 -in "$cert/$1.pem" -noout -fingerprint -sha256 | sed 's/.*=//; s/://g' | tr 'A-F' 'a-f'; }
+spki() { openssl x509 -in "$cert/$1.pem" -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r | cut -d ' ' -f1; }
+leaf_hash() { openssl x509 -in "$cert/$1.pem" -outform DER | openssl dgst -sha256 -r | cut -d ' ' -f1; }
 openssl verify -CAfile "$cert/ca.pem" -verify_hostname "$domain" "$cert/private.pem" >/dev/null
 if openssl verify -CAfile "$cert/ca.pem" -verify_hostname "$domain" "$cert/expired.pem" >/dev/null 2>&1; then echo 'The expired control certificate verifies' >&2; exit 1; fi
 
@@ -97,6 +101,7 @@ fi
 prosody_instance self 1 "$cert/self.pem" "$cert/self.key"
 prosody_instance private 2 "$cert/private-chain.pem" "$cert/private.key"
 prosody_instance changed 3 "$cert/changed.pem" "$cert/changed.key"
+prosody_instance renewed 6 "$cert/renewed-chain.pem" "$cert/private.key"
 cat >"$work/tls-spec.json" <<JSON
 [{"name":"wrongName","port":$((base + 41)),"cert":"$cert/wrongName.pem","key":"$cert/wrongName.key"},
  {"name":"expired","port":$((base + 42)),"cert":"$cert/expired.pem","key":"$cert/expired.key"},
@@ -105,7 +110,7 @@ JSON
 node "$here/fixture.mjs" tls "$work/tls-spec.json" "$work/fixture-events.jsonl" & pids+=($!)
 for _ in $(seq 100); do
   ready=1
-  for n in 1 2 3; do
+  for n in 1 2 3 6; do
     (exec 3<>"/dev/tcp/127.0.0.1/$((base + n * 10 + 3))") 2>/dev/null || ready=0
   done
   [[ $(grep -c listening "$work/fixture-events.jsonl" 2>/dev/null || true) == 3 && $ready == 1 ]] && break
@@ -113,14 +118,15 @@ for _ in $(seq 100); do
 done
 [[ $ready == 1 ]] || { echo 'A disposable server did not start' >&2; tail -n 5 "$work"/prosody-*/stdout.log >&2; exit 1; }
 (exec 3<>"/dev/tcp/127.0.0.1/$((base + 12))") 2>/dev/null || { echo 'STARTTLS port did not answer' >&2; exit 1; }
-[[ $(fp self) != $(fp changed) ]]
+[[ $(spki self) != $(spki changed) ]]
+[[ $(spki private) == $(spki renewed) && $(leaf_hash private) != $(leaf_hash renewed) ]]
 
 data=$(node --input-type=module -e '
 const [domain, password, base, self, priv, changed, srv] = process.argv.slice(1)
 const b = Number(base)
 console.log(JSON.stringify({ domain, user: "alice", other: "bob", password, srv: srv === "true",
-  ports: { self: { tcp: b + 12, tls: b + 13 }, private: { tcp: b + 22, tls: b + 23 }, changed: { tcp: b + 32, tls: b + 33 }, wrongName: b + 41, expired: b + 42, tls12: b + 43 },
-  fingerprints: { self, private: priv, changed } }))' "$domain" "$password" "$base" "$(fp self)" "$(fp private)" "$(fp changed)" "$srv")
+  ports: { self: { tcp: b + 12, tls: b + 13 }, private: { tcp: b + 22, tls: b + 23 }, changed: { tcp: b + 32, tls: b + 33 }, renewed: { tcp: b + 62, tls: b + 63 }, wrongName: b + 41, expired: b + 42, tls12: b + 43 },
+  fingerprints: { self, private: priv, changed } }))' "$domain" "$password" "$base" "$(spki self)" "$(spki private)" "$(spki changed)" "$srv")
 if [[ $mode == hold ]]; then
   # For a driver outside this script (the macOS window run): keep the servers up until WORK_DIR/stop exists.
   echo "$data" >"$evidence/data.json"
@@ -130,12 +136,13 @@ elif [[ $mode == servers ]]; then
   # Self-check of the disposable servers: what each port serves, without the app.
   echo "$data" >"$evidence/data.json"
   status=0
-  served() { echo | openssl s_client -connect "127.0.0.1:$1" -servername "$domain" "${@:2}" 2>/dev/null | openssl x509 -noout -fingerprint -sha256 | sed 's/.*=//; s/://g' | tr 'A-F' 'a-f'; }
+  served() { echo | openssl s_client -connect "127.0.0.1:$1" -servername "$domain" "${@:2}" 2>/dev/null | openssl x509 -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r | cut -d ' ' -f1; }
   {
-    echo "self direct TLS:    $(served $((base + 13))) expected $(fp self)"
-    echo "private direct TLS: $(served $((base + 23))) expected $(fp private)"
-    echo "changed direct TLS: $(served $((base + 33))) expected $(fp changed)"
-    echo "tls12 fixture:      $(served $((base + 43)) -tls1_2) expected $(fp self); TLS 1.3 attempt: $(echo | openssl s_client -connect 127.0.0.1:$((base + 43)) -tls1_3 2>&1 | grep -c 'alert\|error' || true) error lines"
+    echo "self direct TLS:    $(served $((base + 13))) expected $(spki self)"
+    echo "private direct TLS: $(served $((base + 23))) expected $(spki private)"
+    echo "renewed direct TLS: $(served $((base + 63))) expected $(spki private)"
+    echo "changed direct TLS: $(served $((base + 33))) expected $(spki changed)"
+    echo "tls12 fixture:      $(served $((base + 43)) -tls1_2) expected $(spki self); TLS 1.3 attempt: $(echo | openssl s_client -connect 127.0.0.1:$((base + 43)) -tls1_3 2>&1 | grep -c 'alert\|error' || true) error lines"
     echo "expired fixture verify: $(echo | openssl s_client -connect 127.0.0.1:$((base + 42)) -servername "$domain" -CAfile "$cert/ca.pem" -verify_hostname "$domain" 2>&1 | grep -m1 'Verify return code')"
     echo "wrongName fixture verify: $(echo | openssl s_client -connect 127.0.0.1:$((base + 41)) -servername "$domain" -CAfile "$cert/ca.pem" -verify_hostname "$domain" 2>&1 | grep -m1 'Verify return code')"
   } >"$evidence/probes.txt"
@@ -161,10 +168,10 @@ writeFileSync(file, JSON.stringify({
   node "$repo/scripts/native-tests/windows-gui/wsl.mjs" run --workspace "$workspace" --evidence "$evidence/harness" --journey "$work/journey.json" || status=$?
 fi
 cleanup; pids=()
-for name in self private changed; do cp "$work/prosody-$name/prosody.log" "$evidence/prosody-$name.log" 2>/dev/null || true; done
+for name in self private changed renewed; do cp "$work/prosody-$name/prosody.log" "$evidence/prosody-$name.log" 2>/dev/null || true; done
 cp "$work/fixture-events.jsonl" "$evidence/fixture-events.jsonl"
 [[ -f $work/dns-events.jsonl ]] && cp "$work/dns-events.jsonl" "$evidence/dns-events.jsonl"
 openssl x509 -in "$cert/private.pem" -noout -subject -issuer -ext basicConstraints,subjectAltName >"$evidence/private-leaf.txt"
-echo "{\"self\":\"$(fp self)\",\"private\":\"$(fp private)\",\"changed\":\"$(fp changed)\"}" >"$evidence/fingerprints.json"
+echo "{\"self\":\"$(spki self)\",\"private\":\"$(spki private)\",\"changed\":\"$(spki changed)\"}" >"$evidence/fingerprints.json"
 [[ $mode == servers || $mode == hold ]] || node "$here/verify.mjs" "$evidence" || status=$?
 exit "$status"

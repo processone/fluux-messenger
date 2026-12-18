@@ -1,5 +1,6 @@
 pub(super) use tls_trust_policy::certificate_pin::{
-    fingerprint, normalize_fingerprint, CapturingVerifier, PinnedVerifier, Presented, PresentedSlot,
+    fingerprint, normalize_fingerprint, spki_fingerprint, CapturingVerifier, Pin, PinnedVerifier,
+    Presented, PresentedSlot,
 };
 
 #[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
@@ -31,12 +32,21 @@ mod tests {
         fingerprint(&der(fixture.cert))
     }
 
-    /// A real handshake over an in-memory pipe, so the signature check runs too.
     async fn handshake(
         verifier: Arc<dyn ServerCertVerifier>,
         chain: Vec<CertificateDer<'static>>,
         key: &Fixture,
         name: &str,
+    ) -> Result<(), String> {
+        handshake_version(verifier, chain, key, name, &rustls::version::TLS13).await
+    }
+
+    async fn handshake_version(
+        verifier: Arc<dyn ServerCertVerifier>,
+        chain: Vec<CertificateDer<'static>>,
+        key: &Fixture,
+        name: &str,
+        version: &'static rustls::SupportedProtocolVersion,
     ) -> Result<(), String> {
         // `CertifiedKey::new` does not check that the key belongs to the certificate, which
         // lets a test present one certificate and sign with another key.
@@ -44,12 +54,16 @@ mod tests {
             .key_provider
             .load_private_key(PrivateKeyDer::from_pem_slice(key.key.as_bytes()).unwrap())
             .unwrap();
-        let server_config = rustls::ServerConfig::builder()
+        let server_config = rustls::ServerConfig::builder_with_provider(provider())
+            .with_protocol_versions(&[version])
+            .unwrap()
             .with_no_client_auth()
             .with_cert_resolver(Arc::new(rustls::sign::SingleCertAndKey::from(
                 rustls::sign::CertifiedKey::new(chain, signing_key),
             )));
-        let client_config = rustls::ClientConfig::builder()
+        let client_config = rustls::ClientConfig::builder_with_provider(provider())
+            .with_protocol_versions(&[version])
+            .unwrap()
             .dangerous()
             .with_custom_certificate_verifier(verifier)
             .with_no_client_auth();
@@ -71,14 +85,10 @@ mod tests {
         result
     }
 
-    fn pinned(pin: &str) -> (Arc<dyn ServerCertVerifier>, PresentedSlot) {
+    fn pinned(pin: Pin) -> (Arc<dyn ServerCertVerifier>, PresentedSlot) {
         let slot = PresentedSlot::default();
         (
-            Arc::new(PinnedVerifier::new(
-                provider(),
-                pin.to_owned(),
-                slot.clone(),
-            )),
+            Arc::new(PinnedVerifier::new(provider(), pin, slot.clone())),
             slot,
         )
     }
@@ -87,7 +97,7 @@ mod tests {
     // fingerprint, name, dates and handshake signature signs in with no chain built.
     #[tokio::test]
     async fn the_exact_self_signed_certificate_is_accepted() {
-        let (verifier, _) = pinned(&pin_of(&fx::SELF));
+        let (verifier, _) = pinned(Pin::Leaf(fx::SELF_LEAF.into()));
         handshake(verifier, vec![der(fx::SELF.cert)], &fx::SELF, NAME)
             .await
             .unwrap();
@@ -98,61 +108,88 @@ mod tests {
     #[tokio::test]
     async fn a_private_authority_leaf_is_accepted_by_its_own_fingerprint_only() {
         let chain = || vec![der(fx::LEAF.cert), der(fx::CA_CERT)];
-        let (verifier, _) = pinned(&pin_of(&fx::LEAF));
+        let (verifier, _) = pinned(Pin::Spki(fx::LEAF_SPKI.into()));
         handshake(verifier, chain(), &fx::LEAF, NAME).await.unwrap();
 
         // Pinning the authority's fingerprint does not trust the leaf it issued.
-        let (verifier, _) = pinned(&fingerprint(&der(fx::CA_CERT)));
+        let (verifier, _) = pinned(Pin::Spki(spki_fingerprint(&der(fx::CA_CERT)).unwrap()));
         let error = handshake(verifier, chain(), &fx::LEAF, NAME)
             .await
             .unwrap_err();
         assert!(error.contains(CHANGED_MARKER), "{error}");
     }
 
-    // The approved change rule: any other certificate stops sign-in as changed, and the
-    // refused one is kept so the person can compare both fingerprints.
+    // FLM-1853: the complete DER SPKI remains stable across reissuance, not key rotation.
     #[tokio::test]
-    async fn another_certificate_for_the_same_name_is_a_change() {
-        let (verifier, slot) = pinned(&pin_of(&fx::SELF));
+    async fn same_key_renewal_connects_and_rotation_keeps_both_digests() {
+        let (verifier, slot) = pinned(Pin::Spki(fx::SELF_SPKI.into()));
+        handshake(
+            verifier.clone(),
+            vec![der(fx::RENEWED.cert)],
+            &fx::RENEWED,
+            NAME,
+        )
+        .await
+        .unwrap();
+        assert!(slot.lock().unwrap().is_none());
         let error = handshake(verifier, vec![der(fx::SECOND.cert)], &fx::SECOND, NAME)
             .await
             .unwrap_err();
         assert!(error.contains(CHANGED_MARKER), "{error}");
         let seen = slot.lock().unwrap().clone().unwrap();
-        assert_eq!(seen.fingerprint, pin_of(&fx::SECOND));
+        assert_eq!(seen.fingerprint, fx::SECOND_SPKI);
+        assert_eq!(seen.leaf_fingerprint, fx::SECOND_LEAF);
         assert!(seen.validity.is_some());
     }
 
     // The approved done-when: wrong name and expired dates are refused even for the exact pin.
     #[tokio::test]
     async fn the_pin_never_overrides_the_name_or_the_dates() {
-        let (verifier, _) = pinned(&pin_of(&fx::OTHER));
-        let error = handshake(verifier, vec![der(fx::OTHER.cert)], &fx::OTHER, NAME)
-            .await
-            .unwrap_err();
+        let (verifier, _) = pinned(Pin::Spki(fx::SELF_SPKI.into()));
+        let error = handshake(
+            verifier,
+            vec![der(fx::WRONG_NAME.cert)],
+            &fx::WRONG_NAME,
+            NAME,
+        )
+        .await
+        .unwrap_err();
         assert!(
             error.to_lowercase().contains("notvalidforname") || error.contains("not valid for"),
             "{error}"
         );
 
-        let (verifier, _) = pinned(&pin_of(&fx::EXPIRED));
-        let error = handshake(verifier, vec![der(fx::EXPIRED.cert)], &fx::EXPIRED, NAME)
-            .await
-            .unwrap_err();
+        let (verifier, _) = pinned(Pin::Spki(fx::SELF_SPKI.into()));
+        let error = handshake(
+            verifier,
+            vec![der(fx::WRONG_DATES.cert)],
+            &fx::WRONG_DATES,
+            NAME,
+        )
+        .await
+        .unwrap_err();
         assert!(error.to_lowercase().contains("expired"), "{error}");
     }
 
     // The approved proof: the handshake signature must come from the pinned certificate's key.
     #[tokio::test]
     async fn the_handshake_signature_must_match_the_pinned_certificate() {
-        let (verifier, _) = pinned(&pin_of(&fx::SELF));
-        let error = handshake(verifier, vec![der(fx::SELF.cert)], &fx::SECOND, NAME)
+        for version in [&rustls::version::TLS12, &rustls::version::TLS13] {
+            let (verifier, _) = pinned(Pin::Spki(fx::SELF_SPKI.into()));
+            let error = handshake_version(
+                verifier,
+                vec![der(fx::SELF.cert)],
+                &fx::SECOND,
+                NAME,
+                version,
+            )
             .await
             .unwrap_err();
-        assert!(
-            error.to_lowercase().contains("signature") || error.contains("BadSignature"),
-            "{error}"
-        );
+            assert!(
+                error.to_lowercase().contains("signature"),
+                "{version:?}: {error}"
+            );
+        }
     }
 
     /// A root unrelated to every fixture, so a verifier has an anchor and refuses as unknown issuer.
@@ -180,7 +217,7 @@ mod tests {
             .await
             .unwrap_err();
         let seen = slot.lock().unwrap().clone().unwrap();
-        assert_eq!(seen.fingerprint, pin_of(&fx::SELF));
+        assert_eq!(seen.fingerprint, fx::SELF_SPKI);
 
         let (verifier, slot) = capturing();
         handshake(
@@ -193,7 +230,7 @@ mod tests {
         .unwrap_err();
         assert_eq!(
             slot.lock().unwrap().clone().unwrap().fingerprint,
-            pin_of(&fx::LEAF)
+            fx::LEAF_SPKI
         );
 
         for (fixture, name) in [(&fx::OTHER, NAME), (&fx::EXPIRED, NAME)] {

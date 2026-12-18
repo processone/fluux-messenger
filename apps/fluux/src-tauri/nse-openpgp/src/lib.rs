@@ -12,6 +12,7 @@ use pgp::{
 };
 use sequoia_openpgp as pgp;
 use serde::{Deserialize, Serialize};
+use tls_trust_policy::certificate_pin::Pin;
 use std::{
     collections::HashMap,
     io::Read,
@@ -50,6 +51,22 @@ pub struct Verifier {
 /// retired until `write` returns. Returns whether `write` ran. A credential write, never the
 /// wait for the server's reply, is what it covers.
 pub type Gate = Arc<dyn Fn(&mut dyn FnMut()) -> bool + Send + Sync>;
+mod preview_pin {
+    use super::Pin;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<Option<Pin>, D::Error> {
+        Option::<String>::deserialize(input)?
+            .map(|wire| Pin::parse_preview(&wire)
+                .ok_or_else(|| serde::de::Error::custom("Invalid preview server pin")))
+            .transpose()
+    }
+
+    pub fn serialize<S: Serializer>(pin: &Option<Pin>, output: S) -> Result<S::Ok, S::Error> {
+        pin.as_ref().map(Pin::preview_value).serialize(output)
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 pub struct Request {
     pub account: String,
@@ -76,9 +93,9 @@ pub struct Request {
     pub minimum: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hybrid_policy: Option<u8>,
-    /// A native per-account leaf fingerprint from the protected snapshot, never a CA root.
-    #[serde(default)]
-    pub trusted_fingerprint: Option<String>,
+    /// Keep the snapshot field so an older helper refuses a tagged pin instead of using roots.
+    #[serde(default, with = "preview_pin")]
+    pub trusted_fingerprint: Option<Pin>,
     /// Checked after each socket's TLS check and before anything secured is sent.
     #[serde(skip)]
     pub gate: Option<Gate>,
