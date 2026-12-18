@@ -3,6 +3,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { RoomMessage } from '../core/types'
 import * as cache from './messageCache'
+import { _clearRetractedIdentitiesForTesting, noteRetractedIdentity, roomRetractionAliases } from './retractedIdentities'
 import { setStorageScopeJid } from './storageScope'
 
 const room = 'room@conference.example.com'
@@ -28,6 +29,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.restoreAllMocks()
+  _clearRetractedIdentitiesForTesting()
   cache._resetDBForTesting()
   setStorageScopeJid(null)
 })
@@ -93,5 +95,64 @@ it('does not acknowledge successful requests when IndexedDB aborts before commit
     return request
   })
   expect(await Promise.all([save(row('a')), save(row('b'))])).toEqual([false, false])
+  expect(await count()).toBe(0)
+})
+
+it('issues all independent identity and primary key probes before the first result', async () => {
+  const probes = vi.spyOn(IDBIndex.prototype, 'getKey')
+  const primary = vi.spyOn(IDBObjectStore.prototype, 'getKey')
+  const rows = ['a', 'b', 'c'].map(id => ({ ...row(id), stanzaId: 'sid-' + id }))
+  const writes = rows.map(save)
+  await Promise.resolve()
+  const pending = [...probes.mock.results, ...primary.mock.results].map(result => result.value.readyState)
+  expect(await Promise.all(writes)).toEqual([true, true, true])
+  expect(pending).toEqual(Array(9).fill('pending'))
+  expect(await count()).toBe(3)
+})
+
+it('merges a cached optimistic row by origin ID alongside an independent arrival', async () => {
+  const local = { ...row('local'), originId: 'origin' }
+  await save(local)
+  const reflection = { ...local, id: 'reflected', stanzaId: 'archive' }
+  expect(await Promise.all([save(row('new')), save(reflection)])).toEqual([true, true])
+  expect(await count()).toBe(2)
+  for (const id of ['local', 'reflected']) {
+    expect(await cache.getMessage('room', room, id)).toMatchObject({ stanzaId: 'archive' })
+  }
+})
+
+it('fails the whole transaction on a probe error and allows a later retry', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const probe = vi.spyOn(IDBIndex.prototype, 'getKey').mockImplementationOnce(() => {
+    throw new Error('injected probe failure')
+  })
+  expect(await Promise.all([save(row('one')), save(row('two'))])).toEqual([false, false])
+  expect(await count()).toBe(0)
+  probe.mockRestore()
+  expect(await Promise.all([save(row('one')), save(row('two'))])).toEqual([true, true])
+  expect(await count()).toBe(2)
+})
+
+it('scrubs an already retracted message on the fresh insert path', async () => {
+  const deleted = { ...row('deleted'), stanzaId: 'gone', receivedAt: new Date(1000) }
+  noteRetractedIdentity({ kind: 'room', entityId: room, accountScope: account },
+    roomRetractionAliases(deleted), deleted, 1500)
+  const puts = vi.spyOn(IDBObjectStore.prototype, 'put')
+  expect(await Promise.all([save(deleted), save(row('kept'))])).toEqual([true, true])
+  expect(puts.mock.calls.filter(([value]) => value.roomJid === room).map(([value]) => value.body)).toEqual(['', 'kept'])
+  expect(await cache.getMessage('room', room, 'deleted')).toMatchObject({ isRetracted: true, body: '' })
+})
+
+it('aborts outstanding probes without committing or retrying as a miss', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const getKey = IDBIndex.prototype.getKey
+  vi.spyOn(IDBIndex.prototype, 'getKey').mockImplementationOnce(function (this: IDBIndex, key) {
+    const request = getKey.call(this, key)
+    request.addEventListener('success', () => this.objectStore.transaction.abort())
+    return request
+  })
+  const puts = vi.spyOn(IDBObjectStore.prototype, 'put')
+  expect(await Promise.all([save(row('a')), save(row('b'))])).toEqual([false, false])
+  expect(puts).not.toHaveBeenCalled()
   expect(await count()).toBe(0)
 })
