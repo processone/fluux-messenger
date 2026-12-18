@@ -14,13 +14,14 @@
  * @see https://xmpp.org/extensions/xep-0484.html#invalidation
  */
 
-import { client } from '@xmpp/client'
+import { client, type Client, type FastModule } from '@xmpp/client'
 import { fetchFastToken, type FastToken } from './fastTokenStorage'
 import { getBareJid, getDomain, getLocalPart } from './jid'
 import { logInfo, logWarn } from './logger'
 import { FAST_TOKEN_INVALIDATION_TIMEOUT_MS } from './modules/connectionTimeouts'
 import { buildUserAgentElement } from './userAgent'
 import { gateAuthenticationWrites } from './authenticationWriteGate'
+import { FastExchangeEndedError, requireFastServerProof, retireFastExchange } from './fastServerProof'
 
 export interface InvalidateFastTokenOptions {
   /** Full or bare JID of the account whose token should be invalidated */
@@ -49,32 +50,22 @@ export interface InvalidateFastTokenResult {
   reason?: string
 }
 
-/**
- * Attach a one-shot patch to xmpp.js's FAST module so the next auth
- * exchange carries `invalidate='true'` on its `<fast/>` element.
- *
- * Wrapping the `authenticate` callback (rather than replacing `fast.auth`)
- * keeps our change limited to the element mutation and leaves the rest
- * of the xmpp.js FAST flow intact.
- */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function patchFastForInvalidation(fastModule: any): void {
-  const originalAuth = fastModule.auth.bind(fastModule)
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  fastModule.auth = async (args: any) => {
-    const origAuthenticate = args.authenticate
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    args.authenticate = async (innerArgs: any) => {
-      if (Array.isArray(innerArgs?.streamFeatures)) {
-        for (const el of innerArgs.streamFeatures) {
-          if (el?.name === 'fast' && el?.attrs?.xmlns === 'urn:xmpp:fast:0') {
-            el.attrs.invalidate = 'true'
-          }
-        }
-      }
-      return origAuthenticate(innerArgs)
-    }
-    return originalAuth(args)
+function requireVerifiedInvalidation(client: Client, fast: FastModule): void {
+  requireFastServerProof(client, fast)
+  const authWithProof = fast.auth.bind(fast)
+  fast.auth = async (args) => {
+    const accepted = await authWithProof({
+      ...args,
+      authenticate: (inner) => {
+        const request = inner.streamFeatures.find(element => element?.is('fast', 'urn:xmpp:fast:0'))
+        if (!request) throw new Error('FAST invalidation element missing')
+        request.attrs.invalidate = 'true'
+        return args.authenticate(inner)
+      },
+    })
+    // In xmpp.js, returning false would continue with non-FAST SASL2 on this stream.
+    if (!accepted) throw new Error('Server did not accept FAST invalidation')
+    return true
   }
 }
 
@@ -107,21 +98,25 @@ export async function invalidateFastTokenOnServer(
   const wsUrl = server.startsWith('ws') ? server : `wss://${server}/ws`
 
   return new Promise<InvalidateFastTokenResult>((resolve) => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let xmppClient: any = null
+    let xmppClient: Client | undefined
     let settled = false
     const settle = (result: InvalidateFastTokenResult) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
       if (xmppClient) {
-        try {
-          void xmppClient.stop()
-        } catch {
-          /* ignore */
-        }
+        retireFastExchange(xmppClient)
+        void xmppClient.stop().catch(() => logWarn('FAST invalidation: could not stop the transient client'))
       }
+      if (result.ok) logInfo('FAST invalidation: verified SASL2 success — server dropped the token')
       resolve(result)
+    }
+    const fail = (error: unknown) => {
+      if (settled) return
+      const message = error instanceof Error ? error.message : String(error)
+      const condition = typeof error === 'object' && error !== null && 'condition' in error ? error.condition : null
+      logWarn(`FAST invalidation: failed (${message})`)
+      settle({ ok: false, reason: typeof condition === 'string' ? condition : message })
     }
 
     const timer = setTimeout(() => {
@@ -134,38 +129,34 @@ export async function invalidateFastTokenOnServer(
         service: wsUrl,
         domain,
         username,
-        credentials: async (
-          authenticate: (
-            creds: Record<string, unknown>,
-            mechanism: string,
-            userAgent: ReturnType<typeof buildUserAgentElement>,
-          ) => Promise<void>,
-          mechanisms: string[],
-          fast: unknown | null
-        ) => {
-          if (!fast) {
-            throw new Error('FAST not advertised by server')
+        credentials: async (authenticate, _mechanisms, fast) => {
+          if (!fast) throw new Error('FAST not advertised by server')
+          try {
+            await authenticate({ username, token }, token.mechanism, buildUserAgentElement(options.userAgentId))
+          } catch (error) {
+            // An error emitted while xmpp.js waits for the old socket to close cancels its redirect.
+            if (error instanceof FastExchangeEndedError) return
+            throw error
           }
-          // We use the token path only; the fallback mechanism name just
-          // needs to parse — it won't actually be used because fast.auth
-          // will succeed (or fail and surface as an error).
-          const mechanism = mechanisms[0] ?? token.mechanism
-          await authenticate(
-            { username, token },
-            mechanism,
-            buildUserAgentElement(options.userAgentId),
-          )
+          // SASL2 is enough: XEP-0484 revokes the token during authentication, not resource binding.
+          settle({ ok: true })
         },
       })
 
+      xmppClient.reconnect?.stop()
+      const connect = xmppClient.connect.bind(xmppClient)
+      // Redirects call connect directly, even with xmpp.js reconnect disabled.
+      xmppClient.connect = async service => {
+        if (settled) throw new Error('FAST invalidation already ended')
+        return connect(service)
+      }
       gateAuthenticationWrites(xmppClient, () => {
-        if (options.mayAuthenticate && !options.mayAuthenticate()) {
+        if (settled || (options.mayAuthenticate && !options.mayAuthenticate())) {
           throw new Error('Authentication no longer permitted')
         }
       })
 
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const fastModule = (xmppClient as any).fast
+      const fastModule = xmppClient.fast
       if (!fastModule) {
         settle({ ok: false, reason: 'no-fast-module' })
         return
@@ -181,29 +172,11 @@ export async function invalidateFastTokenOnServer(
         /* storage cleanup is handled by the caller */
       }
 
-      patchFastForInvalidation(fastModule)
-
-      xmppClient.on('online', () => {
-        logInfo('FAST invalidation: SASL2 success — server dropped the token')
-        settle({ ok: true })
-      })
-
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      xmppClient.on('error', (err: any) => {
-        const msg = err?.message ?? String(err)
-        logWarn(`FAST invalidation: failed (${msg})`)
-        settle({ ok: false, reason: err?.condition ?? msg })
-      })
-
-      xmppClient.start().catch((err: unknown) => {
-        const msg = err instanceof Error ? err.message : String(err)
-        logWarn(`FAST invalidation: start() rejected (${msg})`)
-        settle({ ok: false, reason: msg })
-      })
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      logWarn(`FAST invalidation: setup failed (${msg})`)
-      settle({ ok: false, reason: msg })
+      requireVerifiedInvalidation(xmppClient, fastModule)
+      xmppClient.on('error', fail)
+      void xmppClient.start().catch(fail)
+    } catch (error) {
+      fail(error)
     }
   })
 }

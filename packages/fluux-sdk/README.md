@@ -229,11 +229,12 @@ that moment, not that it is wrong: the token is kept and `tokenRemoved` is
 false, so the next connection offers it again.
 
 For explicit logout, call `disconnect({ invalidateFastToken: true })`. The SDK
-removes the local token synchronously, requests server-side invalidation, and
-still disconnects if either operation fails. The promise rejects with
-`FastTokenLogoutError` only when neither operation succeeds, so callers can
-report that credential cleanup was not confirmed even though the connection
-is already closed.
+attempts to remove the local token synchronously and requests server-side
+invalidation. It counts server invalidation only when the server's FAST
+responder proof verifies. Logout still disconnects if either operation fails.
+The promise rejects with `FastTokenLogoutError` only when neither operation
+succeeds, so callers can report that credential cleanup was not confirmed even
+though the connection is already closed.
 
 ## Installation
 

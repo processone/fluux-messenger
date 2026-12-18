@@ -16,7 +16,7 @@ declare module 'ltx' {
     getChildText(name: string): string | null
     getText(): string
     text(): string
-    is(name: string): boolean
+    is(name: string, xmlns?: string): boolean
     toString(): string
   }
 }
