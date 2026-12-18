@@ -1310,22 +1310,22 @@ export class XMPPClient {
   /**
    * Disconnect from the XMPP server.
    *
-   * @param options.invalidateFastToken - When true and a FAST token
-   *   (XEP-0484) is stored for this account, request server-side
-   *   invalidation before tearing down the transport. Use this on
-   *   explicit user logout so the stored token can no longer be
-   *   replayed from another device.
+   * @param options.invalidateFastToken - On explicit logout, attempt local
+   *   deletion and request server-side FAST token invalidation (XEP-0484).
+   *   The SDK confirms server invalidation only after verifying the server's
+   *   responder proof.
    *
-   * @returns Promise that resolves when disconnected
-   * @throws {FastTokenLogoutError} After disconnecting when a requested FAST
-   *   token removal failed both locally and on the server.
+   * @returns Promise that resolves after disconnecting. On explicit logout,
+   *   local deletion can succeed even if server invalidation is unconfirmed.
+   * @throws {FastTokenLogoutError} After disconnecting if neither local FAST
+   *   token removal nor server-side invalidation was confirmed.
    *
    * @example
    * ```typescript
    * // Regular disconnect (preserves the FAST token)
    * await client.disconnect()
    *
-   * // Explicit logout — also drops the server-side FAST token
+   * // Explicit logout — remove the local token and request server invalidation
    * await client.disconnect({ invalidateFastToken: true })
    * ```
    */

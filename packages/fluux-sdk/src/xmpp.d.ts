@@ -104,6 +104,7 @@ declare module '@xmpp/client' {
   export interface FastAuthenticateArgs {
     entity: Client
     saslFactory: SaslFactory
+    streamFeatures: Array<Element | undefined>
     [key: string]: unknown
   }
 
