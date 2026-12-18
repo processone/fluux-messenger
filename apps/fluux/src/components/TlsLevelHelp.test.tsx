@@ -50,7 +50,7 @@ describe('TLS inline reference', () => {
     const select = screen.getByRole('combobox')
     expect(select).toBeDisabled()
     expect(select).toHaveValue('2')
-    expect(within(select).queryByRole('option', { name: /3/ })).toBeNull()
+    expect(within(select).getAllByRole('option').some(option => option.getAttribute('value') === '3')).toBe(false)
     const summary = screen.getByText(title)
     const details = summary.closest('details')!
     const note = details.previousElementSibling!

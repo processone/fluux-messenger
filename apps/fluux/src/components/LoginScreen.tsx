@@ -695,6 +695,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
               />
               <p className="text-xs text-fluux-muted mt-1">
                 {platform().nativeXmppProxy ? t('login.serverHintDesktop') : t('login.serverHint')}
+                {advancedMode && platform().shell === 'web' && <>{' '}{t('login.browserTlsHint')}</>}
               </p>
               {linkServerHost && (
                 <p className="text-xs text-fluux-muted mt-1">
