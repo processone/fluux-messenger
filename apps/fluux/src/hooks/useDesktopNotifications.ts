@@ -551,8 +551,8 @@ export function useDesktopNotifications(): void {
     const key = readVersionKey(kind, target)
     const readVersion = (windowsReadVersionsRef.current.get(key) ?? 0) + 1
     windowsReadVersionsRef.current.set(key, readVersion)
-    // Queue at the zero-unread transition, before a newer unread can post. Checking
-    // for zero again after an in-flight post would strand that older, now-read toast.
+    // Queue when the read is confirmed, even if the badge already reached zero.
+    // Checking for zero again after an in-flight post would strand the older, now-read toast.
     void queueWindowsMessageToast(accountId, kind, target, 'clear', async () => {
       if (accountGenerationRef.current !== generation || currentAccountId() !== accountId || !entity() ||
           windowsReadVersionsRef.current.get(key) !== readVersion) return
