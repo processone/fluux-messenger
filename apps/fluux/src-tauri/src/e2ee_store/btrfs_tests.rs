@@ -53,3 +53,31 @@ fn writable_btrfs_snapshot_has_an_independent_sealed_store() {
     assert_eq!(fixture.secrets.0.lock().unwrap().values.len(), 1);
     println!("The writable snapshot rejected reads and erasure; the original refusal and master key remained.");
 }
+
+// The approved cloned-drive choice blocks either side before opening or erasing an account.
+#[test]
+#[ignore = "requires two disposable mounted Btrfs volumes with the same metadata UUID"]
+fn detected_btrfs_duplicate_blocks_both_volumes() {
+    let fixture = Fixture::new();
+    for variable in ["FLUUX_TEST_BTRFS_ORIGINAL", "FLUUX_TEST_BTRFS_DUPLICATE"] {
+        let directory =
+            PathBuf::from(std::env::var_os(variable).expect("set the disposable mount directory"));
+        let path = directory.join(format!("fluux-e2ee-{}", uuid::Uuid::new_v4()));
+        private_dir(&path).unwrap();
+        let scratch = Scratch(path);
+        let mut store = fixture.store(None);
+        store.root = scratch.0.join("e2ee-store-v1");
+        let rejected = |result: anyhow::Error| {
+            assert!(
+                result
+                    .to_string()
+                    .starts_with(super::DUPLICATE_BTRFS_PROFILE),
+                "{result}"
+            );
+        };
+        rejected(store.get(ALICE, NS, REFUSAL).unwrap_err());
+        rejected(store.erase_account(ALICE, true).unwrap_err());
+        std::fs::remove_dir(&store.root).unwrap();
+        println!("{variable}: read and confirmed erase refused before opening the account");
+    }
+}

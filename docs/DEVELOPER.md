@@ -822,7 +822,10 @@ writable Btrfs snapshot, or cross-filesystem move that carries sealed data stops
 with `e2ee-store-unrecognized-profile`. The app does not open or erase the
 original keys or create replacements. Restore the original profile or use a
 separate empty profile; transferring a sealed store between drives is not
-supported. The native account snapshot commits all
+supported. On Btrfs, the store requires readable kernel mount records and
+blocks access, including confirmed erasure, when it detects duplicate volumes.
+A byte-for-byte clone mounted alone may be indistinguishable from the original.
+The native account snapshot commits all
 namespaces under one filesystem lock. Each AES-256-GCM record authenticates its
 account, namespace and name; the snapshot tag authenticates the complete set of
 names and ciphertexts. A missing record in an authenticated snapshot is normal.
@@ -845,7 +848,11 @@ requires `dbus-daemon`. It launches private test buses and never contacts the
 user's session bus or keyring. To check writable snapshot isolation, set
 `FLUUX_TEST_BTRFS_DIR` to a disposable writable Btrfs directory and run
 `cargo test --locked --bin fluux writable_btrfs_snapshot_has_an_independent_sealed_store -- --ignored --nocapture`
-with `btrfs-progs` installed. The fixture uses disposable credentials.
+with `btrfs-progs` installed. To check duplicate mount refusal, set
+`FLUUX_TEST_BTRFS_ORIGINAL` and `FLUUX_TEST_BTRFS_DUPLICATE` to disposable
+mounts with the same metadata UUID and run
+`cargo test --locked --bin fluux detected_btrfs_duplicate_blocks_both_volumes -- --ignored --nocapture`.
+Both fixtures use disposable credentials.
 
 Nothing registers the adapter yet. Do not initialize the store at launch, use
 `e2ee_store_delete` for account erasure, or wire `e2ee_store_erase_account` to

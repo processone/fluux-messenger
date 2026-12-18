@@ -401,7 +401,52 @@ fn btrfs_profile_ids(directory: &File) -> Result<([u8; 16], u64)> {
     if fs.flags & METADATA_UUID == 0 || fs.metadata_uuid == [0; 16] || subvolume.treeid == 0 {
         bail!("Incomplete Btrfs profile identity");
     }
+    reject_duplicate_btrfs_mount(fs.mount_fsid, fs.metadata_uuid)?;
     Ok((fs.metadata_uuid, subvolume.treeid))
+}
+
+#[cfg(target_os = "linux")]
+const DUPLICATE_BTRFS_PROFILE: &str = "e2ee-store-duplicate-btrfs-profile";
+
+#[cfg(target_os = "linux")]
+fn reject_duplicate_btrfs_mount(mount: [u8; 16], metadata: [u8; 16]) -> Result<()> {
+    let mount = uuid::Uuid::from_bytes(mount);
+    let metadata = uuid::Uuid::from_bytes(metadata);
+    let mounts = Path::new("/sys/fs/btrfs");
+    let current = mounts.join(mount.to_string());
+    let duplicate =
+        || anyhow!("{DUPLICATE_BTRFS_PROFILE}: multiple Btrfs volumes identify this sealed store");
+
+    // A temporary mount UUID marks a duplicate, even if its sibling was
+    // unmounted after the kernel assigned it. Older kernels omit this field.
+    if read_optional(&current.join("temp_fsid"))?.is_some_and(|flag| flag.starts_with(b"1")) {
+        return Err(duplicate());
+    }
+    let mount_metadata = |path: &Path| -> Result<Option<uuid::Uuid>> {
+        read_optional(&path.join("metadata_uuid"))?
+            .map(|bytes| {
+                uuid::Uuid::try_parse_ascii(bytes.trim_ascii())
+                    .context("Invalid Btrfs mount metadata UUID")
+            })
+            .transpose()
+    };
+    if mount_metadata(&current)? != Some(metadata) {
+        bail!("e2ee-store-btrfs-mount-unavailable: cannot verify the Btrfs mount");
+    }
+    for entry in fs::read_dir(mounts).context("Inspect mounted Btrfs volumes")? {
+        let entry = entry?;
+        let Some(other) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| uuid::Uuid::parse_str(name).ok())
+        else {
+            continue;
+        };
+        if other != mount && mount_metadata(&entry.path())? == Some(metadata) {
+            return Err(duplicate());
+        }
+    }
+    Ok(())
 }
 
 #[cfg(windows)]
