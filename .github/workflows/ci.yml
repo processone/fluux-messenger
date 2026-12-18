@@ -61,6 +61,7 @@ jobs:
       js: ${{ steps.classify.outputs.js }}
       rust: ${{ steps.classify.outputs.rust }}
       inspector: ${{ steps.classify.outputs.inspector }}
+      browser_matrix: ${{ steps.layout.outputs.matrix }}
 
     steps:
       # Expression routing folds case; reject aliases before checkout or downstream scope outputs.
@@ -82,6 +83,20 @@ jobs:
 
       - name: Check XEP documentation against DOAP
         run: npm run check:xeps
+
+      - name: Choose the trial layout
+        id: layout
+        run: |
+          node <<'JS' >> "$GITHUB_OUTPUT"
+          const shards = process.env.GITHUB_REF_NAME === 'mr/chromium-trial-4' ? 4 : 8
+          const matrix = []
+          for (const browser of ['chromium', 'webkit']) {
+            for (const [suffix, count] of [['scroll-reading', 2], ['rest', browser === 'chromium' ? shards : 8]]) {
+              for (let shard=1; shard<=count; shard++) matrix.push({browser, group: browser+'-'+suffix, shard, shards: count})
+            }
+          }
+          console.log('matrix='+JSON.stringify(matrix))
+          JS
 
       # The gatekeeper validates itself before it gates anything. Sub-second.
       - name: Test the classifier
@@ -509,30 +524,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Equal test counts alone can put nearly all of the slow reading suite on one runner.
-        # Both engines isolate reading cases so unrelated additions cannot overload that shard.
-        # Every shard is a blocking check.
-        include:
-          - { browser: chromium, group: chromium-scroll-reading, shard: 1, shards: 2 }
-          - { browser: chromium, group: chromium-scroll-reading, shard: 2, shards: 2 }
-          - { browser: chromium, group: chromium-rest, shard: 1, shards: 8 }
-          - { browser: chromium, group: chromium-rest, shard: 2, shards: 8 }
-          - { browser: chromium, group: chromium-rest, shard: 3, shards: 8 }
-          - { browser: chromium, group: chromium-rest, shard: 4, shards: 8 }
-          - { browser: chromium, group: chromium-rest, shard: 5, shards: 8 }
-          - { browser: chromium, group: chromium-rest, shard: 6, shards: 8 }
-          - { browser: chromium, group: chromium-rest, shard: 7, shards: 8 }
-          - { browser: chromium, group: chromium-rest, shard: 8, shards: 8 }
-          - { browser: webkit, group: webkit-scroll-reading, shard: 1, shards: 2 }
-          - { browser: webkit, group: webkit-scroll-reading, shard: 2, shards: 2 }
-          - { browser: webkit, group: webkit-rest, shard: 1, shards: 8 }
-          - { browser: webkit, group: webkit-rest, shard: 2, shards: 8 }
-          - { browser: webkit, group: webkit-rest, shard: 3, shards: 8 }
-          - { browser: webkit, group: webkit-rest, shard: 4, shards: 8 }
-          - { browser: webkit, group: webkit-rest, shard: 5, shards: 8 }
-          - { browser: webkit, group: webkit-rest, shard: 6, shards: 8 }
-          - { browser: webkit, group: webkit-rest, shard: 7, shards: 8 }
-          - { browser: webkit, group: webkit-rest, shard: 8, shards: 8 }
+        include: ${{ fromJSON(needs.changes.outputs.browser_matrix) }}
 
     steps:
       - name: Checkout
@@ -629,10 +621,40 @@ jobs:
       # --shard divides each selected group test by test (fullyParallel in the config).
       - name: Run browser invariants (${{ matrix.group || matrix.browser }} ${{ matrix.shard }}/${{ matrix.shards }})
         env:
+          PLAYWRIGHT_HTML_OPEN: never
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/pw.json
           PLAYWRIGHT_PROJECT: ${{ endsWith(matrix.group, '-scroll-reading') && format('scroll-reading-{0}', matrix.browser) || format('*-{0}', matrix.browser) }}
           FLUUX_E2E_EXCLUDE_CHROMIUM_SCROLL_READING: ${{ matrix.group == 'chromium-rest' && '1' || '' }}
           FLUUX_E2E_EXCLUDE_WEBKIT_SCROLL_READING: ${{ matrix.group == 'webkit-rest' && '1' || '' }}
-        run: npm run test:e2e -- --project="$PLAYWRIGHT_PROJECT" --shard=${{ matrix.shard }}/${{ matrix.shards }}
+        run: npm run test:e2e -- --project="$PLAYWRIGHT_PROJECT" --reporter=github,html,json --shard=${{ matrix.shard }}/${{ matrix.shards }}
+
+      - name: Collect case outcomes
+        if: always()
+        run: |
+          node <<'JS'
+          const fs = require('node:fs')
+          const dir = process.env.RUNNER_TEMP
+          const report = JSON.parse(fs.readFileSync(dir + '/pw.json', 'utf8'))
+          const rows = []
+          function visit(s, titles) {
+            const path = [...titles, s.title]
+            for (const spec of s.specs) for (const t of spec.tests) {
+              rows.push([t.projectName, spec.file, spec.line, ...path, spec.title, t.status, t.results.map(r => r.status)])
+            }
+            for (const child of s.suites || []) visit(child, path)
+          }
+          for (const s of report.suites) visit(s, [])
+          if (!rows.length) throw Error('Empty shard')
+          fs.writeFileSync(dir + '/cases.json', JSON.stringify(rows))
+          JS
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: cases-${{ matrix.group }}-${{ matrix.shards }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/cases.json
+          if-no-files-found: error
+          retention-days: 2
 
       - name: Upload Playwright report on failure
         if: failure()
