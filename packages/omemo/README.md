@@ -22,6 +22,11 @@ protocols. One decision for a peer and device can apply to both versions when th
 match. Use the actual session key passed to `encrypt`'s `authorize` callback, not a fresh bundle's
 key. The adapter owns decisions across device IDs and historical identities.
 
+When two legacy sessions start at once, the library can retain one additional ratchet for the
+same peer. A library peer can confirm its selection using an optional protobuf field covered by
+the Signal v3 MAC; other peers can confirm by replying on the selected ratchet. Once selected,
+only that ratchet sends. The spare can read in-flight messages for up to one hour.
+
 Sessions, prekeys and bundle publication revisions are independent for the two protocols.
 Pass the protocol to `sessionPeerKey`, `replenishPreKeys`, `isBundleDirty`, `bundleRevision`, and
 `markBundlePublished`. Stores should preserve the full string and integer keys passed by the

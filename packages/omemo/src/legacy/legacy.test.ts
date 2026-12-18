@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { createIdentity, fingerprint } from '../identity/identity'
 import { x25519 } from '../primitives/curve'
 import { x3dhInitiator, x3dhResponder } from '../x3dh/x3dh'
-import { initRatchetInitiator, initRatchetResponder, ratchetDecrypt, ratchetEncrypt } from '../ratchet/ratchet'
+import { initRatchetInitiator, initRatchetResponder, MAX_RETIRED_CHAINS, ratchetDecrypt, ratchetEncrypt } from '../ratchet/ratchet'
 import { decryptLegacyPayload } from './crypto'
 import { decodeLegacyAuth, prefixKey } from './wire'
 
@@ -86,6 +86,34 @@ it('decrypts the last delayed legacy message when Signal v3 reports its inclusiv
   expect(c.plaintext).toEqual(enc('Meet by the doors.'))
   expect(() => ratchetDecrypt(c.state, decodeLegacyAuth(delayed), ad, protocol)).toThrow('already consumed')
 })
+
+it('evicts only speculative legacy keys at the retired-chain bound', () => {
+  const protocol = 'legacy'
+  const rng = (n: number) => crypto.getRandomValues(new Uint8Array(n))
+  const aId = wireIdentity(aliceSeed, protocol)
+  const bId = wireIdentity(bobSeed, protocol)
+  const fromAlice = Uint8Array.of(...aId, ...bId)
+  const fromBob = Uint8Array.of(...bId, ...aId)
+  let alice = initRatchetInitiator(hex(vectors[1].secret), bobSpk, rng, protocol)
+  let bob = initRatchetResponder(hex(vectors[1].secret), spk, bobSpk)
+  bob.rng = rng
+  const delayed = ratchetEncrypt(alice, enc('I picked up the tickets.'), fromAlice, protocol)
+  const seen = ratchetEncrypt(delayed.state, enc('I am by the station.'), fromAlice, protocol)
+  alice = seen.state
+  bob = ratchetDecrypt(bob, seen.authMessage, fromAlice, protocol).state
+  // Each in-order turn uses the previous chain's length, so its boundary candidate is never sent.
+  for (let turn = 0; turn <= MAX_RETIRED_CHAINS; turn++) {
+    const reply = ratchetEncrypt(bob, enc(`Station update ${turn}`), fromBob, protocol)
+    alice = ratchetDecrypt(alice, reply.authMessage, fromBob, protocol).state
+    const next = ratchetEncrypt(alice, enc(`Reply ${turn}`), fromAlice, protocol)
+    alice = next.state
+    bob = ratchetDecrypt(reply.state, next.authMessage, fromAlice, protocol).state
+  }
+  expect(bob.skipped.size).toBe(MAX_RETIRED_CHAINS + 1)
+  const delivered = ratchetDecrypt(bob, delayed.authMessage, fromAlice, protocol)
+  expect(delivered.plaintext).toEqual(enc('I picked up the tickets.'))
+  expect(delivered.state.skipped.size).toBe(MAX_RETIRED_CHAINS)
+}, 30_000)
 
 it('authenticates a historical 16-byte legacy IV (FLM-1201 part 4)', () => {
   // AESGCM from Python cryptography, with the key from the NIST GCM examples and no AAD.

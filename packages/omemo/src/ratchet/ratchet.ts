@@ -23,6 +23,7 @@ interface Header {
   dhPub: Uint8Array
   pn: number
   n: number
+  crossedAck?: Uint8Array
 }
 
 export interface RatchetState {
@@ -83,7 +84,7 @@ function sealMessage(
   const { enc, auth, iv } = deriveMsgKeys(mk, protocol)
   const ciphertext = cbc(enc, iv).encrypt(plaintext)
   const encode = protocol === 'legacy' ? encodeLegacyMessage : encodeOmemoMessage
-  const message = encode({ n: header.n, pn: header.pn, dhPub: header.dhPub, ciphertext })
+  const message = encode({ ...header, ciphertext })
   const mac = hmacSha256(auth, concatBytes(ad, message)).slice(0, protocol === 'legacy' ? LEGACY_MAC_LENGTH : OMEMO2_MAC_LENGTH)
   return { mac, message }
 }
@@ -149,12 +150,13 @@ export function ratchetEncrypt(
   plaintext: Uint8Array,
   ad: Uint8Array,
   protocol?: OmemoProtocol,
+  crossedAck?: Uint8Array,
 ): { state: RatchetState; authMessage: { mac: Uint8Array; message: Uint8Array } } {
   const s = { ...state, skipped: new Map(state.skipped) }
   if (!s.sendChain) throw new Error('ratchet: no send chain established')
   const step = kdfChain(s.sendChain)
   s.sendChain = step.chainKey
-  const header: Header = { dhPub: s.dhSelfPub, pn: s.pn, n: s.ns }
+  const header: Header = { dhPub: s.dhSelfPub, pn: s.pn, n: s.ns, crossedAck }
   s.ns += 1
   return { state: s, authMessage: sealMessage(step.messageKey, ad, header, plaintext, protocol) }
 }
@@ -198,7 +200,11 @@ export function ratchetDecrypt(
     if (s.dhRemote) {
       s.retiredChains.set(chainId(s.dhRemote), s.nr)
       if (s.retiredChains.size > MAX_RETIRED_CHAINS) {
-        s.retiredChains.delete(s.retiredChains.keys().next().value!)
+        const [chain, until] = s.retiredChains.entries().next().value!
+        s.retiredChains.delete(chain)
+        // The last index is either consumed or speculative; normal skipped keys
+        // precede it and must remain available after the chain marker is gone.
+        if (protocol === 'legacy') s.skipped.delete(`${chain}:${until - 1}`)
       }
     }
     s = dhRatchet(s, header.dhPub, protocol)
