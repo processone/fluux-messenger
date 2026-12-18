@@ -2081,14 +2081,27 @@ test.describe('Sliding window (load-older past the cap)', () => {
     await expect(newest).toBeInViewport()
     await scroller.hover()
 
-    const pulls: (Awaited<ReturnType<typeof readWindow>> & { restoredTop: number; visibleId: string })[] = []
+    const pulls: (Awaited<ReturnType<typeof readWindow>> & { approachTop: number; restoredTop: number; visibleId: string })[] = []
+    const approachOffset = 64
     let previousFirstAt = start.firstAt!
     for (let pull = 1; pull <= 5; pull += 1) {
-      const before = await scroller.evaluate(el => ({ top: el.scrollTop, height: el.clientHeight }))
-      expect(before.top, `pull ${pull} must start away from the top`).toBeGreaterThan(0)
+      // WebKitGTK can spend the wheel budget crossing the resident window. Only crossing the
+      // top boundary belongs to this regression; position the viewport short of it without paging.
+      await setScrollTop(page, approachOffset)
+      await settle(page)
+      const { scrollTop: approachTop, resident: before } = await readViewport()
+      expect(approachTop, `pull ${pull} must start above zero`).toBeGreaterThan(0)
+      expect(approachTop, `pull ${pull} must start near the top`).toBeLessThanOrEqual(approachOffset * 2)
+      expect(before.firstAt, `setup moved the resident window before pull ${pull}`).toBe(previousFirstAt)
+      let firstRead = true
       await wheelUntil(
-        page, -Math.ceil(before.top + before.height),
+        page, -1200,
         async () => {
+          // Start from the verified setup sample: a delayed page cannot substitute for wheel input.
+          if (firstRead) {
+            firstRead = false
+            return approachTop
+          }
           const remaining = async () => {
             const { scrollTop, resident } = await readViewport()
             // A fast prepend can restore off the top before the helper samples the boundary.
@@ -2115,13 +2128,14 @@ test.describe('Sliding window (load-older past the cap)', () => {
       await settle(page)
       const { resident: after, scrollTop: restoredTop, visibleId } = await readViewport(true)
       const where = `after pull ${pull}: ${JSON.stringify(after)}`
+      expect(restoredTop, `anchor did not stay off the top on pull ${pull}`).toBeGreaterThan(0)
       expect(after.firstAt!, `the window did not stay older, ${where}`).toBeLessThan(previousFirstAt)
       expect(after.atLiveEdge, `the window went back to the newest messages, ${where}`).toBe(false)
       expect(after.lastId, `the window went back to the newest messages, ${where}`).not.toBe(start.lastId)
       expect(await newest.count(), `the list shows the newest message again, ${where}`).toBe(0)
       expect(after.count, `the window grew past its bound, ${where}`).toBeLessThanOrEqual(100)
       expect(visibleId, `no resident history row intersects the scroller, ${where}`).not.toBeNull()
-      pulls.push({ ...after, restoredTop, visibleId: visibleId! })
+      pulls.push({ ...after, approachTop, restoredTop, visibleId: visibleId! })
       previousFirstAt = after.firstAt!
     }
     expect(pulls.some(after => after.lastIsOwn), 'no slide ended on the reader own message').toBe(true)
