@@ -1072,6 +1072,18 @@
             "needsPermission": "Tillat varslinger i iOS først",
             "offline": "Tilgjengelig når du er tilkoblet"
         },
+        "androidPush": {
+            "label": "Varsler om direktemeldinger når appen er lukket",
+            "off": "Av · {{provider}}",
+            "permission": "Tillat først varsler på denne telefonen",
+            "offline": "Tilgjengelig når du er tilkoblet",
+            "unsupported": "Serveren din støtter ikke varsler når appen er lukket",
+            "pending": "Registrerer hos {{provider}}…",
+            "active": "På · {{provider}}",
+            "failed": "Kunne ikke oppdatere varsler for lukket app",
+            "logoutBlocked": "Fluux kunne ikke slå av varsler for lukket app på denne telefonen. Prøv å logge av på nytt.",
+            "accountSwitchBlocked": "Fluux kunne ikke fjerne varsler for lukket app fra den forrige kontoen. Prøv å logge på på nytt."
+        },
         "soundsSection": "Lyder",
         "inAppSection": "Mens Fluux er åpen",
         "inAppBanner": "Vis banner",

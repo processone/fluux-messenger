@@ -1076,6 +1076,18 @@
             "needsPermission": "Permet primer les notificacions a iOS",
             "offline": "Disponible un cop connectat"
         },
+        "androidPush": {
+            "label": "Avisos de missatges directes amb l’aplicació tancada",
+            "off": "Desactivats · {{provider}}",
+            "permission": "Permet primer les notificacions en aquest telèfon",
+            "offline": "Disponible un cop connectat",
+            "unsupported": "El servidor no admet avisos amb l’aplicació tancada",
+            "pending": "S’està registrant amb {{provider}}…",
+            "active": "Activats · {{provider}}",
+            "failed": "No s’han pogut actualitzar els avisos amb l’aplicació tancada",
+            "logoutBlocked": "Fluux no ha pogut desactivar els avisos amb l’aplicació tancada en aquest telèfon. Torna a provar de tancar la sessió.",
+            "accountSwitchBlocked": "Fluux no ha pogut esborrar els avisos amb l’aplicació tancada del compte anterior. Torna a provar d’iniciar la sessió."
+        },
         "soundsSection": "Sons",
         "inAppSection": "Mentre Fluux és obert",
         "inAppBanner": "Mostra el bàner",

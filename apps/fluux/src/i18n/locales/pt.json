@@ -1077,6 +1077,18 @@
             "needsPermission": "Permita primeiro as notificações no iOS",
             "offline": "Disponível após ligar"
         },
+        "androidPush": {
+            "label": "Alertas de mensagens diretas com a aplicação fechada",
+            "off": "Desativados · {{provider}}",
+            "permission": "Permita primeiro as notificações neste telemóvel",
+            "offline": "Disponível após ligar",
+            "unsupported": "O seu servidor não suporta alertas com a aplicação fechada",
+            "pending": "A registar com {{provider}}…",
+            "active": "Ativados · {{provider}}",
+            "failed": "Não foi possível atualizar os alertas com a aplicação fechada",
+            "logoutBlocked": "O Fluux não conseguiu desativar os alertas com a aplicação fechada neste telemóvel. Tente terminar sessão novamente.",
+            "accountSwitchBlocked": "O Fluux não conseguiu limpar os alertas com a aplicação fechada da conta anterior. Tente iniciar sessão novamente."
+        },
         "soundsSection": "Sons",
         "inAppSection": "Enquanto o Fluux está aberto",
         "inAppBanner": "Mostrar banner",

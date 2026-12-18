@@ -1078,6 +1078,18 @@
             "needsPermission": "Nejprve povolte oznámení v iOS",
             "offline": "Dostupné po připojení"
         },
+        "androidPush": {
+            "label": "Upozornění na přímé zprávy při zavřené aplikaci",
+            "off": "Vypnuto · {{provider}}",
+            "permission": "Nejprve povolte oznámení v tomto telefonu",
+            "offline": "Dostupné po připojení",
+            "unsupported": "Váš server nepodporuje upozornění při zavřené aplikaci",
+            "pending": "Probíhá registrace u služby {{provider}}…",
+            "active": "Zapnuto · {{provider}}",
+            "failed": "Upozornění při zavřené aplikaci se nepodařilo aktualizovat",
+            "logoutBlocked": "Fluux nemohl v tomto telefonu vypnout upozornění při zavřené aplikaci. Zkuste se odhlásit znovu.",
+            "accountSwitchBlocked": "Fluux nemohl vymazat upozornění při zavřené aplikaci pro předchozí účet. Zkuste se přihlásit znovu."
+        },
         "soundsSection": "Zvuky",
         "inAppSection": "Když je Fluux otevřený",
         "inAppBanner": "Zobrazit banner",

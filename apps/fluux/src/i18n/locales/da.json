@@ -1072,6 +1072,18 @@
             "needsPermission": "Tillad først notifikationer i iOS",
             "offline": "Tilgængelig, når du er forbundet"
         },
+        "androidPush": {
+            "label": "Beskeder om direkte meddelelser, når appen er lukket",
+            "off": "Fra · {{provider}}",
+            "permission": "Tillad først notifikationer på denne telefon",
+            "offline": "Tilgængelig, når du er forbundet",
+            "unsupported": "Din server understøtter ikke beskeder, når appen er lukket",
+            "pending": "Registrerer hos {{provider}}…",
+            "active": "Til · {{provider}}",
+            "failed": "Kunne ikke opdatere beskeder, når appen er lukket",
+            "logoutBlocked": "Fluux kunne ikke slå beskeder fra på denne telefon, når appen er lukket. Prøv at logge ud igen.",
+            "accountSwitchBlocked": "Fluux kunne ikke rydde den forrige kontos beskeder, når appen er lukket. Prøv at logge ind igen."
+        },
         "soundsSection": "Lyde",
         "inAppSection": "Mens Fluux er åben",
         "inAppBanner": "Vis banner",

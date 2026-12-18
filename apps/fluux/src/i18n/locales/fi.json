@@ -1072,6 +1072,18 @@
             "needsPermission": "Salli ensin ilmoitukset iOS:ssä",
             "offline": "Käytettävissä yhteyden muodostuttua"
         },
+        "androidPush": {
+            "label": "Ilmoitukset suorista viesteistä sovelluksen ollessa suljettu",
+            "off": "Pois käytöstä · {{provider}}",
+            "permission": "Salli ensin ilmoitukset tässä puhelimessa",
+            "offline": "Käytettävissä yhteyden muodostuttua",
+            "unsupported": "Palvelimesi ei tue ilmoituksia sovelluksen ollessa suljettu",
+            "pending": "Rekisteröidään palveluun {{provider}}…",
+            "active": "Käytössä · {{provider}}",
+            "failed": "Suljetun sovelluksen ilmoituksia ei voitu päivittää",
+            "logoutBlocked": "Fluux ei voinut poistaa suljetun sovelluksen ilmoituksia käytöstä tässä puhelimessa. Yritä kirjautua uudelleen ulos.",
+            "accountSwitchBlocked": "Fluux ei voinut tyhjentää edellisen tilin suljetun sovelluksen ilmoituksia. Yritä kirjautua uudelleen sisään."
+        },
         "soundsSection": "Äänet",
         "inAppSection": "Kun Fluux on auki",
         "inAppBanner": "Näytä banneri",

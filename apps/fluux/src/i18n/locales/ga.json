@@ -1078,6 +1078,18 @@
             "needsPermission": "Ceadaigh fógraí in iOS ar dtús",
             "offline": "Ar fáil nuair a bheidh tú ceangailte"
         },
+        "androidPush": {
+            "label": "Foláirimh teachtaireachtaí díreacha nuair atá an aip dúnta",
+            "off": "Múchta · {{provider}}",
+            "permission": "Ceadaigh fógraí ar an bhfón seo ar dtús",
+            "offline": "Ar fáil nuair a bheidh tú ceangailte",
+            "unsupported": "Ní thacaíonn do fhreastalaí le foláirimh nuair atá an aip dúnta",
+            "pending": "Ag clárú le {{provider}}…",
+            "active": "Ar siúl · {{provider}}",
+            "failed": "Níorbh fhéidir na foláirimh don aip dhúnta a nuashonrú",
+            "logoutBlocked": "Níor éirigh le Fluux foláirimh don aip dhúnta a mhúchadh ar an bhfón seo. Bain triail as síniú amach arís.",
+            "accountSwitchBlocked": "Níor éirigh le Fluux foláirimh don aip dhúnta a ghlanadh don chuntas roimhe seo. Bain triail as síniú isteach arís."
+        },
         "soundsSection": "Fuaimeanna",
         "inAppSection": "Nuair atá Fluux oscailte",
         "inAppBanner": "Taispeáin meirge",

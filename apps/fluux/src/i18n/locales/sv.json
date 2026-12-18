@@ -1072,6 +1072,18 @@
             "needsPermission": "Tillåt först aviseringar i iOS",
             "offline": "Tillgängligt när du är ansluten"
         },
+        "androidPush": {
+            "label": "Aviseringar om direktmeddelanden när appen är stängd",
+            "off": "Av · {{provider}}",
+            "permission": "Tillåt först aviseringar på den här telefonen",
+            "offline": "Tillgängligt när du är ansluten",
+            "unsupported": "Din server stöder inte aviseringar när appen är stängd",
+            "pending": "Registrerar hos {{provider}}…",
+            "active": "På · {{provider}}",
+            "failed": "Det gick inte att uppdatera aviseringar för den stängda appen",
+            "logoutBlocked": "Fluux kunde inte stänga av aviseringar för den stängda appen på den här telefonen. Försök logga ut igen.",
+            "accountSwitchBlocked": "Fluux kunde inte rensa det föregående kontots aviseringar för den stängda appen. Försök logga in igen."
+        },
         "soundsSection": "Ljud",
         "inAppSection": "När Fluux är öppet",
         "inAppBanner": "Visa banner",

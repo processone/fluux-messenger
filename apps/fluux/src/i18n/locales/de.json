@@ -1075,6 +1075,18 @@
             "needsPermission": "Zuerst Mitteilungen in iOS erlauben",
             "offline": "Verfügbar, sobald verbunden"
         },
+        "androidPush": {
+            "label": "Hinweise auf Direktnachrichten bei geschlossener App",
+            "off": "Aus · {{provider}}",
+            "permission": "Erlaube zuerst Benachrichtigungen auf diesem Telefon",
+            "offline": "Verfügbar, sobald verbunden",
+            "unsupported": "Dein Server unterstützt keine Hinweise bei geschlossener App",
+            "pending": "Registrierung bei {{provider}} läuft …",
+            "active": "An · {{provider}}",
+            "failed": "Hinweise bei geschlossener App konnten nicht aktualisiert werden",
+            "logoutBlocked": "Fluux konnte Hinweise bei geschlossener App auf diesem Telefon nicht deaktivieren. Versuche erneut, dich abzumelden.",
+            "accountSwitchBlocked": "Fluux konnte Hinweise bei geschlossener App für das vorherige Konto nicht löschen. Versuche erneut, dich anzumelden."
+        },
         "soundsSection": "Töne",
         "inAppSection": "Solange Fluux geöffnet ist",
         "inAppBanner": "Banner anzeigen",

@@ -1080,6 +1080,18 @@
             "needsPermission": "L-ewwel ippermetti n-notifiki f'iOS",
             "offline": "Disponibbli ladarba tkun konness"
         },
+        "androidPush": {
+            "label": "Twissijiet ta’ messaġġi diretti meta l-app tkun magħluqa",
+            "off": "Mitfija · {{provider}}",
+            "permission": "L-ewwel ippermetti n-notifiki fuq dan it-telefon",
+            "offline": "Disponibbli ladarba tkun konness",
+            "unsupported": "Is-server tiegħek ma jappoġġjax twissijiet meta l-app tkun magħluqa",
+            "pending": "Qed jirreġistra ma’ {{provider}}…",
+            "active": "Mixgħula · {{provider}}",
+            "failed": "Ma setgħux jiġu aġġornati t-twissijiet għall-app magħluqa",
+            "logoutBlocked": "Fluux ma setax jitfi t-twissijiet għall-app magħluqa fuq dan it-telefon. Erġa’ pprova oħroġ mill-kont.",
+            "accountSwitchBlocked": "Fluux ma setax ineħħi t-twissijiet għall-app magħluqa tal-kont preċedenti. Erġa’ pprova idħol fil-kont."
+        },
         "soundsSection": "Ħsejjes",
         "inAppSection": "Waqt li Fluux huwa miftuħ",
         "inAppBanner": "Uri banner",

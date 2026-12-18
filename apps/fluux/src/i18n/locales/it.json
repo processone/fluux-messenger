@@ -1077,6 +1077,18 @@
             "needsPermission": "Consenti prima le notifiche in iOS",
             "offline": "Disponibile una volta connesso"
         },
+        "androidPush": {
+            "label": "Avvisi di messaggi diretti ad app chiusa",
+            "off": "Disattivati · {{provider}}",
+            "permission": "Consenti prima le notifiche su questo telefono",
+            "offline": "Disponibile una volta connesso",
+            "unsupported": "Il tuo server non supporta gli avvisi ad app chiusa",
+            "pending": "Registrazione con {{provider}}…",
+            "active": "Attivati · {{provider}}",
+            "failed": "Impossibile aggiornare gli avvisi ad app chiusa",
+            "logoutBlocked": "Fluux non è riuscito a disattivare gli avvisi ad app chiusa su questo telefono. Riprova a disconnetterti.",
+            "accountSwitchBlocked": "Fluux non è riuscito a cancellare gli avvisi ad app chiusa per l’account precedente. Riprova ad accedere."
+        },
         "soundsSection": "Suoni",
         "inAppSection": "Mentre Fluux è aperto",
         "inAppBanner": "Mostra banner",
