@@ -2162,7 +2162,7 @@ const ERASURES = 'pending'
 const ERASED_THROUGH = 'erased-through'
 const ERASURE_REVISION = 'erasure-revision'
 class UncreatedErasureDB extends Error {}
-type SearchErasure = { kind: 'account' } | { kind: 'chat' | 'room'; conversationId: string }
+type SearchErasure = { kind: 'account' } | { kind: 'logout' } | { kind: 'chat' | 'room'; conversationId: string }
 type ScopedErasure = { scope: string; erasure: SearchErasure }
 interface ErasureSchema extends DBSchema {
   [ERASURES]: { key: number; value: ScopedErasure; indexes: { scope: string } }
@@ -2217,11 +2217,13 @@ async function readScopeErasures(scope: string | null) {
 }
 
 async function applySearchErasure(tx: SearchWriteTx, erasure: SearchErasure) {
-  if (erasure.kind !== 'account') return eraseConversation(tx, erasure.kind, erasure.conversationId)
+  if (erasure.kind === 'chat' || erasure.kind === 'room') return eraseConversation(tx, erasure.kind, erasure.conversationId)
   await clearIndexStores(tx)
-  // The disconnect-triggered reload may interrupt the separate message-cache
-  // wipe. Startup must not automatically bring that cache back into search.
-  await tx.objectStore(META_STORE).put({ key: BACKFILL_KEY, value: BACKFILL_FORMAT })
+  if (erasure.kind === 'logout') {
+    // The disconnect-triggered reload may interrupt the separate message-cache
+    // wipe. Startup must not automatically bring that cache back into search.
+    await tx.objectStore(META_STORE).put({ key: BACKFILL_KEY, value: BACKFILL_FORMAT })
+  }
 }
 
 async function withErasureTransaction(scope: string | null, apply: (tx: SearchWriteTx) => Promise<void>) {
@@ -2363,7 +2365,7 @@ export async function prepareSearchLogout(scope: string | null): Promise<void> {
   session.retired = true
   if (openRoomBatch?.scopeJid === scope) openRoomBatch = undefined
   try {
-    if (await recordSearchErasure(scope, { kind: 'account' }, false)) {
+    if (await recordSearchErasure(scope, { kind: 'logout' }, false)) {
       void attemptErasure(scope).catch(error => console.warn('[searchIndex] Pending storage erasure could not commit:', error))
     }
   } catch (error) {
