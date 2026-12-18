@@ -55,8 +55,15 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
   // Navigation links still waiting for this account must not replay for the next one.
   clearQueuedDeepLinks()
   let disconnecting: Promise<void>
+  const androidPush = platform().hasAndroidPushBridge
   if (shouldCleanLocalData) logoutPreparation.setState(true, true)
   try {
+    // Android can refuse logout if native revocation cannot be confirmed.
+    // Resolve that refusal before committing an irreversible local wipe.
+    if (androidPush) {
+      await endPushSession(push)
+      if (!logoutStillCurrent()) return
+    }
     if (shouldCleanLocalData) {
       let cacheCleared = false
       try {
@@ -78,7 +85,7 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
       }
     }
     if (!logoutStillCurrent()) return
-    await endPushSession(push)
+    if (!androidPush) await endPushSession(push)
     if (!logoutStillCurrent()) return
     if (jid) void clearCachedPassphrase(getBareJid(jid))
 

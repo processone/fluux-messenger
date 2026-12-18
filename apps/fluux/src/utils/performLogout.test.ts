@@ -10,6 +10,7 @@ import roomFixture from '../../../../packages/fluux-sdk/src/core/modules/fixture
 import { PartialLogoutCleanupError, performLogout } from './performLogout'
 import { deleteCredentials } from '@/utils/keychain'
 import { setPlatformForTesting } from '@/platform'
+import { AndroidPushInvalidationError, endAndroidPushAccount } from '@/platform/android/push'
 import { getReconnectIntent, logoutPreparation, markConnectActive } from './reconnectIntent'
 import { saveSession, getSession } from '@/utils/sessionStorage'
 
@@ -29,6 +30,10 @@ vi.mock('@fluux/sdk', async (importOriginal) => {
     connectionStore: { getState: () => ({ reset: mockReset, status: connection.status, webPushEnabled: true }), subscribe: vi.fn(() => vi.fn()) },
   }
 })
+vi.mock('@/platform/android/push', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/platform/android/push')>(),
+  endAndroidPushAccount: vi.fn(),
+}))
 vi.mock('@/utils/keychain', () => ({
   deleteCredentials: vi.fn().mockResolvedValue(undefined),
 }))
@@ -299,6 +304,20 @@ describe('performLogout', () => {
     expect(logoutPreparation.getState()).toBe(false)
     expect(getReconnectIntent()).toBe('logged-out')
     expect(await messageCache.getTotalMessageCount('chat')).toBe(1)
+  })
+
+  it('keeps cached messages and search when Android refuses logout', async () => {
+    const restore = setPlatformForTesting({ shell: 'mobile', os: 'android' })
+    const disconnect = vi.fn(async () => {})
+    try {
+      expect(await messageCache.saveMessages('chat', [reviewMessage])).toBe(true)
+      await searchIndex.indexMessage(reviewMessage)
+      vi.mocked(endAndroidPushAccount).mockRejectedValueOnce(new AndroidPushInvalidationError('Could not confirm Android push logout'))
+      await expect(performLogout({ jid: JID, shouldCleanLocalData: true, disconnect })).rejects.toBeInstanceOf(AndroidPushInvalidationError)
+      expect(disconnect).not.toHaveBeenCalled()
+      expect(await messageCache.getTotalMessageCount('chat')).toBe(1)
+      expect((await searchIndex.search('review')).map(hit => hit.messageId)).toEqual([reviewMessage.id])
+    } finally { restore() }
   })
 
   it('keeps the session and push when the account cache cannot be cleared', async () => {
