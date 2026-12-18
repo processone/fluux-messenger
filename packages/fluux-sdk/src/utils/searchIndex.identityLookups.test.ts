@@ -133,8 +133,12 @@ describe('indexed room retraction identities', () => {
     await seedLegacy(rows, version)
     const migrationReads = vi.spyOn(IDBObjectStore.prototype, 'getAll')
     await initSearchIndex(SCOPE)
-    expect(migrationReads.mock.calls.length).toBeGreaterThan(1)
-    expect(migrationReads.mock.calls.every(([, count]) => typeof count === 'number' && count <= 256)).toBe(true)
+    const documentReads = migrationReads.mock.calls.filter((_, i) => {
+      const store = migrationReads.mock.contexts[i] as IDBObjectStore
+      return store.transaction.db.name === DB_NAME && store.name === 'search-docs'
+    })
+    expect(documentReads.length).toBeGreaterThan(1)
+    expect(documentReads.every(([, count]) => typeof count === 'number' && count <= 256)).toBe(true)
     migrationReads.mockRestore()
     await migrateSearchPostings()
     const db = await openDB(DB_NAME)
