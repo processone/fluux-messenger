@@ -950,12 +950,12 @@ describe('RoomView', () => {
   })
 
   // Issue #61 preserves audience and composer eligibility when exposing newest-row Reply.
-  it('requires an explicit private-mode exit before replying to a public message', () => {
+  it('requires an explicit private-mode exit before replying to a public message', async () => {
     mockActiveRoom = createRoom({ occupantsList: [createOccupant({ nick: 'Alice' })] })
     mockActiveMessages = [createRoomMessage({ id: 'public-target', body: 'Public review question' })]
     render(<RoomView showOccupants />)
     const row = screen.getByText('Public review question').closest('[data-message-id]') as HTMLElement
-    expect(within(row).getByTestId('icon-reply')).toBeInTheDocument()
+    expect(await within(row).findByTestId('icon-reply')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Whisper to Alice' }))
     const editor = screen.getByTestId('message-input')
     fireEvent.change(editor, { target: { value: 'Private review notes' } })
@@ -973,12 +973,12 @@ describe('RoomView', () => {
     expect(within(row).getByTestId('icon-reply')).toBeInTheDocument()
   })
 
-  it('keeps the room edit draft until editing finishes instead of staging a reply', () => {
+  it('keeps the room edit draft until editing finishes instead of staging a reply', async () => {
     mockActiveRoom = createRoom()
     mockActiveMessages = [createRoomMessage({ id: 'edit-target', body: 'Original review note', isOutgoing: true })]
     render(<RoomView />)
     const row = screen.getByText('Original review note').closest('[data-message-id]') as HTMLElement
-    fireEvent.click(within(row).getByTestId('icon-edit').closest('button')!)
+    fireEvent.click((await within(row).findByTestId('icon-edit')).closest('button')!)
     const editor = screen.getByTestId('message-input')
     fireEvent.change(editor, { target: { value: 'Unfinished correction' } })
     expect(within(row).queryByTestId('icon-reply')).toBeNull()
@@ -987,11 +987,12 @@ describe('RoomView', () => {
     expect(mockSendCorrection).not.toHaveBeenCalled()
   })
 
-  it.each([false, true])('does not offer Reply on cached room history while joining=%s', isJoining => {
+  it.each([false, true])('does not offer Reply on cached room history while joining=%s', async isJoining => {
     mockActiveRoom = createRoom({ joined: false, isJoining })
     mockActiveMessages = [createRoomMessage({ id: 'cached-target', body: 'Cached review question' })]
     render(<RoomView />)
     const row = screen.getByText('Cached review question').closest('[data-message-id]') as HTMLElement
+    await waitFor(() => expect(row.querySelector('[data-message-toolbar]')).toBeInTheDocument())
     expect(within(row).queryByTestId('icon-reply')).toBeNull()
     expect(screen.queryByTestId('message-input')).not.toBeInTheDocument()
   })
@@ -1178,7 +1179,7 @@ describe('RoomView', () => {
     })
   })
 
-  it('renders a collapsed room-message fade while toolbar hover intent is inactive', () => {
+  it('renders a collapsed room-message fade while toolbar hover intent is inactive', async () => {
     mockActiveRoom = createRoom({ occupantsList: [createOccupant()] })
     mockActiveMessages = [createRoomMessage({
       id: 'room-hover-fade',
@@ -1190,9 +1191,10 @@ describe('RoomView', () => {
       const row = container.querySelector('[data-message-id="room-hover-fade"][data-message-body]')!
       expect(row).toHaveClass('message-hover-surface')
       expect(row).not.toHaveAttribute('data-hover-disabled')
-      expect(row.querySelector('[data-message-toolbar]')).toHaveClass('opacity-0')
+      expect(row.querySelector('[data-message-toolbar]')).toBeNull()
       expect(row.querySelector('.max-h-\\[500px\\]')).toBeInTheDocument()
       expect(row.querySelector('.pointer-events-none[style]')).toBeInTheDocument()
+      await waitFor(() => expect(row.querySelector('[data-message-toolbar]')).toHaveClass('opacity-0'))
     } finally {
       height.mockRestore()
     }
