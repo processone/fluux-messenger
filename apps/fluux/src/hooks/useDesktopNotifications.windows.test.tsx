@@ -151,6 +151,48 @@ describe('Windows message alert cleanup', () => {
     }]])
   })
 
+  // The chosen no-archive behavior keeps earlier-process alerts even in the same Windows group.
+  it.each(['chat', 'room'] as const)('clears only read Windows %s tags from this session without archive coverage', async kind => {
+    observeStore = true
+    const address = kind === 'chat' ? peer : room
+    const navType = kind === 'chat' ? 'conversation' : 'room'
+    const earlierProcess = renderHook(() => useDesktopNotifications())
+    const receive = (id: string, body: string) => kind === 'chat'
+      ? chatNotificationFixture({ id: peer }, { id, body })[1]
+      : roomNotificationFixture({ jid: room }, { id, body })[1]
+    await act(async () => { receive('schedule', 'The schedule is in the shared folder.') })
+    await waitFor(() => expect(operations()).toHaveLength(1))
+    const earlierTag = operations()[0][1].tag
+    earlierProcess.unmount()
+
+    const posting = deferred<boolean>()
+    invoke.mockImplementation((command, data) => command === postCommand && data.notification.target.messageId === 'notes'
+      ? posting.promise : Promise.resolve(false))
+    renderHook(() => useDesktopNotifications())
+    try {
+      const message = receive('notes', 'The design review notes are ready.')
+      await waitFor(() => expect(operations()).toHaveLength(2))
+      const currentTag = operations()[1][1].tag
+      expect(earlierTag).toMatch(/^[A-Za-z0-9_-]{16}$/)
+      expect(currentTag).toMatch(/^[A-Za-z0-9_-]{16}$/)
+      expect(currentTag).not.toBe(earlierTag)
+      const row = messageRowId(message)!
+      await act(async () => {
+        connectionStore.setState({ windowVisible: true })
+        if (kind === 'chat') chatStore.setState({ activeConversationId: peer })
+        else roomStore.setState({ activeRoomJid: room })
+        if (kind === 'chat') chatStore.getState().markReadToNewest(peer)
+        else roomStore.getState().markReadToNewest(room)
+        reportWindowsLiveEdgeRead(kind, address, row, () => true)
+      })
+      expect(operations().map(([command]) => command)).toEqual([postCommand, postCommand])
+      posting.resolve(false)
+      await waitFor(() => expect(operations().slice(2)).toEqual([[clearCommand, {
+        navType, navTarget: address, accountId, tags: [currentTag],
+      }]]))
+    } finally { posting.resolve(false) }
+  })
+
   it('orders a clear after the old native post and before a newer unread post', async () => {
     const oldPost = deferred<boolean>()
     invoke.mockImplementation((command, data) => command === postCommand && data.notification.target.messageId === 'draft'

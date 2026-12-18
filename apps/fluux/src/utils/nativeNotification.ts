@@ -38,7 +38,7 @@ export function currentAccountId(): string | null {
 }
 
 /** Windows decides attention and toast eligibility together at native submission. */
-export function postWindowsMessageAlert(payload: NativeDesktopNotification | null): Promise<boolean | undefined> {
+export function postWindowsMessageAlert(payload: NativeDesktopNotification | null, tag?: string): Promise<boolean | undefined> {
   const notification = payload && {
     title: payload.title,
     body: payload.body,
@@ -46,7 +46,7 @@ export function postWindowsMessageAlert(payload: NativeDesktopNotification | nul
     avatarPath: payload.avatarPath,
     silent: osNotificationSilent(),
   }
-  return invoke<boolean>('post_windows_message_alert', { notification }).catch(error => {
+  return invoke<boolean>('post_windows_message_alert', { notification, ...(tag && { tag }) }).catch(error => {
     console.error('[Notifications] Windows message alert failed:', error)
     return undefined
   })

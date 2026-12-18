@@ -111,6 +111,7 @@ pub fn post_notification(
 pub fn post_windows_message_alert(
     window: tauri::WebviewWindow,
     notification: Option<NativeNotification>,
+    tag: Option<String>,
 ) -> Result<bool, String> {
     // Decide both native effects here, not from an earlier foreground reply in the WebView.
     if crate::windows_foreground::get_windows_foreground(window.clone()).unwrap_or(false) {
@@ -118,7 +119,7 @@ pub fn post_windows_message_alert(
     }
     let _ = window.request_user_attention(Some(tauri::UserAttentionType::Critical));
     if let Some(notification) = notification {
-        windows::post_message(notification)?;
+        windows::post_message(notification, tag)?;
     }
     Ok(false)
 }
@@ -169,7 +170,10 @@ pub async fn dismiss_notifications(
     nav_type: String,
     nav_target: String,
     account_id: Option<String>,
+    tags: Option<Vec<String>>,
 ) -> Result<(), String> {
+    #[cfg(not(target_os = "windows"))]
+    let _ = tags;
     #[cfg(target_os = "macos")]
     return macos::dismiss(&nav_type, &nav_target, account_id.as_deref());
     #[cfg(target_os = "linux")]
@@ -187,6 +191,7 @@ pub async fn dismiss_notifications(
                 &nav_type,
                 &nav_target,
                 account_id.as_deref(),
+                tags,
             ));
         })
         .map_err(|_| "Could not schedule Windows toast dismissal".to_string())?;

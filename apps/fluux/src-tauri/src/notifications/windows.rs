@@ -73,6 +73,7 @@ pub fn post(n: NativeNotification) -> Result<(), String> {
 fn prepare_message(
     n: &NativeNotification,
     group: &HSTRING,
+    tag: &str,
 ) -> windows::core::Result<ToastNotification> {
     let xml = XmlDocument::new()?;
     xml.LoadXml(h!("<toast><visual><binding template=\"ToastGeneric\"><text/><text/></binding></visual></toast>"))?;
@@ -99,9 +100,7 @@ fn prepare_message(
     let toast = ToastNotification::CreateToastNotification(&xml)?;
     toast.SetGroup(group)?;
     // Windows replaces a toast with the same tag and group, so each delivery needs its own tag.
-    toast.SetTag(&HSTRING::from(
-        URL_SAFE_NO_PAD.encode(&uuid::Uuid::new_v4().as_bytes()[..12]),
-    ))?;
+    toast.SetTag(&HSTRING::from(tag))?;
     let target = n.target.clone();
     toast.Activated(&TypedEventHandler::new(move |_, _| {
         super::activate_target(target.clone());
@@ -110,7 +109,7 @@ fn prepare_message(
     Ok(toast)
 }
 
-pub fn post_message(n: NativeNotification) -> Result<(), String> {
+pub fn post_message(n: NativeNotification, tag: Option<String>) -> Result<(), String> {
     let Some(group) = message_group(
         &n.target.nav_type,
         &n.target.nav_target,
@@ -118,7 +117,8 @@ pub fn post_message(n: NativeNotification) -> Result<(), String> {
     ) else {
         return post(n);
     };
-    let toast = match prepare_message(&n, &group) {
+    let tag = tag.unwrap_or_else(|| URL_SAFE_NO_PAD.encode(&uuid::Uuid::new_v4().as_bytes()[..12]));
+    let toast = match prepare_message(&n, &group, &tag) {
         Ok(toast) => toast,
         Err(error) => {
             tracing::warn!(
@@ -142,18 +142,30 @@ pub fn post_message(n: NativeNotification) -> Result<(), String> {
     Ok(())
 }
 
-pub fn dismiss(nav_type: &str, nav_target: &str, account_id: Option<&str>) -> Result<(), String> {
+pub fn dismiss(
+    nav_type: &str,
+    nav_target: &str,
+    account_id: Option<&str>,
+    tags: Option<Vec<String>>,
+) -> Result<(), String> {
     let Some(group) = message_group(nav_type, nav_target, account_id) else {
         return Ok(());
     };
+    let app_id = application_id();
     ToastNotificationManager::History()
-        .and_then(|history| history.RemoveGroupWithId(&group, &application_id()))
+        .and_then(|history| match tags {
+            None => history.RemoveGroupWithId(&group, &app_id),
+            // An empty or failed selective request must never become group removal.
+            Some(tags) => tags.into_iter().try_for_each(|tag| {
+                history.RemoveGroupedTagWithId(&HSTRING::from(tag), &group, &app_id)
+            }),
+        })
         .map_err(|error| {
             tracing::warn!(
                 code = error.code().0,
-                "Could not remove Windows message toast group"
+                "Could not remove Windows message toast history"
             );
-            "Windows message toast group dismissal failed".to_string()
+            "Windows message toast dismissal failed".to_string()
         })
 }
 

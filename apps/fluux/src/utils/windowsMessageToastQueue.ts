@@ -4,7 +4,8 @@ import { checkWindowsForeground, usesWindowsForeground } from './windowsForegrou
 
 export type WindowsMessageToastKind = 'conversation' | 'room'
 type Kind = 'chat' | 'room'
-type LiveEdgeReadListener = (kind: Kind, id: string) => void
+export type WindowsToastReadProof = 'group' | 'resident'
+type LiveEdgeReadListener = (kind: Kind, id: string, proof: WindowsToastReadProof) => void
 const liveEdgeReadListeners = new Set<LiveEdgeReadListener>()
 const deferredReads = new Map<Kind, { id: string; rowId: string; stillAtReadEdge: () => boolean; jid: string | null }>()
 
@@ -56,10 +57,17 @@ export function reportWindowsLiveEdgeRead(kind: Kind, id: string, rowId: string,
       (entity.lastMessage && isNotificationMessageUnread(entity.lastMessage, entity.readPointer))) return
   if (!historyCoversTail(kind, id)) {
     deferredReads.set(kind, { id, rowId, stillAtReadEdge, jid: connectionStore.getState().jid })
+    for (const listener of liveEdgeReadListeners) listener(kind, id, 'resident')
     return
   }
   deferredReads.delete(kind)
-  for (const listener of liveEdgeReadListeners) listener(kind, id)
+  for (const listener of liveEdgeReadListeners) listener(kind, id, 'group')
+}
+
+export function newWindowsToastTag(): string {
+  // Twelve random bytes fit the sixteen-character WinRT tag limit without padding.
+  return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(12))))
+    .replaceAll('+', '-').replaceAll('/', '_')
 }
 
 type Group = { posts: Set<Promise<unknown>>; clear?: Promise<unknown> }
