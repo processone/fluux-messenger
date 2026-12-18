@@ -2038,65 +2038,101 @@ test.describe('Sliding window (load-older past the cap)', () => {
   // followed it as if it had just been sent, and the pin at the bottom of the slid window loaded
   // newer history until the window was back at the newest messages. The demo chat has the reader
   // send every seventh message, so the second and third slides here end on one of theirs.
-  test('scrolling back past the bound keeps sliding older when a slide ends on the reader own message', async ({ page }) => {
+  test('scrolling back past the bound keeps sliding older when a slide ends on the reader own message', async ({ page }, testInfo) => {
     const chatJid = 'stress-contact@fluux.chat'
     await bootDemo(page, '/demo.html?tutorial=false&virt=1&window=100&stress=rooms:1,messages:150,msgStep:0')
     await activateChat(page, chatJid)
+    const scroller = page.locator('[data-message-list]')
 
-    const readWindow = (newestId: string | null) => page.evaluate(({ jid, newestId }) => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const store = (window as any).__chatStore.getState()
-      const messages: { id: string; timestamp: Date | string; isOutgoing?: boolean }[] = store.messages.get(jid) ?? []
-      const last = messages[messages.length - 1]
+    const readViewport = (readVisible = false) => scroller.evaluate((el, { jid, readVisible }) => {
+      const store = (window as unknown as { __chatStore: typeof chatStore }).__chatStore.getState()
+      const messages = store.messages.get(jid) ?? []
+      let visibleId: string | null = null
+      if (readVisible) {
+        const viewport = el.getBoundingClientRect()
+        const residentIds = new Set(messages.map(message => message.id))
+        const row = Array.from(el.querySelectorAll<HTMLElement>('.message-row[data-message-id]')).find(row => {
+          if (!residentIds.has(row.dataset.messageId!) || !row.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false
+          const rect = row.getBoundingClientRect()
+          return rect.width > 0 && rect.height > 0 && rect.top < viewport.bottom && rect.bottom > viewport.top &&
+            rect.left < viewport.right && rect.right > viewport.left
+        })
+        visibleId = row?.dataset.messageId ?? null
+      }
       return {
-        firstAt: messages.length ? new Date(messages[0].timestamp).getTime() : null,
-        lastId: last?.id ?? null,
-        lastIsOwn: Boolean(last?.isOutgoing),
-        count: messages.length,
-        atLiveEdge: store.windowAtLiveEdge.get(jid) !== false,
-        newestRendered: newestId !== null &&
-          document.querySelector(`[data-message-list] [data-message-id="${CSS.escape(newestId)}"]`) !== null,
+        scrollTop: el.scrollTop,
+        resident: {
+          firstAt: messages[0]?.timestamp.getTime() ?? null,
+          firstId: messages[0]?.id ?? null,
+          lastId: messages.at(-1)?.id ?? null,
+          lastIsOwn: Boolean(messages.at(-1)?.isOutgoing),
+          count: messages.length,
+          atLiveEdge: store.windowAtLiveEdge.get(jid) !== false,
+        },
+        visibleId,
       }
-    }, { jid: chatJid, newestId })
+    }, { jid: chatJid, readVisible })
+    const readWindow = async () => (await readViewport()).resident
 
-    const start = await readWindow(null)
-    expect(start.atLiveEdge, `expected to open at the newest messages: ${JSON.stringify(start)}`).toBe(true)
-    expect(start.count, `expected a full window: ${JSON.stringify(start)}`).toBe(100)
-    const newestId = start.lastId!
+    const start = await readWindow()
+    expect(start.atLiveEdge, 'expected to open at the newest messages').toBe(true)
+    expect(start.count, 'expected a full window').toBe(100)
+    const newest = scroller.locator(`[data-message-row-id="${start.lastId}"]`)
+    await expect(newest).toBeInViewport()
+    await scroller.hover()
 
-    /** The window once it stops moving: a snap back runs on after the pull has landed. */
-    const readSettled = async () => {
-      let previous = await readWindow(newestId)
-      for (let attempt = 0; attempt < 12; attempt += 1) {
-        await page.waitForTimeout(400)
-        const next = await readWindow(newestId)
-        if (JSON.stringify(next) === JSON.stringify(previous)) return next
-        previous = next
-      }
-      return previous
-    }
-
+    const pulls: (Awaited<ReturnType<typeof readWindow>> & { restoredTop: number; visibleId: string })[] = []
     let previousFirstAt = start.firstAt!
-    let slidOntoOwnMessage = false
     for (let pull = 1; pull <= 5; pull += 1) {
-      await scrollToTopAndLoad(page)
-      await page.waitForFunction(({ jid, before }) => {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const messages = (window as any).__chatStore.getState().messages.get(jid) ?? []
-        return messages.length > 0 && new Date(messages[0].timestamp).getTime() !== before
-      }, { jid: chatJid, before: previousFirstAt }, { timeout: 6_000 }).catch(() => { /* asserted below */ })
-      const after = await readSettled()
+      const before = await scroller.evaluate(el => ({ top: el.scrollTop, height: el.clientHeight }))
+      expect(before.top, `pull ${pull} must start away from the top`).toBeGreaterThan(0)
+      await wheelUntil(
+        page, -Math.ceil(before.top + before.height),
+        async () => {
+          const remaining = async () => {
+            const { scrollTop, resident } = await readViewport()
+            // A fast prepend can restore off the top before the helper samples the boundary.
+            return resident.firstAt === previousFirstAt ? scrollTop : 0
+          }
+          const top = await remaining()
+          if (top <= 0) return top
+          // A positive intermediate offset can belong to a wheel packet still moving to the top.
+          // Another packet then can cancel that pull's anchor restore as fresh reader input.
+          await settle(page)
+          return remaining()
+        },
+        top => top <= 0,
+        { positionPointer: false, message: `wheel input did not reach the top on pull ${pull}` },
+      )
+      await expect.poll(async () => (await readWindow()).firstAt, {
+        message: `the window did not slide older on pull ${pull}`,
+        timeout: 6_000,
+      }).toBeLessThan(previousFirstAt)
+
+      // A store shift precedes the anchor restore. Let that restore move the view off the top,
+      // then settle through its duplicate-load guard before sending the next independent wheel.
+      await expect.poll(() => getScrollTop(page), { message: `anchor did not restore on pull ${pull}` }).toBeGreaterThan(0)
+      await settle(page)
+      const { resident: after, scrollTop: restoredTop, visibleId } = await readViewport(true)
       const where = `after pull ${pull}: ${JSON.stringify(after)}`
-      expect(after.firstAt!, `the window did not slide older, ${where}`).toBeLessThan(previousFirstAt)
+      expect(after.firstAt!, `the window did not stay older, ${where}`).toBeLessThan(previousFirstAt)
       expect(after.atLiveEdge, `the window went back to the newest messages, ${where}`).toBe(false)
-      expect(after.lastId, `the window went back to the newest messages, ${where}`).not.toBe(newestId)
-      expect(after.newestRendered, `the list shows the newest message again, ${where}`).toBe(false)
+      expect(after.lastId, `the window went back to the newest messages, ${where}`).not.toBe(start.lastId)
+      expect(await newest.count(), `the list shows the newest message again, ${where}`).toBe(0)
       expect(after.count, `the window grew past its bound, ${where}`).toBeLessThanOrEqual(100)
-      slidOntoOwnMessage ||= after.lastIsOwn
+      expect(visibleId, `no resident history row intersects the scroller, ${where}`).not.toBeNull()
+      pulls.push({ ...after, restoredTop, visibleId: visibleId! })
       previousFirstAt = after.firstAt!
     }
-    // The case the journey exists for: a slide that left the reader's own message at the bottom.
-    expect(slidOntoOwnMessage, 'no slide ended on the reader own message; the journey no longer covers the defect').toBe(true)
+    expect(pulls.some(after => after.lastIsOwn), 'no slide ended on the reader own message').toBe(true)
+
+    await page.locator('[data-fab="scroll-to-bottom"]').click()
+    await expect.poll(readWindow).toEqual(start)
+    await expect(newest).toBeInViewport()
+    await testInfo.attach('settled history windows', {
+      body: JSON.stringify({ start, pulls, recentered: await readWindow() }, null, 2),
+      contentType: 'application/json',
+    })
   })
 })
 
