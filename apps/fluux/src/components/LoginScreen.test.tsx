@@ -185,7 +185,40 @@ describe('LoginScreen', () => {
         useAdvancedModeStore.setState({ advancedMode: false })
     })
 
-    // FLM-1215: edits and Cancel retire the phone retry before the pending sign-in can start.
+    function setupPhoneReview() {
+        usePlatform('mobile', 'ios')
+        mockUseConnection.mockReturnValue({ status: 'error', error: 'tls-error: certificate-untrusted', connect: mockConnect })
+        reviewNative.getCertificateReview.mockResolvedValue({
+            challenge: 'fixture-review', kind: 'unknown-issuer', account: 'alex@xmpp.fixture.test',
+            domain: 'xmpp.fixture.test', host: 'xmpp.fixture.test', port: 5223, route: 'direct-tls',
+            fingerprint: 'afb87d3a58a70a240fb1c6d94893aa8fb76ecfd426cd9907f7676b1fa1b7ad09',
+            notBefore: 1_700_000_000, notAfter: 1_800_000_000, reviewable: true,
+        })
+        reviewNative.withdrawCertificateReview.mockResolvedValue(undefined)
+    }
+
+    // FLM-1852: one explicit, challenge-bearing retry after blank approval, even with repeated taps.
+    it('retries once with the approved challenge when the phone fingerprint is left blank', async () => {
+        setupPhoneReview()
+        let approve!: () => void
+        const approval = new Promise<void>(resolve => { approve = resolve })
+        reviewNative.trustCertificate.mockReturnValue(approval)
+        render(<LoginScreen />)
+        fireEvent.change(screen.getByLabelText('login.jidLabel'), { target: { value: 'alex@xmpp.fixture.test' } })
+        fireEvent.change(screen.getByLabelText('login.passwordLabel'), { target: { value: 'fixture-password' } })
+        fireEvent.click(await screen.findByText('login.certificate.review'))
+        const trust = screen.getByText('login.certificate.trust')
+        fireEvent.click(trust)
+        fireEvent.click(trust)
+        expect(reviewNative.trustCertificate).toHaveBeenCalledTimes(1)
+        expect(mockConnect).not.toHaveBeenCalled()
+        await act(async () => { approve(); await approval })
+        expect(mockConnect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+            jid: 'alex@xmpp.fixture.test', certificateApproval: 'fixture-review',
+        }))
+    })
+
+    // FLM-1215 and FLM-1852: edits and Cancel retire a pending phone retry, including blank approval.
     it.each([
         ['a password edit', 'approval IPC'],
         ['a password edit', 'sign-in preflight'],
@@ -194,15 +227,7 @@ describe('LoginScreen', () => {
         ['a sign-in link for another account', 'sign-in preflight'],
         ['a sign-in link for another route', 'sign-in preflight'],
     ])('does not retry after %s during %s', async (interruption, stage) => {
-        usePlatform('mobile', 'ios')
-        mockUseConnection.mockReturnValue({ status: 'error', error: 'tls-error: certificate-untrusted', connect: mockConnect })
-        const fingerprint = 'ab01'.repeat(16)
-        reviewNative.getCertificateReview.mockResolvedValue({
-            challenge: 'fixture-review', kind: 'unknown-issuer', account: 'alex@xmpp.fixture.test',
-            domain: 'xmpp.fixture.test', host: 'xmpp.fixture.test', port: 5223, route: 'direct-tls',
-            fingerprint, notBefore: 1_700_000_000, notAfter: 1_800_000_000, reviewable: true,
-        })
-        reviewNative.withdrawCertificateReview.mockResolvedValue(undefined)
+        setupPhoneReview()
         let release!: () => void
         const held = new Promise<void>(resolve => { release = resolve })
         reviewNative.trustCertificate.mockImplementation(async () => { if (stage === 'approval IPC') await held })
@@ -212,7 +237,6 @@ describe('LoginScreen', () => {
         const password = screen.getByLabelText('login.passwordLabel')
         fireEvent.change(password, { target: { value: 'fixture-old-password' } })
         fireEvent.click(await screen.findByText('login.certificate.review'))
-        fireEvent.change(screen.getByLabelText('login.certificate.administratorFingerprint'), { target: { value: fingerprint } })
         fireEvent.click(screen.getByText('login.certificate.trust'))
         if (stage === 'sign-in preflight') await waitFor(() => expect(claimConnection).toHaveBeenCalled())
         else expect(reviewNative.trustCertificate).toHaveBeenCalled()
@@ -221,7 +245,7 @@ describe('LoginScreen', () => {
                 fireEvent.click(screen.getByText('login.certificate.cancel'))
                 break
             case 'a fingerprint edit':
-                fireEvent.change(screen.getByLabelText('login.certificate.administratorFingerprint'), { target: { value: fingerprint.slice(1) } })
+                fireEvent.change(screen.getByRole('textbox', { name: 'login.certificate.paste' }), { target: { value: 'AF:B8' } })
                 break
             case 'a sign-in link for another account':
                 act(() => useLoginPrefillStore.getState().setPrefill({ jid: 'mira@xmpp.fixture.test' }))

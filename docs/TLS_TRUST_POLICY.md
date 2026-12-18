@@ -45,10 +45,10 @@ choice accepts, and includes all three levels even when a build cannot offer one
 Its choices still depend on the build's enforcement capability, not the current
 connection. The shared glossary requires verified server identity, an approved suite
 and an approved key exchange, and distinguishes hybrid key exchange from server
-authentication. On desktop, a certificate trusted for the account counts as verified
+authentication. A certificate explicitly trusted for the account counts as verified
 identity whether or not its fingerprint was compared (see the `pinned` identity below).
-On iPhone and Android, it counts after its fingerprint matches the one from the server
-administrator. On all three platforms, the connection still has to meet the encryption
+This applies on desktop and, starting with the release that ships optional phone entry,
+on iPhone and Android. The connection still has to meet the encryption
 requirements of the level. The live guide also explains that Level 0 is not a selectable
 minimum.
 Opening either guide changes no selection or saved preference. Neither guide appears
@@ -285,17 +285,22 @@ On macOS, Windows, Linux, iPhone and Android the sign-in refusal panel instead o
 with Advanced mode on or off, when the only fault is an unknown issuer. The panel shows the
 64-digit SHA-256 fingerprint of the certificate the server presented. The person may check
 it against the one the server's administrator gave them by typing or pasting it (case,
-colons and spaces are ignored): **Trust and retry** is then enabled only on an exact match.
-On iPhone and Android the fingerprint is required. On desktop, leaving the field empty is allowed and trusts the certificate shown, on the person's own
-answer; a filled field that differs keeps Trust off. A sentence above the buttons names that
-risk, and Cancel is the default.
+colons and whitespace are ignored). Any nonblank entry must match exactly to enable
+**Trust and retry**. Leaving the field blank trusts the certificate shown without
+independently checking the server’s identity. The review warns about that risk and
+focuses **Cancel** by default.
+
+Desktop already allows blank entry. **0.19.1** requires an exact match on iPhone and
+Android. Starting with the release that ships optional phone entry, both phone apps
+also allow blank entry for first trust and eligible replacements.
 
 - **Native decision.** The refusal creates a single-use challenge in the native proxy. The
   newest refusal for an account replaces the earlier challenge and withdraws its approval,
   except on desktop, where a refusal from another endpoint of the same sign-in leaves
-  the approval available for its matching endpoint. Trusting, with a matching field (or an
-  empty one on desktop), approves the challenge for that window, XMPP domain, address, port and route
-  (direct TLS or STARTTLS). On iPhone and Android, only the explicit retry can claim the
+  the approval available for its matching endpoint. Trusting sends the reviewed leaf digest
+  if the field is blank, or the matching entry as typed. The native command checks it
+  against the refusal and approves the challenge for that account, window, XMPP domain,
+  address, port and route (direct TLS or STARTTLS). On iPhone and Android, only the explicit retry can claim the
   approval; it fails if the approval was withdrawn, has expired, or names another endpoint.
   On desktop the next matching handshake consumes it. The approval expires after two minutes,
   and nothing is trusted until the fresh handshake succeeds.

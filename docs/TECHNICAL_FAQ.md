@@ -26,10 +26,15 @@ already trust.
    administrator gave you. The certificate must be valid for your account's XMPP
    domain, even if the server field names a different host.
 3. If Fluux can't verify the certificate because it doesn't recognize the issuer,
-   select **Review certificate** in the sign-in warning. Paste the administrator's
-   fingerprint and select **Trust and retry** once it matches. If it doesn't
-   match, cancel and ask your administrator to check it. Desktop allows an empty
-   field, but don't skip the check. iPhone and Android require an exact match.
+   select **Review certificate** in the sign-in warning. Comparing the
+   administrator’s fingerprint is recommended. If you enter one, it must match;
+   otherwise cancel and ask your administrator to check it. If you leave the field
+   blank, read the warning before selecting **Trust and retry**: you will trust the
+   displayed certificate without independently checking the server’s identity.
+
+The field is optional on desktop. Fluux Messenger **0.19.1** still requires an
+exact match on iPhone and Android; on phones the field becomes optional in the
+release that ships this change.
 
 Fluux remembers that exact certificate for this account on this device after
 successfully checking it on the retry. You don't need to lower your minimum
@@ -37,7 +42,8 @@ connection level to trust it. The connection must still meet the selected level.
 Fluux won't let you approve an expired certificate or one with the wrong name.
 
 If you see **Certificate changed**, sign-in stops. Confirm the new fingerprint
-with your administrator before choosing **Review certificate** again. To remove
+with your administrator if possible before choosing **Review certificate** again.
+The same fingerprint entry rules apply to eligible replacements. To remove
 saved trust, choose **Forget certificate** in **Settings → Profile → Account** or
 in the changed-certificate warning. The next sign-in uses the usual certificate
 checks.
