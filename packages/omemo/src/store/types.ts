@@ -18,7 +18,7 @@ export interface PreKeyRecord {
 export type SessionRecord = Uint8Array
 export interface TrustRecord {
   state: 'untrusted' | 'trusted' | 'undecided'
-  identityKey: Uint8Array // remote Ed25519 IK bound to this device
+  identityKey: Uint8Array // remote identity in its authenticated wire form; compare across versions with sameIdentity
 }
 
 /**

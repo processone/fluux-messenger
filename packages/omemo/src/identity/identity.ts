@@ -1,4 +1,6 @@
 import { generateEd25519, ed25519PubToMontgomery } from '../primitives/curve'
+import { stripKey } from '../legacy/wire'
+import { bytesEqual } from '../primitives/bytes'
 import type { Rng } from '../primitives/bytes'
 import type { IdentityRecord } from '../store/types'
 
@@ -7,9 +9,17 @@ export function createIdentity(rng: Rng, deviceId: number): IdentityRecord {
   return { edSeed: kp.priv, edPub: kp.pub, deviceId }
 }
 
-/** OMEMO fingerprint is the identity key in Curve25519 (Montgomery) byte form. */
-export function fingerprint(edPub: Uint8Array): Uint8Array {
-  return ed25519PubToMontgomery(edPub)
+/** The same Montgomery fingerprint for a 32-byte OMEMO 2 or 0x05-prefixed legacy identity. */
+export function fingerprint(identityKey: Uint8Array): Uint8Array {
+  return identityKey.length === 32 ? ed25519PubToMontgomery(identityKey) : stripKey(identityKey)
+}
+
+export function sameIdentity(a: Uint8Array, b: Uint8Array): boolean {
+  try {
+    return bytesEqual(fingerprint(a), fingerprint(b))
+  } catch {
+    return false
+  }
 }
 
 export function randomDeviceId(rng: Rng): number {

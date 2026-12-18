@@ -17,26 +17,25 @@ details.
 ### OMEMO (in development, not released)
 
 The primary value of OMEMO is interoperability with third-party XMPP clients (Conversations,
-Dino, Gajim, Monal). The OMEMO 2 library (`packages/omemo`) and its plugin adapter
-(`packages/omemo-plugin`) are on main but not registered in the app, so Fluux saves no OMEMO key
-and sends no OMEMO message. The one visible part is Settings → Encryption → OMEMO, which lists the account's
-OMEMO 2 and legacy devices and removes one after confirmation, without the plugin. The remaining work
-(desktop wiring with a sealed key store, per-device verification UI, and support for legacy clients)
-is being rebuilt on main. See [OMEMO device trust](ENCRYPTION.md#omemo-device-trust) for the plugin's
-policy. The library is a clean-room TypeScript implementation of X3DH and the Double Ratchet, built
-only on permissively licensed primitives so that no GPL or AGPL code we don't own enters the client. OMEMO 2 (`urn:xmpp:omemo:2`) comes
-first, followed by the legacy `eu.siacs.conversations.axolotl` envelope, which most clients
-still use. OMEMO is not scheduled for a release.
+Dino, Gajim, Monal). The [library](../packages/omemo/README.md) implements both OMEMO 2
+(`urn:xmpp:omemo:2`) and legacy OMEMO (`eu.siacs.conversations.axolotl`) in clean-room
+TypeScript using permissively licensed crypto primitives. Legacy support is at the crypto-library
+level only; the plugin still needs legacy stanza and device-list support. The OMEMO 2 plugin is
+not registered in the app, so Fluux saves no OMEMO key and sends no OMEMO message. Settings →
+Encryption → OMEMO can list the account's devices on either version and remove one after
+confirmation, without the plugin. See [OMEMO device trust](ENCRYPTION.md#omemo-device-trust) for the plugin's
+policy. Desktop wiring and live client interoperability checks are still in development. OMEMO is not scheduled for a release.
 
-Crossed session starts: when two devices start a conversation at the same moment, the exchange
-whose initiator identity key sorts higher wins on both ends. The winner keeps its session when the
-loser's first message arrives late, including after the winner already received a reply, for up to
-one hour after that reply (`CROSSED_START_WINDOW_MS`). The late message is still read, from a
-session that is never stored, and nothing is written until it authenticates. No older session is
-kept: a key exchange from a device that really lost its state keeps being resent, and the first
-copy after the window replaces the session as before. Known limit: a lost-state device with a
-lower-sorting identity that restarts within that hour of a confirmed session waits for the window
-to end before its new session takes over.
+Crossed session starts: when both devices use this library and start at the same moment, the
+exchange whose initiator identity key sorts higher wins. A legacy peer can instead adopt the
+incoming exchange. The library then keeps at most one provisional outbound ratchet for the same
+identity, so replies can continue on the ratchet that authenticates them. The legacy interoperability
+runner exercises both key orders against `oldmemo`.
+
+A late first message from the losing exchange remains readable from a temporary ratchet for up to
+one hour after the winning session received its first reply. A device that loses its state and
+resends a lower-sorting exchange within that hour may have to wait for the window to end before its
+new session takes over.
 
 ### MLS (future)
 
