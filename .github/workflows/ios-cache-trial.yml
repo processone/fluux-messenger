@@ -1,0 +1,162 @@
+name: iOS simulator cache trial
+on:
+  push:
+    branches: [mr/ios-simulator-cache-trial-v3]
+permissions:
+  contents: read
+jobs:
+  ios:
+    name: Simulator ${{ matrix.variant }}
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [baseline, candidate]
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios-sim,x86_64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            apps/fluux/src-tauri
+            apps/fluux/src-tauri/nse-openpgp
+          key: ios
+          # Only main saves: a cache saved from a pull request is private to it.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: npm ci
+      # Fake Xcode, Tauri and signing tools; the TestFlight and install scripts only run on macOS.
+      - name: Test iOS build, install and TestFlight scripts
+        run: npm run test:ios-build-scripts
+      - run: npm run tauri:ios:init
+      - name: Check share URL scheme generation
+        run: |
+          command -v xcodegen || brew install xcodegen
+          npm run test:ios-extensions
+      # Hand off Cargo's executable so the test deadline excludes Cargo's registry and build locks.
+      - name: Build the notification identity oracle
+        id: notification-oracle
+        run: |
+          executable=$(node scripts/native-tests/preview-identity-build.mjs)
+          printf 'executable=%s\n' "$executable" >> "$GITHUB_OUTPUT"
+      - name: Test notification diagnostic and preview decisions
+        # About 4 minutes on hosted runners. Each child the tests start has its own deadline; this
+        # limit also ends anything those deadlines miss long before the job's 60 minutes.
+        timeout-minutes: 15
+        env:
+          FLUUX_PREVIEW_IDENTITY_ORACLE: ${{ steps.notification-oracle.outputs.executable }}
+        run: |
+          : "${FLUUX_PREVIEW_IDENTITY_ORACLE:?Build did not provide the notification identity oracle}"
+          if [[ "${{ matrix.variant }}" == candidate ]]; then
+            FLUUX_SWIFT_MODULE_CACHE=$(mktemp -d "$RUNNER_TEMP/notification-modules.XXXXXX")
+            export FLUUX_SWIFT_MODULE_CACHE
+          fi
+          node --test --test-concurrency=1 scripts/ios-notification-diagnostic.test.mjs scripts/ios-notification-previews.test.mjs scripts/ios-notifications.test.mjs
+      # The extension uses a release profile even in the debug simulator archive.
+      # Keep its dependencies separate from the host identity oracle and device builds.
+      - name: Identify the simulator compiler and SDK
+        if: matrix.variant == 'candidate'
+        id: nse-toolchain
+        run: |
+          {
+            rustc -vV
+            xcodebuild -version
+            xcrun --sdk iphonesimulator --show-sdk-build-version
+          } > "$RUNNER_TEMP/nse-toolchain"
+          echo "digest=$(shasum -a 256 "$RUNNER_TEMP/nse-toolchain" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Restore notification simulator dependencies
+        if: matrix.variant == 'candidate'
+        id: nse-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: apps/fluux/src-tauri/gen/apple/.ci-nse-target/cargo
+          key: trial-${{ github.run_id }}-nse-sim-v1-${{ runner.arch }}-${{ steps.nse-toolchain.outputs.digest }}-${{ hashFiles('apps/fluux/src-tauri/nse-openpgp/Cargo.*', 'apps/fluux/src-tauri/tls-trust-policy/Cargo.toml', 'apps/fluux/src-tauri/mobile/ios/build-notification-preview.sh', 'apps/fluux/src-tauri/mobile/ios/project.yml') }}
+      - name: Build simulator archive
+        env:
+          CACHE_HIT: ${{ steps.nse-cache.outputs.cache-hit }}
+        run: |
+          target=apps/fluux/src-tauri/gen/apple/.ci-nse-target/cargo
+          # Never use a partial extraction after an interrupted restore.
+          if [[ "$CACHE_HIT" != true && -d "$target" ]]; then
+            mv "$target" "$RUNNER_TEMP/incomplete-nse-target"
+          fi
+          if [[ "${{ matrix.variant }}" == candidate ]]; then
+            mkdir -p "$(dirname "$target")"
+            echo "Notification cache hit: $CACHE_HIT"
+            du -sh "$(dirname "$target")"
+            test ! -f "$target/aarch64-apple-ios-sim/release/libfluux_nse_openpgp.a"
+          else
+            test ! -d "$target"
+          fi
+          npm run tauri:ios:build
+      - name: Verify the notification library was built
+        if: matrix.variant == 'candidate'
+        run: |
+          target=apps/fluux/src-tauri/gen/apple/.ci-nse-target/cargo
+          du -sh "$target"
+          ls -l "$target"/*/release/libfluux_nse_openpgp.a
+          test -s "$target/aarch64-apple-ios-sim/release/libfluux_nse_openpgp.a"
+      - name: Remove local crates from the simulator cache
+        id: nse-clean
+        if: matrix.variant == 'candidate' && steps.nse-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: |
+          target=apps/fluux/src-tauri/gen/apple/.ci-nse-target/cargo
+          test -s "$target/CACHEDIR.TAG"
+          test -f "$target/aarch64-apple-ios-sim/release/libfluux_nse_openpgp.a"
+          cargo clean --locked --release --target aarch64-apple-ios-sim --target x86_64-apple-ios \
+            --manifest-path apps/fluux/src-tauri/nse-openpgp/Cargo.toml \
+            --target-dir "$target" \
+            -p fluux-nse-openpgp -p tls-trust-policy
+      - name: Check that the cache contains dependencies only
+        if: matrix.variant == 'candidate' && steps.nse-cache.outputs.cache-hit != 'true'
+        run: |
+          target=apps/fluux/src-tauri/gen/apple/.ci-nse-target/cargo
+          test "${{ steps.nse-clean.outcome }}" = success
+          test -z "$(find "$target" -name 'libfluux_nse_openpgp*' -o -name 'libtls_trust_policy*')"
+          du -sh "$target"
+      - name: Save notification simulator dependencies
+        if: steps.nse-clean.outcome == 'success'
+        uses: actions/cache/save@v6
+        with:
+          path: apps/fluux/src-tauri/gen/apple/.ci-nse-target/cargo
+          key: ${{ steps.nse-cache.outputs.cache-primary-key }}
+      - name: Preserve simulator bundle permissions and symlinks
+        run: |
+          tar -czf "$RUNNER_TEMP/fluux-ios-simulator.tar.gz" \
+            -C apps/fluux/src-tauri/gen/apple/build/fluux_iOS.xcarchive/Products/Applications .
+      - name: Check packaged application and extensions
+        run: |
+          python3 - <<'PYTHON'
+          import hashlib, os, plistlib, tarfile
+          with tarfile.open(os.environ['RUNNER_TEMP']+'/fluux-ios-simulator.tar.gz') as tf:
+              members = tf.getnames()
+              infos = sorted(n for n in members if n.endswith(('.app/Info.plist','.appex/Info.plist')))
+              assert len(infos) == 4, infos
+              for name in infos:
+                  info = plistlib.loads(tf.extractfile(name).read())
+                  executable = tf.getmember(name.rsplit('/',1)[0]+'/'+info['CFBundleExecutable'])
+                  assert executable.size and executable.mode & 0o111
+                  print('Bundle:', info['CFBundleIdentifier'],info['CFBundleExecutable'],info['CFBundleSupportedPlatforms'])
+              print('Paths:',len(members),hashlib.sha256(chr(10).join(sorted(members)).encode()).hexdigest())
+          PYTHON
+      - name: Record proof boundary
+        if: always()
+        run: |
+          {
+            echo 'iOS: compilation only. TLS trust, lifecycle and keyboard require device evidence.'
+            echo "Commit: $GITHUB_SHA"
+            xcodebuild -version
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ios-simulator-${{ matrix.variant }}-${{ github.run_attempt }}
+          retention-days: 2
+          path: ${{ runner.temp }}/fluux-ios-simulator.tar.gz
+          if-no-files-found: error
