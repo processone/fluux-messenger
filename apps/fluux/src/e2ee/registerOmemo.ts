@@ -5,13 +5,27 @@ import { platform } from '@/platform'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { getOmemoAvailability } from './omemoAvailability'
 import { OMEMO_ID } from './omemoProtocolPreference'
+import { knownSealedAccountIdentity } from './sealedAccountIdentity'
 
 export { OMEMO_ID } from './omemoProtocolPreference'
 
 type Manager = NonNullable<XMPPClient['e2ee']>
 const pending = new WeakMap<Manager, Promise<void>>()
 const published = new WeakSet<Manager>()
+const erasing = new Set<string>()
 const settings = useEncryptionSettingsStore.getState
+
+function publicationPaused(account: string): boolean {
+  const canonical = knownSealedAccountIdentity(account)
+  return erasing.has(account) || (!!canonical &&
+    [...erasing].some((held) => knownSealedAccountIdentity(held) === canonical))
+}
+
+export function pauseOmemoPublicationForErasure(account: string): () => void {
+  if (publicationPaused(account)) throw new Error('OMEMO account erasure is already in progress')
+  erasing.add(account)
+  return () => { erasing.delete(account) }
+}
 
 function belongsToSession(client: XMPPClient, manager: Manager): boolean {
   const jid = client.getJid()
@@ -47,19 +61,25 @@ export function registerOmemo(client: XMPPClient): Promise<void> {
   if (!manager || platform().shell !== 'desktop' || !settings().omemoEnabled || !belongsToSession(client, manager)) {
     return Promise.resolve()
   }
-  if (published.has(manager)) return Promise.resolve()
+  const account = manager.getAccountJid()
+  if (publicationPaused(account) || published.has(manager)) return Promise.resolve()
   const existing = pending.get(manager)
   if (existing) return existing
   const checkAccount = accountGuard(client, manager)
+  const checkPublication = () => {
+    checkAccount()
+    if (publicationPaused(account)) throw new Error('OMEMO account erasure is in progress')
+  }
   const operation = (async () => {
     try {
-      const plugin = await getOrRegisterOmemo(client, manager, checkAccount)
-      await plugin.ensureIdentity(checkAccount)
-      checkAccount()
+      const plugin = await getOrRegisterOmemo(client, manager, checkPublication)
+      checkPublication()
+      await plugin.ensureIdentity(checkPublication)
+      checkPublication()
       published.add(manager)
       settings().setOmemoRegistration(true)
     } catch (error) {
-      if (!belongsToSession(client, manager)) return
+      if (publicationPaused(account) || !belongsToSession(client, manager)) return
       const failure = error instanceof E2EEPluginError ? error : { kind: 'transient' as const, code: 'omemo-publication-failed' }
       settings().setOmemoRegistration(false, { kind: failure.kind, code: failure.code })
     }

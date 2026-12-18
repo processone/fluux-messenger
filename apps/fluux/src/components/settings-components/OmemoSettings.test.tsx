@@ -1,5 +1,11 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { buildScopedStorageKey, E2EEManager, InMemoryStorageBackend } from '@fluux/sdk'
+import type { XMPPClient } from '@fluux/sdk/core'
+import { NS_BUNDLES, NS_DEVICES, OmemoPlugin } from '@fluux/omemo-plugin'
+import { createMockPluginContext } from '../../../../../packages/omemo-plugin/src/testing/MockPluginContext'
+import { fetchDeviceList } from '../../../../../packages/omemo-plugin/src/pep'
+import { useE2EEPluginRegistration } from '@/hooks/useE2EEPluginRegistration'
 import { useToastStore } from '@/stores/toastStore'
 import { useAdvancedModeStore } from '@/stores/advancedModeStore'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
@@ -11,9 +17,10 @@ const account = 'camille@example.org'
 const label = 'settings.encryption.omemo'
 const withdrawIdentity = vi.fn()
 const unregister = vi.fn()
-const client = { getJid: () => `${account}/laptop`, e2ee: { getAccountJid: () => account,
-  getPlugin: () => ({ withdrawIdentity }), unregister,
-} }
+let owner = account
+const defaultManager = { getAccountJid: () => account, getPlugin: () => ({ withdrawIdentity }), unregister }
+let manager: E2EEManager | typeof defaultManager = defaultManager
+const client = { getJid: () => `${owner}/laptop`, get e2ee() { return manager }, subscribe: () => () => {} }
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke }))
 vi.mock('@/platform', () => ({ platform: () => ({ shell: 'desktop' }) }))
@@ -26,6 +33,8 @@ vi.mock('@fluux/sdk', async (original) => ({
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string, opts?: { defaultValue?: string }) => opts?.defaultValue ?? key }) }))
 
 beforeEach(async () => {
+  owner = account
+  manager = defaultManager
   invoke.mockReset().mockImplementation(async (command, args) => command === 'e2ee_store_account_key' ? args.account : 'available')
   setStorageScopeJid(account)
   await prepareAccountEncryption(account)
@@ -84,4 +93,47 @@ it('erases an unreadable sealed store and reports failed server withdrawal separ
   expect(unregister).toHaveBeenCalledWith('omemo:2')
   expect(invoke).toHaveBeenLastCalledWith('e2ee_store_erase_account', { account, confirmed: true })
   expect(useEncryptionSettingsStore.getState().omemoEnabled).toBe(false)
+})
+
+it('withdraws without publishing when canonical identity first resolves during confirmed erasure (FLM-1201 part 3)', async () => {
+  owner = 'robin@example.org'
+  const { ctx, publishes } = createMockPluginContext(owner)
+  manager = new E2EEManager({ storage: new InMemoryStorageBackend(), xmpp: ctx.xmpp, account: ctx.account })
+  const omemo = new OmemoPlugin()
+  await manager.register(omemo)
+  await omemo.ensureIdentity()
+  const publishedBefore = publishes.length
+  const optIn = buildScopedStorageKey('fluux-e2ee-omemo-enabled', owner)
+  setStorageScopeJid(owner)
+  localStorage.setItem(optIn, '1')
+  useEncryptionSettingsStore.setState({ openpgpEnabled: false })
+  let rejectLookup = true
+  invoke.mockImplementation(async (command, args) => {
+    if (command === 'e2ee_store_account_key') {
+      if (rejectLookup) throw new Error('Canonical account identity unavailable')
+      return args.account
+    }
+    if (command === 'e2ee_omemo_availability') return 'available'
+    if (command === 'e2ee_store_erase_account') return
+    throw new Error(`Unexpected native command: ${command}`)
+  })
+  const registration = renderHook(() => useE2EEPluginRegistration(client as unknown as XMPPClient, async () => {}))
+  try {
+    render(<OmemoSettings />)
+    fireEvent.click(await screen.findByRole('button', { name: `${label}.eraseAction` }))
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('e2ee_store_account_key', { account: owner }))
+    rejectLookup = false
+    const [, confirm] = screen.getAllByRole('button', { name: `${label}.eraseAction` })
+    fireEvent.click(confirm)
+    await waitFor(() => expect(useToastStore.getState().toasts).toEqual([
+      expect.objectContaining({ type: 'success', message: `${label}.erased` }),
+    ]))
+    expect(publishes.slice(publishedBefore).map(({ node }) => node)).toEqual([NS_DEVICES])
+    expect(await fetchDeviceList(ctx.xmpp, owner)).toEqual([])
+    expect(await ctx.xmpp.queryPEP(owner, NS_BUNDLES)).toEqual([])
+    expect(invoke).toHaveBeenLastCalledWith('e2ee_store_erase_account', { account: owner, confirmed: true })
+  } finally {
+    registration.unmount()
+    localStorage.removeItem(optIn)
+  }
 })
