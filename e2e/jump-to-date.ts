@@ -773,12 +773,20 @@ for (const kind of ['chat', 'room'] as const) {
         const originalSpacing = await body.evaluate(element => (element as HTMLElement).style.lineHeight)
         if (direction === 'cover') await body.evaluate(element => { (element as HTMLElement).style.lineHeight = '1.75' })
         await settle(page)
-        await pill.evaluate((element, reveal) => {
-          const scroller = element.closest<HTMLElement>('[data-message-list]')!
-          const bar = element.closest('[data-conversation-thread]')!.querySelector('[data-find-on-page-bar]')!
-          scroller.scrollTop += element.getBoundingClientRect().bottom - bar.getBoundingClientRect().bottom + (reveal ? 1 : -1)
-        }, direction === 'reveal')
-        await settle(page)
+        // A virtual row can be measured again after the first scroll. Establish
+        // the one-pixel starting offset before testing reflow at fixed scroll.
+        const target = direction === 'reveal' ? -1 : 1
+        await expect.poll(async () => {
+          const error = await pill.evaluate((element, offset) => {
+            const scroller = element.closest<HTMLElement>('[data-message-list]')!
+            const bar = element.closest('[data-conversation-thread]')!.querySelector('[data-find-on-page-bar]')!
+            const delta = element.getBoundingClientRect().bottom - bar.getBoundingClientRect().bottom - offset
+            if (Math.abs(delta) >= 1) scroller.scrollTop += delta
+            return Math.abs(delta)
+          }, target)
+          if (error >= 1) await settle(page)
+          return error
+        }).toBeLessThan(1)
         if (!virtualized) {
           // An existing toolbar focus hold keeps this row's top, not a later reading anchor.
           await page.keyboard.press('Shift')
