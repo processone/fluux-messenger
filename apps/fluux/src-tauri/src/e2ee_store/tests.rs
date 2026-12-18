@@ -1,0 +1,618 @@
+use super::*;
+use crate::keychain_refusal::RefusalState;
+use serde_json::{json, Value};
+use std::sync::{Arc, Barrier, Mutex};
+
+const ALICE: &str = "alice@example.org";
+const NS: &str = "omemo";
+const REFUSAL: &str = "omemo\0trust/bob@example.org/83";
+const DECISION: &[u8] = br#"{"state":"untrusted","identityKey":{"__u8":"fJLho8u+BKyDQKgtwNzyEQXZUdLllvzkP5hjJXldShs="}}"#;
+
+#[derive(Default)]
+struct Memory {
+    values: BTreeMap<String, String>,
+    read: Option<&'static str>,
+    write: Option<&'static str>,
+    erase: Option<&'static str>,
+}
+
+#[derive(Clone, Default)]
+struct TestSecrets(Arc<Mutex<Memory>>);
+
+impl SecretStore for TestSecrets {
+    fn get(&self, account: &str) -> Result<Option<String>, String> {
+        let state = self.0.lock().unwrap();
+        match state.read {
+            Some(error) => Err(error.into()),
+            None => Ok(state.values.get(account).cloned()),
+        }
+    }
+
+    fn set(&self, account: &str, secret: &str) -> Result<(), String> {
+        let mut state = self.0.lock().unwrap();
+        if let Some(error) = state.write {
+            return Err(error.into());
+        }
+        state.values.insert(account.into(), secret.into());
+        Ok(())
+    }
+
+    fn delete(&self, account: &str) -> Result<(), String> {
+        let mut state = self.0.lock().unwrap();
+        if let Some(error) = state.erase {
+            return Err(error.into());
+        }
+        state.values.remove(account);
+        Ok(())
+    }
+
+    fn refused_access(&self, _account: &str) -> Result<RefusalState, String> {
+        Ok(
+            if self.0.lock().unwrap().read == Some("authorization refused") {
+                RefusalState::Held
+            } else {
+                RefusalState::NotHeld
+            },
+        )
+    }
+}
+
+struct Fixture {
+    root: PathBuf,
+    secrets: TestSecrets,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!("fluux-e2ee-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        Self {
+            root,
+            secrets: TestSecrets::default(),
+        }
+    }
+
+    fn store(&self, no_provider: Option<fn() -> bool>) -> Store {
+        Store {
+            root: self.root.join("app-data"),
+            secrets: Box::new(self.secrets.clone()),
+            no_provider,
+        }
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.root).unwrap();
+    }
+}
+
+fn assert_tampered<T>(result: Result<T>) {
+    let error = result
+        .err()
+        .expect("tampering must not be reported as absence");
+    assert!(error.to_string().starts_with(TAMPERED), "{error}");
+    println!("altered or missing snapshot read: {error}");
+}
+
+// FLM-1201 part 1: tampering must not turn a stored refusal into an absent decision.
+#[test]
+fn authenticates_snapshot_membership_and_values() {
+    let fixture = Fixture::new();
+    let store = fixture.store(None);
+    let verified = "omemo\0trust/bob@example.org/901";
+    let account = store.account(ALICE).unwrap();
+    let path = account.snapshot();
+    drop(account);
+    store.put(ALICE, NS, REFUSAL.into(), br#"{"state":"undecided","identityKey":{"__u8":"fJLho8u+BKgzQKgtwNwhEF2VHS5Zb84/OYYyV5XUobs="}}"#).unwrap();
+    let previous: Snapshot = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    store.put(ALICE, NS, REFUSAL.into(), DECISION).unwrap();
+    store
+        .put(ALICE, NS, verified.into(), br#"{"state":"trusted","identityKey":{"__u8":"mceMOXsFcpuZ/9yrKkS7mz81dAEW77JzB/lmHsG5Dg=="}}"#)
+        .unwrap();
+    let saved = fs::read(&path).unwrap();
+    assert!(!saved
+        .windows(DECISION.len())
+        .any(|window| window == DECISION));
+    let mut snapshot: Snapshot = serde_json::from_slice(&saved).unwrap();
+    snapshot
+        .records
+        .get_mut(NS)
+        .unwrap()
+        .insert(REFUSAL.into(), previous.records[NS][REFUSAL].clone());
+    fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    assert_tampered(store.get(ALICE, NS, REFUSAL));
+    assert_tampered(store.list(ALICE, NS, "omemo\0trust/"));
+    let mut snapshot: Snapshot = serde_json::from_slice(&saved).unwrap();
+    let records = snapshot.records.get_mut(NS).unwrap();
+    let refusal = records.remove(REFUSAL).unwrap();
+    fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    assert_tampered(store.get(ALICE, NS, REFUSAL));
+    assert_tampered(store.list(ALICE, NS, "omemo\0trust/"));
+    let records = snapshot.records.get_mut(NS).unwrap();
+    records.insert(REFUSAL.into(), records.get(verified).unwrap().clone());
+    records.insert(verified.into(), refusal);
+    fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    assert_tampered(store.get(ALICE, NS, REFUSAL));
+    fs::remove_file(&path).unwrap();
+    assert_tampered(store.get(ALICE, NS, REFUSAL));
+}
+
+// FLM-1201 part 1: the record's own AEAD must bind its name, independent of the manifest.
+#[test]
+fn binds_each_record_to_its_name_and_namespace() {
+    let fixture = Fixture::new();
+    let store = fixture.store(None);
+    store.put(ALICE, NS, REFUSAL.into(), DECISION).unwrap();
+    let account = store.account(ALICE).unwrap();
+    let (cipher, mut records) = store.load(&account, false).unwrap().unwrap();
+    let value = records.remove(NS).unwrap().remove(REFUSAL).unwrap();
+    records.insert(
+        NS.into(),
+        BTreeMap::from([("different-name".into(), value.clone())]),
+    );
+    records.insert("openpgp".into(), BTreeMap::from([(REFUSAL.into(), value)]));
+    save(&account, &cipher, &records).unwrap();
+    drop(account);
+    assert_tampered(store.get(ALICE, NS, "different-name"));
+    assert_tampered(store.get(ALICE, "openpgp", REFUSAL));
+}
+
+// FLM-1201 part 1: a refusal or transient read failure must never provision a replacement.
+#[test]
+fn preserves_keys_across_denial_and_transient_errors() {
+    let fixture = Fixture::new();
+    let store = fixture.store(Some(|| false));
+    fixture.secrets.0.lock().unwrap().read = Some("service stalled");
+    let error = store.put(ALICE, NS, REFUSAL.into(), DECISION).unwrap_err();
+    assert!(error.to_string().starts_with("e2ee-keychain-unavailable"));
+    println!("first-write response: {error}");
+    assert!(fixture.secrets.0.lock().unwrap().values.is_empty());
+    let account = store.account(ALICE).unwrap();
+    assert!(!account.snapshot().exists() && !account.fallback().exists());
+    drop(account);
+    fixture.secrets.0.lock().unwrap().read = None;
+    store.put(ALICE, NS, REFUSAL.into(), DECISION).unwrap();
+    let keys = fixture.secrets.0.lock().unwrap().values.clone();
+    let account = store.account(ALICE).unwrap();
+    let fallback = account.fallback();
+    fs::write(&fallback, &keys[&account.secret]).unwrap();
+    drop(account);
+    fixture.secrets.0.lock().unwrap().read = Some("authorization refused");
+    let rejected = store.get(ALICE, NS, REFUSAL).unwrap_err();
+    assert!(rejected.to_string().starts_with("e2ee-keychain-refused"));
+    let error = store
+        .put(ALICE, NS, "session:bob".into(), b"new")
+        .unwrap_err();
+    assert!(error.to_string().starts_with("e2ee-keychain-refused"));
+    println!("existing-account write response with an unexpected fallback: {error}");
+    fs::remove_file(fallback).unwrap();
+    fixture.secrets.0.lock().unwrap().read = None;
+    assert_eq!(fixture.secrets.0.lock().unwrap().values, keys);
+    assert_eq!(
+        store.get(ALICE, NS, REFUSAL).unwrap().as_deref(),
+        Some(DECISION)
+    );
+    assert_eq!(store.get(ALICE, NS, "session:bob").unwrap(), None);
+}
+
+// FLM-1201 part 1: retry a confirmed initial absence, not an ambiguous keychain read.
+#[test]
+fn retries_failed_initial_key_write_without_resetting_records() {
+    let fixture = Fixture::new();
+    let store = fixture.store(None);
+    fixture.secrets.0.lock().unwrap().write = Some("temporarily read-only");
+    assert!(store.put(ALICE, NS, REFUSAL.into(), DECISION).is_err());
+    assert_eq!(store.get(ALICE, NS, REFUSAL).unwrap(), None);
+    fixture.secrets.0.lock().unwrap().write = None;
+    store.put(ALICE, NS, REFUSAL.into(), DECISION).unwrap();
+    assert_eq!(
+        store.get(ALICE, NS, REFUSAL).unwrap().as_deref(),
+        Some(DECISION)
+    );
+}
+
+// FLM-1201 part 1: the no-provider fallback is explicit and keeps the snapshot sealed.
+#[test]
+fn no_provider_fallback_reopens_and_erases() {
+    let fixture = Fixture::new();
+    let store = fixture.store(Some(|| true));
+    {
+        let mut state = fixture.secrets.0.lock().unwrap();
+        state.read = Some("no service");
+        state.erase = Some("no service");
+    }
+    store.put(ALICE, NS, REFUSAL.into(), DECISION).unwrap();
+    let account = store.account(ALICE).unwrap();
+    let key_path = account.fallback();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&key_path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    drop(account);
+    let reopened = fixture.store(Some(|| false));
+    fixture.secrets.0.lock().unwrap().read = Some("service locked");
+    let rejected = reopened.get(ALICE, NS, REFUSAL).unwrap_err();
+    assert!(rejected
+        .to_string()
+        .starts_with("e2ee-keychain-unavailable"));
+    assert_eq!(
+        store.get(ALICE, NS, REFUSAL).unwrap().as_deref(),
+        Some(DECISION)
+    );
+    fixture.secrets.0.lock().unwrap().read = None;
+    let no_entry = reopened.get(ALICE, NS, REFUSAL).unwrap_err();
+    assert!(no_entry
+        .to_string()
+        .contains("filesystem fallback requires no Secret Service provider"));
+    fixture.secrets.0.lock().unwrap().read = Some("no service");
+    assert_eq!(
+        store.get(ALICE, NS, REFUSAL).unwrap().as_deref(),
+        Some(DECISION)
+    );
+    println!("fallback remained readable with no provider; a locked provider returned {rejected}; a provider with no entry returned {no_entry}");
+    store.erase_account(ALICE, true).unwrap();
+    assert!(!key_path.exists());
+    assert!(fixture.secrets.0.lock().unwrap().values.is_empty());
+}
+
+// FLM-1201 part 1: two desktop profiles sharing a provider must not share a key or erasure boundary.
+#[test]
+fn erasing_one_profile_leaves_the_other_profile_readable() {
+    let fixture = Fixture::new();
+    let first = fixture.store(None);
+    let mut second = fixture.store(None);
+    second.root = fixture.root.join("dedicated-profile");
+    first.put(ALICE, NS, REFUSAL.into(), DECISION).unwrap();
+    assert!(second.get(ALICE, NS, REFUSAL).unwrap().is_none());
+    second.put(ALICE, NS, REFUSAL.into(), DECISION).unwrap();
+    first.erase_account(ALICE, true).unwrap();
+    assert!(first.get(ALICE, NS, REFUSAL).unwrap().is_none());
+    assert_eq!(
+        second.get(ALICE, NS, REFUSAL).unwrap().as_deref(),
+        Some(DECISION)
+    );
+    assert_eq!(fixture.secrets.0.lock().unwrap().values.len(), 1);
+    println!("two desktop profiles shared a provider; erasing the first left the other readable with its own key");
+}
+
+fn assert_unrecognized_profile<T>(result: Result<T>) {
+    let error = result
+        .err()
+        .expect("copied sealed data must not be used or erased");
+    assert!(
+        error.to_string().starts_with(UNRECOGNIZED_PROFILE),
+        "{error}"
+    );
+}
+
+// The approved profile choices preserve keys on rename and reject unrecognized sealed data.
+#[test]
+fn a_renamed_profile_keeps_keys_and_a_copy_is_isolated() {
+    fn copy_tree(from: &Path, to: &Path) {
+        fs::create_dir(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_tree(&entry.path(), &target);
+            } else {
+                fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+    let fixture = Fixture::new();
+    let mut moved = fixture.store(None);
+    moved.put(ALICE, NS, REFUSAL.into(), DECISION).unwrap();
+    let original = moved.root.clone();
+    let mut copy = fixture.store(None);
+    copy.root = fixture.root.join("copied-profile");
+    copy_tree(&original, &copy.root);
+    assert_unrecognized_profile(copy.get(ALICE, NS, REFUSAL));
+    assert_unrecognized_profile(copy.list(ALICE, NS, ""));
+    assert_unrecognized_profile(copy.put(ALICE, NS, REFUSAL.into(), DECISION));
+    assert_unrecognized_profile(copy.delete(ALICE, NS, REFUSAL));
+    assert_unrecognized_profile(copy.erase_account(ALICE, true));
+    assert_eq!(fixture.secrets.0.lock().unwrap().values.len(), 1);
+    let renamed = fixture.root.join("renamed-profile");
+    fs::rename(original, &renamed).unwrap();
+    moved.root = renamed;
+    assert_eq!(
+        moved.get(ALICE, NS, REFUSAL).unwrap().as_deref(),
+        Some(DECISION)
+    );
+    moved.erase_account(ALICE, true).unwrap();
+    assert_eq!(moved.get(ALICE, NS, REFUSAL).unwrap(), None);
+    assert!(fixture.secrets.0.lock().unwrap().values.is_empty());
+    assert_unrecognized_profile(copy.get(ALICE, NS, REFUSAL));
+    println!("the copied profile rejected reads, writes and erasure; the renamed profile retained the refusal and erased its original key");
+}
+
+// FLM-1201 part 1: serialized writers must not overwrite each other's changes.
+#[test]
+fn serializes_independent_writers_across_namespaces() {
+    let fixture = Fixture::new();
+    let start = Barrier::new(8);
+    std::thread::scope(|scope| {
+        for device in 0..8u8 {
+            let store = fixture.store(None);
+            let start = &start;
+            scope.spawn(move || {
+                start.wait();
+                let namespace = if device % 2 == 0 { NS } else { "openpgp" };
+                store
+                    .put(ALICE, namespace, format!("pk/{device}"), &[device])
+                    .unwrap();
+            });
+        }
+    });
+    let store = fixture.store(None);
+    assert_eq!(
+        store.list(ALICE, NS, "pk/").unwrap(),
+        ["pk/0", "pk/2", "pk/4", "pk/6"]
+    );
+    assert_eq!(
+        store.list(ALICE, "openpgp", "pk/").unwrap(),
+        ["pk/1", "pk/3", "pk/5", "pk/7"]
+    );
+    assert_eq!(fixture.secrets.0.lock().unwrap().values.len(), 1);
+}
+
+// FLM-1201 part 1: a failed replacement cannot truncate previously committed state.
+#[test]
+fn failed_commit_leaves_the_previous_snapshot_intact() {
+    let fixture = Fixture::new();
+    let store = fixture.store(None);
+    store.put(ALICE, NS, REFUSAL.into(), DECISION).unwrap();
+    let account = store.account(ALICE).unwrap();
+    let path = account.snapshot();
+    drop(account);
+    let saved = fs::read(&path).unwrap();
+    let temp_path = temporary_path(&path);
+    fs::create_dir(&temp_path).unwrap();
+    assert!(store.put(ALICE, NS, REFUSAL.into(), b"verified").is_err());
+    let after = fs::read(&path).unwrap();
+    assert_eq!(after, saved);
+    println!(
+        "failed replacement left all {} snapshot bytes unchanged",
+        after.len()
+    );
+    assert_eq!(
+        fixture
+            .store(None)
+            .get(ALICE, NS, REFUSAL)
+            .unwrap()
+            .as_deref(),
+        Some(DECISION)
+    );
+}
+
+// FLM-1201 part 1: isolated command routing, byte round-trip and explicit account erasure.
+#[test]
+fn desktop_ipc_reopens_and_erases_only_the_confirmed_account() {
+    use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
+    let fixture = Fixture::new();
+    let with_webview = |actions: &dyn Fn(&dyn Fn(&str, Value) -> Result<Value, Value>)| {
+        let app = mock_builder()
+            .manage(fixture.store(None))
+            .invoke_handler(tauri::generate_handler![
+                commands::e2ee_store_get,
+                commands::e2ee_store_put,
+                commands::e2ee_store_list,
+                commands::e2ee_store_delete,
+                commands::e2ee_store_erase_account,
+            ])
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let view = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        actions(&|cmd, body| {
+            get_ipc_response(
+                &view,
+                tauri::webview::InvokeRequest {
+                    cmd: cmd.into(),
+                    callback: tauri::ipc::CallbackFn(0),
+                    error: tauri::ipc::CallbackFn(1),
+                    url: if cfg!(windows) {
+                        "http://tauri.localhost"
+                    } else {
+                        "tauri://localhost"
+                    }
+                    .parse()
+                    .unwrap(),
+                    body: tauri::ipc::InvokeBody::Json(body),
+                    headers: Default::default(),
+                    invoke_key: INVOKE_KEY.into(),
+                },
+            )
+            .map(|body| body.deserialize().unwrap())
+        });
+    };
+    let alice = "alice+desktop@example.org";
+    let other = "alice_desktop@example.org";
+    let equivalent_alice = "Ａlice+Ｄesktop@EXAMPLE.ORG。";
+    let get = |account, key| json!({"account": account, "namespace": NS, "key": key});
+    with_webview(&|invoke| {
+        invoke("e2ee_store_put", json!({"account": alice, "namespace": NS, "key": "omemo\0identity", "valueB64": "AAH+/w=="})).unwrap();
+        invoke("e2ee_store_put", json!({"account": alice, "namespace": NS, "key": REFUSAL, "valueB64": B64.encode(DECISION)})).unwrap();
+        invoke(
+            "e2ee_store_put",
+            json!({"account": other, "namespace": NS, "key": "omemo\0session/alice@example.org/83", "valueB64": "AAH+/w=="}),
+        )
+        .unwrap();
+        invoke(
+            "e2ee_store_put",
+            json!({"account": other, "namespace": NS, "key": "omemo\0pk/7", "valueB64": ""}),
+        )
+        .unwrap();
+    });
+    with_webview(&|invoke| {
+        assert_eq!(
+            invoke("e2ee_store_get", get(equivalent_alice, "omemo\0identity")).unwrap(),
+            json!("AAH+/w==")
+        );
+        assert_eq!(
+            invoke("e2ee_store_get", get(other, "omemo\0pk/7")).unwrap(),
+            json!("")
+        );
+        assert_eq!(
+            invoke("e2ee_store_get", get(other, "omemo\0identity")).unwrap(),
+            Value::Null
+        );
+        assert_eq!(
+            invoke("e2ee_store_get", get(alice, REFUSAL)).unwrap(),
+            json!(B64.encode(DECISION))
+        );
+        assert_eq!(
+            invoke(
+                "e2ee_store_get",
+                get(other, "omemo\0session/alice@example.org/83")
+            )
+            .unwrap(),
+            json!("AAH+/w==")
+        );
+        assert_eq!(
+            invoke(
+                "e2ee_store_list",
+                json!({"account": other, "namespace": NS, "prefix": "omemo\0pk/"})
+            )
+            .unwrap(),
+            json!(["omemo\0pk/7"])
+        );
+        invoke(
+            "e2ee_store_delete",
+            json!({"account": other, "namespace": NS, "key": "omemo\0pk/7"}),
+        )
+        .unwrap();
+        assert_eq!(
+            invoke(
+                "e2ee_store_list",
+                json!({"account": other, "namespace": NS, "prefix": "omemo\0pk/"})
+            )
+            .unwrap(),
+            json!([])
+        );
+        assert_eq!(
+            invoke(
+                "e2ee_store_erase_account",
+                json!({"account": alice, "confirmed": false})
+            ),
+            Err(json!("e2ee-store-erase-not-confirmed"))
+        );
+        assert_eq!(
+            invoke("e2ee_store_get", get(alice, REFUSAL)).unwrap(),
+            json!(B64.encode(DECISION))
+        );
+        println!("reopened IPC: identity, prekey, session and trust bytes round-tripped; a missing scoped identity returned null");
+        fixture.secrets.0.lock().unwrap().erase = Some("keychain locked");
+        assert!(invoke(
+            "e2ee_store_erase_account",
+            json!({"account": alice, "confirmed": true})
+        )
+        .is_err());
+        assert_eq!(
+            invoke("e2ee_store_get", get(alice, REFUSAL)).unwrap(),
+            json!(B64.encode(DECISION))
+        );
+        fixture.secrets.0.lock().unwrap().erase = None;
+        invoke(
+            "e2ee_store_erase_account",
+            json!({"account": equivalent_alice, "confirmed": true}),
+        )
+        .unwrap();
+        assert_eq!(
+            invoke("e2ee_store_get", get(alice, REFUSAL)).unwrap(),
+            Value::Null
+        );
+        assert_eq!(
+            invoke(
+                "e2ee_store_get",
+                get(other, "omemo\0session/alice@example.org/83")
+            )
+            .unwrap(),
+            json!("AAH+/w==")
+        );
+        let keys = fixture.secrets.0.lock().unwrap().values.len();
+        assert_eq!(keys, 1);
+        println!("confirmed erase: selected account returned null; other account retained its session and {keys} master key");
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[path = "linux_provider_tests.rs"]
+mod linux_provider_tests;
+
+#[cfg(target_os = "linux")]
+#[path = "btrfs_tests.rs"]
+mod btrfs_tests;
+
+// The approved cloned-drive choice guards the locator even when both mounts have the same on-disk identity.
+#[cfg(unix)]
+#[test]
+fn btrfs_authorization_rejects_both_duplicate_mount_records() {
+    let fixture = Fixture::new();
+    let inode = unix_profile_inode(&File::open(&fixture.root).unwrap()).unwrap();
+    let metadata = uuid::Uuid::new_v4();
+    let temporary_mount = uuid::Uuid::new_v4();
+    let mount_record = |mount: uuid::Uuid, temporary| {
+        let path = fixture.root.join(mount.to_string());
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("metadata_uuid"), format!("{metadata}\n")).unwrap();
+        fs::write(
+            path.join("temp_fsid"),
+            if temporary { b"1\n" } else { b"0\n" },
+        )
+        .unwrap();
+        let ids = BtrfsProfileIds {
+            mount: *mount.as_bytes(),
+            metadata: *metadata.as_bytes(),
+            subvolume: 256,
+        };
+        (ids, path)
+    };
+    let (original, _) = mount_record(metadata, false);
+    let before = original.authorized_locator(&inode, &fixture.root).unwrap();
+    let (duplicate, duplicate_record) = mount_record(temporary_mount, true);
+    for ids in [&original, &duplicate] {
+        let error = ids
+            .authorized_locator(&inode, &fixture.root)
+            .expect_err("duplicate mount must not authorize the locator");
+        assert!(
+            error.to_string().starts_with(DUPLICATE_BTRFS_PROFILE),
+            "{error}"
+        );
+    }
+    fs::remove_dir_all(duplicate_record).unwrap();
+    assert_eq!(
+        original.authorized_locator(&inode, &fixture.root).unwrap(),
+        before
+    );
+}
+
+// The approved restart guarantee excludes an ioctl mount UUID from the durable locator.
+#[cfg(unix)]
+#[test]
+fn btrfs_locator_does_not_change_with_the_mount_uuid() {
+    let fixture = Fixture::new();
+    let inode = unix_profile_inode(&File::open(&fixture.root).unwrap()).unwrap();
+    let metadata = *uuid::Uuid::new_v4().as_bytes();
+    let original = BtrfsProfileIds {
+        mount: metadata,
+        metadata,
+        subvolume: 256,
+    };
+    let remount = BtrfsProfileIds {
+        mount: *uuid::Uuid::new_v4().as_bytes(),
+        ..original
+    };
+    assert_eq!(
+        original.locator(&inode),
+        remount.locator(&inode),
+        "mount UUID must not change the durable locator"
+    );
+}

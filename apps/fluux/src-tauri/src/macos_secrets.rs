@@ -105,6 +105,12 @@ pub trait Backend: SecretStore {
     fn read(&self, account: &str) -> StoreResult<Option<String>>;
     /// Account attributes only; this must not decrypt secrets.
     fn accounts(&self) -> StoreResult<Vec<String>>;
+    /// Before acknowledging an absent cached slot, verify that the observed
+    /// combined-item revision is still current.
+    #[cfg(target_os = "macos")]
+    fn verify_bundle_revision(&self) -> StoreResult<()> {
+        Err("Combined secrets revision cannot be verified".into())
+    }
     /// Accounts whose secret the user restored from a backup instead of
     /// migrating. Their secrets live only in the fresh item.
     /// An unreadable record is an error, never an empty list: silently
@@ -344,50 +350,13 @@ impl<S: Backend> SecretStore for Secrets<S> {
         if self.is_fresh(account).map_err(|e| e.to_string())? {
             return Ok(RefusalState::NotHeld);
         }
-        let cache = match self.cache.try_lock() {
-            Ok(cache) => cache,
-            // A read is under way, perhaps a retry waiting on the user's
-            // answer. Never wait for it, and never call it consumed.
-            Err(std::sync::TryLockError::WouldBlock) => return Ok(RefusalState::Pending),
-            Err(std::sync::TryLockError::Poisoned(_)) => {
-                return Err("macOS secrets lock poisoned".into())
-            }
-        };
-        let held = match cache.as_ref() {
-            Some(Err(error)) => error.user_denial(),
-            _ => false,
-        };
-        Ok(if held { RefusalState::Held } else { RefusalState::NotHeld })
+        self.bundled_refusal()
     }
     fn retry_refused_access(&self, account: &str) -> Result<RefusedRetry, String> {
         if self.is_fresh(account).map_err(|e| e.to_string())? {
             return Err("A restored account never reads its old items again".into());
         }
-        // The read happens under the cache lock, so no other reader can turn
-        // this one request into a second one.
-        let mut cache = self
-            .cache
-            .lock()
-            .map_err(|_| "macOS secrets lock poisoned".to_string())?;
-        match cache.as_mut() {
-            Some(Err(refusal)) if refusal.user_denial() => {
-                let refusal = refusal.clone();
-                *cache = None;
-                match self.fill(&mut cache) {
-                    Ok(()) => Ok(RefusedRetry::Read),
-                    Err(error) if error.user_denial() => Ok(RefusedRetry::RefusedAgain),
-                    Err(error) => {
-                        // Not the user's answer: keep the refusal, so nothing
-                        // reads again before the next explicit request.
-                        if cache.is_none() {
-                            *cache = Some(Err(refusal));
-                        }
-                        Err(error.to_string())
-                    }
-                }
-            }
-            _ => Ok(RefusedRetry::NothingRefused),
-        }
+        self.retry_bundled_refusal()
     }
     fn recovery_candidates(&self, account: &str) -> Result<Vec<String>, String> {
         if self.is_fresh(account).map_err(|e| e.to_string())? {
@@ -401,8 +370,7 @@ impl<S: Backend> SecretStore for Secrets<S> {
                 .fresh_access(|bundle| Ok(bundle.items.get(account).cloned()))
                 .map_err(|error| error.to_string());
         }
-        self.access("read", |bundle| Ok(bundle.items.get(account).cloned()))
-        .map_err(|error| error.to_string())
+        self.get_bundled_slot(account)
     }
     fn set(&self, account: &str, secret: &str) -> Result<(), String> {
         if self.is_fresh(account).map_err(|e| e.to_string())? {
@@ -410,21 +378,7 @@ impl<S: Backend> SecretStore for Secrets<S> {
                 .fresh_set(account, Some(secret))
                 .map_err(|error| error.to_string());
         }
-        self.access("write", |bundle| {
-            if bundle
-                .items
-                .get(account)
-                .is_some_and(|current| current == secret)
-            {
-                return Ok(());
-            }
-            let mut updated = bundle.clone();
-            updated.items.insert(account.into(), secret.into());
-            self.store.set(ACCOUNT, &Self::encode(&updated)?)?;
-            *bundle = updated;
-            Ok(())
-        })
-        .map_err(|error| error.to_string())
+        self.set_bundled_slot(account, secret)
     }
     fn delete(&self, account: &str) -> Result<(), String> {
         // A restored account keeps a copy in the fresh item and may still have
@@ -462,6 +416,87 @@ impl<S: Backend> SecretStore for Secrets<S> {
     }
 }
 impl<S: Backend> Secrets<S> {
+    pub(crate) fn bundled_refusal(&self) -> Result<RefusalState, String> {
+        let cache = match self.cache.try_lock() {
+            Ok(cache) => cache,
+            // A read is under way, perhaps a retry waiting on the user's
+            // answer. Never wait for it, and never call it consumed.
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(RefusalState::Pending),
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                return Err("macOS secrets lock poisoned".into())
+            }
+        };
+        let held = match cache.as_ref() {
+            Some(Err(error)) => error.user_denial(),
+            _ => false,
+        };
+        Ok(if held { RefusalState::Held } else { RefusalState::NotHeld })
+    }
+    pub(crate) fn retry_bundled_refusal(&self) -> Result<RefusedRetry, String> {
+        // The read happens under the cache lock, so no other reader can turn
+        // this one request into a second one.
+        let mut cache = self
+            .cache
+            .lock()
+            .map_err(|_| "macOS secrets lock poisoned".to_string())?;
+        match cache.as_mut() {
+            Some(Err(refusal)) if refusal.user_denial() => {
+                let refusal = refusal.clone();
+                *cache = None;
+                match self.fill(&mut cache) {
+                    Ok(()) => Ok(RefusedRetry::Read),
+                    Err(error) if error.user_denial() => Ok(RefusedRetry::RefusedAgain),
+                    Err(error) => {
+                        // Not the user's answer: keep the refusal, so nothing
+                        // reads again before the next explicit request.
+                        if cache.is_none() {
+                            *cache = Some(Err(refusal));
+                        }
+                        Err(error.to_string())
+                    }
+                }
+            }
+            _ => Ok(RefusedRetry::NothingRefused),
+        }
+    }
+    pub(crate) fn get_bundled_slot(&self, account: &str) -> Result<Option<String>, String> {
+        self.access("read", |bundle| Ok(bundle.items.get(account).cloned()))
+        .map_err(|error| error.to_string())
+    }
+    pub(crate) fn set_bundled_slot(&self, account: &str, secret: &str) -> Result<(), String> {
+        self.access("write", |bundle| {
+            if bundle
+                .items
+                .get(account)
+                .is_some_and(|current| current == secret)
+            {
+                return Ok(());
+            }
+            let mut updated = bundle.clone();
+            updated.items.insert(account.into(), secret.into());
+            self.store.set(ACCOUNT, &Self::encode(&updated)?)?;
+            *bundle = updated;
+            Ok(())
+        })
+        .map_err(|error| error.to_string())
+    }
+    #[cfg(target_os = "macos")]
+    pub(crate) fn erase_bundled_slot(&self, account: &str) -> Result<(), String> {
+        self.retry_bundled_refusal()?;
+        self.access("erase", |bundle| {
+            if !bundle.items.contains_key(account) {
+                // A stale "not present" cannot authorize unlinking a snapshot.
+                return self.store.verify_bundle_revision();
+            }
+            let mut updated = bundle.clone();
+            updated.items.remove(account);
+            self.store.set(ACCOUNT, &Self::encode(&updated)?)?;
+            *bundle = updated;
+            Ok(())
+        })
+        .map_err(|error| error.to_string())
+    }
+
     fn delete_old(&self, account: &str) -> Result<(), String> {
         self.access("delete", |bundle| {
             let prefix = recovery_prefix(account);
@@ -756,6 +791,18 @@ mod native {
         }
     }
     impl Backend for Keychain {
+        fn verify_bundle_revision(&self) -> StoreResult<()> {
+            let (_lock, _, revision) = self.revision(false)?;
+            let observed = self
+                .observed_revision
+                .lock()
+                .map_err(|_| "Revision lock poisoned")?;
+            if observed.get(ACCOUNT) != Some(&revision) {
+                return Err("Secrets changed or revision tracking was unavailable; quit and reopen this app before erasing".into());
+            }
+            Ok(())
+        }
+
         fn fresh_accounts(&self) -> StoreResult<Vec<String>> {
             match std::fs::read_to_string(self.fresh_marker_path()?) {
                 Ok(text) => Ok(text.lines().map(str::to_string).collect()),
@@ -937,6 +984,68 @@ mod native {
         );
         assert_eq!(keychain.fresh_accounts().unwrap(), ["openpgp_passphrase:a@x"]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    // FLM-1201 part 1: a stale absence cannot authorize removing an initialized profile snapshot.
+    #[test]
+    fn current_slot_erase_rejects_stale_cached_absence() {
+        #[derive(Default)]
+        struct RevisionedBundle {
+            keychain: Keychain,
+            bundle: std::sync::Arc<Mutex<Option<String>>>,
+        }
+        impl SecretStore for RevisionedBundle {
+            fn get(&self, account: &str) -> Result<Option<String>, String> {
+                self.read(account).map_err(|error| error.to_string())
+            }
+            fn set(&self, account: &str, secret: &str) -> Result<(), String> {
+                assert_eq!(account, ACCOUNT);
+                let _lock = self.keychain.begin_write(account)?;
+                *self.bundle.lock().unwrap() = Some(secret.into());
+                Ok(())
+            }
+            fn delete(&self, _account: &str) -> Result<(), String> {
+                panic!("a new logical slot has no separate keychain item")
+            }
+        }
+        impl Backend for RevisionedBundle {
+            fn read(&self, account: &str) -> StoreResult<Option<String>> {
+                assert_eq!(account, ACCOUNT);
+                let (_lock, _, revision) = self.keychain.revision(false)?;
+                self.keychain.observed_revision.lock().unwrap().insert(account.into(), revision);
+                Ok(self.bundle.lock().unwrap().clone())
+            }
+            fn accounts(&self) -> StoreResult<Vec<String>> {
+                panic!("a new logical slot has no legacy keychain copies")
+            }
+            fn verify_bundle_revision(&self) -> StoreResult<()> {
+                self.keychain.verify_bundle_revision()
+            }
+            fn fresh_accounts(&self) -> StoreResult<Vec<String>> {
+                panic!("a new logical slot has no restore routing")
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("fluux-e2ee-revision-{}", uuid::Uuid::new_v4()));
+        let bundle = std::sync::Arc::default();
+        let open = || Secrets::new(RevisionedBundle {
+            keychain: Keychain { revision_dir: Some(dir.clone()), ..Keychain::default() },
+            bundle: std::sync::Arc::clone(&bundle),
+        });
+        let stale = open();
+        let writer = open();
+        let slot = "e2ee-store-v1:disposable-profile";
+        let encoded_key = "fJLho8u+BKgzQKgtwNwhEF2VHS5Zb84/OYYyV5XUobs=";
+        assert_eq!(stale.get_bundled_slot(slot).unwrap(), None);
+        assert_eq!(writer.get_bundled_slot(slot).unwrap(), None);
+        writer.set_bundled_slot(slot, encoded_key).unwrap();
+        let refused = stale.erase_bundled_slot(slot).unwrap_err();
+        assert!(refused.contains("quit and reopen"));
+        assert_eq!(open().get_bundled_slot(slot).unwrap().as_deref(), Some(encoded_key));
+        writer.erase_bundled_slot(slot).unwrap();
+        assert_eq!(open().get_bundled_slot(slot).unwrap(), None);
+        writer.erase_bundled_slot(slot).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        println!("stale bundled erase returned: {refused}; current erase removed only the bundled slot");
     }
 
     // FLM-66 / FLM-79: production backend, explicit disposable keychains only.
