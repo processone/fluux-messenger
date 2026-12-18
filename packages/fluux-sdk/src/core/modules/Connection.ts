@@ -1075,8 +1075,9 @@ export class Connection extends BaseModule {
    * @param options.invalidateFastToken - When true and a FAST token
    *   (XEP-0484) is stored for this account, open a short-lived SASL2
    *   session to invalidate the token on the server before teardown.
-   *   Failures do not block connection cleanup. Once cleanup completes, this
-   *   rejects when neither local deletion nor server invalidation succeeded.
+   *   Server invalidation counts only after verification of the responder
+   *   proof. After disconnecting, this rejects if neither local deletion nor
+   *   server invalidation could be confirmed.
    */
   async disconnect(options: { invalidateFastToken?: boolean } = {}): Promise<void> {
     const disconnectOp = this.retireAttempts()
@@ -1148,8 +1149,8 @@ export class Connection extends BaseModule {
     // Best-effort server-side FAST token invalidation (XEP-0484 §6). Runs
     // before the transport is torn down so the short-lived invalidation
     // session can reach the server while we still have a network path. The
-    // local token was already deleted synchronously above; we pass the
-    // captured copy so this session can still authenticate to invalidate it.
+    // local deletion was already attempted synchronously above; pass the
+    // captured token regardless of whether local deletion succeeded.
     let serverFastTokenInvalidated = false
     // The invalidation session is its own socket on the earlier endpoint, outside the native
     // TLS gate, so only an account without a minimum level may authenticate on it.

@@ -1,14 +1,14 @@
 import type { XMPPErrorType } from '../utils/xmppError'
 
 /**
- * Explicit logout completed its connection cleanup, but could not remove the
- * FAST credential either from client storage or from the server.
+ * Explicit logout completed its connection cleanup, but neither local FAST
+ * token removal nor server-side invalidation could be confirmed.
  */
 export class FastTokenLogoutError extends Error {
   readonly jid: string
 
   constructor(jid: string) {
-    super(`FAST token for ${jid} could not be removed locally or invalidated on the server`)
+    super(`Could not confirm local removal or server invalidation of the FAST token for ${jid}`)
     this.name = 'FastTokenLogoutError'
     this.jid = jid
     Object.setPrototypeOf(this, FastTokenLogoutError.prototype)

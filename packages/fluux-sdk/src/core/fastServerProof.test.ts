@@ -20,7 +20,7 @@ function exchangeFixture(verify: () => Promise<void> = async () => {}, serverRep
   const fast = {
     auth: async (args: FastAuthArgs) => {
       try {
-        await args.authenticate({ ...args, saslFactory: { create: () => ({ final: verify }) } })
+        await args.authenticate({ ...args, streamFeatures: [], saslFactory: { create: () => ({ final: verify }) } })
         return true
       } catch (error) {
         args.entity.emit('error', error)
