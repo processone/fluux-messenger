@@ -3336,6 +3336,41 @@ function roomSaveMessageWithResult(message: RoomMessage): Promise<boolean> {
 }
 
 /**
+ * A miss on every identity and primary key proves these inserts independent
+ * only if the rows also have disjoint keys among themselves. Keep the probes
+ * and puts in the same readwrite transaction so the proof stays valid.
+ */
+async function insertFreshRoomBatch(
+  store: IDBPObjectStore<MessageCacheSchema, [typeof ROOM_MESSAGES_STORE], typeof ROOM_MESSAGES_STORE, 'readwrite'>,
+  messages: RoomMessage[],
+  scopeJid: string | null,
+): Promise<boolean> {
+  const rows = messages.map(serializeRoomMessage)
+  const primary = new Set<string>()
+  const identities = new Set<string>()
+  for (const row of rows) {
+    // Correction chains can contain an unbounded number of reference keys.
+    if (row.correctionStanzaIds?.length || primary.has(row.cacheKey)) return false
+    primary.add(row.cacheKey)
+    for (const key of row.identityKeys) {
+      if (identities.has(key)) return false
+      identities.add(key)
+    }
+  }
+
+  // Fetch keys only. A hit needs the full identity ladder and ordered merges.
+  const index = store.index('identityKeys')
+  const hits = await Promise.all([
+    ...Array.from(identities, async key => index.getKey(key)),
+    ...Array.from(primary, async key => store.getKey(key)),
+  ])
+  if (hits.some(key => key !== undefined)) return false
+
+  await Promise.all(rows.map(async row => store.put(enforceRetraction(row, roomScopeOf(row, scopeJid)))))
+  return true
+}
+
+/**
  * Save multiple room messages to IndexedDB in a single transaction.
  *
  * Resolves `true` iff the transaction committed — errors are absorbed (warn)
@@ -3352,12 +3387,13 @@ async function roomSaveMessages(messages: RoomMessage[]): Promise<boolean> {
     const tx = db.transaction(ROOM_MESSAGES_STORE, 'readwrite')
     const store = tx.objectStore(ROOM_MESSAGES_STORE)
 
-    // Sequential, NOT Promise.all: each upsert resolves existing rows by identity
-    // and merges, so a same-batch optimistic+reflection pair must collapse into one
-    // row — the second upsert has to observe the first's write. Concurrent puts would
-    // each see an empty store and leave two rows.
     try {
-      for (const msg of messages) await upsertRoomRowByIdentity(store as never, msg, scopeJid)
+      const inserted = messages.length > 1 && messages.length <= ROOM_WRITE_BATCH_SIZE &&
+        await insertFreshRoomBatch(store, messages, scopeJid)
+      if (!inserted) {
+        // A reflection must observe an earlier optimistic write in this batch.
+        for (const msg of messages) await upsertRoomRowByIdentity(store as never, msg, scopeJid)
+      }
     } catch (error) {
       // A synchronous serialization/put error does not automatically roll back
       // earlier writes. All callers share the same commit result.
