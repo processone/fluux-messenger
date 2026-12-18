@@ -24,6 +24,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { readdirSync, readFileSync, existsSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { resolve, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -39,7 +40,20 @@ const DIST = join(APP, 'dist')
  */
 const DEV_ONLY_SEAMS = ['__fluuxGetVirtOffset', '__fluuxTriggerLoadOlder', '__fluuxTriggerMediaLoad']
 
-const build = spawnSync('npx', ['vite', 'build'], {
+const fail = (message) => {
+  console.error(`\nbuild:e2e — ${message}`)
+  process.exit(1)
+}
+
+const require = createRequire(join(APP, 'package.json'))
+let viteCli
+try {
+  viteCli = join(dirname(require.resolve('vite/package.json')), 'bin', 'vite.js')
+} catch (error) {
+  fail(`could not locate the installed Vite CLI: ${error.message}`)
+}
+// Launch the installed CLI with Node: npm's npx.cmd shim is not an executable on Windows.
+const build = spawnSync(process.execPath, [viteCli, 'build'], {
   cwd: APP,
   stdio: 'inherit',
   env: {
@@ -52,14 +66,9 @@ const build = spawnSync('npx', ['vite', 'build'], {
   },
 })
 
-if (build.status !== 0) {
-  process.exit(build.status ?? 1)
-}
-
-const fail = (message) => {
-  console.error(`\nbuild:e2e — ${message}`)
-  process.exit(1)
-}
+if (build.error) fail(`could not start Vite: ${build.error.message}`)
+if (build.signal) fail(`Vite was stopped by ${build.signal}`)
+if (build.status !== 0) process.exit(build.status ?? 1)
 
 if (!existsSync(join(DIST, 'demo.html'))) {
   fail('dist/demo.html is missing. The strip-demo plugin should opt out when FLUUX_E2E_BUILD=1.')
