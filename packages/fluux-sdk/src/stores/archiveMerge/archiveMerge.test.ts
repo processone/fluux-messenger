@@ -54,6 +54,7 @@ describe.each<ArchiveMergeKind>(['chat', 'room'])('archive merge durable commit 
     },
     pendingRemoteMarker: () => pendingMarker,
     coverageOf: () => coverage,
+    subscribeCoverage: () => () => {},
   })
 
   const maps = (gap?: GapList, record?: CoverageRecord): { gaps: GapMap; coverage: CoverageMap } => ({
