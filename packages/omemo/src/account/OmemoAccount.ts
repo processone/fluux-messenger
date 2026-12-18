@@ -658,8 +658,8 @@ export class OmemoAccount {
       (existing.meta.rejectedEks ?? []).some((ek) => bytesEqual(Uint8Array.from(ek), kex.ek))
     // The losing side's FIRST message can arrive after the reply, when nothing is pending and
     // its ephemeral key was never seen. Within a bounded window after that reply, a
-    // lower-sorting initiator is the loser of the crossing, not a replacement. Legacy keeps
-    // its receive progress; OMEMO 2 preserves replacement eligibility after the window.
+    // lower-sorting initiator may be the loser of the crossing. Timing alone cannot
+    // rule out a genuine restart, so both versions allow replacement after the window.
     const withinWindow =
       existing !== undefined &&
       !continuesExisting &&
@@ -763,10 +763,12 @@ export class OmemoAccount {
     }
 
     if ((lostPendingCrossing || (legacy && withinWindow)) && !opts?.archive && existing && kex) {
-      const kept: SessionMeta = { ...existing.meta, rejectedEks: rememberRejected(existing.meta, kex.ek) }
+      const kept: SessionMeta = { ...existing.meta }
+      if (lostPendingCrossing) kept.rejectedEks = rememberRejected(kept, kex.ek)
       if (legacy && (!spare || spare.drainUntil !== undefined)) {
-        // Remember receive progress, but keep the original send session and its trust binding.
-        kept.provisional = { meta, ratchet: [...serializeRatchet(opened.state)], drainUntil: this.now() + CROSSED_START_WINDOW_MS }
+        // An exchange matched only by timing must not extend the original recovery window.
+        const start = lostPendingCrossing ? this.now() : kept.confirmedAt!
+        kept.provisional = { meta, ratchet: [...serializeRatchet(opened.state)], drainUntil: start + CROSSED_START_WINDOW_MS }
       }
       await this.store.saveSession(sessionKey, sid, packSession(kept, existing.ratchet), existing.key)
     }
