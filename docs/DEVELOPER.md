@@ -322,6 +322,12 @@ projects run on four Chromium shards and eight WebKit shards. Keeping the slower
 reading cases separate prevents them from overloading one shard. Each job has two
 workers and a 30-minute timeout, builds and serves its own demo, and uploads a
 report on test failure.
+
+The WebKit non-reading group swaps the order of `members-header` and
+`file-drop-conversation` to spread the cost of the Members layout scenarios.
+Shard boundaries depend on the test count. Use `--list` with the same project,
+environment variable and shard arguments to check the current assignment.
+
 To reproduce one job from each group locally:
 
 ```bash
