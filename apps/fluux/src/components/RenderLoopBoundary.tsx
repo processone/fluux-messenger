@@ -1,4 +1,4 @@
-import { Component, useEffect, useState, type ReactNode } from 'react'
+import { Component, Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import i18n from 'i18next'
 import { isRenderLoopError } from '@/utils/renderLoopError'
 import { resetRenderLoopDetector, getRenderStats, getSelectorHistory } from '@/utils/renderLoopDetector'
@@ -236,17 +236,22 @@ export class RenderLoopBoundary extends Component<Props, State> {
   }
 }
 
-/**
- * Non-blocking on-screen warning banner for render-loop warnings (before they
- * become fatal). Listens for the `fluux:render-loop-warning` CustomEvent
- * dispatched by the detector and shows a dismissible overlay with the recent
- * selector history, plus a copy-to-clipboard button so the user can paste the
- * diagnostic back without opening DevTools — essential on mobile.
- *
- * Dev-only: the event is only ever dispatched when NODE_ENV === 'development'
- * (via trackSelectorChange and the detector's own guards).
- */
-export function RenderLoopWarningBanner() {
+function DevelopmentRenderLoopWarningLayout({ children }: Props) {
+  const appAreaRef = useRef<HTMLDivElement>(null)
+  return (
+    <div className="flex h-full flex-col">
+      <div ref={appAreaRef} className="render-warning-app min-h-0 flex-1 overflow-clip">{children}</div>
+      <RenderLoopWarningBanner appAreaRef={appAreaRef} />
+    </div>
+  )
+}
+
+// Release builds keep the existing app layout and never mount the diagnostic.
+export const RenderLoopWarningLayout = import.meta.env.DEV ? DevelopmentRenderLoopWarningLayout : Fragment
+
+/** Reserve a bounded row instead of covering app controls while inspecting the warning. */
+export function RenderLoopWarningBanner({ appAreaRef }: { appAreaRef?: RefObject<HTMLDivElement | null> }) {
+  const rowRef = useRef<HTMLDivElement>(null)
   const [warning, setWarning] = useState<{ componentName: string; renderCount: number; windowMs: number } | null>(null)
   const [history, setHistory] = useState<SelectorHistoryEntry[]>([])
   const [stats, setStats] = useState<Record<string, { count: number; windowMs: number; triggered: boolean }>>({})
@@ -266,6 +271,22 @@ export function RenderLoopWarningBanner() {
     window.addEventListener('fluux:render-loop-warning', handler)
     return () => window.removeEventListener('fluux:render-loop-warning', handler)
   }, [])
+
+  const visible = warning !== null && !dismissed
+  useLayoutEffect(() => {
+    const row = rowRef.current
+    const app = appAreaRef?.current
+    if (!visible || !row || !app) return
+    const inset = '--fluux-render-warning-height'
+    const sync = () => app.style.setProperty(inset, `${row.getBoundingClientRect().height}px`)
+    sync()
+    const observer = new ResizeObserver(sync)
+    observer.observe(row, { box: 'border-box' })
+    return () => {
+      observer.disconnect()
+      app.style.removeProperty(inset)
+    }
+  }, [appAreaRef, visible])
 
   if (!warning || dismissed) return null
 
@@ -328,27 +349,28 @@ export function RenderLoopWarningBanner() {
 
   return (
     <div
+      ref={rowRef}
       id="fluux-render-loop-warning"
-      className="fixed inset-x-2 top-2 z-[9998] rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs shadow-lg backdrop-blur"
+      className="pb-safe-2 max-h-[40%] shrink-0 overflow-y-auto overscroll-contain border-t border-amber-500/40 bg-fluux-float px-3 pt-2 text-xs text-fluux-text"
     >
       <div className="mb-2 flex items-start justify-between gap-2">
-        <div className="font-semibold text-amber-300">
+        <div className="break-words font-semibold">
           ⚠️ Render loop warning: {warning.componentName} ({warning.renderCount} renders/{warning.windowMs}ms)
         </div>
         <button
           type="button"
           onClick={() => setDismissed(true)}
-          className="shrink-0 rounded px-2 py-0.5 text-amber-200 hover:bg-amber-500/20"
+          className="shrink-0 rounded px-2 py-0.5 hover:bg-amber-500/20"
           aria-label="Dismiss"
         >
           ✕
         </button>
       </div>
-      <details className="mb-2" open>
-        <summary className="cursor-pointer text-amber-200/80">
+      <details>
+        <summary className="w-fit cursor-pointer text-fluux-text-secondary">
           Recent selectors ({history.length})
         </summary>
-        <pre className="mt-1 max-h-40 overflow-auto rounded bg-black/30 p-2 text-[10px] leading-tight text-amber-100/80">
+        <pre className="my-2 max-h-[min(6rem,15dvh)] overflow-auto whitespace-pre-wrap break-words rounded bg-fluux-bg p-2 text-[10px] leading-tight text-fluux-text-secondary md:max-h-[min(8rem,22dvh)]">
           {last.length === 0
             ? '(no tracked selectors)'
             : last.map((e) => {
@@ -357,14 +379,14 @@ export function RenderLoopWarningBanner() {
                 return `+${String(dt).padStart(4)}ms  ${e.componentName}.${e.selectorName} = ${String(e.value)}${extra}`
               }).join('\n')}
         </pre>
+        <button
+          type="button"
+          onClick={handleCopy}
+          className="rounded border border-amber-500/40 px-3 py-1 hover:bg-amber-500/20"
+        >
+          {copyStatus === 'copied' ? 'Copied ✓' : copyStatus === 'failed' ? 'Copy failed' : 'Copy diagnostic'}
+        </button>
       </details>
-      <button
-        type="button"
-        onClick={handleCopy}
-        className="rounded border border-amber-400/40 bg-amber-500/10 px-3 py-1 text-amber-200 hover:bg-amber-500/20"
-      >
-        {copyStatus === 'copied' ? 'Copied ✓' : copyStatus === 'failed' ? 'Copy failed' : 'Copy diagnostic'}
-      </button>
     </div>
   )
 }
