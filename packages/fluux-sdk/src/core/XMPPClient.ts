@@ -794,7 +794,7 @@ export class XMPPClient {
       streamManagementMaxSeconds: this.streamManagementMaxSeconds,
       registerMAMCollector: (queryId: string, collector: (stanza: Element) => void) => this.registerMAMCollector(queryId, collector),
       privacyOptions: this.privacyOptions,
-      getE2EEManager: () => this.e2ee?.getAccountJid() === getBareJid(this.currentJid ?? '') ? this.e2ee : null,
+      getE2EEManager: () => this.e2ee,
       assertPlaintextWithoutE2EE: (peer: string) => {
         const account = getStorageScopeJid() ?? getBareJid(this.currentJid ?? '')
         if (account) this.assertPlaintextWithoutE2EE?.(account, peer)
@@ -1270,6 +1270,8 @@ export class XMPPClient {
     const requestEpoch = this.connection.disconnectEpoch
     if (switching) {
       this.stateSnapshot?.drainPendingWrites()
+      // Retire the outgoing encryption policy before account stores expose the new identity.
+      void this.tearDownE2EEManager()
       // Neither account owns the reset; the snapshot writer must not persist it.
       this.currentJid = null
       this.snapshotRefresh = undefined
