@@ -9,7 +9,7 @@ export CARGO_TARGET_DIR="${NSE_OUTPUT}/target"
 # Xcode may request multiple slices. Cargo separates them by target triple.
 if [ "${PLATFORM_NAME}:${FLUUX_IOS_XMPP_TLS:-}" = iphonesimulator:ring ] &&
    [ -d "${SRCROOT}/.ci-nse-target" ]; then
-    export CARGO_TARGET_DIR="${SRCROOT}/.ci-nse-target"
+    export CARGO_TARGET_DIR="${SRCROOT}/.ci-nse-target/cargo"
 fi
 export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-15.0}"
 mkdir -p "${NSE_OUTPUT}/lib"

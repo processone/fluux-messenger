@@ -163,25 +163,27 @@ jobs:
         id: nse-cache
         uses: actions/cache/restore@v6
         with:
-          path: apps/fluux/src-tauri/gen/apple/.ci-nse-target
+          path: apps/fluux/src-tauri/gen/apple/.ci-nse-target/cargo
           key: nse-sim-v1-${{ runner.arch }}-${{ steps.nse-toolchain.outputs.digest }}-${{ hashFiles('apps/fluux/src-tauri/nse-openpgp/Cargo.*', 'apps/fluux/src-tauri/tls-trust-policy/Cargo.toml', 'apps/fluux/src-tauri/mobile/ios/build-notification-preview.sh', 'apps/fluux/src-tauri/mobile/ios/project.yml') }}
       - name: Build simulator archive
         env:
           CACHE_HIT: ${{ steps.nse-cache.outputs.cache-hit }}
         run: |
-          target=apps/fluux/src-tauri/gen/apple/.ci-nse-target
+          target=apps/fluux/src-tauri/gen/apple/.ci-nse-target/cargo
           # Never use a partial extraction after an interrupted restore.
           if [[ "$CACHE_HIT" != true && -d "$target" ]]; then
             mv "$target" "$RUNNER_TEMP/incomplete-nse-target"
           fi
-          mkdir -p "$target"
+          # Cargo creates the target itself and writes the CACHEDIR.TAG required by cargo clean.
+          mkdir -p "$(dirname "$target")"
           npm run tauri:ios:build
       - name: Remove local crates from the simulator cache
         id: nse-clean
         if: github.ref == 'refs/heads/main' && steps.nse-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         run: |
-          target=apps/fluux/src-tauri/gen/apple/.ci-nse-target
+          target=apps/fluux/src-tauri/gen/apple/.ci-nse-target/cargo
+          test -s "$target/CACHEDIR.TAG"
           test -f "$target/aarch64-apple-ios-sim/release/libfluux_nse_openpgp.a"
           cargo clean --locked --release --target aarch64-apple-ios-sim --target x86_64-apple-ios \
             --manifest-path apps/fluux/src-tauri/nse-openpgp/Cargo.toml \
@@ -191,7 +193,7 @@ jobs:
         if: steps.nse-clean.outcome == 'success'
         uses: actions/cache/save@v6
         with:
-          path: apps/fluux/src-tauri/gen/apple/.ci-nse-target
+          path: apps/fluux/src-tauri/gen/apple/.ci-nse-target/cargo
           key: ${{ steps.nse-cache.outputs.cache-primary-key }}
       - name: Preserve simulator bundle permissions and symlinks
         run: |

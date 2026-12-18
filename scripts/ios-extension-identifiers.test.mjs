@@ -278,7 +278,8 @@ test('resolves one archive TLS mode for the app and notification extension', { s
 test('only opted-in simulator builds reuse notification dependencies across architectures', { skip: process.platform === 'win32' }, t => {
   const dir = scratch(t)
   const script = join(app, 'src-tauri/mobile/ios/build-notification-preview.sh')
-  const cache = join(dir, '.ci-nse-target')
+  const optIn = join(dir, '.ci-nse-target')
+  const cache = join(optIn, 'cargo')
   const derived = join(dir, 'NotificationPreview', 'target')
   writeFileSync(join(dir, 'cargo'), '#!/bin/sh\necho "$CARGO_TARGET_DIR"\n', { mode: 0o755 })
   writeFileSync(join(dir, 'xcrun'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
@@ -288,7 +289,7 @@ test('only opted-in simulator builds reuse notification dependencies across arch
       ARCHS: arch, PLATFORM_NAME: platform, FLUUX_IOS_XMPP_TLS: mode },
   }).trim()
   assert.equal(target('iphonesimulator'), derived)
-  mkdirSync(cache)
+  mkdirSync(optIn)
   assert.equal(target('iphonesimulator'), cache)
   assert.equal(target('iphoneos'), derived)
   assert.equal(target('iphonesimulator', 'x86_64'), cache)
