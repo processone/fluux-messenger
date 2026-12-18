@@ -7,7 +7,7 @@ import { identityKeys, roomScope } from './messageIdentity'
 import { _resetStorageScopeForTesting, setStorageScopeJid } from './storageScope'
 import { _resetDBForTesting as resetMessageCache } from './messageCache'
 import {
-  _resetDBForTesting, closeSearchIndex, indexMessages, initSearchIndex, removeMessage, search,
+  _resetDBForTesting, closeSearchIndex, indexMessages, initSearchIndex, migrateSearchPostings, removeMessage, search,
 } from './searchIndex'
 
 const SCOPE = 'identity-probe@example.test'
@@ -136,6 +136,7 @@ describe('indexed room retraction identities', () => {
     expect(migrationReads.mock.calls.length).toBeGreaterThan(1)
     expect(migrationReads.mock.calls.every(([, count]) => typeof count === 'number' && count <= 256)).toBe(true)
     migrationReads.mockRestore()
+    await migrateSearchPostings()
     const db = await openDB(DB_NAME)
     try {
       expect(db.version).toBe(7)
@@ -177,6 +178,7 @@ describe('indexed room retraction identities', () => {
       expect(old.transaction('search-docs').store.indexNames.contains('identityKeys')).toBe(false)
     } finally { old.close() }
     await initSearchIndex(SCOPE)
+    await migrateSearchPostings()
     const upgraded = await openDB(DB_NAME)
     try {
       expect(upgraded.version).toBe(7)

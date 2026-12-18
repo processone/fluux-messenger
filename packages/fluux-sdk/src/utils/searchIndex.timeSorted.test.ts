@@ -7,7 +7,7 @@ import { _resetStorageScopeForTesting, setStorageScopeJid } from './storageScope
 import * as messageCache from './messageCache'
 import {
   _resetDBForTesting, closeSearchIndex, indexMessage, indexMessages, initSearchIndex, updateMessage,
-  search, type SearchIndexResult,
+  migrateSearchPostings, search, type SearchIndexResult,
 } from './searchIndex'
 
 // Intent (FLM-470): preserve answers from historical documents, newest first, without exposing deleted results.
@@ -97,6 +97,7 @@ describe('search on the time-sorted index', () => {
     ]
     await seedV4(docs)
     await initSearchIndex(SCOPE)
+    await migrateSearchPostings()
     for (const [query, options] of QUERIES) {
       const phrase = /"([^"]+)"/.exec(query)?.[1]
       const words = query.replace(/"[^"]+"/, '').trim().split(' ').filter(Boolean)
@@ -121,6 +122,7 @@ describe('search on the time-sorted index', () => {
     await initSearchIndex(SCOPE)
     await indexMessage({ type: 'chat', id: 'a', conversationId: 'alice@example.test', from: 'alice@example.test',
       body: 'only in rows', timestamp: new Date(1_700_000_000_000), isOutgoing: false } as Message, SCOPE)
+    await migrateSearchPostings()
     const db = await openDB(DB_NAME)
     try { expect([...db.objectStoreNames]).not.toContain('search-tokens') } finally { db.close() }
     expect((await search('rows')).map(r => r.messageId)).toEqual(['a'])

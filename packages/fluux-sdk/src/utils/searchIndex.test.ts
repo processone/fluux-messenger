@@ -12,6 +12,7 @@ import { _clearRetractedIdentitiesForTesting, noteRetractedIdentity, roomRetract
 // Must import after fake-indexeddb/auto
 import {
   initSearchIndex,
+  migrateSearchPostings,
   indexMessage,
   indexMessages,
   removeMessage,
@@ -486,7 +487,10 @@ describe('searchIndex', () => {
   })
 
   describe.each([{ upgraded: false }, { upgraded: true }])('scoped searches (upgraded=$upgraded)', ({ upgraded }) => {
-    beforeEach(async () => { if (upgraded) (await openVersion4Search()).close() })
+    beforeEach(async () => {
+      if (upgraded) (await openVersion4Search()).close()
+      await migrateSearchPostings()
+    })
 
     async function seed() {
       for (let i = 0; i < 60; i++) {
@@ -560,16 +564,20 @@ describe('searchIndex', () => {
       await seed()
       vi.spyOn(messageCache, 'areRetractedInCache').mockImplementation(async (messages) =>
         messages.map((m) => m.id === 'scoped-59'))
-      const fetched: string[] = []
-      const get = IDBObjectStore.prototype.get
-      vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (this: IDBObjectStore, ...args) {
-        if (this.name === 'search-docs') fetched.push(String(args[0]))
-        return get.apply(this, args)
+      const indexedRows: string[][] = []
+      const getAll = IDBIndex.prototype.getAll
+      const read = vi.spyOn(IDBIndex.prototype, 'getAll').mockImplementation(function (this: IDBIndex, ...args) {
+        const request = getAll.apply(this, args)
+        if (this.name === 'conversationId' && this.objectStore.name === 'search-docs') {
+          request.addEventListener('success', () => indexedRows.push(request.result.map(row => row.conversationId)), { once: true })
+        }
+        return request
       })
-      const results = await search('common', { conversationId: 'alice@example.com', limit: 2 })
-      expect(results.map((r) => r.messageId)).toEqual(['scoped-57', 'scoped-55'])
-      expect(fetched.every((id) => id.startsWith('chat:alice@example.com'))).toBe(true)
-      vi.restoreAllMocks()
+      try {
+        const results = await search('common', { conversationId: 'alice@example.com', limit: 2 })
+        expect(results.map(r => r.messageId)).toEqual(['scoped-57', 'scoped-55'])
+        expect(indexedRows).toEqual([Array(30).fill('alice@example.com')])
+      } finally { read.mockRestore(); vi.restoreAllMocks() }
     })
 
     it('reads only one document for a rare match in a global search', async () => {
@@ -1443,7 +1451,9 @@ describe('searchIndex', () => {
     it('initializes the search store layout', async () => {
       await closeSearchIndex()
       _resetDBForTesting()
+      setStorageScopeJid('user@example.com')
       await initSearchIndex('user@example.com')
+      await migrateSearchPostings()
       expect(Object.keys(await readIndexState('user@example.com'))).toEqual([
         'search-docs', 'search-meta', 'search-postings',
       ])
@@ -1457,6 +1467,7 @@ describe('searchIndex', () => {
   describe.each(['chat', 'room'] as const)('%s coalesced posting mutations', kind => {
     afterEach(() => { vi.restoreAllMocks() })
     it('bounds IDB writes for insertion, identical replay and replacement', async () => {
+      await migrateSearchPostings()
       const rows = Array.from({ length: 50 }, (_, i) => kind === 'chat'
         ? createChatMessage('peer@example.com', { id: `m-${i}`, body: 'shared original', timestamp: new Date(i) })
         : createRoomMessage('room@example.com', { id: `m-${i}`, stanzaId: `archive-${i}`, body: 'shared original', timestamp: new Date(i) }))
@@ -1510,6 +1521,7 @@ describe('searchIndex', () => {
 
   it.each([false, true])('removes an obsolete fallback while retaining an unchanged enriched document (upgraded=%s)', async upgraded => {
     if (upgraded) (await openVersion4Search()).close()
+    await migrateSearchPostings()
     const original = createRoomMessage('room@example.com', { id: 'original', originId: 'origin', occupantId: 'occupant', body: 'obsolete caption' })
     const current = { ...backfillRoomStanzaId(original, { ...original, stanzaId: 'archive-original' }), body: '', isEdited: true }
     await indexMessage(original)

@@ -15,6 +15,7 @@ vi.mock('../utils/searchIndex', async importOriginal => ({
   ...await importOriginal<typeof import('../utils/searchIndex')>(),
   initSearchIndex: vi.fn().mockResolvedValue(undefined),
   backfillFromMessageCache: vi.fn().mockResolvedValue(undefined),
+  migrateSearchPostings: vi.fn().mockResolvedValue(undefined),
   migrateSearchFilters: vi.fn().mockResolvedValue(undefined),
 }))
 
@@ -54,10 +55,11 @@ describe('search preparation during sign-in', () => {
     // All remaining search operations are already-resolved promises; drain them before asserting absence.
     await setImmediate()
     expect(index.backfillFromMessageCache).toHaveBeenCalledTimes(step === 'initSearchIndex' ? 0 : 1)
+    expect(index.migrateSearchPostings).not.toHaveBeenCalled()
     expect(index.migrateSearchFilters).not.toHaveBeenCalled()
   })
 
-  it.each(['initSearchIndex', 'backfillFromMessageCache'] as const)(
+  it.each(['initSearchIndex', 'backfillFromMessageCache', 'migrateSearchPostings'] as const)(
     'still prepares filters after %s fails', async step => {
       vi.mocked(index[step]).mockRejectedValueOnce(new Error('Earlier preparation failed'))
       let reached!: () => void

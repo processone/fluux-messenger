@@ -1411,6 +1411,7 @@ describe('retraction propagates to the cache and the search index', () => {
       await messageCache.saveMessages('chat', [first, bridge, last])
       await searchIndex.indexMessages([first, bridge, last])
 
+      const removeSearchCopy = vi.spyOn(searchIndex, 'removeMessage')
       await retractChatMessageInStorage(
         CHAT,
         bridge,
@@ -1426,6 +1427,7 @@ describe('retraction propagates to the cache and the search index', () => {
       const untouched = await messageCache.getMessage('chat', CHAT, first.id)
       expect(untouched?.body).toBe('an unrelated note')
       expect(untouched?.isRetracted).toBeFalsy()
+      await Promise.all(removeSearchCopy.mock.results.map(call => call.value))
       await expectNoTraceOf(SECRET)
     })
 

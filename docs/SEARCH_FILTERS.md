@@ -20,7 +20,7 @@ Suggestions appear after an explicit prefix such as `from:` or `has:`, not while
 
 The existing time-sorted word-posting store also holds sender and content facets. No extra index table or message-cache schema is required. Searches start with the rarest in-range posting group and intersect the remaining groups; small conversations retain their existing direct path. Prefix searches discover distinct words by scanning posting keys. This lexicon discovery can inspect keys outside the date window. The message-posting pages themselves remain range bounded. Searching does not scan the message cache for content filters.
 
-Search storage version 7 removes the old word lists. The upgrade finishes any outstanding copy from stored search documents, including results known only from server search. The copy and removal commit together. Older tabs must reload to use search after the upgrade.
+Search storage version 7 removes the old word lists. Until the background copy finishes, version 6 keeps search and cleanup available. The copy reads stored search documents, including results known only from server search. After the copy completes, older tabs must reload when version 7 takes over.
 
 Fluux prepares facets in batches of at most 100 documents. A separate facet-build marker also repairs prerelease version-6 rows. Documents, facet postings and the checkpoint commit in the same transaction. Another tab cannot move the checkpoint backwards. An account change cancels the current preparation.
 

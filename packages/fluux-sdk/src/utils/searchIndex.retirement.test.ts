@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import 'fake-indexeddb/auto'
-import { IDBDatabase, IDBFactory } from 'fake-indexeddb'
+import { IDBDatabase, IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { openDB } from 'idb'
 import type { Message } from '../core/types'
 import { seedVersion5SearchHistory } from './fixtures/searchHistory'
 import { _resetStorageScopeForTesting, setStorageScopeJid } from './storageScope'
 import * as cache from './messageCache'
+import { filterToken } from './searchFilters'
 import {
   _resetDBForTesting, closeSearchIndex, indexMessage, initSearchIndex,
-  backfillFromMessageCache, migrateSearchFilters, search, updateMessage,
+  backfillFromMessageCache, clearSearchIndex, migrateSearchFilters, migrateSearchPostings, removeConversation, search, updateMessage,
 } from './searchIndex'
 
 // The dedicated upgrade must retain all search documents and fence version-6 tabs.
@@ -26,21 +27,30 @@ const added: Message = {
 }
 const resultIds = async () => (await search('re')).map(row => row.messageId)
 
-async function seedVersion6(partial = false) {
+async function seedVersion6(partial = false, facet = false) {
   await seedVersion5SearchHistory(SCOPE, [added, original])
   const db = await openDB(NAME, 6)
-  if (!partial) return db
+  if (!partial && !facet) return db
   const tx = db.transaction(['search-docs', 'search-meta', 'search-postings'], 'readwrite')
   const docs = tx.objectStore('search-docs')
   const meta = tx.objectStore('search-meta')
   const [copied, pending] = await docs.getAll()
-  await meta.delete('postings-ready')
-  await meta.put({ key: 'postings-cursor', value: copied.indexId })
-  for (const token of pending.tokens) {
-    await tx.objectStore('search-postings').delete([token, -pending.timestamp, pending.docNo])
+  if (partial) {
+    await meta.delete('postings-ready')
+    await meta.put({ key: 'postings-cursor', value: copied.indexId })
+    for (const token of pending.tokens) {
+      await tx.objectStore('search-postings').delete([token, -pending.timestamp, pending.docNo])
+    }
+    delete pending.docNo
+    await docs.put(pending)
   }
-  delete pending.docNo
-  await docs.put(pending)
+  if (facet) {
+    const target = [copied, pending].find(doc => doc.messageId === original.id)!
+    const sender = filterToken.from(original.from)
+    target.filterTokens = [sender]
+    await docs.put(target)
+    if (target.docNo !== undefined) await tx.objectStore('search-postings').put(1, [sender, -target.timestamp, target.docNo])
+  }
   await tx.done
   return db
 }
@@ -59,6 +69,7 @@ describe('retiring the version-6 search lists', () => {
     const old = await seedVersion6()
     try { expect(await old.count('search-tokens')).toBeGreaterThan(0) } finally { old.close() }
     await initSearchIndex(SCOPE)
+    await migrateSearchPostings()
     expect(await resultIds()).toEqual(['motion', 'review'])
     const next = { ...added, id: 'release', body: 'Ready to release the update', timestamp: new Date('2024-01-01T10:02:00Z') }
     await indexMessage(next)
@@ -73,6 +84,7 @@ describe('retiring the version-6 search lists', () => {
     const old = await seedVersion6(true)
     try { await old.clear('search-tokens') } finally { old.close() }
     await initSearchIndex(SCOPE)
+    await migrateSearchPostings()
     await backfillFromMessageCache()
     expect(await resultIds()).toEqual(['motion', 'review'])
     const db = await openDB(NAME)
@@ -84,22 +96,24 @@ describe('retiring the version-6 search lists', () => {
     } finally { db.close() }
   })
 
-  it('rolls back both the copy and the store deletion if the upgrade aborts', async () => {
+  it('keeps the completed copy and restores the legacy store if cutover aborts', async () => {
     const seeded = await seedVersion6(true)
-    const before = await Promise.all(['search-tokens', 'search-docs', 'search-postings', 'search-meta'].map(store => seeded.getAll(store)))
+    const before = await seeded.getAll('search-tokens')
     seeded.close()
     const removeStore = IDBDatabase.prototype.deleteObjectStore
     const fault = vi.spyOn(IDBDatabase.prototype, 'deleteObjectStore').mockImplementation(function (this: IDBDatabase, name) {
       removeStore.call(this, name)
       if (name === 'search-tokens') throw new Error('Abort after deletion')
     })
-    await expect(initSearchIndex(SCOPE)).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(migrateSearchPostings()).rejects.toMatchObject({ name: 'AbortError' })
     fault.mockRestore()
     const old = await openDB(NAME, 6)
     try {
-      expect(await Promise.all(['search-tokens', 'search-docs', 'search-postings', 'search-meta'].map(store => old.getAll(store)))).toEqual(before)
+      expect(await old.getAll('search-tokens')).toEqual(before)
+      expect((await old.get('search-meta', 'postings-ready'))?.value).toBe('1')
     } finally { old.close() }
     await initSearchIndex(SCOPE)
+    await migrateSearchPostings()
     expect(await resultIds()).toEqual(['motion', 'review'])
   })
 
@@ -108,7 +122,7 @@ describe('retiring the version-6 search lists', () => {
     let release!: (version: number | null) => void
     const versionChange = new Promise<number | null>(resolve => { release = resolve })
     old.addEventListener('versionchange', event => release(event.newVersion), { once: true })
-    const opening = initSearchIndex(SCOPE)
+    const opening = migrateSearchPostings()
     try {
       expect(await versionChange).toBe(7)
       expect(await old.count('search-tokens')).toBeGreaterThan(0)
@@ -118,16 +132,89 @@ describe('retiring the version-6 search lists', () => {
     expect(await resultIds()).toEqual(['motion', 'review'])
   })
 
-  it.each([false, true])('removes retracted words and facet rows after upgrade (interrupted=%s)', async partial => {
-    const old = await seedVersion6(partial)
+  it('does not cut over an account that changed while an older tab was closing', async () => {
+    const old = await seedVersion6()
+    let waiting!: () => void
+    const blockedOnOld = new Promise<void>(resolve => { waiting = resolve })
+    old.addEventListener('versionchange', waiting, { once: true })
+    const cutover = migrateSearchPostings()
+    try {
+      await blockedOnOld
+      setStorageScopeJid('different@example.test')
+    } finally { old.close() }
+    await expect(cutover).rejects.toMatchObject({ name: 'AbortError' })
+    const db = await openDB(NAME, 6)
+    try { expect(await db.count('search-tokens')).toBeGreaterThan(0) } finally { db.close() }
+  })
+
+  it('keeps indexing, deletion and logout usable after a copy hits quota', async () => {
+    const old = await seedVersion6(true)
     old.close()
+    const put = IDBObjectStore.prototype.put
+    const fault = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
+      if (this.name === 'search-postings') throw new DOMException('Search copy quota', 'QuotaExceededError')
+      return put.apply(this, args)
+    })
+    try { await migrateSearchPostings() } finally { fault.mockRestore() }
+    expect(await resultIds()).toEqual(['motion', 'review'])
+    const next = { ...added, id: 'release', conversationId: 'liam@example.test', from: 'liam@example.test',
+      body: 'Ready to release the update', timestamp: new Date('2024-01-01T10:02:00Z') }
+    await indexMessage(next)
+    expect(await resultIds()).toEqual(['release', 'motion', 'review'])
+    await removeConversation('chat', original.conversationId)
+    expect(await resultIds()).toEqual(['release'])
+    await clearSearchIndex()
+    const db = await openDB(NAME, 6)
+    try {
+      expect(await db.count('search-docs')).toBe(0)
+      expect(await db.count('search-tokens')).toBe(0)
+      expect(await db.count('search-postings')).toBe(0)
+    } finally { db.close() }
+    await migrateSearchPostings()
+    expect(await resultIds()).toEqual([])
+  })
+
+  it('clears the legacy store on logout without waiting for a running copy to cut over', async () => {
+    const old = await seedVersion6(true)
+    old.close()
+    let cleared: Promise<void> | undefined
+    const put = IDBObjectStore.prototype.put
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
+      const request = put.apply(this, args)
+      if (this.name === 'search-meta' && args[0]?.key === 'postings-cursor') {
+        this.transaction.addEventListener('complete', () => { cleared = clearSearchIndex() }, { once: true })
+      }
+      return request
+    })
+    const storesCleared: string[] = []
+    const clear = IDBObjectStore.prototype.clear
+    vi.spyOn(IDBObjectStore.prototype, 'clear').mockImplementation(function (this: IDBObjectStore) {
+      storesCleared.push(this.name)
+      return clear.call(this)
+    })
+    await migrateSearchPostings()
+    await cleared
+    expect(storesCleared).toContain('search-tokens')
+    expect(await resultIds()).toEqual([])
+  })
+
+  it.each([false, true])('removes retracted words and facet rows after upgrade (interrupted=%s)', async partial => {
+    const old = await seedVersion6(partial, true)
+    old.close()
+    await migrateSearchPostings()
+    const current = await openDB(NAME)
+    const target = (await current.getAll('search-docs')).find(doc => doc.messageId === original.id)
+    const before = await current.getAllKeys('search-postings') as [string, number, number][]
+    current.close()
+    expect(before).toContainEqual([filterToken.from(original.from), -original.timestamp.getTime(), target.docNo])
     const retracted = { ...original, body: '', isRetracted: true }
     await cache.saveMessages('chat', [retracted])
     await migrateSearchFilters()
     const db = await openDB(NAME)
     try {
       expect((await db.getAll('search-docs')).map(row => row.messageId)).toEqual(['motion'])
-      expect((await db.getAllKeys('search-postings')).map(key => (key as IDBValidKey[])[0])).not.toContain('review')
+      const rows = await db.getAllKeys('search-postings') as [string, number, number][]
+      expect(rows.every(([, , docNo]) => docNo !== target.docNo)).toBe(true)
     } finally { db.close() }
   })
 })

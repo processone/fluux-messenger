@@ -8,7 +8,7 @@ import { _resetStorageScopeForTesting, setStorageScopeJid } from './storageScope
 import * as messageCache from './messageCache'
 import {
   _resetDBForTesting, closeSearchIndex, indexMessages, initSearchIndex, isFilterIndexReady,
-  migrateSearchFilters, getFilterIndexState, search,
+  migrateSearchFilters, migrateSearchPostings, getFilterIndexState, search,
 } from './searchIndex'
 import { filterToken } from './searchFilters'
 
@@ -89,6 +89,7 @@ describe('filter tokens on the search index', () => {
   it('stores filter tokens in native posting keys without the old token lists', async () => {
     await initSearchIndex(SCOPE)
     await indexMessages([chat(1, 'see https://example.org')], {}, SCOPE)
+    await migrateSearchPostings()
     const db = await openDB(DB_NAME)
     expect([...db.objectStoreNames]).not.toContain('search-tokens')
     const keys = await db.getAllKeys('search-postings') as [string, number, number][]
