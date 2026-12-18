@@ -5,6 +5,8 @@ import { platform } from '@/platform'
 import { clearAppleConversationMirror } from '@/platform/apple/conversationMirror'
 import { purgeIOSNotificationPreviews } from '@/platform/ios/notificationPreviews'
 import { clearUnreadWidgetList } from '@/utils/unreadWidget'
+import { enqueuePushChange, newPushSession, registrationNeeded, type PushSession, type XmppPushRegistration } from './nativePushSession'
+import { endAndroidPushAccount, prepareAndroidPushAccount } from '@/platform/android/push'
 
 /** APNs environment a device token belongs to, as reported by the push plugin. */
 export type ApnsEnvironment = 'development' | 'production'
@@ -15,10 +17,8 @@ export interface DevicePushToken {
 }
 
 /** The part of `client.push` the native registration uses. */
-export interface PushRegistrar {
+export interface PushRegistrar extends XmppPushRegistration {
   registerDevice(request: PushDeviceRegistrationRequest): Promise<PushAppServerRegistration>
-  enable(registration: PushAppServerRegistration): Promise<void>
-  disable(registration: PushAppServerRegistration, timeoutMs?: number, options?: { preserveStatus?: boolean }): Promise<void>
   unregisterDevice(request: PushDeviceUnregistrationRequest, timeoutMs?: number): Promise<void>
 }
 
@@ -40,10 +40,7 @@ const LOGOUT_PUSH_TIMEOUT_MS = 1500
 const MIGRATION_PUSH_TIMEOUT_MS = 1500
 let activePush: PushRegistrar | undefined
 
-interface RegistrationState {
-  generation: number
-  session: number
-  ending: boolean
+interface RegistrationState extends PushSession {
   requestingToken?: object
   legacy?: {
     owner: string | null
@@ -51,23 +48,15 @@ interface RegistrationState {
     deviceId: string | null
     token: string | null
   }
-  pending: Promise<void>
 }
 const registrations = new WeakMap<PushRegistrar, RegistrationState>()
 function registrationState(push: PushRegistrar): RegistrationState {
   let state = registrations.get(push)
   if (!state) {
-    state = { generation: 0, session: 0, ending: false, pending: Promise.resolve() }
+    state = newPushSession()
     registrations.set(push, state)
   }
   return state
-}
-
-/** Server changes run in order, so an off request can undo an in-flight enable. */
-function enqueue<T>(state: RegistrationState, operation: () => Promise<T>): Promise<T> {
-  const result = state.pending.then(operation)
-  state.pending = result.then(() => {}, () => {})
-  return result
 }
 
 type KeyValueStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
@@ -157,7 +146,7 @@ export async function enableNativePush(
   const generation = state.generation
   const session = state.session
   let retirement: Promise<void> | undefined
-  const result = await enqueue(state, async () => {
+  const result = await enqueuePushChange(state, async () => {
     if (generation !== state.generation || state.ending) return undefined
     const account = connectionStore.getState().jid?.split('/')[0]
     const owner = read(storage, ACCOUNT_KEY)
@@ -213,7 +202,7 @@ export async function disableNativePush(
   if (!endingSession) connectionStore.getState().setWebPushEnabled(false)
   try {
     const session = state.session
-    await enqueue(state, async () => {
+    await enqueuePushChange(state, async () => {
       if (session !== state.session) return
       const registration = storedRegistration(storage)
       const account = connectionStore.getState().jid?.split('/')[0]
@@ -292,6 +281,7 @@ export async function endNativePushSession(
 
 /** Revokes shared notification content before closing or replacing an account. */
 export async function endPushSession(push?: PushRegistrar): Promise<void> {
+  if (platform().hasAndroidPushBridge) return endAndroidPushAccount()
   const disabling = endNativePushSession(push)
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
@@ -313,6 +303,7 @@ export async function endPushSession(push?: PushRegistrar): Promise<void> {
 
 /** Called before connect changes the SDK's account/transport ownership. */
 export async function prepareNativePushAccount(jid: string, push: PushRegistrar | undefined = activePush): Promise<void> {
+  if (platform().hasAndroidPushBridge) return prepareAndroidPushAccount(jid)
   if (!platform().usesNativePush) return
   const account = jid.split('/')[0]
   const owner = read(localStorage, ACCOUNT_KEY) ?? (push ? registrationState(push).legacy?.owner : null)
@@ -347,9 +338,7 @@ export function shouldRegister(
   device?: DevicePushToken,
   storage: KeyValueStorage = localStorage,
 ): boolean {
-  if (!enabled) return false
-  if (status === 'available' || status === 'failed') return true
-  return status === 'enabled' && device !== undefined && device.token !== read(storage, TOKEN_KEY)
+  return registrationNeeded(status, enabled, device !== undefined && device.token !== read(storage, TOKEN_KEY))
 }
 
 async function requestPushToken(): Promise<DevicePushToken> {

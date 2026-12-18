@@ -298,6 +298,41 @@ including compilation of the Android JNI bridge; it does not validate the
 current CLI/JDK migration. Installation, JNI execution and a live phone connection
 remain unverified. Record those device results separately when running this guide.
 
+## Closed-app push bridge
+
+The ordinary Android build includes the bridge but has no provider, creates no
+remote-alert channel, and keeps closed-app alerts off. It does not depend on
+Firebase. Local alerts use the existing notification path. iOS APNs is a
+separate capability. A qualified adapter build must declare the
+`com.processone.fluux.push.route` application metadata, install its matching
+`AndroidPushProvider` in the frontend before account startup, and implement
+native provider ingress in the main app process. Do not add a public receiver
+for provider messages or enable the route in the common manifest.
+
+The adapter authenticates and validates its data-only ingress before calling
+`AndroidPush.deliver`. Pass an opaque registration generation, a stable opaque
+event ID, an expiration within five minutes and an explicit, trusted direct
+message classification. Unknown classification, rooms, typing, activity from
+this account, and provider-rendered notification payloads must not reach this
+path. No sender, conversation, body or decryption material crosses this
+boundary. Registration goes through the adapter's account-owned gateway
+contract and then the SDK's XEP-0357 enable IQ. Revocation must target the exact
+old generation, not all registrations for an installation. The bridge does
+not choose a gateway, a provider token API, or a provider unregister command.
+
+Android checks app notification permission and the selected audible/silent
+channel at delivery. The OS controls channel policy and DND; the bridge does
+not request an exemption. Private, non-backup state binds deliveries and tap
+receipts to the current account and registration independently of the WebView.
+Opt-out, logout and account replacement invalidate native ownership and clear
+remote alerts even when no server can be reached. A valid tap opens the normal
+Fluux activity. Cold restore and warm foreground use the existing SM/MAM path;
+there is no background preview fetch, chat route or second catch-up from the tap.
+
+Use the [Android push release scenarios](PLATFORM_REGRESSIONS.md#android-push-release-scenarios)
+before shipping a build with a provider. The Firebase-free build and app-side
+fixture do not qualify a delivery route.
+
 ## Receive shared content
 
 Re-run `npm run tauri:android:init` after changes to the sharing plugin.

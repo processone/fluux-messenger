@@ -3,7 +3,7 @@ import { copyFileSync, cpSync, readFileSync, writeFileSync, mkdirSync } from 'no
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const keyboardPlugin = fileURLToPath(new URL('../src-tauri/mobile/android/KeyboardInsetsPlugin.kt', import.meta.url))
+const mobileSource = name => fileURLToPath(new URL(`../src-tauri/mobile/android/${name}`, import.meta.url))
 // `tauri android init` ships Tauri's own launcher icons; the Fluux set must overwrite them.
 const launcherIcons = fileURLToPath(new URL('../src-tauri/icons/android', import.meta.url))
 
@@ -19,7 +19,7 @@ export function prepareAndroid(project) {
     return clean.replace('<application', '<application android:networkSecurityConfig="@xml/fluux_network_security_config" android:usesCleartextTraffic="false"')
   })
   // Hickory reads the active network's DNS servers through ConnectivityManager.
-  for (const permission of ['INTERNET', 'ACCESS_NETWORK_STATE']) {
+  for (const permission of ['INTERNET', 'ACCESS_NETWORK_STATE', 'POST_NOTIFICATIONS']) {
     if (!manifest.includes(`android.permission.${permission}`)) {
       manifest = manifest.replace('</manifest>', `    <uses-permission android:name="android.permission.${permission}" />\n</manifest>`)
     }
@@ -35,6 +35,12 @@ export function prepareAndroid(project) {
       </activity>
     </application>`)
   }
+  if (!manifest.includes('com.processone.fluux.push.AndroidPushTapActivity')) {
+    manifest = manifest.replace('</application>', `
+      <activity android:name="com.processone.fluux.push.AndroidPushTapActivity" android:exported="false"
+        android:excludeFromRecents="true" android:theme="@android:style/Theme.NoDisplay" />
+    </application>`)
+  }
   // Before API 30 Android reports the keyboard as a window inset only under adjustResize.
   // KeyboardInsetsPlugin turns that inset into a WebView resize.
   if (!/<activity\b[^>]*android:name="\.MainActivity"/.test(manifest)) throw new Error('Android manifest has no main activity')
@@ -44,7 +50,15 @@ export function prepareAndroid(project) {
   })
   const pluginPath = join(main, 'java/com/processone/fluux/keyboard/KeyboardInsetsPlugin.kt')
   mkdirSync(dirname(pluginPath), { recursive: true })
-  copyFileSync(keyboardPlugin, pluginPath)
+  copyFileSync(mobileSource('KeyboardInsetsPlugin.kt'), pluginPath)
+  const pushSources = join(main, 'java/com/processone/fluux/push')
+  mkdirSync(pushSources, { recursive: true })
+  for (const source of ['AndroidPush.kt', 'AndroidPushPlugin.kt']) {
+    copyFileSync(mobileSource(source), join(pushSources, source))
+  }
+  const values = join(main, 'res/values')
+  mkdirSync(values, { recursive: true })
+  copyFileSync(mobileSource('push-strings.xml'), join(values, 'fluux_push_strings.xml'))
   const policyPath = join(main, 'res/xml/fluux_network_security_config.xml')
   mkdirSync(dirname(policyPath), { recursive: true })
   writeFileSync(policyPath, `<?xml version="1.0" encoding="utf-8"?>

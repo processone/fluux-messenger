@@ -1373,6 +1373,16 @@
             "needsPermission": "Allow notifications in iOS first",
             "offline": "Available once connected"
         },
+        "androidPush": {
+            "label": "Closed-app direct message alerts",
+            "off": "Off · {{provider}}",
+            "permission": "Allow notifications on this phone first",
+            "offline": "Available once connected",
+            "unsupported": "Your server does not support closed-app alerts",
+            "pending": "Registering with {{provider}}…",
+            "active": "On · {{provider}}",
+            "failed": "Could not update closed-app alerts"
+        },
         "soundsSection": "Sounds",
         "inAppSection": "While Fluux is open",
         "inAppBanner": "Show banner",

@@ -10,7 +10,7 @@ import { prepareAndroid } from '../apps/fluux/scripts/tauri-android-prepare.mjs'
 const androidAttribute = (element, name) => element.getAttributeNS('http://schemas.android.com/apk/res/android', name)
 const parseXml = text => new JSDOM(text, { contentType: 'application/xml' }).window.document
 
-test('Android preparation emits network and activity configuration and copies the keyboard plugin byte-for-byte, idempotently', () => {
+test('Android preparation emits network and activity configuration and installs native overlays without enabling any push provider, idempotently', () => {
   const project = mkdtempSync(join(tmpdir(), 'fluux-android-'))
   try {
     const main = join(project, 'app/src/main')
@@ -33,13 +33,19 @@ test('Android preparation emits network and activity configuration and copies th
     assert.deepEqual(Array.from(document.querySelectorAll('manifest > uses-permission'), element => androidAttribute(element, 'name')).sort(), [
       'android.permission.ACCESS_NETWORK_STATE',
       'android.permission.INTERNET',
+      'android.permission.POST_NOTIFICATIONS',
     ])
     const activities = Array.from(application.querySelectorAll('activity'))
-    assert.equal(activities.length, 2)
+    assert.equal(activities.length, 3)
     assert.deepEqual(Object.fromEntries(activities.map(activity => [androidAttribute(activity, 'name'), androidAttribute(activity, 'windowSoftInputMode')])), {
       '.MainActivity': 'adjustResize',
+      'com.processone.fluux.push.AndroidPushTapActivity': null,
       'com.processone.shareinbox.ReceiveShareActivity': null,
     })
+    const tap = activities.find(activity => androidAttribute(activity, 'name') === 'com.processone.fluux.push.AndroidPushTapActivity')
+    assert.equal(androidAttribute(tap, 'exported'), 'false')
+    assert.equal(tap.querySelector('intent-filter'), null)
+    assert.equal(application.querySelector('meta-data'), null)
     const receiver = activities.find(activity => androidAttribute(activity, 'name') === 'com.processone.shareinbox.ReceiveShareActivity')
     assert.ok(receiver)
     assert.equal(androidAttribute(receiver, 'exported'), 'true')
