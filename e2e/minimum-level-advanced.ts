@@ -1,6 +1,7 @@
 /**
  * FLM-1128 locates the legacy minimum picker after the server field and in Profile > Account.
  * FLM-1551 makes the picker discoverable at first native sign-in and offers a WebSocket choice.
+ * The browser TLS hint is web-only and requires Advanced mode; native picker reveal is independent of that hint.
  * The demo exercises the rendered controls, not native TLS negotiation.
  *
  * Set MINIMUM_LEVEL_SHOTS=<dir> to also save a picture of each state.
@@ -55,6 +56,14 @@ async function shot(page: Page, name: string, testInfo: { project: { name: strin
 }
 
 const selector = (page: Page) => page.getByLabel(LABEL)
+const englishOptions = [
+  ['0', 'No minimum'],
+  ['1', 'Level 1 or higher — TLS 1.2+'],
+  ['2', 'Level 2 or higher — TLS 1.3'],
+  ['3', 'Level 3 only — TLS 1.3 hybrid'],
+]
+const optionValuesAndLabels = (select: ReturnType<typeof selector>) => select.locator('option')
+  .evaluateAll((options: HTMLOptionElement[]) => options.map(({ value, label }) => [value, label]))
 
 test.describe('Minimum connection level in Advanced mode', () => {
   test.beforeEach(({ page }) => page.setViewportSize({ width: 1280, height: 800 }))
@@ -109,7 +118,12 @@ test.describe('Minimum connection level in Advanced mode', () => {
       return { toggleBeforeServer: follows(toggle, server), serverBeforeSelect: follows(server, select) }
     })
     expect(order).toEqual({ toggleBeforeServer: true, serverBeforeSelect: true })
+    await selector(page).selectOption('1')
     await shot(page, 'signin-advanced-on', info)
+    await expect(page.getByText('Your browser controls TLS', { exact: false })).toHaveCount(0)
+    expect(await optionValuesAndLabels(selector(page))).toEqual(englishOptions)
+    await selector(page).selectOption('0')
+    await expect(selector(page)).toHaveValue('0')
     // Revealed for this address, the selector stays when the switch that revealed it goes off again.
     await setAdvanced(page, false)
     await expect(selector(page)).toBeVisible()
@@ -131,7 +145,9 @@ test.describe('Minimum connection level in Advanced mode', () => {
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
     await page.getByRole('button', { name: 'Profile', exact: true }).click()
     await expect(selector(page)).toBeVisible()
+    await selector(page).selectOption('3')
     await shot(page, 'account-advanced-on', info)
+    expect(await optionValuesAndLabels(selector(page))).toEqual(englishOptions)
     await page.getByRole('button', { name: 'Advanced', exact: true }).click()
     await page.getByRole('button', { name: 'Where to find these tools' }).click()
     await expect(page.getByText(/minimum connection level appears on the sign-in screen/)).toBeVisible()
@@ -154,10 +170,24 @@ test.describe('Minimum connection level in Advanced mode', () => {
     await page.getByRole('button', { name: 'Where to find these tools' }).click()
     await expect(page.getByText(/appears on the sign-in screen/)).toHaveCount(1)
     await expect(page.getByText(/minimum connection level appears/)).toHaveCount(0)
+    await setAdvanced(page, false)
     await openSignIn(page)
+    await expect(page.locator('#server')).toHaveCount(0)
+    await expect(selector(page)).toHaveCount(0)
+    await page.getByRole('switch', { name: 'Advanced mode' }).click()
     await expect(selector(page)).toHaveCount(0)
     await expect(page.getByText('About minimum levels', { exact: true })).toHaveCount(0)
     await shot(page, 'web-signin', info)
+    const hint = page.locator('#server + p')
+    await expect(hint).toContainText(en.login.serverHint)
+    const browserHint = hint.getByText('Your browser controls TLS for secure WebSocket (wss://). Fluux cannot set a minimum here.', { exact: true })
+    await expect(browserHint).toBeVisible()
+    await expect(browserHint).toHaveCSS('display', 'block')
+    await page.locator('#server').fill('wss://xmpp.fixture.test/xmpp-websocket')
+    await page.getByRole('switch', { name: 'Advanced mode' }).click()
+    await expect(page.locator('#server')).toBeVisible()
+    await expect(hint).toHaveText(en.login.serverHint)
+    await expect(selector(page)).toHaveCount(0)
   })
 })
 
@@ -179,7 +209,15 @@ test.describe('minimum level inline guide', () => {
       }
       const select = page.getByRole('combobox', { name: copy.connectionMinimum.label })
       await expect(select).toHaveValue('0')
-      expect(await select.locator('option').evaluateAll(options => options.map(option => (option as HTMLOptionElement).value))).toEqual(['0', '1', '2'])
+      expect(await optionValuesAndLabels(select)).toEqual(locale === 'fr' ? [
+        ['0', 'Aucun minimum'],
+        ['1', 'Niveau 1 ou supérieur — TLS 1.2+'],
+        ['2', 'Niveau 2 ou supérieur — TLS 1.3'],
+      ] : englishOptions.slice(0, 3))
+      expect(await select.evaluate(element => {
+        const { left, right } = element.getBoundingClientRect()
+        return left >= 0 && right <= innerWidth
+      })).toBe(true)
       const summary = page.locator('summary').filter({ hasText: copy.tlsHelp.minimumTitle })
       const guide = page.locator('details').filter({ has: summary })
       await expect(guide).not.toHaveAttribute('open')

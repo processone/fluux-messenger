@@ -143,14 +143,15 @@ function run(argv) {
   }
 
   function chooseMinimum(level) {
-    const wanted = level ? names(T.atLeast).map(text => text.replace('{{level}}', String(level))) : names(T.noMinimum)
+    const wanted = level ? L(`connectionMinimum.level${level}Option`) : T.noMinimum
+    const typeAhead = level ? T.atLeast.map(text => text.replace('{{level}}', String(level))) : wanted
     const select = waitFor('minimum selector', () => all().find(item => /PopUpButton/.test(item.role || '')), 10).el
     const current = () => String(attr(select, 'value') || '').toLowerCase()
     if (wanted.includes(current())) return
-    // WebKit's open popup menu is not among the window's elements, so the option is chosen by typing its label.
+    // The popup is outside WebKit's window tree. Type the level-name prefix to avoid sending the localized TLS suffix as keystrokes.
     const language = hasButton([T.connect[0]]) ? 0 : 1
     select.actions.byName('AXPress').perform(); sleep(0.7)
-    se.keystroke(wanted[language]); sleep(0.3); se.keyCode(36); sleep(0.7)
+    se.keystroke(typeAhead[language]); sleep(0.3); se.keyCode(36); sleep(0.7)
     must(wanted.includes(current()), `The minimum selector reads ${current()}`)
   }
 
