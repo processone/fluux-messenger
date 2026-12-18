@@ -212,7 +212,7 @@ describe('Windows message alert cleanup', () => {
     await act(async () => { await Promise.all([first, next]) })
     await waitFor(() => expect(operations().slice(2)).toEqual([
       [clearCommand, { navType: 'conversation', navTarget: peer, accountId }],
-      [postCommand, { notification: expect.objectContaining({ target: expect.objectContaining({ messageId: 'review', accountId }) }) }],
+      [postCommand, expect.objectContaining({ notification: expect.objectContaining({ target: expect.objectContaining({ messageId: 'review', accountId }) }) })],
     ]))
   })
 

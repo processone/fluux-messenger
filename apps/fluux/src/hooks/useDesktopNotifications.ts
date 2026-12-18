@@ -239,7 +239,7 @@ export function useDesktopNotifications(): void {
 
   const windowsForeground = usesWindowsForeground()
   const readVersionKey = (kind: WindowsMessageToastKind, target: string) => `${kind}:${getBareJid(target)}`
-  const resolveTarget = async (target: LocalMessageNotification): Promise<LocalMessageNotification | undefined> => {
+  const resolveTarget = async (target: LocalMessageNotification): Promise<(LocalMessageNotification & { sourceRow: Message | RoomMessage }) | undefined> => {
     const message = await resolveNotificationMessage(target.message)
     if (!message || (!target.message.isRetracted && message.isRetracted)) return undefined
     const windowVisible = !windowsForeground && connectionStore.getState().windowVisible
@@ -248,7 +248,7 @@ export function useDesktopNotifications(): void {
       const entity = state.conversations.get(target.entity.id)
       if (!entity || announcedByPush(message) || !isNotificationMessageUnread(message, entity.readPointer) ||
         !shouldNotifyConversation(message, { isActive: entity.id === state.activeConversationId, windowVisible, unreadCount: entity.unreadCount, readPointer: entity.readPointer })) return undefined
-      return { kind: 'chat', entity, message }
+      return { kind: 'chat', entity, message, sourceRow: message }
     }
     if (target.kind === 'room' && message.type === 'groupchat') {
       const state = roomStore.getState()
@@ -260,7 +260,7 @@ export function useDesktopNotifications(): void {
       const isMention = message.isMentionAll || checkForMention(message.body, entity.nickname) || /@all\b/i.test(message.body)
       const current = { ...message, isMention }
       if (!shouldNotifyRoom(current, { isActive: entity.jid === state.activeRoomJid, windowVisible }, resolveNotifyLevel(entity)).shouldNotify) return undefined
-      return { kind: 'room', entity, message: current }
+      return { kind: 'room', entity, message: current, sourceRow: message }
     }
     return undefined
   }
@@ -356,7 +356,8 @@ export function useDesktopNotifications(): void {
             const posts = windowsPosts.current
             // Bound retained row references. Eviction only loses eligibility for exact removal.
             if (posts.size >= 256) posts.delete(posts.keys().next().value!)
-            posts.set(tag, { key, row: latest.message })
+            // Mention formatting can copy a room message; read proof uses the store's row.
+            posts.set(tag, { key, row: latest.sourceRow })
           }
           const posting = postWindowsMessageAlert(tag ? {
             title, body, navType, navTarget, messageId, accountId,
