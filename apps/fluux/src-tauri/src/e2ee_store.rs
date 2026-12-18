@@ -352,8 +352,12 @@ fn btrfs_profile_ids(directory: &File) -> Result<([u8; 16], u64)> {
     struct FsInfo {
         max_id: u64,
         num_devices: u64,
-        fsid: [u8; 16],
-        remaining: [u8; 992],
+        mount_fsid: [u8; 16],
+        geometry_and_checksum: [u8; 16],
+        flags: u64,
+        generation: u64,
+        metadata_uuid: [u8; 16],
+        reserved: [u8; 944],
     }
 
     #[repr(C)]
@@ -367,11 +371,16 @@ fn btrfs_profile_ids(directory: &File) -> Result<([u8; 16], u64)> {
     const FS_INFO: Opcode = opcode::read::<FsInfo>(MAGIC, 31);
     const INO_LOOKUP: Opcode = opcode::read_write::<InoLookup>(MAGIC, 18);
     const FIRST_FREE_OBJECTID: u64 = 256;
+    const METADATA_UUID: u64 = 1 << 2;
     let mut fs = FsInfo {
         max_id: 0,
         num_devices: 0,
-        fsid: [0; 16],
-        remaining: [0; 992],
+        mount_fsid: [0; 16],
+        geometry_and_checksum: [0; 16],
+        flags: METADATA_UUID,
+        generation: 0,
+        metadata_uuid: [0; 16],
+        reserved: [0; 944],
     };
     let mut subvolume = InoLookup {
         treeid: 0,
@@ -383,14 +392,16 @@ fn btrfs_profile_ids(directory: &File) -> Result<([u8; 16], u64)> {
     // subvolume without privileges. The statfs ID may include a mount device.
     unsafe {
         ioctl(directory, Updater::<FS_INFO, _>::new(&mut fs))
-            .context("Read Btrfs filesystem UUID")?;
+            .context("Read Btrfs metadata UUID")?;
         ioctl(directory, Updater::<INO_LOOKUP, _>::new(&mut subvolume))
             .context("Read Btrfs subvolume ID")?;
     }
-    if fs.fsid == [0; 16] || subvolume.treeid == 0 {
+    // Mounting a duplicate filesystem can change mount_fsid even without
+    // changes to the on-disk metadata. Never use it as a fallback.
+    if fs.flags & METADATA_UUID == 0 || fs.metadata_uuid == [0; 16] || subvolume.treeid == 0 {
         bail!("Incomplete Btrfs profile identity");
     }
-    Ok((fs.fsid, subvolume.treeid))
+    Ok((fs.metadata_uuid, subvolume.treeid))
 }
 
 #[cfg(windows)]
