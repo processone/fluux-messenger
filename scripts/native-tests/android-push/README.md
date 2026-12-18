@@ -30,16 +30,45 @@ that APK's application ID for `PACKAGE`. These steps have no network effects.
    new delivery and a warm tap. For ordinary process death use `am kill` after
    backgrounding, not `am force-stop`.
 4. Check the `sound` step with `--ez sound true` and false, the corresponding
-   OS channels and system DND. Verify that `quiet --ez quiet true` suppresses a
-   fresh event, then clear quiet mode. Background Fluux, send another event and
-   verify its tray alert. Rotate with `arm --es generation second-registration`;
+   OS channels and system DND. Press Home and keep Fluux backgrounded throughout
+   the quiet-mode comparison. Set `quiet --ez quiet true`, deliver a fresh
+   event, and verify false and no new tray row. Set `quiet --ez quiet false`,
+   deliver a different fresh event, and verify true and a new tray row. Rotate
+   with `arm --es generation second-registration`;
    sending the same, still-unexpired event ID under that generation must return
    false. Disconnect the emulator network, post a fresh event for the new
    generation, and verify the tray row before running `logout`. The alert must
    be gone and another event for the retired generation rejected.
    Run `prepare --es account sam@chat.example.test`; it must not inherit the
-   old preference, registration or pending tap. Uninstall the fixture APK.
+   old preference, registration or pending tap.
 
-Report device/OS observations separately from build output. This fixture
-exercises the native policy and launch path, not provider authentication,
-registration, gateway filtering, XMPP recovery or physical-phone behavior.
+## Connected return control
+
+Run this separately from the sign-in-screen tap and before uninstalling the
+fixture APK. Use a disposable XMPP server with XEP-0198 and MAM enabled, two
+mutual contacts, and an existing conversation on the emulator. Prepare, opt in
+and arm the fixture using the recipient's bare JID (`--es account JID` on each
+fixture command). Sign in normally; the debug fixture simulates only ingress,
+not XMPP or gateway registration.
+
+1. Press Home, interrupt the recipient's transport without logging out, and
+   send a uniquely identifiable direct message from the other account. Keep
+   the server-side stream resumable. Post a fresh fixture alert, restore
+   reachability, and tap the tray row before another foreground return.
+2. Save the recipient's sanitized transport trace from background through
+   return (XMPP Console/SDK logs and server-side stanza log). Require one
+   successful SM resume, no chat opened by the tap, and one recovered copy of
+   the message. Inspect before opening the conversation: no additional
+   message-specific or preview IQ may be attributable to the tap.
+3. Repeat with a different message and a server-side stream no longer
+   resumable. Require a fresh session with ordinary MAM catch-up and one
+   recovered copy. Compare with the same interrupted return via the launcher
+   instead of a tray tap; normal MAM paging is not an extra preview fetch.
+   If recovery completes before the tap, it is not evidence for this case.
+4. Uninstall the fixture APK and remove its debug source overlay. Keep the
+   tray/launch and XMPP observations together; neither delayed traffic nor the
+   app-side registration harness proves this return by itself.
+
+Report device/OS observations separately from build output. The fixture
+itself exercises native policy and launch, not provider authentication,
+gateway filtering or physical-phone behavior.

@@ -21,18 +21,24 @@ const route = 'disposable-direct-alerts'
 const account = 'alix@chat.example.test'
 const registration = { jid: 'push.chat.example.test', node: 'devices/handset' }
 const register = vi.fn<(generation: string) => Promise<typeof registration>>()
-const revoke = vi.fn(async (_generation: string, _timeoutMs: number) => {})
+const retirement: string[] = []
+const revoke = vi.fn(async (_generation: string, _timeoutMs: number) => { retirement.push('adapter revoke') })
 const iq: Element[] = []
+let disco: (request: Element) => Promise<Element>
+const noPush = (request: Element) => xml('iq', { type: 'result', id: request.attrs.id },
+  xml('query', { xmlns: 'http://jabber.org/protocol/disco#info' }, xml('feature', { var: 'urn:xmpp:mam:2' })))
 const xmpp = new Push({
   getCurrentJid: () => connectionStore.getState().jid,
   getXmpp: () => null,
   sendIQ: async (request: Element) => {
     iq.push(request)
+    if (request.attrs.type === 'get') return disco(request)
+    if (request.getChild('disable', 'urn:xmpp:push:0')) retirement.push('XMPP disable')
     return xml('iq', { type: 'result', id: request.attrs.id })
   },
   emitSDK: (event, payload) => {
     if (event === 'connection:push-status' && payload && 'status' in payload) {
-      pushState(payload.status as PushStatus)
+      pushState(payload.status as PushStatus, 'confirmedUnsupported' in payload && payload.confirmedUnsupported === true)
     }
   },
 } as ModuleDependencies)
@@ -42,7 +48,7 @@ let generation: string | undefined
 let available: boolean
 const operations: string[] = []
 let onPhase: ((payload: { kind: 'fresh' | 'resumed' }) => void) | undefined
-let onPushState: ((payload: { status: PushStatus }) => void) | undefined
+let onPushState: ((payload: { status: PushStatus; confirmedUnsupported?: true }) => void) | undefined
 const subscribe = ((event: string, handler: never) => {
   if (event === 'connection:session') onPhase = handler
   if (event === 'connection:push-status') onPushState = handler
@@ -50,11 +56,12 @@ const subscribe = ((event: string, handler: never) => {
 }) as XMPPClient['subscribe']
 const client = { push: xmpp, subscribe }
 const transition = (kind: 'online' | 'resumed') => onPhase?.({ kind: kind === 'online' ? 'fresh' : 'resumed' })
-function pushState(status: PushStatus) {
+function pushState(status: PushStatus, confirmedUnsupported = false) {
   connectionStore.getState().setPushStatus(status)
-  onPushState?.({ status })
+  onPushState?.(confirmedUnsupported ? { status, confirmedUnsupported: true } : { status })
 }
 let bridgeReject: string | undefined
+let invalidation: Promise<void> | undefined
 
 beforeAll(() => installAndroidPushProvider({ route, register, revoke }))
 beforeEach(async () => {
@@ -62,6 +69,9 @@ beforeEach(async () => {
   register.mockReset().mockResolvedValue(registration)
   operations.length = 0
   iq.length = 0
+  retirement.length = 0
+  disco = async () => { throw new Error('Discovery IQ timed out') }
+  invalidation = undefined
   optedIn = false
   available = true
   bridgeReject = undefined
@@ -80,7 +90,11 @@ beforeEach(async () => {
       ...(generation && { generation, registration }),
       activated: args.operation === 'activate',
     }
-    if (args.operation === 'revoke' || args.operation === 'disarm' || (args.operation === 'preference' && !args.optedIn)) generation = undefined
+    if (args.operation === 'revoke' || args.operation === 'disarm' || (args.operation === 'preference' && !args.optedIn)) {
+      await invalidation
+      generation = undefined
+      retirement.push('native acknowledgment')
+    }
     return result
   })
   connectionStore.getState().setJid(`${account}/Fluux`)
@@ -179,10 +193,36 @@ it('disarms the previous generation when a fresh server rejects XEP-0357 without
   await setAndroidPushOptIn(true)
   await vi.waitFor(() => expect(readAndroidPushStatus().phase).toBe('active'))
   transition('online')
-  pushState('unsupported')
+  disco = async request => noPush(request)
+  expect(await xmpp.checkSupport()).toBe(false)
   await vi.waitFor(() => expect(readAndroidPushStatus()).toMatchObject({ phase: 'unsupported', optedIn: true }))
   expect(operations).toContain('disarm')
   expect(iq.at(-1)?.getChild('disable', 'urn:xmpp:push:0')?.attrs).toMatchObject(registration)
+})
+
+it('retains the armed generation after inconclusive or superseded discovery', async () => {
+  await vi.waitFor(() => expect(readAndroidPushStatus().phase).toBe('off'))
+  await setAndroidPushOptIn(true)
+  await vi.waitFor(() => expect(readAndroidPushStatus().phase).toBe('active'))
+  const previous = generation
+  operations.length = 0
+  transition('online')
+  expect(await xmpp.checkSupport()).toBe(false)
+  await vi.waitFor(() => expect(operations).toContain('status'))
+  expect(readAndroidPushStatus().phase).toBe('active')
+  let finish!: () => void
+  disco = request => new Promise(resolve => { finish = () => resolve(noPush(request)) })
+  let currentSession = true
+  const pending = xmpp.checkSupport(() => currentSession)
+  currentSession = false
+  transition('online')
+  pushState('enabled')
+  finish()
+  await pending
+  expect(connectionStore.getState().pushStatus).toBe('enabled')
+  expect(operations).not.toContain('disarm')
+  expect(generation).toBe(previous)
+  expect(revoke).not.toHaveBeenCalled()
 })
 
 it.each(['opt-out', 'logout'] as const)('confirms native %s before the SDK disable IQ and exact adapter revocation', async action => {
@@ -190,19 +230,54 @@ it.each(['opt-out', 'logout'] as const)('confirms native %s before the SDK disab
   await setAndroidPushOptIn(true)
   await vi.waitFor(() => expect(readAndroidPushStatus().phase).toBe('active'))
   const previous = generation
-  if (action === 'logout') {
-    bridgeReject = 'revoke'
-    await expect(endAndroidPushAccount()).rejects.toThrow('Could not confirm Android push logout')
-    expect(iq).toHaveLength(1)
-    expect(revoke).not.toHaveBeenCalled()
-    bridgeReject = undefined
-    await endAndroidPushAccount()
-  } else {
-    await setAndroidPushOptIn(false)
+  let acknowledge!: () => void
+  invalidation = new Promise(resolve => { acknowledge = resolve })
+  operations.length = 0
+  const ending = action === 'logout' ? endAndroidPushAccount() : setAndroidPushOptIn(false)
+  try {
+    await vi.waitFor(() => expect(operations).toContain(action === 'logout' ? 'revoke' : 'preference'))
+    expect(retirement).toEqual([])
+  } finally {
+    acknowledge()
+    await ending
   }
+  expect(retirement).toEqual(['native acknowledgment', 'XMPP disable', 'adapter revoke'])
   expect(generation).toBeUndefined()
   expect(iq[1].getChild('disable', 'urn:xmpp:push:0')?.attrs).toMatchObject(registration)
   expect(revoke).toHaveBeenCalledExactlyOnceWith(previous, expect.any(Number))
+})
+
+it('refuses logout without touching the server if native revocation is unconfirmed', async () => {
+  await vi.waitFor(() => expect(readAndroidPushStatus().phase).toBe('off'))
+  await setAndroidPushOptIn(true)
+  await vi.waitFor(() => expect(readAndroidPushStatus().phase).toBe('active'))
+  bridgeReject = 'revoke'
+  try {
+    await expect(endAndroidPushAccount()).rejects.toThrow('Could not confirm Android push logout')
+    expect(retirement).toEqual([])
+  } finally { bridgeReject = undefined }
+})
+
+it('retires the armed generation without waiting for a replacement endpoint', async () => {
+  await vi.waitFor(() => expect(readAndroidPushStatus().phase).toBe('off'))
+  await setAndroidPushOptIn(true)
+  await vi.waitFor(() => expect(readAndroidPushStatus().phase).toBe('active'))
+  const previous = generation
+  let finish!: (node: typeof registration) => void
+  register.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  transition('online')
+  pushState('available')
+  await vi.waitFor(() => expect(register).toHaveBeenCalledTimes(2))
+  try {
+    await endAndroidPushAccount()
+    expect(iq[1]?.getChild('disable', 'urn:xmpp:push:0')?.attrs).toMatchObject(registration)
+    expect(revoke).toHaveBeenCalledExactlyOnceWith(previous, expect.any(Number))
+  } finally {
+    connectionStore.getState().setStatus('disconnected')
+    finish({ ...registration, node: 'devices/replacement' })
+    await Promise.resolve()
+  }
+  expect(iq).toHaveLength(2)
 })
 
 it('reuses a native registration on cold SM resume before the SDK has a push status', async () => {

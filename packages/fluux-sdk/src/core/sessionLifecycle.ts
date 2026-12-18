@@ -479,7 +479,7 @@ export class SessionLifecycleEngine {
       // Preparation can recover an unavailable discovery without treating it as synchronized state.
       if (!this.isSessionStale(gen)) this.deps.emitFreshSessionDiscoverySettled(gen)
     })
-    this.deps.push.checkSupport().catch(() => {})
+    this.deps.push.checkSupport(() => !this.isSessionStale(gen)).catch(() => {})
     this.deps.discovery.discoverHttpUploadService(this.snapshotRead(gen, refresh, 'upload')).catch(() => {})
     this.deps.profile.fetchOwnProfile(this.snapshotProfileReads(gen, refresh)).catch(() => {})
 

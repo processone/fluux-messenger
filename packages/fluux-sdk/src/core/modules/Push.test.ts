@@ -149,7 +149,7 @@ describe('Push Module (XEP-0357)', () => {
       )
 
       expect(await xmppClient.push.checkSupport()).toBe(false)
-      expect(emitSDKSpy).toHaveBeenCalledWith('connection:push-status', { status: 'unsupported' })
+      expect(emitSDKSpy).toHaveBeenCalledWith('connection:push-status', { status: 'unsupported', confirmedUnsupported: true })
     })
 
     it('reports a failed disco query as unsupported', async () => {

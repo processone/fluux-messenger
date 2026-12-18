@@ -118,6 +118,8 @@ export interface ConnectionEvents {
   /** Push through an app server (XEP-0357) status changed */
   'connection:push-status': {
     status: PushStatus
+    /** A current disco result lacked XEP-0357, rather than discovery failing. */
+    confirmedUnsupported?: true
   }
 }
 
