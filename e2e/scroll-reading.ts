@@ -2082,18 +2082,26 @@ test.describe('Sliding window (load-older past the cap)', () => {
     await scroller.hover()
 
     const pulls: (Awaited<ReturnType<typeof readWindow>> & { approachTop: number; restoredTop: number; visibleId: string })[] = []
+    const approachOffset = 64
     let previousFirstAt = start.firstAt!
     for (let pull = 1; pull <= 5; pull += 1) {
       // WebKitGTK can spend the wheel budget crossing the resident window. Only crossing the
       // top boundary belongs to this regression; position the viewport short of it without paging.
-      await setScrollTop(page, 64)
+      await setScrollTop(page, approachOffset)
       await settle(page)
       const { scrollTop: approachTop, resident: before } = await readViewport()
       expect(approachTop, `pull ${pull} must start above zero`).toBeGreaterThan(0)
+      expect(approachTop, `pull ${pull} must start near the top`).toBeLessThanOrEqual(approachOffset * 2)
       expect(before.firstAt, `setup moved the resident window before pull ${pull}`).toBe(previousFirstAt)
+      let firstRead = true
       await wheelUntil(
         page, -1200,
         async () => {
+          // Start from the verified setup sample: a delayed page cannot substitute for wheel input.
+          if (firstRead) {
+            firstRead = false
+            return approachTop
+          }
           const remaining = async () => {
             const { scrollTop, resident } = await readViewport()
             // A fast prepend can restore off the top before the helper samples the boundary.
@@ -2120,6 +2128,7 @@ test.describe('Sliding window (load-older past the cap)', () => {
       await settle(page)
       const { resident: after, scrollTop: restoredTop, visibleId } = await readViewport(true)
       const where = `after pull ${pull}: ${JSON.stringify(after)}`
+      expect(restoredTop, `anchor did not stay off the top on pull ${pull}`).toBeGreaterThan(0)
       expect(after.firstAt!, `the window did not stay older, ${where}`).toBeLessThan(previousFirstAt)
       expect(after.atLiveEdge, `the window went back to the newest messages, ${where}`).toBe(false)
       expect(after.lastId, `the window went back to the newest messages, ${where}`).not.toBe(start.lastId)
