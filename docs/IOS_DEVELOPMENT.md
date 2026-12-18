@@ -429,7 +429,7 @@ file exists, the app reports the store as unreadable too.
 - **Swift runtime link errors with Xcode 27:** verify `llvm-tools` and that the
   Cargo lockfile resolves `swift-rs` 1.0.9 or later; rebuild the iOS target after updates.
 - **TLS failure:** check the certificate chain and XMPP domain, not only the
-  TCP endpoint name. For a pinned account, check the exact leaf fingerprint; otherwise the proxy uses Apple's system trust policy.
+  TCP endpoint name. For a pinned account, check the leaf SPKI fingerprint (the exact leaf only for a legacy pin); otherwise the proxy uses Apple's system trust policy.
 
 Check launch, login, message send/receive and reconnection on the target device.
 Exercise both WebSocket and native TCP/TLS proxy connections. Simulator success

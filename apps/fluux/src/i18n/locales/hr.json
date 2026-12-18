@@ -24,16 +24,19 @@
     },
     "login": {
         "certificate": {
+            "keyChangedTitle": "Ključ poslužitelja promijenjen je",
+            "trustedKey": "Pouzdani ključ poslužitelja",
+            "forgetKey": "Zaboravi ključ poslužitelja",
             "mobileIntro": "Usporedite SHA-256 otisak s otiskom koji dobijete od administratora poslužitelja pouzdanim kanalom. Nemojte kopirati ovdje prikazani otisak.",
             "review": "Pregledaj certifikat",
-            "intro": "Fluux nije mogao provjeriti tko je izdao ovaj certifikat. Ako vam je administrator poslužitelja dao njegov SHA-256 otisak, možete ga provjeriti u nastavku. Lozinka se šalje tek nakon što certifikatu date povjerenje i veza se provjeri.",
+            "intro": "Usporedite otisak ključa s onim koji ste dobili od administratora poslužitelja.",
             "account": "Račun",
             "domain": "Poslužitelj",
             "address": "Adresa",
             "validity": "Vrijedi od {{from}} do {{to}}",
-            "fingerprint": "SHA-256 otisak",
+            "fingerprint": "Otisak ključa poslužitelja (SHA-256)",
             "paste": "Otisak od administratora poslužitelja (neobavezno)",
-            "risk": "Ako ovo ostavite prazno, vjerujete prikazanom certifikatu bez provjere. Svatko tko može presresti ovu vezu mogao bi predstaviti drukčiji certifikat.",
+            "risk": "Ako ne usporedite otisak, netko tko presretne vezu može ponuditi drugi ključ.",
             "mismatch": "Otisak se ne podudara.",
             "trust": "Vjeruj i pokušaj ponovno",
             "cancel": "Odustani",
@@ -41,7 +44,7 @@
             "trusted": "Certifikat kojem ste vjerovali",
             "sent": "Certifikat koji je poslao poslužitelj",
             "forget": "Zaboravi certifikat",
-            "forgotten": "Certifikat je zaboravljen. Sljedeća prijava koristit će uobičajene provjere certifikata.",
+            "forgotten": "Sljedeća prijava koristit će uobičajene provjere certifikata.",
             "notReviewable": "Ovaj certifikat je istekao ili je izdan za drugo ime, pa mu se ne može vjerovati.",
             "failed": "Ovaj korak nije bilo moguće dovršiti: {{error}}"
         },
@@ -82,7 +85,7 @@
                 "nameMismatch": "Certifikat poslužitelja izdan je za drugi naziv hosta. Provjerite adresu poslužitelja ispod ili kontaktirajte administratora poslužitelja.",
                 "untrusted": "Certifikat poslužitelja je samopotpisan ili izdan od nepoznatog tijela, pa mu se ne može vjerovati. Provjerite adresu poslužitelja ili kontaktirajte administratora poslužitelja.",
                 "generic": "Nije moguće provjeriti sigurnosni certifikat poslužitelja. Provjerite adresu poslužitelja ispod ili kontaktirajte administratora poslužitelja.",
-                "changed": "Poslužitelj je poslao drugačiji certifikat od onoga kojem ste vjerovali za ovaj račun, pa je prijava zaustavljena. Provjerite s administratorom poslužitelja prije nego što povjerujete novome."
+                "changed": "Nije moguće provjeriti sigurnosni certifikat poslužitelja. Provjerite adresu poslužitelja ispod ili kontaktirajte administratora poslužitelja."
             }
         },
         "advancedMode": "Napredni način"
@@ -1466,6 +1469,7 @@
         "copyVersionInfo": "Kopiraj informacije o verziji"
     },
     "profile": {
+        "trustedServerKeyDescription": "{{domain}} · SHA-256: {{fingerprint}}",
         "trustedCertificate": "Pouzdani certifikat",
         "trustedCertificateDescription": "Vjerovali ste ovom certifikatu poslužitelja za {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Autentifikacija",
@@ -1519,7 +1523,7 @@
             "suite": "Skup šifri",
             "group": "Grupa za razmjenu ključeva",
             "identity": "Identitet poslužitelja",
-            "identity_pinned": "Certifikat kojem ste vjerovali",
+            "identity_pinned": "Pouzdani ključ poslužitelja",
             "identity_verified": "Potvrđen",
             "identity_bypassed": "Zaobiđena",
             "identity_unknown": "Nije dostupno",
@@ -2191,8 +2195,8 @@
         "minimumTitle": "O minimalnim razinama",
         "rule": "Ako postavite minimum, Fluux blokira prijavu kada ga veza ne zadovoljava.",
         "scope": "Ove razine opisuju TLS između Fluuxa i vašeg poslužitelja, a ne šifriranje poruka s kraja na kraj ili veze između poslužitelja.",
-        "requirements": "Razine 1–3 zahtijevaju potvrđen identitet poslužitelja, odobren skup šifri i odobrenu metodu razmjene ključeva. U aplikaciji za računalo računa se i certifikat kojem ste vjerovali za taj račun, čak i ako niste usporedili njegov otisak.",
-        "requirementsMobile": "Razine 1–3 zahtijevaju potvrđen identitet poslužitelja, odobren skup šifri i odobrenu metodu razmjene ključeva. Certifikat kojem vjerujete za ovaj račun potvrđuje identitet poslužitelja, čak i ako niste usporedili njegov otisak. Veza i dalje mora zadovoljiti zahtjeve šifriranja te razine.",
+        "requirements": "Razine 1–3 zahtijevaju potvrđen identitet poslužitelja, odobren skup šifri i odobrenu metodu razmjene ključeva. Pouzdani ključ za ovaj račun može potvrditi identitet poslužitelja.",
+        "requirementsMobile": "Razine 1–3 zahtijevaju potvrđen identitet poslužitelja, odobren skup šifri i odobrenu metodu razmjene ključeva. Pouzdani ključ za ovaj račun može potvrditi identitet poslužitelja. Veza i dalje mora zadovoljiti zahtjeve šifriranja te razine.",
         "level": "Razina {{level}}",
         "level1": "TLS 1.2 s klasičnom razmjenom ključeva.",
         "level2": "TLS 1.3 s klasičnom razmjenom ključeva.",

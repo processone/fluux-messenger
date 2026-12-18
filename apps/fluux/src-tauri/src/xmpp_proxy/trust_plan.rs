@@ -1,6 +1,7 @@
 mod native {
     use super::super::pinned::{
-        fingerprint, CapturingVerifier, PinnedVerifier, Presented, PresentedSlot,
+        fingerprint, spki_fingerprint, CapturingVerifier, Pin, PinnedVerifier, Presented,
+        PresentedSlot,
     };
     use super::super::trusted::{self, Refusal, ReviewKind, Route, TrustedCertificate};
     use super::super::ConnectionMode;
@@ -8,7 +9,7 @@ mod native {
     use std::sync::{Arc, Mutex};
     use tracing::warn;
 
-    /// What a proxy connection knows about whose certificate it may trust.
+    /// What a proxy connection knows about whose server pin it may use.
     #[derive(Clone)]
     pub(in crate::xmpp_proxy) struct Trust {
         pub account: Option<String>,
@@ -42,7 +43,6 @@ mod native {
                 app: None,
             }
         }
-        #[cfg(any(target_os = "ios", target_os = "android"))]
         pub(in crate::xmpp_proxy) fn requires_service_identity(&self) -> Result<bool, String> {
             match self.account.as_deref() {
                 Some(account) => Ok(self.enrollment.is_some() || trusted::get(account)?.is_some()),
@@ -61,10 +61,10 @@ mod native {
         Disabled,
         /// Normal checks; an unknown issuer with a good name and dates is remembered for review.
         Normal,
-        /// The account's saved certificate is the only one accepted.
+        /// The account's saved key or unmigrated leaf is the only one accepted.
         Pinned(TrustedCertificate),
         /// The person approved this exact certificate; a fresh handshake must prove it.
-        Enrolling(String),
+        Enrolling(trusted::Approval),
     }
 
     pub(in crate::xmpp_proxy) struct TrustPlan {
@@ -112,33 +112,23 @@ mod native {
             plan.host = host.to_owned();
             plan.port = port;
             plan.route = route;
-            #[cfg(not(any(target_os = "ios", target_os = "android")))]
-            let desktop_approval =
-                trusted::consume_approval(account, &trust.window, domain, host, port, route);
-            #[cfg(not(any(target_os = "ios", target_os = "android")))]
-            let enrollment = trust.enrollment.as_ref().or(desktop_approval.as_ref());
-            #[cfg(any(target_os = "ios", target_os = "android"))]
-            let enrollment = trust.enrollment.as_ref();
-            plan.kind = if let Some(approval) = enrollment {
+            plan.kind = if let Some(approval) = &trust.enrollment {
                 if !approval.current() || !approval.names_endpoint(domain, host, port, route) {
                     return Err(
                         "The endpoint does not match a current approved certificate review"
                             .to_owned(),
                     );
                 }
-                Kind::Enrolling(approval.fingerprint.clone())
+                Kind::Enrolling(approval.clone())
             } else {
                 match trusted::get(account)? {
                     Some(saved) if trusted::same_domain(&saved.domain, domain) => {
                         Kind::Pinned(saved)
                     }
-                    #[cfg(any(target_os = "ios", target_os = "android"))]
                     Some(_) => {
-                        return Err(
-                            "The trusted certificate belongs to a different XMPP domain".into()
-                        )
+                        return Err("The server pin belongs to a different XMPP domain".into())
                     }
-                    _ => Kind::Normal,
+                    None => Kind::Normal,
                 }
             };
             Ok(plan)
@@ -155,7 +145,7 @@ mod native {
         ) -> Option<Arc<dyn ServerCertVerifier>> {
             let pin = match &self.kind {
                 Kind::Pinned(saved) => saved.fingerprint.clone(),
-                Kind::Enrolling(fingerprint) => fingerprint.clone(),
+                Kind::Enrolling(approval) => Pin::Leaf(approval.leaf_fingerprint.clone()),
                 _ => return None,
             };
             Some(Arc::new(PinnedVerifier::new(
@@ -170,7 +160,6 @@ mod native {
             &self,
             inner: Arc<dyn ServerCertVerifier>,
         ) -> Option<Arc<dyn ServerCertVerifier>> {
-            #[cfg(any(target_os = "ios", target_os = "android"))]
             if !self
                 .trust
                 .account
@@ -198,11 +187,16 @@ mod native {
             let Some(presented) = presented else {
                 return false;
             };
-            let (kind, saved_fingerprint) = match &self.kind {
-                Kind::Normal => (ReviewKind::UnknownIssuer, None),
-                Kind::Pinned(saved) => (ReviewKind::Changed, Some(saved.fingerprint.clone())),
-                Kind::Enrolling(_) => (ReviewKind::UnknownIssuer, None),
+            let saved = match &self.kind {
+                Kind::Normal => None,
+                Kind::Pinned(saved) => Some(saved.clone()),
+                Kind::Enrolling(approval) => approval.saved.clone(),
                 Kind::Disabled => return false,
+            };
+            let kind = match saved.as_ref().map(|record| &record.fingerprint) {
+                Some(Pin::Spki(_)) => ReviewKind::KeyChanged,
+                Some(Pin::Leaf(_)) => ReviewKind::Changed,
+                None => ReviewKind::UnknownIssuer,
             };
             let missing_issuer = matches!(self.kind, Kind::Normal);
             let validity = presented.validity;
@@ -217,7 +211,8 @@ mod native {
                     port: self.port,
                     route: self.route,
                     fingerprint: presented.fingerprint,
-                    saved_fingerprint,
+                    leaf_fingerprint: presented.leaf_fingerprint,
+                    saved,
                     not_before: validity.map_or(0, |v| v.not_before),
                     not_after: validity.map_or(0, |v| v.not_after),
                     reviewable: validity.is_some(),
@@ -226,43 +221,67 @@ mod native {
             missing_issuer
         }
 
-        /// Saves the certificate only after a fresh handshake succeeded and the floor was met.
+        /// Enrollment and legacy promotion may write only after a fresh handshake meets the floor.
         pub(in crate::xmpp_proxy) async fn succeeded(
             &self,
             leaf: Option<&rustls::pki_types::CertificateDer<'_>>,
         ) -> Result<(), String> {
-            let (Kind::Enrolling(approved), Some(account)) =
-                (&self.kind, self.trust.account.as_deref())
-            else {
+            let Some(account) = self.trust.account.as_deref() else {
                 return Ok(());
             };
-            if self
-                .trust
-                .enrollment
-                .as_ref()
-                .is_some_and(|approval| !approval.current())
-            {
-                return Err("Certificate approval expired during the TLS handshake".into());
-            }
+            let (expected, approval, exact_leaf) = match &self.kind {
+                Kind::Enrolling(approval) => (
+                    approval.saved.as_ref(),
+                    Some(approval),
+                    approval.leaf_fingerprint.as_str(),
+                ),
+                Kind::Pinned(saved) => match &saved.fingerprint {
+                    Pin::Leaf(digest) => (Some(saved), None, digest.as_str()),
+                    Pin::Spki(_) => {
+                        if trusted::get(account)?.as_ref() != Some(saved) {
+                            return Err("The server trust record changed during sign-in".into());
+                        }
+                        return Ok(());
+                    }
+                },
+                Kind::Normal => {
+                    if trusted::get(account)?.is_some() {
+                        return Err("The server trust record changed during sign-in".into());
+                    }
+                    return Ok(());
+                }
+                Kind::Disabled => return Ok(()),
+            };
             let leaf = leaf.ok_or("The server presented no certificate")?;
-            // The verifier already proved this; the record must hold the very certificate it saw.
-            if &fingerprint(leaf) != approved {
-                return Err("The certificate changed before it could be saved".to_owned());
+            if fingerprint(leaf) != exact_leaf {
+                return Err("The exact leaf changed before the server pin could be saved".into());
             }
+            let spki = spki_fingerprint(leaf).map_err(|error| error.to_string())?;
+            if approval.is_some_and(|approved| approved.fingerprint != spki || !approved.current())
+            {
+                return Err("The server key approval is no longer current; review it again".into());
+            }
+            #[cfg(target_os = "ios")]
+            let existing = || {
+                if trusted::get(account)?.as_ref() != expected {
+                    return Err("The server trust record changed during sign-in".into());
+                }
+                Ok(())
+            };
             let certificate = TrustedCertificate {
                 domain: self.domain.clone(),
-                fingerprint: approved.clone(),
+                fingerprint: Pin::Spki(spki),
                 host: self.host.clone(),
                 port: self.port,
                 route: self.route,
                 saved_at: trusted::now_secs(),
             };
             let save = || {
-                #[cfg(any(target_os = "ios", target_os = "android"))]
-                if let Some(approval) = self.trust.enrollment.as_ref() {
-                    return trusted::finish_approval(account, approval, || trusted::save(account, &certificate));
+                let replace = || trusted::replace(account, expected, certificate);
+                match approval {
+                    Some(approval) => trusted::finish_approval(account, approval, replace),
+                    None => replace(),
                 }
-                trusted::save(account, &certificate)
             };
             #[cfg(target_os = "ios")]
             let result = crate::ios_notification_previews::change_certificate(
@@ -271,12 +290,13 @@ mod native {
                     .as_ref()
                     .ok_or("Notification preview state unavailable")?,
                 account,
+                existing,
                 save,
             )
             .await;
             #[cfg(not(target_os = "ios"))]
             let result = save();
-            result.inspect_err(|error| warn!(error, "Could not save the trusted certificate"))
+            result.inspect_err(|error| warn!(error, "Could not save the trusted server key"))
         }
     }
 }

@@ -19,7 +19,6 @@ pub(crate) async fn start_xmpp_proxy(
     certificate_approval: Option<String>,
 ) -> Result<xmpp_proxy::ProxyStartResult, String> {
     super::trusted::ensure_open(&app);
-    #[cfg(any(target_os = "ios", target_os = "android"))]
     let approval = certificate_approval
         .as_deref()
         .map(|challenge| {
@@ -29,13 +28,6 @@ pub(crate) async fn start_xmpp_proxy(
             super::trusted::claim_approval(jid, window.label(), challenge)
         })
         .transpose()?;
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    let approval = {
-        if certificate_approval.is_some() {
-            return Err("Unexpected phone certificate approval".into());
-        }
-        None
-    };
     tokio::time::timeout(
         START_XMPP_PROXY_COMMAND_TIMEOUT,
         xmpp_proxy::start_proxy(
@@ -101,6 +93,7 @@ pub(crate) struct CertificateReview {
     route: super::trusted::Route,
     fingerprint: String,
     saved_fingerprint: Option<String>,
+    presented_leaf_fingerprint: String,
     not_before: i64,
     not_after: i64,
     reviewable: bool,
@@ -111,6 +104,7 @@ pub(crate) struct CertificateReview {
 pub(crate) struct TrustedCertificateInfo {
     domain: String,
     fingerprint: String,
+    pin_kind: &'static str,
     host: String,
     port: u16,
     route: super::trusted::Route,
@@ -127,7 +121,8 @@ pub(crate) fn get_trusted_certificate(
     Ok(
         super::trusted::get(&account)?.map(|saved| TrustedCertificateInfo {
             domain: saved.domain,
-            fingerprint: saved.fingerprint,
+            fingerprint: saved.fingerprint.digest().to_owned(),
+            pin_kind: saved.fingerprint.kind(),
             host: saved.host,
             port: saved.port,
             route: saved.route,
@@ -162,7 +157,8 @@ pub(crate) fn get_certificate_review(
         port: refusal.port,
         route: refusal.route,
         fingerprint: refusal.fingerprint,
-        saved_fingerprint: refusal.saved_fingerprint,
+        saved_fingerprint: refusal.saved.map(|record| record.fingerprint.digest().to_owned()),
+        presented_leaf_fingerprint: refusal.leaf_fingerprint,
         not_before: refusal.not_before,
         not_after: refusal.not_after,
         reviewable: refusal.reviewable,
@@ -198,7 +194,7 @@ pub(crate) async fn forget_trusted_certificate(
     super::trusted::withdraw_all(&account);
     let forget = || super::trusted::forget(&account);
     #[cfg(target_os = "ios")]
-    return crate::ios_notification_previews::change_certificate(&app, &account, forget).await;
+    return crate::ios_notification_previews::change_certificate(&app, &account, || Ok(()), forget).await;
     #[cfg(not(target_os = "ios"))]
     forget()
 }

@@ -24,16 +24,19 @@
     },
     "login": {
         "certificate": {
+            "keyChangedTitle": "Klíč serveru se změnil",
+            "trustedKey": "Důvěryhodný klíč serveru",
+            "forgetKey": "Zapomenout klíč serveru",
             "mobileIntro": "Porovnejte otisk SHA-256 s otiskem získaným od správce serveru důvěryhodným kanálem. Nekopírujte otisk zobrazený zde.",
             "review": "Zkontrolovat certifikát",
-            "intro": "Fluux nemohl ověřit, kdo tento certifikát vydal. Pokud vám správce serveru dal jeho otisk SHA-256, můžete ho zkontrolovat níže. Heslo se odešle až poté, co certifikátu zvěříte důvěru a spojení bude ověřeno.",
+            "intro": "Porovnejte otisk klíče serveru s otiskem od správce serveru.",
             "account": "Účet",
             "domain": "Server",
             "address": "Adresa",
             "validity": "Platný od {{from}} do {{to}}",
-            "fingerprint": "Otisk SHA-256",
+            "fingerprint": "Otisk klíče serveru (SHA-256)",
             "paste": "Otisk od správce serveru (volitelné)",
-            "risk": "Pokud pole necháte prázdné, důvěřujete zobrazenému certifikátu bez ověření. Kdokoli, kdo toto spojení dokáže zachytit, by mohl předložit jiný certifikát.",
+            "risk": "Pokud otisk neporovnáte, někdo, kdo zachytí spojení, může nabídnout jiný klíč.",
             "mismatch": "Otisk nesouhlasí.",
             "trust": "Důvěřovat a zkusit znovu",
             "cancel": "Zrušit",
@@ -41,7 +44,7 @@
             "trusted": "Certifikát, kterému jste důvěřovali",
             "sent": "Certifikát, který poslal server",
             "forget": "Zapomenout certifikát",
-            "forgotten": "Certifikát byl zapomenut. Další přihlášení použije obvyklé kontroly certifikátů.",
+            "forgotten": "Další přihlášení použije obvyklé kontroly certifikátů.",
             "notReviewable": "Platnost tohoto certifikátu vypršela nebo byl vydán pro jiné jméno, proto mu nelze důvěřovat.",
             "failed": "Tento krok se nepodařilo dokončit: {{error}}"
         },
@@ -82,7 +85,7 @@
                 "nameMismatch": "Certifikát serveru byl vydán pro jiný název hostitele. Zkontrolujte adresu serveru níže nebo kontaktujte správce serveru.",
                 "untrusted": "Certifikát serveru je podepsán sám sebou nebo vydán neznámou autoritou, takže mu nelze důvěřovat. Zkontrolujte adresu serveru nebo kontaktujte správce serveru.",
                 "generic": "Bezpečnostní certifikát serveru nelze ověřit. Zkontrolujte adresu serveru níže nebo kontaktujte správce serveru.",
-                "changed": "Server poslal jiný certifikát, než kterému jste pro tento účet důvěřovali, proto bylo přihlášení zastaveno. Než novému certifikátu uvěříte, poraďte se se správcem serveru."
+                "changed": "Bezpečnostní certifikát serveru nelze ověřit. Zkontrolujte adresu serveru níže nebo kontaktujte správce serveru."
             }
         },
         "advancedMode": "Pokročilý režim"
@@ -1470,6 +1473,7 @@
         "copyVersionInfo": "Zkopírovat informace o verzi"
     },
     "profile": {
+        "trustedServerKeyDescription": "{{domain}} · SHA-256: {{fingerprint}}",
         "trustedCertificate": "Důvěryhodný certifikát",
         "trustedCertificateDescription": "Tomuto certifikátu serveru pro {{domain}} jste důvěřovali. SHA-256: {{fingerprint}}",
         "authentication": "Ověření",
@@ -1523,7 +1527,7 @@
             "suite": "Šifrovací sada",
             "group": "Skupina výměny klíčů",
             "identity": "Identita serveru",
-            "identity_pinned": "Certifikát, kterému jste důvěřovali",
+            "identity_pinned": "Důvěryhodný klíč serveru",
             "identity_verified": "Ověřena",
             "identity_bypassed": "Obejito",
             "identity_unknown": "Není k dispozici",
@@ -2197,8 +2201,8 @@
         "minimumTitle": "O minimálních úrovních",
         "rule": "Pokud nastavíte minimum, Fluux zablokuje přihlášení, když jej spojení nesplňuje.",
         "scope": "Tyto úrovně popisují TLS mezi Fluux a vaším serverem, nikoli koncové šifrování zpráv nebo spojení mezi servery.",
-        "requirements": "Úrovně 1–3 vyžadují ověřenou identitu serveru, schválenou šifrovací sadu a schválenou metodu výměny klíčů. V aplikaci pro počítač se počítá i certifikát, kterému jste pro tento účet důvěřovali, i když jste jeho otisk neporovnali.",
-        "requirementsMobile": "Úrovně 1–3 vyžadují ověřenou identitu serveru, schválenou šifrovací sadu a schválenou metodu výměny klíčů. Certifikát, kterému pro tento účet důvěřujete, potvrzuje identitu serveru, i když jste jeho otisk neporovnali. Připojení stále musí splňovat požadavky dané úrovně na šifrování.",
+        "requirements": "Úrovně 1–3 vyžadují ověřenou identitu serveru, schválenou šifrovací sadu a schválenou metodu výměny klíčů. Důvěryhodný klíč pro tento účet může ověřit identitu serveru.",
+        "requirementsMobile": "Úrovně 1–3 vyžadují ověřenou identitu serveru, schválenou šifrovací sadu a schválenou metodu výměny klíčů. Důvěryhodný klíč pro tento účet může ověřit identitu serveru. Připojení stále musí splňovat požadavky dané úrovně na šifrování.",
         "level": "Úroveň {{level}}",
         "level1": "TLS 1.2 s klasickou výměnou klíčů.",
         "level2": "TLS 1.3 s klasickou výměnou klíčů.",

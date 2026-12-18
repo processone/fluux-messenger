@@ -200,7 +200,7 @@ fn stream_error_condition_from_error(message: &str) -> Option<String> {
 fn classify_tls_error(error_detail: &str) -> &'static str {
     let lower = error_detail.to_lowercase();
     if lower.contains("certificate") || lower.contains("cert ") {
-        // The server sent another certificate than the one the account trusts.
+        // Stable transport class for both legacy leaf and server key mismatches.
         if lower.contains("certificate changed") {
             "certificate-changed"
         } else if lower.contains("expired") {
@@ -439,7 +439,7 @@ async fn upgrade_to_tls(
         })?;
     // No XMPP frame, including a buffered resume request, can cross this gate.
     minimum::enforce(stream.get_ref().1, minimum, plan.pinned())?;
-    // The certificate is saved only now: a fresh handshake succeeded and the floor was met.
+    // Enrollment and migration write only after a fresh handshake succeeds and meets the floor.
     plan.succeeded(
         stream
             .get_ref()
@@ -958,6 +958,14 @@ async fn try_connect_endpoint(
     minimum: Minimum,
     trust: &Trust,
 ) -> Result<(tokio_rustls::client::TlsStream<TcpStream>, bool), String> {
+    // A one-use retry must skip other endpoints before opening a socket.
+    let plan = TrustPlan::for_endpoint(
+        trust,
+        endpoint.tls_name(),
+        &endpoint.host,
+        endpoint.port,
+        endpoint.mode,
+    )?;
     let tcp_stream = happy_eyeballs::connect_tcp(
         &endpoint.host,
         endpoint.port,
@@ -966,14 +974,6 @@ async fn try_connect_endpoint(
     )
     .await?;
 
-    // Decided per endpoint: an approval is consumed only by the endpoint it names.
-    let plan = TrustPlan::for_endpoint(
-        trust,
-        endpoint.tls_name(),
-        &endpoint.host,
-        endpoint.port,
-        endpoint.mode,
-    )?;
     match endpoint.mode {
         ConnectionMode::Tcp => {
             info!(host = %endpoint.host, port = endpoint.port, "Connected (TCP), performing STARTTLS");
@@ -1065,6 +1065,10 @@ where
                 return Ok(stream);
             }
             Ok(Err(e)) => {
+                // A rejected pin is an identity decision, not a discovery failure.
+                if transport_error_class_from_error(&e).as_deref() == Some("certificate-changed") {
+                    return Err(e);
+                }
                 if attempt < endpoint_count {
                     warn!(
                         attempt, total = endpoint_count,
@@ -1151,9 +1155,7 @@ async fn connect_upstream_tls(
             .map_err(|e| format!("Failed to resolve XMPP server: {}", e))?,
     };
 
-    let bind_identity = minimum != Minimum::None;
-    #[cfg(any(target_os = "ios", target_os = "android"))]
-    let bind_identity = bind_identity || trust.requires_service_identity()?;
+    let bind_identity = minimum != Minimum::None || trust.requires_service_identity()?;
     if bind_identity {
         minimum::bind_service_identity(&mut endpoints, client_domain, explicit_identity)?;
     }
@@ -1708,7 +1710,6 @@ pub(crate) async fn start_proxy(
         return Err("Page connection is retiring for startup recovery".to_owned());
     }
 
-    #[cfg(any(target_os = "ios", target_os = "android"))]
     if enrollment.is_none() {
         if let Some(account) = account.as_deref() {
             trusted::withdraw_all(account);

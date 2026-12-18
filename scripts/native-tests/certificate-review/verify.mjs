@@ -18,7 +18,7 @@ const result = JSON.parse(readFileSync(resultFile, 'utf8'))
 assert.equal(result.result, 'pass')
 
 const report = {}
-for (const name of ['self', 'private', 'changed']) {
+for (const name of ['self', 'private', 'changed', 'renewed']) {
   report[name] = checkProsodyLog(readFileSync(join(evidence, `prosody-${name}.log`), 'utf8'), result.signedIn[name] ?? 0, name)
 }
 

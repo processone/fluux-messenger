@@ -24,16 +24,19 @@
     },
     "login": {
         "certificate": {
+            "keyChangedTitle": "Serveri võti on muutunud",
+            "trustedKey": "Usaldatud serverivõti",
+            "forgetKey": "Unusta serverivõti",
             "mobileIntro": "Võrdle SHA-256 sõrmejälge sellega, mille said serveri administraatorilt usaldusväärse kanali kaudu. Ära kopeeri siin kuvatud sõrmejälge.",
             "review": "Vaata sertifikaat üle",
-            "intro": "Fluux ei suutnud kontrollida, kes selle sertifikaadi välja andis. Kui serveri administraator andis sulle selle SHA-256 sõrmejälje, saad seda allpool kontrollida. Parool saadetakse alles pärast seda, kui oled sertifikaati usaldanud ja ühendus on kontrollitud.",
+            "intro": "Võrdle serverivõtme sõrmejälge serveri administraatorilt saadud sõrmejäljega.",
             "account": "Konto",
             "domain": "Server",
             "address": "Aadress",
             "validity": "Kehtib alates {{from}} kuni {{to}}",
-            "fingerprint": "SHA-256 sõrmejälg",
+            "fingerprint": "Serverivõtme sõrmejälg (SHA-256)",
             "paste": "Sõrmejälg serveri administraatorilt (valikuline)",
-            "risk": "Kui jätad välja tühjaks, usaldad kuvatud sertifikaati seda kontrollimata. Igaüks, kes suudab selle ühenduse vahele võtta, võiks esitada hoopis teise sertifikaadi.",
+            "risk": "Kui sa sõrmejälge ei võrdle, võib ühenduse pealtkuulaja esitada teise võtme.",
             "mismatch": "Sõrmejälg ei ühti.",
             "trust": "Usalda ja proovi uuesti",
             "cancel": "Tühista",
@@ -41,7 +44,7 @@
             "trusted": "Sertifikaat, mida usaldasid",
             "sent": "Sertifikaat, mille server saatis",
             "forget": "Unusta sertifikaat",
-            "forgotten": "Sertifikaat unustati. Järgmine sisselogimine kasutab tavalisi sertifikaadikontrolle.",
+            "forgotten": "Järgmine sisselogimine kasutab tavalisi sertifikaadikontrolle.",
             "notReviewable": "See sertifikaat on aegunud või välja antud teisele nimele, seega ei saa seda usaldada.",
             "failed": "Seda sammu ei õnnestunud lõpule viia: {{error}}"
         },
@@ -82,7 +85,7 @@
                 "nameMismatch": "Serveri sertifikaat on väljastatud teisele hosti nimele. Kontrolli allpool olevat serveri aadressi või võta ühendust serveri administraatoriga.",
                 "untrusted": "Serveri sertifikaat on iseallkirjastatud või väljastatud tundmatu asutuse poolt, seega ei saa seda usaldada. Kontrolli serveri aadressi või võta ühendust serveri administraatoriga.",
                 "generic": "Serveri turvasertifikaati ei õnnestunud kontrollida. Kontrolli allpool olevat serveri aadressi või võta ühendust serveri administraatoriga.",
-                "changed": "Server saatis teistsuguse sertifikaadi kui see, mida selle konto jaoks usaldasid, seega sisselogimine peatati. Pea enne uue usaldamist nõu serveri administraatoriga."
+                "changed": "Serveri turvasertifikaati ei õnnestunud kontrollida. Kontrolli allpool olevat serveri aadressi või võta ühendust serveri administraatoriga."
             }
         },
         "advancedMode": "Täpsem režiim"
@@ -1466,6 +1469,7 @@
         "copyVersionInfo": "Kopeeri versiooni teave"
     },
     "profile": {
+        "trustedServerKeyDescription": "{{domain}} · SHA-256: {{fingerprint}}",
         "trustedCertificate": "Usaldatud sertifikaat",
         "trustedCertificateDescription": "Usaldasid seda serveri sertifikaati domeenile {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Autentimine",
@@ -1519,7 +1523,7 @@
             "suite": "Šifrikomplekt",
             "group": "Võtmevahetusrühm",
             "identity": "Serveri identiteet",
-            "identity_pinned": "Sertifikaat, mida usaldasid",
+            "identity_pinned": "Usaldatud serverivõti",
             "identity_verified": "Kontrollitud",
             "identity_bypassed": "Vahele jäetud",
             "identity_unknown": "Pole saadaval",
@@ -2189,8 +2193,8 @@
         "minimumTitle": "Miinimumtasemetest",
         "rule": "Kui määrad miinimumi, blokeerib Fluux sisselogimise, kui ühendus seda ei täida.",
         "scope": "Need tasemed kirjeldavad TLS-i Fluuxi ja sinu serveri vahel, mitte sõnumite läbivat krüptimist ega serveritevahelisi ühendusi.",
-        "requirements": "Tasemed 1–3 nõuavad kinnitatud serveri identiteeti, heakskiidetud šifrikomplekti ja heakskiidetud võtmevahetusmeetodit. Arvutirakenduses läheb arvesse ka sertifikaat, mida selle konto jaoks usaldasid, isegi kui sa selle sõrmejälge ei võrrelnud.",
-        "requirementsMobile": "Tasemed 1–3 nõuavad kinnitatud serveri identiteeti, heakskiidetud šifrikomplekti ja heakskiidetud võtmevahetusmeetodit. Selle konto jaoks usaldatud sertifikaat tõendab serveri identiteeti ka siis, kui sa selle sõrmejälge ei võrrelnud. Ühendus peab endiselt täitma taseme krüptimisnõuded.",
+        "requirements": "Tasemed 1–3 nõuavad kinnitatud serveri identiteeti, heakskiidetud šifrikomplekti ja heakskiidetud võtmevahetusmeetodit. Selle konto usaldatud võti võib kinnitada serveri identiteeti.",
+        "requirementsMobile": "Tasemed 1–3 nõuavad kinnitatud serveri identiteeti, heakskiidetud šifrikomplekti ja heakskiidetud võtmevahetusmeetodit. Selle konto usaldatud võti võib kinnitada serveri identiteeti. Ühendus peab endiselt täitma taseme krüptimisnõuded.",
         "level": "Tase {{level}}",
         "level1": "TLS 1.2 klassikalise võtmevahetusega.",
         "level2": "TLS 1.3 klassikalise võtmevahetusega.",

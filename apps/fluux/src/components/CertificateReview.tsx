@@ -17,12 +17,7 @@ interface CertificateReviewProps {
   onCancelApproval?: (challenge: string) => void
 }
 
-/**
- * Review certificate, Certificate changed and Forget certificate, on the refusal panel.
- * Trust is never saved here: Trust and retry approves one native challenge for the certificate
- * shown, and only the fresh handshake that follows saves it. The optional administrator's
- * fingerprint checks the presented certificate independently of the retry mechanism.
- */
+/** The review compares the public key, but approval is usable only by a fresh handshake of the exact reviewed leaf. */
 export function CertificateReview({ account, rawError, onRetry, onCancelApproval }: CertificateReviewProps) {
   const { t, i18n } = useTranslation()
   const [review, setReview] = useState<Review | null>(null)
@@ -33,7 +28,7 @@ export function CertificateReview({ account, rawError, onRetry, onCancelApproval
   const activeChallenge = useRef<string | null>(null)
   const handedOff = useRef<string | null>(null)
   const { nativeXmppProxy: supported, shell } = platform()
-  const mobileRetry = shell === 'mobile'
+  const mobile = shell === 'mobile'
   const warningId = useId()
 
   useEffect(() => {
@@ -65,7 +60,7 @@ export function CertificateReview({ account, rawError, onRetry, onCancelApproval
   const empty = typed.trim() === ''
   const matches = normalizeFingerprint(typed) === review.fingerprint
   const mismatch = !empty && !matches
-  const showRisk = !mobileRetry || empty
+  const showRisk = !mobile || empty
   const fail = (error: unknown) => setMessage(t('login.certificate.failed', { error: String(error) }))
 
   const forget = async () => {
@@ -83,7 +78,7 @@ export function CertificateReview({ account, rawError, onRetry, onCancelApproval
   const cancel = () => {
     setOpen(false)
     setTyped('')
-    if (!mobileRetry || submitted.current !== review.challenge) return
+    if (submitted.current !== review.challenge) return
     activeChallenge.current = null
     setReview(null)
     onCancelApproval?.(review.challenge)
@@ -92,17 +87,16 @@ export function CertificateReview({ account, rawError, onRetry, onCancelApproval
 
   const trust = async () => {
     try {
-      if (mismatch || (mobileRetry && submitted.current === review.challenge)) return
-      if (mobileRetry) submitted.current = review.challenge
+      if (!review.reviewable || mismatch || submitted.current === review.challenge) return
+      submitted.current = review.challenge
       try {
         await trustCertificate(account, review.challenge, empty ? review.fingerprint : typed)
       } catch (error) {
         submitted.current = null
-        if (mobileRetry) void withdrawCertificateReview(account, review.challenge).catch(() => undefined)
+        void withdrawCertificateReview(account, review.challenge).catch(() => undefined)
         throw error
       }
-      if (!mobileRetry) onRetry()
-      else if (activeChallenge.current === review.challenge) {
+      if (activeChallenge.current === review.challenge) {
         handedOff.current = review.challenge
         onRetry(review.challenge)
       } else void withdrawCertificateReview(account, review.challenge).catch(() => undefined)
@@ -111,17 +105,19 @@ export function CertificateReview({ account, rawError, onRetry, onCancelApproval
     }
   }
 
-  const changed = review.kind === 'changed'
+  const legacyMismatch = review.kind === 'changed'
+  const keyMismatch = review.kind === 'key-changed'
+  const changed = legacyMismatch || keyMismatch
   return (
     <div className="mt-2 space-y-2 border-t border-fluux-red/30 pt-2 text-fluux-text" data-testid="certificate-review" data-kind={review.kind}>
       {changed && (
         <>
-          <p className="font-medium">{t('login.certificate.changedTitle')}</p>
+          <p className="font-medium">{t(keyMismatch ? 'login.certificate.keyChangedTitle' : 'login.certificate.changedTitle')}</p>
           <dl className="space-y-1 text-xs">
-            <div><dt className="text-fluux-muted">{t('login.certificate.trusted')}</dt>
+            <div><dt className="text-fluux-muted">{t(keyMismatch ? 'login.certificate.trustedKey' : 'login.certificate.trusted')}</dt>
               <dd className="font-mono" data-testid="certificate-saved-fingerprint"><CertificateFingerprint value={review.savedFingerprint ?? ''} /></dd></div>
-            <div><dt className="text-fluux-muted">{t('login.certificate.sent')}</dt>
-              <dd className="font-mono" data-testid="certificate-sent-fingerprint"><CertificateFingerprint value={review.fingerprint} /></dd></div>
+            <div><dt className="text-fluux-muted">{t(keyMismatch ? 'login.certificate.fingerprint' : 'login.certificate.sent')}</dt>
+              <dd className="font-mono" data-testid="certificate-sent-fingerprint"><CertificateFingerprint value={legacyMismatch ? review.presentedLeafFingerprint : review.fingerprint} /></dd></div>
           </dl>
           {!review.reviewable && <p className="text-xs">{t('login.certificate.notReviewable')}</p>}
         </>
@@ -137,14 +133,14 @@ export function CertificateReview({ account, rawError, onRetry, onCancelApproval
           {changed && (
             <button type="button" data-testid="certificate-forget" onClick={forget}
               className="px-3 py-1.5 rounded-lg border border-fluux-muted/40 text-sm">
-              {t('login.certificate.forget')}
+              {t(keyMismatch ? 'login.certificate.forgetKey' : 'login.certificate.forget')}
             </button>
           )}
         </div>
       )}
       {open && (
         <div className="space-y-2" role="group" aria-label={t('login.certificate.review')}>
-          <p className="text-xs">{t(mobileRetry ? 'login.certificate.mobileIntro' : 'login.certificate.intro')}</p>
+          <p className="text-xs">{t(mobile ? 'login.certificate.mobileIntro' : 'login.certificate.intro')}</p>
           <dl className="space-y-1 text-xs">
             <div><dt className="text-fluux-muted">{t('login.certificate.account')}</dt><dd className="break-all">{review.account}</dd></div>
             <div><dt className="text-fluux-muted">{t('login.certificate.domain')}</dt><dd className="break-all">{review.domain}</dd></div>
@@ -157,15 +153,15 @@ export function CertificateReview({ account, rawError, onRetry, onCancelApproval
           <label className="block text-xs">
             {t('login.certificate.paste')}
             <input type="text" dir="ltr" data-testid="certificate-typed" value={typed} onChange={event => {
-              if (mobileRetry && submitted.current === review.challenge) cancel()
+              if (submitted.current === review.challenge) cancel()
               else setTyped(event.target.value)
             }}
               autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
-              aria-invalid={mismatch} aria-describedby={mobileRetry && showRisk ? warningId : undefined}
+              aria-invalid={mismatch} aria-describedby={mobile && showRisk ? warningId : undefined}
               className="mt-1 w-full rounded-lg border border-fluux-muted/30 bg-fluux-bg px-2 py-1.5 font-mono text-xs" />
           </label>
           {mismatch && <p role="alert" className="text-xs">{t('login.certificate.mismatch')}</p>}
-          {showRisk && <p id={mobileRetry ? warningId : undefined} className="text-xs">{t('login.certificate.risk')}</p>}
+          {showRisk && <p id={mobile ? warningId : undefined} className="text-xs">{t('login.certificate.risk')}</p>}
           <div className="flex flex-wrap gap-2">
             <button type="button" autoFocus data-testid="certificate-cancel" onClick={cancel}
               className="px-3 py-1.5 rounded-lg bg-fluux-brand text-fluux-text-on-accent text-sm">

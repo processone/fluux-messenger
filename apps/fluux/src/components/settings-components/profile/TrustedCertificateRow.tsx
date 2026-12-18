@@ -6,7 +6,7 @@ import { platform } from '@/platform'
 import { CertificateFingerprint } from '@/components/CertificateFingerprint'
 import { forgetTrustedCertificate, getTrustedCertificate, type TrustedCertificate } from '@/utils/certificateTrust'
 
-/** Shows the one certificate this account trusts, with Forget certificate. Desktop only. */
+/** Legacy pins are still certificate fingerprints, not server key fingerprints. */
 export function TrustedCertificateRow() {
   const { t } = useTranslation()
   const { jid } = useConnection()
@@ -32,17 +32,18 @@ export function TrustedCertificateRow() {
     }
   }
   // The translation places the fingerprint; this marker is where its element goes.
-  const [before, after] = t('profile.trustedCertificateDescription', { domain: saved.domain, fingerprint: '\uFFFC' }).split('\uFFFC')
+  const keyPin = saved.pinKind === 'spki-sha256'
+  const [before, after] = t(keyPin ? 'profile.trustedServerKeyDescription' : 'profile.trustedCertificateDescription', { domain: saved.domain, fingerprint: '\uFFFC' }).split('\uFFFC')
   return (
     <SettingsRow
-      label={t('profile.trustedCertificate')}
+      label={t(keyPin ? 'login.certificate.trustedKey' : 'profile.trustedCertificate')}
       description={error || <>{before}<CertificateFingerprint value={saved.fingerprint} />{after}</>}
       // The button drops below the text rather than squeezing a fingerprint into a few characters a line.
       className="flex-wrap [&>div:first-child]:basis-48 [&>div:first-child]:grow [&_p]:break-words"
     >
       <button type="button" data-testid="trusted-certificate-forget" onClick={forget}
         className="px-3 py-1.5 rounded-lg border border-fluux-muted/40 text-sm">
-        {t('login.certificate.forget')}
+        {t(keyPin ? 'login.certificate.forgetKey' : 'login.certificate.forget')}
       </button>
     </SettingsRow>
   )

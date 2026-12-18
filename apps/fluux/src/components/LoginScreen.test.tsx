@@ -185,13 +185,37 @@ describe('LoginScreen', () => {
         useAdvancedModeStore.setState({ advancedMode: false })
     })
 
+    // FLM-1853: desktop renewal approval must not become an ordinary login or discover WSS.
+    it('sends one native desktop approval with Trust and retry', async () => {
+        setTestPlatform('desktop', 'macos')
+        mockUseConnection.mockReturnValue({ status: 'error', error: 'tls-error: certificate-untrusted', connect: mockConnect })
+        const fingerprint = '17596809a6250e4953dd25deaea73b75714fc09c7fa1e17b3602c61030f2eeb9'
+        reviewNative.getCertificateReview.mockResolvedValue({
+            challenge: 'fixture-review', kind: 'unknown-issuer', account: 'alex@xmpp.fixture.test',
+            domain: 'xmpp.fixture.test', host: 'xmpp.fixture.test', port: 5223, route: 'direct-tls',
+            fingerprint, notBefore: 1_577_836_800, notAfter: 4_733_510_400, reviewable: true,
+        })
+        reviewNative.trustCertificate.mockResolvedValue(undefined)
+        reviewNative.withdrawCertificateReview.mockResolvedValue(undefined)
+        render(<LoginScreen claimConnection={async () => true} />)
+        fireEvent.change(screen.getByLabelText('login.jidLabel'), { target: { value: 'alex@xmpp.fixture.test' } })
+        fireEvent.change(screen.getByLabelText('login.passwordLabel'), { target: { value: 'fixture-password' } })
+        fireEvent.click(await screen.findByText('login.certificate.review'))
+        const approve = screen.getByText('login.certificate.trust')
+        fireEvent.click(approve)
+        fireEvent.click(approve)
+        await waitFor(() => expect(mockConnect).toHaveBeenCalledTimes(1))
+        expect(mockConnect).toHaveBeenCalledWith(expect.objectContaining({ certificateApproval: 'fixture-review' }))
+        expect(reviewNative.trustCertificate).toHaveBeenCalledExactlyOnceWith('alex@xmpp.fixture.test', 'fixture-review', fingerprint)
+    })
+
     function setupPhoneReview() {
         setTestPlatform('mobile', 'ios')
         mockUseConnection.mockReturnValue({ status: 'error', error: 'tls-error: certificate-untrusted', connect: mockConnect })
         reviewNative.getCertificateReview.mockResolvedValue({
             challenge: 'fixture-review', kind: 'unknown-issuer', account: 'alex@xmpp.fixture.test',
             domain: 'xmpp.fixture.test', host: 'xmpp.fixture.test', port: 5223, route: 'direct-tls',
-            fingerprint: 'afb87d3a58a70a240fb1c6d94893aa8fb76ecfd426cd9907f7676b1fa1b7ad09',
+            fingerprint: '17596809a6250e4953dd25deaea73b75714fc09c7fa1e17b3602c61030f2eeb9',
             notBefore: 1_700_000_000, notAfter: 1_800_000_000, reviewable: true,
         })
         reviewNative.withdrawCertificateReview.mockResolvedValue(undefined)
@@ -245,7 +269,7 @@ describe('LoginScreen', () => {
                 fireEvent.click(screen.getByText('login.certificate.cancel'))
                 break
             case 'a fingerprint edit':
-                fireEvent.change(screen.getByRole('textbox', { name: 'login.certificate.paste' }), { target: { value: 'AF:B8' } })
+                fireEvent.change(screen.getByRole('textbox', { name: 'login.certificate.paste' }), { target: { value: '17:59' } })
                 break
             case 'a sign-in link for another account':
                 act(() => useLoginPrefillStore.getState().setPrefill({ jid: 'mira@xmpp.fixture.test' }))

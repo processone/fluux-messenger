@@ -24,16 +24,19 @@
     },
     "login": {
         "certificate": {
+            "keyChangedTitle": "Serverio raktas pasikeitė",
+            "trustedKey": "Patikimas serverio raktas",
+            "forgetKey": "Pamiršti serverio raktą",
             "mobileIntro": "Palyginkite SHA-256 kontrolinį kodą su tuo, kurį patikimu kanalu gavote iš serverio administratoriaus. Nekopijuokite čia rodomo kodo.",
             "review": "Peržiūrėti sertifikatą",
-            "intro": "Fluux nepavyko patikrinti, kas išdavė šį sertifikatą. Jei serverio administratorius davė jums jo SHA-256 kontrolinį kodą, galite jį patikrinti žemiau. Slaptažodis siunčiamas tik jums įsitikinus sertifikatu ir patikrinus ryšį.",
+            "intro": "Palyginkite rakto kontrolinį kodą su gautu iš serverio administratoriaus.",
             "account": "Paskyra",
             "domain": "Serveris",
             "address": "Adresas",
             "validity": "Galioja nuo {{from}} iki {{to}}",
-            "fingerprint": "SHA-256 kontrolinis kodas",
+            "fingerprint": "Serverio rakto kontrolinis kodas (SHA-256)",
             "paste": "Kontrolinis kodas iš serverio administratoriaus (neprivaloma)",
-            "risk": "Jei paliksite tuščią, pasitikėsite rodomu sertifikatu jo netikrindami. Bet kas, galintis perimti šį ryšį, galėtų pateikti kitą sertifikatą.",
+            "risk": "Nepalyginus kontrolinio kodo, ryšį perėmęs asmuo gali pateikti kitą raktą.",
             "mismatch": "Kontrolinis kodas nesutampa.",
             "trust": "Pasitikėti ir bandyti dar kartą",
             "cancel": "Atšaukti",
@@ -41,7 +44,7 @@
             "trusted": "Sertifikatas, kuriuo pasitikėjote",
             "sent": "Serverio atsiųstas sertifikatas",
             "forget": "Pamiršti sertifikatą",
-            "forgotten": "Sertifikatas pamirštas. Kitas prisijungimas naudos įprastus sertifikatų patikrinimus.",
+            "forgotten": "Kitas prisijungimas naudos įprastus sertifikatų patikrinimus.",
             "notReviewable": "Šio sertifikato galiojimas baigėsi arba jis išduotas kitam vardui, todėl juo negalima pasitikėti.",
             "failed": "Šio veiksmo atlikti nepavyko: {{error}}"
         },
@@ -82,7 +85,7 @@
                 "nameMismatch": "Serverio sertifikatas išduotas kitam pagrindinio kompiuterio vardui. Patikrinkite serverio adresą žemiau arba susisiekite su serverio administratoriumi.",
                 "untrusted": "Serverio sertifikatas yra pasirašytas paties arba išduotas nežinomos institucijos, todėl jo negalima pasitikėti. Patikrinkite serverio adresą arba susisiekite su serverio administratoriumi.",
                 "generic": "Nepavyko patikrinti serverio saugos sertifikato. Patikrinkite serverio adresą žemiau arba susisiekite su serverio administratoriumi.",
-                "changed": "Serveris atsiuntė kitą sertifikatą nei tas, kuriuo pasitikėjote šiai paskyrai, todėl prisijungimas sustabdytas. Prieš pasitikėdami nauju, pasitarkite su serverio administratoriumi."
+                "changed": "Nepavyko patikrinti serverio saugos sertifikato. Patikrinkite serverio adresą žemiau arba susisiekite su serverio administratoriumi."
             }
         },
         "advancedMode": "Išplėstinis režimas"
@@ -1468,6 +1471,7 @@
         "copyVersionInfo": "Kopijuoti versijos informaciją"
     },
     "profile": {
+        "trustedServerKeyDescription": "{{domain}} · SHA-256: {{fingerprint}}",
         "trustedCertificate": "Patikimas sertifikatas",
         "trustedCertificateDescription": "Pasitikėjote šiuo serverio sertifikatu, skirtu {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Tapatybės patvirtinimas",
@@ -1521,7 +1525,7 @@
             "suite": "Šifrų rinkinys",
             "group": "Raktų apsikeitimo grupė",
             "identity": "Serverio tapatybė",
-            "identity_pinned": "Sertifikatas, kuriuo pasitikėjote",
+            "identity_pinned": "Patikimas serverio raktas",
             "identity_verified": "Patvirtinta",
             "identity_bypassed": "Praleistas",
             "identity_unknown": "Nepasiekiama",
@@ -2195,8 +2199,8 @@
         "minimumTitle": "Apie mažiausius lygius",
         "rule": "Jei nustatote minimumą, „Fluux“ neleidžia prisijungti, kai ryšys jo neatitinka.",
         "scope": "Šie lygiai apibūdina TLS tarp „Fluux“ ir jūsų serverio, o ne ištisinį pranešimų šifravimą ar ryšius tarp serverių.",
-        "requirements": "1–3 lygiams reikia patvirtintos serverio tapatybės, patvirtinto šifrų rinkinio ir patvirtinto raktų mainų metodo. Kompiuterio programoje tinka ir sertifikatas, kuriuo pasitikėjote šiai paskyrai, net jei nepalyginote jo kontrolinio kodo.",
-        "requirementsMobile": "1–3 lygiams reikia patvirtintos serverio tapatybės, patvirtinto šifrų rinkinio ir patvirtinto raktų mainų metodo. Sertifikatas, kuriuo pasitikite šioje paskyroje, patvirtina serverio tapatybę, net jei nepalyginote jo kontrolinio kodo. Ryšys vis tiek turi atitikti lygio šifravimo reikalavimus.",
+        "requirements": "1–3 lygiams reikia patvirtintos serverio tapatybės, patvirtinto šifrų rinkinio ir patvirtinto raktų mainų metodo. Šiai paskyrai patikimas raktas gali patvirtinti serverio tapatybę.",
+        "requirementsMobile": "1–3 lygiams reikia patvirtintos serverio tapatybės, patvirtinto šifrų rinkinio ir patvirtinto raktų mainų metodo. Šiai paskyrai patikimas raktas gali patvirtinti serverio tapatybę. Ryšys vis tiek turi atitikti lygio šifravimo reikalavimus.",
         "level": "{{level}} lygis",
         "level1": "TLS 1.2 su klasikiniais raktų mainais.",
         "level2": "TLS 1.3 su klasikiniais raktų mainais.",
