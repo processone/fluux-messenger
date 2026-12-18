@@ -54,19 +54,145 @@ async function resizeSidebar(page: Page, width: number) {
   await expect(sidebar).toHaveCSS('width', `${width}px`)
 }
 
+async function bootMembersRoom(page: Page, lang: string, mode: string) {
+  await page.setViewportSize({ width: 1024, height: 812 })
+  await page.addInitScript(lang => localStorage.setItem('i18nextLng', lang), lang)
+  await bootDemo(page, '/demo.html?tutorial=false')
+  await page.evaluate(mode => {
+    const w = window as any
+    w.__demoClient.stopAnimation()
+    w.__settingsStore.getState().setThemeMode(mode)
+  }, mode)
+  await navigateToStressRoom(page, false, ROOM_JID)
+}
+
+async function replayRenderWarning(page: Page) {
+  // Replay the warning observed in the failed WebKit journey without depending on its render timing.
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('fluux:render-loop-warning', {
+    detail: { componentName: 'MessageList', renderCount: 30, windowMs: 1000 },
+  })))
+  const warning = page.locator('#fluux-render-loop-warning')
+  await expect(warning.getByText('Render loop warning: MessageList', { exact: false })).toBeVisible()
+  return warning
+}
+
+async function captureWarningProof(page: Page, name: string) {
+  if (process.env.FLUUX_MEMBERS_HEADER_PROOF) {
+    await page.screenshot({ path: test.info().outputPath(`${name}.png`) })
+  }
+}
+
+test('fr dark: Hide members works while a render-loop warning is visible', async ({ page }) => {
+  await bootMembersRoom(page, 'fr', 'dark')
+  await resizeSidebar(page, 288)
+  const baseFont = await page.locator('html').evaluate(el => parseFloat(getComputedStyle(el).fontSize))
+  await page.evaluate(() => (window as any).__settingsStore.getState().setFontSize(150))
+  await expect(page.locator('html')).toHaveCSS('font-size', `${baseFont * 1.5}px`)
+  const words = locales.fr.rooms
+  const show = page.getByRole('button', { name: words.showMembers, exact: true })
+  const hide = page.getByRole('button', { name: words.hideMembers, exact: true })
+  const heading = page.getByRole('heading', { name: words.members, exact: true })
+  await show.click()
+  await page.keyboard.press('Control+f')
+  await expect(page.locator('[data-find-on-page-bar]')).toBeVisible()
+  await page.getByRole('button', { name: words.closePanel, exact: true }).click()
+  await expect(heading).toHaveCount(0)
+  await show.click()
+  await expect(heading).toBeVisible()
+
+  const warning = await replayRenderWarning(page)
+  await captureWarningProof(page, 'warning-members-open')
+  await hide.click({ timeout: 5000 })
+  await expect(heading).toHaveCount(0)
+  await expect(show).toBeVisible()
+  await expect(warning).toBeVisible()
+  await captureWarningProof(page, 'warning-members-closed')
+
+  const details = warning.locator('details')
+  await details.locator('summary').click()
+  await expect(details).toHaveJSProperty('open', true)
+  await warning.getByRole('button', { name: 'Copy diagnostic' }).click({ trial: true, timeout: 5000 })
+
+  const shell = page.locator('.chrome-shell')
+  const composer = page.locator('.composer-form [contenteditable="true"]')
+  const expectWarningBelowApp = async () => {
+    await expect.poll(async () => {
+      const appBox = (await shell.boundingBox())!
+      const warningBox = (await warning.boundingBox())!
+      return appBox.y + appBox.height <= warningBox.y && warningBox.height <= page.viewportSize()!.height * 0.4
+    }, 'expanded diagnostics occupy a bounded row below the app').toBe(true)
+  }
+  await expectWarningBelowApp()
+  await page.getByTestId('account-row').click({ trial: true, timeout: 5000 })
+  await page.locator('[data-nav="settings"]').click({ trial: true, timeout: 5000 })
+  await composer.click({ trial: true, timeout: 5000 })
+  await captureWarningProof(page, 'warning-selectors-open')
+
+  await page.setViewportSize({ width: 390, height: 600 })
+  await expectWarningBelowApp()
+  await captureWarningProof(page, 'warning-selectors-narrow')
+  await composer.click({ timeout: 5000 })
+  await expect(composer).toBeFocused()
+  const handsetHeightWithWarning = (await shell.boundingBox())!.height
+  await warning.getByRole('button', { name: 'Dismiss' }).click()
+  await expect(warning).toHaveCount(0)
+  await expect.poll(async () => (await shell.boundingBox())!.height).toBeGreaterThan(handsetHeightWithWarning)
+  await captureWarningProof(page, 'warning-dismissed-narrow')
+})
+
+// The approved warning row must remain separate from the app even with an in-app drawer open.
+for (const [drawerName, width, height] of [
+  ['tablet Members', 1023, 812],
+  ['landscape room list', 667, 375],
+] as const) {
+  test(`Dismissing the render-loop warning leaves the ${drawerName} drawer open`, async ({ page }) => {
+    await bootMembersRoom(page, 'fr', 'dark')
+    await page.setViewportSize({ width, height })
+    const words = locales.fr.rooms
+    const tablet = drawerName === 'tablet Members'
+    const drawer = tablet
+      ? page.getByRole('heading', { name: words.members, exact: true })
+      : page.getByTestId('sidebar-list-column')
+    const opener = tablet
+      ? page.getByRole('button', { name: words.showMembers, exact: true })
+      : page.locator('[data-nav="rooms"]')
+    await opener.click()
+    if (!tablet) await expect(page.getByTestId('slide-over-backdrop')).toBeVisible()
+    await expect(drawer).toBeVisible()
+    const warning = await replayRenderWarning(page)
+    await warning.locator('summary').click({ timeout: 5000 })
+    await captureWarningProof(page, 'drawer-with-warning')
+    await warning.getByRole('button', { name: 'Dismiss' }).click({ timeout: 5000 })
+    await expect(warning).toHaveCount(0)
+    await expect(drawer).toBeVisible()
+    await captureWarningProof(page, 'drawer-after-dismiss')
+  })
+}
+
+test('the last account menu action stays clickable with the render-loop warning expanded', async ({ page }) => {
+  await bootMembersRoom(page, 'fr', 'dark')
+  await page.setViewportSize({ width: 1024, height: 480 })
+  const baseFont = await page.locator('html').evaluate(el => parseFloat(getComputedStyle(el).fontSize))
+  await page.evaluate(() => (window as any).__settingsStore.getState().setFontSize(150))
+  await expect(page.locator('html')).toHaveCSS('font-size', `${baseFont * 1.5}px`)
+  const warning = await replayRenderWarning(page)
+  const details = warning.locator('details')
+  await details.locator('summary').click()
+  await page.getByTestId('account-row').click()
+  const logOut = page.getByRole('menuitem', { name: locales.fr.menu.logOut, exact: true })
+  await expect(logOut).toBeVisible()
+  await captureWarningProof(page, 'warning-account-menu')
+  await logOut.click({ timeout: 5000 })
+  await expect(page.getByText(locales.fr.menu.logoutConfirm, { exact: true })).toBeVisible()
+  await expect(details).toHaveJSProperty('open', true)
+  await captureWarningProof(page, 'warning-account-confirmation')
+})
+
 for (const lang of ['en', 'fr']) {
   for (const mode of ['light', 'dark']) {
     test(`${lang} ${mode}: docked Members leaves room identity and both close controls usable`, async ({ page }) => {
       const words = locales[lang]
-      await page.setViewportSize({ width: 1024, height: 812 })
-      await page.addInitScript(lang => localStorage.setItem('i18nextLng', lang), lang)
-      await bootDemo(page, '/demo.html?tutorial=false')
-      await page.evaluate(mode => {
-        const w = window as any
-        w.__demoClient.stopAnimation()
-        w.__settingsStore.getState().setThemeMode(mode)
-      }, mode)
-      await navigateToStressRoom(page, false, ROOM_JID)
+      await bootMembersRoom(page, lang, mode)
       const baseFont = await page.locator('html').evaluate(el => parseFloat(getComputedStyle(el).fontSize))
       const show = page.getByRole('button', { name: words.rooms.showMembers, exact: true })
       const hide = page.getByRole('button', { name: words.rooms.hideMembers, exact: true })

@@ -998,6 +998,8 @@ em-emoji-picker {
   background: linear-gradient(var(--fluux-rail-overlay), var(--fluux-rail-overlay)), var(--fluux-sidebar-bg);
   border-inline-end: 1px solid var(--fluux-surface-divider);
 }
+/* The development wrapper clips overflow, so a short window must scroll the rail itself. */
+.render-warning-app .icon-rail { overflow-y: auto; }
 .icon-rail-btn { width: 40px; height: 40px; }
 .icon-rail-btn svg { width: 20px; height: 20px; }
 /* Status/count badges use a border as a "cutout" ring so they read as detached
@@ -1384,9 +1386,10 @@ html, body {
 }
 
 /* Android's native navigation inset and the WebView safe area describe one edge.
-   The account footer only needs the fallback when the viewport reaches that edge. */
+   The footer and development warning only need the fallback when the viewport reaches that edge. */
 [data-conversation-tail] .composer-form,
-:root:not([data-keyboard-docked="true"]) .sidebar-account-footer {
+:root:not([data-keyboard-docked="true"]) .sidebar-account-footer,
+:root:not([data-keyboard-docked="true"]) #fluux-render-loop-warning {
   --bottom-safe-area: max(env(safe-area-inset-bottom, 0px), var(--android-navigation-inset-bottom, 0px));
 }
 
@@ -1881,6 +1884,11 @@ input[type="range"]::-moz-range-thumb {
 .fixed-below-titlebar {
   position: fixed;
   inset: var(--fluux-window-titlebar-height) 0 0;
+}
+
+/* Reserve the diagnostic row for app drawers without changing viewport-positioned menus. */
+.app-drawer-bottom {
+  bottom: var(--fluux-render-warning-height, 0px);
 }
 
 /* Painted over a transparent strip, so the fills derive from the glyph colour
