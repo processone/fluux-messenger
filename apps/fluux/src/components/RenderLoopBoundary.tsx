@@ -240,7 +240,7 @@ function DevelopmentRenderLoopWarningLayout({ children }: Props) {
   const appAreaRef = useRef<HTMLDivElement>(null)
   return (
     <div className="flex h-full flex-col">
-      <div ref={appAreaRef} className="min-h-0 flex-1 overflow-clip">{children}</div>
+      <div ref={appAreaRef} className="render-warning-app min-h-0 flex-1 overflow-clip">{children}</div>
       <RenderLoopWarningBanner appAreaRef={appAreaRef} />
     </div>
   )

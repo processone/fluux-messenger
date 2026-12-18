@@ -998,6 +998,8 @@ em-emoji-picker {
   background: linear-gradient(var(--fluux-rail-overlay), var(--fluux-rail-overlay)), var(--fluux-sidebar-bg);
   border-inline-end: 1px solid var(--fluux-surface-divider);
 }
+/* The development wrapper clips overflow, so a short window must scroll the rail itself. */
+.render-warning-app .icon-rail { overflow-y: auto; }
 .icon-rail-btn { width: 40px; height: 40px; }
 .icon-rail-btn svg { width: 20px; height: 20px; }
 /* Status/count badges use a border as a "cutout" ring so they read as detached
