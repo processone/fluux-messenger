@@ -26,6 +26,8 @@
 
 *A quick tour: messaging, search, saved messages, end-to-end encryption, and theming.*
 
+[Watch the iOS preview](assets/readme/fluux-ios-preview.mp4) · 1:02 · Pinned chats, notifications, and photo import.
+
 </div>
 
 ## Table of Contents
