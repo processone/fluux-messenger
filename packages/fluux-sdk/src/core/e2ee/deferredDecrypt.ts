@@ -56,7 +56,7 @@ type RetryModification = ArchiveSignal['effect']
  *   leave `encryptedPayload`.
  */
 type RetryOutcome =
-  | { kind: 'decrypted'; authoredAt?: Date; body: string; references?: MessageReference[]; forwarded?: ForwardedCopy; securityContext?: MessageSecurityContext; attachment?: FileAttachment; unverified?: true }
+  | { kind: 'decrypted'; authoredAt?: Date; body: string; references?: MessageReference[]; replyTo?: Message['replyTo']; forwarded?: ForwardedCopy; securityContext?: MessageSecurityContext; attachment?: FileAttachment; unverified?: true }
   | { kind: 'modification'; modification: RetryModification; stanza: string; securityContext?: MessageSecurityContext; authoredAt?: Date }
   | { kind: 'unsupported'; info: { namespace: string; name: string } }
   | { kind: 'rejected'; securityContext?: MessageSecurityContext }
@@ -161,7 +161,8 @@ function recoveredUpdates(
     contentAvailability: { state: outcome.unverified ? 'verification' as const : 'ready' as const },
     body: outcome.body,
     references: outcome.references,
-    // A comment-only correction carries no copy of its own; the original's copy stays.
+    // A correction without its own reply or forwarded copy keeps the original’s metadata.
+    ...('replyTo' in outcome && (outcome.replyTo || !message.isEdited) && { replyTo: outcome.replyTo }),
     ...((outcome.forwarded || !message.isEdited) && { forwarded: outcome.forwarded }),
     ...(outcome.securityContext && { securityContext: outcome.securityContext }),
     ...(outcome.attachment && { attachment: outcome.attachment }),
@@ -822,6 +823,7 @@ export class DeferredDecryptEngine {
         ...(parsed.timestampSource === 'authored' && { authoredAt: parsed.timestamp }),
         body: processedBody,
         references: parsed.references,
+        ...(messageContext === 'chat' && { replyTo: parsed.replyTo }),
         ...(parsed.forwarded && { forwarded: parsed.forwarded }),
         ...(securityContext && { securityContext }),
         ...(attachment && { attachment }),

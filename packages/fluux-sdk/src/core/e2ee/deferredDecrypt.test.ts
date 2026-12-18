@@ -428,6 +428,44 @@ describe('DeferredDecryptEngine', () => {
     expect(cache.deleteMessage).not.toHaveBeenCalled()
   })
 
+  it.each(['legacy', 'omemo2'] as const)('stores only the selected %s route’s reply after deferred recovery (FLM-1201 part 5)', async (version) => {
+    const modern = 'urn:xmpp:omemo:2'
+    const legacy = 'eu.siacs.conversations.axolotl'
+    const selected = version === 'legacy' ? legacy : modern
+    const peer = 'bob@example.com'
+    const replyNs = 'urn:xmpp:reply:0'
+    const quotedText = 'Did the package arrive?'
+    const quote = `> ${quotedText}\n`
+    const body = 'Yes, this morning.'
+    const stanza = xml('message', { from: peer, type: 'chat', id: 'm2' },
+      xml('encrypted', { xmlns: modern }), xml('encrypted', { xmlns: legacy }),
+      xml('reply', { xmlns: replyNs, to: peer, id: 'm1' }),
+      xml('fallback', { xmlns: 'urn:xmpp:fallback:0', for: replyNs }, xml('body', { start: '0', end: String(quote.length) })),
+    )
+    const waiting: Message = {
+      type: 'chat', id: 'm2', stanzaId: undefined, originId: undefined, conversationId: peer, from: peer,
+      timestamp: new Date('2026-12-01T10:00:00Z'), isOutgoing: false, body: COULD_NOT_DECRYPT_BODY,
+      replyTo: { id: 'm1', to: peer }, encryptedPayload: stanza.toString(),
+    }
+    await messageCache.saveMessages('chat', [waiting])
+    vi.mocked(cache.getMessagesWithEncryptedPayload).mockImplementation(messageCache.getMessagesWithEncryptedPayload)
+    vi.mocked(cache.updateMessage).mockImplementation(messageCache.updateMessage)
+    const plugin = manager.getPlugin('dummy-plaintext')!
+    vi.spyOn(manager, 'claimInbound').mockImplementation((element) => element.attrs.xmlns === selected
+      ? { plugin, payload: { protocolId: plugin.descriptor.id, stanzaElement: element } } : null)
+    vi.spyOn(manager, 'decryptArchive').mockResolvedValue({
+      plaintext: new TextEncoder().encode(serializePayloadEnvelope([xml('body', {}, (version === 'omemo2' ? quote : '') + body)])),
+      senderDevice: { jid: peer, deviceId: '51' }, securityContext: { protocolId: plugin.descriptor.id, trust: 'tofu' },
+    })
+
+    expect(await engine.retryPending()).toBe(1)
+    const row = await messageCache.getMessage('chat', peer, waiting.id, waiting)
+    expect(row?.body).toBe(body)
+    expect(row?.encryptedPayload).toBeUndefined()
+    if (version === 'legacy') expect(row?.replyTo).toBeUndefined()
+    else expect(row?.replyTo).toMatchObject({ id: 'm1', to: peer, fallbackBody: quotedText })
+  })
+
   it('repairs each archive-distinct durable row that reuses a client id', async () => {
     vi.spyOn(manager, 'decryptArchive').mockResolvedValue({
       plaintext: new TextEncoder().encode('hello'),
