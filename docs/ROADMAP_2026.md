@@ -24,8 +24,10 @@ level only; the plugin still needs legacy stanza and device-list support. The OM
 not registered in the app, so Fluux saves no OMEMO key and sends no OMEMO message. Settings →
 Encryption → OMEMO can list the account's devices on either version and remove one after
 confirmation, without the plugin. See [OMEMO device trust](ENCRYPTION.md#omemo-device-trust) for the plugin's
-policy. The desktop sealed storage backend is ready for registration. Desktop wiring and live client
-interoperability checks are still in development. OMEMO is not scheduled for a release.
+policy. The desktop sealed storage backend is available for future registration. OMEMO will stay off
+in Flatpak installations that store Fluux data on Btrfs because the sandbox hides the mount records
+Fluux needs to detect duplicate drives. Desktop wiring and live client interoperability checks are
+still in development. OMEMO is not scheduled for a release.
 
 Crossed session starts: when both devices use this library and start at the same moment, the
 exchange whose initiator identity key sorts higher wins. A legacy peer can instead adopt the

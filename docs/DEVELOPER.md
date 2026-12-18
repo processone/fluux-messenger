@@ -859,6 +859,11 @@ Use a kernel that assigns a different mount UUID and statfs ID to the copy. Run
 `cargo test --locked --bin fluux detected_btrfs_duplicate_blocks_both_volumes -- --ignored --nocapture`.
 Both fixtures use disposable credentials.
 
+When registering OMEMO, leave it off for Flatpak installations whose app data
+is on Btrfs. Explain that the Flatpak sandbox hides the mount records Fluux
+needs to detect duplicate drives and protect the original key. Do not treat
+missing mount records as confirmation that a drive is unique.
+
 Nothing registers the adapter yet. Do not initialize the store at launch, use
 `e2ee_store_delete` for account erasure, or wire `e2ee_store_erase_account` to
 ordinary logout. Invoke erasure only after the user confirms erasing the
