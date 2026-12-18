@@ -8,7 +8,7 @@ import { _resetStorageScopeForTesting, setStorageScopeJid } from './storageScope
 import * as messageCache from './messageCache'
 import {
   _resetDBForTesting, closeSearchIndex, indexMessages, initSearchIndex, isFilterIndexReady,
-  migrateSearchFilters, getFilterIndexState, search,
+  migrateSearchFilters, migrateSearchPostings, getFilterIndexState, search,
 } from './searchIndex'
 import { filterToken } from './searchFilters'
 
@@ -86,11 +86,14 @@ describe('filter tokens on the search index', () => {
     expect(await ids('hello', { filterGroups: [[filterToken.occupant('occ-carol', ROOM)]] })).toEqual(['r5'])
   })
 
-  it('keeps filter tokens out of the old token lists', async () => {
+  it('stores filter tokens in native posting keys without the old token lists', async () => {
     await initSearchIndex(SCOPE)
     await indexMessages([chat(1, 'see https://example.org')], {}, SCOPE)
+    await migrateSearchPostings()
     const db = await openDB(DB_NAME)
-    expect((await db.getAllKeys('search-tokens')).filter(key => String(key).startsWith('\u0001'))).toEqual([])
+    expect([...db.objectStoreNames]).not.toContain('search-tokens')
+    const keys = await db.getAllKeys('search-postings') as [string, number, number][]
+    expect(keys.map(([token]) => token)).toContain(filterToken.has('link'))
     db.close()
   })
 

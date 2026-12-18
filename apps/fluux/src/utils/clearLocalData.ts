@@ -58,6 +58,9 @@ interface ClearLocalDataOptions {
   accountJid?: string | null
   /** Live client push module, when clearing data before disconnect. */
   push?: PushRegistrar
+  /** Logout records search erasure before disconnect can reload the page. */
+  searchPurgePrepared?: boolean
+  logoutStillCurrent?: () => boolean
   /**
    * When true, clears all local account data.
    * Use for CLI --clear-storage and explicit full wipes only.
@@ -72,10 +75,16 @@ interface ClearLocalDataOptions {
  * Call on disconnect when the user opts to clean local data.
  */
 export async function clearLocalData(options: ClearLocalDataOptions = {}): Promise<void> {
-  const accountJid = options.accountJid === undefined ? getSession()?.jid : options.accountJid
+  const accountJid = options.accountJid === undefined ? getSession()?.jid ?? connectionStore.getState().jid : options.accountJid
   const scopedJid = accountJid ? getBareJid(accountJid) : null
-  await endPushSession(options.push)
   const allAccounts = options.allAccounts ?? false
+  const mayClearActiveLogin = () => {
+    if (allAccounts) return true
+    if (options.logoutStillCurrent && !options.logoutStillCurrent()) return false
+    const active = connectionStore.getState().jid ?? getSession()?.jid
+    return !active || getBareJid(active) === scopedJid
+  }
+  await endPushSession(options.push)
 
   console.log(`[Fluux] clearLocalData: starting (${allAccounts ? 'all accounts' : (scopedJid ?? 'current account')})`)
 
@@ -92,23 +101,24 @@ export async function clearLocalData(options: ClearLocalDataOptions = {}): Promi
     // 2. Reset Zustand stores (clears in-memory state + their localStorage)
     //    chatStore.reset() clears 'xmpp-chat-storage' localStorage + IndexedDB messages
     //    roomStore.reset() clears 'fluux-room-drafts' localStorage
-    chatStore.getState().reset()
-    roomStore.getState().reset()
-    connectionStore.getState().reset()
-    rosterStore.getState().reset()
-    eventsStore.getState().reset()
-    consoleStore.getState().reset()
-    adminStore.getState().reset()
-    blockingStore.getState().reset()
-    ignoreStore.getState().reset()
+    if (mayClearActiveLogin()) {
+      chatStore.getState().reset()
+      roomStore.getState().reset()
+      connectionStore.getState().reset()
+      rosterStore.getState().reset()
+      eventsStore.getState().reset()
+      consoleStore.getState().reset()
+      adminStore.getState().reset()
+      blockingStore.getState().reset()
+      ignoreStore.getState().reset()
+    }
     // Saved messages and their unsent queue are message text kept on this device too.
     clearSavedLocalData(scopedJid, allAccounts)
     clearPinnedLocalData(scopedJid, allAccounts)
     if (await clearRoomReadMarkersLocalData(scopedJid, allAccounts) === false) {
       console.warn('[Fluux] Room read-position data removal could not be coordinated')
     }
-    // Clear search index (IndexedDB)
-    await clearSearchIndex()
+    if (!options.searchPurgePrepared) await clearSearchIndex(scopedJid)
     console.log('[Fluux] clearLocalData: stores reset')
 
     // 3. Clear FAST tokens (XEP-0484) from localStorage
@@ -126,18 +136,19 @@ export async function clearLocalData(options: ClearLocalDataOptions = {}): Promi
       // we keep the id (same device, tokens are already scoped by JID).
       clearUserAgentIdentity()
     } else if (scopedJid) {
-      deleteFastToken(scopedJid)
+      const active = connectionStore.getState().jid ?? getSession()?.jid
+      if (mayClearActiveLogin() || !active || getBareJid(active) !== scopedJid) deleteFastToken(scopedJid)
     }
 
     // 4. Clear app-specific localStorage user data keys
     clearLegacyLoginHistory(scopedJid, allAccounts)
-    USER_DATA_KEYS.forEach((key) => localStorage.removeItem(key))
+    if (mayClearActiveLogin()) USER_DATA_KEYS.forEach((key) => localStorage.removeItem(key))
     if (allAccounts) clearNotifiedEventMemory()
     else if (scopedJid) clearNotifiedEventMemory(scopedJid)
 
     // 5. Delete OS keychain credentials (desktop only, no-op on web)
     // Force deletion even if localStorage flags were already cleared above.
-    await deleteCredentials({ force: true })
+    if (mayClearActiveLogin()) await deleteCredentials({ force: true })
     console.log('[Fluux] clearLocalData: keychain done')
 
     // 6. Clear avatar cache only for explicit full wipe.
@@ -156,13 +167,12 @@ export async function clearLocalData(options: ClearLocalDataOptions = {}): Promi
     // 7. Reset URL to clear any stale conversation/room JID from the hash.
     // After clearing all data, the URL may still contain a JID (e.g., #/messages/user@example.com)
     // that no longer exists in the empty stores, causing a blank screen on re-login.
-    if (window.location.hash && window.location.hash !== '#/' && window.location.hash !== '#/messages') {
-      window.location.hash = '#/messages'
+    if (mayClearActiveLogin()) {
+      if (window.location.hash && window.location.hash !== '#/' && window.location.hash !== '#/messages') {
+        window.location.hash = '#/messages'
+      }
+      clearSession(allAccounts ? { allAccounts: true } : undefined)
     }
-
-    // Clear app-level session keys last so the logout transition happens
-    // after cleanup has run.
-    clearSession(allAccounts ? { allAccounts: true } : undefined)
   }
 }
 

@@ -7,7 +7,7 @@ import { identityKeys, roomScope } from './messageIdentity'
 import { _resetStorageScopeForTesting, setStorageScopeJid } from './storageScope'
 import { _resetDBForTesting as resetMessageCache } from './messageCache'
 import {
-  _resetDBForTesting, closeSearchIndex, indexMessages, initSearchIndex, removeMessage, search,
+  _resetDBForTesting, closeSearchIndex, indexMessages, initSearchIndex, migrateSearchPostings, removeMessage, search,
 } from './searchIndex'
 
 const SCOPE = 'identity-probe@example.test'
@@ -133,12 +133,17 @@ describe('indexed room retraction identities', () => {
     await seedLegacy(rows, version)
     const migrationReads = vi.spyOn(IDBObjectStore.prototype, 'getAll')
     await initSearchIndex(SCOPE)
-    expect(migrationReads.mock.calls.length).toBeGreaterThan(1)
-    expect(migrationReads.mock.calls.every(([, count]) => typeof count === 'number' && count <= 256)).toBe(true)
+    const documentReads = migrationReads.mock.calls.filter((_, i) => {
+      const store = migrationReads.mock.contexts[i] as IDBObjectStore
+      return store.transaction.db.name === DB_NAME && store.name === 'search-docs'
+    })
+    expect(documentReads.length).toBeGreaterThan(1)
+    expect(documentReads.every(([, count]) => typeof count === 'number' && count <= 256)).toBe(true)
     migrationReads.mockRestore()
+    await migrateSearchPostings()
     const db = await openDB(DB_NAME)
     try {
-      expect(db.version).toBe(6)
+      expect(db.version).toBe(7)
       expect(await db.count('search-docs')).toBe(rows.length)
       expect(await db.getAll('search-docs')).toEqual(expect.arrayContaining(
         rows.map(row => expect.objectContaining(document(row))),
@@ -155,9 +160,7 @@ describe('indexed room retraction identities', () => {
       expect(new Set(fetched)).toEqual(new Set([fallbackCopy, ambiguous, otherOccupant].map(row => document(row).indexId)))
       const expected = [ambiguous, otherOccupant, otherRoom, ...unrelated].map(row => row.id).sort()
       expect((await db.getAll('search-docs')).map(row => row.messageId).sort()).toEqual(expected)
-      expect((await db.get('search-tokens', 'cleanup')).postings.sort()).toEqual(
-        [ambiguous, otherOccupant, otherRoom, ...unrelated].map(row => document(row).indexId).sort(),
-      )
+      expect((await search('cleanup', { limit: rows.length })).map(row => row.messageId).sort()).toEqual(expected)
     } finally { db.close() }
   })
 
@@ -179,9 +182,10 @@ describe('indexed room retraction identities', () => {
       expect(old.transaction('search-docs').store.indexNames.contains('identityKeys')).toBe(false)
     } finally { old.close() }
     await initSearchIndex(SCOPE)
+    await migrateSearchPostings()
     const upgraded = await openDB(DB_NAME)
     try {
-      expect(upgraded.version).toBe(6)
+      expect(upgraded.version).toBe(7)
       expect(await upgraded.count('search-docs')).toBe(2)
     } finally { upgraded.close() }
   })

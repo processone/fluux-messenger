@@ -1,8 +1,8 @@
 import { AndroidPushInvalidationError } from '@/platform/android/push'
-import { useToastStore } from '@/stores/toastStore'
 import React, { useState, useRef, useEffect, useCallback, type RefObject } from 'react'
 import { RegionErrorBoundary } from './RegionErrorBoundary'
 import { useTranslation } from 'react-i18next'
+import { useToastStore } from '@/stores/toastStore'
 import { detectRenderLoop, trackSelectorChange } from '@/utils/renderLoopDetector'
 import { useWindowDrag, useRouteSync, useFollowUnarchivedActive } from '@/hooks'
 import { useHingePosture } from '@/hooks/useHingePosture'
@@ -37,7 +37,7 @@ import {
   Bookmark,
   CircleArrowUp,
 } from 'lucide-react'
-import { performLogout } from '@/utils/performLogout'
+import { PartialLogoutCleanupError, performLogout } from '@/utils/performLogout'
 
 // Import extracted sidebar components
 import {
@@ -480,8 +480,14 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
             onOpenProfile={() => navigateToSettings('profile')}
             onLogout={(shouldCleanLocalData) =>
               performLogout({ disconnect, push: client.push, jid, shouldCleanLocalData }).catch(error => {
-                if (!(error instanceof AndroidPushInvalidationError)) throw error
-                useToastStore.getState().addToast('error', t('settings.androidPush.logoutBlocked'), 0)
+                if (error instanceof AndroidPushInvalidationError) {
+                  useToastStore.getState().addToast('error', t('settings.androidPush.logoutBlocked'), 0)
+                  return
+                }
+                console.warn('[Fluux] Logout could not confirm local data erasure:', error)
+                useToastStore.getState().addToast('error', error instanceof PartialLogoutCleanupError
+                  ? t('menu.partialLogoutCleanup', { defaultValue: 'Cached messages cleared. Search index remains. Retry with Clear local data.' })
+                  : `${t('menu.cleanLocalData')}: ${t('contacts.error')}`)
               })
             }
           />

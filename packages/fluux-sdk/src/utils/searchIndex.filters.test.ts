@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import 'fake-indexeddb/auto'
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
+import { openDB } from 'idb'
 import type { Message } from '../core/types'
 import { _resetStorageScopeForTesting, setStorageScopeJid } from './storageScope'
 import * as messageCache from './messageCache'
@@ -60,12 +61,23 @@ describe('date spans on the search index', () => {
   })
 
   it('narrows the old lists the same way before the time-sorted index is ready', async () => {
-    await initSearchIndex(SCOPE)
-    const { openDB } = await import('idb')
-    const db = await openDB(`fluux-search-index:${SCOPE}`)
-    await db.delete('search-meta', 'postings-ready')
-    db.close()
-    await indexMessages(Array.from({ length: 24 }, (_, i) => chat(i, 'alice@example.test', 'old lists')), {}, SCOPE)
+    const db = await openDB(`fluux-search-index:${SCOPE}`, 4, {
+      upgrade(db) {
+        db.createObjectStore('search-tokens', { keyPath: 'token' })
+        db.createObjectStore('search-docs', { keyPath: 'indexId' }).createIndex('conversationId', 'conversationId')
+        db.createObjectStore('search-meta', { keyPath: 'key' })
+      },
+    })
+    try {
+      const tx = db.transaction(['search-docs', 'search-tokens'], 'readwrite')
+      const ids = Array.from({ length: 24 }, (_, i) => `chat:archive-${i}`)
+      for (const [i, indexId] of ids.entries()) {
+        await tx.objectStore('search-docs').put({ indexId, messageId: `m${i}`, conversationId: 'alice@example.test',
+          from: 'alice@example.test', body: 'Old meeting minutes', timestamp: T0 + i * HOUR, tokens: ['old', 'meeting', 'minutes'], isRoom: false })
+      }
+      await tx.objectStore('search-tokens').put({ token: 'old', postings: ids })
+      await tx.done
+    } finally { db.close() }
     const results = await search('old', { after: T0 + 20 * HOUR })
     expect(results.map(r => r.messageId)).toEqual(['m23', 'm22', 'm21', 'm20'])
   })
