@@ -11,7 +11,7 @@ import { useTranslation } from 'react-i18next'
 import { detectRenderLoop } from '@/utils/renderLoopDetector'
 import { findMentionRanges, getRoomModerationId, archiveReference, senderReference, useRoomActive, usePolls, useRoomModeration, useRoomManagement, useRoomEntity, useContactIdentities, getBareJid, generateConsistentColorHexSync, createMessageLookup, useReferencedMessage, useRoomMessageSnapshots, resolveRoomMessageSnapshot, isMessageFromIgnoredUser, isReplyToIgnoredUser, filterIgnoredReactions, canKick, canBan, getAvailableAffiliations, getAvailableRoles, getMyReactions, WhisperCounterpartGoneError, getStorageScopeJid, editableForward, type RoomMessage, type QuotedMessage, type Room, type RoomOccupant, type MentionReference, type ChatStateNotification, type ContactIdentity, type FileAttachment, type RoomAffiliation, type RoomRole, type PollData } from '@fluux/sdk'
 import { useConnectionStore, useIgnoreStore, useRoomStore } from '@fluux/sdk/react'
-import { ignoreStore, roomStore, type IgnoredUser } from '@fluux/sdk/stores'
+import { ignoreStore, roomSelectors, roomStore, type IgnoredUser } from '@fluux/sdk/stores'
 import { useMentionAutocomplete, useMessageHoverState, useConversationDraft, useTimeFormat, useContextMenu, useWhisperCounterpartPresent, useRoomOccupantCountBelow, occupantsCoverRoom } from '@/hooks'
 import { MessageBubble, MessageList, RoomSystemLine, shouldShowAvatar, groupHeaderIndex, whisperThreadPosition, whisperCounterpartPresent, resolveWhisperTarget, decideWhisperSend, decideChatStateRoute, buildReplyContext, canClosePoll, PollBanner, type WhisperThreadPosition, type WhisperTarget } from './conversation'
 import type { FindOnPageHandle } from '@/hooks/useFindOnPage'
@@ -1738,7 +1738,7 @@ interface RoomMessageInputProps {
   sendMessage: (roomJid: string, body: string, options?: { replyTo?: { message: QuotedMessage }; references?: MentionReference[]; attachment?: FileAttachment }) => Promise<string>
   sendCorrection: (roomJid: string, messageId: string, newBody: string, attachment?: FileAttachment) => Promise<void>
   retractMessage: (roomJid: string, messageId: string) => Promise<void>
-  sendChatState: (roomJid: string, state: ChatStateNotification) => Promise<void>
+  sendChatState: (roomJid: string, state: ChatStateNotification, onWritten?: () => void) => Promise<void>
   sendWhisperChatState: (roomJid: string, nick: string, state: ChatStateNotification) => Promise<void>
   sendEasterEgg: (roomJid: string, animation: string) => Promise<void>
   sendPoll: (roomJid: string, title: string, options: string[], settings?: Partial<import('@fluux/sdk').PollSettings>, description?: string, deadline?: string, customEmojis?: string[]) => Promise<string>
@@ -2190,22 +2190,29 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
       processLinkPreview(messageId, sendText, roomJid, 'groupchat').catch(console.error)
     }
 
-    // Send active state after message (for small rooms)
-    if (shouldSendTypingNotifications) {
-      void sendChatState(roomJid, 'active')
-    }
-
     // Clear the "new messages" marker after a short delay (user is actively engaged)
     setTimeout(() => clearFirstNewMessageId(roomJid), 500)
 
     return true
   }
 
-  // Handle typing state
-  const handleTypingState = (state: 'composing' | 'paused') => {
-    const route = decideChatStateRoute(whisperTarget ?? null, shouldSendTypingNotifications)
-    if (route.target === 'whisper') void sendWhisperChatState(roomJid, route.nick, state)
-    else if (route.target === 'room') void sendChatState(roomJid, state)
+  const handleTypingState = async (state: 'composing' | 'paused') => {
+    const rooms = roomStore.getState()
+    const eligible = state === 'paused' || roomSelectors.runtimeOccupantCountFor(roomJid)(rooms) < MAX_ROOM_SIZE_FOR_TYPING
+    const route = decideChatStateRoute(whisperTarget ?? null, eligible)
+    if (route.target === 'whisper' && whisperTarget) {
+      const occupant = rooms.getRoom(roomJid)?.occupants.get(route.nick)
+      // A pending pause must not go to a different occupant who has taken the nick.
+      if (occupant && (!whisperTarget.occupantId || occupant.occupantId === whisperTarget.occupantId)) {
+        await sendWhisperChatState(roomJid, route.nick, state)
+        return true
+      }
+    } else if (route.target === 'room') {
+      let written = false
+      await sendChatState(roomJid, state, () => { written = true })
+      return written
+    }
+    return false
   }
 
   // handleValueChange and draft recovery update text and references together.
@@ -2439,6 +2446,7 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
         }}
         onSend={(sendText) => trackSend(handleSend(sendText))}
         onCreatePoll={() => setShowPollCreator(true)}
+        typingConversationId={whisperTarget?.nick}
         onSendTypingState={handleTypingState}
         typingNotificationsEnabled={shouldSendTypingNotifications}
         renderInput={renderMentionInput}

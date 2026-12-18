@@ -289,8 +289,8 @@ export function useRoomActive() {
   )
 
   const sendChatState = useCallback(
-    async (roomJid: string, state: ChatStateNotification) => {
-      await client.messages.sendChatState(roomJid, state)
+    async (roomJid: string, state: ChatStateNotification, onWritten?: () => void) => {
+      await client.messages.sendChatState(roomJid, state, onWritten)
     },
     [client]
   )

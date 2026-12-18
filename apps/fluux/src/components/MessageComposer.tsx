@@ -26,6 +26,7 @@ import { platform } from '@/platform'
 import { photoBlocksSend, type PendingAttachment } from '@/hooks/usePendingAttachment'
 import { PendingPhotoDetails } from './composer/PendingPhotoDetails'
 import type { ComposerChangeEvent, ComposerInputElement, ComposerSelectEvent } from './composer/composerInput'
+import { useTypingNotifications, type TypingStateWriter } from './composer/useTypingNotifications'
 
 // Format file size for display
 function formatFileSize(bytes: number): string {
@@ -35,14 +36,6 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`
 }
 
-// Typing notification constants (XEP-0085)
-const COMPOSING_THROTTLE_MS = 2000
-// When user stops typing, wait this long before sending "paused" state.
-// Note: When switching conversations, we intentionally rely on this timeout
-// rather than immediately sending "paused" to the previous conversation.
-// This reduces network traffic and is acceptable UX since the remote user
-// will see the typing indicator disappear within a few seconds.
-const PAUSED_TIMEOUT_MS = 5000
 const COMPOSING_UI_TIMEOUT_MS = 1500
 
 /**
@@ -184,8 +177,9 @@ interface MessageComposerProps {
   onConsumeDraft?: () => () => void
   /** Callback to open poll creator — when set, shows a poll button in the toolbar */
   onCreatePoll?: () => void
-  /** Send typing notification */
-  onSendTypingState?: (state: 'composing' | 'paused') => void
+  /** Identifies the typing recipient when the editor is reused across conversations. */
+  typingConversationId?: string
+  onSendTypingState?: TypingStateWriter
   /** Whether typing notifications are enabled (e.g., disabled for large rooms) */
   typingNotificationsEnabled?: boolean
   /** Custom input renderer for mention overlay support */
@@ -280,6 +274,7 @@ export function MessageComposer({
   onSend,
   onConsumeDraft,
   onCreatePoll,
+  typingConversationId,
   onSendTypingState,
   typingNotificationsEnabled = true,
   renderInput,
@@ -315,6 +310,10 @@ export function MessageComposer({
   // SDK, so the composer stays enabled but the placeholder says so.
   // 'disconnected'/'error' route to LoginScreen, unmounting the composer.
   const connectionStatus = useConnectionStore((s) => s.status)
+  const typing = useTypingNotifications(
+    typingConversationId, connectionStatus,
+    !disabled && typingNotificationsEnabled ? onSendTypingState : undefined,
+  )
   const isConnectionDegraded =
     connectionStatus === 'reconnecting' ||
     connectionStatus === 'connecting' ||
@@ -447,9 +446,6 @@ export function MessageComposer({
   const emojiPickerRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  // Typing notification refs
-  const lastComposingSentRef = useRef(0)
-  const pausedTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const composingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const lastEditedRowIdRef = useRef<string | undefined>(undefined)
@@ -499,9 +495,6 @@ export function MessageComposer({
   // Cleanup timeouts on unmount
   useEffect(() => {
     return () => {
-      if (pausedTimeoutRef.current) {
-        clearTimeout(pausedTimeoutRef.current)
-      }
       if (composingTimeoutRef.current) {
         clearTimeout(composingTimeoutRef.current)
       }
@@ -705,38 +698,7 @@ export function MessageComposer({
       onComposingChange?.(false)
     }, COMPOSING_UI_TIMEOUT_MS)
 
-    // Typing notifications
-    if (!typingNotificationsEnabled || !onSendTypingState) return
-
-    // Clear any pending paused timeout
-    if (pausedTimeoutRef.current) {
-      clearTimeout(pausedTimeoutRef.current)
-      pausedTimeoutRef.current = null
-    }
-
-    // Don't send composing for empty text
-    if (!e.target.value.trim()) {
-      if (lastComposingSentRef.current > 0) {
-        onSendTypingState('paused')
-        lastComposingSentRef.current = 0
-      }
-      return
-    }
-
-    const now = Date.now()
-    // Throttle composing notifications
-    if (now - lastComposingSentRef.current > COMPOSING_THROTTLE_MS) {
-      onSendTypingState('composing')
-      lastComposingSentRef.current = now
-    }
-
-    // Set timeout to send paused after inactivity
-    pausedTimeoutRef.current = setTimeout(() => {
-      if (lastComposingSentRef.current > 0) {
-        onSendTypingState('paused')
-        lastComposingSentRef.current = 0
-      }
-    }, PAUSED_TIMEOUT_MS)
+    typing.edited(e.target.value)
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -759,6 +721,7 @@ export function MessageComposer({
     submitting.current = true
     setSending(true)
     const submittedText = text
+    const finishTypingOnSend = typing.onContentSent()
     const submittedEditVersion = editBufferVersion.current
     const ownsSubmittedEdit = () => mounted.current && editBufferVersion.current === submittedEditVersion
     const rollbackDraft = !editingMessage ? onConsumeDraft?.() : undefined
@@ -779,12 +742,6 @@ export function MessageComposer({
         }
         outgoingText = outcome
       }
-
-      if (pausedTimeoutRef.current) {
-        clearTimeout(pausedTimeoutRef.current)
-        pausedTimeoutRef.current = null
-      }
-      lastComposingSentRef.current = 0
 
       if (editingMessage && isEmptyEdit && onRetractMessage) {
         // Edit resulted in empty message - retract it instead
@@ -807,6 +764,7 @@ export function MessageComposer({
       } else {
         const handled = await onSend(outgoingText)
         if (handled) {
+          finishTypingOnSend()
           // Do not clear again: the user may have started their next draft.
           setLaunching(true)
           onCancelReply?.()

@@ -72,8 +72,8 @@ export function useChatActions() {
   }, [])
 
   const sendChatState = useCallback(
-    async (to: string, state: ChatStateNotification) => {
-      await client.messages.sendChatState(to, state)
+    async (to: string, state: ChatStateNotification, onWritten?: () => void) => {
+      await client.messages.sendChatState(to, state, onWritten)
     },
     [client]
   )
