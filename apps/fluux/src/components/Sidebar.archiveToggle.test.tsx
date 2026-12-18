@@ -149,7 +149,7 @@ describe('Sidebar archive toggle', () => {
       </MemoryRouter>
     )
     fireEvent.click(screen.getByRole('button', { name: 'Log out and clear data' }))
-    await waitFor(() => expect(screen.getByText('Cached messages were cleared, but the local search index was not. Retry signing out with Clear local data.')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('Cached messages cleared. Search index remains. Retry with Clear local data.')).toBeInTheDocument())
   })
 
   it('toggles between active and archived conversation lists from the Messages header', () => {

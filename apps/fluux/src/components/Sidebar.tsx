@@ -486,7 +486,7 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
                 }
                 console.warn('[Fluux] Logout could not confirm local data erasure:', error)
                 useToastStore.getState().addToast('error', error instanceof PartialLogoutCleanupError
-                  ? t('menu.partialLogoutCleanup', { defaultValue: 'Cached messages were cleared, but the local search index was not. Retry signing out with Clear local data.' })
+                  ? t('menu.partialLogoutCleanup', { defaultValue: 'Cached messages cleared. Search index remains. Retry with Clear local data.' })
                   : `${t('menu.cleanLocalData')}: ${t('contacts.error')}`)
               })
             }
