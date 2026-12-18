@@ -5,7 +5,7 @@ import { x25519 } from '../primitives/curve'
 import { x3dhInitiator, x3dhResponder } from '../x3dh/x3dh'
 import { initRatchetInitiator, initRatchetResponder, ratchetDecrypt, ratchetEncrypt } from '../ratchet/ratchet'
 import { decryptLegacyPayload } from './crypto'
-import { prefixKey } from './wire'
+import { decodeLegacyAuth, prefixKey } from './wire'
 
 const hex = (s: string) => Uint8Array.from(Buffer.from(s, 'hex'))
 const aliceSeed = hex('9d61b19deffd5a60ba844af492ec2cc4' + '4449c5697b326919703bac031cae7f60')
@@ -63,6 +63,28 @@ describe.each(vectors)('$protocol', ({ protocol, secret, macSize }) => {
     const b = ratchetDecrypt(reply.state, turn.authMessage, fromAlice, protocol)
     expect(ratchetDecrypt(b.state, late.authMessage, fromAlice, protocol).plaintext).toEqual(enc('Pick up the tickets.'))
   })
+})
+
+it('decrypts the last delayed legacy message when Signal v3 reports its inclusive previous index', () => {
+  // Independently encoded Signal v3 protobufs with Python cryptography X25519, WhisperRatchet
+  // and WhisperMessageKeys HKDF, AES-CBC and HMAC. The new chain reports pn=1, not length=2.
+  const first = hex('330a2105ff63fe57bfbf43fa3f563628b149af704d3db625369c49983650347a6a71e00e100018002220bd4b23d43d6d9b40277f6394fb1195c1b0eea504ba88ae258fac21a659d6fcee3a5454fd4d664b4d')
+  const delayed = hex('330a2105ff63fe57bfbf43fa3f563628b149af704d3db625369c49983650347a6a71e00e100118002220a51f2b44421f8435a08a81437144c51c40ffc9d17bcae765a379b4b9677ee93eb2e91ba372806875')
+  const next = hex('330a21051c9fd88f45606d932a80c71824ae151d15d73e77de38e8e000852e614fae70191000180122100aaed2e1a65c6f0a94df458a05dbad5148da4c5b9d73dc13')
+  const protocol = 'legacy'
+  const ad = Uint8Array.of(...wireIdentity(aliceSeed, protocol), ...wireIdentity(bobSeed, protocol))
+  const receiver = initRatchetResponder(hex(vectors[1].secret), spk, bobSpk)
+  const rfcBobScalar = hex('5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb')
+  const fresh = createHash('sha256').update('second responder ratchet draw').digest()
+  const draws = [rfcBobScalar, Uint8Array.from(fresh)]
+  receiver.rng = () => draws.shift()!
+  const a = ratchetDecrypt(receiver, decodeLegacyAuth(first), ad, protocol)
+  expect(a.plaintext).toEqual(enc('The train is leaving.'))
+  const b = ratchetDecrypt(a.state, decodeLegacyAuth(next), ad, protocol)
+  expect(b.plaintext).toEqual(enc('I can see you.'))
+  const c = ratchetDecrypt(b.state, decodeLegacyAuth(delayed), ad, protocol)
+  expect(c.plaintext).toEqual(enc('Meet by the doors.'))
+  expect(() => ratchetDecrypt(c.state, decodeLegacyAuth(delayed), ad, protocol)).toThrow('already consumed')
 })
 
 it('authenticates a historical 16-byte legacy IV (FLM-1201 part 4)', () => {

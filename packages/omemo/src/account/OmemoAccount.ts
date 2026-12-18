@@ -77,6 +77,10 @@ function unpackSession(blob: Uint8Array): { meta: SessionMeta; ratchet: Uint8Arr
   return { meta, ratchet: blob.slice(4 + len) }
 }
 
+function isWireId(id: number): boolean {
+  return Number.isInteger(id) && id >= 0 && id < LEGACY_KEY_OFFSET
+}
+
 /**
  * Authenticate the signed prekey before X3DH, independently of trust policy.
  * Every published one-time key must be in the selected wire format because any may be picked.
@@ -85,7 +89,13 @@ function assertUsableBundle(bundle: Bundle, protocol?: OmemoProtocol): void {
   if (protocol === 'legacy') {
     stripKey(bundle.ik)
     stripKey(bundle.spk)
-    for (const { key } of bundle.preKeys) stripKey(key)
+    if (!isWireId(bundle.spkId)) throw new Error('invalid legacy signed prekey id')
+    const ids = new Set<number>()
+    for (const { id, key } of bundle.preKeys) {
+      if (!isWireId(id) || ids.has(id)) throw new Error('invalid or duplicate legacy one-time prekey id')
+      ids.add(id)
+      stripKey(key)
+    }
     if (!bundle.preKeys.length || !verifyLegacyPreKey(bundle.ik, bundle.spk, bundle.spkSig)) {
       throw new Error('invalid legacy OMEMO bundle or signed-prekey signature')
     }
@@ -254,16 +264,19 @@ export class OmemoAccount {
   /**
    * Binds a remote device's identity key to its trust record. First contact records
    * `undecided`; a record with no key yet adopts it; a DIFFERENT key replaces the
-   * binding and drops the device to `untrusted`, so a decision (e.g. 'trusted') made
-   * for the old key never carries over to a replacement identity.
+   * binding and drops the device to `untrusted`, unless the other version's session
+   * still uses the old identity. A decision never carries over to a different key.
    */
-  private async bindRemoteIdentity(peer: string, rid: number, ik: Uint8Array): Promise<void> {
+  private async bindRemoteIdentity(peer: string, rid: number, ik: Uint8Array, protocol?: OmemoProtocol): Promise<void> {
     const existing = await this.store.loadTrust(peer, rid)
     if (!existing) {
       await this.store.saveTrust(peer, rid, { state: 'undecided', identityKey: ik })
     } else if (existing.identityKey.length === 0) {
       await this.store.saveTrust(peer, rid, { ...existing, identityKey: ik })
     } else if (!sameIdentity(existing.identityKey, ik)) {
+      // A replacement in one version must not remove a decision still used by the other version.
+      const other = await this.sessionPeerKey(peer, rid, protocol === 'legacy' ? 'omemo2' : 'legacy')
+      if (other && sameIdentity(existing.identityKey, other)) return
       await this.store.saveTrust(peer, rid, { state: 'untrusted', identityKey: ik })
     }
   }
@@ -284,7 +297,7 @@ export class OmemoAccount {
       if (existing && !opts?.replace) return false
       const { meta, ratchet } = this.initBundleSession(bundle, protocol)
       await this.store.saveSession(sessionKey, rid, packSession(meta, serializeRatchet(ratchet)), bundle.ik)
-      await this.bindRemoteIdentity(peer, rid, bundle.ik)
+      await this.bindRemoteIdentity(peer, rid, bundle.ik, protocol)
       return true
     })
   }
@@ -551,7 +564,7 @@ export class OmemoAccount {
       if (msg.iv && (!legacy || (msg.iv.length !== 12 && msg.iv.length !== 16))) {
         throw new Error('unexpected IV for OMEMO protocol')
       }
-      if (legacy && msg.payload && !msg.iv) throw new Error('missing legacy payload IV')
+      if (legacy && !msg.iv) throw new Error('missing legacy IV')
       kex = mine.kex ? (legacy ? decodeLegacyKeyExchange : decodeKeyExchange)(mine.data) : undefined
       authMessage = (legacy ? decodeLegacyAuth : decodeAuthMessage)(kex ? kex.message : mine.data)
       decodeRatchetMessage(authMessage.message, protocol)
@@ -649,15 +662,21 @@ export class OmemoAccount {
       if (!spk) throw new OmemoError('malformed', 'key exchange names an unknown signed prekey')
       const storePreKeyId = kex.pkId === undefined ? undefined : kex.pkId + offset
       const otk = storePreKeyId === undefined ? null : await this.store.loadPreKey(storePreKeyId)
-      const resp = x3dhResponder({
-        protocol,
-        identitySeed: this.id.edSeed,
-        signedPreKeyPriv: spk.priv,
-        oneTimePreKeyPriv: otk?.priv,
-        remoteIdentityEd: kex.ik,
-        remoteEphemeral: kex.ek,
-      })
-      state = initRatchetResponder(resp.sharedSecret, spk.priv, spk.pub)
+      let sharedSecret: Uint8Array
+      try {
+        ({ sharedSecret } = x3dhResponder({
+          protocol,
+          identitySeed: this.id.edSeed,
+          signedPreKeyPriv: spk.priv,
+          oneTimePreKeyPriv: otk?.priv,
+          remoteIdentityEd: kex.ik,
+          remoteEphemeral: kex.ek,
+        }))
+      } catch (e) {
+        if (!legacy) throw e
+        throw new OmemoError('malformed', 'invalid legacy key exchange key material')
+      }
+      state = initRatchetResponder(sharedSecret, spk.priv, spk.pub)
       state.rng = this.rng // responder's FIRST ratchetDecrypt does a dhRatchet -> needs real rng
       ad = concatBytes(kex.ik, ownKey) // initiator=them, responder=us
       meta = { ad: [...ad], kexPending: false, peerEk: [...kex.ek] }
@@ -689,16 +708,16 @@ export class OmemoAccount {
     // The payload must verify BEFORE anything is committed: a message with a valid ratchet
     // MAC but a bad payload tag must not consume a one-time prekey, bind an identity or
     // advance the stored ratchet.
-    let content: Uint8Array
-    if (!msg.payload) {
-      content = new Uint8Array(0)
-    } else {
-      try {
-        content = legacy ? decryptLegacyPayload(keyAndHmac, msg.iv!, msg.payload)
-          : payloadDecrypt(keyAndHmac.slice(0, 32), msg.payload, keyAndHmac.slice(32, 48))
-      } catch (e) {
-        throw new OmemoError('malformed', e instanceof Error ? e.message : 'payload authentication failed')
+    let content: Uint8Array = new Uint8Array(0)
+    try {
+      if (legacy && keyAndHmac.length === 32) {
+        // A missing payload can be a tagged empty message, but not a stripped chat message.
+        content = decryptLegacyPayload(keyAndHmac, msg.iv!, msg.payload ?? content)
+      } else if (msg.payload) {
+        content = payloadDecrypt(keyAndHmac.slice(0, 32), msg.payload, keyAndHmac.slice(32, 48))
       }
+    } catch (e) {
+      throw new OmemoError('malformed', e instanceof Error ? e.message : 'payload authentication failed')
     }
 
     if (lostPendingCrossing && !opts?.archive && existing && kex) {
@@ -721,7 +740,7 @@ export class OmemoAccount {
           await this.topUpPreKeys(protocol)
           this.bundles[protocol].current++
         }
-        await this.bindRemoteIdentity(senderJid, sid, newSession.ik)
+        await this.bindRemoteIdentity(senderJid, sid, newSession.ik, protocol)
       }
       await this.store.saveSession(sessionKey, sid, packSession(meta, serializeRatchet(result.state)), senderIdentityKey)
     }

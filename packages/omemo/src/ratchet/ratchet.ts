@@ -192,6 +192,9 @@ export function ratchetDecrypt(
   const isNewRemote = !s.dhRemote || !bytesEqual(s.dhRemote, header.dhPub)
   if (isNewRemote) {
     s = skipMessageKeys(s, header.pn)
+    // Signal v3 can report the last index rather than the old chain length. Keep one
+    // extra candidate, authenticated on delivery, without widening the normal skip window.
+    if (protocol === 'legacy' && s.nr === header.pn) s = skipMessageKeys(s, header.pn + 1)
     if (s.dhRemote) {
       s.retiredChains.set(chainId(s.dhRemote), s.nr)
       if (s.retiredChains.size > MAX_RETIRED_CHAINS) {

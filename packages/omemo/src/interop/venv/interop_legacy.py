@@ -105,9 +105,9 @@ class HistoricalIvPeer(Oldmemo):
 
     historical_iv = False
 
-    def encrypt_plaintext(self, plaintext):
+    async def encrypt_plaintext(self, plaintext):
         if not self.historical_iv:
-            return super().encrypt_plaintext(plaintext)
+            return await super().encrypt_plaintext(plaintext)
         key = AESGCM.generate_key(bit_length=128)
         iv = os.urandom(16)
         sealed = AESGCM(key).encrypt(iv, plaintext, None)
@@ -153,7 +153,8 @@ async def exchange(*, library_starts):
                 corrupt[0] ^= 1
                 tampered = {**message, 'payload': base64.b64encode(corrupt).decode()}
                 assert await call('decrypt', message=tampered) == {'error': 'malformed'}
-                print('oldmemo → library | rejected changed ciphertext before accepting the original key exchange')
+                assert await call('decrypt', message={**message, 'payload': None}) == {'error': 'malformed'}
+                print('oldmemo → library | rejected changed and stripped ciphertext before accepting the original key exchange')
             result = await call('decrypt', message=message)
             assert result == {'text': text}, result
             print(f'oldmemo → library | {"key exchange" if kex else "ratchet"} | {iv_length}-byte IV | {text}')
