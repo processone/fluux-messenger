@@ -1376,6 +1376,18 @@
             "needsPermission": "먼저 iOS에서 알림을 허용하세요",
             "offline": "연결되면 사용 가능"
         },
+        "androidPush": {
+            "label": "앱이 닫혀 있을 때 받는 다이렉트 메시지 알림",
+            "off": "꺼짐 · {{provider}}",
+            "permission": "먼저 이 휴대전화에서 알림을 허용하세요",
+            "offline": "연결되면 사용 가능",
+            "unsupported": "서버가 앱이 닫혀 있을 때의 알림을 지원하지 않습니다",
+            "pending": "{{provider}}에 등록 중…",
+            "active": "켜짐 · {{provider}}",
+            "failed": "앱이 닫혀 있을 때의 알림 설정을 업데이트하지 못했습니다",
+            "logoutBlocked": "Fluux가 이 휴대전화에서 앱이 닫혀 있을 때의 알림을 끄지 못했습니다. 다시 로그아웃해 보세요.",
+            "accountSwitchBlocked": "Fluux가 이전 계정의 앱이 닫혀 있을 때의 알림을 지우지 못했습니다. 다시 로그인해 보세요."
+        },
         "soundsSection": "소리",
         "inAppSection": "Fluux가 열려 있는 동안",
         "inAppBanner": "배너 표시",

@@ -121,6 +121,7 @@ export interface PlatformCapabilities {
    * XMPP push app server (XEP-0357).
    */
   readonly usesNativePush: boolean
+  readonly hasAndroidPushBridge: boolean
   /** The app writes the unread list an Apple home-screen or desktop widget shows. */
   readonly publishesUnreadWidget: boolean
   /** Accepted gestures can use UIKit feedback generators. */
@@ -275,6 +276,7 @@ export function deriveCapabilities(shell: PlatformShell, os: PlatformOS, osVersi
     usesWebPush: web,
     nativeHaptics: ios,
     usesNativePush: shell === 'mobile' && os === 'ios',
+    hasAndroidPushBridge: shell === 'mobile' && os === 'android',
     publishesUnreadWidget: (shell === 'mobile' && os === 'ios') || (shell === 'desktop' && os === 'macos' && (osVersion === undefined || Number(osVersion.split('.')[0]) >= 14)),
 
     // Window and process. macOS overlays its window controls on the content,

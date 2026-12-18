@@ -847,7 +847,10 @@ export class XMPPClient {
       sendStanza: (stanza) => this.sendStanza(stanza),
       emitSDK: moduleDeps.emitSDK,
       emitOnline: () => this.emit('online'),
-      emitSessionPhase: (phase) => this.emit('sessionPhase', phase),
+      emitSessionPhase: (phase) => {
+        this.emit('sessionPhase', phase)
+        this.emitSDK('connection:session', { kind: phase.kind })
+      },
       emitFreshSessionInputsReady: (generation) => this.emit('freshSessionInputsReady', generation),
       emitFreshSessionDiscoverySettled: (generation) => this.emit('freshSessionDiscoverySettled', generation),
       emitConversationListReady: (...args) => this.emit('conversationListReady', ...args),

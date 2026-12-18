@@ -1075,6 +1075,18 @@
             "needsPermission": "Előbb engedélyezze az értesítéseket az iOS-ben",
             "offline": "Csatlakozás után érhető el"
         },
+        "androidPush": {
+            "label": "Értesítések közvetlen üzenetekről bezárt alkalmazásnál",
+            "off": "Kikapcsolva · {{provider}}",
+            "permission": "Először engedélyezd az értesítéseket ezen a telefonon",
+            "offline": "Csatlakozás után érhető el",
+            "unsupported": "A szervered nem támogatja az értesítéseket bezárt alkalmazásnál",
+            "pending": "Regisztráció a(z) {{provider}} szolgáltatónál…",
+            "active": "Bekapcsolva · {{provider}}",
+            "failed": "Nem sikerült frissíteni a bezárt alkalmazás értesítéseit",
+            "logoutBlocked": "A Fluux nem tudta kikapcsolni a bezárt alkalmazás értesítéseit ezen a telefonon. Próbálj újra kijelentkezni.",
+            "accountSwitchBlocked": "A Fluux nem tudta törölni az előző fiók bezárt alkalmazáshoz tartozó értesítéseit. Próbálj újra bejelentkezni."
+        },
         "soundsSection": "Hangok",
         "inAppSection": "Amíg a Fluux nyitva van",
         "inAppBanner": "Értesítősáv megjelenítése",

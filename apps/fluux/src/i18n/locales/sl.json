@@ -1081,6 +1081,18 @@
             "needsPermission": "Najprej dovolite obvestila v iOS",
             "offline": "Na voljo po vzpostavitvi povezave"
         },
+        "androidPush": {
+            "label": "Obvestila o neposrednih sporočilih, ko je aplikacija zaprta",
+            "off": "Izklopljeno · {{provider}}",
+            "permission": "Najprej dovolite obvestila v tem telefonu",
+            "offline": "Na voljo po vzpostavitvi povezave",
+            "unsupported": "Vaš strežnik ne podpira obvestil, ko je aplikacija zaprta",
+            "pending": "Registracija pri ponudniku {{provider}}…",
+            "active": "Vklopljeno · {{provider}}",
+            "failed": "Obvestil za zaprto aplikacijo ni bilo mogoče posodobiti",
+            "logoutBlocked": "Fluux v tem telefonu ni mogel izklopiti obvestil za zaprto aplikacijo. Poskusite se znova odjaviti.",
+            "accountSwitchBlocked": "Fluux ni mogel počistiti obvestil za zaprto aplikacijo za prejšnji račun. Poskusite se znova prijaviti."
+        },
         "soundsSection": "Zvoki",
         "inAppSection": "Ko je Fluux odprt",
         "inAppBanner": "Prikaži pasico",

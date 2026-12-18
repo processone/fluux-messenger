@@ -1079,6 +1079,18 @@
             "needsPermission": "Permite mai întâi notificările în iOS",
             "offline": "Disponibil după conectare"
         },
+        "androidPush": {
+            "label": "Alerte pentru mesaje directe când aplicația este închisă",
+            "off": "Dezactivate · {{provider}}",
+            "permission": "Permite mai întâi notificările pe acest telefon",
+            "offline": "Disponibil după conectare",
+            "unsupported": "Serverul tău nu acceptă alerte când aplicația este închisă",
+            "pending": "Se înregistrează la {{provider}}…",
+            "active": "Activate · {{provider}}",
+            "failed": "Alertele pentru aplicația închisă nu au putut fi actualizate",
+            "logoutBlocked": "Fluux nu a putut dezactiva alertele pentru aplicația închisă pe acest telefon. Încearcă să te deconectezi din nou.",
+            "accountSwitchBlocked": "Fluux nu a putut șterge alertele pentru aplicația închisă ale contului anterior. Încearcă să te conectezi din nou."
+        },
         "soundsSection": "Sunete",
         "inAppSection": "Cât timp Fluux este deschis",
         "inAppBanner": "Afișează bannerul",

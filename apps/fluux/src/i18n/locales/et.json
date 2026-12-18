@@ -1077,6 +1077,18 @@
             "needsPermission": "Luba esmalt iOS-is teavitused",
             "offline": "Saadaval pärast ühendumist"
         },
+        "androidPush": {
+            "label": "Otsesõnumite teavitused suletud rakenduses",
+            "off": "Väljas · {{provider}}",
+            "permission": "Luba esmalt selles telefonis teavitused",
+            "offline": "Saadaval pärast ühendumist",
+            "unsupported": "Sinu server ei toeta suletud rakenduse teavitusi",
+            "pending": "Registreerimine teenuses {{provider}}…",
+            "active": "Sees · {{provider}}",
+            "failed": "Suletud rakenduse teavituste uuendamine ebaõnnestus",
+            "logoutBlocked": "Fluux ei saanud selles telefonis suletud rakenduse teavitusi välja lülitada. Proovi uuesti välja logida.",
+            "accountSwitchBlocked": "Fluux ei saanud eelmise konto suletud rakenduse teavitusi kustutada. Proovi uuesti sisse logida."
+        },
         "soundsSection": "Helid",
         "inAppSection": "Kui Fluux on avatud",
         "inAppBanner": "Kuva bänner",

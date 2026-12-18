@@ -1,4 +1,5 @@
 import { prepareNativePushAccount } from '@/hooks/useNativePush'
+import { AndroidPushInvalidationError } from '@/platform/android/push'
 import { useEffect, useRef, useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ConnectionCancelledError, connectionStore, useXMPPContext, useConnectionActions, getBareJid, getDomain, deleteFastToken, classifyConnectionError } from '@fluux/sdk'
@@ -176,7 +177,7 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
       const kind = classifyConnectionError(err)
       console.log('[Auth] Reconnection failed:', kind)
       // A refused transport does not invalidate the saved account credentials.
-      if (kind !== 'connection-policy') clearSession()
+      if (!(err instanceof AndroidPushInvalidationError) && kind !== 'connection-policy') clearSession()
       isResumptionRef.current = false
     }
   }, [claimConnection, i18n.language, startupConnect])

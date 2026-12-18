@@ -11,6 +11,7 @@ import {
 import { captureWebPushService, isWebPushSupported, matchesWebPushService, requestWebPushRegistration } from '@/hooks/useWebPush'
 import { NotificationSoundSetting } from '@/platform/ios/NotificationSoundSetting'
 import { NotificationPreviewSetting } from '@/platform/ios/NotificationPreviewSetting'
+import { AndroidNotificationsCard } from './AndroidNotificationsCard'
 import { IosNotificationsCard } from './IosNotificationsCard'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { Toggle } from '@/components/ui/Toggle'
@@ -376,6 +377,8 @@ export function NotificationsSettings() {
           {badgeDiagnosticsExport}
         </div>
       </SettingsSection>
+
+      {platform().hasAndroidPushBridge && <AndroidNotificationsCard />}
 
       {isWebPushSupported && isConnected && (
         <SettingsSection title={t('settings.webPushStatus')}>

@@ -1075,6 +1075,18 @@
             "needsPermission": "Sta eerst meldingen toe in iOS",
             "offline": "Beschikbaar zodra verbonden"
         },
+        "androidPush": {
+            "label": "Meldingen voor directe berichten wanneer de app gesloten is",
+            "off": "Uit · {{provider}}",
+            "permission": "Sta eerst meldingen toe op deze telefoon",
+            "offline": "Beschikbaar zodra verbonden",
+            "unsupported": "Je server ondersteunt geen meldingen wanneer de app gesloten is",
+            "pending": "Registreren bij {{provider}}…",
+            "active": "Aan · {{provider}}",
+            "failed": "Meldingen voor de gesloten app konden niet worden bijgewerkt",
+            "logoutBlocked": "Fluux kon meldingen voor de gesloten app op deze telefoon niet uitschakelen. Probeer opnieuw uit te loggen.",
+            "accountSwitchBlocked": "Fluux kon meldingen voor de gesloten app van het vorige account niet wissen. Probeer opnieuw in te loggen."
+        },
         "soundsSection": "Geluiden",
         "inAppSection": "Terwijl Fluux open is",
         "inAppBanner": "Banner tonen",

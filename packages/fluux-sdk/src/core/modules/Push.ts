@@ -38,10 +38,13 @@ export class Push extends WebPush {
    * Whether the account supports XEP-0357, from disco#info on its bare JID.
    * A failed query counts as unsupported.
    */
-  async checkSupport(): Promise<boolean> {
+  private supportProbe = 0
+
+  async checkSupport(isSessionCurrent: () => boolean = () => true): Promise<boolean> {
     const currentJid = this.deps.getCurrentJid()
     if (!currentJid) return false
-    const { isAccountCurrent } = this.captureQuery()
+    const { isCurrent } = this.captureQuery()
+    const probe = ++this.supportProbe
 
     const iq = xml(
       'iq',
@@ -49,17 +52,19 @@ export class Push extends WebPush {
       xml('query', { xmlns: NS_DISCO_INFO })
     )
 
-    let supported = false
+    let supported: boolean | undefined
     try {
       const result = await this.deps.sendIQ(iq)
-      supported = (result.getChild('query', NS_DISCO_INFO)?.getChildren('feature') ?? [])
-        .some((feature: Element) => feature.attrs.var === NS_PUSH)
+      const query = result.attrs.type === 'result' ? result.getChild('query', NS_DISCO_INFO) : undefined
+      supported = query?.getChildren('feature').some((feature: Element) => feature.attrs.var === NS_PUSH)
     } catch (err) {
       logWarn(`Push support query failed: ${err instanceof Error ? err.message : String(err)}`)
     }
-    if (!isAccountCurrent()) return false
-    this.deps.emitSDK('connection:push-status', { status: supported ? 'available' : 'unsupported' })
-    return supported
+    if (!isCurrent() || !isSessionCurrent() || probe !== this.supportProbe) return false
+    this.deps.emitSDK('connection:push-status', supported === false
+      ? { status: 'unsupported', confirmedUnsupported: true }
+      : { status: supported ? 'available' : 'unsupported' })
+    return supported === true
   }
 
   /**

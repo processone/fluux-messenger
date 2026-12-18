@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fluux_push_title">Fluux</string>
+    <string name="fluux_push_body">New messages</string>
+    <string name="fluux_push_channel">Closed-app message alerts</string>
+    <string name="fluux_push_channel_silent">Closed-app message alerts (silent)</string>
+</resources>

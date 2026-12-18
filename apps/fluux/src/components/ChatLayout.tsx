@@ -1,3 +1,4 @@
+import { setAndroidPushQuiet } from '@/platform/android/push'
 import { ShareInbox } from './ShareInbox'
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -33,7 +34,7 @@ import {
   // Vanilla stores for imperative .getState() access
   chatStore, roomStore, pinnedStore, consoleStore, adminStore, rosterStore, searchStore,
   useContactIdentities, useRosterActions, useEvents, useBlocking, getBareJid, getLocalPart, getDomain,
-  useChatActions, useRoomActions, useXMPPContext, getStorageScopeJid,
+  useChatActions, useConnectionStatus, usePresence, useRoomActions, useXMPPContext, getStorageScopeJid,
   type Contact, type Conversation, type AdminCategory
 } from '@fluux/sdk'
 import { getActiveMessageListController } from './conversation/activeMessageListController'
@@ -74,6 +75,13 @@ import { Server, ShieldOff, MessageCircle, Hash, Users, Search, Settings, Plus, 
 export function ChatLayout() {
   useEffect(() => { void reportStartupShell() }, [])
   return <ChatLayoutContent />
+}
+
+function AndroidPushQuietSync() {
+  const { lastUserPreference } = usePresence()
+  const { jid } = useConnectionStatus()
+  useEffect(() => { setAndroidPushQuiet(jid, lastUserPreference === 'dnd') }, [jid, lastUserPreference])
+  return null
 }
 
 /**
@@ -135,7 +143,7 @@ function GlobalEffects() {
   // Handle XMPP URI deep links (xmpp:user@example.com?message)
   useDeepLink()
 
-  return null
+  return platform().hasAndroidPushBridge ? <AndroidPushQuietSync /> : null
 }
 
 function HistoryLoadingStatus() {

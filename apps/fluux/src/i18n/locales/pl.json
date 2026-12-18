@@ -1081,6 +1081,18 @@
             "needsPermission": "Najpierw zezwól na powiadomienia w iOS",
             "offline": "Dostępne po połączeniu"
         },
+        "androidPush": {
+            "label": "Powiadomienia o wiadomościach bezpośrednich po zamknięciu aplikacji",
+            "off": "Wyłączone · {{provider}}",
+            "permission": "Najpierw zezwól na powiadomienia na tym telefonie",
+            "offline": "Dostępne po połączeniu",
+            "unsupported": "Twój serwer nie obsługuje powiadomień po zamknięciu aplikacji",
+            "pending": "Rejestrowanie w usłudze {{provider}}…",
+            "active": "Włączone · {{provider}}",
+            "failed": "Nie udało się zaktualizować powiadomień po zamknięciu aplikacji",
+            "logoutBlocked": "Fluux nie mógł wyłączyć powiadomień po zamknięciu aplikacji na tym telefonie. Spróbuj wylogować się ponownie.",
+            "accountSwitchBlocked": "Fluux nie mógł usunąć powiadomień po zamknięciu aplikacji dla poprzedniego konta. Spróbuj zalogować się ponownie."
+        },
         "soundsSection": "Dźwięki",
         "inAppSection": "Gdy Fluux jest otwarty",
         "inAppBanner": "Pokaż baner",
