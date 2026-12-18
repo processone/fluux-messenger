@@ -70,6 +70,7 @@ test('pins and unpins from the conversation header menu', async ({ page }) => {
 
   await page.locator('[data-nav="rooms"]').click()
   await page.getByRole('complementary').getByText('Design Review', { exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Show room info: Design Review', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Room actions' }).click()
   await page.getByRole('menuitem', { name: 'Pin room' }).click()
   await expect.poll(() => names(page)).toEqual(['Emma Wilson', 'Design Review'])

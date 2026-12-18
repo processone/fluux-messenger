@@ -1,13 +1,12 @@
 import { useEffect } from 'react'
 import { useChatStore, useRoomStore } from '@fluux/sdk/react'
 import { useMessageRequestPreviewStore } from '@/stores/messageRequestPreviewStore'
+import { DEFAULT_WINDOW_TITLE } from '@/platform/windowChrome'
 import { useRouteSync } from './useRouteSync'
-
-export const APP_NAME = 'Fluux Messenger'
 
 /** The window title: the app name, then the open conversation when there is one. */
 export function formatWindowTitle(conversationName: string | null): string {
-  return conversationName ? `${APP_NAME} — ${conversationName}` : APP_NAME
+  return conversationName ? `${DEFAULT_WINDOW_TITLE} — ${conversationName}` : DEFAULT_WINDOW_TITLE
 }
 
 /**
@@ -38,7 +37,7 @@ async function setNativeWindowTitle(title: string): Promise<void> {
     const { getCurrentWindow } = await import('@tauri-apps/api/window')
     await getCurrentWindow().setTitle(title)
   } catch {
-    // The taskbar keeps the previous title; the in-app title is unaffected.
+    // The window can close before the desktop API receives the update.
   }
 }
 
@@ -51,6 +50,6 @@ export function useNativeWindowTitle(title: string): void {
     void setNativeWindowTitle(title)
   }, [title])
   useEffect(() => () => {
-    void setNativeWindowTitle(APP_NAME)
+    void setNativeWindowTitle(DEFAULT_WINDOW_TITLE)
   }, [])
 }
