@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import App from './App'
+import { logoutPreparation } from './utils/reconnectIntent'
 
 // Stub the Tauri IPC modules so the real `@tauri-apps/api/{core,event}` are
 // never instantiated in this worker. `usePlatformState` is mocked away below,
@@ -215,6 +216,18 @@ describe('App connection-state routing (after the user has been online)', () => 
       </MemoryRouter>
     )
 
+    expect(screen.getByTestId('login-screen')).toBeInTheDocument()
+  })
+
+  it('does not mount login for a terminal conflict until local logout preparation settles', () => {
+    mockUseConnectionStatus.mockReturnValue({ status: 'online', jid: 'user@example.com' })
+    const { rerender } = renderApp()
+    act(() => logoutPreparation.setState(true, true))
+    try {
+      mockUseConnectionStatus.mockReturnValue({ status: 'error', jid: null, error: 'Resource conflict' })
+      rerender(<MemoryRouter initialEntries={['/messages']}><App /></MemoryRouter>)
+      expect(screen.queryByTestId('login-screen')).not.toBeInTheDocument()
+    } finally { act(() => logoutPreparation.setState(false, true)) }
     expect(screen.getByTestId('login-screen')).toBeInTheDocument()
   })
 

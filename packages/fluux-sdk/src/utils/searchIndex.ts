@@ -2354,7 +2354,7 @@ export async function resumeSearchErasures(): Promise<void> {
 }
 
 /** Confirm the session's cache wipe and search purge intent before disconnect can reload the page. */
-export async function prepareSearchLogout(scope: string | null): Promise<void> {
+export async function prepareSearchLogout(scope: string | null, onPartialCleanup?: () => void): Promise<void> {
   if (!isIndexedDBAvailable()) return
   captureSearchWrites(scope)
   const session = searchWriteSessions.get(scope)!
@@ -2368,8 +2368,9 @@ export async function prepareSearchLogout(scope: string | null): Promise<void> {
     }
   } catch (error) {
     if (searchWriteSessions.get(scope) === session) searchWriteSessions.delete(scope)
-    releaseCache?.()
-    throw error
+    if (!releaseCache) throw error
+    try { onPartialCleanup?.() } finally { releaseCache() }
+    throw new Error('The local message cache was cleared, but search erasure could neither be saved nor applied', { cause: error })
   }
 }
 

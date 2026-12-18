@@ -1,9 +1,9 @@
-import { prepareSearchLogout, connectionStore, getBareJid } from '@fluux/sdk'
+import { prepareSearchLogout, chatStore, roomStore, connectionStore, getBareJid, getStorageScopeJid } from '@fluux/sdk'
 import { clearSession } from '@/utils/sessionStorage'
 import { deleteCredentials } from '@/utils/keychain'
 import { clearLocalData, clearAutoReconnectCredentials } from '@/utils/clearLocalData'
 import { endPushSession, type PushRegistrar } from '@/hooks/useNativePush'
-import { captureLogoutIntent, markConnectActive, markLoggedOut } from '@/utils/reconnectIntent'
+import { captureLogoutIntent, logoutPreparation, markConnectActive, markLoggedOut } from '@/utils/reconnectIntent'
 import { clearQueuedDeepLinks } from '@/utils/deepLinkRouter'
 import { clearCachedPassphrase } from '@fluux/openpgp-plugin'
 import { platform } from '@/platform'
@@ -37,6 +37,7 @@ export interface PerformLogoutDeps {
  * `disconnect()`) routes to LoginScreen regardless of cleanup progress.
  */
 export async function performLogout({ disconnect, push, jid, shouldCleanLocalData }: PerformLogoutDeps): Promise<void> {
+  if (logoutPreparation.getState()) return
   // 1. Record logout intent FIRST — see module docstring. Must precede any await.
   markLoggedOut()
   const sameIntent = captureLogoutIntent()
@@ -50,9 +51,23 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
   // Confirm the cache wipe and save the search purge before disconnect can
   // reload the page. A blocked search database does not hold this handoff.
   if (shouldCleanLocalData) {
-    try { await prepareSearchLogout(scope) } catch (error) {
-      if (logoutStillCurrent()) markConnectActive()
+    logoutPreparation.setState(true, true)
+    try {
+      await prepareSearchLogout(scope, () => {
+        if (!logoutStillCurrent() || getStorageScopeJid() !== scope) return
+        const chat = chatStore.getState()
+        const rooms = roomStore.getState()
+        for (const id of chat.conversationCoverage.keys()) chat.clearConversationCoverage(id)
+        for (const id of rooms.roomCoverage.keys()) rooms.clearRoomCoverage(id)
+      })
+    } catch (error) {
+      // A terminal drop has already ended the connection. Do not reopen it
+      // through the keychain when releasing the deferred login screen.
+      const { status } = connectionStore.getState()
+      if (logoutStillCurrent() && status !== 'error' && status !== 'disconnected') markConnectActive()
       throw error
+    } finally {
+      logoutPreparation.setState(false, true)
     }
   }
   if (!logoutStillCurrent()) return
