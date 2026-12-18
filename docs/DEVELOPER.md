@@ -318,7 +318,7 @@ scroll diagnostics in `e2e/harness/scrollHarness.ts`. Discovery lists tests with
 each file in declaration order; parallel workers do not guarantee that execution order.
 
 CI gives each engine's `scroll-reading` project two dedicated shards. The remaining
-projects run on four Chromium shards and eight WebKit shards. Keeping the slower
+projects run on eight shards per engine. Keeping the slower
 reading cases separate prevents them from overloading one shard. Each job has two
 workers and a 30-minute timeout, builds and serves its own demo, and uploads a
 report on test failure.
@@ -326,7 +326,7 @@ To reproduce one job from each group locally:
 
 ```bash
 npm run test:e2e -- --project=scroll-reading-chromium --shard=1/2 --workers=2
-FLUUX_E2E_EXCLUDE_CHROMIUM_SCROLL_READING=1 npm run test:e2e -- --project="*-chromium" --shard=1/4 --workers=2
+FLUUX_E2E_EXCLUDE_CHROMIUM_SCROLL_READING=1 npm run test:e2e -- --project="*-chromium" --shard=1/8 --workers=2
 npm run test:e2e -- --project=scroll-reading-webkit --shard=1/2 --workers=2
 FLUUX_E2E_EXCLUDE_WEBKIT_SCROLL_READING=1 npm run test:e2e -- --project="*-webkit" --shard=1/8 --workers=2
 ```
