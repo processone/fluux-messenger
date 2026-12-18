@@ -3,6 +3,7 @@ import { Loader2, Shield, ShieldAlert, ShieldCheck, ShieldOff, ShieldX } from 'l
 import type { IdentityTrustDecision, PeerIdentity, PeerIdentityGroup } from '@fluux/sdk'
 import { waitsOnlyForTrustData, type ConversationEncryptionState } from '@/hooks/useConversationEncryptionState'
 import { trustVisual } from '@/e2ee/trustVisual'
+import { OMEMO_ID } from '@/e2ee/omemoProtocolPreference'
 
 export interface SecurityTabProps {
   state: ConversationEncryptionState
@@ -262,6 +263,9 @@ function IdentityRow({
 }) {
   const { t } = useTranslation()
   const visual = trustVisual(identity.trust)
+  const omemo = protocolId === OMEMO_ID
+  const inactive = omemo && 'inactiveSince' in identity && identity.inactiveSince !== undefined
+  const decisions = omemo ? identity.allowedDecisions.filter((decision) => decision !== 'tofu') : identity.allowedDecisions
   return (
     <div className="rounded-lg bg-fluux-bg/40 px-3 py-2 space-y-1.5" data-testid="identity-row">
       <div className="flex items-center justify-between gap-2">
@@ -280,7 +284,7 @@ function IdentityRow({
         </code>
       )}
       <div className="text-xs text-fluux-muted">
-        {identity.usedForEncryption
+        {inactive ? t('settings.encryption.omemoDevices.inactive') : identity.usedForEncryption
           ? t(
               !inUse
                 ? 'contacts.encryption.wouldReceiveMessages'
@@ -302,13 +306,14 @@ function IdentityRow({
           )}
         </div>
       )}
-      {identity.allowedDecisions.length > 0 && (
+      {decisions.length > 0 && (
         <div className="flex flex-col gap-1.5 pt-1">
-          {identity.allowedDecisions.map((decision) => (
+          {decisions.map((decision) => (
             <DecisionButton
               key={decision}
               decision={decision}
               verified={identity.trust === 'verified'}
+              omemo={omemo}
               onClick={() => onDecide(protocolId, identity, decision)}
             />
           ))}
@@ -321,10 +326,12 @@ function IdentityRow({
 function DecisionButton({
   decision,
   verified,
+  omemo,
   onClick,
 }: {
   decision: IdentityTrustDecision
   verified: boolean
+  omemo: boolean
   onClick: () => void
 }) {
   const { t } = useTranslation()
@@ -332,9 +339,9 @@ function DecisionButton({
   const danger = 'bg-fluux-red/10 hover:bg-fluux-red/20 text-fluux-error border border-fluux-red'
   const config =
     decision === 'verified'
-      ? { icon: <ShieldCheck className="size-4" />, label: t('contacts.encryption.verifyButton'), style: neutral }
+      ? { icon: <ShieldCheck className="size-4" />, label: t(omemo ? 'settings.encryption.omemoDevices.trust' : 'contacts.encryption.verifyButton'), style: neutral }
       : decision === 'untrusted'
-        ? { icon: <ShieldX className="size-4" />, label: t('contacts.encryption.distrustButton'), style: danger }
+        ? { icon: <ShieldX className="size-4" />, label: t(omemo ? 'settings.encryption.omemoDevices.dontTrust' : 'contacts.encryption.distrustButton'), style: danger }
         : verified
           ? { icon: <ShieldOff className="size-4" />, label: t('contacts.encryption.removeVerification'), style: danger }
           : { icon: <Shield className="size-4" />, label: t('contacts.encryption.trustButton'), style: neutral }

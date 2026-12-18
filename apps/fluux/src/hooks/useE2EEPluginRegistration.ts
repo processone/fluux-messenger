@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
-import { getBareJid, type E2EEManager } from '@fluux/sdk'
+import { getBareJid, getStorageScopeJid, type E2EEManager } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
 import { registerE2EEPlugins } from '@/e2ee/registerPlugins'
-import { isOpenpgpEnabled } from '@/stores/encryptionSettingsStore'
+import { registerOmemo } from '@/e2ee/registerOmemo'
+import { knownSealedAccountIdentity, onSealedAccountIdentityResolved, prepareAccountEncryption } from '@/e2ee/sealedAccountIdentity'
+import { platform } from '@/platform'
+import { isOpenpgpEnabled, refreshOmemoEnabled } from '@/stores/encryptionSettingsStore'
 
 /** Register plugins when their account-bound host is ready, including a late mount. */
 export function useE2EEPluginRegistration(
@@ -15,6 +18,33 @@ export function useE2EEPluginRegistration(
   )
   const getManager = useCallback(() => client.e2ee, [client])
   const manager = useSyncExternalStore(subscribe, getManager, () => null)
+
+  useEffect(() => {
+    if (!manager || client.e2ee !== manager || platform().shell !== 'desktop') return
+    const account = manager.getAccountJid()
+    const current = () => client.e2ee === manager && getStorageScopeJid() === account
+    const register = () => {
+      if (!current()) return
+      refreshOmemoEnabled()
+      void registerOmemo(client)
+    }
+    const stopWatchingIdentity = onSealedAccountIdentityResolved((resolved) => {
+      if (resolved === account) register()
+    })
+    const prepareOrRegister = () => {
+      if (!current()) return
+      if (knownSealedAccountIdentity(account)) register()
+      else void prepareAccountEncryption(account)
+    }
+    const unsubscribe = client.subscribe('connection:status', ({ status }) => {
+      if (status === 'online') prepareOrRegister()
+    })
+    prepareOrRegister()
+    return () => {
+      stopWatchingIdentity()
+      unsubscribe()
+    }
+  }, [client, manager])
 
   // Run in React's effect order so account-scoped settings rehydrate before
   // the plugin reads them; the SDK signal can arrive before that render.

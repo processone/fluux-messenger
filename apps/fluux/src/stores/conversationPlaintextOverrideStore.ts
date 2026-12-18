@@ -7,9 +7,9 @@ function getScopedKey(): string {
   return buildScopedStorageKey(STORAGE_KEY_BASE)
 }
 
-function loadFromStorage(): Record<string, true> {
+export function loadConversationPlaintextOverrides(account?: string): Record<string, true> {
   try {
-    const scopedKey = getScopedKey()
+    const scopedKey = buildScopedStorageKey(STORAGE_KEY_BASE, account)
     let raw = localStorage.getItem(scopedKey)
     // Migration: copy from base key if scoped key is empty
     if (!raw && scopedKey !== STORAGE_KEY_BASE) {
@@ -50,7 +50,7 @@ interface ConversationPlaintextOverrideState {
 
 export const useConversationPlaintextOverrideStore = create<ConversationPlaintextOverrideState>(
   (set, get) => ({
-    plaintextJids: loadFromStorage(),
+    plaintextJids: loadConversationPlaintextOverrides(),
 
     setForcedPlaintext: (jid, forced) => {
       set((s) => {
@@ -64,7 +64,7 @@ export const useConversationPlaintextOverrideStore = create<ConversationPlaintex
 
     isForcedPlaintext: (jid) => jid in get().plaintextJids,
 
-    rehydrate: () => set({ plaintextJids: loadFromStorage() }),
+    rehydrate: () => set({ plaintextJids: loadConversationPlaintextOverrides() }),
   }),
 )
 

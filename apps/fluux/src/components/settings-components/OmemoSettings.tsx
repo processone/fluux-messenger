@@ -1,10 +1,134 @@
+import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { E2EEPluginError, getBareJid, getStorageScopeJid, useConnectionStatus, useXMPPContext } from '@fluux/sdk'
+import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { SettingsSection } from '@/components/ui/SettingsSection'
+import { Toggle } from '@/components/ui/Toggle'
+import { resolveOmemoSendPolicy } from '@/e2ee/omemoSendPolicy'
+import { getOmemoAvailability, type OmemoAvailability } from '@/e2ee/omemoAvailability'
+import { eraseSealedAccount } from '@/e2ee/TauriKeychainStorageBackend'
+import { pauseOmemoPublicationForErasure, registerOmemo, turnOffOmemo, unregisterOmemoForAccount } from '@/e2ee/registerOmemo'
+import { platform } from '@/platform'
+import { useAdvancedModeStore } from '@/stores/advancedModeStore'
+import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import { useToastStore } from '@/stores/toastStore'
 import { OmemoDevicesSection } from './OmemoDevicesSection'
 
-/** Settings > Encryption > OMEMO. Today the account's device list; the 0.20 OMEMO controls build on this screen. */
 export function OmemoSettings() {
+  const { t } = useTranslation()
+  const { client } = useXMPPContext()
+  const { jid, status } = useConnectionStatus()
+  const advanced = useAdvancedModeStore((state) => state.advancedMode)
+  const enabled = useEncryptionSettingsStore((state) => state.omemoEnabled)
+  const registered = useEncryptionSettingsStore((state) => state.omemoRegistered)
+  const failure = useEncryptionSettingsStore((state) => state.omemoRegistrationError)
+  const addToast = useToastStore((state) => state.addToast)
+  const [availability, setAvailability] = useState<OmemoAvailability | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [confirmAccount, setConfirmAccount] = useState<string | null>(null)
+  const desktop = platform().shell === 'desktop'
+  const account = jid ? getBareJid(jid) : null
+  const online = status === 'online' && !!account
+  const showControls = desktop && advanced
+  const key = 'settings.encryption.omemo'
+
+  useEffect(() => {
+    if (!showControls) return
+    let cancelled = false
+    void getOmemoAvailability().then((result) => {
+      if (!cancelled) setAvailability(result)
+    })
+    return () => { cancelled = true }
+  }, [showControls])
+
+  const setEnabled = async (value: boolean) => {
+    if (busy || !online || (value && availability !== 'available')) return
+    setBusy(true)
+    try {
+      if (value) {
+        const manager = client.e2ee
+        await resolveOmemoSendPolicy(account)
+        if (!manager || client.e2ee !== manager || getStorageScopeJid() !== account) return
+        useEncryptionSettingsStore.getState().setOmemoEnabled(true)
+        await registerOmemo(client)
+      } else {
+        await turnOffOmemo(client)
+      }
+    } catch (error) {
+      const code = error instanceof E2EEPluginError ? error.code : undefined
+      addToast('error', t(`${key}.failure.${code}`, { defaultValue: t(`${key}.${value ? 'activateFailed' : 'turnOffFailed'}`) }))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const erase = async () => {
+    if (busy || !confirmAccount || confirmAccount !== account || !online) return
+    const manager = client.e2ee
+    if (!manager || manager.getAccountJid() !== confirmAccount) return
+    setBusy(true)
+    let releasePublication: (() => void) | undefined
+    try {
+      releasePublication = pauseOmemoPublicationForErasure(confirmAccount)
+      const checkAccount = () => {
+        if (client.e2ee !== manager || getBareJid(client.getJid() ?? '') !== confirmAccount) throw new Error('Account changed')
+      }
+      // Recovery can restore an opt-in while the confirmation is open.
+      const enabledForAccount = await resolveOmemoSendPolicy(confirmAccount)
+      checkAccount()
+      if (enabledForAccount) {
+        try {
+          await turnOffOmemo(client)
+        } catch (error) {
+          const code = error instanceof E2EEPluginError ? error.code : undefined
+          addToast('error', t(`${key}.failure.${code}`, { defaultValue: t(`${key}.failure.omemo-withdraw-list`) }))
+          checkAccount()
+          await unregisterOmemoForAccount(manager)
+        }
+      }
+      await eraseSealedAccount(confirmAccount, checkAccount)
+      addToast('success', t(`${key}.erased`))
+      setConfirmAccount(null)
+    } catch {
+      addToast('error', t(`${key}.eraseFailed`))
+    } finally {
+      releasePublication?.()
+      setBusy(false)
+    }
+  }
+
   return (
-    <section className="w-full">
-      <OmemoDevicesSection />
+    <section className="w-full space-y-6">
+      {showControls && (
+        <SettingsSection title={t(`${key}.experimental`)}>
+          <div className="flex items-center justify-between gap-3">
+            <p id="omemo-availability" className="text-sm text-fluux-muted">
+              {availability === 'available' ? t(`${key}.description`)
+                : t(`${key}.availability.${availability ?? 'checking'}`)}
+            </p>
+            <Toggle checked={enabled && availability === 'available'} disabled={!online || availability !== 'available'}
+              loading={busy} onChange={(value) => void setEnabled(value)}
+              aria-label={t(`${key}.label`)} aria-describedby="omemo-availability" />
+          </div>
+          {enabled && !registered && failure && availability === 'available' && (
+            <div className="mt-2 text-sm text-fluux-error" role="status">
+              {t(`${key}.failure.${failure.code}`, { defaultValue: t(`${key}.activateFailed`) })}{' '}
+              <button type="button" className="underline" disabled={busy || !online} onClick={() => void setEnabled(true)}>
+                {t('settings.encryption.omemoDevices.retry')}
+              </button>
+            </div>
+          )}
+          {availability === 'available' && account && (
+            <button type="button" className="mt-3 text-sm text-fluux-error underline disabled:opacity-50" disabled={busy || !online}
+              onClick={() => setConfirmAccount(account)}>{t(`${key}.eraseAction`)}</button>
+          )}
+        </SettingsSection>
+      )}
+      <OmemoDevicesSection onTurnOff={() => void setEnabled(false)} />
+      {confirmAccount && confirmAccount === account && (
+        <ConfirmDialog title={t(`${key}.eraseTitle`)} message={t(`${key}.eraseWarning`)} confirmLabel={t(`${key}.eraseAction`)}
+          busy={busy} onConfirm={() => void erase()} onCancel={() => setConfirmAccount(null)} />
+      )}
     </section>
   )
 }

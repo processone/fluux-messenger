@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { Lock, LockOpen, Loader2 } from 'lucide-react'
 import { useWebKeyLocked } from '@/hooks/useWebKeyLocked'
 import { useWebUnlockDialogStore } from '@/stores/webUnlockDialogStore'
-import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import { encryptionEnabledForMessage, useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import { OMEMO_ID } from '@/e2ee/registerOmemo'
 import { useRouteSync } from '@/hooks/useRouteSync'
 import { Tooltip } from '@/components/Tooltip'
 import type { DecryptFailureReason } from '@fluux/sdk'
@@ -20,6 +21,7 @@ export interface EncryptedPlaceholderProps {
    * nothing to do with keys, and it misdirected the investigation for weeks.
    */
   reason?: DecryptFailureReason
+  protocolId?: string
 }
 
 /**
@@ -27,7 +29,7 @@ export interface EncryptedPlaceholderProps {
  * is set — meaning the SDK received an E2EE-claimed stanza but could not
  * decrypt it. Three visual states:
  *
- * - **OpenPGP disabled** (toggle off in Settings): a click routes to
+ * - **Message method disabled** (toggle off in Settings): a click routes to
  *   `/settings/encryption` so the user can re-enable explicitly.
  *   We intentionally don't offer the unlock dialog here — turning the
  *   toggle on republishes the key and flips the send policy, which the
@@ -47,18 +49,21 @@ export const EncryptedPlaceholder = memo(function EncryptedPlaceholder(
   props: EncryptedPlaceholderProps,
 ) {
   const { t } = useTranslation()
-  const locked = useWebKeyLocked()
-  const openpgpEnabled = useEncryptionSettingsStore((s) => s.openpgpEnabled)
-  const pluginRegisteredAt = useEncryptionSettingsStore((s) => s.pluginRegisteredAt)
-  const registrationError = useEncryptionSettingsStore((s) => s.registrationError)
+  const omemo = props.protocolId === OMEMO_ID
+  const webKeyLocked = useWebKeyLocked()
+  const locked = !omemo && webKeyLocked
+  const enabled = useEncryptionSettingsStore((state) => encryptionEnabledForMessage(state, props.protocolId))
+  const registered = useEncryptionSettingsStore((state) => omemo ? state.omemoRegistered
+    : state.pluginRegisteredAt > 0 || (!props.protocolId && state.omemoRegistered))
+  const registrationError = useEncryptionSettingsStore((s) => omemo ? s.omemoRegistrationError : s.registrationError)
   const openWebUnlockDialog = useWebUnlockDialogStore((s) => s.openWebUnlockDialog)
   const { navigateToSettings } = useRouteSync()
 
-  if (!openpgpEnabled) {
+  if (!enabled) {
     return (
       <button
         type="button"
-        onClick={() => navigateToSettings('encryption')}
+        onClick={() => omemo ? navigateToSettings('encryption', { subPage: 'omemo' }) : navigateToSettings('encryption')}
         className="flex items-center gap-2 text-fluux-muted italic hover:text-fluux-text transition-colors cursor-pointer text-start"
         aria-label={t('chat.encryption.encryptedDisabled')}
       >
@@ -86,7 +91,7 @@ export const EncryptedPlaceholder = memo(function EncryptedPlaceholder(
     )
   }
 
-  if (pluginRegisteredAt === 0 && !registrationError) {
+  if (!registered && !registrationError) {
     return (
       <span className="flex items-center gap-2 text-fluux-muted italic">
         <Loader2 className="size-3.5 flex-shrink-0 animate-spin" aria-hidden="true" />

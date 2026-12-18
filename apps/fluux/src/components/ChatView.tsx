@@ -1,5 +1,6 @@
 import { iosHaptic } from '@/platform/ios/haptics'
 import type { ChatMessageTarget, GapInterval } from '@fluux/sdk'
+import type { XMPPClient } from '@fluux/sdk/core'
 import type { MessageRowRef } from '@fluux/sdk'
 import { messageRowId } from './conversation/messageRowIdentity'
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, memo, type RefObject } from 'react'
@@ -21,8 +22,11 @@ import { MessageBubble, MessageList as MessageListComponent, shouldShowAvatar, g
 import type { FindOnPageHandle } from '@/hooks/useFindOnPage'
 import { useConversationEncryptionState, encryptionSendBlock, type ConversationEncryptionState } from '@/hooks/useConversationEncryptionState'
 import { HeldKeysBanner } from './HeldKeysBanner'
+import { EncryptionProtocolNotice } from './EncryptionProtocolNotice'
+import { OMEMO_ID } from '@/e2ee/omemoProtocolPreference'
 import { useContactSecurityRequestStore } from '@/stores/contactSecurityRequestStore'
 import { useConversationFileDropStore } from '@/stores/conversationFileDropStore'
+import type { FileUploadOptions } from '@/hooks/useFileUpload'
 import { useWebUnlockDialogStore } from '@/stores/webUnlockDialogStore'
 import { ConversationThread } from './conversation/ConversationThread'
 import { ChatHeader } from './ChatHeader'
@@ -289,6 +293,9 @@ export function ChatView({ onBack, onSwitchToMessages, onSearchInConversation, o
       }
       aboveList={
         <>
+          {myBareJid && activeConversation.type === 'chat' && encryptionState.kind === 'encrypted' && !encryptionState.listError && (
+            <EncryptionProtocolNotice account={myBareJid} peer={activeConversation.id} protocol={encryptionState.protocolId} />
+          )}
           {/* Why some or all of the contact's keys receive no messages: a verified
               contact's new key waits for the user's decision, or every key was refused. */}
           {activeConversation.type === 'chat' && (
@@ -366,6 +373,7 @@ export function ChatView({ onBack, onSwitchToMessages, onSearchInConversation, o
           conversationName={activeConversation.name}
           type={activeConversation.type}
           sendMessage={sendMessage}
+          encryptionClient={client}
           sendCorrection={sendCorrection}
           retractMessage={retractMessage}
           sendChatState={sendChatState}
@@ -731,7 +739,11 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
       ? myReactions.filter(e => e !== emoji)
       : [...myReactions, emoji]
 
-    void sendReaction(conversationId, message, newReactions, conversationType).then(() => iosHaptic('selection')).catch(console.error)
+    void sendReaction(conversationId, message, newReactions, conversationType).then(() => iosHaptic('selection')).catch((error: unknown) => {
+      const key = encryptionSendErrorKey(error)
+      if (key) useToastStore.getState().addToast('error', t(key))
+      else console.error(error)
+    })
   }
 
   // Build reply context using shared helper (replyTarget resolved above)
@@ -867,6 +879,7 @@ export const MessageInput = memo(function MessageInput({
   editingMessage,
   onCancelEdit,
   sendMessage,
+  encryptionClient,
   sendCorrection,
   retractMessage,
   sendChatState,
@@ -907,6 +920,7 @@ export const MessageInput = memo(function MessageInput({
   editingMessage: Message | null
   onCancelEdit: () => void
   sendMessage: (to: string, body: string, options?: { replyTo?: { message: Message }; attachment?: import('@fluux/sdk').FileAttachment }) => Promise<string>
+  encryptionClient?: Pick<XMPPClient, 'e2ee'>
   sendCorrection: (conversationId: string, messageId: ChatMessageTarget, newBody: string, attachment?: import('@fluux/sdk').FileAttachment) => Promise<void>
   retractMessage: (conversationId: string, messageId: ChatMessageTarget) => Promise<void>
   sendChatState: (to: string, state: import('@fluux/sdk').ChatStateNotification, onWritten?: () => void) => Promise<void>
@@ -924,7 +938,7 @@ export const MessageInput = memo(function MessageInput({
   uploadState?: { isUploading: boolean; progress: number; error: string | null; clearError: () => void }
   isUploadSupported?: boolean
   onFileSelect?: (file: File) => void
-  uploadFile?: (file: File, options?: { encrypt?: boolean }) => Promise<import('@fluux/sdk').FileAttachment | null>
+  uploadFile?: (file: File, options?: FileUploadOptions) => Promise<import('@fluux/sdk').FileAttachment | null>
   pendingAttachment?: PendingAttachment | null
   onRemovePendingAttachment?: () => void
   onChoosePhoto?: (mode: 'reduced' | 'original') => void
@@ -1050,7 +1064,10 @@ export const MessageInput = memo(function MessageInput({
     // so a staged file is not uploaded unencrypted.
     const sendBlock = encryptionSendBlock(encryptionState)
     if (sendBlock) {
-      const toast = {
+      const omemoGroup = 'groups' in encryptionState && encryptionState.groups?.some(
+        (group) => group.inUse && group.protocolId === OMEMO_ID,
+      )
+      const toast = omemoGroup ? 'chat.encryption.omemoNoTrustedDevices' : {
         'distrusted': 'chat.encryption.sendBlockedKeysDistrusted',
         'trust-pending': 'chat.encryption.sendBlockedTrustPending',
         'awaiting-decision': 'chat.encryption.sendBlockedKeyChanged',
@@ -1070,14 +1087,15 @@ export const MessageInput = memo(function MessageInput({
     const replyTo = replyingTo ? { message: replyingTo } : undefined
 
     // If there's a pending attachment, upload it first (privacy: only upload when user explicitly sends).
-    // When the conversation is E2EE-active we encrypt the file bytes
-    // client-side with a fresh AES-256-GCM key before upload; the key/IV
-    // then ride inside the OpenPGP `<payload/>` via the SDK's stanza
-    // assembly, so the HTTP Upload server stores only ciphertext.
+    // Protected attachments carry their file key inside the stanza's encrypted payload.
+    const manager = encryptionClient?.e2ee
+    const omemoActive = type === 'chat' && !!manager?.getPlugin(OMEMO_ID)
     let attachment: import('@fluux/sdk').FileAttachment | null | undefined
     if (pendingAttachment && uploadFile) {
-      const encryptAttachment = encryptionState.kind === 'encrypted'
-      attachment = await uploadFile(pendingAttachment.file, { encrypt: encryptAttachment })
+      attachment = await uploadFile(pendingAttachment.file, {
+        encrypt: encryptionState.kind === 'encrypted',
+        ...(type === 'chat' && { directRecipient: conversationId }),
+      })
       if (!attachment) {
         // Upload failed - don't send the message
         return false
@@ -1102,8 +1120,12 @@ export const MessageInput = memo(function MessageInput({
     // The composer consumed this draft before sending; a newer draft belongs to the user.
 
     // Process link preview in background (don't block on it)
-    // Skip when encrypted — the fastening would leak URL/title/image in cleartext
-    if (processLinkPreview && text && encryptionState.kind !== 'encrypted') {
+    // The preview fastening is plaintext. With OMEMO, strategy selection can outpace
+    // the composer, so require a sent row that confirms the message was clear.
+    const sent = type === 'chat' && (omemoActive || encryptionClient?.e2ee?.getPlugin(OMEMO_ID))
+      ? chatStore.getState().getMessage(conversationId, messageId) : null
+    const mayPreview = sent === null ? encryptionState.kind !== 'encrypted' : !!sent && !isEncryptedSource(sent)
+    if (processLinkPreview && text && mayPreview) {
       processLinkPreview(messageId, text, conversationId, type).catch(console.error)
     }
 

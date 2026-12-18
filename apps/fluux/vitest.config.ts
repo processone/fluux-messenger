@@ -21,6 +21,7 @@ export default defineConfig({
       '@': resolve(__dirname, 'src'),
       '@fluux/sdk': resolve(__dirname, '../../packages/fluux-sdk/src'),
       '@fluux/omemo-plugin/devices': resolve(__dirname, '../../packages/omemo-plugin/src/devices.ts'),
+      '@fluux/omemo-plugin': resolve(__dirname, '../../packages/omemo-plugin/src'),
       '@fluux/omemo': resolve(__dirname, '../../packages/omemo/src'),
       '@fluux/openpgp-plugin': resolve(__dirname, '../../packages/openpgp-plugin/src'),
     },

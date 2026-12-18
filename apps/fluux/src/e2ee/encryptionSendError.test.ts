@@ -35,6 +35,17 @@ describe('encryptionSendErrorKey', () => {
       .toBe('chat.encryption.sendBlockedKeyConflict')
   })
 
+  // FLM-1201 part 3: blocked OMEMO sends show the reason from the plugin.
+  it.each([
+    ['omemo-no-active-devices', 'omemoNoActiveDevices'],
+    ['omemo-no-trusted-devices', 'omemoNoTrustedDevices'],
+    ['omemo-no-reachable-devices', 'omemoNoReachableDevices'],
+    ['omemo-device-list-unavailable', 'omemoDeviceListUnavailable'],
+    ['omemo-device-list-changed', 'omemoDeviceListChanged'],
+  ])('maps %s to its own send error', (code, key) => {
+    expect(encryptionSendErrorKey(new E2EEPluginError('transient', code, 'Send blocked'))).toBe(`chat.encryption.${key}`)
+  })
+
   it('maps any other plugin error to the generic encryption-failed message', () => {
     expect(encryptionSendErrorKey(new E2EEPluginError('transient', 'peer-key-missing', 'probe')))
       .toBe('chat.encryption.sendBlockedGeneric')

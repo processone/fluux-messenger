@@ -18,7 +18,7 @@ import { useToastStore } from '@/stores/toastStore'
 import type { ConversationEncryptionState } from '@/hooks/useConversationEncryptionState'
 import { ChatView } from './ChatView'
 import { messageRowId } from './conversation/messageRowIdentity'
-import type { Message, Contact, Conversation, FileAttachment } from '@fluux/sdk'
+import { E2EEPluginError, type Message, type Contact, type Conversation, type FileAttachment } from '@fluux/sdk'
 import type { MessageListProps } from './conversation/MessageList'
 
 // Observe the real list boundary without replacing its rendering or row identity.
@@ -92,6 +92,9 @@ vi.mock('@fluux/sdk', async (importOriginal) => ({
   // FLM-256: draft recovery keys by stable store identity, not per-render action wrappers.
   chatStore: { subscribe: () => () => {}, getState: () => ({ activeConversationId: mockActiveConversation?.id ?? null }) },
   // The list resolves row handles through the SDK's own lookup; keep the real one.
+  E2EEPluginError: (await importOriginal<typeof import('@fluux/sdk')>()).E2EEPluginError,
+  E2EEEncryptionRequiredError: (await importOriginal<typeof import('@fluux/sdk')>()).E2EEEncryptionRequiredError,
+  isE2EEPluginError: (await importOriginal<typeof import('@fluux/sdk')>()).isE2EEPluginError,
   findMessageRowIndex: (await importOriginal<typeof import('@fluux/sdk')>()).findMessageRowIndex,
   connectionSelectors: (await importOriginal<typeof import('@fluux/sdk')>()).connectionSelectors,
   // Saving a message uses the SDK's own identity and builder; keep the real ones.
@@ -399,10 +402,11 @@ vi.mock('date-fns', () => ({
 
 // Mock lucide-react icons
 vi.mock('lucide-react', async (importOriginal) => {
-  const { Pin, PinOff } = await importOriginal<typeof import('lucide-react')>()
+  const { Pin, PinOff, X } = await importOriginal<typeof import('lucide-react')>()
   return {
     Pin,
     PinOff,
+    X,
     Hash: () => <span data-testid="icon-hash">Hash</span>,
     ArrowLeft: () => <span data-testid="icon-back">Back</span>,
     SmilePlus: () => <span data-testid="icon-emoji">Emoji</span>,
@@ -590,6 +594,22 @@ describe('ChatView', () => {
     expect(mockHaptic).not.toHaveBeenCalled()
     accept()
     await waitFor(() => expect(mockHaptic).toHaveBeenCalledWith('selection'))
+  })
+
+  it('shows why a protected reaction was not sent (FLM-1201 part 3)', async () => {
+    useToastStore.setState({ toasts: [] })
+    mockActiveConversation = { id: 'alice@example.com', name: 'Alice', type: 'chat', unreadCount: 0 }
+    mockActiveMessages = [createMessage({ body: 'Protected reaction', reactions: { '🔥': ['alice@example.com'] } })]
+    mockSendReaction.mockRejectedValueOnce(new E2EEPluginError('transient', 'omemo-not-ready', 'OMEMO is not ready'))
+    render(<ChatView />)
+    const row = screen.getByText('Protected reaction').closest('[data-message-id]') as HTMLElement
+    const reaction = within(row).getByRole('button', { name: /🔥/ })
+    fireEvent.click(reaction)
+    await waitFor(() => expect(useToastStore.getState().toasts).toEqual([
+      expect.objectContaining({ type: 'error', message: 'chat.encryption.omemoNotReady' }),
+    ]))
+    expect(mockHaptic).not.toHaveBeenCalled()
+    expect(within(row).getByRole('button', { name: /🔥/ })).toHaveTextContent('1')
   })
 
   describe('Empty state', () => {
@@ -1071,7 +1091,7 @@ describe('ChatView', () => {
 
       fireEvent.click(screen.getByTestId('send-button'))
 
-      expect(mockUploadFile).toHaveBeenCalledExactlyOnceWith(file, { encrypt: false })
+      expect(mockUploadFile).toHaveBeenCalledExactlyOnceWith(file, { encrypt: false, directRecipient: 'alice@example.com' })
       expect(mockSendMessage).not.toHaveBeenCalled()
       expect(screen.getByTestId('pending-attachment')).toHaveTextContent(file.name)
 
@@ -1089,10 +1109,23 @@ describe('ChatView', () => {
 
       await act(async () => { fireEvent.click(screen.getByTestId('send-button')) })
 
-      expect(mockUploadFile).toHaveBeenCalledExactlyOnceWith(file, { encrypt: false })
+      expect(mockUploadFile).toHaveBeenCalledExactlyOnceWith(file, { encrypt: false, directRecipient: 'alice@example.com' })
       expect(mockSendMessage).not.toHaveBeenCalled()
       expect(screen.getByTestId('pending-attachment')).toHaveTextContent(file.name)
     })
+  })
+
+  it('only announces a protocol change after the conversation confirms it (FLM-1201 part 3)', () => {
+    mockActiveConversation = { id: 'camille@example.com', name: 'Camille', type: 'chat', unreadCount: 0 }
+    window.HTMLElement.prototype.scrollTo = vi.fn()
+    mockEncryptionState = { kind: 'encrypted', protocolId: 'openpgp', displayName: 'OpenPGP', trust: 'verified' }
+    const view = render(<ChatView />)
+    mockEncryptionState = { kind: 'encrypted', protocolId: 'omemo:2', displayName: 'OMEMO', trust: 'unknown', listError: { retry: vi.fn() } }
+    view.rerender(<ChatView />)
+    expect(screen.queryByText('chat.encryption.protocolChanged')).toBeNull()
+    mockEncryptionState = { kind: 'encrypted', protocolId: 'omemo:2', displayName: 'OMEMO', trust: 'verified' }
+    view.rerender(<ChatView />)
+    expect(screen.getByText('chat.encryption.protocolChanged')).toBeInTheDocument()
   })
 
   describe('Attachments when the contact\'s keys could not be listed', () => {
@@ -1114,8 +1147,7 @@ describe('ChatView', () => {
 
       await act(async () => { fireEvent.click(screen.getByTestId('send-button')) })
 
-      expect(mockUploadFile).toHaveBeenCalledExactlyOnceWith(file, { encrypt: true })
-      expect(mockUploadFile).not.toHaveBeenCalledWith(expect.anything(), { encrypt: false })
+      expect(mockUploadFile).toHaveBeenCalledExactlyOnceWith(file, { encrypt: true, directRecipient: 'alice@example.com' })
     })
 
     it('uploads and sends nothing while the own key is locked', async () => {
