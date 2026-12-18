@@ -320,7 +320,7 @@ test('keeps a member profile open and lets the composer or list close beside the
   await expect(filter).toHaveValue('meeting')
 })
 
-test('keeps unsent edits and private replies with their target', async ({ page }) => {
+test('keeps unsent edits and private replies with their target', async ({ page }, testInfo) => {
   await boot(page, 'linux')
   await open(page, targets[0])
   await composer(page).press('ArrowUp')
@@ -334,9 +334,40 @@ test('keeps unsent edits and private replies with their target', async ({ page }
   await open(page, targets[1])
   const showMembers = page.getByRole('button', { name: 'Show members', exact: true })
   if (await showMembers.isVisible()) await showMembers.click()
-  await page.locator('.touch-menu-row').filter({ has: page.getByText('Emma', { exact: true }) }).first().click({ button: 'right' })
+  const member = page.locator('.touch-menu-row').filter({ has: page.getByText('Emma', { exact: true }) }).first()
+  const rightEdge = await member.evaluate(row => ({ x: row.clientWidth - 6, y: Math.floor(row.clientHeight / 2) }))
+  // The WebKit regression happened before Playwright's click found a stable target.
+  const placement = await page.evaluateHandle(() => {
+    const positions: { left: number; right: number }[] = []
+    const sample = () => {
+      const menu = Array.from(document.querySelectorAll('.fluux-popover')).find(popover =>
+        Array.from(popover.querySelectorAll('button')).some(button => button.textContent?.trim() === 'Whisper'))
+      if (!menu) return
+      const { left, right } = menu.getBoundingClientRect()
+      const last = positions.at(-1)
+      if (last?.left !== left || last.right !== right) positions.push({ left, right })
+    }
+    const observer = new MutationObserver(sample)
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] })
+    document.addEventListener('pointerdown', sample, true)
+    return {
+      finish() {
+        observer.disconnect()
+        document.removeEventListener('pointerdown', sample, true)
+        return { viewportWidth: window.innerWidth, positions }
+      },
+    }
+  })
+  await member.click({ button: 'right', position: rightEdge })
   const whisper = page.getByRole('button', { name: 'Whisper', exact: true })
   await whisper.click()
+  const observed = await placement.evaluate(probe => probe.finish())
+  await placement.dispose()
+  await testInfo.attach('Member menu positions from opening through mouse press', {
+    contentType: 'application/json', body: JSON.stringify(observed),
+  })
+  expect(observed.positions, 'the right-edge menu should not move between opening and the press').toHaveLength(1)
+  expect(observed.positions[0].right).toBeLessThanOrEqual(observed.viewportWidth)
   await expect(whisper).toBeHidden()
   const privateTarget = page.getByText('Whispering privately to Emma', { exact: true })
   await expect(privateTarget).toBeVisible()
