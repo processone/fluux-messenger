@@ -87,7 +87,7 @@ export function pickChromeSampleEl(
  */
 function isPlainTextRow(row: HTMLElement, shape: 'header' | 'cont'): boolean {
   const text = row.querySelector('[data-msg-text]')
-  if (!text || text.querySelector('blockquote, pre, img, video, audio, br')) return false
+  if (!text || text.querySelector('[data-msg-large-emoji], blockquote, pre, img, video, audio, br')) return false
   let body: Element = text
   while (body.parentElement !== row) {
     const parent = body.parentElement
