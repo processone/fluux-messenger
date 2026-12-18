@@ -8,9 +8,10 @@ works with Prosody and other XMPP servers over direct TLS or STARTTLS. It also
 works when the server certificate was issued by a private CA that Fluux does not
 already trust.
 
-1. Ask your server administrator for the **SHA-256 fingerprint of the XMPP
-   server certificate**, not the CA certificate. Get it through a trusted channel
-   separate from the connection you're checking. On the server, the administrator
+1. For an independent check, we recommend getting the **SHA-256 fingerprint of
+   the XMPP server certificate**, not the CA certificate, from your server
+   administrator through a trusted channel. This is optional on desktop and
+   required on iPhone and Android in **0.19.1**. On the server, the administrator
    can run this on the certificate file that Prosody presents (not the private key):
 
    ```sh
@@ -26,15 +27,13 @@ already trust.
    administrator gave you. The certificate must be valid for your account's XMPP
    domain, even if the server field names a different host.
 3. If Fluux can't verify the certificate because it doesn't recognize the issuer,
-   select **Review certificate** in the sign-in warning. Comparing the
-   administrator’s fingerprint is recommended. If you enter one, it must match;
-   otherwise cancel and ask your administrator to check it. If you leave the field
-   blank, read the warning before selecting **Trust and retry**: you will trust the
-   displayed certificate without independently checking the server’s identity.
+   select **Review certificate** in the sign-in warning. If you enter a
+   fingerprint and it does not match, select **Cancel** and ask your administrator
+   to check it. Where entry is optional, read the warning before selecting
+   **Trust and retry** with a blank field: you will trust the displayed certificate without
+   independently checking the server’s identity.
 
-The field is optional on desktop. Fluux Messenger **0.19.1** still requires an
-exact match on iPhone and Android; on phones the field becomes optional in the
-release that ships this change.
+On iPhone and Android, entry becomes optional in the release that ships this change.
 
 Fluux remembers that exact certificate for this account on this device after
 successfully checking it on the retry. You don't need to lower your minimum
