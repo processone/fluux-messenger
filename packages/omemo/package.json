@@ -1,7 +1,7 @@
 {
   "name": "@fluux/omemo",
   "version": "0.0.0",
-  "description": "Cleanroom OMEMO 2 (urn:xmpp:omemo:2) implementation in TypeScript. XMPP-agnostic crypto core.",
+  "description": "Clean-room OMEMO 2 and legacy OMEMO crypto core in TypeScript. XMPP-agnostic.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.cjs",
