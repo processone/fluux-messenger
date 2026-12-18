@@ -59,12 +59,13 @@ export async function publishRelease(client, tag, {
   let release = await client.ownedRelease()
   assertMetadataContinuation(release, resumeMetadata)
   if (!release) throw new Error('Release draft not found')
+  const slim = Boolean(await client.slimDraft?.())
   if (release.draft) assertWindowsInstallerSigning(tag, repository, windowsInstallerSigning)
   const warnUnsignedWindows = release.draft && windowsInstallerSigning === 'unsigned'
   const notes = release.draft && typeof release.body === 'string'
     ? (warnUnsignedWindows ? unsignedWindowsReleaseNotes(release.body) : withoutUnsignedWindowsNotice(release.body))
     : release.body
-  const bindNotes = warnUnsignedWindows || notes !== release.body
+  const bindNotes = slim && release.draft || warnUnsignedWindows || notes !== release.body
   if (betaFirst || bindNotes) assertTaggedReleaseNotes(release, taggedNotes, tag, repository)
   repositoryUrl(release.upload_url.replace('{?name,label}', ''), repository, 'uploads.github.com')
   for (const asset of release.assets) repositoryUrl(asset.url, repository)
@@ -85,7 +86,7 @@ export async function publishRelease(client, tag, {
     return bytes
   }, publicKey, repository)
   verifiedBytes.clear()
-  if (release.draft) {
+  if (release.draft && !slim) {
     const assets = new Map()
     for (const asset of release.assets) {
       const name = getNewName(asset.name, identity.version) || asset.name
@@ -159,33 +160,39 @@ export async function publishRelease(client, tag, {
       assertTaggedReleaseNotes(current, taggedNotes, tag, repository)
     }
     const payload = releasePublicationPayload(identity.kind !== 'stable', newerStable, bindNotes ? notes : undefined)
-    await client(`/releases/${release.id}`, 'PATCH', payload, false, false, plan?.disposition || {mode:'none'})
+    const disposition = plan?.disposition || {mode:'none'}
+    if (slim) await client.publishSlimRelease(release, payload, disposition)
+    else await client(`/releases/${release.id}`, 'PATCH', payload, false, false, disposition)
   }
   if (!plan) return manifest
   const branch = await client(`/git/ref/heads/${METADATA_BRANCH}`)
   if (branch.object.sha !== plan.disposition.parent) throw new Error('Metadata parent changed; continuation held')
   const parent = await client(`/git/commits/${plan.disposition.parent}`)
-  const tree = await client('/git/trees', 'POST', {base_tree:parent.tree.sha, tree:[
+  const prepare = slim ? client.prepareSlimMetadata : (kind, body) => client(`/git/${kind}`, 'POST', body)
+  const tree = await prepare('trees', {base_tree:parent.tree.sha, tree:[
     {path:'state.json', mode:'100644', type:'blob', content:plan.state},
     {path:'beta.json', mode:'100644', type:'blob', content:plan.beta},
   ]})
-  const commit = await client('/git/commits', 'POST', {message:'chore(updates): advance verified desktop channel metadata', tree:tree.sha, parents:[plan.disposition.parent]})
+  const commit = await prepare('commits', {message:'chore(updates): advance verified desktop channel metadata', tree:tree.sha, parents:[plan.disposition.parent]})
   await client(`/git/refs/heads/${METADATA_BRANCH}`, 'PATCH', {sha:commit.sha, force:false})
   return manifest
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+export function publishProductionRelease(client, tag, env = process.env) {
   const publicKey = JSON.parse(readFileSync('apps/fluux/src-tauri/tauri.conf.json', 'utf8')).plugins.updater.pubkey
-  const client = productionClient('publisher')
-  const tag = process.argv[2]
-  const windowsInstallerSigning = process.env.WINDOWS_INSTALLER_SIGNING
-  publishRelease(client, tag, {
-    publicKey, bridgeVersion: process.env.DESKTOP_UPDATE_BRIDGE_VERSION,
-    channelsEnabled: process.env.DESKTOP_UPDATE_CHANNELS_ENABLED === 'true',
-    betaFirstTag: process.env.DESKTOP_UPDATE_BETA_FIRST_TAG,
-    resumeMetadata: process.env.DESKTOP_UPDATE_METADATA_CONTINUATION === 'true',
+  const windowsInstallerSigning = env.WINDOWS_INSTALLER_SIGNING
+  return publishRelease(client, tag, {
+    publicKey, repository:client.repository, bridgeVersion:env.DESKTOP_UPDATE_BRIDGE_VERSION,
+    channelsEnabled:env.DESKTOP_UPDATE_CHANNELS_ENABLED === 'true',
+    betaFirstTag:env.DESKTOP_UPDATE_BETA_FIRST_TAG,
+    resumeMetadata:env.DESKTOP_UPDATE_METADATA_CONTINUATION === 'true',
     taggedNotes: isProductionBetaFirstTag(client.repository, tag) || ['unsigned', 'authenticode'].includes(windowsInstallerSigning)
-      ? readTaggedReleaseNotes() : undefined,
+      ? readTaggedReleaseNotes(env) : undefined,
     windowsInstallerSigning,
-  }).catch(error => { console.error(error.message); process.exitCode = 1 })
+  })
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  publishProductionRelease(productionClient('publisher'), process.argv[2])
+    .catch(error => { console.error(error.message); process.exitCode = 1 })
 }

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { ProtectedReleaseLedger, ReleaseWriteError, sendReleaseWrite } from '../release-write-transport.mjs'
 
 if (process.env.RELEASE_LEDGER_FIXTURE !== '1') throw new Error('Isolated ledger fixture invocation required')
-const config = JSON.parse(readFileSync(process.argv[2], 'utf8'))
+const config = JSON.parse(readFileSync(process.env.RELEASE_LEDGER_FIXTURE_CONFIG ?? process.argv[2], 'utf8'))
 if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) throw new Error('Fixture port required')
 const certificates = new URL('../../apps/fluux/src-tauri/nse-openpgp/tests/fixtures/', import.meta.url)
 const request = https.request.bind(https)
@@ -17,7 +17,7 @@ https.request = (target, options, callback) => {
   return request(local, { ...options, ca: readFileSync(new URL('ca.pem', certificates)),
     lookup: (_hostname, options, done) => options.all ? done(null, [{ address: '127.0.0.1', family: 4 }]) : done(null, '127.0.0.1', 4) }, callback)
 }
-if (config.creatorCommand === true) {
+if (config.releaseCommand === true) {
   const enrollmentUrl = new URL('../release-ledger-enrollment.json', import.meta.url).href
   const policyUrl = new URL('../android-release-policy.json', import.meta.url).href
   registerHooks({ load(url, context, next) {

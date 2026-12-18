@@ -13,8 +13,9 @@ import { productionClient } from './release-production.mjs'
 import { createReleaseDraft } from './create-release-draft.mjs'
 import { completeManifest, releaseAssets, releaseIdentity } from './update-channel-contract.mjs'
 import { stageReleaseArtifacts } from './stage-release-artifacts.mjs'
-import { readStagedArtifact, uploadReleaseArtifacts } from './upload-release-artifacts.mjs'
+import { readStagedArtifact, runUploadCommand, uploadReleaseArtifacts } from './upload-release-artifacts.mjs'
 import { archiveBinding, bindProducerArchives } from './release-producer-archives.mjs'
+import { getNewName } from './release-asset-names.mjs'
 import { publishRelease } from './rename-release-assets.js'
 import { assertStableRecoveryDispatch, assertStableRecoveryLedger, bindStableRecoveryArchives, missingStableUploads, recoverStableDraft } from './recover-retained-stable.mjs'
 import { verifyBetaFirstState } from './beta-first-publisher.mjs'
@@ -1576,8 +1577,8 @@ test('Stable recovery routes only to its guarded publisher steps', () => {
   const github = {event_name:'workflow_dispatch'}
   const needs = Object.fromEntries(jobs['rename-assets'].needs.map(job => [job, {result:'skipped', outputs:{}}]))
   const env = {RETAINED_STABLE_WRITER:writer, DESKTOP_UPDATE_METADATA_CONTINUATION:'true'}
-  const selected = expression => !expression || Boolean(new Function('github', 'inputs', 'needs', 'env',
-    `return (${expression.replaceAll('always()', 'true').replace(/needs\.([a-z-]+)/g, (_, job) => `needs['${job}']`)})`)(github, inputs, needs, env))
+  const selected = expression => !expression || Boolean(new Function('github', 'inputs', 'needs', 'env', 'steps',
+    `return (${expression.replaceAll('always()', 'true').replace(/needs\.([a-z-]+)/g, (_, job) => `needs['${job}']`)})`)(github, inputs, needs, env, {inspect_release:{outputs:{}},upload_producers:{outputs:{}}}))
   assert.deepEqual(Object.keys(jobs).filter(name => selected(jobs[name].if) &&
     (name === 'rename-assets' || [jobs[name].needs].flat().every(job => !job || needs[job].result === 'success'))), ['rename-assets'])
   const steps = jobs['rename-assets'].steps.filter(step => selected(step.if))
@@ -1984,4 +1985,286 @@ test('Stable recovery stops on lag expiry, identity drift, CAS conflict and lost
       subtest.diagnostic(`${logs.at(-1).phase}: ${code}; ${extraAttempts} mutation attempts, ${providerWrites} provider sends.`)
     })
   }
+})
+
+async function slimPublisher(t, {slim = true, signer, capacity} = {}) {
+  const provider = await releaseLedgerProvider(t,{capacity})
+  if (!signer) {
+    signer = createDisposableSigner()
+    t.after(() => signer.close())
+  }
+  await createReleaseDraft(client(provider), provider.scope.tag, notes, {slim})
+  const env = {...context(provider, 'rename-assets', {producer:'publisher'}), WINDOWS_INSTALLER_SIGNING:'authenticode',
+    ANDROID_SIGN_ATTEMPT:'1', ANDROID_SIGNED_SHA256:createHash('sha256').update(fixtureBytes).digest('hex')}
+  env.RELEASE_SOURCE_DIRECTORY = provider.scratch
+  writeFileSync(join(provider.scratch,'RELEASE_NOTES.md'),notes)
+  const previous = process.cwd()
+  try {
+    process.chdir(provider.scratch)
+    stagePublisherFiles(provider, name => name.endsWith('.sig') ? Buffer.from(signer.sign(fixtureBytes, '0.19.1')) : fixtureBytes)
+  } finally { process.chdir(previous) }
+  const archiveTool = process.platform === 'win32' ? portableArchive : runnerArchive
+  env.PRODUCER_ARCHIVE_BINDING = await downloadPublisherArchives(provider, env, {archiveTool})
+  const workflow = releaseWorkflow().jobs['rename-assets']
+  const steps = Object.fromEntries(workflow.steps.filter(step => step.id).map(step => [step.id, step]))
+  const publishOptions = {repository:provider.enrollment.repository, publicKey:signer.publicKey, taggedNotes:notes,
+    windowsInstallerSigning:'authenticode'}
+  const execute = async (id, current, extra = {}) => {
+    const output = join(provider.scratch, `${id}-${current.GITHUB_RUN_ATTEMPT}.output`)
+    rmSync(output, {force:true})
+    const args = steps[id].run.match(/[^ ]+|"[^"]*"/g).slice(2).map(arg =>
+      arg.replaceAll('"', '').replace('$RUNNER_TEMP', provider.scratch).replace('fluux-producer-inputs','release-inputs'))
+    await runUploadCommand(args, {...current,GITHUB_OUTPUT:output}, {
+      ...protectedOptions(provider), unzip:archiveTool.unzip, verifyAndroid:async () => {}, ...extra,
+    })
+    return existsSync(output) ? Object.fromEntries(readFileSync(output,'utf8').trimEnd().split('\n').map(line => {
+      const equals = line.indexOf('=')
+      return [line.slice(0,equals),line.slice(equals + 1)]
+    })) : {}
+  }
+  const publish = async (options = {}, beforePublish, attempt = 1, checkAndroid) => {
+    const current = {...env,...context(provider,'rename-assets',{producer:'publisher',runAttempt:attempt})}
+    const outputs = {inspect_release:{outputs:await execute('inspect_release',current)},upload_producers:{outputs:{}}}
+    const enabled = step => new Function('env','needs','steps',`return (${step.if.replace('needs.create-release', "needs['create-release']")})`)(
+      {RETAINED_STABLE_WRITER:''},{'create-release':{outputs:{already_published:'false'}}},outputs)
+    if (enabled(steps.prepare_producers)) {
+      rmSync(join(provider.scratch,'fluux-producer-staging'), {recursive:true,force:true})
+      const prepared = await execute('prepare_producers',current,checkAndroid && {verifyAndroid:checkAndroid})
+      current.PRODUCER_STAGING_BINDING = evaluateBinding(steps.upload_producers.env.PRODUCER_STAGING_BINDING,'steps',
+        {prepare_producers:{outputs:prepared}})
+      assert.equal(enabled(steps.upload_producers),true)
+      outputs.upload_producers.outputs = await execute('upload_producers',current,{
+        async publish(writer, tag) {
+          beforePublish?.()
+          return publishRelease(writer, tag, {...publishOptions, ...options})
+        },
+      })
+    }
+    const final = workflow.steps.find(step => step.run === 'node scripts/rename-release-assets.js "$RELEASE_TAG"')
+    if (!enabled(final)) return
+    const writer = productionClient('publisher',current,provider.scope.source,provider.enrollment)
+    await publishRelease(writer,provider.scope.tag,{...publishOptions,...options})
+  }
+  return {provider, env, publish, publishOptions}
+}
+
+// FLM-1653: signed transitions replace per-asset receipts, but complete final-name inventory still gates publication.
+test('slim ledger seals the delivered inventory in six entries or advances the feed in nine', async t => {
+  for (const channelsEnabled of [false, true]) await t.test(channelsEnabled ? 'feed advance' : 'no feed advance', async t => {
+    const {provider, publish, publishOptions} = await slimPublisher(t)
+    const parent = provider.initializeMetadata()
+    const requestBaseline = provider.observed.requestIds.length
+    await publish({channelsEnabled, bridgeVersion:'0.19.1'})
+    const requests = provider.observed.requestIds.length - requestBaseline
+    const writer = client(provider,'publisher','rename-assets')
+    const ledger = await writer.verifiedLedger()
+    assert.equal(ledger.sequence, channelsEnabled ? 9 : 6)
+    assert.deepEqual(ledger.claims.map(({record}) => record.request.path.split('/').slice(4).join('/')),
+      ['releases', `releases/${provider.observed.release.id}`, ...(channelsEnabled ? ['git/refs/heads/desktop-update-metadata'] : [])])
+    const names = Object.values(required).flatMap(({files}) => files.map(name => getNewName(name,'0.19.1') || name))
+    assert.deepEqual(provider.observed.release.assets.map(asset => asset.name).sort(), [...names,'SHA512SUMS','latest.json'].sort())
+    assert.equal(provider.observed.release.draft, false)
+    assert.equal(provider.metadataHead !== parent, channelsEnabled)
+    const writes = provider.observed.writeAttempts.length
+    await publishRelease(writer, provider.scope.tag, publishOptions)
+    assert.equal(provider.observed.writeAttempts.length, writes)
+    const apk = provider.observed.release.assets.find(asset => asset.name === apkName)
+    provider.observed.assets.set(apk.id, Buffer.alloc(apk.size))
+    await assert.rejects(publishRelease(writer, provider.scope.tag, publishOptions), /Published inventory seal mismatch/)
+    assert.equal(provider.observed.writeAttempts.length, writes)
+    t.diagnostic(`Published ${names.length + 2} final-name assets with ${ledger.sequence} signed records and ${requests} modeled publisher API calls. Published rerun transmitted no writes.`)
+  })
+})
+
+// FLM-1653: do not adopt or resend ambiguous uploads, even if a clean listing hides the original outcome.
+test('slim ledger stops after a lost upload and refuses visible and invisible outcomes on another attempt', async t => {
+  for (const visible of [true,false]) await t.test(visible ? 'matching APK visible' : 'no asset visible', async t => {
+    const {provider, publish} = await slimPublisher(t)
+    provider.mode(visible ? 'lost-android-upload-response' : 'upload-provider-error')
+    await assert.rejects(publish(), error => {
+      assert.match(error.message, /Upload stopped for draft \d+, run 1, upload attempt 1; reconcile/)
+      assert.ok(error.message.includes(apkName))
+      if (!visible) assert.ok(error.message.includes(`HTTP 503, request ${provider.observed.requestIds.at(-1)}`))
+      assert.ok(!error.message.includes('Provider write outcome unavailable'))
+      t.diagnostic(error.message)
+      return true
+    })
+    assert.equal(provider.observed.release.assets.some(asset => asset.name === apkName), visible)
+    const baseline = provider.observed.writeAttempts.length
+    provider.mode('normal')
+    const writer = client(provider,'publisher','rename-assets')
+    await assert.rejects(publish({},undefined,2), visible ? /must be empty; reconcile/ : /proof no earlier attempt reached uploads/)
+    assert.equal(provider.observed.writeAttempts.length, baseline)
+    assert.equal(provider.observed.release.draft, true)
+    assert.equal((await writer.verifiedLedger()).sequence, 3)
+    t.diagnostic(`Ambiguous upload held draft ${provider.observed.release.id} with no resend or publish.`)
+  })
+})
+
+// FLM-1653: an acknowledged upload is not a substitute for rechecking the delivered set and digests before public writes.
+test('slim ledger does not publish an incomplete or altered draft inventory', async t => {
+  for (const missing of [true,false]) await t.test(missing ? 'missing package' : 'altered package', async t => {
+    const {provider, publish} = await slimPublisher(t)
+    await assert.rejects(publish({}, () => {
+      const index = provider.observed.release.assets.findIndex(asset => asset.name === apkName)
+      const apk = provider.observed.release.assets[index]
+      if (missing) provider.observed.release.assets.splice(index,1)
+      else provider.observed.assets.set(apk.id,Buffer.alloc(apk.size))
+    }), missing ? /inventory incomplete/ : /does not match this publisher invocation/)
+    assert.equal(provider.observed.release.draft,true)
+    assert.equal((await client(provider,'publisher','rename-assets').verifiedLedger()).sequence,3)
+  })
+})
+
+// FLM-1653: preserve the signed publication claim when GitHub may have applied the write.
+test('slim ledger never replays publication after a lost response', async t => {
+  const {provider, publish, publishOptions} = await slimPublisher(t)
+  provider.mode('lost-publication-response')
+  await assert.rejects(publish(), /write-transport-unknown/)
+  assert.equal(provider.observed.release.draft,false)
+  const writer = client(provider,'publisher','rename-assets')
+  const ledger = await provider.journal({producer:'publisher'}).inspect()
+  assert.equal(ledger.sequence,5)
+  assert.equal(ledger.claims.at(-1).receipt,null)
+  const baseline = attempts(provider)
+  await assert.rejects(publishRelease(writer,provider.scope.tag,publishOptions), /unresolved operation/)
+  assert.equal(attempts(provider),baseline)
+  t.diagnostic('GitHub modeled a public release with an unresolved claim; the next publisher sent no writes.')
+})
+
+// FLM-1653: journal the non-forced feed move, not the preparatory tree or commit.
+test('slim ledger leaves a competing feed advance intact', async t => {
+  const {provider, publish} = await slimPublisher(t)
+  const parent = provider.initializeMetadata()
+  provider.mode('competing-feed-advance')
+  await assert.rejects(publish({channelsEnabled:true,bridgeVersion:'0.19.1'}), /write-provider-response-held/)
+  const ledger = await provider.journal({producer:'publisher'}).inspect()
+  assert.equal(ledger.sequence,8)
+  assert.equal(ledger.claims.at(-1).receipt,null)
+  const reader = client(provider,'publisher','rename-assets')
+  const commit = await reader(`/git/commits/${provider.metadataHead}`)
+  assert.deepEqual(commit.parents,[{sha:parent}])
+  assert.equal(commit.message,'Competing feed advance')
+  assert.equal(provider.observed.release.draft,false)
+  t.diagnostic('One conditional feed request was refused; the competing commit remained at the ref.')
+})
+
+// FLM-1653 keeps the offline-signing handoff when the original attempt never reached uploads.
+test('slim ledger permits a later attempt only after a known skipped upload step', async t => {
+  const {provider, publish} = await slimPublisher(t)
+  const jobs = provider.observed.actions.get('/actions/runs/1/attempts/1/jobs?per_page=100&page=1')
+  const publisher = jobs.jobs.find(job => job.name === 'Verify and Publish Release Assets')
+  await assert.rejects(publish({},undefined,1,async () => { throw new Error('APK verification stopped') }), /APK verification stopped/)
+  assert.equal(attempts(provider),1)
+  publisher.steps = [{name:'Upload the verified producer set sequentially',status:'completed',conclusion:'skipped'}]
+  await publish({},undefined,2)
+  assert.equal(provider.observed.release.draft,false)
+  assert.equal((await client(provider,'publisher','rename-assets').verifiedLedger()).sequence,6)
+  t.diagnostic('A failed APK preflight left the upload step skipped; attempt 2 published the same draft.')
+})
+
+// FLM-1653: preserve the recorded feed plan after a sealed publication, even without producer archives.
+test('slim ledger continues an acknowledged publication without archives or release writes', async t => {
+  const {provider, publish, publishOptions} = await slimPublisher(t)
+  const parent = provider.initializeMetadata()
+  provider.mode('interrupt-after-publication')
+  await assert.rejects(publish({channelsEnabled:true,bridgeVersion:'0.19.1'}), /Release read failed: 503/)
+  assert.equal(provider.observed.release.draft,false)
+  const writer = client(provider,'publisher','rename-assets')
+  const sealed = await writer.verifiedLedger()
+  assert.equal(sealed.sequence,6)
+  const disposition = sealed.claims.find(({record}) => record.request.path.endsWith(`/releases/${provider.observed.release.id}`)).record.request.publication
+  const releaseWrites = attempts(provider)
+  const writes = provider.observed.writeAttempts.length
+  rmSync(join(provider.scratch,'release-inputs'), {recursive:true,force:true})
+  provider.observed.actions.clear()
+  provider.mode('normal')
+  await publish({},undefined,2)
+  assert.equal(provider.observed.writeAttempts.length,writes)
+  provider.mode('replacement-metadata-drift')
+  await assert.rejects(publish({resumeMetadata:true},undefined,2), /Metadata parent changed; continuation held/)
+  assert.equal(provider.observed.writeAttempts.length,writes)
+  provider.mode('normal')
+  mkdirSync(join(provider.scratch,'apps/fluux/src-tauri'),{recursive:true})
+  writeFileSync(join(provider.scratch,'apps/fluux/src-tauri/tauri.conf.json'),JSON.stringify({plugins:{updater:{pubkey:publishOptions.publicKey}}}))
+  const overrides = {producer:'publisher',runAttempt:2}
+  const resumed = await provider.invoke(Buffer.alloc(0),overrides,{publisherEnv:{...context(provider,'rename-assets',overrides),
+    RELEASE_SOURCE_DIRECTORY:provider.scratch,DESKTOP_UPDATE_METADATA_CONTINUATION:'true',DESKTOP_UPDATE_BRIDGE_VERSION:'9.0.0'}})
+  assert.equal(resumed.exitCode,0,resumed.stderr)
+  assert.equal(attempts(provider),releaseWrites)
+  assert.equal((await writer.verifiedLedger()).sequence,9)
+  const commit = await writer(`/git/commits/${provider.metadataHead}`)
+  assert.deepEqual(commit.parents,[{sha:parent}])
+  for (const [file, digest] of [['state.json',disposition.stateDigest],['beta.json',disposition.betaDigest]]) {
+    const delivered = await writer(`/contents/${file}?ref=${provider.metadataHead}`)
+    const actual = createHash('sha256').update(Buffer.from(delivered.content,'base64')).digest('hex')
+    assert.equal(actual,digest,file)
+    t.diagnostic(`${file}: delivered ${actual} matches signed publication ${digest}.`)
+  }
+  t.diagnostic(`Stale draft output and missing ZIPs did not block readback; continuation used parent ${parent} and recorded bridge 0.19.1 with zero release writes.`)
+})
+
+// FLM-1653: compare provider traffic and ambiguous outcomes for the same producer inputs and channel plan.
+test('slim ledger saves requests versus full journaling and preserves legacy upload evidence', async t => {
+  const signer = createDisposableSigner()
+  t.after(() => signer.close())
+  const calls = {}
+  const entries = {}
+  for (const slim of [true,false]) await t.test(slim ? 'slim' : 'full', async t => {
+    const {provider,publish} = await slimPublisher(t,{slim,signer})
+    provider.initializeMetadata()
+    const baseline = provider.observed.requestIds.length
+    await publish({channelsEnabled:true,bridgeVersion:'0.19.1'})
+    calls[slim] = provider.observed.requestIds.length - baseline
+    entries[slim] = (await client(provider,'publisher','rename-assets').verifiedLedger()).sequence
+    assert.equal(provider.observed.release.draft,false)
+    assert.equal(provider.observed.release.assets.length,23)
+    t.diagnostic(`${slim ? 'Slim' : 'Full'}: ${calls[slim]} provider calls and ${entries[slim]} signed entries for the same 23 assets and feed advance.`)
+  })
+  assert.equal(entries.true,9)
+  assert.ok(entries.false > entries.true)
+  assert.ok(calls.false > calls.true)
+  for (const slim of [true,false]) await t.test(slim ? 'slim lost asset' : 'full lost asset', async t => {
+    const {provider,publish} = await slimPublisher(t,{slim,signer})
+    provider.mode('lost-android-upload-response')
+    await assert.rejects(publish(), /write-transport-unknown/)
+    const state = await provider.journal({producer:'publisher'}).inspect()
+    const asset = state.claims.find(({record}) => record.request.path.endsWith(apkName))
+    if (slim) assert.equal(asset,undefined)
+    else {
+      assert.equal(asset.receipt,null)
+      assert.equal(asset.record.request.bodySha256,createHash('sha256').update(fixtureBytes).digest('hex'))
+    }
+    const writes = provider.observed.writeAttempts.length
+    await assert.rejects(publish({},undefined,2), slim ? /must be empty; reconcile/ : /unresolved operation/)
+    assert.equal(provider.observed.writeAttempts.length,writes)
+    t.diagnostic(slim ? 'Slim: reconcile logged asset, draft and original run against the bound ZIP and delivered bytes.'
+      : 'Full: the unresolved signed claim supplies the attempted name and digest; the maintainer still resolves the outcome.')
+  })
+})
+
+// FLM-1653: preserve the empty draft for safe retries rather than send assets for an impossible publication.
+test('slim ledger stops before uploads when capacity or tagged notes cannot support publication', async t => {
+  for (const problem of ['capacity','notes']) await t.test(problem, async t => {
+    const {provider,publish} = await slimPublisher(t,problem === 'capacity' ? {capacity:5} : {})
+    if (problem === 'notes') provider.observed.release.body = `${notes} Changed after tagging.`
+    const before = provider.observed.writeAttempts.length
+    await assert.rejects(publish(),problem === 'capacity' ? /ledger-capacity-completion-required/ : /Owned release content changed/)
+    assert.equal(provider.observed.writeAttempts.length,before)
+    assert.deepEqual(provider.observed.release.assets,[])
+    t.diagnostic(`${problem} rejected in preflight: no upload, claim or publication sent.`)
+  })
+})
+
+// FLM-1653: leave the signed feed plan pending if the journal cannot accept its claim and receipt.
+test('slim ledger reserves no feed objects when the feed transition cannot fit', async t => {
+  const {provider,publish} = await slimPublisher(t,{capacity:8})
+  const parent = provider.initializeMetadata()
+  await assert.rejects(publish({channelsEnabled:true,bridgeVersion:'0.19.1'}), /ledger-capacity-completion-required/)
+  const state = await client(provider,'publisher','rename-assets').verifiedLedger()
+  assert.equal(state.sequence,6)
+  assert.equal(provider.observed.release.draft,false)
+  assert.equal(provider.metadataHead,parent)
+  assert.equal(provider.observed.writeAttempts.some(({path}) => /\/git\/(trees|commits|refs)\b/.test(path)),false)
+  t.diagnostic('Publication completed, but the ledger lacked three feed entries: no tree, commit or ref mutation was sent.')
 })

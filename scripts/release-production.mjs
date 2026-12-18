@@ -74,7 +74,10 @@ export function githubClient(token, repository = workflowRepository(), { journal
     if (binary) return Buffer.from(await response.arrayBuffer())
     return response.json()
   }
-  const request = async (path, method = 'GET', body, binary = false, optional = false, publication, replaces) => {
+  let slimUploads, sealedDraft
+  const assetSnapshot = release => JSON.stringify(release.assets.map(({id, name, size, state, url, digest}) =>
+    [id, name, size, state, url, digest]).sort(([a], [b]) => a - b))
+  const request = async (path, method = 'GET', body, binary = false, optional = false, publication, replaces, { slim, inventory, preparatory, includeReceipt } = {}) => {
     const url = path.startsWith('https://') ? path : `https://api.github.com/repos/${repository}${path}`
     repositoryUrl(url, repository, url.startsWith('https://uploads.github.com/') ? 'uploads.github.com' : 'api.github.com')
     if (method === 'GET') return read(url, binary, optional)
@@ -129,7 +132,7 @@ export function githubClient(token, repository = workflowRepository(), { journal
         }
         fail('Release write route unsupported')
     }
-    if (method === 'POST' && ['git/blobs', 'git/trees', 'git/commits'].includes(route)) {
+    if (!preparatory && method === 'POST' && ['git/blobs', 'git/trees', 'git/commits'].includes(route)) {
       const intent = releaseWriteIntent({ repository, url, method, body: bytes })
       const known = (await client.records()).find(claim => claim.record.request.digest === intent.digest)
       if (known) {
@@ -150,12 +153,39 @@ export function githubClient(token, repository = workflowRepository(), { journal
         return value
       }
     }
-    const result = await sendReleaseWrite({ repository, url, method, body: bytes, token, journal, publication, replaces,
+    const result = await sendReleaseWrite({ repository, url, method, body: bytes, token, journal, publication, replaces, slim, inventory, preparatory,
       contentType: Buffer.isBuffer(body) ? 'application/octet-stream' : 'application/json',
       verifyResponse })
-    return result.body
+    return includeReceipt ? result : result.body
   }
   const client = (path, method, body, binary, optional, publication) => request(path, method, body, binary, optional, publication)
+  client.createSlimDraft = body => request('/releases', 'POST', body, false, false, undefined, undefined, {slim:true})
+  client.slimDraft = async () => {
+    const draft = effectiveDraftClaim(await client.records())
+    return draft?.record.request.slim ? draft : null
+  }
+  client.beginSlimUploads = async () => {
+    const draft = await client.slimDraft()
+    const release = await client.ownedRelease()
+    if (!draft || release?.draft !== true || release.assets.length !== 0 || slimUploads) {
+      fail(`Draft ${draft?.receipt.id ?? 'unknown'} must be empty; reconcile it against run ${draft?.record.scope.runId ?? 'unknown'} before any writes`)
+    }
+    try { await journal.openSlimUploads(release.id) } catch (error) {
+      fail(`Draft ${release.id} requires original run ${draft.record.scope.runId} and proof no earlier attempt reached uploads; reconcile before any writes (${error.code ?? error.message})`)
+    }
+    slimUploads = { release, draft, files:new Map() }
+  }
+  client.prepareSlimMetadata = (kind, body) => {
+    if (!['trees', 'commits'].includes(kind)) fail('Unsupported metadata preparation')
+    return request(`/git/${kind}`, 'POST', body, false, false, undefined, undefined, {preparatory:true})
+  }
+  client.publishSlimRelease = async (release, payload, disposition) => {
+    const current = await client.ownedRelease()
+    if (!current?.draft || !sealedDraft || sealedDraft.id !== release.id || current.id !== release.id
+        || sealedDraft.assets !== assetSnapshot(current) || sealedDraft.body !== current.body) fail('Verified draft inventory changed before publication')
+    const inventory = sealedDraft.seal
+    return request(`/releases/${release.id}`, 'PATCH', payload, false, false, disposition, undefined, {inventory})
+  }
   client.replaceDeletedDraft = body => request('/releases', 'POST', body, false, false, undefined, DELETED_BETA_DRAFT.receiptOid)
   client.repository = repository
   client.scope = scope && Object.freeze({ ...scope })
@@ -166,6 +196,7 @@ export function githubClient(token, repository = workflowRepository(), { journal
     return state
   }
   client.verifiedLedger = () => verifiedLedger(true)
+  client.assertTransitionCapacity = () => journal.assertTransitionCapacity()
   const verifiedClaims = async () => (await verifiedLedger(false)).claims
   client.records = async () => {
     const records = (await verifiedClaims()).filter(claim => claim.record.scope.tag === scope.tag)
@@ -195,13 +226,18 @@ export function githubClient(token, repository = workflowRepository(), { journal
       const digest = publication.record.request.bodySha256
       const notesMatch = isProductionBetaFirstTag(repository, scope.tag)
         ? matchesBetaFirstPublicationNotes(digest, release.body)
-        : matchesReleasePublicationNotes(digest, releaseIdentity(scope.tag).kind !== 'stable', release.body)
+        : matchesReleasePublicationNotes(digest, releaseIdentity(scope.tag).kind !== 'stable', release.body,
+          {allowBodyless:!creator.record.request.slim})
       if (!notesMatch) fail('Owned release notes do not match publication receipt')
     }
     repositoryUrl(release.upload_url.replace('{?name,label}', ''), repository, 'uploads.github.com')
     if (new URL(release.upload_url.replace('{?name,label}', '')).pathname !== `/repos/${repository}/releases/${release.id}/assets`) fail('Owned release upload URL mismatch')
     for (const asset of release.assets) {
       if (asset.url !== `https://api.github.com/repos/${repository}/releases/assets/${asset.id}`) fail('Owned asset URL mismatch')
+      if (creator.record.request.slim) {
+        if (!id(asset.id) || !id(asset.size) || asset.state !== 'uploaded') fail('Unverified release asset')
+        continue
+      }
       const upload = records.find(claim => claim.record.request.host === 'uploads.github.com' && claim.receipt.id === asset.id)
       if (!upload || upload.record.request.bytes !== asset.size || asset.state !== 'uploaded') fail('Unowned release asset')
       const original = new URL(`https://${upload.record.request.host}${upload.record.request.path}`).searchParams.get('name')
@@ -212,6 +248,27 @@ export function githubClient(token, repository = workflowRepository(), { journal
     return release
   }
   client.uploadOwned = async (name, bytes) => {
+    if (slimUploads) {
+      const {release, draft, files} = slimUploads
+      if (!Buffer.isBuffer(bytes) || files.has(name)) fail('Duplicate or invalid slim upload')
+      let response
+      try {
+        response = await request(release.upload_url.replace('{?name,label}', `?name=${encodeURIComponent(name)}`),
+          'POST', bytes, false, false, undefined, undefined, {preparatory:true, includeReceipt:true})
+        const {body:asset} = response
+        if (asset.url !== `https://api.github.com/repos/${repository}/releases/assets/${asset.id}`
+            || !(await client(asset.url, 'GET', undefined, true)).equals(bytes)) fail('Owned asset readback mismatch')
+        files.set(name, {id:asset.id, size:bytes.length, digest:sha256(bytes)})
+        return asset
+      } catch (error) {
+        await journal.hold()
+        const status = response?.receipt.status ?? error.status
+        const requestId = response?.receipt.requestId ?? error.requestId
+        const provider = [error.code ?? error.message, status && `HTTP ${status}`,
+          requestId && `request ${requestId}`].filter(Boolean).join(', ')
+        fail(`Upload stopped for draft ${release.id}, run ${draft.record.scope.runId}, upload attempt ${scope.runAttempt}; reconcile before any writes: ${name} (${provider})`)
+      }
+    }
     const release = await client.ownedRelease()
     if (!release || !Buffer.isBuffer(bytes)) fail('Owned release and bytes required')
     const records = await client.records()
@@ -231,6 +288,35 @@ export function githubClient(token, repository = workflowRepository(), { journal
   }
   client.verifyInventory = async (release, { canonical = false, publisher = false, onVerified } = {}) => {
     const records = await client.records()
+    const creator = effectiveDraftClaim(records)
+    if (creator?.record.request.slim) {
+      const producerNames = Object.keys(releaseProducers(scope.tag, repository)).flatMap(producer =>
+        releaseAssets(producer, scope.tag, repository).map(asset => asset.finalName))
+      const names = publisher ? producerNames.concat(releaseAssets('publisher', scope.tag, repository).map(asset => asset.finalName)) : producerNames
+      if (release.assets.length !== names.length || new Set(release.assets.map(asset => asset.name)).size !== names.length
+          || new Set(release.assets.map(asset => asset.id)).size !== names.length) fail('Release inventory incomplete or ambiguous')
+      const inventory = []
+      for (const name of names.sort()) {
+        const asset = release.assets.find(entry => entry.name === name)
+        if (!asset || asset.state !== 'uploaded' || !id(asset.size) || !id(asset.id)
+            || asset.url !== `https://api.github.com/repos/${repository}/releases/assets/${asset.id}`) fail('Required asset identity mismatch')
+        const bytes = await client(asset.url, 'GET', undefined, true)
+        const digest = sha256(bytes)
+        if (bytes.length !== asset.size) fail('Delivered asset digest mismatch')
+        if (release.draft) {
+          const sent = slimUploads?.files.get(name)
+          if (slimUploads?.release.id !== release.id || sent?.id !== asset.id || sent.size !== asset.size || sent.digest !== digest) {
+            fail('Delivered asset does not match this publisher invocation')
+          }
+        }
+        inventory.push([name, asset.id, bytes.length, digest])
+        onVerified?.(asset, bytes)
+      }
+      const seal = sha256(Buffer.from(JSON.stringify(inventory)))
+      if (release.draft && publisher) sealedDraft = {id:release.id, body:release.body, assets:assetSnapshot(release), seal}
+      if (!release.draft && publicationReceipt(records, release.id)?.record.request.inventory !== seal) fail('Published inventory seal mismatch')
+      return seal
+    }
     let producers = Object.keys(releaseProducers(scope.tag, repository))
     const android = records.filter(({record}) => record.scope.producer === 'android-arm64')
     if (!requiresAndroidRelease(scope.tag, repository) && android.length) fail('Unexpected Android receipts for desktop-only release')
