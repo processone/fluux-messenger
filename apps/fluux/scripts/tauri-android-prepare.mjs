@@ -15,8 +15,11 @@ export function prepareAndroid(project) {
   let manifest = readFileSync(manifestPath, 'utf8')
   if (!/<application\b/.test(manifest)) throw new Error('Android manifest has no application')
   manifest = manifest.replace(/<application\b[^>]*>/, tag => {
-    const clean = tag.replace(/\s+android:(?:networkSecurityConfig|usesCleartextTraffic)="[^"]*"/g, '')
-    return clean.replace('<application', '<application android:networkSecurityConfig="@xml/fluux_network_security_config" android:usesCleartextTraffic="false"')
+    const applicationClass = 'com.processone.fluux.push.AndroidPushApplication'
+    const declaredClass = tag.match(/\s+android:name="([^"]*)"/)?.[1]
+    if (declaredClass && declaredClass !== applicationClass) throw new Error('Android manifest already has a custom application class')
+    const clean = tag.replace(/\s+android:(?:name|networkSecurityConfig|usesCleartextTraffic)="[^"]*"/g, '')
+    return clean.replace('<application', `<application android:name="${applicationClass}" android:networkSecurityConfig="@xml/fluux_network_security_config" android:usesCleartextTraffic="false"`)
   })
   // Hickory reads the active network's DNS servers through ConnectivityManager.
   for (const permission of ['INTERNET', 'ACCESS_NETWORK_STATE', 'POST_NOTIFICATIONS']) {

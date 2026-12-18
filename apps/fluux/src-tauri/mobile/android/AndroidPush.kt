@@ -2,6 +2,7 @@ package com.processone.fluux.push
 
 import android.Manifest
 import android.app.Activity
+import android.app.Application
 import android.app.Notification
 import androidx.core.app.NotificationCompat
 import android.app.NotificationChannel
@@ -254,6 +255,26 @@ object AndroidPush {
         state.put("pending", alert.put("tapUntil", System.currentTimeMillis() + MAX_AGE_MS))
         write(context, state)
         return true
+    }
+}
+
+class AndroidPushApplication : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        if (AndroidPush.route(this) == null) return
+        val launcherClass = packageManager.getLaunchIntentForPackage(packageName)?.component?.className ?: return
+        // The first resume can precede Tauri's plugin registration on a cold launch.
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityResumed(activity: Activity) {
+                if (activity.javaClass.name == launcherClass) AndroidPush.resumed(activity)
+            }
+            override fun onActivityPaused(activity: Activity) = AndroidPush.paused(activity)
+            override fun onActivityDestroyed(activity: Activity) = AndroidPush.paused(activity)
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+        })
     }
 }
 

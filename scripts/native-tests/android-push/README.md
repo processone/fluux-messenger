@@ -25,10 +25,11 @@ that APK's application ID for `PACKAGE`. These steps have no network effects.
    also returns false. Restore permission, then send `deliver --es event cold-1`
    while Fluux is not open and verify a fresh tray alert before tapping.
 3. Tap in the system tray; Fluux opens normally. Run `consume` twice from the
-   fixture build's sign-in screen; expect true, then false. On the existing
-   Fluux activity, another delivery returns false. Press Home and verify a
-   new delivery and a warm tap. For ordinary process death use `am kill` after
-   backgrounding, not `am force-stop`.
+   fixture build's sign-in screen; expect true, then false. Before pressing Home
+   or resuming Fluux a second time, confirm `MainActivity` is the top resumed
+   activity and send a fresh delivery. It must return false on this first
+   foreground transition. Press Home and verify a new delivery and a warm tap.
+   For ordinary process death use `am kill` after backgrounding, not `am force-stop`.
 4. Check the `sound` step with `--ez sound true` and false, the corresponding
    OS channels and system DND. Press Home and keep Fluux backgrounded throughout
    the quiet-mode comparison. Set `quiet --ez quiet true`, deliver a fresh

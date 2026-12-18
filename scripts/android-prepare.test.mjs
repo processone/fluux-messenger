@@ -27,6 +27,8 @@ test('Android preparation emits network and activity configuration and installs 
     const document = parseXml(first)
     const application = document.querySelector('manifest > application')
     assert.ok(application)
+    // Cold-start foreground suppression must be installed before Tauri creates the WebView.
+    assert.equal(androidAttribute(application, 'name'), 'com.processone.fluux.push.AndroidPushApplication')
     assert.equal(androidAttribute(application, 'networkSecurityConfig'), '@xml/fluux_network_security_config')
     assert.equal(androidAttribute(application, 'label'), 'Fluux')
     assert.equal(androidAttribute(application, 'usesCleartextTraffic'), 'false')
