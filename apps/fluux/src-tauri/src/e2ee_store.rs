@@ -296,19 +296,33 @@ fn scoped_profile(root: &Path) -> Result<(PathBuf, String)> {
 #[cfg(unix)]
 fn profile_file_identity(root: &Path) -> Result<String> {
     use std::{os::unix::fs::MetadataExt, time::UNIX_EPOCH};
-    let metadata = fs::metadata(root)?;
+    let directory = fs::File::open(root)?;
+    let metadata = directory.metadata()?;
     // Device numbers can change across reboots. Birth time and inode together
     // distinguish a copied directory without relying on its current path.
     let birth = metadata
         .created()
         .context("Sealed storage requires a filesystem with directory creation times")?
         .duration_since(UNIX_EPOCH)?;
-    Ok(format!(
+    let identity = format!(
         "profile-{:x}-{:x}-{:x}",
         metadata.ino(),
         birth.as_secs(),
         birth.subsec_nanos()
-    ))
+    );
+    #[cfg(target_os = "linux")]
+    {
+        let stat = rustix::fs::fstatfs(&directory).context("Identify sealed store filesystem")?;
+        const BTRFS_SUPER_MAGIC: u32 = 0x9123_683e;
+        if stat.f_type as u32 == BTRFS_SUPER_MAGIC {
+            // Linux's fsid_t is two 32-bit words. Btrfs folds its filesystem
+            // UUID and root object ID into them, unlike inode and birth time
+            // which a writable snapshot preserves.
+            let [high, low] = unsafe { std::mem::transmute::<_, [u32; 2]>(stat.f_fsid) };
+            return Ok(format!("{identity}-btrfs-{high:08x}{low:08x}"));
+        }
+    }
+    Ok(identity)
 }
 
 #[cfg(windows)]

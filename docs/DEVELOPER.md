@@ -817,10 +817,11 @@ restore the `com.processone.fluux*` ones. In the Flatpak, delete the
 `TauriKeychainStorageBackend` implements the SDK `StorageBackend` for one bare
 account JID and one native namespace. Equivalent spellings of a bare JID address
 one account. Each desktop profile has its own snapshots, locks and master-key
-entries. A same-filesystem rename keeps the profile identity. A copied folder,
-including a cross-filesystem copy, starts with an independent identity and does
-not open or erase the original profile's keys. The native account snapshot
-commits all namespaces under one filesystem lock. Each AES-256-GCM record authenticates its
+entries. A same-filesystem rename keeps the profile identity. A copied folder
+or writable Btrfs snapshot starts with an independent identity and does not
+open or erase the original profile's keys. Moving by copying across filesystems
+does not transfer the sealed store. The native account snapshot commits all
+namespaces under one filesystem lock. Each AES-256-GCM record authenticates its
 account, namespace and name; the snapshot tag authenticates the complete set of
 names and ciphertexts. A missing record in an authenticated snapshot is normal.
 A damaged snapshot or a snapshot missing its key (or vice versa) fails closed.
@@ -839,7 +840,10 @@ removing the local snapshot; it does not touch fresh or legacy items.
 
 On Linux, `cargo test --locked --bin fluux production_probe_requires_confirmed_provider_absence`
 requires `dbus-daemon`. It launches private test buses and never contacts the
-user's session bus or keyring.
+user's session bus or keyring. To check writable snapshot isolation, set
+`FLUUX_TEST_BTRFS_DIR` to a disposable writable Btrfs directory and run
+`cargo test --locked --bin fluux writable_btrfs_snapshot_has_an_independent_sealed_store -- --ignored --nocapture`
+with `btrfs-progs` installed. The fixture uses disposable credentials.
 
 Nothing registers the adapter yet. Do not initialize the store at launch, use
 `e2ee_store_delete` for account erasure, or wire `e2ee_store_erase_account` to

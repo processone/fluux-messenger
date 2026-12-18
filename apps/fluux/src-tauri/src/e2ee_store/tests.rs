@@ -535,3 +535,7 @@ fn desktop_ipc_reopens_and_erases_only_the_confirmed_account() {
 #[cfg(target_os = "linux")]
 #[path = "linux_provider_tests.rs"]
 mod linux_provider_tests;
+
+#[cfg(target_os = "linux")]
+#[path = "btrfs_tests.rs"]
+mod btrfs_tests;
