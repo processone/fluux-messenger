@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { createIdentity, fingerprint } from '../identity/identity'
 import { x25519 } from '../primitives/curve'
 import { x3dhInitiator, x3dhResponder } from '../x3dh/x3dh'
-import { initRatchetInitiator, initRatchetResponder, MAX_RETIRED_CHAINS, ratchetDecrypt, ratchetEncrypt } from '../ratchet/ratchet'
+import { initRatchetInitiator, initRatchetResponder, MAX_RETIRED_CHAINS, MAX_STORED_SKIPPED_KEYS, ratchetDecrypt, ratchetEncrypt } from '../ratchet/ratchet'
 import { decryptLegacyPayload } from './crypto'
 import { decodeLegacyAuth, prefixKey } from './wire'
 
@@ -87,7 +87,7 @@ it('decrypts the last delayed legacy message when Signal v3 reports its inclusiv
   expect(() => ratchetDecrypt(c.state, decodeLegacyAuth(delayed), ad, protocol)).toThrow('already consumed')
 })
 
-it('evicts only speculative legacy keys at the retired-chain bound', () => {
+it('keeps an ordinary delayed legacy message when speculative keys reach the storage bound', () => {
   const protocol = 'legacy'
   const rng = (n: number) => crypto.getRandomValues(new Uint8Array(n))
   const aId = wireIdentity(aliceSeed, protocol)
@@ -109,10 +109,9 @@ it('evicts only speculative legacy keys at the retired-chain bound', () => {
     alice = next.state
     bob = ratchetDecrypt(reply.state, next.authMessage, fromAlice, protocol).state
   }
-  expect(bob.skipped.size).toBe(MAX_RETIRED_CHAINS + 1)
   const delivered = ratchetDecrypt(bob, delayed.authMessage, fromAlice, protocol)
   expect(delivered.plaintext).toEqual(enc('I picked up the tickets.'))
-  expect(delivered.state.skipped.size).toBe(MAX_RETIRED_CHAINS)
+  expect(bob.skipped.size).toBeLessThanOrEqual(MAX_STORED_SKIPPED_KEYS)
 }, 30_000)
 
 it('authenticates a historical 16-byte legacy IV (FLM-1201 part 4)', () => {

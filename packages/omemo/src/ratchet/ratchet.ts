@@ -16,7 +16,7 @@ const LEGACY_MAC_LENGTH = 8
 const OMEMO2_MAC_LENGTH = 16
 const ZERO32 = new Uint8Array(32)
 const MAX_SKIP = 1000
-const MAX_STORED_SKIPPED_KEYS = 1000
+export const MAX_STORED_SKIPPED_KEYS = 1000
 export const MAX_RETIRED_CHAINS = 1000
 
 interface Header {
@@ -210,6 +210,7 @@ export function ratchetDecrypt(
     s = dhRatchet(s, header.dhPub, protocol)
   }
   s = skipMessageKeys(s, header.n)
+  trimSkipped(s.skipped, protocol === 'legacy' ? s.retiredChains : undefined)
 
   const step = kdfChain(s.recvChain!)
   s.recvChain = step.chainKey
@@ -225,7 +226,6 @@ function skipMessageKeys(state: RatchetState, until: number): RatchetState {
     const step = kdfChain(s.recvChain!)
     s.recvChain = step.chainKey
     s.skipped.set(hexKey(s.dhRemote!, s.nr), step.messageKey)
-    trimSkipped(s.skipped)
     s.nr += 1
   }
   return s
@@ -280,7 +280,15 @@ export function serializeRatchet(s: RatchetState): Uint8Array {
   return new TextEncoder().encode(JSON.stringify(obj))
 }
 
-function trimSkipped(skipped: Map<string, Uint8Array>): void {
+function trimSkipped(skipped: Map<string, Uint8Array>, legacyChains?: Map<string, number>): void {
+  // A legacy boundary candidate may never have been sent. Prefer evicting it over
+  // a key for a known gap, without exceeding the same storage ceiling.
+  if (legacyChains && skipped.size > MAX_STORED_SKIPPED_KEYS) {
+    for (const [chain, until] of legacyChains) {
+      skipped.delete(`${chain}:${until - 1}`)
+      if (skipped.size <= MAX_STORED_SKIPPED_KEYS) return
+    }
+  }
   // Map iteration preserves insertion order across serialization and across DH chains.
   while (skipped.size > MAX_STORED_SKIPPED_KEYS) skipped.delete(skipped.keys().next().value!)
 }
