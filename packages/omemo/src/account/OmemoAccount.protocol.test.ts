@@ -7,8 +7,7 @@ const ALICE = 'alice@example.org'
 const BOB = 'bob@example.org'
 const enc = (s: string) => new TextEncoder().encode(s)
 
-async function endpoint(jid: string) {
-  const store = new MemoryStore()
+async function endpoint(jid: string, store = new MemoryStore()) {
   let draw = 0
   const account = await OmemoAccount.create(store, (n) =>
     Uint8Array.from(createHash('sha256').update(`${jid}: fixture draw ${draw++}`).digest().subarray(0, n)))
@@ -124,6 +123,47 @@ it.each(['identity', 'ephemeral'] as const)('classifies a low-order legacy %s ke
   await expect(bob.account.decrypt(ALICE, chat.sid, { ...chat, keys: [{ ...key, data }] }, { protocol: 'legacy' }))
     .rejects.toMatchObject({ code: 'malformed' })
   expect(await bob.account.decrypt(ALICE, chat.sid, chat, { protocol: 'legacy' })).toEqual(enc('Meet by the doors.'))
+})
+
+it('lets the lower-sorting legacy initiator reply when the peer adopted its outbound start', async () => {
+  // Model the peer replacing its pending session with the incoming exchange. The separate
+  // interoperability harness verifies this behavior with an actual oldmemo manager.
+  class ReplacePendingStore extends MemoryStore {
+    replacePending = false
+    override async loadSession(peer: string, deviceId: number) {
+      return this.replacePending ? null : super.loadSession(peer, deviceId)
+    }
+  }
+  const leftStore = new ReplacePendingStore()
+  const rightStore = new ReplacePendingStore()
+  const left = await endpoint(ALICE, leftStore)
+  const right = await endpoint(BOB, rightStore)
+  const protocol = 'legacy'
+  const options = { protocol } as const
+  const leftKey = (await left.account.publishableBundleAsync(protocol)).ik
+  const rightKey = (await right.account.publishableBundleAsync(protocol)).ik
+  const leftLower = Buffer.compare(leftKey, rightKey) < 0
+  const [ours, peer] = leftLower ? [left, right] : [right, left]
+  const peerStorage = leftLower ? rightStore : leftStore
+  await connect(ours, peer, protocol)
+  await connect(peer, ours, protocol)
+  const aFirst = await send(ours, peer, 'I picked up the tickets.', protocol)
+  const bFirst = await send(peer, ours, 'I am waiting outside.', protocol)
+  peerStorage.replacePending = true
+  expect(await peer.account.decrypt(ours.jid, aFirst.sid, aFirst, options)).toEqual(enc('I picked up the tickets.'))
+  peerStorage.replacePending = false
+  expect(await ours.account.decrypt(peer.jid, bFirst.sid, bFirst, options)).toEqual(enc('I am waiting outside.'))
+  const firstReply = await send(ours, peer, 'I am walking over.', protocol)
+  expect(await peer.account.decrypt(ours.jid, firstReply.sid, firstReply, options)).toEqual(enc('I am walking over.'))
+  const ack = await send(peer, ours, 'I see you.', protocol)
+  const corrupt = Uint8Array.from(ack.payload!)
+  corrupt[0] ^= 1
+  await expect(ours.account.decrypt(peer.jid, ack.sid, { ...ack, payload: corrupt }, options))
+    .rejects.toMatchObject({ code: 'malformed' })
+  expect(await ours.account.decrypt(peer.jid, ack.sid, ack, options)).toEqual(enc('I see you.'))
+  const normal = await send(ours, peer, 'See you at the doors.', protocol)
+  expect(normal.keys[0].kex).toBe(false)
+  expect(await peer.account.decrypt(ours.jid, normal.sid, normal, options)).toEqual(enc('See you at the doors.'))
 })
 
 it.each(['omemo2', 'legacy'] as const)('converges crossed %s initiations and keeps the winner for replies', async (protocol) => {

@@ -26,15 +26,16 @@ Encryption → OMEMO can list the account's devices on either version and remove
 confirmation, without the plugin. Desktop wiring, trust lifecycle and live client interoperability
 checks are still in development. OMEMO is not scheduled for a release.
 
-Crossed session starts: when two devices start a conversation at the same moment, the exchange
-whose initiator identity key sorts higher wins on both ends. The winner keeps its session when the
-loser's first message arrives late, including after the winner already received a reply, for up to
-one hour after that reply (`CROSSED_START_WINDOW_MS`). The late message is still read, from a
-session that is never stored, and nothing is written until it authenticates. No older session is
-kept: a key exchange from a device that really lost its state keeps being resent, and the first
-copy after the window replaces the session as before. Known limit: a lost-state device with a
-lower-sorting identity that restarts within that hour of a confirmed session waits for the window
-to end before its new session takes over.
+Crossed session starts: when both devices use this library and start at the same moment, the
+exchange whose initiator identity key sorts higher wins. A legacy peer can instead adopt the
+incoming exchange. The library then keeps at most one provisional outbound ratchet for the same
+identity, so replies can continue on the ratchet that authenticates them. The legacy interoperability
+runner exercises both key orders against `oldmemo`.
+
+A late first message from the losing exchange remains readable from a temporary ratchet for up to
+one hour after the winning session received its first reply. A device that loses its state and
+resends a lower-sorting exchange within that hour may have to wait for the window to end before its
+new session takes over.
 
 ### MLS (future)
 
