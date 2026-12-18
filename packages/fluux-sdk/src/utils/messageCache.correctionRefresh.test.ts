@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import 'fake-indexeddb/auto'
 import { IDBFactory, IDBIndex } from 'fake-indexeddb'
+import { openDB } from 'idb'
 import type { StoredMessage, StoredRoomMessage } from '../core/types/message-internal'
 import { reconcileCachedCorrections, refreshCachedCorrections } from '../stores/shared/correctionHandoff'
 import * as cache from './messageCache'
@@ -197,7 +198,113 @@ describe('adaptive room reconciliation', () => {
     for (let visit = 0; visit < 2; visit++) {
       expect((await reconcile('room', rows))[99].isRetracted).toBe(true)
       expect(reads).not.toHaveBeenCalledWith(ROOM, expect.anything())
-      expect(probes).toHaveBeenCalledExactlyOnceWith(ROOM, 201)
+      expect(probes.mock.calls.filter(([key]) => key === ROOM)).toEqual([[ROOM, 201]])
     }
+  })
+
+  async function seedLargeRoom() {
+    const history = Array.from({ length: 240 }, (_, i) => ({
+      ...message('room', i) as StoredRoomMessage, stanzaId: 'archive-' + String(i).padStart(3, '0'),
+    }))
+    await save('room', history)
+    await reconcile('room', history.slice(-100))
+    return history
+  }
+
+  it.each([100, 150])('reads one bounded range of %i archive entries and checks secondary keys', async span => {
+    const history = await seedLargeRoom()
+    const rows = [history[history.length - span], ...history.slice(-99)]
+    const reads = vi.spyOn(IDBIndex.prototype, 'getAll')
+    const probes = vi.spyOn(IDBIndex.prototype, 'getAllKeys')
+    const result = await reconcile('room', rows)
+    expect(result.map(r => r.id)).toEqual(rows.map(r => r.id))
+    expect(reads).toHaveBeenCalledExactlyOnceWith(expect.any(IDBKeyRange), 150)
+    expect(probes).toHaveBeenCalledWith(expect.any(IDBKeyRange), 151)
+    expect(probes.mock.calls.filter(([, count]) => count === 2)).toHaveLength(100)
+    vi.restoreAllMocks()
+
+    await save('room', [
+      { ...rows[2], isEdited: true, body: 'corrected', correctionTimestamp: 1800000000000 },
+      { ...rows[3], body: '', isRetracted: true },
+    ])
+    const fresh = await refreshCachedCorrections(rows, () => true)
+    expect(fresh[2].body).toBe('corrected')
+    expect(fresh[3].isRetracted).toBe(true)
+  })
+
+  it('matches exact resolution for outside copies, aliases and conflicting occupants', async () => {
+    const rows = (await seedLargeRoom()).slice(-100)
+    // Write separate copies directly so write-side merging cannot hide a missed lookup.
+    const db = await openDB('fluux-message-cache')
+    try {
+      const tx = db.transaction('room-messages-canonical', 'readwrite')
+      const stored: cache.StoredRoomMessage[] = await tx.store.index('roomJid').getAll(ROOM)
+      const pick = (i: number) => stored.find(row => row.id === rows[i].id)!
+      const tombstone = { body: '', isRetracted: true, retractedAt: 1800000000000 }
+      for (const i of [0, 1]) {
+        const original = pick(i)
+        if (i === 1) await tx.store.delete(original.cacheKey)
+        await tx.store.put({
+          ...original, ...tombstone, cacheKey: 'legacy-' + i, stanzaId: undefined, timestamp: 1,
+          occupantId: undefined, identityKeys: original.identityKeys.slice(1),
+        })
+      }
+      await tx.store.put({ ...pick(2), ...tombstone, cacheKey: 'other-occupant', occupantId: 'other' })
+      await tx.store.put({ ...pick(3), ...tombstone, cacheKey: 'other-author', from: ROOM + '/other', occupantId: undefined })
+      await tx.store.put({
+        ...pick(4), ...tombstone, cacheKey: 'alias',
+        identityKeys: [...pick(4).identityKeys, pick(5).identityKeys[0]],
+      })
+      await tx.done
+    } finally {
+      db.close()
+    }
+
+    const result = await reconcile('room', rows)
+    const exact = []
+    for (const row of rows) exact.push(...await reconcile('room', [row]))
+    expect(result).toEqual(exact)
+    expect(result.slice(0, 6).map(row => !!row.isRetracted)).toEqual([true, true, false, false, true, false])
+  })
+
+  it('leaves mixed, incomplete and unarchived pages on exact lookups in a known large room', async () => {
+    const rows = (await seedLargeRoom()).slice(-100)
+    const probes = vi.spyOn(IDBIndex.prototype, 'getAllKeys')
+    await reconcile('room', rows.slice(1))
+    await reconcile('room', [{ ...rows[0], stanzaId: undefined }, ...rows.slice(1)])
+    await reconcile('room', [{ ...rows[0], roomJid: 'other@example.org' }, ...rows.slice(1)])
+    expect(probes).not.toHaveBeenCalled()
+  })
+
+  it('probes scattered archive IDs only once, without fetching an incomplete range', async () => {
+    const history = await seedLargeRoom()
+    const rows = [history[history.length - 151], ...history.slice(-99)]
+    const probes = vi.spyOn(IDBIndex.prototype, 'getAllKeys')
+    const reads = vi.spyOn(IDBIndex.prototype, 'getAll')
+    for (let visit = 0; visit < 2; visit++) {
+      expect((await reconcile('room', rows)).map(r => r.id)).toEqual(rows.map(r => r.id))
+      expect(probes).toHaveBeenCalledExactlyOnceWith(expect.any(IDBKeyRange), 151)
+      expect(reads).toHaveBeenCalledTimes(200)
+      expect(reads.mock.calls.every(([key]) => typeof key === 'string')).toBe(true)
+      reads.mockClear()
+    }
+  })
+
+  it('restarts with exact lookups if the second batch aborts, including earlier edits', async () => {
+    const rows = (await seedLargeRoom()).slice(-100)
+    await save('room', [rows[1], rows[95]].map(row => ({ ...row, body: '', isRetracted: true })))
+    let secondary = 0
+    const original = IDBIndex.prototype.getAllKeys
+    vi.spyOn(IDBIndex.prototype, 'getAllKeys').mockImplementation(function (this: IDBIndex, ...args) {
+      const request = original.apply(this, args)
+      if (args[1] === 2 && ++secondary === 65) this.objectStore.transaction.abort()
+      return request
+    })
+    const reads = vi.spyOn(IDBIndex.prototype, 'getAll')
+    const result = await reconcile('room', rows)
+    expect(secondary).toBeGreaterThanOrEqual(65)
+    expect(reads.mock.calls.filter(([key]) => typeof key === 'string')).toHaveLength(200)
+    expect(result[1].isRetracted).toBe(true)
+    expect(result[95].isRetracted).toBe(true)
   })
 })

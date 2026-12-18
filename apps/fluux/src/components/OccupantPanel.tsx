@@ -771,7 +771,9 @@ export function OccupantPanel({
       {menu.isOpen && menuTarget && (
         <div
           ref={menu.menuRef}
-          className="fixed fluux-popover rounded-lg py-1 z-50 min-w-40"
+          // Measure at the final width before clamping. Otherwise wrapped labels
+          // can unwrap as the menu moves left and shift actions under the pointer.
+          className="fixed fluux-popover rounded-lg py-1 z-50 min-w-40 w-max max-w-[calc(100vw-1rem)]"
           style={{ left: menu.position.x, top: menu.position.y }}
         >
           {/* Private message */}
