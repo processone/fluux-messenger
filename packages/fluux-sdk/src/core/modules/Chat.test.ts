@@ -988,10 +988,11 @@ describe('XMPPClient Message', () => {
         subscription: 'both',
       })
 
-      await xmppClient.messages.sendChatState('offline@example.com', 'composing')
+      const onWritten = vi.fn()
+      await xmppClient.messages.sendChatState('offline@example.com', 'composing', onWritten)
 
-      // Should NOT have sent any stanza
       expect(mockXmppClientInstance.send).not.toHaveBeenCalled()
+      expect(onWritten).not.toHaveBeenCalled()
     })
 
     it('should send chat state to online users in 1:1 chats', async () => {
@@ -1005,10 +1006,11 @@ describe('XMPPClient Message', () => {
         subscription: 'both',
       })
 
-      await xmppClient.messages.sendChatState('online@example.com', 'composing')
+      const onWritten = vi.fn()
+      await xmppClient.messages.sendChatState('online@example.com', 'composing', onWritten)
 
-      // Should have sent the chat state
       expect(mockXmppClientInstance.send).toHaveBeenCalled()
+      expect(onWritten).toHaveBeenCalledOnce()
     })
 
     it('should send chat state to away users in 1:1 chats', async () => {

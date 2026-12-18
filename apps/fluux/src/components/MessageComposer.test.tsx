@@ -1,12 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { connectionStore } from '@fluux/sdk/stores'
 import { render, screen, fireEvent, act } from '@testing-library/react'
 import { useToastStore } from '@/stores/toastStore'
 import * as nativeClipboard from '@/utils/nativeClipboard'
 import { MessageComposer } from './MessageComposer'
 import { setPlatformForTesting } from '@/platform'
 
-// Constants from MessageComposer (mirrored for testing)
-const COMPOSING_THROTTLE_MS = 2000
 const PAUSED_TIMEOUT_MS = 5000
 
 describe('MessageComposer', () => {
@@ -176,17 +175,20 @@ describe('MessageComposer', () => {
     })
   })
 
-  describe('typing notification throttling', () => {
+  describe('typing notification transitions', () => {
+    const initialStatus = connectionStore.getState().status
     beforeEach(() => {
       vi.useFakeTimers()
+      connectionStore.setState({ status: 'online' })
     })
 
     afterEach(() => {
+      connectionStore.setState({ status: initialStatus })
       vi.useRealTimers()
     })
 
     it('should send composing on first keystroke', async () => {
-      const onSendTypingState = vi.fn()
+      const onSendTypingState = vi.fn().mockResolvedValue(true)
       const onSend = vi.fn().mockResolvedValue(true)
 
       render(
@@ -205,8 +207,8 @@ describe('MessageComposer', () => {
       expect(onSendTypingState).toHaveBeenCalledTimes(1)
     })
 
-    it('should throttle composing notifications within throttle window', async () => {
-      const onSendTypingState = vi.fn()
+    it('does not send more than one composing notification for quick input', async () => {
+      const onSendTypingState = vi.fn().mockResolvedValue(true)
       const onSend = vi.fn().mockResolvedValue(true)
 
       render(
@@ -225,12 +227,10 @@ describe('MessageComposer', () => {
       expect(onSendTypingState).toHaveBeenCalledTimes(1)
       expect(onSendTypingState).toHaveBeenCalledWith('composing')
 
-      // Advance time but stay within throttle window
-      act(() => {
+      await act(async () => {
         vi.advanceTimersByTime(1000)
       })
 
-      // More keystrokes within throttle window - should NOT send again
       fireEvent.change(textarea, { target: { value: 'He' } })
       fireEvent.change(textarea, { target: { value: 'Hel' } })
       fireEvent.change(textarea, { target: { value: 'Hell' } })
@@ -240,8 +240,8 @@ describe('MessageComposer', () => {
       expect(onSendTypingState).toHaveBeenCalledTimes(1)
     })
 
-    it('should send composing again after throttle window expires', async () => {
-      const onSendTypingState = vi.fn()
+    it('XEP-0085: does not repeat composing between edits in the same burst', () => {
+      const onSendTypingState = vi.fn().mockResolvedValue(true)
       const onSend = vi.fn().mockResolvedValue(true)
 
       render(
@@ -255,23 +255,14 @@ describe('MessageComposer', () => {
 
       const textarea = screen.getByPlaceholderText('Type a message')
 
-      // First keystroke
-      fireEvent.change(textarea, { target: { value: 'H' } })
-      expect(onSendTypingState).toHaveBeenCalledTimes(1)
-
-      // Advance past throttle window
-      act(() => {
-        vi.advanceTimersByTime(COMPOSING_THROTTLE_MS + 100)
-      })
-
-      // Another keystroke - should send composing again
-      fireEvent.change(textarea, { target: { value: 'He' } })
-      expect(onSendTypingState).toHaveBeenCalledTimes(2)
-      expect(onSendTypingState).toHaveBeenLastCalledWith('composing')
+      fireEvent.change(textarea, { target: { value: 'Can we' } })
+      act(() => { vi.advanceTimersByTime(3000) })
+      fireEvent.change(textarea, { target: { value: 'Can we meet on Friday?' } })
+      expect(onSendTypingState.mock.calls).toEqual([['composing']])
     })
 
     it('should send paused after inactivity timeout', async () => {
-      const onSendTypingState = vi.fn()
+      const onSendTypingState = vi.fn().mockResolvedValue(true)
       const onSend = vi.fn().mockResolvedValue(true)
 
       render(
@@ -290,7 +281,7 @@ describe('MessageComposer', () => {
       expect(onSendTypingState).toHaveBeenCalledWith('composing')
 
       // Advance past paused timeout
-      act(() => {
+      await act(async () => {
         vi.advanceTimersByTime(PAUSED_TIMEOUT_MS + 100)
       })
 
@@ -299,7 +290,7 @@ describe('MessageComposer', () => {
     })
 
     it('should send paused immediately when text is cleared', async () => {
-      const onSendTypingState = vi.fn()
+      const onSendTypingState = vi.fn().mockResolvedValue(true)
       const onSend = vi.fn().mockResolvedValue(true)
 
       render(
@@ -317,15 +308,14 @@ describe('MessageComposer', () => {
       fireEvent.change(textarea, { target: { value: 'Hello' } })
       expect(onSendTypingState).toHaveBeenCalledWith('composing')
 
-      // Clear the text
-      fireEvent.change(textarea, { target: { value: '' } })
+      await act(async () => { fireEvent.change(textarea, { target: { value: '' } }) })
 
       expect(onSendTypingState).toHaveBeenCalledWith('paused')
       expect(onSendTypingState).toHaveBeenCalledTimes(2)
     })
 
     it('should reset paused timeout on continued typing', async () => {
-      const onSendTypingState = vi.fn()
+      const onSendTypingState = vi.fn().mockResolvedValue(true)
       const onSend = vi.fn().mockResolvedValue(true)
 
       render(
@@ -343,7 +333,7 @@ describe('MessageComposer', () => {
       fireEvent.change(textarea, { target: { value: 'H' } })
 
       // Advance almost to paused timeout
-      act(() => {
+      await act(async () => {
         vi.advanceTimersByTime(PAUSED_TIMEOUT_MS - 1000)
       })
 
@@ -351,18 +341,17 @@ describe('MessageComposer', () => {
       fireEvent.change(textarea, { target: { value: 'He' } })
 
       // Advance another partial timeout - should NOT have sent paused yet
-      act(() => {
+      await act(async () => {
         vi.advanceTimersByTime(PAUSED_TIMEOUT_MS - 1000)
       })
 
-      // Should still only have composing calls (throttled)
       const pausedCalls = onSendTypingState.mock.calls.filter(
         (call) => call[0] === 'paused'
       )
       expect(pausedCalls).toHaveLength(0)
 
       // Now advance past the full timeout from last keystroke
-      act(() => {
+      await act(async () => {
         vi.advanceTimersByTime(2000)
       })
 
@@ -370,7 +359,7 @@ describe('MessageComposer', () => {
     })
 
     it('should not send typing notifications when disabled', async () => {
-      const onSendTypingState = vi.fn()
+      const onSendTypingState = vi.fn().mockResolvedValue(true)
       const onSend = vi.fn().mockResolvedValue(true)
 
       render(
@@ -388,7 +377,7 @@ describe('MessageComposer', () => {
       fireEvent.change(textarea, { target: { value: 'Hello' } })
 
       // Advance past all timeouts
-      act(() => {
+      await act(async () => {
         vi.advanceTimersByTime(PAUSED_TIMEOUT_MS + 1000)
       })
 
@@ -410,18 +399,15 @@ describe('MessageComposer', () => {
 
       const textarea = screen.getByPlaceholderText('Type a message')
 
-      // Should not throw when typing
-      fireEvent.change(textarea, { target: { value: 'Hello' } })
-
-      act(() => {
-        vi.advanceTimersByTime(PAUSED_TIMEOUT_MS + 1000)
+      expect(() => fireEvent.change(textarea, { target: { value: 'Hello' } })).not.toThrow()
+      await act(async () => {
+        expect(() => vi.advanceTimersByTime(PAUSED_TIMEOUT_MS + 1000)).not.toThrow()
       })
-
-      // No error means success
+      expect(textarea).toHaveValue('Hello')
     })
 
     it('should not send paused when clearing text if never started composing', async () => {
-      const onSendTypingState = vi.fn()
+      const onSendTypingState = vi.fn().mockResolvedValue(true)
       const onSend = vi.fn().mockResolvedValue(true)
 
       render(
@@ -445,8 +431,49 @@ describe('MessageComposer', () => {
       expect(onSendTypingState).not.toHaveBeenCalled()
     })
 
+    it.each(['skipped', 'rejected'])('XEP-0085: a %s composing write leaves the next edit eligible', async (outcome) => {
+      const write = vi.fn().mockResolvedValue(true)
+      if (outcome === 'skipped') write.mockResolvedValueOnce(false)
+      else write.mockRejectedValueOnce(new Error('Socket not available'))
+      render(<MessageComposer placeholder="Type a message" onSend={vi.fn()} onSendTypingState={write} />)
+      const textarea = screen.getByPlaceholderText('Type a message')
+
+      await act(async () => { fireEvent.change(textarea, { target: { value: 'Could you check' } }) })
+      await act(async () => { fireEvent.change(textarea, { target: { value: 'Could you check the notes?' } }) })
+      expect(write.mock.calls).toEqual([['composing'], ['composing']])
+      await act(async () => { vi.advanceTimersByTime(PAUSED_TIMEOUT_MS + 100) })
+      expect(write.mock.calls).toEqual([['composing'], ['composing'], ['paused']])
+    })
+
+    it('XEP-0085: disconnecting while composing does not try to write a cleanup pause', async () => {
+      const write = vi.fn().mockResolvedValue(true)
+      const { unmount } = render(<MessageComposer placeholder="Type a message" onSend={vi.fn()} onSendTypingState={write} />)
+      const textarea = screen.getByPlaceholderText('Type a message')
+
+      await act(async () => { fireEvent.change(textarea, { target: { value: 'Can we meet on Friday?' } }) })
+      await act(async () => {
+        connectionStore.setState({ status: 'disconnected' })
+        unmount()
+      })
+      expect(write.mock.calls).toEqual([['composing']])
+    })
+
+    it('XEP-0085: a blocked send leaves the current composing burst intact', async () => {
+      const onSendTypingState = vi.fn().mockResolvedValue(true)
+      const onSend = vi.fn().mockResolvedValue(false)
+      render(<MessageComposer placeholder="Type a message" onSend={onSend} onSendTypingState={onSendTypingState} />)
+      const textarea = screen.getByPlaceholderText('Type a message')
+
+      fireEvent.change(textarea, { target: { value: 'Could you check the notes?' } })
+      await act(async () => { fireEvent.submit(textarea.closest('form')!) })
+      expect(onSend).toHaveBeenCalledWith('Could you check the notes?')
+      act(() => { vi.advanceTimersByTime(3000) })
+      fireEvent.change(textarea, { target: { value: 'Could you check the meeting notes?' } })
+      expect(onSendTypingState.mock.calls).toEqual([['composing']])
+    })
+
     it('should clear typing state on message send', async () => {
-      const onSendTypingState = vi.fn()
+      const onSendTypingState = vi.fn().mockResolvedValue(true)
       const onSend = vi.fn().mockResolvedValue(true)
 
       render(
@@ -474,7 +501,7 @@ describe('MessageComposer', () => {
 
       // After sending, the paused timeout should be cleared
       // Advance time - should NOT get a paused notification
-      act(() => {
+      await act(async () => {
         vi.advanceTimersByTime(PAUSED_TIMEOUT_MS + 1000)
       })
 

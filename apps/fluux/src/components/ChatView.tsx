@@ -909,7 +909,7 @@ export const MessageInput = memo(function MessageInput({
   sendMessage: (to: string, body: string, options?: { replyTo?: { message: Message }; attachment?: import('@fluux/sdk').FileAttachment }) => Promise<string>
   sendCorrection: (conversationId: string, messageId: ChatMessageTarget, newBody: string, attachment?: import('@fluux/sdk').FileAttachment) => Promise<void>
   retractMessage: (conversationId: string, messageId: ChatMessageTarget) => Promise<void>
-  sendChatState: (to: string, state: import('@fluux/sdk').ChatStateNotification, type?: 'chat' | 'groupchat') => Promise<void>
+  sendChatState: (to: string, state: import('@fluux/sdk').ChatStateNotification, onWritten?: () => void) => Promise<void>
   isArchived: (id: string) => boolean
   unarchiveConversation: (id: string) => void
   setDraft: (conversationId: string, text: string) => void
@@ -1113,8 +1113,10 @@ export const MessageInput = memo(function MessageInput({
     return true
   }
 
-  const handleTypingState = (state: 'composing' | 'paused') => {
-    void sendChatState(conversationId, state, type)
+  const handleTypingState = async (state: 'composing' | 'paused') => {
+    let written = false
+    await sendChatState(conversationId, state, () => { written = true })
+    return written
   }
 
   return (
@@ -1133,8 +1135,8 @@ export const MessageInput = memo(function MessageInput({
         onComposingChange={onComposingChange}
         onConsumeDraft={consumeDraft}
         onSend={(text) => trackSend(handleSend(text))}
+        typingConversationId={conversationId}
         onSendTypingState={handleTypingState}
-        typingNotificationsEnabled={true}
         onFileSelect={onFileSelect}
         uploadState={uploadState}
         isUploadSupported={isUploadSupported}
