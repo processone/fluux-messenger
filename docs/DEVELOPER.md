@@ -1438,6 +1438,11 @@ packages, joined on the base glyph (with a presentation-selector-only fallback).
 App locale `nb` uses `no`; `zh-CN` uses `zh`. The composer shortcode catalog is not
 part of this data. If a CLDR entry is missing, English search still works.
 
+Localized ranking favors exact names and keywords, using name phrases and word
+prefixes as relevance signals without dropping substring matches. Exact English
+IDs still come first. In French, `anniversaire` and `anniv` put birthday emoji
+first and leave broader anniversary matches in the list.
+
 From the repository root after `npm ci`, download the two pinned archives into a
 scratch directory and regenerate. The script checks each archive's SHA-256 before
 reading it. CI and normal builds consume the committed data, without downloading CLDR.

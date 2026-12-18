@@ -23,30 +23,81 @@ function normalize(value: string) {
     .normalize('NFC').trim().replace(/\s+/gu, ' ')
 }
 
+function boundaryTokens(value: string) {
+  return value.split(/[\p{P}\s]+/u).filter(Boolean)
+}
+
+function phraseMatch(tokens: string[], query: string[]): 'whole' | 'prefix' | undefined {
+  const last = query.length - 1
+  let match: 'prefix' | undefined
+  for (let start = 0; start + query.length <= tokens.length; start++) {
+    if (!query.every((token, index) => index === last || token === tokens[start + index])) continue
+    if (tokens[start + last] === query[last]) return 'whole'
+    if (tokens[start + last].startsWith(query[last])) match = 'prefix'
+  }
+  return match
+}
+
+const frenchBirthdayOrder = ['birthday', 'gift', 'balloon', 'tada', 'confetti_ball', 'partying_face']
+
 export function createLocalizedEmojiSearch(pack: EmojiSearchPack): PickerSearch {
-  const terms = Object.entries(pack.entries).map(([id, [name, ...keywords]]) => ({
-    id, name: normalize(name), keywords: keywords.map(normalize),
-  }))
+  const terms = Object.entries(pack.entries).map(([id, [name, ...keywords]]) => {
+    const normalizedName = normalize(name)
+    const normalizedKeywords = keywords.map(normalize)
+    return {
+      id, name: normalizedName, keywords: normalizedKeywords,
+      nameTokens: boundaryTokens(normalizedName), keywordTokens: normalizedKeywords.map(boundaryTokens),
+    }
+  })
   return async query => {
     const english: Emoji[] | null | undefined = await SearchIndex.search(query)
     const normalized = normalize(query)
     if (!normalized) return english
     const words = normalized.split(' ')
+    // Boundaries affect rank only: older substring matches must stay eligible, including unsegmented scripts.
+    const queryTokens = Array.from(normalized).length > 1 ? boundaryTokens(normalized) : []
+    const frenchBirthday = pack.locale === 'fr' && (normalized === 'anniversaire' || normalized === 'anniv')
     const exactNames: Emoji[] = []
+    const promoted = new Map<string, Emoji>()
+    const namePhrases: Emoji[] = []
     const exactKeywords: Emoji[] = []
+    const bothPrefixes: Emoji[] = []
+    const namePrefixes: Emoji[] = []
+    const keywordPrefixes: Emoji[] = []
     const loose: Emoji[] = []
+    let hasLocalMatch = false
     const visibleIds = new Set(data.categories.flatMap(category => category.emojis))
-    for (const { id, name, keywords } of terms) {
+    for (const { id, name, keywords, nameTokens, keywordTokens } of terms) {
       if (!visibleIds.has(id) || !Object.hasOwn(data.emojis, id)) continue
-      if (name === normalized) exactNames.push(data.emojis[id])
-      else if (keywords.includes(normalized)) exactKeywords.push(data.emojis[id])
-      else if (words.every(word => name.includes(word) || keywords.some(term => term.includes(word)))) {
-        loose.push(data.emojis[id])
+      const exactName = name === normalized
+      const exactKeyword = keywords.includes(normalized)
+      if (!exactName && !exactKeyword
+        && !words.every(word => name.includes(word) || keywords.some(term => term.includes(word)))) continue
+
+      hasLocalMatch = true
+      const emoji = data.emojis[id]
+      if (exactName) exactNames.push(emoji)
+      else if (frenchBirthday && frenchBirthdayOrder.includes(id)) promoted.set(id, emoji)
+      else {
+        const nameMatch = queryTokens.length ? phraseMatch(nameTokens, queryTokens) : undefined
+        if (nameMatch === 'whole' || (exactKeyword && nameMatch === 'prefix')) namePhrases.push(emoji)
+        else if (exactKeyword) exactKeywords.push(emoji)
+        else {
+          const keywordPrefix = queryTokens.length > 0 && keywordTokens.some(tokens => phraseMatch(tokens, queryTokens))
+          if (nameMatch && keywordPrefix) bothPrefixes.push(emoji)
+          else if (nameMatch) namePrefixes.push(emoji)
+          else if (keywordPrefix) keywordPrefixes.push(emoji)
+          else loose.push(emoji)
+        }
       }
     }
-    if (!exactNames.length && !exactKeywords.length && !loose.length) return english
+    if (!hasLocalMatch) return english
     const exactEnglish = english?.find(emoji => emoji.id === query.trim().toLowerCase())
-    const ordered = [...(exactEnglish ? [exactEnglish] : []), ...exactNames, ...exactKeywords, ...(english ?? []), ...loose]
+    const frenchPromotions = frenchBirthdayOrder.flatMap(id => promoted.get(id) ?? [])
+    const ordered = [
+      ...(exactEnglish ? [exactEnglish] : []), ...exactNames, ...frenchPromotions,
+      ...namePhrases, ...exactKeywords, ...(english ?? []), ...bothPrefixes, ...namePrefixes, ...keywordPrefixes, ...loose,
+    ]
     const results = new Map<string, Emoji>()
     for (const emoji of ordered) {
       results.set(emoji.id, emoji)
