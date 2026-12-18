@@ -80,7 +80,10 @@ vi.mock('@fluux/sdk', async (importOriginal) => {
     ...actual,
     rosterStore: { getState: () => ({ getContact: () => undefined }) },
     connectionStore: { getState: () => ({ jid: mockJid, windowVisible: mockWindowVisible }) },
-    roomStore: { getState: () => ({ ...actual.roomStore.getState(), getRoom: (jid: string) => (jid === 'team@conf.example.com' ? {} : undefined) }) },
+    roomStore: {
+      ...actual.roomStore,
+      getState: () => ({ ...actual.roomStore.getState(), getRoom: (jid: string) => (jid === 'team@conf.example.com' ? {} : undefined) }),
+    },
     usePresence: () => ({ presenceStatus: mockPresenceStatus }),
     useConnectionStatus: () => ({ status: 'disconnected' }),
   }
