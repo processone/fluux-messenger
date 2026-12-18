@@ -1,4 +1,4 @@
-import { describe, it, expect, expectTypeOf, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, expectTypeOf, beforeEach, afterEach, vi } from 'vitest'
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { openDB } from 'idb'
@@ -1052,6 +1052,93 @@ describe('messageCache', () => {
           globalThis.indexedDB = original
           messageCache._resetDBForTesting()
         }
+      })
+    })
+
+    describe('latest room page', () => {
+      const latest = { latest: true, limit: 100 }
+      const read = () => messageCache.getMessages('room', roomJid, latest)
+      const seed = async (change?: (index: number) => Partial<RoomMessage>) => {
+        const rows = Array.from({ length: 102 }, (_, i) => createMockRoomMessage(roomJid, {
+          id: 'm-' + i, timestamp: new Date(1000 + i), ...change?.(i),
+        }))
+        await messageCache.saveMessages('room', rows)
+        return rows
+      }
+
+      afterEach(() => { vi.restoreAllMocks() })
+
+      it('reads one bounded reverse page, stays scoped and sees subsequent writes', async () => {
+        const rows = await seed()
+        await messageCache.saveMessage('room', createMockRoomMessage('another@example.org'))
+        const bulk = vi.spyOn(IDBIndex.prototype, 'getAll')
+        const cursor = vi.spyOn(IDBIndex.prototype, 'openCursor')
+        expect((await read()).map(m => m.id)).toEqual(rows.slice(-100).map(m => m.id))
+        expect(bulk).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ count: 101, direction: 'prev' }))
+        expect(cursor).not.toHaveBeenCalled()
+        const linkPreview = { title: 'Preview', url: 'https://example.org/' }
+        await messageCache.saveMessage('room', createMockRoomMessage(roomJid, { id: 'fresh', linkPreview }))
+        expect((await read()).at(-1)).toMatchObject({ id: 'fresh', linkPreview })
+      })
+
+      it.each(['tie', 'blank'])('remembers a %s fallback without caching message data', async reason => {
+        const rows = await seed(i => reason === 'tie'
+          ? (i === 2 ? { timestamp: new Date(1001) } : {})
+          : (i === 101 ? { body: '' } : {}))
+        const bulk = vi.spyOn(IDBIndex.prototype, 'getAll')
+        const cursor = vi.spyOn(IDBIndex.prototype, 'openCursor')
+        const expected = rows.filter(m => m.body).slice(-100).map(m => m.id)
+        expect((await read()).map(m => m.id)).toEqual(expected)
+        expect((await read()).map(m => m.id)).toEqual(expected)
+        expect(bulk).toHaveBeenCalledTimes(1)
+        expect(cursor).toHaveBeenCalledTimes(2)
+        await messageCache.saveMessage('room', createMockRoomMessage(roomJid, { id: 'newer' }))
+        expect((await read()).at(-1)?.id).toBe('newer')
+        bulk.mockClear()
+        expect(await messageCache.getMessages('room', 'empty@example.org', latest)).toEqual([])
+        expect(bulk).toHaveBeenCalledTimes(1)
+      })
+
+      it('retries with a fresh transaction if the bulk request aborts', async () => {
+        const rows = await seed()
+        const getAll = IDBIndex.prototype.getAll
+        const bulk = vi.spyOn(IDBIndex.prototype, 'getAll').mockImplementationOnce(function (this: IDBIndex, ...args) {
+          const request = getAll.apply(this, args)
+          this.objectStore.transaction.abort()
+          return request
+        })
+        expect((await read()).map(m => m.id)).toEqual(rows.slice(-100).map(m => m.id))
+        expect(bulk).toHaveBeenCalledTimes(1)
+      })
+
+      it('retries a rejected options overload without disabling subsequent fresh reads', async () => {
+        await seed()
+        const bulk = vi.spyOn(IDBIndex.prototype, 'getAll').mockImplementationOnce(() => {
+          throw new DOMException('Unsupported options', 'DataError')
+        })
+        const cursor = vi.spyOn(IDBIndex.prototype, 'openCursor')
+        const first = await read()
+        expect(first).toHaveLength(100)
+        expect(await read()).toEqual(first)
+        expect(bulk).toHaveBeenCalledTimes(2)
+        expect(cursor).toHaveBeenCalledTimes(1)
+      })
+
+      it('keeps bounded history, nonstandard limits and unsupported browsers on the cursor', async () => {
+        const rows = await seed()
+        const bulk = vi.spyOn(IDBIndex.prototype, 'getAll')
+        for (const options of [{ ...latest, before: new Date(1100) }, { ...latest, after: new Date(1000) },
+          { limit: 100 }, { latest: true }, { latest: true, limit: 101 }]) {
+          await messageCache.getMessages('room', roomJid, options)
+        }
+        const descriptor = Object.getOwnPropertyDescriptor(IDBIndex.prototype, 'getAllRecords')!
+        try {
+          Reflect.deleteProperty(IDBIndex.prototype, 'getAllRecords')
+          expect((await read()).map(m => m.id)).toEqual(rows.slice(-100).map(m => m.id))
+        } finally {
+          Object.defineProperty(IDBIndex.prototype, 'getAllRecords', descriptor)
+        }
+        expect(bulk).not.toHaveBeenCalled()
       })
     })
 

@@ -9,7 +9,8 @@
  */
 
 import { isNoLocalStore } from '../core/types/message-internal'
-import type { Message, RoomMessage } from '../core/types'
+import type { Message } from '../core/types/chat'
+import type { RoomMessage } from '../core/types/room'
 import type { GapInterval } from '../core/types/pagination'
 
 // ============================================================================

@@ -19,6 +19,7 @@ import { beginCacheMigration, resetCacheMigration } from '../stores/cacheMigrati
 // mutually recursive.
 import type { Message } from '../core/types/chat'
 import type { RoomMessage } from '../core/types/room'
+import { MAM_CACHE_LOAD_LIMIT } from './mamCatchUpUtils'
 import { mergeJoinHistoryOrder } from './roomJoinHistoryOrder'
 import { isNoLocalStore, captureContentSource, resolveCorrectionUpdates, compareCorrectionRevisions, canReplaceCorrection, sameCorrection, mergeCorrectionMetadata, correctionContent, type CorrectionUpdates, type MessageImplState } from '../core/types/message-internal'
 import { captureStorageScope, getStorageScopeJid } from './storageScope'
@@ -3492,6 +3493,50 @@ async function roomGetMessageByStanzaId(
   }
 }
 
+// A hint only disables an optimization. Keep no rows or timestamps across reads,
+// and let the database connection own the lifetime of the room hints.
+const cursorRoomsByDB = new WeakMap<IDBPDatabase<MessageCacheSchema>, Set<string>>()
+const MAX_CURSOR_ROOM_HINTS = 128
+
+async function readLatestRoomPage(
+  db: IDBPDatabase<MessageCacheSchema>,
+  roomJid: string,
+  range: IDBKeyRange,
+): Promise<RoomMessage[] | undefined> {
+  // Use getAllRecords as the capability signal for directional getAll.
+  if (typeof IDBIndex === 'undefined' || !('getAllRecords' in IDBIndex.prototype)
+    || typeof IDBIndex.prototype.getAllRecords !== 'function' || cursorRoomsByDB.get(db)?.has(roomJid)) return
+
+  const tx = db.transaction(ROOM_MESSAGES_STORE, 'readonly')
+  const index = tx.store.index('room_timestamp')
+  // idb types only expose the earlier positional overload of getAll.
+  const directional = index as typeof index & {
+    getAll(options: { query: IDBKeyRange; count: number; direction: 'prev' }): Promise<StoredRoomMessage[]>
+  }
+  let rows: StoredRoomMessage[]
+  try {
+    rows = await directional.getAll({ query: range, count: MAM_CACHE_LOAD_LIMIT + 1, direction: 'prev' })
+    await tx.done
+  } catch {
+    // A failed request can abort the transaction. Let the caller open a fresh one.
+    await tx.done.catch(() => {})
+    return
+  }
+
+  // The extra row detects a tie across the page boundary. Only accept strictly
+  // descending timestamps so the cursor still resolves every XEP-0045 burst.
+  const page = rows.slice(0, MAM_CACHE_LOAD_LIMIT).map(deserializeRoomMessage)
+  if (rows.every((row, i) => row.roomJid === roomJid && (!i || row.timestamp < rows[i - 1].timestamp))
+    && page.every(isRenderableStoredMessage)) {
+    return page.reverse()
+  }
+
+  const rooms = cursorRoomsByDB.get(db) ?? new Set<string>()
+  if (rooms.size >= MAX_CURSOR_ROOM_HINTS) rooms.delete(rooms.values().next().value!)
+  rooms.add(roomJid)
+  cursorRoomsByDB.set(db, rooms)
+}
+
 /**
  * Get messages for a room with optional pagination, oldest first, reporting an
  * unreadable cache instead of an empty result (the public `getMessages` maps
@@ -3505,12 +3550,14 @@ async function roomReadMessages(
     const db = await getDB(getStorageScopeJid())
     const { limit, before, after, latest } = options
 
+    const range = entityTimestampRange(roomJid, before, after)
+    if (latest && !before && !after && limit === MAM_CACHE_LOAD_LIMIT) {
+      const page = await readLatestRoomPage(db, roomJid, range)
+      if (page) return { status: 'ok', value: page }
+    }
+
     const tx = db.transaction(ROOM_MESSAGES_STORE, 'readonly')
     const index = tx.store.index('room_timestamp')
-
-    // Key range: pinned to this room at both ends (see entityTimestampRange).
-    const range = entityTimestampRange(roomJid, before, after)
-
     const results: RoomMessage[] = []
 
     // Determine cursor direction (same logic as chatGetMessages)
