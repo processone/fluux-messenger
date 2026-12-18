@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { chatStore, isMessageFromIgnoredUser, isReplyToIgnoredUser, connectionStore, roomStore, rosterStore, checkForMention, isNotificationMessageUnread, shouldNotifyConversation, shouldNotifyRoom, resolveNotifyLevel, resolveNotificationMessage, usePresence, useConnectionStatus, getBareJid, subscribeSettledReads, messageRowRef } from '@fluux/sdk'
-import type { Conversation, Message, Room, RoomMessage } from '@fluux/sdk'
+import { chatStore, isMessageFromIgnoredUser, isReplyToIgnoredUser, connectionStore, roomStore, rosterStore, checkForMention, isNotificationMessageUnread, shouldNotifyConversation, shouldNotifyRoom, resolveNotifyLevel, resolveNotificationMessage, usePresence, useConnectionStatus, getBareJid, subscribeSettledReads, isMessageRow, messageRowRef } from '@fluux/sdk'
+import type { Conversation, Message, MessageRowRef, Room, RoomMessage } from '@fluux/sdk'
+import { messageRowReceipt } from '@/components/conversation/messageRowIdentity'
 import { ignoreStore } from '@fluux/sdk/stores'
 import { addPluginListener, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -72,7 +73,7 @@ export function useDesktopNotifications(): void {
 
   const accountGenerationRef = useRef(0)
   const windowsReadVersionsRef = useRef(new Map<string, number>())
-  const windowsPosts = useRef(new Map<string, { key: string; row: Message | RoomMessage }>())
+  const windowsPosts = useRef(new Map<string, { key: string; row: MessageRowRef; from: string; receipt: string | undefined }>())
   const { status } = useConnectionStatus()
   const prevStatusRef = useRef(status)
   const windowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -354,10 +355,10 @@ export function useDesktopNotifications(): void {
           const tag = getNotificationPermissionGranted() ? newWindowsToastTag() : undefined
           if (tag) {
             const posts = windowsPosts.current
-            // Bound retained row references. Eviction only loses eligibility for exact removal.
+            // Eviction only loses eligibility for exact removal; nothing is persisted.
             if (posts.size >= 256) posts.delete(posts.keys().next().value!)
-            // Mention formatting can copy a room message; read proof uses the store's row.
-            posts.set(tag, { key, row: latest.sourceRow })
+            const row = latest.sourceRow
+            posts.set(tag, { key, row: messageRowRef(row), from: row.from, receipt: messageRowReceipt(row) })
           }
           const posting = postWindowsMessageAlert(tag ? {
             title, body, navType, navTarget, messageId, accountId,
@@ -560,13 +561,21 @@ export function useDesktopNotifications(): void {
     const generation = accountGenerationRef.current
     const key = readVersionKey(kind, target)
     const posts = windowsPosts.current
-    // Without archive coverage, only the actual resident rows can prove which submitted tags are read.
-    const covered = proof === 'resident' ? new Set<Message | RoomMessage>(kind === 'conversation'
-      ? chatStore.getState().messages.get(target) : roomStore.getState().messages.get(target)) : undefined
-    const submitted = Array.from(posts, ([tag, post]) => ({ tag, ...post }))
-      .filter(post => post.key === key && (!covered || (covered.has(post.row) && !isNotificationMessageUnread(post.row, read.readPointer))))
-      .map(post => post.tag)
-    if (covered && !submitted.length) return
+    const resident: readonly (Message | RoomMessage)[] | undefined = proof === 'resident'
+      ? ((kind === 'conversation' ? chatStore.getState().messages.get(target) : roomStore.getState().messages.get(target)) ?? [])
+      : undefined
+    const submitted: string[] = []
+    for (const [tag, post] of posts) {
+      if (post.key !== key) continue
+      if (resident) {
+        // Rehydration can replace an object, and an unqualified client ID can be reused.
+        const matches = resident.filter(row => post.receipt !== undefined && row.from === post.from &&
+          messageRowReceipt(row) === post.receipt && isMessageRow(row, post.row))
+        if (matches.length !== 1 || isNotificationMessageUnread(matches[0], read.readPointer)) continue
+      }
+      submitted.push(tag)
+    }
+    if (resident && !submitted.length) return
     const readVersion = proof === 'group' ? (windowsReadVersionsRef.current.get(key) ?? 0) + 1 : undefined
     if (readVersion !== undefined) windowsReadVersionsRef.current.set(key, readVersion)
     // Queue when the read is confirmed, even if the badge already reached zero.
@@ -574,7 +583,7 @@ export function useDesktopNotifications(): void {
     void queueWindowsMessageToast(accountId, kind, target, 'clear', async () => {
       if (accountGenerationRef.current !== generation || currentAccountId() !== accountId || !entity() ||
           (readVersion !== undefined && windowsReadVersionsRef.current.get(key) !== readVersion)) return
-      const tags = covered ? submitted.filter(tag => posts.has(tag)) : undefined
+      const tags = resident ? submitted.filter(tag => posts.has(tag)) : undefined
       if (tags?.length === 0) return
       await invoke('dismiss_notifications', { navType: kind, navTarget: target, accountId, ...(tags && { tags }) })
       for (const tag of submitted) posts.delete(tag)

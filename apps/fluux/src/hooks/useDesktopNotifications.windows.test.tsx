@@ -152,7 +152,9 @@ describe('Windows message alert cleanup', () => {
   })
 
   // The chosen no-archive behavior keeps earlier-process alerts even in the same Windows group.
-  it.each(['chat', 'room'] as const)('clears only read Windows %s tags from this session without archive coverage', async kind => {
+  it.each([
+    ['chat', false], ['room', false], ['chat', true], ['room', true],
+  ] as const)('clears only proven Windows %s tags after row replacement (ambiguous: %s)', async (kind, ambiguous) => {
     observeStore = true
     const address = kind === 'chat' ? peer : room
     const navType = kind === 'chat' ? 'conversation' : 'room'
@@ -176,20 +178,25 @@ describe('Windows message alert cleanup', () => {
       expect(earlierTag).toMatch(/^[A-Za-z0-9_-]{16}$/)
       expect(currentTag).toMatch(/^[A-Za-z0-9_-]{16}$/)
       expect(currentTag).not.toBe(earlierTag)
-      const row = messageRowId(message)!
+      const replacement = { ...message, body: 'The updated design review notes are ready.' }
+      const sameReceipt = { ...replacement, body: 'The review starts at three.' }
+      const row = messageRowId(replacement)!
       await act(async () => {
         connectionStore.setState({ windowVisible: true })
-        if (kind === 'chat') chatStore.setState({ activeConversationId: peer })
-        else roomStore.setState({ activeRoomJid: room })
+        if (replacement.type === 'chat' && sameReceipt.type === 'chat') {
+          chatStore.setState(state => ({ activeConversationId: peer, messages: new Map(state.messages).set(peer, ambiguous ? [sameReceipt, replacement] : [replacement]) }))
+        } else if (replacement.type === 'groupchat' && sameReceipt.type === 'groupchat') {
+          roomStore.setState(state => ({ activeRoomJid: room, messages: new Map(state.messages).set(room, ambiguous ? [sameReceipt, replacement] : [replacement]) }))
+        }
         if (kind === 'chat') chatStore.getState().markReadToNewest(peer)
         else roomStore.getState().markReadToNewest(room)
         reportWindowsLiveEdgeRead(kind, address, row, () => true)
       })
       expect(operations().map(([command]) => command)).toEqual([postCommand, postCommand])
-      posting.resolve(false)
-      await waitFor(() => expect(operations().slice(2)).toEqual([[clearCommand, {
+      await act(async () => { posting.resolve(false) })
+      expect(operations().slice(2)).toEqual(ambiguous ? [] : [[clearCommand, {
         navType, navTarget: address, accountId, tags: [currentTag],
-      }]]))
+      }]])
     } finally { posting.resolve(false) }
   })
 
