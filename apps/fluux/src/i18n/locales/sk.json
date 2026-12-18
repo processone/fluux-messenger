@@ -24,8 +24,7 @@
     },
     "login": {
         "certificate": {
-            "mobileIntro": "Zadajte odtlačok SHA-256 od správcu servera, nie odtlačok zobrazený tu.",
-            "administratorFingerprint": "Odtlačok od správcu servera",
+            "mobileIntro": "Porovnajte odtlačok SHA-256 s odtlačkom, ktorý ste získali od správcu servera dôveryhodným kanálom. Nekopírujte odtlačok zobrazený tu.",
             "review": "Skontrolovať certifikát",
             "intro": "Fluux nemohol overiť, kto tento certifikát vydal. Ak vám správca servera dal jeho odtlačok SHA-256, môžete ho skontrolovať nižšie. Heslo sa odošle až potom, čo certifikátu dôverujete a spojenie sa overí.",
             "account": "Účet",
@@ -2198,7 +2197,7 @@
         "rule": "Ak nastavíte minimum, Fluux zablokuje prihlásenie, keď ho spojenie nespĺňa.",
         "scope": "Tieto úrovne opisujú TLS medzi Fluux a vaším serverom, nie koncové šifrovanie správ ani spojenia medzi servermi.",
         "requirements": "Úrovne 1–3 vyžadujú overenú identitu servera, schválenú šifrovaciu sadu a schválenú metódu výmeny kľúčov. V aplikácii pre počítač sa počíta aj certifikát, ktorému ste pre tento účet dôverovali, aj keď ste neporovnali jeho odtlačok.",
-        "requirementsMobile": "Úrovne 1–3 vyžadujú overenú identitu servera, schválenú šifrovaciu sadu a schválenú metódu výmeny kľúčov. Certifikát, ktorému pre tento účet dôverujete po overení zhody s odtlačkom od správcu servera, potvrdzuje identitu servera. Pripojenie stále musí spĺňať požiadavky danej úrovne na šifrovanie.",
+        "requirementsMobile": "Úrovne 1–3 vyžadujú overenú identitu servera, schválenú šifrovaciu sadu a schválenú metódu výmeny kľúčov. Certifikát, ktorému pre tento účet dôverujete, potvrdzuje identitu servera, aj keď ste jeho odtlačok neporovnali. Pripojenie stále musí spĺňať požiadavky danej úrovne na šifrovanie.",
         "level": "Úroveň {{level}}",
         "level1": "TLS 1.2 s klasickou výmenou kľúčov.",
         "level2": "TLS 1.3 s klasickou výmenou kľúčov.",

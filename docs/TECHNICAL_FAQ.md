@@ -8,9 +8,10 @@ works with Prosody and other XMPP servers over direct TLS or STARTTLS. It also
 works when the server certificate was issued by a private CA that Fluux does not
 already trust.
 
-1. Ask your server administrator for the **SHA-256 fingerprint of the XMPP
-   server certificate**, not the CA certificate. Get it through a trusted channel
-   separate from the connection you're checking. On the server, the administrator
+1. For an independent check, we recommend getting the **SHA-256 fingerprint of
+   the XMPP server certificate**, not the CA certificate, from your server
+   administrator through a trusted channel. This is optional on desktop and
+   required on iPhone and Android in **0.19.1**. On the server, the administrator
    can run this on the certificate file that Prosody presents (not the private key):
 
    ```sh
@@ -26,10 +27,13 @@ already trust.
    administrator gave you. The certificate must be valid for your account's XMPP
    domain, even if the server field names a different host.
 3. If Fluux can't verify the certificate because it doesn't recognize the issuer,
-   select **Review certificate** in the sign-in warning. Paste the administrator's
-   fingerprint and select **Trust and retry** once it matches. If it doesn't
-   match, cancel and ask your administrator to check it. Desktop allows an empty
-   field, but don't skip the check. iPhone and Android require an exact match.
+   select **Review certificate** in the sign-in warning. If you enter a
+   fingerprint and it does not match, select **Cancel** and ask your administrator
+   to check it. Where entry is optional, read the warning before selecting
+   **Trust and retry** with a blank field: you will trust the displayed certificate without
+   independently checking the server’s identity.
+
+On iPhone and Android, entry becomes optional in the release that ships this change.
 
 Fluux remembers that exact certificate for this account on this device after
 successfully checking it on the retry. You don't need to lower your minimum
@@ -37,7 +41,8 @@ connection level to trust it. The connection must still meet the selected level.
 Fluux won't let you approve an expired certificate or one with the wrong name.
 
 If you see **Certificate changed**, sign-in stops. Confirm the new fingerprint
-with your administrator before choosing **Review certificate** again. To remove
+with your administrator if possible before choosing **Review certificate** again.
+The same fingerprint entry rules apply to eligible replacements. To remove
 saved trust, choose **Forget certificate** in **Settings → Profile → Account** or
 in the changed-certificate warning. The next sign-in uses the usual certificate
 checks.
