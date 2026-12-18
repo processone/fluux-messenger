@@ -337,6 +337,9 @@ describe('session repair', () => {
     for (const key of await alice.c.ctx.storage.list(`session/bob@x/${bob.deviceId}/`)) await alice.c.ctx.storage.delete(key)
     const broken = await alice.p.decrypt(aHandle, claim(alice.p, missing), {})
     expect(broken.status).toBe('broken-session')
+    alice.c.ctx.xmpp.sendStanza = async () => { throw new Error('connection lost before send') }
+    await expect(alice.p.repairSession(aHandle, 'bob@x', broken.senderDevice)).rejects.toThrow('connection lost before send')
+    expect((await alice.p.decrypt(aHandle, claim(alice.p, missing), {})).status).toBe('broken-session')
     const sent: unknown[] = []
     alice.c.ctx.xmpp.sendStanza = async (s) => {
       sent.push(s)

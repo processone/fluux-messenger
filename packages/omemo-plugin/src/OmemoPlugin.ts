@@ -265,21 +265,29 @@ export class OmemoPlugin implements E2EEPlugin {
     }
   }
 
-  private async recordWrappedKeys(msg: OmemoMessage, lists: Map<string, CurrentDevices>): Promise<void> {
-    const accepted = new Set<OmemoMessage['keys'][number]>()
+  private async filterWrappedKeys(msg: OmemoMessage, lists: Map<string, CurrentDevices>): Promise<void> {
+    const states = new Map(await Promise.all([...lists.keys()].map(async (owner) =>
+      [owner, await this.trust.read(owner)] as const)))
+    for (const list of lists.values()) list.checkCurrent()
+    msg.keys = msg.keys.filter(({ jid, rid }) => {
+      const fp = lists.get(jid)?.state.devices[rid]?.fingerprint
+      const state = states.get(jid)
+      return !!fp && !!state && canSend(state, rid, fp)
+    })
+  }
+
+  private recordHandoff(msg: OmemoMessage, lists: Map<string, CurrentDevices>): void {
     for (const [owner, list] of lists) {
-      await this.trust.update(owner, (state) => {
-        list.checkCurrent()
-        for (const key of msg.keys) {
-          if (key.jid !== owner) continue
-          const fp = list.state.devices[key.rid]?.fingerprint
-          if (!fp || !canSend(state, key.rid, fp)) continue
-          state.keys[fp] ??= { decision: 'tofu', by: 'blind-trust' }
-          accepted.add(key)
+      const keys = msg.keys.filter((key) => key.jid === owner)
+      if (!keys.length) continue
+      // Enqueue only after the last fallible step before handing the ciphertext to its caller.
+      void this.trust.update(owner, (state) => {
+        for (const { rid } of keys) {
+          const fp = list.state.devices[rid]?.fingerprint
+          if (fp && canSend(state, rid, fp)) state.keys[fp] ??= { decision: 'tofu', by: 'blind-trust' }
         }
-      })
+      }).catch((err) => this.ctx.logger.warn('OMEMO: could not record first key use', err))
     }
-    msg.keys = msg.keys.filter((key) => accepted.has(key))
   }
 
   async listPeerIdentities(peer: BareJID): Promise<OmemoPeerIdentity[]> {
@@ -398,7 +406,7 @@ export class OmemoPlugin implements E2EEPlugin {
       }
       if (!current.ready.has(id)) continue
       const bundle = await current.lookup(id)
-      if (!bundle) continue
+      if (!bundle || keyFingerprint(bundle.ik) !== fp) continue
       current.checkCurrent()
       if (!canSend(await this.trust.read(owner), id, fp)) continue
       try {
@@ -439,15 +447,16 @@ export class OmemoPlugin implements E2EEPlugin {
     const children = parsePayloadEnvelope(new TextDecoder().decode(plaintext)) ?? []
     const envelope = buildEnvelope(children, { to: peer, from: own, timeIso: new Date().toISOString() }, this.rng)
     const msg = await acc.encrypt(recipients, new TextEncoder().encode(envelope.toString()), { authorize: this.authorizeSend(lists) })
+    await this.filterWrappedKeys(msg, lists)
     if (!msg.keys.some((k) => k.jid === peer)) throw this.noRecipients(await this.trust.read(peer))
-    await this.recordWrappedKeys(msg, lists)
-    for (const list of lists.values()) list.checkCurrent()
-    if (!msg.keys.some((k) => k.jid === peer)) throw this.noRecipients(await this.trust.read(peer))
-    return {
+    const payload = {
       protocolId: this.descriptor.id,
       stanzaElement: elementToData(buildEncrypted(msg)),
       fallbackBody: '[This message is OMEMO-encrypted.]',
     }
+    for (const list of lists.values()) list.checkCurrent()
+    this.recordHandoff(msg, lists)
+    return payload
   }
 
   tryClaimInbound(stanzaChild: XMLElementData): EncryptedPayload | null {
@@ -509,10 +518,16 @@ export class OmemoPlugin implements E2EEPlugin {
     }
   }
 
-  private async resolveInboundSecurity(senderJid: string, sid: number, identityKey: Uint8Array): Promise<SecurityContext> {
+  private async resolveInboundSecurity(senderJid: string, sid: number, identityKey: Uint8Array, source: 'live' | 'archive' | 'duplicate'): Promise<SecurityContext> {
     if (!identityKey.length) return { protocolId: this.descriptor.id, trust: 'untrusted' }
     const fp = keyFingerprint(identityKey)
-    const state = await this.trust.update(senderJid, (record) => observeKey(record, sid, fp, 'authenticated'))
+    const state = source === 'duplicate' ? await this.trust.read(senderJid)
+      : await this.trust.update(senderJid, (record) => {
+        const previous = record.devices[sid]?.fingerprint
+        observeKey(record, sid, fp, source)
+        const watch = this.watched.get(senderJid)
+        if (watch && source === 'live' && previous && previous !== record.devices[sid]?.fingerprint) ++watch.revision
+      })
     return { protocolId: this.descriptor.id, trust: toSecurityTrust(surface(state.keys[fp])) }
   }
 
@@ -594,14 +609,14 @@ export class OmemoPlugin implements E2EEPlugin {
             senderJid,
             msg.sid,
             err.senderIdentityKey ?? new Uint8Array(0),
+            'duplicate',
           ),
         }
       }
       throw this.malformed(err.message)
     }
+    const securityContext = await this.resolveInboundSecurity(senderJid, msg.sid, senderIdentityKey, archive ? 'archive' : 'live')
     if (!archive) await this.republishBundleIfDirty(acc)
-
-    const securityContext = await this.resolveInboundSecurity(senderJid, msg.sid, senderIdentityKey)
     const senderDevice = { jid: senderJid, deviceId: String(msg.sid) }
 
     // 0-length recovered content = key-transport / empty ratchet advance.
@@ -650,13 +665,15 @@ export class OmemoPlugin implements E2EEPlugin {
     const bundle = await current.lookup(id)
     if (!bundle || !canSend(await this.trust.read(owner), id, keyFingerprint(bundle.ik))) return
     current.checkCurrent()
-    // A missing session can be rebuilt; if it appeared meanwhile, the live ratchet is already present.
-    if (!await acc.processBundle(owner, id, bundle)) return
     const lists = new Map([[owner, current]])
-    const msg = await acc.encrypt([{ jid: owner, deviceIds: [id] }], new Uint8Array(0), { authorize: this.authorizeSend(lists) })
-    await this.recordWrappedKeys(msg, lists)
-    current.checkCurrent()
-    if (msg.keys.length) await this.ctx.xmpp.sendStanza(this.wrapMessage(owner, elementToData(buildEncrypted(msg))))
+    await acc.repairMissingSession(owner, id, bundle, async (msg) => {
+      await this.filterWrappedKeys(msg, lists)
+      if (!msg.keys.length) return false
+      current.checkCurrent()
+      await this.ctx.xmpp.sendStanza(this.wrapMessage(owner, elementToData(buildEncrypted(msg))))
+      this.recordHandoff(msg, lists)
+      return true
+    })
   }
 
   private wrapMessage(to: string, encrypted: XMLElementData): XMLElementData {

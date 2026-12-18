@@ -113,7 +113,9 @@ export function subscribeDeviceList(
 
 function parseCurrentList(el: Element): number[] {
   if (!el.is('devices', NS_OMEMO)) throw new Error('unexpected OMEMO device list payload')
-  const ids = el.getChildren('device', NS_OMEMO).map((d) => parseDeviceId(d.attrs.id))
+  const entries = el.getChildren('device')
+  if (entries.some((d) => !d.is('device', NS_OMEMO))) throw new Error('invalid OMEMO device namespace')
+  const ids = entries.map((d) => parseDeviceId(d.attrs.id))
   const validated: number[] = []
   for (const id of ids) {
     if (id === null || !Number.isSafeInteger(id) || id > 0x7fff_ffff) throw new Error('invalid OMEMO device id')

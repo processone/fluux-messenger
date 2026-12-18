@@ -224,28 +224,48 @@ export class OmemoAccount {
       const existing = (await this.sessions(peer, rid)).some((session) =>
         !this.store.listSessions || bytesEqual(session.key, bundle.ik))
       if (existing && !opts?.replace) return false
-      const pick = this.rng(4)
-      const index = (((pick[0] << 24) | (pick[1] << 16) | (pick[2] << 8) | pick[3]) >>> 0) % bundle.preKeys.length
-      const otk = bundle.preKeys[index]
-      const init = x3dhInitiator({
-        identitySeed: this.id.edSeed,
-        rng: this.rng,
-        remoteIdentityEd: bundle.ik,
-        remoteSignedPreKey: bundle.spk,
-        remoteOneTimePreKey: otk.key,
-      })
-      const ratchet = initRatchetInitiator(init.sharedSecret, bundle.spk, this.rng)
-      const meta: SessionMeta = {
-        ad: [...this.id.edPub, ...bundle.ik], // initiator=us, responder=them
-        kexPending: true,
-        pkId: otk.id,
-        spkId: bundle.spkId,
-        ek: [...init.ephemeralPub],
-      }
+      const { meta, ratchet } = this.initBundleSession(bundle)
       await this.store.saveSession(peer, rid, packSession(meta, serializeRatchet(ratchet)), bundle.ik)
       await this.bindRemoteIdentity(peer, rid, bundle.ik)
       return true
     })
+  }
+
+  /** Hand off a repair transport before making its new ratchet visible to later sends or receives. */
+  repairMissingSession(peer: string, rid: number, bundle: Bundle, deliver: (msg: OmemoMessage) => Promise<boolean>): Promise<void> {
+    return this.serialize(async () => {
+      assertUsableBundle(bundle)
+      const existing = (await this.sessions(peer, rid)).some((session) =>
+        !this.store.listSessions || bytesEqual(session.key, bundle.ik))
+      if (existing) return
+      const { meta, ratchet } = this.initBundleSession(bundle)
+      const wrapped = this.wrapKey(peer, rid, meta, ratchet, new Uint8Array(32))
+      if (!await deliver({ sid: this.id.deviceId, keys: [wrapped.key] })) return
+      await this.store.saveSession(peer, rid, packSession(meta, serializeRatchet(wrapped.state)), bundle.ik)
+      await this.bindRemoteIdentity(peer, rid, bundle.ik)
+    })
+  }
+
+  private initBundleSession(bundle: Bundle) {
+    const pick = this.rng(4)
+    const index = (((pick[0] << 24) | (pick[1] << 16) | (pick[2] << 8) | pick[3]) >>> 0) % bundle.preKeys.length
+    const otk = bundle.preKeys[index]
+    const init = x3dhInitiator({
+      identitySeed: this.id.edSeed,
+      rng: this.rng,
+      remoteIdentityEd: bundle.ik,
+      remoteSignedPreKey: bundle.spk,
+      remoteOneTimePreKey: otk.key,
+    })
+    const ratchet = initRatchetInitiator(init.sharedSecret, bundle.spk, this.rng)
+    const meta: SessionMeta = {
+      ad: [...this.id.edPub, ...bundle.ik], // initiator=us, responder=them
+      kexPending: true,
+      pkId: otk.id,
+      spkId: bundle.spkId,
+      ek: [...init.ephemeralPub],
+    }
+    return { meta, ratchet }
   }
 
   /**
@@ -291,28 +311,22 @@ export class OmemoAccount {
           const { meta, ratchet, key } = selected
           const state = deserializeRatchet(ratchet)
           state.rng = this.rng // re-inject real rng before any ratchet step (fail-loud stub otherwise)
-          const ad = Uint8Array.from(meta.ad)
-          const step = ratchetEncrypt(state, keyAndHmac, ad)
-          const authBytes = encodeAuthMessage(step.authMessage)
-
-          let data: Uint8Array
-          if (meta.kexPending) {
-            data = encodeKeyExchange({
-              pkId: meta.pkId!,
-              spkId: meta.spkId!,
-              ik: this.id.edPub,
-              ek: Uint8Array.from(meta.ek!),
-              message: authBytes,
-            })
-          } else {
-            data = authBytes
-          }
-          keys.push({ jid, rid, kex: meta.kexPending, data })
-          await this.store.saveSession(jid, rid, packSession(meta, serializeRatchet(step.state)), key)
+          const wrapped = this.wrapKey(jid, rid, meta, state, keyAndHmac)
+          keys.push(wrapped.key)
+          await this.store.saveSession(jid, rid, packSession(meta, serializeRatchet(wrapped.state)), key)
         }
       }
       return payload ? { sid: this.id.deviceId, keys, payload } : { sid: this.id.deviceId, keys }
     })
+  }
+
+  private wrapKey(jid: string, rid: number, meta: SessionMeta, state: RatchetState, keyAndHmac: Uint8Array) {
+    const step = ratchetEncrypt(state, keyAndHmac, Uint8Array.from(meta.ad))
+    const auth = encodeAuthMessage(step.authMessage)
+    const data = meta.kexPending ? encodeKeyExchange({
+      pkId: meta.pkId!, spkId: meta.spkId!, ik: this.id.edPub, ek: Uint8Array.from(meta.ek!), message: auth,
+    }) : auth
+    return { key: { jid, rid, kex: meta.kexPending, data }, state: step.state }
   }
 
   /**

@@ -52,24 +52,28 @@ export function canSend(state: OwnerTrust, id: number, fp: string): boolean {
   return record ? allowsEncryption(record) : !device.holdFirstKey && !hasVerification(state)
 }
 
-export function observeKey(state: OwnerTrust, id: number, fp: string, source: 'bundle' | 'authenticated'): void {
+export function observeKey(state: OwnerTrust, id: number, fp: string, source: 'bundle' | 'live' | 'archive'): void {
   const device = state.devices[id] ??= {}
   const changed = device.fingerprint !== undefined && device.fingerprint !== fp
-  if (source === 'bundle' || !device.fingerprint) {
+  const retired = device.previousFingerprints?.includes(fp)
+  // Late traffic and bundles for an old binding cannot undo a live rotation.
+  // After confirmed departure, a fresh bundle can reannounce an old key.
+  const announcesCurrentKey = source === 'live' && !retired || source === 'bundle' && (!retired || device.needsBundle)
+  if (!device.fingerprint || announcesCurrentKey) {
     device.firstFingerprint ??= fp
     if (device.fingerprint && changed) {
       device.previousFingerprints = [...new Set([...(device.previousFingerprints ?? []), device.fingerprint])]
     }
     device.fingerprint = fp
   }
-  if (source === 'bundle') delete device.needsBundle
+  if (source === 'bundle' && device.fingerprint === fp) delete device.needsBundle
   if (device.legacyRefusal) {
     state.keys[fp] = { decision: 'untrusted', by: 'legacy' }
     delete device.legacyRefusal
   }
   const existing = state.keys[fp]
   const mustWait = !existing && (device.holdFirstKey || changed || hasVerification(state))
-  const record = resolveKeyDecision(existing, mustWait, source === 'authenticated')
+  const record = resolveKeyDecision(existing, mustWait, source !== 'bundle')
   if (record) state.keys[fp] = record
   if (device.fingerprint === fp) delete device.holdFirstKey
 }

@@ -6,8 +6,9 @@ import { xml } from '@xmpp/client'
 import { MemoryStore, OmemoAccount } from '@fluux/omemo'
 import { OmemoPlugin } from './OmemoPlugin'
 import { PluginStorageOmemoStore } from './store'
-import { bundleFromXml, publishBundle } from './pep'
-import { parseEncrypted } from './encryptedElement'
+import { bundleFromXml, fetchBundle, publishBundle } from './pep'
+import { buildEncrypted, parseEncrypted } from './encryptedElement'
+import { buildEnvelope } from './sce'
 import { NS_BUNDLES, NS_DEVICES, NS_OMEMO } from './namespaces'
 import { dataToElement, elementToData, parseXml } from './stanzaData'
 import { createMockPluginContext, type MockNetwork } from './testing/MockPluginContext'
@@ -61,7 +62,7 @@ function referencePublisher(network: MockNetwork, owner = bobJid) {
       id: 'current', payload: elementToData(xml(ref.name, { ...ref.attrs }, ...entries)),
     })
   }
-  return { bundle, list }
+  return { bundle, list, withdrawBundles: () => ctx.xmpp.deletePEP(NS_BUNDLES) }
 }
 
 async function send(alice: Awaited<ReturnType<typeof ready>>, text: string) {
@@ -115,6 +116,39 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     await alice.plugin.setIdentityTrust(bobJid, rotated.id, 'tofu')
     expect(recipients(await send(alice, 'Approved replacement'))).toEqual([{ jid: bobJid, rid: laptop }])
     observations['device-returns'] = { first, withoutBundle, inactive, returning, sameKeyRecipients, rotated, approved: await alice.plugin.listPeerIdentities(bobJid) }
+  })
+
+  it('blocks the retired outbound key after a live exchange even while bundles are unavailable', async () => {
+    const alice = await ready(aliceJid)
+    const bob = referencePublisher(alice.net)
+    await bob.bundle(laptop)
+    await bob.list([laptop])
+    const localId = Number((await alice.plugin.ensureIdentity()).devices![0].deviceId)
+    const [original] = await alice.plugin.listPeerIdentities(bobJid)
+    await alice.plugin.setIdentityTrust(bobJid, original.id, 'verified')
+    await send(alice, 'Establish a session with the original key')
+    await bob.withdrawBundles()
+    const store = new MemoryStore()
+    await OmemoAccount.create(store, rng)
+    await store.saveIdentity({ ...(await store.loadIdentity())!, deviceId: laptop })
+    const replacement = await OmemoAccount.create(store, rng)
+    await replacement.processBundle(aliceJid, localId, (await fetchBundle(alice.ctx.xmpp, aliceJid, localId))!)
+    const text = xml('body', {}, 'Authenticated live rotation')
+    const envelope = buildEnvelope([text], { from: bobJid, to: aliceJid, timeIso: new Date().toISOString() }, rng)
+    const msg = await replacement.encrypt([{ jid: aliceJid, deviceIds: [localId] }], new TextEncoder().encode(envelope.toString()))
+    const decrypted = await alice.manager.decryptInbound(elementToData(buildEncrypted(msg)), target())
+    expect(decrypted).toMatchObject({ status: 'ok', securityContext: { trust: 'untrusted' } })
+    const [held] = await alice.plugin.listPeerIdentities(bobJid)
+    expect(held).toMatchObject({ deviceId: laptop, notUsedReason: 'awaiting-decision' })
+    expect(held.inactiveSince).toBeUndefined()
+    expect(held.fingerprint).not.toBe(original.fingerprint)
+    const blocked = await send(alice, 'Do not wrap to the retired key').catch((err) => err)
+    expect(blocked).toMatchObject({ code: 'omemo-no-trusted-devices' })
+    await bob.bundle(laptop)
+    await expect(send(alice, 'An old published bundle must not restore the retired key')).rejects.toMatchObject({ code: 'omemo-no-trusted-devices' })
+    expect(await alice.plugin.getStoredDeviceTrust({ jid: bobJid, deviceId: original.id, fingerprint: original.fingerprint })).toBe('verified')
+    expect(await alice.persisted.listSessions(bobJid, laptop)).toHaveLength(2)
+    observations['device-returns-live'] = { original, held, blocked: blocked.code }
   })
 
   it('holds a valid replacement with no one-time prekeys and ignores an invalid signed bundle', async () => {
@@ -187,6 +221,16 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     const [afterDelayed] = await alice.plugin.listPeerIdentities(bobJid)
     expect(afterDelayed.inactiveSince).toBeUndefined()
 
+    const malformed = { id: 'current', payload: elementToData(xml('devices', { xmlns: NS_OMEMO },
+      xml('device', { id: String(laptop), xmlns: 'urn:xmpp:omemo:1' }))) }
+    alice.ctx.xmpp.queryPEP = (owner, node, count, options) => owner === bobJid && node === NS_DEVICES
+      ? Promise.resolve([malformed]) : query(owner, node, count, options)
+    for (const deliver of callbacks) deliver(malformed)
+    const malformedRead = await send(alice, 'Malformed device entries do not authorize a departure').catch((err) => err)
+    expect(malformedRead).toMatchObject({ code: 'omemo-device-list-unavailable' })
+    const [afterMalformed] = await alice.plugin.listPeerIdentities(bobJid)
+    expect(afterMalformed).toEqual(unreadable)
+
     const stale = await query(bobJid, NS_DEVICES, 1)
     let started!: () => void
     const inFlight = new Promise<void>((resolve) => { started = resolve })
@@ -208,7 +252,30 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     const departureError = await send(alice, 'No fallback after departure').catch((err) => err)
     expect(departureError).toMatchObject({ name: 'E2EEPluginError', code: 'omemo-no-active-devices' })
     await expect(alice.manager.assertPlaintextPermitted(target())).rejects.toThrow()
-    observations['fail-closed'] = { unreadable, afterDelayed, afterStale, readError: readError.code, departureError: departureError.code }
+    observations['fail-closed'] = { unreadable, afterDelayed, afterMalformed, afterStale, malformedRead: malformedRead.code, readError: readError.code, departureError: departureError.code }
+  })
+
+  it('does not accept an unused key when the own list changes after wrapping', async () => {
+    const alice = await ready(aliceJid)
+    const bob = referencePublisher(alice.net)
+    const own = referencePublisher(alice.net, aliceJid)
+    await bob.bundle(laptop)
+    await bob.bundle(phone)
+    await bob.list([laptop, phone])
+    const self = Number((await alice.plugin.ensureIdentity()).devices![0].deviceId)
+    const encrypt = OmemoAccount.prototype.encrypt
+    const wrapping = vi.spyOn(OmemoAccount.prototype, 'encrypt').mockImplementationOnce(async function (this: OmemoAccount, ...args) {
+      const wrapped = await encrypt.apply(this, args)
+      await own.list([self], { [self]: tablet })
+      return wrapped
+    })
+    try {
+      await expect(send(alice, 'This ciphertext must not reach the caller')).rejects.toMatchObject({ code: 'omemo-device-list-changed' })
+    } finally {
+      wrapping.mockRestore()
+    }
+    await alice.plugin.setIdentityTrust(bobJid, String(laptop), 'verified')
+    expect(recipients(await send(alice, 'The never-used sibling must still wait'))).toEqual([{ jid: bobJid, rid: laptop }])
   })
 
   it('filters wrapped keys for the account’s own refused devices and resumes after acceptance', async () => {
