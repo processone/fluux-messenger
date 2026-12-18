@@ -226,7 +226,7 @@ describe.each(protocols)('$name SDK host compatibility', ({ name, create }) => {
     let currentChain: XMLElementData
     let protocolId: string
     let sender: E2EEManager
-    let readSessions: () => Promise<(Uint8Array | null)[]>
+    let readSessions: () => Promise<Awaited<ReturnType<PluginStorageOmemoStore['listSessions']>>[]>
 
     // Real delivered traffic across a DH turn, shared by both archive entry points.
     beforeEach(async () => {
