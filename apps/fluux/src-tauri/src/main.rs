@@ -11,8 +11,8 @@ mod ios_notification_previews;
 mod share_inbox_tests;
 
 // Shared credential operations; macOS stores their logical accounts in one item.
-#[cfg(any(target_os = "macos", test))]
 mod credentials;
+mod e2ee_store;
 // Refusals of keychain items, answered on every platform for the OpenPGP key storage.
 mod keychain_refusal;
 #[cfg(any(target_os = "macos", test))]
@@ -1697,6 +1697,13 @@ fn main() {
             set_keep_in_tray,
             #[cfg(target_os = "windows")]
             windows_tray::set_tray_unread,
+            e2ee_store::commands::e2ee_store_get,
+            e2ee_store::commands::e2ee_store_put,
+            e2ee_store::commands::e2ee_store_delete,
+            e2ee_store::commands::e2ee_store_list,
+            e2ee_store::commands::e2ee_store_erase_account,
+            #[cfg(target_os = "macos")]
+            e2ee_store::commands::e2ee_store_retry_keychain_access,
             openpgp::openpgp_ensure_key,
             openpgp::openpgp_prewarm,
             openpgp::openpgp_encrypt,

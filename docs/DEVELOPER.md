@@ -753,7 +753,7 @@ passphrase never looks up recovery copies. Explicit forget removes the matching 
 No path reads or adopts an individual old passphrase, even after an explicit keychain retry.
 Keys protected only by old items stay locked until backup recovery or replacement; creating a
 new key does not decrypt history protected by the previous key. The encrypted key files and
-browser/IndexedDB data are untouched; the native app has no OMEMO keychain backend, and
+browser/IndexedDB data are untouched. The desktop E2EE store is not used at startup, and
 unrecognized entries under the service are preserved too.
 
 Startup no longer requests migration approvals for individual old items. A trusted current bundle
@@ -811,6 +811,63 @@ To replay the migration, quit the app, delete `.identity-migrated` and the
 `net.processone.fluux*` directories (including their per-copy completion files), and
 restore the `com.processone.fluux*` ones. In the Flatpak, delete the
 `~/.var/app/net.process_one.fluux` sandbox instead.
+
+### Desktop E2EE plugin storage
+
+`TauriKeychainStorageBackend` implements the SDK `StorageBackend` for one bare
+account JID and one native namespace. Equivalent spellings of a bare JID address
+one account. Each desktop profile has its own snapshots, locks and master-key
+entries. A same-filesystem rename keeps the profile identity. A folder copy,
+writable Btrfs snapshot, or cross-filesystem move that carries sealed data stops
+with `e2ee-store-unrecognized-profile`. The app does not open or erase the
+original keys or create replacements. Restore the original profile or use a
+separate empty profile; transferring a sealed store between drives is not
+supported. On Btrfs, the store requires readable kernel mount records and
+blocks access, including confirmed erasure, when it detects duplicate volumes.
+A byte-for-byte clone mounted alone may be indistinguishable from the original.
+The native account snapshot commits all
+namespaces under one filesystem lock. Each AES-256-GCM record authenticates its
+account, namespace and name; the snapshot tag authenticates the complete set of
+names and ciphertexts. A missing record in an authenticated snapshot is normal.
+A damaged snapshot or a snapshot missing its key (or vice versa) fails closed.
+Names are not encrypted. This detects edits to a snapshot, not rollback of the
+entire store to an older valid snapshot.
+
+The master key is a logical `SecretStore` entry. macOS uses the existing
+`secrets-v1` item; Linux and Windows use the existing desktop keyring service.
+On Linux, if a working session bus confirms no Secret Service provider is
+running or activatable, a new account can use a separate mode-0600 key file.
+That fallback protects access by file permissions, not by the OS keychain.
+The file is usable only while Linux confirms there is no provider. A locked
+provider, a missing entry in an available provider or a failing bus does not
+permit using it. On macOS, erasure confirms the current combined item before
+removing the local snapshot; it does not touch fresh or legacy items.
+
+On Linux, `cargo test --locked --bin fluux production_probe_requires_confirmed_provider_absence`
+requires `dbus-daemon`. It launches private test buses and never contacts the
+user's session bus or keyring. To check writable snapshot isolation, set
+`FLUUX_TEST_BTRFS_DIR` to a disposable writable Btrfs directory and run
+`cargo test --locked --bin fluux writable_btrfs_snapshot_has_an_independent_sealed_store -- --ignored --nocapture`
+with `btrfs-progs` installed. To check duplicate mount refusal, set
+`FLUUX_TEST_BTRFS_ORIGINAL` to a mounted disposable volume and
+`FLUUX_TEST_BTRFS_DUPLICATE` to a separate disposable mount point. Set
+`FLUUX_TEST_BTRFS_CONTROL` to an isolated test controller. Its `attach` action
+must take a consistent byte-for-byte copy after the fixture writes its store
+and mount both volumes, with the original mounted first. Its idempotent
+`detach` action must remove the duplicate and leave the original mounted.
+Use a kernel that assigns a different mount UUID and statfs ID to the copy. Run
+`cargo test --locked --bin fluux detected_btrfs_duplicate_blocks_both_volumes -- --ignored --nocapture`.
+Both fixtures use disposable credentials.
+
+When registering OMEMO, leave it off for Flatpak installations whose app data
+is on Btrfs. Explain that the Flatpak sandbox hides the mount records Fluux
+needs to detect duplicate drives and protect the original key. Do not treat
+missing mount records as confirmation that a drive is unique.
+
+Nothing registers the adapter yet. Do not initialize the store at launch, use
+`e2ee_store_delete` for account erasure, or wire `e2ee_store_erase_account` to
+ordinary logout. Invoke erasure only after the user confirms erasing the
+account's local E2EE data. A failed erasure may be retried explicitly.
 
 ### Server backup status and backup identity
 
