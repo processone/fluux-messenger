@@ -1,30 +1,33 @@
-# OMEMO 2 interop harness (vs `python-omemo`)
+# OMEMO interoperability harness (vs `python-omemo`)
 
-A **tagged, opt-in** harness that validates `@fluux/omemo`'s OMEMO 2 wire output against the
-Syndace reference stack (`python-omemo`, MIT). It is **excluded from the default unit run**:
-the package `vitest.config.ts` only includes `interop/**` when `VITEST_INTEROP=1`.
+Run the Docker-free harness from the repository root:
 
-> **Status: the crypto round-trip is VALIDATED.** On 2026-07-13 the reference stack
-> (`OMEMO`/`twomemo` **2.1.0**) decrypted a real `@fluux/omemo` message end-to-end — X3DH session
-> established from our `KeyExchange`, Double-Ratchet decrypt, payload HMAC verified, AES-256-CBC
-> decrypted to our exact SCE-envelope bytes — with **no MAC/auth/X3DH error at any layer**. This
-> was run **without Docker** via the validated `venv/` runner below (`python3` + PyPI only). The
-> older Docker path (`docker-compose.yml` + `peer/omemo_peer.py`) is kept as an alternative but
-> has not itself been executed; **prefer `venv/run.sh`.**
->
-> ## Docker-free runner (validated) — `venv/`
->
-> ```bash
-> packages/omemo/src/interop/venv/run.sh
-> ```
->
-> Requires `python3` (>=3.11), `node`, and PyPI access — no Docker/colima. It builds the SDK if
-> needed, creates a venv and installs `OMEMO>=2,<3` + `twomemo[xml]`, has the reference generate
-> the recipient (Bob) bundle, has our lib (Alice) encrypt to it, and drives `bob.decrypt()`.
-> Exit 0 = crypto success. Scripts: `venv/interop_decrypt.py` (reference driver), `venv/emit_to_bob.mjs`
-> (our sender). The `venv/_run/` scratch dir (venv + exchanged JSON) is gitignored.
+```bash
+packages/omemo/src/interop/venv/run.sh
+```
 
-## What it validates (and what it does not)
+It requires Python 3.11 or newer, Node, npm and, on first setup, PyPI access. The runner builds
+the current library, prepares a venv for `OMEMO`, `twomemo[xml]` and `oldmemo[xml]` at 2.1.0, and
+runs the following checks. Set `OMEMO_INTEROP_PYTHON` to an existing Python executable with
+these versions installed to reuse a disposable environment. Exchange files are temporary; only
+the venv is kept under `venv/_run/` by default.
+
+1. The OMEMO 2 reference decrypts an initial library message (`twomemo`).
+2. The library and legacy reference (`oldmemo`) each initiate and decrypt the other's key exchange
+   and ordinary ratchet messages. Both send 12-byte IVs. The same reference ratchet also delivers
+   an older-style 16-byte IV message generated with Python's AES-GCM primitive. Changing the
+   ciphertext in an incoming key exchange must fail without consuming the intact message.
+3. Packaged library accounts cross their starts on both versions, retain one trust decision for the
+   same fingerprint, and reject a message under the wrong protocol or a send to a replacement key.
+
+`oldmemo` is AGPL-licensed and is invoked in a separate Python test process. No reference
+implementation code is included in `@fluux/omemo` or its npm distribution. The check covers
+crypto interoperability, not transport over a live XMPP server or desktop client behavior.
+
+The older Docker harness only covers OMEMO 2 and is tagged and opt-in (`VITEST_INTEROP=1`); the
+default Vitest run excludes `interop/**`. Prefer the Docker-free runner above.
+
+## What OMEMO 2 interoperability validates (and what it does not)
 
 The peer and test exercise the **crypto-transport layers** end to end:
 
@@ -77,10 +80,9 @@ directions; a live XMPP server is not part of this harness.
 - **`twomemo[xml]`** — the `urn:xmpp:omemo:2` backend, with the `[xml]` extra (pulls `xmlschema`)
   for the `twomemo.etree` XEP-0384 (de)serializers the driver bridges our JSON through.
 
-Both are MIT — reading their public API docs to write the peer is expected and allowed (this is
-not libsignal and not GPL/AGPL).
+These two dependencies are MIT. The separate legacy test peer uses `oldmemo[xml]`, as noted above.
 
-## How to run
+## Optional OMEMO 2 Docker runner
 
 ```bash
 # 1. start the reference peer container (installs OMEMO + twomemo[xml])

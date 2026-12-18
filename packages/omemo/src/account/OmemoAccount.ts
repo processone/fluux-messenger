@@ -1,6 +1,6 @@
 import type { Rng } from '../primitives/bytes'
 import type { OmemoStore } from '../store/types'
-import { createIdentity, fingerprint, randomDeviceId } from '../identity/identity'
+import { createIdentity, fingerprint, randomDeviceId, sameIdentity } from '../identity/identity'
 import { generateSignedPreKey, generatePreKeys } from '../prekeys/prekeys'
 import { x3dhInitiator, x3dhResponder } from '../x3dh/x3dh'
 import {
@@ -8,6 +8,7 @@ import {
   initRatchetResponder,
   ratchetEncrypt,
   ratchetDecrypt,
+  decodeRatchetMessage,
   serializeRatchet,
   deserializeRatchet,
   type RatchetState,
@@ -18,20 +19,28 @@ import { OmemoError } from '../errors'
 import {
   encodeAuthMessage,
   decodeAuthMessage,
-  decodeOmemoMessage,
   encodeKeyExchange,
   decodeKeyExchange,
   type OmemoKeyExchange,
 } from '../omemo2/wire'
 import { assertValidBundle, type Bundle, type OmemoMessage, type OmemoKey } from '../omemo2/codec'
 import { xeddsaVerify } from '../primitives/xeddsa'
+import type { OmemoProtocol } from '../protocol'
+import { decodeLegacyAuth, decodeLegacyKeyExchange, encodeLegacyAuth, encodeLegacyKeyExchange, prefixKey, stripKey } from '../legacy/wire'
+import { decryptLegacyPayload, encryptLegacyPayload, signLegacyPreKey, verifyLegacyPreKey } from '../legacy/crypto'
 
 const SPK_ID = 1
 const PREKEY_START = 1
 const PREKEY_COUNT = 100
+// Store ids above the uint32 wire range reserve distinct legacy prekeys without moving old records.
+const LEGACY_KEY_OFFSET = 0x1_0000_0000
+
+function keyOffset(protocol?: OmemoProtocol): number {
+  return protocol === 'legacy' ? LEGACY_KEY_OFFSET : 0
+}
 
 interface SessionMeta {
-  ad: number[] // Ed25519(IK_initiator) || Ed25519(IK_responder), fixed for the session's life
+  ad: number[] // Wire identities in initiator || responder order, retained for this session.
   kexPending: boolean
   pkId?: number
   spkId?: number
@@ -68,12 +77,19 @@ function unpackSession(blob: Uint8Array): { meta: SessionMeta; ratchet: Uint8Arr
 }
 
 /**
- * Everything session setup needs from a bundle: it is well formed, every one-time prekey
- * carries a 32-byte public key (any of them may be selected), and the signed prekey has a valid
- * signature by the identity key. The signature check authenticates the SPK before any X3DH; it
- * is not a trust-policy decision. Throws when the bundle is unusable.
+ * Authenticate the signed prekey before X3DH, independently of trust policy.
+ * Every published one-time key must be in the selected wire format because any may be picked.
  */
-function assertUsableBundle(bundle: Bundle): void {
+function assertUsableBundle(bundle: Bundle, protocol?: OmemoProtocol): void {
+  if (protocol === 'legacy') {
+    stripKey(bundle.ik)
+    stripKey(bundle.spk)
+    for (const { key } of bundle.preKeys) stripKey(key)
+    if (!bundle.preKeys.length || !verifyLegacyPreKey(bundle.ik, bundle.spk, bundle.spkSig)) {
+      throw new Error('invalid legacy OMEMO bundle or signed-prekey signature')
+    }
+    return
+  }
   assertValidBundle(bundle)
   for (const otk of bundle.preKeys) {
     if (otk.key.length !== 32) throw new Error(`OMEMO bundle one-time prekey must be 32 bytes, got ${otk.key.length}`)
@@ -83,12 +99,26 @@ function assertUsableBundle(bundle: Bundle): void {
   }
 }
 
+// An empty localpart is not a JID. Reserve this prefix without moving existing OMEMO 2 sessions.
+const LEGACY_SESSION_PREFIX = '@legacy/'
+function sessionPeer(peer: string, protocol?: OmemoProtocol): string {
+  if (peer.startsWith(LEGACY_SESSION_PREFIX)) throw new Error('invalid OMEMO session peer')
+  return protocol === 'legacy' ? LEGACY_SESSION_PREFIX + peer : peer
+}
+
+interface ReceiveOptions {
+  archive?: boolean
+  ownJid?: string
+  protocol?: OmemoProtocol
+}
+
 export class OmemoAccount {
   /** Tail of the operation queue: session read/modify/write sequences run one at a time. */
   private queue: Promise<unknown> = Promise.resolve()
-  /** Bumped whenever the published bundle goes out of date; compared with {@link publishedRev}. */
-  private bundleRev = 0
-  private publishedRev = 0
+  private readonly bundles = {
+    omemo2: { current: 0, published: 0 },
+    legacy: { current: 0, published: 0 },
+  }
 
   private constructor(
     private store: OmemoStore,
@@ -128,13 +158,14 @@ export class OmemoAccount {
     return new OmemoAccount(store, rng, identity, opts?.now)
   }
 
-  /** Restores a missing signed prekey and tops the prekey pool up (recovers an interrupted initialization). */
-  private async completeKeyMaterial(): Promise<void> {
-    if (!(await this.store.loadSignedPreKey(SPK_ID))) {
-      await this.store.saveSignedPreKey(SPK_ID, generateSignedPreKey(this.rng, 0, this.id.edSeed, SPK_ID))
-      this.bundleRev++
+  /** Restores missing key material after interrupted setup, without changing the identity. */
+  private async completeKeyMaterial(protocol: OmemoProtocol = 'omemo2'): Promise<void> {
+    const storedId = SPK_ID + keyOffset(protocol)
+    if (!(await this.store.loadSignedPreKey(storedId))) {
+      await this.store.saveSignedPreKey(storedId, generateSignedPreKey(this.rng, 0, this.id.edSeed, SPK_ID))
+      this.bundles[protocol].current++
     }
-    await this.topUpPreKeys()
+    await this.topUpPreKeys(protocol)
   }
 
   deviceId(): number {
@@ -147,48 +178,72 @@ export class OmemoAccount {
     return fingerprint(this.id.edPub)
   }
 
-  /** True while the published bundle is out of date (a prekey was consumed or replaced). */
-  isBundleDirty(): boolean {
-    return this.bundleRev !== this.publishedRev
+  /** True while this protocol's published bundle is out of date. */
+  isBundleDirty(protocol: OmemoProtocol = 'omemo2'): boolean {
+    const { current, published } = this.bundles[protocol]
+    return current !== published
   }
 
   /** The bundle revision to hand back to {@link markBundlePublished} once a publish of it succeeded. */
-  bundleRevision(): number {
-    return this.bundleRev
+  bundleRevision(protocol: OmemoProtocol = 'omemo2'): number {
+    return this.bundles[protocol].current
   }
 
-  /** Records that the bundle as of `revision` reached the server; a later change keeps it dirty. */
-  markBundlePublished(revision: number): void {
-    this.publishedRev = Math.max(this.publishedRev, revision)
+  /** Records that this protocol's bundle as of `revision` reached the server. */
+  markBundlePublished(revision: number, protocol: OmemoProtocol = 'omemo2'): void {
+    const state = this.bundles[protocol]
+    state.published = Math.max(state.published, revision)
   }
 
-  /** Generates prekeys with fresh random ids until the pool holds {@link PREKEY_COUNT}. */
-  private async topUpPreKeys(): Promise<void> {
-    const used = new Set(await this.store.listPreKeyIds())
+  private async preKeyIds(protocol: OmemoProtocol): Promise<number[]> {
+    const offset = keyOffset(protocol)
+    return (await this.store.listPreKeyIds())
+      .filter((id) => id >= offset && id < offset + LEGACY_KEY_OFFSET)
+      .map((id) => id - offset)
+  }
+
+  /** Generates prekeys with fresh random ids until this protocol's pool holds {@link PREKEY_COUNT}. */
+  private async topUpPreKeys(protocol: OmemoProtocol): Promise<void> {
+    const used = new Set(await this.preKeyIds(protocol))
     while (used.size < PREKEY_COUNT) {
       // Random ids avoid reusing a consumed id; fall back to counting up if the rng keeps colliding.
       let id = randomDeviceId(this.rng)
       for (let tries = 0; used.has(id) && tries < 8; tries++) id = randomDeviceId(this.rng)
       while (used.has(id)) id = id >= 0x7fffffff ? 1 : id + 1
       const [pk] = generatePreKeys(this.rng, id, 1)
-      await this.store.savePreKey(pk.id, pk)
+      await this.store.savePreKey(pk.id + keyOffset(protocol), pk)
       used.add(pk.id)
-      this.bundleRev++
+      this.bundles[protocol].current++
     }
   }
 
   /** Replaces consumed prekeys; check {@link isBundleDirty} afterwards to learn whether to republish. */
-  replenishPreKeys(): Promise<void> {
-    return this.serialize(() => this.topUpPreKeys())
+  replenishPreKeys(protocol: OmemoProtocol = 'omemo2'): Promise<void> {
+    return this.serialize(() => this.topUpPreKeys(protocol))
   }
 
-  async publishableBundleAsync(): Promise<Bundle> {
-    const spk = await this.store.loadSignedPreKey(SPK_ID)
+  publishableBundleAsync(protocol: OmemoProtocol = 'omemo2'): Promise<Bundle> {
+    if (protocol !== 'legacy') return this.readBundle(protocol)
+    return this.serialize(async () => {
+      await this.completeKeyMaterial(protocol)
+      return this.readBundle(protocol)
+    })
+  }
+
+  private async readBundle(protocol: OmemoProtocol): Promise<Bundle> {
+    const legacy = protocol === 'legacy'
+    const offset = keyOffset(protocol)
+    const spk = await this.store.loadSignedPreKey(SPK_ID + offset)
     if (!spk) throw new Error('signed prekey missing')
     const preKeys: Bundle['preKeys'] = []
-    for (const id of await this.store.listPreKeyIds()) {
-      const pk = await this.store.loadPreKey(id)
-      if (pk) preKeys.push({ id: pk.id, key: pk.pub })
+    for (const id of await this.preKeyIds(protocol)) {
+      const pk = await this.store.loadPreKey(id + offset)
+      if (pk) preKeys.push({ id: pk.id, key: legacy ? prefixKey(pk.pub) : pk.pub })
+    }
+    if (legacy) {
+      const publicKey = prefixKey(spk.pub)
+      return { ik: this.wireIdentity(protocol), spkId: spk.id, spk: publicKey,
+        spkSig: signLegacyPreKey(this.id.edSeed, this.id.edPub, publicKey), preKeys }
     }
     const bundle: Bundle = { ik: this.id.edPub, spkId: spk.id, spk: spk.pub, spkSig: spk.signature, preKeys }
     assertValidBundle(bundle)
@@ -207,7 +262,7 @@ export class OmemoAccount {
       await this.store.saveTrust(peer, rid, { state: 'undecided', identityKey: ik })
     } else if (existing.identityKey.length === 0) {
       await this.store.saveTrust(peer, rid, { ...existing, identityKey: ik })
-    } else if (!bytesEqual(existing.identityKey, ik)) {
+    } else if (!sameIdentity(existing.identityKey, ik)) {
       await this.store.saveTrust(peer, rid, { state: 'untrusted', identityKey: ik })
     }
   }
@@ -218,52 +273,66 @@ export class OmemoAccount {
    * `false`) unless `replace` is set, because a second X3DH over a live ratchet would
    * desynchronise the peer; repair passes `replace: true`.
    */
-  processBundle(peer: string, rid: number, bundle: Bundle, opts?: { replace?: boolean }): Promise<boolean> {
+  processBundle(peer: string, rid: number, bundle: Bundle, opts?: { replace?: boolean; protocol?: OmemoProtocol }): Promise<boolean> {
     return this.serialize(async () => {
-      assertUsableBundle(bundle)
-      if (!opts?.replace && (await this.store.loadSession(peer, rid))) return false
+      const protocol = opts?.protocol
+      const legacy = protocol === 'legacy'
+      const sessionKey = sessionPeer(peer, protocol)
+      assertUsableBundle(bundle, protocol)
+      if (!opts?.replace && (await this.store.loadSession(sessionKey, rid))) return false
       const pick = this.rng(4)
       const index = (((pick[0] << 24) | (pick[1] << 16) | (pick[2] << 8) | pick[3]) >>> 0) % bundle.preKeys.length
       const otk = bundle.preKeys[index]
+      const spk = legacy ? stripKey(bundle.spk) : bundle.spk
       const init = x3dhInitiator({
+        protocol,
         identitySeed: this.id.edSeed,
         rng: this.rng,
         remoteIdentityEd: bundle.ik,
-        remoteSignedPreKey: bundle.spk,
-        remoteOneTimePreKey: otk.key,
+        remoteSignedPreKey: spk,
+        remoteOneTimePreKey: legacy ? stripKey(otk.key) : otk.key,
       })
-      const ratchet = initRatchetInitiator(init.sharedSecret, bundle.spk, this.rng)
+      const ratchet = initRatchetInitiator(init.sharedSecret, spk, this.rng, protocol)
       const meta: SessionMeta = {
-        ad: [...this.id.edPub, ...bundle.ik], // initiator=us, responder=them
+        ad: [...this.wireIdentity(protocol), ...bundle.ik],
         kexPending: true,
         pkId: otk.id,
         spkId: bundle.spkId,
         ek: [...init.ephemeralPub],
       }
-      await this.store.saveSession(peer, rid, packSession(meta, serializeRatchet(ratchet)))
+      await this.store.saveSession(sessionKey, rid, packSession(meta, serializeRatchet(ratchet)))
       await this.bindRemoteIdentity(peer, rid, bundle.ik)
       return true
     })
   }
 
   /**
-   * Content-agnostic, multi-recipient encrypt. `content` is opaque bytes (the SDK adapter owns
-   * any XEP-0420 SCE framing): we generate ONE payload key, `payloadEncrypt(content)` ONCE, and
-   * wrap the resulting 48-byte `k || tag` per device across every recipient JID (the peer's
-   * devices AND the sender's own other devices). Each returned key carries its recipient `jid`.
-   *
-   * Empty `content` is a key-transport message (XEP-0384): the ratchet carries 32 zero bytes
-   * and the message has no payload.
+   * Encrypt opaque content once per selected protocol and wrap its key and tag for each device.
+   * Empty content sends no payload: OMEMO 2 transports 32 zero bytes; legacy transports an
+   * AES-128 key and includes an IV in the header.
    */
   encrypt(
     recipients: Array<{ jid: string; deviceIds: number[] }>,
     content: Uint8Array,
-    opts?: { authorize?: (jid: string, rid: number, identityKey: Uint8Array) => Promise<boolean> },
+    opts?: { protocol?: OmemoProtocol; authorize?: (jid: string, rid: number, identityKey: Uint8Array) => Promise<boolean> },
   ): Promise<OmemoMessage> {
     return this.serialize(async () => {
+      const protocol = opts?.protocol
+      const legacy = protocol === 'legacy'
+      let iv: Uint8Array | undefined
       let keyAndHmac: Uint8Array
       let payload: Uint8Array | undefined
-      if (content.length === 0) {
+      if (legacy) {
+        if (content.length === 0) {
+          keyAndHmac = this.rng(16)
+          iv = this.rng(12)
+        } else {
+          const sealed = encryptLegacyPayload(this.rng, content)
+          keyAndHmac = sealed.keyMaterial
+          iv = sealed.iv
+          payload = sealed.payload
+        }
+      } else if (content.length === 0) {
         keyAndHmac = new Uint8Array(32)
       } else {
         const k = this.rng(32)
@@ -275,25 +344,29 @@ export class OmemoAccount {
       const keys: OmemoKey[] = []
       for (const { jid, deviceIds } of recipients) {
         for (const rid of deviceIds) {
-          const stored = await this.store.loadSession(jid, rid)
+          const sessionKey = sessionPeer(jid, protocol)
+          const stored = await this.store.loadSession(sessionKey, rid)
           if (!stored) throw new Error(`no session for ${jid}/${rid}; call processBundle first`)
           const { meta, ratchet } = unpackSession(stored)
           // Authorize against the identity that actually backs THIS session, read inside the
           // serialized operation, so a session replaced or re-bound since the caller checked
           // trust is never wrapped for. A refused device is skipped without advancing its ratchet.
-          if (opts?.authorize && !(await opts.authorize(jid, rid, this.peerKeyFromAd(Uint8Array.from(meta.ad))))) continue
+          const wireIdentities = Uint8Array.from(meta.ad)
+          const peerKey = this.peerKeyFromAd(wireIdentities, protocol)
+          if (opts?.authorize && !(await opts.authorize(jid, rid, peerKey))) continue
           const state = deserializeRatchet(ratchet)
           state.rng = this.rng // re-inject real rng before any ratchet step (fail-loud stub otherwise)
-          const ad = Uint8Array.from(meta.ad)
-          const step = ratchetEncrypt(state, keyAndHmac, ad)
-          const authBytes = encodeAuthMessage(step.authMessage)
+          // Legacy authenticates the sender first on each message; OMEMO 2 keeps initiator first.
+          const ad = legacy ? concatBytes(this.wireIdentity(protocol), peerKey) : wireIdentities
+          const step = ratchetEncrypt(state, keyAndHmac, ad, protocol)
+          const authBytes = (legacy ? encodeLegacyAuth : encodeAuthMessage)(step.authMessage)
 
           let data: Uint8Array
           if (meta.kexPending) {
-            data = encodeKeyExchange({
+            data = (legacy ? encodeLegacyKeyExchange : encodeKeyExchange)({
               pkId: meta.pkId!,
               spkId: meta.spkId!,
-              ik: this.id.edPub,
+              ik: this.wireIdentity(protocol),
               ek: Uint8Array.from(meta.ek!),
               message: authBytes,
             })
@@ -301,10 +374,10 @@ export class OmemoAccount {
             data = authBytes
           }
           keys.push({ jid, rid, kex: meta.kexPending, data })
-          await this.store.saveSession(jid, rid, packSession(meta, serializeRatchet(step.state)))
+          await this.store.saveSession(sessionKey, rid, packSession(meta, serializeRatchet(step.state)))
         }
       }
-      return payload ? { sid: this.id.deviceId, keys, payload } : { sid: this.id.deviceId, keys }
+      return { sid: this.id.deviceId, keys, ...(payload ? { payload } : {}), ...(iv ? { iv } : {}) }
     })
   }
 
@@ -321,7 +394,7 @@ export class OmemoAccount {
     senderJid: string,
     sid: number,
     msg: OmemoMessage,
-    opts?: { archive?: boolean; ownJid?: string },
+    opts?: ReceiveOptions,
   ): Promise<Uint8Array> {
     return this.decryptAuthenticated(senderJid, sid, msg, opts).then((r) => r.content)
   }
@@ -335,7 +408,7 @@ export class OmemoAccount {
     senderJid: string,
     sid: number,
     msg: OmemoMessage,
-    opts?: { archive?: boolean; ownJid?: string },
+    opts?: ReceiveOptions,
   ): Promise<{ content: Uint8Array; senderIdentityKey: Uint8Array }> {
     return this.serialize(() => this.decryptNow(senderJid, sid, msg, opts))
   }
@@ -344,46 +417,58 @@ export class OmemoAccount {
    * The identity key that backs the stored session with `peer`/`rid`, or `null` when there is
    * none. Read-only: it never creates or changes a session.
    */
-  async sessionPeerKey(peer: string, rid: number): Promise<Uint8Array | null> {
-    const stored = await this.store.loadSession(peer, rid)
+  async sessionPeerKey(peer: string, rid: number, protocol?: OmemoProtocol): Promise<Uint8Array | null> {
+    const stored = await this.store.loadSession(sessionPeer(peer, protocol), rid)
     if (!stored) return null
-    return this.peerKeyFromAd(Uint8Array.from(unpackSession(stored).meta.ad))
+    return this.peerKeyFromAd(Uint8Array.from(unpackSession(stored).meta.ad), protocol)
   }
 
   /** Whether {@link processBundle} would accept this bundle: well formed, with a valid signed-prekey signature. */
-  static isUsableBundle(bundle: Bundle): boolean {
+  static isUsableBundle(bundle: Bundle, protocol?: OmemoProtocol): boolean {
     try {
-      assertUsableBundle(bundle)
+      assertUsableBundle(bundle, protocol)
       return true
     } catch {
       return false
     }
   }
 
-  /** The peer's Ed25519 identity key inside a session's `ad` (initiator || responder). */
-  private peerKeyFromAd(ad: Uint8Array): Uint8Array {
-    const first = ad.slice(0, 32)
-    return bytesEqual(first, this.id.edPub) ? ad.slice(32, 64) : first
+  private wireIdentity(protocol?: OmemoProtocol): Uint8Array {
+    return protocol === 'legacy' ? prefixKey(this.identityFingerprint()) : this.id.edPub
+  }
+
+  private peerKeyFromAd(ad: Uint8Array, protocol?: OmemoProtocol): Uint8Array {
+    const ownKey = this.wireIdentity(protocol)
+    const first = ad.slice(0, ownKey.length)
+    return bytesEqual(first, ownKey) ? ad.slice(ownKey.length) : first
   }
 
   private async decryptNow(
     senderJid: string,
     sid: number,
     msg: OmemoMessage,
-    opts?: { archive?: boolean; ownJid?: string },
+    opts?: ReceiveOptions,
   ): Promise<{ content: Uint8Array; senderIdentityKey: Uint8Array }> {
+    const protocol = opts?.protocol ?? 'omemo2'
+    const legacy = protocol === 'legacy'
+    const offset = keyOffset(protocol)
+    const ownKey = this.wireIdentity(protocol)
     const ownJid = opts?.ownJid?.toLowerCase()
     const mine = msg.keys.find(
       (k) => k.rid === this.id.deviceId && (ownJid === undefined || k.jid.toLowerCase() === ownJid),
     )
     if (!mine) throw new OmemoError('not-addressed', 'message has no key for this device')
 
-    let kex: OmemoKeyExchange | undefined
+    let kex: OmemoKeyExchange | ReturnType<typeof decodeLegacyKeyExchange> | undefined
     let authMessage: { mac: Uint8Array; message: Uint8Array }
     try {
-      kex = mine.kex ? decodeKeyExchange(mine.data) : undefined
-      authMessage = decodeAuthMessage(kex ? kex.message : mine.data)
-      decodeOmemoMessage(authMessage.message)
+      if (msg.iv && (!legacy || (msg.iv.length !== 12 && msg.iv.length !== 16))) {
+        throw new Error('unexpected IV for OMEMO protocol')
+      }
+      if (legacy && msg.payload && !msg.iv) throw new Error('missing legacy payload IV')
+      kex = mine.kex ? (legacy ? decodeLegacyKeyExchange : decodeKeyExchange)(mine.data) : undefined
+      authMessage = (legacy ? decodeLegacyAuth : decodeAuthMessage)(kex ? kex.message : mine.data)
+      decodeRatchetMessage(authMessage.message, protocol)
     } catch (e) {
       throw new OmemoError('malformed', e instanceof Error ? e.message : 'malformed OMEMO key data')
     }
@@ -392,7 +477,8 @@ export class OmemoAccount {
     // initial exchange (the initiator keeps sending kex:true until it hears back; same
     // ephemeral key) or a genuinely NEW key exchange (crossed initiation, a repair). The
     // former continues the existing ratchet; the latter builds a replacement session.
-    const stored = await this.store.loadSession(senderJid, sid)
+    const sessionKey = sessionPeer(senderJid, protocol)
+    const stored = await this.store.loadSession(sessionKey, sid)
     const existing = stored ? unpackSession(stored) : undefined
     const continuesExisting =
       existing !== undefined &&
@@ -403,7 +489,7 @@ export class OmemoAccount {
     // on both ends. When ours loses, the incoming message is still read, from a throwaway
     // responder session that is never stored.
     const lostPendingCrossing =
-      existing !== undefined && !continuesExisting && kex !== undefined && existing.meta.kexPending && compareBytes(kex.ik, this.id.edPub) < 0
+      existing !== undefined && !continuesExisting && kex !== undefined && existing.meta.kexPending && compareBytes(kex.ik, ownKey) < 0
     // A later message of a handshake this session already won against: our reply may have
     // cleared kexPending, but the losing exchange stays rejected.
     const listedRejected =
@@ -422,7 +508,7 @@ export class OmemoAccount {
       kex !== undefined &&
       elapsed >= 0 &&
       elapsed <= CROSSED_START_WINDOW_MS &&
-      compareBytes(kex.ik, this.id.edPub) < 0
+      compareBytes(kex.ik, ownKey) < 0
     const crossedAndLost = lostPendingCrossing || listedRejected || withinWindow
     const persist = !opts?.archive && !crossedAndLost
 
@@ -432,23 +518,25 @@ export class OmemoAccount {
     let senderIdentityKey: Uint8Array
     // Set when this message builds a session (first contact or replacement): drives the
     // authenticated-first side effects (OTK consumption + trust) once the content is verified.
-    let newSession: { ik: Uint8Array; pkId: number; hadOtk: boolean } | undefined
+    let newSession: { ik: Uint8Array; consumedPreKey?: number } | undefined
 
     if (existing && continuesExisting) {
       meta = existing.meta
       state = deserializeRatchet(existing.ratchet)
       state.rng = this.rng // receiving a new remote DH triggers a dhRatchet -> needs real rng
       ad = Uint8Array.from(meta.ad)
-      senderIdentityKey = this.peerKeyFromAd(ad)
+      senderIdentityKey = this.peerKeyFromAd(ad, protocol)
     } else if (kex) {
       // Authenticate BEFORE any persistent mutation: all reads below are safe pre-auth;
       // no write happens until the HMAC and the payload have both verified.
-      const spk = await this.store.loadSignedPreKey(kex.spkId)
+      const spk = await this.store.loadSignedPreKey(kex.spkId + offset)
       // We never publish any signed prekey but the ones we hold, so an unknown id is
       // unreadable input, not a desynchronised session.
       if (!spk) throw new OmemoError('malformed', 'key exchange names an unknown signed prekey')
-      const otk = await this.store.loadPreKey(kex.pkId)
+      const storePreKeyId = kex.pkId === undefined ? undefined : kex.pkId + offset
+      const otk = storePreKeyId === undefined ? null : await this.store.loadPreKey(storePreKeyId)
       const resp = x3dhResponder({
+        protocol,
         identitySeed: this.id.edSeed,
         signedPreKeyPriv: spk.priv,
         oneTimePreKeyPriv: otk?.priv,
@@ -457,10 +545,10 @@ export class OmemoAccount {
       })
       state = initRatchetResponder(resp.sharedSecret, spk.priv, spk.pub)
       state.rng = this.rng // responder's FIRST ratchetDecrypt does a dhRatchet -> needs real rng
-      ad = concatBytes(kex.ik, this.id.edPub) // initiator=them, responder=us
+      ad = concatBytes(kex.ik, ownKey) // initiator=them, responder=us
       meta = { ad: [...ad], kexPending: false, peerEk: [...kex.ek] }
       senderIdentityKey = kex.ik
-      newSession = { ik: kex.ik, pkId: kex.pkId, hadOtk: !!otk }
+      newSession = { ik: kex.ik, consumedPreKey: otk ? storePreKeyId : undefined }
     } else {
       throw new OmemoError('session-broken', `no session for ${senderJid}/${sid}`)
     }
@@ -468,7 +556,7 @@ export class OmemoAccount {
     // ratchetDecrypt performs the HMAC check. If it throws, NO writes have happened.
     let result: ReturnType<typeof ratchetDecrypt>
     try {
-      result = ratchetDecrypt(state, authMessage, ad)
+      result = ratchetDecrypt(state, authMessage, legacy ? concatBytes(senderIdentityKey, ownKey) : ad, protocol)
     } catch (e) {
       if (e instanceof OmemoError) {
         if (e.code === 'duplicate') throw new OmemoError('duplicate', e.message, senderIdentityKey)
@@ -478,7 +566,9 @@ export class OmemoAccount {
       throw new OmemoError('malformed', e instanceof Error ? e.message : 'ratchet failure')
     }
     const keyAndHmac = result.plaintext
-    if (keyAndHmac.length !== (msg.payload ? 48 : 32)) {
+    const validLength = legacy ? keyAndHmac.length === 32 || (!msg.payload && keyAndHmac.length === 16)
+      : keyAndHmac.length === (msg.payload ? 48 : 32)
+    if (!validLength) {
       throw new OmemoError('malformed', 'unexpected key material length')
     }
 
@@ -487,10 +577,11 @@ export class OmemoAccount {
     // advance the stored ratchet.
     let content: Uint8Array
     if (!msg.payload) {
-      content = new Uint8Array(0) // key-transport message (32 zero key bytes)
+      content = new Uint8Array(0)
     } else {
       try {
-        content = payloadDecrypt(keyAndHmac.slice(0, 32), msg.payload, keyAndHmac.slice(32, 48))
+        content = legacy ? decryptLegacyPayload(keyAndHmac, msg.iv!, msg.payload)
+          : payloadDecrypt(keyAndHmac.slice(0, 32), msg.payload, keyAndHmac.slice(32, 48))
       } catch (e) {
         throw new OmemoError('malformed', e instanceof Error ? e.message : 'payload authentication failed')
       }
@@ -501,7 +592,7 @@ export class OmemoAccount {
       {
         const rejected = [...(existing.meta.rejectedEks ?? []), [...kex.ek]].slice(-8)
         const kept: SessionMeta = { ...existing.meta, rejectedEks: rejected }
-        await this.store.saveSession(senderJid, sid, packSession(kept, existing.ratchet))
+        await this.store.saveSession(sessionKey, sid, packSession(kept, existing.ratchet))
       }
     }
     if (persist) {
@@ -510,14 +601,14 @@ export class OmemoAccount {
       meta.kexPending = false
       if (newSession) {
         // Authenticated: consume the one-time prekey once and replace it in the published bundle.
-        if (newSession.hadOtk) {
-          await this.store.removePreKey(newSession.pkId)
-          await this.topUpPreKeys()
-          this.bundleRev++
+        if (newSession.consumedPreKey !== undefined) {
+          await this.store.removePreKey(newSession.consumedPreKey)
+          await this.topUpPreKeys(protocol)
+          this.bundles[protocol].current++
         }
         await this.bindRemoteIdentity(senderJid, sid, newSession.ik)
       }
-      await this.store.saveSession(senderJid, sid, packSession(meta, serializeRatchet(result.state)))
+      await this.store.saveSession(sessionKey, sid, packSession(meta, serializeRatchet(result.state)))
     }
     return { content, senderIdentityKey }
   }

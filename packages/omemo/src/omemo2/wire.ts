@@ -1,4 +1,5 @@
 import { concatBytes } from '../primitives/bytes'
+import { bytesField, varintField } from '../primitives/protobuf'
 
 // Minimal hand-rolled protobuf codec for the three OMEMO 2 (XEP-0384 §4.2) wire messages.
 // Only two wire types are used by this schema: 0 = varint (uint32 ids), 2 = length-delimited (bytes).
@@ -7,31 +8,6 @@ import { concatBytes } from '../primitives/bytes'
 
 const WIRE_VARINT = 0
 const WIRE_LENGTH_DELIMITED = 2
-
-// --- encoding primitives ---
-
-function encodeVarint(n: number): Uint8Array {
-  const out: number[] = []
-  let v = n >>> 0
-  while (v > 0x7f) {
-    out.push((v & 0x7f) | 0x80)
-    v >>>= 7
-  }
-  out.push(v)
-  return Uint8Array.from(out)
-}
-
-function tag(fieldNo: number, wireType: number): Uint8Array {
-  return encodeVarint((fieldNo << 3) | wireType)
-}
-
-function varintField(fieldNo: number, value: number): Uint8Array {
-  return concatBytes(tag(fieldNo, WIRE_VARINT), encodeVarint(value))
-}
-
-function bytesField(fieldNo: number, value: Uint8Array): Uint8Array {
-  return concatBytes(tag(fieldNo, WIRE_LENGTH_DELIMITED), encodeVarint(value.length), value)
-}
 
 // --- decoding primitives ---
 
