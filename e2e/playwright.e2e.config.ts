@@ -163,7 +163,7 @@ const suiteProjects = SUITES.flatMap(suite =>
 
 // Playwright shards by test count in project order. Pair the long Members layout
 // matrix with lighter WebKit projects without changing Chromium or project IDs.
-if (excludeWebkitScrollReading) {
+if (excludeWebkitScrollReading && process.env.GITHUB_REF_NAME !== 'mr/webkit-balance-base') {
   const members = suiteProjects.findIndex(project => project.name === 'members-header-webkit')
   const drop = suiteProjects.findIndex(project => project.name === 'file-drop-conversation-webkit')
   if (members < 0 || drop < 0) throw new Error('Missing WebKit project for shard balancing')
