@@ -21,6 +21,7 @@ import { useForwardMessage } from './forwardMessageContext'
 import { ForwardedCopyCard } from './ForwardedCopyCard'
 import { RoomMessageLinkPreview } from './RoomMessageLinkPreview'
 import { MessageBody } from './MessageBody'
+import { showsLargeEmoji } from './largeEmoji'
 import { renderQuotePreview } from '@/utils/messageStyles'
 import { deriveCopyBody } from '@/utils/copyMessageBody'
 import { wordMessagePreview } from '@/utils/messagePreviewText'
@@ -919,6 +920,7 @@ export const MessageBubble = memo(function MessageBubble({
             <MessageBody
               wrapIdentity={wrapIdentity}
               body={shown.body}
+              largeEmoji={showsLargeEmoji(message)}
               isEdited={message.isEdited}
               originalBody={message.originalBody}
               isRetracted={message.isRetracted}

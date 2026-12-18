@@ -4,6 +4,7 @@ import { renderStyledMessage } from '@/utils/messageStyles'
 import { auroraSenderColor } from '@/utils/senderColor'
 import type { MentionReference } from '@fluux/sdk'
 import type { WrapIdentity } from '@/stores/wrappedCodeBlocksStore'
+import { LARGE_EMOJI_SCALE } from './largeEmoji'
 
 // Check if message is a /me action message
 function isActionMessage(body: string | undefined): boolean {
@@ -30,6 +31,7 @@ export interface MessageBodyProps {
   moderatedBy?: string
   /** Reason provided for the moderation */
   moderationReason?: string
+  largeEmoji?: boolean
   /** Whether to disable text styling (code blocks, links, etc.) */
   noStyling?: boolean
   /** Sender display name (for /me actions) */
@@ -74,6 +76,7 @@ export const MessageBody = memo(function MessageBody({
   isModerated,
   moderatedBy,
   moderationReason,
+  largeEmoji,
   noStyling,
   senderName,
   senderColor,
@@ -134,10 +137,10 @@ export const MessageBody = memo(function MessageBody({
     )
   }
 
-  // Regular message
+  const content = wrap(noStyling ? body : renderStyledMessage(body, mentions, nickname, knownNicks, isDarkMode, mentionColor, wrapIdentity))
   return (
     <div dir="auto" data-msg-text className="text-fluux-text break-words whitespace-pre-wrap leading-[1.375]">
-      {wrap(noStyling ? body : renderStyledMessage(body, mentions, nickname, knownNicks, isDarkMode, mentionColor, wrapIdentity))}
+      {largeEmoji ? <span data-msg-large-emoji style={{ fontSize: `${LARGE_EMOJI_SCALE}em` }}>{content}</span> : content}
       {isEdited && <EditedIndicator originalBody={originalBody} />}
     </div>
   )
