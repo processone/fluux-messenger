@@ -222,7 +222,14 @@ fixture root through that mechanism; an app profile alone does not establish
 native trust. Unpinned Android accounts use bundled Mozilla roots, not private roots
 installed on the device: its successful fixture needs a chain trusted by those
 bundled roots, or the successful native-verifier case remains untested. Do not
-change the verifier or bypass verification to count that case as passing. Test a pinned account separately: a private-authority leaf at a routed native endpoint must meet the supported numbered floor after exact fingerprint approval, with no WebSocket fallback.
+change the verifier or bypass verification to count that case as passing. Test a
+pinned account separately at a routed native endpoint with a private-authority
+leaf. On a build with optional entry, review the warning with an empty field and
+choose **Trust and retry**; verify that an exact administrator fingerprint also
+works, and that nonblank malformed or mismatching input does not start a retry.
+The fresh handshake must match the reviewed leaf and meet the supported numbered
+floor, with no WebSocket fallback. Repeat for an eligible replacement. On iPhone
+and Android 0.19.1, the review still requires an exact administrator fingerprint.
 
 On each qualified platform, a wrong-identity certificate and an untrusted
 certificate must fail before XMPP authentication, without a ranked report. Test
