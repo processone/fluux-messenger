@@ -40,6 +40,31 @@ it('keeps exact French keywords for neck within the result cap', async () => {
   expect(new Set(results?.map(({ id }) => id)).size).toBe(90)
 })
 
+// Approved French ordering: six birthday matches lead, without removing broader anniversaries.
+it.each(['anniversaire', '  ANNIV  '])('puts birthday emoji first for French %s and keeps all 18 matches', async query => {
+  const french = createLocalizedEmojiSearch(loadPack('fr'))
+  const ids = (await french(query))?.map(({ id }) => id) ?? []
+  expect(ids.slice(0, 6)).toEqual(['birthday', 'gift', 'balloon', 'tada', 'confetti_ball', 'partying_face'])
+  expect(ids).toHaveLength(18)
+  expect(new Set(ids.slice(6))).toEqual(new Set([
+    'gift_heart', 'revolving_hearts', 'two_hearts', 'couplekiss', 'woman-kiss-man', 'man-kiss-man',
+    'woman-kiss-woman', 'couple_with_heart', 'woman-heart-man', 'man-heart-man', 'woman-heart-woman', 'bouquet',
+  ]))
+  expect(await SearchIndex.search(query.trim().toLowerCase())).toEqual([])
+  expect((await french('anniversaire de'))?.[0]?.id).not.toBe('birthday')
+})
+
+// Locale baseline: a name prefix, a partial phrase and unsegmented text can all move cake up.
+it.each([
+  ['de', 'Geburtstag'],
+  ['pt', 'aniv'],
+  ['ar', 'عيد مي'],
+  ['zh-CN', '生日'],
+] as const)('finds birthday cake first in %s for %s', async (locale, query) => {
+  const search = createLocalizedEmojiSearch(loadPack(locale))
+  expect((await search(query))?.[0]?.id).toBe('birthday')
+})
+
 it('folds Latin accents but retains Arabic combining marks', async () => {
   const french = createLocalizedEmojiSearch(loadPack('fr'))
   expect((await french('visage stupefait'))?.[0]?.id).toBe('astonished')
