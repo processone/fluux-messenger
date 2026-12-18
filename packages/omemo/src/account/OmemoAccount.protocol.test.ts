@@ -204,3 +204,34 @@ it.each(['omemo2', 'legacy'] as const)('converges crossed %s initiations and kee
   expect(confirmed.keys[0].kex).toBe(false)
   expect(await bob.account.decrypt(ALICE, confirmed.sid, confirmed, options)).toEqual(enc('I am by the entrance.'))
 })
+
+// FLM-1199: timing alone cannot make an authenticated replacement permanently ineligible.
+it('recovers a legacy session after the original crossing window expires', async () => {
+  let time = Date.UTC(2026, 11, 18)
+  const alice = await endpoint(ALICE, new MemoryStore(), () => time)
+  const bob = await endpoint(BOB, new MemoryStore(), () => time)
+  const protocol = 'legacy'
+  const options = { protocol } as const
+  const bundle = (peer: Endpoint) => peer.account.publishableBundleAsync(protocol)
+  const [aKey, bKey] = await Promise.all([bundle(alice), bundle(bob)])
+  const [winner, restarting] = Buffer.compare(aKey.ik, bKey.ik) > 0 ? [alice, bob] : [bob, alice]
+  await connect(winner, restarting, protocol)
+  const first = await send(winner, restarting, 'I have both tickets.', protocol)
+  expect(await restarting.account.decrypt(winner.jid, first.sid, first, options)).toEqual(enc('I have both tickets.'))
+  const reply = await send(restarting, winner, 'I am waiting outside.', protocol)
+  expect(await winner.account.decrypt(restarting.jid, reply.sid, reply, options)).toEqual(enc('I am waiting outside.'))
+
+  await restarting.account.processBundle(winner.jid, winner.rid, await bundle(winner), { protocol, replace: true })
+  time += CROSSED_START_WINDOW_MS / 2
+  const restart = await send(restarting, winner, 'I am by the entrance.', protocol)
+  expect(await winner.account.decrypt(restarting.jid, restart.sid, restart, options)).toEqual(enc('I am by the entrance.'))
+  await expect(winner.account.decrypt(restarting.jid, restart.sid, restart, options)).rejects.toMatchObject({ code: 'duplicate' })
+
+  time += CROSSED_START_WINDOW_MS / 2 + 1
+  const retry = await send(restarting, winner, 'The line is moving.', protocol)
+  expect(await winner.account.decrypt(restarting.jid, retry.sid, retry, options)).toEqual(enc('The line is moving.'))
+  const welcome = await send(winner, restarting, 'I see you.', protocol)
+  expect(await restarting.account.decrypt(winner.jid, welcome.sid, welcome, options)).toEqual(enc('I see you.'))
+  const followUp = await send(restarting, winner, 'Meet by the doors.', protocol)
+  expect(await winner.account.decrypt(restarting.jid, followUp.sid, followUp, options)).toEqual(enc('Meet by the doors.'))
+})
