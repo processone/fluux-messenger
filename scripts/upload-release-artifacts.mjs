@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { checkedReleaseSource, productionClient } from './release-production.mjs'
+import { assertTaggedReleaseNotes, checkedReleaseSource, productionClient, readTaggedReleaseNotes } from './release-production.mjs'
+import { publishProductionRelease } from './rename-release-assets.js'
 import { archiveBinding, bindProducerArchives } from './release-producer-archives.mjs'
 import { assertWindowsInstallerSigning, releaseAssets, releaseProducers, workflowRepository } from './update-channel-contract.mjs'
 import { assertProtectedReleaseRef, unsignedAndroidApk, verifyAndroidCandidate } from './android-release-run.mjs'
@@ -66,32 +67,73 @@ async function publisherReader(env, enrollment, tagRulesetId) {
   return { reader, source }
 }
 
-export async function uploadReleaseArtifacts(root, env = process.env, {
+function preparedBinding(selected, env) {
+  return digest(Buffer.from(JSON.stringify([env.GITHUB_RUN_ID, env.GITHUB_RUN_ATTEMPT,
+    selected.map(({ manifest }) => manifest).sort((a,b) => a.producer.localeCompare(b.producer))])))
+}
+
+async function prepareReleaseArtifacts(root, output, env, {
   verifyAndroid = (path, context) => verifyAndroidCandidate(unsignedAndroidApk(context.ANDROID_UNSIGNED_INPUT, context), path, context),
   unzip = (args, options) => execFileSync('unzip', args, options),
   enrollment, tagRulesetId,
 } = {}) {
   const { reader, source } = await publisherReader(env, enrollment, tagRulesetId)
+  if (await reader.slimDraft()) {
+    const release = await reader.ownedRelease()
+    if (release?.draft !== true) throw new Error('Owned draft required for producer preparation')
+    assertTaggedReleaseNotes(release, readTaggedReleaseNotes(env), env.RELEASE_TAG, reader.repository)
+    await reader.assertTransitionCapacity()
+  }
   const archives = await bindProducerArchives(reader, env)
   if (env.PRODUCER_ARCHIVE_BINDING !== archiveBinding(archives)) throw new Error('Producer archive binding changed since download')
+  const selected = await selectStagedArtifacts(root, output, archives, env, source, unzip)
+  const android = selected.find(artifact => artifact.manifest.producer === 'android-arm64')
+  if (android) {
+    const [apk] = android.manifest.files
+    if (String(android.manifest.runAttempt) !== env.ANDROID_SIGN_ATTEMPT || apk.sha256 !== env.ANDROID_SIGNED_SHA256) {
+      throw new Error('Signed Android artifact binding mismatch')
+    }
+    await verifyAndroid(join(android.filesRoot, apk.name), env)
+  }
+  return preparedBinding(selected, env)
+}
+
+async function sendPreparedReleaseArtifacts(output, binding, env, {
+  enrollment, tagRulesetId, publish = publishProductionRelease,
+} = {}) {
+  const { reader, source } = await publisherReader(env, enrollment, tagRulesetId)
+  directory(output)
+  const selected = readdirSync(output).map(name => readStagedArtifact(join(output, name), env, source))
+  if (preparedBinding(selected, env) !== binding) throw new Error('Verified producer staging changed before upload')
+  const slim = await reader.slimDraft()
+  if (slim) {
+    if ((await reader.ownedRelease())?.draft === false) return false
+    await reader.beginSlimUploads()
+    for (const artifact of selected) {
+      const files = releaseAssets(artifact.manifest.producer, env.RELEASE_TAG, env.GITHUB_REPOSITORY)
+      for (const file of artifact.manifest.files) {
+        const { finalName } = files.find(item => item.name === file.name)
+        await reader.uploadOwned(finalName, readStagedBytes(artifact, file))
+      }
+    }
+    await publish(reader, env.RELEASE_TAG, env)
+    return true
+  }
+  if (!await assertReusableRelease(reader, selected)) return false
+  // Every remaining send still requires a new protected claim; preflight cannot authorize a legacy write.
+  for (const artifact of selected) {
+    const client = productionClient(artifact.manifest.producer, env, source, enrollment)
+    for (const file of artifact.manifest.files) await client.uploadOwned(file.name, readStagedBytes(artifact, file))
+  }
+  return false
+}
+
+export async function uploadReleaseArtifacts(root, env = process.env, options) {
   const output = mkdtempSync(join(env.RUNNER_TEMP || tmpdir(), 'fluux-producer-'))
   try {
-    const selected = await selectStagedArtifacts(root, output, archives, env, source, unzip)
-    const android = selected.find(artifact => artifact.manifest.producer === 'android-arm64')
-    if (android) {
-      const [apk] = android.manifest.files
-      if (String(android.manifest.runAttempt) !== env.ANDROID_SIGN_ATTEMPT || apk.sha256 !== env.ANDROID_SIGNED_SHA256) {
-        throw new Error('Signed Android artifact binding mismatch')
-      }
-      await verifyAndroid(join(android.filesRoot, apk.name), env)
-    }
-    if (!await assertReusableRelease(reader, selected)) return
-    // Every remaining send still requires a new protected claim; preflight cannot authorize a write.
-    for (const artifact of selected) {
-      const client = productionClient(artifact.manifest.producer, env, source, enrollment)
-      for (const file of artifact.manifest.files) await client.uploadOwned(file.name, readStagedBytes(artifact, file))
-    }
-  } finally { rmSync(output, { recursive: true, force: true }) }
+    const binding = await prepareReleaseArtifacts(root, output, env, options)
+    return await sendPreparedReleaseArtifacts(output, binding, env, options)
+  } finally { rmSync(output, { recursive:true, force:true }) }
 }
 
 export function readStagedBytes(artifact, file) {
@@ -176,14 +218,26 @@ async function assertReusableRelease(reader, selected) {
   return release.draft
 }
 
+export async function runUploadCommand([command, input, output], env = process.env, options = {}) {
+  const writeOutput = value => appendFileSync(env.GITHUB_OUTPUT, `${value}\n`)
+  if (command === 'inspect') {
+    const reader = productionClient('publisher', env, checkedReleaseSource(env), options.enrollment)
+    if (await reader.slimDraft() && (await reader.ownedRelease())?.draft === false) writeOutput('slim_published=true')
+  } else if (command === 'bind') {
+    const { reader } = await publisherReader(env, options.enrollment, options.tagRulesetId)
+    const archives = await bindProducerArchives(reader, env)
+    for (const archive of archives) console.log(`${archive.producer}: attempt ${archive.attempt}, job ${archive.jobId}, archive ${archive.id}`)
+    writeOutput(`archive_ids=${archives.map(({ id }) => id).join(',')}\narchive_binding=${archiveBinding(archives)}`)
+  } else if (command === 'prepare') {
+    mkdirSync(output, {mode:0o700})
+    try { writeOutput(`staging_binding=${await prepareReleaseArtifacts(input, output, env, options)}`) }
+    catch (error) { rmSync(output, {recursive:true, force:true}); throw error }
+  } else if (command === 'send') {
+    if (await sendPreparedReleaseArtifacts(input, env.PRODUCER_STAGING_BINDING, env, options)) writeOutput('published_in_upload_step=true')
+  } else throw new Error('Unknown release upload command')
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try {
-    const env = process.env
-    if (process.argv[2] === 'bind') {
-      const { reader } = await publisherReader(env)
-      const archives = await bindProducerArchives(reader, env)
-      for (const archive of archives) console.log(`${archive.producer}: attempt ${archive.attempt}, job ${archive.jobId}, archive ${archive.id}`)
-      appendFileSync(env.GITHUB_OUTPUT, `archive_ids=${archives.map(({ id }) => id).join(',')}\narchive_binding=${archiveBinding(archives)}\n`)
-    } else await uploadReleaseArtifacts(resolve(process.argv[2]), env)
-  } catch (error) { console.error(error.message); process.exitCode = 1 }
+  try { await runUploadCommand(process.argv.slice(2)) }
+  catch (error) { console.error(error.message); process.exitCode = 1 }
 }

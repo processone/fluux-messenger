@@ -400,8 +400,8 @@ for an existing eligible protected tag, dispatch **Release** from protected
 selected tag still supplies the build commit, not the dispatch branch. Beta 1
 is already published. Do not use a normal dispatch or the historical retained
 archive recovery; follow [the metadata-only continuation](#published-beta-1-metadata-only-continuation).
-For the held Stable `v0.19.1` draft, do not use a normal dispatch; use the
-[one-time retained-only recovery](#one-time-publisher-only-recovery-of-stable-0191).
+Stable `v0.19.1` is already published. Do not dispatch it again or reuse its
+[historical retained-only recovery](#one-time-publisher-only-recovery-of-stable-0191).
 
 ### 8. Verify the Release
 
@@ -544,7 +544,8 @@ change. Never remove the Windows mapping when pausing Beta.
 
 The release workflow serializes publishers. It validates the tag before creating
 a draft, then builds and verifies all existing platform outputs while the release
-remains a draft. The final job renames artifacts, verifies the updater signature
+remains a draft. The final job uploads assets under their final names for slim
+drafts and renames only legacy assets. It verifies the updater signatures
 against the configured public key for both Mac archives and both Windows
 installers, creates tag-specific metadata and checksums, and only then publishes.
 It includes `windows-x86_64-msi`, `windows-x86_64-nsis` and the legacy
@@ -995,11 +996,12 @@ the writer. They check out the release source separately as data in
 and regular-file release notes come from that selected checkout.
 
 Before publication, the writer requires every declared producer artifact, its
-receipt-owned ID and exact digest, not only the updater pairs. It reads back new
-uploads and verifies delivered bytes again against the journal before publishing.
-Checksums and the updater manifest derive from the same receipt-verified byte view;
-only updater-pair bytes remain in memory until signature verification completes.
-The final gate still checks canonical IDs and every delivered digest.
+exact asset ID and digest, not only the updater pairs. New drafts upload under
+final names and check delivered bytes against the files verified by the same
+publisher process. Existing drafts keep their per-asset receipt checks and
+legacy renames. Checksums and the updater manifest derive from the same verified
+byte view; only updater pairs remain in memory for signature verification.
+The final gate checks the complete canonical inventory and every delivered digest.
 Linux prerelease tarball and Flatpak names retain their previous download URLs.
 
 Each producer stages finalized files and a SHA-256 manifest identifying the
@@ -1021,32 +1023,67 @@ expired inputs stop it.
 Artifact manifests are provenance checks within the reviewed workflow, not an
 independent attestation of the build or signing environment.
 
-Before the first upload, the publisher reads the protected journal and checks
-that staged producer files agree with any existing upload receipts for that
-release. It reuses receipt-owned IDs only after byte readback. A publisher-only
-retry after receipted publication verifies the delivered bytes without writing.
-A reservation or claim without a completion receipt stops the writer even if
-its asset exists. Do not retry the write, delete the asset, or rebuild to work
-around that hold.
+### Slim ledger for new drafts
+
+The new creator signs the draft's journal mode. New drafts journal only creation,
+publication and any non-forced feed advance: six signed entries with no feed
+change, nine with a feed change. The publisher does not journal asset uploads,
+rename assets, or journal preparation of unreferenced feed trees and commits.
+The signed publication intent seals the final asset names, IDs, sizes and digests.
+
+The publisher starts only with an empty, receipt-owned draft in the same
+workflow run. Before sending, the job verifies the bound archives and manifests,
+checks the signed Android APK against the unsigned build, checks tagged draft
+notes, and requires room in the ledger for the publication transition. It then
+checks delivered updater signatures before publication. A later attempt is
+eligible only if GitHub records that every preceding publisher job or send step
+was skipped. Once an upload might have started, do not rerun or try to adopt a partial draft, even if its listing is
+empty or its bytes seem to match. Record the protected tag and source, release
+ID, original workflow run and attempt, last provider response and current ledger
+head. Compare the authenticated draft inventory, IDs and downloaded bytes with
+the original bound Actions artifact IDs, ZIP digests and manifests. Keep the
+draft and its evidence for a separately reviewed recovery; if ownership cannot
+be established, fix forward with a separately approved release. Do not delete the
+draft or its assets, change the tag, or publish based on a matching listing alone.
+
+### Published slim readback
+
+The publisher checks the receipt-owned live release before looking for producer
+archives. The published path downloads the complete release inventory, compares
+canonical names, IDs, lengths and SHA-256 digests with the signed publication
+seal, and verifies all updater signatures without producer ZIPs or uploads. A
+partial download cannot verify that seal.
+
+An explicit metadata-only continuation still requires the recorded parent and
+exact state and feed bytes. It verifies the prepared Git commit, tree and contents
+against that plan before claiming a ref update. A full journal leaves the plan
+pending without preparing a tree or commit.
+
+### Legacy release lineages
+
+Drafts already in the journal keep their full receipt-backed writer. Before
+uploading, it checks that staged files agree with verified upload receipts. It
+reuses receipt-owned IDs only after byte readback. A published retry verifies
+its bytes without writing. A reservation or claim without a receipt stops the
+writer even if its effect is visible; do not retry, delete or rebuild around it.
+Do not start a later release while a separately pinned recovery still needs its
+exact ledger head. Pinned old writers do not understand new slim journal entries.
+
 A rerun still executes the workflow and writer from the original run's SHA.
 Merging a publisher fix does not change an existing run. Recovery of a run
 created before the fix needs its own reviewed and separately approved path.
 
 ### One-time publisher-only recovery of Stable 0.19.1
 
-Do not rerun Release `50100589781` or `50144699462`, or dispatch the normal
-build for `v0.19.1`. The old runs cannot pick up a newer writer. The recovery
-path uses attempt 1's ten producer ZIPs and unsigned Android ZIP to finish the
-existing draft `486673056`.
-It neither creates a draft nor rebuilds, signs, deletes, or replaces an asset.
-The ordinary publisher may rename assets without changing their bytes.
+The one-time recovery completed and published Stable `v0.19.1`. Do not dispatch
+its pinned writer or rerun Release `50100589781` or `50144699462`. The recovery
+used attempt 1's ten producer ZIPs and unsigned Android ZIP to finish draft
+`486673056` without a new draft, build, signature, deletion, or replacement asset.
 
-Obtain separate release approval for **one** Release dispatch from protected
-`main` at the exact reviewed workflow commit. Set `tag: v0.19.1` and
-`recovery_writer` to that commit, leave `metadata_writer` empty, and leave
-`resume_metadata` and `replace_deleted_beta_draft` false. Before requesting
-approval, verify the live settings still enable channels, set the bridge to
-`0.19.1`, and leave the Beta-first selector unset. A nonempty `recovery_writer`
+The approved dispatch used protected `main` and the exact reviewed workflow
+commit as `recovery_writer`, with `tag: v0.19.1`, no `metadata_writer`, and both
+`resume_metadata` and `replace_deleted_beta_draft` false. It enabled channels,
+recorded the `0.19.1` bridge and left the Beta-first selector unset. A nonempty `recovery_writer`
 skips the creator and producers. The Stable publisher refuses reruns, changed
 settings, a different protected tag, or a writer that is not the protected main tip.
 
@@ -1125,7 +1162,9 @@ New releases require one `Fluux-Messenger_<full-version>_Android_arm64.apk`,
 including the suffix on Alpha, Beta and RC tags. The publisher independently
 verifies the APK certificate, alignment, package and payload against the exact
 unsigned build before sending any assets. After upload, it reads back both that
-APK and `SHA512SUMS` using the journal-owned IDs and verified digests. The sums
+APK and `SHA512SUMS` against the same publisher's verified bytes. A published slim
+release uses the signed inventory seal for readback; legacy releases use asset
+receipt IDs and digests. The sums
 must contain exactly one line for the APK, with its SHA-512 hash, two spaces and
 the canonical filename. No unsigned APK, APK signature sidecar or signing
 artifact belongs in the release downloads. There is no Android updater feed or
@@ -1142,15 +1181,17 @@ installation, not production signing, an upgrade, or physical sideload if an
 emulator was used. Never upload the disposable-signed APK.
 
 For the separately approved production release, record these checks against
-one release and its journal-owned assets before marking Android readback complete:
+one receipt-owned release and its verified assets before marking Android readback complete:
 
 1. Resolve the protected `refs/tags/v0.19.1-beta.2` to the approved candidate
    commit. Confirm that the journal-owned release is a published prerelease
    (`draft: false`, `prerelease: true`) with that `tag_name` and that the
    publisher's producer binding names the same tag and commit.
 2. Download `Fluux-Messenger_0.19.1-beta.2_Android_arm64.apk` and `SHA512SUMS`
-   by their journal-owned asset IDs. Require exactly one APK, with that name.
-   Match each download's SHA-256 to its verified upload receipt. Inspect the
+   by their verified asset IDs. Require exactly one APK, with that name.
+   For a slim release, verify the seal with the [complete published readback](#published-slim-readback),
+   not these two downloads alone. For a legacy release, match each download's
+   SHA-256 to its upload receipt. Inspect the
    downloaded APK with `aapt2 dump badging`: require package
    `net.processone.fluux`, `versionName` `0.19.1-beta.2`, `versionCode`
    `1900134`, `arm64-v8a` only, and no `application-debuggable`.
@@ -1217,9 +1258,10 @@ not follow redirects and is limited to the reviewed origin. For each run:
    reuses the successful unsigned build rather than holding a runner open.
    Remove the private handoff copy under the store's retention procedure.
 
-If a known-safe step failed, reuse the same draft ID, tag and source. Rerun the
-failed job with its eligible, retained artifacts while they still exist. A
-receipted APK is read back and reused without a second upload. If newly staged
+If a known-safe step failed before uploads, reuse the same draft ID, tag and
+source. Rerun the failed job with eligible retained artifacts. A slim draft must
+meet the [no-earlier-upload checks](#slim-ledger-for-new-drafts). For a legacy
+draft, a receipted APK is read back and reused without another upload. If newly staged
 bytes differ from the APK the draft already owns, stop; use the retained verified
 inputs instead of assuming rebuilt packages are reproducible. A fresh dispatch
 cannot borrow a prior run's APK outside the approved
@@ -1262,7 +1304,7 @@ The full signer fingerprint is pinned; REST’s `verified` flag alone is insuffi
 Missing tooling or changed identity, signature or object data holds the write.
 
 The writer validates the protected append-only history and conditionally appends
-using the expected head. Each operation reserves capacity for three records:
+using the expected head. Each journaled transition or legacy write reserves capacity for three records:
 a reservation, a claim, and its completion receipt. Only verified claim readback
 issues an in-process, exact-request, single-use transmission grant. The sender
 and journal share the same credential binding. A successful response must supply
@@ -1270,8 +1312,10 @@ an identity-checked result and provider request ID before completion is recorded
 
 An unknown reservation, claim, transmission or completion stops that invocation.
 A visible incomplete reservation or claim holds later operations, including in
-new processes. Do not replay an unknown write, delete a claim, recreate the root,
-or infer ownership from matching names, bytes, object IDs, listings or a 404.
+new processes. A slim upload has no claim; the workflow holds subsequent upload
+attempts unless the earlier send step was proven skipped. The hold names the
+canonical asset, draft, run, attempt and any available HTTP status and request
+ID. Do not replay an unknown write, delete a claim, recreate the root, or infer ownership from matching names, bytes, object IDs, listings or a 404.
 Recovery requires reconciliation and separately reviewed authority, not a retry.
 The first `v0.19.1-beta.1` reservation is a reviewed historical exception: the
 failed run committed it before acquiring a send claim. Its exact row must remain
@@ -1302,9 +1346,11 @@ its claim, exact provider identity and run history; do not adopt a matching
 release, replay the send, or try a second replacement. A missing receipted
 replacement also remains held.
 
-An acknowledged immutable asset or Git object can be reused only through its
-completion receipt and readback. Asset-name conflicts stop without deletion.
-Published releases cannot receive replacement assets.
+On legacy releases, acknowledged assets and Git objects can be reused only
+through verified completion receipts and readback. On new slim releases, the
+publication receipt binds the entire inventory, not individual upload effects.
+Asset-name conflicts stop without deletion. Published releases cannot receive
+replacement assets.
 
 Publication records a metadata disposition in its journal intent. Ordinary
 published reruns perform no writes, even if activation or bridge variables have

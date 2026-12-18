@@ -263,8 +263,9 @@ test('release upload configuration remains draft-only and the actual final condi
   ])
   const androidJobs = ['build-android', 'sign-android']
   const conditionWithNeeds = expression => {
-    const evaluate = new Function('needs', 'github', 'inputs', 'env', `return (${expression.replaceAll('always()', 'true').replace(/needs\.([a-z-]+)/g, (_,job) => `needs['${job}']`)})`)
-    return (needs, github = {event_name:'push'}, inputs = {recovery_writer:''}, env = {RETAINED_STABLE_WRITER:''}) => evaluate(needs, github, inputs, env)
+    const evaluate = new Function('needs', 'github', 'inputs', 'env', 'steps', `return (${expression.replaceAll('always()', 'true').replace(/needs\.([a-z-]+)/g, (_,job) => `needs['${job}']`)})`)
+    return (needs, github = {event_name:'push'}, inputs = {recovery_writer:''}, env = {RETAINED_STABLE_WRITER:''},
+      steps = {inspect_release:{outputs:{}},upload_producers:{outputs:{}}}) => evaluate(needs, github, inputs, env, steps)
   }
   const createNeeds = (alreadyPublished, androidRequired) => ({'create-release':{outputs:{already_published:alreadyPublished,android_required:androidRequired}}})
   for (const [name,job] of [...producers, ['sign-android', signerJob]]) {
@@ -276,9 +277,11 @@ test('release upload configuration remains draft-only and the actual final condi
   const writeTokenCommands = {
     'create-release': ['node scripts/create-release-draft.mjs'],
     'rename-assets': [
+      'node scripts/upload-release-artifacts.mjs inspect',
       'node scripts/android-release-run.mjs tag "$RELEASE_COMMIT"\nnode scripts/android-release-run.mjs unsigned-binding\nprintf \'ANDROID_UNSIGNED_INPUT=%s/fluux-unsigned\\n\' "$RUNNER_TEMP" >> "$GITHUB_ENV"',
       'node scripts/upload-release-artifacts.mjs bind',
-      'node scripts/upload-release-artifacts.mjs "$RUNNER_TEMP/fluux-producer-inputs"',
+      'node scripts/upload-release-artifacts.mjs prepare "$RUNNER_TEMP/fluux-producer-inputs" "$RUNNER_TEMP/fluux-producer-staging"',
+      'node scripts/upload-release-artifacts.mjs send "$RUNNER_TEMP/fluux-producer-staging"',
       'node scripts/android-release-run.mjs metadata-ref',
       'node scripts/rename-release-assets.js "$RELEASE_TAG"',
       'node scripts/recover-retained-stable.mjs bind',
@@ -317,23 +320,32 @@ test('release upload configuration remains draft-only and the actual final condi
   // FLM-1807: the download must consume the read-only binder's IDs, and both steps must remain draft-only.
   const bind = final.steps.find(step => step.id === 'bind_producers')
   const download = final.steps.find(step => step.name === 'Read only the bound producer artifacts')
-  const upload = final.steps.find(step => step.name === 'Upload the verified producer set sequentially')
+  const upload = final.steps.find(step => step.id === 'upload_producers')
+  const prepare = final.steps.find(step => step.id === 'prepare_producers')
+  const inspect = final.steps.find(step => step.id === 'inspect_release')
   const outputs = {archive_ids:'17139906197', archive_binding:JSON.stringify([
     ['windows',1,154472852233,17139906197,'sha256:93f8607fe72da9867b80063b0ad064c02f8e5423a81ca77ce16b84a738bbe75c',19567843],
   ])}
+  const staging = 'e8b44b8bc53aa02be86ec00aad4118b4882646acaff8a034d1e00f662c29cb19a'
   const evaluate = expression => new Function('steps', 'github', `return (${expression.slice(4, -3)})`)(
-    {[bind.id]:{outputs}}, {run_id:'50100589781'})
+    {[bind.id]:{outputs},[prepare.id]:{outputs:{staging_binding:staging}}}, {run_id:'50100589781'})
   assert.equal(evaluate(download.with['artifact-ids']), outputs.archive_ids)
   assert.equal(evaluate(download.with['run-id']), '50100589781')
-  assert.equal(evaluate(upload.env.PRODUCER_ARCHIVE_BINDING), outputs.archive_binding)
+  assert.equal(evaluate(prepare.env.PRODUCER_ARCHIVE_BINDING), outputs.archive_binding)
+  assert.equal(evaluate(upload.env.PRODUCER_STAGING_BINDING), staging)
   assert.equal(download.with['skip-decompress'], true)
   assert.equal(download.with['digest-mismatch'], 'error')
   assert.equal(download.with.pattern, undefined)
-  assert.ok(final.steps.indexOf(bind) < final.steps.indexOf(download) && final.steps.indexOf(download) < final.steps.indexOf(upload))
-  for (const step of [bind, download, upload]) {
+  const order = [inspect, bind, download, prepare, upload].map(step => final.steps.indexOf(step))
+  assert.deepEqual(order, [...new Set(order)].sort((a,b) => a - b))
+  const published = {inspect_release:{outputs:{slim_published:'true'}},upload_producers:{outputs:{}}}
+  for (const step of [bind, download, prepare, upload]) {
     assert.equal(conditionWithNeeds(step.if)(createNeeds('true','true')), false, step.name)
     assert.equal(conditionWithNeeds(step.if)(createNeeds('false','true')), true, step.name)
+    assert.equal(conditionWithNeeds(step.if)(createNeeds('false','true'), undefined, undefined, undefined, published), false, step.name)
   }
+  const finalRead = final.steps.find(step => step.run === 'node scripts/rename-release-assets.js "$RELEASE_TAG"')
+  assert.equal(conditionWithNeeds(finalRead.if)(createNeeds('false','true'), undefined, undefined, undefined, published), true)
   const continuation = final.steps.find(step => step.run === 'node scripts/android-release-run.mjs metadata-ref')
   const continuationSelected = conditionWithNeeds(continuation.if)
   assert.equal(continuationSelected({}, undefined, undefined, {RETAINED_STABLE_WRITER:'', DESKTOP_UPDATE_METADATA_CONTINUATION:'true'}), true)

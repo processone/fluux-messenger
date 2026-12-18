@@ -7,7 +7,7 @@ import { allowsUnsignedWindowsInstallers, releaseIdentity, requiresAndroidReleas
 import { assertAndroidReleaseRef, assertProtectedReleaseRef } from './android-release-run.mjs'
 import { DELETED_BETA_DRAFT } from './release-write-transport.mjs'
 
-export async function createReleaseDraft(client, tag, notes, { resumeMetadata = false, replaceDeletedDraft = false, beforeDraft } = {}) {
+export async function createReleaseDraft(client, tag, notes, { resumeMetadata = false, replaceDeletedDraft = false, slim = false, beforeDraft } = {}) {
   if (replaceDeletedDraft && (resumeMetadata || client.repository !== DELETED_BETA_DRAFT.repository
       || tag !== DELETED_BETA_DRAFT.tag || client.scope?.source !== DELETED_BETA_DRAFT.source)) {
     throw new Error('Deleted draft replacement is not available for this release or mode')
@@ -24,7 +24,7 @@ export async function createReleaseDraft(client, tag, notes, { resumeMetadata = 
   } else if (!release) {
     // Discovery can block an unsafe second creator; it can never supply ownership.
     if (await findRelease(client, tag)) throw new Error('Existing release has no journal ownership')
-    release = await client('/releases', 'POST', payload)
+    release = slim ? await client.createSlimDraft(payload) : await client('/releases', 'POST', payload)
   } else {
     assertTaggedReleaseNotes(release, notes, tag, client.repository)
     if (release.name !== payload.name || release.prerelease !== payload.prerelease) throw new Error('Owned release content changed')
@@ -42,6 +42,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     let mode = ''
     const result = await createReleaseDraft(client, env.RELEASE_TAG, notes, {
       resumeMetadata: env.DESKTOP_UPDATE_METADATA_CONTINUATION === 'true',
+      // The first Beta has a pinned historical creator digest and replacement path.
+      slim: !(client.repository === DELETED_BETA_DRAFT.repository && env.RELEASE_TAG === DELETED_BETA_DRAFT.tag),
       replaceDeletedDraft: env.REPLACE_DELETED_BETA_DRAFT === 'true',
       async beforeDraft() {
         if (!androidRequired) return assertProtectedReleaseRef(client, env, source)
