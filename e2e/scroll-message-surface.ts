@@ -2,6 +2,9 @@ import { test, expect } from '@playwright/test'
 import type { DemoClient } from '@fluux/sdk/demo'
 import type { useSettingsStore } from '../apps/fluux/src/stores/settingsStore'
 import { bootDemo } from './harness/demoBoot'
+import { activateChat } from './harness/scrollHarness'
+
+const CONVERSATION_ID = 'emma@fluux.chat'
 
 // jsdom has no layout, so it cannot tell whether a link preview card stays inside its message row.
 for (const width of [1280, 390]) {
@@ -10,7 +13,7 @@ for (const width of [1280, 390]) {
       test(`grouped preview surface at ${width}px, ${mode}, ${fontSize}% text`, async ({ page }) => {
         await page.setViewportSize({ width, height: 900 })
         await bootDemo(page, '/demo.html?tutorial=false&virt=1')
-        await page.evaluate(({ mode, fontSize }) => {
+        await page.evaluate(({ mode, fontSize, conversationId }) => {
           const demo = window as unknown as Window & {
             __demoClient: DemoClient
             __settingsStore: typeof useSettingsStore
@@ -18,7 +21,6 @@ for (const width of [1280, 390]) {
           demo.__demoClient.stopAnimation()
           demo.__settingsStore.getState().setThemeMode(mode)
           demo.__settingsStore.getState().setFontSize(fontSize)
-          const conversationId = 'emma@fluux.chat'
           const preview = {
             url: 'https://gultsch.de/posts/breaking-up-with-google-play/',
             siteName: 'Daniel Gultsch',
@@ -46,8 +48,11 @@ for (const width of [1280, 390]) {
               isLiveArrival: true,
             })
           })
-          location.hash = '#/messages/emma%40fluux.chat'
-        }, { mode, fontSize })
+        }, { mode, fontSize, conversationId: CONVERSATION_ID })
+
+        // The unread entry can leave the newest preview outside the virtual range.
+        await activateChat(page, CONVERSATION_ID)
+        await page.keyboard.press('End')
 
         const chrome = (index: number) => page.locator(`[data-message-id="surface-${index}"] [data-msg-chrome]`)
         await expect(chrome(5)).toBeAttached()

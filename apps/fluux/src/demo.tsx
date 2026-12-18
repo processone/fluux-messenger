@@ -31,7 +31,7 @@ import { useArrivalJumpStore } from './stores/arrivalJumpStore'
 import { useEncryptionSettingsStore } from './stores/encryptionSettingsStore'
 import { setOpenPGPTrustView, type OpenPGPTrustView } from './e2ee/openpgpTrustView'
 import { setSessionPassphrase, clearSessionPassphrase } from '@fluux/openpgp-plugin'
-import { RenderLoopBoundary, RenderLoopWarningBanner } from './components/RenderLoopBoundary'
+import { RenderLoopBoundary, RenderLoopWarningLayout } from './components/RenderLoopBoundary'
 import { StorageOutdatedBanner } from './components/StorageOutdatedBanner'
 import { WindowControls } from './components/WindowControls'
 import { ROUTER_USE_TRANSITIONS } from './config/routerTransitions'
@@ -356,10 +356,12 @@ const AnomalyInstaller = __FLUUX_ANOMALY__
 const application = (
   <ThemeProvider>
     <DemoTutorialProvider enabled={tutorialEnabled} client={demoClient} animation={demoAnimation}>
-      <HashRouter useTransitions={ROUTER_USE_TRANSITIONS}>
-        <App />
-        {params.get('share') === '1' && <ShareInbox api={demoShareInbox} />}
-      </HashRouter>
+      <RenderLoopWarningLayout>
+        <HashRouter useTransitions={ROUTER_USE_TRANSITIONS}>
+          <App />
+          {params.get('share') === '1' && <ShareInbox api={demoShareInbox} />}
+        </HashRouter>
+      </RenderLoopWarningLayout>
       <StorageOutdatedBanner />
     </DemoTutorialProvider>
   </ThemeProvider>
@@ -379,7 +381,6 @@ const renderDemo = () => ReactDOM.createRoot(document.getElementById('root')!).r
           </React.Suspense>
         ) : application}
       </XMPPProvider>
-      {import.meta.env.DEV && <RenderLoopWarningBanner />}
     </RenderLoopBoundary>
     {/* Mounted as in main.tsx so the frameless-window layout can be exercised
         here by stating the chrome (setCustomWindowChromeForTesting). */}

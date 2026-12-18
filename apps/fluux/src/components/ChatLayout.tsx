@@ -1299,7 +1299,7 @@ function ChatLayoutContent() {
           <div
             data-testid="slide-over-backdrop"
             aria-hidden="true"
-            className="fixed inset-0 z-30 bg-black/40"
+            className="fixed inset-x-0 top-0 app-drawer-bottom z-30 bg-black/40"
             onClick={() => setSlideListOpen(false)}
           />
         )}
