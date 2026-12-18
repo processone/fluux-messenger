@@ -6,6 +6,11 @@ const options = { protocol }
 const ownJid = 'alice@localhost'
 const peerJid = 'bob@localhost'
 const store = new MemoryStore()
+if (process.argv[2]) {
+  const { seed, pub } = JSON.parse(process.argv[2])
+  const deviceId = (crypto.getRandomValues(new Uint32Array(1))[0] & 0x7fffffff) || 1
+  await store.saveIdentity({ edSeed: Buffer.from(seed, 'hex'), edPub: Buffer.from(pub, 'hex'), deviceId })
+}
 const account = await OmemoAccount.create(store, (n) => crypto.getRandomValues(new Uint8Array(n)))
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity })
 const bundleBytes = (bundle, convert) => ({

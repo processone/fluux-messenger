@@ -49,6 +49,11 @@ interface SessionMeta {
   peerEk?: number[] // ephemeral pub of the key exchange that created this session, responder side
   rejectedEks?: number[][] // ephemeral pubs of crossed initiations this session won against
   confirmedAt?: number // ms clock reading when the peer's first reply cleared kexPending, initiator side only
+  provisional?: {
+    meta: Omit<SessionMeta, 'provisional'>
+    ratchet: number[]
+    preferPrimary?: boolean
+  }
 }
 
 /**
@@ -415,33 +420,36 @@ export class OmemoAccount {
           const stored = await this.store.loadSession(sessionKey, rid)
           if (!stored) throw new Error(`no session for ${jid}/${rid}; call processBundle first`)
           const { meta, ratchet } = unpackSession(stored)
-          // Authorize against the identity that actually backs THIS session, read inside the
-          // serialized operation, so a session replaced or re-bound since the caller checked
-          // trust is never wrapped for. A refused device is skipped without advancing its ratchet.
-          const wireIdentities = Uint8Array.from(meta.ad)
+          // A legacy peer may have adopted our initiating session instead of keeping its own.
+          const outbound = meta.provisional && !meta.provisional.preferPrimary ? meta.provisional : undefined
+          const sending = outbound?.meta ?? meta
+          // Authorize the identity bound to the exact session that will wrap the payload key.
+          const wireIdentities = Uint8Array.from(sending.ad)
           const peerKey = this.peerKeyFromAd(wireIdentities, protocol)
           if (opts?.authorize && !(await opts.authorize(jid, rid, peerKey))) continue
-          const state = deserializeRatchet(ratchet)
-          state.rng = this.rng // re-inject real rng before any ratchet step (fail-loud stub otherwise)
+          const state = deserializeRatchet(outbound ? Uint8Array.from(outbound.ratchet) : ratchet)
+          state.rng = this.rng
           // Legacy authenticates the sender first on each message; OMEMO 2 keeps initiator first.
           const ad = legacy ? concatBytes(this.wireIdentity(protocol), peerKey) : wireIdentities
           const step = ratchetEncrypt(state, keyAndHmac, ad, protocol)
           const authBytes = (legacy ? encodeLegacyAuth : encodeAuthMessage)(step.authMessage)
 
           let data: Uint8Array
-          if (meta.kexPending) {
+          if (sending.kexPending) {
             data = (legacy ? encodeLegacyKeyExchange : encodeKeyExchange)({
-              pkId: meta.pkId!,
-              spkId: meta.spkId!,
+              pkId: sending.pkId!,
+              spkId: sending.spkId!,
               ik: this.wireIdentity(protocol),
-              ek: Uint8Array.from(meta.ek!),
+              ek: Uint8Array.from(sending.ek!),
               message: authBytes,
             })
           } else {
             data = authBytes
           }
-          keys.push({ jid, rid, kex: meta.kexPending, data })
-          await this.store.saveSession(sessionKey, rid, packSession(meta, serializeRatchet(step.state)))
+          keys.push({ jid, rid, kex: sending.kexPending, data })
+          const next = serializeRatchet(step.state)
+          if (outbound) meta.provisional = { ...outbound, ratchet: [...next] }
+          await this.store.saveSession(sessionKey, rid, packSession(meta, outbound ? ratchet : next))
         }
       }
       return { sid: this.id.deviceId, keys, ...(payload ? { payload } : {}), ...(iv ? { iv } : {}) }
@@ -686,38 +694,37 @@ export class OmemoAccount {
       throw new OmemoError('session-broken', `no session for ${senderJid}/${sid}`)
     }
 
-    // ratchetDecrypt performs the HMAC check. If it throws, NO writes have happened.
-    let result: ReturnType<typeof ratchetDecrypt>
+    let opened: ReturnType<OmemoAccount['authenticate']>
+    const provisional = legacy && continuesExisting ? meta.provisional : undefined
     try {
-      result = ratchetDecrypt(state, authMessage, legacy ? concatBytes(senderIdentityKey, ownKey) : ad, protocol)
-    } catch (e) {
-      if (e instanceof OmemoError) {
-        if (e.code === 'duplicate') throw new OmemoError('duplicate', e.message, senderIdentityKey)
-        throw e
+      opened = this.authenticate(state, authMessage, msg, legacy ? concatBytes(senderIdentityKey, ownKey) : ad, senderIdentityKey, protocol)
+      if (provisional && kex) {
+        // A continuing exchange lets two peers using the same arbitration answer on the primary.
+        meta.provisional = { ...provisional, preferPrimary: true }
+      } else if (provisional && state.dhRemote && opened.state.dhRemote &&
+        !bytesEqual(state.dhRemote, opened.state.dhRemote)) {
+        // A new authenticated DH turn on the primary depends on our reply. An older
+        // in-flight message from the same chain cannot confirm that the peer picked it.
+        meta.provisional = undefined
       }
-      // Counter gaps and header oddities are read before the MAC, so anyone can produce them.
-      throw new OmemoError('malformed', e instanceof Error ? e.message : 'ratchet failure')
-    }
-    const keyAndHmac = result.plaintext
-    const validLength = legacy ? keyAndHmac.length === 32 || (!msg.payload && keyAndHmac.length === 16)
-      : keyAndHmac.length === (msg.payload ? 48 : 32)
-    if (!validLength) {
-      throw new OmemoError('malformed', 'unexpected key material length')
+    } catch (primaryError) {
+      if (kex || !provisional) throw primaryError
+      const alternate = deserializeRatchet(Uint8Array.from(provisional.ratchet))
+      alternate.rng = this.rng
+      try {
+        opened = this.authenticate(alternate, authMessage, msg, concatBytes(senderIdentityKey, ownKey), senderIdentityKey, protocol)
+        meta = { ...provisional.meta }
+      } catch {
+        throw primaryError
+      }
     }
 
-    // The payload must verify BEFORE anything is committed: a message with a valid ratchet
-    // MAC but a bad payload tag must not consume a one-time prekey, bind an identity or
-    // advance the stored ratchet.
-    let content: Uint8Array = new Uint8Array(0)
-    try {
-      if (legacy && keyAndHmac.length === 32) {
-        // A missing payload can be a tagged empty message, but not a stripped chat message.
-        content = decryptLegacyPayload(keyAndHmac, msg.iv!, msg.payload ?? content)
-      } else if (msg.payload) {
-        content = payloadDecrypt(keyAndHmac.slice(0, 32), msg.payload, keyAndHmac.slice(32, 48))
-      }
-    } catch (e) {
-      throw new OmemoError('malformed', e instanceof Error ? e.message : 'payload authentication failed')
+    if (legacy && persist && newSession && existing?.meta.kexPending &&
+      sameIdentity(this.peerKeyFromAd(Uint8Array.from(existing.meta.ad), protocol), senderIdentityKey)) {
+      // In a crossing, retain just our unconfirmed outbound ratchet; the partner may have
+      // selected it. Never retain a different identity or a nested candidate.
+      const { provisional: _discarded, ...initiation } = existing.meta
+      meta.provisional = { meta: initiation, ratchet: [...existing.ratchet] }
     }
 
     if (lostPendingCrossing && !opts?.archive && existing && kex) {
@@ -742,9 +749,55 @@ export class OmemoAccount {
         }
         await this.bindRemoteIdentity(senderJid, sid, newSession.ik, protocol)
       }
-      await this.store.saveSession(sessionKey, sid, packSession(meta, serializeRatchet(result.state)), senderIdentityKey)
+      await this.store.saveSession(sessionKey, sid, packSession(meta, serializeRatchet(opened.state)), senderIdentityKey)
     }
-    return { content, senderIdentityKey }
+    return { content: opened.content, senderIdentityKey }
+  }
+
+  private authenticate(
+    state: RatchetState,
+    authMessage: { mac: Uint8Array; message: Uint8Array },
+    msg: OmemoMessage,
+    ad: Uint8Array,
+    senderIdentityKey: Uint8Array,
+    protocol: OmemoProtocol,
+  ): { state: RatchetState; content: Uint8Array } {
+    // ratchetDecrypt performs the HMAC check. If it throws, NO writes have happened.
+    let result: ReturnType<typeof ratchetDecrypt>
+    try {
+      result = ratchetDecrypt(state, authMessage, ad, protocol)
+    } catch (e) {
+      if (e instanceof OmemoError) {
+        if (e.code === 'duplicate') throw new OmemoError('duplicate', e.message, senderIdentityKey)
+        throw e
+      }
+      // Counter gaps and header oddities are read before the MAC, so anyone can produce them.
+      throw new OmemoError('malformed', e instanceof Error ? e.message : 'ratchet failure')
+    }
+    const legacy = protocol === 'legacy'
+    const keyAndHmac = result.plaintext
+    const validLength = legacy ? keyAndHmac.length === 32 || (!msg.payload && keyAndHmac.length === 16)
+      : keyAndHmac.length === (msg.payload ? 48 : 32)
+    if (!validLength) {
+      throw new OmemoError('malformed', 'unexpected key material length')
+    }
+
+    // The payload must verify BEFORE anything is committed: a message with a valid ratchet
+    // MAC but a bad payload tag must not consume a one-time prekey, bind an identity or
+    // advance the stored ratchet.
+    let content: Uint8Array = new Uint8Array(0)
+    try {
+      if (legacy && keyAndHmac.length === 32) {
+        // A missing payload can be a tagged empty message, but not a stripped chat message.
+        content = decryptLegacyPayload(keyAndHmac, msg.iv!, msg.payload ?? content)
+      } else if (msg.payload) {
+        content = payloadDecrypt(keyAndHmac.slice(0, 32), msg.payload, keyAndHmac.slice(32, 48))
+      }
+    } catch (e) {
+      throw new OmemoError('malformed', e instanceof Error ? e.message : 'payload authentication failed')
+    }
+
+    return { state: result.state, content }
   }
 }
 

@@ -44,8 +44,10 @@ for (const { protocol, aFirst, bFirst } of crossed) {
   const reply = await alice.encrypt(toBob, enc('See you outside the station.'), { protocol, authorize })
   assert.equal(dec(await bob.decrypt(aliceJid, reply.sid, reply, options)), 'See you outside the station.')
   const back = await bob.encrypt(toAlice, enc('See you there.'), options)
-  assert(!back.keys[0].kex)
   assert.equal(dec(await alice.decrypt(bobJid, back.sid, back, options)), 'See you there.')
+  const followup = await alice.encrypt(toBob, enc('I am by the entrance.'), { protocol, authorize })
+  assert(!followup.keys[0].kex)
+  assert.equal(dec(await bob.decrypt(aliceJid, followup.sid, followup, options)), 'I am by the entrance.')
   console.log(`${protocol}: authenticated both crossed starts; the same session carries replies both ways`)
 }
 
