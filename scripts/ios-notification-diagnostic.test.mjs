@@ -1,3 +1,4 @@
+import { swiftModuleCache } from './native-tests/NotificationSwiftModules.mjs'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -9,7 +10,7 @@ test('widget current observations stay closed, bounded and separate from history
   const scratch = mkdtempSync(join(tmpdir(), 'fluux-widget-diagnostic-'))
   try {
     const binary = join(scratch, 'widget-diagnostic')
-    execFileSync('xcrun', ['swiftc', '-swift-version', '5', '-module-cache-path', join(scratch, 'cache'),
+    execFileSync('xcrun', ['swiftc', '-swift-version', '5', '-module-cache-path', swiftModuleCache(scratch),
       'apps/fluux/src-tauri/plugins/push/ios/Sources/NotificationPreviews/PreviewTrace.swift',
       'apps/fluux/src-tauri/plugins/push/ios/Sources/NotificationPreviews/PreviewResult.swift',
       'apps/fluux/src-tauri/plugins/push/ios/Sources/NotificationPreviews/WidgetDiagnostic.swift',
@@ -24,7 +25,7 @@ test('FLM-31 content-free local diagnostic lifecycle', { skip: process.platform 
   const scratch = mkdtempSync(join(tmpdir(), 'fluux-diagnostic-'))
   try {
     const binary = join(scratch, 'diagnostic')
-    execFileSync('xcrun', ['swiftc', '-swift-version', '5', '-module-cache-path', join(scratch, 'cache'),
+    execFileSync('xcrun', ['swiftc', '-swift-version', '5', '-module-cache-path', swiftModuleCache(scratch),
       'apps/fluux/src-tauri/plugins/push/ios/Sources/NotificationPreviews/PreviewTrace.swift',
       'apps/fluux/src-tauri/plugins/push/ios/Sources/NotificationPreviews/PreviewResult.swift',
       'scripts/native-tests/NotificationDiagnosticTests.swift', '-lsqlite3', '-o', binary], { timeout: 120000 })
@@ -37,7 +38,7 @@ test('FLM-41 diagnostic lock recovery and cross-process writers', { skip: proces
   const scratch = mkdtempSync(join(tmpdir(), 'fluux-diagnostic-contention-'))
   try {
     const binary = join(scratch, 'contention')
-    execFileSync('xcrun', ['swiftc', '-swift-version', '5', '-module-cache-path', join(scratch, 'cache'),
+    execFileSync('xcrun', ['swiftc', '-swift-version', '5', '-module-cache-path', swiftModuleCache(scratch),
       'apps/fluux/src-tauri/plugins/push/ios/Sources/NotificationPreviews/PreviewTrace.swift',
       'apps/fluux/src-tauri/plugins/push/ios/Sources/NotificationPreviews/PreviewResult.swift',
       'scripts/native-tests/NotificationDiagnosticContentionTests.swift', '-lsqlite3', '-o', binary], { timeout: 120000 })

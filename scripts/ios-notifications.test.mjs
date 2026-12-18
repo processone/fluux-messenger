@@ -1,3 +1,4 @@
+import { swiftModuleCache } from './native-tests/NotificationSwiftModules.mjs'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -12,7 +13,7 @@ function compileNotificationTests(scratch, main, ios = false, realEngine = false
     '-target', `${process.arch === 'arm64' ? 'arm64' : 'x86_64'}-apple-ios15.0-simulator`] : []
   execFileSync('xcrun', ['swiftc', '-swift-version', '5',
     ...target,
-    '-module-cache-path', join(scratch, 'cache'),
+    '-module-cache-path', swiftModuleCache(scratch, ios),
     fileURLToPath(new URL('../apps/fluux/src-tauri/mobile/ios/NotificationService.swift', import.meta.url)),
     ...['SharedNotificationStore.swift', 'SharedBadge.swift', 'NotificationPresentation.swift', 'ConversationDestination.swift', 'NotificationSoundSettings.swift'].map(name =>
       fileURLToPath(new URL(`../apps/fluux/src-tauri/plugins/push/ios/Sources/NotificationAvatars/${name}`, import.meta.url))),
@@ -46,7 +47,7 @@ test('iOS local tap fixtures match the locked notification plugin payload', { sk
     const host = readFileSync(join(plugin, 'NotificationPlugin.swift'), 'utf8')
     writeFileSync(join(scratch, 'NotificationTypes.swift'), 'import Foundation\n' + host.slice(host.indexOf('enum ScheduleEveryKind:'), host.indexOf('struct RemoveActiveNotification:')))
     const binary = join(scratch, 'tap-tests')
-    execFileSync('xcrun', ['swiftc', '-swift-version', '5', '-I', scratch, '-L', scratch, '-lTauri', '-module-cache-path', join(scratch, 'cache'),
+    execFileSync('xcrun', ['swiftc', '-swift-version', '5', '-I', scratch, '-L', scratch, '-lTauri', '-module-cache-path', swiftModuleCache(scratch),
       join(scratch, 'NotificationTypes.swift'), join(plugin, 'Notification.swift'), join(plugin, 'NotificationHandler.swift'), join(plugin, 'NotificationManager.swift'),
       fileURLToPath(new URL('./native-tests/NotificationTapPayloadTests.swift', import.meta.url)), '-o', binary], { timeout: 120000 })
     const output = execFileSync(binary, [fileURLToPath(new URL('./native-tests/NotificationTap/payloads.json', import.meta.url))], { encoding: 'utf8', timeout: 60000 })
