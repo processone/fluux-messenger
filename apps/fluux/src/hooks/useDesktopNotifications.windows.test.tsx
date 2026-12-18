@@ -1,0 +1,133 @@
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { chatStore, connectionStore, roomStore } from '@fluux/sdk/stores'
+import type { NotificationEventHandlers } from '@fluux/sdk'
+import { setPlatformForTesting } from '@/platform'
+import { dismissNotification } from '@/utils/dismissNotification'
+import { getNotificationAvatarUrl } from '@/utils/notificationAvatar'
+import { chatNotificationFixture, resetNotificationFixtures, roomNotificationFixture } from './notification.testHelpers'
+import { useDesktopNotifications } from './useDesktopNotifications'
+
+const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
+type CapturedEvents = Pick<NotificationEventHandlers, 'onConversationRead'> & {
+  onConversationMessage?: (...args: ReturnType<typeof chatNotificationFixture>) => Promise<unknown>
+  onRoomMessage?: (...args: ReturnType<typeof roomNotificationFixture>) => Promise<unknown>
+}
+let events: CapturedEvents
+let settled: (event: { kind: 'chat' | 'room'; conversationId: string }) => void
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke }))
+vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }))
+vi.mock('@fluux/sdk', async importOriginal => ({
+  ...await importOriginal<typeof import('@fluux/sdk')>(),
+  usePresence: () => ({ presenceStatus: 'online' }),
+  useConnectionStatus: () => ({ status: 'online' }),
+  subscribeSettledReads: (listener: typeof settled) => { settled = listener; return () => {} },
+}))
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
+vi.mock('./useNavigateToTarget', () => ({ useNavigateToTarget: () => ({}) }))
+vi.mock('./useNotificationEvents', () => ({ useNotificationEvents: (handlers: CapturedEvents) => { events = handlers } }))
+vi.mock('./useNotificationPermission', () => ({ useNotificationPermission: () => {}, getNotificationPermissionGranted: () => true }))
+vi.mock('@/utils/notificationAvatar', () => ({ getNotificationAvatarUrl: vi.fn() }))
+
+const peer = 'morgan@example.org'
+const room = 'design@conference.example.org'
+const accountId = 'alex@example.org'
+const postCommand = 'post_windows_message_alert'
+const clearCommand = 'dismiss_notifications'
+const operations = () => invoke.mock.calls.filter(([command]) => command === postCommand || command === clearCommand)
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(complete => { resolve = complete })
+  return { promise, resolve }
+}
+
+function deliverChat(id: string, body: string) {
+  const [conv, message] = chatNotificationFixture({ id: peer, name: 'Morgan Lee' }, { id, body })
+  return events.onConversationMessage?.(conv, message)
+}
+
+function deliverRoom() {
+  const [entity, message] = roomNotificationFixture({ jid: room, name: 'Design' }, { id: 'agenda', body: 'The review agenda is ready.' })
+  return events.onRoomMessage?.(entity, message)
+}
+
+function readChat() {
+  chatStore.getState().markReadToNewest(peer)
+  events.onConversationRead?.(peer)
+}
+
+// FLM-1906: only confirmed reads clear the matching Windows conversation toast group.
+describe('Windows message alert cleanup', () => {
+  let restorePlatform: () => void
+  beforeEach(() => {
+    resetNotificationFixtures()
+    connectionStore.setState({ jid: `${accountId}/laptop` })
+    invoke.mockReset().mockResolvedValue(false)
+    vi.mocked(getNotificationAvatarUrl).mockReset().mockResolvedValue(undefined)
+    restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'windows' })
+  })
+
+  afterEach(() => { cleanup(); restorePlatform() })
+
+  it('does not clear from navigation, but clears only the room after a settled read', async () => {
+    renderHook(() => useDesktopNotifications())
+    await act(async () => { await deliverChat('meeting', 'The meeting moved to 3 PM.'); await deliverRoom() })
+    await dismissNotification('room', room)
+    expect(operations().map(([command]) => command)).toEqual([postCommand, postCommand])
+
+    act(() => {
+      roomStore.getState().markReadToNewest(room)
+      settled({ kind: 'room', conversationId: room })
+    })
+    await waitFor(() => expect(operations().slice(2)).toEqual([[clearCommand, { navType: 'room', navTarget: room, accountId }]]))
+  })
+
+  it('orders a clear after the old native post and before a newer unread post', async () => {
+    const oldPost = deferred<boolean>()
+    invoke.mockImplementation((command, data) => command === postCommand && data.notification.target.messageId === 'draft'
+      ? oldPost.promise : Promise.resolve(false))
+    renderHook(() => useDesktopNotifications())
+    const first = deliverChat('draft', 'The draft is ready.')
+    await waitFor(() => expect(operations()).toHaveLength(1))
+    act(readChat)
+    const next = deliverChat('review', 'Please review the new version.')
+    try {
+      await act(async () => { await deliverRoom() })
+      // Independent targets can post even when Windows has not acknowledged the first chat toast.
+      expect(operations().map(([command, data]) => [command, data.notification?.target.messageId])).toEqual([
+        [postCommand, 'draft'], [postCommand, 'agenda'],
+      ])
+    } finally { oldPost.resolve(false) }
+    await act(async () => { await Promise.all([first, next]) })
+    await waitFor(() => expect(operations().slice(2)).toEqual([
+      [clearCommand, { navType: 'conversation', navTarget: peer, accountId }],
+      [postCommand, { notification: expect.objectContaining({ target: expect.objectContaining({ messageId: 'review', accountId }) }) }],
+    ]))
+  })
+
+  it('does not resurrect a message whose avatar preparation completed after reading', async () => {
+    const avatar = deferred<undefined>()
+    vi.mocked(getNotificationAvatarUrl).mockReturnValueOnce(avatar.promise)
+    renderHook(() => useDesktopNotifications())
+    const stale = deliverChat('old-agenda', 'The agenda is available.')
+    await waitFor(() => expect(getNotificationAvatarUrl).toHaveBeenCalled())
+    act(readChat)
+    avatar.resolve(undefined)
+    await act(async () => { await stale })
+    expect(operations()).toEqual([[clearCommand, { navType: 'conversation', navTarget: peer, accountId }]])
+  })
+
+  it('drops a queued clear when the account changes before native submission', async () => {
+    const oldPost = deferred<boolean>()
+    invoke.mockImplementation(command => command === postCommand ? oldPost.promise : Promise.resolve(false))
+    renderHook(() => useDesktopNotifications())
+    const first = deliverChat('lunch', 'Lunch is at noon.')
+    await waitFor(() => expect(operations()).toHaveLength(1))
+    act(() => { readChat(); connectionStore.setState({ jid: 'taylor@example.net/desktop' }) })
+    oldPost.resolve(false)
+    await act(async () => { await first })
+    expect(operations().map(([command]) => command)).toEqual([postCommand])
+  })
+})

@@ -122,6 +122,15 @@ Record a successful return from the native toast command separately from what
 Windows chooses to show in a banner or history. Repeat the foreground gate with
 an isolated installed build for native notification qualification.
 
+For Windows toast cleanup, verify the installed Start-menu sender identity, then
+send two toasts each to a direct chat and a room. Restoring while scrolled up
+must leave both groups intact. After a confirmed read, only that conversation’s
+new grouped entries should disappear. Verify the retained room alert still
+navigates to the room, a fresh unread alert is retained, and a synced read and
+read after relaunch clear the matching group. Repeat from the tray. Check an
+ungrouped entry and the live banner separately; Windows may save a notification
+without showing a banner.
+
 ## Shared application scenarios
 
 Use isolated test accounts on a controlled XMPP server, an isolated application

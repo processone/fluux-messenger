@@ -2,7 +2,6 @@ import { invoke } from '@tauri-apps/api/core'
 import { connectionStore, getBareJid } from '@fluux/sdk'
 import { osNotificationSilent } from './notificationSound'
 import { communicationAvailable } from '@/platform'
-import { withForegroundDeadline } from './windowsForeground'
 
 export interface NotificationNames {
   title: string
@@ -47,10 +46,10 @@ export function postWindowsMessageAlert(payload: NativeDesktopNotification | nul
     avatarPath: payload.avatarPath,
     silent: osNotificationSilent(),
   }
-  return withForegroundDeadline(invoke<boolean>('post_windows_message_alert', { notification }).catch(error => {
+  return invoke<boolean>('post_windows_message_alert', { notification }).catch(error => {
     console.error('[Notifications] Windows message alert failed:', error)
     return undefined
-  }))
+  })
 }
 
 /**

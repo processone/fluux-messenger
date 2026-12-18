@@ -32,6 +32,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { iosHaptic } from '@/platform/ios/haptics'
 import { platform } from '@/platform'
 import { usesWindowsForeground, withForegroundDeadline } from '@/utils/windowsForeground'
+import { queueWindowsMessageToast, type WindowsMessageToastKind } from '@/utils/windowsMessageToastQueue'
 
 /** Duration of the post-reconnect window during which offline-delivery
  *  notifications are coalesced to one per conversation. */
@@ -70,6 +71,7 @@ export function useDesktopNotifications(): void {
   const presenceStatusRef = useRef(presenceStatus)
 
   const accountGenerationRef = useRef(0)
+  const windowsReadVersionsRef = useRef(new Map<string, number>())
   const { status } = useConnectionStatus()
   const prevStatusRef = useRef(status)
   const windowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -94,6 +96,7 @@ export function useDesktopNotifications(): void {
       if (next === account) return
       clearAccount(account)
       accountGeneration.current++
+      windowsReadVersionsRef.current.clear()
       account = next
       if (windowTimerRef.current) clearTimeout(windowTimerRef.current)
       windowTimerRef.current = null
@@ -233,6 +236,7 @@ export function useDesktopNotifications(): void {
   }, [])
 
   const windowsForeground = usesWindowsForeground()
+  const readVersionKey = (kind: WindowsMessageToastKind, target: string) => `${kind}:${getBareJid(target)}`
   const resolveTarget = async (target: LocalMessageNotification): Promise<LocalMessageNotification | undefined> => {
     const message = await resolveNotificationMessage(target.message)
     if (!message || (!target.message.isRetracted && message.isRetracted)) return undefined
@@ -303,6 +307,12 @@ export function useDesktopNotifications(): void {
     const accountId = currentAccountId()
     const generation = accountGenerationRef.current
     const desktop = platform().notificationsManagedByOS
+    const windowsKind = original.kind === 'chat' ? 'conversation' : 'room'
+    const windowsAddress = original.kind === 'chat' ? original.entity.id : original.entity.jid
+    const key = windowsForeground ? readVersionKey(windowsKind, windowsAddress) : ''
+    const readVersion = windowsReadVersionsRef.current.get(key)
+    const currentWindowsArrival = () => currentAccountId() === accountId && accountGenerationRef.current === generation &&
+      windowsReadVersionsRef.current.get(key) === readVersion && !isDnd()
     let target = await resolveTarget(original)
     if (!target) return false
     if (isDnd() || currentAccountId() !== accountId || accountGenerationRef.current !== generation) return true
@@ -312,20 +322,27 @@ export function useDesktopNotifications(): void {
       const avatarUrl = permission
         ? await withForegroundDeadline(getNotificationAvatarUrl(avatar?.avatar, avatar?.avatarHash))
         : undefined
-      target = await resolveTarget(original)
-      if (!target) return false
-      if (isDnd() || currentAccountId() !== accountId || accountGenerationRef.current !== generation) return true
-      const notification = buildLocalMessageNotification(target, t, i18n?.language ?? 'en', false)
-      if (!notification) return false
-      const { title, body, navType, navTarget, messageId } = notification
-      const inFront = await postWindowsMessageAlert(getNotificationPermissionGranted() ? {
-        title, body, navType, navTarget, messageId, accountId,
-        avatarPath: avatarUrl?.startsWith('file://') ? avatarUrl.slice('file://'.length) : null,
-      } : null)
+      if (!accountId || !currentWindowsArrival()) return false
+      const submitted = queueWindowsMessageToast(accountId, windowsKind, windowsAddress, async () => {
+        const latest = await resolveTarget(original)
+        if (!latest || !currentWindowsArrival()) return null
+        const entity = latest.kind === 'chat' ? chatStore.getState().conversations.get(latest.entity.id)
+          : roomStore.getState().rooms.get(latest.entity.jid)
+        if (!entity || !isNotificationMessageUnread(latest.message, entity.readPointer)) return null
+        const notification = buildLocalMessageNotification(latest, t, i18n?.language ?? 'en', false)
+        if (!notification) return null
+        const { title, body, navType, navTarget, messageId } = notification
+        return postWindowsMessageAlert(getNotificationPermissionGranted() ? {
+          title, body, navType, navTarget, messageId, accountId,
+          avatarPath: avatarUrl?.startsWith('file://') ? avatarUrl.slice('file://'.length) : null,
+        } : null)
+      })
+      const inFront = await withForegroundDeadline(submitted)
+      if (inFront === null) return false
       if (inFront) {
         const latest = await resolveTarget(original)
         if (!latest) return false
-        if (isDnd() || currentAccountId() !== accountId || accountGenerationRef.current !== generation) return true
+        if (!currentWindowsArrival()) return true
         if (latest.kind === 'chat' ? chatStore.getState().activeConversationId === latest.entity.id : roomStore.getState().activeRoomJid === latest.entity.jid) return false
         const current = buildLocalMessageNotification(latest, t, i18n?.language ?? 'en', false)
         if (!current) return false
@@ -511,16 +528,38 @@ export function useDesktopNotifications(): void {
   // never see. Also drop any still-buffered catch-up notification so the
   // post-reconnect flush does not re-post a banner for a conversation the user
   // has since read/opened.
+  const dismissAfterRead = (kind: WindowsMessageToastKind, target: string) => {
+    if (!usesWindowsForeground()) {
+      void dismissNotification(kind, target, { read: true })
+      return
+    }
+    const accountId = currentAccountId()
+    const entity = () => kind === 'conversation' ? chatStore.getState().conversations.get(target) : roomStore.getState().rooms.get(target)
+    const read = entity()
+    if (!accountId || !read || (read.unreadCount ?? 0) !== 0) return
+    const generation = accountGenerationRef.current
+    const key = readVersionKey(kind, target)
+    const readVersion = (windowsReadVersionsRef.current.get(key) ?? 0) + 1
+    windowsReadVersionsRef.current.set(key, readVersion)
+    // Queue at the zero-unread transition, before a newer unread can post. Checking
+    // for zero again after an in-flight post would strand that older, now-read toast.
+    void queueWindowsMessageToast(accountId, kind, target, async () => {
+      if (accountGenerationRef.current !== generation || currentAccountId() !== accountId || !entity() ||
+          windowsReadVersionsRef.current.get(key) !== readVersion) return
+      await invoke('dismiss_notifications', { navType: kind, navTarget: target, accountId })
+    }).catch(() => {})
+  }
+
   const handleConversationRead = (conversationId: string) => {
     coalescerRef.current.delete(conversationId)
     hideBanner('conversation', conversationId)
-    void dismissNotification('conversation', conversationId, { read: true })
+    dismissAfterRead('conversation', conversationId)
   }
 
   const handleRoomRead = (roomJid: string) => {
     coalescerRef.current.delete(`room:${roomJid}`)
     hideBanner('room', roomJid)
-    void dismissNotification('room', roomJid, { read: true })
+    dismissAfterRead('room', roomJid)
   }
 
   // A read that settled during catch-up never crosses unread > 0 → 0: the message and a

@@ -118,7 +118,7 @@ pub fn post_windows_message_alert(
     }
     let _ = window.request_user_attention(Some(tauri::UserAttentionType::Critical));
     if let Some(notification) = notification {
-        windows::post(notification)?;
+        windows::post_message(notification)?;
     }
     Ok(false)
 }
@@ -165,6 +165,7 @@ pub fn set_notification_listener_ready(ready: bool) {
 
 #[tauri::command]
 pub async fn dismiss_notifications(
+    _app: AppHandle,
     nav_type: String,
     nav_target: String,
     account_id: Option<String>,
@@ -178,7 +179,21 @@ pub async fn dismiss_notifications(
     .await
     .map_err(|error| format!("Linux notification dismissal task failed: {error}"))?;
     #[cfg(target_os = "windows")]
-    return windows::dismiss(&nav_type, &nav_target, account_id.as_deref());
+    {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        // Use the same WinRT-initialized UI thread as the synchronous post command.
+        _app.run_on_main_thread(move || {
+            let _ = send.send(windows::dismiss(
+                &nav_type,
+                &nav_target,
+                account_id.as_deref(),
+            ));
+        })
+        .map_err(|_| "Could not schedule Windows toast dismissal".to_string())?;
+        return receive
+            .await
+            .map_err(|_| "Windows toast dismissal did not finish".to_string())?;
+    }
     #[allow(unreachable_code)]
     Ok(())
 }
