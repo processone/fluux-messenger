@@ -2081,13 +2081,18 @@ test.describe('Sliding window (load-older past the cap)', () => {
     await expect(newest).toBeInViewport()
     await scroller.hover()
 
-    const pulls: (Awaited<ReturnType<typeof readWindow>> & { restoredTop: number; visibleId: string })[] = []
+    const pulls: (Awaited<ReturnType<typeof readWindow>> & { approachTop: number; restoredTop: number; visibleId: string })[] = []
     let previousFirstAt = start.firstAt!
     for (let pull = 1; pull <= 5; pull += 1) {
-      const before = await scroller.evaluate(el => ({ top: el.scrollTop, height: el.clientHeight }))
-      expect(before.top, `pull ${pull} must start away from the top`).toBeGreaterThan(0)
+      // WebKitGTK can spend the wheel budget crossing the resident window. Only crossing the
+      // top boundary belongs to this regression; position the viewport short of it without paging.
+      await setScrollTop(page, 64)
+      await settle(page)
+      const { scrollTop: approachTop, resident: before } = await readViewport()
+      expect(approachTop, `pull ${pull} must start above zero`).toBeGreaterThan(0)
+      expect(before.firstAt, `setup moved the resident window before pull ${pull}`).toBe(previousFirstAt)
       await wheelUntil(
-        page, -Math.ceil(before.top + before.height),
+        page, -1200,
         async () => {
           const remaining = async () => {
             const { scrollTop, resident } = await readViewport()
@@ -2121,7 +2126,7 @@ test.describe('Sliding window (load-older past the cap)', () => {
       expect(await newest.count(), `the list shows the newest message again, ${where}`).toBe(0)
       expect(after.count, `the window grew past its bound, ${where}`).toBeLessThanOrEqual(100)
       expect(visibleId, `no resident history row intersects the scroller, ${where}`).not.toBeNull()
-      pulls.push({ ...after, restoredTop, visibleId: visibleId! })
+      pulls.push({ ...after, approachTop, restoredTop, visibleId: visibleId! })
       previousFirstAt = after.firstAt!
     }
     expect(pulls.some(after => after.lastIsOwn), 'no slide ended on the reader own message').toBe(true)
