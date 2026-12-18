@@ -1025,6 +1025,37 @@ it.each(['live', 'archive'] as const)('keeps only the authenticated legacy body 
   expect(stanza.getChildText('body')).toBe('decrypted body')
 })
 
+it.each(['live', 'archive'] as const)('keeps mixed-stanza reply metadata only on the modern %s route (FLM-1201 part 5)', async (source) => {
+  const modern = 'urn:xmpp:omemo:2'
+  const legacy = 'eu.siacs.conversations.axolotl'
+  const replyNs = 'urn:xmpp:reply:0'
+  const fallbackNs = 'urn:xmpp:fallback:0'
+  for (const [addressed, retainsReply] of [[modern, true], [legacy, false]] as const) {
+    const plugin = new class extends FakeE2EEPlugin {
+      override tryClaimInbound(child: XMLElementData): EncryptedPayload | null {
+        if (child.name !== 'encrypted') return null
+        return { protocolId: TEST_PROTOCOL_ID, stanzaElement: child }
+      }
+      async selectInboundEnvelope(elements: XMLElementData[]): Promise<XMLElementData> {
+        return elements.find(({ attrs }) => attrs.xmlns === addressed)!
+      }
+    }(undefined)
+    const manager = await makeManager(plugin)
+    const stanza = xml('message', { from: 'peer@example.com/laptop', type: 'chat', id: 'm2' },
+      xml('encrypted', { xmlns: modern }), xml('encrypted', { xmlns: legacy }),
+      xml('reply', { xmlns: replyNs, to: 'peer@example.com', id: 'm1' }),
+      xml('fallback', { xmlns: fallbackNs, for: replyNs }, xml('body', { start: '0', end: '5' })),
+      xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: 'm1' }),
+    ) as Element
+
+    await decryptStanzaInPlace(stanza, manager, 'peer@example.com', source)
+
+    expect(stanza.getChild('reply', replyNs)?.attrs.id).toBe(retainsReply ? 'm1' : undefined)
+    expect(stanza.getChild('fallback', fallbackNs)?.attrs.for).toBe(retainsReply ? replyNs : undefined)
+    expect(stanza.getChild('replace', 'urn:xmpp:message-correct:0')).toBeUndefined()
+  }
+})
+
 describe('decryptStanzaInPlace unsupported encryption', () => {
   function omemoStanza(): Element {
     return xml(

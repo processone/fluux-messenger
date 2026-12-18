@@ -86,21 +86,33 @@ export function OmemoDevicesSection({ onTurnOff }: { onTurnOff?: () => void } = 
     setRemoving(true)
     try {
       const pep = pepAccessFor(client)
-      const guardedPep = refuse ? { ...pep, publish: (...args: Parameters<typeof pep.publish>) => {
-        if (client.e2ee !== manager || getBareJid(client.getJid() ?? '') !== accountJid) throw new Error('Account changed')
+      const guardedPep = { ...pep, publish: (...args: Parameters<typeof pep.publish>) => {
+        if ((refuse && client.e2ee !== manager) || getBareJid(client.getJid() ?? '') !== accountJid) throw new Error('Account changed')
         return pep.publish(...args)
-      } } : pep
-      const unlisted = await removeOwnDevices(guardedPep, accountJid, protocol, [device.id]).then(() => true, () => false)
+      } }
+      const results = await Promise.allSettled(PROTOCOLS.map((version) =>
+        removeOwnDevices(guardedPep, accountJid, version, [device.id], {
+          fingerprint: device.fingerprint,
+          otherVersion: version !== protocol,
+        })))
+      const unlisted = results.every(({ status }) => status === 'fulfilled')
+      const partial = !unlisted && results.some((result) => result.status === 'fulfilled' && result.value.removed.length > 0)
+        ? results.flatMap((result, index) => {
+            if (result.status === 'fulfilled' && !result.value.removed.length) return []
+            const status = result.status === 'fulfilled' ? 'unlisted' : 'unlistFailed'
+            return [`${t(`${label}.protocol.${PROTOCOLS[index]}`)}: ${t(`${label}.${status}`)}`]
+          }).join(' ')
+        : undefined
       if (!refuse) {
-        addToast(unlisted ? 'success' : 'error', t(`${label}.${unlisted ? 'removed' : 'removeFailed'}`))
+        addToast(unlisted ? 'success' : 'error', partial ?? t(`${label}.${unlisted ? 'removed' : 'removeFailed'}`))
         return
       }
-      const refused = device.fingerprint && plugin && client.e2ee === manager
+      const refused = device.fingerprint && plugin && client.e2ee === manager && getBareJid(client.getJid() ?? '') === accountJid
         ? await (protocol === 'legacy' ? plugin.refuseOwnFingerprint(device.fingerprint, {
             deviceId: device.id, label: device.label, ...(unlisted && { inactiveSince: Date.now() }),
           }) : plugin.refuseOwnFingerprint(device.fingerprint)).then(() => true, () => false)
         : false
-      const result = t(`${label}.${unlisted ? 'unlisted' : 'unlistFailed'}`)
+      const result = partial ?? t(`${label}.${unlisted ? 'unlisted' : 'unlistFailed'}`)
       const trustResult = t(`${label}.${!device.fingerprint ? 'refusalNoFingerprint' : refused ? 'refused' : 'refusalFailed'}`)
       addToast(unlisted && (refused || !device.fingerprint) ? 'success' : 'error', `${result} ${trustResult}`)
     } finally {

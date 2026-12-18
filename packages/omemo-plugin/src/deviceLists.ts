@@ -84,25 +84,25 @@ function isElement(el: XMLElementData, inherited: Scope, local: string, ns: stri
 const elementChildren = (el: XMLElementData): XMLElementData[] =>
   el.children.filter((c): c is XMLElementData => typeof c !== 'string')
 
-/** The newest item's payload, or `null` when the node is absent or empty. */
+/** The newest item, `null` for an existing empty node, or `undefined` if the server says the node is absent. */
 async function readItem(
   pep: OwnPepAccess,
   jid: string,
   node: string,
   maxItems?: number,
-): Promise<PEPItem | null> {
+): Promise<PEPItem | null | undefined> {
   let items: PEPItem[]
   try {
     items = await pep.query(jid, node, maxItems)
   } catch (err) {
-    if (isNodeAbsent(err)) return null
+    if (isNodeAbsent(err)) return undefined
     throw err
   }
   return items[items.length - 1] ?? null
 }
 
 /** The current list item, checked to be the protocol's list element. */
-async function readCurrent(pep: OwnPepAccess, jid: string, protocol: DeviceListProtocol): Promise<PEPItem | null> {
+async function readCurrent(pep: OwnPepAccess, jid: string, protocol: DeviceListProtocol): Promise<PEPItem | null | undefined> {
   const { node, root, xmlns } = LISTS[protocol]
   const item = await readItem(pep, jid, node, 1)
   if (item && !isElement(item.payload, {}, root, xmlns)) {
@@ -225,29 +225,40 @@ export async function readOwnDeviceLists(
  * Removes `ids` from one of the account's device lists. The list is read again
  * just before the write, so a change another client made since the screen
  * loaded is kept. Nothing is published when none of the ids is in the list.
- * Throws when the list cannot be read or is malformed, leaving it as it was.
+ * When removal was confirmed in the UI, recheck the key before editing. The same ID with a different
+ * key on the other version is not the confirmed device. An unreadable key cannot prove a match.
  */
 export async function removeOwnDevices(
   pep: OwnPepAccess,
   accountJid: string,
   protocol: DeviceListProtocol,
   ids: readonly number[],
+  confirmed?: { fingerprint?: string; otherVersion: boolean },
 ): Promise<RemoveResult> {
   const wanted = new Set(ids)
   const current = await readCurrent(pep, accountJid, protocol)
-  const doomed = new Set(
-    current ? deviceEntries(current.payload, protocol).filter((e) => e.id !== null && wanted.has(e.id)).map((e) => e.el) : [],
-  )
-  const present = new Set([...doomed].map((el) => parseId(el.attrs.id)))
+  const entries = current ? deviceEntries(current.payload, protocol) : []
+  const present = new Set(entries.flatMap(({ id }) => id !== null && wanted.has(id) ? [id] : []))
+  if (confirmed && present.size) {
+    const prints = await readFingerprints(pep, accountJid, protocol, [...present])
+    for (const id of present) {
+      const currentFingerprint = prints.get(id)
+      if (confirmed.fingerprint && currentFingerprint === confirmed.fingerprint) continue
+      if (!confirmed.otherVersion && !confirmed.fingerprint && !currentFingerprint) continue
+      if (confirmed.otherVersion && confirmed.fingerprint && currentFingerprint) present.delete(id)
+      else throw new Error('Could not confirm the listed device identity')
+    }
+  }
   const missing = [...wanted].filter((id) => !present.has(id))
-  if (!current || doomed.size === 0) return { removed: [], missing }
+  if (!current || !present.size) return { removed: [], missing }
+  const doomed = new Set(entries.flatMap(({ el, id }) => id !== null && present.has(id) ? [el] : []))
   // The root keeps its attributes, so every prefix declared on it still resolves for what stays.
   const next: XMLElementData = {
     ...current.payload,
     children: current.payload.children.filter((c) => typeof c === 'string' || !doomed.has(c)),
   }
   await pep.publish(LISTS[protocol].node, { id: current.id, payload: next })
-  return { removed: [...present].filter((id): id is number => id !== null), missing }
+  return { removed: [...present], missing }
 }
 
 /**
@@ -278,5 +289,5 @@ export async function addOwnDevice(
     children: [],
   }
   await pep.publish(node, { id: current?.id ?? 'current', payload: { ...root, children: [...root.children, device] } },
-    protocol === 'legacy' && current ? undefined : options)
+    protocol === 'legacy' && current !== undefined ? undefined : options)
 }

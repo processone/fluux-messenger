@@ -128,12 +128,19 @@ export function dropOuterForwardedCopy(stanza: Element): void {
 }
 
 const LEGACY_OMEMO_NAMESPACE = 'eu.siacs.conversations.axolotl'
+const OMEMO2_NAMESPACE = 'urn:xmpp:omemo:2'
 
 /** Legacy OMEMO authenticates text, not extensions capable of changing existing messages. */
-export function dropUnauthenticatedLegacyExtensions(stanza: Element): void {
-  if (!stanza.getChild('encrypted', LEGACY_OMEMO_NAMESPACE)) return
+export function dropUnauthenticatedLegacyExtensions(stanza: Element, selectedLegacy = false): void {
+  // A deferred wrapper may expose the encrypted child without the live stanza methods.
+  const encrypted = (ns: string) => stanza.children.some((child) => typeof child !== 'string' &&
+    (child.is?.('encrypted', ns) ?? (child.name === 'encrypted' && child.attrs.xmlns === ns)))
+  if (!encrypted(LEGACY_OMEMO_NAMESPACE)) return
+  // OMEMO 2 replies still carry their quote metadata outside the ciphertext.
+  const keepReply = !selectedLegacy && encrypted(OMEMO2_NAMESPACE)
   stanza.children = stanza.children.filter((child) => typeof child === 'string' ||
-    !ALLOWED_PAYLOAD_CHILDREN.has(`${child.getName()}\0${child.getNS()}`))
+    !ALLOWED_PAYLOAD_CHILDREN.has(`${child.getName()}\0${child.getNS()}`) ||
+    (keepReply && (child.is('reply', NS_REPLY) || (child.is('fallback', NS_FALLBACK) && child.attrs.for === NS_REPLY))))
 }
 
 function isAllowedPayloadChild(child: Element): boolean {
@@ -179,8 +186,8 @@ export interface DecryptInPlaceResult {
    */
   authoredAt?: Date
   /**
-   * Serialized XML of the full original `<message>` stanza (captured before
-   * any mutation), present when:
+   * Serialized XML of the `<message>` after legacy extension filtering and
+   * before ciphertext removal, present when:
    * - a plugin claimed the stanza but decrypt failed (e.g. key locked), or
    * - decrypt succeeded but the signature could not be verified yet
    *   (deferred re-verification), or
@@ -300,12 +307,10 @@ export async function decryptStanzaInPlace(
   report('decrypt-start', 'pending')
   options?.onDecryptStart?.()
 
-  // Serialize BEFORE any mutation — the encrypted element will be stripped
-  // below regardless of success/failure. The full stanza is what gets
-  // stashed for deferred retry: the encrypted child alone would lose outer
-  // cleartext context (XEP-0461 <reply>, XEP-0428 <fallback> ranges) that
-  // the retry needs to re-run fallback stripping on the decrypted body.
-  const originalStanzaXml = stanza.toString()
+  // Keep the ciphertext and surviving outer context for deferred retry.
+  // Legacy extensions were already filtered; a mixed stanza keeps reply metadata
+  // until selection determines which envelope carries this device’s key.
+  let originalStanzaXml = stanza.toString()
   // Whatever the outcome, an outer copy is unauthenticated; the payload's own copy is added back on success.
   dropOuterForwardedCopy(stanza)
 
@@ -352,6 +357,10 @@ export async function decryptStanzaInPlace(
     const target = { kind: 'direct' as const, peer: senderPeer }
     const selected = envelopes.length > 1 && claim.plugin.selectInboundEnvelope
       ? await claim.plugin.selectInboundEnvelope(envelopes) : claim.payload.stanzaElement
+    if (envelopes.length > 1 && encryptedChildren[envelopes.indexOf(selected)]?.is?.('encrypted', LEGACY_OMEMO_NAMESPACE)) {
+      dropUnauthenticatedLegacyExtensions(stanza, true)
+      originalStanzaXml = stanza.toString()
+    }
     const result =
       source === 'archive'
         ? await manager.decryptArchive(selected, target, context)
@@ -632,7 +641,7 @@ function stashPayload(stanza: Element, payloadXml: string): void {
  */
 const EME_PROTOCOL_NAMES: Record<string, string> = {
   [LEGACY_OMEMO_NAMESPACE]: 'OMEMO',
-  'urn:xmpp:omemo:2': 'OMEMO 2',
+  [OMEMO2_NAMESPACE]: 'OMEMO 2',
   'urn:xmpp:openpgp:0': 'OpenPGP',
   'jabber:x:encrypted': 'Legacy OpenPGP',
   'urn:xmpp:otr:0': 'OTR',
@@ -643,7 +652,7 @@ const KNOWN_ENCRYPTION_NAMESPACES = new Set(Object.keys(EME_PROTOCOL_NAMES))
 const EME_NAMESPACE_PLUGIN_IDS: Record<string, string> = {
   [LEGACY_OMEMO_NAMESPACE]: 'omemo:2',
   'urn:xmpp:openpgp:0': 'openpgp',
-  'urn:xmpp:omemo:2': 'omemo:2',
+  [OMEMO2_NAMESPACE]: 'omemo:2',
 }
 
 /** Plugin id that handles an EME namespace, if any (for supported-vs-unsupported classification). */
@@ -736,7 +745,7 @@ function findEncryptionTarget(
  * `<header>` + optional `<payload>` shape. Both the legacy siacs namespace and
  * OMEMO 2 use it; OpenPGP (`<openpgp>` wrapping base64 directly) does not.
  */
-const OMEMO_NAMESPACES = new Set([LEGACY_OMEMO_NAMESPACE, 'urn:xmpp:omemo:2'])
+const OMEMO_NAMESPACES = new Set([LEGACY_OMEMO_NAMESPACE, OMEMO2_NAMESPACE])
 
 /** Does `el` have a direct child element named `name`, whatever its namespace? */
 function hasChildElement(el: Element, name: string): boolean {

@@ -4,6 +4,7 @@ import { fingerprint, OmemoAccount, type OmemoProtocol } from '@fluux/omemo'
 import { parsePayloadEnvelope, serializePayloadEnvelope } from '@fluux/sdk'
 import { xml } from '@xmpp/client'
 import { OmemoPlugin } from './OmemoPlugin'
+import { removeOwnDevices } from './deviceLists'
 import { parseEncrypted } from './encryptedElement'
 import { buildLegacyEncrypted, parseLegacyBundle, parseLegacyEncrypted } from './legacyWire'
 import { NS_LEGACY_DEVICELIST, NS_LEGACY_OMEMO, NS_OMEMO, bundlesNode, devicesNode } from './namespaces'
@@ -70,8 +71,9 @@ describe('legacy OMEMO one-to-one messaging', () => {
     expect(await restarted.ensureIdentity()).toEqual(alice.identity)
   })
 
-  it('appends to an existing legacy list without imposing creation options', async () => {
+  it.each(['populated', 'empty'])('appends to a legacy node (%s) without imposing creation options (FLM-1201 part 5)', async (state) => {
     const alice = await ready(aliceJid)
+    if (state === 'empty') await alice.ctx.xmpp.retractPEP(NS_LEGACY_DEVICELIST, 'current')
     const { ctx } = createMockPluginContext(aliceJid, alice.network)
     const publish = ctx.xmpp.publishPEP.bind(ctx.xmpp)
     ctx.xmpp.publishPEP = async (node, item, options) => {
@@ -81,7 +83,22 @@ describe('legacy OMEMO one-to-one messaging', () => {
     const sibling = new OmemoPlugin()
     await sibling.init(ctx)
     const identity = await sibling.ensureIdentity()
-    expect(await fetchDeviceList(ctx.xmpp, aliceJid, 'legacy')).toEqual([alice.id, Number(identity.devices?.[0]?.deviceId)])
+    const prior = state === 'empty' ? [] : [alice.id]
+    expect(await fetchDeviceList(ctx.xmpp, aliceJid, 'legacy')).toEqual([...prior, Number(identity.devices?.[0]?.deviceId)])
+  })
+
+  it('unlists a confirmed identity from both versions and keeps the other device (FLM-1201 part 5)', async () => {
+    const alice = await ready(aliceJid)
+    const sibling = await ready(aliceJid, alice.network)
+    const { xmpp } = alice.ctx
+    const pep = { query: xmpp.queryPEP, publish: xmpp.publishPEP }
+    await Promise.all((['omemo2', 'legacy'] as const).map((version) =>
+      removeOwnDevices(pep, aliceJid, version, [sibling.id], {
+        fingerprint: sibling.identity.fingerprint,
+        otherVersion: version === 'legacy',
+      })))
+    expect(await fetchDeviceList(xmpp, aliceJid)).toEqual([alice.id])
+    expect(await fetchDeviceList(xmpp, aliceJid, 'legacy')).toEqual([alice.id])
   })
 
   it('keeps the bundle for a version whose list withdrawal fails', async () => {

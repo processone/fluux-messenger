@@ -125,6 +125,22 @@ describe('own OMEMO device lists, from reference-client lists and bundles', () =
     expect(devicesOf(stored(net, NS_LEGACY_DEVICELIST))).toEqual([kept])
   })
 
+  it('does not remove a different key sharing the confirmed device ID on legacy (FLM-1201 part 5)', async () => {
+    const { pep, net } = setup()
+    const [modernId] = ids(fixture.omemo2)
+    const [legacyId] = ids(fixture.legacy)
+    const legacy = stored(net, NS_LEGACY_DEVICELIST)
+    const [first, ...others] = devicesOf(legacy)
+    const alias = { ...first, attrs: { ...first.attrs, id: String(modernId) } }
+    seedPeer(net, ME, NS_LEGACY_DEVICELIST, { ...legacy, children: [alias, ...others] })
+    seedPeer(net, ME, `${NS_LEGACY_BUNDLES_PREFIX}${modernId}`, data(fixture.legacy.bundles[legacyId]), 'current')
+    const fingerprint = fixture.omemo2.fingerprints[modernId]
+    await removeOwnDevices(pep, ME, 'legacy', [modernId], { fingerprint, otherVersion: true })
+    await removeOwnDevices(pep, ME, 'omemo2', [modernId], { fingerprint, otherVersion: false })
+    expect(devicesOf(stored(net, NS_LEGACY_DEVICELIST))).toContainEqual(alias)
+    expect(devicesOf(stored(net, NS_DEVICES)).some(({ attrs }) => attrs.id === String(modernId))).toBe(false)
+  })
+
   it('does not remove an unrelated extension that is also called device', async () => {
     const { pep, net } = setup()
     const list = stored(net, NS_DEVICES)
