@@ -226,7 +226,6 @@ describe('AppBar', () => {
       roomState = { rooms: new Map([[jid, { name }]]), activeRoomJid: jid }
     }
 
-    // FLM-1894 chose Always: even without pins, only the OS window receives the title.
     it.each([
       { room: null, title: 'Fluux Messenger' },
       { room: 'Team Chat', title: 'Fluux Messenger — Team Chat' },
@@ -234,6 +233,7 @@ describe('AppBar', () => {
       if (room) openRoom(room)
       const { container } = renderAppBar()
       expect(container).not.toHaveTextContent('Fluux Messenger')
+      if (room) expect(container).not.toHaveTextContent(room)
       await waitFor(() => expect(setTitle).toHaveBeenLastCalledWith(title))
     })
 

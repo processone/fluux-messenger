@@ -176,8 +176,8 @@ describe('AppBar pinned conversations', () => {
     })
     afterEach(() => restoreChrome?.())
 
-    // FLM-1894: pins and resizing must not show a caption or remount the native title owner.
-    it('keeps the native title while pins appear, overflow and are removed', async () => {
+    // Unmounting the native title owner resets the OS title to the bare app name.
+    it('keeps the native title and no caption while pins appear, overflow and are removed', async () => {
       let resizeBar: (() => void) | undefined
       vi.stubGlobal('ResizeObserver', class {
         constructor(private readonly callback: () => void) {}
@@ -194,22 +194,33 @@ describe('AppBar pinned conversations', () => {
         pinnedStore.setState({ pins: [] })
         chatStore.setState({ activeConversationId: jids[0] })
         const { container } = renderBar()
+        const bar = container.firstElementChild!
+        const expectNoCaption = () => {
+          const pinRow = screen.queryByTestId('pinned-chips')
+          const textOutsidePins = Array.from(bar.childNodes)
+            .filter((node) => node !== pinRow)
+            .map((node) => node.textContent)
+            .join('')
+          expect(textOutsidePins).not.toContain('Fluux Messenger')
+          expect(textOutsidePins).not.toContain('Emma Wilson')
+        }
         await waitFor(() => expect(setTitle).toHaveBeenLastCalledWith('Fluux Messenger — Emma Wilson'))
         setTitle.mockClear()
 
         await act(async () => pinnedStore.setState({ pins }))
         expect(chipJids()).toEqual(jids.slice(0, 2))
-        expect(container).not.toHaveTextContent('Fluux Messenger')
-        expect(container.firstElementChild).toHaveStyle({ paddingInlineEnd: `${WINDOW_CONTROLS_WIDTH}px` })
+        expectNoCaption()
+        expect(bar).toHaveStyle({ paddingInlineEnd: `${WINDOW_CONTROLS_WIDTH}px` })
 
         barWidth(360)
         await act(async () => resizeBar?.())
         expect(chipJids()).toEqual([])
         expect(container.querySelector('[data-pin-more]')).toHaveTextContent('+2')
-        expect(container).not.toHaveTextContent('Fluux Messenger')
+        expectNoCaption()
 
         await act(async () => pinnedStore.setState({ pins: [] }))
         expect(screen.queryByTestId('pinned-chips')).not.toBeInTheDocument()
+        expectNoCaption()
         expect(setTitle).not.toHaveBeenCalled()
       } finally {
         vi.unstubAllGlobals()
