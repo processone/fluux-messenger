@@ -15,6 +15,15 @@
       "ios": {"body": "[OpenPGP-encrypted message]", "expected": {"title": "Alice", "body": "Readable"}, "encrypted": true, "preview": true, "events": [{"uid": "one", "id": "one", "kind": "newMessage", "body": "Readable"}]}
     },
     {
+      "id": "archived-plaintext-shortened",
+      "ios": {
+        "body": "",
+        "preview": true,
+        "expected": {"title": "Alice", "body": "Voici le planning des départs pour Lyon.\n{\"course\":\"TER-860000\",\"quai\":\"B\",\"heure\":\"18:00\",\"etat\":\"confirmé\"}\n{\"course\":\"TER-860001\",\"quai\":\"B\",\"heure\":\"18:01\",\"etat\":\"confirmé\"}\n{\"course\":\"TER-860002\",\"quai\":\"B\",\"heure\":\"18:02\",\"etat\":\"co…"},
+        "events": [{"uid": "timetable", "id": "client-timetable", "kind": "plaintext", "body": "Voici le planning des départs pour Lyon.\n{\"course\":\"TER-860000\",\"quai\":\"B\",\"heure\":\"18:00\",\"etat\":\"confirmé\"}\n{\"course\":\"TER-860001\",\"quai\":\"B\",\"heure\":\"18:01\",\"etat\":\"confirmé\"}\n{\"course\":\"TER-860002\",\"quai\":\"B\",\"heure\":\"18:02\",\"etat\":\"co…"}]
+      }
+    },
+    {
       "id": "pending-hint",
       "app": {"message": {"body": "Sender-selected fallback", "encryptedPayload": "<openpgp/>"}, "expected": null, "web": null},
       "push": {"payload": {"body": "Sender-selected fallback", "encrypted": true, "title": "Alice"}, "expected": {"title": "Alice", "body": "New message"}},

@@ -44,7 +44,13 @@ and archive bodies); the SDK owns it in `stripQuotedLines` (`previewQuotes.ts`),
 dependency-free file, and the NSE has a Swift twin, `NotificationContent.previewText`.
 Reply cards inside a chat keep their nested quotes and copied messages stay verbatim. The
 NSE's bounded engine supplies bodies and typed mutation events, not SDK attachment/poll
-objects. Other differences are intentional.
+objects. Long plaintext bodies fetched from the archive use the same 240-Unicode-scalar
+preview budget as verified OpenPGP bodies: the engine filters quoted lines before
+cutting the plaintext preview and adds an ellipsis when it cuts the text. Short
+plaintext still reaches the Swift formatter unchanged. The cap keeps the archive text
+from overflowing the native result buffer; it does not change the message, which
+archive results are eligible, or what fits in an incoming APNs payload. Other differences
+are intentional.
 
 ## Transport fallback and privacy
 

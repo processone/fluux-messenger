@@ -994,10 +994,11 @@ fn archived_ox(node: &Node, r: &Request, query: &str) -> Result<Option<Archived>
         .any(|c| CONTENT_MARKERS.contains(&c.ns.as_str()));
     let plaintext = message
         .child("body", CLIENT)
-        .map(|body| body.text.clone())
+        .map(|body| body.text.as_str())
         .filter(|body| {
             cipher.is_none() && !marked && !body.trim().is_empty() && body.len() <= LIMIT
-        });
+        })
+        .map(xml::plaintext_preview);
     Ok(Some(Archived {
         uid: crate::identity::personal_archive_id(
             Some(result.attr("id")),
@@ -2357,6 +2358,49 @@ mod tests {
         ] {
             assert_eq!(plaintext(payload), None, "{payload}");
         }
+    }
+    // A long archived reply must keep the start of the actual message, not overflow
+    // the notification result or spend the preview on its leading quote.
+    #[test]
+    fn long_archived_plaintext_keeps_the_start_of_the_reply() {
+        let quoted = "Ancien horaire du train pour Lyon. ".repeat(12);
+        let opening = "Voici le planning des départs pour Lyon.\n";
+        let timetable: String = (0..830)
+            .map(|index| {
+                format!(
+                    "{{\"course\":\"TER-{}\",\"quai\":\"B\",\"heure\":\"18:{:02}\",\"etat\":\"confirmé\"}}\n",
+                    860000 + index,
+                    index % 60
+                )
+            })
+            .collect();
+        let stanza = entry("timetable", 0).replace(
+            "<openpgp xmlns='urn:xmpp:openpgp:0'>c3ludGhldGlj</openpgp>",
+            &format!("<body>&gt; {quoted}\n{opening}{timetable}</body>"),
+        );
+        let batch = pages(vec![stanza + &fin(0, true)]).unwrap();
+        let [message] = batch.entries.as_slice() else {
+            panic!("expected one archive entry")
+        };
+        let body = message.plaintext.as_deref().expect("readable plaintext");
+        assert_eq!(body.lines().next(), Some(opening.trim_end()));
+        assert!(body.contains("\"etat\":\"confirmé\""));
+        assert_eq!(body.chars().count(), 240);
+        assert!(body.ends_with('…'));
+    }
+    // A long indentation must not leave the ellipsis as the only visible content.
+    #[test]
+    fn archive_preview_leaves_room_for_text_after_indent() {
+        let indentation = " ".repeat(239);
+        let source = entry("platform", 0).replace(
+            "<openpgp xmlns='urn:xmpp:openpgp:0'>c3ludGhldGlj</openpgp>",
+            &format!("<body>{indentation}&gt; Porte B, rendez-vous à 18 h 42.</body>"),
+        );
+        let batch = pages(vec![source + &fin(0, true)]).unwrap();
+        assert_eq!(
+            batch.entries[0].plaintext.as_deref(),
+            Some(" > Porte B, rendez-vous à 18 h 42.")
+        );
     }
     #[test]
     fn framing_waits_for_incomplete_markup_and_rejects_malformed_frames() {
