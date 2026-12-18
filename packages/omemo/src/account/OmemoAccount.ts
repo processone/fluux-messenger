@@ -421,7 +421,7 @@ export class OmemoAccount {
           if (!stored) throw new Error(`no session for ${jid}/${rid}; call processBundle first`)
           const { meta, ratchet } = unpackSession(stored)
           // A legacy peer may have adopted our initiating session instead of keeping its own.
-          if (meta.provisional?.drainUntil !== undefined && this.now() > meta.provisional.drainUntil) {
+          if (meta.provisional?.drainUntil !== undefined && !withinCrossingWindow(this.now(), meta.provisional.drainUntil - CROSSED_START_WINDOW_MS)) {
             meta.provisional = undefined
           }
           const outbound = legacy && meta.provisional?.drainUntil === undefined ? meta.provisional : undefined
@@ -622,7 +622,7 @@ export class OmemoAccount {
     const offset = keyOffset(protocol)
     const ownKey = this.wireIdentity(protocol)
     const spare = legacy ? existing?.meta.provisional : undefined
-    const drain = spare?.drainUntil !== undefined && this.now() <= spare.drainUntil ? spare : undefined
+    const drain = spare?.drainUntil !== undefined && withinCrossingWindow(this.now(), spare.drainUntil - CROSSED_START_WINDOW_MS) ? spare : undefined
     const authenticateDrain = () => {
       const state = deserializeRatchet(Uint8Array.from(drain!.ratchet))
       state.rng = this.rng
@@ -645,8 +645,8 @@ export class OmemoAccount {
 
     // Crossed initiation: both sides started a session and each sent a key exchange. Both
     // must keep the SAME one, so the exchange whose initiator identity key sorts higher wins
-    // on both ends. When ours loses, the incoming message is still read, from a throwaway
-    // responder session that is never stored.
+    // on both ends. A losing incoming exchange can still be read; in legacy OMEMO its
+    // receive progress lives in the same bounded spare slot.
     const lostPendingCrossing =
       existing !== undefined && !continuesExisting && kex !== undefined && existing.meta.kexPending && compareBytes(kex.ik, ownKey) < 0
     // A later message of a handshake this session already won against: our reply may have
@@ -658,16 +658,15 @@ export class OmemoAccount {
       (existing.meta.rejectedEks ?? []).some((ek) => bytesEqual(Uint8Array.from(ek), kex.ek))
     // The losing side's FIRST message can arrive after the reply, when nothing is pending and
     // its ephemeral key was never seen. Within a bounded window after that reply, a
-    // lower-sorting initiator is the loser of the crossing, not a replacement. Never recorded in
-    // rejectedEks: a copy of the same key exchange after the window must replace the session.
-    const elapsed = existing?.meta.confirmedAt === undefined ? NaN : this.now() - existing.meta.confirmedAt
+    // lower-sorting initiator is the loser of the crossing, not a replacement. Legacy keeps
+    // its receive progress; OMEMO 2 preserves replacement eligibility after the window.
     const withinWindow =
       existing !== undefined &&
       !continuesExisting &&
       kex !== undefined &&
-      elapsed >= 0 &&
-      elapsed <= CROSSED_START_WINDOW_MS &&
+      withinCrossingWindow(this.now(), existing.meta.confirmedAt) &&
       compareBytes(kex.ik, ownKey) < 0
+    if (legacy && listedRejected) throw new OmemoError('malformed', 'legacy crossing receive window ended')
     const crossedAndLost = lostPendingCrossing || listedRejected || withinWindow
     const persist = !opts?.archive && !crossedAndLost
 
@@ -745,7 +744,7 @@ export class OmemoAccount {
         const { provisional: _old, ...inbound } = meta
         // The peer selected our outbound ratchet. Retain the authenticated inbound
         // ratchet only to read in-flight messages: its prekey has already been consumed.
-        meta = { ...outbound.meta, provisional: {
+        meta = { ...outbound.meta, rejectedEks: rememberRejected(outbound.meta, Uint8Array.from(inbound.peerEk!)), provisional: {
           meta: inbound,
           ratchet: [...serializeRatchet(state)],
           drainUntil: this.now() + CROSSED_START_WINDOW_MS,
@@ -763,16 +762,16 @@ export class OmemoAccount {
       meta.provisional = { meta: initiation, ratchet: [...existing.ratchet] }
     }
 
-    if (lostPendingCrossing && !opts?.archive && existing && kex) {
-      // Authenticated: remember the rejected handshake next to the session that won.
-      {
-        const rejected = [...(existing.meta.rejectedEks ?? []), [...kex.ek]].slice(-8)
-        const kept: SessionMeta = { ...existing.meta, rejectedEks: rejected }
-        await this.store.saveSession(sessionKey, sid, packSession(kept, existing.ratchet), existing.key)
+    if ((lostPendingCrossing || (legacy && withinWindow)) && !opts?.archive && existing && kex) {
+      const kept: SessionMeta = { ...existing.meta, rejectedEks: rememberRejected(existing.meta, kex.ek) }
+      if (legacy && (!spare || spare.drainUntil !== undefined)) {
+        // Remember receive progress, but keep the original send session and its trust binding.
+        kept.provisional = { meta, ratchet: [...serializeRatchet(opened.state)], drainUntil: this.now() + CROSSED_START_WINDOW_MS }
       }
+      await this.store.saveSession(sessionKey, sid, packSession(kept, existing.ratchet), existing.key)
     }
     if (persist) {
-      if (meta.provisional?.drainUntil !== undefined && this.now() > meta.provisional.drainUntil) {
+      if (meta.provisional?.drainUntil !== undefined && !withinCrossingWindow(this.now(), meta.provisional.drainUntil - CROSSED_START_WINDOW_MS)) {
         meta.provisional = undefined
       }
       // Receiving any message clears our kex-pending flag (peer now has our session).
@@ -838,6 +837,15 @@ export class OmemoAccount {
 
     return { state: result.state, content }
   }
+}
+
+function withinCrossingWindow(now: number, start: number | undefined): boolean {
+  const elapsed = now - (start ?? NaN)
+  return elapsed >= 0 && elapsed <= CROSSED_START_WINDOW_MS
+}
+
+function rememberRejected(meta: SessionMeta, epk: Uint8Array): number[][] {
+  return [...(meta.rejectedEks ?? []), [...epk]].slice(-8)
 }
 
 // A crossing receipt is read only after the ratchet MAC and payload have verified.

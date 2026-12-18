@@ -247,7 +247,10 @@ async def mixed_crossing(*, library_higher):
         confirmed = await call('encrypt', deviceId=bob_id, text='See you at the entrance.')
         assert not confirmed['keys'][0]['kex']
         await reference_decrypt(confirmed, 'See you at the entrance.')
-        print('Mixed crossing | changed reply rejected; intact replies and ordinary follow-up decrypt')
+        follow_up = await reference_encrypt('I am at the entrance.', kex=False)
+        assert not follow_up['keys'][0]['kex']
+        assert await call('decrypt', message=follow_up) == {'text': 'I am at the entrance.'}
+        print('Mixed crossing | changed reply rejected; ordinary follow-up decrypts both ways')
 
 
 async def main():
