@@ -2,15 +2,15 @@
 
 This guide explains how end-to-end encryption (E2EE) works in Fluux Messenger and walks you through enabling it, sharing your identity with contacts, backing up your key, and moving to a new device.
 
-If you just want the short version: turn it on in **Settings → Encryption → OpenPGP**, write down the backup code the app shows you, and keep it somewhere safe. That's the one thing that (if lost) cannot be recovered.
+For OpenPGP, turn it on in **Settings → Encryption → OpenPGP** and keep your backup code somewhere safe. For experimental desktop OMEMO 2, turn on Advanced mode and go to **Settings → Encryption → OMEMO**.
 
 ## What end-to-end encryption means
 
 When E2EE is on, the messages you send and receive are scrambled on your device before they leave it, and only the people in the conversation can read them. Your XMPP server relays the ciphertext but cannot decrypt it. Neither can anyone who intercepts the traffic between servers, nor an administrator with access to server logs.
 
-Fluux uses **OpenPGP for XMPP**, standardised as [XEP-0373](https://xmpp.org/extensions/xep-0373.html) (often called *"OX"*), the modern redesign of OpenPGP encryption for XMPP. If you have come across [XEP-0027](https://xmpp.org/extensions/xep-0027.html) (the older "Current Jabber OpenPGP Usage"), that is a different, now-deprecated approach with known security weaknesses: no authenticated message envelope, signed-plaintext exposure, and no multi-device story. Fluux implements XEP-0373 only. XEP-0373 uses a proper content-encryption layer ([XEP-0420](https://xmpp.org/extensions/xep-0420.html)) that authenticates the full message context and hides metadata from the server. It is built on the same OpenPGP cryptography used by email tools like GnuPG, adapted correctly to fit instant messaging.
+Fluux supports experimental **OMEMO 2** for one-to-one chats on desktop. The OpenPGP instructions below describe the separate **OpenPGP for XMPP** method, standardised as [XEP-0373](https://xmpp.org/extensions/xep-0373.html) (often called *"OX"*), the modern redesign of OpenPGP encryption for XMPP. If you have come across [XEP-0027](https://xmpp.org/extensions/xep-0027.html) (the older "Current Jabber OpenPGP Usage"), that is a different, now-deprecated approach with known security weaknesses: no authenticated message envelope, signed-plaintext exposure, and no multi-device story. Fluux uses XEP-0373 rather than XEP-0027 for OpenPGP. XEP-0373 uses a proper content-encryption layer ([XEP-0420](https://xmpp.org/extensions/xep-0420.html)) that authenticates the full message context and hides metadata from the server. It is built on the same OpenPGP cryptography used by email tools like GnuPG, adapted correctly to fit instant messaging.
 
-## How it works, in plain terms
+## How OpenPGP works, in plain terms
 
 Each account has a **key pair**:
 
@@ -115,11 +115,11 @@ Treat the backup code like the recovery phrase of a cryptocurrency wallet: write
 
 ## Media and file sharing
 
-When E2EE is on, images, videos, audio clips, and other files you attach to a conversation are protected the same way your messages are. Fluux follows the approach described in [XEP-0454](https://xmpp.org/extensions/xep-0454.html), adapted to work with OpenPGP:
+When E2EE is on, images, videos, audio clips, and other files you attach to a conversation are protected the same way your messages are. Fluux follows the approach described in [XEP-0454](https://xmpp.org/extensions/xep-0454.html), used with OpenPGP and experimental OMEMO 2 in direct chats:
 
 1. **Your device encrypts the file.** Before the file leaves your machine, Fluux encrypts its bytes with a fresh AES-256-GCM key. A new key is generated for every file you send, and keys are never reused.
 2. **Only ciphertext is uploaded.** The upload server (the XMPP HTTP File Upload service) receives only the encrypted bytes. The filename, size, and type sent to the upload service are also stripped: the server sees `application/octet-stream` with a random name.
-3. **The key travels inside the encrypted message.** The URL where the ciphertext is stored, the AES key, the IV, and the original filename/size/type all ride inside the OpenPGP-encrypted message envelope. The XMPP server sees only the blob; it cannot reconstruct the URL or the key.
+3. **The key travels inside the encrypted message.** The URL where the ciphertext is stored, the AES key, the IV, and the original filename/size/type all ride inside the encrypted message envelope for the selected method, OpenPGP or OMEMO 2. The XMPP server sees only the blob; it cannot reconstruct the URL or the key.
 4. **The recipient's device decrypts the file.** When your contact opens the message, their client fetches the ciphertext, decrypts it locally with the key from the envelope, and shows the file.
 
 Thumbnails for images and videos are encrypted with their own separate key so a preview cannot leak the contents of the protected file.
@@ -200,7 +200,9 @@ Not currently. Encryption is enabled per account. If your contact's client suppo
 If you had published a backup, restore it: open Settings → Encryption → OpenPGP and enter the backup code. If you had not, generate a new key and your old encrypted messages will no longer be readable.
 
 **Will this work with OMEMO?**
-Not yet for messages. Fluux's encryption engine is built as a plugin layer so OMEMO can be added alongside OpenPGP in the future, but at the moment the only supported protocol is XEP-0373. What you can do today is review your account's OMEMO devices: Settings → Encryption → OMEMO lists the devices that other apps registered on your account, for both OMEMO 2 and legacy OMEMO, and lets you remove one after confirming. Fluux is not one of those devices, saves no OMEMO key and does not encrypt with OMEMO.
+On supported desktops, turn on Advanced mode and go to **Settings → Encryption → OMEMO** to try [OMEMO 2](https://xmpp.org/extensions/xep-0384.html). It is experimental and off by default. It does not enable OMEMO on web or mobile, in rooms, or for legacy OMEMO clients. Flatpak cannot enable it with Btrfs app storage because the sandbox hides the mount records needed to protect the original key.
+
+When both methods are available, Fluux prefers OMEMO unless you verified the contact with OpenPGP and no verified OMEMO device can currently receive the message. The chat notes the change of method. Saved Messages sealing still uses OpenPGP only.
 
 ## Reference
 
@@ -218,8 +220,15 @@ Not yet for messages. Fluux's encryption engine is built as a plugin layer so OM
 
 ## OMEMO device trust
 
-OMEMO is in development and is not enabled in the app yet. The OMEMO plugin
-keeps trust separately for each account owner and key fingerprint, including
+Enabling OMEMO publishes this desktop's ID and key bundle. **Turn off OMEMO**
+withdraws only this desktop's ID and bundle, keeping its local keys and trust.
+**Remove** on another own device edits the account's list and refuses the
+fingerprint Fluux showed, if available. **Trust** lifts that refusal without
+adding the device back to the list. Removing a lost device cannot wipe it or
+recall messages it already received; revoke its account access. If OMEMO is
+unavailable or off, Remove edits only the list.
+
+The OMEMO plugin keeps trust separately for each account owner and key fingerprint, including
 for your own other devices. Before you verify a contact, it can accept a new
 key by blind trust when it is first used, not when it appears in the device list.
 After verification, new keys wait for your decision. A
@@ -243,5 +252,6 @@ prekeys after authenticated use and keeps at most 1,000 skipped message keys
 per session, oldest removed first. Repair can replace a broken session without
 changing trust. A retained session can still decrypt a late archive message
 after a device leaves or you accept and use a replacement key. Erasing all
-OMEMO data requires confirmed account erasure;
-removing a device from a list does not erase its keys or recall a message.
+local OMEMO data requires choosing **Erase local OMEMO data** for the account
+and confirming the warning in Settings. You may then lose access to unread
+messages. A normal logout does not erase OMEMO keys.

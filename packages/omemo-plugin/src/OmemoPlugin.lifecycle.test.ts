@@ -5,6 +5,7 @@ import { E2EEManager, InMemoryStorageBackend, createPluginStorage, parsePayloadE
 import { xml } from '@xmpp/client'
 import { MemoryStore, OmemoAccount } from '@fluux/omemo'
 import { OmemoPlugin } from './OmemoPlugin'
+import { DeviceTrustStore } from './deviceTrust'
 import { PluginStorageOmemoStore } from './store'
 import { bundleFromXml, fetchBundle, publishBundle } from './pep'
 import { buildEncrypted, parseEncrypted } from './encryptedElement'
@@ -76,6 +77,101 @@ function recipients(stanza: Awaited<ReturnType<typeof send>>) {
 }
 
 describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
+  it('withdraws only this desktop device and republishes its retained identity after a restart', async () => {
+    // FLM-1201 part 3: Turn off OMEMO edits only this device's PEP entries and does not erase its keys.
+    const alice = await ready(aliceJid)
+    const otherDevice = referencePublisher(alice.net, aliceJid)
+    await otherDevice.bundle(phone)
+    await otherDevice.list([phone])
+    const first = await alice.plugin.ensureIdentity()
+    const ownId = first.devices?.[0]?.deviceId
+    if (!ownId) throw new Error('The active OMEMO identity did not publish a device ID')
+    await alice.plugin.withdrawIdentity()
+    const remaining = await alice.ctx.xmpp.queryPEP(aliceJid, NS_DEVICES, 1)
+    expect(dataToElement(remaining[0].payload).getChildren('device', NS_OMEMO).map(({ attrs }) => attrs.id))
+      .toEqual([String(phone)])
+    const bundles = await alice.ctx.xmpp.queryPEP(aliceJid, NS_BUNDLES)
+    expect(bundles.map(({ id }) => id)).toEqual([String(phone)])
+    const reopened = await alice.restart()
+    expect(await reopened.ensureIdentity()).toEqual(first)
+    expect((await alice.ctx.xmpp.queryPEP(aliceJid, NS_BUNDLES)).map(({ id }) => id)).toEqual([String(phone), ownId])
+  })
+
+  it('keeps an unlisted legacy own-device refusal reversible through reload (FLM-1229)', async () => {
+    const alice = await ready(aliceJid)
+    await alice.plugin.ensureIdentity()
+    const fp = fixture.fingerprints[String(phone)]
+    const inactiveSince = Date.parse('2026-12-01T10:00:00Z')
+    await alice.plugin.refuseOwnFingerprint(fp, { deviceId: phone, label: 'Old phone' })
+    expect(await alice.plugin.listLegacyOwnIdentities()).toEqual([expect.not.objectContaining({ inactiveSince: expect.any(Number) })])
+    vi.spyOn(Date, 'now').mockReturnValueOnce(inactiveSince)
+    await alice.plugin.listLegacyOwnIdentities([])
+    const reopened = await alice.restart()
+    expect(await reopened.listLegacyOwnIdentities()).toEqual([expect.objectContaining({
+      deviceId: phone, fingerprint: fp, trust: 'untrusted', inactiveSince, allowedDecisions: ['tofu'],
+    })])
+    await reopened.setOwnFingerprintDecision(fp, 'tofu', { deviceId: phone, label: 'Old phone', inactiveSince })
+    expect(await reopened.listLegacyOwnIdentities()).toEqual([expect.objectContaining({
+      deviceId: phone, fingerprint: fp, trust: 'tofu', inactiveSince, allowedDecisions: ['untrusted'],
+    })])
+  })
+
+  it('blocks an OMEMO send if the verified recipient left after protocol selection (FLM-1201 part 3)', async () => {
+    const alice = await ready(aliceJid)
+    const publisher = referencePublisher(alice.net)
+    await publisher.bundle(laptop)
+    await publisher.bundle(phone)
+    await publisher.list([laptop, phone])
+    const devices = await alice.plugin.listPeerIdentities(bobJid)
+    const verified = devices.find((row) => row.deviceId === laptop)!
+    const accepted = devices.find((row) => row.deviceId === phone)!
+    await alice.plugin.setIdentityTrust(bobJid, accepted.id, 'tofu')
+    await alice.plugin.setIdentityTrust(bobJid, verified.id, 'verified')
+    const chosen = await alice.plugin.openConversation(target())
+    await publisher.list([phone])
+    await expect(alice.plugin.encrypt(chosen, body('Protected notes'), { requireVerifiedRecipient: true }))
+      .rejects.toMatchObject({ code: 'omemo-device-list-changed' })
+    expect(recipients(await send(alice, 'Allowed without verified-method policy'))).toEqual([{ jid: bobJid, rid: phone }])
+  })
+
+  it('notifies the conversation only after a departure is committed (FLM-1201 part 3)', async () => {
+    const alice = await ready(aliceJid)
+    const publisher = referencePublisher(alice.net)
+    await publisher.bundle(laptop)
+    await publisher.list([laptop])
+    await alice.plugin.listPeerIdentities(bobJid)
+    const trust = new DeviceTrustStore(createPluginStorage(alice.storage, 'e2ee/omemo:2'))
+    const notified = vi.fn()
+    const stop = alice.manager.onConversationSecurityChanged((peer) => {
+      if (peer === bobJid) notified(trust.read(bobJid))
+    })
+    try {
+      await publisher.list([])
+      await vi.waitFor(() => expect(notified).toHaveBeenCalledOnce())
+      await expect(notified.mock.calls[0][0]).resolves.toMatchObject({ ids: [], devices: {
+        [laptop]: { inactiveSince: expect.any(Number) },
+      } })
+    } finally { stop() }
+  })
+
+  it('refuses the shown own-device fingerprint without deciding about a replacement', async () => {
+    // FLM-1229: Remove refuses the fingerprint on the dialog, even if the device changes keys before confirmation.
+    const alice = await ready(aliceJid)
+    await alice.plugin.ensureIdentity()
+    const sibling = referencePublisher(alice.net, aliceJid)
+    await sibling.bundle(laptop)
+    await sibling.list([laptop])
+    const shown = (await alice.plugin.listPeerIdentities(aliceJid)).find((row) => row.deviceId === laptop)
+    if (!shown) throw new Error('The reference device was not listed')
+    await sibling.bundle(laptop, phone)
+    const replacement = (await alice.plugin.listPeerIdentities(aliceJid)).find((row) => row.deviceId === laptop)
+    if (!replacement) throw new Error('The replacement was not listed')
+    await alice.plugin.refuseOwnFingerprint(shown.fingerprint)
+    expect(await alice.plugin.getStoredDeviceTrust({ jid: aliceJid, deviceId: shown.id, fingerprint: fixture.fingerprints[laptop] }))
+      .toBe('untrusted')
+    expect(await alice.plugin.getStoredDeviceTrust({ jid: aliceJid, deviceId: replacement.id, fingerprint: fixture.fingerprints[phone] }))
+      .toBe('unknown')
+  })
   it('keeps a departure and restores the same key; holds a replacement and repairs only after approval', async () => {
     const alice = await ready(aliceJid)
     const bob = referencePublisher(alice.net)

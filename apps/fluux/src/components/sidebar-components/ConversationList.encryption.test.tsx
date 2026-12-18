@@ -55,8 +55,23 @@ vi.mock('@/hooks/useWebKeyLocked', () => ({ useWebKeyLocked: () => false }))
 import { ConversationItem } from './ConversationList'
 
 describe('ConversationItem encrypted preview recovery', () => {
-  beforeEach(() => { useEncryptionSettingsStore.setState({ openpgpEnabled: true, pluginRegisteredAt: 0 }) })
+  beforeEach(() => { useEncryptionSettingsStore.setState({ openpgpEnabled: true, omemoEnabled: false, pluginRegisteredAt: 0 }) })
   afterEach(() => { act(() => chatStore.getState().reset()) })
+
+  it('uses the preview message’s protocol even when another method is on (FLM-1201 part 3)', () => {
+    const id = 'emma@fluux.chat'
+    const message: Message = {
+      type: 'chat', id: 'm1', stanzaId: undefined, originId: undefined, conversationId: id, from: id, body: '[This message is OMEMO-encrypted.]',
+      timestamp: new Date(), isOutgoing: false, encryptedPayload: '<encrypted xmlns="urn:xmpp:omemo:2"/>',
+      securityContext: { protocolId: 'omemo:2', trust: 'tofu' },
+    }
+    chatStore.getState().addConversation({ id, name: 'Emma', type: 'chat', unreadCount: 0, lastMessage: message })
+    render(<ConversationItem conversationId={id} isActive={false} onClick={() => {}} />)
+    expect(screen.getByText('chat.encryption.previewDisabled')).toBeInTheDocument()
+    act(() => useEncryptionSettingsStore.setState({ openpgpEnabled: false, omemoEnabled: true }))
+    expect(screen.getByText('chat.encryption.previewWaiting')).toBeInTheDocument()
+    expect(screen.queryByText(message.body)).not.toBeInTheDocument()
+  })
 
   it.each(['chat', 'groupchat'] as const)('updates the shared archived %s row when a MAM preview resolves at the same timestamp', (type) => {
     const id = 'preview@example.test'

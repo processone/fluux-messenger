@@ -80,9 +80,12 @@ export async function publishDeviceList(xmpp: XMPPPrimitives, deviceIds: number[
  * clients published them. `publishDeviceList` rebuilds a list from ids and so drops names: never use it on a
  * list that may hold devices this code did not create.
  */
-export function addDeviceToOwnList(xmpp: XMPPPrimitives, jid: string, deviceId: number): Promise<void> {
+export function addDeviceToOwnList(xmpp: XMPPPrimitives, jid: string, deviceId: number, beforePublish?: () => void): Promise<void> {
   return addOwnOmemo2Device(
-    { query: (j, node, max) => xmpp.queryPEP(j, node, max), publish: (node, item, options) => xmpp.publishPEP(node, item, options) },
+    { query: (j, node, max) => xmpp.queryPEP(j, node, max, { strict: true }), publish: (node, item, options) => {
+      beforePublish?.()
+      return xmpp.publishPEP(node, item, options)
+    } },
     jid,
     deviceId,
     PUBLISH_OPTIONS,

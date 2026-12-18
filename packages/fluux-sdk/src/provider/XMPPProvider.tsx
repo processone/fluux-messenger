@@ -101,6 +101,9 @@ export interface XMPPProviderProps {
    * provided. See {@link XMPPClientConfig.e2eePlugins}.
    */
   e2eePlugins?: readonly string[]
+  configureE2EE?: XMPPClientConfig['configureE2EE']
+  prepareAccountEncryption?: XMPPClientConfig['prepareAccountEncryption']
+  assertPlaintextWithoutE2EE?: XMPPClientConfig['assertPlaintextWithoutE2EE']
 }
 
 /**
@@ -167,6 +170,9 @@ export function XMPPProvider({
   client,
   shouldAutoReconnect,
   e2eePlugins,
+  configureE2EE,
+  prepareAccountEncryption,
+  assertPlaintextWithoutE2EE,
 }: XMPPProviderProps) {
   const clientRef = useRef<XMPPClient | null>(null)
 
@@ -179,7 +185,7 @@ export function XMPPProvider({
     if (client) {
       clientRef.current = client
     } else {
-      const config: XMPPClientConfig = { debug, storageAdapter, proxyAdapter, getMinimumConnectionLevel, getMinimumConnectionRevision, streamManagementMaxSeconds, shouldAutoReconnect, e2eePlugins }
+      const config: XMPPClientConfig = { debug, storageAdapter, proxyAdapter, getMinimumConnectionLevel, getMinimumConnectionRevision, streamManagementMaxSeconds, shouldAutoReconnect, e2eePlugins, configureE2EE, prepareAccountEncryption, assertPlaintextWithoutE2EE }
       clientRef.current = new XMPPClient(config)
     }
   }

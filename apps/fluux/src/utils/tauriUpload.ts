@@ -41,6 +41,8 @@ export interface TauriUploadParams {
   headers?: Record<string, string>
   /** AES-256-GCM-encrypt in Rust before the PUT (XEP-0454). */
   encrypt: boolean
+  /** Validate any asynchronous policy decision immediately before handing bytes to native transport. */
+  beforeTransfer?: () => Promise<() => void>
   onProgress?: (percent: number) => void
   /** Aborting stops the native PUT and rejects at once. */
   signal?: AbortSignal
@@ -81,6 +83,9 @@ export async function uploadFileTauri(params: TauriUploadParams): Promise<FileEn
   const cancel = () => void invoke('cancel_upload', { uploadId }).catch(() => {})
   try {
     throwIfCancelled(signal)
+    const validate = await params.beforeTransfer?.()
+    throwIfCancelled(signal)
+    validate?.()
     const upload = invoke<UploadFileResponse>('upload_file', new Uint8Array(params.bytes), {
       headers: encodeInvokeHeaders({
         'x-put-url': params.putUrl,

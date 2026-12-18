@@ -22,6 +22,7 @@ import type {
   ConversationTarget,
   ConversationHandle,
   EncryptedPayload,
+  OutboundEncryptionOptions,
   DecryptResult,
   DeviceIdentifier,
   InboundDecryptContext,
@@ -37,7 +38,8 @@ import { applyDeviceList, candidateDevices, canSend, canonicalOwner, decisionFin
 import { buildEnvelope, parseEnvelope } from './sce'
 import { buildEncrypted, parseEncrypted } from './encryptedElement'
 import { elementToData, dataToElement, parseXml } from './stanzaData'
-import { NS_DEVICES, NS_OMEMO } from './namespaces'
+import { NS_DEVICES, NS_OMEMO, bundlesNode } from './namespaces'
+import { removeOwnDevices } from './deviceLists'
 import { surface } from './trust'
 
 /** Upper bound on devices we encrypt to per recipient JID (defensive against a hostile device list). */
@@ -64,9 +66,11 @@ interface CurrentDevices {
   checkCurrent(): void
 }
 
+export const OMEMO_PLUGIN_ID = 'omemo:2'
+
 export class OmemoPlugin implements E2EEPlugin {
   readonly descriptor: E2EEProtocolDescriptor = {
-    id: 'omemo:2',
+    id: OMEMO_PLUGIN_ID,
     displayName: 'OMEMO',
     discoFeatures: [`${NS_DEVICES}+notify`],
     securityLevel: 80,
@@ -89,6 +93,7 @@ export class OmemoPlugin implements E2EEPlugin {
   private accountInit: Promise<OmemoAccount> | null = null
   /** Tail of the bundle publication queue: publications never overlap or finish out of order. */
   private publishQueue: Promise<unknown> = Promise.resolve()
+  private withdrawing = false
   private readonly rng: (n: number) => Uint8Array = (n) => crypto.getRandomValues(new Uint8Array(n))
 
   async init(ctx: PluginContext): Promise<void> {
@@ -122,16 +127,52 @@ export class OmemoPlugin implements E2EEPlugin {
     return this.accountInit
   }
 
-  async ensureIdentity(): Promise<IdentityInfo> {
+  async ensureIdentity(beforePublish?: () => void): Promise<IdentityInfo> {
     const acc = await this.ensureAccount()
     const myDeviceId = acc.publishableDeviceId()
     await acc.replenishPreKeys()
-    await this.publishBundleNow(acc, true)
-    await addDeviceToOwnList(this.ctx.xmpp, this.ctx.account.jid, myDeviceId)
+    await this.publishBundleNow(acc, true, beforePublish)
+    await addDeviceToOwnList(this.ctx.xmpp, this.ctx.account.jid, myDeviceId, beforePublish)
     return {
       fingerprint: hex(acc.identityFingerprint()),
       devices: [{ jid: this.ctx.account.jid, deviceId: String(myDeviceId) }],
     }
+  }
+
+  /** Withdraw only this installation's PEP entries. The retained keys still decrypt archives. */
+  async withdrawIdentity(beforePublish?: () => void): Promise<void> {
+    this.withdrawing = true
+    try {
+      await this.publishQueue
+      const identity = await new PluginStorageOmemoStore(this.ctx.storage).loadIdentity()
+      if (!identity) return
+      const { xmpp, account } = this.ctx
+      try {
+        await removeOwnDevices({
+          query: (jid, node, max) => xmpp.queryPEP(jid, node, max, { strict: true }),
+          publish: (node, item, options) => {
+            beforePublish?.()
+            return xmpp.publishPEP(node, item, options)
+          },
+        }, account.jid, 'omemo2', [identity.deviceId])
+      } catch (error) {
+        throw new E2EEPluginError('transient', 'omemo-withdraw-list', 'Could not withdraw the OMEMO device ID', error)
+      }
+      try {
+        beforePublish?.()
+        await xmpp.retractPEP(bundlesNode(), String(identity.deviceId))
+      } catch (error) {
+        throw new E2EEPluginError('transient', 'omemo-withdraw-bundle', 'Could not withdraw the OMEMO bundle', error)
+      }
+    } catch (error) {
+      this.withdrawing = false
+      throw error
+    }
+  }
+
+  async getLocalDeviceId(): Promise<number | null> {
+    const stored = await new PluginStorageOmemoStore(this.ctx.storage).loadIdentity()
+    return stored?.deviceId ?? null
   }
 
   /**
@@ -179,7 +220,13 @@ export class OmemoPlugin implements E2EEPlugin {
       if (this.watched.get(owner) !== watch) return
       ++watch.revision
       const at = Date.now()
-      void this.trust.update(owner, (state) => applyDeviceList(state, ids, at)).catch((err) => {
+      let changed = false
+      void this.trust.update(owner, (state) => {
+        changed = state.ids.length !== ids.length || state.ids.some((id, i) => id !== ids[i])
+        applyDeviceList(state, ids, at)
+      }).then(() => {
+        if (changed && this.watched.get(owner) === watch) this.ctx.reportPeerIdentitiesChanged?.(owner)
+      }).catch((err) => {
         this.ctx.logger.warn('OMEMO: could not save a device list notification', err)
       })
     }) }
@@ -275,7 +322,7 @@ export class OmemoPlugin implements E2EEPlugin {
     }
   }
 
-  private async filterWrappedKeys(msg: OmemoMessage, lists: Map<string, CurrentDevices>): Promise<void> {
+  private async filterWrappedKeys(msg: OmemoMessage, lists: Map<string, CurrentDevices>, verifiedPeer?: string): Promise<void> {
     const states = new Map(await Promise.all([...lists.keys()].map(async (owner) =>
       [owner, await this.trust.read(owner)] as const)))
     for (const list of lists.values()) list.checkCurrent()
@@ -284,6 +331,12 @@ export class OmemoPlugin implements E2EEPlugin {
       const state = states.get(jid)
       return !!fp && !!state && canSend(state, rid, fp)
     })
+    if (verifiedPeer && !msg.keys.some(({ jid, rid }) => {
+      const fp = lists.get(jid)?.state.devices[rid]?.fingerprint
+      return jid === verifiedPeer && !!fp && states.get(jid)?.keys[fp]?.decision === 'verified'
+    })) {
+      throw new E2EEPluginError('transient', 'omemo-device-list-changed', 'No verified OMEMO recipient remains for this send')
+    }
   }
 
   private recordHandoff(msg: OmemoMessage, lists: Map<string, CurrentDevices>): void {
@@ -357,6 +410,44 @@ export class OmemoPlugin implements E2EEPlugin {
       state.keys[fp] = { decision, by: 'user' }
       if (decision === 'verified') holdOtherDevices(state)
     })
+  }
+
+  /** Remove's refusal applies to the fingerprint shown at confirmation, not the current key under that ID. */
+  async refuseOwnFingerprint(fingerprint: string, legacy?: { deviceId: number; label?: string; inactiveSince?: number }): Promise<void> {
+    await this.setOwnFingerprintDecision(fingerprint, 'untrusted', legacy)
+  }
+
+  async listLegacyOwnIdentities(listed?: ReadonlyArray<{ id: number; fingerprint?: string }>): Promise<OmemoPeerIdentity[]> {
+    const state = await this.trust.update(canonicalOwner(this.ctx.account.jid), (snapshot) => {
+      if (!listed) return
+      for (const [fingerprint, row] of Object.entries(snapshot.ownLegacyRows ?? {})) {
+        if (listed.some((d) => d.id === row.deviceId && (!d.fingerprint || d.fingerprint === fingerprint))) delete row.inactiveSince
+        else row.inactiveSince ??= Date.now()
+      }
+    })
+    return Object.entries(state.ownLegacyRows ?? {}).map(([fingerprint, row]) => {
+      const trust = surface(state.keys[fingerprint])
+      return { id: fingerprint, fingerprint, ...row, trust, usedForEncryption: false,
+        allowedDecisions: trust === 'untrusted' ? ['tofu'] : ['untrusted'] }
+    })
+  }
+
+  async setOwnFingerprintDecision(fingerprint: string, decision: 'tofu' | 'untrusted', legacy?: {
+    deviceId: number; label?: string; inactiveSince?: number
+  }): Promise<void> {
+    const ownFingerprint = await this.getOwnFingerprint()
+    if (!ownFingerprint || !/^[a-f0-9]{64}$/.test(fingerprint) || ownFingerprint === fingerprint) {
+      throw new E2EEPluginError('permanent', 'omemo-invalid-own-refusal', 'A decision requires another device’s fingerprint')
+    }
+    const owner = canonicalOwner(this.ctx.account.jid)
+    await this.trust.update(owner, (state) => {
+      const watch = this.watched.get(owner)
+      if (watch) ++watch.revision
+      if (decision === 'tofu' && state.keys[fingerprint]?.decision !== 'untrusted') return
+      state.keys[fingerprint] = { decision, by: 'user' }
+      if (legacy) (state.ownLegacyRows ??= {})[fingerprint] = legacy
+    }, true)
+    this.ctx.reportPeerIdentitiesChanged?.(owner)
   }
 
   async getPeerTrust(peer: BareJID): Promise<TrustState> {
@@ -437,7 +528,7 @@ export class OmemoPlugin implements E2EEPlugin {
     return new E2EEPluginError('transient', code, `OMEMO: no usable OMEMO devices (${code})`)
   }
 
-  async encrypt(handle: ConversationHandle, plaintext: Uint8Array): Promise<EncryptedPayload> {
+  async encrypt(handle: ConversationHandle, plaintext: Uint8Array, options?: OutboundEncryptionOptions): Promise<EncryptedPayload> {
     const acc = await this.ensureAccount()
     const peer = this.peerOf(handle)
     const own = canonicalOwner(this.ctx.account.jid)
@@ -456,7 +547,7 @@ export class OmemoPlugin implements E2EEPlugin {
     const children = parsePayloadEnvelope(new TextDecoder().decode(plaintext)) ?? []
     const envelope = buildEnvelope(children, { to: peer, from: own, timeIso: new Date().toISOString() }, this.rng)
     const msg = await acc.encrypt(recipients, new TextEncoder().encode(envelope.toString()), { authorize: this.authorizeSend(lists) })
-    await this.filterWrappedKeys(msg, lists)
+    await this.filterWrappedKeys(msg, lists, options?.requireVerifiedRecipient ? peer : undefined)
     if (!msg.keys.some((k) => k.jid === peer)) throw this.noRecipients(await this.trust.read(peer))
     const payload = {
       protocolId: this.descriptor.id,
@@ -554,11 +645,12 @@ export class OmemoPlugin implements E2EEPlugin {
    * land after a newer one. The account is marked published only after the server accepted the
    * revision that was read, so a failed publish leaves it dirty for the next attempt.
    */
-  private publishBundleNow(acc: OmemoAccount, force: boolean): Promise<void> {
+  private publishBundleNow(acc: OmemoAccount, force: boolean, beforePublish?: () => void): Promise<void> {
     const run = this.publishQueue.then(async () => {
-      if (!force && !acc.isBundleDirty()) return
+      if (this.withdrawing || (!force && !acc.isBundleDirty())) return
       const revision = acc.bundleRevision()
       const bundle = await acc.publishableBundleAsync()
+      beforePublish?.()
       await publishBundle(this.ctx.xmpp, acc.publishableDeviceId(), bundle)
       acc.markBundlePublished(revision)
     })
