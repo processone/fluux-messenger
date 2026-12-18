@@ -39,6 +39,7 @@
 - [Technology Stack](#technology-stack)
 - [Support & Community](#support-and-community)
 - [Frequently Asked Questions](#frequently-asked-questions)
+  - [How do I use Fluux on an e-ink Android device?](#how-do-i-use-fluux-on-an-e-ink-android-device)
 - [Contributing](#contributing)
 - [License](#license)
 - [Star History](#star-history)
@@ -329,6 +330,18 @@ Yes, translations are welcome. Locale files live under `apps/fluux/src/i18n/loca
 Yes. [ROADMAP_2026.md](docs/ROADMAP_2026.md) describes the overall direction and priorities. Day-to-day work is tracked in GitHub [Milestones](https://github.com/processone/fluux-messenger/milestones) and [Issues](https://github.com/processone/fluux-messenger/issues). Follow, comment or open a new issue for anything you'd like to see.
 
 ### Troubleshooting
+
+#### How do I use Fluux on an e-ink Android device?
+
+In **Settings → Appearance**, choose:
+
+1. **Mode: Light** (not **System**), so Android's dark mode doesn't switch Pure to its dark variant.
+2. **Theme: Pure**, for black text on white backgrounds. Pure already makes glass panels solid, so you don't need to change **Transparency**.
+3. **Accent Color: Theme Default**. Tap the circular reset arrow to clear any accent override and restore Pure's default accent.
+
+To minimize app animations, you can also choose **Reduced** under **Settings → Accessibility → Motion**. This choice applies only to this device. Your account can sync **Mode**, **Theme**, and **Accent Color** to other devices.
+
+Your Android device controls screen refresh speed and ghosting; these Fluux settings don't change them.
 
 #### How do I turn off notification sounds?
 
