@@ -3,7 +3,7 @@ import { recoverCoverageForCounting, syncCoverageAfterArchiveMerge } from '../sh
 import * as mamState from '../shared/mamState'
 import { newArchiveMergeTally, reportArchiveMergeWhenDurable } from '../shared/archiveMergeDiagnostics'
 import { walkExtentBottomId } from '../../utils/mamCatchUpUtils'
-import { getStorageScopeJid } from '../../utils/storageScope'
+import { captureStorageScope } from '../../utils/storageScope'
 import * as searchIndex from '../../utils/searchIndex'
 import { isNoLocalStore } from '../../core/types/message-internal'
 import type { ArchiveSaveChain } from '../shared/archiveSaveChain'
@@ -141,6 +141,10 @@ export interface ArchiveMergePorts<M extends Message | RoomMessage> {
   /** A remote read marker that no loaded slice could order yet (XEP-0490). */
   pendingRemoteMarker(entityId: string): string | undefined
   coverageOf(entityId: string): CoverageRecord | undefined
+  subscribeCoverage(
+    entityId: string,
+    listener: (next: CoverageRecord | undefined, previous: CoverageRecord | undefined) => void,
+  ): () => void
 }
 
 /** One archive page, from the retraction replay that precedes it to the recount that follows. */
@@ -175,6 +179,13 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
   kind: ArchiveMergeKind,
   ports: ArchiveMergePorts<M>,
 ) {
+  interface RecoveryClaim {
+    record: CoverageRecord | undefined
+    expected: CoverageRecord | undefined
+    revoked: boolean
+  }
+  const recoveryClaims = new Map<string, Set<RecoveryClaim>>()
+
   function planDurableCommit(entityId: string, transitions: DurableTransitions): DurableCommitPlan {
     const { gaps, coverage, gatedOnDurableWrite } = transitions
     const deferGap = gaps.next !== gaps.current && gatedOnDurableWrite
@@ -219,6 +230,19 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
   return {
     kind,
 
+    noteCountingCoverageInvalidated(entityId: string, record: CoverageRecord): void {
+      for (const claim of recoveryClaims.get(entityId) ?? []) {
+        if (claim.expected === record) claim.expected = undefined
+      }
+    },
+
+    noteCoveragePurged(entityId: string, bottomId: string | undefined): void {
+      // A server purge revokes the handoff even if recount already removed the record.
+      for (const claim of recoveryClaims.get(entityId) ?? []) {
+        if (bottomId === undefined || claim.record?.bottomId === bottomId) claim.revoked = true
+      }
+    },
+
     /**
      * The crash-window decision on its own: what a set of transitions may apply now, and what
      * waits for the rows they name to be stored. Used by every merge through {@link begin}.
@@ -243,9 +267,9 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
       const { isFetchLatest = false, preserveGapMarker = false, extras } = options
       ports.readTracker.noteUnreadInputsChanged(entityId)
 
-      const scopeAtMerge = getStorageScopeJid()
+      const scopeAtMerge = captureStorageScope()
       const entityUnchanged = ports.captureEntity(entityId)
-      const stillCurrent = () => entityUnchanged() && getStorageScopeJid() === scopeAtMerge
+      const stillCurrent = () => entityUnchanged() && scopeAtMerge.isCurrent()
 
       const fetched = ports.replayRetractions(entityId, archivePage)
       const fallbackHeldTs = ports.lastHeldTimestamp(entityId)
@@ -376,7 +400,7 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
             commitGate = ports.saves.chain(entityId, ownArchiveWrite)
             durable.commitWhenDurable(commitGate)
             void ownArchiveWrite.then((committed) => {
-              if (committed && stillCurrent()) return searchIndex.indexMessages(durableRows, {}, scopeAtMerge)
+              if (committed && stillCurrent()) return searchIndex.indexMessages(durableRows, {}, scopeAtMerge.jid)
             }).catch((e) => console.warn('[searchIndex] indexMessages failed:', e))
           } else if (durable.deferred) {
             // Nothing of our own to store, but earlier in-flight pages still gate this merge's
@@ -427,16 +451,34 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
             if (direction === 'forward' && complete && !preserveGapMarker && !extras?.walkCarriedModifications) {
               const record = ports.coverageOf(entityId)
               const inputsUnchanged = ports.readTracker.captureUnreadInputs(entityId)
-              const repaired = await recoverCoverageForCounting(
-                entityId,
-                record,
-                [extras?.initialAfter, extras?.walkOldestId ?? walkExtentBottomId(fetched)],
-                kind === 'room',
-              )
+              const claim = { record, expected: record, revoked: false }
+              const claims = recoveryClaims.get(entityId) ?? new Set<RecoveryClaim>()
+              claims.add(claim)
+              recoveryClaims.set(entityId, claims)
+              const unsubscribe = ports.subscribeCoverage(entityId, (next, previous) => {
+                // An earlier subscriber can already have removed a replacement. In that case
+                // only the previous value still reveals the superseding write.
+                if (next !== claim.expected || (previous !== record && previous !== claim.expected)) {
+                  claim.revoked = true
+                }
+              })
+              let repaired: CoverageRecord | undefined
+              try {
+                repaired = await recoverCoverageForCounting(
+                  entityId,
+                  record,
+                  [extras?.initialAfter, extras?.walkOldestId ?? walkExtentBottomId(fetched)],
+                  kind === 'room',
+                )
+              } finally {
+                unsubscribe()
+                claims.delete(claim)
+                if (!claims.size) recoveryClaims.delete(entityId)
+              }
               if (!stillCurrent() || !inputsUnchanged()) return
-              if (repaired && ports.coverageOf(entityId) === record) {
-                ports.applyDeferred(entityId, { coverage: repaired }, { gap: undefined, coverage: record },
-                  record ? 'replaced' : 'created')
+              if (repaired && !claim.revoked && ports.coverageOf(entityId) === claim.expected) {
+                ports.applyDeferred(entityId, { coverage: repaired }, { gap: undefined, coverage: claim.expected },
+                  claim.expected ? 'replaced' : 'created')
                 coverageChanged = true
               }
             }

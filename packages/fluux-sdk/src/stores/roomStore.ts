@@ -551,10 +551,14 @@ export const roomReadTracker = createReadTracker('room', {
     isCaughtUpForCounting(mamState.getMAMQueryState(roomStore.getState().mamQueryStates, roomJid)),
   coverageRecord: (roomJid) => roomStore.getState().roomCoverage.get(roomJid),
   resolveCoverageBottom: (roomJid, record) => resolveCoverageBottom(roomJid, record, true),
-  invalidateCoverage: (roomJid, record) => {
-    // Guarded on the same bottomId, so a record a concurrent merge already moved on is kept.
-    roomStore.getState().clearRoomCoverage(roomJid, record.bottomId)
-  },
+  invalidateCoverage: (roomJid, record) => roomStore.setState((state) => {
+    if (state.roomCoverage.get(roomJid) !== record) return state
+    const next = clearCoverageEntry(state.roomCoverage, roomJid)
+    if (!next) return state
+    roomArchiveMerge.noteCountingCoverageInvalidated(roomJid, record)
+    saveCoverageToStorage(next)
+    return { roomCoverage: next }
+  }),
   countUnreadFromArchive: (roomJid, range) => {
     const users = ignoreStore.getState().getIgnoredForRoom(roomJid)
     const cache = roomStore.getState().roomRuntime.get(roomJid)?.nickToJidCache
@@ -613,6 +617,11 @@ const roomArchiveMerge = createArchiveMerge<RoomMessage>('room', {
   readTracker: roomReadTracker,
   pendingRemoteMarker: (roomJid) => roomReadView(roomStore.getState(), roomJid)?.pendingRemoteMarker,
   coverageOf: (roomJid) => roomStore.getState().roomCoverage.get(roomJid),
+  subscribeCoverage: (roomJid, listener) => roomStore.subscribe((state, previous) => {
+    const next = state.roomCoverage.get(roomJid)
+    const prior = previous.roomCoverage.get(roomJid)
+    if (next !== prior) listener(next, prior)
+  }),
 })
 
 function currentRoomEntityEpoch(roomJid: string): number {
@@ -3995,6 +4004,7 @@ export const roomStore = createStore<RoomState>()(
   getRoomCoverage: (roomJid) => get().roomCoverage.get(roomJid),
 
   clearRoomCoverage: (roomJid, ifBottomId) => {
+    roomArchiveMerge.noteCoveragePurged(roomJid, ifBottomId)
     set((state) => {
       const next = clearCoverageEntry(state.roomCoverage, roomJid, ifBottomId)
       if (!next) return state

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { xml, type Element } from '@xmpp/client'
-import { subscribeDiagnostics, type ChatOpenStageDiagnostic } from '../../diagnostics/channel'
+import { subscribeDiagnostics, type ChatOpenStageDiagnostic, type UnreadRecountVerdict } from '../../diagnostics/channel'
 import { MAM } from './MAM'
 import type { ModuleDependencies } from './BaseModule'
 import { createMockStores, createMockStoreRefs } from '../test-utils'
@@ -137,6 +137,12 @@ function harness(kind: Kind) {
   return {
     id, row, sent,
     coverage: () => kind === 'room' ? roomStore.getState().getRoomCoverage(id) : chatStore.getState().getConversationCoverage(id),
+    clearCoverage: (bottomId: string) => kind === 'room'
+      ? roomStore.getState().clearRoomCoverage(id, bottomId)
+      : chatStore.getState().clearConversationCoverage(id, bottomId),
+    watchCoverage: (onCoverage: (record: CoverageRecord | undefined) => void) => kind === 'room'
+      ? roomStore.subscribe(state => onCoverage(state.roomCoverage.get(id)))
+      : chatStore.subscribe(state => onCoverage(state.conversationCoverage.get(id))),
     restoreCoverage(record?: CoverageRecord) {
       const coverage = coverageTools.deserializeCoverage(coverageTools.serializeCoverage(new Map(record ? [[id, record]] : [])))
       if (kind === 'room') roomStore.setState({ roomCoverage: coverage })
@@ -188,6 +194,27 @@ function harness(kind: Kind) {
     async cached(entry: Entry) {
       return kind === 'room' ? cache.getMessageByStanzaId('room', id, `archive-${entry.id}`)
         : cache.getMessageByStanzaId('chat', id, `archive-${entry.id}`)
+    },
+  }
+}
+
+function holdCountingRecovery() {
+  let entered!: () => void
+  let release!: () => void
+  const ready = new Promise<void>(resolve => { entered = resolve })
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const recover = coverageTools.recoverCoverageForCounting
+  const spy = vi.spyOn(coverageTools, 'recoverCoverageForCounting').mockImplementationOnce(async (...args) => {
+    const result = await recover(...args)
+    entered()
+    await gate
+    return result
+  })
+  return {
+    ready,
+    async finish() {
+      release()
+      await spy.mock.results[0]?.value
     },
   }
 }
@@ -575,20 +602,78 @@ describe.each(['room', 'chat'] as const)('%s coverage through MAM and durable st
     expect(h.sent).toHaveLength(2)
   })
 
-  it('does not use an older cached island to repair coverage short of the read pointer', async () => {
+  // An older cached island is not proof of continuity. Recount may drop the receipt,
+  // but must neither discard the completed walk nor use its shallow anchor to undercount.
+  it('retains the completed forward proof after recount invalidates a receipt, without counting across a gap', async () => {
     const h = harness(kind)
     await h.query([{ entries: [receipt, first, latest] }])
     await vi.waitFor(() => expect(h.coverage()).toBeDefined())
     h.restoreCoverage({ bottomId: 'archive-receipt' })
     h.restoreUnread(7)
     const pointer = h.pointer()
-    await h.query([{ entries: [], complete: true }], { after: 'archive-latest' })
-    await vi.waitFor(() => expect(h.coverage()?.bottomId).toBe('archive-latest'))
-    await h.recount()
-    expect(h.count()).toBe(7)
-    expect(h.pointer()).toBe(pointer)
+    const recovery = holdCountingRecovery()
+    try {
+      await h.query([{ entries: [], complete: true }], { after: 'archive-latest' })
+      await recovery.ready
+      await h.recount()
+      expect(h.coverage()).toBeUndefined()
+      h.clearCoverage('archive-unrelated')
+    } finally {
+      await recovery.finish()
+    }
+    expect(h.coverage()?.bottomId).toBe('archive-latest')
+    const verdicts: UnreadRecountVerdict[] = []
+    const stop = subscribeDiagnostics(event => {
+      if (event.kind === 'unread-recount' && event.entityId === h.id) verdicts.push(event.verdict)
+    }, { kinds: ['unread-recount'] })
+    try {
+      await h.recount()
+      await vi.waitFor(() => expect(verdicts).toContainEqual({ status: 'deferred', reason: 'coverage-short-of-floor' }))
+      expect(h.count()).toBe(7)
+      expect(h.pointer()).toBe(pointer)
+    } finally {
+      stop()
+    }
     expect(await h.cached(first)).not.toBeNull()
     h.read(latest)
     await vi.waitFor(() => expect(h.count()).toBe(0))
   })
+
+  // Only recount's invalidation of the exact captured record can hand ownership to recovery.
+  it.each(['independent purge', 'purge after recount', 'replacement', 'replacement then purge',
+    'nested replacement then purge', 'account round trip'] as const)(
+    'does not publish an in-flight recovery after %s', async (change) => {
+      const h = harness(kind)
+      await h.query([{ entries: [receipt, first, latest] }])
+      await vi.waitFor(() => expect(h.coverage()).toBeDefined())
+      h.restoreCoverage({ bottomId: 'archive-receipt' })
+      const stop = change === 'nested replacement then purge' ? h.watchCoverage(record => {
+        if (record?.bottomId === 'archive-first') h.clearCoverage('archive-first')
+      }) : undefined
+      const recovery = holdCountingRecovery()
+      try {
+        await h.query([{ entries: [], complete: true }], { after: 'archive-latest' })
+        await recovery.ready
+        if (change === 'independent purge') h.clearCoverage('archive-receipt')
+        else {
+          await h.recount()
+          expect(h.coverage()).toBeUndefined()
+          if (change === 'account round trip') {
+            setStorageScopeJid('other@example.test')
+            setStorageScopeJid(SELF)
+          } else if (change === 'purge after recount') {
+            h.clearCoverage('archive-receipt')
+          } else {
+            h.restoreCoverage({ bottomId: 'archive-first', countBottomId: 'archive-first' })
+            if (change === 'replacement then purge') h.clearCoverage('archive-first')
+            if (change === 'nested replacement then purge') expect(h.coverage()).toBeUndefined()
+          }
+        }
+      } finally {
+        stop?.()
+        await recovery.finish()
+      }
+      expect(h.coverage()?.bottomId).toBe(change === 'replacement' ? 'archive-first' : undefined)
+    },
+  )
 })
