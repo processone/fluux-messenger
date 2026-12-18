@@ -1079,6 +1079,18 @@
             "needsPermission": "Pirmiausia leiskite pranešimus iOS",
             "offline": "Pasiekiama prisijungus"
         },
+        "androidPush": {
+            "label": "Tiesioginių žinučių pranešimai uždarius programėlę",
+            "off": "Išjungta · {{provider}}",
+            "permission": "Pirmiausia šiame telefone leiskite pranešimus",
+            "offline": "Pasiekiama prisijungus",
+            "unsupported": "Jūsų serveris nepalaiko pranešimų uždarius programėlę",
+            "pending": "Registruojama pas „{{provider}}“…",
+            "active": "Įjungta · {{provider}}",
+            "failed": "Nepavyko atnaujinti pranešimų uždarius programėlę",
+            "logoutBlocked": "„Fluux“ nepavyko šiame telefone išjungti pranešimų uždarius programėlę. Bandykite atsijungti dar kartą.",
+            "accountSwitchBlocked": "„Fluux“ nepavyko išvalyti ankstesnės paskyros pranešimų uždarius programėlę. Bandykite prisijungti dar kartą."
+        },
         "soundsSection": "Garsai",
         "inAppSection": "Kol Fluux atidarytas",
         "inAppBanner": "Rodyti reklamjuostę",

@@ -30,6 +30,9 @@ mod upload;
 mod xmpp_proxy;
 
 #[cfg(target_os = "android")]
+mod android_push;
+
+#[cfg(target_os = "android")]
 struct KeyboardInsets<R: tauri::Runtime>(tauri::plugin::PluginHandle<R>);
 
 // Android consumes the IME inset before the page sees a resize. New documents also need
@@ -112,7 +115,7 @@ pub fn run() {
     xmpp_proxy::set_dangerous_insecure_tls(false);
     let builder = tauri::Builder::default();
     #[cfg(target_os = "android")]
-    let builder = builder.plugin(keyboard_insets());
+    let builder = builder.plugin(keyboard_insets()).plugin(android_push::init());
     #[cfg(target_os = "ios")]
     let builder = builder
         .plugin(tauri_plugin_push::init())
@@ -175,6 +178,7 @@ pub fn run() {
         ]);
     #[cfg(target_os = "android")]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        android_push::android_push_update,
         xmpp_proxy::commands::start_xmpp_proxy,
         xmpp_proxy::commands::get_xmpp_tls_status,
         xmpp_proxy::commands::get_xmpp_minimum_levels,

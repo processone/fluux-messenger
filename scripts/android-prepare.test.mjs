@@ -10,7 +10,7 @@ import { prepareAndroid } from '../apps/fluux/scripts/tauri-android-prepare.mjs'
 const androidAttribute = (element, name) => element.getAttributeNS('http://schemas.android.com/apk/res/android', name)
 const parseXml = text => new JSDOM(text, { contentType: 'application/xml' }).window.document
 
-test('Android preparation emits network and activity configuration and copies the keyboard plugin byte-for-byte, idempotently', () => {
+test('Android preparation emits network and activity configuration and installs native overlays without enabling any push provider, idempotently', () => {
   const project = mkdtempSync(join(tmpdir(), 'fluux-android-'))
   try {
     const main = join(project, 'app/src/main')
@@ -27,19 +27,27 @@ test('Android preparation emits network and activity configuration and copies th
     const document = parseXml(first)
     const application = document.querySelector('manifest > application')
     assert.ok(application)
+    // Cold-start foreground suppression must be installed before Tauri creates the WebView.
+    assert.equal(androidAttribute(application, 'name'), 'com.processone.fluux.push.AndroidPushApplication')
     assert.equal(androidAttribute(application, 'networkSecurityConfig'), '@xml/fluux_network_security_config')
     assert.equal(androidAttribute(application, 'label'), 'Fluux')
     assert.equal(androidAttribute(application, 'usesCleartextTraffic'), 'false')
     assert.deepEqual(Array.from(document.querySelectorAll('manifest > uses-permission'), element => androidAttribute(element, 'name')).sort(), [
       'android.permission.ACCESS_NETWORK_STATE',
       'android.permission.INTERNET',
+      'android.permission.POST_NOTIFICATIONS',
     ])
     const activities = Array.from(application.querySelectorAll('activity'))
-    assert.equal(activities.length, 2)
+    assert.equal(activities.length, 3)
     assert.deepEqual(Object.fromEntries(activities.map(activity => [androidAttribute(activity, 'name'), androidAttribute(activity, 'windowSoftInputMode')])), {
       '.MainActivity': 'adjustResize',
+      'com.processone.fluux.push.AndroidPushTapActivity': null,
       'com.processone.shareinbox.ReceiveShareActivity': null,
     })
+    const tap = activities.find(activity => androidAttribute(activity, 'name') === 'com.processone.fluux.push.AndroidPushTapActivity')
+    assert.equal(androidAttribute(tap, 'exported'), 'false')
+    assert.equal(tap.querySelector('intent-filter'), null)
+    assert.equal(application.querySelector('meta-data'), null)
     const receiver = activities.find(activity => androidAttribute(activity, 'name') === 'com.processone.shareinbox.ReceiveShareActivity')
     assert.ok(receiver)
     assert.equal(androidAttribute(receiver, 'exported'), 'true')
@@ -63,13 +71,23 @@ test('Android preparation emits network and activity configuration and copies th
       cleartextTrafficPermitted: 'true',
       domains: ['127.0.0.1', 'localhost', '::1'].sort((a, b) => a.localeCompare(b)).map(name => ({ name, includeSubdomains: 'false' })),
     }])
-    const plugin = join(main, 'java/com/processone/fluux/keyboard/KeyboardInsetsPlugin.kt')
-    const sourcePlugin = readFileSync(new URL('../apps/fluux/src-tauri/mobile/android/KeyboardInsetsPlugin.kt', import.meta.url))
-    assert.deepEqual(readFileSync(plugin), sourcePlugin)
+    const overlays = [
+      ['KeyboardInsetsPlugin.kt', 'java/com/processone/fluux/keyboard/KeyboardInsetsPlugin.kt'],
+      ['AndroidPush.kt', 'java/com/processone/fluux/push/AndroidPush.kt'],
+      ['AndroidPushPlugin.kt', 'java/com/processone/fluux/push/AndroidPushPlugin.kt'],
+      ['push-strings.xml', 'res/values/fluux_push_strings.xml'],
+    ]
+    const checkOverlays = () => {
+      for (const [source, target] of overlays) {
+        assert.deepEqual(readFileSync(join(main, target)),
+          readFileSync(new URL(`../apps/fluux/src-tauri/mobile/android/${source}`, import.meta.url)), target)
+      }
+    }
+    checkOverlays()
     prepareAndroid(project)
     assert.equal(readFileSync(manifest, 'utf8'), first)
     assert.ok(parseXml(readFileSync(policyPath, 'utf8')).documentElement.isEqualNode(policy.documentElement))
-    assert.deepEqual(readFileSync(plugin), sourcePlugin)
+    checkOverlays()
   } finally {
     rmSync(project, { recursive: true, force: true })
   }

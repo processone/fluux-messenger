@@ -1,3 +1,5 @@
+import { AndroidPushInvalidationError } from '@/platform/android/push'
+import { useToastStore } from '@/stores/toastStore'
 import React, { useState, useRef, useEffect, useCallback, type RefObject } from 'react'
 import { RegionErrorBoundary } from './RegionErrorBoundary'
 import { useTranslation } from 'react-i18next'
@@ -477,7 +479,10 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
             zoneRef={accountRef}
             onOpenProfile={() => navigateToSettings('profile')}
             onLogout={(shouldCleanLocalData) =>
-              performLogout({ disconnect, push: client.push, jid, shouldCleanLocalData })
+              performLogout({ disconnect, push: client.push, jid, shouldCleanLocalData }).catch(error => {
+                if (!(error instanceof AndroidPushInvalidationError)) throw error
+                useToastStore.getState().addToast('error', t('settings.androidPush.logoutBlocked'), 0)
+              })
             }
           />
         </div>

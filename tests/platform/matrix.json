@@ -154,6 +154,7 @@
       "os": "android",
       "level": "device",
       "capabilities": [
+        "hasAndroidPushBridge",
         "hasStableInstallIdentity",
         "interceptsInAppNavigation",
         "keyNeedsSessionPassphrase",
@@ -255,6 +256,7 @@
       "notificationsManagedByOS",
       "usesWebPush",
       "usesNativePush",
+      "hasAndroidPushBridge",
       "publishesUnreadWidget",
       "hasNativeAppBadge",
       "canRequestWindowAttention"

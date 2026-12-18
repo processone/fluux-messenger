@@ -172,6 +172,7 @@ describe('experimental mobile shell', () => {
 
     expect(granted).toEqual([
       ...(os === 'ios' ? ['finishesWorkInBackground', 'followsSystemTextSize', 'hasDeepLinkEvents'] : []),
+      ...(os === 'android' ? ['hasAndroidPushBridge'] : []),
       'hasStableInstallIdentity',
       'interceptsInAppNavigation',
       ...(os === 'ios' ? ['keychainSessionSecrets'] : ['keyNeedsSessionPassphrase']),

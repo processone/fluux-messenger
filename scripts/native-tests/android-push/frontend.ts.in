@@ -1,0 +1,9 @@
+import { installAndroidPushProvider } from './platform/android/push'
+
+installAndroidPushProvider({
+  route: 'fixture',
+  async register() {
+    throw new Error('The emulator fixture arms native ingress without gateway registration')
+  },
+  async revoke() {},
+})

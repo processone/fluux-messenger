@@ -1075,6 +1075,18 @@
             "needsPermission": "请先在 iOS 中允许通知",
             "offline": "连接后可用"
         },
+        "androidPush": {
+            "label": "应用关闭时的私信提醒",
+            "off": "已关闭 · {{provider}}",
+            "permission": "请先允许此手机接收通知",
+            "offline": "连接后可用",
+            "unsupported": "你的服务器不支持应用关闭时的提醒",
+            "pending": "正在向 {{provider}} 注册…",
+            "active": "已开启 · {{provider}}",
+            "failed": "无法更新应用关闭时的提醒",
+            "logoutBlocked": "Fluux 无法关闭此手机上应用关闭时的提醒。请重试退出登录。",
+            "accountSwitchBlocked": "Fluux 无法清除上一个账号在应用关闭时的提醒。请重试登录。"
+        },
         "soundsSection": "声音",
         "inAppSection": "Fluux 打开时",
         "inAppBanner": "显示横幅",

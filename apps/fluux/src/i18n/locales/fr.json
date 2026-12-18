@@ -1111,6 +1111,18 @@
             "needsPermission": "Autorisez d'abord les notifications dans iOS",
             "offline": "Disponible une fois connecté"
         },
+        "androidPush": {
+            "label": "Alertes de messages directs quand l’application est fermée",
+            "off": "Désactivées · {{provider}}",
+            "permission": "Autorisez d’abord les notifications sur ce téléphone",
+            "offline": "Disponible une fois connecté",
+            "unsupported": "Votre serveur ne prend pas en charge les alertes quand l’application est fermée",
+            "pending": "Inscription auprès de {{provider}}…",
+            "active": "Activées · {{provider}}",
+            "failed": "Impossible de mettre à jour les alertes quand l’application est fermée",
+            "logoutBlocked": "Fluux n’a pas pu désactiver les alertes quand l’application est fermée sur ce téléphone. Réessayez de vous déconnecter.",
+            "accountSwitchBlocked": "Fluux n’a pas pu effacer les alertes du compte précédent émises quand l’application est fermée. Réessayez de vous connecter."
+        },
         "soundsSection": "Sons",
         "inAppSection": "Quand Fluux est ouvert",
         "inAppBanner": "Afficher une bannière dans l'application",

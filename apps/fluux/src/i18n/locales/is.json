@@ -1075,6 +1075,18 @@
             "needsPermission": "Leyfðu fyrst tilkynningar í iOS",
             "offline": "Í boði þegar tenging er komin á"
         },
+        "androidPush": {
+            "label": "Tilkynningar um bein skilaboð þegar forritið er lokað",
+            "off": "Slökkt · {{provider}}",
+            "permission": "Leyfðu fyrst tilkynningar í þessum síma",
+            "offline": "Í boði þegar tenging er komin á",
+            "unsupported": "Netþjónninn þinn styður ekki tilkynningar þegar forritið er lokað",
+            "pending": "Skrái hjá {{provider}}…",
+            "active": "Kveikt · {{provider}}",
+            "failed": "Ekki tókst að uppfæra tilkynningar fyrir lokað forrit",
+            "logoutBlocked": "Fluux gat ekki slökkt á tilkynningum fyrir lokað forrit í þessum síma. Reyndu aftur að skrá þig út.",
+            "accountSwitchBlocked": "Fluux gat ekki hreinsað tilkynningar fyrir lokað forrit á fyrri reikningi. Reyndu aftur að skrá þig inn."
+        },
         "soundsSection": "Hljóð",
         "inAppSection": "Meðan Fluux er opið",
         "inAppBanner": "Sýna borða",

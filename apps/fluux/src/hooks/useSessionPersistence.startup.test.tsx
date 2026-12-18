@@ -6,6 +6,7 @@ import { useSessionPersistence, startupReconnectExpected } from './useSessionPer
 import { getSession, saveSession, updateSessionPassword } from '@/utils/sessionStorage'
 import { markLoggedOut, markConnectActive } from '@/utils/reconnectIntent'
 import { setPlatformForTesting } from '@/platform'
+import { AndroidPushInvalidationError } from '@/platform/android/push'
 import { useLoginPrefillStore } from '@/stores/loginPrefillStore'
 import { resetDeepLinkRouterForTests, takeQueuedDeepLinks } from '@/utils/deepLinkRouter'
 import { resetShutdownStateForTests, markShuttingDown } from '@/utils/appShutdown'
@@ -296,6 +297,16 @@ describe('useSessionPersistence — startup owner', () => {
       useLoginPrefillStore.getState().setPrefill({ jid: 'alice@other.example' })
       expect(startupReconnectExpected()).toBe(false)
     })
+  })
+
+  it('keeps saved Android credentials when push ownership cannot be confirmed on startup', async () => {
+    setPlatformForTesting({ shell: 'mobile', os: 'android' })
+    saveSession(JID, 'session-password', 'example.com')
+    pushGate.wait = Promise.reject(new AndroidPushInvalidationError('Could not confirm Android push account change'))
+    const { result } = renderHook(() => useSessionPersistence())
+    await waitFor(() => expect(result.current.startupPending).toBe(false))
+    expect(mockConnect).not.toHaveBeenCalled()
+    expect(getSession()).toMatchObject({ jid: JID, password: 'session-password', server: 'example.com' })
   })
 
   describe('remembered FAST token (tab closed and reopened)', () => {

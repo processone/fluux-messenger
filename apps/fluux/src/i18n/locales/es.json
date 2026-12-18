@@ -1079,6 +1079,18 @@
             "needsPermission": "Permite primero las notificaciones en iOS",
             "offline": "Disponible al conectarse"
         },
+        "androidPush": {
+            "label": "Avisos de mensajes directos con la aplicación cerrada",
+            "off": "Desactivados · {{provider}}",
+            "permission": "Permite primero las notificaciones en este teléfono",
+            "offline": "Disponible al conectarse",
+            "unsupported": "Tu servidor no admite avisos con la aplicación cerrada",
+            "pending": "Registrando con {{provider}}…",
+            "active": "Activados · {{provider}}",
+            "failed": "No se pudieron actualizar los avisos con la aplicación cerrada",
+            "logoutBlocked": "Fluux no pudo desactivar los avisos con la aplicación cerrada en este teléfono. Intenta cerrar sesión de nuevo.",
+            "accountSwitchBlocked": "Fluux no pudo borrar los avisos con la aplicación cerrada de la cuenta anterior. Intenta iniciar sesión de nuevo."
+        },
         "soundsSection": "Sonidos",
         "inAppSection": "Mientras Fluux está abierto",
         "inAppBanner": "Mostrar banner",

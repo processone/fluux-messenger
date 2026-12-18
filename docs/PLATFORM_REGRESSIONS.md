@@ -159,6 +159,31 @@ automated reproducer at its owning layer and a scenario here if the boundary is
 new. Keep mocked tests small; do not repeat them under OS labels unless the actual
 implementation changes.
 
+### Android push release scenarios
+
+For an Android build with a provider, extend `notifications` and `resume` at
+that exact commit on a physical Android phone with a disposable sending project,
+XMPP accounts and staging gateway. Leave the route off until all of these pass:
+
+| Scenario | Required observations |
+| --- | --- |
+| Default and fallback | The ordinary Firebase-free APK upgrades and still posts local alerts. A missing provider or unsupported XMPP server does not block sign-in or trigger a remote alert. The qualified build starts opted out, and denied or revoked Android permission blocks display. |
+| Native background | With permission, verify a generic alert without the WebView while backgrounded, locked/Dozing and after ordinary process death. Foreground gives the normal local behavior. Force-stop from system Settings is unsupported until Fluux is reopened. |
+| Notification policy | Check audible and silent channels, channel disabled in system settings, and DND without an exemption. Compare Fluux Do Not Disturb on and off while the app stays backgrounded. A burst updates one generic alert; duplicate or expired events, room, typing and own-message events do not alert. No names or message contents appear. |
+| Cold and warm return | A valid tap opens Fluux without selecting a conversation. Check SM resume and MAM fallback separately; each return recovers the missed messages once without duplicate rows. Normal return without a tap still works. A delayed stanza alone is not proof of an alert. |
+| Registration ownership | For online opt-out and online logout separately, observe native invalidation first, an XEP-0357 disable addressed to the old node, and adapter revocation scoped to that generation. Verify offline logout clears native ownership and old alerts, and account switch or rotation rejects late events and stale taps. Verify a fresh session registers idempotently and SM resume does not create another endpoint. |
+| Provider route | Prove provider acceptance and actual phone display separately, first through direct staging delivery and then with a real direct message through XMPP. Include another active resource, invalid endpoint cleanup and a short delivery expiration. |
+
+The [debug emulator fixture](../scripts/native-tests/android-push/README.md#connected-return-control)
+can exercise a real tray tap through SDK recovery against a disposable XMPP server,
+but does not qualify provider delivery.
+
+Run `npm run test:android`, `npm run test:platform`, the affected-family gate,
+and the existing iPhone `useNativePush.lifecycle.test.tsx` regression when shared
+registration changes. Emulator observations and a debug APK are not physical
+phone, gateway or APNs evidence. Keep local notifications and APNs working if the
+Android provider route is disabled.
+
 ## Release qualification
 
 Before declaring all platforms qualified, run:

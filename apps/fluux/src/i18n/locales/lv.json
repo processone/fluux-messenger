@@ -1078,6 +1078,18 @@
             "needsPermission": "Vispirms atļaujiet paziņojumus iOS",
             "offline": "Pieejams pēc savienojuma izveides"
         },
+        "androidPush": {
+            "label": "Tiešo ziņu paziņojumi, kad lietotne ir aizvērta",
+            "off": "Izslēgti · {{provider}}",
+            "permission": "Vispirms atļaujiet paziņojumus šajā tālrunī",
+            "offline": "Pieejams pēc savienojuma izveides",
+            "unsupported": "Jūsu serveris neatbalsta paziņojumus, kad lietotne ir aizvērta",
+            "pending": "Notiek reģistrācija pie {{provider}}…",
+            "active": "Ieslēgti · {{provider}}",
+            "failed": "Neizdevās atjaunināt paziņojumus aizvērtai lietotnei",
+            "logoutBlocked": "Fluux šajā tālrunī nevarēja izslēgt paziņojumus aizvērtai lietotnei. Mēģiniet vēlreiz izrakstīties.",
+            "accountSwitchBlocked": "Fluux nevarēja notīrīt iepriekšējā konta paziņojumus aizvērtai lietotnei. Mēģiniet vēlreiz pierakstīties."
+        },
         "soundsSection": "Skaņas",
         "inAppSection": "Kamēr Fluux ir atvērts",
         "inAppBanner": "Rādīt baneri",
