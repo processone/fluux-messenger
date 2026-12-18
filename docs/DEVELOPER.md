@@ -174,12 +174,16 @@ nor installs on a physical device.
 Unsigned simulator builds and real-device scenarios remain separate obligations
 when native behavior changes; see [Platform regression coverage](PLATFORM_REGRESSIONS.md).
 
-Keep type checks at the changed workspace level (`npm run typecheck -w @xmpp/fluux`
-or `npm run typecheck -w @fluux/sdk`), adding API consumers when needed. Build the
-SDK first for its compiled example/consumer checks, and the OMEMO library
-(`npm run build --workspace=@fluux/omemo`) before type-checking or testing
-`@fluux/omemo-plugin`, which resolves it through its compiled output. Selections
-that run `npm run typecheck` or the OMEMO plugin suite add both builds themselves. Run relevant builds and
+Root `npm run typecheck` checks the SDK and OMEMO declarations independently.
+It builds a package when a declaration is missing or older than its sources,
+build configuration, package manifest or the root lockfile. It reuses fresh
+outputs from CI and `npm run test:local`.
+
+Direct workspace checks (`npm run typecheck -w @xmpp/fluux` or
+`npm run typecheck -w @fluux/sdk`) bypass the root hook. Include API consumers
+when needed. Run `npm run build:sdk` first for compiled examples and consumers.
+Before checking or testing `@fluux/omemo-plugin` directly, also run
+`npm run build --workspace=@fluux/omemo`. Run relevant builds and
 browser journeys for changed surfaces. Before release, or for unknown scope,
 keep the complete gate in [Contributing](../CONTRIBUTING.md#3-test-your-changes).
 The import graph cannot see computed imports, arbitrary file reads, IPC, generated
