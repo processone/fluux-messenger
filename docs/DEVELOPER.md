@@ -250,6 +250,13 @@ feature guard, Node runtime smoke test, type checks, lint, documentation checks,
 anomaly build audits, and selector checks. The workspace worker limits also apply
 in CI.
 
+For a dedicated run on a machine with spare CPU and memory, build the SDK
+with `npm run build:sdk` and run `npm run test:fast`. This runs all SDK and app
+Vitest files sequentially by workspace with up to five workers per workspace.
+File isolation stays enabled. Use the defaults on a busy machine. The command
+covers only those two workspaces. Keep using `npm test` for the other workspace
+and policy checks.
+
 `npm run test:parallel` shares that worker budget between the two suites: on a
 machine with at least three available CPUs it runs one worker per suite. With a
 budget of one worker, it runs the suites in sequence. This budget applies to one
@@ -306,17 +313,18 @@ The reading and live-edge suites share their setup, geometry helpers, and after-
 scroll diagnostics in `e2e/harness/scrollHarness.ts`. Discovery lists tests within
 each file in declaration order; parallel workers do not guarantee that execution order.
 
-CI gives each engine's `scroll-reading` project two dedicated shards and divides
-its other projects into four shards. Keeping the slower reading cases separate
-avoids concentrating them in one otherwise equal-count shard. Each job has two workers and
-30 minutes, builds and serves its own demo, and uploads a report on test failure.
+CI gives each engine's `scroll-reading` project two dedicated shards. The remaining
+projects run on four Chromium shards and eight WebKit shards. Keeping the slower
+reading cases separate prevents them from overloading one shard. Each job has two
+workers and a 30-minute timeout, builds and serves its own demo, and uploads a
+report on test failure.
 To reproduce one job from each group locally:
 
 ```bash
 npm run test:e2e -- --project=scroll-reading-chromium --shard=1/2 --workers=2
 FLUUX_E2E_EXCLUDE_CHROMIUM_SCROLL_READING=1 npm run test:e2e -- --project="*-chromium" --shard=1/4 --workers=2
 npm run test:e2e -- --project=scroll-reading-webkit --shard=1/2 --workers=2
-FLUUX_E2E_EXCLUDE_WEBKIT_SCROLL_READING=1 npm run test:e2e -- --project="*-webkit" --shard=1/4 --workers=2
+FLUUX_E2E_EXCLUDE_WEBKIT_SCROLL_READING=1 npm run test:e2e -- --project="*-webkit" --shard=1/8 --workers=2
 ```
 
 On macOS, the WebKit projects keep their failure traces without screenshots. Playwright's
