@@ -101,17 +101,28 @@ fn authenticates_snapshot_membership_and_values() {
     let fixture = Fixture::new();
     let store = fixture.store(None);
     let verified = "omemo\0trust/bob@example.org/901";
+    let account = store.account(ALICE).unwrap();
+    let path = account.snapshot();
+    drop(account);
+    store.put(ALICE, NS, REFUSAL.into(), br#"{"state":"undecided","identityKey":{"__u8":"fJLho8u+BKgzQKgtwNwhEF2VHS5Zb84/OYYyV5XUobs="}}"#).unwrap();
+    let previous: Snapshot = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     store.put(ALICE, NS, REFUSAL.into(), DECISION).unwrap();
     store
         .put(ALICE, NS, verified.into(), br#"{"state":"trusted","identityKey":{"__u8":"mceMOXsFcpuZ/9yrKkS7mz81dAEW77JzB/lmHsG5Dg=="}}"#)
         .unwrap();
-    let account = store.account(ALICE).unwrap();
-    let path = account.snapshot();
-    drop(account);
     let saved = fs::read(&path).unwrap();
     assert!(!saved
         .windows(DECISION.len())
         .any(|window| window == DECISION));
+    let mut snapshot: Snapshot = serde_json::from_slice(&saved).unwrap();
+    snapshot
+        .records
+        .get_mut(NS)
+        .unwrap()
+        .insert(REFUSAL.into(), previous.records[NS][REFUSAL].clone());
+    fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    assert_tampered(store.get(ALICE, NS, REFUSAL));
+    assert_tampered(store.list(ALICE, NS, "omemo\0trust/"));
     let mut snapshot: Snapshot = serde_json::from_slice(&saved).unwrap();
     let records = snapshot.records.get_mut(NS).unwrap();
     let refusal = records.remove(REFUSAL).unwrap();
@@ -163,12 +174,19 @@ fn preserves_keys_across_denial_and_transient_errors() {
     fixture.secrets.0.lock().unwrap().read = None;
     store.put(ALICE, NS, REFUSAL.into(), DECISION).unwrap();
     let keys = fixture.secrets.0.lock().unwrap().values.clone();
+    let account = store.account(ALICE).unwrap();
+    let fallback = account.fallback();
+    fs::write(&fallback, &keys[&account.secret]).unwrap();
+    drop(account);
     fixture.secrets.0.lock().unwrap().read = Some("authorization refused");
+    let rejected = store.get(ALICE, NS, REFUSAL).unwrap_err();
+    assert!(rejected.to_string().starts_with("e2ee-keychain-refused"));
     let error = store
         .put(ALICE, NS, "session:bob".into(), b"new")
         .unwrap_err();
     assert!(error.to_string().starts_with("e2ee-keychain-refused"));
-    println!("existing-account write response: {error}");
+    println!("existing-account write response with an unexpected fallback: {error}");
+    fs::remove_file(fallback).unwrap();
     fixture.secrets.0.lock().unwrap().read = None;
     assert_eq!(fixture.secrets.0.lock().unwrap().values, keys);
     assert_eq!(
@@ -217,13 +235,49 @@ fn no_provider_fallback_reopens_and_erases() {
     }
     drop(account);
     let reopened = fixture.store(Some(|| false));
+    fixture.secrets.0.lock().unwrap().read = Some("service locked");
+    let rejected = reopened.get(ALICE, NS, REFUSAL).unwrap_err();
+    assert!(rejected
+        .to_string()
+        .starts_with("e2ee-keychain-unavailable"));
     assert_eq!(
-        reopened.get(ALICE, NS, REFUSAL).unwrap().as_deref(),
+        store.get(ALICE, NS, REFUSAL).unwrap().as_deref(),
         Some(DECISION)
     );
+    fixture.secrets.0.lock().unwrap().read = None;
+    let no_entry = reopened.get(ALICE, NS, REFUSAL).unwrap_err();
+    assert!(no_entry
+        .to_string()
+        .contains("filesystem fallback requires no Secret Service provider"));
+    fixture.secrets.0.lock().unwrap().read = Some("no service");
+    assert_eq!(
+        store.get(ALICE, NS, REFUSAL).unwrap().as_deref(),
+        Some(DECISION)
+    );
+    println!("fallback remained readable with no provider; a locked provider returned {rejected}; a provider with no entry returned {no_entry}");
     store.erase_account(ALICE, true).unwrap();
     assert!(!key_path.exists());
     assert!(fixture.secrets.0.lock().unwrap().values.is_empty());
+}
+
+// FLM-1201 part 1: two desktop profiles sharing a provider must not share a key or erasure boundary.
+#[test]
+fn erasing_one_profile_leaves_the_other_profile_readable() {
+    let fixture = Fixture::new();
+    let first = fixture.store(None);
+    let mut second = fixture.store(None);
+    second.root = fixture.root.join("dedicated-profile");
+    first.put(ALICE, NS, REFUSAL.into(), DECISION).unwrap();
+    assert!(second.get(ALICE, NS, REFUSAL).unwrap().is_none());
+    second.put(ALICE, NS, REFUSAL.into(), DECISION).unwrap();
+    first.erase_account(ALICE, true).unwrap();
+    assert!(first.get(ALICE, NS, REFUSAL).unwrap().is_none());
+    assert_eq!(
+        second.get(ALICE, NS, REFUSAL).unwrap().as_deref(),
+        Some(DECISION)
+    );
+    assert_eq!(fixture.secrets.0.lock().unwrap().values.len(), 1);
+    println!("two desktop profiles shared a provider; erasing the first left the other readable with its own key");
 }
 
 // FLM-1201 part 1: serialized writers must not overwrite each other's changes.
@@ -329,6 +383,7 @@ fn desktop_ipc_reopens_and_erases_only_the_confirmed_account() {
     };
     let alice = "alice+desktop@example.org";
     let other = "alice_desktop@example.org";
+    let equivalent_alice = "Alice+Desktop@EXAMPLE.ORG.";
     let get = |account, key| json!({"account": account, "namespace": NS, "key": key});
     with_webview(&|invoke| {
         invoke("e2ee_store_put", json!({"account": alice, "namespace": NS, "key": "omemo\0identity", "valueB64": "AAH+/w=="})).unwrap();
@@ -346,7 +401,7 @@ fn desktop_ipc_reopens_and_erases_only_the_confirmed_account() {
     });
     with_webview(&|invoke| {
         assert_eq!(
-            invoke("e2ee_store_get", get(alice, "omemo\0identity")).unwrap(),
+            invoke("e2ee_store_get", get(equivalent_alice, "omemo\0identity")).unwrap(),
             json!("AAH+/w==")
         );
         assert_eq!(
@@ -415,7 +470,7 @@ fn desktop_ipc_reopens_and_erases_only_the_confirmed_account() {
         fixture.secrets.0.lock().unwrap().erase = None;
         invoke(
             "e2ee_store_erase_account",
-            json!({"account": alice, "confirmed": true}),
+            json!({"account": equivalent_alice, "confirmed": true}),
         )
         .unwrap();
         assert_eq!(

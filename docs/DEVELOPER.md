@@ -815,8 +815,9 @@ restore the `com.processone.fluux*` ones. In the Flatpak, delete the
 ### Desktop E2EE plugin storage
 
 `TauriKeychainStorageBackend` implements the SDK `StorageBackend` for one bare
-account JID and one native namespace. The native account snapshot commits all
-namespaces under one filesystem lock. Each AES-256-GCM record authenticates its
+account JID and one native namespace. Equivalent spellings of a bare JID address
+one account. Each desktop profile has its own snapshots, locks and master-key
+entries. The native account snapshot commits all namespaces under one filesystem lock. Each AES-256-GCM record authenticates its
 account, namespace and name; the snapshot tag authenticates the complete set of
 names and ciphertexts. A missing record in an authenticated snapshot is normal.
 A damaged snapshot or a snapshot missing its key (or vice versa) fails closed.
@@ -828,7 +829,10 @@ The master key is a logical `SecretStore` entry. macOS uses the existing
 On Linux, if a working session bus confirms no Secret Service provider is
 running or activatable, a new account can use a separate mode-0600 key file.
 That fallback protects access by file permissions, not by the OS keychain.
-A locked keychain or a failing bus is not a reason to provision a new key.
+The file is usable only while Linux confirms there is no provider. A locked
+provider, a missing entry in an available provider or a failing bus does not
+permit using it. On macOS, erasure confirms the current combined item before
+removing the local snapshot; it does not touch fresh or legacy items.
 
 Nothing registers the adapter yet. Do not initialize the store at launch, use
 `e2ee_store_delete` for account erasure, or wire `e2ee_store_erase_account` to

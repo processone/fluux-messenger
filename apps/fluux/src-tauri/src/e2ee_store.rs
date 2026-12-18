@@ -30,8 +30,8 @@ struct Snapshot<T = Records> {
 struct Store {
     root: PathBuf,
     secrets: Box<dyn SecretStore + Send + Sync>,
-    // An existing fallback can survive a temporary service failure. Creating
-    // one needs positive evidence that there is no provider, not a read error.
+    // A provider that fails to answer may still hold the authoritative key.
+    // Only positive absence allows fallback after an unsuccessful lookup.
     no_provider: Option<fn() -> bool>,
 }
 
@@ -57,29 +57,19 @@ impl Account {
 
 impl Store {
     #[cfg(not(test))]
-    fn system() -> Result<Self> {
-        // These copies share the credential service, so they must also share
-        // the authenticated snapshot and its lock, not just the master key.
-        let root = dirs::data_dir()
-            .context("No desktop user data directory")?
-            .join("net.processone.fluux")
-            .join("e2ee-store-v1");
-        Ok(Self {
-            root,
+    fn system(profile: PathBuf) -> Self {
+        Self {
+            root: profile.join("e2ee-store-v1"),
             secrets: Box::new(SystemSecrets),
             #[cfg(target_os = "linux")]
             no_provider: Some(no_linux_secret_service),
             #[cfg(not(target_os = "linux"))]
             no_provider: None,
-        })
+        }
     }
 
     fn account(&self, jid: &str) -> Result<Account> {
-        validate_account(jid)?;
-        let mut hash = HashAlgorithm::SHA256.context()?.for_digest();
-        hash.update(jid.as_bytes());
-        let id = hex::encode(hash.into_digest()?);
-        let stem = self.root.join(&id);
+        let jid = canonical_account(jid)?;
         let mut dir = fs::DirBuilder::new();
         dir.recursive(true);
         #[cfg(unix)]
@@ -89,6 +79,20 @@ impl Store {
         }
         dir.create(&self.root)
             .context("Create sealed store directory")?;
+        // A shared system keyring can serve independent app profiles. Bind the
+        // logical slot to the same resolved directory that owns the file lock.
+        let root = self
+            .root
+            .canonicalize()
+            .context("Resolve sealed store profile")?;
+        let mut hash = HashAlgorithm::SHA256.context()?.for_digest();
+        hash.update(root.as_os_str().as_encoded_bytes());
+        hash.update(b"\0");
+        hash.update(jid.as_bytes());
+        let id = hex::encode(hash.into_digest()?);
+        let mut filename = HashAlgorithm::SHA256.context()?.for_digest();
+        filename.update(jid.as_bytes());
+        let stem = root.join(hex::encode(filename.into_digest()?));
         // All namespaces share the key and erase boundary. Keep this inode
         // even after erasure so old waiters cannot lock a different file.
         let lock = private_file()
@@ -115,14 +119,16 @@ impl Store {
         let (encoded, create_fallback) = match (self.secrets.get(&account.secret), fallback) {
             (Ok(Some(_)), Some(_)) => bail!("{TAMPERED}: conflicting master-key backings"),
             (Ok(Some(key)), None) => (Some(key.into_bytes()), false),
-            (Ok(None), key) => (key, false),
-            (Err(_), Some(key)) => (Some(key), false),
-            (Err(_), None)
-                if snapshot.is_none() && self.no_provider.is_some_and(|absent| absent()) =>
+            (Ok(None), None) => (None, false),
+            (Ok(None), Some(key)) if self.no_provider.is_some_and(|absent| absent()) => (Some(key), false),
+            (Ok(None), Some(_)) => bail!("e2ee-keychain-unavailable: filesystem fallback requires no Secret Service provider"),
+            (Err(_), key)
+                if (key.is_some() || snapshot.is_none())
+                    && self.no_provider.is_some_and(|absent| absent()) =>
             {
-                (None, true)
+                (key, true)
             }
-            (Err(error), None) => return Err(self.key_read_error(account, error)),
+            (Err(error), _) => return Err(self.key_read_error(account, error)),
         };
         match (encoded, snapshot) {
             (Some(key), bytes) => {
@@ -259,10 +265,6 @@ impl Store {
             bail!("e2ee-store-erase-not-confirmed");
         }
         let account = self.account(jid)?;
-        #[cfg(any(target_os = "macos", test))]
-        self.secrets
-            .retry_denied_access(&account.secret)
-            .map_err(|error| anyhow!(error))?;
         // Keep evidence of the initialized account if key removal fails. A
         // retry can finish an interrupted erase without needing to decrypt it.
         if let Err(error) = self.secrets.delete(&account.secret) {
@@ -279,11 +281,11 @@ impl Store {
             remove_optional(&temporary_path(&path))?;
             remove_optional(&path)?;
         }
-        sync_dir(&self.root)
+        sync_dir(account.stem.parent().context("No sealed store directory")?)
     }
 }
 
-fn validate_account(jid: &str) -> Result<()> {
+fn canonical_account(jid: &str) -> Result<String> {
     if jid.len() > 3071
         || jid.contains('/')
         || jid.chars().any(|c| c.is_whitespace() || c.is_control())
@@ -293,7 +295,15 @@ fn validate_account(jid: &str) -> Result<()> {
     {
         bail!("Expected a bare account JID");
     }
-    Ok(())
+    let (local, domain) = jid.split_once('@').context("Expected a bare account JID")?;
+    let normalizer = icu_normalizer::ComposingNormalizerBorrowed::new_nfc();
+    let local = normalizer.normalize(&local.to_lowercase()).into_owned();
+    let domain = idna::domain_to_ascii(domain.strip_suffix('.').unwrap_or(domain))
+        .map_err(|_| anyhow!("Invalid account domain"))?;
+    if domain.is_empty() {
+        bail!("Invalid account domain");
+    }
+    Ok(format!("{local}@{}", domain.to_ascii_lowercase()))
 }
 
 fn validate_namespace(namespace: &str) -> Result<()> {
@@ -430,28 +440,25 @@ struct SystemSecrets;
 #[cfg(all(not(test), target_os = "macos"))]
 impl SecretStore for SystemSecrets {
     fn get(&self, account: &str) -> Result<Option<String>, String> {
-        crate::macos_secrets::secrets().get(account)
+        crate::macos_secrets::secrets().get_bundled_slot(account)
     }
     fn set(&self, account: &str, secret: &str) -> Result<(), String> {
-        crate::macos_secrets::secrets().set(account, secret)
+        crate::macos_secrets::secrets().set_bundled_slot(account, secret)
     }
     fn delete(&self, account: &str) -> Result<(), String> {
-        crate::macos_secrets::secrets().delete(account)
+        crate::macos_secrets::secrets().erase_bundled_slot(account)
     }
     fn refused_access(
         &self,
-        account: &str,
+        _account: &str,
     ) -> Result<crate::keychain_refusal::RefusalState, String> {
-        crate::macos_secrets::secrets().refused_access(account)
+        crate::macos_secrets::secrets().bundled_refusal()
     }
     fn retry_refused_access(
         &self,
-        account: &str,
+        _account: &str,
     ) -> Result<crate::keychain_refusal::RefusedRetry, String> {
-        crate::macos_secrets::secrets().retry_refused_access(account)
-    }
-    fn retry_denied_access(&self, account: &str) -> Result<(), String> {
-        crate::macos_secrets::secrets().retry_denied_access(account)
+        crate::macos_secrets::secrets().retry_bundled_refusal()
     }
 }
 

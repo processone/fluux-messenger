@@ -1,6 +1,6 @@
 use super::{Store, B64};
 use base64::Engine as _;
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Manager, Runtime};
 
 async fn run<R: Runtime, T: Send + 'static>(
     app: AppHandle<R>,
@@ -10,7 +10,6 @@ async fn run<R: Runtime, T: Send + 'static>(
         #[cfg(test)]
         {
             use anyhow::Context as _;
-            use tauri::Manager;
             let store = app
                 .try_state::<Store>()
                 .context("No disposable sealed store configured")?;
@@ -18,8 +17,7 @@ async fn run<R: Runtime, T: Send + 'static>(
         }
         #[cfg(not(test))]
         {
-            let _ = app;
-            operation(&Store::system()?)
+            operation(&Store::system(app.path().app_data_dir()?))
         }
     })
     .await
