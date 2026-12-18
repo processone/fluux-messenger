@@ -24,7 +24,9 @@
 
 [Watch the Fluux Messenger demo](assets/readme/fluux-demo.mp4)
 
-*An iOS preview: pinned chats, notifications, end-to-end encryption, group chat, and photo import.*
+*A quick tour: messaging, search, saved messages, end-to-end encryption, and theming.*
+
+[Watch the iOS preview](assets/readme/fluux-ios-preview.mp4) · 1:02 · Pinned chats, notifications, and photo import.
 
 </div>
 
