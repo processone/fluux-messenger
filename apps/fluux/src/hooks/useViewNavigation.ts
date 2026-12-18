@@ -35,7 +35,7 @@ export interface ViewNavigationResult {
   perTabMemory: PerTabMemory
 
   // Navigation actions (with side effects)
-  navigateToView: (view: SidebarView, targetJid?: string) => void
+  navigateToView: (view: SidebarView, targetJid?: string, options?: { preserveUnread?: boolean }) => void
 
   // Direct navigation functions (for session restore, without side effects)
   navigateToMessages: (jid?: string, options?: NavigateOptions) => void
@@ -142,7 +142,7 @@ export function useViewNavigation(selectedContact: Contact | null): ViewNavigati
    * Navigate to a view with per-tab memory and side effects.
    * Auto-selects the first item if no previous selection exists.
    */
-  const navigateToView = useCallback((newView: SidebarView, targetJid?: string) => {
+  const navigateToView = useCallback<ViewNavigationResult['navigateToView']>((newView, targetJid, options) => {
     // Explicit item choices still navigate within the current tab.
     if (sidebarView === newView && !targetJid) return
     if (targetJid && sidebarView === newView && activeJid === targetJid) {
@@ -158,14 +158,16 @@ export function useViewNavigation(selectedContact: Contact | null): ViewNavigati
     if (sidebarView !== newView) {
       if (sidebarView === 'messages' && currentConversationId) {
         setLastMessagesConversation(currentConversationId)
-        // Mark conversation as read and clear new message marker when leaving messages tab
-        chatStore.getState().markAsRead(currentConversationId)
-        chatStore.getState().clearFirstNewMessageId(currentConversationId)
+        if (!options?.preserveUnread) {
+          chatStore.getState().markAsRead(currentConversationId)
+          chatStore.getState().clearFirstNewMessageId(currentConversationId)
+        }
       } else if (sidebarView === 'rooms' && currentRoomJid) {
         setLastRoomsRoom(currentRoomJid)
-        // Mark room as read and clear new message marker when leaving rooms tab
-        roomStore.getState().markAsRead(currentRoomJid)
-        roomStore.getState().clearFirstNewMessageId(currentRoomJid)
+        if (!options?.preserveUnread) {
+          roomStore.getState().markAsRead(currentRoomJid)
+          roomStore.getState().clearFirstNewMessageId(currentRoomJid)
+        }
       } else if (sidebarView === 'contacts' && selectedContact) {
         setLastDirectoryContact(selectedContact)
       } else if (sidebarView === 'search') {

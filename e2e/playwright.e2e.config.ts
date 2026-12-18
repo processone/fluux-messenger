@@ -79,6 +79,7 @@ const SUITES = [
   { name: 'close-conversation', testMatch: 'close-conversation.ts' },
   { name: 'pinned-top-bar', testMatch: 'pinned-top-bar.ts' },
   { name: 'chat-open-timing', testMatch: 'chat-open-timing.ts' },
+  { name: 'keyboard-chat-navigation', testMatch: 'keyboard-chat-navigation.ts' },
   { name: 'long-pickers', testMatch: 'long-pickers.ts' },
   { name: 'modal-glass', testMatch: 'modal-glass.ts' },
   { name: 'scroll-reading-width', testMatch: 'scroll-reading-width.ts' },
