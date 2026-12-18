@@ -25,6 +25,7 @@ export interface OwnerTrust {
   hadLegacySession?: true
   devices: Record<string, Device>
   keys: Record<string, KeyDecision>
+  ownLegacyRows?: Record<string, { deviceId: number; label?: string; inactiveSince?: number }>
 }
 
 export interface OmemoPeerIdentity extends PeerIdentity {

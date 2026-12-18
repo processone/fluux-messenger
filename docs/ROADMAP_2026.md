@@ -14,20 +14,20 @@ OpenPGP (XEP-0373/0374) via Sequoia-PGP is the current E2EE layer on desktop and
 secrecy is provided via scheduled encryption subkey rotation. See `docs/ENCRYPTION.md` for
 details.
 
-### OMEMO (in development, not released)
+### OMEMO (experimental on desktop)
 
-The primary value of OMEMO is interoperability with third-party XMPP clients (Conversations,
-Dino, Gajim, Monal). The [library](../packages/omemo/README.md) implements both OMEMO 2
-(`urn:xmpp:omemo:2`) and legacy OMEMO (`eu.siacs.conversations.axolotl`) in clean-room
-TypeScript using permissively licensed crypto primitives. Legacy support is at the crypto-library
-level only; the plugin still needs legacy stanza and device-list support. The OMEMO 2 plugin is
-not registered in the app, so Fluux saves no OMEMO key and sends no OMEMO message. Settings →
-Encryption → OMEMO can list the account's devices on either version and remove one after
-confirmation, without the plugin. See [OMEMO device trust](ENCRYPTION.md#omemo-device-trust) for the plugin's
-policy. The desktop sealed storage backend is available for future registration. OMEMO will stay off
-in Flatpak installations that store Fluux data on Btrfs because the sandbox hides the mount records
-Fluux needs to detect duplicate drives. Desktop wiring and live client interoperability checks are
-still in development. OMEMO is not scheduled for a release.
+OMEMO 2 (`urn:xmpp:omemo:2`) is an experimental, opt-in method for one-to-one
+chats. It is off by default and appears under Settings → Encryption → OMEMO
+in Advanced mode. The desktop plugin keeps its keys in the sealed store. Fluux
+leaves OMEMO off in Flatpak on Btrfs because the sandbox hides the mount records
+needed to protect the original key. Web and iOS can manage the account's device
+lists but do not register an OMEMO plugin.
+
+The [library](../packages/omemo/README.md) implements both OMEMO 2 and legacy
+OMEMO (`eu.siacs.conversations.axolotl`) in TypeScript with permissively licensed
+crypto primitives. Legacy message support, room encryption, and broader client
+interoperability checks remain future work. See the [OMEMO device trust
+policy](ENCRYPTION.md#omemo-device-trust).
 
 Crossed session starts: when both devices use this library and start at the same moment, the
 exchange whose initiator identity key sorts higher wins. A legacy peer can instead adopt the

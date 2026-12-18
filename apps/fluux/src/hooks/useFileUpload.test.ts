@@ -1,20 +1,28 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
+import { E2EEPluginError } from '@fluux/sdk'
+import { setStorageScopeJid } from '../../../../packages/fluux-sdk/src/utils/storageScope'
+import { setPlatformForTesting } from '@/platform'
+import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import { prepareAccountEncryption } from '@/e2ee/sealedAccountIdentity'
 import { useFileUpload, formatBytes, type FileAttachment } from './useFileUpload'
 
-// Mock SDK
 const mockRequestUploadSlot = vi.fn()
+let account = 'sasha@example.org'
+const mockClient = { server: { requestUploadSlot: mockRequestUploadSlot }, e2ee: {
+  getAccountJid: () => account, selectStrategy: vi.fn(), assertPlaintextPermitted: vi.fn(),
+  onConversationSecurityChanged: () => () => {}, isForcedPlaintext: () => false,
+} }
 let mockHttpUploadService: { jid: string; maxFileSize?: number } | null = null
 
-vi.mock('@fluux/sdk', () => ({
-  useXMPP: () => ({
-    client: {
-      server: {
-        requestUploadSlot: mockRequestUploadSlot,
-      },
-    },
-  }),
+vi.mock('@fluux/sdk', async (original) => ({
+  ...await original<typeof import('@fluux/sdk')>(),
+  useXMPP: () => ({ client: mockClient }),
 }))
+
+const { nativeUpload, listenUpload } = vi.hoisted(() => ({ nativeUpload: vi.fn(), listenUpload: vi.fn() }))
+vi.mock('@tauri-apps/api/core', () => ({ invoke: nativeUpload }))
+vi.mock('@tauri-apps/api/event', () => ({ listen: listenUpload }))
 
 vi.mock('@fluux/sdk/react', () => ({
   useConnectionStore: (selector: (state: { httpUploadService: typeof mockHttpUploadService }) => typeof mockHttpUploadService) => {
@@ -193,6 +201,120 @@ describe('useFileUpload', () => {
       expect(uploadResult).toBeNull()
       expect(result.current.error).toContain('File is too large')
       expect(result.current.isUploading).toBe(false)
+    })
+
+    it('does not request a clear slot after an equivalent sign-in while OMEMO protection is unresolved (FLM-1201 part 3)', async () => {
+      const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+      setStorageScopeJid(account)
+      nativeUpload.mockImplementation(async (_command, { account: jid }) => jid === 'Sasha@example.org' ? 'sasha@example.org' : jid)
+      await prepareAccountEncryption(account)
+      nativeUpload.mockClear()
+      useEncryptionSettingsStore.getState().setOmemoEnabled(true)
+      useEncryptionSettingsStore.setState({ omemoEnabled: false })
+      account = 'Sasha@example.org'
+      setStorageScopeJid(account)
+      nativeUpload.mockImplementation(async (_command, { account: jid }) => jid === 'Sasha@example.org' ? 'sasha@example.org' : jid)
+      await prepareAccountEncryption(account)
+      nativeUpload.mockClear()
+      mockClient.e2ee.selectStrategy.mockResolvedValue(null)
+      mockClient.e2ee.assertPlaintextPermitted.mockRejectedValue(new E2EEPluginError('transient', 'omemo-not-ready', 'OMEMO is not ready'))
+      try {
+        const { result } = renderHook(() => useFileUpload())
+        await act(async () => {
+          expect(await result.current.uploadFile(new File(['minutes'], 'meeting.txt', { type: 'text/plain' }), {
+            directRecipient: 'camille@example.org',
+          })).toBeNull()
+        })
+        expect(result.current.error).toBe('chat.encryption.omemoNotReady')
+        expect(mockRequestUploadSlot).not.toHaveBeenCalled()
+        expect(nativeUpload).not.toHaveBeenCalled()
+      } finally {
+        useEncryptionSettingsStore.getState().setOmemoEnabled(false)
+        account = 'sasha@example.org'
+        setStorageScopeJid(null)
+        restore()
+      }
+    })
+
+    it('stops a clear PUT when protection changes during native listener registration (FLM-1201 part 3)', async () => {
+      const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+      setStorageScopeJid(account)
+      nativeUpload.mockImplementation(async (_command, { account: jid }) => jid === 'Sasha@example.org' ? 'sasha@example.org' : jid)
+      await prepareAccountEncryption(account)
+      nativeUpload.mockClear()
+      useEncryptionSettingsStore.getState().setOmemoEnabled(true)
+      useEncryptionSettingsStore.setState({ omemoEnabled: false })
+      mockClient.e2ee.selectStrategy.mockResolvedValue(null)
+      mockClient.e2ee.assertPlaintextPermitted.mockResolvedValue(undefined)
+      mockRequestUploadSlot.mockResolvedValueOnce({ putUrl: 'https://upload.example.org/put/1', getUrl: 'https://upload.example.org/get/1', headers: {} })
+      const unlisten = vi.fn()
+      listenUpload.mockImplementationOnce(async () => {
+        mockClient.e2ee.selectStrategy.mockResolvedValue({ descriptor: { id: 'omemo:2' } })
+        return unlisten
+      })
+      try {
+        const { result } = renderHook(() => useFileUpload())
+        const bytes = new TextEncoder().encode('minutes')
+        const file = Object.assign(new File([bytes], 'meeting.txt', { type: 'text/plain' }), { arrayBuffer: async () => bytes.buffer })
+        await act(async () => {
+          expect(await result.current.uploadFile(file, { directRecipient: 'camille@example.org' })).toBeNull()
+        })
+        expect(result.current.error).toBe('chat.encryption.omemoNotReady')
+        expect(mockRequestUploadSlot).toHaveBeenCalledOnce()
+        expect(listenUpload).toHaveBeenCalledOnce()
+        expect(nativeUpload).not.toHaveBeenCalled()
+        expect(unlisten).toHaveBeenCalledOnce()
+      } finally {
+        useEncryptionSettingsStore.getState().setOmemoEnabled(false)
+        account = 'sasha@example.org'
+        setStorageScopeJid(null)
+        restore()
+      }
+    })
+
+    it('retries unresolved direct upload policy without blocking already encrypted bytes (FLM-1201 part 3)', async () => {
+      const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+      account = 'jordan@example.org'
+      setStorageScopeJid(account)
+      let failedLookups = 0
+      nativeUpload.mockImplementation(async (command, args, options) => {
+        if (command === 'e2ee_store_account_key') {
+          if (failedLookups++ < 2) throw new Error('Account identity lookup unavailable')
+          return args.account
+        }
+        if (command === 'upload_file' && atob(options.headers['x-encrypt']) === '1') {
+          return { key: btoa('k'.repeat(32)), iv: btoa('i'.repeat(12)) }
+        }
+        return {}
+      })
+      listenUpload.mockResolvedValue(() => {})
+      mockRequestUploadSlot.mockResolvedValue({ putUrl: 'https://upload.example.org/put/1', getUrl: 'https://upload.example.org/get/1', headers: {} })
+      try {
+        await prepareAccountEncryption(account)
+        const { result } = renderHook(() => useFileUpload())
+        const bytes = new TextEncoder().encode('Agenda for Friday')
+        const file = Object.assign(new File([bytes], 'agenda.txt', { type: 'text/plain' }), { arrayBuffer: async () => bytes.buffer })
+        const directRecipient = 'camille@example.org'
+        const encryptionFlags = () => nativeUpload.mock.calls.flatMap(([command, , options]) =>
+          command === 'upload_file' ? [atob(options.headers['x-encrypt'])] : [])
+        await act(async () => {
+          expect(await result.current.uploadFile(file, { directRecipient, encrypt: true })).toMatchObject({ encryption: { cipher: 'aes-256-gcm' } })
+        })
+        expect(encryptionFlags()).toEqual(['1'])
+        await act(async () => {
+          expect(await result.current.uploadFile(file, { directRecipient })).toBeNull()
+        })
+        expect(result.current.error).toBe('chat.encryption.omemoNotReady')
+        expect(encryptionFlags()).toEqual(['1'])
+        await act(async () => {
+          expect(await result.current.uploadFile(file, { directRecipient })).toMatchObject({ name: 'agenda.txt' })
+        })
+        expect(encryptionFlags()).toEqual(['1', '0'])
+      } finally {
+        account = 'sasha@example.org'
+        setStorageScopeJid(null)
+        restore()
+      }
     })
 
     it('should request upload slot and return FileAttachment on success', async () => {

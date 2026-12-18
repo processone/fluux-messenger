@@ -6,12 +6,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { EncryptionSettings } from './EncryptionSettings'
 import { resolveEncryptionSubPage } from './encryptionPages'
+import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 
 let mockDeviceCount: number | null = null
 let mockOpenPgpState = 'off'
 const navigateToSettings = vi.fn()
 
 vi.mock('@/hooks/useRouteSync', () => ({ useRouteSync: () => ({ navigateToSettings }) }))
+vi.mock('@/platform', () => ({ platform: () => ({ shell: 'desktop' }) }))
 vi.mock('./openPgpOverviewState', () => ({ useOpenPgpOverviewState: () => mockOpenPgpState }))
 vi.mock('./useOwnOmemoDeviceCount', () => ({ useOwnOmemoDeviceCount: () => mockDeviceCount }))
 vi.mock('./OpenPgpSettings', () => ({ OpenPgpSettings: () => <div>openpgp-screen</div> }))
@@ -29,6 +31,7 @@ beforeEach(() => {
   localStorage.clear()
   mockOpenPgpState = 'off'
   mockDeviceCount = null
+  useEncryptionSettingsStore.setState({ omemoEnabled: false, omemoRegistered: false, omemoRegistrationError: null })
 })
 
 describe('EncryptionSettings overview', () => {
@@ -69,6 +72,13 @@ describe('EncryptionSettings overview', () => {
     mockDeviceCount = 3
     render(<EncryptionSettings />)
     expect(screen.getByText('settings.encryption.overview.omemoNotUsedDevices|devices=3')).toBeTruthy()
+  })
+
+  it('shows the desktop OMEMO state after opting in (FLM-1201 part 3)', () => {
+    useEncryptionSettingsStore.setState({ omemoEnabled: true, omemoRegistered: true })
+    render(<EncryptionSettings />)
+    expect(screen.getByRole('button', { name: /settings\.encryption\.omemoName.*stateOn/ })).toBeTruthy()
+    expect(screen.queryByText('settings.encryption.overview.omemoNotUsed')).toBeNull()
   })
 
   it('opens each method screen from its row', () => {

@@ -19,6 +19,8 @@ pub mod commands;
 const VERSION: u8 = 1;
 const UNRECOGNIZED_PROFILE: &str = "e2ee-store-unrecognized-profile";
 const TAMPERED: &str = "e2ee-store-tampered";
+#[cfg(any(target_os = "linux", test))]
+const BTRFS_SUPER_MAGIC: u32 = 0x9123_683e;
 type Records = BTreeMap<String, BTreeMap<String, String>>;
 
 #[derive(Deserialize, Serialize)]
@@ -319,7 +321,6 @@ fn profile_file_identity(root: &Path) -> Result<String> {
     #[cfg(target_os = "linux")]
     {
         let stat = rustix::fs::fstatfs(&directory).context("Identify sealed store filesystem")?;
-        const BTRFS_SUPER_MAGIC: u32 = 0x9123_683e;
         if stat.f_type as u32 == BTRFS_SUPER_MAGIC {
             let ids = btrfs_profile_ids(&directory)?;
             return ids.authorized_locator(&inode, Path::new("/sys/fs/btrfs"));

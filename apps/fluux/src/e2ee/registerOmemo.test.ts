@@ -1,0 +1,179 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { buildScopedStorageKey, E2EEManager, InMemoryStorageBackend } from '@fluux/sdk'
+import type { XMPPClient } from '@fluux/sdk/core'
+import { NS_BUNDLES } from '@fluux/omemo-plugin'
+import { setPlatformForTesting } from '@/platform'
+import { renderHook, waitFor } from '@testing-library/react'
+import { useE2EEPluginRegistration } from '@/hooks/useE2EEPluginRegistration'
+import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import { createMockPluginContext } from '../../../../packages/omemo-plugin/src/testing/MockPluginContext'
+import { DummyPlaintextPlugin } from '../../../../packages/fluux-sdk/src/core/e2ee/DummyPlaintextPlugin'
+import { configureAccountEncryption } from './registerPlugins'
+import { setStorageScopeJid } from '../../../../packages/fluux-sdk/src/utils/storageScope'
+import { prepareAccountEncryption } from './sealedAccountIdentity'
+import { assertPlaintextWithoutE2EE } from './omemoSendPolicy'
+import { OMEMO_ID, registerOmemo, turnOffOmemo } from './registerOmemo'
+
+const native = vi.hoisted(() => ({ invoke: vi.fn() }))
+vi.mock('@tauri-apps/api/core', () => native)
+
+const account = 'camille@example.org'
+function setup(host: Parameters<typeof setPlatformForTesting>[0], availability = 'available', owner = account) {
+  const restore = setPlatformForTesting(host)
+  const { ctx } = createMockPluginContext(owner)
+  const manager = new E2EEManager({ storage: new InMemoryStorageBackend(), xmpp: ctx.xmpp, account: ctx.account })
+  const records = new Map<string, string>()
+  native.invoke.mockImplementation(async (command: string, args: { account: string; namespace: string; key: string; valueB64: string; prefix: string }) => {
+    if (command === 'e2ee_omemo_availability') return availability
+    if (command === 'e2ee_store_account_key') return args.account
+    if (args.account !== owner || args.namespace !== 'omemo') throw new Error('Wrong sealed store scope')
+    switch (command) {
+      case 'e2ee_store_get': return records.get(args.key) ?? null
+      case 'e2ee_store_put': records.set(args.key, args.valueB64); return undefined
+      case 'e2ee_store_delete': records.delete(args.key); return undefined
+      case 'e2ee_store_list': return [...records.keys()].filter((key) => key.startsWith(args.prefix))
+      default: throw new Error(`Unexpected native command: ${command}`)
+    }
+  })
+  const view = { e2ee: manager, subscribe: () => () => {}, getJid: () => `${owner}/Fluux`, setE2EEStorageBackend: manager.setStorage.bind(manager) }
+  useEncryptionSettingsStore.setState({ omemoEnabled: true })
+  return { client: view as unknown as XMPPClient, manager, ctx, records, restore }
+}
+
+afterEach(() => {
+  const settings = useEncryptionSettingsStore.getState()
+  settings.setOmemoRegistration(false)
+  useEncryptionSettingsStore.setState({ omemoEnabled: false })
+  native.invoke.mockReset()
+})
+
+describe('Desktop OMEMO opt-in (FLM-1201 part 3)', () => {
+  it('uses the account’s sealed adapter and leaves the other registered method alone when withdrawn', async () => {
+    const { client, manager, ctx, records, restore } = setup({ shell: 'desktop', os: 'macos' })
+    const other = new DummyPlaintextPlugin()
+    try {
+      setStorageScopeJid(account)
+      await prepareAccountEncryption(account)
+      await manager.register(other)
+      await Promise.all([registerOmemo(client), registerOmemo(client)])
+      const firstBundle = await ctx.xmpp.queryPEP(account, NS_BUNDLES)
+      expect(firstBundle).toHaveLength(1)
+      expect(records.has('e2ee/omemo:2\0identity')).toBe(true)
+      expect(manager.getPlugin(OMEMO_ID)?.descriptor.displayName).toBe('OMEMO')
+      await turnOffOmemo(client)
+      expect(await ctx.xmpp.queryPEP(account, NS_BUNDLES)).toEqual([])
+      expect(records.has('e2ee/omemo:2\0identity')).toBe(true)
+      expect(manager.getPlugin(OMEMO_ID)).toBeNull()
+      expect(manager.getPlugin(other.descriptor.id)).toBe(other)
+    } finally { setStorageScopeJid(null); restore() }
+  })
+
+  it.each([
+    [{ shell: 'web' as const, os: 'macos' as const }, 'available', null],
+    [{ shell: 'mobile' as const, os: 'ios' as const }, 'available', null],
+    [{ shell: 'desktop' as const, os: 'linux' as const }, 'flatpak-btrfs', 'flatpak-btrfs'],
+    [{ shell: 'desktop' as const, os: 'linux' as const }, 'flatpak-filesystem-unknown', 'flatpak-filesystem-unknown'],
+  ])('does not open a sealed store or publish an unavailable device: %j %s', async (host, availability, error) => {
+    const { client, manager, ctx, records, restore } = setup(host, availability)
+    try {
+      await registerOmemo(client)
+      expect(manager.getPlugin(OMEMO_ID)).toBeNull()
+      expect(records.size).toBe(0)
+      expect(await ctx.xmpp.queryPEP(account, NS_BUNDLES)).toEqual([])
+      expect(useEncryptionSettingsStore.getState().omemoRegistrationError?.code ?? null).toBe(error)
+    } finally { restore() }
+  })
+})
+
+it('blocks plaintext before OMEMO starts or when sealed reads fail, but preserves an explicit override (FLM-1201 part 3)', async () => {
+  const { client, manager, restore } = setup({ shell: 'desktop', os: 'macos' })
+  const overrideKey = buildScopedStorageKey('fluux-e2ee-plaintext-overrides', account)
+  const allowed = { kind: 'direct' as const, peer: 'robin@example.org' }
+  const other = { kind: 'direct' as const, peer: 'sasha@example.org' }
+  setStorageScopeJid(account)
+  try {
+    await prepareAccountEncryption(account)
+    useEncryptionSettingsStore.getState().setOmemoEnabled(true)
+    localStorage.setItem(overrideKey, JSON.stringify({ [allowed.peer]: true }))
+    configureAccountEncryption(manager)
+    await expect(manager.assertPlaintextPermitted(other)).rejects.toMatchObject({ code: 'omemo-not-ready' })
+    await expect(manager.assertPlaintextPermitted(allowed)).resolves.toBeUndefined()
+    await registerOmemo(client)
+    await expect(manager.assertPlaintextPermitted(other)).resolves.toBeUndefined()
+    native.invoke.mockRejectedValue(new Error('Sealed store unavailable'))
+    await expect(manager.assertPlaintextPermitted(other)).rejects.toMatchObject({ code: 'omemo-not-ready' })
+    await expect(manager.assertPlaintextPermitted(allowed)).resolves.toBeUndefined()
+  } finally {
+    useEncryptionSettingsStore.getState().setOmemoEnabled(false)
+    localStorage.removeItem(overrideKey)
+    setStorageScopeJid(null)
+    restore()
+  }
+})
+
+it('uses the same first-send policy across equivalent sign-ins, not across accounts (FLM-1201 part 3)', async () => {
+  const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+  const alias = 'Casey@example.org'
+  const canonical = 'casey@example.org'
+  const unrelated = 'jordan@example.org'
+  const peer = 'robin@example.org'
+  const explicitPlaintext = 'sasha@example.org'
+  native.invoke.mockImplementation(async (_command, { account: jid }) => jid === alias ? canonical : jid)
+  const canonicalOverrides = buildScopedStorageKey('fluux-e2ee-plaintext-overrides', canonical)
+  const aliasOverrides = buildScopedStorageKey('fluux-e2ee-plaintext-overrides', alias)
+  try {
+    localStorage.setItem(canonicalOverrides, '{}')
+    localStorage.setItem(aliasOverrides, JSON.stringify({ [explicitPlaintext]: true }))
+    setStorageScopeJid(alias)
+    await prepareAccountEncryption(alias)
+    useEncryptionSettingsStore.getState().setOmemoEnabled(true)
+    setStorageScopeJid(canonical)
+    await prepareAccountEncryption(canonical)
+    useEncryptionSettingsStore.setState({ omemoEnabled: false })
+    expect(() => assertPlaintextWithoutE2EE(canonical, peer)).toThrow(expect.objectContaining({ code: 'omemo-not-ready' }))
+    expect(() => assertPlaintextWithoutE2EE(canonical, explicitPlaintext)).toThrow(expect.objectContaining({ code: 'omemo-not-ready' }))
+    setStorageScopeJid(alias)
+    expect(() => assertPlaintextWithoutE2EE(alias, explicitPlaintext)).not.toThrow()
+    setStorageScopeJid(unrelated)
+    await prepareAccountEncryption(unrelated)
+    expect(() => assertPlaintextWithoutE2EE(unrelated, peer)).not.toThrow()
+  } finally {
+    setStorageScopeJid(alias)
+    useEncryptionSettingsStore.getState().setOmemoEnabled(false)
+    localStorage.removeItem(canonicalOverrides)
+    localStorage.removeItem(aliasOverrides)
+    setStorageScopeJid(null)
+    restore()
+  }
+})
+
+it.each([true, false])('recovers account policy without assuming opt-in=%s on a rejected lookup (FLM-1201 part 3)', async (enabled) => {
+  const owner = enabled ? 'sasha@example.org' : 'robin@example.org'
+  const { client, manager, ctx, restore } = setup({ shell: 'desktop', os: 'macos' }, 'available', owner)
+  const preference = buildScopedStorageKey('fluux-e2ee-omemo-enabled', owner)
+  const peer = { kind: 'direct' as const, peer: 'alice@example.org' }
+  setStorageScopeJid(owner)
+  if (enabled) localStorage.setItem(preference, '1')
+  useEncryptionSettingsStore.setState({ openpgpEnabled: false, omemoEnabled: !enabled })
+  native.invoke.mockRejectedValueOnce(new Error('Account identity lookup unavailable'))
+    .mockRejectedValueOnce(new Error('Account identity lookup still unavailable'))
+  try {
+    await prepareAccountEncryption(owner)
+    expect(() => assertPlaintextWithoutE2EE(owner, peer.peer)).toThrow(expect.objectContaining({ code: 'omemo-not-ready' }))
+    configureAccountEncryption(manager)
+    await expect(manager.assertPlaintextPermitted(peer)).rejects.toMatchObject({ code: 'omemo-not-ready' })
+    const hook = renderHook(() => useE2EEPluginRegistration(client, async () => {}))
+    try {
+      await waitFor(async () => {
+        if (enabled) expect(useEncryptionSettingsStore.getState().omemoRegistered).toBe(true)
+        await expect(manager.assertPlaintextPermitted(peer)).resolves.toBeUndefined()
+      })
+      expect(useEncryptionSettingsStore.getState().omemoEnabled).toBe(enabled)
+      expect(await ctx.xmpp.queryPEP(owner, NS_BUNDLES)).toHaveLength(enabled ? 1 : 0)
+    } finally { hook.unmount() }
+  } finally {
+    localStorage.removeItem(preference)
+    setStorageScopeJid(null)
+    restore()
+  }
+})

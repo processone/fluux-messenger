@@ -26,6 +26,18 @@ export function encryptionSendErrorKey(err: unknown): string | null {
         return 'chat.encryption.sendBlockedKeyLocked'
       case 'own-key-conflict':
         return 'chat.encryption.sendBlockedKeyConflict'
+      case 'omemo-not-ready':
+        return 'chat.encryption.omemoNotReady'
+      case 'omemo-no-active-devices':
+        return 'chat.encryption.omemoNoActiveDevices'
+      case 'omemo-no-trusted-devices':
+        return 'chat.encryption.omemoNoTrustedDevices'
+      case 'omemo-no-reachable-devices':
+        return 'chat.encryption.omemoNoReachableDevices'
+      case 'omemo-device-list-unavailable':
+        return 'chat.encryption.omemoDeviceListUnavailable'
+      case 'omemo-device-list-changed':
+        return 'chat.encryption.omemoDeviceListChanged'
       default:
         return 'chat.encryption.sendBlockedGeneric'
     }

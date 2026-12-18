@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useConnectionStatus, useXMPPContext } from '@fluux/sdk'
 import type { ConversationSecurity, E2EEManager, PeerIdentity, PeerIdentityGroup, TrustState } from '@fluux/sdk'
-import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import { anyEncryptionEnabled, useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 
 /** Why an identity or certificate cannot receive messages, as the SDK reports it. */
 export interface EncryptionProblem {
@@ -167,8 +167,7 @@ async function resolveState(manager: E2EEManager, peer: string, retry: () => voi
       }
     }
     case 'encrypted': {
-      // The manager already said messages are encrypted. A listing that fails now must not
-      // downgrade that: the state stays encrypted and carries a list error to retry.
+      // Keep protective rendering, but don’t confirm a method unless both reads agree.
       const groups = await manager.listPeerIdentities(peer).catch((): PeerIdentityGroup[] => [])
       const group = groups.find((g) => g.protocolId === security.protocolId)
       const used = group?.identities.filter((i) => i.usedForEncryption) ?? []
@@ -181,7 +180,7 @@ async function resolveState(manager: E2EEManager, peer: string, retry: () => voi
         displayName: security.displayName,
         trust: security.trust,
         groups,
-        ...(group ? {} : { listError: { retry } }),
+        ...(group?.inUse ? {} : { listError: { retry } }),
         ...((security.fingerprint ?? shown?.fingerprint) ? { fingerprint: security.fingerprint ?? shown?.fingerprint } : {}),
         ...(only ? { identityId: only.id } : {}),
         ...(security.isNew ? { isNew: true as const } : {}),
@@ -216,8 +215,7 @@ export function useConversationEncryptionState(
   // on unrelated connection churn (ownAvatar, reconnectAttempt, serverInfo, ...).
   const { status } = useConnectionStatus()
   const { client } = useXMPPContext()
-  // The master toggle for end-to-end encryption.
-  const encryptionEnabled = useEncryptionSettingsStore((s) => s.openpgpEnabled)
+  const encryptionEnabled = useEncryptionSettingsStore(anyEncryptionEnabled)
   // Changes when a plugin finishes registering, so the question is asked again
   // after async plugin init instead of staying `disabled`.
   const pluginRegisteredAt = useEncryptionSettingsStore((s) => s.pluginRegisteredAt)

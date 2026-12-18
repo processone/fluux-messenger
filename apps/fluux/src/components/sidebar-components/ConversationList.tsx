@@ -12,7 +12,7 @@ import {
 } from '@fluux/sdk'
 import { getBareJid } from '@fluux/sdk/core'
 import { useWebKeyLocked } from '@/hooks/useWebKeyLocked'
-import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import { encryptionEnabledForMessage, useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { conversationDecryptionKey, formatLocalizedPreview } from '@/utils/messagePreviewText'
 import { useChatStore, useConnectionStore, usePinnedStore, useRosterStore, useRoomStore } from '@fluux/sdk/react'
 import { Avatar, TypingIndicator } from '../Avatar'
@@ -230,8 +230,10 @@ export const ConversationItem = memo(function ConversationItem({
   const typingCount = useChatStore((s) => s.typingStates.get(conversationId)?.size ?? 0)
   const isTyping = typingCount > 0
   const draft = useChatStore((s) => s.drafts.get(conversationId))
-  const locked = useWebKeyLocked()
-  const enabled = useEncryptionSettingsStore((s) => s.openpgpEnabled)
+  const protocolId = conversation?.lastMessage?.securityContext?.protocolId
+  const webKeyLocked = useWebKeyLocked()
+  const locked = protocolId !== 'omemo:2' && webKeyLocked
+  const enabled = useEncryptionSettingsStore((state) => encryptionEnabledForMessage(state, protocolId))
   const decrypting = useSyncExternalStore(subscribeDecryptionActivity,
     () => isMessageDecrypting(conversationId, conversation?.lastMessage), () => false)
   const encryption = { decrypting, locked, enabled }

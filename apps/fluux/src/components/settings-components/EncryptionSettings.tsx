@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { AlertTriangle, ChevronRight, X } from 'lucide-react'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { useRouteSync } from '@/hooks/useRouteSync'
+import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import { platform } from '@/platform'
 import { OpenPgpSettings } from './OpenPgpSettings'
 import { OmemoSettings } from './OmemoSettings'
 import { useOwnOmemoDeviceCount } from './useOwnOmemoDeviceCount'
@@ -39,6 +41,9 @@ function EncryptionOverview() {
   const { navigateToSettings } = useRouteSync()
   const openpgpStateKey = OPENPGP_STATE_KEYS[useOpenPgpOverviewState()]
   const deviceCount = useOwnOmemoDeviceCount()
+  const omemoEnabled = useEncryptionSettingsStore((state) => state.omemoEnabled) && platform().shell === 'desktop'
+  const omemoRegistered = useEncryptionSettingsStore((state) => state.omemoRegistered)
+  const omemoFailure = useEncryptionSettingsStore((state) => state.omemoRegistrationError)
   const [limitationsDismissed, setLimitationsDismissed] = useState(
     () => localStorage.getItem('enc-limitations-dismissed') === '1'
   )
@@ -49,9 +54,11 @@ function EncryptionOverview() {
   }
 
   const openpgpState = t(`settings.encryption.overview.${openpgpStateKey}`)
-  const omemoState = deviceCount
-    ? t('settings.encryption.overview.omemoNotUsedDevices', { devices: deviceCount })
-    : t('settings.encryption.overview.omemoNotUsed')
+  const omemoState = omemoEnabled
+    ? t(`settings.encryption.overview.${omemoRegistered ? 'stateOn' : omemoFailure ? 'stateNeedsAttention' : 'stateWaiting'}`)
+    : deviceCount
+      ? t('settings.encryption.overview.omemoNotUsedDevices', { devices: deviceCount })
+      : t('settings.encryption.overview.omemoNotUsed')
 
   const open = (page: EncryptionSubPage) => navigateToSettings('encryption', { subPage: page })
   const rows: { page: EncryptionSubPage; name: string; state: string; description: string }[] = [

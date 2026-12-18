@@ -17,6 +17,7 @@ import type {
   IdentityTrustDecision,
   InboundDecryptContext,
   Logger,
+  OutboundEncryptionOptions,
   PluginConfiguration,
   PeerIdentity,
   PeerIdentityGroup,
@@ -67,6 +68,10 @@ export type SecurityContextUpdateListener = (update: SecurityContextUpdate) => v
  * `null` means "no pin — use automatic selection".
  */
 export type PinnedStrategy = string | null
+type StrategyPolicy = (target: ConversationTarget, candidates: readonly E2EEPlugin[]) => Promise<
+  PinnedStrategy | ({ id: string } & OutboundEncryptionOptions)
+>
+
 
 /**
  * What the host does when the user tries to send to a conversation for
@@ -104,6 +109,8 @@ export class E2EEEncryptionRequiredError extends Error {
 export class E2EEManager {
   private readonly plugins = new Map<string, E2EEPlugin>()
   private readonly pins = new Map<string, PinnedStrategy>()
+  private plaintextGuard?: (peer: BareJID) => Promise<void>
+  private strategyPinPolicy: StrategyPolicy | null = null
   private readonly capabilityCache: CapabilityCache
   // Advanced on every new session: a probe started before it must not
   // refill the capability cache the new session just emptied.
@@ -388,6 +395,12 @@ export class E2EEManager {
     return this.pins.get(targetKey(target)) ?? null
   }
 
+  /** A host policy can pin a mutually supported protocol; explicit conversation pins still win. */
+  setStrategyPinPolicy(policy: StrategyPolicy | null): void {
+    this.strategyPinPolicy = policy
+    this.dispatchConversationSecurityChanged(null)
+  }
+
   /**
    * Policy for outgoing messages when no plugin is mutually available.
    * See {@link E2EESendPolicy}. Default is `opportunistic` so an
@@ -475,7 +488,13 @@ export class E2EEManager {
       // rather than silently permitting plaintext.
       const established = await this.hasEstablishedTrust(target.peer)
       if (established) throw new E2EEEncryptionRequiredError(target)
+      await this.plaintextGuard?.(target.peer)
     }
+  }
+
+  /** Add an account policy for cases where an unavailable key store cannot answer trust queries. */
+  setPlaintextGuard(guard: (peer: BareJID) => Promise<void>): void {
+    this.plaintextGuard = guard
   }
 
   /**
@@ -496,16 +515,20 @@ export class E2EEManager {
   /**
    * Pick the plugin to use for `target`. Selection rules:
    * 1. User/admin pin wins.
-   * 2. Otherwise, highest securityLevel among mutually-supported plugins.
+   * 2. Otherwise, the host's pin policy or highest securityLevel among mutually supported plugins.
    * 3. Returns `null` if no plugin is mutually available (never plaintext
    *    fallback; the host must surface that in the UI).
    */
   async selectStrategy(target: ConversationTarget): Promise<E2EEPlugin | null> {
+    return (await this.resolveStrategy(target))?.plugin ?? null
+  }
+
+  private async resolveStrategy(target: ConversationTarget): Promise<{ plugin: E2EEPlugin; options?: OutboundEncryptionOptions } | null> {
     if (this.isForcedPlaintext(target)) return null
     const pin = this.getPinnedStrategy(target)
     if (pin) {
       const pinned = this.plugins.get(pin)
-      if (pinned) return pinned
+      if (pinned) return { plugin: pinned }
       this.logger.warn(`Pinned strategy unavailable, falling back: ${pin}`)
     }
 
@@ -514,8 +537,15 @@ export class E2EEManager {
       this.logger.warn(`no mutual E2EE support for ${targetLabel(target)}`)
       return null
     }
+    if (this.strategyPinPolicy) {
+      const preferred = await this.strategyPinPolicy(target, mutual)
+      const id = typeof preferred === 'object' && preferred ? preferred.id : preferred
+      const eligible = id && mutual.find((plugin) => plugin.descriptor.id === id && this.plugins.get(id) === plugin)
+      if (eligible) return { plugin: eligible, options: typeof preferred === 'object' && preferred ? preferred : undefined }
+    }
     mutual.sort((a, b) => b.descriptor.securityLevel - a.descriptor.securityLevel)
-    return mutual[0]
+    const plugin = mutual.find((candidate) => this.plugins.get(candidate.descriptor.id) === candidate)
+    return plugin ? { plugin } : null
   }
 
   /** Probe every plugin against the target and return the ones that fit. */
@@ -657,11 +687,12 @@ export class E2EEManager {
     target: ConversationTarget,
     plaintext: Uint8Array,
   ): Promise<{ plugin: E2EEPlugin; payload: EncryptedPayload } | null> {
-    const plugin = await this.selectStrategy(target)
-    if (!plugin) return null
+    const selected = await this.resolveStrategy(target)
+    if (!selected) return null
+    const { plugin, options } = selected
     const handle = await plugin.openConversation(target)
     try {
-      const payload = await plugin.encrypt(handle, plaintext)
+      const payload = await (options ? plugin.encrypt(handle, plaintext, options) : plugin.encrypt(handle, plaintext))
       return { plugin, payload }
     } catch (err) {
       const code = isE2EEPluginError(err) ? ` (${err.code}/${err.kind})` : ''

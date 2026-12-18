@@ -49,7 +49,7 @@ import { detectPlatform } from './platform'
 import { isDeadSocketError } from './modules/connectionUtils'
 import { ownAvatarKeyForSender } from './modules/avatarMetadata'
 import { reportRawStanzasSent } from './modules/smPatches'
-import { RequestTimeoutError } from './errors'
+import { ConnectionCancelledError, RequestTimeoutError } from './errors'
 import { getBareJid, getDomain } from './jid'
 import { routeStanza } from './stanzaRouting'
 import { createE2EEDiagnosticLogger } from './e2eeDiagnosticLogger'
@@ -283,6 +283,9 @@ export class XMPPClient {
   private streamManagementMaxSeconds?: number
   private privacyOptions?: PrivacyOptions
   private readonly e2eePlugins?: readonly string[]
+  private readonly configureE2EE?: XMPPClientConfig['configureE2EE']
+  private readonly prepareAccountEncryption?: XMPPClientConfig['prepareAccountEncryption']
+  private readonly assertPlaintextWithoutE2EE?: XMPPClientConfig['assertPlaintextWithoutE2EE']
   private stateSnapshot?: StateSnapshot
   private readonly storageWrites = new AccountStorageWrites()
   private snapshotRefresh?: SnapshotRefresh
@@ -557,6 +560,9 @@ export class XMPPClient {
     // Store privacy options for avatar fetching behavior
     this.privacyOptions = config.privacyOptions
     this.e2eePlugins = config.e2eePlugins
+    this.configureE2EE = config.configureE2EE
+    this.prepareAccountEncryption = config.prepareAccountEncryption
+    this.assertPlaintextWithoutE2EE = config.assertPlaintextWithoutE2EE
 
     // Initialize presence actor with persistence
     // Try to restore from persisted snapshot (sessionStorage if available)
@@ -791,6 +797,10 @@ export class XMPPClient {
       registerMAMCollector: (queryId: string, collector: (stanza: Element) => void) => this.registerMAMCollector(queryId, collector),
       privacyOptions: this.privacyOptions,
       getE2EEManager: () => this.e2ee,
+      assertPlaintextWithoutE2EE: (peer: string) => {
+        const account = getStorageScopeJid() ?? getBareJid(this.currentJid ?? '')
+        if (account) this.assertPlaintextWithoutE2EE?.(account, peer)
+      },
       recoverCorrection: (...args: Parameters<DeferredDecryptEngine['recoverCorrection']>) => this.deferredDecrypt?.recoverCorrection(...args),
       shouldAutoReconnect: this.shouldAutoReconnect,
       retryUnloadedChatAccount,
@@ -1262,6 +1272,8 @@ export class XMPPClient {
     const requestEpoch = this.connection.disconnectEpoch
     if (switching) {
       this.stateSnapshot?.drainPendingWrites()
+      // Retire the outgoing encryption policy before account stores expose the new identity.
+      void this.tearDownE2EEManager()
       // Neither account owns the reset; the snapshot writer must not persist it.
       this.currentJid = null
       this.snapshotRefresh = undefined
@@ -1296,6 +1308,18 @@ export class XMPPClient {
       if (searchScope.isCurrent()) await migrateSearchFilters()
     })()
 
+    if (this.prepareAccountEncryption) {
+      const assertCurrent = () => {
+        if (!searchScope.isCurrent() || this.connection.disconnectEpoch !== requestEpoch) {
+          throw new ConnectionCancelledError()
+        }
+      }
+      await this.prepareAccountEncryption(scopedJid).catch((error: unknown) => {
+        assertCurrent()
+        throw error
+      })
+      assertCurrent()
+    }
     this.currentJid = options.jid
     this.stores?.connection.setJid(options.jid)
 
@@ -2054,6 +2078,7 @@ export class XMPPClient {
       logger: e2eeLogger,
       ...(this.e2eePlugins && { expectedPlugins: this.e2eePlugins }),
     })
+    this.configureE2EE?.(this.e2ee)
     // Route plugin-reported security upgrades (e.g. a late-arriving
     // sender key flipping a previously-untrusted message to trusted)
     // onto the SDK event surface so store bindings can patch messages

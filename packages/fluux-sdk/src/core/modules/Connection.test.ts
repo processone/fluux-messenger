@@ -6,7 +6,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { ClientOptions } from '@xmpp/client'
 import { XMPPClient, getInternalSurfaceForTesting, bindStoresForTesting } from '../XMPPClient'
-import { FastTokenLogoutError } from '../errors'
+import { ConnectionCancelledError, FastTokenLogoutError } from '../errors'
 import { FastServerProofError, FastTokenFailureError } from '../fastServerProof'
 import { ScramServerVerificationError } from '../scramServerSignature'
 import { setLogSink } from '../logger'
@@ -162,6 +162,99 @@ describe('XMPPClient Connection', () => {
       expect(xmppClient.e2ee).not.toBe(firstManager)
       expect(ready).toHaveBeenCalledTimes(2)
       expect(ready).toHaveBeenLastCalledWith({ accountJid: 'other@example.invalid' })
+    })
+
+    it('guards direct sends made by the first online subscriber before the manager is ready (FLM-1201 part 3)', async () => {
+      const account = 'camille@example.invalid'
+      const protectedPeer = 'robin@example.invalid'
+      const explicitPlaintext = 'sasha@example.invalid'
+      xmppClient = new XMPPClient({
+        assertPlaintextWithoutE2EE: (owner, peer) => {
+          if (owner === account && peer !== explicitPlaintext) throw new Error('OMEMO protection is not ready')
+        },
+      })
+      bindStoresForTesting(xmppClient, mockStores)
+      const attempts: Promise<unknown>[] = []
+      const reactions = vi.fn()
+      xmppClient.subscribe('chat:reactions', reactions)
+      xmppClient.subscribe('connection:status', ({ status }) => {
+        if (status !== 'online' || attempts.length) return
+        attempts.push(xmppClient.messages.sendMessage(protectedPeer, 'Protected notes').catch((error: unknown) => error))
+        attempts.push(xmppClient.messages.sendMessage(explicitPlaintext, 'Open notes'))
+        attempts.push(xmppClient.messages.sendReaction(protectedPeer, 'protected-message-id', ['🔥']).catch((error: unknown) => error))
+      })
+      const connected = xmppClient.connect({ jid: account, password: 'fixture-only', server: 'wss://example.invalid/xmpp' })
+      mockXmppClientInstance._emit('online')
+      await connected
+      const blocked = expect.objectContaining({ message: 'OMEMO protection is not ready' })
+      expect(await Promise.all(attempts)).toEqual([blocked, expect.any(String), blocked])
+      expect(reactions).not.toHaveBeenCalled()
+      const destinations = mockXmppClientInstance.send.mock.calls.flatMap(([stanza]) =>
+        stanza.name === 'message' ? [stanza.attrs.to] : [])
+      expect(destinations).not.toContain(protectedPeer)
+      expect(destinations).toContain(explicitPlaintext)
+    })
+
+    it('retires the outgoing encryption manager before a terminal-status observer can switch accounts (FLM-1201 part 3)', async () => {
+      const outgoing = 'camille@example.invalid'
+      const incoming = 'sasha@example.invalid'
+      const peer = 'robin@example.invalid'
+      xmppClient = new XMPPClient({
+        assertPlaintextWithoutE2EE: (owner) => {
+          if (owner === incoming) throw new Error('Incoming account requires OMEMO')
+        },
+      })
+      bindStoresForTesting(xmppClient, mockStores)
+      const credentials = { password: 'fixture-only', server: 'wss://example.invalid/xmpp' }
+      const connected = xmppClient.connect({ ...credentials, jid: outgoing })
+      mockXmppClientInstance._emit('online')
+      await connected
+      expect(xmppClient.e2ee?.getAccountJid()).toBe(outgoing)
+      const replacement = createMockXmppClient()
+      mockClientFactory._setInstance(replacement)
+      let exposedManager: string | null | undefined
+      let switched: Promise<void> | undefined
+      let attemptedSend: Promise<unknown> | undefined
+      let observedStatus = mockStores.connection.getStatus()
+      vi.mocked(mockStores.connection.getStatus).mockImplementation(() => observedStatus)
+      vi.mocked(mockStores.connection.setStatus).mockImplementation((status) => {
+        observedStatus = status
+        if (status === 'error' && !switched) {
+          switched = xmppClient.connect({ ...credentials, jid: incoming })
+        }
+      })
+      vi.mocked(mockStores.connection.setJid).mockImplementation((jid) => {
+        if (jid === incoming) exposedManager = xmppClient.e2ee?.getAccountJid() ?? null
+      })
+      xmppClient.subscribe('connection:status', ({ status }) => {
+        if (status === 'online' && !attemptedSend) {
+          attemptedSend = xmppClient.messages.sendMessage(peer, 'Protected notes').catch((error: unknown) => error)
+        }
+      })
+      mockXmppClientInstance._emit('error', new Error('conflict'))
+      expect(exposedManager).toBeNull()
+      await vi.advanceTimersByTimeAsync(0)
+      replacement._emit('online')
+      await switched
+      expect(await attemptedSend).toMatchObject({ message: 'Incoming account requires OMEMO' })
+      expect(replacement.send.mock.calls.some(([stanza]) => stanza.name === 'message' && stanza.attrs.to === peer)).toBe(false)
+    })
+
+    it('rejects a sign-in disconnected while account policy preparation is pending (FLM-1201 part 3)', async () => {
+      let release!: () => void
+      const prepared = new Promise<void>((resolve) => { release = resolve })
+      const prepareAccountEncryption = vi.fn(() => prepared)
+      xmppClient = new XMPPClient({ prepareAccountEncryption })
+      bindStoresForTesting(xmppClient, mockStores)
+      const jid = 'camille@example.invalid'
+      const connecting = xmppClient.connect({ jid, password: 'fixture-only', server: 'wss://example.invalid/xmpp' })
+      const cancelled = expect(connecting).rejects.toBeInstanceOf(ConnectionCancelledError)
+      expect(prepareAccountEncryption).toHaveBeenCalledWith(jid)
+      await xmppClient.disconnect()
+      release()
+      await cancelled
+      expect(mockStores.connection.setJid).not.toHaveBeenCalledWith(jid)
+      expect(mockClientFactory).not.toHaveBeenCalled()
     })
 
     it('waits for SASL verification when inline binding announces online first', async () => {

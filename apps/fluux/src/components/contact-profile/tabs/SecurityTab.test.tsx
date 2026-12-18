@@ -83,6 +83,23 @@ describe('SecurityTab key list', () => {
     expect(onDecide).toHaveBeenLastCalledWith('omemo', key, 'untrusted')
   })
 
+  it('shows an inactive OMEMO device with only Trust and Don’t trust (FLM-1201 part 3)', () => {
+    const onDecide = vi.fn()
+    const device = {
+      ...identity({ id: '832', fingerprint: 'cd'.repeat(32), trust: 'unknown', usedForEncryption: false, allowedDecisions: ['verified', 'tofu', 'untrusted'] }),
+      inactiveSince: Date.parse('2026-12-01T10:00:00Z'),
+    }
+    renderTab(encrypted([{ protocolId: 'omemo:2', displayName: 'OMEMO 2', inUse: true, identities: [device] }]), onDecide)
+    const row = within(screen.getByTestId('identity-row'))
+    expect(row.getByText('settings.encryption.omemoDevices.inactive')).toBeInTheDocument()
+    expect(row.getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'settings.encryption.omemoDevices.trust', 'settings.encryption.omemoDevices.dontTrust',
+    ])
+    fireEvent.click(row.getByRole('button', { name: 'settings.encryption.omemoDevices.trust' }))
+    fireEvent.click(row.getByRole('button', { name: 'settings.encryption.omemoDevices.dontTrust' }))
+    expect(onDecide.mock.calls).toEqual([['omemo:2', device, 'verified'], ['omemo:2', device, 'untrusted']])
+  })
+
   it('offers Remove verification on a verified key and no action on a key without decisions', () => {
     renderTab(encrypted([{
       protocolId: 'openpgp', displayName: 'OpenPGP', inUse: true,

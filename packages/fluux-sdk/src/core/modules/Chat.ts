@@ -752,7 +752,10 @@ export class Chat extends BaseModule {
     options?: E2EEOutboundOptions,
   ): Promise<MessageSecurityContext | undefined> {
     const manager = this.deps.getE2EEManager?.()
-    if (!manager) return undefined
+    if (!manager) {
+      this.deps.assertPlaintextWithoutE2EE?.(recipient)
+      return undefined
+    }
 
     try {
       // Build the payload envelope: a `<payload xmlns='jabber:client'>`
@@ -1497,37 +1500,18 @@ export class Chat extends BaseModule {
       xml('reactions', { xmlns: NS_REACTIONS, id: referenceId }, ...reactionElements),
     ]
 
-    const manager = this.deps.getE2EEManager?.()
-    let peerCanEncrypt = false
-    if (type === 'chat' && manager) {
-      peerCanEncrypt = await manager
-        .canEncryptTo({ kind: 'direct', peer: recipient })
-        .catch(() => false)
-      // Strict mode refuses to put even a bodiless reaction on the wire in
-      // cleartext when the peer should be reachable over E2EE.
-      if (!peerCanEncrypt && manager.getSendPolicy() === 'strict') {
-        throw new E2EEEncryptionRequiredError({ kind: 'direct', peer: recipient })
-      }
-    }
-
     const reactionStanzaId = generateUUID()
     children.push(createOriginIdElement(reactionStanzaId))
 
-    // Encrypt the reactions element (and the id it references) for 1:1 chats
-    // whenever the peer is E2EE-reachable. A mid-flight plugin failure throws
-    // here, blocking a silent plaintext downgrade. The E2EE path adds its own
-    // <store> hint; the plaintext path adds one below so the bodiless reaction
-    // is still archived in MAM.
-    if (type === 'chat' && peerCanEncrypt) {
-      await this.applyE2EEToOutboundChat(recipient, '', children, Chat.E2EE_REACTION_KEYS, {
-        encryptBody: false,
-        outerBody: 'remove',
-        storeHint: 'store',
-      })
-    } else if (isWhisper) {
+    const security = type === 'chat' ? await this.applyE2EEToOutboundChat(recipient, '', children, Chat.E2EE_REACTION_KEYS, {
+      encryptBody: false,
+      outerBody: 'remove',
+      storeHint: 'store',
+    }) : undefined
+    if (!security && isWhisper) {
       // Whisper reaction: muc#user marker + no-store (kept off the room archive).
       children.push(xml('x', { xmlns: NS_MUC_USER }), xml('no-store', { xmlns: NS_HINTS }))
-    } else {
+    } else if (!security) {
       children.push(xml('store', { xmlns: NS_HINTS }))
     }
 
