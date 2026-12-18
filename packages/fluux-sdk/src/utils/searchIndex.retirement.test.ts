@@ -10,7 +10,7 @@ import { filterToken } from './searchFilters'
 import { _setBlockedOpenTimeoutForTesting } from './idbConnection'
 import {
   _resetDBForTesting, closeSearchIndex, indexMessage, initSearchIndex,
-  backfillFromMessageCache, clearSearchIndex, migrateSearchFilters, migrateSearchPostings, removeConversation, removeMessage, search, updateMessage,
+  backfillFromMessageCache, clearSearchIndex, migrateSearchFilters, migrateSearchPostings, removeConversation, resumeSearchErasures, search, updateMessage,
 } from './searchIndex'
 
 // The dedicated upgrade must retain all search documents and fence version-6 tabs.
@@ -59,6 +59,7 @@ async function seedVersion6(partial = false, facet = false) {
 describe('retiring the version-6 search lists', () => {
   beforeEach(() => {
     globalThis.indexedDB = new IDBFactory()
+    localStorage.clear()
     _resetStorageScopeForTesting()
     _resetDBForTesting()
     cache._resetDBForTesting()
@@ -199,7 +200,7 @@ describe('retiring the version-6 search lists', () => {
     expect(await resultIds()).toEqual([])
   })
 
-  it.each(['logout', 'chat', 'room', 'retraction'] as const)('commits %s erasure after a blocked cutover exceeds the open deadline', async kind => {
+  it.each(['logout', 'chat', 'room'] as const)('commits %s erasure after a blocked cutover exceeds the open deadline', async kind => {
     const old = await seedVersion6()
     const room: RoomMessage = { type: 'groupchat', roomJid: original.conversationId, nick: 'Emma',
       from: `${original.conversationId}/Emma`, id: 'room-review', stanzaId: 'room-review-archive', occupantId: undefined, originId: undefined,
@@ -209,26 +210,21 @@ describe('retiring the version-6 search lists', () => {
       await indexMessage(room)
       _setBlockedOpenTimeoutForTesting(25)
       await expect(migrateSearchPostings()).rejects.toMatchObject({ name: 'StorageBlockedError' })
-      const open = indexedDB.open.bind(indexedDB)
-      let retryStarted!: () => void
-      const retry = new Promise<'retry'>(resolve => { retryStarted = () => resolve('retry') })
-      let opens = 0
-      vi.spyOn(indexedDB, 'open').mockImplementation((name, version) => {
-        if (name === NAME && ++opens === 2) retryStarted()
-        return open(name, version)
-      })
-      cleanup = kind === 'logout' ? clearSearchIndex() : kind === 'retraction' ? removeMessage(original)
-        : removeConversation(kind, original.conversationId)
-      expect(await Promise.race([retry, cleanup.then(() => 'returned', () => 'rejected')])).toBe('retry')
+      cleanup = kind === 'logout' ? clearSearchIndex() : removeConversation(kind, original.conversationId)
+      await cleanup
+      expect(await resultIds()).toEqual([])
+      await expect(updateMessage({ ...original, body: 'A new indexable correction' }))
+        .rejects.toMatchObject({ name: 'StorageBlockedError' })
       setStorageScopeJid('new-account@example.test')
     } finally {
       old.close()
       _setBlockedOpenTimeoutForTesting(null)
       await cleanup
+      await resumeSearchErasures()
     }
     const stored = await openDB(NAME, 6)
     try {
-      const expected = { logout: [], chat: [room.id], room: [added.id, original.id], retraction: [added.id, room.id] }
+      const expected = { logout: [], chat: [room.id], room: [added.id, original.id] }
       expect((await stored.getAll('search-docs')).map(doc => doc.messageId).sort()).toEqual(expected[kind].sort())
       if (kind === 'logout') {
         expect(await stored.count('search-postings')).toBe(0)
@@ -256,4 +252,34 @@ describe('retiring the version-6 search lists', () => {
       expect(rows.every(([, , docNo]) => docNo !== target.docNo)).toBe(true)
     } finally { db.close() }
   })
+
+  it('replays a recorded conversation erasure in a fresh module while another account is active', async () => {
+    const older = await seedVersion6()
+    older.close()
+    const unavailable = vi.spyOn(indexedDB, 'open').mockImplementationOnce(() => {
+      throw new DOMException('The initiating connection was lost', 'AbortError')
+    })
+    try {
+      await expect(removeConversation('chat', original.conversationId)).rejects.toMatchObject({ name: 'AbortError' })
+    } finally { unavailable.mockRestore() }
+    await closeSearchIndex()
+    vi.resetModules()
+    const freshIndex = await import('./searchIndex')
+    const freshScope = await import('./storageScope')
+    const next = 'new-account@example.test'
+    freshScope.setStorageScopeJid(next)
+    try {
+      await freshIndex.initSearchIndex(next)
+      await freshIndex.indexMessage(original)
+      await freshIndex.resumeSearchErasures()
+      expect((await freshIndex.search('review')).map(row => row.messageId)).toEqual([original.id])
+      const stored = await openDB(NAME, 6)
+      try {
+        expect(await stored.count('search-docs')).toBe(0)
+        expect(await stored.count('search-postings')).toBe(0)
+        expect(await stored.count('search-tokens')).toBe(0)
+      } finally { stored.close() }
+    } finally { await freshIndex.closeSearchIndex() }
+  })
+
 })

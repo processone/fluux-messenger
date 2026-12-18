@@ -351,19 +351,11 @@ function openSearchDB(targetDbName: string, onClosed: () => void, blockedTimeout
 async function startSearchRequest<T>(
   scopeJid: string | null,
   start: (db: IDBPDatabase<SearchIndexSchema>) => T,
-  erasesData = false,
+  isolated = false,
 ): Promise<Awaited<T>> {
-  let waitForRelease = false
+  const open = () => isolated ? openSearchDB(getScopedDbName(scopeJid), () => {}) : getDB(scopeJid)
   for (;;) {
-    let db: IDBPDatabase<SearchIndexSchema>
-    try {
-      db = await (waitForRelease ? openSearchDB(getScopedDbName(scopeJid), () => {}, null) : getDB(scopeJid))
-    } catch (error) {
-      if (!erasesData || waitForRelease || !(error instanceof StorageBlockedError)) throw error
-      // A timed-out IndexedDB open stays queued. Erasure must wait past it, even if the account changes.
-      waitForRelease = true
-      continue
-    }
+    const db = await open()
     let request: T
     try { request = start(db) } catch (error) {
       // Retry only before a transaction starts, never after issuing a write.
@@ -371,7 +363,7 @@ async function startSearchRequest<T>(
         !closingForCutover.has(unwrap(db))) throw error
       continue
     } finally {
-      if (waitForRelease) db.close()
+      if (isolated) db.close()
     }
     return await request
   }
@@ -380,8 +372,8 @@ async function startSearchRequest<T>(
 const writeStores = [DOCS_STORE, POSTINGS_STORE, META_STORE] as const
 const hasOldLists = (db: IDBPDatabase<SearchIndexSchema>) => db.objectStoreNames.contains(TOKENS_STORE)
 
-function startSearchWrite(scopeJid: string | null, erasesData = false) {
-  return startSearchRequest(scopeJid, db => db.transaction(hasOldLists(db) ? [...writeStores, TOKENS_STORE] : [...writeStores], 'readwrite'), erasesData)
+function startSearchWrite(scopeJid: string | null, isolated = false) {
+  return startSearchRequest(scopeJid, db => db.transaction(hasOldLists(db) ? [...writeStores, TOKENS_STORE] : [...writeStores], 'readwrite'), isolated)
 }
 
 // =============================================================================
@@ -884,6 +876,7 @@ async function rejectRetracted(
  * Opens (or creates) the IndexedDB database.
  */
 export async function initSearchIndex(scopeJid: string): Promise<void> {
+  void resumeSearchErasures()
   await getDB(scopeJid)
 }
 
@@ -965,17 +958,16 @@ async function writeIndexBatch(
       if (entry?.message.type !== 'chat' || !entry.cached && !removal) continue
       for (const id of getChatRemovalIds(entry.message, removal?.identityClosure, messages[i])) chatIds.add(id)
     }
-    const erasesData = removal !== undefined
     const chatDocs = (chatIds.size ? await startSearchRequest(scopeJid, db => {
       const docs = db.transaction(DOCS_STORE).store
       return Promise.all([...chatIds].map(id => docs.get(id)))
-    }, erasesData) : []).filter((doc): doc is DocEntry => !!doc && !doc.isRoom)
+    }) : []).filter((doc): doc is DocEntry => !!doc && !doc.isRoom)
     const chatOwners = chatDocs.length ? await messageCache.resolveMessagesForIndex(chatDocs.map(docToMessage), scopeJid) : []
     const ownedChatDocs = new Map(chatDocs.flatMap((doc, i) => {
       const owner = chatOwners[i]
       return owner ? [[doc.indexId, createDocEntry(owner.message, doc.indexId, doc.tokens)] as const] : []
     }))
-    const tx = await startSearchWrite(scopeJid, erasesData)
+    const tx = await startSearchWrite(scopeJid)
     void tx.done.catch(() => {})
     const tokensStore = tx.objectStoreNames.contains(TOKENS_STORE) ? tx.objectStore(TOKENS_STORE) : undefined
     const docsStore = tx.objectStore(DOCS_STORE)
@@ -1083,7 +1075,14 @@ export async function removeMessage(
   identityClosure?: RoomIdentityClosure | ChatIdentityClosure
 ): Promise<void> {
   if (!isIndexedDBAvailable()) return
-  await writeIndexBatch([], scopeJid, { message, identityClosure })
+  const remove = () => writeIndexBatch([], scopeJid, { message, identityClosure })
+  try { await remove() } catch (error) {
+    if (!(error instanceof StorageBlockedError)) throw error
+    // Retractions already have a durable identity ledger; do not copy the target body into the purge journal.
+    void waitForSearchRelease(scopeJid).then(remove).catch(error => {
+      console.warn('[searchIndex] Deferred message removal could not commit:', error)
+    })
+  }
 }
 
 /**
@@ -1098,14 +1097,19 @@ export async function removeConversation(
   scopeJid: string | null = getStorageScopeJid()
 ): Promise<void> {
   if (!isIndexedDBAvailable()) return
+  await queueSearchErasure(scopeJid, { kind, conversationId })
+}
+
+async function eraseConversation(scopeJid: string | null, kind: 'chat' | 'room', conversationId: string, key?: string) {
   const isRoom = kind === 'room'
   await mutateIndex(scopeJid, async () => {
-    const tx = await startSearchWrite(scopeJid, true)
+    const tx = await startSearchWrite(scopeJid, key !== undefined)
     void tx.done.catch(() => {})
     const tokensStore = tx.objectStoreNames.contains(TOKENS_STORE) ? tx.objectStore(TOKENS_STORE) : undefined
     const docsStore = tx.objectStore(DOCS_STORE)
     const writer = createDocumentWriter(tx)
     try {
+      if (key && !await claimSearchErasure(tx, key)) return
       const docs = (await docsStore.index('conversationId').getAll(conversationId))
         .filter(doc => doc.isRoom === isRoom)
       const dropped = new Map<string, Set<string>>()
@@ -1223,7 +1227,8 @@ export async function updateMessage(
   if (!isIndexedDBAvailable()) return
   const indexable = !message.isRetracted && !isNoLocalStore(message) &&
     !await isRetractedElsewhere(message, scopeJid)
-  await writeIndexBatch(indexable ? [message] : [], scopeJid, { message })
+  if (indexable) await writeIndexBatch([message], scopeJid, { message })
+  else await removeMessage(message, scopeJid)
 }
 
 /** Where {@link search} looks. */
@@ -1280,6 +1285,7 @@ export async function search(
   if (uniqueAllTokens.length === 0 && filterGroups.length === 0) return []
 
   const scopeJid = getStorageScopeJid()
+  if (resumeScopeErasures(scopeJid)) return []
   await ensureRetractionLedger(scopeJid)
   if (filterGroups.length > 0) {
     // A half-copied filter index would hide messages without saying so
@@ -1400,7 +1406,7 @@ export async function search(
   const retracted: (Message | RoomMessage)[] = []
   await takeUnretracted(scoped, limited, retracted, limit, scopeJid)
   await removeRetracted(retracted, scopeJid)
-  return limited.map(docToResult)
+  return resumeScopeErasures(scopeJid) ? [] : limited.map(docToResult)
 }
 
 /**
@@ -1611,7 +1617,7 @@ async function searchTimeSorted(
   }
 
   await removeRetracted(retracted, scopeJid)
-  return limited.map(docToResult)
+  return resumeScopeErasures(scopeJid) ? [] : limited.map(docToResult)
 }
 
 function docToMessage(doc: DocEntry): Message | RoomMessage {
@@ -2058,25 +2064,117 @@ export async function rebuildSearchIndex(
   })
 }
 
+// A separate storage key per request lets two windows enqueue without overwriting each other.
+// This journal cannot live in the search database: its version upgrade can already be blocking writes.
+const SEARCH_ERASURE_PREFIX = 'fluux:search-erasure:'
+type SearchErasure = { kind: 'account' } | { kind: 'chat' | 'room'; conversationId: string }
+type ScopedSearchErasure = { scope: string | null; erasure: SearchErasure }
+const erasureWorkers = new Map<string, { first: Promise<void>; done: Promise<void> }>()
+
+function queueSearchErasure(scope: string | null, erasure: SearchErasure): Promise<void> {
+  if (typeof localStorage === 'undefined') return applySearchErasure({ scope, erasure })
+  const key = `${SEARCH_ERASURE_PREFIX}${crypto.randomUUID()}`
+  const entry = { scope, erasure }
+  localStorage.setItem(key, JSON.stringify(entry))
+  return startErasure(key, entry).first
+}
+
+function applySearchErasure({ scope, erasure }: ScopedSearchErasure, key?: string): Promise<void> {
+  if (erasure.kind === 'account') return maintainIndex(scope, () => clearIndexData(scope, key))
+  return eraseConversation(scope, erasure.kind, erasure.conversationId, key)
+}
+
+async function waitForSearchRelease(scope: string | null): Promise<void> {
+  // Wait outside the account's mutation queue, without replacing the active connection.
+  const available = await openSearchDB(getScopedDbName(scope), () => {}, null)
+  available.close()
+}
+
+function startErasure(key: string, entry: ScopedSearchErasure) {
+  const existing = erasureWorkers.get(key)
+  if (existing) return existing
+  let deferred = false
+  const commit = async () => {
+    await applySearchErasure(entry, key)
+    localStorage.removeItem(key)
+    // The transaction's receipt closes the race between commit and journal removal in another tab.
+    await startSearchRequest(entry.scope, db => db.delete(META_STORE, key), true).catch(() => {})
+  }
+  const first = commit().catch(error => {
+    if (!(error instanceof StorageBlockedError)) throw error
+    deferred = true
+  })
+  const done = first.then(async () => {
+    while (deferred && localStorage.getItem(key) !== null) {
+      await waitForSearchRelease(entry.scope)
+      try { await commit() } catch (error) {
+        if (!(error instanceof StorageBlockedError)) throw error
+      }
+    }
+  }).catch(error => {
+    // Keep the durable entry for replay if the database still cannot commit it.
+    console.warn('[searchIndex] Pending storage erasure could not commit:', error)
+  }).finally(() => { erasureWorkers.delete(key) })
+  const worker = { first, done }
+  erasureWorkers.set(key, worker)
+  return worker
+}
+
+function readSearchErasures(): Array<[string, ScopedSearchErasure]> {
+  if (typeof localStorage === 'undefined') return []
+  const pending: Array<[string, ScopedSearchErasure]> = []
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i)
+    if (!key?.startsWith(SEARCH_ERASURE_PREFIX)) continue
+    const value = localStorage.getItem(key)
+    if (value === null) continue
+    const entry = JSON.parse(value) as ScopedSearchErasure
+    pending.push([key, entry])
+  }
+  return pending
+}
+
+function resumeScopeErasures(scope: string | null): boolean {
+  const pending = readSearchErasures().filter(([, entry]) => entry.scope === scope)
+  for (const [key, entry] of pending) startErasure(key, entry)
+  return pending.length > 0
+}
+
+/** Replay purges from an earlier page without waiting on any account's startup. */
+export async function resumeSearchErasures(): Promise<void> {
+  if (!isIndexedDBAvailable()) return
+  await Promise.all(readSearchErasures().map(([key, entry]) => startErasure(key, entry).done))
+}
+
+async function claimSearchErasure(tx: SearchWriteTx, key: string): Promise<boolean> {
+  const meta = tx.objectStore(META_STORE)
+  const receipt = await meta.get(key)
+  if (receipt || localStorage.getItem(key) === null) {
+    await tx.done
+    return false
+  }
+  await meta.put({ key, value: '1' })
+  return true
+}
+
 // =============================================================================
 // Lifecycle
 // =============================================================================
 
 /**
  * Clear all data from the search index (tokens, docs, and meta).
- * Keeps the database open — call on logout to wipe indexed data.
+ * If an older tab blocks the operation, keep the request for replay after release or reload.
  */
-export async function clearSearchIndex(): Promise<void> {
+export async function clearSearchIndex(scopeJid: string | null = getStorageScopeJid()): Promise<void> {
   if (!isIndexedDBAvailable()) return
-  const scopeJid = getStorageScopeJid()
-  try { await maintainIndex(scopeJid, () => clearIndexData(scopeJid, true)) } catch {
-    // Ignore errors (DB may not exist yet)
-  }
+  await queueSearchErasure(scopeJid, { kind: 'account' })
 }
 
-async function clearIndexData(scopeJid: string | null, erasesData = false): Promise<void> {
+async function clearIndexData(scopeJid: string | null, erasureKey?: string): Promise<void> {
   await mutateIndex(scopeJid, async () => {
-    const tx = await startSearchWrite(scopeJid, erasesData)
+    const tx = await startSearchWrite(scopeJid, erasureKey !== undefined)
+    void tx.done.catch(() => {})
+    if (erasureKey && !await claimSearchErasure(tx, erasureKey)) return
     if (tx.objectStoreNames.contains(TOKENS_STORE)) await tx.objectStore(TOKENS_STORE).clear()
     await tx.objectStore(DOCS_STORE).clear()
     await tx.objectStore(POSTINGS_STORE).clear()
@@ -2085,6 +2183,7 @@ async function clearIndexData(scopeJid: string | null, erasesData = false): Prom
     await tx.objectStore(META_STORE).put({ key: POSTINGS_READY_KEY, value: '1' })
     await tx.objectStore(META_STORE).put({ key: FILTERS_READY_KEY, value: '1' })
     await tx.objectStore(META_STORE).put({ key: FILTERS_BUILD_KEY, value: FILTERS_BUILD })
+    if (erasureKey) await tx.objectStore(META_STORE).put({ key: erasureKey, value: '1' })
     await tx.done
   })
 }

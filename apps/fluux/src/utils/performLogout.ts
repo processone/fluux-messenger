@@ -1,9 +1,9 @@
-import { connectionStore, getBareJid } from '@fluux/sdk'
+import { clearSearchIndex, connectionStore, getBareJid } from '@fluux/sdk'
 import { clearSession } from '@/utils/sessionStorage'
 import { deleteCredentials } from '@/utils/keychain'
 import { clearLocalData, clearAutoReconnectCredentials } from '@/utils/clearLocalData'
 import { endPushSession, type PushRegistrar } from '@/hooks/useNativePush'
-import { markLoggedOut } from '@/utils/reconnectIntent'
+import { captureLogoutIntent, markLoggedOut } from '@/utils/reconnectIntent'
 import { clearQueuedDeepLinks } from '@/utils/deepLinkRouter'
 import { clearCachedPassphrase } from '@fluux/openpgp-plugin'
 import { platform } from '@/platform'
@@ -39,6 +39,16 @@ export interface PerformLogoutDeps {
 export async function performLogout({ disconnect, push, jid, shouldCleanLocalData }: PerformLogoutDeps): Promise<void> {
   // 1. Record logout intent FIRST — see module docstring. Must precede any await.
   markLoggedOut()
+  const sameIntent = captureLogoutIntent()
+  const scope = jid ? getBareJid(jid) : null
+  const logoutStillCurrent = () => {
+    const active = connectionStore.getState().jid
+    return sameIntent() && (!active || getBareJid(active) === scope)
+  }
+  // Disconnect can replace the webview. Save the original account's search erasure before that boundary.
+  const searchErasure = shouldCleanLocalData ? clearSearchIndex(scope).catch(error => {
+    console.warn('[Fluux] Could not request search erasure:', error)
+  }) : undefined
   // Navigation links still waiting for this account must not replay for the next one.
   clearQueuedDeepLinks()
   await endPushSession(push)
@@ -68,11 +78,10 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
 
   // 3. Clear persisted session immediately so the UI can leave ChatLayout even
   //    if OS keychain or storage cleanup stalls on this platform.
-  clearSession()
+  if (logoutStillCurrent()) clearSession()
 
   if (shouldCleanLocalData) {
-    // clearLocalData() clears session at the end of cleanup.
-    await clearLocalData({ accountJid: jid }).catch(() => {})
+    await clearLocalData({ accountJid: jid, searchErasure, logoutStillCurrent }).catch(() => {})
     return
   }
 

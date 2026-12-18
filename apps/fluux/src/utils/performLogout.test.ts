@@ -5,7 +5,7 @@ import roomFixture from '../../../../packages/fluux-sdk/src/core/modules/fixture
 import { performLogout } from './performLogout'
 import { deleteCredentials } from '@/utils/keychain'
 import { setPlatformForTesting } from '@/platform'
-import { getReconnectIntent } from './reconnectIntent'
+import { getReconnectIntent, markConnectActive } from './reconnectIntent'
 import { saveSession, getSession } from '@/utils/sessionStorage'
 
 // Keep real reconnectIntent / clearAutoReconnectCredentials / clearSession (the
@@ -119,6 +119,31 @@ describe('performLogout', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('records search erasure before disconnect and leaves a subsequent sign-in intact', async () => {
+    const other = 'next@example.com'
+    saveSession(JID, 'first-fixture', SERVER)
+    let disconnectEntered!: () => void
+    const disconnectStarted = new Promise<void>(resolve => { disconnectEntered = resolve })
+    let release!: () => void
+    const disconnected = new Promise<void>(resolve => { release = resolve })
+    const logout = performLogout({ jid: JID, shouldCleanLocalData: true, disconnect: () => {
+      disconnectEntered()
+      return disconnected
+    } })
+    const stored = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i))
+      .find(key => key?.startsWith('fluux:search-erasure:'))!
+    expect(JSON.parse(localStorage.getItem(stored)!)).toEqual({ scope: JID, erasure: { kind: 'account' } })
+    await disconnectStarted
+    markConnectActive()
+    saveSession(other, 'second-fixture', SERVER)
+    localStorage.setItem('xmpp-last-jid', other)
+    release()
+    await logout
+    expect(getSession()?.jid).toBe(other)
+    expect(localStorage.getItem('xmpp-last-jid')).toBe(other)
+    expect(mockReset).not.toHaveBeenCalled()
   })
 
   it('purges notification secrets before disconnect and bounds stalled native cleanup', async () => {
