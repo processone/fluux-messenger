@@ -1,3 +1,4 @@
+// Intent: the OMEMO identity and send policy reports trust and reachability consistently, including migrated decisions.
 import { describe, it, expect } from 'vitest'
 import { OmemoPlugin } from './OmemoPlugin'
 import { createMockPluginContext } from './testing/MockPluginContext'
@@ -68,7 +69,7 @@ describe('OmemoPlugin.listPeerIdentities', () => {
     const { seedPeer } = await import('./testing/MockPluginContext')
     seedPeer(alice.net, 'ghost@x', devicesNode(), elementToData(deviceListToXml([777])))
     const list = await pa.listPeerIdentities('ghost@x')
-    expect(list).toEqual([{ id: '777', fingerprint: '', trust: 'unknown', usedForEncryption: false, notUsedReason: 'no-key', allowedDecisions: [] }])
+    expect(list).toEqual([{ id: '777', deviceId: 777, fingerprint: '', trust: 'unknown', usedForEncryption: false, notUsedReason: 'no-key', allowedDecisions: [] }])
   })
 
   it('reflects a stored blind-trusted (tofu) device', async () => {
@@ -80,22 +81,19 @@ describe('OmemoPlugin.listPeerIdentities', () => {
     expect(list[0].trust).toBe('tofu')
   })
 
-  it('a verified marker bound to a STALE fingerprint does not yield verified; the real fp does', async () => {
+  it('migrates a verified marker for a prior key without verifying the current fingerprint', async () => {
     const { alice, pa, bobDeviceId } = await twoParty()
     const bundle = await fetchBundle(alice.ctx.xmpp, 'bob@x', bobDeviceId)
     const store = new PluginStorageOmemoStore(alice.ctx.storage)
     await store.saveTrust('bob@x', bobDeviceId, { state: 'trusted', identityKey: bundle!.ik })
     const realFp = hex(fingerprint(bundle!.ik))
 
-    // Marker bound to a fingerprint that does NOT match the device's real key.
-    await setVerified(alice.ctx.storage, 'bob@x', bobDeviceId, 'deadbeef')
-    let list = await pa.listPeerIdentities('bob@x')
-    expect(list[0]).toMatchObject({ id: String(bobDeviceId), fingerprint: realFp, trust: 'tofu' })
-
-    // Re-bind the marker to the REAL fingerprint — now it wins over library trust.
-    await setVerified(alice.ctx.storage, 'bob@x', bobDeviceId, realFp)
-    list = await pa.listPeerIdentities('bob@x')
-    expect(list[0]).toMatchObject({ id: String(bobDeviceId), fingerprint: realFp, trust: 'verified' })
+    const old = await OmemoAccount.create(new PluginStorageOmemoStore(memStorage()), (n) => crypto.getRandomValues(new Uint8Array(n)))
+    const oldFp = hex(old.identityFingerprint())
+    await setVerified(alice.ctx.storage, 'bob@x', bobDeviceId, oldFp)
+    const [current] = await pa.listPeerIdentities('bob@x')
+    expect(current).toMatchObject({ id: String(bobDeviceId), fingerprint: realFp, trust: 'tofu', decisionSource: 'legacy' })
+    expect(await pa.getStoredDeviceTrust({ jid: 'bob@x', deviceId: String(bobDeviceId), fingerprint: oldFp })).toBe('verified')
   })
 
   it('resolves 2 devices independently: one verified (store), one tofu (library trust)', async () => {
@@ -140,52 +138,33 @@ describe('OmemoPlugin.setIdentityTrust', () => {
     await pa.setIdentityTrust('bob@x', String(bobDeviceId), 'verified')
     const list = await pa.listPeerIdentities('bob@x')
     expect(list[0].trust).toBe('verified')
-    // getPeerTrust/getDeviceTrust are also verified-aware (the adapter wires
-    // isVerified into those read paths); see the "OmemoPlugin BTBV wiring"
-    // describe block below for the round-trip proof on those methods.
   })
 
-  it("'verified' then a fingerprint change invalidates the marker (back to unverified)", async () => {
-    const { alice, pa, bobDeviceId } = await twoParty()
-    await pa.setIdentityTrust('bob@x', String(bobDeviceId), 'verified')
-    // Simulate a key change: overwrite the stored TrustRecord's identityKey.
-    const store = new PluginStorageOmemoStore(alice.ctx.storage)
-    const rec = await store.loadTrust('bob@x', bobDeviceId)
-    await store.saveTrust('bob@x', bobDeviceId, {
-      state: rec?.state ?? 'trusted',
-      identityKey: new Uint8Array(32).fill(0xaa), // different key → different fp
-    })
-    const list = await pa.listPeerIdentities('bob@x')
-    expect(list[0].trust).not.toBe('verified')
+  it('holds a new published fingerprint without changing a verification already made', async () => {
+    const { bob, pa, bobDeviceId } = await twoParty()
+    const [first] = await pa.listPeerIdentities('bob@x')
+    await pa.setIdentityTrust('bob@x', first.id, 'verified')
+    const other = await OmemoAccount.create(new PluginStorageOmemoStore(memStorage()), (n) => crypto.getRandomValues(new Uint8Array(n)))
+    await publishBundle(bob.ctx.xmpp, bobDeviceId, await other.publishableBundleAsync())
+    const [changed] = await pa.listPeerIdentities('bob@x')
+    expect(changed).toMatchObject({ fingerprint: hex(other.identityFingerprint()), trust: 'unknown', notUsedReason: 'awaiting-decision' })
+    expect(await pa.getStoredDeviceTrust({ jid: 'bob@x', deviceId: first.id, fingerprint: first.fingerprint })).toBe('verified')
   })
 
-  it("'untrusted' writes library untrusted state and removes any verified marker", async () => {
-    const { alice, pa, bobDeviceId } = await twoParty()
+  it('records an explicit refusal on the verified fingerprint', async () => {
+    const { pa, bobDeviceId } = await twoParty()
     await pa.setIdentityTrust('bob@x', String(bobDeviceId), 'verified')
     await pa.setIdentityTrust('bob@x', String(bobDeviceId), 'untrusted')
-    const store = new PluginStorageOmemoStore(alice.ctx.storage)
-    expect((await store.loadTrust('bob@x', bobDeviceId))!.state).toBe('untrusted')
-    const list = await pa.listPeerIdentities('bob@x')
-    expect(list[0].trust).toBe('untrusted')
+    const [refused] = await pa.listPeerIdentities('bob@x')
+    expect(refused).toMatchObject({ trust: 'untrusted', decisionSource: 'user', notUsedReason: 'distrusted' })
   })
 
-  it("'verified' clears a prior library 'untrusted' state (mutual clearing, other direction)", async () => {
-    const { alice, pa, bobDeviceId } = await twoParty()
+  it('an explicit verification replaces a prior refusal for the same fingerprint', async () => {
+    const { pa, bobDeviceId } = await twoParty()
     await pa.setIdentityTrust('bob@x', String(bobDeviceId), 'untrusted')
-    const store = new PluginStorageOmemoStore(alice.ctx.storage)
-    expect((await store.loadTrust('bob@x', bobDeviceId))!.state).toBe('untrusted')
-
     await pa.setIdentityTrust('bob@x', String(bobDeviceId), 'verified')
-
-    const list = await pa.listPeerIdentities('bob@x')
-    expect(list[0].trust).toBe('verified')
-
-    // Load-bearing: assert the library record itself was cleared, not merely
-    // shadowed by the verified marker's read-path precedence (listPeerIdentities
-    // alone would pass even if 'untrusted' were never cleared).
-    const rec = await store.loadTrust('bob@x', bobDeviceId)
-    expect(rec!.state).not.toBe('untrusted')
-    expect(rec!.state).toBe('undecided')
+    const [verified] = await pa.listPeerIdentities('bob@x')
+    expect(await pa.getStoredDeviceTrust({ jid: 'bob@x', deviceId: verified.id, fingerprint: verified.fingerprint })).toBe('verified')
   })
 
   it('is idempotent for repeated verified calls', async () => {
@@ -204,29 +183,13 @@ describe('OmemoPlugin BTBV wiring', () => {
     expect(await pa.getDeviceTrust('bob@x', String(bobDeviceId))).toBe('verified')
   })
 
-  it('once a peer has a verified device, a newly-seen device resolves to untrusted (BTBV)', async () => {
-    const { alice, pa, pb, bobDeviceId } = await twoParty()
-    // Verify bob's first device.
+  it('reports the contact as requiring attention when a newly seen device is held', async () => {
+    const { alice, pa, bobDeviceId } = await twoParty()
     await pa.setIdentityTrust('bob@x', String(bobDeviceId), 'verified')
-    // Bob adds a SECOND device on the shared net.
-    const bob2 = createMockPluginContext('bob@x', alice.net)
-    const pb2 = new OmemoPlugin()
-    await pb2.init(bob2.ctx)
-    // Re-create identity for a distinct device id by seeding a fresh account:
-    const secondId = await pb2.ensureIdentity()
-    const secondDeviceId = Number(secondId.devices![0].deviceId)
-    // The second device, never verified, with a peer that HAS a verified device,
-    // must resolve untrusted via resolveInboundTrust (peerHasVerifiedDevice=true).
-    const store = new (await import('./store')).PluginStorageOmemoStore(alice.ctx.storage)
-    const { resolveInboundTrust } = await import('./trust')
-    const peerHasVerified = await (pa as unknown as {
-      peerHasVerifiedDevice(s: unknown, p: string): Promise<boolean>
-    }).peerHasVerifiedDevice(store, 'bob@x')
-    expect(peerHasVerified).toBe(true)
-    expect(resolveInboundTrust(peerHasVerified, null).store).toBe('untrusted')
-    expect(secondDeviceId).not.toBe(bobDeviceId)
-    // pb kept alive only for the shared-net stand-up in twoParty(); silence unused-var lint.
-    void pb
+    const newDevice = new OmemoPlugin()
+    await newDevice.init(createMockPluginContext('bob@x', alice.net).ctx)
+    await newDevice.ensureIdentity()
+    expect(await pa.getPeerTrust('bob@x')).toBe('untrusted')
   })
 
   it('getPeerTrust returns verified for a peer with a verified and no untrusted device', async () => {
@@ -256,21 +219,15 @@ describe('OmemoPlugin BTBV wiring', () => {
     expect(await pa.getPeerTrust('bob@x')).toBe('untrusted')
   })
 
-  it('a fingerprint change on a verified device flips getDeviceTrust back off verified', async () => {
-    const { alice, pa, bobDeviceId } = await twoParty()
-    await pa.setIdentityTrust('bob@x', String(bobDeviceId), 'verified')
-    expect(await pa.getDeviceTrust('bob@x', String(bobDeviceId))).toBe('verified')
-
-    // Simulate a key change: overwrite the stored TrustRecord's identityKey so
-    // the verified marker (bound to the OLD fingerprint) no longer matches.
-    const store = new PluginStorageOmemoStore(alice.ctx.storage)
-    const rec = await store.loadTrust('bob@x', bobDeviceId)
-    await store.saveTrust('bob@x', bobDeviceId, {
-      state: rec?.state ?? 'trusted',
-      identityKey: new Uint8Array(32).fill(0xaa), // different key → different fp
-    })
-
-    expect(await pa.getDeviceTrust('bob@x', String(bobDeviceId))).not.toBe('verified')
+  it('does not apply an action from a stale identity row to the replacement fingerprint', async () => {
+    const { bob, pa, bobDeviceId } = await twoParty()
+    const [old] = await pa.listPeerIdentities('bob@x')
+    const other = await OmemoAccount.create(new PluginStorageOmemoStore(memStorage()), (n) => crypto.getRandomValues(new Uint8Array(n)))
+    await publishBundle(bob.ctx.xmpp, bobDeviceId, await other.publishableBundleAsync())
+    await pa.listPeerIdentities('bob@x')
+    await pa.setIdentityTrust('bob@x', old.id, 'untrusted')
+    expect(await pa.getDeviceTrust('bob@x', String(bobDeviceId))).toBe('unknown')
+    expect(await pa.getStoredDeviceTrust({ jid: 'bob@x', deviceId: old.id, fingerprint: old.fingerprint })).toBe('untrusted')
   })
 })
 
@@ -363,18 +320,15 @@ describe('OmemoPlugin identities: first contact, reachability and decisions', ()
   })
 
   it('a device with an established session is used, and not used once its record holds another key', async () => {
-    const { alice, pa, bobDeviceId } = await twoParty()
+    const { bob, pa, bobDeviceId } = await twoParty()
     const { xml } = await import('@xmpp/client')
     const { serializePayloadEnvelope } = await import('@fluux/sdk')
     const handle = await pa.openConversation({ kind: 'direct', peer: 'bob@x' })
     await pa.encrypt(handle, new TextEncoder().encode(serializePayloadEnvelope([xml('body', {}, 'hi')])))
     expect((await pa.listPeerIdentities('bob@x'))[0]).toMatchObject({ usedForEncryption: true })
 
-    // The session was built with one key; the device's record now binds another.
     const other = await OmemoAccount.create(new PluginStorageOmemoStore(memStorage()), (n) => crypto.getRandomValues(new Uint8Array(n)))
-    const otherKey = (await other.publishableBundleAsync()).ik
-    const store = new PluginStorageOmemoStore(alice.ctx.storage)
-    await store.saveTrust('bob@x', bobDeviceId, { state: 'trusted', identityKey: otherKey })
+    await publishBundle(bob.ctx.xmpp, bobDeviceId, await other.publishableBundleAsync())
     expect((await pa.listPeerIdentities('bob@x'))[0]).toMatchObject({ usedForEncryption: false })
   })
 

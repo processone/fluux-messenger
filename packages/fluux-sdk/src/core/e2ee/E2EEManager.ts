@@ -9,6 +9,7 @@ import type {
   ConversationSecurity,
   ConversationTarget,
   DecryptResult,
+  DeviceIdentifier,
   E2EEPlugin,
   E2EEProtocolDescriptor,
   E2EEReconnectInfo,
@@ -770,19 +771,18 @@ export class E2EEManager {
 
   /**
    * Rebuild a desynchronized session with the conversation peer. Called by the
-   * host when a decrypt reports {@link DecryptStatus} `broken-session`. Selects
-   * the plugin for `target` (same selection as the live send/decrypt path) and
-   * invokes {@link E2EEPlugin.repairSession}. Returns `false` when no plugin is
-   * available or the selected plugin is stateless (no `repairSession`) — there
-   * is then nothing to repair.
+   * host when a decrypt reports {@link DecryptStatus} `broken-session`. Route
+   * the reported device to the plugin that claimed the stanza; without a
+   * protocol ID, use normal conversation selection. Stateless plugins have
+   * nothing to repair.
    */
-  async repairSession(target: ConversationTarget): Promise<boolean> {
-    const plugin = await this.selectStrategy(target)
+  async repairSession(target: ConversationTarget, brokenDevice?: DeviceIdentifier, protocolId?: string): Promise<boolean> {
+    const plugin = protocolId ? this.plugins.get(protocolId) : await this.selectStrategy(target)
     if (!plugin?.repairSession) return false
     const peer = target.kind === 'direct' ? target.peer : target.room
     const handle = await plugin.openConversation(target)
     try {
-      await plugin.repairSession(handle, peer)
+      await plugin.repairSession(handle, peer, brokenDevice)
       return true
     } catch (err) {
       this.logger.warn(`repairSession failed for ${targetLabel(target)} via ${plugin.descriptor.id}`, err)

@@ -262,6 +262,8 @@ export interface InboundDecryptContext {
    * (OpenPGP, OMEMO) must branch on this flag.
    */
   isSelfOutgoing?: boolean
+  /** A delayed live stanza or stream replay is not evidence of the sender's current key. */
+  historicalDelivery?: boolean
   /**
    * `true` when this stanza was replayed from the XEP-0313 MAM archive.
    * Plugins should relax time-based anti-replay checks (e.g. signcrypt
@@ -353,13 +355,12 @@ export type TrustState = 'verified' | 'introduced' | 'tofu' | 'untrusted' | 'unk
 
 /**
  * One trustable identity of a peer, protocol-agnostic. OMEMO maps each of a
- * peer's DEVICES to a `PeerIdentity` (`id` = device id string); an
- * OpenPGP plugin maps each of a contact's keys to one entry (a contact may hold several). The host renders a
- * uniform per-identity list from `listPeerIdentities`, feature-detecting the
- * optional trait methods below.
+ * peer's devices to a `PeerIdentity`. OpenPGP maps each of a contact's keys
+ * to one entry. The host renders a uniform list from `listPeerIdentities`
+ * when the plugin implements it.
  */
 export interface PeerIdentity {
-  /** Stable identity id within the protocol (OMEMO: the device id; OpenPGP: the key fingerprint). */
+  /** Opaque identity handle within the protocol, accepted by setIdentityTrust. */
   id: string
   /** Hex fingerprint/safety-number for out-of-band comparison; `''` if no key is known yet. */
   fingerprint: string
@@ -494,6 +495,8 @@ export interface PluginStorage {
 export interface PEPItem {
   id: string
   payload: XMLElementData
+  /** Delayed or stream-replayed notifications are not current snapshots. */
+  delayed?: true
 }
 
 export interface DiscoFeature {
@@ -561,8 +564,9 @@ export interface XMPPPrimitives {
   /**
    * Fetch items from a remote PEP node. `maxItems` maps to PubSub's
    * `max_items` attribute and lets callers request only the latest item.
+   * Use strict mode when an empty response is evidence that published state was removed.
    */
-  queryPEP(jid: BareJID, node: string, maxItems?: number): Promise<PEPItem[]>
+  queryPEP(jid: BareJID, node: string, maxItems?: number, options?: { strict?: boolean }): Promise<PEPItem[]>
   /** Subscribe to PEP notifications from a remote JID for a given node. */
   subscribePEP(jid: BareJID, node: string, cb: (item: PEPItem) => void): Subscription
 }
@@ -722,10 +726,11 @@ export interface E2EEPlugin {
    * reports {@link DecryptStatus} `broken-session`, the host calls this to let
    * the plugin re-handshake — typically by discarding the broken session and
    * sending an empty/key-transport message to re-establish the ratchet. The
-   * call should be idempotent and safe to invoke repeatedly. Stateless
+   * call should be idempotent and safe to invoke repeatedly. When the failing
+   * device is known, leave other devices' sessions alone. Stateless
    * protocols (OpenPGP) have no session to repair and omit this.
    */
-  repairSession?(handle: ConversationHandle, peer: BareJID): Promise<void>
+  repairSession?(handle: ConversationHandle, peer: BareJID, brokenDevice?: DeviceIdentifier): Promise<void>
 
   /**
    * Optional: apply admin-tunable, plugin-internal settings.

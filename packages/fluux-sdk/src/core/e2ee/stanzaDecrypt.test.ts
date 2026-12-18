@@ -25,6 +25,7 @@ import { serialize as serializePayloadEnvelope } from './payloadEnvelope'
 import { E2EEPluginError } from './errors'
 import type {
   ConversationHandle,
+  DeviceIdentifier,
   ConversationTarget,
   DecryptResult,
   E2EEPlugin,
@@ -1072,7 +1073,7 @@ class ControlMessagePlugin extends FakeE2EEPlugin {
 
 /** Returns a `broken-session` result and records repairSession invocations. */
 class BrokenSessionPlugin extends FakeE2EEPlugin {
-  public repairCalls: { peer: string }[] = []
+  public repairCalls: { peer: string; device?: DeviceIdentifier }[] = []
   constructor() {
     super(undefined)
   }
@@ -1083,8 +1084,8 @@ class BrokenSessionPlugin extends FakeE2EEPlugin {
       securityContext: { protocolId: TEST_PROTOCOL_ID, trust: 'untrusted', notes: ['ratchet gap'] },
     }
   }
-  async repairSession(_h: ConversationHandle, peer: string): Promise<void> {
-    this.repairCalls.push({ peer })
+  async repairSession(_h: ConversationHandle, peer: string, device?: DeviceIdentifier): Promise<void> {
+    this.repairCalls.push({ peer, device })
   }
 }
 
@@ -1173,7 +1174,7 @@ describe('stanzaDecrypt — broken-session status', () => {
     expect(result.securityContext?.notes?.[0]).toContain('session needs repair')
     // Not stashed for a plain retry — repair is the recovery path.
     expect(result.encryptedPayloadXml).toBeUndefined()
-    expect(plugin.repairCalls).toEqual([{ peer: 'peer@example.com' }])
+    expect(plugin.repairCalls).toEqual([{ peer: 'peer@example.com', device: { jid: 'peer@example.com', deviceId: 'dev' } }])
   })
 
   it('does not stash a broken-session message for deferred retry', async () => {

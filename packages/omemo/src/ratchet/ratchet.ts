@@ -13,6 +13,7 @@ const ROOT_INFO = new TextEncoder().encode('OMEMO Root Chain')
 const MSG_INFO = new TextEncoder().encode('OMEMO Message Key Material')
 const ZERO32 = new Uint8Array(32)
 const MAX_SKIP = 1000
+const MAX_STORED_SKIPPED_KEYS = 1000
 export const MAX_RETIRED_CHAINS = 1000
 
 interface Header {
@@ -206,6 +207,7 @@ function skipMessageKeys(state: RatchetState, until: number): RatchetState {
     const step = kdfChain(s.recvChain!)
     s.recvChain = step.chainKey
     s.skipped.set(hexKey(s.dhRemote!, s.nr), step.messageKey)
+    trimSkipped(s.skipped)
     s.nr += 1
   }
   return s
@@ -260,8 +262,15 @@ export function serializeRatchet(s: RatchetState): Uint8Array {
   return new TextEncoder().encode(JSON.stringify(obj))
 }
 
+function trimSkipped(skipped: Map<string, Uint8Array>): void {
+  // Map iteration preserves insertion order across serialization and across DH chains.
+  while (skipped.size > MAX_STORED_SKIPPED_KEYS) skipped.delete(skipped.keys().next().value!)
+}
+
 export function deserializeRatchet(bytes: Uint8Array): RatchetState {
   const o: SerializableState = JSON.parse(new TextDecoder().decode(bytes))
+  const skipped = new Map(o.skipped.map(([k, v]) => [k, Uint8Array.from(v)]))
+  trimSkipped(skipped)
   return {
     // Fail-loud stub: any DH-ratchet step before the account layer re-injects the real
     // rng throws instead of silently minting a predictable (all-zero-scalar) keypair.
@@ -278,6 +287,6 @@ export function deserializeRatchet(bytes: Uint8Array): RatchetState {
     nr: o.nr,
     pn: o.pn,
     retiredChains: new Map(o.retiredChains ?? []),
-    skipped: new Map(o.skipped.map(([k, v]) => [k, Uint8Array.from(v)])),
+    skipped,
   }
 }

@@ -1,40 +1,21 @@
 import type { TrustState } from '@fluux/sdk'
 
-/**
- * Persisted per-device trust decision (stored in `@fluux/omemo`'s `TrustRecord.state`).
- *
- * Note: explicit out-of-band fingerprint verification is tracked by a separate marker
- * (set by the verification flow) and is not represented here.
- */
-export type BtbvState = 'undecided' | 'trusted' | 'untrusted'
-
-/**
- * Blind-Trust-Before-Verification (BTBV) decision for a newly-seen device.
- *
- * - Before the user has verified any of a peer's devices, new devices are auto-accepted
- *   (blind-trusted) so messaging just works.
- * - Once the peer has a verified device, subsequently-unseen devices are untrusted until
- *   explicitly verified.
- * - An existing explicit decision (anything other than 'undecided') is kept, not re-derived.
- */
-export function resolveInboundTrust(
-  peerHasVerifiedDevice: boolean,
-  existing: BtbvState | null,
-): { store: BtbvState; surfaced: TrustState } {
-  if (existing && existing !== 'undecided') {
-    return { store: existing, surfaced: toTrustState(existing) }
-  }
-  const store: BtbvState = peerHasVerifiedDevice ? 'untrusted' : 'trusted'
-  return { store, surfaced: toTrustState(store) }
+export type KeyDecision = { decision: 'held'; by: 'policy' } | {
+  decision: 'verified' | 'tofu' | 'untrusted'
+  by: 'user' | 'blind-trust' | 'legacy'
 }
 
-export function toTrustState(s: BtbvState): TrustState {
-  switch (s) {
-    case 'trusted':
-      return 'tofu'
-    case 'untrusted':
-      return 'untrusted'
-    default:
-      return 'unknown'
-  }
+export function surface(record: KeyDecision | undefined): TrustState {
+  return !record || record.decision === 'held' ? 'unknown' : record.decision
+}
+
+export function allowsEncryption(record: KeyDecision | undefined): boolean {
+  return record?.decision === 'tofu' || record?.decision === 'verified'
+}
+
+export function resolveKeyDecision(existing: KeyDecision | undefined, mustWait: boolean, used: boolean): KeyDecision | undefined {
+  if (existing) return existing
+  if (mustWait) return { decision: 'held', by: 'policy' }
+  if (used) return { decision: 'tofu', by: 'blind-trust' }
+  return undefined
 }
