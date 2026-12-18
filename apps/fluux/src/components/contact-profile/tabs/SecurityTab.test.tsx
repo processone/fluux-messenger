@@ -100,6 +100,15 @@ describe('SecurityTab key list', () => {
     expect(onDecide.mock.calls).toEqual([['omemo:2', device, 'verified'], ['omemo:2', device, 'untrusted']])
   })
 
+  it('labels the wire version per receiving device (OMEMO part 5)', () => {
+    renderTab(encrypted([{ protocolId: 'omemo:2', displayName: 'OMEMO', inUse: true, identities: [
+      identity({ id: '832', version: 'legacy' }), identity({ id: '933', version: 'omemo2' }),
+    ] }]))
+    const [legacy, modern] = screen.getAllByTestId('identity-row')
+    expect(within(legacy).getByText('settings.encryption.omemoDevices.protocol.legacy')).toBeInTheDocument()
+    expect(within(modern).getByText('settings.encryption.omemoDevices.protocol.omemo2')).toBeInTheDocument()
+  })
+
   it('offers Remove verification on a verified key and no action on a key without decisions', () => {
     renderTab(encrypted([{
       protocolId: 'openpgp', displayName: 'OpenPGP', inUse: true,

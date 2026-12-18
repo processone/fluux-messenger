@@ -10,7 +10,7 @@ import { PluginStorageOmemoStore } from './store'
 import { bundleFromXml, fetchBundle, publishBundle } from './pep'
 import { buildEncrypted, parseEncrypted } from './encryptedElement'
 import { buildEnvelope } from './sce'
-import { NS_BUNDLES, NS_DEVICES, NS_OMEMO } from './namespaces'
+import { NS_BUNDLES, NS_DEVICES, NS_LEGACY_DEVICELIST, NS_OMEMO } from './namespaces'
 import { dataToElement, elementToData, parseXml } from './stanzaData'
 import { createMockPluginContext, type MockNetwork } from './testing/MockPluginContext'
 
@@ -490,6 +490,7 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     const late = await bob.manager.encryptOutbound(target(aliceJid), body('A late message from the archive'))
     expect(parseEncrypted(dataToElement(late!.payload.stanzaElement)).keys).toContainEqual(expect.objectContaining({ rid: Number(local), kex: false }))
     await bobRef.list([laptop])
+    await bob.ctx.xmpp.deletePEP(NS_LEGACY_DEVICELIST)
     const departed = (await alice.plugin.listPeerIdentities(bobJid)).find((row) => row.id === sender)
     expect(departed).toMatchObject({ inactiveSince: expect.any(Number), trust: 'verified' })
 
@@ -559,6 +560,7 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     const { ctx: owner } = createMockPluginContext(bobJid, alice.net)
     const incomplete = parseXml(fixture.bundles[laptop])
     incomplete.getChild('prekeys', NS_OMEMO)!.children.length = 0
+    await owner.xmpp.deletePEP(NS_LEGACY_DEVICELIST)
     const ids = [laptop, 793096574, 1547654014, 1619460216, 132568772, 189196325]
     for (const id of ids) {
       await owner.xmpp.publishPEP(NS_BUNDLES, { id: String(id), payload: elementToData(incomplete) }, { maxItems: 'max' })

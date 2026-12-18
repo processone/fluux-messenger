@@ -1150,7 +1150,7 @@
             "omemo": {
                 "experimental": "Experimental",
                 "label": "Activa el xifratge OMEMO",
-                "description": "Publica aquest dispositiu i fes servir OMEMO 2 als xats individuals.",
+                "description": "Publica aquest dispositiu i fes servir OMEMO als xats individuals.",
                 "availability": {
                     "checking": "S’està comprovant si OMEMO està disponible…",
                     "flatpak-btrfs": "OMEMO no està disponible al Flatpak si les dades són en Btrfs. L’entorn aïllat amaga les dades de muntatge que Fluux necessita per protegir la clau original.",

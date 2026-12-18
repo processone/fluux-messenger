@@ -1154,7 +1154,7 @@
             "omemo": {
                 "experimental": "Sperimentali",
                 "label": "Ixgħel il-kriptaġġ OMEMO",
-                "description": "Ippubblika dan l-apparat u uża OMEMO 2 fil-konversazzjonijiet bejn żewġ persuni.",
+                "description": "Ippubblika dan l-apparat u uża OMEMO fil-konversazzjonijiet bejn żewġ persuni.",
                 "availability": {
                     "checking": "Qed jiġi ċċekkjat jekk OMEMO huwiex disponibbli…",
                     "flatpak-btrfs": "OMEMO mhuwiex disponibbli fil-Flatpak jekk id-data tal-app tkun fuq Btrfs. L-ambjent iżolat jaħbi l-informazzjoni dwar l-immuntar li Fluux jeħtieġ biex jipproteġi ċ-ċavetta oriġinali.",

@@ -1151,7 +1151,7 @@
             "omemo": {
                 "experimental": "Experimental",
                 "label": "Ativar a criptografia OMEMO",
-                "description": "Publique este dispositivo e use OMEMO 2 nas conversas individuais.",
+                "description": "Publique este dispositivo e use OMEMO nas conversas individuais.",
                 "availability": {
                     "checking": "Verificando a disponibilidade do OMEMO…",
                     "flatpak-btrfs": "O OMEMO não está disponível no Flatpak quando os dados do aplicativo estão em Btrfs. O isolamento oculta as informações de montagem de que o Fluux precisa para proteger a chave original.",

@@ -27,7 +27,7 @@ import { elementToData } from './stanzaAdapter'
 import { parse as parsePayloadEnvelope } from './payloadEnvelope'
 import type { E2EEManager, SecurityContext } from './index'
 import { isE2EEPluginError } from './errors'
-import type { DecryptFailureReason, InboundDecryptContext, InboundSource } from './types'
+import type { DecryptFailureReason, InboundDecryptContext, InboundSource, XMLElementData } from './types'
 import { getBareJid, getDomain } from '../jid'
 import { logInfo } from '../logger'
 import {
@@ -258,18 +258,20 @@ export async function decryptStanzaInPlace(
   }
 
   let claim: ReturnType<E2EEManager['claimInbound']> = null
-  let encryptedChild: Element | null = null
+  const encryptedChildren: Element[] = []
+  const envelopes: XMLElementData[] = []
   for (const child of stanza.children) {
     if (typeof child === 'string') continue
     const childEl = child as Element
     const c = manager.claimInbound(elementToData(childEl))
-    if (c) {
-      claim = c
-      encryptedChild = childEl
-      break
+    if (c && (!claim || (claim.plugin === c.plugin && c.plugin.selectInboundEnvelope))) {
+      claim ??= c
+      encryptedChildren.push(childEl)
+      envelopes.push(c.payload.stanzaElement)
+      if (!c.plugin.selectInboundEnvelope) break
     }
   }
-  if (!claim || !encryptedChild) {
+  if (!claim) {
     // No plugin claimed. recordUnclaimedEME tells apart "E2EE not ready yet"
     // (no plugin registered — stash for deferred retry) from "protocol we have
     // no plugin for" (e.g. OMEMO when only OpenPGP is wired — surface the
@@ -337,10 +339,12 @@ export async function decryptStanzaInPlace(
           }
         : undefined
     const target = { kind: 'direct' as const, peer: senderPeer }
+    const selected = envelopes.length > 1 && claim.plugin.selectInboundEnvelope
+      ? await claim.plugin.selectInboundEnvelope(envelopes) : claim.payload.stanzaElement
     const result =
       source === 'archive'
-        ? await manager.decryptArchive(claim.payload.stanzaElement, target, context)
-        : await manager.decryptInbound(claim.payload.stanzaElement, target, context)
+        ? await manager.decryptArchive(selected, target, context)
+        : await manager.decryptInbound(selected, target, context)
     if (result) {
       const status = result.status ?? 'ok'
       if (status === 'broken-session') {
@@ -394,8 +398,10 @@ export async function decryptStanzaInPlace(
   // plaintext (success) or we fall through to whatever fallback <body> the
   // sender included per XEP-0373. Leaving the encrypted element in place
   // would cause re-entry to claim it again and loop.
-  const encryptedIdx = stanza.children.indexOf(encryptedChild)
-  if (encryptedIdx >= 0) stanza.children.splice(encryptedIdx, 1)
+  for (const child of encryptedChildren) {
+    const index = stanza.children.indexOf(child)
+    if (index >= 0) stanza.children.splice(index, 1)
+  }
 
   if (failureReason !== null) {
     const isRejection = securityContext?.trust === 'rejected'
@@ -624,6 +630,7 @@ const EME_PROTOCOL_NAMES: Record<string, string> = {
 const KNOWN_ENCRYPTION_NAMESPACES = new Set(Object.keys(EME_PROTOCOL_NAMES))
 
 const EME_NAMESPACE_PLUGIN_IDS: Record<string, string> = {
+  'eu.siacs.conversations.axolotl': 'omemo:2',
   'urn:xmpp:openpgp:0': 'openpgp',
   'urn:xmpp:omemo:2': 'omemo:2',
 }

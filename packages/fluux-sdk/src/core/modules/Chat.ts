@@ -846,7 +846,8 @@ export class Chat extends BaseModule {
             children.unshift(xml('body', {}, fallbackBody))
           }
         }
-        children.push(dataToElement(result.payload.stanzaElement))
+        children.push(dataToElement(result.payload.stanzaElement),
+          ...(result.payload.additionalStanzaElements ?? []).map(dataToElement))
         children.push(
           xml('encryption', {
             xmlns: NS_EME,

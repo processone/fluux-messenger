@@ -177,6 +177,31 @@ function buildStanza(): Element {
   ) as Element
 }
 
+it('decrypts only the addressed envelope and removes both copies in live and archive stanzas (OMEMO part 5)', async () => {
+  class MultiEnvelope extends FakeE2EEPlugin {
+    calls: XMLElementData[] = []
+
+    async selectInboundEnvelope(elements: XMLElementData[]) {
+      return elements.find(({ attrs }) => attrs.rid === '19') ?? elements[0]
+    }
+
+    override async decrypt(handle: ConversationHandle, payload: EncryptedPayload) {
+      this.calls.push(payload.stanzaElement)
+      return super.decrypt(handle, payload)
+    }
+  }
+  for (const source of ['live', 'archive'] as const) {
+    const plugin = new MultiEnvelope(undefined)
+    const manager = await makeManager(plugin)
+    const stanza = buildStanza()
+    stanza.append(xml('enc', { xmlns: TEST_NAMESPACE, rid: '19' }))
+    await decryptStanzaInPlace(stanza, manager, 'peer@example.com', source)
+    expect(plugin.calls.map(({ attrs }) => attrs.rid)).toEqual(['19'])
+    expect(stanza.getChildText('body')).toBe('decrypted body')
+    expect(stanza.getChildren('enc', TEST_NAMESPACE)).toHaveLength(0)
+  }
+})
+
 describe('stanzaDecrypt authoredAt stash', () => {
   it('stashes authoredAt when the plugin returns it', async () => {
     const authored = new Date('2026-03-15T12:34:56Z')

@@ -1150,7 +1150,7 @@
             "omemo": {
                 "experimental": "Experimental",
                 "label": "Activează criptarea OMEMO",
-                "description": "Publică acest dispozitiv și folosește OMEMO 2 în conversațiile individuale.",
+                "description": "Publică acest dispozitiv și folosește OMEMO în conversațiile individuale.",
                 "availability": {
                     "checking": "Se verifică disponibilitatea OMEMO…",
                     "flatpak-btrfs": "OMEMO nu este disponibil în Flatpak cu date pe Btrfs. Mediul izolat ascunde datele de montare de care Fluux are nevoie pentru a proteja cheia originală.",

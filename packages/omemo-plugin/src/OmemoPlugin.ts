@@ -1,11 +1,5 @@
-// `OmemoPlugin` — the `E2EEPlugin` adapter over `@fluux/omemo`.
-//
-// It covers the identity/probe/trust half of the trait and the encrypt/claim/decrypt
-// half — the XEP-0420 SCE seam where host plaintext meets OMEMO ciphertext. The host hands `encrypt` a serialized
-// `<payload xmlns='jabber:client'>…</payload>` fragment; we SCE-wrap its children,
-// OMEMO-encrypt the envelope, and emit an `<encrypted xmlns='urn:xmpp:omemo:2'>`.
-// `decrypt` reverses that, returning a re-serialized `<payload>` (or a
-// control-message / broken-session status — never unauthenticated content).
+// The SDK's protected payload becomes SCE for OMEMO 2 and UTF-8 body text for legacy.
+// Both versions use one account identity and trust store, but their ratchets are separate.
 import { serializePayloadEnvelope, parsePayloadEnvelope, E2EEPluginError } from '@fluux/sdk'
 import type {
   E2EEPlugin,
@@ -31,19 +25,24 @@ import type {
   XMLElementData,
 } from '@fluux/sdk'
 import { OmemoAccount, OmemoError, fingerprint } from '@fluux/omemo'
-import type { OmemoMessage } from '@fluux/omemo'
+import type { OmemoMessage, OmemoProtocol } from '@fluux/omemo'
 import { PluginStorageOmemoStore } from './store'
-import { addDeviceToOwnList, fetchDeviceList, subscribeDeviceList, bundleSource, publishBundle, type BundleLookup } from './pep'
-import { applyDeviceList, candidateDevices, canSend, canonicalOwner, decisionFingerprint, DeviceTrustStore, hasStoredTrust, holdOtherDevices, identities, keyFingerprint, observeKey, type OmemoPeerIdentity, type OwnerTrust } from './deviceTrust'
+import { addDeviceToOwnList, fetchDeviceList, subscribeDeviceList, bundleSource, publishBundle, legacyBundleNode, type BundleLookup } from './pep'
+import { applyVersionedLists, candidateDevices, canSend, canonicalOwner, decisionFingerprint, DeviceTrustStore, hasStoredTrust, holdOtherDevices, identities, keyFingerprint, observeKey, type OmemoPeerIdentity, type OwnerTrust } from './deviceTrust'
 import { buildEnvelope, parseEnvelope } from './sce'
 import { buildEncrypted, parseEncrypted } from './encryptedElement'
 import { elementToData, dataToElement, parseXml } from './stanzaData'
-import { NS_DEVICES, NS_OMEMO, bundlesNode } from './namespaces'
-import { removeOwnDevices } from './deviceLists'
+import { NS_DEVICES, NS_OMEMO, NS_LEGACY_OMEMO, NS_LEGACY_DEVICELIST, bundlesNode } from './namespaces'
+import { isNodeAbsent, removeOwnDevices } from './deviceLists'
 import { surface } from './trust'
+import { buildLegacyEncrypted, parseLegacyEncrypted } from './legacyWire'
+
+const VERSIONS = ['omemo2', 'legacy'] as const
 
 /** Upper bound on devices we encrypt to per recipient JID (defensive against a hostile device list). */
 const DEVICE_CAP = 50
+
+const sameList = (a: number[], b: number[]): boolean => a.length === b.length && a.every((id, i) => id === b[i])
 
 const hex = (u: Uint8Array): string => [...u].map((b) => b.toString(16).padStart(2, '0')).join('')
 
@@ -59,7 +58,7 @@ function toSecurityTrust(t: TrustState): SecurityContext['trust'] {
 
 interface CurrentDevices {
   state: OwnerTrust
-  lookup: BundleLookup
+  lookup: (version: OmemoProtocol, id: number) => ReturnType<BundleLookup>
   ready: Map<number, string>
   invalid: Set<number>
   ownDevice?: number
@@ -72,7 +71,7 @@ export class OmemoPlugin implements E2EEPlugin {
   readonly descriptor: E2EEProtocolDescriptor = {
     id: OMEMO_PLUGIN_ID,
     displayName: 'OMEMO',
-    discoFeatures: [`${NS_DEVICES}+notify`],
+    discoFeatures: [`${NS_DEVICES}+notify`, `${NS_LEGACY_DEVICELIST}+notify`],
     securityLevel: 80,
     features: {
       forwardSecrecy: true,
@@ -86,7 +85,7 @@ export class OmemoPlugin implements E2EEPlugin {
 
   private ctx!: PluginContext
   private trust!: DeviceTrustStore
-  private readonly watched = new Map<string, { subscription: E2EESubscription; revision: number }>()
+  private readonly watched = new Map<string, { subscriptions: E2EESubscription[]; revision: number }>()
   private readonly reads = new Map<string, Promise<CurrentDevices>>()
   private account: OmemoAccount | null = null
   /** In-flight first initialization, shared so concurrent callers never create competing identities. */
@@ -103,7 +102,7 @@ export class OmemoPlugin implements E2EEPlugin {
   }
 
   async shutdown(): Promise<void> {
-    for (const watch of this.watched.values()) watch.subscription.unsubscribe()
+    for (const watch of this.watched.values()) for (const subscription of watch.subscriptions) subscription.unsubscribe()
     this.watched.clear()
     this.reads.clear()
     await this.trust.flush()
@@ -130,9 +129,7 @@ export class OmemoPlugin implements E2EEPlugin {
   async ensureIdentity(beforePublish?: () => void): Promise<IdentityInfo> {
     const acc = await this.ensureAccount()
     const myDeviceId = acc.publishableDeviceId()
-    await acc.replenishPreKeys()
     await this.publishBundleNow(acc, true, beforePublish)
-    await addDeviceToOwnList(this.ctx.xmpp, this.ctx.account.jid, myDeviceId, beforePublish)
     return {
       fingerprint: hex(acc.identityFingerprint()),
       devices: [{ jid: this.ctx.account.jid, deviceId: String(myDeviceId) }],
@@ -147,23 +144,30 @@ export class OmemoPlugin implements E2EEPlugin {
       const identity = await new PluginStorageOmemoStore(this.ctx.storage).loadIdentity()
       if (!identity) return
       const { xmpp, account } = this.ctx
-      try {
-        await removeOwnDevices({
+      const results = await Promise.allSettled(VERSIONS.flatMap((version) => [
+        removeOwnDevices({
           query: (jid, node, max) => xmpp.queryPEP(jid, node, max, { strict: true }),
           publish: (node, item, options) => {
             beforePublish?.()
             return xmpp.publishPEP(node, item, options)
           },
-        }, account.jid, 'omemo2', [identity.deviceId])
-      } catch (error) {
-        throw new E2EEPluginError('transient', 'omemo-withdraw-list', 'Could not withdraw the OMEMO device ID', error)
-      }
-      try {
-        beforePublish?.()
-        await xmpp.retractPEP(bundlesNode(), String(identity.deviceId))
-      } catch (error) {
-        throw new E2EEPluginError('transient', 'omemo-withdraw-bundle', 'Could not withdraw the OMEMO bundle', error)
-      }
+        }, account.jid, version, [identity.deviceId]).catch((error) => {
+          throw new E2EEPluginError('transient', 'omemo-withdraw-list', `Could not withdraw the ${version} device ID`, error)
+        }),
+        Promise.resolve().then(() => {
+          beforePublish?.()
+          return version === 'omemo2'
+            ? xmpp.retractPEP(bundlesNode(), String(identity.deviceId))
+            : xmpp.retractPEP(legacyBundleNode(identity.deviceId), 'current')
+        }).catch((error) => {
+          if (isNodeAbsent(error)) return
+          throw new E2EEPluginError('transient', 'omemo-withdraw-bundle', `Could not withdraw the ${version} bundle`, error)
+        }),
+      ]))
+      const failed = results.filter((result) => result.status === 'rejected')
+      if (failed.length === 1) throw failed[0].reason
+      if (failed.length > 1) throw new E2EEPluginError('transient', 'omemo-withdraw-incomplete',
+        failed.map(({ reason }) => reason.message).join('; '), new AggregateError(failed.map(({ reason }) => reason)))
     } catch (error) {
       this.withdrawing = false
       throw error
@@ -195,8 +199,10 @@ export class OmemoPlugin implements E2EEPlugin {
     const owner = canonicalOwner(peer)
     const stored = await this.trust.read(owner)
     // Select OMEMO even on a failed or empty read for known keys, so encrypt reports the reason.
-    const supported = hasStoredTrust(stored) || (await this.refresh(owner)).state.ids.length > 0
-    return { supported, ttl: 0, variant: NS_OMEMO }
+    const current = hasStoredTrust(stored) ? stored : (await this.refresh(owner)).state
+    return { supported: hasStoredTrust(current) || current.ids.length > 0, ttl: 0,
+      variant: current.ids.length > 0 && current.ids.every((id) => current.devices[id]?.version === 'legacy')
+        ? NS_LEGACY_OMEMO : NS_OMEMO }
   }
 
   getVerificationMethods(): VerificationMethod[] {
@@ -213,23 +219,24 @@ export class OmemoPlugin implements E2EEPlugin {
     throw new Error('fingerprint-compare verification UI is a later sub-project')
   }
 
-  private watch(owner: string): { subscription: E2EESubscription; revision: number } {
+  private watch(owner: string): { subscriptions: E2EESubscription[]; revision: number } {
     const existing = this.watched.get(owner)
     if (existing) return existing
-    const watch = { revision: 0, subscription: subscribeDeviceList(this.ctx.xmpp, owner, (ids) => {
+    const watch = { revision: 0, subscriptions: VERSIONS.map((version) => subscribeDeviceList(this.ctx.xmpp, owner, (ids) => {
       if (this.watched.get(owner) !== watch) return
       ++watch.revision
       const at = Date.now()
       let changed = false
       void this.trust.update(owner, (state) => {
-        changed = state.ids.length !== ids.length || state.ids.some((id, i) => id !== ids[i])
-        applyDeviceList(state, ids, at)
+        const previous = state.lists?.[version] ?? (version === 'omemo2' ? state.ids : [])
+        changed = !sameList(previous, ids)
+        applyVersionedLists(state, { [version]: ids }, at)
       }).then(() => {
         if (changed && this.watched.get(owner) === watch) this.ctx.reportPeerIdentitiesChanged?.(owner)
       }).catch((err) => {
         this.ctx.logger.warn('OMEMO: could not save a device list notification', err)
       })
-    }) }
+    }, version)) }
     this.watched.set(owner, watch)
     return watch
   }
@@ -252,33 +259,40 @@ export class OmemoPlugin implements E2EEPlugin {
         throw new E2EEPluginError('transient', 'omemo-device-list-changed', 'OMEMO: device list or trust changed before handoff')
       }
     }
-    let ids: number[]
-    try {
-      ids = await fetchDeviceList(this.ctx.xmpp, owner)
-    } catch (err) {
-      throw new E2EEPluginError('transient', 'omemo-device-list-unavailable', 'OMEMO: device list could not be read', err)
-    }
+    const [modern, legacy] = await Promise.allSettled(VERSIONS.map((version) => fetchDeviceList(this.ctx.xmpp, owner, version)))
     const at = Date.now()
-    await this.trust.update(owner, (state) => {
+    const listed = await this.trust.update(owner, (state) => {
       checkCurrent()
-      if (state.ids.length !== ids.length || state.ids.some((id, i) => ids[i] !== id)) revision = ++watch.revision
-      applyDeviceList(state, ids, at)
+      const lists = {
+        ...(modern.status === 'fulfilled' && { omemo2: modern.value }),
+        ...(legacy.status === 'fulfilled' && { legacy: legacy.value }),
+      }
+      if (VERSIONS.some((version) => lists[version] && !sameList(state.lists?.[version] ??
+        (version === 'omemo2' ? state.ids : []), lists[version]))) revision = ++watch.revision
+      if (Object.keys(lists).length) applyVersionedLists(state, lists, at)
     })
-    const lookup = bundleSource(this.ctx.xmpp, owner)
+    if (modern.status === 'rejected' || legacy.status === 'rejected') {
+      throw new E2EEPluginError('transient', 'omemo-device-list-unavailable', 'OMEMO: device list could not be read',
+        modern.status === 'rejected' ? modern.reason : legacy.status === 'rejected' ? legacy.reason : undefined)
+    }
+    const ids = listed.ids
+    const lookups = { omemo2: bundleSource(this.ctx.xmpp, owner), legacy: bundleSource(this.ctx.xmpp, owner, 'legacy') }
+    const lookup: CurrentDevices['lookup'] = (version, id) => lookups[version](id)
     const ownDevice = await this.ownDeviceId(owner)
     const candidates = candidateDevices(ids, DEVICE_CAP, ownDevice)
     const ready = new Map<number, string>()
     const invalid = new Set<number>()
     const keys = await Promise.all(candidates.map(async (id) => {
       try {
-        const bundle = await lookup(id)
+        const version = listed.devices[id]?.version ?? 'omemo2'
+        const bundle = await lookup(version, id)
         if (!bundle) return null
-        if (!OmemoAccount.hasValidBundleIdentity(bundle)) {
+        if (!OmemoAccount.hasValidBundleIdentity(bundle, version)) {
           invalid.add(id)
           return null
         }
         const fp = keyFingerprint(bundle.ik)
-        if (OmemoAccount.isUsableBundle(bundle)) ready.set(id, fp)
+        if (OmemoAccount.isUsableBundle(bundle, version)) ready.set(id, fp)
         else invalid.add(id)
         return { id, fp }
       } catch {
@@ -322,7 +336,7 @@ export class OmemoPlugin implements E2EEPlugin {
     }
   }
 
-  private async filterWrappedKeys(msg: OmemoMessage, lists: Map<string, CurrentDevices>, verifiedPeer?: string): Promise<void> {
+  private async filterWrappedKeys(msg: OmemoMessage, lists: Map<string, CurrentDevices>): Promise<void> {
     const states = new Map(await Promise.all([...lists.keys()].map(async (owner) =>
       [owner, await this.trust.read(owner)] as const)))
     for (const list of lists.values()) list.checkCurrent()
@@ -331,12 +345,6 @@ export class OmemoPlugin implements E2EEPlugin {
       const state = states.get(jid)
       return !!fp && !!state && canSend(state, rid, fp)
     })
-    if (verifiedPeer && !msg.keys.some(({ jid, rid }) => {
-      const fp = lists.get(jid)?.state.devices[rid]?.fingerprint
-      return jid === verifiedPeer && !!fp && states.get(jid)?.keys[fp]?.decision === 'verified'
-    })) {
-      throw new E2EEPluginError('transient', 'omemo-device-list-changed', 'No verified OMEMO recipient remains for this send')
-    }
   }
 
   private recordHandoff(msg: OmemoMessage, lists: Map<string, CurrentDevices>): void {
@@ -378,7 +386,7 @@ export class OmemoPlugin implements E2EEPlugin {
         if (row.notUsedReason === 'no-key' && current?.invalid.has(row.deviceId)) row.notUsedReason = 'invalid-key'
         continue
       }
-      const sessions = current && await (await this.ensureAccount()).sessionPeerKeys(owner, row.deviceId)
+      const sessions = current && await (await this.ensureAccount()).sessionPeerKeys(owner, row.deviceId, row.version)
       const reachable = current && (current.ready.get(row.deviceId) === row.fingerprint || sessions && sessions.some((key) => keyFingerprint(key) === row.fingerprint))
       if (reachable && canSend(state, row.deviceId, row.fingerprint)) {
         if (row.trust === 'unknown') {
@@ -399,8 +407,15 @@ export class OmemoPlugin implements E2EEPlugin {
     const deviceId = /^\d+$/.test(id) ? Number(id) : NaN
     const discover = !decisionFingerprint(stored, id) && Number.isInteger(deviceId) && deviceId <= 0x7fff_ffff
     // Deciding about one device must not blind-trust its siblings before the verification is saved.
-    const bundle = discover ? await bundleSource(this.ctx.xmpp, owner)(deviceId).catch(() => null) : null
-    const discovered = bundle && OmemoAccount.hasValidBundleIdentity(bundle) ? keyFingerprint(bundle.ik) : undefined
+    let discovered: string | undefined
+    if (discover) {
+      const current = await this.refresh(owner).catch(() => undefined)
+      discovered = current?.state.devices[deviceId]?.fingerprint
+      if (!discovered && !current?.state.ids.includes(deviceId)) {
+        const bundle = await bundleSource(this.ctx.xmpp, owner)(deviceId).catch(() => null)
+        if (bundle && OmemoAccount.hasValidBundleIdentity(bundle)) discovered = keyFingerprint(bundle.ik)
+      }
+    }
     await this.trust.update(owner, (state) => {
       if (discovered && !decisionFingerprint(state, id)) observeKey(state, deviceId, discovered, 'bundle')
       const fp = decisionFingerprint(state, id)
@@ -421,7 +436,8 @@ export class OmemoPlugin implements E2EEPlugin {
     const state = await this.trust.update(canonicalOwner(this.ctx.account.jid), (snapshot) => {
       if (!listed) return
       for (const [fingerprint, row] of Object.entries(snapshot.ownLegacyRows ?? {})) {
-        if (listed.some((d) => d.id === row.deviceId && (!d.fingerprint || d.fingerprint === fingerprint))) delete row.inactiveSince
+        if (snapshot.ids.some((id) => snapshot.devices[id]?.fingerprint === fingerprint) ||
+          listed.some((d) => d.id === row.deviceId && (!d.fingerprint || d.fingerprint === fingerprint))) delete row.inactiveSince
         else row.inactiveSince ??= Date.now()
       }
     })
@@ -454,10 +470,11 @@ export class OmemoPlugin implements E2EEPlugin {
     const owner = canonicalOwner(peer)
     const current = await this.refresh(owner).catch(async (err: unknown) => {
       const state = await this.trust.read(owner)
-      if (!hasStoredTrust(state)) throw err
-      return { state, ready: new Map<number, string>() }
+      if (!hasStoredTrust(state) && state.ids.length === 0) throw err
+      return { state, unavailable: true, ready: new Map<number, string>() }
     })
     const { state, ready } = current
+    if ('unavailable' in current) return 'untrusted'
     const live = state.ids.map((id) => state.keys[state.devices[id]?.fingerprint ?? '']?.decision)
     if (live.includes('held') || live.includes('untrusted')) return 'untrusted'
     if (live.includes('verified')) return 'verified'
@@ -494,24 +511,26 @@ export class OmemoPlugin implements E2EEPlugin {
     return (handle.state as { peer: string }).peer
   }
 
-  private async recipients(acc: OmemoAccount, owner: string, current: CurrentDevices): Promise<number[]> {
+  private async recipients(acc: OmemoAccount, owner: string, current: CurrentDevices, version: OmemoProtocol): Promise<number[]> {
     const reached: number[] = []
     for (const id of candidateDevices(current.state.ids, DEVICE_CAP, current.ownDevice)) {
-      const fp = current.state.devices[id]?.fingerprint
+      const device = current.state.devices[id]
+      if ((device?.version ?? 'omemo2') !== version) continue
+      const fp = device?.fingerprint
       if (!fp || !canSend(current.state, id, fp)) continue
-      const sessions = await acc.sessionPeerKeys(owner, id)
+      const sessions = await acc.sessionPeerKeys(owner, id, version)
       if (sessions.some((key) => keyFingerprint(key) === fp)) {
         reached.push(id)
         continue
       }
       if (current.ready.get(id) !== fp) continue
-      const bundle = await current.lookup(id)
+      const bundle = await current.lookup(version, id)
       if (!bundle || keyFingerprint(bundle.ik) !== fp) continue
       current.checkCurrent()
       if (!canSend(await this.trust.read(owner), id, fp)) continue
       try {
         // A newly accepted identity gets its own ratchet slot, without replacing the old key's slot.
-        await acc.processBundle(owner, id, bundle)
+        await acc.processBundle(owner, id, bundle, { protocol: version })
         reached.push(id)
       } catch (err) {
         this.ctx.logger.debug('OMEMO: could not establish a device session', err)
@@ -533,35 +552,87 @@ export class OmemoPlugin implements E2EEPlugin {
     const peer = this.peerOf(handle)
     const own = canonicalOwner(this.ctx.account.jid)
     const current = await this.refresh(peer)
-    const peerIds = await this.recipients(acc, peer, current)
-    if (!peerIds.length) throw this.noRecipients(current.state)
-
-    const recipients = [{ jid: peer, deviceIds: peerIds }]
     const lists = new Map([[peer, current]])
-    if (peer !== own) {
-      const siblings = await this.refresh(own)
-      const deviceIds = await this.recipients(acc, own, siblings)
-      if (deviceIds.length) recipients.push({ jid: own, deviceIds })
-      lists.set(own, siblings)
-    }
+    if (peer !== own) lists.set(own, await this.refresh(own))
     const children = parsePayloadEnvelope(new TextDecoder().decode(plaintext)) ?? []
-    const envelope = buildEnvelope(children, { to: peer, from: own, timeIso: new Date().toISOString() }, this.rng)
-    const msg = await acc.encrypt(recipients, new TextEncoder().encode(envelope.toString()), { authorize: this.authorizeSend(lists) })
-    await this.filterWrappedKeys(msg, lists, options?.requireVerifiedRecipient ? peer : undefined)
-    if (!msg.keys.some((k) => k.jid === peer)) throw this.noRecipients(await this.trust.read(peer))
-    const payload = {
+    const outbound: Array<{ version: OmemoProtocol; message: OmemoMessage }> = []
+    for (const version of VERSIONS) {
+      const recipients = []
+      for (const [jid, list] of lists) {
+        const deviceIds = await this.recipients(acc, jid, list, version)
+        if (deviceIds.length) recipients.push({ jid, deviceIds })
+      }
+      if (!recipients.length) continue
+      let text: string
+      if (version === 'legacy') {
+        const body = children[0]
+        if (children.length !== 1 || body.name !== 'body' || body.children.some((part) => typeof part !== 'string')) {
+          throw new E2EEPluginError('permanent', 'omemo-legacy-text-only', 'Legacy OMEMO supports message text only')
+        }
+        const ids = recipients.flatMap(({ deviceIds }) => deviceIds)
+        if (new Set(ids).size !== ids.length) {
+          throw new E2EEPluginError('transient', 'omemo-legacy-device-id-collision', 'Legacy OMEMO cannot distinguish recipients with the same device ID')
+        }
+        text = body.children.join('')
+      } else {
+        text = buildEnvelope(children, { to: peer, from: own, timeIso: new Date().toISOString() }, this.rng).toString()
+      }
+      const message = await acc.encrypt(recipients, new TextEncoder().encode(text), {
+        protocol: version, authorize: this.authorizeSend(lists),
+      })
+      outbound.push({ version, message })
+    }
+    for (const { message } of outbound) await this.filterWrappedKeys(message, lists)
+    const allKeys = outbound.flatMap(({ message }) => message.keys)
+    if (!allKeys.some((key) => key.jid === peer)) throw this.noRecipients(await this.trust.read(peer))
+    if (options?.requireVerifiedRecipient && !allKeys.some(({ jid, rid }) => {
+      const fp = current.state.devices[rid]?.fingerprint
+      return jid === peer && !!fp && current.state.keys[fp]?.decision === 'verified'
+    })) {
+      throw new E2EEPluginError('transient', 'omemo-device-list-changed', 'No verified OMEMO recipient remains for this send')
+    }
+    // Put the contact's preferred envelope first; sibling-only copies still travel in the same stanza.
+    const envelopes = outbound.filter(({ message }) => message.keys.length).sort((a, b) =>
+      Number(b.message.keys.some((key) => key.jid === peer)) - Number(a.message.keys.some((key) => key.jid === peer)))
+    const [stanzaElement, ...additionalStanzaElements] = envelopes.map(({ message, version }) =>
+      elementToData(version === 'legacy' ? buildLegacyEncrypted(message) : buildEncrypted(message)))
+    for (const list of lists.values()) list.checkCurrent()
+    for (const { message } of envelopes) this.recordHandoff(message, lists)
+    return {
       protocolId: this.descriptor.id,
-      stanzaElement: elementToData(buildEncrypted(msg)),
+      stanzaElement,
+      ...(additionalStanzaElements.length && { additionalStanzaElements }),
       fallbackBody: '[This message is OMEMO-encrypted.]',
     }
-    for (const list of lists.values()) list.checkCurrent()
-    this.recordHandoff(msg, lists)
-    return payload
   }
 
   tryClaimInbound(stanzaChild: XMLElementData): EncryptedPayload | null {
-    if (stanzaChild.name !== 'encrypted' || stanzaChild.attrs?.xmlns !== NS_OMEMO) return null
+    if (stanzaChild.name === 'encrypted' && stanzaChild.attrs?.xmlns === NS_OMEMO) {
+      return { protocolId: this.descriptor.id, stanzaElement: stanzaChild }
+    }
+    if (stanzaChild.name.split(':').at(-1) !== 'encrypted' ||
+      !dataToElement(stanzaChild).is('encrypted', NS_LEGACY_OMEMO)) return null
     return { protocolId: this.descriptor.id, stanzaElement: stanzaChild }
+  }
+
+  async selectInboundEnvelope(elements: XMLElementData[]): Promise<XMLElementData> {
+    const own = canonicalOwner(this.ctx.account.jid)
+    const id = (await this.ensureAccount()).publishableDeviceId()
+    const ordered = elements.map((element) => ({ element, parsed: dataToElement(element) }))
+      .sort((a, b) => Number(b.parsed.getNS() === NS_OMEMO) - Number(a.parsed.getNS() === NS_OMEMO))
+    for (const { element, parsed } of ordered) {
+      // Do not fall back after selecting an addressed envelope, even if it is malformed or fails authentication.
+      const ns = parsed.getNS()
+      const headers = parsed.getChildren('header', ns)
+      for (const header of headers) {
+        const groups = ns === NS_LEGACY_OMEMO ? [header]
+          : header.getChildren('keys', NS_OMEMO).filter((group) => group.attrs.jid === own)
+        if (groups.some((group) => group.getChildren('key', ns).some((key) => Number(key.attrs.rid) === id))) {
+          return element
+        }
+      }
+    }
+    return ordered[0].element
   }
 
   async decrypt(
@@ -606,10 +677,10 @@ export class OmemoPlugin implements E2EEPlugin {
     return out
   }
 
-  private brokenResult(jid: string, deviceId: number | string = '0'): DecryptResult {
+  private brokenResult(jid: string, deviceId: number | string = '0', version: OmemoProtocol = 'omemo2'): DecryptResult {
     return {
       status: 'broken-session',
-      senderDevice: { jid, deviceId: String(deviceId) },
+      senderDevice: { jid, deviceId: String(deviceId), ...(version === 'legacy' && { version }) },
       securityContext: {
         protocolId: this.descriptor.id,
         trust: 'untrusted',
@@ -618,13 +689,15 @@ export class OmemoPlugin implements E2EEPlugin {
     }
   }
 
-  private async resolveInboundSecurity(senderJid: string, sid: number, identityKey: Uint8Array, source: 'live' | 'archive' | 'duplicate'): Promise<SecurityContext> {
+  private async resolveInboundSecurity(senderJid: string, sid: number, identityKey: Uint8Array, source: 'live' | 'archive' | 'duplicate', version: OmemoProtocol = 'omemo2'): Promise<SecurityContext> {
     if (!identityKey.length) return { protocolId: this.descriptor.id, trust: 'untrusted' }
     const fp = keyFingerprint(identityKey)
     const state = source === 'duplicate' ? await this.trust.read(senderJid)
       : await this.trust.update(senderJid, (record) => {
         const previous = record.devices[sid]?.fingerprint
-        observeKey(record, sid, fp, source)
+        const preferred = record.devices[sid]?.version
+        observeKey(record, sid, fp, preferred && preferred !== version ? 'archive' : source)
+        if (!preferred && source === 'live') record.devices[sid].version = version
         const watch = this.watched.get(senderJid)
         if (watch && source === 'live' && previous && previous !== record.devices[sid]?.fingerprint) ++watch.revision
       })
@@ -647,20 +720,29 @@ export class OmemoPlugin implements E2EEPlugin {
    */
   private publishBundleNow(acc: OmemoAccount, force: boolean, beforePublish?: () => void): Promise<void> {
     const run = this.publishQueue.then(async () => {
-      if (this.withdrawing || (!force && !acc.isBundleDirty())) return
-      const revision = acc.bundleRevision()
-      const bundle = await acc.publishableBundleAsync()
-      beforePublish?.()
-      await publishBundle(this.ctx.xmpp, acc.publishableDeviceId(), bundle)
-      acc.markBundlePublished(revision)
+      for (const version of VERSIONS) {
+        if (this.withdrawing) return
+        if (!force && !acc.isBundleDirty(version)) continue
+        if (force) await acc.replenishPreKeys(version)
+        const revision = acc.bundleRevision(version)
+        const bundle = await acc.publishableBundleAsync(version)
+        if (this.withdrawing) return
+        beforePublish?.()
+        const id = acc.publishableDeviceId()
+        await publishBundle(this.ctx.xmpp, id, bundle, version)
+        acc.markBundlePublished(revision, version)
+        if (force && !this.withdrawing) await addDeviceToOwnList(this.ctx.xmpp, this.ctx.account.jid, id, () => {
+          if (this.withdrawing) throw new E2EEPluginError('transient', 'omemo-withdrawing', 'OMEMO withdrawal is in progress')
+          beforePublish?.()
+        }, version)
+      }
     })
     this.publishQueue = run.catch(() => undefined)
     return run
   }
 
-  /** Re-publishes our bundle when decrypting consumed a one-time prekey (best effort). */
   private async republishBundleIfDirty(acc: OmemoAccount): Promise<void> {
-    if (!acc.isBundleDirty()) return
+    if (!VERSIONS.some((version) => acc.isBundleDirty(version))) return
     try {
       await this.publishBundleNow(acc, false)
     } catch (err) {
@@ -680,9 +762,12 @@ export class OmemoPlugin implements E2EEPlugin {
     const conversationPeer = this.peerOf(handle)
     const senderJid = context?.isSelfOutgoing ? canonicalOwner(this.ctx.account.jid) : conversationPeer
 
+    const element = dataToElement(payload.stanzaElement)
+    const version = element.getNS() === NS_LEGACY_OMEMO ? 'legacy' : 'omemo2'
+    const own = canonicalOwner(this.ctx.account.jid)
     let msg: OmemoMessage
     try {
-      msg = parseEncrypted(dataToElement(payload.stanzaElement))
+      msg = version === 'legacy' ? parseLegacyEncrypted(element, own, acc.publishableDeviceId()) : parseEncrypted(element)
     } catch {
       throw this.malformed('unreadable <encrypted> element')
     }
@@ -695,11 +780,12 @@ export class OmemoPlugin implements E2EEPlugin {
     try {
       ;({ content, senderIdentityKey } = await acc.decryptAuthenticated(senderJid, msg.sid, msg, {
         archive,
-        ownJid: this.ctx.account.jid,
+        ownJid: own,
+        protocol: version,
       }))
     } catch (err) {
       if (!(err instanceof OmemoError)) throw err
-      if (err.code === 'session-broken') return this.brokenResult(senderJid, msg.sid)
+      if (err.code === 'session-broken') return this.brokenResult(senderJid, msg.sid, version)
       if (err.code === 'duplicate') {
         // Already consumed (redelivery, replay): nothing to show, and nothing to repair.
         // The host discards the stanza's cleartext body for a control message.
@@ -717,12 +803,25 @@ export class OmemoPlugin implements E2EEPlugin {
       throw this.malformed(err.message)
     }
     const historical = archive || context?.historicalDelivery
-    const securityContext = await this.resolveInboundSecurity(senderJid, msg.sid, senderIdentityKey, historical ? 'archive' : 'live')
+    const securityContext = await this.resolveInboundSecurity(senderJid, msg.sid, senderIdentityKey, historical ? 'archive' : 'live', version)
     if (!archive) await this.republishBundleIfDirty(acc)
     const senderDevice = { jid: senderJid, deviceId: String(msg.sid) }
 
     // 0-length recovered content = key-transport / empty ratchet advance.
     if (content.length === 0) return { status: 'control-message', senderDevice, securityContext }
+
+    if (version === 'legacy') {
+      let text: string
+      try {
+        text = new TextDecoder('utf-8', { fatal: true }).decode(content)
+      } catch {
+        throw this.malformed('invalid legacy OMEMO text')
+      }
+      const plaintext = new TextEncoder().encode(serializePayloadEnvelope([dataToElement({ name: 'body', attrs: {}, children: [text] })]))
+      return { status: 'ok', plaintext, senderDevice, securityContext: {
+        ...securityContext, authenticatedDevice: { ...senderDevice, fingerprint: keyFingerprint(senderIdentityKey) },
+      } }
+    }
 
     let env: ReturnType<typeof parseEnvelope>
     try {
@@ -763,9 +862,11 @@ export class OmemoPlugin implements E2EEPlugin {
     const id = Number(broken.deviceId)
     const acc = await this.ensureAccount()
     const current = await this.refresh(owner)
+    const version = current.state.devices[id]?.version ?? 'omemo2'
+    if (broken.version && broken.version !== version) return
     const fp = current.ready.get(id)
     if (!fp || !candidateDevices(current.state.ids, DEVICE_CAP, current.ownDevice).includes(id)) return
-    const bundle = await current.lookup(id)
+    const bundle = await current.lookup(version, id)
     if (!bundle || !canSend(await this.trust.read(owner), id, fp)) return
     current.checkCurrent()
     const lists = new Map([[owner, current]])
@@ -773,10 +874,10 @@ export class OmemoPlugin implements E2EEPlugin {
       await this.filterWrappedKeys(msg, lists)
       if (!msg.keys.length) return false
       current.checkCurrent()
-      await this.ctx.xmpp.sendStanza(this.wrapMessage(owner, elementToData(buildEncrypted(msg))))
+      await this.ctx.xmpp.sendStanza(this.wrapMessage(owner, elementToData(version === 'legacy' ? buildLegacyEncrypted(msg) : buildEncrypted(msg))))
       this.recordHandoff(msg, lists)
       return true
-    })
+    }, version)
   }
 
   private wrapMessage(to: string, encrypted: XMLElementData): XMLElementData {

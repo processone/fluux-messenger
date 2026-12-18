@@ -276,7 +276,10 @@ function IdentityRow({
             ? t('contacts.encryption.trustPendingTitle')
             : t(`contacts.encryption.keyTrust.${identity.trust}`)}
         </span>
-        {identity.label && <span className="text-xs text-fluux-muted truncate">{identity.label}</span>}
+        {(identity.label || (omemo && identity.version)) && <span className="text-xs text-fluux-muted truncate">
+          {[identity.label, omemo && (identity.version === 'legacy' || identity.version === 'omemo2')
+            ? t(`settings.encryption.omemoDevices.protocol.${identity.version}`) : undefined].filter(Boolean).join(' · ')}
+        </span>}
       </div>
       {identity.fingerprint && (
         <code className="block text-xs font-mono text-fluux-text break-all leading-relaxed">

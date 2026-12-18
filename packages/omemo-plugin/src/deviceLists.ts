@@ -55,8 +55,10 @@ const LISTS = {
 const parseId = (raw: string | undefined): number | null => (raw !== undefined && /^\d+$/.test(raw) ? Number(raw) : null)
 
 /** `item-not-found` is how servers say the node was never created; any other error is a real failure. */
-function isNodeAbsent(err: unknown): boolean {
-  return (err instanceof Error ? err.message : String(err)).includes('item-not-found')
+export function isNodeAbsent(err: unknown): boolean {
+  if (!(err instanceof Error)) return false
+  const condition = (err as Error & { condition?: string }).condition
+  return (condition ?? err.message) === 'item-not-found'
 }
 
 /** Prefix (`''` for the default namespace) to namespace URI, in scope at an element. */
@@ -259,14 +261,21 @@ export async function addOwnOmemo2Device(
   deviceId: number,
   options?: PEPPublishOptions,
 ): Promise<void> {
-  const current = await readCurrent(pep, accountJid, 'omemo2')
-  const root: XMLElementData = current?.payload ?? { name: 'devices', attrs: { xmlns: NS_OMEMO }, children: [] }
-  if (deviceEntries(root, 'omemo2').some((e) => e.id === deviceId)) return
+  return addOwnDevice(pep, accountJid, deviceId, 'omemo2', options)
+}
+
+export async function addOwnDevice(
+  pep: OwnPepAccess, accountJid: string, deviceId: number, protocol: DeviceListProtocol, options?: PEPPublishOptions,
+): Promise<void> {
+  const { root: name, xmlns, node } = LISTS[protocol]
+  const current = await readCurrent(pep, accountJid, protocol)
+  const root: XMLElementData = current?.payload ?? { name, attrs: { xmlns }, children: [] }
+  if (deviceEntries(root, protocol).some((e) => e.id === deviceId)) return
   const colon = root.name.indexOf(':')
   const device: XMLElementData = {
     name: colon < 0 ? 'device' : `${root.name.slice(0, colon)}:device`,
     attrs: { id: String(deviceId) },
     children: [],
   }
-  await pep.publish(NS_DEVICES, { id: current?.id ?? 'current', payload: { ...root, children: [...root.children, device] } }, options)
+  await pep.publish(node, { id: current?.id ?? 'current', payload: { ...root, children: [...root.children, device] } }, options)
 }

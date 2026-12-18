@@ -999,7 +999,7 @@
             "omemo": {
                 "experimental": "Experimental",
                 "label": "Enable OMEMO encryption",
-                "description": "Publish this device and use OMEMO 2 in one-to-one chats.",
+                "description": "Publish this device and use OMEMO in one-to-one chats.",
                 "availability": {
                     "checking": "Checking OMEMO availability…",
                     "flatpak-btrfs": "OMEMO is unavailable on Flatpak with Btrfs app storage. The sandbox hides mount records Fluux needs to protect the original key.",

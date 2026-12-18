@@ -1149,7 +1149,7 @@
             "omemo": {
                 "experimental": "Experimentell",
                 "label": "OMEMO-Verschlüsselung aktivieren",
-                "description": "Dieses Gerät veröffentlichen und OMEMO 2 in Einzelchats verwenden.",
+                "description": "Dieses Gerät veröffentlichen und OMEMO in Einzelchats verwenden.",
                 "availability": {
                     "checking": "OMEMO-Verfügbarkeit wird geprüft …",
                     "flatpak-btrfs": "OMEMO ist in Flatpak mit Btrfs-App-Speicher nicht verfügbar. Die Sandbox verbirgt die Einhängeinformationen, die Fluux zum Schutz des ursprünglichen Schlüssels braucht.",

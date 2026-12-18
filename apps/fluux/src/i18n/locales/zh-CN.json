@@ -1146,7 +1146,7 @@
             "omemo": {
                 "experimental": "实验性功能",
                 "label": "启用 OMEMO 加密",
-                "description": "发布此设备，并在一对一聊天中使用 OMEMO 2。",
+                "description": "发布此设备，并在一对一聊天中使用 OMEMO。",
                 "availability": {
                     "checking": "正在检查 OMEMO 是否可用…",
                     "flatpak-btrfs": "Flatpak 的应用数据存储在 Btrfs 上时，无法使用 OMEMO。沙盒隐藏了 Fluux 保护原始密钥所需的挂载信息。",

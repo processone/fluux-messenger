@@ -19,6 +19,8 @@ export type BareJID = string
 export interface DeviceIdentifier {
   jid: BareJID
   deviceId: string
+  /** Optional wire version for routing a repair to the correct ratchet. */
+  version?: string
 }
 
 // The element shape plugins emit is the SDK-wide one, not an E2EE dialect: the
@@ -121,6 +123,8 @@ export interface EncryptedPayload {
   protocolId: string
   /** Full XMPP element the plugin wants inserted into the outgoing stanza. */
   stanzaElement: XMLElementData
+  /** Alternate envelopes for other recipients of the same outgoing stanza. */
+  additionalStanzaElements?: XMLElementData[]
   /** Optional user-visible body for clients that cannot decrypt. */
   fallbackBody?: string
 }
@@ -372,6 +376,8 @@ export interface PeerIdentity {
   notUsedReason?: IdentityNotUsedReason
   /** What is wrong with the identity itself, e.g. a rejected OpenPGP certificate. */
   problem?: { code: string; detail: string }
+  /** Wire version selected for this identity when a plugin supports more than one. */
+  version?: string
   /** Device name, when the protocol publishes one. */
   label?: string
   /** True while the identity appeared without the user having seen it; drives the "new contact" nudge. */
@@ -811,6 +817,9 @@ export interface E2EEPlugin {
    * `securityLevel` order, until one claims the stanza.
    */
   tryClaimInbound(stanzaChild: XMLElementData): EncryptedPayload | null
+
+  /** Select the addressed envelope when this plugin claims multiple children of one stanza. */
+  selectInboundEnvelope?(elements: XMLElementData[]): Promise<XMLElementData>
 
   /**
    * Optional hook: the host noticed (via a PEP headline or an explicit

@@ -1151,7 +1151,7 @@
             "omemo": {
                 "experimental": "Experimentálne",
                 "label": "Zapnúť šifrovanie OMEMO",
-                "description": "Zverejnite toto zariadenie a používajte OMEMO 2 v súkromných rozhovoroch.",
+                "description": "Zverejnite toto zariadenie a používajte OMEMO v súkromných rozhovoroch.",
                 "availability": {
                     "checking": "Overuje sa dostupnosť OMEMO…",
                     "flatpak-btrfs": "OMEMO nie je dostupné vo Flatpaku s dátami na Btrfs. Izolované prostredie skrýva údaje o pripojení úložiska potrebné na ochranu pôvodného kľúča.",
