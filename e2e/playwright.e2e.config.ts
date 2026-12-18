@@ -19,6 +19,7 @@ requireLockedInstall()
  * so a local run and a CI run exercise the same artefact.
  */
 const useDevServer = process.env.FLUUX_E2E_DEV_SERVER === '1'
+const prebuiltDemo = !useDevServer && process.env.FLUUX_E2E_PREBUILT_DEMO === '1'
 // A fleet working copy can reserve its own preview instead of reusing another task's app.
 const isolatedPort = process.env.FLUUX_E2E_PORT ? Number(process.env.FLUUX_E2E_PORT) : null
 if (isolatedPort !== null && (!Number.isInteger(isolatedPort) || isolatedPort < 1 || isolatedPort > 65535)) {
@@ -27,6 +28,9 @@ if (isolatedPort !== null && (!Number.isInteger(isolatedPort) || isolatedPort < 
 const BASE_URL = isolatedPort !== null
   ? `http://127.0.0.1:${isolatedPort}`
   : useDevServer ? 'http://localhost:5173' : 'http://localhost:4173'
+const previewCommand = isolatedPort === null
+  ? 'npm run preview:e2e'
+  : `npm run preview -w @xmpp/fluux -- --host 127.0.0.1 --port ${isolatedPort} --strictPort`
 
 /**
  * Browser-level invariant gates for the suites listed in SUITES. The shared
@@ -149,6 +153,8 @@ const excludeWebkitScrollReading = process.env.FLUUX_E2E_EXCLUDE_WEBKIT_SCROLL_R
 
 export default defineConfig({
   testDir: '.',
+  // Playwright runs this after starting or reusing the preview and before launching workers.
+  globalSetup: prebuiltDemo ? './harness/verifyLocalDemo.ts' : undefined,
 
   // No globalSetup warm-up, and no more load-time optimisation aimed at the first-attempt
   // webkit stall. Two attempts were made and both failed: a warm-up that loaded the demo
@@ -257,12 +263,10 @@ export default defineConfig({
   webServer: {
     // Playwright spawns the server from the config's directory; the npm scripts live at the root.
     cwd: '..',
-    // build:e2e builds the SDK too, so this is the only build the e2e job needs.
-    command: isolatedPort !== null
-      ? useDevServer
-        ? `npm run dev -w @xmpp/fluux -- --host 127.0.0.1 --port ${isolatedPort} --strictPort`
-        : `npm run build:e2e && npm run preview -w @xmpp/fluux -- --host 127.0.0.1 --port ${isolatedPort} --strictPort`
-      : useDevServer ? 'npm run dev' : 'npm run build:e2e && npm run preview:e2e',
+    // Standalone runs build in webServer; the combined local selector has already built the demo.
+    command: useDevServer
+      ? isolatedPort === null ? 'npm run dev' : `npm run dev -w @xmpp/fluux -- --host 127.0.0.1 --port ${isolatedPort} --strictPort`
+      : prebuiltDemo ? previewCommand : `npm run build:e2e && ${previewCommand}`,
     url: BASE_URL,
     // CI always starts a fresh server; locally reuse a running one if present.
     reuseExistingServer: !process.env.CI,

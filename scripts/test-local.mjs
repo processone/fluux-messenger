@@ -424,6 +424,17 @@ export function createPlan(changes, cwd = root) {
         : ['exec', '-w', workspaces[name], '--', 'vitest', 'run', ...directPaths],
       reasons: ['Related imports plus changed tests; empty production selection widens to the full workspace'] })
   }
+  const browser = steps.get('test:e2e')
+  if (steps.has('build') && browser) {
+    // The release build replaces dist even if Playwright can reuse a running preview.
+    steps.delete(browser.id)
+    npm('build:e2e', 'Rebuild and check the bundled demo after the release build replaces it')
+    steps.set(browser.id, {
+      ...browser,
+      env: { FLUUX_E2E_PREBUILT_DEMO: '1', FLUUX_E2E_DEV_SERVER: '0' },
+      reasons: [...browser.reasons, 'Verify that the preview serves the freshly built demo before starting workers'],
+    })
+  }
   // Workspace scripts with arguments use separate argv entries, never a shell command.
   for (const step of steps.values()) {
     if (step.id.includes(' --workspace=')) step.args = ['run', ...step.id.split(' ')]
@@ -439,6 +450,7 @@ export function printPlan(plan, write = console.log) {
   for (const step of plan.steps) {
     write(`\n${[step.command, ...step.args].map(quote).join(' ')}`)
     for (const reason of step.reasons) write(`  Why: ${reason}`)
+    if (step.env) write(`  Environment: ${Object.entries(step.env).map(([name, value]) => `${name}=${value}`).join(' ')}`)
     if (step.kind === 'related') {
       write('  Discover tests first; include changed tests explicitly; explain and widen an empty production selection.')
       if (step.sources.length && step.direct.length) write(`  Also retain: ${['npm', 'exec', '-w', workspaces[step.workspace], '--', 'vitest', 'run', ...step.direct].map(quote).join(' ')}`)
@@ -448,11 +460,14 @@ export function printPlan(plan, write = console.log) {
   for (const note of plan.notes) write(`Note: ${note}`)
 }
 
-function run(command, args, cwd, capture = false) {
+function run(command, args, cwd, capture = false, overrides) {
   // npm exposes its script entry point, avoiding a shell (and .cmd quoting on Windows).
   const executable = command === 'npm' && process.env.npm_execpath ? process.execPath : command
   const argv = executable !== command ? [process.env.npm_execpath, ...args] : args
-  const result = spawnSync(executable, argv, { cwd, encoding: 'utf8', stdio: capture ? 'pipe' : 'inherit', maxBuffer: 32 * 1024 * 1024 })
+  const result = spawnSync(executable, argv, {
+    cwd, env: overrides ? { ...process.env, ...overrides } : undefined,
+    encoding: 'utf8', stdio: capture ? 'pipe' : 'inherit', maxBuffer: 32 * 1024 * 1024,
+  })
   if (result.error || result.status !== 0) throw new Error(`${command} failed (${result.status ?? result.error?.message ?? result.signal})${capture ? `\n${result.stderr}\n${result.stdout}` : ''}`)
   return result.stdout
 }
@@ -503,7 +518,7 @@ export function executePlan(plan, { cwd = root, invoke = run, write = console.lo
   // Check known fixture gaps before any expensive work starts.
   for (const step of plan.steps) checkRequirement(step.requires, cwd, env, host)
   for (const step of plan.steps) {
-    if (step.kind !== 'related') { invoke(step.command, step.args, cwd); continue }
+    if (step.kind !== 'related') { invoke(step.command, step.args, cwd, false, step.env); continue }
     const ws = workspaces[step.workspace]
     let selected = []
     if (step.sources.length) {

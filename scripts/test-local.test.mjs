@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { isDeepStrictEqual } from 'node:util'
+import { verifyLocalDemo } from '../e2e/harness/verifyLocalDemo.ts'
 import { checkRequirement, collectChanges, createPlan, executePlan, main, parseArgs, parseDiff, root } from './test-local.mjs'
 
 // Intent: FLM-36 option B, requested for faster local iteration without omitting
@@ -354,6 +357,54 @@ test('--list prints commands/reasons and cannot invoke a build, discovery or tes
   assert.ok(output.some(line => line.includes('Why:')))
   assert.throws(() => parseArgs(['--base']), /reference/)
   assert.throws(() => parseArgs(['--typo']), /Unknown/)
+})
+
+// A release build removes the demo even when a preview remains ready on its port.
+test('a combined release and browser selection launches a prebuilt demo after the release build', () => {
+  const release = 'apps/fluux/src/index.css'
+  const browser = 'e2e/harness-boot-readiness.ts'
+  const commands = paths => {
+    const calls = []
+    executePlan(planFor(paths), {
+      invoke(command, args, _cwd, _capture, env) {
+        if (command === 'npm' && args.length === 2 && ['build', 'build:e2e', 'test:e2e'].includes(args[1])) {
+          calls.push([args[1], env])
+        }
+      },
+    })
+    return calls
+  }
+  const combined = [
+    ['build', undefined],
+    ['build:e2e', undefined],
+    ['test:e2e', { FLUUX_E2E_PREBUILT_DEMO: '1', FLUUX_E2E_DEV_SERVER: '0' }],
+  ]
+  assert.deepEqual(commands([release, browser]), combined)
+  assert.deepEqual(commands([browser, release]), combined)
+  assert.deepEqual(commands([release]), [['build', undefined]])
+  assert.deepEqual(commands([browser]), [['test:e2e', undefined]])
+})
+
+test('demo verification rejects a missing fixture even when the page and bundle match', async t => {
+  const dist = mkdtempSync(join(tmpdir(), 'fluux-demo-verification-'))
+  t.after(() => rmSync(dist, { recursive: true, force: true }))
+  const demo = readFileSync(join(root, 'apps/fluux/demo.html'))
+  const index = readFileSync(join(root, 'apps/fluux/index.html'))
+  const css = readFileSync(join(root, 'apps/fluux/src/index.css'))
+  const screenshot = readFileSync(join(root, 'apps/fluux/public/demo/screenshot-chat-dark.png'))
+  mkdirSync(join(dist, 'assets'))
+  mkdirSync(join(dist, 'demo'))
+  writeFileSync(join(dist, 'index.html'), index)
+  writeFileSync(join(dist, 'demo.html'), demo)
+  writeFileSync(join(dist, 'assets/index.css'), css)
+  writeFileSync(join(dist, 'demo/screenshot-chat-dark.png'), screenshot)
+  const server = createServer((request, response) => {
+    response.end(request.url === '/demo.html' ? demo : request.url === '/assets/index.css' ? css : index)
+  }).listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  await once(server, 'listening')
+  await assert.rejects(verifyLocalDemo(`http://127.0.0.1:${server.address().port}`, dist),
+    /build:e2e .*\/demo\/screenshot-chat-dark\.png does not match the freshly built demo/)
 })
 
 test('empty production selection widens, invalid selection and child failures stop execution', () => {

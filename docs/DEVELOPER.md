@@ -106,6 +106,15 @@ with no related tests widens to the whole workspace. Discovery, compilation and
 test failures stop the command with a nonzero exit status. The compatibility
 script `scripts/test-affected.sh` uses this same implementation, not another rule.
 
+When a selection includes both the release build and browser tests, the selector
+runs `build:e2e` after the release build. Playwright starts or reuses the preview,
+then checks that it serves the built files, including demo fixtures and the PWA
+entry, before starting workers. An HTTP 200 from a fallback or stale preview is
+not enough. If the check fails, stop the mismatched preview or set
+`FLUUX_E2E_PORT` to a free port.
+This combined path always uses the bundled demo; for HMR, run `test:e2e` directly
+with `FLUUX_E2E_DEV_SERVER=1`.
+
 | Changed paths/contracts | Local test selection |
 | --- | --- |
 | Ordinary app TypeScript | App related tests plus changed tests |
