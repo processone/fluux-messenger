@@ -279,6 +279,8 @@ function getScopedDbName(scopeJid: string | null): string {
  * Get or initialize the IndexedDB database for the current account scope.
  */
 function getDB(scopeJid: string | null = getStorageScopeJid()): Promise<IDBPDatabase<MessageCacheSchema>> {
+  // A read, delete or other write must stay between the saves on either side.
+  openRoomBatch = undefined
   if (!isIndexedDBAvailable()) {
     return Promise.reject(new Error('IndexedDB not available'))
   }
@@ -3302,6 +3304,37 @@ async function chatDeleteConversationMessages(conversationId: string): Promise<v
 // Room Message Operations
 // =============================================================================
 
+const ROOM_WRITE_BATCH_SIZE = 50
+let openRoomBatch: {
+  scope: ReturnType<typeof captureStorageScope>
+  messages: RoomMessage[]
+  committed: Promise<boolean>
+} | undefined
+
+/**
+ * Start persistence immediately, even for one message (a reload may follow).
+ * Contiguous arrivals can join while the first save awaits its DB connection.
+ * Bound the transaction size and never wait for a timer or a minimum fill.
+ */
+function roomSaveMessageWithResult(message: RoomMessage): Promise<boolean> {
+  const batch = openRoomBatch
+  if (batch && batch.scope.isCurrent() && batch.messages[0].roomJid === message.roomJid
+    && batch.messages.length < ROOM_WRITE_BATCH_SIZE) {
+    batch.messages.push(message)
+    return batch.committed
+  }
+
+  const scope = captureStorageScope()
+  const messages = [message]
+  // Seal before roomSaveMessages resumes, even when getDB is already resolved.
+  queueMicrotask(() => {
+    if (openRoomBatch?.messages === messages) openRoomBatch = undefined
+  })
+  const committed = roomSaveMessages(messages)
+  openRoomBatch = { scope, messages, committed }
+  return committed
+}
+
 /**
  * Save multiple room messages to IndexedDB in a single transaction.
  *
@@ -3323,7 +3356,15 @@ async function roomSaveMessages(messages: RoomMessage[]): Promise<boolean> {
     // and merges, so a same-batch optimistic+reflection pair must collapse into one
     // row — the second upsert has to observe the first's write. Concurrent puts would
     // each see an empty store and leave two rows.
-    for (const msg of messages) await upsertRoomRowByIdentity(store as never, msg, scopeJid)
+    try {
+      for (const msg of messages) await upsertRoomRowByIdentity(store as never, msg, scopeJid)
+    } catch (error) {
+      // A synchronous serialization/put error does not automatically roll back
+      // earlier writes. All callers share the same commit result.
+      try { tx.abort() } catch { /* A failed request may already have aborted it. */ }
+      await tx.done.catch(() => {})
+      throw error
+    }
     await tx.done
     return true
   } catch (error) {
@@ -4089,12 +4130,7 @@ const archiveOps = {
     mergeRows: chatMergeRows,
   },
   room: {
-    /**
-     * Writes directly to the store, with no batching: a live message must reach
-     * IndexedDB before the next `window.location.reload()` (long-sleep detection),
-     * or the message is lost from the cache and the MAM catch-up cursor may skip it.
-     */
-    saveMessageWithResult: (message: RoomMessage) => roomSaveMessages([message]),
+    saveMessageWithResult: roomSaveMessageWithResult,
     saveMessages: roomSaveMessages,
     getMessage: roomGetMessage,
     getMessageByReference: roomGetMessageByReference,
