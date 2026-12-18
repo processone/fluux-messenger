@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import 'fake-indexeddb/auto'
-import { IDBDatabase, IDBFactory, IDBObjectStore } from 'fake-indexeddb'
+import { IDBDatabase, IDBFactory, IDBIndex, IDBObjectStore } from 'fake-indexeddb'
 import { openDB } from 'idb'
 import type { Message, RoomMessage } from '../core/types'
 import { seedVersion5SearchHistory } from './fixtures/searchHistory'
@@ -10,7 +10,7 @@ import { filterToken } from './searchFilters'
 import { _setBlockedOpenTimeoutForTesting } from './idbConnection'
 import {
   _resetDBForTesting, closeSearchIndex, indexMessage, initSearchIndex,
-  backfillFromMessageCache, clearSearchIndex, migrateSearchFilters, migrateSearchPostings, removeConversation, resumeSearchErasures, search, updateMessage,
+  backfillFromMessageCache, clearSearchIndex, migrateSearchFilters, migrateSearchPostings, prepareSearchLogout, removeConversation, resumeSearchErasures, search, updateMessage,
 } from './searchIndex'
 
 // The dedicated upgrade must retain all search documents and fence version-6 tabs.
@@ -251,6 +251,94 @@ describe('retiring the version-6 search lists', () => {
       const rows = await db.getAllKeys('search-postings') as [string, number, number][]
       expect(rows.every(([, , docNo]) => docNo !== target.docNo)).toBe(true)
     } finally { db.close() }
+  })
+
+  it('does not restore erased text from the same account’s cache on startup after logout', async () => {
+    await cache.saveMessages('chat', [original])
+    await initSearchIndex(SCOPE)
+    await backfillFromMessageCache()
+    expect(await resultIds()).toEqual([original.id])
+    await prepareSearchLogout(SCOPE)
+    await resumeSearchErasures()
+    await closeSearchIndex()
+    vi.resetModules()
+    const freshIndex = await import('./searchIndex')
+    const freshCache = await import('./messageCache')
+    const freshScope = await import('./storageScope')
+    freshScope.setStorageScopeJid(SCOPE)
+    try {
+      expect(await freshCache.getTotalMessageCount('chat')).toBe(1)
+      await freshIndex.initSearchIndex(SCOPE)
+      await freshIndex.backfillFromMessageCache()
+      await freshIndex.migrateSearchPostings()
+      expect(await freshIndex.search('review')).toEqual([])
+    } finally { await freshIndex.closeSearchIndex() }
+  })
+
+  it('continues v6 search and indexing when first creating the cleanup journal exceeds quota', async () => {
+    const old = await seedVersion6(true)
+    old.close()
+    const create = IDBDatabase.prototype.createObjectStore
+    const fault = vi.spyOn(IDBDatabase.prototype, 'createObjectStore').mockImplementation(function (this: IDBDatabase, name, options) {
+      if (this.name === 'fluux-search-cleanup') throw new DOMException('Quota exhausted', 'QuotaExceededError')
+      return create.call(this, name, options)
+    })
+    try {
+      await initSearchIndex(SCOPE)
+      expect(await resultIds()).toEqual([added.id, original.id])
+      const correction = { ...original, body: 'Ready to publish the update' }
+      await updateMessage(correction)
+      expect((await search('publish')).map(row => row.messageId)).toEqual([original.id])
+      expect(await search('review')).toEqual([])
+    } finally { fault.mockRestore() }
+  })
+
+  it('does not treat an unreadable existing cleanup journal as empty', async () => {
+    const old = await seedVersion6()
+    old.close()
+    await initSearchIndex(SCOPE)
+    const count = IDBIndex.prototype.count
+    vi.spyOn(IDBIndex.prototype, 'count').mockImplementation(function (this: IDBIndex, query) {
+      if (this.objectStore.transaction.db.name === 'fluux-search-cleanup') throw new DOMException('Cleanup storage unreadable', 'InvalidStateError')
+      return count.call(this, query)
+    })
+    await expect(search('review')).rejects.toMatchObject({ name: 'InvalidStateError' })
+  })
+
+  it('discards a query that read a document before direct erasure committed', async () => {
+    const old = await seedVersion6()
+    old.close()
+    await initSearchIndex(SCOPE)
+    let notify!: () => void
+    const queryRead = new Promise<void>(resolve => { notify = resolve })
+    let release!: () => void
+    const checkpoint = new Promise<void>(resolve => { release = resolve })
+    const readRetractions = cache.areRetractedInCache
+    vi.spyOn(cache, 'areRetractedInCache').mockImplementationOnce(async (messages, scope) => {
+      notify()
+      await checkpoint
+      return readRetractions(messages, scope)
+    })
+    const results = search('review')
+    await queryRead
+    const add = IDBObjectStore.prototype.add
+    vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementation(function (this: IDBObjectStore, value, key) {
+      if (this.transaction.db.name === 'fluux-search-cleanup') throw new DOMException('Quota exhausted', 'QuotaExceededError')
+      return add.call(this, value, key)
+    })
+    try { await clearSearchIndex() } finally { release() }
+    expect(await results).toEqual([])
+  })
+
+  it('keeps a room deletion between earlier and later batched arrivals', async () => {
+    const roomJid = original.conversationId
+    const first: RoomMessage = { type: 'groupchat', roomJid, nick: 'Emma', from: `${roomJid}/Emma`,
+      id: original.id, stanzaId: original.id, occupantId: undefined, originId: undefined,
+      body: original.body, timestamp: original.timestamp, isOutgoing: false }
+    const second = { ...first, id: added.id, stanzaId: added.id, body: added.body, timestamp: added.timestamp }
+    await initSearchIndex(SCOPE)
+    await Promise.all([indexMessage(first), removeConversation('room', roomJid), indexMessage(second)])
+    expect(await resultIds()).toEqual([second.id])
   })
 
   it('does not erase later writes when an already-committed purge is replayed', async () => {

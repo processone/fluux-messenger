@@ -141,9 +141,11 @@ describe('performLogout', () => {
   it('erases late search writes across logout without touching the next login', async () => {
     const other = 'next@example.com'
     saveSession(JID, 'first-fixture', SERVER)
+    await searchIndex.indexMessage(reviewMessage)
+    expect((await searchIndex.search('review')).map(row => row.messageId)).toEqual([reviewMessage.id])
     let lateWrite: { intent: string; results: string[] } | undefined
     previewCleanup.purge.mockImplementationOnce(async () => {
-      await searchIndex.indexMessage(reviewMessage)
+      await searchIndex.indexMessage({ ...reviewMessage, id: 'during-push' })
       lateWrite = { intent: getReconnectIntent(), results: (await searchIndex.search('review')).map(row => row.messageId) }
     })
     const disconnect = vi.fn(async () => {
@@ -156,7 +158,8 @@ describe('performLogout', () => {
       await searchIndex.indexMessage(reviewMessage)
     })
     await performLogout({ jid: JID, shouldCleanLocalData: true, disconnect })
-    expect(lateWrite).toEqual({ intent: 'logged-out', results: [reviewMessage.id] })
+    expect(lateWrite?.intent).toBe('logged-out')
+    expect(lateWrite?.results).not.toContain('during-push')
     await searchIndex.resumeSearchErasures()
     expect((await searchIndex.search('review')).map(row => row.messageId)).toEqual([reviewMessage.id])
     setStorageScopeJid(JID)
@@ -203,12 +206,18 @@ describe('performLogout', () => {
         return open(name, version)
       })
     }
+    const registration = JSON.stringify({ jid: 'push.example.test', node: 'fixture-node' })
+    localStorage.setItem('fluux-push-registration', registration)
+    const push = { registerDevice: vi.fn(), enable: vi.fn(), disable: vi.fn(), unregisterDevice: vi.fn() }
     const disconnect = vi.fn(async () => {})
-    const logout = performLogout({ jid: JID, shouldCleanLocalData: true, disconnect })
+    const logout = performLogout({ jid: JID, shouldCleanLocalData: true, disconnect, push })
     if (blocked) {
       await expect(logout).rejects.toThrow('Search erasure could neither be saved nor applied')
       expect(disconnect).not.toHaveBeenCalled()
       expect(getReconnectIntent()).toBe('active')
+      expect(push.disable).not.toHaveBeenCalled()
+      expect(previewCleanup.purge).not.toHaveBeenCalled()
+      expect(localStorage.getItem('fluux-push-registration')).toBe(registration)
     } else {
       await logout
       expect(disconnect).toHaveBeenCalledOnce()

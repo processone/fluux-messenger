@@ -47,8 +47,6 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
   }
   // Navigation links still waiting for this account must not replay for the next one.
   clearQueuedDeepLinks()
-  await endPushSession(push)
-  if (!logoutStillCurrent()) return
   // Keep the disconnect-triggered reload behind the search write fence and
   // confirmed erasure. A blocked search database does not hold this handoff.
   if (shouldCleanLocalData) {
@@ -57,6 +55,8 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
       throw error
     }
   }
+  if (!logoutStillCurrent()) return
+  await endPushSession(push)
   if (!logoutStillCurrent()) return
   // Forget any 24h-cached web passphrase: a deliberate logout should not leave
   // the key unlockable without re-entry. Best-effort; never blocks logout. On
