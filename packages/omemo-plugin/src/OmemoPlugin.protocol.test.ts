@@ -178,7 +178,7 @@ describe('failure classification', () => {
     // Bob answers, so Alice's next message is an ordinary ratchet message, not a key exchange.
     await alice.p.decrypt(aliceHandle, claim(alice.p, await send(bob, 'alice@x', 'reply')), {})
     const followUp = await send(alice, 'bob@x', 'after loss')
-    await bob.c.ctx.storage.delete(`session/alice@x/${alice.deviceId}`)
+    for (const key of await bob.c.ctx.storage.list(`session/alice@x/${alice.deviceId}/`)) await bob.c.ctx.storage.delete(key)
     const res = await bob.p.decrypt(handle, claim(bob.p, followUp), {})
     expect(res.status).toBe('broken-session')
   })
@@ -280,15 +280,14 @@ describe('inbound message from a device waiting for a decision', () => {
     const bob = await ready('bob@x', alice.c.net)
     const handle = await bob.p.openConversation({ kind: 'direct', peer: 'alice@x' })
     // Bob verified another device of Alice, so her new device must wait for a decision.
-    await setVerified(bob.c.ctx.storage, 'alice@x', 111, 'abcd')
+    const sibling = await ready('alice@x', alice.c.net)
+    await bob.p.setIdentityTrust('alice@x', String(sibling.deviceId), 'verified')
 
     const res = await bob.p.decrypt(handle, claim(bob.p, await send(alice, 'bob@x', 'hello')), {})
     expect(res.securityContext.trust).toBe('untrusted')
 
-    const stored = await new PluginStorageOmemoStore(bob.c.ctx.storage).loadTrust('alice@x', alice.deviceId)
-    expect(stored?.state).toBe('undecided')
     const device = (await bob.p.listPeerIdentities('alice@x')).find((i) => i.id === String(alice.deviceId))
-    expect(device).toMatchObject({ trust: 'unknown', usedForEncryption: false, notUsedReason: 'awaiting-decision' })
+    expect(device).toMatchObject({ trust: 'unknown', decisionSource: 'policy', usedForEncryption: false, notUsedReason: 'awaiting-decision' })
 
     // Only the user's choice changes it.
     await bob.p.setIdentityTrust('alice@x', String(alice.deviceId), 'tofu')
@@ -325,21 +324,50 @@ describe('session repair', () => {
   it('rebuilds a session with a fresh key exchange the peer accepts, via a spec-shaped key transport', async () => {
     const alice = await ready('alice@x')
     const bob = await ready('bob@x', alice.c.net)
+    const sibling = await ready('bob@x', alice.c.net)
+    const aliceStore = new PluginStorageOmemoStore(alice.c.ctx.storage)
     const bHandle: ConversationHandle = await bob.p.openConversation({ kind: 'direct', peer: 'alice@x' })
     const aHandle = await alice.p.openConversation({ kind: 'direct', peer: 'bob@x' })
     await bob.p.decrypt(bHandle, claim(bob.p, await send(alice, 'bob@x', 'one')), {})
     await alice.p.decrypt(aHandle, claim(alice.p, await send(bob, 'alice@x', 'two')), {})
 
-    const sent: unknown[] = []
-    alice.c.ctx.xmpp.sendStanza = async (s) => {
-      sent.push(s)
+    const siblingSessions = await aliceStore.listSessions('bob@x', sibling.deviceId)
+    expect(siblingSessions).toHaveLength(1)
+    const missing = await send(bob, 'alice@x', 'after the session is lost')
+    for (const key of await alice.c.ctx.storage.list(`session/bob@x/${bob.deviceId}/`)) await alice.c.ctx.storage.delete(key)
+    const broken = await alice.p.decrypt(aHandle, claim(alice.p, missing), {})
+    expect(broken.status).toBe('broken-session')
+    const storage = alice.c.ctx.storage
+    const put = storage.put.bind(storage)
+    storage.put = async (key, value) => {
+      if (key.startsWith(`session/bob@x/${bob.deviceId}/`)) throw new Error('ratchet write failed')
+      await put(key, value)
     }
-    await alice.p.repairSession(aHandle, 'bob@x')
+    let attemptedTransport: unknown
+    alice.c.ctx.xmpp.sendStanza = async (stanza) => {
+      attemptedTransport = stanza
+      throw new Error('connection lost before send')
+    }
+    await expect(alice.p.repairSession(aHandle, 'bob@x', broken.senderDevice)).rejects.toThrow('ratchet write failed')
+    expect(attemptedTransport).toBeUndefined()
+    storage.put = put
+    await expect(alice.p.repairSession(aHandle, 'bob@x', broken.senderDevice)).rejects.toThrow('connection lost before send')
+    expect(await aliceStore.listSessions('bob@x', bob.deviceId)).toHaveLength(1)
+    await expect(alice.p.decrypt(aHandle, claim(alice.p, missing), {})).rejects.toMatchObject({ code: 'malformed-data' })
+    expect(await aliceStore.listSessions('bob@x', sibling.deviceId)).toEqual(siblingSessions)
+    const reply = await send(alice, 'bob@x', 'Resume the pending exchange with the next authorized send')
+    expect(textOf((await bob.p.decrypt(bHandle, claim(bob.p, reply), {})).plaintext)).toContain('Resume the pending exchange')
+    const siblingAfterSend = await aliceStore.listSessions('bob@x', sibling.deviceId)
+    const sent: unknown[] = []
+    alice.c.ctx.xmpp.sendStanza = async (stanza) => { sent.push(stanza) }
+    await alice.p.repairSession(aHandle, 'bob@x', broken.senderDevice)
+    expect(sent).toEqual([attemptedTransport])
     const stanza = sent[0] as { children: Array<{ name: string; children: Array<{ name: string }> }> }
     const encrypted = stanza.children[0]
     expect(encrypted.children.map((c) => c.name)).toEqual(['header']) // key transport: no <payload>
 
     const repaired = await bob.p.decrypt(bHandle, claim(bob.p, { protocolId: 'omemo:2', stanzaElement: encrypted as never }), {})
+    expect(await aliceStore.listSessions('bob@x', sibling.deviceId)).toEqual(siblingAfterSend)
     expect(repaired.status).toBe('control-message')
 
     // The replacement session carries content in both directions.
@@ -350,21 +378,19 @@ describe('session repair', () => {
 
 
 describe('trust follows the key that authenticated the message', () => {
-  it('does not report tofu for a message sent under a key the record no longer holds', async () => {
+  it('retains the authenticated key’s decision for archive messages after the sender rotates', async () => {
     const alice = await ready('alice@x')
     const bob = await ready('bob@x', alice.c.net)
     const handle = await bob.p.openConversation({ kind: 'direct', peer: 'alice@x' })
     const first = await send(alice, 'bob@x', 'one')
     const second = await send(alice, 'bob@x', 'two')
     expect((await bob.p.decrypt(handle, claim(bob.p, first), {})).securityContext.trust).toBe('tofu')
-    // The device is now recorded under a different identity key, trusted by blind trust.
-    const store = new PluginStorageOmemoStore(bob.c.ctx.storage)
-    await store.saveTrust('alice@x', alice.deviceId, { state: 'trusted', identityKey: new Uint8Array(32).fill(9) })
+    const next = await OmemoAccount.create(new MemoryStore(), (n) => crypto.getRandomValues(new Uint8Array(n)))
+    await publishBundle(alice.c.ctx.xmpp, alice.deviceId, await next.publishableBundleAsync())
+    expect((await bob.p.listPeerIdentities('alice@x'))[0]).toMatchObject({ trust: 'unknown', notUsedReason: 'awaiting-decision' })
     const archived = await bob.p.decryptArchive(handle, claim(bob.p, second), {})
-    expect(archived.status).toBe('ok')
-    expect(archived.securityContext.trust).toBe('untrusted')
-    // The record of the other key is left alone.
-    expect((await store.loadTrust('alice@x', alice.deviceId))!.identityKey).toEqual(new Uint8Array(32).fill(9))
+    expect(archived).toMatchObject({ status: 'ok', securityContext: { trust: 'tofu' } })
+    expect((await bob.p.listPeerIdentities('alice@x'))[0]).toMatchObject({ trust: 'unknown', notUsedReason: 'awaiting-decision' })
   })
 })
 
@@ -384,7 +410,8 @@ describe('sending only to the identity that backs the session', () => {
     await publishBundle(bob.c.ctx.xmpp, bob.deviceId, await imposter.publishableBundleAsync())
 
     await expect(send(alice, 'bob@x', 'secret')).rejects.toThrow(/no usable OMEMO devices/)
-    expect((await aliceStore.loadTrust('bob@x', bob.deviceId))!.state).toBe('untrusted')
+    expect(await aliceStore.listSessions('bob@x', bob.deviceId)).toEqual([])
+    expect((await alice.p.listPeerIdentities('bob@x'))[0]).toMatchObject({ trust: 'unknown', notUsedReason: 'awaiting-decision' })
   })
 })
 
@@ -404,6 +431,7 @@ describe('send authorization at key wrapping', () => {
     await aliceStore.saveTrust('bob@x', bob.deviceId, { state: 'undecided', identityKey: original.ik })
     await setVerified(alice.c.ctx.storage, 'bob@x', bob.deviceId, hexOf(original.ik))
 
+    await bob.c.ctx.xmpp.deletePEP(bundlesNode())
     await expect(send(alice, 'bob@x', 'secret')).rejects.toThrow(/no usable OMEMO devices/)
   })
 })

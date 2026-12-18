@@ -226,7 +226,7 @@ export async function decryptStanzaInPlace(
   manager: E2EEManager,
   senderPeer: string,
   source: InboundSource = 'live',
-  options?: { isSelfOutgoing?: boolean; archiveTimestamp?: Date; entityKind?: 'chat' | 'room'; onDecryptStart?: () => void },
+  options?: { isSelfOutgoing?: boolean; historicalDelivery?: boolean; archiveTimestamp?: Date; entityKind?: 'chat' | 'room'; onDecryptStart?: () => void },
 ): Promise<DecryptInPlaceResult> {
   // Observe the existing claim/decrypt path without calling plugins again or
   // adding another asynchronous layer around their result.
@@ -320,13 +320,15 @@ export async function decryptStanzaInPlace(
   try {
     const messageId = stanza.attrs.id
     const isSelfOutgoing = options?.isSelfOutgoing === true
+    const historicalDelivery = options?.historicalDelivery === true
     const fromArchive = source === 'archive' && options?.archiveTimestamp != null
     const fromRetry = source === 'archive' && options?.archiveTimestamp == null
     const context: InboundDecryptContext | undefined =
-      messageId || isSelfOutgoing || fromArchive || fromRetry
+      messageId || isSelfOutgoing || historicalDelivery || fromArchive || fromRetry
         ? {
             ...(messageId && { messageId }),
             ...(isSelfOutgoing && { isSelfOutgoing: true as const }),
+            ...(historicalDelivery && { historicalDelivery: true as const }),
             ...(fromArchive && {
               fromArchive: true as const,
               archiveTimestamp: options!.archiveTimestamp!,
@@ -348,7 +350,7 @@ export async function decryptStanzaInPlace(
         // placeholder + untrusted security context. Not stashed for retry.
         sessionNeedsRepair = true
         failureReason = result.securityContext?.notes?.[0] ?? 'broken session'
-        void manager.repairSession(target).catch(() => {})
+        void manager.repairSession(target, result.senderDevice, claim.plugin.descriptor.id).catch(() => {})
       } else {
         // `ok` and `unverifiable` carry plaintext; `control-message` carries
         // none (a key-transport / ratchet-advance message). When plaintext is

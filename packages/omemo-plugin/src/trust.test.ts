@@ -1,46 +1,36 @@
+// Intent: the OMEMO trust lifecycle separates a held key from an explicit refusal.
 import { describe, it, expect } from 'vitest'
-import { resolveInboundTrust, toTrustState } from './trust'
+import { allowsEncryption, resolveKeyDecision, surface } from './trust'
 
-describe('BTBV', () => {
-  it('auto-trusts (tofu) new devices before any verification', () => {
-    const r = resolveInboundTrust(false, null)
-    expect(r.store).toBe('trusted') // blind-trust before verification
-    expect(r.surfaced).toBe('tofu')
+describe('OMEMO key decisions', () => {
+  it('records blind trust for a usable key without a reason to hold it', () => {
+    expect(resolveKeyDecision(undefined, false, true)).toEqual({ decision: 'tofu', by: 'blind-trust' })
   })
-  it('distrusts a new device once the peer has a verified device', () => {
-    const r = resolveInboundTrust(true, null)
-    expect(r.store).toBe('untrusted')
-    expect(r.surfaced).toBe('untrusted')
+  it('stores a hold rather than a refusal when a decision is needed', () => {
+    expect(resolveKeyDecision(undefined, true, true)).toEqual({ decision: 'held', by: 'policy' })
   })
-  it('keeps an explicit prior decision', () => {
-    expect(resolveInboundTrust(true, 'trusted').surfaced).toBe('tofu') // note: verified elsewhere; existing trusted stays
-    expect(resolveInboundTrust(false, 'untrusted').store).toBe('untrusted')
+  it('keeps an explicit acceptance even when a new key would be held', () => {
+    expect(resolveKeyDecision({ decision: 'tofu', by: 'user' }, true, true)).toEqual({ decision: 'tofu', by: 'user' })
   })
-  it('maps store state to TrustState', () => {
-    expect(toTrustState('trusted')).toBe('tofu')
-    expect(toTrustState('untrusted')).toBe('untrusted')
-    expect(toTrustState('undecided')).toBe('unknown')
+  it('surfaces a waiting key as unknown and an explicit refusal as untrusted', () => {
+    expect(surface({ decision: 'held', by: 'policy' })).toBe('unknown')
+    expect(surface({ decision: 'untrusted', by: 'user' })).toBe('untrusted')
   })
-
-  // Additional edge cases beyond the brief.
-  it('blind-trusts a brand new device with no prior decision and no verified peer device', () => {
-    const r = resolveInboundTrust(false, null)
-    expect(r).toEqual({ store: 'trusted', surfaced: 'tofu' })
+  it('keeps a legacy acceptance without inventing who decided', () => {
+    expect(resolveKeyDecision({ decision: 'tofu', by: 'legacy' }, false, true)).toEqual({ decision: 'tofu', by: 'legacy' })
   })
-  it('distrusts a brand new device with no prior decision once peer has a verified device', () => {
-    const r = resolveInboundTrust(true, null)
-    expect(r).toEqual({ store: 'untrusted', surfaced: 'untrusted' })
+  it('allows encryption to verified and accepted keys but not to a key with no record', () => {
+    expect(allowsEncryption({ decision: 'verified', by: 'user' })).toBe(true)
+    expect(allowsEncryption({ decision: 'tofu', by: 'blind-trust' })).toBe(true)
+    expect(allowsEncryption(undefined)).toBe(false)
   })
-  it('does not downgrade an existing trusted decision even when the peer now has a verified device', () => {
-    const r = resolveInboundTrust(true, 'trusted')
-    expect(r).toEqual({ store: 'trusted', surfaced: 'tofu' })
+  it('keeps a hold when the reason for new holds no longer applies', () => {
+    expect(resolveKeyDecision({ decision: 'held', by: 'policy' }, false, true)).toEqual({ decision: 'held', by: 'policy' })
   })
-  it('does not upgrade an existing untrusted decision even when the peer has no verified device', () => {
-    const r = resolveInboundTrust(false, 'untrusted')
-    expect(r).toEqual({ store: 'untrusted', surfaced: 'untrusted' })
+  it('keeps a refusal even without a verified key', () => {
+    expect(resolveKeyDecision({ decision: 'untrusted', by: 'user' }, false, true)).toEqual({ decision: 'untrusted', by: 'user' })
   })
-  it('treats existing="undecided" as no decision and re-derives from peerHasVerifiedDevice', () => {
-    expect(resolveInboundTrust(false, 'undecided')).toEqual({ store: 'trusted', surfaced: 'tofu' })
-    expect(resolveInboundTrust(true, 'undecided')).toEqual({ store: 'untrusted', surfaced: 'untrusted' })
+  it('does not blind-trust a missing or unusable key', () => {
+    expect(resolveKeyDecision(undefined, false, false)).toBeUndefined()
   })
 })

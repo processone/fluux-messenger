@@ -384,8 +384,16 @@ describe.each(KINDS)('conversation thread: $name view', (kind) => {
   })
 
   describe('reply and edit', () => {
+    function mountWithToolbars() {
+      vi.useFakeTimers()
+      const view = kind.mount()
+      act(() => { vi.advanceTimersToNextFrame() })
+      act(() => { vi.advanceTimersToNextFrame() })
+      return view
+    }
+
     it('stages a reply from a row and cancels it', () => {
-      kind.mount()
+      mountWithToolbars()
       fireEvent.click(toolButton(rowOf('m1'), 'reply'))
       expect(composerProps().replyingTo).toMatchObject({ id: 'm1' })
       callProp('onCancelReply')
@@ -393,16 +401,14 @@ describe.each(KINDS)('conversation thread: $name view', (kind) => {
     })
 
     it('focuses the composer after a reply', () => {
-      vi.useFakeTimers()
-      kind.mount()
+      mountWithToolbars()
       fireEvent.click(toolButton(rowOf('m1'), 'reply'))
       act(() => { vi.advanceTimersByTime(10) })
       expect(h.focus).toHaveBeenCalled()
     })
 
     it('focuses the composer on every reply press in a chat, but only on a new reply target in a room', () => {
-      vi.useFakeTimers()
-      kind.mount()
+      mountWithToolbars()
       fireEvent.click(toolButton(rowOf('m1'), 'reply'))
       act(() => { vi.advanceTimersByTime(10) })
       const afterFirst = (h.focus as ReturnType<typeof vi.fn>).mock.calls.length
@@ -413,7 +419,7 @@ describe.each(KINDS)('conversation thread: $name view', (kind) => {
     })
 
     it('stages an edit from a row and cancels it', () => {
-      kind.mount()
+      mountWithToolbars()
       fireEvent.click(toolButton(rowOf('m2'), 'pencil'))
       expect(composerProps().editingMessage).toMatchObject({ id: 'm2' })
       callProp('onCancelEdit')
@@ -429,7 +435,7 @@ describe.each(KINDS)('conversation thread: $name view', (kind) => {
 
     // Issue #61 keeps Reply and Edit exclusive; navigation must still clear either staged mode.
     it.each(['reply', 'edit'] as const)('drops a staged %s and attachment when another conversation opens', mode => {
-      const { rerender } = kind.mount()
+      const { rerender } = mountWithToolbars()
       fireEvent.click(toolButton(rowOf(mode === 'reply' ? 'm1' : 'm2'), mode === 'reply' ? 'reply' : 'pencil'))
       fireEvent.drop(root(), { dataTransfer: { files: [droppedFile()], types: ['Files'] } })
       expect(!!composerProps().replyingTo).toBe(mode === 'reply')
