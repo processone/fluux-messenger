@@ -1620,48 +1620,104 @@ function reconcileRoomRetractionRow(page: StoredRoomMessage, held: StoredRoomMes
   })
 }
 
-// Only remember that a room was too large. A stale hint after a purge costs
-// the optimization, never freshness. Closing the account DB retires its hints.
-const largeRoomsByDB = new WeakMap<IDBPDatabase<MessageCacheSchema>, Set<string>>()
+// Hints only select a read strategy. A stale hint can cost performance, never
+// freshness. No message data survives the reconciliation transaction.
+type LargeRoomStrategy = 'probe' | 'exact'
+const largeRoomsByDB = new WeakMap<IDBPDatabase<MessageCacheSchema>, Map<string, LargeRoomStrategy>>()
 const MAX_LARGE_ROOM_HINTS = 128
 const MAX_ROOM_SNAPSHOT_ROWS = 200
+const MAX_ARCHIVE_RANGE = 150
+
+type RoomReadStore = IDBPObjectStore<MessageCacheSchema, [typeof ROOM_MESSAGES_STORE], typeof ROOM_MESSAGES_STORE, 'readonly'>
+
+function identityBuckets(rows: Iterable<StoredRoomMessage>) {
+  const buckets = new Map<string, StoredRoomMessage[]>()
+  for (const row of rows) {
+    for (const key of new Set(row.identityKeys)) {
+      const bucket = buckets.get(key)
+      if (bucket) bucket.push(row)
+      else buckets.set(key, [row])
+    }
+  }
+  return buckets
+}
+
+async function archiveRangeIndex(
+  store: RoomReadStore,
+  jid: string,
+  rows: StoredRoomMessage[],
+  hints: Map<string, LargeRoomStrategy>,
+): Promise<RoomIdentityIndex> {
+  const exact = store.index('identityKeys')
+  const scope = roomScope(jid)
+  const keys: string[] = []
+  for (const row of rows) {
+    if (!row.stanzaId) return exact
+    keys.push(tierKey(scope, 'stanzaId', row.stanzaId))
+  }
+  keys.sort()
+  const range = IDBKeyRange.bound(keys[0], keys[keys.length - 1])
+  // Archive IDs need not follow message time. Probe only keys before reading
+  // bodies, and never resolve identities from a truncated interval.
+  const probe = await exact.getAllKeys(range, MAX_ARCHIVE_RANGE + 1)
+  if (probe.length > MAX_ARCHIVE_RANGE) {
+    if (hints.has(jid)) hints.set(jid, 'exact')
+    return exact
+  }
+
+  // A multiEntry range can return a row under several aliases. Reproduce the
+  // primary-key order of each exact lookup, including duplicate archive IDs.
+  const byPrimary = new Map<string, StoredRoomMessage>()
+  for (const row of await exact.getAll(range, MAX_ARCHIVE_RANGE)) byPrimary.set(row.cacheKey, row)
+  const buckets = identityBuckets(byPrimary.values())
+  for (const matches of buckets.values()) {
+    if (matches.length > 1) matches.sort((a, b) => indexedDB.cmp(a.cacheKey, b.cacheKey))
+  }
+  return {
+    async getAll(key) {
+      if (range.includes(key)) return buckets.get(key) ?? []
+      // An older copy outside the range can carry an edit or retraction.
+      // Only a unique primary key already read in this transaction is reusable.
+      const ids = await exact.getAllKeys(key, 2)
+      if (!ids.length) return []
+      const known = ids.length === 1 && byPrimary.get(ids[0])
+      return known ? [known] : exact.getAll(key)
+    },
+  }
+}
 
 async function roomHistoryIdentityIndex(
   db: IDBPDatabase<MessageCacheSchema>,
-  store: IDBPObjectStore<MessageCacheSchema, [typeof ROOM_MESSAGES_STORE], typeof ROOM_MESSAGES_STORE, 'readonly'>,
+  store: RoomReadStore,
   rows: StoredRoomMessage[],
 ): Promise<RoomIdentityIndex> {
   const exact = store.index('identityKeys')
   if (rows.length < 32 || rows.length > MAX_ROOM_SNAPSHOT_ROWS / 2) return exact
   const jid = rows[0].roomJid
+  if (rows.some(row => row.roomJid !== jid)) return exact
   const large = largeRoomsByDB.get(db)
-  if (large?.has(jid) || rows.some(row => row.roomJid !== jid)) return exact
+  if (large?.has(jid)) {
+    if (large.get(jid) === 'probe' && rows.length === MAM_CACHE_LOAD_LIMIT) {
+      return archiveRangeIndex(store, jid, rows, large)
+    }
+    return exact
+  }
 
-  // Probe keys only. Never count an unbounded archive or deserialize a large
-  // room to discover its size. Both reads share the same transaction snapshot.
   const room = store.index('roomJid')
   const keys = await room.getAllKeys(jid, MAX_ROOM_SNAPSHOT_ROWS + 1)
   if (keys.length > MAX_ROOM_SNAPSHOT_ROWS) {
-    const hints = large ?? new Set<string>()
-    if (hints.size >= MAX_LARGE_ROOM_HINTS) hints.delete(hints.values().next().value!)
-    hints.add(jid)
+    const hints = largeRoomsByDB.get(db) ?? new Map<string, LargeRoomStrategy>()
+    if (hints.has(jid)) return exact
+    if (hints.size >= MAX_LARGE_ROOM_HINTS) hints.delete(hints.keys().next().value!)
+    hints.set(jid, 'probe')
     largeRoomsByDB.set(db, hints)
     return exact
   }
   const limit = rows.length * 2
   if (keys.length > limit) return exact
 
-  // Both indexes order equal keys by primary key. Recreate the multiEntry
-  // buckets in that order, including absorbed aliases, and let the existing
-  // resolver apply identity tiers, author checks and occupant ambiguity.
-  const buckets = new Map<string, StoredRoomMessage[]>()
-  for (const cached of await room.getAll(jid, limit)) {
-    for (const key of new Set(cached.identityKeys)) {
-      const bucket = buckets.get(key)
-      if (bucket) bucket.push(cached)
-      else buckets.set(key, [cached])
-    }
-  }
+  // Both indexes order equal keys by primary key.
+  const buckets = identityBuckets(await room.getAll(jid, limit))
   return { getAll: async key => buckets.get(key) ?? [] }
 }
 
@@ -1676,13 +1732,23 @@ async function roomReconcileHistoryMessages(
   if (rows.length && isIndexedDBAvailable()) {
     try {
       const db = await getDB(scopeJid)
-      const tx = db.transaction(ROOM_MESSAGES_STORE)
-      void tx.done.catch(() => {})
-      const index = await roomHistoryIdentityIndex(db, tx.store, rows)
-      await reconcileHistoryCacheRows(rows, row => findRoomRowsByIdentity(index, row),
-        (row, cached) => roomStanzaIdsMergeable(row, cached) && !archiveIdentityConflict(backfillRoomStanzaId(row, cached), backfillRoomStanzaId(cached, row)) && roomMessageAuthor(cached, { actorJid: row.from, actorOccupantId: row.occupantId }),
-        reconcile)
-      await tx.done
+      const read = async (adaptive: boolean) => {
+        const tx = db.transaction(ROOM_MESSAGES_STORE)
+        void tx.done.catch(() => {})
+        const index = adaptive ? await roomHistoryIdentityIndex(db, tx.store, rows) : tx.store.index('identityKeys')
+        await reconcileHistoryCacheRows(rows, row => findRoomRowsByIdentity(index, row),
+          (row, cached) => roomStanzaIdsMergeable(row, cached) && !archiveIdentityConflict(backfillRoomStanzaId(row, cached), backfillRoomStanzaId(cached, row)) && roomMessageAuthor(cached, { actorJid: row.from, actorOccupantId: row.occupantId }),
+          reconcile)
+        await tx.done
+      }
+      try {
+        await read(true)
+      } catch {
+        // A later batch can abort after earlier batches have merged. Retry once
+        // from the original page in a fresh transaction, using only exact reads.
+        rows = messages.map(serializeRoomMessage)
+        await read(false)
+      }
     } catch {
       rows = messages.map(serializeRoomMessage)
     }
