@@ -463,9 +463,6 @@ export class OmemoAccount {
     }
     // An ordinary (not key-exchange) message carries a ratchet header, not the sender's identity key.
     // Try retained sessions before treating a plausible old counter as a replay.
-    if (!duplicate && sessions.some(({ meta }) => meta.pendingRepair)) {
-      throw new OmemoError('session-broken', `repair exchange not confirmed for ${senderJid}/${sid}`)
-    }
     throw duplicate ?? failure ?? new OmemoError('malformed', 'no matching OMEMO ratchet')
   }
 

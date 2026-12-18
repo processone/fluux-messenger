@@ -199,10 +199,10 @@ export class OmemoPlugin implements E2EEPlugin {
 
   private async readCurrent(owner: string): Promise<CurrentDevices> {
     const watch = this.watch(owner)
-    const revision = watch.revision
+    let revision = watch.revision
     const checkCurrent = () => {
       if (this.watched.get(owner) !== watch || watch.revision !== revision) {
-        throw new E2EEPluginError('transient', 'omemo-device-list-changed', 'OMEMO: device list changed while reading it')
+        throw new E2EEPluginError('transient', 'omemo-device-list-changed', 'OMEMO: device list or trust changed before handoff')
       }
     }
     let ids: number[]
@@ -214,6 +214,7 @@ export class OmemoPlugin implements E2EEPlugin {
     const at = Date.now()
     await this.trust.update(owner, (state) => {
       checkCurrent()
+      if (state.ids.length !== ids.length || state.ids.some((id, i) => ids[i] !== id)) revision = ++watch.revision
       applyDeviceList(state, ids, at)
     })
     const lookup = bundleSource(this.ctx.xmpp, owner)
@@ -239,7 +240,15 @@ export class OmemoPlugin implements E2EEPlugin {
     }))
     const state = await this.trust.update(owner, (snapshot) => {
       checkCurrent()
-      for (const key of keys) if (key) observeKey(snapshot, key.id, key.fp, 'bundle')
+      let changed = false
+      for (const key of keys) {
+        if (!key) continue
+        const { fingerprint, needsBundle } = snapshot.devices[key.id] ?? {}
+        observeKey(snapshot, key.id, key.fp, 'bundle')
+        const device = snapshot.devices[key.id]
+        if (device.fingerprint !== fingerprint || device.needsBundle !== needsBundle) changed = true
+      }
+      if (changed) revision = ++watch.revision
     })
     checkCurrent()
     return { state, lookup, ready, invalid, ownDevice, checkCurrent }
@@ -588,7 +597,7 @@ export class OmemoPlugin implements E2EEPlugin {
 
     // Import older decisions before a first incoming exchange can update the old session binding.
     this.watch(senderJid)
-    await this.trust.read(senderJid)
+    await this.trust.finishMigration(senderJid)
     let content: Uint8Array
     let senderIdentityKey: Uint8Array
     try {

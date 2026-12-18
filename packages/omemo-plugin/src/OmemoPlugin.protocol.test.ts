@@ -353,7 +353,11 @@ describe('session repair', () => {
     storage.put = put
     await expect(alice.p.repairSession(aHandle, 'bob@x', broken.senderDevice)).rejects.toThrow('connection lost before send')
     expect(await aliceStore.listSessions('bob@x', bob.deviceId)).toHaveLength(1)
-    expect((await alice.p.decrypt(aHandle, claim(alice.p, missing), {})).status).toBe('broken-session')
+    await expect(alice.p.decrypt(aHandle, claim(alice.p, missing), {})).rejects.toMatchObject({ code: 'malformed-data' })
+    expect(await aliceStore.listSessions('bob@x', sibling.deviceId)).toEqual(siblingSessions)
+    const reply = await send(alice, 'bob@x', 'Resume the pending exchange with the next authorized send')
+    expect(textOf((await bob.p.decrypt(bHandle, claim(bob.p, reply), {})).plaintext)).toContain('Resume the pending exchange')
+    const siblingAfterSend = await aliceStore.listSessions('bob@x', sibling.deviceId)
     const sent: unknown[] = []
     alice.c.ctx.xmpp.sendStanza = async (stanza) => { sent.push(stanza) }
     await alice.p.repairSession(aHandle, 'bob@x', broken.senderDevice)
@@ -363,7 +367,7 @@ describe('session repair', () => {
     expect(encrypted.children.map((c) => c.name)).toEqual(['header']) // key transport: no <payload>
 
     const repaired = await bob.p.decrypt(bHandle, claim(bob.p, { protocolId: 'omemo:2', stanzaElement: encrypted as never }), {})
-    expect(await aliceStore.listSessions('bob@x', sibling.deviceId)).toEqual(siblingSessions)
+    expect(await aliceStore.listSessions('bob@x', sibling.deviceId)).toEqual(siblingAfterSend)
     expect(repaired.status).toBe('control-message')
 
     // The replacement session carries content in both directions.

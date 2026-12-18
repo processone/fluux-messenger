@@ -285,7 +285,7 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     expect(recipients(await send(alice, 'The never-used sibling must still wait'))).toEqual([{ jid: bobJid, rid: laptop }])
   })
 
-  it('rejects a send when a refusal saves between the two final trust reads', async () => {
+  it.each(['refusal', 'omission', 'replacement'] as const)('rejects a send on a concurrent %s between the two final trust reads', async (change) => {
     const alice = await ready(aliceJid)
     const bob = referencePublisher(alice.net)
     await bob.bundle(laptop)
@@ -310,10 +310,24 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
       restoreGet = () => reading.mockRestore()
       return wrapped
     })
-    const outbound = send(alice, 'A saved refusal must win before handoff')
+    const outbound = send(alice, 'An authoritative trust change must win before handoff')
     try {
       await Promise.race([readingOwn, outbound.then(() => { throw new Error('send completed before the final own-list trust read') })])
-      await alice.plugin.setIdentityTrust(bobJid, row.id, 'untrusted')
+      if (change === 'refusal') {
+        await alice.plugin.setIdentityTrust(bobJid, row.id, 'untrusted')
+      } else {
+        const query = alice.ctx.xmpp.queryPEP
+        alice.ctx.xmpp.queryPEP = (owner, node, count, options) => {
+          if (owner === bobJid && change === 'omission' && node === NS_DEVICES) return Promise.resolve([])
+          if (owner === bobJid && change === 'replacement' && node === NS_BUNDLES) {
+            return Promise.resolve([{ id: String(laptop), payload: elementToData(parseXml(fixture.bundles[phone])) }])
+          }
+          return query(owner, node, count, options)
+        }
+        const [updated] = await alice.plugin.listPeerIdentities(bobJid)
+        if (change === 'omission') expect(updated.inactiveSince).toEqual(expect.any(Number))
+        else expect(updated).toMatchObject({ fingerprint: fixture.fingerprints[phone], notUsedReason: 'awaiting-decision' })
+      }
       resume()
       await expect(outbound).rejects.toMatchObject({ code: 'omemo-device-list-changed' })
     } finally {

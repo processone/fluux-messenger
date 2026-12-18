@@ -47,7 +47,7 @@ import { buildEncrypted } from '../../../../packages/omemo-plugin/src/encryptedE
 import { buildEnvelope } from '../../../../packages/omemo-plugin/src/sce'
 import { fetchBundle, publishBundle } from '../../../../packages/omemo-plugin/src/pep'
 import { PluginStorageOmemoStore } from '../../../../packages/omemo-plugin/src/store'
-import { NS_DEVICES } from '../../../../packages/omemo-plugin/src/namespaces'
+import { NS_BUNDLES, NS_DEVICES } from '../../../../packages/omemo-plugin/src/namespaces'
 import {
   createMockPluginContext,
   newMockNetwork,
@@ -391,6 +391,21 @@ describe('stored messages awaiting trust', () => {
       new PluginStorageOmemoStore(createPluginStorage(storage, `e2ee/${protocolId}`))
     return { net, bob, sender, device, protocolId, store: storeFor(bob.storage) }
   }
+
+  it('does not make the first delayed message an outbound key through migration', async () => {
+    const net = newMockNetwork()
+    const sender = await ready(aliceJid, net, [new OmemoPlugin()])
+    const bob = await ready(bobJid, net, [new OmemoPlugin()])
+    const text = 'First contact arrived as delayed ciphertext'
+    const msg = await send(sender.host, toBob, text)
+    await createMockPluginContext(aliceJid, net).ctx.xmpp.deletePEP(NS_BUNDLES)
+    const received = await deliver(bob.host, msg, 'first-delayed', 'delay')
+    expect(received.body).toBe(text)
+    expect(received.securityContext?.authenticatedDevice?.fingerprint).toBe(await sender.host.getOwnFingerprint('omemo:2'))
+    expect(await identity(bob.host, 'omemo:2', aliceJid)).toMatchObject({ fingerprint: '', usedForEncryption: false })
+    await expect(bob.host.encryptOutbound(toAlice, body('Do not reply to a historical binding')))
+      .rejects.toMatchObject({ code: 'omemo-no-reachable-devices' })
+  })
 
   it.each(['delay', 'replay'] as const)('decrypts a first-seen historical key without retiring the current key (%s)', async (mode) => {
     const { net, bob, sender, device, protocolId } = await omemoPeers()

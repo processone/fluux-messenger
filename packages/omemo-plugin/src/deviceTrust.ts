@@ -168,7 +168,12 @@ export class DeviceTrustStore {
     return this.update(owner, () => undefined)
   }
 
-  update(owner: string, change: (state: OwnerTrust) => void): Promise<OwnerTrust> {
+  async finishMigration(owner: string): Promise<void> {
+    // Ratchet operations still write legacy trust rows; they must never be treated as pre-migration history.
+    await this.update(owner, () => undefined, true)
+  }
+
+  update(owner: string, change: (state: OwnerTrust) => void, persistEmpty = false): Promise<OwnerTrust> {
     const key = `device-trust/2/${owner}`
     const run = (this.tails.get(owner) ?? Promise.resolve()).catch(() => undefined).then(async () => {
       const bytes = await this.storage.get(key)
@@ -176,7 +181,7 @@ export class DeviceTrustStore {
       const before = bytes ? JSON.stringify(state) : undefined
       change(state)
       const after = JSON.stringify(state)
-      if (before !== after && (bytes || Object.keys(state.devices).length > 0)) {
+      if (before !== after && (bytes || persistEmpty || Object.keys(state.devices).length > 0)) {
         await this.storage.put(key, new TextEncoder().encode(after))
       }
       return state
