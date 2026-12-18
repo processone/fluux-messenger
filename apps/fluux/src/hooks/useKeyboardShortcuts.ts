@@ -6,6 +6,7 @@ import { chatStore, pinnedStore, roomStore } from '@fluux/sdk'
 import { useSettingsStore } from '../stores/settingsStore'
 import { isAdvancedMode } from '@/stores/advancedModeStore'
 import { messageSidebarOrder, roomSidebarEntries, roomSidebarOrder } from '@/utils/sidebarPinOrder'
+import type { SidebarView } from '@/components/sidebar-components/types'
 
 export interface ShortcutDefinition {
   key: string
@@ -28,8 +29,6 @@ const PIN_SHORTCUTS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((key) =>
   modifiers: ['meta'],
 } satisfies Pick<ShortcutDefinition, 'key' | 'modifiers'>))
 
-type SidebarView = 'messages' | 'rooms' | 'contacts' | 'admin' | 'settings' | 'search' | 'saved'
-
 interface UseKeyboardShortcutsOptions {
   onToggleShortcutHelp: () => void
   onToggleConsole: () => void
@@ -45,8 +44,7 @@ interface UseKeyboardShortcutsOptions {
   onCloseConversation?: () => void
   sidebarView: SidebarView
   onSidebarViewChange: (view: SidebarView) => void
-  navigateToMessages: (jid?: string) => void
-  navigateToRooms: (jid?: string) => void
+  onOpenConversation: (view: 'messages' | 'rooms', jid: string) => void
   /** Toggle find-on-page in the active conversation/room view */
   onFindOnPage?: () => void
   /** Navigate to next find-on-page match */
@@ -155,8 +153,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): Shor
     onCloseConversation,
     sidebarView,
     onSidebarViewChange,
-    navigateToMessages,
-    navigateToRooms,
+    onOpenConversation,
     onFindOnPage,
     onFindNext,
     onFindPrev,
@@ -180,15 +177,6 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): Shor
     }
     : null
 
-  // NOTE: Use the vanilla stores instead of useChat()/useRoom() hooks.
-  // Those hooks subscribe to conversations/rooms which change during MAM loading,
-  // causing unnecessary re-renders. getState() reads create no subscriptions.
-  // activateConversation/activateRoom hydrate the message cache before setting
-  // active, so the switched-to view never renders empty.
-  const setActiveConversation = (id: string | null) =>
-    chatStore.getState().activateConversation(id)
-  const setActiveRoom = (roomJid: string | null) =>
-    roomStore.getState().activateRoom(roomJid)
   const selectedDirectChatId = (chats: ReturnType<typeof chatStore.getState>) =>
     chats.activationPending ? chats.activationTarget : chats.activeConversationId
 
@@ -214,9 +202,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): Shor
       c.unreadCount > 0 && c.id !== selectedConversationId
     )
     if (unreadConv) {
-      void setActiveRoom(null)
-      void setActiveConversation(unreadConv.id)
-      navigateToMessages(unreadConv.id)
+      onOpenConversation('messages', unreadConv.id)
       return
     }
 
@@ -235,9 +221,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): Shor
       .sort((a, b) => b.timestamp - a.timestamp) // Most recent first
 
     if (unreadRooms.length > 0) {
-      void setActiveConversation(null)
-      void setActiveRoom(unreadRooms[0].room.jid)
-      navigateToRooms(unreadRooms[0].room.jid)
+      onOpenConversation('rooms', unreadRooms[0].room.jid)
     }
   }
 
@@ -254,14 +238,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): Shor
     const selectedId = isMessages ? selectedDirectChatId(chats) : rooms.activeRoomJid
     const index = selectedId === null ? -1 : ids.indexOf(selectedId)
     const id = ids[index + step]
-    if (!id) return
-    if (isMessages) {
-      void setActiveRoom(null)
-      void setActiveConversation(id)
-    } else {
-      void setActiveConversation(null)
-      void setActiveRoom(id)
-    }
+    if (id) onOpenConversation(sidebarView, id)
   }
 
   // Handle escape key with hierarchy (closes innermost context first)

@@ -13,8 +13,7 @@ const options = {
   onOpenPresenceMenu: nothing,
   sidebarView: 'messages' as const,
   onSidebarViewChange: nothing,
-  navigateToMessages: nothing,
-  navigateToRooms: nothing,
+  onOpenConversation: nothing,
 }
 
 function press(modifiers: KeyboardEventInit) {
