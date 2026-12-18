@@ -215,3 +215,31 @@ Not yet for messages. Fluux's encryption engine is built as a plugin layer so OM
 | [XEP-0066](https://xmpp.org/extensions/xep-0066.html) Out of Band Data       | Carries the file URL in encrypted messages              |
 | [XEP-0446](https://xmpp.org/extensions/xep-0446.html) File Metadata          | Original filename, size, mimetype, encrypted with body  |
 | [RFC 9580](https://www.rfc-editor.org/rfc/rfc9580) OpenPGP                   | The underlying cryptography (via Sequoia-PGP)           |
+
+## OMEMO device trust
+
+OMEMO is in development and is not enabled in the app yet. The OMEMO plugin
+keeps trust separately for each account owner and key fingerprint, including
+for your own other devices. Before you verify a contact, it can accept a new
+key by blind trust. After verification, new keys wait for your decision. A
+known device that changes keys waits too, even if you have never verified it.
+The old key keeps its decision. A key already waiting stays held when the last
+verified device leaves.
+
+**Don't trust** explicitly refuses a fingerprint. Renumbering the device does
+not lift that refusal. If the same key returns, it has the same decision.
+**Inactive** means a successful read or notification of the owner's device list
+no longer includes that device. The plugin keeps the departure time and shows
+its fingerprint and decision; it does not send anything to the device. A list
+error or a missing key bundle does not mark a device inactive. If a contact
+with stored trust has no eligible device, the plugin blocks an automatic
+plaintext fallback, including when it cannot read the device list.
+
+The plugin does not age out trust decisions, held keys or sessions. It drops
+only the listing for the oldest undecided inactive devices beyond five per
+contact, keeping their IDs and fingerprints. The library consumes one-time
+prekeys after authenticated use and keeps at most 1,000 skipped message keys
+per session, oldest removed first. Repair can replace a broken session without
+changing trust. A retained session can still decrypt a late archive message
+after a device leaves. Erasing all OMEMO data requires confirmed account erasure;
+removing a device from a list does not erase its keys or recall a message.

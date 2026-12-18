@@ -1,0 +1,184 @@
+import type { PeerIdentity, PluginStorage } from '@fluux/sdk'
+import { fingerprint } from '@fluux/omemo'
+import { PluginStorageOmemoStore } from './store'
+import { loadVerified } from './verifiedDevices'
+import { allowsEncryption, resolveKeyDecision, surface, type KeyDecision } from './trust'
+
+export const canonicalOwner = (jid: string): string => jid.split('/')[0].toLowerCase()
+export const keyFingerprint = (ik: Uint8Array): string => [...fingerprint(ik)].map((b) => b.toString(16).padStart(2, '0')).join('')
+
+interface Device {
+  fingerprint?: string
+  firstFingerprint?: string
+  previousFingerprints?: string[]
+  inactiveSince?: number
+  inactiveOrder?: number
+  compacted?: true
+  needsBundle?: true
+  holdFirstKey?: true
+}
+
+export interface OwnerTrust {
+  ids: number[]
+  departureSequence?: number
+  devices: Record<string, Device>
+  keys: Record<string, KeyDecision>
+}
+
+export interface OmemoPeerIdentity extends PeerIdentity {
+  /** Wire device ID. The inherited id is an opaque trust-decision handle. */
+  deviceId: number
+  /** Milliseconds since epoch, present only after an authoritative list omitted the device. */
+  inactiveSince?: number
+  /** Older stores did not distinguish an explicit acceptance from blind trust. */
+  decisionSource?: KeyDecision['by']
+  isThisDevice?: true
+}
+
+export function canSend(state: OwnerTrust, id: number, fp: string): boolean {
+  const device = state.devices[id]
+  return state.ids.includes(id) && !!device && !device.needsBundle && device.fingerprint === fp && allowsEncryption(state.keys[fp])
+}
+
+export function canRepairRotatedSession(state: OwnerTrust, id: number, current: string, previous: string): boolean {
+  return canSend(state, id, current) && !!state.devices[id]?.previousFingerprints?.includes(previous)
+}
+
+export function observeKey(state: OwnerTrust, id: number, fp: string, usable: boolean, fromBundle: boolean): void {
+  const device = state.devices[id] ??= {}
+  const changed = device.fingerprint !== undefined && device.fingerprint !== fp
+  if ((fromBundle && usable) || !device.fingerprint) {
+    device.firstFingerprint ??= fp
+    if (device.fingerprint && changed) {
+      device.previousFingerprints = [...new Set([...(device.previousFingerprints ?? []), device.fingerprint])]
+    }
+    device.fingerprint = fp
+  }
+  if (fromBundle && usable) delete device.needsBundle
+  if (fromBundle && changed && !usable) return
+  const existing = state.keys[fp]
+  const mustWait = !existing && (device.holdFirstKey || changed || Object.values(state.keys).some((r) => r.decision === 'verified'))
+  const record = resolveKeyDecision(existing, mustWait, usable)
+  if (record) state.keys[fp] = record
+  if (usable && device.fingerprint === fp) delete device.holdFirstKey
+}
+
+export function applyDeviceList(state: OwnerTrust, ids: number[], now: number): void {
+  const listed = new Set(ids)
+  const verified = Object.values(state.keys).some((r) => r.decision === 'verified')
+  for (const id of ids) {
+    const device = state.devices[id] ??= {}
+    if (!device.fingerprint && verified) device.holdFirstKey = true
+    if (device.inactiveSince !== undefined) device.needsBundle = true
+    delete device.inactiveSince
+    delete device.inactiveOrder
+    delete device.compacted
+  }
+  for (const [id, device] of Object.entries(state.devices)) {
+    if (!listed.has(Number(id)) && device.inactiveSince === undefined) {
+      device.inactiveSince = now
+      device.inactiveOrder = state.departureSequence = (state.departureSequence ?? 0) + 1
+    }
+  }
+  state.ids = ids
+  const undecided = Object.values(state.devices)
+    .filter((d) => d.inactiveSince !== undefined && !d.compacted && !d.holdFirstKey && (!d.fingerprint || !state.keys[d.fingerprint]))
+    .sort((a, b) => (a.inactiveOrder ?? 0) - (b.inactiveOrder ?? 0))
+  for (const device of undecided.slice(0, Math.max(0, undecided.length - 5))) device.compacted = true
+}
+
+function identityId(id: number, device: Device): string {
+  // Old numeric handles stay bound to the first key, even if an open dialog outlives a rotation.
+  return device.fingerprint === device.firstFingerprint ? String(id) : `${id}:${device.fingerprint}`
+}
+
+export function decisionFingerprint(state: OwnerTrust, handle: string): string | undefined {
+  if (!/^\d+(?::[a-f0-9]{64})?$/.test(handle)) return undefined
+  const [id, fp] = handle.split(':')
+  const device = state.devices[id]
+  if (!device) return undefined
+  if (!fp) return device.firstFingerprint
+  return fp === device.fingerprint || device.previousFingerprints?.includes(fp) ? fp : undefined
+}
+
+export function identities(state: OwnerTrust, cap: number): OmemoPeerIdentity[] {
+  const listed = new Set(state.ids)
+  const others = Object.keys(state.devices).map(Number).filter((id) => !listed.has(id))
+  return [...state.ids, ...others].flatMap((deviceId, index) => {
+    const d = state.devices[deviceId]
+    const fp = d.fingerprint ?? ''
+    const record = state.keys[fp]
+    if (d.compacted && !record) return []
+    const trust = surface(record)
+    const notUsedReason = d.inactiveSince !== undefined || !listed.has(deviceId) ? 'no-key'
+      : record?.decision === 'held' ? 'awaiting-decision'
+      : trust === 'untrusted' ? 'distrusted'
+      : !fp || d.needsBundle ? 'no-key'
+      : index >= cap ? 'over-limit' : undefined
+    return [{
+      id: identityId(deviceId, d), deviceId, fingerprint: fp, trust,
+      ...(d.inactiveSince === undefined ? {} : { inactiveSince: d.inactiveSince }),
+      ...(record ? { decisionSource: record.by } : {}),
+      usedForEncryption: !notUsedReason,
+      ...(notUsedReason ? { notUsedReason } : {}),
+      allowedDecisions: fp ? (['verified', 'tofu', 'untrusted'] as const).filter((v) => v !== trust) : [],
+    }]
+  })
+}
+
+/** Serializes list transitions, migrations and decisions for one owner without holding a lock during PEP reads. */
+export class DeviceTrustStore {
+  private readonly tails = new Map<string, Promise<unknown>>()
+
+  constructor(private readonly storage: PluginStorage) {}
+
+  async flush(): Promise<void> {
+    await Promise.allSettled(this.tails.values())
+  }
+
+  async read(owner: string): Promise<OwnerTrust> {
+    return this.update(owner, () => undefined)
+  }
+
+  update(owner: string, change: (state: OwnerTrust) => void): Promise<OwnerTrust> {
+    const key = `device-trust/2/${owner}`
+    const run = (this.tails.get(owner) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+      const bytes = await this.storage.get(key)
+      const state = bytes ? JSON.parse(new TextDecoder().decode(bytes)) as OwnerTrust : await this.migrate(owner)
+      const before = bytes ? JSON.stringify(state) : undefined
+      change(state)
+      const after = JSON.stringify(state)
+      if (before !== after && (bytes || Object.keys(state.devices).length > 0)) {
+        await this.storage.put(key, new TextEncoder().encode(after))
+      }
+      return state
+    })
+    this.tails.set(owner, run)
+    const release = () => { if (this.tails.get(owner) === run) this.tails.delete(owner) }
+    void run.then(release, release)
+    return run
+  }
+
+  private async migrate(owner: string): Promise<OwnerTrust> {
+    const state: OwnerTrust = { ids: [], devices: {}, keys: {} }
+    const store = new PluginStorageOmemoStore(this.storage)
+    const prefix = `trust/${owner}/`
+    for (const key of await this.storage.list(prefix)) {
+      const id = key.slice(prefix.length)
+      if (!/^\d+$/.test(id)) continue
+      const record = await store.loadTrust(owner, Number(id))
+      if (!record?.identityKey.length) continue
+      const fp = keyFingerprint(record.identityKey)
+      state.devices[id] = { firstFingerprint: fp, fingerprint: fp }
+      if (record.state === 'untrusted') state.keys[fp] = { decision: 'untrusted', by: 'legacy' }
+      else if (record.state === 'trusted' && !state.keys[fp]) state.keys[fp] = { decision: 'tofu', by: 'legacy' }
+    }
+    for (const [id, fp] of Object.entries(await loadVerified(this.storage, owner))) {
+      if (!/^\d+$/.test(id) || !/^[a-f0-9]{64}$/.test(fp)) continue
+      state.devices[id] ??= { firstFingerprint: fp, fingerprint: fp }
+      // Conflicting old devices shared a fingerprint but not a decision. A refusal must not become an approval.
+      if (state.keys[fp]?.decision !== 'untrusted') state.keys[fp] = { decision: 'verified', by: 'user' }
+    }
+    return state
+  }
+}

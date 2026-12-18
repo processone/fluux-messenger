@@ -1,12 +1,11 @@
 import type { PluginStorage } from '@fluux/sdk'
 
-// Plugin-owned "verified" marker store. `@fluux/omemo`'s TrustRecord.state is
+// Legacy "verified" markers, read once per owner by the per-fingerprint migration.
+// The old `@fluux/omemo` TrustRecord.state is
 // only undecided|trusted|untrusted, so the out-of-band-VERIFIED decision lives
 // here, in the adapter layer, keyed by (peer, deviceId, fingerprintHex). A
-// verified marker is bound to the exact fingerprint: when a device's identity
-// key (hence fingerprint) changes, the stored hex no longer matches and the
-// device reverts to unverified — the same key-binding property OpenPGP's
-// per-key trust records provide.
+// verified marker covered its exact fingerprint. Migration preserves the
+// verification on that key without applying it to a replacement.
 
 const enc = new TextEncoder()
 const dec = new TextDecoder()

@@ -21,7 +21,7 @@ import { xml } from '@xmpp/client'
 import type { Element } from '@xmpp/client'
 import { BaseModule } from './BaseModule'
 import { getBareJid } from '../jid'
-import { NS_PUBSUB, NS_AVATAR_METADATA, NS_NICK, NS_OPENPGP_PUBLIC_KEYS, NS_BOOKMARKS, NS_MDS, NS_CONVERSATIONS, NS_SAVED_MESSAGES, NS_PINNED_CONVERSATIONS } from '../namespaces'
+import { NS_DELAY, NS_PUBSUB, NS_AVATAR_METADATA, NS_NICK, NS_OPENPGP_PUBLIC_KEYS, NS_BOOKMARKS, NS_MDS, NS_CONVERSATIONS, NS_SAVED_MESSAGES, NS_PINNED_CONVERSATIONS } from '../namespaces'
 import { isExplicitlyEmptyAvatarMetadata, ownAvatarKeyForSender } from './avatarMetadata'
 import { parseMdsItems } from './Mds'
 import { parseConversationsItem } from './ConversationSync'
@@ -71,7 +71,7 @@ export class PubSub extends BaseModule {
       if (pubsubEvent) {
         const from = stanza.attrs.from
         if (from) {
-          this.handlePubSubEvent(from, pubsubEvent)
+          this.handlePubSubEvent(from, pubsubEvent, !!stanza.getChild('delay', NS_DELAY))
         }
         return true
       }
@@ -89,7 +89,7 @@ export class PubSub extends BaseModule {
    * @param from - The JID the event is from
    * @param event - The PubSub event element
    */
-  handlePubSubEvent(from: string, event: Element): void {
+  handlePubSubEvent(from: string, event: Element, delayed = false): void {
     const bareFrom = getBareJid(from)
 
     // XEP-0060 §12.4 sibling-level notifications: `<purge>` wipes every
@@ -171,7 +171,7 @@ export class PubSub extends BaseModule {
     // Fired after native handlers so subscribers see the same stream even
     // when a node is also natively handled.
     if (node) {
-      this.dispatchToSubscribers(bareFrom, node, items)
+      this.dispatchToSubscribers(bareFrom, node, items, delayed)
     }
   }
 
@@ -432,14 +432,14 @@ export class PubSub extends BaseModule {
     if (pins) this.deps.emitSDK('pinned:synced', { pins })
   }
 
-  private dispatchToSubscribers(bareFrom: string, node: string, items: Element): void {
+  private dispatchToSubscribers(bareFrom: string, node: string, items: Element, delayed: boolean): void {
     const subs = this.subscriptions.get(subscriptionKey(bareFrom, node))
     if (!subs || subs.size === 0) return
     const parsed = parseItems(items)
     for (const item of parsed) {
       for (const cb of subs) {
         try {
-          cb(item)
+          cb(delayed ? { ...item, delayed: true } : item)
         } catch {
           // Subscriber callbacks are firewalled from each other and from the
           // stanza loop. Swallowing is intentional — logging via deps.emit

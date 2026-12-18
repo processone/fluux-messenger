@@ -216,12 +216,17 @@ export class OmemoAccount {
    * Establishes an initiator session for (peer, rid) from the peer's bundle, using one
    * randomly chosen published one-time prekey. An existing session is kept (returns
    * `false`) unless `replace` is set, because a second X3DH over a live ratchet would
-   * desynchronise the peer; repair passes `replace: true`.
+   * desynchronise the peer; repair passes `replace: true`. Rotation repair can
+   * replace only a session whose peer key still matches `replaceIfPeerKey`.
    */
-  processBundle(peer: string, rid: number, bundle: Bundle, opts?: { replace?: boolean }): Promise<boolean> {
+  processBundle(peer: string, rid: number, bundle: Bundle, opts?: { replace?: boolean; replaceIfPeerKey?: Uint8Array }): Promise<boolean> {
     return this.serialize(async () => {
       assertUsableBundle(bundle)
-      if (!opts?.replace && (await this.store.loadSession(peer, rid))) return false
+      const existing = await this.store.loadSession(peer, rid)
+      if (opts?.replaceIfPeerKey) {
+        // A concurrent receive or repair may already have established a new session.
+        if (!existing || !bytesEqual(this.peerKeyFromAd(Uint8Array.from(unpackSession(existing).meta.ad)), opts.replaceIfPeerKey)) return false
+      } else if (existing && !opts?.replace) return false
       const pick = this.rng(4)
       const index = (((pick[0] << 24) | (pick[1] << 16) | (pick[2] << 8) | pick[3]) >>> 0) % bundle.preKeys.length
       const otk = bundle.preKeys[index]

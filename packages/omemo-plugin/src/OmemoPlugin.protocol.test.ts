@@ -280,15 +280,14 @@ describe('inbound message from a device waiting for a decision', () => {
     const bob = await ready('bob@x', alice.c.net)
     const handle = await bob.p.openConversation({ kind: 'direct', peer: 'alice@x' })
     // Bob verified another device of Alice, so her new device must wait for a decision.
-    await setVerified(bob.c.ctx.storage, 'alice@x', 111, 'abcd')
+    const sibling = await ready('alice@x', alice.c.net)
+    await bob.p.setIdentityTrust('alice@x', String(sibling.deviceId), 'verified')
 
     const res = await bob.p.decrypt(handle, claim(bob.p, await send(alice, 'bob@x', 'hello')), {})
     expect(res.securityContext.trust).toBe('untrusted')
 
-    const stored = await new PluginStorageOmemoStore(bob.c.ctx.storage).loadTrust('alice@x', alice.deviceId)
-    expect(stored?.state).toBe('undecided')
     const device = (await bob.p.listPeerIdentities('alice@x')).find((i) => i.id === String(alice.deviceId))
-    expect(device).toMatchObject({ trust: 'unknown', usedForEncryption: false, notUsedReason: 'awaiting-decision' })
+    expect(device).toMatchObject({ trust: 'unknown', decisionSource: 'policy', usedForEncryption: false, notUsedReason: 'awaiting-decision' })
 
     // Only the user's choice changes it.
     await bob.p.setIdentityTrust('alice@x', String(alice.deviceId), 'tofu')
@@ -350,21 +349,19 @@ describe('session repair', () => {
 
 
 describe('trust follows the key that authenticated the message', () => {
-  it('does not report tofu for a message sent under a key the record no longer holds', async () => {
+  it('retains the authenticated key’s decision for archive messages after the sender rotates', async () => {
     const alice = await ready('alice@x')
     const bob = await ready('bob@x', alice.c.net)
     const handle = await bob.p.openConversation({ kind: 'direct', peer: 'alice@x' })
     const first = await send(alice, 'bob@x', 'one')
     const second = await send(alice, 'bob@x', 'two')
     expect((await bob.p.decrypt(handle, claim(bob.p, first), {})).securityContext.trust).toBe('tofu')
-    // The device is now recorded under a different identity key, trusted by blind trust.
-    const store = new PluginStorageOmemoStore(bob.c.ctx.storage)
-    await store.saveTrust('alice@x', alice.deviceId, { state: 'trusted', identityKey: new Uint8Array(32).fill(9) })
+    const next = await OmemoAccount.create(new MemoryStore(), (n) => crypto.getRandomValues(new Uint8Array(n)))
+    await publishBundle(alice.c.ctx.xmpp, alice.deviceId, await next.publishableBundleAsync())
+    expect((await bob.p.listPeerIdentities('alice@x'))[0]).toMatchObject({ trust: 'unknown', notUsedReason: 'awaiting-decision' })
     const archived = await bob.p.decryptArchive(handle, claim(bob.p, second), {})
-    expect(archived.status).toBe('ok')
-    expect(archived.securityContext.trust).toBe('untrusted')
-    // The record of the other key is left alone.
-    expect((await store.loadTrust('alice@x', alice.deviceId))!.identityKey).toEqual(new Uint8Array(32).fill(9))
+    expect(archived).toMatchObject({ status: 'ok', securityContext: { trust: 'tofu' } })
+    expect((await bob.p.listPeerIdentities('alice@x'))[0]).toMatchObject({ trust: 'unknown', notUsedReason: 'awaiting-decision' })
   })
 })
 
@@ -384,7 +381,8 @@ describe('sending only to the identity that backs the session', () => {
     await publishBundle(bob.c.ctx.xmpp, bob.deviceId, await imposter.publishableBundleAsync())
 
     await expect(send(alice, 'bob@x', 'secret')).rejects.toThrow(/no usable OMEMO devices/)
-    expect((await aliceStore.loadTrust('bob@x', bob.deviceId))!.state).toBe('untrusted')
+    expect(await aliceStore.loadSession('bob@x', bob.deviceId)).toBeNull()
+    expect((await alice.p.listPeerIdentities('bob@x'))[0]).toMatchObject({ trust: 'unknown', notUsedReason: 'awaiting-decision' })
   })
 })
 

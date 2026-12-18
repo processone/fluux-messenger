@@ -353,13 +353,12 @@ export type TrustState = 'verified' | 'introduced' | 'tofu' | 'untrusted' | 'unk
 
 /**
  * One trustable identity of a peer, protocol-agnostic. OMEMO maps each of a
- * peer's DEVICES to a `PeerIdentity` (`id` = device id string); an
- * OpenPGP plugin maps each of a contact's keys to one entry (a contact may hold several). The host renders a
- * uniform per-identity list from `listPeerIdentities`, feature-detecting the
- * optional trait methods below.
+ * peer's devices to a `PeerIdentity`. OpenPGP maps each of a contact's keys
+ * to one entry. The host renders a uniform list from `listPeerIdentities`
+ * when the plugin implements it.
  */
 export interface PeerIdentity {
-  /** Stable identity id within the protocol (OMEMO: the device id; OpenPGP: the key fingerprint). */
+  /** Opaque identity handle within the protocol, accepted by setIdentityTrust. */
   id: string
   /** Hex fingerprint/safety-number for out-of-band comparison; `''` if no key is known yet. */
   fingerprint: string
@@ -494,6 +493,8 @@ export interface PluginStorage {
 export interface PEPItem {
   id: string
   payload: XMLElementData
+  /** Notifications delivered with XEP-0203 delay are not current snapshots. */
+  delayed?: true
 }
 
 export interface DiscoFeature {
