@@ -988,11 +988,11 @@ export function MessageList<T extends BaseMessage>({
           )
         )}
 
-        {/* Content wrapper for resize observation - only render when we have messages */}
+        {/* Only the flat list needs a content ResizeObserver. Attaching it to the spacer
+            forces a scrollHeight read on mount even though the virtualizer owns resizing. */}
         {hasContent && (virtualized ? (
         /* Virtualized: the wrapper is the spacer; only the visible window mounts. */
         <VirtualizerSpacer
-          contentRef={contentWrapperRef}
           height={virtualizer.getTotalSize()}
           commitLayout={commitVirtualizerLayout}
         >

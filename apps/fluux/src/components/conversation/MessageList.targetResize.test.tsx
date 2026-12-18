@@ -220,6 +220,15 @@ function press(scroller: HTMLDivElement, kind: 'touch' | 'scrollbar') {
   return () => fireEvent.pointerUp(window, { button: 0 })
 }
 
+it('observes the viewport without attaching the content observer to the virtual spacer', () => {
+  const { scroller } = mountList(true)
+  const spacer = scroller.querySelector('[data-virtualizer-spacer]')
+  const observed = [...observers].flatMap(observer => [...observer.elements])
+  expect(spacer).not.toBeNull()
+  expect(observed).toContain(scroller)
+  expect(observed).not.toContain(spacer)
+})
+
 describe.each([false, true])('MessageList target resize lifecycle (virtualized: %s)', (virtualized) => {
   it.each(['touch', 'scrollbar'] as const)('preserves pending %s through the typing render and an arrival', (kind) => {
     const scope = mountList(virtualized)

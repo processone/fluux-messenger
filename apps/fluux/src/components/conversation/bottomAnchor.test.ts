@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { findBottomAnchor, readViewport, readViewportGeometry } from './bottomAnchor'
+import { findBottomAnchor, readViewport, readViewportGeometry, readViewportForMovement } from './bottomAnchor'
 
 function fixture() {
   const scroller = document.createElement('div')
@@ -67,4 +67,25 @@ it('keeps the last mounted row as a fallback without claiming it is visible', ()
   expect(bottomAnchor).toEqual({ messageId: 'last', fraction: 0 })
   expect(geometry.visibleAnchor).toBeNull()
   expect(geometry.anchor).toEqual({ rowId: 'last', top: 1038 })
+})
+
+it('remeasures the retained row without scanning siblings while the scroll offset is unchanged', () => {
+  const { scroller, row } = fixture()
+  const tracked = row('tracked', 220)
+  const sibling = row('sibling', 450)
+  const observe = () => readViewportForMovement(scroller, 'tracked', 500)
+  expect(observe().geometry.anchor).toEqual({ rowId: 'tracked', top: 618 })
+  tracked.rect.mockReturnValue(new DOMRect(0, 245, 600, 100))
+  expect(observe().geometry.anchor).toEqual({ rowId: 'tracked', top: 643 })
+  expect(sibling.rect).not.toHaveBeenCalled()
+
+  tracked.node.remove()
+  expect(observe().geometry.anchor).toEqual({ rowId: 'sibling', top: 848 })
+})
+
+it('resolves both anchors on movement even when the tracked row is still mounted', () => {
+  const { scroller, row } = fixture()
+  row('tracked', 220)
+  row('visible', 450)
+  expect(readViewportForMovement(scroller, 'tracked', 499)).toEqual(readViewport(scroller, 'tracked'))
 })

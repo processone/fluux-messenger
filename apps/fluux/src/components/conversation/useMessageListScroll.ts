@@ -35,7 +35,7 @@ import {
   planScrollEvent,
   planDirectionalInput,
 } from './scrollEventDecisions'
-import { findBottomAnchor, readViewport, readViewportGeometry } from './bottomAnchor'
+import { findBottomAnchor, readViewport, readViewportForMovement, readViewportGeometry } from './bottomAnchor'
 import { createPinLoopClaim, type PinLoopClaim } from './pinLoopClaim'
 import { decideRowGrowth } from './rowGrowthDecision'
 import { decideMdsSettle } from './mdsSettleDecision'
@@ -664,7 +664,9 @@ export function useMessageListScroll({
     const session = engine.session
     if (!scroller || !session) return null
     const previous = session.snapshotFor(id)?.geometry
-    const { geometry, bottomAnchor } = readViewport(scroller, session.observedRowIdFor(id))
+    const { geometry, bottomAnchor } = readViewportForMovement(
+      scroller, session.observedRowIdFor(id), session.observedTopFor(id),
+    )
     const ownsFling = !input && navigationOwnsFling(id)
     const movement = session.observeGeometry(id, geometry, {
       now: Date.now(),
