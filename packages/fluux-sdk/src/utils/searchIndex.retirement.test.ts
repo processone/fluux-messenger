@@ -253,6 +253,24 @@ describe('retiring the version-6 search lists', () => {
     } finally { db.close() }
   })
 
+  it('does not erase later writes when an already-committed purge is replayed', async () => {
+    const old = await seedVersion6()
+    const [later] = await old.getAll('search-docs')
+    const remove = IDBObjectStore.prototype.delete
+    const fault = vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementation(function (this: IDBObjectStore, key) {
+      if (this.transaction.db.name === 'fluux-search-cleanup') throw new DOMException('Acknowledgement failed', 'AbortError')
+      return remove.call(this, key)
+    })
+    try {
+      try { await expect(clearSearchIndex()).rejects.toMatchObject({ name: 'AbortError' }) } finally { fault.mockRestore() }
+      expect(await old.count('search-docs')).toBe(0)
+      // A released tab has no access to the pending journal when it writes a v6 document.
+      await old.put('search-docs', later)
+      await resumeSearchErasures()
+      expect((await old.getAll('search-docs')).map(row => row.messageId)).toEqual([later.messageId])
+    } finally { old.close() }
+  })
+
   it('replays a recorded conversation erasure in a fresh module while another account is active', async () => {
     const older = await seedVersion6()
     older.close()

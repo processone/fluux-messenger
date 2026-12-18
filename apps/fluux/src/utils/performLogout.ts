@@ -32,7 +32,7 @@ export interface PerformLogoutDeps {
  * survives cleanup or a reload races the deletions. The credential deletions
  * below are now defense-in-depth rather than the load-bearing prevention.
  *
- * Every step is bounded by a timeout so a stalled keychain or socket can never
+ * Socket and keychain waits are bounded so they cannot
  * trap the user in ChatLayout: the reactive `disconnected` status (set by
  * `disconnect()`) routes to LoginScreen regardless of cleanup progress.
  */

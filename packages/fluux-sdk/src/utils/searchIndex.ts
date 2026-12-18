@@ -107,6 +107,8 @@ async function maintainIndex<T>(scopeJid: string | null, operation: () => Promis
 }
 
 async function mutateIndex(scopeJid: string | null, mutation: () => Promise<void>): Promise<void> {
+  // Never join an arrival to a batch on the other side of a removal or edit.
+  openRoomBatch = undefined
   const previous = pendingMutations.get(scopeJid) ?? Promise.resolve()
   const pending = previous.catch(() => {}).then(mutation)
   pendingMutations.set(scopeJid, pending)
@@ -913,6 +915,7 @@ export async function indexMessage(
   if (!isIndexedDBAvailable()) return
   const canWrite = captureSearchWrites(scopeJid)
   if (!canWrite() || message.isRetracted || isNoLocalStore(message)) return
+  if (message.type === 'groupchat') return enqueueRoomArrival(message, scopeJid, canWrite)
   if (await isRetractedElsewhere(message, scopeJid)) return
 
   await writeIndexBatch([message], scopeJid, { canWrite })
@@ -924,6 +927,62 @@ export async function indexMessage(
  * with many awaits can exceed this window and silently fail.
  */
 const INDEX_BATCH_SIZE = 50
+
+interface RoomArrival {
+  message: RoomMessage
+  resolve: () => void
+  reject: (error: unknown) => void
+}
+
+let openRoomBatch: {
+  scopeJid: string | null
+  scope: ReturnType<typeof captureStorageScope>
+  arrivals: RoomArrival[]
+} | undefined
+
+/** Reserve the mutation position before any async cache reads so a later
+ * removal cannot run first. Only contiguous arrivals share the transaction. */
+function enqueueRoomArrival(message: RoomMessage, scopeJid: string | null, canWrite: () => boolean): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const batch = openRoomBatch
+    const arrival = { message, resolve, reject }
+    if (batch && batch.scopeJid === scopeJid && batch.scope.isCurrent() &&
+        canWrite() && batch.arrivals[0].message.roomJid === message.roomJid && batch.arrivals.length < INDEX_BATCH_SIZE) {
+      batch.arrivals.push(arrival)
+      return
+    }
+
+    const arrivals = [arrival]
+    const scope = captureStorageScope()
+    queueMicrotask(() => {
+      if (openRoomBatch?.arrivals === arrivals) openRoomBatch = undefined
+    })
+    void mutateIndex(scopeJid, async () => {
+      const write = async (rows: RoomMessage[]) => {
+        if (!canWrite()) return
+        const eligible = await rejectRetracted(rows, false, scopeJid)
+        if (eligible.length) await commitIndexBatch(eligible, scopeJid, { canWrite })
+      }
+      try {
+        await write(arrivals.map(item => item.message))
+        for (const item of arrivals) item.resolve()
+      } catch (error) {
+        if (arrivals.length === 1) return reject(error)
+        // The transaction rolled back. Isolate a bad document before letting
+        // later mutations proceed, preserving each caller's result.
+        for (const item of arrivals) {
+          try {
+            await write([item.message])
+            item.resolve()
+          } catch (failure) {
+            item.reject(failure)
+          }
+        }
+      }
+    })
+    openRoomBatch = { scopeJid, scope, arrivals }
+  })
+}
 
 /** Options for {@link indexMessages}. */
 export interface IndexMessagesOptions {
@@ -961,11 +1020,15 @@ export async function indexMessages(
   }
 }
 
+function writeIndexBatch(...args: Parameters<typeof commitIndexBatch>): Promise<void> {
+  return mutateIndex(args[1], () => commitIndexBatch(...args))
+}
+
 /**
  * Index a small batch of messages in a single transaction.
  * Kept small enough that the IDB transaction won't auto-commit.
  */
-async function writeIndexBatch(
+async function commitIndexBatch(
   messages: (Message | RoomMessage)[],
   scopeJid: string | null,
   { removal, transition, canWrite = captureSearchWrites(scopeJid) }: {
@@ -975,117 +1038,115 @@ async function writeIndexBatch(
   } = {},
 ): Promise<void> {
   if (!canWrite()) return
-  if (messages.length && await hasPendingErasure(scopeJid)) await drainSearchErasures(scopeJid)
-  await mutateIndex(scopeJid, async () => {
-    if (!canWrite()) return
-    const resolved = messages.length ? await messageCache.resolveMessagesForIndex(messages, scopeJid) : []
-    const chatIds = new Set<string>()
-    if (removal && !messages.length && removal.message.type === 'chat') {
-      for (const id of getChatRemovalIds(removal.message, removal.identityClosure)) chatIds.add(id)
+  if (messages.length && await hasPendingErasure(scopeJid)) await drainSearchErasuresInQueue(scopeJid)
+  if (!canWrite()) return
+  const resolved = messages.length ? await messageCache.resolveMessagesForIndex(messages, scopeJid) : []
+  const chatIds = new Set<string>()
+  if (removal && !messages.length && removal.message.type === 'chat') {
+    for (const id of getChatRemovalIds(removal.message, removal.identityClosure)) chatIds.add(id)
+  }
+  for (let i = 0; i < resolved.length; i++) {
+    const entry = resolved[i]
+    if (entry?.message.type !== 'chat' || !entry.cached && !removal) continue
+    for (const id of getChatRemovalIds(entry.message, removal?.identityClosure, messages[i])) chatIds.add(id)
+  }
+  const chatDocs = (chatIds.size ? await startSearchRequest(scopeJid, db => {
+    const docs = db.transaction(DOCS_STORE).store
+    return Promise.all([...chatIds].map(id => docs.get(id)))
+  }) : []).filter((doc): doc is DocEntry => !!doc && !doc.isRoom)
+  const chatOwners = chatDocs.length ? await messageCache.resolveMessagesForIndex(chatDocs.map(docToMessage), scopeJid) : []
+  const ownedChatDocs = new Map(chatDocs.flatMap((doc, i) => {
+    const owner = chatOwners[i]
+    return owner ? [[doc.indexId, createDocEntry(owner.message, doc.indexId, doc.tokens)] as const] : []
+  }))
+  const tx = await startSearchWrite(scopeJid)
+  void tx.done.catch(() => {})
+  if (!canWrite()) return
+  const tokensStore = tx.objectStoreNames.contains(TOKENS_STORE) ? tx.objectStore(TOKENS_STORE) : undefined
+  const docsStore = tx.objectStore(DOCS_STORE)
+  const writer = createDocumentWriter(tx)
+  const postings = new Map<string, { before: string[]; after: Set<string> }>()
+  const getPostings = async (token: string): Promise<Set<string>> => {
+    let entry = postings.get(token)
+    if (!entry) {
+      const before = (await tokensStore?.get(token))?.postings ?? []
+      entry = { before, after: new Set(before) }
+      postings.set(token, entry)
     }
+    return entry.after
+  }
+  const remove = (message: Message | RoomMessage, closure?: RoomIdentityClosure | ChatIdentityClosure, source?: Message | RoomMessage, keep?: DocEntry) =>
+    removeMessageEntries(tx, writer, message, tokensStore ? getPostings : undefined, ownedChatDocs, closure, source, keep)
+  try {
+    if (transition) {
+      const { previous, current } = transition
+      const nextId = getIndexId(current)
+      for (const before of previous) {
+        const ids = new Set([getIndexId(before), chatIndexIdForKey(before.conversationId, canonicalKey(CHAT_SCOPE, before))])
+        for (const oldId of ids) {
+          const doc = await docsStore.get(oldId)
+          if (!doc || !docBelongsToChat(doc, before)) continue
+          await writer.delete(doc)
+          if (tokensStore) for (const token of doc.tokens) (await getPostings(token)).delete(oldId)
+          if (current.isRetracted || isNoLocalStore(current) || await docsStore.get(nextId)) continue
+          await writer.put({ ...doc, indexId: nextId, messageId: current.id,
+            stanzaId: current.stanzaId, originId: current.originId, timestamp: current.timestamp.getTime(),
+            ownArchiveId: current.ownArchiveId, ownArchiveBy: current.ownArchiveBy })
+          if (tokensStore) for (const token of doc.tokens) (await getPostings(token)).add(nextId)
+        }
+      }
+    }
+    if (removal && !messages.length) await remove(removal.message, removal.identityClosure)
     for (let i = 0; i < resolved.length; i++) {
       const entry = resolved[i]
-      if (entry?.message.type !== 'chat' || !entry.cached && !removal) continue
-      for (const id of getChatRemovalIds(entry.message, removal?.identityClosure, messages[i])) chatIds.add(id)
-    }
-    const chatDocs = (chatIds.size ? await startSearchRequest(scopeJid, db => {
-      const docs = db.transaction(DOCS_STORE).store
-      return Promise.all([...chatIds].map(id => docs.get(id)))
-    }) : []).filter((doc): doc is DocEntry => !!doc && !doc.isRoom)
-    const chatOwners = chatDocs.length ? await messageCache.resolveMessagesForIndex(chatDocs.map(docToMessage), scopeJid) : []
-    const ownedChatDocs = new Map(chatDocs.flatMap((doc, i) => {
-      const owner = chatOwners[i]
-      return owner ? [[doc.indexId, createDocEntry(owner.message, doc.indexId, doc.tokens)] as const] : []
-    }))
-    const tx = await startSearchWrite(scopeJid)
-    void tx.done.catch(() => {})
-    if (!canWrite()) return
-    const tokensStore = tx.objectStoreNames.contains(TOKENS_STORE) ? tx.objectStore(TOKENS_STORE) : undefined
-    const docsStore = tx.objectStore(DOCS_STORE)
-    const writer = createDocumentWriter(tx)
-    const postings = new Map<string, { before: string[]; after: Set<string> }>()
-    const getPostings = async (token: string): Promise<Set<string>> => {
-      let entry = postings.get(token)
-      if (!entry) {
-        const before = (await tokensStore?.get(token))?.postings ?? []
-        entry = { before, after: new Set(before) }
-        postings.set(token, entry)
-      }
-      return entry.after
-    }
-    const remove = (message: Message | RoomMessage, closure?: RoomIdentityClosure | ChatIdentityClosure, source?: Message | RoomMessage, keep?: DocEntry) =>
-      removeMessageEntries(tx, writer, message, tokensStore ? getPostings : undefined, ownedChatDocs, closure, source, keep)
-    try {
-      if (transition) {
-        const { previous, current } = transition
-        const nextId = getIndexId(current)
-        for (const before of previous) {
-          const ids = new Set([getIndexId(before), chatIndexIdForKey(before.conversationId, canonicalKey(CHAT_SCOPE, before))])
-          for (const oldId of ids) {
-            const doc = await docsStore.get(oldId)
-            if (!doc || !docBelongsToChat(doc, before)) continue
-            await writer.delete(doc)
-            if (tokensStore) for (const token of doc.tokens) (await getPostings(token)).delete(oldId)
-            if (current.isRetracted || isNoLocalStore(current) || await docsStore.get(nextId)) continue
-            await writer.put({ ...doc, indexId: nextId, messageId: current.id,
-              stanzaId: current.stanzaId, originId: current.originId, timestamp: current.timestamp.getTime(),
-              ownArchiveId: current.ownArchiveId, ownArchiveBy: current.ownArchiveBy })
-            if (tokensStore) for (const token of doc.tokens) (await getPostings(token)).add(nextId)
+      if (!entry) continue
+      const { message, cached } = entry
+      let indexId = getIndexId(message)
+      const collision = await docsStore.get(indexId)
+      if (message.type === 'groupchat' && collision && !docBelongsToRoom(collision, message)) {
+        if (getRoomModerationId(message) && !getRoomModerationId(roomDocumentIdentity(collision))) {
+          const relocatedId = roomCollisionIndexId(roomDocumentIdentity(collision))
+          await writer.relocate(collision, relocatedId)
+          if (tokensStore) for (const token of collision.tokens) {
+            const posting = await getPostings(token)
+            posting.delete(indexId)
+            posting.add(relocatedId)
           }
+        } else {
+          indexId = roomCollisionIndexId(message)
         }
       }
-      if (removal && !messages.length) await remove(removal.message, removal.identityClosure)
-      for (let i = 0; i < resolved.length; i++) {
-        const entry = resolved[i]
-        if (!entry) continue
-        const { message, cached } = entry
-        let indexId = getIndexId(message)
-        const collision = await docsStore.get(indexId)
-        if (message.type === 'groupchat' && collision && !docBelongsToRoom(collision, message)) {
-          if (getRoomModerationId(message) && !getRoomModerationId(roomDocumentIdentity(collision))) {
-            const relocatedId = roomCollisionIndexId(roomDocumentIdentity(collision))
-            await writer.relocate(collision, relocatedId)
-            if (tokensStore) for (const token of collision.tokens) {
-              const posting = await getPostings(token)
-              posting.delete(indexId)
-              posting.add(relocatedId)
-            }
-          } else {
-            indexId = roomCollisionIndexId(message)
-          }
+      const doc = message.isRetracted || isNoLocalStore(message) || isKnownRetracted(message, scopeJid)
+        ? undefined : createDocEntry(message, indexId, uniqueTokens(message.body))
+      if (cached || removal) await remove(message, removal?.identityClosure, messages[i], doc)
+      if (!doc) continue
+      const existing = await docsStore.get(indexId)
+      if (existing) {
+        const sameOwner = message.type === 'groupchat' ? docBelongsToRoom(existing, message) : docBelongsToChat(existing, message)
+        if (sameOwner && existing.body === doc.body &&
+          (existing.filterContentUnknown || existing.filterBuild !== FILTERS_BUILD)) {
+          await writer.put({ ...existing, filterTokens: doc.filterTokens, filterBuild: FILTERS_BUILD, filterContentUnknown: false })
         }
-        const doc = message.isRetracted || isNoLocalStore(message) || isKnownRetracted(message, scopeJid)
-          ? undefined : createDocEntry(message, indexId, uniqueTokens(message.body))
-        if (cached || removal) await remove(message, removal?.identityClosure, messages[i], doc)
-        if (!doc) continue
-        const existing = await docsStore.get(indexId)
-        if (existing) {
-          const sameOwner = message.type === 'groupchat' ? docBelongsToRoom(existing, message) : docBelongsToChat(existing, message)
-          if (sameOwner && existing.body === doc.body &&
-            (existing.filterContentUnknown || existing.filterBuild !== FILTERS_BUILD)) {
-            await writer.put({ ...existing, filterTokens: doc.filterTokens, filterBuild: FILTERS_BUILD, filterContentUnknown: false })
-          }
-          continue
-        }
-        await writer.put(doc)
-        if (tokensStore) for (const token of doc.tokens) (await getPostings(token)).add(indexId)
+        continue
       }
-      if (tokensStore) for (const [token, { before, after }] of postings) {
-        if (before.length === after.size && before.every(id => after.has(id))) continue
-        if (after.size) await tokensStore.put({ token, postings: [...after] })
-        else await tokensStore.delete(token)
-      }
-      await writer.flush()
-      await tx.done
-      if (writer.repaired && getStorageScopeJid() === scopeJid) notifyFilterIndex()
-    } catch (error) {
-      try { tx.abort() } catch {
-        // An already completed or aborted transaction cannot be aborted again.
-      }
-      await tx.done.catch(() => {})
-      throw error
+      await writer.put(doc)
+      if (tokensStore) for (const token of doc.tokens) (await getPostings(token)).add(indexId)
     }
-  })
+    if (tokensStore) for (const [token, { before, after }] of postings) {
+      if (before.length === after.size && before.every(id => after.has(id))) continue
+      if (after.size) await tokensStore.put({ token, postings: [...after] })
+      else await tokensStore.delete(token)
+    }
+    await writer.flush()
+    await tx.done
+    if (writer.repaired && getStorageScopeJid() === scopeJid) notifyFilterIndex()
+  } catch (error) {
+    try { tx.abort() } catch {
+      // An already completed or aborted transaction cannot be aborted again.
+    }
+    await tx.done.catch(() => {})
+    throw error
+  }
 }
 
 export async function reconcileChatIndexKeys(previous: Message[], current: Message, scopeJid: string | null): Promise<void> {
@@ -1307,18 +1368,26 @@ export async function search(
 
   const scopeJid = getStorageScopeJid()
   if (await resumeScopeErasures(scopeJid)) return []
+  const readErasedThrough = () => startSearchRequest(scopeJid, db => db.get(META_STORE, ERASED_THROUGH))
+  const before = (await readErasedThrough())?.value
+  const finish = async (rows: SearchIndexResult[]) => {
+    // A concurrent purge may have finished, leaving no pending row, after
+    // this query read the documents but before its retraction checks finished.
+    if (await resumeScopeErasures(scopeJid) || (await readErasedThrough())?.value !== before) return []
+    return rows
+  }
   await ensureRetractionLedger(scopeJid)
   if (filterGroups.length > 0) {
     // A half-copied filter index would hide messages without saying so
     if (!await isFilterIndexReady(scopeJid)) return []
-    return searchTimeSorted(parsed, uniqueAllTokens, limit, { ...options, filterGroups }, scopeJid)
+    return finish(await searchTimeSorted(parsed, uniqueAllTokens, limit, { ...options, filterGroups }, scopeJid))
   }
   const tx = await startSearchRequest(scopeJid, db => hasOldLists(db)
     ? db.transaction([TOKENS_STORE, DOCS_STORE, META_STORE], 'readonly') : undefined)
-  if (!tx) return searchTimeSorted(parsed, uniqueAllTokens, limit, options, scopeJid)
+  if (!tx) return finish(await searchTimeSorted(parsed, uniqueAllTokens, limit, options, scopeJid))
   if (await tx.objectStore(META_STORE).get(POSTINGS_READY_KEY)) {
     await tx.done
-    return searchTimeSorted(parsed, uniqueAllTokens, limit, options, scopeJid)
+    return finish(await searchTimeSorted(parsed, uniqueAllTokens, limit, options, scopeJid))
   }
   const tokensStore = tx.objectStore(TOKENS_STORE)
   const docsStore = tx.objectStore(DOCS_STORE)
@@ -1427,7 +1496,7 @@ export async function search(
   const retracted: (Message | RoomMessage)[] = []
   await takeUnretracted(scoped, limited, retracted, limit, scopeJid)
   await removeRetracted(retracted, scopeJid)
-  return await resumeScopeErasures(scopeJid) ? [] : limited.map(docToResult)
+  return finish(limited.map(docToResult))
 }
 
 /**
@@ -1638,7 +1707,7 @@ async function searchTimeSorted(
   }
 
   await removeRetracted(retracted, scopeJid)
-  return await resumeScopeErasures(scopeJid) ? [] : limited.map(docToResult)
+  return limited.map(docToResult)
 }
 
 function docToMessage(doc: DocEntry): Message | RoomMessage {
@@ -2132,21 +2201,23 @@ async function applySearchErasure(tx: SearchWriteTx, erasure: SearchErasure) {
 }
 
 async function withErasureTransaction(scope: string | null, apply: (tx: SearchWriteTx) => Promise<void>) {
-  await mutateIndex(scope, async () => {
-    const tx = await startSearchWrite(scope, true)
-    void tx.done.catch(() => {})
-    try {
-      await apply(tx)
-      await tx.done
-    } catch (error) {
-      try { tx.abort() } catch { /* The failed request may already have aborted. */ }
-      await tx.done.catch(() => {})
-      throw error
-    }
-  })
+  const tx = await startSearchWrite(scope, true)
+  void tx.done.catch(() => {})
+  try {
+    await apply(tx)
+    await tx.done
+  } catch (error) {
+    try { tx.abort() } catch { /* The failed request may already have aborted. */ }
+    await tx.done.catch(() => {})
+    throw error
+  }
 }
 
-async function drainSearchErasures(scope: string | null) {
+function drainSearchErasures(scope: string | null) {
+  return mutateIndex(scope, () => drainSearchErasuresInQueue(scope))
+}
+
+async function drainSearchErasuresInQueue(scope: string | null) {
   const entries = await readScopeErasures(scope)
   if (!entries.length) return
   await withErasureTransaction(scope, async tx => {
@@ -2160,7 +2231,10 @@ async function drainSearchErasures(scope: string | null) {
   })
   await openErasureDB().then(async db => {
     const tx = db.transaction(ERASURES, 'readwrite')
-    await Promise.all([...entries.map(({ id }) => tx.store.delete(id)), tx.done])
+    try { await Promise.all([...entries.map(({ id }) => tx.store.delete(id)), tx.done]) } catch (error) {
+      await tx.done.catch(() => {})
+      throw error
+    }
   })
 }
 
@@ -2190,7 +2264,12 @@ function continueErasure(scope: string | null) {
 }
 
 async function attemptErasure(scope: string | null) {
-  try { await drainSearchErasures(scope) } catch (error) {
+  try {
+    // A held cutover must not occupy a position in the ordinary writes queue.
+    const available = await openSearchDB(getScopedDbName(scope), () => {})
+    available.close()
+    await drainSearchErasures(scope)
+  } catch (error) {
     if (!(error instanceof StorageBlockedError)) throw error
     void continueErasure(scope)
   }
@@ -2205,7 +2284,10 @@ async function queueSearchErasure(scope: string | null, erasure: SearchErasure, 
   } catch (recordError) {
     // The journal can fail even when the search database is writable. Never
     // skip that direct purge or acknowledge a request that did neither.
-    try { await withErasureTransaction(scope, tx => applySearchErasure(tx, erasure)); return } catch (purgeError) {
+    try {
+      await mutateIndex(scope, () => withErasureTransaction(scope, tx => applySearchErasure(tx, erasure)))
+      return
+    } catch (purgeError) {
       throw new AggregateError([recordError, purgeError], 'Search erasure could neither be saved nor applied')
     }
   }
@@ -2241,6 +2323,7 @@ export async function prepareSearchLogout(scope: string | null): Promise<void> {
   captureSearchWrites(scope)
   const session = searchWriteSessions.get(scope)!
   session.retired = true
+  if (openRoomBatch?.scopeJid === scope) openRoomBatch = undefined
   try { await queueSearchErasure(scope, { kind: 'account' }, false) } catch (error) {
     if (searchWriteSessions.get(scope) === session) searchWriteSessions.delete(scope)
     throw error
@@ -2303,6 +2386,7 @@ export function _resetDBForTesting(): void {
   void erasureConnection?.db.then(db => db.close(), () => {})
   erasureConnection = undefined
   searchWriteSessions.clear()
+  openRoomBatch = undefined
   dbPromise = null
   dbNameForPromise = null
 }
