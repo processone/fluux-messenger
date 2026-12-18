@@ -753,7 +753,7 @@ passphrase never looks up recovery copies. Explicit forget removes the matching 
 No path reads or adopts an individual old passphrase, even after an explicit keychain retry.
 Keys protected only by old items stay locked until backup recovery or replacement; creating a
 new key does not decrypt history protected by the previous key. The encrypted key files and
-browser/IndexedDB data are untouched; the native app has no OMEMO keychain backend, and
+browser/IndexedDB data are untouched. The desktop E2EE store is not used at startup, and
 unrecognized entries under the service are preserved too.
 
 Startup no longer requests migration approvals for individual old items. A trusted current bundle
@@ -811,6 +811,29 @@ To replay the migration, quit the app, delete `.identity-migrated` and the
 `net.processone.fluux*` directories (including their per-copy completion files), and
 restore the `com.processone.fluux*` ones. In the Flatpak, delete the
 `~/.var/app/net.process_one.fluux` sandbox instead.
+
+### Desktop E2EE plugin storage
+
+`TauriKeychainStorageBackend` implements the SDK `StorageBackend` for one bare
+account JID and one native namespace. The native account snapshot commits all
+namespaces under one filesystem lock. Each AES-256-GCM record authenticates its
+account, namespace and name; the snapshot tag authenticates the complete set of
+names and ciphertexts. A missing record in an authenticated snapshot is normal.
+A damaged snapshot or a snapshot missing its key (or vice versa) fails closed.
+Names are not encrypted. This detects edits to a snapshot, not rollback of the
+entire store to an older valid snapshot.
+
+The master key is a logical `SecretStore` entry. macOS uses the existing
+`secrets-v1` item; Linux and Windows use the existing desktop keyring service.
+On Linux, if a working session bus confirms no Secret Service provider is
+running or activatable, a new account can use a separate mode-0600 key file.
+That fallback protects access by file permissions, not by the OS keychain.
+A locked keychain or a failing bus is not a reason to provision a new key.
+
+Nothing registers the adapter yet. Do not initialize the store at launch, use
+`e2ee_store_delete` for account erasure, or wire `e2ee_store_erase_account` to
+ordinary logout. Invoke erasure only after the user confirms erasing the
+account's local E2EE data. A failed erasure may be retried explicitly.
 
 ### Server backup status and backup identity
 

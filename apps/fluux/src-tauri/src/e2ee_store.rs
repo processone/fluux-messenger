@@ -1,0 +1,505 @@
+//! Desktop E2EE persistence. The account snapshot is the commit boundary:
+//! namespace membership, names and ciphertexts authenticate and change together.
+
+use crate::credentials::SecretStore;
+use aes_gcm::aead::{Aead, Generate, Payload};
+use aes_gcm::{Aes256Gcm, Key, KeyInit, Nonce};
+use anyhow::{anyhow, bail, Context, Result};
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+use sequoia_openpgp::{fmt::hex, types::HashAlgorithm};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+pub mod commands;
+
+const VERSION: u8 = 1;
+const TAMPERED: &str = "e2ee-store-tampered";
+type Records = BTreeMap<String, BTreeMap<String, String>>;
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Snapshot<T = Records> {
+    version: u8,
+    records: T,
+    tag: String,
+}
+
+struct Store {
+    root: PathBuf,
+    secrets: Box<dyn SecretStore + Send + Sync>,
+    // An existing fallback can survive a temporary service failure. Creating
+    // one needs positive evidence that there is no provider, not a read error.
+    no_provider: Option<fn() -> bool>,
+}
+
+struct Account {
+    stem: PathBuf,
+    secret: String,
+    _lock: File,
+}
+
+impl Account {
+    fn snapshot(&self) -> PathBuf {
+        self.stem.with_extension("json")
+    }
+
+    fn pending_init(&self) -> PathBuf {
+        self.stem.with_extension("init")
+    }
+
+    fn fallback(&self) -> PathBuf {
+        self.stem.with_extension("key")
+    }
+}
+
+impl Store {
+    #[cfg(not(test))]
+    fn system() -> Result<Self> {
+        // These copies share the credential service, so they must also share
+        // the authenticated snapshot and its lock, not just the master key.
+        let root = dirs::data_dir()
+            .context("No desktop user data directory")?
+            .join("net.processone.fluux")
+            .join("e2ee-store-v1");
+        Ok(Self {
+            root,
+            secrets: Box::new(SystemSecrets),
+            #[cfg(target_os = "linux")]
+            no_provider: Some(no_linux_secret_service),
+            #[cfg(not(target_os = "linux"))]
+            no_provider: None,
+        })
+    }
+
+    fn account(&self, jid: &str) -> Result<Account> {
+        validate_account(jid)?;
+        let mut hash = HashAlgorithm::SHA256.context()?.for_digest();
+        hash.update(jid.as_bytes());
+        let id = hex::encode(hash.into_digest()?);
+        let stem = self.root.join(&id);
+        let mut dir = fs::DirBuilder::new();
+        dir.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            dir.mode(0o700);
+        }
+        dir.create(&self.root)
+            .context("Create sealed store directory")?;
+        // All namespaces share the key and erase boundary. Keep this inode
+        // even after erasure so old waiters cannot lock a different file.
+        let lock = private_file()
+            .read(true)
+            .create(true)
+            .truncate(false)
+            .open(stem.with_extension("lock"))
+            .context("Open sealed store lock")?;
+        lock.lock().context("Lock sealed store account")?;
+        Ok(Account {
+            stem,
+            secret: format!("e2ee-store-v1:{id}"),
+            _lock: lock,
+        })
+    }
+
+    fn load(&self, account: &Account, create: bool) -> Result<Option<(Aes256Gcm, Records)>> {
+        let snapshot = read_optional(&account.snapshot())?;
+        let fallback = if self.no_provider.is_some() {
+            read_optional(&account.fallback())?
+        } else {
+            None
+        };
+        let (encoded, create_fallback) = match (self.secrets.get(&account.secret), fallback) {
+            (Ok(Some(_)), Some(_)) => bail!("{TAMPERED}: conflicting master-key backings"),
+            (Ok(Some(key)), None) => (Some(key.into_bytes()), false),
+            (Ok(None), key) => (key, false),
+            (Err(_), Some(key)) => (Some(key), false),
+            (Err(_), None)
+                if snapshot.is_none() && self.no_provider.is_some_and(|absent| absent()) =>
+            {
+                (None, true)
+            }
+            (Err(error), None) => return Err(self.key_read_error(account, error)),
+        };
+        match (encoded, snapshot) {
+            (Some(key), bytes) => {
+                let initializing = bytes.is_none();
+                let bytes = match bytes {
+                    Some(bytes) => bytes,
+                    None => read_optional(&account.pending_init())?
+                        .with_context(|| format!("{TAMPERED}: account snapshot is missing"))?,
+                };
+                let raw = B64
+                    .decode(key)
+                    .map_err(|_| anyhow!("{TAMPERED}: invalid master key"))?;
+                let cipher = Aes256Gcm::new_from_slice(&raw)
+                    .map_err(|_| anyhow!("{TAMPERED}: invalid master key length"))?;
+                let snapshot: Snapshot = serde_json::from_slice(&bytes)
+                    .map_err(|_| anyhow!("{TAMPERED}: invalid snapshot"))?;
+                if snapshot.version != VERSION || serde_json::to_vec(&snapshot)? != bytes {
+                    bail!("{TAMPERED}: invalid snapshot encoding or version");
+                }
+                let aad = manifest_aad(account, &snapshot.records)?;
+                if !open(&cipher, &aad, &snapshot.tag)?.is_empty()
+                    || (initializing && !snapshot.records.is_empty())
+                {
+                    bail!("{TAMPERED}: invalid snapshot tag");
+                }
+                if initializing {
+                    finish_init(account)?;
+                }
+                Ok(Some((cipher, snapshot.records)))
+            }
+            (None, None) if create => {
+                let key =
+                    Key::<Aes256Gcm>::try_generate().map_err(|_| anyhow!("No OS randomness"))?;
+                let cipher = Aes256Gcm::new(&key);
+                let records = Records::new();
+                // An interrupted first write can finish only from an authenticated
+                // empty stage. Never use a regular snapshot as an initialization stage.
+                let tag = seal(&cipher, &manifest_aad(account, &records)?, &[])?;
+                atomic_write(
+                    &account.pending_init(),
+                    &serde_json::to_vec(&Snapshot {
+                        version: VERSION,
+                        records: &records,
+                        tag,
+                    })?,
+                )?;
+                let encoded = B64.encode(key);
+                if create_fallback {
+                    atomic_write(&account.fallback(), encoded.as_bytes())?;
+                } else {
+                    self.secrets
+                        .set(&account.secret, &encoded)
+                        .map_err(|error| self.key_read_error(account, error))?;
+                }
+                finish_init(account)?;
+                Ok(Some((cipher, records)))
+            }
+            (None, None) => Ok(None),
+            (None, Some(_)) => {
+                bail!("{TAMPERED}: missing master key; reopen Fluux before retrying")
+            }
+        }
+    }
+
+    fn key_read_error(&self, account: &Account, error: String) -> anyhow::Error {
+        #[cfg(any(target_os = "macos", test))]
+        if matches!(
+            self.secrets.refused_access(&account.secret),
+            Ok(crate::keychain_refusal::RefusalState::Held)
+        ) {
+            return anyhow!("e2ee-keychain-refused: access to protected items was refused");
+        }
+        let _ = account;
+        anyhow!("e2ee-keychain-unavailable: {error}")
+    }
+
+    fn get(&self, jid: &str, namespace: &str, key: &str) -> Result<Option<Vec<u8>>> {
+        validate_namespace(namespace)?;
+        let account = self.account(jid)?;
+        let Some((cipher, records)) = self.load(&account, false)? else {
+            return Ok(None);
+        };
+        records
+            .get(namespace)
+            .and_then(|values| values.get(key))
+            .map(|value| open(&cipher, &record_aad(&account, namespace, key)?, value))
+            .transpose()
+    }
+
+    fn put(&self, jid: &str, namespace: &str, key: String, value: &[u8]) -> Result<()> {
+        validate_namespace(namespace)?;
+        let account = self.account(jid)?;
+        let (cipher, mut records) = self
+            .load(&account, true)?
+            .context("Missing initialized store")?;
+        let sealed = seal(&cipher, &record_aad(&account, namespace, &key)?, value)?;
+        records
+            .entry(namespace.into())
+            .or_default()
+            .insert(key, sealed);
+        save(&account, &cipher, &records)
+    }
+
+    fn delete(&self, jid: &str, namespace: &str, key: &str) -> Result<()> {
+        validate_namespace(namespace)?;
+        let account = self.account(jid)?;
+        if let Some((cipher, mut records)) = self.load(&account, false)? {
+            if let Some(values) = records.get_mut(namespace) {
+                if values.remove(key).is_some() {
+                    if values.is_empty() {
+                        records.remove(namespace);
+                    }
+                    save(&account, &cipher, &records)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn list(&self, jid: &str, namespace: &str, prefix: &str) -> Result<Vec<String>> {
+        validate_namespace(namespace)?;
+        let account = self.account(jid)?;
+        Ok(self
+            .load(&account, false)?
+            .and_then(|(_, mut records)| records.remove(namespace))
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, _)| name.starts_with(prefix).then_some(name))
+            .collect())
+    }
+
+    fn erase_account(&self, jid: &str, confirmed: bool) -> Result<()> {
+        if !confirmed {
+            bail!("e2ee-store-erase-not-confirmed");
+        }
+        let account = self.account(jid)?;
+        #[cfg(any(target_os = "macos", test))]
+        self.secrets
+            .retry_denied_access(&account.secret)
+            .map_err(|error| anyhow!(error))?;
+        // Keep evidence of the initialized account if key removal fails. A
+        // retry can finish an interrupted erase without needing to decrypt it.
+        if let Err(error) = self.secrets.delete(&account.secret) {
+            let known_fallback = self.no_provider.is_some() && account.fallback().try_exists()?;
+            if !known_fallback || !self.no_provider.is_some_and(|absent| absent()) {
+                return Err(anyhow!(error));
+            }
+        }
+        for path in [
+            account.pending_init(),
+            account.fallback(),
+            account.snapshot(),
+        ] {
+            remove_optional(&temporary_path(&path))?;
+            remove_optional(&path)?;
+        }
+        sync_dir(&self.root)
+    }
+}
+
+fn validate_account(jid: &str) -> Result<()> {
+    if jid.len() > 3071
+        || jid.contains('/')
+        || jid.chars().any(|c| c.is_whitespace() || c.is_control())
+        || !jid.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty() && !domain.is_empty() && !domain.contains('@')
+        })
+    {
+        bail!("Expected a bare account JID");
+    }
+    Ok(())
+}
+
+fn validate_namespace(namespace: &str) -> Result<()> {
+    if !(1..=64).contains(&namespace.len())
+        || !namespace
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        bail!("Invalid sealed store namespace");
+    }
+    Ok(())
+}
+
+fn manifest_aad(account: &Account, records: &Records) -> Result<Vec<u8>> {
+    Ok(serde_json::to_vec(&(
+        VERSION,
+        "manifest",
+        &account.secret,
+        records,
+    ))?)
+}
+
+fn record_aad(account: &Account, namespace: &str, key: &str) -> Result<Vec<u8>> {
+    Ok(serde_json::to_vec(&(
+        VERSION,
+        "record",
+        &account.secret,
+        namespace,
+        key,
+    ))?)
+}
+
+fn seal(cipher: &Aes256Gcm, aad: &[u8], msg: &[u8]) -> Result<String> {
+    let nonce = Nonce::try_generate().map_err(|_| anyhow!("No OS randomness"))?;
+    let encrypted = cipher
+        .encrypt(&nonce, Payload { msg, aad })
+        .map_err(|_| anyhow!("Seal failed"))?;
+    let mut bytes = nonce.to_vec();
+    bytes.extend(encrypted);
+    Ok(B64.encode(bytes))
+}
+
+fn open(cipher: &Aes256Gcm, aad: &[u8], sealed: &str) -> Result<Vec<u8>> {
+    let bytes = B64
+        .decode(sealed)
+        .map_err(|_| anyhow!("{TAMPERED}: invalid ciphertext"))?;
+    let (nonce, msg) = bytes
+        .split_at_checked(12)
+        .context("e2ee-store-tampered: truncated ciphertext")?;
+    cipher
+        .decrypt(
+            &Nonce::try_from(nonce).map_err(|_| anyhow!("{TAMPERED}: invalid nonce"))?,
+            Payload { msg, aad },
+        )
+        .map_err(|_| anyhow!("{TAMPERED}: authentication failed"))
+}
+
+fn finish_init(account: &Account) -> Result<()> {
+    let path = account.snapshot();
+    fs::rename(account.pending_init(), &path).context("Publish initial sealed store")?;
+    sync_dir(path.parent().context("No sealed store directory")?)
+}
+
+fn save(account: &Account, cipher: &Aes256Gcm, records: &Records) -> Result<()> {
+    let tag = seal(cipher, &manifest_aad(account, records)?, &[])?;
+    let bytes = serde_json::to_vec(&Snapshot {
+        version: VERSION,
+        records,
+        tag,
+    })?;
+    atomic_write(&account.snapshot(), &bytes)
+}
+
+fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).context("Read sealed store file"),
+    }
+}
+
+fn remove_optional(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).context("Remove sealed store file"),
+    }
+}
+
+fn private_file() -> OpenOptions {
+    let mut options = OpenOptions::new();
+    options.write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options
+}
+
+fn temporary_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".tmp");
+    PathBuf::from(name)
+}
+
+fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
+    let temporary = temporary_path(path);
+    remove_optional(&temporary)?;
+    let result = (|| {
+        let mut file = private_file().create_new(true).open(&temporary)?;
+        file.write_all(data)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temporary, path)?;
+        sync_dir(path.parent().context("No sealed store directory")?)
+    })();
+    if result.is_err() {
+        let _ = remove_optional(&temporary);
+    }
+    result.context("Commit sealed store file")
+}
+
+fn sync_dir(dir: &Path) -> Result<()> {
+    #[cfg(unix)]
+    File::open(dir)?.sync_all()?;
+    let _ = dir;
+    Ok(())
+}
+
+#[cfg(not(test))]
+struct SystemSecrets;
+
+#[cfg(all(not(test), target_os = "macos"))]
+impl SecretStore for SystemSecrets {
+    fn get(&self, account: &str) -> Result<Option<String>, String> {
+        crate::macos_secrets::secrets().get(account)
+    }
+    fn set(&self, account: &str, secret: &str) -> Result<(), String> {
+        crate::macos_secrets::secrets().set(account, secret)
+    }
+    fn delete(&self, account: &str) -> Result<(), String> {
+        crate::macos_secrets::secrets().delete(account)
+    }
+    fn refused_access(
+        &self,
+        account: &str,
+    ) -> Result<crate::keychain_refusal::RefusalState, String> {
+        crate::macos_secrets::secrets().refused_access(account)
+    }
+    fn retry_refused_access(
+        &self,
+        account: &str,
+    ) -> Result<crate::keychain_refusal::RefusedRetry, String> {
+        crate::macos_secrets::secrets().retry_refused_access(account)
+    }
+    fn retry_denied_access(&self, account: &str) -> Result<(), String> {
+        crate::macos_secrets::secrets().retry_denied_access(account)
+    }
+}
+
+#[cfg(all(not(test), not(target_os = "macos")))]
+fn entry(account: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new("com.processone.fluux", account).map_err(|error| error.to_string())
+}
+
+#[cfg(all(not(test), not(target_os = "macos")))]
+impl SecretStore for SystemSecrets {
+    fn get(&self, account: &str) -> Result<Option<String>, String> {
+        match entry(account)?.get_password() {
+            Ok(key) => Ok(Some(key)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+    fn set(&self, account: &str, secret: &str) -> Result<(), String> {
+        entry(account)?
+            .set_password(secret)
+            .map_err(|error| error.to_string())
+    }
+    fn delete(&self, account: &str) -> Result<(), String> {
+        match entry(account)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+}
+
+#[cfg(all(not(test), target_os = "linux"))]
+fn no_linux_secret_service() -> bool {
+    use zbus::{
+        blocking::{fdo::DBusProxy, Connection},
+        names::BusName,
+    };
+    fn probe() -> zbus::Result<bool> {
+        const SERVICE: &str = "org.freedesktop.secrets";
+        let connection = Connection::session()?;
+        let bus = DBusProxy::new(&connection)?;
+        Ok(!bus.name_has_owner(BusName::from_static_str(SERVICE)?)?
+            && !bus
+                .list_activatable_names()?
+                .iter()
+                .any(|name| name.as_str() == SERVICE))
+    }
+    probe().unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests;
