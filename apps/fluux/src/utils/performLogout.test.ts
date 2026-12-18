@@ -1,11 +1,17 @@
 import 'fake-indexeddb/auto'
+import { IDBFactory, IDBObjectStore, IDBTransaction } from 'fake-indexeddb'
+import * as messageCache from '../../../../packages/fluux-sdk/src/utils/messageCache'
+import * as searchIndex from '../../../../packages/fluux-sdk/src/utils/searchIndex'
+import { setStorageScopeJid } from '../../../../packages/fluux-sdk/src/utils/storageScope'
+import type { Message } from '@fluux/sdk'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { hasFastToken, ROOM_READ_MARKERS_STORAGE_KEY } from '@fluux/sdk'
+import { chatStore, roomStore, hasFastToken, ROOM_READ_MARKERS_STORAGE_KEY } from '@fluux/sdk'
 import roomFixture from '../../../../packages/fluux-sdk/src/core/modules/fixtures/roomReadMarkers.json'
-import { performLogout } from './performLogout'
+import { PartialLogoutCleanupError, performLogout } from './performLogout'
 import { deleteCredentials } from '@/utils/keychain'
 import { setPlatformForTesting } from '@/platform'
-import { getReconnectIntent } from './reconnectIntent'
+import { AndroidPushInvalidationError, endAndroidPushAccount } from '@/platform/android/push'
+import { getReconnectIntent, logoutPreparation, markConnectActive } from './reconnectIntent'
 import { saveSession, getSession } from '@/utils/sessionStorage'
 
 // Keep real reconnectIntent / clearAutoReconnectCredentials / clearSession (the
@@ -13,19 +19,33 @@ import { saveSession, getSession } from '@/utils/sessionStorage'
 const previewCleanup = vi.hoisted(() => ({ purge: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('@/platform/ios/notificationPreviews', () => ({ purgeIOSNotificationPreviews: previewCleanup.purge }))
 const mockReset = vi.fn()
+const connection = vi.hoisted(() => ({ status: 'online' }))
 vi.mock('@fluux/sdk', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@fluux/sdk')>()
+  const { prepareSearchLogout } = await import('../../../../packages/fluux-sdk/src/utils/searchIndex')
   return {
     ...actual,
-    connectionStore: { getState: () => ({ reset: mockReset, status: 'online', webPushEnabled: true }), subscribe: vi.fn(() => vi.fn()) },
+    prepareSearchLogout,
+    getStorageScopeJid: (await import('../../../../packages/fluux-sdk/src/utils/storageScope')).getStorageScopeJid,
+    connectionStore: { getState: () => ({ reset: mockReset, status: connection.status, webPushEnabled: true }), subscribe: vi.fn(() => vi.fn()) },
   }
 })
+vi.mock('@/platform/android/push', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/platform/android/push')>(),
+  endAndroidPushAccount: vi.fn(),
+}))
 vi.mock('@/utils/keychain', () => ({
   deleteCredentials: vi.fn().mockResolvedValue(undefined),
 }))
 
 const JID = 'user@example.com'
 const SERVER = 'example.com'
+
+const reviewMessage: Message = {
+  type: 'chat', id: 'release-review', stanzaId: undefined, originId: undefined,
+  conversationId: 'emma@example.com', from: 'emma@example.com', isOutgoing: false,
+  body: "Perfect, let me know when it's ready for review", timestamp: new Date('2024-01-01T10:00:00Z'),
+}
 
 function seedFastToken(): void {
   const expiry = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
@@ -68,14 +88,21 @@ describe('performLogout', () => {
   })
 
   beforeEach(() => {
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    searchIndex._resetDBForTesting()
+    messageCache._resetDBForTesting()
+    setStorageScopeJid(JID)
     localStorage.clear()
     sessionStorage.clear()
     mockReset.mockClear()
+    connection.status = 'online'
     previewCleanup.purge.mockReset().mockResolvedValue(undefined)
   })
 
-  afterEach(() => {
+  afterEach(async () => {
     vi.restoreAllMocks()
+    await searchIndex.resumeSearchErasures()
+    await searchIndex.closeSearchIndex()
     vi.unstubAllGlobals()
   })
 
@@ -119,6 +146,195 @@ describe('performLogout', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('erases late search writes across logout without touching the next login', async () => {
+    const other = 'next@example.com'
+    saveSession(JID, 'first-fixture', SERVER)
+    await searchIndex.indexMessage(reviewMessage)
+    expect((await searchIndex.search('review')).map(row => row.messageId)).toEqual([reviewMessage.id])
+    let lateWrite: { intent: string; results: string[] } | undefined
+    previewCleanup.purge.mockImplementationOnce(async () => {
+      await searchIndex.indexMessage({ ...reviewMessage, id: 'during-push' })
+      lateWrite = { intent: getReconnectIntent(), results: (await searchIndex.search('review')).map(row => row.messageId) }
+    })
+    const disconnect = vi.fn(async () => {
+      // A server-search result that arrives after the logout fence cannot repopulate the index.
+      await searchIndex.indexMessage({ ...reviewMessage, id: 'late-review' })
+      markConnectActive()
+      saveSession(other, 'second-fixture', SERVER)
+      localStorage.setItem('xmpp-last-jid', other)
+      setStorageScopeJid(other)
+      await searchIndex.indexMessage(reviewMessage)
+    })
+    await performLogout({ jid: JID, shouldCleanLocalData: true, disconnect })
+    expect(lateWrite?.intent).toBe('logged-out')
+    expect(lateWrite?.results).not.toContain('during-push')
+    await searchIndex.resumeSearchErasures()
+    expect((await searchIndex.search('review')).map(row => row.messageId)).toEqual([reviewMessage.id])
+    setStorageScopeJid(JID)
+    expect(await searchIndex.search('review')).toEqual([])
+    expect(getSession()?.jid).toBe(other)
+    expect(localStorage.getItem('xmpp-last-jid')).toBe(other)
+    expect(mockReset).not.toHaveBeenCalled()
+  })
+
+  it('does not disconnect until IndexedDB confirms the erasure intent transaction', async () => {
+    const dispatch = IDBTransaction.prototype.dispatchEvent
+    let release!: () => void
+    const awaitingCommit = new Promise<void>(resolve => { release = resolve })
+    let deliver!: () => void
+    vi.spyOn(IDBTransaction.prototype, 'dispatchEvent').mockImplementation(function (this: IDBTransaction, event) {
+      if (event.type === 'complete' && this.db.name === 'fluux-search-cleanup' && this.mode === 'readwrite' && !deliver) {
+        expect(this.durability).toBe('strict')
+        deliver = () => { dispatch.call(this, event) }
+        release()
+        return true
+      }
+      return dispatch.call(this, event)
+    })
+    const disconnect = vi.fn(async () => {})
+    const logout = performLogout({ jid: JID, shouldCleanLocalData: true, disconnect })
+    await awaitingCommit
+    try { expect(disconnect).not.toHaveBeenCalled() } finally { deliver() }
+    await logout
+    expect(disconnect).toHaveBeenCalledOnce()
+    await searchIndex.resumeSearchErasures()
+  })
+
+  it.each([false, true])('attempts a direct purge if intent persistence fails (purge blocked: %s)', async blocked => {
+    await searchIndex.indexMessage(reviewMessage)
+    expect(await messageCache.saveMessages('chat', [reviewMessage])).toBe(true)
+    if (blocked) {
+      chatStore.setState({ conversationCoverage: new Map([[reviewMessage.conversationId, { bottomId: reviewMessage.id }]]) })
+      roomStore.setState({ roomCoverage: new Map([[roomFixture.room, { bottomId: 'stanza-1' }]]) })
+    }
+    const add = IDBObjectStore.prototype.add
+    vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementation(function (this: IDBObjectStore, value, key) {
+      if (this.transaction.db.name === 'fluux-search-cleanup') throw new DOMException('Quota exhausted', 'QuotaExceededError')
+      return add.call(this, value, key)
+    })
+    if (blocked) {
+      const open = indexedDB.open.bind(indexedDB)
+      vi.spyOn(indexedDB, 'open').mockImplementation((name, version) => {
+        if (name === `fluux-search-index:${JID}`) throw new DOMException('Database unavailable', 'AbortError')
+        return open(name, version)
+      })
+    }
+    const registration = JSON.stringify({ jid: 'push.example.test', node: 'fixture-node' })
+    localStorage.setItem('fluux-push-registration', registration)
+    const push = { registerDevice: vi.fn(), enable: vi.fn(), disable: vi.fn(), unregisterDevice: vi.fn() }
+    const disconnect = vi.fn(async () => {})
+    const logout = performLogout({ jid: JID, shouldCleanLocalData: true, disconnect, push })
+    if (blocked) {
+      await expect(logout).rejects.toBeInstanceOf(PartialLogoutCleanupError)
+      expect(await messageCache.getTotalMessageCount('chat')).toBe(0)
+      expect(chatStore.getState().getConversationCoverage(reviewMessage.conversationId)).toBeUndefined()
+      expect(roomStore.getState().getRoomCoverage(roomFixture.room)).toBeUndefined()
+      expect(disconnect).not.toHaveBeenCalled()
+      expect(getReconnectIntent()).toBe('active')
+      expect(push.disable).not.toHaveBeenCalled()
+      expect(previewCleanup.purge).not.toHaveBeenCalled()
+      expect(localStorage.getItem('fluux-push-registration')).toBe(registration)
+    } else {
+      await logout
+      expect(disconnect).toHaveBeenCalledOnce()
+      expect(await searchIndex.search('review')).toEqual([])
+    }
+  })
+
+  it('keeps terminal login gated through delayed notification cleanup and synchronous disconnect', async () => {
+    expect(await messageCache.saveMessages('chat', [reviewMessage])).toBe(true)
+    let entered!: () => void
+    const notificationCleanup = new Promise<void>(resolve => { entered = resolve })
+    let release!: () => void
+    previewCleanup.purge.mockImplementationOnce(() => {
+      connection.status = 'error'
+      entered()
+      return new Promise<void>(resolve => { release = resolve })
+    })
+    let guardedAtDisconnect: boolean | undefined
+    let releaseTransport!: () => void
+    const transportSettled = new Promise<void>(resolve => { releaseTransport = resolve })
+    let enteredDisconnect!: () => void
+    const disconnectStartedSignal = new Promise<void>(resolve => { enteredDisconnect = resolve })
+    const disconnect = vi.fn(() => {
+      guardedAtDisconnect = logoutPreparation.getState()
+      enteredDisconnect()
+      return transportSettled
+    })
+    const logout = performLogout({ jid: JID, shouldCleanLocalData: true, disconnect })
+    await notificationCleanup
+    const guardedDuringNotifications = logoutPreparation.getState()
+    const disconnectStarted = disconnect.mock.calls.length
+    release()
+    await disconnectStartedSignal
+    const guardedAfterDisconnect = logoutPreparation.getState()
+    releaseTransport()
+    await logout
+    expect(disconnectStarted).toBe(0)
+    expect(guardedDuringNotifications).toBe(true)
+    expect(guardedAtDisconnect).toBe(true)
+    expect(guardedAfterDisconnect).toBe(false)
+  })
+
+  it('keeps terminal-login preparation pending while a populated cache wipe can still abort', async () => {
+    expect(await messageCache.saveMessages('chat', [reviewMessage])).toBe(true)
+    const clear = IDBObjectStore.prototype.clear
+    let pending!: IDBTransaction
+    let observed!: () => void
+    const cacheClearing = new Promise<void>(resolve => { observed = resolve })
+    vi.spyOn(IDBObjectStore.prototype, 'clear').mockImplementation(function (this: IDBObjectStore) {
+      const request = clear.call(this)
+      if (this.transaction.db.name === `fluux-message-cache:${JID}`) {
+        pending = this.transaction
+        observed()
+      }
+      return request
+    })
+    const disconnect = vi.fn(async () => {})
+    const logout = performLogout({ jid: JID, shouldCleanLocalData: true, disconnect })
+    await cacheClearing
+    connection.status = 'error'
+    try {
+      expect(logoutPreparation.getState()).toBe(true)
+      expect(disconnect).not.toHaveBeenCalled()
+    } finally { pending.abort() }
+    await expect(logout).rejects.toMatchObject({ name: 'AbortError' })
+    expect(logoutPreparation.getState()).toBe(false)
+    expect(getReconnectIntent()).toBe('logged-out')
+    expect(await messageCache.getTotalMessageCount('chat')).toBe(1)
+  })
+
+  it('keeps cached messages and search when Android refuses logout', async () => {
+    const restore = setPlatformForTesting({ shell: 'mobile', os: 'android' })
+    const disconnect = vi.fn(async () => {})
+    try {
+      expect(await messageCache.saveMessages('chat', [reviewMessage])).toBe(true)
+      await searchIndex.indexMessage(reviewMessage)
+      vi.mocked(endAndroidPushAccount).mockRejectedValueOnce(new AndroidPushInvalidationError('Could not confirm Android push logout'))
+      await expect(performLogout({ jid: JID, shouldCleanLocalData: true, disconnect })).rejects.toBeInstanceOf(AndroidPushInvalidationError)
+      expect(disconnect).not.toHaveBeenCalled()
+      expect(await messageCache.getTotalMessageCount('chat')).toBe(1)
+      expect((await searchIndex.search('review')).map(hit => hit.messageId)).toEqual([reviewMessage.id])
+    } finally { restore() }
+  })
+
+  it('keeps the session and push when the account cache cannot be cleared', async () => {
+    await messageCache.saveMessages('chat', [reviewMessage])
+    const clear = IDBObjectStore.prototype.clear
+    const fault = vi.spyOn(IDBObjectStore.prototype, 'clear').mockImplementation(function (this: IDBObjectStore) {
+      if (this.transaction.db.name === `fluux-message-cache:${JID}`) throw new DOMException('Cache could not be cleared', 'AbortError')
+      return clear.call(this)
+    })
+    const disconnect = vi.fn(async () => {})
+    try {
+      await expect(performLogout({ jid: JID, shouldCleanLocalData: true, disconnect })).rejects.toMatchObject({ name: 'AbortError' })
+      expect(disconnect).not.toHaveBeenCalled()
+      expect(previewCleanup.purge).not.toHaveBeenCalled()
+      expect(getReconnectIntent()).toBe('active')
+      expect(await messageCache.getTotalMessageCount('chat')).toBe(1)
+    } finally { fault.mockRestore() }
   })
 
   it('purges notification secrets before disconnect and bounds stalled native cleanup', async () => {

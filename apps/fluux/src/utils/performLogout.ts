@@ -1,9 +1,9 @@
-import { connectionStore, getBareJid } from '@fluux/sdk'
+import { prepareSearchLogout, chatStore, roomStore, connectionStore, getBareJid, getStorageScopeJid } from '@fluux/sdk'
 import { clearSession } from '@/utils/sessionStorage'
 import { deleteCredentials } from '@/utils/keychain'
 import { clearLocalData, clearAutoReconnectCredentials } from '@/utils/clearLocalData'
 import { endPushSession, type PushRegistrar } from '@/hooks/useNativePush'
-import { markLoggedOut } from '@/utils/reconnectIntent'
+import { captureLogoutIntent, logoutPreparation, markConnectActive, markLoggedOut } from '@/utils/reconnectIntent'
 import { clearQueuedDeepLinks } from '@/utils/deepLinkRouter'
 import { clearCachedPassphrase } from '@fluux/openpgp-plugin'
 import { platform } from '@/platform'
@@ -22,6 +22,12 @@ export interface PerformLogoutDeps {
   shouldCleanLocalData: boolean
 }
 
+export class PartialLogoutCleanupError extends Error {
+  constructor(cause: unknown) {
+    super('The local message cache was cleared, but search erasure could neither be saved nor applied', { cause })
+  }
+}
+
 /**
  * Single, idempotent logout operation.
  *
@@ -32,26 +38,66 @@ export interface PerformLogoutDeps {
  * survives cleanup or a reload races the deletions. The credential deletions
  * below are now defense-in-depth rather than the load-bearing prevention.
  *
- * Every step is bounded by a timeout so a stalled keychain or socket can never
+ * Socket and keychain waits are bounded so they cannot
  * trap the user in ChatLayout: the reactive `disconnected` status (set by
  * `disconnect()`) routes to LoginScreen regardless of cleanup progress.
  */
 export async function performLogout({ disconnect, push, jid, shouldCleanLocalData }: PerformLogoutDeps): Promise<void> {
+  if (logoutPreparation.getState()) return
   // 1. Record logout intent FIRST — see module docstring. Must precede any await.
   markLoggedOut()
+  const sameIntent = captureLogoutIntent()
+  const scope = jid ? getBareJid(jid) : null
+  const logoutStillCurrent = () => {
+    const active = connectionStore.getState().jid
+    return sameIntent() && (!active || getBareJid(active) === scope)
+  }
   // Navigation links still waiting for this account must not replay for the next one.
   clearQueuedDeepLinks()
-  await endPushSession(push)
-  // Forget any 24h-cached web passphrase: a deliberate logout should not leave
-  // the key unlockable without re-entry. Best-effort; never blocks logout. On
-  // desktop there is no record, so this is a harmless no-op.
-  if (jid) void clearCachedPassphrase(getBareJid(jid))
+  let disconnecting: Promise<void>
+  const androidPush = platform().hasAndroidPushBridge
+  if (shouldCleanLocalData) logoutPreparation.setState(true, true)
+  try {
+    // Android can refuse logout if native revocation cannot be confirmed.
+    // Resolve that refusal before committing an irreversible local wipe.
+    if (androidPush) {
+      await endPushSession(push)
+      if (!logoutStillCurrent()) return
+    }
+    if (shouldCleanLocalData) {
+      let cacheCleared = false
+      try {
+        await prepareSearchLogout(scope, () => {
+          cacheCleared = true
+          if (!logoutStillCurrent() || getStorageScopeJid() !== scope) return
+          const chat = chatStore.getState()
+          const rooms = roomStore.getState()
+          for (const id of chat.conversationCoverage.keys()) chat.clearConversationCoverage(id)
+          for (const id of rooms.roomCoverage.keys()) rooms.clearRoomCoverage(id)
+        })
+      } catch (error) {
+        // A terminal drop has already ended the connection. Do not reopen it
+        // through the keychain when releasing the deferred login screen.
+        const { status } = connectionStore.getState()
+        if (logoutStillCurrent() && status !== 'error' && status !== 'disconnected') markConnectActive()
+        if (cacheCleared) throw new PartialLogoutCleanupError(error)
+        throw error
+      }
+    }
+    if (!logoutStillCurrent()) return
+    if (!androidPush) await endPushSession(push)
+    if (!logoutStillCurrent()) return
+    if (jid) void clearCachedPassphrase(getBareJid(jid))
 
-  // 2. Always attempt disconnect first. Request FAST token invalidation
-  //    (XEP-0484 §6) so the server drops any stored token instead of leaving
-  //    it usable until expiry.
+    // Disconnect removes the local FAST token synchronously. An automatic
+    // reload must wait for that handoff, but not for the server round-trip.
+    disconnecting = disconnect({ invalidateFastToken: true })
+  } finally {
+    if (shouldCleanLocalData) logoutPreparation.setState(false, true)
+  }
+
   const disconnectSettled = await Promise.race([
-    disconnect({ invalidateFastToken: true })
+    disconnecting
       .then(() => 'done' as const)
       .catch(() => 'error' as const),
     new Promise<'timeout'>((resolve) => {
@@ -68,11 +114,11 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
 
   // 3. Clear persisted session immediately so the UI can leave ChatLayout even
   //    if OS keychain or storage cleanup stalls on this platform.
+  if (!logoutStillCurrent()) return
   clearSession()
 
   if (shouldCleanLocalData) {
-    // clearLocalData() clears session at the end of cleanup.
-    await clearLocalData({ accountJid: jid }).catch(() => {})
+    await clearLocalData({ accountJid: jid, searchPurgePrepared: true, logoutStillCurrent }).catch(() => {})
     return
   }
 

@@ -7,12 +7,10 @@ import { _resetStorageScopeForTesting, setStorageScopeJid } from './storageScope
 import * as messageCache from './messageCache'
 import {
   _resetDBForTesting, closeSearchIndex, indexMessage, indexMessages, initSearchIndex, updateMessage,
-  isPostingsReady, migrateSearchPostings, search, type SearchIndexResult,
+  migrateSearchPostings, search, type SearchIndexResult,
 } from './searchIndex'
 
-// Intent (FLM-470 step 2): once the ready marker is set, search reads the
-// time-sorted index and answers what the old lists answered, newest first,
-// keeping deleted messages hidden; until then it reads the old lists.
+// Intent (FLM-470): preserve answers from historical documents, newest first, without exposing deleted results.
 
 const SCOPE = 'switch@example.test'
 const DB_NAME = `fluux-search-index:${SCOPE}`
@@ -92,41 +90,41 @@ describe('search on the time-sorted index', () => {
     ['the', { conversationId: 'dev@conference.example.test', isRoom: true, limit: 1000 }],
   ]
 
-  it('returns what the old lists returned, in the same order, for every query shape', async () => {
+  it('finds the matches in historical documents in order for each supported query shape', async () => {
     const docs = [
       ...Array.from({ length: 700 }, (_, i) => legacyDoc(i, i % 3 ? 'alice@example.test' : 'bob@example.test')),
       ...Array.from({ length: 150 }, (_, i) => legacyDoc(1000 + i, 'dev@conference.example.test', true)),
     ]
     await seedV4(docs)
     await initSearchIndex(SCOPE)
-    expect(await isPostingsReady(SCOPE)).toBe(false)
-    const before = await Promise.all(QUERIES.map(([q, o]) => search(q, o)))
-    expect(before.some(r => r.length > 50)).toBe(true)
-
     await migrateSearchPostings()
-    expect(await isPostingsReady(SCOPE)).toBe(true)
-    const after = await Promise.all(QUERIES.map(([q, o]) => search(q, o)))
-    QUERIES.forEach(([q, o], i) => expect(ids(after[i]), `${q} ${JSON.stringify(o)}`).toEqual(ids(before[i])))
-    expect(after.map(r => r.length)).toEqual(before.map(r => r.length))
+    for (const [query, options] of QUERIES) {
+      const phrase = /"([^"]+)"/.exec(query)?.[1]
+      const words = query.replace(/"[^"]+"/, '').trim().split(' ').filter(Boolean)
+      const expected = docs.filter(doc => {
+        if (options.conversationId && doc.conversationId !== options.conversationId) return false
+        if (options.isRoom !== undefined && options.isRoom !== doc.isRoom) return false
+        if (phrase && !doc.body.includes(phrase)) return false
+        return words.every((word, i) => i === words.length - 1
+          ? doc.tokens.some(token => token.startsWith(word))
+          : doc.tokens.includes(word))
+      }).sort((a, b) => b.timestamp - a.timestamp).slice(0, options.limit ?? 50).map(doc => doc.indexId)
+      expect(ids(await search(query, options)), `${query} ${JSON.stringify(options)}`).toEqual(expected)
+    }
   })
 
-  it('uses the old lists until the ready marker is set', async () => {
+  it('answers the first request after opening an index that had no native postings', async () => {
     await seedV4([legacyDoc(1, 'alice@example.test'), legacyDoc(2, 'alice@example.test')])
-    await initSearchIndex(SCOPE)
-    // No rows exist yet: only the old lists can answer.
-    expect(await search('number1')).toHaveLength(1)
-    const db = await openDB(DB_NAME)
-    expect(await db.count('search-postings')).toBe(0)
-    db.close()
+    expect((await search('number1')).map(row => row.messageId)).toEqual(['m00001'])
   })
 
-  it('answers from the rows alone once ready', async () => {
+  it('answers from the rows alone on fresh storage', async () => {
     await initSearchIndex(SCOPE)
     await indexMessage({ type: 'chat', id: 'a', conversationId: 'alice@example.test', from: 'alice@example.test',
       body: 'only in rows', timestamp: new Date(1_700_000_000_000), isOutgoing: false } as Message, SCOPE)
+    await migrateSearchPostings()
     const db = await openDB(DB_NAME)
-    await db.clear('search-tokens')
-    db.close()
+    try { expect([...db.objectStoreNames]).not.toContain('search-tokens') } finally { db.close() }
     expect((await search('rows')).map(r => r.messageId)).toEqual(['a'])
   })
 

@@ -1,3 +1,4 @@
+import { createStore } from 'zustand/vanilla'
 import { platform } from '@/platform'
 
 /**
@@ -9,6 +10,14 @@ export type ReconnectIntent = 'active' | 'logged-out'
 
 export const RECONNECT_INTENT_KEY = 'fluux:reconnect-intent'
 const CANCELLED_STARTUP_KEY = 'fluux:startup-reconnect-cancelled'
+let loginGeneration = 0
+
+export const logoutPreparation = createStore(() => false)
+
+export function captureLogoutIntent(): () => boolean {
+  const generation = loginGeneration
+  return () => generation === loginGeneration && getReconnectIntent() === 'logged-out'
+}
 
 export function getReconnectIntent(): ReconnectIntent {
   return localStorage.getItem(RECONNECT_INTENT_KEY) === 'logged-out' ? 'logged-out' : 'active'
@@ -21,6 +30,7 @@ export function isStartupReconnectAllowed(): boolean {
 
 /** Must precede logout's asynchronous cleanup and any resulting reload. */
 export function markLoggedOut(): void {
+  loginGeneration++
   localStorage.setItem(RECONNECT_INTENT_KEY, 'logged-out')
 }
 
@@ -35,6 +45,7 @@ export function clearStartupReconnectCancellation(): void {
 }
 
 export function markConnectActive(): void {
+  loginGeneration++
   clearStartupReconnectCancellation()
   localStorage.setItem(RECONNECT_INTENT_KEY, 'active')
 }

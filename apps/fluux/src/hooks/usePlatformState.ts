@@ -4,7 +4,7 @@ import { useXMPP, useSystemState, usePresence, consoleStore } from '@fluux/sdk'
 import { useConnectionStore } from '@fluux/sdk/react'
 import { platform } from '@/platform'
 import type { ReconnectIntent } from '../utils/reconnectIntent'
-import { getReconnectIntent } from '@/utils/reconnectIntent'
+import { getReconnectIntent, logoutPreparation } from '@/utils/reconnectIntent'
 import { startWakeGracePeriod, startSyncGracePeriod } from '../utils/renderLoopDetector'
 
 // ── Constants ──────────────────────────────────────────────────────────────────
@@ -377,7 +377,7 @@ export function usePlatformState() {
    */
   const maybeReloadOnLongWake = useCallback(
     (durationMs: number | undefined, source: string): boolean => {
-      if (!shouldReloadWebviewOnWake(durationMs, platform().webviewStallsAfterSleep)) return false
+      if (logoutPreparation.getState() || !shouldReloadWebviewOnWake(durationMs, platform().webviewStallsAfterSleep)) return false
       const secs = Math.round((durationMs ?? 0) / 1000)
       console.log(`[PlatformState] Wake from sleep (${source}, ${secs}s), reloading webview to restore rendering`)
       logEvent(`Wake from sleep (${source}, ${secs}s), reloading webview`)

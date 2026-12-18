@@ -2648,7 +2648,7 @@ describe.each<Kind>(['chat', 'room'])('%s atomic correction indexing', kind => {
     const edited = { ...base, body: 'replacement text', isEdited: true }
     const put = IDBObjectStore.prototype.put
     const fail = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
-      if (this.name === 'search-tokens' && args[0].token === 'replacement') throw new Error('token write failed')
+      if (this.name === 'search-postings' && Array.isArray(args[1]) && args[1][0] === 'replacement') throw new Error('token write failed')
       return put.apply(this, args)
     })
     const failed = searchIndex.updateMessage(edited)
@@ -2669,9 +2669,10 @@ describe.each<Kind>(['chat', 'room'])('%s empty-caption indexing', kind => {
   async function documents() {
     const db = await openDB('fluux-search-index')
     try {
-      const tx = db.transaction(['search-docs', 'search-tokens'], 'readonly')
+      const tx = db.transaction(['search-docs', 'search-postings'], 'readonly')
       const docs = await tx.objectStore('search-docs').getAll()
-      const tokens = await tx.objectStore('search-tokens').getAll()
+      const keys = await tx.objectStore('search-postings').getAllKeys() as [string, number, number][]
+      const tokens = keys.map(([token]) => token).filter(token => !token.startsWith('\u0001'))
       await tx.done
       return { docs, tokens }
     } finally { db.close() }
@@ -2707,7 +2708,7 @@ describe.each<Kind>(['chat', 'room'])('%s empty-caption indexing', kind => {
     expect(await searchIndex.search('original')).toEqual([])
     const persisted = await documents()
     expect(persisted.docs.find(doc => doc.messageId === base.id)).toMatchObject({ body: '', tokens: [] })
-    expect(persisted.tokens.map(entry => entry.token)).not.toContain('original')
+    expect(persisted.tokens).not.toContain('original')
   })
 
   it.each(['single', 'batch', 'backfill', 'rebuild'])('retains an already-current empty edit through reopening and %s indexing', async mode => {
@@ -2729,7 +2730,7 @@ describe.each<Kind>(['chat', 'room'])('%s empty-caption indexing', kind => {
     expect(await searchIndex.search('original')).toEqual([])
     const persisted = await documents()
     expect(persisted.docs.find(doc => doc.messageId === base.id)).toMatchObject({ body: '', tokens: [] })
-    expect(persisted.tokens.map(entry => entry.token)).not.toContain('original')
+    expect(persisted.tokens).not.toContain('original')
   })
 
   it.each(['noLocalStore', 'isRetracted'] as const)('excludes an empty edit carrying %s from replacement, single and batch indexing', async flag => {

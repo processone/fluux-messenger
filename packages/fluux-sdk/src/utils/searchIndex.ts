@@ -1,15 +1,15 @@
 /**
  * Full-text search index using a custom inverted index stored in IndexedDB.
  *
- * Token posting lists and document metadata are loaded on demand from IndexedDB.
+ * Time-sorted postings and document metadata are loaded on demand from IndexedDB.
  *
  * Uses the same scoped-DB pattern as messageCache.ts.
  *
  * @module SearchIndex
  */
 
-import { openDB, type IDBPDatabase, type IDBPTransaction, type DBSchema } from 'idb'
-import { openGuarded } from './idbConnection'
+import { openDB, unwrap, type IDBPDatabase, type IDBPTransaction, type DBSchema } from 'idb'
+import { openGuarded, StorageBlockedError } from './idbConnection'
 import type { Message, RoomMessage } from '../core/types'
 import { isNoLocalStore } from '../core/types/message-internal'
 import { captureStorageScope, getStorageScopeJid } from './storageScope'
@@ -44,8 +44,8 @@ import {
 } from './messageIdentity'
 
 const DB_NAME = 'fluux-search-index'
-const DB_VERSION = 6
-// Older version-6 tabs still need these lists; retire them only with a schema upgrade that fences those tabs.
+const LEGACY_DB_VERSION = 6
+const DB_VERSION = 7
 const TOKENS_STORE = 'search-tokens'
 const DOCS_STORE = 'search-docs'
 const META_STORE = 'search-meta'
@@ -80,6 +80,23 @@ function notifyFilterIndex(broadcast = true): void {
 }
 const pendingMutations = new Map<string | null, Promise<void>>()
 const pendingMaintenance = new Map<string | null, Promise<unknown>>()
+const searchWriteSessions = new Map<string | null, { retired: boolean }>()
+
+function captureSearchWrites(scope: string | null): () => boolean {
+  let session = searchWriteSessions.get(scope)
+  if (!session) searchWriteSessions.set(scope, session = { retired: false })
+  return () => !session.retired
+}
+
+function captureSearchMaintenance(): ReturnType<typeof captureStorageScope> {
+  const scope = captureStorageScope()
+  const canWrite = captureSearchWrites(scope.jid)
+  const isCurrent = () => scope.isCurrent() && canWrite()
+  return { ...scope, isCurrent, assertCurrent() {
+    scope.assertCurrent()
+    if (!canWrite()) throw new DOMException('Search session logged out', 'AbortError')
+  } }
+}
 
 async function maintainIndex<T>(scopeJid: string | null, operation: () => Promise<T>): Promise<T> {
   const previous = pendingMaintenance.get(scopeJid) ?? Promise.resolve()
@@ -110,11 +127,6 @@ const DEFAULT_SEARCH_LIMIT = 50
 // =============================================================================
 // Types
 // =============================================================================
-
-interface TokenEntry {
-  token: string
-  postings: string[] // indexId values
-}
 
 interface DocEntry {
   indexId: string
@@ -153,7 +165,7 @@ interface DocEntry {
   filterContentUnknown?: boolean
   /**
    * Short unique number naming this document in {@link POSTINGS_STORE} rows.
-   * Absent until the background copy or a write numbers the document.
+   * Absent on a historical document that version 6 has not copied yet.
    */
   docNo?: number
 }
@@ -164,10 +176,7 @@ interface MetaEntry {
 }
 
 interface SearchIndexSchema extends DBSchema {
-  [TOKENS_STORE]: {
-    key: string
-    value: TokenEntry
-  }
+  [TOKENS_STORE]: { key: string; value: { token: string; postings: string[] } }
   [DOCS_STORE]: {
     key: string
     value: DocEntry
@@ -224,6 +233,7 @@ export interface SearchIndexResult {
 
 let dbPromise: Promise<IDBPDatabase<SearchIndexSchema>> | null = null
 let dbNameForPromise: string | null = null
+const closingForCutover = new WeakSet<IDBDatabase>()
 
 const IDENTITY_MIGRATION_BATCH_SIZE = 256
 
@@ -283,56 +293,109 @@ function getDB(
     dbPromise = null
     dbNameForPromise = null
   }
-  const opening = openGuarded((hooks) => openDB<SearchIndexSchema>(targetDbName, DB_VERSION, {
-    upgrade(db, oldVersion, _newVersion, tx) {
-      void tx.done.catch(() => {})
-      if (!hooks.proceed()) {
-        tx.abort()
-        return
-      }
-      if (!db.objectStoreNames.contains(TOKENS_STORE)) {
-        db.createObjectStore(TOKENS_STORE, { keyPath: 'token' })
-      }
-      if (!db.objectStoreNames.contains(DOCS_STORE)) {
-        const docsStore = db.createObjectStore(DOCS_STORE, { keyPath: 'indexId' })
-        docsStore.createIndex('conversationId', 'conversationId', { unique: false })
-      }
-      if (!db.objectStoreNames.contains(META_STORE)) {
-        db.createObjectStore(META_STORE, { keyPath: 'key' })
-      }
-      // Created before the early return below, or an upgrading database skips them.
-      if (!db.objectStoreNames.contains(POSTINGS_STORE)) db.createObjectStore(POSTINGS_STORE)
-      const numberedDocs = tx.objectStore(DOCS_STORE)
-      if (!numberedDocs.indexNames.contains('docNo')) numberedDocs.createIndex('docNo', 'docNo', { unique: true })
-      // A brand-new database has nothing to copy, so it starts ready.
-      if (oldVersion === 0) {
-        void tx.objectStore(META_STORE).put({ key: POSTINGS_READY_KEY, value: '1' })
-        void tx.objectStore(META_STORE).put({ key: FILTERS_READY_KEY, value: '1' })
-        void tx.objectStore(META_STORE).put({ key: FILTERS_BUILD_KEY, value: FILTERS_BUILD })
-      }
-      // Guarded: a later version bump re-runs this callback on a store that
-      // already has the index, and re-creating it throws ConstraintError,
-      // which aborts the upgrade and leaves search unable to open.
-      const docsStore = tx.objectStore(DOCS_STORE)
-      // Results are sorted in memory, so nothing reads a timestamp index.
-      if ((docsStore.indexNames as DOMStringList).contains('timestamp')) docsStore.deleteIndex('timestamp')
-      if (docsStore.indexNames.contains('identityKeys')) return
-      docsStore.createIndex('identityKeys', 'identityKeys', { multiEntry: true })
-      if (oldVersion > 0) {
-        // The version-change transaction makes the backfill atomic with the
-        // index. A failed write must not leave old documents undiscoverable.
-        void backfillRoomIdentityKeys(docsStore).catch(() => {
-          try { tx.abort() } catch { /* The failed request may already have aborted it. */ }
-        })
-      }
-    },
-    blocked: hooks.blocked,
-    blocking: (_currentVersion, blockedVersion, event) => hooks.release(event.target as IDBDatabase, blockedVersion),
-    terminated: hooks.lost,
-  }), { database: targetDbName, onClosed: forget })
+  const opening = openSearchDB(targetDbName, forget)
   dbPromise = opening
   void opening.catch(forget)
   return opening
+}
+
+function openSearchDB(targetDbName: string, onClosed: () => void, blockedTimeoutMs?: number | null) {
+  return openGuarded((hooks) => {
+    const onConnection = {
+      blocked: hooks.blocked,
+      blocking(_current: number, version: number | null, event: IDBVersionChangeEvent) {
+        const connection = event.target as IDBDatabase
+        if (version === DB_VERSION) closingForCutover.add(connection)
+        // This build understands version 7; only a newer build needs a reload.
+        hooks.release(connection, version === DB_VERSION ? null : version)
+      },
+      terminated: hooks.lost,
+    }
+    return openDB<SearchIndexSchema>(targetDbName, LEGACY_DB_VERSION, {
+      ...onConnection,
+      upgrade(db, oldVersion, _newVersion, tx) {
+        void tx.done.catch(() => {})
+        if (!hooks.proceed()) {
+          tx.abort()
+          return
+        }
+        if (!db.objectStoreNames.contains(TOKENS_STORE)) {
+          db.createObjectStore(TOKENS_STORE, { keyPath: 'token' })
+        }
+        if (!db.objectStoreNames.contains(DOCS_STORE)) {
+          const docsStore = db.createObjectStore(DOCS_STORE, { keyPath: 'indexId' })
+          docsStore.createIndex('conversationId', 'conversationId', { unique: false })
+        }
+        if (!db.objectStoreNames.contains(META_STORE)) {
+          db.createObjectStore(META_STORE, { keyPath: 'key' })
+        }
+        // Created before the early return below, or an upgrading database skips them.
+        if (!db.objectStoreNames.contains(POSTINGS_STORE)) db.createObjectStore(POSTINGS_STORE)
+        const numberedDocs = tx.objectStore(DOCS_STORE)
+        if (!numberedDocs.indexNames.contains('docNo')) numberedDocs.createIndex('docNo', 'docNo', { unique: true })
+        // A brand-new database has nothing to copy, so it starts ready.
+        if (oldVersion === 0) {
+          void tx.objectStore(META_STORE).put({ key: POSTINGS_READY_KEY, value: '1' })
+          void tx.objectStore(META_STORE).put({ key: FILTERS_READY_KEY, value: '1' })
+          void tx.objectStore(META_STORE).put({ key: FILTERS_BUILD_KEY, value: FILTERS_BUILD })
+        }
+        // Guarded: a later version bump re-runs this callback on a store that
+        // already has the index, and re-creating it throws ConstraintError,
+        // which aborts the upgrade and leaves search unable to open.
+        const docsStore = tx.objectStore(DOCS_STORE)
+        // Results are sorted in memory, so nothing reads a timestamp index.
+        if ((docsStore.indexNames as DOMStringList).contains('timestamp')) docsStore.deleteIndex('timestamp')
+        if (docsStore.indexNames.contains('identityKeys')) return
+        docsStore.createIndex('identityKeys', 'identityKeys', { multiEntry: true })
+        if (oldVersion > 0) {
+          // The version-change transaction makes the backfill atomic with the
+          // index. A failed write must not leave old documents undiscoverable.
+          void backfillRoomIdentityKeys(docsStore).catch(() => {
+            try { tx.abort() } catch { /* The failed request may already have aborted it. */ }
+          })
+        }
+      },
+    }).catch(error => {
+      if (error?.name !== 'VersionError') throw error
+      return openDB<SearchIndexSchema>(targetDbName, DB_VERSION, { ...onConnection,
+        upgrade(_db, _old, _new, tx) {
+          void tx.done.catch(() => {})
+          tx.abort()
+        },
+      })
+    })
+  }, { database: targetDbName, onClosed, blockedTimeoutMs })
+}
+
+async function startSearchRequest<T>(
+  scopeJid: string | null,
+  start: (db: IDBPDatabase<SearchIndexSchema>) => T,
+  isolated = false,
+): Promise<Awaited<T>> {
+  const open = () => isolated ? openSearchDB(getScopedDbName(scopeJid), () => {}) : getDB(scopeJid)
+  for (;;) {
+    const db = await open()
+    let request: T
+    try { request = start(db) } catch (error) {
+      // Retry only before a transaction starts, never after issuing a write.
+      if (!(error instanceof DOMException) || error.name !== 'InvalidStateError' ||
+        !closingForCutover.has(unwrap(db))) throw error
+      continue
+    } finally {
+      if (isolated) db.close()
+    }
+    return await request
+  }
+}
+
+const writeStores = [DOCS_STORE, POSTINGS_STORE, META_STORE] as const
+const hasOldLists = (db: IDBPDatabase<SearchIndexSchema>) => db.objectStoreNames.contains(TOKENS_STORE)
+
+function startSearchWrite(scopeJid: string | null, erasing = false) {
+  return startSearchRequest(scopeJid, db => db.transaction(
+    hasOldLists(db) ? [...writeStores, TOKENS_STORE] : [...writeStores], 'readwrite',
+    erasing ? { durability: 'strict' } : undefined,
+  ), erasing)
 }
 
 // =============================================================================
@@ -665,8 +728,8 @@ function sameIndexDocument(a: DocEntry, b: DocEntry): boolean {
 
 type SearchWriteTx = IDBPTransaction<
   SearchIndexSchema,
-  ['search-tokens', 'search-docs', 'search-postings', 'search-meta'],
-  'readwrite'
+  (typeof DOCS_STORE | typeof POSTINGS_STORE | typeof META_STORE | typeof TOKENS_STORE)[],
+  'readwrite' | 'versionchange'
 >
 
 type PostingKey = [string, number, number]
@@ -684,8 +747,7 @@ const postingKeyId = (key: PostingKey) => `${key[0]}\u0000${key[1]}\u0000${key[2
 /**
  * The one place that changes a document inside a write transaction. It keeps the
  * time-sorted rows (`search-postings`) and the document in step, so no caller can
- * change one without the other. Legacy lists stay current until a schema upgrade
- * prevents older tabs from reopening their legacy reader.
+ * change one without the other.
  */
 function createDocumentWriter(tx: SearchWriteTx) {
   const docs = tx.objectStore(DOCS_STORE)
@@ -727,8 +789,8 @@ function createDocumentWriter(tx: SearchWriteTx) {
     },
     /**
      * Change a document's id only: a numbered document keeps its docNo, so its
-     * rows stay. An unnumbered one is numbered now, because the copy cursor may
-     * already be past its new id.
+     * rows stay. While version 6 is copying, a legacy document may move
+     * behind the checkpoint; number it at relocation so it cannot be missed.
      */
     async relocate(doc: DocEntry, indexId: string): Promise<void> {
       await docs.delete(doc.indexId)
@@ -836,6 +898,10 @@ async function rejectRetracted(
  * Opens (or creates) the IndexedDB database.
  */
 export async function initSearchIndex(scopeJid: string): Promise<void> {
+  messageCache.resumeMessageCache(scopeJid)
+  if (searchWriteSessions.get(scopeJid)?.retired) searchWriteSessions.delete(scopeJid)
+  void resumeSearchErasures().catch(error => console.warn('[searchIndex] Could not resume erasures:', error))
+  await drainSearchErasures(scopeJid)
   await getDB(scopeJid)
 }
 
@@ -849,11 +915,12 @@ export async function indexMessage(
   scopeJid: string | null = getStorageScopeJid()
 ): Promise<void> {
   if (!isIndexedDBAvailable()) return
-  if (message.isRetracted || isNoLocalStore(message)) return
-  if (message.type === 'groupchat') return enqueueRoomArrival(message, scopeJid)
+  const canWrite = captureSearchWrites(scopeJid)
+  if (!canWrite() || message.isRetracted || isNoLocalStore(message)) return
+  if (message.type === 'groupchat') return enqueueRoomArrival(message, scopeJid, canWrite)
   if (await isRetractedElsewhere(message, scopeJid)) return
 
-  await writeIndexBatch([message], scopeJid)
+  await writeIndexBatch([message], scopeJid, { canWrite })
 }
 
 /**
@@ -877,12 +944,12 @@ let openRoomBatch: {
 
 /** Reserve the mutation position before any async cache reads so a later
  * removal cannot run first. Only contiguous arrivals share the transaction. */
-function enqueueRoomArrival(message: RoomMessage, scopeJid: string | null): Promise<void> {
+function enqueueRoomArrival(message: RoomMessage, scopeJid: string | null, canWrite: () => boolean): Promise<void> {
   return new Promise((resolve, reject) => {
     const batch = openRoomBatch
     const arrival = { message, resolve, reject }
     if (batch && batch.scopeJid === scopeJid && batch.scope.isCurrent() &&
-        batch.arrivals[0].message.roomJid === message.roomJid && batch.arrivals.length < INDEX_BATCH_SIZE) {
+        canWrite() && batch.arrivals[0].message.roomJid === message.roomJid && batch.arrivals.length < INDEX_BATCH_SIZE) {
       batch.arrivals.push(arrival)
       return
     }
@@ -894,8 +961,9 @@ function enqueueRoomArrival(message: RoomMessage, scopeJid: string | null): Prom
     })
     void mutateIndex(scopeJid, async () => {
       const write = async (rows: RoomMessage[]) => {
+        if (!canWrite()) return
         const eligible = await rejectRetracted(rows, false, scopeJid)
-        if (eligible.length) await commitIndexBatch(eligible, scopeJid)
+        if (eligible.length) await commitIndexBatch(eligible, scopeJid, { canWrite })
       }
       try {
         await write(arrivals.map(item => item.message))
@@ -941,6 +1009,8 @@ export async function indexMessages(
   scopeJid: string | null = getStorageScopeJid()
 ): Promise<void> {
   if (!isIndexedDBAvailable()) return
+  const canWrite = captureSearchWrites(scopeJid)
+  if (!canWrite()) return
   const candidates = messages.filter((m) => !m.isRetracted && !isNoLocalStore(m))
   const indexable = await rejectRetracted(candidates, options.fromCache === true, scopeJid)
   if (indexable.length === 0) return
@@ -948,7 +1018,7 @@ export async function indexMessages(
   // Process in small batches to keep each IDB transaction short-lived
   for (let i = 0; i < indexable.length; i += INDEX_BATCH_SIZE) {
     const batch = indexable.slice(i, i + INDEX_BATCH_SIZE)
-    await writeIndexBatch(batch, scopeJid)
+    await writeIndexBatch(batch, scopeJid, { canWrite })
   }
 }
 
@@ -963,11 +1033,16 @@ function writeIndexBatch(...args: Parameters<typeof commitIndexBatch>): Promise<
 async function commitIndexBatch(
   messages: (Message | RoomMessage)[],
   scopeJid: string | null,
-  removal?: { message: Message | RoomMessage; identityClosure?: RoomIdentityClosure | ChatIdentityClosure },
-  transition?: { previous: Message[]; current: Message },
+  { removal, transition, canWrite = captureSearchWrites(scopeJid) }: {
+    removal?: { message: Message | RoomMessage; identityClosure?: RoomIdentityClosure | ChatIdentityClosure }
+    transition?: { previous: Message[]; current: Message }
+    canWrite?: () => boolean
+  } = {},
 ): Promise<void> {
+  if (!canWrite()) return
+  if (messages.length && await hasPendingErasure(scopeJid)) await drainSearchErasuresInQueue(scopeJid)
+  if (!canWrite()) return
   const resolved = messages.length ? await messageCache.resolveMessagesForIndex(messages, scopeJid) : []
-  const db = await getDB(scopeJid)
   const chatIds = new Set<string>()
   if (removal && !messages.length && removal.message.type === 'chat') {
     for (const id of getChatRemovalIds(removal.message, removal.identityClosure)) chatIds.add(id)
@@ -977,34 +1052,33 @@ async function commitIndexBatch(
     if (entry?.message.type !== 'chat' || !entry.cached && !removal) continue
     for (const id of getChatRemovalIds(entry.message, removal?.identityClosure, messages[i])) chatIds.add(id)
   }
-  // For room writes, open the transaction without yielding the connection
-  // to a concurrent account switch for an empty set of chat lookups.
-  const chatDocs = chatIds.size
-    ? (await Promise.all([...chatIds].map(id => db.get(DOCS_STORE, id))))
-      .filter((doc): doc is DocEntry => !!doc && !doc.isRoom)
-    : []
+  const chatDocs = (chatIds.size ? await startSearchRequest(scopeJid, db => {
+    const docs = db.transaction(DOCS_STORE).store
+    return Promise.all([...chatIds].map(id => docs.get(id)))
+  }) : []).filter((doc): doc is DocEntry => !!doc && !doc.isRoom)
   const chatOwners = chatDocs.length ? await messageCache.resolveMessagesForIndex(chatDocs.map(docToMessage), scopeJid) : []
   const ownedChatDocs = new Map(chatDocs.flatMap((doc, i) => {
     const owner = chatOwners[i]
     return owner ? [[doc.indexId, createDocEntry(owner.message, doc.indexId, doc.tokens)] as const] : []
   }))
-  const tx = db.transaction([TOKENS_STORE, DOCS_STORE, POSTINGS_STORE, META_STORE], 'readwrite')
+  const tx = await startSearchWrite(scopeJid)
   void tx.done.catch(() => {})
-  const tokensStore = tx.objectStore(TOKENS_STORE)
+  if (!canWrite()) return
+  const tokensStore = tx.objectStoreNames.contains(TOKENS_STORE) ? tx.objectStore(TOKENS_STORE) : undefined
   const docsStore = tx.objectStore(DOCS_STORE)
   const writer = createDocumentWriter(tx)
   const postings = new Map<string, { before: string[]; after: Set<string> }>()
   const getPostings = async (token: string): Promise<Set<string>> => {
     let entry = postings.get(token)
     if (!entry) {
-      const before = (await tokensStore.get(token))?.postings ?? []
+      const before = (await tokensStore?.get(token))?.postings ?? []
       entry = { before, after: new Set(before) }
       postings.set(token, entry)
     }
     return entry.after
   }
   const remove = (message: Message | RoomMessage, closure?: RoomIdentityClosure | ChatIdentityClosure, source?: Message | RoomMessage, keep?: DocEntry) =>
-    removeMessageEntries(tx, writer, message, getPostings, ownedChatDocs, closure, source, keep)
+    removeMessageEntries(tx, writer, message, tokensStore ? getPostings : undefined, ownedChatDocs, closure, source, keep)
   try {
     if (transition) {
       const { previous, current } = transition
@@ -1015,12 +1089,12 @@ async function commitIndexBatch(
           const doc = await docsStore.get(oldId)
           if (!doc || !docBelongsToChat(doc, before)) continue
           await writer.delete(doc)
-          for (const token of doc.tokens) (await getPostings(token)).delete(oldId)
+          if (tokensStore) for (const token of doc.tokens) (await getPostings(token)).delete(oldId)
           if (current.isRetracted || isNoLocalStore(current) || await docsStore.get(nextId)) continue
           await writer.put({ ...doc, indexId: nextId, messageId: current.id,
             stanzaId: current.stanzaId, originId: current.originId, timestamp: current.timestamp.getTime(),
             ownArchiveId: current.ownArchiveId, ownArchiveBy: current.ownArchiveBy })
-          for (const token of doc.tokens) (await getPostings(token)).add(nextId)
+          if (tokensStore) for (const token of doc.tokens) (await getPostings(token)).add(nextId)
         }
       }
     }
@@ -1035,7 +1109,7 @@ async function commitIndexBatch(
         if (getRoomModerationId(message) && !getRoomModerationId(roomDocumentIdentity(collision))) {
           const relocatedId = roomCollisionIndexId(roomDocumentIdentity(collision))
           await writer.relocate(collision, relocatedId)
-          for (const token of collision.tokens) {
+          if (tokensStore) for (const token of collision.tokens) {
             const posting = await getPostings(token)
             posting.delete(indexId)
             posting.add(relocatedId)
@@ -1058,9 +1132,9 @@ async function commitIndexBatch(
         continue
       }
       await writer.put(doc)
-      for (const token of doc.tokens) (await getPostings(token)).add(indexId)
+      if (tokensStore) for (const token of doc.tokens) (await getPostings(token)).add(indexId)
     }
-    for (const [token, { before, after }] of postings) {
+    if (tokensStore) for (const [token, { before, after }] of postings) {
       if (before.length === after.size && before.every(id => after.has(id))) continue
       if (after.size) await tokensStore.put({ token, postings: [...after] })
       else await tokensStore.delete(token)
@@ -1079,7 +1153,7 @@ async function commitIndexBatch(
 
 export async function reconcileChatIndexKeys(previous: Message[], current: Message, scopeJid: string | null): Promise<void> {
   if (!isIndexedDBAvailable()) return
-  await writeIndexBatch([], scopeJid, undefined, { previous, current })
+  await writeIndexBatch([], scopeJid, { transition: { previous, current } })
 }
 
 setChatIdentityObserver(reconcileChatIndexKeys)
@@ -1095,7 +1169,15 @@ export async function removeMessage(
   identityClosure?: RoomIdentityClosure | ChatIdentityClosure
 ): Promise<void> {
   if (!isIndexedDBAvailable()) return
-  await writeIndexBatch([], scopeJid, { message, identityClosure })
+  const canWrite = captureSearchWrites(scopeJid)
+  const remove = () => writeIndexBatch([], scopeJid, { removal: { message, identityClosure }, canWrite })
+  try { await remove() } catch (error) {
+    if (!(error instanceof StorageBlockedError)) throw error
+    // Retractions already have a durable identity ledger; do not copy the target body into the purge journal.
+    void waitForSearchRelease(scopeJid).then(remove).catch(error => {
+      console.warn('[searchIndex] Deferred message removal could not commit:', error)
+    })
+  }
 }
 
 /**
@@ -1110,49 +1192,39 @@ export async function removeConversation(
   scopeJid: string | null = getStorageScopeJid()
 ): Promise<void> {
   if (!isIndexedDBAvailable()) return
+  await queueSearchErasure(scopeJid, { kind, conversationId })
+}
+
+async function eraseConversation(tx: SearchWriteTx, kind: 'chat' | 'room', conversationId: string) {
   const isRoom = kind === 'room'
-  await mutateIndex(scopeJid, async () => {
-    const db = await getDB(scopeJid)
-    const tx = db.transaction([TOKENS_STORE, DOCS_STORE, POSTINGS_STORE, META_STORE], 'readwrite')
-    void tx.done.catch(() => {})
-    const tokensStore = tx.objectStore(TOKENS_STORE)
-    const docsStore = tx.objectStore(DOCS_STORE)
-    const writer = createDocumentWriter(tx)
-    try {
-      const docs = (await docsStore.index('conversationId').getAll(conversationId))
-        .filter(doc => doc.isRoom === isRoom)
-      const dropped = new Map<string, Set<string>>()
-      for (const doc of docs) {
-        await writer.delete(doc)
-        for (const token of doc.tokens) {
-          let ids = dropped.get(token)
-          if (!ids) dropped.set(token, ids = new Set())
-          ids.add(doc.indexId)
-        }
-      }
-      for (const [token, ids] of dropped) {
-        const entry = await tokensStore.get(token)
-        if (!entry) continue
-        const postings = entry.postings.filter(id => !ids.has(id))
-        if (postings.length) await tokensStore.put({ token, postings })
-        else await tokensStore.delete(token)
-      }
-      await tx.done
-    } catch (error) {
-      try { tx.abort() } catch {
-        // An already completed or aborted transaction cannot be aborted again.
-      }
-      await tx.done.catch(() => {})
-      throw error
+  const tokensStore = tx.objectStoreNames.contains(TOKENS_STORE) ? tx.objectStore(TOKENS_STORE) : undefined
+  const docsStore = tx.objectStore(DOCS_STORE)
+  const writer = createDocumentWriter(tx)
+  const docs = (await docsStore.index('conversationId').getAll(conversationId))
+    .filter(doc => doc.isRoom === isRoom)
+  const dropped = new Map<string, Set<string>>()
+  for (const doc of docs) {
+    await writer.delete(doc)
+    if (tokensStore) for (const token of doc.tokens) {
+      let ids = dropped.get(token)
+      if (!ids) dropped.set(token, ids = new Set())
+      ids.add(doc.indexId)
     }
-  })
+  }
+  if (tokensStore) for (const [token, ids] of dropped) {
+    const entry = await tokensStore.get(token)
+    if (!entry) continue
+    const postings = entry.postings.filter(id => !ids.has(id))
+    if (postings.length) await tokensStore.put({ token, postings })
+    else await tokensStore.delete(token)
+  }
 }
 
 async function removeMessageEntries(
   tx: SearchWriteTx,
   writer: ReturnType<typeof createDocumentWriter>,
   message: Message | RoomMessage,
-  getPostings: (token: string) => Promise<Set<string>>,
+  getPostings: ((token: string) => Promise<Set<string>>) | undefined,
   ownedChatDocs: ReadonlyMap<string, DocEntry>,
   identityClosure?: RoomIdentityClosure | ChatIdentityClosure,
   source?: Message | RoomMessage,
@@ -1195,7 +1267,7 @@ async function removeMessageEntries(
     ) return
 
     if (keep && sameIndexDocument(doc, keep)) return
-    for (const token of doc.tokens) (await getPostings(token)).delete(indexId)
+    if (getPostings) for (const token of doc.tokens) (await getPostings(token)).delete(indexId)
 
     // Remove the document and its rows
     await writer.delete(doc)
@@ -1234,9 +1306,13 @@ export async function updateMessage(
   scopeJid: string | null = getStorageScopeJid()
 ): Promise<void> {
   if (!isIndexedDBAvailable()) return
+  const canWrite = captureSearchWrites(scopeJid)
+  if (!canWrite()) return
   const indexable = !message.isRetracted && !isNoLocalStore(message) &&
     !await isRetractedElsewhere(message, scopeJid)
-  await writeIndexBatch(indexable ? [message] : [], scopeJid, { message })
+  if (!canWrite()) return
+  if (indexable) await writeIndexBatch([message], scopeJid, { removal: { message }, canWrite })
+  else await removeMessage(message, scopeJid)
 }
 
 /** Where {@link search} looks. */
@@ -1266,8 +1342,8 @@ function inSpan(doc: DocEntry, options: SearchOptions | undefined): boolean {
  * Search for messages matching the query.
  *
  * Tokenizes the query and returns matching documents sorted by timestamp (newest
- * first). Once the time-sorted index is ready it walks that index newest first and
- * stops at the limit; until then it intersects the old posting lists.
+ * first). During the version-6 copy, words still search its complete lists.
+ * Once ready, search uses only the native postings, even before retirement.
  *
  * Supports quoted phrases: `"exact phrase"` requires the phrase to appear
  * contiguously in the message body. Unquoted terms use AND matching with
@@ -1293,22 +1369,27 @@ export async function search(
   if (uniqueAllTokens.length === 0 && filterGroups.length === 0) return []
 
   const scopeJid = getStorageScopeJid()
+  if (await resumeScopeErasures(scopeJid)) return []
+  const readErasureRevision = () => startSearchRequest(scopeJid, db => db.get(META_STORE, ERASURE_REVISION))
+  const before = (await readErasureRevision())?.value
+  const finish = async (rows: SearchIndexResult[]) => {
+    // A concurrent purge may have finished, leaving no pending row, after
+    // this query read the documents but before its retraction checks finished.
+    if (await resumeScopeErasures(scopeJid) || (await readErasureRevision())?.value !== before) return []
+    return rows
+  }
   await ensureRetractionLedger(scopeJid)
-  const db = await getDB(scopeJid)
   if (filterGroups.length > 0) {
     // A half-copied filter index would hide messages without saying so
     if (!await isFilterIndexReady(scopeJid)) return []
-    return searchTimeSorted(db, parsed, uniqueAllTokens, limit, { ...options, filterGroups }, scopeJid)
+    return finish(await searchTimeSorted(parsed, uniqueAllTokens, limit, { ...options, filterGroups }, scopeJid))
   }
-  // The time-sorted index answers only once it holds every document; until then
-  // the old lists do, so a half-copied index can never hide a message.
-  if ((await db.get(META_STORE, POSTINGS_READY_KEY)) !== undefined) {
-    return searchTimeSorted(db, parsed, uniqueAllTokens, limit, options, scopeJid)
-  }
-  const tx = db.transaction([TOKENS_STORE, DOCS_STORE, META_STORE], 'readonly')
+  const tx = await startSearchRequest(scopeJid, db => hasOldLists(db)
+    ? db.transaction([TOKENS_STORE, DOCS_STORE, META_STORE], 'readonly') : undefined)
+  if (!tx) return finish(await searchTimeSorted(parsed, uniqueAllTokens, limit, options, scopeJid))
   if (await tx.objectStore(META_STORE).get(POSTINGS_READY_KEY)) {
     await tx.done
-    return searchTimeSorted(db, parsed, uniqueAllTokens, limit, options, scopeJid)
+    return finish(await searchTimeSorted(parsed, uniqueAllTokens, limit, options, scopeJid))
   }
   const tokensStore = tx.objectStore(TOKENS_STORE)
   const docsStore = tx.objectStore(DOCS_STORE)
@@ -1417,13 +1498,13 @@ export async function search(
   const retracted: (Message | RoomMessage)[] = []
   await takeUnretracted(scoped, limited, retracted, limit, scopeJid)
   await removeRetracted(retracted, scopeJid)
-  return limited.map(docToResult)
+  return finish(limited.map(docToResult))
 }
 
 /**
  * Take documents newest first until the limit is filled, setting aside the ones a
  * retraction says are gone. The cache is read for the documents that can appear,
- * not for every match. Shared by both search paths, so both keep the same check.
+ * not for every match.
  */
 async function takeUnretracted(
   candidates: DocEntry[],
@@ -1491,7 +1572,6 @@ function postingRange(token: string, after?: SearchPosition, span: SearchOptions
 }
 
 async function searchTimeSorted(
-  db: IDBPDatabase<SearchIndexSchema>,
   parsed: ParsedQuery,
   uniqueAllTokens: string[],
   limit: number,
@@ -1519,7 +1599,7 @@ async function searchTimeSorted(
   let small: DocEntry[] | undefined
   if (options?.conversationId) {
     const range = IDBKeyRange.only(options.conversationId)
-    const tx = db.transaction([DOCS_STORE], 'readonly')
+    const tx = await startSearchRequest(scopeJid, db => db.transaction(DOCS_STORE))
     const index = tx.objectStore(DOCS_STORE).index('conversationId')
     if (await index.count(range) <= SMALL_CONVERSATION_DOCS) small = await index.getAll(range)
     await tx.done
@@ -1541,7 +1621,7 @@ async function searchTimeSorted(
     // Documents already taken, so a correction that moves one past the cursor cannot repeat it.
     const seen = new Set<string>()
     while (limited.length < limit) {
-      const tx = db.transaction([DOCS_STORE, POSTINGS_STORE], 'readonly')
+      const tx = await startSearchRequest(scopeJid, db => db.transaction([DOCS_STORE, POSTINGS_STORE], 'readonly'))
       void tx.done.catch(() => {})
       const rows = tx.objectStore(POSTINGS_STORE)
       const docs = tx.objectStore(DOCS_STORE)
@@ -1690,14 +1770,14 @@ const BACKFILL_BATCH_SIZE = 500
 const BACKFILL_FORMAT = 'chat-cache-key'
 
 async function isBackfillComplete(scopeJid: string | null): Promise<boolean> {
-  const db = await getDB(scopeJid)
-  const entry = await db.get(META_STORE, BACKFILL_KEY)
+  const entry = await startSearchRequest(scopeJid, db => db.transaction(META_STORE).store.get(BACKFILL_KEY))
   return entry?.value === BACKFILL_FORMAT
 }
 
 async function markBackfillComplete(scopeJid: string | null): Promise<void> {
-  const db = await getDB(scopeJid)
-  await db.put(META_STORE, { key: BACKFILL_KEY, value: BACKFILL_FORMAT })
+  const tx = await startSearchRequest(scopeJid, db => db.transaction(META_STORE, 'readwrite'))
+  await tx.store.put({ key: BACKFILL_KEY, value: BACKFILL_FORMAT })
+  await tx.done
 }
 
 /**
@@ -1711,12 +1791,12 @@ async function markBackfillComplete(scopeJid: string | null): Promise<void> {
 export async function backfillFromMessageCache(): Promise<void> {
   if (!isIndexedDBAvailable()) return
 
-  const scope = captureStorageScope()
+  const scope = captureSearchMaintenance()
   await maintainIndex(scope.jid, async () => {
     scope.assertCurrent()
     if (await isBackfillComplete(scope.jid)) return
     scope.assertCurrent()
-    await clearIndexData(scope.jid)
+    await clearIndexData(scope.jid, scope.assertCurrent)
     scope.assertCurrent()
 
     let chatCount = 0
@@ -1765,9 +1845,8 @@ function isStorageFull(error: unknown): boolean {
  * in the same transaction, so a document retracted or deleted meanwhile cannot
  * come back through its rows. Resolves to how many documents it read.
  */
-async function copyPostingsBatch(scopeJid: string | null): Promise<number> {
-  const db = await getDB(scopeJid)
-  const tx = db.transaction([TOKENS_STORE, DOCS_STORE, POSTINGS_STORE, META_STORE], 'readwrite')
+async function copyPostingsBatch(scope: ReturnType<typeof captureStorageScope>): Promise<number> {
+  const tx = await startSearchRequest(scope.jid, db => db.transaction([...writeStores], 'readwrite'))
   void tx.done.catch(() => {})
   try {
     const meta = tx.objectStore(META_STORE)
@@ -1777,10 +1856,15 @@ async function copyPostingsBatch(scopeJid: string | null): Promise<number> {
       cursor === undefined ? undefined : IDBKeyRange.lowerBound(cursor, true),
       POSTINGS_COPY_BATCH_SIZE,
     )
+    scope.assertCurrent()
     if (batch.length === 0) { await tx.done; return 0 }
     const writer = createDocumentWriter(tx)
-    for (const doc of batch) if (doc.docNo === undefined) await writer.put(doc)
+    for (const doc of batch) {
+      scope.assertCurrent()
+      if (doc.docNo === undefined) await writer.put(doc)
+    }
     await writer.flush()
+    scope.assertCurrent()
     await meta.put({ key: POSTINGS_CURSOR_KEY, value: batch[batch.length - 1].indexId })
     await tx.done
     return batch.length
@@ -1792,15 +1876,15 @@ async function copyPostingsBatch(scopeJid: string | null): Promise<number> {
 }
 
 /** Set the ready marker once no document is left after the cursor. */
-async function markPostingsReady(scopeJid: string | null): Promise<void> {
-  const db = await getDB(scopeJid)
-  const tx = db.transaction([DOCS_STORE, META_STORE], 'readwrite')
+async function markPostingsReady(scope: ReturnType<typeof captureStorageScope>): Promise<void> {
+  const tx = await startSearchRequest(scope.jid, db => db.transaction([DOCS_STORE, META_STORE], 'readwrite'))
   void tx.done.catch(() => {})
   const meta = tx.objectStore(META_STORE)
+  if (await meta.get(POSTINGS_READY_KEY)) { await tx.done; return }
   const cursor = (await meta.get(POSTINGS_CURSOR_KEY))?.value
   const rest = await tx.objectStore(DOCS_STORE).getAll(
     cursor === undefined ? undefined : IDBKeyRange.lowerBound(cursor, true), 1)
-  if (rest.length === 0) await meta.put({ key: POSTINGS_READY_KEY, value: '1' })
+  if (rest.length === 0 && scope.isCurrent()) await meta.put({ key: POSTINGS_READY_KEY, value: '1' })
   await tx.done
 }
 
@@ -1812,34 +1896,74 @@ async function markPostingsReady(scopeJid: string | null): Promise<void> {
  * database, so a quit continues where it stopped, and two windows serialize on
  * the transaction. The loop checks the account between batches, so an account
  * switch ends it. A full disk ends it quietly and the next login retries. Search
- * keeps using the old lists until the ready marker is written; nothing here changes what it returns.
+ * keeps using the old lists until the ready marker is written. Only then can
+ * this account generation retire the lists at the version-7 boundary.
  */
 export async function migrateSearchPostings(): Promise<void> {
   if (!isIndexedDBAvailable()) return
-  const scope = captureStorageScope()
-  await maintainIndex(scope.jid, async () => {
-    try {
-      for (;;) {
-        scope.assertCurrent()
-        if (await copyPostingsBatch(scope.jid) > 0) {
-          await new Promise(resolve => setTimeout(resolve, POSTINGS_COPY_PAUSE_MS))
-          continue
-        }
-        scope.assertCurrent()
-        await markPostingsReady(scope.jid)
-        if (await isPostingsReady(scope.jid)) return
+  const scope = captureSearchMaintenance()
+  // The copy serializes with writes per IndexedDB batch, so logout need not wait for the full scan.
+  try {
+    for (;;) {
+      scope.assertCurrent()
+      if (await copyPostingsBatch(scope) > 0) {
+        await new Promise(resolve => setTimeout(resolve, POSTINGS_COPY_PAUSE_MS))
+        continue
       }
-    } catch (error) {
-      if (!isStorageFull(error)) throw error
-      console.warn('[searchIndex] Not enough storage to build the time-sorted index; retrying at next login')
+      scope.assertCurrent()
+      await markPostingsReady(scope)
+      scope.assertCurrent()
+      if (await isPostingsReady(scope.jid)) {
+        await retireOldLists(scope)
+        return
+      }
     }
+  } catch (error) {
+    if (!isStorageFull(error)) throw error
+    console.warn('[searchIndex] Not enough storage to build the time-sorted index; retrying at next login')
+  }
+}
+
+async function retireOldLists(scope: ReturnType<typeof captureStorageScope>): Promise<void> {
+  await mutateIndex(scope.jid, async () => {
+    scope.assertCurrent()
+    if ((await getDB(scope.jid)).version === DB_VERSION) return
+    scope.assertCurrent()
+    const database = getScopedDbName(scope.jid)
+    const retired = await openGuarded(hooks => openDB<SearchIndexSchema>(database, DB_VERSION, {
+      upgrade(db, oldVersion, _newVersion, tx) {
+        void tx.done.catch(() => {})
+        if (!hooks.proceed() || oldVersion !== LEGACY_DB_VERSION || !scope.isCurrent()) {
+          tx.abort()
+          return
+        }
+        void (async () => {
+          const meta = tx.objectStore(META_STORE)
+          if (!await meta.get(POSTINGS_READY_KEY) || !scope.isCurrent()) {
+            tx.abort()
+            return
+          }
+          await meta.delete(POSTINGS_CURSOR_KEY)
+          if (!scope.isCurrent()) {
+            tx.abort()
+            return
+          }
+          // The version boundary prevents older readers and writers from reopening the discarded lists.
+          db.deleteObjectStore(TOKENS_STORE)
+        })().catch(() => {
+          try { tx.abort() } catch { /* The failed request may already have aborted it. */ }
+        })
+      },
+      blocked: hooks.blocked,
+      blocking: (_current, version, event) => hooks.release(event.target as IDBDatabase, version),
+    }), { database, onClosed: () => {} })
+    retired.close()
   })
 }
 
 /** Whether the time-sorted index holds every document. */
 export async function isPostingsReady(scopeJid: string | null = getStorageScopeJid()): Promise<boolean> {
-  const db = await getDB(scopeJid)
-  return (await db.get(META_STORE, POSTINGS_READY_KEY)) !== undefined
+  return (await startSearchRequest(scopeJid, db => db.transaction(META_STORE).store.get(POSTINGS_READY_KEY))) !== undefined
 }
 
 // =============================================================================
@@ -1848,6 +1972,7 @@ export async function isPostingsReady(scopeJid: string | null = getStorageScopeJ
 
 /** Documents given filter tokens per transaction: each batch also reads the message cache. */
 const FILTERS_COPY_BATCH_SIZE = 100
+const FILTERS_COPY_PAUSE_MS = 16
 
 /**
  * One copy batch: read the documents after the cursor, look their messages up in
@@ -1857,17 +1982,19 @@ const FILTERS_COPY_BATCH_SIZE = 100
  * is one deleted meanwhile. Resolves to how many documents it read.
  */
 async function copyFiltersBatch(scopeJid: string | null, assertCurrent: () => void): Promise<number> {
-  const db = await getDB(scopeJid)
-  const build = (await db.get(META_STORE, FILTERS_BUILD_KEY))?.value
-  if (build === FILTERS_BUILD && await db.get(META_STORE, FILTERS_READY_KEY)) return 0
-  const cursor = build === FILTERS_BUILD ? (await db.get(META_STORE, FILTERS_CURSOR_KEY))?.value : undefined
-  const batch = await db.getAll(DOCS_STORE,
+  const read = await startSearchRequest(scopeJid, db => db.transaction([META_STORE, DOCS_STORE], 'readonly'))
+  const initialMeta = read.objectStore(META_STORE)
+  const build = (await initialMeta.get(FILTERS_BUILD_KEY))?.value
+  if (build === FILTERS_BUILD && await initialMeta.get(FILTERS_READY_KEY)) { await read.done; return 0 }
+  const cursor = build === FILTERS_BUILD ? (await initialMeta.get(FILTERS_CURSOR_KEY))?.value : undefined
+  const batch = await read.objectStore(DOCS_STORE).getAll(
     cursor === undefined ? undefined : IDBKeyRange.lowerBound(cursor, true), FILTERS_COPY_BATCH_SIZE)
+  await read.done
   const pending = batch.filter(doc => doc.filterBuild !== FILTERS_BUILD)
   const cached = pending.length ? await messageCache.resolveMessagesForIndex(pending.map(docToMessage), scopeJid) : []
   const sources = new Map(pending.map((doc, i) => [doc.indexId, cached[i]?.cached ? cached[i]?.message : undefined]))
   assertCurrent()
-  const tx = db.transaction([TOKENS_STORE, DOCS_STORE, POSTINGS_STORE, META_STORE], 'readwrite')
+  const tx = await startSearchWrite(scopeJid)
   void tx.done.catch(() => {})
   try {
     const meta = tx.objectStore(META_STORE)
@@ -1892,11 +2019,15 @@ async function copyFiltersBatch(scopeJid: string | null, assertCurrent: () => vo
       const source = sameIndexDocument(current, snapshot) ? sources.get(current.indexId) : undefined
       if (source && (source.isRetracted || isNoLocalStore(source))) {
         await writer.delete(current)
-        for (const token of current.tokens) {
-          const entry = await tx.objectStore(TOKENS_STORE).get(token)
-          const postings = entry?.postings.filter(id => id !== current.indexId) ?? []
-          if (postings.length) await tx.objectStore(TOKENS_STORE).put({ token, postings })
-          else await tx.objectStore(TOKENS_STORE).delete(token)
+        if (tx.objectStoreNames.contains(TOKENS_STORE)) {
+          const tokens = tx.objectStore(TOKENS_STORE)
+          for (const token of current.tokens) {
+            const entry = await tokens.get(token)
+            if (!entry) continue
+            const postings = entry.postings.filter(id => id !== current.indexId)
+            if (postings.length) await tokens.put({ token, postings })
+            else await tokens.delete(token)
+          }
         }
         continue
       }
@@ -1923,8 +2054,7 @@ export async function getFilterIndexState(scopeJid: string | null = getStorageSc
   if (reason) return { status: 'unavailable', reason }
   if (!isIndexedDBAvailable()) return { status: 'unavailable', reason: 'IndexedDB not available' }
   try {
-    const db = await getDB(scopeJid)
-    const tx = db.transaction(META_STORE)
+    const tx = await startSearchRequest(scopeJid, db => db.transaction(META_STORE))
     const [build, ready, unknown] = await Promise.all([
       tx.store.get(FILTERS_BUILD_KEY), tx.store.get(FILTERS_READY_KEY), tx.store.get(FILTERS_UNKNOWN_KEY),
     ])
@@ -1938,7 +2068,7 @@ export async function getFilterIndexState(scopeJid: string | null = getStorageSc
 
 export async function migrateSearchFilters(): Promise<void> {
   if (!isIndexedDBAvailable()) return
-  const scope = captureStorageScope()
+  const scope = captureSearchMaintenance()
   filterErrors.delete(scope.jid)
   notifyFilterIndex()
   await maintainIndex(scope.jid, async () => {
@@ -1948,7 +2078,7 @@ export async function migrateSearchFilters(): Promise<void> {
         const copied = await copyFiltersBatch(scope.jid, scope.assertCurrent)
         scope.assertCurrent()
         if (!copied) break
-        await new Promise(resolve => setTimeout(resolve, POSTINGS_COPY_PAUSE_MS))
+        await new Promise(resolve => setTimeout(resolve, FILTERS_COPY_PAUSE_MS))
       }
     } catch (error) {
       if (scope.isCurrent()) {
@@ -1989,10 +2119,10 @@ export async function rebuildSearchIndex(
 ): Promise<number> {
   if (!isIndexedDBAvailable()) return 0
 
-  const scope = captureStorageScope()
+  const scope = captureSearchMaintenance()
   return maintainIndex(scope.jid, async () => {
     scope.assertCurrent()
-    await clearIndexData(scope.jid)
+    await clearIndexData(scope.jid, scope.assertCurrent)
     scope.assertCurrent()
 
     // Count total messages for progress reporting
@@ -2026,34 +2156,250 @@ export async function rebuildSearchIndex(
   })
 }
 
-// =============================================================================
-// Lifecycle
-// =============================================================================
+// A blocked version change cannot hold this database. An intent is only
+// acknowledged once its strict transaction commits, including on native shells.
+const ERASURE_DB = 'fluux-search-cleanup'
+const ERASURES = 'pending'
+const ERASED_THROUGH = 'erased-through'
+const ERASURE_REVISION = 'erasure-revision'
+class UncreatedErasureDB extends Error {}
+type SearchErasure = { kind: 'account' } | { kind: 'chat' | 'room'; conversationId: string }
+type ScopedErasure = { scope: string; erasure: SearchErasure }
+interface ErasureSchema extends DBSchema {
+  [ERASURES]: { key: number; value: ScopedErasure; indexes: { scope: string } }
+}
 
-/**
- * Clear all data from the search index (tokens, docs, and meta).
- * Keeps the database open — call on logout to wipe indexed data.
- */
-export async function clearSearchIndex(): Promise<void> {
-  if (!isIndexedDBAvailable()) return
-  const scopeJid = getStorageScopeJid()
-  try { await maintainIndex(scopeJid, () => clearIndexData(scopeJid)) } catch {
-    // Ignore errors (DB may not exist yet)
+let erasureConnection: { factory: IDBFactory; db: Promise<IDBPDatabase<ErasureSchema>> } | undefined
+
+function openErasureDB() {
+  if (erasureConnection?.factory === indexedDB) return erasureConnection.db
+  const forget = () => { if (erasureConnection?.db === db) erasureConnection = undefined }
+  let creating = false
+  let createError: unknown
+  const db = openGuarded(hooks => openDB<ErasureSchema>(ERASURE_DB, 1, {
+    upgrade(db, old, _new, tx) {
+      void tx.done.catch(() => {})
+      if (!hooks.proceed()) { tx.abort(); return }
+      creating = old === 0
+      try {
+        db.createObjectStore(ERASURES, { autoIncrement: true }).createIndex('scope', 'scope')
+      } catch (error) {
+        createError = error
+        tx.abort()
+      }
+    },
+    blocking(_old, version, event) { hooks.release(event.target as IDBDatabase, version) },
+    terminated: hooks.lost,
+  }), { database: ERASURE_DB, onClosed: forget }).catch(error => {
+    if (!creating) throw error
+    throw new UncreatedErasureDB('Could not create search cleanup storage', { cause: createError ?? error })
+  })
+  erasureConnection = { factory: indexedDB, db }
+  void db.catch(forget)
+  return db
+}
+
+async function readRecordedErasures<T>(read: (db: IDBPDatabase<ErasureSchema>) => Promise<T>, empty: T): Promise<T> {
+  try { return await read(await openErasureDB()) } catch (error) {
+    if (error instanceof UncreatedErasureDB) return empty
+    throw error
   }
 }
 
-async function clearIndexData(scopeJid: string | null): Promise<void> {
-  await mutateIndex(scopeJid, async () => {
-    const db = await getDB(scopeJid)
-    const tx = db.transaction([TOKENS_STORE, DOCS_STORE, POSTINGS_STORE, META_STORE], 'readwrite')
-    await tx.objectStore(TOKENS_STORE).clear()
-    await tx.objectStore(DOCS_STORE).clear()
-    await tx.objectStore(POSTINGS_STORE).clear()
-    await tx.objectStore(META_STORE).clear()
-    // An empty index has nothing to copy: whatever is written next numbers itself.
-    await tx.objectStore(META_STORE).put({ key: POSTINGS_READY_KEY, value: '1' })
-    await tx.objectStore(META_STORE).put({ key: FILTERS_READY_KEY, value: '1' })
-    await tx.objectStore(META_STORE).put({ key: FILTERS_BUILD_KEY, value: FILTERS_BUILD })
+async function readScopeErasures(scope: string | null) {
+  return readRecordedErasures(async db => {
+    const entries = []
+    const index = db.transaction(ERASURES).store.index('scope')
+    for (let cursor = await index.openCursor(scope ?? ''); cursor; cursor = await cursor.continue()) {
+      entries.push({ id: cursor.primaryKey, erasure: cursor.value.erasure })
+    }
+    return entries
+  }, [])
+}
+
+async function applySearchErasure(tx: SearchWriteTx, erasure: SearchErasure) {
+  if (erasure.kind === 'chat' || erasure.kind === 'room') return eraseConversation(tx, erasure.kind, erasure.conversationId)
+  await clearIndexStores(tx)
+}
+
+async function withErasureTransaction(scope: string | null, apply: (tx: SearchWriteTx) => Promise<void>) {
+  const tx = await startSearchWrite(scope, true)
+  void tx.done.catch(() => {})
+  try {
+    const meta = tx.objectStore(META_STORE)
+    const revision = Number((await meta.get(ERASURE_REVISION))?.value ?? 0)
+    await apply(tx)
+    await meta.put({ key: ERASURE_REVISION, value: String(revision + 1) })
+    await tx.done
+  } catch (error) {
+    try { tx.abort() } catch { /* The failed request may already have aborted. */ }
+    await tx.done.catch(() => {})
+    throw error
+  }
+}
+
+function drainSearchErasures(scope: string | null) {
+  return mutateIndex(scope, () => drainSearchErasuresInQueue(scope))
+}
+
+async function drainSearchErasuresInQueue(scope: string | null) {
+  const entries = await readScopeErasures(scope)
+  if (!entries.length) return
+  await withErasureTransaction(scope, async tx => {
+    // One watermark per account makes concurrent replay safe, even if a page
+    // dies after erasing but before acknowledging the independent journal.
+    const meta = tx.objectStore(META_STORE)
+    const applied = Number((await meta.get(ERASED_THROUGH))?.value ?? 0)
+    for (const { id, erasure } of entries) if (id > applied) await applySearchErasure(tx, erasure)
+    const through = entries[entries.length - 1].id
+    if (through > applied) await meta.put({ key: ERASED_THROUGH, value: String(through) })
+  })
+  await openErasureDB().then(async db => {
+    const tx = db.transaction(ERASURES, 'readwrite')
+    try { await Promise.all([...entries.map(({ id }) => tx.store.delete(id)), tx.done]) } catch (error) {
+      await tx.done.catch(() => {})
+      throw error
+    }
+  })
+}
+
+async function waitForSearchRelease(scope: string | null): Promise<void> {
+  // Wait outside the account's mutation queue, without replacing the active connection.
+  const available = await openSearchDB(getScopedDbName(scope), () => {}, null)
+  available.close()
+}
+
+const erasureWorkers = new Map<string | null, Promise<void>>()
+
+function continueErasure(scope: string | null) {
+  const existing = erasureWorkers.get(scope)
+  if (existing) return existing
+  const worker = (async () => {
+    for (;;) {
+      await waitForSearchRelease(scope)
+      try { await drainSearchErasures(scope); return } catch (error) {
+        if (!(error instanceof StorageBlockedError)) throw error
+      }
+    }
+  })().catch(error => {
+    console.warn('[searchIndex] Pending storage erasure could not commit:', error)
+  }).finally(() => { erasureWorkers.delete(scope) })
+  erasureWorkers.set(scope, worker)
+  return worker
+}
+
+async function attemptErasure(scope: string | null) {
+  try {
+    // A held cutover must not occupy a position in the ordinary writes queue.
+    const available = await openSearchDB(getScopedDbName(scope), () => {})
+    available.close()
+    await drainSearchErasures(scope)
+  } catch (error) {
+    if (!(error instanceof StorageBlockedError)) throw error
+    void continueErasure(scope)
+  }
+}
+
+async function recordSearchErasure(scope: string | null, erasure: SearchErasure, inQueue: boolean) {
+  try {
+    const db = await openErasureDB()
+    const tx = db.transaction(ERASURES, 'readwrite', { durability: 'strict' })
+    await Promise.all([tx.store.add({ scope: scope ?? '', erasure }), tx.done])
+    return true
+  } catch (recordError) {
+    // The journal can fail even when the search database is writable. Never
+    // skip that direct purge or acknowledge a request that did neither.
+    const purge = () => withErasureTransaction(scope, tx => applySearchErasure(tx, erasure))
+    try {
+      await (inQueue ? purge() : mutateIndex(scope, purge))
+      return false
+    } catch (purgeError) {
+      throw new AggregateError([recordError, purgeError], 'Search erasure could neither be saved nor applied', { cause: purgeError })
+    }
+  }
+}
+
+function queueSearchErasure(scope: string | null, erasure: SearchErasure) {
+  // Reserve the deletion between earlier and later room arrivals. Only the
+  // bounded attempt runs here; waiting for a held tab never occupies this slot.
+  return mutateIndex(scope, async () => {
+    if (!await recordSearchErasure(scope, erasure, true)) return
+    try { await drainSearchErasuresInQueue(scope) } catch (error) {
+      if (!(error instanceof StorageBlockedError)) throw error
+      void continueErasure(scope)
+    }
+  })
+}
+
+async function hasPendingErasure(scope: string | null) {
+  return (await readRecordedErasures(db => db.countFromIndex(ERASURES, 'scope', scope ?? ''), 0)) > 0
+}
+
+async function resumeScopeErasures(scope: string | null): Promise<boolean> {
+  if (!await hasPendingErasure(scope)) return false
+  if (!erasureWorkers.has(scope)) {
+    void attemptErasure(scope).catch(error => console.warn('[searchIndex] Pending storage erasure could not commit:', error))
+  }
+  return true
+}
+
+/** Replay purges from an earlier page without waiting on any account's startup. */
+export async function resumeSearchErasures(): Promise<void> {
+  if (!isIndexedDBAvailable()) return
+  const pending = await readRecordedErasures(db => db.getAll(ERASURES), [])
+  await Promise.all([...new Set(pending.map(entry => entry.scope || null))].map(async scope => {
+    await attemptErasure(scope)
+    await erasureWorkers.get(scope)
+  }))
+}
+
+/** Confirm the session's cache wipe and search purge intent before disconnect can reload the page. */
+export async function prepareSearchLogout(scope: string | null, onPartialCleanup?: () => void): Promise<void> {
+  if (!isIndexedDBAvailable()) return
+  captureSearchWrites(scope)
+  const session = searchWriteSessions.get(scope)!
+  session.retired = true
+  if (openRoomBatch?.scopeJid === scope) openRoomBatch = undefined
+  let releaseCache: (() => void) | undefined
+  try {
+    releaseCache = await messageCache.prepareMessageCacheLogout(scope)
+    if (await recordSearchErasure(scope, { kind: 'account' }, false)) {
+      void attemptErasure(scope).catch(error => console.warn('[searchIndex] Pending storage erasure could not commit:', error))
+    }
+  } catch (error) {
+    if (searchWriteSessions.get(scope) === session) searchWriteSessions.delete(scope)
+    if (!releaseCache) throw error
+    try { onPartialCleanup?.() } finally { releaseCache() }
+    throw new Error('The local message cache was cleared, but search erasure could neither be saved nor applied', { cause: error })
+  }
+}
+
+/** Clear the account's search index or save the purge for replay if blocked. */
+export async function clearSearchIndex(scopeJid: string | null = getStorageScopeJid()): Promise<void> {
+  if (!isIndexedDBAvailable()) return
+  await queueSearchErasure(scopeJid, { kind: 'account' })
+}
+
+async function clearIndexStores(tx: SearchWriteTx): Promise<void> {
+  const meta = tx.objectStore(META_STORE)
+  const retained = await Promise.all([meta.get(ERASED_THROUGH), meta.get(ERASURE_REVISION)])
+  if (tx.objectStoreNames.contains(TOKENS_STORE)) await tx.objectStore(TOKENS_STORE).clear()
+  await tx.objectStore(DOCS_STORE).clear()
+  await tx.objectStore(POSTINGS_STORE).clear()
+  await meta.clear()
+  for (const entry of retained) if (entry) await meta.put(entry)
+  // An empty index needs no historical copy.
+  await meta.put({ key: POSTINGS_READY_KEY, value: '1' })
+  await meta.put({ key: FILTERS_READY_KEY, value: '1' })
+  await meta.put({ key: FILTERS_BUILD_KEY, value: FILTERS_BUILD })
+}
+
+async function clearIndexData(scope: string | null, assertCurrent: () => void): Promise<void> {
+  await mutateIndex(scope, async () => {
+    const tx = await startSearchWrite(scope)
+    void tx.done.catch(() => {})
+    assertCurrent()
+    await clearIndexStores(tx)
     await tx.done
   })
 }
@@ -2081,6 +2427,10 @@ export async function closeSearchIndex(): Promise<void> {
  */
 export function _resetDBForTesting(): void {
   filterErrors.clear()
+  void erasureConnection?.db.then(db => db.close(), () => {})
+  erasureConnection = undefined
+  searchWriteSessions.clear()
+  openRoomBatch = undefined
   dbPromise = null
   dbNameForPromise = null
 }

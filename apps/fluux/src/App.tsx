@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { useStore } from 'zustand'
 import { Routes, Route, Navigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useForgetWrapOnAccountChange } from '@/hooks/useForgetWrapOnAccountChange'
@@ -44,7 +45,7 @@ import { connectAndroidPush } from './platform/android/push'
 import { clearLocalData } from './utils/clearLocalData'
 import { startMemoryProbe } from './utils/memoryProbe'
 import { startSystemNotificationEffect } from '@/effects/systemNotificationEffect'
-import { markConnectActive } from './utils/reconnectIntent'
+import { logoutPreparation, markConnectActive } from './utils/reconnectIntent'
 import { platform } from './platform'
 import { useCustomWindowChrome } from './platform/windowChrome'
 import { installStartupCleanup } from './utils/startupRecovery'
@@ -90,6 +91,7 @@ function App() {
   detectRenderLoop('App')
 
   const { status, jid: accountJid } = useConnectionStatus()
+  const preparingLogout = useStore(logoutPreparation)
   useForgetWrapOnAccountChange(status, accountJid)
   useWrapIdentityAliases()
   const { client } = useXMPPContext()
@@ -232,7 +234,7 @@ function App() {
   const { startupPending } = useSessionPersistence(tabCoordination.claimConnection)
 
   useEffect(() => {
-    if (status === 'online') {
+    if (status === 'online' && !logoutPreparation.getState()) {
       // Re-arm auto-reconnect: reaching 'online' means the user is connected on
       // purpose (manual login, keychain auto-connect, or a reload reconnect), so
       // future reloads should reconnect. This is the single chokepoint that
@@ -502,7 +504,9 @@ function App() {
   // logged-out user on a stale ChatLayout whenever the post-disconnect store
   // reset left status/jid/error unchanged (it already does after disconnect()).
   // The status transition emitted by disconnect() is the reliable re-render trigger.
-  if (!startupPending && (status === 'disconnected' || status === 'error' || (status !== 'online' && !hasSession))) {
+  // A terminal socket error can reach this route before logout calls disconnect.
+  // Login mounts a desktop reload effect, so it must wait for the logout handoff.
+  if (!startupPending && !preparingLogout && (status === 'disconnected' || status === 'error' || (status !== 'online' && !hasSession))) {
     return (
       <>
         <TitleBar />
