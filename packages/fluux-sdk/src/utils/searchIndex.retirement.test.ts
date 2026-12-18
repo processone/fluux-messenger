@@ -2,14 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import 'fake-indexeddb/auto'
 import { IDBDatabase, IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { openDB } from 'idb'
-import type { Message } from '../core/types'
+import type { Message, RoomMessage } from '../core/types'
 import { seedVersion5SearchHistory } from './fixtures/searchHistory'
 import { _resetStorageScopeForTesting, setStorageScopeJid } from './storageScope'
 import * as cache from './messageCache'
 import { filterToken } from './searchFilters'
+import { _setBlockedOpenTimeoutForTesting } from './idbConnection'
 import {
   _resetDBForTesting, closeSearchIndex, indexMessage, initSearchIndex,
-  backfillFromMessageCache, clearSearchIndex, migrateSearchFilters, migrateSearchPostings, removeConversation, search, updateMessage,
+  backfillFromMessageCache, clearSearchIndex, migrateSearchFilters, migrateSearchPostings, removeConversation, removeMessage, search, updateMessage,
 } from './searchIndex'
 
 // The dedicated upgrade must retain all search documents and fence version-6 tabs.
@@ -196,6 +197,44 @@ describe('retiring the version-6 search lists', () => {
     await cleared
     expect(storesCleared).toContain('search-tokens')
     expect(await resultIds()).toEqual([])
+  })
+
+  it.each(['logout', 'chat', 'room', 'retraction'] as const)('commits %s erasure after a blocked cutover exceeds the open deadline', async kind => {
+    const old = await seedVersion6()
+    const room: RoomMessage = { type: 'groupchat', roomJid: original.conversationId, nick: 'Emma',
+      from: `${original.conversationId}/Emma`, id: 'room-review', stanzaId: 'room-review-archive', occupantId: undefined, originId: undefined,
+      body: original.body, timestamp: added.timestamp, isOutgoing: false }
+    let cleanup: Promise<void> | undefined
+    try {
+      await indexMessage(room)
+      _setBlockedOpenTimeoutForTesting(25)
+      await expect(migrateSearchPostings()).rejects.toMatchObject({ name: 'StorageBlockedError' })
+      const open = indexedDB.open.bind(indexedDB)
+      let retryStarted!: () => void
+      const retry = new Promise<'retry'>(resolve => { retryStarted = () => resolve('retry') })
+      let opens = 0
+      vi.spyOn(indexedDB, 'open').mockImplementation((name, version) => {
+        if (name === NAME && ++opens === 2) retryStarted()
+        return open(name, version)
+      })
+      cleanup = kind === 'logout' ? clearSearchIndex() : kind === 'retraction' ? removeMessage(original)
+        : removeConversation(kind, original.conversationId)
+      expect(await Promise.race([retry, cleanup.then(() => 'returned', () => 'rejected')])).toBe('retry')
+      setStorageScopeJid('new-account@example.test')
+    } finally {
+      old.close()
+      _setBlockedOpenTimeoutForTesting(null)
+      await cleanup
+    }
+    const stored = await openDB(NAME, 6)
+    try {
+      const expected = { logout: [], chat: [room.id], room: [added.id, original.id], retraction: [added.id, room.id] }
+      expect((await stored.getAll('search-docs')).map(doc => doc.messageId).sort()).toEqual(expected[kind].sort())
+      if (kind === 'logout') {
+        expect(await stored.count('search-postings')).toBe(0)
+        expect(await stored.count('search-tokens')).toBe(0)
+      }
+    } finally { stored.close() }
   })
 
   it.each([false, true])('removes retracted words and facet rows after upgrade (interrupted=%s)', async partial => {

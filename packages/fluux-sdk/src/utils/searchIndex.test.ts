@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi, expectTypeOf } from 'vitest'
 import 'fake-indexeddb/auto'
-import { IDBFactory, IDBObjectStore, IDBIndex } from 'fake-indexeddb'
+import { IDBFactory, IDBObjectStore, IDBIndex, IDBCursor } from 'fake-indexeddb'
 import { openDB } from 'idb'
 import type { RoomMessage } from '../core/types'
 import type { StoredMessage } from '../core/types/message-internal'
@@ -78,6 +78,22 @@ async function openVersion4Search(scope = 'test@example.com') {
       db.createObjectStore('search-meta', { keyPath: 'key' })
     },
   })
+}
+
+async function seedUnfinishedSearch() {
+  const db = await openVersion4Search()
+  const archived = createChatMessage('emma@example.com', {
+    id: 'archive-review', from: 'emma@example.com', body: 'Ready for review', timestamp: new Date('2024-01-01T10:00:00Z'),
+  })
+  try {
+    const tx = db.transaction(['search-docs', 'search-tokens'], 'readwrite')
+    const indexId = `chat:${messageCache.chatCacheKey(archived)}`
+    const tokens = ['ready', 'for', 'review']
+    await tx.objectStore('search-docs').put({ indexId, messageId: archived.id, conversationId: archived.conversationId,
+      from: archived.from, body: archived.body, tokens, timestamp: archived.timestamp.getTime(), isRoom: false })
+    for (const token of tokens) await tx.objectStore('search-tokens').put({ token, postings: [indexId] })
+    await tx.done
+  } finally { db.close() }
 }
 
 // Observing a no-op or initialization must not create the database being checked.
@@ -486,10 +502,11 @@ describe('searchIndex', () => {
     })
   })
 
-  describe.each([{ upgraded: false }, { upgraded: true }])('scoped searches (upgraded=$upgraded)', ({ upgraded }) => {
+  describe.each(['fresh-v7', 'upgraded-v7', 'unfinished-v6'] as const)('scoped searches (%s)', layout => {
+    const legacy = layout === 'unfinished-v6'
     beforeEach(async () => {
-      if (upgraded) (await openVersion4Search()).close()
-      await migrateSearchPostings()
+      if (layout !== 'fresh-v7') await seedUnfinishedSearch()
+      if (!legacy) await migrateSearchPostings()
     })
 
     async function seed() {
@@ -518,7 +535,7 @@ describe('searchIndex', () => {
       expect(rooms[0].isRoom).toBe(true)
     })
 
-    it('uses the conversation lookup for a small scoped search', async () => {
+    it.skipIf(legacy)('uses the conversation lookup for a small scoped search', async () => {
       await seed()
       const reads = vi.spyOn(IDBIndex.prototype, 'getAll')
       try {
@@ -565,6 +582,15 @@ describe('searchIndex', () => {
       vi.spyOn(messageCache, 'areRetractedInCache').mockImplementation(async (messages) =>
         messages.map((m) => m.id === 'scoped-59'))
       const indexedRows: string[][] = []
+      const fetched: string[] = []
+      const get = IDBObjectStore.prototype.get
+      const trace = vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (this: IDBObjectStore, ...args) {
+        const request = get.apply(this, args)
+        if (this.name === 'search-docs') request.addEventListener('success', () => {
+          if (request.result) fetched.push(request.result.indexId)
+        }, { once: true })
+        return request
+      })
       const getAll = IDBIndex.prototype.getAll
       const read = vi.spyOn(IDBIndex.prototype, 'getAll').mockImplementation(function (this: IDBIndex, ...args) {
         const request = getAll.apply(this, args)
@@ -576,11 +602,15 @@ describe('searchIndex', () => {
       try {
         const results = await search('common', { conversationId: 'alice@example.com', limit: 2 })
         expect(results.map(r => r.messageId)).toEqual(['scoped-57', 'scoped-55'])
-        expect(indexedRows).toEqual([Array(30).fill('alice@example.com')])
-      } finally { read.mockRestore(); vi.restoreAllMocks() }
+        if (legacy) {
+          expect(new Set(fetched).size).toBe(30)
+          expect(fetched.every(id => id.startsWith('chat:alice@example.com'))).toBe(true)
+          expect(indexedRows).toEqual([])
+        } else expect(indexedRows).toEqual([Array(30).fill('alice@example.com')])
+      } finally { trace.mockRestore(); read.mockRestore(); vi.restoreAllMocks() }
     })
 
-    it('reads only one document for a rare match in a global search', async () => {
+    it.skipIf(legacy)('reads only one document for a rare match in a global search', async () => {
       for (let i = 0; i < 80; i++) {
         await indexMessage(createChatMessage('alice@example.com', {
           id: `busy-${i}`, body: `ordinary chatter ${i}`,
@@ -596,6 +626,18 @@ describe('searchIndex', () => {
         expect((await search('zebrafish')).map(r => r.messageId)).toEqual(['rare-1'])
         expect(reads.mock.instances.filter(index => (index as IDBIndex).name === 'docNo')).toHaveLength(1)
       } finally { reads.mockRestore() }
+    })
+
+    it.runIf(legacy)('probes a rare scoped match without enumerating the conversation', async () => {
+      await seed()
+      await indexMessage(createChatMessage('alice@example.com', { id: 'rare-scoped', body: 'A zebrafish sighting' }))
+      const reads = vi.spyOn(IDBIndex.prototype, 'getAllKeys')
+      const steps = vi.spyOn(IDBCursor.prototype, 'continue')
+      try {
+        expect((await search('zebrafish', { conversationId: 'alice@example.com' })).map(row => row.messageId)).toEqual(['rare-scoped'])
+        expect(reads).not.toHaveBeenCalled()
+        expect(steps.mock.calls.length).toBeLessThan(5)
+      } finally { vi.restoreAllMocks() }
     })
 
     it('judges retractions only for the documents it walks, not every match', async () => {
@@ -1466,8 +1508,10 @@ describe('searchIndex', () => {
 
   describe.each(['chat', 'room'] as const)('%s coalesced posting mutations', kind => {
     afterEach(() => { vi.restoreAllMocks() })
-    it('bounds IDB writes for insertion, identical replay and replacement', async () => {
-      await migrateSearchPostings()
+    it.each(['unfinished-v6', 'v7'] as const)('bounds IDB writes for insertion, replay and replacement (%s)', async layout => {
+      const legacy = layout === 'unfinished-v6'
+      if (legacy) await seedUnfinishedSearch()
+      else await migrateSearchPostings()
       const rows = Array.from({ length: 50 }, (_, i) => kind === 'chat'
         ? createChatMessage('peer@example.com', { id: `m-${i}`, body: 'shared original', timestamp: new Date(i) })
         : createRoomMessage('room@example.com', { id: `m-${i}`, stanzaId: `archive-${i}`, body: 'shared original', timestamp: new Date(i) }))
@@ -1483,7 +1527,7 @@ describe('searchIndex', () => {
         operations.push({ store: this.name, kind: 'get', key: args[0] }); return get.apply(this, args)
       })
       vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
-        operations.push({ store: this.name, kind: 'put', key: args[1] })
+        operations.push({ store: this.name, kind: 'put', key: this.name === 'search-tokens' ? args[0].token : args[1] })
         if (this.name === 'search-postings' && failToken && Array.isArray(args[1]) && args[1][0] === failToken) throw new Error('posting write failed')
         return put.apply(this, args)
       })
@@ -1492,6 +1536,9 @@ describe('searchIndex', () => {
       })
       await indexMessages(rows)
       const postings = (kind: string, word: string) => operations.filter(op => op.store === 'search-postings' && op.kind === kind && Array.isArray(op.key) && op.key[0] === word)
+      const lists = (kind: string) => operations.filter(op => op.store === 'search-tokens' && op.kind === kind).map(op => op.key).sort()
+      expect(lists('get')).toEqual(legacy ? ['original', 'shared'] : [])
+      expect(lists('put')).toEqual(legacy ? ['original', 'shared'] : [])
       expect(postings('put', 'shared')).toHaveLength(50)
       expect(postings('put', 'original')).toHaveLength(50)
       expect(await search('original', { limit: 100 })).toHaveLength(50)
@@ -1502,6 +1549,9 @@ describe('searchIndex', () => {
       await saveRows(edited)
       operations.length = 0
       await indexMessages(edited)
+      expect(lists('get')).toEqual(legacy ? ['original', 'replacement', 'shared'] : [])
+      expect(lists('delete')).toEqual(legacy ? ['original'] : [])
+      expect(lists('put')).toEqual(legacy ? ['replacement'] : [])
       expect(postings('delete', 'original')).toHaveLength(50)
       expect(postings('put', 'replacement')).toHaveLength(50)
       expect(await search('original')).toEqual([])

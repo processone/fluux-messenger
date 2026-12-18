@@ -9,7 +9,7 @@
  */
 
 import { openDB, unwrap, type IDBPDatabase, type IDBPTransaction, type DBSchema } from 'idb'
-import { openGuarded } from './idbConnection'
+import { openGuarded, StorageBlockedError } from './idbConnection'
 import type { Message, RoomMessage } from '../core/types'
 import { isNoLocalStore } from '../core/types/message-internal'
 import { captureStorageScope, getStorageScopeJid } from './storageScope'
@@ -274,7 +274,14 @@ function getDB(
     dbPromise = null
     dbNameForPromise = null
   }
-  const opening = openGuarded((hooks) => {
+  const opening = openSearchDB(targetDbName, forget)
+  dbPromise = opening
+  void opening.catch(forget)
+  return opening
+}
+
+function openSearchDB(targetDbName: string, onClosed: () => void, blockedTimeoutMs?: number | null) {
+  return openGuarded((hooks) => {
     const onConnection = {
       blocked: hooks.blocked,
       blocking(_current: number, version: number | null, event: IDBVersionChangeEvent) {
@@ -338,29 +345,43 @@ function getDB(
         },
       })
     })
-  }, { database: targetDbName, onClosed: forget })
-  dbPromise = opening
-  void opening.catch(forget)
-  return opening
+  }, { database: targetDbName, onClosed, blockedTimeoutMs })
 }
 
-async function startSearchRequest<T>(scopeJid: string | null, start: (db: IDBPDatabase<SearchIndexSchema>) => T): Promise<Awaited<T>> {
-  const db = await getDB(scopeJid)
-  let request: T
-  try { request = start(db) } catch (error) {
-    if (!(error instanceof DOMException) || error.name !== 'InvalidStateError' ||
-      !closingForCutover.has(unwrap(db))) throw error
-    // Only the transaction start can be retried; never replay an issued write.
-    request = start(await getDB(scopeJid))
+async function startSearchRequest<T>(
+  scopeJid: string | null,
+  start: (db: IDBPDatabase<SearchIndexSchema>) => T,
+  erasesData = false,
+): Promise<Awaited<T>> {
+  let waitForRelease = false
+  for (;;) {
+    let db: IDBPDatabase<SearchIndexSchema>
+    try {
+      db = await (waitForRelease ? openSearchDB(getScopedDbName(scopeJid), () => {}, null) : getDB(scopeJid))
+    } catch (error) {
+      if (!erasesData || waitForRelease || !(error instanceof StorageBlockedError)) throw error
+      // A timed-out IndexedDB open stays queued. Erasure must wait past it, even if the account changes.
+      waitForRelease = true
+      continue
+    }
+    let request: T
+    try { request = start(db) } catch (error) {
+      // Retry only before a transaction starts, never after issuing a write.
+      if (!(error instanceof DOMException) || error.name !== 'InvalidStateError' ||
+        !closingForCutover.has(unwrap(db))) throw error
+      continue
+    } finally {
+      if (waitForRelease) db.close()
+    }
+    return await request
   }
-  return await request
 }
 
 const writeStores = [DOCS_STORE, POSTINGS_STORE, META_STORE] as const
 const hasOldLists = (db: IDBPDatabase<SearchIndexSchema>) => db.objectStoreNames.contains(TOKENS_STORE)
 
-function startSearchWrite(scopeJid: string | null) {
-  return startSearchRequest(scopeJid, db => db.transaction(hasOldLists(db) ? [...writeStores, TOKENS_STORE] : [...writeStores], 'readwrite'))
+function startSearchWrite(scopeJid: string | null, erasesData = false) {
+  return startSearchRequest(scopeJid, db => db.transaction(hasOldLists(db) ? [...writeStores, TOKENS_STORE] : [...writeStores], 'readwrite'), erasesData)
 }
 
 // =============================================================================
@@ -944,16 +965,17 @@ async function writeIndexBatch(
       if (entry?.message.type !== 'chat' || !entry.cached && !removal) continue
       for (const id of getChatRemovalIds(entry.message, removal?.identityClosure, messages[i])) chatIds.add(id)
     }
+    const erasesData = removal !== undefined
     const chatDocs = (chatIds.size ? await startSearchRequest(scopeJid, db => {
       const docs = db.transaction(DOCS_STORE).store
       return Promise.all([...chatIds].map(id => docs.get(id)))
-    }) : []).filter((doc): doc is DocEntry => !!doc && !doc.isRoom)
+    }, erasesData) : []).filter((doc): doc is DocEntry => !!doc && !doc.isRoom)
     const chatOwners = chatDocs.length ? await messageCache.resolveMessagesForIndex(chatDocs.map(docToMessage), scopeJid) : []
     const ownedChatDocs = new Map(chatDocs.flatMap((doc, i) => {
       const owner = chatOwners[i]
       return owner ? [[doc.indexId, createDocEntry(owner.message, doc.indexId, doc.tokens)] as const] : []
     }))
-    const tx = await startSearchWrite(scopeJid)
+    const tx = await startSearchWrite(scopeJid, erasesData)
     void tx.done.catch(() => {})
     const tokensStore = tx.objectStoreNames.contains(TOKENS_STORE) ? tx.objectStore(TOKENS_STORE) : undefined
     const docsStore = tx.objectStore(DOCS_STORE)
@@ -1078,7 +1100,7 @@ export async function removeConversation(
   if (!isIndexedDBAvailable()) return
   const isRoom = kind === 'room'
   await mutateIndex(scopeJid, async () => {
-    const tx = await startSearchWrite(scopeJid)
+    const tx = await startSearchWrite(scopeJid, true)
     void tx.done.catch(() => {})
     const tokensStore = tx.objectStoreNames.contains(TOKENS_STORE) ? tx.objectStore(TOKENS_STORE) : undefined
     const docsStore = tx.objectStore(DOCS_STORE)
@@ -2047,14 +2069,14 @@ export async function rebuildSearchIndex(
 export async function clearSearchIndex(): Promise<void> {
   if (!isIndexedDBAvailable()) return
   const scopeJid = getStorageScopeJid()
-  try { await maintainIndex(scopeJid, () => clearIndexData(scopeJid)) } catch {
+  try { await maintainIndex(scopeJid, () => clearIndexData(scopeJid, true)) } catch {
     // Ignore errors (DB may not exist yet)
   }
 }
 
-async function clearIndexData(scopeJid: string | null): Promise<void> {
+async function clearIndexData(scopeJid: string | null, erasesData = false): Promise<void> {
   await mutateIndex(scopeJid, async () => {
-    const tx = await startSearchWrite(scopeJid)
+    const tx = await startSearchWrite(scopeJid, erasesData)
     if (tx.objectStoreNames.contains(TOKENS_STORE)) await tx.objectStore(TOKENS_STORE).clear()
     await tx.objectStore(DOCS_STORE).clear()
     await tx.objectStore(POSTINGS_STORE).clear()
