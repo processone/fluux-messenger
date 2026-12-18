@@ -178,6 +178,7 @@ const CONTENT_AVAILABILITY_STASH = '__contentAvailability'
  */
 export interface DecryptInPlaceResult {
   attempted: boolean
+  legacyBodyOnly?: true
   contentAvailability?: BaseMessage['contentAvailability']
   securityContext?: SecurityContext
   /**
@@ -336,6 +337,7 @@ export async function decryptStanzaInPlace(
   // Set when the plugin consumed a control message (key transport, replay): it carries no
   // content, so there is nothing to verify later and nothing to stash or archive.
   let consumedControl = false
+  let legacyBodyOnly = false
 
   try {
     const messageId = stanza.attrs.id
@@ -360,7 +362,8 @@ export async function decryptStanzaInPlace(
     const selected = envelopes.length > 1 && claim.plugin.selectInboundEnvelope
       ? await claim.plugin.selectInboundEnvelope(envelopes) : claim.payload.stanzaElement
     const wireElement = encryptedChildren[envelopes.indexOf(selected)] ?? dataToElement(selected)
-    if (isEncryptedEnvelope(wireElement, LEGACY_OMEMO_NAMESPACE)) {
+    legacyBodyOnly = isEncryptedEnvelope(wireElement, LEGACY_OMEMO_NAMESPACE)
+    if (legacyBodyOnly) {
       dropUnauthenticatedLegacyExtensions(stanza, true)
       originalStanzaXml = stanza.toString()
     }
@@ -565,6 +568,7 @@ export async function decryptStanzaInPlace(
     attempted: true,
     contentAvailability,
     ...(securityContext && { securityContext }),
+    ...(legacyBodyOnly && { legacyBodyOnly: true as const }),
     ...(authoredAt && { authoredAt }),
     ...((failureReason !== null && !terminalFailure && !sessionNeedsRepair && securityContext?.trust !== 'rejected' || needsDeferredVerification) && {
       encryptedPayloadXml: originalStanzaXml,

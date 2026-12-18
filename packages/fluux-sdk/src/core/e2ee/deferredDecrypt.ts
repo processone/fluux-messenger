@@ -161,8 +161,9 @@ function recoveredUpdates(
     contentAvailability: { state: outcome.unverified ? 'verification' as const : 'ready' as const },
     body: outcome.body,
     references: outcome.references,
-    // A correction without its own reply or forwarded copy keeps the original’s metadata.
-    ...('replyTo' in outcome && (outcome.replyTo || !message.isEdited) && { replyTo: outcome.replyTo }),
+    // A correction edits content, not the original message’s reply target.
+    ...(!message.isEdited && 'replyTo' in outcome && { replyTo: outcome.replyTo }),
+    // A comment-only correction keeps the original’s forwarded copy.
     ...((outcome.forwarded || !message.isEdited) && { forwarded: outcome.forwarded }),
     ...(outcome.securityContext && { securityContext: outcome.securityContext }),
     ...(outcome.attachment && { attachment: outcome.attachment }),
@@ -823,7 +824,8 @@ export class DeferredDecryptEngine {
         ...(parsed.timestampSource === 'authored' && { authoredAt: parsed.timestamp }),
         body: processedBody,
         references: parsed.references,
-        ...(messageContext === 'chat' && { replyTo: parsed.replyTo }),
+        // Old bare stashes may have no reply element even when the row has a valid reply.
+        ...(messageContext === 'chat' && (parsed.replyTo || result.legacyBodyOnly) && { replyTo: parsed.replyTo }),
         ...(parsed.forwarded && { forwarded: parsed.forwarded }),
         ...(securityContext && { securityContext }),
         ...(attachment && { attachment }),
