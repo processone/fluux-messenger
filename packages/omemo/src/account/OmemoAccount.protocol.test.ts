@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { expect, it } from 'vitest'
 import { OmemoAccount, MemoryStore, fingerprint, sameIdentity, type OmemoProtocol } from '../index'
+import { decodeLegacyKeyExchange, encodeLegacyKeyExchange } from '../legacy/wire'
 
 const ALICE = 'alice@example.org'
 const BOB = 'bob@example.org'
@@ -53,6 +54,76 @@ it('keeps one trust decision while both version-specific sessions are active', a
   const replacement = await newBob.account.publishableBundleAsync('legacy')
   await alice.account.processBundle(BOB, bob.rid, replacement, { protocol: 'legacy', replace: true })
   expect((await alice.account.encrypt(recipients, enc('Meet at the entrance.'), { protocol: 'legacy', authorize })).keys).toEqual([])
+  const stillTrusted = await alice.account.encrypt(recipients, enc('Meet at the entrance.'), { authorize })
+  expect(await bob.account.decrypt(ALICE, stillTrusted.sid, stillTrusted)).toEqual(enc('Meet at the entrance.'))
+})
+
+it('keeps the active modern identity trusted after an authenticated legacy key change', async () => {
+  const alice = await endpoint(ALICE)
+  const bob = await endpoint(BOB)
+  await connect(alice, bob)
+  const oldKey = (await bob.account.publishableBundleAsync()).ik
+  await alice.store.saveTrust(BOB, bob.rid, { identityKey: oldKey, state: 'trusted' })
+  const replacement = await endpoint('replacement@example.org')
+  const newIdentity = (await replacement.store.loadIdentity())!
+  await replacement.store.saveIdentity({ ...newIdentity, deviceId: bob.rid })
+  const replacedBob = { ...bob, account: await OmemoAccount.load(replacement.store, (n) => crypto.getRandomValues(new Uint8Array(n))) }
+  await connect(replacedBob, alice, 'legacy')
+  const change = await send(replacedBob, alice, 'I switched phones.', 'legacy')
+  const { senderIdentityKey } = await alice.account.decryptAuthenticated(BOB, change.sid, change, { protocol: 'legacy' })
+  const decision = await alice.store.loadTrust(BOB, bob.rid)
+  expect(decision).toEqual({ identityKey: oldKey, state: 'trusted' })
+  expect(sameIdentity(decision!.identityKey, senderIdentityKey)).toBe(false)
+})
+
+// A legacy packet without a body can be a key transport, not a way to consume a chat unseen.
+it('rejects a stripped legacy chat and then accepts its intact key exchange and a genuine key transport', async () => {
+  const alice = await endpoint(ALICE)
+  const bob = await endpoint(BOB)
+  await connect(alice, bob, 'legacy')
+  const options = { protocol: 'legacy' } as const
+  const chat = await send(alice, bob, 'The tickets are at reception.', 'legacy')
+  const before = await bob.store.listPreKeyIds()
+  await expect(bob.account.decrypt(ALICE, chat.sid, { ...chat, payload: undefined }, options))
+    .rejects.toMatchObject({ code: 'malformed' })
+  expect(await bob.store.listPreKeyIds()).toEqual(before)
+  expect(await bob.account.sessionPeerKey(ALICE, chat.sid, 'legacy')).toBeNull()
+  expect(await bob.account.decrypt(ALICE, chat.sid, chat, options)).toEqual(enc('The tickets are at reception.'))
+  const control = await bob.account.encrypt([{ jid: ALICE, deviceIds: [alice.rid] }], new Uint8Array(), options)
+  await expect(alice.account.decrypt(BOB, control.sid, { ...control, iv: undefined }, options))
+    .rejects.toMatchObject({ code: 'malformed' })
+  expect(await alice.account.decrypt(BOB, control.sid, control, options)).toHaveLength(0)
+})
+
+it('rejects legacy bundle IDs that cannot uniquely name the keys used for X3DH', async () => {
+  const alice = await endpoint(ALICE)
+  const bob = await endpoint(BOB)
+  const bundle = await bob.account.publishableBundleAsync('legacy')
+  const options = { protocol: 'legacy' } as const
+  const badOneTimeId = (id: number) => ({ ...bundle, preKeys: [{ ...bundle.preKeys[0], id }] })
+  for (const invalid of [
+    { ...bundle, spkId: 2 ** 32 }, badOneTimeId(-1), badOneTimeId(1.5),
+    { ...bundle, preKeys: [bundle.preKeys[0], { ...bundle.preKeys[1], id: bundle.preKeys[0].id }] },
+  ]) {
+    await expect(alice.account.processBundle(BOB, bob.rid, invalid, options)).rejects.toThrow('prekey id')
+    expect(await alice.account.sessionPeerKey(BOB, bob.rid, 'legacy')).toBeNull()
+  }
+  expect(await alice.account.processBundle(BOB, bob.rid, bundle, options)).toBe(true)
+})
+
+it.each(['identity', 'ephemeral'] as const)('classifies a low-order legacy %s key as malformed', async (field) => {
+  const alice = await endpoint(ALICE)
+  const bob = await endpoint(BOB)
+  await connect(alice, bob, 'legacy')
+  const chat = await send(alice, bob, 'Meet by the doors.', 'legacy')
+  const [key] = chat.keys
+  const exchange = decodeLegacyKeyExchange(key.data)
+  const lowOrder = new Uint8Array(32)
+  const data = encodeLegacyKeyExchange({ ...exchange, pkId: exchange.pkId!,
+    ...(field === 'identity' ? { ik: Uint8Array.of(0x05, ...lowOrder) } : { ek: lowOrder }) })
+  await expect(bob.account.decrypt(ALICE, chat.sid, { ...chat, keys: [{ ...key, data }] }, { protocol: 'legacy' }))
+    .rejects.toMatchObject({ code: 'malformed' })
+  expect(await bob.account.decrypt(ALICE, chat.sid, chat, { protocol: 'legacy' })).toEqual(enc('Meet by the doors.'))
 })
 
 it.each(['omemo2', 'legacy'] as const)('converges crossed %s initiations and keeps the winner for replies', async (protocol) => {
