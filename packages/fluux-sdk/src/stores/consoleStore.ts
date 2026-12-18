@@ -1,6 +1,7 @@
 import { createStore } from 'zustand/vanilla'
 import type { XmppPacket } from '../core/types'
 import { generateUUID } from '../utils/uuid'
+import { redactWebSocketUrls } from '../utils/websocketDiagnostics'
 
 const MAX_ENTRIES = 2000
 const DEFAULT_HEIGHT = 300
@@ -105,7 +106,8 @@ export const consoleStore = createStore<ConsoleState>((set) => ({
     enqueue({
       id: generateUUID(),
       type: 'event',
-      content: message,
+      // Stream-management events can contain raw XML, like addPacket entries.
+      content: category === 'sm' ? message : redactWebSocketUrls(message),
       eventCategory: category,
       timestamp: new Date(),
     })

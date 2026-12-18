@@ -173,10 +173,10 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
     } catch (err) {
       // A retired request may finish after its replacement signed in, whose session this is now.
       if (err instanceof ConnectionCancelledError) return
-      const message = err instanceof Error ? err.message : String(err)
-      console.log('[Auth] Reconnection failed:', message)
+      const kind = classifyConnectionError(err)
+      console.log('[Auth] Reconnection failed:', kind)
       // A refused transport does not invalidate the saved account credentials.
-      if (classifyConnectionError(err) !== 'connection-policy') clearSession()
+      if (kind !== 'connection-policy') clearSession()
       isResumptionRef.current = false
     }
   }, [claimConnection, i18n.language, startupConnect])
@@ -239,7 +239,7 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
       ), true)
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
-      console.log('[Auth] FAST token connect failed:', message)
+      console.log('[Auth] FAST token connect failed:', classifyConnectionError(err))
       // Only delete the token on an actual auth failure. Transport or
       // "no credentials" errors (e.g. SASL2 not advertised) leave a valid
       // token in place for a future attempt.
@@ -285,7 +285,7 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
       ), true)
     } catch (err) {
       // Status says 'error': the login form shows it with the credentials prefilled.
-      console.log('[Auth] Keychain auto-connect failed:', err instanceof Error ? err.message : String(err))
+      console.log('[Auth] Keychain auto-connect failed:', classifyConnectionError(err))
     }
   }, [claimConnection, i18n.language, startupConnect, startupObsolete])
 
@@ -310,7 +310,7 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
         await connectFromKeychain(epoch)
       }
     } catch (err) {
-      console.log('[Auth] Startup reconnect did not run:', err instanceof Error ? err.message : String(err))
+      console.log('[Auth] Startup reconnect did not run:', classifyConnectionError(err))
     } finally {
       // A startup that left no attempt in flight is over. One that did is
       // ended by the status effects below: online, a clean teardown, or an
@@ -404,7 +404,7 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
           { kind: 'keychain-retry' },
         ), true)
       } catch (err) {
-        console.log('[Auth] Keychain retry after auth failure failed:', err instanceof Error ? err.message : err)
+        console.log('[Auth] Keychain retry after auth failure failed:', classifyConnectionError(err))
         // A failed retry lands on 'error' again, where this effect finds the
         // attempt spent; anything else that failed here ends the startup too.
         if (connectionStore.getState().status !== 'connecting') endStartup()

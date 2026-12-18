@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { StrictMode } from 'react'
 import { renderHook, waitFor, act } from '@testing-library/react'
-import type { ConnectionStatus } from '@fluux/sdk'
+import { ConnectionError, type ConnectionStatus } from '@fluux/sdk'
 import { useSessionPersistence, startupReconnectExpected } from './useSessionPersistence'
 import { getSession, saveSession, updateSessionPassword } from '@/utils/sessionStorage'
 import { markLoggedOut, markConnectActive } from '@/utils/reconnectIntent'
@@ -252,6 +252,23 @@ describe('useSessionPersistence — startup owner', () => {
         })
         await waitFor(() => expect(getSession()).toMatchObject({ jid, password: 'retry-password', server: 'process-one.net' }))
       })
+    }
+  })
+
+  // Startup receives the original rejection, but diagnostics need only its class.
+  it('logs only the connection failure class during startup reconnect', async () => {
+    saveSession(JID, 'session-password', 'example.com')
+    const failure = new ConnectionError('Policy refused https://chat.example.com/team/xmpp?access=fixture', 'connection-policy')
+    mockConnect.mockRejectedValueOnce(failure)
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      renderHook(() => useSessionPersistence())
+      await waitFor(() => expect(log.mock.calls.filter(([message]) => message === '[Auth] Reconnection failed:')).toEqual([
+        ['[Auth] Reconnection failed:', 'connection-policy'],
+      ]))
+      expect(getSession()).toMatchObject({ jid: JID, server: 'example.com' })
+    } finally {
+      log.mockRestore()
     }
   })
 

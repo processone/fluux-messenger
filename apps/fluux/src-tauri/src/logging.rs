@@ -1,5 +1,82 @@
 //! Daily log destinations, rotation and retention with platform-specific file protection.
 
+use std::{borrow::Cow, fmt};
+use tracing::field::{Field, Visit};
+use tracing_subscriber::{
+    field::{RecordFields, VisitOutput},
+    fmt::format::{DefaultVisitor, FormatFields, Writer},
+};
+
+pub(super) struct RedactWebSocketUrls;
+
+impl<'a> FormatFields<'a> for RedactWebSocketUrls {
+    fn format_fields<R: RecordFields>(&self, writer: Writer<'a>, fields: R) -> fmt::Result {
+        let mut visitor = RedactFields(DefaultVisitor::new(writer, true));
+        fields.record(&mut visitor);
+        visitor.0.finish()
+    }
+}
+
+struct RedactFields<'a>(DefaultVisitor<'a>);
+
+impl Visit for RedactFields<'_> {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        if is_xmpp_payload(field) {
+            self.0.record_str(field, value);
+        } else {
+            self.0.record_str(field, &diagnostic_field(value));
+        }
+    }
+
+    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+        if is_xmpp_payload(field) {
+            self.0.record_debug(field, value);
+        } else {
+            let text = format!("{value:?}");
+            let safe = diagnostic_field(&text);
+            self.0.record_debug(field, &format_args!("{safe}"));
+        }
+    }
+}
+
+fn is_xmpp_payload(field: &Field) -> bool {
+    // The proxy uses these fields for raw XMPP frames, not endpoint diagnostics.
+    matches!(field.name(), "data" | "stanza")
+}
+
+fn diagnostic_field(value: &str) -> Cow<'_, str> {
+    // URL parsers remove tabs, CR and LF even between the authority and path.
+    static WEBSOCKET: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\bwss?://(?:\S|[\t\r\n])*").unwrap());
+    for candidate in WEBSOCKET.find_iter(value) {
+        let endpoint = candidate
+            .as_str()
+            .trim_end_matches(['"', '\'', ')', ',', ';', '.', '>']);
+        let origin = websocket_origin(endpoint);
+        if origin.as_deref() == Some(endpoint) {
+            continue;
+        }
+        // Truncate the ambiguous value, not any other field in the event.
+        return Cow::Owned(format!(
+            "{}{}",
+            &value[..candidate.start()],
+            origin.as_deref().unwrap_or("WebSocket URL")
+        ));
+    }
+    Cow::Borrowed(value)
+}
+
+fn websocket_origin(endpoint: &str) -> Option<String> {
+    // Do not recover a missing host from the first path segment.
+    let (_, authority) = endpoint.split_once("://")?;
+    let authority = authority.trim_start_matches(['\t', '\r', '\n']);
+    if authority.is_empty() || authority.starts_with(['/', '\\', '?', '#']) {
+        return None;
+    }
+    let url = tauri::Url::parse(endpoint).ok()?;
+    Some(url.origin().ascii_serialization())
+}
+
 // Ordinary builds share diagnostics for continuity across release and Dev;
 // disposable GUI builds must use their isolated identity.
 const LOG_DIR_NAME: &str = "net.processone.fluux";
@@ -768,6 +845,56 @@ mod tests {
         assert_eq!(daily_log_name(19_782), "fluux.2024-02-29.log");
         assert_eq!(daily_log_name(20_453), "fluux.2025-12-31.log");
         assert_eq!(daily_log_name(20_454), "fluux.2026-01-01.log");
+    }
+
+    // A desktop log can be shared: keep its connection context without the fields
+    // used to authenticate, route, or identify a WebSocket session.
+    #[test]
+    fn desktop_log_writes_only_websocket_origins() {
+        let dir = log_folder("websocket-origin");
+        let (writer, guard) =
+            tracing_appender::non_blocking(open_log_writer(&dir, Retention::Prune).unwrap());
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .fmt_fields(RedactWebSocketUrls)
+            .with_writer(writer)
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::info!(target: "webview", "reconnecting to 'wss://bridge:password@[2001:db8::8]:5443/tenant private-path?token=abcd#route'");
+            tracing::warn!(listener = %"ws://127.0.0.1:41208/?fluux-listener=9f2d", minimum = 2, "minimum not met");
+            tracing::warn!(error = %"Refused wss://edge.example\t/tenant?access=fixture", code = 1011, "Socket closed");
+            tracing::info!(data = %"<message><body>See wss://edge.example/team?access=fixture</body></message>", "TLS->WS");
+            tracing::warn!(stanza = %"<message><body>See wss://edge.example/team?access=fixture</body></message>", "STARTTLS: Unexpected stanza before features");
+            tracing::warn!("Invalid listen address: wss://\t/private-path?token=abcd");
+            tracing::warn!("Invalid proxy: wss://relay:password@[bad/path?token=abcd");
+            tracing::info!("retrying (ws://127.0.0.1:41208) via tls://edge.example:5223");
+        });
+        drop(guard);
+        let log = std::fs::read_to_string(dir.join(daily_log_name(utc_day()))).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(
+            log.contains("reconnecting to 'wss://[2001:db8::8]:5443\n"),
+            "{log}"
+        );
+        assert!(
+            log.contains("minimum not met listener=ws://127.0.0.1:41208 minimum=2\n"),
+            "{log}"
+        );
+        assert!(
+            log.contains("Socket closed error=Refused wss://edge.example code=1011\n"),
+            "{log}"
+        );
+        assert!(log.contains("TLS->WS data=<message><body>See wss://edge.example/team?access=fixture</body></message>\n"), "{log}");
+        assert!(log.contains("Unexpected stanza before features stanza=<message><body>See wss://edge.example/team?access=fixture</body></message>\n"), "{log}");
+        assert!(
+            log.contains("Invalid listen address: WebSocket URL\n"),
+            "{log}"
+        );
+        assert!(log.contains("Invalid proxy: WebSocket URL\n"), "{log}");
+        assert!(
+            log.contains("retrying (ws://127.0.0.1:41208) via tls://edge.example:5223\n"),
+            "{log}"
+        );
     }
 
     #[test]

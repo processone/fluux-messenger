@@ -9,6 +9,7 @@ import { XMPPClient, getInternalSurfaceForTesting, bindStoresForTesting } from '
 import { FastTokenLogoutError } from '../errors'
 import { FastServerProofError, FastTokenFailureError } from '../fastServerProof'
 import { ScramServerVerificationError } from '../scramServerSignature'
+import { setLogSink } from '../logger'
 import {
   DIRECT_WEBSOCKET_PRECHECK_TIMEOUT_MS,
   FOREGROUND_VERIFY_TIMEOUT_MS,
@@ -379,7 +380,7 @@ describe('XMPPClient Connection', () => {
         .rejects.toThrow('Connection refused')
       expect(status).toHaveBeenLastCalledWith({ status: 'error', error: 'Connection refused', errorKind: 'unknown', discoveryFailure: null })
       expect(mockStores.console.addEvent).toHaveBeenCalledWith(
-        'XEP-0156 discovery skipped: Server contains explicit WebSocket URL wss://explicit.example/ws', 'connection'
+        'XEP-0156 discovery skipped: Server contains explicit WebSocket URL wss://explicit.example', 'connection'
       )
     })
 
@@ -1374,13 +1375,13 @@ describe('XMPPClient Connection', () => {
     })
 
     it.each([
-      [undefined, 'proxy', null],
-      ['wss://configured.example/xmpp', 'proxy', null],
-      [undefined, 'websocket', null],
-      ['wss://configured.example/xmpp', 'websocket', null],
-      [undefined, 'websocket', 'wss://rediscovered.example/xmpp'],
-      ['wss://configured.example/xmpp', 'websocket', 'wss://rediscovered.example/xmpp'],
-    ] as const)('reports the attempted fallback after configured=%s, transport=%s, rediscovered=%s', async (configured, method, rediscovered) => {
+      [undefined, 'proxy', null, 'ws://127.0.0.1:12345'],
+      ['wss://configured.example/xmpp', 'proxy', null, 'ws://127.0.0.1:12345'],
+      [undefined, 'websocket', null, 'wss://example.com'],
+      ['wss://configured.example/xmpp', 'websocket', null, 'wss://example.com'],
+      [undefined, 'websocket', 'wss://rediscovered.example/xmpp', 'wss://rediscovered.example'],
+      ['wss://configured.example/xmpp', 'websocket', 'wss://rediscovered.example/xmpp', 'wss://rediscovered.example'],
+    ] as const)('reports the attempted fallback after configured=%s, transport=%s, rediscovered=%s', async (configured, method, rediscovered, logEndpoint) => {
       mockDiscoverWebSocket.mockImplementationOnce(async (_domain, _timeout, report) => {
         report({ endpoints: {}, attempts: [
           { url: 'https://example.com/.well-known/host-meta.json', outcome: 'http-error', status: 503 },
@@ -1414,7 +1415,7 @@ describe('XMPPClient Connection', () => {
       })
       expect(proxyAdapter.startProxy).toHaveBeenCalledExactlyOnceWith('example.com')
       expect(mockStores.console.addEvent).toHaveBeenCalledWith(
-        `Connection strategy: retrying via ${method} (${resolvedServer})`, 'connection'
+        `Connection strategy: retrying via ${method} (${logEndpoint})`, 'connection'
       )
       expect(mockClientFactory).toHaveBeenCalledTimes(configured ? 2 : 1)
       if (configured) expect(mockClientFactory).toHaveBeenNthCalledWith(1, expect.objectContaining({ service: configured }))
@@ -1982,6 +1983,72 @@ describe('XMPPClient Connection', () => {
 
         proxyClient.cancelReconnect()
       })
+    })
+
+    // Reconnect must use the private endpoint while desktop diagnostics retain only its origin.
+    it.each([
+      ['wss://chat.example.com:5443/tenant-websocket?access_token=fixture-token', 'wss://chat.example.com:5443'],
+      ['https://chat.example.com:5443/tenant-websocket?access_token=fixture-token', 'https://chat.example.com:5443'],
+    ])('reconnects with the original WebSocket URL but logs only its origin (%s)', async (server, origin) => {
+      mockDiscoverWebSocket.mockResolvedValueOnce(server)
+      const connect = xmppClient.connect({ jid: 'alex@example.com', password: 'fixture-only', server: 'example.com' })
+      await vi.advanceTimersByTimeAsync(0)
+      mockXmppClientInstance._emit('online')
+      await connect
+
+      const reconnect = createMockXmppClient()
+      mockClientFactory.mockImplementationOnce(() => reconnect)
+      const log = vi.fn()
+      setLogSink(log)
+      try {
+        const reason = `See https://support.example.com/xmpp; invalid route: ${origin}/private path?access_token=fixture-secret`
+        mockXmppClientInstance._emit('disconnect', { clean: false, reason: { code: 1011, reason } })
+        await vi.advanceTimersByTimeAsync(1000)
+        reconnect._emit('online')
+        await vi.advanceTimersByTimeAsync(0)
+
+        expect(mockClientFactory).toHaveBeenLastCalledWith(expect.objectContaining({ service: server }))
+        expect(log).toHaveBeenCalledWith(
+          'info', `attemptReconnect: new client created, calling start() (${origin})`
+        )
+        expect(log).toHaveBeenCalledWith(
+          'info', `Socket disconnected (clean: false, code: 1011, reason: See https://support.example.com/xmpp; invalid route: ${origin})`
+        )
+      } finally {
+        setLogSink(null)
+      }
+    })
+
+    // A settled start can reject after the session changed; its HTTPS endpoint is still private.
+    it('redacts a late start failure with the retired WebSocket endpoint', async () => {
+      const firstServer = 'https://chat.example.com:5443/team/xmpp?access_token=fixture-token'
+      mockDiscoverWebSocket.mockResolvedValueOnce(firstServer)
+      let rejectStart!: (error: Error) => void
+      mockXmppClientInstance.start.mockReturnValueOnce(new Promise<void>((_, reject) => { rejectStart = reject }))
+      const first = xmppClient.connect({ jid: 'alex@example.com', password: 'fixture-only', server: 'example.com' })
+      await vi.advanceTimersByTimeAsync(0)
+      mockXmppClientInstance._emit('online')
+      await first
+      await xmppClient.disconnect()
+
+      const next = createMockXmppClient()
+      mockClientFactory.mockImplementationOnce(() => next)
+      const second = xmppClient.connect({ jid: 'alex@example.com', password: 'fixture-only', server: 'wss://backup.example.com/xmpp' })
+      await vi.advanceTimersByTimeAsync(0)
+      next._emit('online')
+      await second
+
+      const log = vi.fn()
+      setLogSink(log)
+      try {
+        rejectStart(new Error(`Invalid route: ${firstServer}`))
+        await vi.advanceTimersByTimeAsync(0)
+        expect(log.mock.calls.filter(([, text]) => text.startsWith('Connection start() rejected'))).toEqual([
+          ['info', 'Connection start() rejected (resolved=true): Invalid route: https://chat.example.com:5443'],
+        ])
+      } finally {
+        setLogSink(null)
+      }
     })
 
     it('should NOT fall back to proxy on direct-WS reconnect failure when there is no proxy adapter (web mode)', async () => {

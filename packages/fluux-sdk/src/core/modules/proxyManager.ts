@@ -14,6 +14,7 @@ import type { ProxyAdapter } from '../types'
 import type { ResolvedTransport } from './connectionSession'
 import { shouldSkipDiscovery, getWebSocketUrl, resolveWebSocketUrl, type ResolutionLogger } from './serverResolution'
 import { isConnectionTraceEnabled } from './connectionDiagnostics'
+import { endpointForDiagnostics, redactWebSocketUrls, webSocketEndpointForDiagnostics } from '../../utils/websocketDiagnostics'
 import { PROXY_START_TIMEOUT_MS, PROXY_STOP_TIMEOUT_MS } from './connectionTimeouts'
 
 /** Dependencies injected by Connection. */
@@ -137,7 +138,7 @@ export class ProxyManager {
         return result
       } catch (err) {
         const durationMs = Date.now() - startedAt
-        const errorMsg = err instanceof Error ? err.message : String(err)
+        const errorMsg = redactWebSocketUrls(err instanceof Error ? err.message : String(err))
         this.deps.console.addEvent(
           `Proxy op#${opId} failed: ${operationName} after ${durationMs}ms (${errorMsg})`,
           'error'
@@ -251,7 +252,7 @@ export class ProxyManager {
     const target = server || domain
     const minimumLevel = this.minimumLevel
     return this.runSerialized(
-      `ensureProxy(${target})`,
+      `ensureProxy(${endpointForDiagnostics(target)})`,
       async () => this.ensureProxyUnlocked(server, domain, skipDiscovery, minimumLevel, certificateApproval)
     )
   }
@@ -278,14 +279,14 @@ export class ProxyManager {
 
     // Numbered minimums get an attempt-owned listener; no policy snapshot is reused.
     if (!certificateApproval && minimumLevel === 0 && this.proxyMinimumLevel === 0 && this.listener?.target === target && !this.listener.singleUse && this.listener.account === this.account) {
-      this.deps.console.addEvent(`Reusing proxy: ${this.listener.url}`, 'connection')
+      this.deps.console.addEvent(`Reusing proxy: ${webSocketEndpointForDiagnostics(this.listener.url)}`, 'connection')
       this.lifecycleState = 'running'
       return { server: this.listener.url, connectionMethod: 'proxy' }
     }
 
     // Retire setup from the previous policy or attempt before admitting a new listener.
     if (this.listener || this.retirementUncertain) {
-      this.deps.console.addEvent(`Proxy target changed: ${this.listener?.target ?? 'unknown'} -> ${target}, restarting`, 'connection')
+      this.deps.console.addEvent(`Proxy target changed: ${endpointForDiagnostics(this.listener?.target ?? 'unknown')} -> ${endpointForDiagnostics(target)}, restarting`, 'connection')
       try {
         await this.stopProxyUnlocked(minimumLevel > 0 || !!certificateApproval)
       } catch (err) {
@@ -293,12 +294,12 @@ export class ProxyManager {
         if (minimumLevel > 0) {
           throw new ConnectionError('Minimum connection level could not retire the previous connection; retry without lowering it', 'connection-policy', { cause: err })
         }
-        const errorMsg = err instanceof Error ? err.message : String(err)
+        const errorMsg = redactWebSocketUrls(err instanceof Error ? err.message : String(err))
         this.deps.console.addEvent(`Failed to stop proxy before restart: ${errorMsg}`, 'error')
       }
     }
 
-    this.deps.console.addEvent(`Starting proxy for: ${target}`, 'connection')
+    this.deps.console.addEvent(`Starting proxy for: ${endpointForDiagnostics(target)}`, 'connection')
     this.lifecycleState = 'starting'
 
     try {
@@ -312,7 +313,7 @@ export class ProxyManager {
       this.listener = { url: proxyResult.url, target, account: this.account, singleUse: !!certificateApproval }
       this.lifecycleState = 'running'
       this.deps.console.addEvent(
-        `Proxy started: ${target} via ${proxyResult.url}`,
+        `Proxy started: ${endpointForDiagnostics(target)} via ${webSocketEndpointForDiagnostics(proxyResult.url)}`,
         'connection'
       )
       return {
@@ -334,7 +335,7 @@ export class ProxyManager {
         throw new ConnectionError(`A trusted certificate requires native TLS, which could not start: ${err instanceof Error ? err.message : String(err)}`, 'connection-policy', { cause: err })
       }
       // Only No minimum, for an account without a trusted certificate, retains the WebSocket recovery path.
-      const errorMsg = err instanceof Error ? err.message : String(err)
+      const errorMsg = redactWebSocketUrls(err instanceof Error ? err.message : String(err))
       this.deps.console.addEvent(`Failed to start proxy: ${errorMsg}, falling back to WebSocket`, 'error')
       this.listener = null
       this.lifecycleState = 'stopped'
@@ -374,12 +375,12 @@ export class ProxyManager {
   ): Promise<ServerResult> {
     const target = server || domain
     const minimumLevel = this.minimumLevel
-    return this.runSerialized(`restartProxy(${target})`, async () => {
+    return this.runSerialized(`restartProxy(${endpointForDiagnostics(target)})`, async () => {
       if (!this.deps.proxyAdapter) {
         throw new Error('No proxy adapter available')
       }
 
-      this.deps.console.addEvent(`Restarting proxy for: ${target}`, 'connection')
+      this.deps.console.addEvent(`Restarting proxy for: ${endpointForDiagnostics(target)}`, 'connection')
 
       try {
         await this.stopProxyUnlocked(minimumLevel > 0)
@@ -387,7 +388,7 @@ export class ProxyManager {
         if (minimumLevel > 0) {
           throw new ConnectionError('Minimum connection level could not retire the previous connection; retry without lowering it', 'connection-policy', { cause: err })
         }
-        const errorMsg = err instanceof Error ? err.message : String(err)
+        const errorMsg = redactWebSocketUrls(err instanceof Error ? err.message : String(err))
         this.deps.console.addEvent(`Failed to stop proxy during restart: ${errorMsg}`, 'error')
       }
 

@@ -68,6 +68,7 @@ import { buildUserAgentElement } from '../userAgent'
 import { ProxyManager } from './proxyManager'
 import { ConnectionSecurityTracker } from './connectionSecurity'
 import { isConnectionTraceEnabled } from './connectionDiagnostics'
+import { endpointForDiagnostics, redactWebSocketUrls, webSocketEndpointForDiagnostics } from '../../utils/websocketDiagnostics'
 import { humanizeStreamError } from './streamErrors'
 import { ConnectionError, humanizeTransportError, classifyConnectionError, extractTransportErrorClass } from './transportErrors'
 import { FastTokenLogoutError, ConnectionCancelledError } from '../errors'
@@ -441,12 +442,13 @@ export class Connection extends BaseModule {
 
       // Entering reconnecting.attempting is the single place we start a reconnect try.
       if (this.didEnterReconnectingSubstate(previousState, stateValue, 'attempting')) {
+        const endpoint = this.session?.transport.server
         this.attemptReconnect().catch((err) => {
           // Safety net: if attemptReconnect() rejects with an unhandled error
           // (e.g., exception in cleanup or outside the inner try/catch), ensure
           // the machine always exits the 'attempting' state.
           const errorMsg = err instanceof Error ? err.message : String(err)
-          logErr(`attemptReconnect: unhandled rejection: ${errorMsg}`)
+          logErr(`attemptReconnect: unhandled rejection: ${redactWebSocketUrls(errorMsg, endpoint)}`)
           this.sendMachineEvent(
             { type: 'CONNECTION_ERROR', error: errorMsg, errorKind: classifyConnectionError(err) },
             'attemptReconnect:unhandled-rejection'
@@ -607,24 +609,6 @@ export class Connection extends BaseModule {
   }
 
   /**
-   * The sign-in endpoint as the desktop diagnostic log may keep it. An explicit
-   * WebSocket URL can carry a token in its path or query, so only its scheme,
-   * host and port are written.
-   */
-  private requestedServerForLog(): string {
-    const requested = this.session?.requestedServer
-    if (!requested) return ''
-    const endpoint = requested.address
-    if (requested.kind !== 'websocket') return endpoint
-    try {
-      const url = new URL(endpoint)
-      return `${url.protocol}//${url.host}`
-    } catch {
-      return 'WebSocket URL'
-    }
-  }
-
-  /**
    * Persist current SM state to storage synchronously.
    * Call this before page unload to capture the latest inbound counter.
    *
@@ -778,7 +762,7 @@ export class Connection extends BaseModule {
 
     // Debug logging
     this.stores.console.addEvent(
-      `Connection setup: hasProxy=${this.proxyManager.hasProxy}, userProvidedWebSocketUrl=${userProvidedWebSocketUrl}, isExplicitTcpUri=${isExplicitTcpUri}, preferWebSocketFirst=${preferWebSocketFirst}, server="${server}"`,
+      `Connection setup: hasProxy=${this.proxyManager.hasProxy}, userProvidedWebSocketUrl=${userProvidedWebSocketUrl}, isExplicitTcpUri=${isExplicitTcpUri}, preferWebSocketFirst=${preferWebSocketFirst}, server="${endpointForDiagnostics(server)}"`,
       'connection'
     )
 
@@ -857,7 +841,7 @@ export class Connection extends BaseModule {
       if (shouldSkipDiscovery(server, skipDiscovery)) {
         if (userProvidedWebSocketUrl) {
           this.stores.console.addEvent(
-            `XEP-0156 discovery skipped: Server contains explicit WebSocket URL ${server}`,
+            `XEP-0156 discovery skipped: Server contains explicit WebSocket URL ${endpointForDiagnostics(server)}`,
             'connection'
           )
         }
@@ -871,6 +855,7 @@ export class Connection extends BaseModule {
     // carries over to the next attempt: the proxy fallback taken when the direct
     // WebSocket pre-check gives up during the post-connect setup.
     const requestCredentials: ConnectionCredentials = { jid, password, resource, lang, disableSmKeepalive, rememberSession }
+    let attemptedEndpoint: string | undefined
     let attemptAuthentication: AuthenticationTracker | undefined
     const attemptConnection = async (resolvedServer: string, connectionMethod: ConnectionMethod): Promise<void> => {
       throwIfCancelled()
@@ -882,15 +867,17 @@ export class Connection extends BaseModule {
         }
       }
       const transport: ResolvedTransport = { server: resolvedServer, connectionMethod }
+      attemptedEndpoint = resolvedServer
       this.session = { credentials: requestCredentials, requestedServer, transport }
       this.setConnectionMethod(connectionMethod)
       this.installXmppClient(requestCredentials, transport, minimumRevision)
       attemptAuthentication = this.xmpp ? this.authentications.get(this.xmpp) : undefined
       const attemptedSmState = this.hydrateStreamManagement(restoredSmState ?? undefined)
-      this.setupHandlers()
+      this.setupHandlers(resolvedServer)
 
       await this.runTimedConnectionAttempt(
         'Connection attempt',
+        resolvedServer,
         async (isResumption) => {
           // Signal machine: initial connection succeeded
           this.signalConnectionSuccess(isResumption, 'connect:connection-success')
@@ -932,7 +919,7 @@ export class Connection extends BaseModule {
         throwIfCancelled()
         if (directWebSocketUrl) {
           this.stores.console.addEvent(
-            `Connection strategy: trying direct WebSocket first (${directWebSocketUrl})`,
+            `Connection strategy: trying direct WebSocket first (${webSocketEndpointForDiagnostics(directWebSocketUrl)})`,
             'connection'
           )
 
@@ -970,7 +957,7 @@ export class Connection extends BaseModule {
               throw webSocketError
             }
             this.stores.console.addEvent(
-              `Direct WebSocket connection failed (${errorMsg}), falling back to SRV/proxy`,
+              `Direct WebSocket connection failed (${redactWebSocketUrls(errorMsg, directWebSocketUrl)}), falling back to SRV/proxy`,
               'error'
             )
             this.cleanupClient()
@@ -980,7 +967,7 @@ export class Connection extends BaseModule {
         throwIfCancelled()
         const proxyFallback = await this.proxyManager.ensureProxy(server, domain, skipDiscovery)
         this.stores.console.addEvent(
-          `Connection strategy: retrying via ${proxyFallback.connectionMethod} (${proxyFallback.server})`,
+          `Connection strategy: retrying via ${proxyFallback.connectionMethod} (${webSocketEndpointForDiagnostics(proxyFallback.server)})`,
           'connection'
         )
         await attemptConnection(proxyFallback.server, proxyFallback.connectionMethod)
@@ -997,7 +984,7 @@ export class Connection extends BaseModule {
 
       if (isExplicitTcpUri) {
         // tls:// or tcp:// URI without proxy — not usable, fall back to domain
-        this.stores.console.addEvent(`TCP URI "${server}" not usable without proxy, falling back to WebSocket discovery`, 'connection')
+        this.stores.console.addEvent(`TCP URI "${endpointForDiagnostics(server)}" not usable without proxy, falling back to WebSocket discovery`, 'connection')
         const fallbackWebSocket = shouldSkipDiscovery('', skipDiscovery)
           ? getWebSocketUrl('', domain)
           : await resolveWebSocketUrl('', domain, this.stores.console, fallbackWebSocketUrl, onFallback)
@@ -1029,8 +1016,9 @@ export class Connection extends BaseModule {
         // A saved session's startup retry would only meet the same server again.
         this.sendMachineEvent({ type: 'SET_RETRY_INITIAL', retry: false }, 'connect:server-unproven')
       }
-      logError('Connection error:', error.message)
-      logErr(`Connection error: ${error.message}`)
+      const diagnostic = redactWebSocketUrls(error.message, attemptedEndpoint)
+      logError('Connection error:', diagnostic)
+      logErr(`Connection error: ${diagnostic}`)
       // If the failure carries a relayed upstream stream-error condition (e.g.
       // host-unknown, when the connection host serves a different vhost than the
       // JID domain), surface that actionable cause instead of the raw transport
@@ -1052,7 +1040,7 @@ export class Connection extends BaseModule {
       // synchronously from the stream-error handler — the machine is
       // already in a terminal state and CONNECTION_ERROR is ignored.
       this.sendMachineEvent({ type: 'CONNECTION_ERROR', error: displayError, errorKind: classifyConnectionError(error) }, 'connect:connection-error')
-      this.stores.console.addEvent(`Connection error: ${error.message}`, 'error')
+      this.stores.console.addEvent(`Connection error: ${diagnostic}`, 'error')
       // Emit SDK event for connection error
       const discoveryFailure = attemptAuthentication?.wasRefused() || isAuthStreamError(error.message.toLowerCase())
         ? null : discoveryContext.failure
@@ -1180,7 +1168,7 @@ export class Connection extends BaseModule {
           logDisconnect(`FAST token invalidation skipped or failed (${result.reason ?? 'unknown'})`)
         }
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err)
+        const message = redactWebSocketUrls(err instanceof Error ? err.message : String(err), serverForInvalidation)
         logDisconnect(`FAST token invalidation threw (${message})`)
       }
     }
@@ -1208,7 +1196,7 @@ export class Connection extends BaseModule {
           logDisconnect('persisted SM state clear complete')
         }
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err)
+        const message = redactWebSocketUrls(err instanceof Error ? err.message : String(err), serverForInvalidation)
         logWarn(`Disconnect cleanup: failed to clear SM state for ${jidForSmCleanup}: ${message}`)
         this.stores.console.addEvent(`Disconnect cleanup warning: failed to clear SM state (${message})`, 'error')
         logDisconnect(`persisted SM state clear failed (${message})`)
@@ -1233,13 +1221,13 @@ export class Connection extends BaseModule {
             logDisconnect('xmpp client stop completed in background (or timed out safely)')
           })
           .catch((err) => {
-            const message = err instanceof Error ? err.message : String(err)
+            const message = redactWebSocketUrls(err instanceof Error ? err.message : String(err), serverForInvalidation)
             logWarn(`Disconnect cleanup: client stop failed: ${message}`)
             this.stores.console.addEvent(`Disconnect cleanup warning: socket close failed (${message})`, 'error')
             logDisconnect(`xmpp client stop failed in background (${message})`)
           })
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err)
+        const message = redactWebSocketUrls(err instanceof Error ? err.message : String(err), serverForInvalidation)
         logWarn(`Disconnect cleanup: client stop failed: ${message}`)
         this.stores.console.addEvent(`Disconnect cleanup warning: socket close failed (${message})`, 'error')
         logDisconnect(`xmpp client stop failed to start (${message})`)
@@ -1527,8 +1515,9 @@ export class Connection extends BaseModule {
       return
     }
     if (!this.isInConnectedState()) return
+    const endpoint = this.session?.transport.server
     this.verifyConnectionHealth().catch((err) => {
-      const msg = err instanceof Error ? err.message : String(err)
+      const msg = redactWebSocketUrls(err instanceof Error ? err.message : String(err), endpoint)
       logInfo(`Keepalive health check error: ${msg}`)
     })
   }
@@ -1635,7 +1624,7 @@ export class Connection extends BaseModule {
       return 'healthy'
     } catch (err) {
       if (this.xmpp !== clientAtStart) return 'stale'
-      const errorMessage = err instanceof Error ? err.message : String(err)
+      const errorMessage = redactWebSocketUrls(err instanceof Error ? err.message : String(err), this.session?.transport.server)
       // An IQ error RESPONSE proves the stream is alive: the ping reached the
       // server and an answer came back. Misconfigured servers may reject the
       // ping (e.g. <remote-server-not-found/>) on every keepalive tick —
@@ -2448,7 +2437,8 @@ export class Connection extends BaseModule {
   private setupConnectionHandlers(
     onConnected: (isResumption: boolean) => void | Promise<void>,
     onError: (err: Error) => void,
-    previous?: SmResumptionState
+    previous?: SmResumptionState,
+    endpoint?: string
   ): () => void {
     if (!this.xmpp) return () => {}
 
@@ -2471,7 +2461,7 @@ export class Connection extends BaseModule {
     const sm = this.xmpp.streamManagement
     if (sm?.on) {
       sm.on('fail', (stanza: unknown) => {
-        const stanzaStr = stanza instanceof Error ? stanza.message : String(stanza)
+        const stanzaStr = stanza instanceof Error ? redactWebSocketUrls(stanza.message, endpoint) : String(stanza)
         if (!this.smResumeCompleted) {
           // Stanza was in queue before resume attempt - server rejected them
           this.stores.console.addEvent(`SM stanza lost (resume rejected): ${stanzaStr}`, 'sm')
@@ -2594,7 +2584,7 @@ export class Connection extends BaseModule {
     })
 
     this.xmpp.on('error', (err: Error) => {
-      logInfo(`Connection handshake error: ${err.message} (resolved=${resolved})`)
+      logInfo(`Connection handshake error (resolved=${resolved}): ${redactWebSocketUrls(err.message, endpoint)}`)
       if (resolved) return
       // If handleDeadSocket already initiated recovery (e.g., econnerror handled
       // by setupHandlers' error handler first), don't reject the promise — that
@@ -2641,7 +2631,7 @@ export class Connection extends BaseModule {
     })
 
     this.xmpp.start().catch((err: Error) => {
-      logInfo(`Connection start() rejected: ${err.message} (resolved=${resolved})`)
+      logInfo(`Connection start() rejected (resolved=${resolved}): ${redactWebSocketUrls(err.message, endpoint)}`)
       if (resolved) return
       resolved = true
       fail(err)
@@ -2663,6 +2653,7 @@ export class Connection extends BaseModule {
    */
   private runTimedConnectionAttempt(
     timeoutLabel: string,
+    endpoint: string,
     onConnected: (isResumption: boolean) => void | Promise<void>,
     attemptedSmState?: SmResumptionState
   ): Promise<void> {
@@ -2733,7 +2724,8 @@ export class Connection extends BaseModule {
           clearTimeout(timeoutId)
           reject(err)
         },
-        attemptedSmState
+        attemptedSmState,
+        endpoint
       )
     }).finally(() => this.discardInlineResumeHold(clientForThisAttempt))
   }
@@ -2741,7 +2733,7 @@ export class Connection extends BaseModule {
   /**
    * Setup connection event handlers (error, offline, etc.).
    */
-  private setupHandlers(): void {
+  private setupHandlers(endpoint: string): void {
     if (!this.xmpp) return
     const client = this.xmpp
 
@@ -2834,7 +2826,7 @@ export class Connection extends BaseModule {
     // Handle stream errors (including resource conflict and server shutdown)
     this.xmpp.on('error', (err: Error) => {
       const message = err.message?.toLowerCase() || ''
-      logInfo(`Stream error: ${message}`)
+      logInfo(`Stream error: ${redactWebSocketUrls(err.message ?? '', endpoint)}`)
 
       if (err instanceof FastServerProofError || err instanceof FastTokenFailureError) {
         // Ends this sign-in with its own explanation: neither a transport failure
@@ -2843,7 +2835,7 @@ export class Connection extends BaseModule {
         // its unacknowledged messages for the next session.
         this.sendMachineEvent({ type: 'AUTH_ERROR', error: err.message, errorKind: 'unknown' },
           err instanceof FastServerProofError ? 'stream-error:fast-proof' : 'stream-error:fast-token-failure')
-        this.stores.console.addEvent(`Sign-in refused: ${err.message}`, 'error')
+        this.stores.console.addEvent(`Sign-in refused: ${redactWebSocketUrls(err.message, endpoint)}`, 'error')
         if (this.xmpp === client) this.cleanupClient()
       } else if (message.includes('conflict')) {
         // Resource conflict (another client logged in with same resource)
@@ -2924,7 +2916,7 @@ export class Connection extends BaseModule {
       let closeInfo = ''
       if (rawReason && typeof rawReason === 'object' && 'code' in rawReason) {
         const evt = rawReason as { code: number; reason?: string }
-        closeInfo = evt.reason ? `, code: ${evt.code}, reason: ${evt.reason}` : `, code: ${evt.code}`
+        closeInfo = evt.reason ? `, code: ${evt.code}, reason: ${redactWebSocketUrls(evt.reason, endpoint)}` : `, code: ${evt.code}`
       }
       logInfo(`Socket disconnected (clean: ${wasClean}${closeInfo})`)
       this.stores.console.addEvent(
@@ -3019,7 +3011,7 @@ export class Connection extends BaseModule {
           }
           this.stores.connection.setError(errorMsg, classifyConnectionError(reason))
           this.stores.console.addEvent('Initial connection failed (no auto-reconnect)', 'connection')
-          console.warn(`[XMPP] Initial connection failed (clean: ${wasClean}, reason: ${reason || 'unknown'}). Server: ${this.requestedServerForLog() || 'unknown'}`)
+          console.warn(`[XMPP] Initial connection failed (clean: ${wasClean}, reason: ${redactWebSocketUrls(reason, endpoint) || 'unknown'}). Server: ${endpointForDiagnostics(this.session?.requestedServer.address ?? 'unknown')}`)
           // Clear credentials so login form shows fresh
           this.session = null
         }
@@ -3250,6 +3242,7 @@ export class Connection extends BaseModule {
     // Track which client this attempt creates, so the outer catch block can
     // detect if a WAKE event replaced it with a newer attempt's client.
     let clientCreatedByThisAttempt: unknown = null
+    let attemptedEndpoint = session.transport.server
 
     try {
       const minimum = this.deps.getMinimumConnectionLevel?.(session.credentials.jid) ?? 0
@@ -3318,14 +3311,16 @@ export class Connection extends BaseModule {
 
       const connectWithTransport = async (transport: ResolvedTransport): Promise<void> => {
         this.deadSocketRecoveryInProgress = false
+        attemptedEndpoint = transport.server
         this.installXmppClient(session.credentials, transport, minimumRevision)
         clientCreatedByThisAttempt = this.xmpp
         const attemptedSmState = this.hydrateStreamManagement(smState ?? undefined)
-        this.setupHandlers()
-        logInfo(`attemptReconnect: new client created, calling start() (${transport.server})`)
+        this.setupHandlers(transport.server)
+        logInfo(`attemptReconnect: new client created, calling start() (${webSocketEndpointForDiagnostics(transport.server)})`)
 
         await this.runTimedConnectionAttempt(
           'Reconnect attempt',
+          transport.server,
           async (isResumption) => {
             // Signal machine: reconnect succeeded → connected.healthy
             this.signalConnectionSuccess(isResumption, 'attemptReconnect:success')
@@ -3354,7 +3349,7 @@ export class Connection extends BaseModule {
       const reconnectUsesCachedProxy = transport.connectionMethod === 'proxy'
       if (reconnectUsesCachedProxy) {
         this.stores.console.addEvent(
-          `Reconnect: reusing cached proxy endpoint (${transport.server})`,
+          `Reconnect: reusing cached proxy endpoint (${webSocketEndpointForDiagnostics(transport.server)})`,
           'connection'
         )
       }
@@ -3363,7 +3358,7 @@ export class Connection extends BaseModule {
         await connectWithTransport(transport)
       } catch (reconnectError) {
         if (reconnectError instanceof ScramServerVerificationError) throw reconnectError
-        const errorMsg = reconnectError instanceof Error ? reconnectError.message : String(reconnectError)
+        const errorMsg = redactWebSocketUrls(reconnectError instanceof Error ? reconnectError.message : String(reconnectError), transport.server)
 
         // No minimum retains two transport-recovery paths; strict retries cannot fall back:
         //
@@ -3398,10 +3393,10 @@ export class Connection extends BaseModule {
           )
         } else {
           this.stores.console.addEvent(
-            `Reconnect: direct WebSocket failed (${errorMsg}), falling back to proxy (${proxyServer})`,
+            `Reconnect: direct WebSocket failed (${errorMsg}), falling back to proxy (${endpointForDiagnostics(proxyServer)})`,
             'connection'
           )
-          logInfo(`attemptReconnect: direct WebSocket failed, falling back to proxy for ${proxyServer}`)
+          logInfo(`attemptReconnect: direct WebSocket failed, falling back to proxy for ${endpointForDiagnostics(proxyServer)}`)
         }
 
         if (retired('transport failure')) return
@@ -3417,14 +3412,14 @@ export class Connection extends BaseModule {
         this.setConnectionMethod(transport.connectionMethod)
         this.stores.console.addEvent(
           shouldRefreshProxy
-            ? `Reconnect: proxy refreshed in ${proxyMs}ms -> ${refreshed.server}`
-            : `Reconnect: proxy started in ${proxyMs}ms -> ${refreshed.server}`,
+            ? `Reconnect: proxy refreshed in ${proxyMs}ms -> ${webSocketEndpointForDiagnostics(refreshed.server)}`
+            : `Reconnect: proxy started in ${proxyMs}ms -> ${webSocketEndpointForDiagnostics(refreshed.server)}`,
           'connection'
         )
         logInfo(
           shouldRefreshProxy
-            ? `attemptReconnect: proxy refreshed (${refreshed.server}) in ${proxyMs}ms`
-            : `attemptReconnect: fell back to proxy (${refreshed.server}) in ${proxyMs}ms`
+            ? `attemptReconnect: proxy refreshed (${webSocketEndpointForDiagnostics(refreshed.server)}) in ${proxyMs}ms`
+            : `attemptReconnect: fell back to proxy (${webSocketEndpointForDiagnostics(refreshed.server)}) in ${proxyMs}ms`
         )
 
         // The first connect attempt may have failed because its timer slept
@@ -3444,7 +3439,7 @@ export class Connection extends BaseModule {
       // newer one, don't destroy the new client or send CONNECTION_ERROR — the
       // new attempt is already in progress.
       if (this.xmpp != null && this.xmpp !== clientCreatedByThisAttempt) {
-        logInfo(`Stale attemptReconnect catch (client replaced): ${errorMsg}`)
+        logInfo(`Stale attemptReconnect catch (client replaced): ${redactWebSocketUrls(errorMsg, attemptedEndpoint)}`)
         return
       }
 
@@ -3453,9 +3448,10 @@ export class Connection extends BaseModule {
       // subsequent reconnect attempts.
       this.cleanupClient()
 
-      logError('Reconnect failed:', err)
-      this.stores.console.addEvent(`Reconnect attempt failed: ${errorMsg}`, 'error')
-      logErr(`Reconnect failed: ${errorMsg}`)
+      const diagnostic = redactWebSocketUrls(errorMsg, attemptedEndpoint)
+      logError('Reconnect failed:', diagnostic)
+      this.stores.console.addEvent(`Reconnect attempt failed: ${diagnostic}`, 'error')
+      logErr(`Reconnect failed: ${diagnostic}`)
       // "No credentials available" means there is nothing to retry with (FAST
       // token gone, no password fallback). Treat as auth failure so the machine
       // transitions to terminal.authFailed and the UI shows the login screen

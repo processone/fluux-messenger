@@ -23,11 +23,12 @@ describe('serverResolution', () => {
     vi.clearAllMocks()
   })
 
+  // Support diagnostics identify the fallback host without altering the endpoint used by sign-in.
   it.each([
-    ['configured', 'configured WebSocket URL wss://fallback.example/ws'],
-    ['guess', 'guessed WebSocket URL wss://fallback.example/ws'],
-    ['native-tcp', 'native TCP/SRV for wss://fallback.example/ws'],
-  ] as const)('explains the %s fallback and each URL outcome', (kind, text) => {
+    ['configured', 'wss://relay:fixture-password@fallback.example:5443/tenant?access=fixture', 'configured WebSocket URL wss://fallback.example:5443'],
+    ['guess', 'wss://fallback.example/ws', 'guessed WebSocket URL wss://fallback.example'],
+    ['native-tcp', 'tls://fallback.example:5223', 'native TCP/SRV for tls://fallback.example:5223'],
+  ] as const)('explains the %s fallback and each URL outcome', (kind, target, text) => {
     const logger = { addEvent: vi.fn() }
     const failure = reportDiscoveryFallback('example.com', {
       endpoints: {},
@@ -35,12 +36,12 @@ describe('serverResolution', () => {
         { url: 'https://example.com/.well-known/host-meta.json', outcome: 'http-error', status: 404 },
         { url: 'https://example.com/.well-known/host-meta', outcome: 'request-failed' },
       ],
-    }, 'wss://fallback.example/ws', kind, logger)
+    }, target, kind, logger)
     expect(logger.addEvent).toHaveBeenCalledExactlyOnceWith(
       `XEP-0156 discovery for example.com: https://example.com/.well-known/host-meta.json: HTTP 404; https://example.com/.well-known/host-meta: request failed (network error, possibly blocked by CORS). Falling back to ${text}. Host-meta must send Access-Control-Allow-Origin for web clients.`,
       'connection'
     )
-    expect(failure).toEqual({ domain: 'example.com', target: 'wss://fallback.example/ws', transport: kind === 'native-tcp' ? kind : 'websocket' })
+    expect(failure).toEqual({ domain: 'example.com', target, transport: kind === 'native-tcp' ? kind : 'websocket' })
   })
 
   it.each([
@@ -64,7 +65,7 @@ describe('serverResolution', () => {
     const logger = { addEvent: vi.fn() }
     await resolveWebSocketUrl('example.com', 'example.com', logger)
     expect(logger.addEvent).toHaveBeenCalledWith(expect.stringContaining(
-      'request timed out. Falling back to guessed WebSocket URL wss://example.com/ws'
+      'request timed out. Falling back to guessed WebSocket URL wss://example.com.'
     ), 'connection')
   })
 
@@ -158,20 +159,18 @@ describe('serverResolution', () => {
       expect(mockDiscover).toHaveBeenCalledWith('example.com', 5000, expect.any(Function))
     })
 
-    it('should log events via logger when provided', async () => {
-      mockDiscover.mockResolvedValue('wss://found.example.com/ws')
+    it.each([
+      ['wss://found.example.com:5443/tenant/xmpp?access=fixture', 'wss://found.example.com:5443'],
+      ['https://found.example.com:5443/private tenant/xmpp?access=fixture', 'https://found.example.com:5443'],
+    ])('logs only the origin of a discovered WebSocket without changing its address (%s)', async (endpoint, origin) => {
+      mockDiscover.mockResolvedValue(endpoint)
       const logger = { addEvent: vi.fn() }
 
-      await resolveWebSocketUrl('example.com', 'example.com', logger)
-
-      expect(logger.addEvent).toHaveBeenCalledWith(
-        expect.stringContaining('Attempting XEP-0156'),
-        'connection'
-      )
-      expect(logger.addEvent).toHaveBeenCalledWith(
-        expect.stringContaining('discovery successful'),
-        'connection'
-      )
+      await expect(resolveWebSocketUrl('example.com', 'example.com', logger)).resolves.toBe(endpoint)
+      expect(logger.addEvent.mock.calls).toEqual([
+        ['Attempting XEP-0156 WebSocket discovery for example.com...', 'connection'],
+        [`XEP-0156 discovery successful: ${origin}`, 'connection'],
+      ])
     })
 
     it('should log discovery failure via logger', async () => {

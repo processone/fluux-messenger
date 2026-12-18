@@ -24,7 +24,7 @@ Each start also writes these lines to the log:
 - `[StartupDiagnostics]`: webview capabilities, pixel ratio, window size and WebGL renderer.
 - `[StoreDiagnostics]`: after sign-in and room joins, the virtualization setting and counts of conversations, joined rooms and contacts.
 
-The log files themselves are not redacted. Send them only if the export cannot be made, for example when the app does not start, and look through them first.
+New desktop connection diagnostics omit WebSocket URL credentials, paths, query strings, and fragments from the log files and verbose output. Older log lines are not rewritten. Chat and server addresses and other private data may still be present. Send raw logs only if the export cannot be made, for example when the app does not start, and review them first.
 
 ### Default Log Locations
 
