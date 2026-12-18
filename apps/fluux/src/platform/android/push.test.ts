@@ -2,6 +2,9 @@
 /// <reference path="../../../../../packages/fluux-sdk/src/xmpp.d.ts" />
 /// <reference path="../../../../../packages/fluux-sdk/src/types/ltx.d.ts" />
 /* eslint-enable @typescript-eslint/triple-slash-reference */
+import { createElement } from 'react'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { AndroidNotificationsCard } from '@/components/settings-components/AndroidNotificationsCard'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { connectionStore, type PushStatus } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
@@ -70,6 +73,8 @@ function pushState(status: PushStatus, confirmedUnsupported = false) {
 let bridgeReject: string | undefined
 let invalidation: Promise<void> | undefined
 let activation: Promise<void> | undefined
+let lostInvalidation: string | undefined
+let lease: string
 
 beforeAll(() => installAndroidPushProvider({ route, register, revoke }))
 beforeEach(async () => {
@@ -81,6 +86,8 @@ beforeEach(async () => {
   disco = async () => { throw new Error('Discovery IQ timed out') }
   invalidation = undefined
   activation = undefined
+  lostInvalidation = undefined
+  lease = 'native-owner-lease'
   holdEnable = undefined
   holdDisable = undefined
   optedIn = false
@@ -89,26 +96,28 @@ beforeEach(async () => {
   generation = undefined
   nativeRegistration = registration
   vi.mocked(invoke).mockImplementation(async (_command, input) => {
-    const args = (input as { args: { operation: string; optedIn?: boolean; generation?: string; registration?: typeof registration } }).args
+    const args = (input as { args: { operation: string; optedIn?: boolean; generation?: string; registration?: typeof registration; fenceActivation?: string; lease?: string } }).args
     operations.push(args.operation)
     if (bridgeReject === args.operation) throw new Error("Unavailable fixture bridge")
     if (!available) return { available: false }
     if (args.operation === 'preference') optedIn = args.optedIn === true
     if (args.operation === 'revoke') optedIn = false
-    if (args.operation === 'activate') {
+    if (args.operation === 'status' && args.fenceActivation === lease) lease = 'fenced-owner-lease'
+    if (args.operation === 'activate' && args.lease === lease) {
       generation = args.generation
       nativeRegistration = args.registration ?? registration
       await activation
     }
     const result = {
-      available, route, optedIn, permission: true, lease: 'native-owner-lease',
+      available, route, optedIn, permission: true, lease,
       registered: generation !== undefined,
       ...(generation && { generation, registration: nativeRegistration }),
-      activated: args.operation === 'activate',
+      activated: args.operation === 'activate' && generation === args.generation,
     }
     if (args.operation === 'revoke' || args.operation === 'disarm' || (args.operation === 'preference' && !args.optedIn)) {
       await invalidation
       generation = undefined
+      if (lostInvalidation === args.operation) return new Promise(() => {})
       retirement.push('native acknowledgment')
     }
     return result
@@ -462,6 +471,77 @@ it('includes an outstanding old-node retirement in online logout', async () => {
     await ending
   }
   expect(revoke).toHaveBeenCalledTimes(2)
+})
+
+it('keeps the generation Android armed when the activation acknowledgment times out', async () => {
+  await vi.waitFor(() => expect(readAndroidPushStatus().phase).toBe('off'))
+  await setAndroidPushOptIn(true)
+  await vi.waitFor(() => expect(readAndroidPushStatus().phase).toBe('active'))
+  const previous = generation
+  const next = { ...registration, node: 'devices/replacement' }
+  let acknowledge!: () => void
+  activation = new Promise(resolve => { acknowledge = resolve })
+  register.mockResolvedValueOnce(next)
+  vi.useFakeTimers()
+  try {
+    transition('online')
+    pushState('available')
+    await vi.waitFor(() => expect(generation).toBe(register.mock.calls[1]?.[0]))
+    expect(retirement).toEqual([])
+    await vi.advanceTimersByTimeAsync(1500)
+    await vi.waitFor(() => expect(revoke).toHaveBeenCalledExactlyOnceWith(previous, expect.any(Number)))
+    expect(lease).toBe('fenced-owner-lease')
+    expect(generation).toBe(register.mock.calls[1][0])
+    expect(iq[2]?.getChild('disable', 'urn:xmpp:push:0')?.attrs).toMatchObject(registration)
+    await retryAndroidPush()
+    await vi.waitFor(() => expect(readAndroidPushStatus().phase).toBe('active'))
+    expect(register).toHaveBeenCalledTimes(2)
+  } finally {
+    acknowledge()
+    vi.useRealTimers()
+  }
+})
+
+it.each(['preference', 'disarm', 'revoke'] as const)('recovers the exact retired registration after a lost %s reply', async operation => {
+  await vi.waitFor(() => expect(readAndroidPushStatus().phase).toBe('off'))
+  await setAndroidPushOptIn(true)
+  await vi.waitFor(() => expect(readAndroidPushStatus().phase).toBe('active'))
+  const previous = generation
+  lostInvalidation = operation
+  disco = async request => noPush(request)
+  vi.useFakeTimers()
+  try {
+    const pending = operation === 'preference' ? setAndroidPushOptIn(false).catch(() => {}) :
+      operation === 'revoke' ? endAndroidPushAccount().catch(() => {}) : xmpp.checkSupport()
+    await vi.waitFor(() => expect(generation).toBeUndefined())
+    await vi.advanceTimersByTimeAsync(1500)
+    await pending
+    expect(retirement).toEqual([])
+    expect(revoke).not.toHaveBeenCalled()
+  } finally {
+    lostInvalidation = undefined
+    vi.useRealTimers()
+  }
+  if (operation === 'preference') {
+    window.dispatchEvent(new Event('focus'))
+    await vi.waitFor(() => expect(readAndroidPushStatus()).toMatchObject({ phase: 'failed', optedIn: false }))
+    const card = render(createElement(AndroidNotificationsCard))
+    try {
+      expect(screen.getByRole('switch')).toBeDisabled()
+      fireEvent.click(screen.getByRole('button'))
+      await vi.waitFor(() => expect(readAndroidPushStatus()).toMatchObject({ phase: 'off', optedIn: false }))
+    } finally { card.unmount() }
+  } else if (operation === 'disarm') {
+    await vi.waitFor(() => expect(readAndroidPushStatus().phase).toBe('failed'))
+    await retryAndroidPush()
+    await vi.waitFor(() => expect(readAndroidPushStatus()).toMatchObject({ phase: 'unsupported', optedIn: true }))
+  } else {
+    await endAndroidPushAccount()
+  }
+  expect(iq.filter(stanza => stanza.getChild('disable', 'urn:xmpp:push:0')).map(stanza => stanza.children[0]))
+    .toMatchObject([{ attrs: registration }])
+  expect(retirement).toEqual(['native acknowledgment', 'XMPP disable', 'adapter revoke'])
+  expect(revoke).toHaveBeenCalledExactlyOnceWith(previous, expect.any(Number))
 })
 
 it('reuses a native registration on cold SM resume before the SDK has a push status', async () => {

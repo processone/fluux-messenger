@@ -39,13 +39,13 @@ export function AndroidNotificationsCard() {
               {t('settings.requestPermission')}
             </button>
           )}
-          {optedIn && phase === 'failed' && (
+          {phase === 'failed' && (
             <button type="button" className="text-sm text-fluux-brand" disabled={changing} onClick={() => void retry()}>
               {t('settings.closedAppPush.retry')}
             </button>
           )}
         </div>
-        <Toggle id="android-closed-app-push" checked={optedIn} disabled={changing} onChange={enabled => void change(enabled)} />
+        <Toggle id="android-closed-app-push" checked={optedIn} disabled={changing || (!optedIn && phase === 'failed')} onChange={enabled => void change(enabled)} />
       </div>
     </SettingsSection>
   )

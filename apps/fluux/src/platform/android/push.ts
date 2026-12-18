@@ -63,7 +63,7 @@ const newAccount = (account: string) => ({
   account, revision: 0, ending: false, busy: false, requested: 0, handled: 0,
   resumed: false, checking: false, unsupported: false, failed: false, disarming: false,
   invalidation: undefined as { operation: Invalidation; failed: boolean } | undefined,
-  enabling: undefined as { attempt: Registration; previous?: Registration } | undefined,
+  enabling: undefined as { attempt: Registration; previous?: Registration; requested: number; uncertainLease?: string } | undefined,
   retired: new Map<string, Registration>(),
   retirement: undefined as Promise<void> | undefined,
 })
@@ -164,7 +164,9 @@ async function reconcile(owner: Account, previous: NativeStatus, adapter: Androi
       return
     }
     const attempt = { registration, generation }
-    const enabling = { attempt, previous: isRegistration(previous) ? previous : undefined }
+    const enabling: NonNullable<Account['enabling']> = {
+      attempt, previous: isRegistration(previous) ? previous : undefined, requested: owner.requested,
+    }
     let activated = false
     // enable dispatches before awaiting its IQ reply. A retirement can send
     // disable on the same stream once native invalidation acknowledges.
@@ -172,14 +174,16 @@ async function reconcile(owner: Account, previous: NativeStatus, adapter: Androi
     try {
       await xmpp.enable(registration)
       if (!stillCurrent()) return
+      enabling.uncertainLease = previous.lease
       const result = await native('activate', account, {
         lease: previous.lease, generation, registration: { jid: registration.jid, node: registration.node },
       })
+      enabling.uncertainLease = undefined
       activated = result.activated === true
       if (!activated && stillCurrent()) throw new Error('Android push owner changed')
       return activated && stillCurrent()
     } finally {
-      if (owner.enabling === enabling && !owner.invalidation) {
+      if (owner.enabling === enabling && !owner.invalidation && !enabling.uncertainLease) {
         const retired = activated ? enabling.previous : attempt
         if (retired) owner.retired.set(retired.generation, retired)
         owner.enabling = undefined
@@ -203,7 +207,8 @@ async function refresh(register = false): Promise<void> {
     if (!document.hidden && (await native('consume', account)).consumed) {
       console.debug('[AndroidPush] Notification tap acknowledged')
     }
-    const snapshot = await native('status', account)
+    const unresolved = owner.busy || owner.invalidation ? undefined : owner.enabling
+    const snapshot = await native('status', account, unresolved?.uncertainLease ? { fenceActivation: unresolved.uncertainLease } : undefined)
     if (owner !== current || revision !== owner.revision) return
     if (!snapshot.available || snapshot.route !== adapter.route) { publish(unavailable); return }
     const { pushStatus } = connectionStore.getState()
@@ -216,22 +221,26 @@ async function refresh(register = false): Promise<void> {
     }
     const active = isRegistration(snapshot) ? snapshot : undefined
     if (!owner.invalidation) {
-      // A failed disarm may have held a completed enable until the current
-      // server decision changed. Keep the native winner, retire the other.
-      if (!owner.busy && owner.enabling) {
-        for (const record of [owner.enabling.attempt, owner.enabling.previous]) {
+      // A lost activate reply does not say which record Android armed.
+      if (unresolved && owner.enabling === unresolved) {
+        for (const record of [unresolved.attempt, unresolved.previous]) {
           if (record && record.generation !== active?.generation) owner.retired.set(record.generation, record)
         }
         owner.enabling = undefined
+        if (active?.generation === unresolved.attempt.generation) {
+          owner.handled = unresolved.requested
+          owner.failed = false
+        }
       }
       trackRetirement(owner, active)
     }
     const validRegistration = snapshot.registered === true
     const discoveryFailed = pushStatus === 'unsupported' && !validRegistration
-    const phase = !optedIn ? 'off' : !permission ? 'permission' : !connected ? 'offline' :
+    const recoveringOptOut = owner.invalidation?.operation === 'preference' && owner.invalidation.failed
+    const phase = recoveringOptOut ? 'failed' : !optedIn ? 'off' : !permission ? 'permission' : !connected ? 'offline' :
       owner.failed || discoveryFailed || owner.invalidation?.failed ? 'failed' : owner.busy || !validRegistration ? 'pending' : 'active'
     publish({ provider: adapter.route, optedIn, phase })
-    if (!register || owner.busy || owner.invalidation || !permission || !connected || !snapshot.lease || !optedIn) return
+    if (!register || owner.busy || owner.enabling || owner.invalidation || !permission || !connected || !snapshot.lease || !optedIn) return
     if (pushStatus === 'unknown' || pushStatus === 'unsupported') {
       if ((!validRegistration || owner.requested > owner.handled) && !owner.checking && (owner.resumed || pushStatus === 'unsupported')) {
         owner.checking = true
@@ -251,7 +260,9 @@ async function refresh(register = false): Promise<void> {
     } finally { owner.busy = false }
     await refresh(owner.requested !== requested)
   } catch {
-    if (owner === current && revision === owner.revision) publish(unavailable)
+    if (owner === current && revision === owner.revision) {
+      publish(owner.enabling || owner.invalidation ? { ...status, phase: 'failed' } : unavailable)
+    }
   }
 }
 
@@ -347,7 +358,17 @@ async function invalidate(owner: Account, operation: Invalidation): Promise<void
   owner.invalidation = pending
   owner.revision++
   let snapshot: NativeStatus
-  try { snapshot = await native(operation, owner.account, operation === 'preference' ? { optedIn: false } : undefined) }
+  try {
+    // The mutating call may commit and lose its reply, including the retired node.
+    const active = await native('status', owner.account)
+    if (owner.invalidation !== pending) return
+    if (operation === 'disarm' && !owner.unsupported) {
+      owner.invalidation = undefined
+      return
+    }
+    if (isRegistration(active)) owner.retired.set(active.generation, active)
+    snapshot = await native(operation, owner.account, operation === 'preference' ? { optedIn: false } : undefined)
+  }
   catch (error) {
     pending.failed = true
     throw error

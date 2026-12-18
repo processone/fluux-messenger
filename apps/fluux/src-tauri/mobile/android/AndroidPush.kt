@@ -176,7 +176,12 @@ object AndroidPush {
                 return JSONObject().put("consumed", allowed(context) && matching(state, route, pending.optString(GENERATION)) &&
                     pending.optLong("tapUntil") > System.currentTimeMillis())
             }
-            "status" -> Unit
+            "status" -> if (matches && args.has("fenceActivation") &&
+                state.optString("lease") == args.getString("fenceActivation")) {
+                // A status read resolving a lost reply must also fence a late activate.
+                state.put("lease", UUID.randomUUID().toString())
+                write(context, state)
+            }
             else -> error("Unknown Android push operation")
         }
         val current = account != null && state.optString("owner") == account && state.optString("route") == route
