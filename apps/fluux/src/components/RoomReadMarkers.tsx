@@ -152,6 +152,7 @@ export const RoomReadBadge = memo(function RoomReadBadge({ markers, roomJid, row
           <span className="italic">{label}</span>
           {count > 0 && <span data-read-marker-names className="break-words min-w-0">{list(count)}</span>}
           {count < readers.length && <button type="button"
+            data-read-marker-opener
             onClick={event => { event.currentTarget.focus({ preventScroll: true }); setOpenReaders(readers) }}
             aria-label={`${overflow(count)}: ${t('readMarkers.readers', { names: readers.map(reader => reader.nick).join(', ') })}`}
             className="focus-ring-inset inline-flex min-h-7 min-w-0 items-center rounded-sm underline underline-offset-2 break-words text-start hover:text-fluux-text">
