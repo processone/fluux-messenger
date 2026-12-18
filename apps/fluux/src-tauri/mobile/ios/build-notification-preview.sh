@@ -6,7 +6,8 @@ export PATH="${HOME}/.cargo/bin:${PATH}"
 # Only the simulator CI job creates this directory after generating the project.
 # Keep the linked library in DerivedData and always run Cargo, even on a hit.
 export CARGO_TARGET_DIR="${NSE_OUTPUT}/target"
-if [ "${PLATFORM_NAME}:${ARCHS}:${FLUUX_IOS_XMPP_TLS:-}" = iphonesimulator:arm64:ring ] &&
+# Xcode may request multiple slices. Cargo separates them by target triple.
+if [ "${PLATFORM_NAME}:${FLUUX_IOS_XMPP_TLS:-}" = iphonesimulator:ring ] &&
    [ -d "${SRCROOT}/.ci-nse-target" ]; then
     export CARGO_TARGET_DIR="${SRCROOT}/.ci-nse-target"
 fi

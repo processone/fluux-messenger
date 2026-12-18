@@ -183,7 +183,7 @@ jobs:
         run: |
           target=apps/fluux/src-tauri/gen/apple/.ci-nse-target
           test -f "$target/aarch64-apple-ios-sim/release/libfluux_nse_openpgp.a"
-          cargo clean --locked --release --target aarch64-apple-ios-sim \
+          cargo clean --locked --release --target aarch64-apple-ios-sim --target x86_64-apple-ios \
             --manifest-path apps/fluux/src-tauri/nse-openpgp/Cargo.toml \
             --target-dir "$target" \
             -p fluux-nse-openpgp -p tls-trust-policy

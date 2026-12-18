@@ -275,7 +275,7 @@ test('resolves one archive TLS mode for the app and notification extension', { s
   }
 })
 
-test('only an opted-in arm64 simulator reuses notification dependencies', { skip: process.platform === 'win32' }, t => {
+test('only opted-in simulator builds reuse notification dependencies across architectures', { skip: process.platform === 'win32' }, t => {
   const dir = scratch(t)
   const script = join(app, 'src-tauri/mobile/ios/build-notification-preview.sh')
   const cache = join(dir, '.ci-nse-target')
@@ -291,6 +291,7 @@ test('only an opted-in arm64 simulator reuses notification dependencies', { skip
   mkdirSync(cache)
   assert.equal(target('iphonesimulator'), cache)
   assert.equal(target('iphoneos'), derived)
-  assert.equal(target('iphonesimulator', 'x86_64'), derived)
+  assert.equal(target('iphonesimulator', 'x86_64'), cache)
+  assert.equal(target('iphonesimulator', 'arm64 x86_64'), [cache, cache].join('\n'))
   assert.equal(target('iphonesimulator', 'arm64', 'level3'), derived)
 })
