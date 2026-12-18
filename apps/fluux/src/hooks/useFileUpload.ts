@@ -25,7 +25,7 @@ import {
   type ThumbnailResult,
 } from '@/utils/thumbnail'
 import { encryptionSendErrorKey } from '@/e2ee/encryptionSendError'
-import { assertPlaintextWithoutE2EE, omemoEnabledForAccount } from '@/e2ee/omemoSendPolicy'
+import { assertPlaintextWithoutE2EE, omemoEnabledForAccount, resolveOmemoSendPolicy } from '@/e2ee/omemoSendPolicy'
 import { platform } from '@/platform'
 import { uploadFileTauri } from '@/utils/tauriUpload'
 import {
@@ -244,21 +244,24 @@ export function useFileUpload() {
     }
 
     const transfer = async () => {
-      const liveProtection = !!direct && omemoEnabledForAccount(account) && await readProtection(direct)
-      const shouldEncrypt = options?.encrypt === true || liveProtection
+      if (direct) checkAccount()
+      const shouldEncrypt = options?.encrypt === true ||
+        (!!direct && await resolveOmemoSendPolicy(account) && await readProtection(direct))
+      if (direct) checkAccount()
       // Slot negotiation and preparing file bytes both yield. If protection changes
       // before a PUT, discard a clear upload rather than releasing its bytes.
       const beforeTransfer = direct ? async () => {
         checkAccount()
+        if (shouldEncrypt) return checkAccount
         const optedIn = omemoEnabledForAccount(account)
         const revision = securityRevision
         const forced = manager?.isForcedPlaintext(direct)
         const changed = () => new E2EEPluginError('transient', 'omemo-not-ready', 'Upload protection changed')
-        if (!shouldEncrypt && optedIn && await readProtection(direct)) throw changed()
+        if (optedIn && await readProtection(direct)) throw changed()
         return () => {
           checkAccount()
-          if (!shouldEncrypt && (optedIn !== omemoEnabledForAccount(account) ||
-            revision !== securityRevision || forced !== manager?.isForcedPlaintext(direct))) throw changed()
+          if (optedIn !== omemoEnabledForAccount(account) ||
+            revision !== securityRevision || forced !== manager?.isForcedPlaintext(direct)) throw changed()
         }
       } : undefined
       let thumbnailResult: ThumbnailResult | null = null

@@ -3,7 +3,8 @@ import { buildScopedStorageKey, E2EEManager, InMemoryStorageBackend } from '@flu
 import type { XMPPClient } from '@fluux/sdk/core'
 import { NS_BUNDLES } from '@fluux/omemo-plugin'
 import { setPlatformForTesting } from '@/platform'
-import { useConversationPlaintextOverrideStore } from '@/stores/conversationPlaintextOverrideStore'
+import { renderHook, waitFor } from '@testing-library/react'
+import { useE2EEPluginRegistration } from '@/hooks/useE2EEPluginRegistration'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { createMockPluginContext } from '../../../../packages/omemo-plugin/src/testing/MockPluginContext'
 import { DummyPlaintextPlugin } from '../../../../packages/fluux-sdk/src/core/e2ee/DummyPlaintextPlugin'
@@ -17,15 +18,15 @@ const native = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => native)
 
 const account = 'camille@example.org'
-function setup(host: Parameters<typeof setPlatformForTesting>[0], availability = 'available') {
+function setup(host: Parameters<typeof setPlatformForTesting>[0], availability = 'available', owner = account) {
   const restore = setPlatformForTesting(host)
-  const { ctx } = createMockPluginContext(account)
+  const { ctx } = createMockPluginContext(owner)
   const manager = new E2EEManager({ storage: new InMemoryStorageBackend(), xmpp: ctx.xmpp, account: ctx.account })
   const records = new Map<string, string>()
   native.invoke.mockImplementation(async (command: string, args: { account: string; namespace: string; key: string; valueB64: string; prefix: string }) => {
     if (command === 'e2ee_omemo_availability') return availability
     if (command === 'e2ee_store_account_key') return args.account
-    if (args.account !== account || args.namespace !== 'omemo') throw new Error('Wrong sealed store scope')
+    if (args.account !== owner || args.namespace !== 'omemo') throw new Error('Wrong sealed store scope')
     switch (command) {
       case 'e2ee_store_get': return records.get(args.key) ?? null
       case 'e2ee_store_put': records.set(args.key, args.valueB64); return undefined
@@ -34,7 +35,7 @@ function setup(host: Parameters<typeof setPlatformForTesting>[0], availability =
       default: throw new Error(`Unexpected native command: ${command}`)
     }
   })
-  const view = { e2ee: manager, getJid: () => `${account}/Fluux`, setE2EEStorageBackend: manager.setStorage.bind(manager) }
+  const view = { e2ee: manager, subscribe: () => () => {}, getJid: () => `${owner}/Fluux`, setE2EEStorageBackend: manager.setStorage.bind(manager) }
   useEncryptionSettingsStore.setState({ omemoEnabled: true })
   return { client: view as unknown as XMPPClient, manager, ctx, records, restore }
 }
@@ -118,25 +119,60 @@ it('uses the same first-send policy across equivalent sign-ins, not across accou
   const peer = 'robin@example.org'
   const explicitPlaintext = 'sasha@example.org'
   native.invoke.mockImplementation(async (_command, { account: jid }) => jid === alias ? canonical : jid)
-  const overrideKey = buildScopedStorageKey('fluux-e2ee-plaintext-overrides', canonical)
+  const canonicalOverrides = buildScopedStorageKey('fluux-e2ee-plaintext-overrides', canonical)
+  const aliasOverrides = buildScopedStorageKey('fluux-e2ee-plaintext-overrides', alias)
   try {
+    localStorage.setItem(canonicalOverrides, '{}')
+    localStorage.setItem(aliasOverrides, JSON.stringify({ [explicitPlaintext]: true }))
     setStorageScopeJid(alias)
     await prepareAccountEncryption(alias)
     useEncryptionSettingsStore.getState().setOmemoEnabled(true)
-    useConversationPlaintextOverrideStore.getState().setForcedPlaintext(explicitPlaintext, true)
     setStorageScopeJid(canonical)
     await prepareAccountEncryption(canonical)
     useEncryptionSettingsStore.setState({ omemoEnabled: false })
     expect(() => assertPlaintextWithoutE2EE(canonical, peer)).toThrow(expect.objectContaining({ code: 'omemo-not-ready' }))
-    expect(() => assertPlaintextWithoutE2EE(canonical, explicitPlaintext)).not.toThrow()
+    expect(() => assertPlaintextWithoutE2EE(canonical, explicitPlaintext)).toThrow(expect.objectContaining({ code: 'omemo-not-ready' }))
+    setStorageScopeJid(alias)
+    expect(() => assertPlaintextWithoutE2EE(alias, explicitPlaintext)).not.toThrow()
     setStorageScopeJid(unrelated)
     await prepareAccountEncryption(unrelated)
     expect(() => assertPlaintextWithoutE2EE(unrelated, peer)).not.toThrow()
   } finally {
     setStorageScopeJid(alias)
     useEncryptionSettingsStore.getState().setOmemoEnabled(false)
-    useConversationPlaintextOverrideStore.getState().setForcedPlaintext(explicitPlaintext, false)
-    localStorage.removeItem(overrideKey)
+    localStorage.removeItem(canonicalOverrides)
+    localStorage.removeItem(aliasOverrides)
+    setStorageScopeJid(null)
+    restore()
+  }
+})
+
+it.each([true, false])('recovers account policy without assuming opt-in=%s on a rejected lookup (FLM-1201 part 3)', async (enabled) => {
+  const owner = enabled ? 'sasha@example.org' : 'robin@example.org'
+  const { client, manager, ctx, restore } = setup({ shell: 'desktop', os: 'macos' }, 'available', owner)
+  const preference = buildScopedStorageKey('fluux-e2ee-omemo-enabled', owner)
+  const peer = { kind: 'direct' as const, peer: 'alice@example.org' }
+  setStorageScopeJid(owner)
+  if (enabled) localStorage.setItem(preference, '1')
+  useEncryptionSettingsStore.setState({ openpgpEnabled: false, omemoEnabled: !enabled })
+  native.invoke.mockRejectedValueOnce(new Error('Account identity lookup unavailable'))
+    .mockRejectedValueOnce(new Error('Account identity lookup still unavailable'))
+  try {
+    await prepareAccountEncryption(owner)
+    expect(() => assertPlaintextWithoutE2EE(owner, peer.peer)).toThrow(expect.objectContaining({ code: 'omemo-not-ready' }))
+    configureAccountEncryption(manager)
+    await expect(manager.assertPlaintextPermitted(peer)).rejects.toMatchObject({ code: 'omemo-not-ready' })
+    const hook = renderHook(() => useE2EEPluginRegistration(client, async () => {}))
+    try {
+      await waitFor(async () => {
+        if (enabled) expect(useEncryptionSettingsStore.getState().omemoRegistered).toBe(true)
+        await expect(manager.assertPlaintextPermitted(peer)).resolves.toBeUndefined()
+      })
+      expect(useEncryptionSettingsStore.getState().omemoEnabled).toBe(enabled)
+      expect(await ctx.xmpp.queryPEP(owner, NS_BUNDLES)).toHaveLength(enabled ? 1 : 0)
+    } finally { hook.unmount() }
+  } finally {
+    localStorage.removeItem(preference)
     setStorageScopeJid(null)
     restore()
   }

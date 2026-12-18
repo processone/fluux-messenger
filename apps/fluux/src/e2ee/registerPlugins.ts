@@ -19,7 +19,7 @@ import { classifyBoundaryError, OPENPGP_DESCRIPTOR, SequoiaPgpPlugin } from '@fl
 import { createAppDesktopHost } from './appDesktopHost'
 import { setOpenPGPTrustView, type OpenPGPTrustView } from './openpgpTrustView'
 import { OMEMO_ID } from './registerOmemo'
-import { omemoEnabledForAccount } from './omemoSendPolicy'
+import { resolveOmemoSendPolicy } from './omemoSendPolicy'
 import { installOmemoProtocolPreference } from './omemoProtocolPreference'
 
 /**
@@ -38,11 +38,13 @@ export function configureAccountEncryption(manager: E2EEManager): void {
   if (platform().shell !== 'desktop') return
   installOmemoProtocolPreference(manager, () => getStorageScopeJid() === account)
   manager.setPlaintextGuard(async (peer) => {
-    const current = getStorageScopeJid() === account
-    const state = useEncryptionSettingsStore.getState()
-    if (!omemoEnabledForAccount(account)) return
+    const enabled = await resolveOmemoSendPolicy(account)
+    if (getStorageScopeJid() !== account) {
+      throw new E2EEPluginError('transient', 'omemo-not-ready', 'The OMEMO account changed')
+    }
+    if (!enabled) return
     const plugin = manager.getPlugin(OMEMO_ID)
-    if (!current || !state.omemoRegistered || !plugin) {
+    if (!useEncryptionSettingsStore.getState().omemoRegistered || !plugin) {
       throw new E2EEPluginError('transient', 'omemo-not-ready', 'OMEMO protection is not ready')
     }
     // A failed sealed read is not proof the peer has no OMEMO devices or trust.

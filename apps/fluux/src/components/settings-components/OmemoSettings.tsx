@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { E2EEPluginError, getBareJid, useConnectionStatus, useXMPPContext } from '@fluux/sdk'
+import { E2EEPluginError, getBareJid, getStorageScopeJid, useConnectionStatus, useXMPPContext } from '@fluux/sdk'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { Toggle } from '@/components/ui/Toggle'
+import { resolveOmemoSendPolicy } from '@/e2ee/omemoSendPolicy'
 import { getOmemoAvailability, type OmemoAvailability } from '@/e2ee/omemoAvailability'
 import { eraseSealedAccount } from '@/e2ee/TauriKeychainStorageBackend'
 import { registerOmemo, turnOffOmemo, unregisterOmemoForAccount } from '@/e2ee/registerOmemo'
@@ -45,6 +46,9 @@ export function OmemoSettings() {
     setBusy(true)
     try {
       if (value) {
+        const manager = client.e2ee
+        await resolveOmemoSendPolicy(account)
+        if (!manager || client.e2ee !== manager || getStorageScopeJid() !== account) return
         useEncryptionSettingsStore.getState().setOmemoEnabled(true)
         await registerOmemo(client)
       } else {
@@ -52,7 +56,7 @@ export function OmemoSettings() {
       }
     } catch (error) {
       const code = error instanceof E2EEPluginError ? error.code : undefined
-      addToast('error', t(`${key}.failure.${code}`, { defaultValue: t(`${key}.turnOffFailed`) }))
+      addToast('error', t(`${key}.failure.${code}`, { defaultValue: t(`${key}.${value ? 'activateFailed' : 'turnOffFailed'}`) }))
     } finally {
       setBusy(false)
     }
@@ -67,7 +71,10 @@ export function OmemoSettings() {
       const checkAccount = () => {
         if (client.e2ee !== manager || getBareJid(client.getJid() ?? '') !== confirmAccount) throw new Error('Account changed')
       }
-      if (enabled) {
+      // Recovery can restore an opt-in while the confirmation is open.
+      const enabledForAccount = await resolveOmemoSendPolicy(confirmAccount)
+      checkAccount()
+      if (enabledForAccount) {
         try {
           await turnOffOmemo(client)
         } catch (error) {

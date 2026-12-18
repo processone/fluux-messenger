@@ -138,6 +138,10 @@ export function isOpenpgpEnabled(): boolean {
   return useEncryptionSettingsStore.getState().openpgpEnabled
 }
 
+export function refreshOmemoEnabled(): void {
+  useEncryptionSettingsStore.setState({ omemoEnabled: loadOmemoEnabledForDisplay() })
+}
+
 export function rehydrateEncryptionSettings(): void {
   useEncryptionSettingsStore.getState().rehydrate()
 }

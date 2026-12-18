@@ -272,6 +272,51 @@ describe('useFileUpload', () => {
       }
     })
 
+    it('retries unresolved direct upload policy without blocking already encrypted bytes (FLM-1201 part 3)', async () => {
+      const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+      account = 'jordan@example.org'
+      setStorageScopeJid(account)
+      let failedLookups = 0
+      nativeUpload.mockImplementation(async (command, args, options) => {
+        if (command === 'e2ee_store_account_key') {
+          if (failedLookups++ < 2) throw new Error('Account identity lookup unavailable')
+          return args.account
+        }
+        if (command === 'upload_file' && atob(options.headers['x-encrypt']) === '1') {
+          return { key: btoa('k'.repeat(32)), iv: btoa('i'.repeat(12)) }
+        }
+        return {}
+      })
+      listenUpload.mockResolvedValue(() => {})
+      mockRequestUploadSlot.mockResolvedValue({ putUrl: 'https://upload.example.org/put/1', getUrl: 'https://upload.example.org/get/1', headers: {} })
+      try {
+        await prepareAccountEncryption(account)
+        const { result } = renderHook(() => useFileUpload())
+        const bytes = new TextEncoder().encode('Agenda for Friday')
+        const file = Object.assign(new File([bytes], 'agenda.txt', { type: 'text/plain' }), { arrayBuffer: async () => bytes.buffer })
+        const directRecipient = 'camille@example.org'
+        const encryptionFlags = () => nativeUpload.mock.calls.flatMap(([command, , options]) =>
+          command === 'upload_file' ? [atob(options.headers['x-encrypt'])] : [])
+        await act(async () => {
+          expect(await result.current.uploadFile(file, { directRecipient, encrypt: true })).toMatchObject({ encryption: { cipher: 'aes-256-gcm' } })
+        })
+        expect(encryptionFlags()).toEqual(['1'])
+        await act(async () => {
+          expect(await result.current.uploadFile(file, { directRecipient })).toBeNull()
+        })
+        expect(result.current.error).toBe('chat.encryption.omemoNotReady')
+        expect(encryptionFlags()).toEqual(['1'])
+        await act(async () => {
+          expect(await result.current.uploadFile(file, { directRecipient })).toMatchObject({ name: 'agenda.txt' })
+        })
+        expect(encryptionFlags()).toEqual(['1', '0'])
+      } finally {
+        account = 'sasha@example.org'
+        setStorageScopeJid(null)
+        restore()
+      }
+    })
+
     it('should request upload slot and return FileAttachment on success', async () => {
       mockRequestUploadSlot.mockResolvedValue({
         putUrl: 'https://upload.example.com/put/abc123',

@@ -49,7 +49,7 @@ import { detectPlatform } from './platform'
 import { isDeadSocketError } from './modules/connectionUtils'
 import { ownAvatarKeyForSender } from './modules/avatarMetadata'
 import { reportRawStanzasSent } from './modules/smPatches'
-import { RequestTimeoutError } from './errors'
+import { ConnectionCancelledError, RequestTimeoutError } from './errors'
 import { getBareJid, getDomain } from './jid'
 import { routeStanza } from './stanzaRouting'
 import { createE2EEDiagnosticLogger } from './e2eeDiagnosticLogger'
@@ -1309,8 +1309,16 @@ export class XMPPClient {
     })()
 
     if (this.prepareAccountEncryption) {
-      await this.prepareAccountEncryption(scopedJid)
-      if (!searchScope.isCurrent() || this.connection.disconnectEpoch !== requestEpoch) return
+      const assertCurrent = () => {
+        if (!searchScope.isCurrent() || this.connection.disconnectEpoch !== requestEpoch) {
+          throw new ConnectionCancelledError()
+        }
+      }
+      await this.prepareAccountEncryption(scopedJid).catch((error: unknown) => {
+        assertCurrent()
+        throw error
+      })
+      assertCurrent()
     }
     this.currentJid = options.jid
     this.stores?.connection.setJid(options.jid)

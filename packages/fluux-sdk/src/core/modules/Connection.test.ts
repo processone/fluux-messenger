@@ -6,7 +6,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { ClientOptions } from '@xmpp/client'
 import { XMPPClient, getInternalSurfaceForTesting, bindStoresForTesting } from '../XMPPClient'
-import { FastTokenLogoutError } from '../errors'
+import { ConnectionCancelledError, FastTokenLogoutError } from '../errors'
 import { FastServerProofError, FastTokenFailureError } from '../fastServerProof'
 import { ScramServerVerificationError } from '../scramServerSignature'
 import { setLogSink } from '../logger'
@@ -238,6 +238,23 @@ describe('XMPPClient Connection', () => {
       await switched
       expect(await attemptedSend).toMatchObject({ message: 'Incoming account requires OMEMO' })
       expect(replacement.send.mock.calls.some(([stanza]) => stanza.name === 'message' && stanza.attrs.to === peer)).toBe(false)
+    })
+
+    it('rejects a sign-in disconnected while account policy preparation is pending (FLM-1201 part 3)', async () => {
+      let release!: () => void
+      const prepared = new Promise<void>((resolve) => { release = resolve })
+      const prepareAccountEncryption = vi.fn(() => prepared)
+      xmppClient = new XMPPClient({ prepareAccountEncryption })
+      bindStoresForTesting(xmppClient, mockStores)
+      const jid = 'camille@example.invalid'
+      const connecting = xmppClient.connect({ jid, password: 'fixture-only', server: 'wss://example.invalid/xmpp' })
+      const cancelled = expect(connecting).rejects.toBeInstanceOf(ConnectionCancelledError)
+      expect(prepareAccountEncryption).toHaveBeenCalledWith(jid)
+      await xmppClient.disconnect()
+      release()
+      await cancelled
+      expect(mockStores.connection.setJid).not.toHaveBeenCalledWith(jid)
+      expect(mockClientFactory).not.toHaveBeenCalled()
     })
 
     it('waits for SASL verification when inline binding announces online first', async () => {

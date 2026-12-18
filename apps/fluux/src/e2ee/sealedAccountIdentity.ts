@@ -2,6 +2,12 @@ import { platform } from '@/platform'
 
 const known = new Map<string, string>()
 const pending = new Map<string, Promise<string>>()
+const listeners = new Set<(account: string) => void>()
+
+export function onSealedAccountIdentityResolved(listener: (account: string) => void): () => void {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
 
 export function knownSealedAccountIdentity(account: string): string | undefined {
   return known.get(account)
@@ -16,6 +22,7 @@ export function resolveSealedAccountIdentity(account: string): Promise<string> {
     invoke<string>('e2ee_store_account_key', { account })).then((identity) => {
     if (!identity) throw new Error('No canonical sealed account identity')
     known.set(account, identity)
+    for (const listener of listeners) listener(account)
     return identity
   }).finally(() => pending.delete(account))
   pending.set(account, lookup)

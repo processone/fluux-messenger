@@ -34,7 +34,7 @@ beforeEach(async () => {
   unregister.mockReset()
   useToastStore.setState({ toasts: [] })
   useAdvancedModeStore.setState({ advancedMode: true })
-  useEncryptionSettingsStore.setState({ omemoEnabled: false })
+  useEncryptionSettingsStore.getState().setOmemoEnabled(false)
 })
 
 afterEach(() => setStorageScopeJid(null))
@@ -70,7 +70,8 @@ it('erases only the confirmed account and warns first (FLM-1201 part 3)', async 
 })
 
 it('erases an unreadable sealed store and reports failed server withdrawal separately (FLM-1201 part 3)', async () => {
-  useEncryptionSettingsStore.setState({ omemoEnabled: true })
+  useEncryptionSettingsStore.getState().setOmemoEnabled(true)
+  useEncryptionSettingsStore.setState({ omemoEnabled: false })
   withdrawIdentity.mockRejectedValueOnce(new Error('Sealed identity unreadable'))
   render(<OmemoSettings />)
   fireEvent.click(await screen.findByRole('button', { name: `${label}.eraseAction` }))
