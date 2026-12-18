@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { chatStore, isMessageFromIgnoredUser, isReplyToIgnoredUser, connectionStore, roomStore, rosterStore, checkForMention, isNotificationMessageUnread, shouldNotifyConversation, shouldNotifyRoom, resolveNotifyLevel, resolveNotificationMessage, usePresence, useConnectionStatus, getBareJid, subscribeSettledReads, messageRowRef } from '@fluux/sdk'
-import type { Conversation, Message, Room, RoomMessage } from '@fluux/sdk'
+import { chatStore, isMessageFromIgnoredUser, isReplyToIgnoredUser, connectionStore, roomStore, rosterStore, checkForMention, isNotificationMessageUnread, shouldNotifyConversation, shouldNotifyRoom, resolveNotifyLevel, resolveNotificationMessage, usePresence, useConnectionStatus, getBareJid, subscribeSettledReads, isMessageRow, messageRowRef } from '@fluux/sdk'
+import type { Conversation, Message, MessageRowRef, Room, RoomMessage } from '@fluux/sdk'
+import { messageRowReceipt } from '@/components/conversation/messageRowIdentity'
 import { ignoreStore } from '@fluux/sdk/stores'
 import { addPluginListener, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -31,7 +32,8 @@ import { useToastStore, type RoomBanner } from '@/stores/toastStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { iosHaptic } from '@/platform/ios/haptics'
 import { platform } from '@/platform'
-import { usesWindowsForeground, withForegroundDeadline } from '@/utils/windowsForeground'
+import { FOREGROUND_DEADLINE_MS, usesWindowsForeground, withForegroundDeadline } from '@/utils/windowsForeground'
+import { newWindowsToastTag, queueWindowsMessageToast, subscribeWindowsLiveEdgeReads, type WindowsMessageToastKind, type WindowsToastReadProof } from '@/utils/windowsMessageToastQueue'
 
 /** Duration of the post-reconnect window during which offline-delivery
  *  notifications are coalesced to one per conversation. */
@@ -70,6 +72,8 @@ export function useDesktopNotifications(): void {
   const presenceStatusRef = useRef(presenceStatus)
 
   const accountGenerationRef = useRef(0)
+  const windowsReadVersionsRef = useRef(new Map<string, number>())
+  const windowsPosts = useRef(new Map<string, { key: string; row: MessageRowRef; from: string; receipt: string | undefined }>())
   const { status } = useConnectionStatus()
   const prevStatusRef = useRef(status)
   const windowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -94,6 +98,8 @@ export function useDesktopNotifications(): void {
       if (next === account) return
       clearAccount(account)
       accountGeneration.current++
+      windowsReadVersionsRef.current.clear()
+      windowsPosts.current.clear()
       account = next
       if (windowTimerRef.current) clearTimeout(windowTimerRef.current)
       windowTimerRef.current = null
@@ -233,7 +239,8 @@ export function useDesktopNotifications(): void {
   }, [])
 
   const windowsForeground = usesWindowsForeground()
-  const resolveTarget = async (target: LocalMessageNotification): Promise<LocalMessageNotification | undefined> => {
+  const readVersionKey = (kind: WindowsMessageToastKind, target: string) => `${kind}:${getBareJid(target)}`
+  const resolveTarget = async (target: LocalMessageNotification): Promise<(LocalMessageNotification & { sourceRow: Message | RoomMessage }) | undefined> => {
     const message = await resolveNotificationMessage(target.message)
     if (!message || (!target.message.isRetracted && message.isRetracted)) return undefined
     const windowVisible = !windowsForeground && connectionStore.getState().windowVisible
@@ -242,7 +249,7 @@ export function useDesktopNotifications(): void {
       const entity = state.conversations.get(target.entity.id)
       if (!entity || announcedByPush(message) || !isNotificationMessageUnread(message, entity.readPointer) ||
         !shouldNotifyConversation(message, { isActive: entity.id === state.activeConversationId, windowVisible, unreadCount: entity.unreadCount, readPointer: entity.readPointer })) return undefined
-      return { kind: 'chat', entity, message }
+      return { kind: 'chat', entity, message, sourceRow: message }
     }
     if (target.kind === 'room' && message.type === 'groupchat') {
       const state = roomStore.getState()
@@ -254,7 +261,7 @@ export function useDesktopNotifications(): void {
       const isMention = message.isMentionAll || checkForMention(message.body, entity.nickname) || /@all\b/i.test(message.body)
       const current = { ...message, isMention }
       if (!shouldNotifyRoom(current, { isActive: entity.jid === state.activeRoomJid, windowVisible }, resolveNotifyLevel(entity)).shouldNotify) return undefined
-      return { kind: 'room', entity, message: current }
+      return { kind: 'room', entity, message: current, sourceRow: message }
     }
     return undefined
   }
@@ -303,6 +310,12 @@ export function useDesktopNotifications(): void {
     const accountId = currentAccountId()
     const generation = accountGenerationRef.current
     const desktop = platform().notificationsManagedByOS
+    const windowsKind = original.kind === 'chat' ? 'conversation' : 'room'
+    const windowsAddress = original.kind === 'chat' ? original.entity.id : original.entity.jid
+    const key = windowsForeground ? readVersionKey(windowsKind, windowsAddress) : ''
+    const readVersion = windowsReadVersionsRef.current.get(key)
+    const currentWindowsArrival = () => currentAccountId() === accountId && accountGenerationRef.current === generation &&
+      windowsReadVersionsRef.current.get(key) === readVersion && !isDnd()
     let target = await resolveTarget(original)
     if (!target) return false
     if (isDnd() || currentAccountId() !== accountId || accountGenerationRef.current !== generation) return true
@@ -312,26 +325,54 @@ export function useDesktopNotifications(): void {
       const avatarUrl = permission
         ? await withForegroundDeadline(getNotificationAvatarUrl(avatar?.avatar, avatar?.avatarHash))
         : undefined
-      target = await resolveTarget(original)
-      if (!target) return false
-      if (isDnd() || currentAccountId() !== accountId || accountGenerationRef.current !== generation) return true
-      const notification = buildLocalMessageNotification(target, t, i18n?.language ?? 'en', false)
-      if (!notification) return false
-      const { title, body, navType, navTarget, messageId } = notification
-      const inFront = await postWindowsMessageAlert(getNotificationPermissionGranted() ? {
-        title, body, navType, navTarget, messageId, accountId,
-        avatarPath: avatarUrl?.startsWith('file://') ? avatarUrl.slice('file://'.length) : null,
-      } : null)
-      if (inFront) {
+      if (!accountId || !currentWindowsArrival()) return false
+      const bannerBefore = bannerSeqRef.current
+      let fellBack = false
+      const showForegroundBanner = async () => {
         const latest = await resolveTarget(original)
-        if (!latest) return false
-        if (isDnd() || currentAccountId() !== accountId || accountGenerationRef.current !== generation) return true
+        if (!latest || (fellBack && bannerSeqRef.current !== bannerBefore)) return false
+        if (!currentWindowsArrival()) return true
         if (latest.kind === 'chat' ? chatStore.getState().activeConversationId === latest.entity.id : roomStore.getState().activeRoomJid === latest.entity.jid) return false
         const current = buildLocalMessageNotification(latest, t, i18n?.language ?? 'en', false)
         if (!current) return false
         showInAppBanner(current, arrival, accountId, latest)
         return true
       }
+      const inFront = await new Promise<boolean | undefined | null>(reply => {
+        // Catch-up can try a different target while this group's OS operations stay ordered.
+        const queueWait = stopAfterBanner ? setTimeout(() => { fellBack = true; reply(null) }, FOREGROUND_DEADLINE_MS) : undefined
+        const finish = (result: boolean | undefined | null) => { clearTimeout(queueWait); reply(result) }
+        void queueWindowsMessageToast(accountId, windowsKind, windowsAddress, 'post', async () => {
+          const latest = await resolveTarget(original)
+          if (!latest || !currentWindowsArrival()) { finish(null); return }
+          const entity = latest.kind === 'chat' ? chatStore.getState().conversations.get(latest.entity.id)
+            : roomStore.getState().rooms.get(latest.entity.jid)
+          if (!entity || !isNotificationMessageUnread(latest.message, entity.readPointer)) { finish(null); return }
+          const notification = buildLocalMessageNotification(latest, t, i18n?.language ?? 'en', false)
+          if (!notification) { finish(null); return }
+          const { title, body, navType, navTarget, messageId } = notification
+          clearTimeout(queueWait)
+          const tag = getNotificationPermissionGranted() ? newWindowsToastTag() : undefined
+          if (tag) {
+            const posts = windowsPosts.current
+            // Eviction only loses eligibility for exact removal; nothing is persisted.
+            if (posts.size >= 256) posts.delete(posts.keys().next().value!)
+            const row = latest.sourceRow
+            posts.set(tag, { key, row: messageRowRef(row), from: row.from, receipt: messageRowReceipt(row) })
+          }
+          const posting = postWindowsMessageAlert(tag ? {
+            title, body, navType, navTarget, messageId, accountId,
+            avatarPath: avatarUrl?.startsWith('file://') ? avatarUrl.slice('file://'.length) : null,
+          } : null, tag)
+          void withForegroundDeadline(posting).then(inFront => {
+            if (fellBack && inFront) void showForegroundBanner()
+            finish(inFront)
+          })
+          if (await posting === true && tag) windowsPosts.current.delete(tag)
+        }).catch(() => finish(undefined))
+      })
+      if (inFront === null) return false
+      if (inFront) return showForegroundBanner()
       return !stopAfterBanner
     }
     let notification = buildLocalMessageNotification(target, t, i18n?.language ?? 'en', !desktop)
@@ -506,32 +547,72 @@ export function useDesktopNotifications(): void {
     await showConversationNotification(conv, message)
   }
 
-  // Dismiss the native notification when an entity is read — including a
-  // synced cross-device read marker (MDS), which the navigation/focus paths
-  // never see. Also drop any still-buffered catch-up notification so the
-  // post-reconnect flush does not re-post a banner for a conversation the user
-  // has since read/opened.
-  const handleConversationRead = (conversationId: string) => {
+  const dismissAfterRead = (kind: WindowsMessageToastKind, target: string, proof?: WindowsToastReadProof) => {
+    if (!usesWindowsForeground()) {
+      void dismissNotification(kind, target, { read: true })
+      return
+    }
+    // Leaving a scrolled-up view can reset the badge without advancing the read pointer.
+    if (!proof) return
+    const accountId = currentAccountId()
+    const entity = () => kind === 'conversation' ? chatStore.getState().conversations.get(target) : roomStore.getState().rooms.get(target)
+    const read = entity()
+    if (!accountId || !read || (read.unreadCount ?? 0) !== 0) return
+    const generation = accountGenerationRef.current
+    const key = readVersionKey(kind, target)
+    const posts = windowsPosts.current
+    const resident: readonly (Message | RoomMessage)[] | undefined = proof === 'resident'
+      ? ((kind === 'conversation' ? chatStore.getState().messages.get(target) : roomStore.getState().messages.get(target)) ?? [])
+      : undefined
+    const submitted: string[] = []
+    for (const [tag, post] of posts) {
+      if (post.key !== key) continue
+      if (resident) {
+        // Rehydration can replace an object, and an unqualified client ID can be reused.
+        const matches = resident.filter(row => post.receipt !== undefined && row.from === post.from &&
+          messageRowReceipt(row) === post.receipt && isMessageRow(row, post.row))
+        if (matches.length !== 1 || isNotificationMessageUnread(matches[0], read.readPointer)) continue
+      }
+      submitted.push(tag)
+    }
+    if (resident && !submitted.length) return
+    const readVersion = proof === 'group' ? (windowsReadVersionsRef.current.get(key) ?? 0) + 1 : undefined
+    if (readVersion !== undefined) windowsReadVersionsRef.current.set(key, readVersion)
+    // Queue when the read is confirmed, even if the badge already reached zero.
+    // Checking for zero again after an in-flight post would strand the older, now-read toast.
+    void queueWindowsMessageToast(accountId, kind, target, 'clear', async () => {
+      if (accountGenerationRef.current !== generation || currentAccountId() !== accountId || !entity() ||
+          (readVersion !== undefined && windowsReadVersionsRef.current.get(key) !== readVersion)) return
+      const tags = resident ? submitted.filter(tag => posts.has(tag)) : undefined
+      if (tags?.length === 0) return
+      await invoke('dismiss_notifications', { navType: kind, navTarget: target, accountId, ...(tags && { tags }) })
+      for (const tag of submitted) posts.delete(tag)
+    }).catch(() => {})
+  }
+
+  // Keep the existing banner and buffered-alert behavior for badge resets.
+  const handleConversationRead = (conversationId: string, proof?: WindowsToastReadProof) => {
     coalescerRef.current.delete(conversationId)
     hideBanner('conversation', conversationId)
-    void dismissNotification('conversation', conversationId, { read: true })
+    dismissAfterRead('conversation', conversationId, proof)
   }
 
-  const handleRoomRead = (roomJid: string) => {
+  const handleRoomRead = (roomJid: string, proof?: WindowsToastReadProof) => {
     coalescerRef.current.delete(`room:${roomJid}`)
     hideBanner('room', roomJid)
-    void dismissNotification('room', roomJid, { read: true })
+    dismissAfterRead('room', roomJid, proof)
   }
 
-  // A read that settled during catch-up never crosses unread > 0 → 0: the message and a
-  // XEP-0490 marker from another client arrive together after a fresh session.
-  useEffect(
-    () => subscribeSettledReads(({ kind, conversationId }) => {
-      if (kind === 'chat') handleConversationRead(conversationId)
-      else handleRoomRead(conversationId)
-    }),
-    [],
-  )
+  // Archive settlement covers synced markers, even when the badge was already zero.
+  useEffect(() => {
+    const onRead = (kind: 'chat' | 'room', conversationId: string, proof: WindowsToastReadProof) => {
+      if (kind === 'chat') handleConversationRead(conversationId, proof)
+      else handleRoomRead(conversationId, proof)
+    }
+    const stopSettled = subscribeSettledReads(({ kind, conversationId }) => onRead(kind, conversationId, 'group'))
+    const stopLiveEdge = subscribeWindowsLiveEdgeReads(onRead)
+    return () => { stopSettled(); stopLiveEdge() }
+  }, [])
 
   // Subscribe to notification events
   useNotificationEvents({

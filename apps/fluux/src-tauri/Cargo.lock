@@ -1991,6 +1991,7 @@ dependencies = [
  "sequoia-openpgp",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tao",
  "tauri",
  "tauri-build",

@@ -80,7 +80,10 @@ vi.mock('@fluux/sdk', async (importOriginal) => {
     ...actual,
     rosterStore: { getState: () => ({ getContact: () => undefined }) },
     connectionStore: { getState: () => ({ jid: mockJid, windowVisible: mockWindowVisible }) },
-    roomStore: { getState: () => ({ ...actual.roomStore.getState(), getRoom: (jid: string) => (jid === 'team@conf.example.com' ? {} : undefined) }) },
+    roomStore: {
+      ...actual.roomStore,
+      getState: () => ({ ...actual.roomStore.getState(), getRoom: (jid: string) => (jid === 'team@conf.example.com' ? {} : undefined) }),
+    },
     usePresence: () => ({ presenceStatus: mockPresenceStatus }),
     useConnectionStatus: () => ({ status: 'disconnected' }),
   }
@@ -144,9 +147,9 @@ describe('useDesktopNotifications posting + guard', () => {
     )).toEqual([command])
     const title = os === 'macos' ? 'Team — bob' : 'bob @ Team'
     const target = { navTarget: 'team@conf.example.com', messageId: 'ordinary-room-alert' }
-    expect(invoke).toHaveBeenCalledWith(command, os === 'windows' ? {
+    expect(invoke).toHaveBeenCalledWith(command, os === 'windows' ? expect.objectContaining({
       notification: expect.objectContaining({ title, body: 'body text', target: expect.objectContaining(target) }),
-    } : expect.objectContaining({ title, body: 'body text', ...target }))
+    }) : expect.objectContaining({ title, body: 'body text', ...target }))
   })
 
   // FLM-431 accepted ordinary iOS room alerts; the plugin exposes no subtitle.

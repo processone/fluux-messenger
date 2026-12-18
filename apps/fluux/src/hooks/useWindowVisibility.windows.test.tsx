@@ -128,17 +128,21 @@ it('delivers both messages unread while the native reply is missing', async () =
   vi.useFakeTimers()
   await mount()
   const { entity, deliver } = openThread('chat')
-  invoke.mockImplementation(() => new Promise(() => {}))
-  await foregroundEvent(true)
-  await deliver('desk-191', 0, 'Meet me in the lobby.')
-  await deliver('desk-192', 1, 'I am by the north entrance.')
-  expect(entity()?.unreadCount).toBe(2)
-  expect(entity()?.lastMessage?.id).toBe('desk-192')
-  expect(alerts()).toHaveLength(2)
-  await act(async () => { await vi.advanceTimersByTimeAsync(FOREGROUND_DEADLINE_MS) })
-  expect(inFront()).toBe(false)
-  expect(entity()?.unreadCount).toBe(2)
-  expect(alerts()).toHaveLength(2)
+  let release!: (value: boolean) => void
+  const heldReply = new Promise<boolean>(resolve => { release = resolve })
+  invoke.mockImplementation((name: string) => name === 'get_windows_foreground' || name === 'post_windows_message_alert' ? heldReply : Promise.resolve(null))
+  try {
+    await foregroundEvent(true)
+    await deliver('desk-191', 0, 'Meet me in the lobby.')
+    await deliver('desk-192', 1, 'I am by the north entrance.')
+    expect(entity()?.unreadCount).toBe(2)
+    expect(entity()?.lastMessage?.id).toBe('desk-192')
+    expect(alerts()).toHaveLength(2)
+    await act(async () => { await vi.advanceTimersByTimeAsync(FOREGROUND_DEADLINE_MS) })
+    expect(inFront()).toBe(false)
+    expect(entity()?.unreadCount).toBe(2)
+    expect(alerts()).toHaveLength(2)
+  } finally { await act(async () => { release(false) }) }
 })
 
 // FLM-1767: a reply sampled before focus loss must not suppress the alert.

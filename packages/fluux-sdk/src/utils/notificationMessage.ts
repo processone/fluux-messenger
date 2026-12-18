@@ -61,11 +61,17 @@ export async function resolveNotificationMessage(reference: Message | RoomMessag
   if (resident) return resident
   let cached: Message | RoomMessage | null = null
   if (isMessageCacheAvailable()) {
-    cached = reference.type === 'groupchat'
-      ? reference.stanzaId
-        ? await getMessageByReference('room', reference.roomJid, reference.stanzaId, reference.from)
-        : await getMessage('room', reference.roomJid, reference.id, reference.from, reference.occupantId)
-      : await getMessage('chat', reference.conversationId, reference.id, reference)
+    try {
+      cached = reference.type === 'groupchat'
+        ? reference.stanzaId
+          ? await getMessageByReference('room', reference.roomJid, reference.stanzaId, reference.from)
+          : await getMessage('room', reference.roomJid, reference.id, reference.from, reference.occupantId)
+        : await getMessage('chat', reference.conversationId, reference.id, reference)
+    } catch (error) {
+      // Logout can retire the cache before the account changes. Do not revive the arrival from memory.
+      if (error instanceof DOMException && error.name === 'AbortError') return undefined
+      throw error
+    }
   }
   if (!scope.isCurrent()) return undefined
   const current = residentNotificationMessage(reference)
