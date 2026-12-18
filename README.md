@@ -337,7 +337,7 @@ In **Settings → Appearance**, choose:
 
 1. **Mode: Light** (not **System**), so Android's dark mode doesn't switch Pure to its dark variant.
 2. **Theme: Pure**, for black text on white backgrounds. Pure already makes glass panels solid, so you don't need to change **Transparency**.
-3. **Accent Color: Theme Default**. Tap the circular reset arrow to clear any accent override and restore Pure's default accent.
+3. **Accent Color: Theme Default**. Tap the circular reset arrow to clear any accent override. If Pure's default accent doesn't appear right away, restart Fluux (or reload the page in a browser).
 
 To minimize app animations, you can also choose **Reduced** under **Settings → Accessibility → Motion**. This choice applies only to this device. Your account can sync **Mode**, **Theme**, and **Accent Color** to other devices.
 
