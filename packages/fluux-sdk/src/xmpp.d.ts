@@ -4,8 +4,6 @@ declare module '@xmpp/client' {
     attrs: Record<string, string>
     children: (string | Element)[]
     is(name: string, xmlns?: string): boolean
-    getName(): string
-    getNS(): string | undefined
     getChild(name: string, xmlns?: string): Element | undefined
     getChildren(name: string, xmlns?: string): Element[]
     getChildText(name: string): string | null

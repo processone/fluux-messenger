@@ -91,27 +91,27 @@ export function decryptFailureReasonFor(code: string | undefined): DecryptFailur
 // A correction or reply lifted out of the payload goes through the same
 // sender and conversation checks as a cleartext one, because both take the
 // sender from the stanza envelope rather than from the payload.
-const ALLOWED_PAYLOAD_CHILDREN = new Set([
-  `reference\0${NS_REFERENCE}`,
+const ALLOWED_PAYLOAD_CHILDREN = [
+  ['reference', NS_REFERENCE],
   // A forwarded copy of one message; the parser reads only its plain body, sender and time.
-  `forwarded\0${NS_FORWARD}`,
-  `x\0${NS_OOB}`,
-  `file\0${NS_FILE_METADATA}`,
-  `reactions\0${NS_REACTIONS}`,
-  `retract\0${NS_RETRACT}`,
-  `apply-to\0${NS_FASTEN}`,
-  `easter-egg\0${NS_EASTER_EGG}`,
-  `replace\0${NS_CORRECTION}`,
-  `reply\0${NS_REPLY}`,
-  `fallback\0${NS_FALLBACK}`,
-  `request\0${NS_RECEIPTS}`,
-  `received\0${NS_RECEIPTS}`,
-  `markable\0${NS_CHAT_MARKERS}`,
-  `received\0${NS_CHAT_MARKERS}`,
-  `displayed\0${NS_CHAT_MARKERS}`,
-  `acknowledged\0${NS_CHAT_MARKERS}`,
-  ...['active', 'composing', 'paused', 'inactive', 'gone'].map((state) => `${state}\0${NS_CHATSTATES}`),
-])
+  ['forwarded', NS_FORWARD],
+  ['x', NS_OOB],
+  ['file', NS_FILE_METADATA],
+  ['reactions', NS_REACTIONS],
+  ['retract', NS_RETRACT],
+  ['apply-to', NS_FASTEN],
+  ['easter-egg', NS_EASTER_EGG],
+  ['replace', NS_CORRECTION],
+  ['reply', NS_REPLY],
+  ['fallback', NS_FALLBACK],
+  ['request', NS_RECEIPTS],
+  ['received', NS_RECEIPTS],
+  ['markable', NS_CHAT_MARKERS],
+  ['received', NS_CHAT_MARKERS],
+  ['displayed', NS_CHAT_MARKERS],
+  ['acknowledged', NS_CHAT_MARKERS],
+  ...['active', 'composing', 'paused', 'inactive', 'gone'].map((state) => [state, NS_CHATSTATES] as const),
+] as const
 
 /**
  * A forwarded copy holds text the forwarder chose, so on an encrypted message only the copy
@@ -141,14 +141,14 @@ export function dropUnauthenticatedLegacyExtensions(stanza: Element, selectedLeg
   // OMEMO 2 replies still carry their quote metadata outside the ciphertext.
   const keepReply = !selectedLegacy && encrypted(OMEMO2_NAMESPACE)
   stanza.children = stanza.children.filter((child) => typeof child === 'string' ||
-    !ALLOWED_PAYLOAD_CHILDREN.has(`${child.getName()}\0${child.getNS()}`) ||
+    !ALLOWED_PAYLOAD_CHILDREN.some(([name, ns]) => child.is(name, ns)) ||
     (keepReply && (child.is('reply', NS_REPLY) || (child.is('fallback', NS_FALLBACK) && child.attrs.for === NS_REPLY))))
 }
 
 function isAllowedPayloadChild(child: Element): boolean {
   if (child.name === 'body') return true
   const xmlns = child.attrs?.xmlns as string | undefined
-  return xmlns ? ALLOWED_PAYLOAD_CHILDREN.has(`${child.name}\0${xmlns}`) : false
+  return ALLOWED_PAYLOAD_CHILDREN.some(([name, ns]) => child.name === name && xmlns === ns)
 }
 
 /**

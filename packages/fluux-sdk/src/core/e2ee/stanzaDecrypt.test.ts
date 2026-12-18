@@ -168,12 +168,13 @@ function makeSpyLogger(): { logger: Logger; calls: { level: string; message: str
   }
 }
 
-function buildStanza(): Element {
+function buildStanza(...additional: Element[]): Element {
   return xml(
     'message',
     { from: 'peer@example.com/resource', id: 'm1', type: 'chat' },
     xml('body', {}, '[Encrypted message]'),
     xml('enc', { xmlns: TEST_NAMESPACE }),
+    ...additional,
   ) as Element
 }
 
@@ -193,8 +194,7 @@ it('decrypts only the addressed envelope and removes both copies in live and arc
   for (const source of ['live', 'archive'] as const) {
     const plugin = new MultiEnvelope(undefined)
     const manager = await makeManager(plugin)
-    const stanza = buildStanza()
-    stanza.append(xml('enc', { xmlns: TEST_NAMESPACE, rid: '19' }))
+    const stanza = buildStanza(xml('enc', { xmlns: TEST_NAMESPACE, rid: '19' }))
     await decryptStanzaInPlace(stanza, manager, 'peer@example.com', source)
     expect(plugin.calls.map(({ attrs }) => attrs.rid)).toEqual(['19'])
     expect(stanza.getChildText('body')).toBe('decrypted body')
