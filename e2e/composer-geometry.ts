@@ -1100,6 +1100,14 @@ test.describe('composer button spacing', () => {
   }
 })
 
+async function hoverOpenDrawerEmoji(button: Locator): Promise<void> {
+  // While the drawer opens, a stable-looking button can still be clipped by the viewport.
+  // Hover would aim at that clipped box, but mouseDown reuses the point after it moves.
+  await expect(button.locator('..')).toHaveCSS('opacity', '1')
+  await expect(button).toBeInViewport({ ratio: 1 })
+  await button.hover()
+}
+
 test.describe('narrow composer drawer', () => {
   test.use({ hasTouch: false, isMobile: false, viewport: { width: 360, height: 600 } })
 
@@ -1142,7 +1150,7 @@ test.describe('narrow composer drawer', () => {
       await expect(menu.locator('button:enabled').first()).toBeFocused()
 
       const emojiButton = page.locator('[class~="[grid-area:emoji]"] > button')
-      await emojiButton.hover()
+      await hoverOpenDrawerEmoji(emojiButton)
       await page.mouse.down()
       await expect(menu).toHaveCount(0)
       await expect(textarea).toBeFocused()
@@ -1170,7 +1178,12 @@ test.describe('composer emoji focus', () => {
         const textarea = page.locator('textarea.message-input')
         await textarea.click()
         const emojiButton = page.locator('[class~="[grid-area:emoji]"] > button')
-        await emojiButton.hover()
+        if (width === 360) {
+          await expect(textarea).toBeFocused()
+          await hoverOpenDrawerEmoji(emojiButton)
+        } else {
+          await emojiButton.hover()
+        }
         await page.mouse.down()
         if (width === 360) {
           await expect(textarea).toBeFocused()

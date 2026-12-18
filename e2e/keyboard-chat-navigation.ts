@@ -167,7 +167,9 @@ async function scrollAwayFromLatest(page: Page) {
   const list = page.getByRole('main').locator('[data-message-list]')
   await list.hover()
   await page.mouse.wheel(0, -1600)
-  await expect.poll(() => list.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeGreaterThan(50)
+  // WebKit can deliver the first wheel frame while the app still considers the latest messages in view.
+  await expect(page.getByRole('main').getByRole('button', { name: 'Scroll to bottom', exact: true }))
+    .toHaveJSProperty('tabIndex', 0)
 }
 
 test('adjacent direct-chat shortcuts use pinned order and replace an older pending open', async ({ page }) => {
