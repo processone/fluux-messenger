@@ -393,6 +393,10 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
         const entry = tree?.tree.find(entry => entry.path === `${metadataFile[1]}.json`)
         return entry ? json({content:git(['cat-file','blob',entry.sha]).toString('base64')}) : json({},404)
       }
+      const blob = new RegExp(`^${prefix}/git/blobs/([a-f0-9]{40})$`).exec(request.url)
+      if (request.method === 'GET' && blob) {
+        return json({sha:blob[1], encoding:'base64', content:git(['cat-file','blob',blob[1]]).toString('base64')})
+      }
       for (const [kind, values] of [['trees',metadataTrees],['commits',metadataCommits]]) {
         const endpoint = `${prefix}/git/${kind}`
         if (request.method === 'GET' && request.url.startsWith(endpoint + '/')) {
@@ -428,7 +432,11 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
       if (request.method === 'PATCH' && request.url === `${prefix}/git/refs/heads/desktop-update-metadata`) {
         const payload = JSON.parse(bytes.toString())
         assert.equal(payload.force,false)
-        assert.equal(metadataCommits.get(payload.sha)?.parents[0]?.sha,metadataHead)
+        if (mode === 'competing-feed-advance') {
+          metadataHead = metadataCommit(metadataCommits.get(metadataHead).tree.sha, [metadataHead], 'Competing feed advance').sha
+          git(['update-ref','refs/heads/desktop-update-metadata',metadataHead])
+        }
+        if (metadataCommits.get(payload.sha)?.parents[0]?.sha !== metadataHead) return json({message:'Not a fast forward'},422)
         metadataHead = payload.sha
         git(['update-ref','refs/heads/desktop-update-metadata',metadataHead])
         return json({ref:'refs/heads/desktop-update-metadata',object:{type:'commit',sha:metadataHead}})
@@ -474,6 +482,10 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
         const name = new URL(`https://uploads.github.com${request.url}`).searchParams.get('name')
         const asset = { id: 813817235 + observed.assets.size, name, size: bytes.length, state:'uploaded',
           digest:`sha256:${createHash('sha256').update(bytes).digest('hex')}`, url:`https://api.github.com/repos/${enrollment.repository}/releases/assets/${813817235 + observed.assets.size}` }
+        if (mode === 'upload-provider-error') {
+          observed.releaseRequests.push({method:request.method, path:request.url})
+          return json({message:'Provider write outcome unavailable'},503)
+        }
         const delivered = Buffer.from(bytes)
         if (mode === 'corrupt-upload-readback') delivered[0] ^= 1
         observed.assets.set(asset.id,delivered)
@@ -508,6 +520,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
         if (payload.draft === false) {
           if (retainedBeta1) observed.checksumsBeforePublish = observed.checksumReads.slice()
           targetRelease.published_at = targetRelease.created_at
+          if (mode === 'lost-publication-response') { request.socket.destroy(); return }
         }
         return json(targetRelease)
       }
@@ -597,15 +610,17 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
     ledgerViews(override) { viewOverride = override; observed.ledgerHeads.length = 0 },
     get requestReceived() { return requestReceived },
     head,
-    async invoke(body, overrides = {}, { inspect = false, readOwned = false, creatorEnv, withTagRules = false } = {}) {
+    async invoke(body, overrides = {}, { inspect = false, readOwned = false, creatorEnv, publisherEnv, withTagRules = false } = {}) {
       const config = join(scratch, `invocation-${randomBytes(8).toString('hex')}.json`)
-      writeFileSync(config, JSON.stringify({ ...argumentsFor(overrides), port: server.address().port, body: body.toString('base64'), inspect, readOwned, creatorCommand:!!creatorEnv, tagRulesetId:withTagRules ? tagRulesetId : null }), { flag: 'wx' })
+      writeFileSync(config, JSON.stringify({ ...argumentsFor(overrides), port: server.address().port, body: body.toString('base64'), inspect, readOwned, releaseCommand:!!(creatorEnv || publisherEnv), tagRulesetId:withTagRules ? tagRulesetId : null }), { flag: 'wx' })
       const invocation = fileURLToPath(new URL('./release-ledger-invocation.mjs', import.meta.url))
-      const args = creatorEnv ? ['--import', invocation, fileURLToPath(new URL('../create-release-draft.mjs', import.meta.url)), config] : [invocation, config]
+      const command = creatorEnv ? '../create-release-draft.mjs' : publisherEnv ? '../rename-release-assets.js' : undefined
+      const args = command ? ['--import', invocation, fileURLToPath(new URL(command, import.meta.url)), publisherEnv?.RELEASE_TAG ?? config] : [invocation, config]
       const child = spawn(process.execPath, args, {
+        ...(publisherEnv && {cwd:scratch}),
         env: { PATH: process.env.PATH, HOME:process.env.HOME, TMPDIR:process.env.TMPDIR,
           TMP:process.env.TMP, TEMP:process.env.TEMP, GIT_CONFIG_GLOBAL:'/dev/null',
-          GIT_CONFIG_NOSYSTEM:'1', GIT_TERMINAL_PROMPT:'0', ...creatorEnv, RELEASE_LEDGER_FIXTURE: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
+          GIT_CONFIG_NOSYSTEM:'1', GIT_TERMINAL_PROMPT:'0', ...creatorEnv, ...publisherEnv, RELEASE_LEDGER_FIXTURE: '1', RELEASE_LEDGER_FIXTURE_CONFIG:config }, stdio: ['ignore', 'pipe', 'pipe'],
       })
       const chunks = [], errors = []
       let size = 0
@@ -623,7 +638,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
       if (signal || launchError) childrenCleared = false
       assert.equal(signal, null)
       assert.ok(size <= 64 * 1024)
-      if (creatorEnv) return {exitCode:code,stdout:Buffer.concat(chunks).toString(),stderr:Buffer.concat(errors).toString()}
+      if (command) return {exitCode:code,stdout:Buffer.concat(chunks).toString(),stderr:Buffer.concat(errors).toString()}
       return { exitCode: code, result: JSON.parse(Buffer.concat(chunks).toString()) }
     },
     rewriteRoot() { git(['update-ref', ref, enrollment.rootOid]) },
