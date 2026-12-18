@@ -25,6 +25,7 @@ const retirement: string[] = []
 const revoke = vi.fn(async (_generation: string, _timeoutMs: number) => { retirement.push('adapter revoke') })
 const iq: Element[] = []
 let disco: (request: Element) => Promise<Element>
+let holdEnable: ((request: Element) => Promise<Element>) | undefined
 const noPush = (request: Element) => xml('iq', { type: 'result', id: request.attrs.id },
   xml('query', { xmlns: 'http://jabber.org/protocol/disco#info' }, xml('feature', { var: 'urn:xmpp:mam:2' })))
 const xmpp = new Push({
@@ -33,6 +34,7 @@ const xmpp = new Push({
   sendIQ: async (request: Element) => {
     iq.push(request)
     if (request.attrs.type === 'get') return disco(request)
+    if (holdEnable && request.getChild('enable', 'urn:xmpp:push:0')) return holdEnable(request)
     if (request.getChild('disable', 'urn:xmpp:push:0')) retirement.push('XMPP disable')
     return xml('iq', { type: 'result', id: request.attrs.id })
   },
@@ -72,6 +74,7 @@ beforeEach(async () => {
   retirement.length = 0
   disco = async () => { throw new Error('Discovery IQ timed out') }
   invalidation = undefined
+  holdEnable = undefined
   optedIn = false
   available = true
   bridgeReject = undefined
@@ -200,6 +203,29 @@ it('disarms the previous generation when a fresh server rejects XEP-0357 without
   expect(iq.at(-1)?.getChild('disable', 'urn:xmpp:push:0')?.attrs).toMatchObject(registration)
 })
 
+it('retries a disarm rejected before native execution without claiming the route is disarmed', async () => {
+  await vi.waitFor(() => expect(readAndroidPushStatus().phase).toBe('off'))
+  await setAndroidPushOptIn(true)
+  await vi.waitFor(() => expect(readAndroidPushStatus().phase).toBe('active'))
+  const previous = generation
+  bridgeReject = 'disarm'
+  disco = async request => noPush(request)
+  expect(await xmpp.checkSupport()).toBe(false)
+  await vi.waitFor(() => expect(readAndroidPushStatus().phase).toBe('failed'))
+  operations.length = 0
+  window.dispatchEvent(new Event('focus'))
+  await vi.waitFor(() => expect(operations).toContain('status'))
+  expect(readAndroidPushStatus().phase).toBe('failed')
+  expect(generation).toBe(previous)
+  expect(retirement).toEqual([])
+  bridgeReject = undefined
+  retryAndroidPush()
+  await vi.waitFor(() => expect(readAndroidPushStatus()).toMatchObject({ phase: 'unsupported', optedIn: true }))
+  expect(generation).toBeUndefined()
+  expect(retirement).toEqual(['native acknowledgment', 'XMPP disable', 'adapter revoke'])
+  expect(revoke).toHaveBeenCalledExactlyOnceWith(previous, expect.any(Number))
+})
+
 it('retains the armed generation after inconclusive or superseded discovery', async () => {
   await vi.waitFor(() => expect(readAndroidPushStatus().phase).toBe('off'))
   await setAndroidPushOptIn(true)
@@ -278,6 +304,47 @@ it('retires the armed generation without waiting for a replacement endpoint', as
     await Promise.resolve()
   }
   expect(iq).toHaveLength(2)
+})
+
+it.each(['replacement', 'handset'] as const)('retires the held enable for %s on logout without waiting for its reply', async suffix => {
+  await vi.waitFor(() => expect(readAndroidPushStatus().phase).toBe('off'))
+  await setAndroidPushOptIn(true)
+  await vi.waitFor(() => expect(readAndroidPushStatus().phase).toBe('active'))
+  const previous = generation
+  const next = { ...registration, node: `devices/${suffix}` }
+  let release!: () => void
+  holdEnable = request => new Promise(resolve => {
+    release = () => resolve(xml('iq', { type: 'result', id: request.attrs.id }))
+  })
+  register.mockResolvedValueOnce(next)
+  transition('online')
+  pushState('available')
+  await vi.waitFor(() => {
+    expect(iq).toHaveLength(2)
+    expect(iq[1].getChild('enable', 'urn:xmpp:push:0')?.attrs).toMatchObject(next)
+  })
+  const replacement = register.mock.calls[1][0]
+  let acknowledge!: () => void
+  invalidation = new Promise(resolve => { acknowledge = resolve })
+  operations.length = 0
+  const ending = endAndroidPushAccount()
+  try {
+    await vi.waitFor(() => expect(operations).toContain('revoke'))
+    expect(retirement).toEqual([])
+    acknowledge()
+    await ending
+    expect(retirement[0]).toBe('native acknowledgment')
+    const nodes = iq.slice(2).map(stanza => stanza.getChild('disable', 'urn:xmpp:push:0')?.attrs.node)
+    expect(nodes).toEqual(suffix === 'handset' ? [registration.node] : [registration.node, next.node])
+    expect(revoke.mock.calls.map(([id]) => id).sort()).toEqual([previous, replacement].sort())
+  } finally {
+    acknowledge()
+    await ending
+    release()
+  }
+  await vi.waitFor(() => expect(connectionStore.getState().pushStatus).toBe('enabled'))
+  expect(operations).not.toContain('activate')
+  expect(revoke).toHaveBeenCalledTimes(2)
 })
 
 it('reuses a native registration on cold SM resume before the SDK has a push status', async () => {

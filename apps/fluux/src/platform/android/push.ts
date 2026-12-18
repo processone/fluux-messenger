@@ -1,7 +1,7 @@
 import { connectionStore, type PushAppServerRegistration } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
 import { requestNotificationPermission } from '@/hooks/useNotificationPermission'
-import { enqueuePushChange, newPushSession, type XmppPushRegistration } from '@/hooks/nativePushSession'
+import type { XmppPushRegistration } from '@/hooks/nativePushSession'
 import { useSettingsStore } from '@/stores/settingsStore'
 
 /** A qualified adapter owns endpoint registration/revocation, not XMPP enable/disable. */
@@ -25,6 +25,7 @@ interface NativeStatus extends Partial<Registration> {
   optedIn?: boolean
   registered?: boolean
   activated?: boolean
+  consumed?: boolean
 }
 
 export interface AndroidPushStatus {
@@ -57,7 +58,14 @@ let push: AndroidPushClient['push'] | undefined
 let quiet: { account: string; enabled: boolean } | undefined
 let current: ReturnType<typeof newAccount> | undefined
 const bare = (jid?: string | null) => jid?.split('/')[0]
-const newAccount = (account: string) => ({ account, queue: newPushSession(), busy: false, requested: 0, handled: 0, resumed: false, checking: false, unsupported: false, failed: false })
+type Invalidation = 'disarm' | 'revoke' | 'preference'
+const newAccount = (account: string) => ({
+  account, revision: 0, ending: false, busy: false, requested: 0, handled: 0,
+  resumed: false, checking: false, unsupported: false, failed: false, disarming: false,
+  invalidation: undefined as { operation: Invalidation } | undefined,
+  enabling: undefined as { attempt: Registration; previous?: Registration } | undefined,
+  retirement: undefined as Promise<void> | undefined,
+})
 type Account = ReturnType<typeof newAccount>
 
 /** A build that declares a native route must install its adapter before mounting the app. */
@@ -102,52 +110,60 @@ const online = (account: string) => {
 const isRegistration = (record: Partial<Registration>): record is Registration =>
   Boolean(record.generation && record.registration)
 
-async function retire(record: Registration, owner: Account, adapter: AndroidPushProvider, xmpp: XmppPushRegistration, next?: PushAppServerRegistration, enableSent = true) {
-  const canRetire = () => (!current || current === owner) && online(owner.account)
+async function retire(records: Registration[], owner: Account, adapter: AndroidPushProvider, xmpp: XmppPushRegistration, next?: PushAppServerRegistration, enableSent = true) {
+  const canRetire = () => current === owner && online(owner.account)
   if (!canRetire()) return
-  const deadline = Date.now() + 1500
-  const { registration, generation } = record
-  if (enableSent && (!next || next.jid !== registration.jid || next.node !== registration.node)) {
-    await xmpp.disable(registration, 1000, { preserveStatus: true }).catch(() => {})
-  }
-  if (canRetire() && Date.now() < deadline) {
-    await adapter.revoke(generation, deadline - Date.now()).catch(() => {})
-  }
+  const deadline = Date.now() + NATIVE_DEADLINE_MS
+  const disables = new Map<string, Promise<void>>()
+  await Promise.all(records.map(async ({ registration, generation }) => {
+    const { jid, node } = registration
+    if (enableSent && (!next || next.jid !== jid || next.node !== node)) {
+      const key = JSON.stringify([jid, node])
+      const disabled = disables.get(key) ?? xmpp.disable(registration, 1000, { preserveStatus: true }).catch(() => {})
+      disables.set(key, disabled)
+      await disabled
+    }
+    if (canRetire() && Date.now() < deadline) {
+      await adapter.revoke(generation, deadline - Date.now()).catch(() => {})
+    }
+  }))
 }
 
 async function reconcile(owner: Account, previous: NativeStatus, adapter: AndroidPushProvider, xmpp: XmppPushRegistration) {
-  const { account, queue } = owner
+  const { account, revision } = owner
   const generation = crypto.randomUUID()
-  const revision = queue.generation
-  const stillCurrent = () => owner === current && queue.generation === revision && online(account)
+  const stillCurrent = () => owner === current && owner.revision === revision && online(account)
   try {
     if (!stillCurrent()) return
     const registration = await adapter.register(generation)
     if (!stillCurrent()) {
-      await retire({ registration, generation }, owner, adapter, xmpp, undefined, false)
+      await retire([{ registration, generation }], owner, adapter, xmpp, undefined, false)
       return
     }
-    // Endpoint acquisition is not on the XMPP stream. Only queue the part
-    // whose enable must settle before retirement can disable it.
-    return await enqueuePushChange(queue, async () => {
-      let enableSent = false
-      let activated = false
-      try {
-        if (!stillCurrent()) return
-        enableSent = true
-        await xmpp.enable(registration)
-        if (!stillCurrent()) return
-        const result = await native('activate', account, {
-          lease: previous.lease, generation, registration: { jid: registration.jid, node: registration.node },
-        })
-        activated = result.activated === true
-        if (!activated) throw new Error('Android push owner changed')
-        if (isRegistration(previous)) await retire(previous, owner, adapter, xmpp, registration)
-        return true
-      } finally {
-        if (!activated) await retire({ registration, generation }, owner, adapter, xmpp, previous.registration, enableSent)
+    const attempt = { registration, generation }
+    const enabling = { attempt, previous: isRegistration(previous) ? previous : undefined }
+    let activated = false
+    // enable dispatches before awaiting its IQ reply. A retirement can send
+    // disable on the same stream once native invalidation acknowledges.
+    owner.enabling = enabling
+    try {
+      await xmpp.enable(registration)
+      if (!stillCurrent()) return
+      const result = await native('activate', account, {
+        lease: previous.lease, generation, registration: { jid: registration.jid, node: registration.node },
+      })
+      activated = result.activated === true
+      if (!stillCurrent()) return
+      if (!activated) throw new Error('Android push owner changed')
+      owner.enabling = undefined
+      if (enabling.previous) await retire([enabling.previous], owner, adapter, xmpp, registration)
+      return true
+    } finally {
+      if (owner.enabling === enabling && !owner.invalidation) {
+        owner.enabling = undefined
+        if (!activated) await retire([attempt], owner, adapter, xmpp, previous.registration)
       }
-    })
+    }
   } catch {
     if (stillCurrent()) owner.failed = true
   }
@@ -157,34 +173,35 @@ async function refresh(register = false): Promise<void> {
   const owner = current
   const adapter = provider
   const xmpp = push
-  if (!owner || owner.queue.ending || !adapter || !xmpp) return
-  const { account, queue } = owner
-  const revision = queue.generation
+  if (!owner || owner.ending || !adapter || !xmpp) return
+  const { account, revision } = owner
   try {
     // Cold restore and warm foreground already drive the SDK's SM/MAM path.
     // A generic tap is acknowledged, not a second connection or archive request.
-    if (!document.hidden) await native('consume', account)
+    if (!document.hidden && (await native('consume', account)).consumed) {
+      console.debug('[AndroidPush] Notification tap acknowledged')
+    }
     const snapshot = await native('status', account)
-    if (owner !== current || revision !== queue.generation) return
+    if (owner !== current || revision !== owner.revision) return
     if (!snapshot.available || snapshot.route !== adapter.route) { publish(unavailable); return }
     const { pushStatus } = connectionStore.getState()
     const optedIn = snapshot.optedIn === true
     const permission = snapshot.permission === true
     const connected = online(account)
-    if (connected && owner.unsupported) {
+    if (connected && owner.unsupported && !owner.invalidation && !owner.disarming) {
       publish({ provider: adapter.route, optedIn, phase: optedIn ? 'unsupported' : 'off' })
       return
     }
     const validRegistration = snapshot.registered === true
     const discoveryFailed = pushStatus === 'unsupported' && !validRegistration
     const phase = !optedIn ? 'off' : !permission ? 'permission' : !connected ? 'offline' :
-      owner.failed || discoveryFailed ? 'failed' : owner.busy || !validRegistration ? 'pending' : 'active'
+      owner.failed || discoveryFailed || (owner.invalidation && !owner.disarming) ? 'failed' : owner.busy || !validRegistration ? 'pending' : 'active'
     publish({ provider: adapter.route, optedIn, phase })
-    if (!register || owner.busy || !permission || !connected || !snapshot.lease || !optedIn) return
+    if (!register || owner.busy || owner.invalidation || !permission || !connected || !snapshot.lease || !optedIn) return
     if (pushStatus === 'unknown' || pushStatus === 'unsupported') {
       if ((!validRegistration || owner.requested > owner.handled) && !owner.checking && (owner.resumed || pushStatus === 'unsupported')) {
         owner.checking = true
-        try { await xmpp.checkSupport(() => current === owner && revision === queue.generation && online(account)) }
+        try { await xmpp.checkSupport(() => current === owner && revision === owner.revision && online(account)) }
         finally { owner.checking = false }
       }
       return
@@ -200,12 +217,12 @@ async function refresh(register = false): Promise<void> {
     } finally { owner.busy = false }
     await refresh(owner.requested !== requested)
   } catch {
-    if (owner === current && revision === queue.generation) publish(unavailable)
+    if (owner === current && revision === owner.revision) publish(unavailable)
   }
 }
 
 function syncPolicy(owner: Account) {
-  if (!provider || owner.queue.ending) return
+  if (!provider || owner.ending) return
   return native('policy', owner.account, {
     sound: useSettingsStore.getState().soundEnabled,
     quiet: quiet?.account === owner.account ? quiet.enabled : undefined,
@@ -225,33 +242,26 @@ export function connectAndroidPush(client: AndroidPushClient): () => void {
     'connection:push-status',
     ({ status: next, confirmedUnsupported }) => {
       const owner = current
-      if (!owner || !provider || owner.queue.ending) return
+      if (!owner || !provider || owner.ending) return
       if (next === 'available') {
         owner.unsupported = false
         if (!owner.checking) owner.requested++
       }
-      if (confirmedUnsupported && !owner.unsupported) {
+      if (confirmedUnsupported && (!owner.unsupported || owner.invalidation?.operation === 'disarm')) {
         owner.unsupported = true
-        // Invalidate work already in flight before issuing the native disarm.
-        owner.queue.generation++
-        void native('disarm', owner.account).then(retired => {
-          if (isRegistration(retired)) void revokeAfterLocal(owner, retired)
-          void refresh()
-        }).catch(() => {
-          if (current === owner) publish({ provider: provider?.route ?? null, optedIn: status.optedIn, phase: 'failed' })
-        })
+        void disarmUnsupported(owner)
         return
       }
       void refresh(next === 'available')
     },
   )
   const unsubscribeSession = client.subscribe('connection:session', ({ kind }) => {
-    if (!current || current.queue.ending) return
+    if (!current || current.ending) return
     current.resumed = kind === 'resumed'
     if (kind === 'resumed') void refresh(true)
     else {
       current.unsupported = false
-      current.queue.generation++
+      current.revision++
       current.requested++
     }
   })
@@ -277,7 +287,7 @@ let accountChange = 0
 export async function prepareAndroidPushAccount(jid: string): Promise<void> {
   if (!provider) return
   const account = bare(jid)
-  if (!account || (current?.account === account && !current.queue.ending)) return
+  if (!account || (current?.account === account && !current.ending)) return
   const ending = current ? endAndroidPushAccount() : undefined
   const change = ++accountChange
   await ending
@@ -293,30 +303,58 @@ export async function prepareAndroidPushAccount(jid: string): Promise<void> {
   void refresh(true)
 }
 
-async function revokeAfterLocal(owner: Account, snapshot: NativeStatus) {
+async function invalidate(owner: Account, operation: Invalidation): Promise<void> {
+  const pending = { operation }
+  owner.invalidation = pending
+  owner.revision++
+  const snapshot = await native(operation, owner.account, operation === 'preference' ? { optedIn: false } : undefined)
+  const enabling = owner.enabling
+  owner.enabling = undefined
   const adapter = provider
   const xmpp = push
-  if (!adapter || !xmpp || !isRegistration(snapshot) || !online(owner.account)) return
+  const byGeneration = new Map<string, Registration>()
+  for (const record of [isRegistration(snapshot) ? snapshot : undefined, enabling?.previous, enabling?.attempt]) {
+    if (record) byGeneration.set(record.generation, record)
+  }
+  // Concurrent opt-out and logout share retirement already sent, not a held enable reply.
+  const prior = owner.retirement
+  const retired = adapter && xmpp && byGeneration.size > 0
+    ? retire([...byGeneration.values()], owner, adapter, xmpp) : undefined
+  const retirement = prior || retired ? Promise.all([prior, retired]).then(() => {}) : undefined
+  owner.retirement = retirement
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    await Promise.race([
-      enqueuePushChange(owner.queue, () => retire(snapshot, owner, adapter, xmpp)),
-      new Promise<void>(resolve => { timer = setTimeout(resolve, 1500) }),
+    if (retirement) await Promise.race([
+      retirement,
+      new Promise<void>(resolve => { timer = setTimeout(resolve, NATIVE_DEADLINE_MS) }),
     ])
-  } finally { clearTimeout(timer) }
+  } finally {
+    clearTimeout(timer)
+    if (owner.retirement === retirement) owner.retirement = undefined
+    if (owner.invalidation === pending) owner.invalidation = undefined
+  }
+}
+
+async function disarmUnsupported(owner: Account) {
+  if (owner.disarming || owner.ending) return
+  owner.disarming = true
+  try { await invalidate(owner, 'disarm') }
+  catch {
+    if (current === owner && !owner.ending) publish({ provider: provider?.route ?? null, optedIn: status.optedIn, phase: 'failed' })
+    return
+  } finally { owner.disarming = false }
+  if (current === owner) void refresh(!owner.unsupported)
 }
 
 export async function endAndroidPushAccount(): Promise<void> {
   if (!provider) return
   const change = ++accountChange
   const owner = current
-  if (owner) {
-    owner.queue.ending = true
-    owner.queue.generation++
-  }
-  let snapshot: NativeStatus | undefined
-  try { snapshot = await native('revoke', owner?.account) }
-  catch {
+  if (owner) owner.ending = true
+  try {
+    if (owner) await invalidate(owner, 'revoke')
+    else await native('revoke')
+  } catch {
     throw new AndroidPushInvalidationError('Could not confirm Android push logout')
   }
   if (change === accountChange) {
@@ -324,22 +362,24 @@ export async function endAndroidPushAccount(): Promise<void> {
     quiet = undefined
     publish(unavailable)
   }
-  if (owner && snapshot) await revokeAfterLocal(owner, snapshot)
 }
 
 export async function setAndroidPushOptIn(optedIn: boolean): Promise<void> {
   const owner = current
   const adapter = provider
-  if (!owner || owner.queue.ending || !adapter || status.provider !== adapter.route) return
-  const revision = ++owner.queue.generation
-  if (owner !== current || revision !== owner.queue.generation) return
-  const result = await native('preference', owner.account, { optedIn })
-  if (!optedIn) await revokeAfterLocal(owner, result)
+  if (!owner || owner.ending || !adapter || status.provider !== adapter.route) return
+  if (!optedIn) await invalidate(owner, 'preference')
   else {
+    if (owner.invalidation) return
+    owner.revision++
+    const result = await native('preference', owner.account, { optedIn })
     owner.requested++
     if (!result.permission) await requestNotificationPermission()
   }
   void refresh(optedIn)
 }
 
-export function retryAndroidPush(): void { void refresh(true) }
+export function retryAndroidPush(): void {
+  if (current?.invalidation?.operation === 'disarm') void disarmUnsupported(current)
+  else void refresh(true)
+}

@@ -45,11 +45,17 @@ that APK's application ID for `PACKAGE`. These steps have no network effects.
 ## Connected return control
 
 Run this separately from the sign-in-screen tap and before uninstalling the
-fixture APK. Use a disposable XMPP server with XEP-0198 and MAM enabled, two
-mutual contacts, and an existing conversation on the emulator. Prepare, opt in
-and arm the fixture using the recipient's bare JID (`--es account JID` on each
-fixture command). Sign in normally; the debug fixture simulates only ingress,
-not XMPP or gateway registration.
+fixture APK. Add the frontend overlay only for this run: copy `frontend.ts.in`
+to `apps/fluux/src/androidPushFixture.ts`, import `./androidPushFixture` from
+`apps/fluux/src/main.tsx` before the app mounts, and rebuild the fixture APK.
+The adapter installs the matching `fixture` route but never registers a
+provider endpoint. Keep this import and both overlays out of ordinary builds.
+
+Use a disposable XMPP server that advertises XEP-0357 and enables XEP-0198
+and MAM, two mutual contacts, and an existing conversation on the emulator.
+Sign in first, then prepare, opt in and arm the fixture for the signed-in
+recipient (`--es account JID` on each fixture command). Do not invoke the
+fixture's `consume` step during this run; the app must acknowledge the tap.
 
 1. Press Home, interrupt the recipient's transport without logging out, and
    send a uniquely identifiable direct message from the other account. Keep
@@ -58,14 +64,17 @@ not XMPP or gateway registration.
 2. Save the recipient's sanitized transport trace from background through
    return (XMPP Console/SDK logs and server-side stanza log). Require one
    successful SM resume, no chat opened by the tap, and one recovered copy of
-   the message. Inspect before opening the conversation: no additional
+   the message. Keep the WebView log line `[AndroidPush] Notification tap
+   acknowledged` from the same return; this only follows a successful native
+   consume. Inspect before opening the conversation: no additional
    message-specific or preview IQ may be attributable to the tap.
 3. Repeat with a different message and a server-side stream no longer
    resumable. Require a fresh session with ordinary MAM catch-up and one
-   recovered copy. Compare with the same interrupted return via the launcher
-   instead of a tray tap; normal MAM paging is not an extra preview fetch.
+   recovered copy and one tap acknowledgment. Compare with the same
+   interrupted return via the launcher instead of a tray tap; require no tap
+   acknowledgment in that control. Normal MAM paging is not an extra preview fetch.
    If recovery completes before the tap, it is not evidence for this case.
-4. Uninstall the fixture APK and remove its debug source overlay. Keep the
+4. Uninstall the fixture APK and remove its debug overlays and bootstrap import. Keep the
    tray/launch and XMPP observations together; neither delayed traffic nor the
    app-side registration harness proves this return by itself.
 
