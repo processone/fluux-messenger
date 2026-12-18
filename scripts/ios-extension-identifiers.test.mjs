@@ -274,3 +274,23 @@ test('resolves one archive TLS mode for the app and notification extension', { s
     }
   }
 })
+
+test('only an opted-in arm64 simulator reuses notification dependencies', { skip: process.platform === 'win32' }, t => {
+  const dir = scratch(t)
+  const script = join(app, 'src-tauri/mobile/ios/build-notification-preview.sh')
+  const cache = join(dir, '.ci-nse-target')
+  const derived = join(dir, 'NotificationPreview', 'target')
+  writeFileSync(join(dir, 'cargo'), '#!/bin/sh\necho "$CARGO_TARGET_DIR"\n', { mode: 0o755 })
+  writeFileSync(join(dir, 'xcrun'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+  const target = (platform, arch = 'arm64', mode = 'ring') => execFileSync('sh', [script], {
+    encoding: 'utf8',
+    env: { HOME: dir, PATH: `${dir}:/usr/bin:/bin`, SRCROOT: dir, DERIVED_FILE_DIR: dir,
+      ARCHS: arch, PLATFORM_NAME: platform, FLUUX_IOS_XMPP_TLS: mode },
+  }).trim()
+  assert.equal(target('iphonesimulator'), derived)
+  mkdirSync(cache)
+  assert.equal(target('iphonesimulator'), cache)
+  assert.equal(target('iphoneos'), derived)
+  assert.equal(target('iphonesimulator', 'x86_64'), derived)
+  assert.equal(target('iphonesimulator', 'arm64', 'level3'), derived)
+})

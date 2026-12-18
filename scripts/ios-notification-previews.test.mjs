@@ -1,3 +1,4 @@
+import { swiftModuleCache } from './native-tests/NotificationSwiftModules.mjs'
 import { generatedIdentityCorpus } from './native-tests/preview-identity-generated.mjs'
 import { execFileSync } from 'node:child_process'
 import { closeSync, mkdtempSync, openSync, rmSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
@@ -10,7 +11,7 @@ test('notification preview fallbacks and completion', { skip: process.platform !
   const scratch = mkdtempSync(join(tmpdir(), 'fluux-preview-test-'))
   const binary = join(scratch, 'preview-tests')
   try {
-    execFileSync('xcrun', ['swiftc', '-swift-version', '5', '-module-cache-path', join(scratch, 'cache'),
+    execFileSync('xcrun', ['swiftc', '-swift-version', '5', '-module-cache-path', swiftModuleCache(scratch),
       fileURLToPath(new URL('../apps/fluux/src-tauri/plugins/push/ios/Sources/NotificationPreviews/PreviewDelivery.swift', import.meta.url)),
       ...['PreviewResult.swift', 'PreviewLedger.swift', 'PreviewTrace.swift'].map(name => fileURLToPath(new URL(`../apps/fluux/src-tauri/plugins/push/ios/Sources/NotificationPreviews/${name}`, import.meta.url))),
       fileURLToPath(new URL('./native-tests/NotificationPreviewTests.swift', import.meta.url)), '-lsqlite3', '-o', binary], { timeout: 120000 })
@@ -22,7 +23,7 @@ test('shared ID ledger lifecycle, metadata and races', { skip: process.platform 
   const scratch = mkdtempSync(join(tmpdir(), 'fluux-ledger-test-'))
   const binary = join(scratch, 'ledger-tests')
   try {
-    execFileSync('xcrun', ['swiftc', '-swift-version', '5', '-module-cache-path', join(scratch, 'cache'),
+    execFileSync('xcrun', ['swiftc', '-swift-version', '5', '-module-cache-path', swiftModuleCache(scratch),
       ...['PreviewResult.swift', 'PreviewLedger.swift'].map(name => fileURLToPath(new URL(`../apps/fluux/src-tauri/plugins/push/ios/Sources/NotificationPreviews/${name}`, import.meta.url))),
       fileURLToPath(new URL('./native-tests/PreviewLedgerTests.swift', import.meta.url)), '-lsqlite3', '-o', binary], { timeout: 120000 })
     assert.match(execFileSync(binary, [fileURLToPath(new URL('./native-tests/preview-identity-fixtures.json', import.meta.url))], { timeout: 60000 }).toString(), /passed/)
@@ -60,7 +61,7 @@ test('deterministic SDK, Rust and Swift identity differential oracle', { skip: p
     const resolvedCorpusPath = join(scratch, 'resolved-corpus.json')
     writeFileSync(resolvedCorpusPath, JSON.stringify(corpus))
     const binary = join(scratch, 'ledger-tests')
-    execFileSync('xcrun', ['swiftc', '-swift-version', '5', '-module-cache-path', join(scratch, 'cache'),
+    execFileSync('xcrun', ['swiftc', '-swift-version', '5', '-module-cache-path', swiftModuleCache(scratch),
       ...['PreviewResult.swift', 'PreviewLedger.swift'].map(name => fileURLToPath(new URL(`../apps/fluux/src-tauri/plugins/push/ios/Sources/NotificationPreviews/${name}`, import.meta.url))),
       fileURLToPath(new URL('./native-tests/PreviewLedgerTests.swift', import.meta.url)), '-lsqlite3', '-o', binary], { timeout: 120000 })
     assert.match(execFileSync(binary, [resolvedCorpusPath], { timeout: 60000 }).toString(), /passed/)

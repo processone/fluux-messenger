@@ -3,7 +3,13 @@ set -eu
 NSE_SOURCE="${SRCROOT}/../../nse-openpgp"
 NSE_OUTPUT="${DERIVED_FILE_DIR}/NotificationPreview"
 export PATH="${HOME}/.cargo/bin:${PATH}"
+# Only the simulator CI job creates this directory after generating the project.
+# Keep the linked library in DerivedData and always run Cargo, even on a hit.
 export CARGO_TARGET_DIR="${NSE_OUTPUT}/target"
+if [ "${PLATFORM_NAME}:${ARCHS}:${FLUUX_IOS_XMPP_TLS:-}" = iphonesimulator:arm64:ring ] &&
+   [ -d "${SRCROOT}/.ci-nse-target" ]; then
+    export CARGO_TARGET_DIR="${SRCROOT}/.ci-nse-target"
+fi
 export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-15.0}"
 mkdir -p "${NSE_OUTPUT}/lib"
 case "${FLUUX_IOS_XMPP_TLS:?Missing archive-wide XMPP TLS mode}" in
