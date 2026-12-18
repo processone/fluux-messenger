@@ -127,8 +127,11 @@ only strip at the top of the window. It uses the app's sidebar theme color.
   effective Windows entry is the base entry plus `decorations: false`.
 - **The window itself decides.** `platform/windowChrome.ts` asks the window
   whether it is decorated and sets `data-window-chrome="custom"` on `<html>`
-  only when it is not. Everything below keys off that, so deleting the Windows
-  config brings the native frame back with no second set of buttons.
+  only when it is not. A WebView reload keeps its native window, so detection
+  resets its title to the app name before the authenticated bar can name another
+  conversation. A rejected title write does not suppress the window buttons.
+  Deleting the Windows config brings the native frame back with no second set
+  of buttons and leaves its title alone.
 - **Window buttons have one mount point.** `WindowControls` is rendered at the
   root (`main.tsx`), outside the app tree and its error boundary, fixed to the
   top inline-end corner above every layer. The sign-in screen, the reconnect
