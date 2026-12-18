@@ -322,8 +322,7 @@ fn profile_file_identity(root: &Path) -> Result<String> {
         const BTRFS_SUPER_MAGIC: u32 = 0x9123_683e;
         if stat.f_type as u32 == BTRFS_SUPER_MAGIC {
             let ids = btrfs_profile_ids(&directory)?;
-            reject_duplicate_btrfs_mount(ids.mount, ids.metadata)?;
-            return Ok(ids.locator(&inode));
+            return ids.authorized_locator(&inode, Path::new("/sys/fs/btrfs"));
         }
     }
     Ok(inode)
@@ -347,15 +346,20 @@ fn unix_profile_inode(directory: &File) -> Result<String> {
     ))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 struct BtrfsProfileIds {
     mount: [u8; 16],
     metadata: [u8; 16],
     subvolume: u64,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 impl BtrfsProfileIds {
+    fn authorized_locator(&self, inode: &str, mounts: &Path) -> Result<String> {
+        reject_duplicate_btrfs_mount(mounts, self.mount, self.metadata)?;
+        Ok(self.locator(inode))
+    }
+
     fn locator(&self, inode: &str) -> String {
         format!(
             "{inode}-btrfs-{}-{:x}",
@@ -429,14 +433,13 @@ fn btrfs_profile_ids(directory: &File) -> Result<BtrfsProfileIds> {
     })
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 const DUPLICATE_BTRFS_PROFILE: &str = "e2ee-store-duplicate-btrfs-profile";
 
-#[cfg(target_os = "linux")]
-fn reject_duplicate_btrfs_mount(mount: [u8; 16], metadata: [u8; 16]) -> Result<()> {
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn reject_duplicate_btrfs_mount(mounts: &Path, mount: [u8; 16], metadata: [u8; 16]) -> Result<()> {
     let mount = uuid::Uuid::from_bytes(mount);
     let metadata = uuid::Uuid::from_bytes(metadata);
-    let mounts = Path::new("/sys/fs/btrfs");
     let current = mounts.join(mount.to_string());
     let duplicate =
         || anyhow!("{DUPLICATE_BTRFS_PROFILE}: multiple Btrfs volumes identify this sealed store");

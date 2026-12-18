@@ -550,3 +550,69 @@ mod linux_provider_tests;
 #[cfg(target_os = "linux")]
 #[path = "btrfs_tests.rs"]
 mod btrfs_tests;
+
+// The approved cloned-drive choice guards the locator even when both mounts have the same on-disk identity.
+#[cfg(unix)]
+#[test]
+fn btrfs_authorization_rejects_both_duplicate_mount_records() {
+    let fixture = Fixture::new();
+    let inode = unix_profile_inode(&File::open(&fixture.root).unwrap()).unwrap();
+    let metadata = uuid::Uuid::new_v4();
+    let temporary_mount = uuid::Uuid::new_v4();
+    let mount_record = |mount: uuid::Uuid, temporary| {
+        let path = fixture.root.join(mount.to_string());
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("metadata_uuid"), format!("{metadata}\n")).unwrap();
+        fs::write(
+            path.join("temp_fsid"),
+            if temporary { b"1\n" } else { b"0\n" },
+        )
+        .unwrap();
+        let ids = BtrfsProfileIds {
+            mount: *mount.as_bytes(),
+            metadata: *metadata.as_bytes(),
+            subvolume: 256,
+        };
+        (ids, path)
+    };
+    let (original, _) = mount_record(metadata, false);
+    let before = original.authorized_locator(&inode, &fixture.root).unwrap();
+    let (duplicate, duplicate_record) = mount_record(temporary_mount, true);
+    for ids in [&original, &duplicate] {
+        let error = ids
+            .authorized_locator(&inode, &fixture.root)
+            .expect_err("duplicate mount must not authorize the locator");
+        assert!(
+            error.to_string().starts_with(DUPLICATE_BTRFS_PROFILE),
+            "{error}"
+        );
+    }
+    fs::remove_dir_all(duplicate_record).unwrap();
+    assert_eq!(
+        original.authorized_locator(&inode, &fixture.root).unwrap(),
+        before
+    );
+}
+
+// The approved restart guarantee excludes an ioctl mount UUID from the durable locator.
+#[cfg(unix)]
+#[test]
+fn btrfs_locator_does_not_change_with_the_mount_uuid() {
+    let fixture = Fixture::new();
+    let inode = unix_profile_inode(&File::open(&fixture.root).unwrap()).unwrap();
+    let metadata = *uuid::Uuid::new_v4().as_bytes();
+    let original = BtrfsProfileIds {
+        mount: metadata,
+        metadata,
+        subvolume: 256,
+    };
+    let remount = BtrfsProfileIds {
+        mount: *uuid::Uuid::new_v4().as_bytes(),
+        ..original
+    };
+    assert_eq!(
+        original.locator(&inode),
+        remount.locator(&inode),
+        "mount UUID must not change the durable locator"
+    );
+}
