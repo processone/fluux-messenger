@@ -1,16 +1,16 @@
 import { createHash } from 'node:crypto'
 import { expect, it } from 'vitest'
-import { OmemoAccount, MemoryStore, fingerprint, sameIdentity, type OmemoProtocol } from '../index'
+import { CROSSED_START_WINDOW_MS, OmemoAccount, MemoryStore, fingerprint, sameIdentity, type OmemoProtocol } from '../index'
 import { decodeLegacyKeyExchange, encodeLegacyKeyExchange } from '../legacy/wire'
 
 const ALICE = 'alice@example.org'
 const BOB = 'bob@example.org'
 const enc = (s: string) => new TextEncoder().encode(s)
 
-async function endpoint(jid: string, store = new MemoryStore()) {
+async function endpoint(jid: string, store = new MemoryStore(), now?: () => number) {
   let draw = 0
   const account = await OmemoAccount.create(store, (n) =>
-    Uint8Array.from(createHash('sha256').update(`${jid}: fixture draw ${draw++}`).digest().subarray(0, n)))
+    Uint8Array.from(createHash('sha256').update(`${jid}: fixture draw ${draw++}`).digest().subarray(0, n)), { now })
   return { account, jid, rid: account.deviceId(), store }
 }
 
@@ -125,7 +125,7 @@ it.each(['identity', 'ephemeral'] as const)('classifies a low-order legacy %s ke
   expect(await bob.account.decrypt(ALICE, chat.sid, chat, { protocol: 'legacy' })).toEqual(enc('Meet by the doors.'))
 })
 
-it('lets the lower-sorting legacy initiator reply when the peer adopted its outbound start', async () => {
+it.each(['before', 'after'] as const)('handles a queued legacy message arriving %s the first authenticated reply', async (delivery) => {
   // Model the peer replacing its pending session with the incoming exchange. The separate
   // interoperability harness verifies this behavior with an actual oldmemo manager.
   class ReplacePendingStore extends MemoryStore {
@@ -136,8 +136,9 @@ it('lets the lower-sorting legacy initiator reply when the peer adopted its outb
   }
   const leftStore = new ReplacePendingStore()
   const rightStore = new ReplacePendingStore()
-  const left = await endpoint(ALICE, leftStore)
-  const right = await endpoint(BOB, rightStore)
+  let time = Date.UTC(2026, 11, 18)
+  const left = await endpoint(ALICE, leftStore, () => time)
+  const right = await endpoint(BOB, rightStore, () => time)
   const protocol = 'legacy'
   const options = { protocol } as const
   const leftKey = (await left.account.publishableBundleAsync(protocol)).ik
@@ -149,10 +150,15 @@ it('lets the lower-sorting legacy initiator reply when the peer adopted its outb
   await connect(peer, ours, protocol)
   const aFirst = await send(ours, peer, 'I picked up the tickets.', protocol)
   const bFirst = await send(peer, ours, 'I am waiting outside.', protocol)
+  const queued = await send(peer, ours, 'I moved to the doors.', protocol)
+  const expires = await send(peer, ours, 'I am under the sign.', protocol)
   peerStorage.replacePending = true
   expect(await peer.account.decrypt(ours.jid, aFirst.sid, aFirst, options)).toEqual(enc('I picked up the tickets.'))
   peerStorage.replacePending = false
   expect(await ours.account.decrypt(peer.jid, bFirst.sid, bFirst, options)).toEqual(enc('I am waiting outside.'))
+  if (delivery === 'before') {
+    expect(await ours.account.decrypt(peer.jid, queued.sid, queued, options)).toEqual(enc('I moved to the doors.'))
+  }
   const firstReply = await send(ours, peer, 'I am walking over.', protocol)
   expect(await peer.account.decrypt(ours.jid, firstReply.sid, firstReply, options)).toEqual(enc('I am walking over.'))
   const ack = await send(peer, ours, 'I see you.', protocol)
@@ -161,6 +167,11 @@ it('lets the lower-sorting legacy initiator reply when the peer adopted its outb
   await expect(ours.account.decrypt(peer.jid, ack.sid, { ...ack, payload: corrupt }, options))
     .rejects.toMatchObject({ code: 'malformed' })
   expect(await ours.account.decrypt(peer.jid, ack.sid, ack, options)).toEqual(enc('I see you.'))
+  if (delivery === 'after') {
+    expect(await ours.account.decrypt(peer.jid, queued.sid, queued, options)).toEqual(enc('I moved to the doors.'))
+    time += CROSSED_START_WINDOW_MS + 1
+    await expect(ours.account.decrypt(peer.jid, expires.sid, expires, options)).rejects.toMatchObject({ code: 'malformed' })
+  }
   const normal = await send(ours, peer, 'See you at the doors.', protocol)
   expect(normal.keys[0].kex).toBe(false)
   expect(await peer.account.decrypt(ours.jid, normal.sid, normal, options)).toEqual(enc('See you at the doors.'))
@@ -184,6 +195,8 @@ it.each(['omemo2', 'legacy'] as const)('converges crossed %s initiations and kee
   const aNext = await send(alice, bob, 'See you there.', protocol)
   expect(await bob.account.decrypt(ALICE, aNext.sid, aNext, options)).toEqual(enc('See you there.'))
   const bNext = await send(bob, alice, 'See you soon.', protocol)
-  expect(bNext.keys[0].kex).toBe(false)
   expect(await alice.account.decrypt(BOB, bNext.sid, bNext, options)).toEqual(enc('See you soon.'))
+  const confirmed = await send(alice, bob, 'I am by the entrance.', protocol)
+  expect(confirmed.keys[0].kex).toBe(false)
+  expect(await bob.account.decrypt(ALICE, confirmed.sid, confirmed, options)).toEqual(enc('I am by the entrance.'))
 })

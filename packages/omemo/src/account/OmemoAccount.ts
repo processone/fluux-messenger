@@ -51,7 +51,7 @@ interface SessionMeta {
   provisional?: {
     meta: Omit<SessionMeta, 'provisional'>
     ratchet: number[]
-    preferPrimary?: boolean
+    drainUntil?: number
   }
 }
 
@@ -367,7 +367,10 @@ export class OmemoAccount {
           if (!stored) throw new Error(`no session for ${jid}/${rid}; call processBundle first`)
           const { meta, ratchet } = unpackSession(stored)
           // A legacy peer may have adopted our initiating session instead of keeping its own.
-          const outbound = meta.provisional && !meta.provisional.preferPrimary ? meta.provisional : undefined
+          if (meta.provisional?.drainUntil !== undefined && this.now() > meta.provisional.drainUntil) {
+            meta.provisional = undefined
+          }
+          const outbound = legacy && meta.provisional?.drainUntil === undefined ? meta.provisional : undefined
           const sending = outbound?.meta ?? meta
           // Authorize the identity bound to the exact session that will wrap the payload key.
           const wireIdentities = Uint8Array.from(sending.ad)
@@ -377,7 +380,8 @@ export class OmemoAccount {
           state.rng = this.rng
           // Legacy authenticates the sender first on each message; OMEMO 2 keeps initiator first.
           const ad = legacy ? concatBytes(this.wireIdentity(protocol), peerKey) : wireIdentities
-          const step = ratchetEncrypt(state, keyAndHmac, ad, protocol)
+          const rejected = legacy && sending.kexPending ? sending.rejectedEks?.at(-1) : undefined
+          const step = ratchetEncrypt(state, keyAndHmac, ad, protocol, rejected && Uint8Array.from(rejected))
           const authBytes = (legacy ? encodeLegacyAuth : encodeAuthMessage)(step.authMessage)
 
           let data: Uint8Array
@@ -482,6 +486,7 @@ export class OmemoAccount {
 
     let kex: OmemoKeyExchange | ReturnType<typeof decodeLegacyKeyExchange> | undefined
     let authMessage: { mac: Uint8Array; message: Uint8Array }
+    let crossedAck: Uint8Array | undefined
     try {
       if (msg.iv && (!legacy || (msg.iv.length !== 12 && msg.iv.length !== 16))) {
         throw new Error('unexpected IV for OMEMO protocol')
@@ -489,7 +494,8 @@ export class OmemoAccount {
       if (legacy && !msg.iv) throw new Error('missing legacy IV')
       kex = mine.kex ? (legacy ? decodeLegacyKeyExchange : decodeKeyExchange)(mine.data) : undefined
       authMessage = (legacy ? decodeLegacyAuth : decodeAuthMessage)(kex ? kex.message : mine.data)
-      decodeRatchetMessage(authMessage.message, protocol)
+      const header = decodeRatchetMessage(authMessage.message, protocol)
+      if ('crossedAck' in header && header.crossedAck instanceof Uint8Array) crossedAck = header.crossedAck
     } catch (e) {
       throw new OmemoError('malformed', e instanceof Error ? e.message : 'malformed OMEMO key data')
     }
@@ -501,6 +507,24 @@ export class OmemoAccount {
     const sessionKey = sessionPeer(senderJid, protocol)
     const stored = await this.store.loadSession(sessionKey, sid)
     const existing = stored ? unpackSession(stored) : undefined
+    const spare = legacy ? existing?.meta.provisional : undefined
+    const drain = spare?.drainUntil !== undefined && this.now() <= spare.drainUntil ? spare : undefined
+    const authenticateDrain = () => {
+      const state = deserializeRatchet(Uint8Array.from(drain!.ratchet))
+      state.rng = this.rng
+      const key = this.peerKeyFromAd(Uint8Array.from(drain!.meta.ad), protocol)
+      return { senderIdentityKey: key, ...this.authenticate(state, authMessage, msg, concatBytes(key, ownKey), key, protocol) }
+    }
+    const saveDrain = async (result: ReturnType<typeof authenticateDrain>) => {
+      if (!opts?.archive) {
+        const meta = { ...existing!.meta, provisional: { ...drain!, ratchet: [...serializeRatchet(result.state)] } }
+        await this.store.saveSession(sessionKey, sid, packSession(meta, existing!.ratchet))
+      }
+      return { content: result.content, senderIdentityKey: result.senderIdentityKey }
+    }
+    if (kex && drain?.meta.peerEk && bytesEqual(kex.ek, Uint8Array.from(drain.meta.peerEk))) {
+      return saveDrain(authenticateDrain())
+    }
     const continuesExisting =
       existing !== undefined &&
       (!kex || (existing.meta.peerEk !== undefined && bytesEqual(Uint8Array.from(existing.meta.peerEk), kex.ek)))
@@ -581,35 +605,47 @@ export class OmemoAccount {
     }
 
     let opened: ReturnType<OmemoAccount['authenticate']>
-    const provisional = legacy && continuesExisting ? meta.provisional : undefined
+    const outbound = continuesExisting && spare?.drainUntil === undefined ? spare : undefined
     try {
       opened = this.authenticate(state, authMessage, msg, legacy ? concatBytes(senderIdentityKey, ownKey) : ad, senderIdentityKey, protocol)
-      if (provisional && kex) {
-        // A continuing exchange lets two peers using the same arbitration answer on the primary.
-        meta.provisional = { ...provisional, preferPrimary: true }
-      } else if (provisional && state.dhRemote && opened.state.dhRemote &&
-        !bytesEqual(state.dhRemote, opened.state.dhRemote)) {
-        // A new authenticated DH turn on the primary depends on our reply. An older
-        // in-flight message from the same chain cannot confirm that the peer picked it.
+      const confirmsPrimary = state.dhRemote && opened.state.dhRemote && !bytesEqual(state.dhRemote, opened.state.dhRemote)
+      if (outbound && (acknowledges(crossedAck, outbound.meta) || confirmsPrimary)) {
         meta.provisional = undefined
       }
     } catch (primaryError) {
-      if (kex || !provisional) throw primaryError
-      const alternate = deserializeRatchet(Uint8Array.from(provisional.ratchet))
+      if (kex) throw primaryError
+      if (drain) {
+        let delayed: ReturnType<typeof authenticateDrain>
+        try {
+          delayed = authenticateDrain()
+        } catch {
+          throw primaryError
+        }
+        return saveDrain(delayed)
+      }
+      if (!outbound) throw primaryError
+      const alternate = deserializeRatchet(Uint8Array.from(outbound.ratchet))
       alternate.rng = this.rng
       try {
         opened = this.authenticate(alternate, authMessage, msg, concatBytes(senderIdentityKey, ownKey), senderIdentityKey, protocol)
-        meta = { ...provisional.meta }
+        const { provisional: _old, ...inbound } = meta
+        // The peer selected our outbound ratchet. Retain the authenticated inbound
+        // ratchet only to read in-flight messages: its prekey has already been consumed.
+        meta = { ...outbound.meta, provisional: {
+          meta: inbound,
+          ratchet: [...serializeRatchet(state)],
+          drainUntil: this.now() + CROSSED_START_WINDOW_MS,
+        } }
       } catch {
         throw primaryError
       }
     }
 
-    if (legacy && persist && newSession && existing?.meta.kexPending &&
+    if (legacy && persist && newSession && existing?.meta.kexPending && !acknowledges(crossedAck, existing.meta) &&
       sameIdentity(this.peerKeyFromAd(Uint8Array.from(existing.meta.ad), protocol), senderIdentityKey)) {
-      // In a crossing, retain just our unconfirmed outbound ratchet; the partner may have
-      // selected it. Never retain a different identity or a nested candidate.
-      const { provisional: _discarded, ...initiation } = existing.meta
+      // A queued exchange can authenticate without knowing our start. Keep one outward
+      // candidate until the peer proves its choice, never a different identity or a nested candidate.
+      const { provisional: _old, ...initiation } = existing.meta
       meta.provisional = { meta: initiation, ratchet: [...existing.ratchet] }
     }
 
@@ -622,6 +658,9 @@ export class OmemoAccount {
       }
     }
     if (persist) {
+      if (meta.provisional?.drainUntil !== undefined && this.now() > meta.provisional.drainUntil) {
+        meta.provisional = undefined
+      }
       // Receiving any message clears our kex-pending flag (peer now has our session).
       if (meta.kexPending) meta.confirmedAt = this.now()
       meta.kexPending = false
@@ -684,6 +723,11 @@ export class OmemoAccount {
 
     return { state: result.state, content }
   }
+}
+
+// A crossing receipt is read only after the ratchet MAC and payload have verified.
+function acknowledges(receipt: Uint8Array | undefined, sent: Omit<SessionMeta, 'provisional'>): boolean {
+  return Boolean(receipt && sent.ek && bytesEqual(receipt, Uint8Array.from(sent.ek)))
 }
 
 /** Lexicographic comparison of two byte strings: negative, zero or positive. */

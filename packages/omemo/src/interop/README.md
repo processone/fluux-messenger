@@ -19,9 +19,9 @@ the venv is kept under `venv/_run/` by default.
    ciphertext in an incoming key exchange must fail without consuming the intact message.
 3. Packaged library accounts cross their starts on both versions, retain one trust decision for the
    same fingerprint, and reject a message under the wrong protocol or a send to a replacement key.
-4. The library and `oldmemo` cross their starts in both identity sort orders. The library sends a
-   reply before receiving an acknowledgement, rejects an altered reply, and continues the confirmed
-   ratchet in both directions.
+4. The library and `oldmemo` cross their starts in both identity sort orders. The library reads
+   queued starts both before its first reply and after the reference reply, rejects an altered
+   reply, and continues the confirmed ratchet in both directions.
 
 `oldmemo` is AGPL-licensed and is invoked in a separate Python test process. No reference
 implementation code is included in `@fluux/omemo` or its npm distribution. The check covers

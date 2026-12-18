@@ -223,10 +223,15 @@ async def mixed_crossing(*, library_higher):
 
         first_library = await call('encrypt', deviceId=bob_id, text='I picked up the tickets.')
         first_reference = await reference_encrypt('I am by the station.', kex=True)
+        queued_early = await reference_encrypt('I am near the doors.', kex=True)
+        queued_late = await reference_encrypt('I am under the station sign.', kex=True)
         assert first_library['keys'][0]['kex']
         await reference_decrypt(first_library, 'I picked up the tickets.')
         assert await call('decrypt', message=first_reference) == {'text': 'I am by the station.'}
         print(f'Mixed crossing | library key sorts {"higher" if library_higher else "lower"} | both starts decrypt')
+
+        assert await call('decrypt', message=queued_early) == {'text': 'I am near the doors.'}
+        print('Mixed crossing | the queued start decrypts before the first reply without selecting a ratchet')
 
         # No reference acknowledgement has reached the library before it sends its first reply.
         first_reply = await call('encrypt', deviceId=bob_id, text='I am walking over.')
@@ -237,6 +242,8 @@ async def mixed_crossing(*, library_higher):
         corrupt[0] ^= 1
         assert await call('decrypt', message={**reply, 'payload': base64.b64encode(corrupt).decode()}) == {'error': 'malformed'}
         assert await call('decrypt', message=reply) == {'text': 'I will wait outside.'}
+        assert await call('decrypt', message=queued_late) == {'text': 'I am under the station sign.'}
+        print('Mixed crossing | another queued start decrypts after the peer’s reply')
         confirmed = await call('encrypt', deviceId=bob_id, text='See you at the entrance.')
         assert not confirmed['keys'][0]['kex']
         await reference_decrypt(confirmed, 'See you at the entrance.')

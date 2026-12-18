@@ -3,6 +3,9 @@ import { bytesField, varintField } from '../primitives/protobuf'
 
 const VERSION = 0x33
 const MAC_LENGTH = 8
+// Optional protobuf metadata appears only on a crossed start. Older v3 peers ignore it,
+// while the existing ratchet MAC authenticates the exact bytes for peers that read it.
+const CROSSED_ACK = 1048575
 
 export function prefixKey(key: Uint8Array): Uint8Array {
   return concatBytes(Uint8Array.of(0x05), key)
@@ -62,15 +65,19 @@ function bytes(fields: Map<number, unknown>, id: number): Uint8Array {
   return value
 }
 
-export function encodeLegacyMessage(m: { dhPub: Uint8Array; n: number; pn: number; ciphertext: Uint8Array }): Uint8Array {
-  return concatBytes(Uint8Array.of(VERSION), bytesField(1, prefixKey(m.dhPub)), varintField(2, m.n),
-    varintField(3, m.pn), bytesField(4, m.ciphertext))
+export function encodeLegacyMessage(m: { dhPub: Uint8Array; n: number; pn: number; ciphertext: Uint8Array; crossedAck?: Uint8Array }): Uint8Array {
+  const fields = [Uint8Array.of(VERSION), bytesField(1, prefixKey(m.dhPub)), varintField(2, m.n),
+    varintField(3, m.pn), bytesField(4, m.ciphertext)]
+  if (m.crossedAck) fields.push(bytesField(CROSSED_ACK, m.crossedAck))
+  return concatBytes(...fields)
 }
 
 export function decodeLegacyMessage(message: Uint8Array) {
   checkVersion(message)
   const f = readFields(message.subarray(1))
-  return { dhPub: stripKey(bytes(f, 1)), n: uint(f, 2), pn: uint(f, 3, 0), ciphertext: bytes(f, 4) }
+  const ack = f.get(CROSSED_ACK)
+  const crossedAck = ack instanceof Uint8Array && ack.length === 32 ? ack : undefined
+  return { dhPub: stripKey(bytes(f, 1)), n: uint(f, 2), pn: uint(f, 3, 0), ciphertext: bytes(f, 4), crossedAck }
 }
 
 export function encodeLegacyAuth({ message, mac }: { message: Uint8Array; mac: Uint8Array }): Uint8Array {
