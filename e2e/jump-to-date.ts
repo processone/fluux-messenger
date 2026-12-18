@@ -596,6 +596,23 @@ for (const kind of ['chat', 'room'] as const) {
   test(`${kind}: larger text preserves the reader and completed jumps focus messages`, async ({ page }) => {
     await setup(page, kind)
     await showFloating(page)
+    if (kind === 'room') {
+      // A settled scrollport can still have an old slot for the quote just above the reader.
+      await expect.poll(() => list(page).evaluate(el => {
+        const reply = el.querySelector('.message-row[data-message-id="demo-room-3"]')
+        const quote = reply?.querySelector('.reply-quote-card')
+        if (!quote?.getBoundingClientRect().height) return 'Reply quote is not laid out'
+        const row = quote.closest<HTMLElement>('[data-index]')
+        const next = row?.nextElementSibling
+        if (!row || !(next instanceof HTMLElement) || Number(next.dataset.index) !== Number(row.dataset.index) + 1) {
+          return 'Adjacent virtual rows are not mounted'
+        }
+        const slot = parseFloat(next.style.top) - parseFloat(row.style.top)
+        const height = row.getBoundingClientRect().height
+        return { slot, height, measured: Math.abs(slot - height) < 0.5 }
+      }), { message: 'Room reply demo-room-3 must occupy its measured quote height before the anchor baseline' })
+        .toMatchObject({ measured: true })
+    }
     const anchor = await list(page).evaluate(el => {
       const bounds = el.getBoundingClientRect()
       const row = [...el.querySelectorAll<HTMLElement>('[data-message-id]')].find(row => row.getBoundingClientRect().top >= bounds.top)
