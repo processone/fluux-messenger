@@ -125,7 +125,7 @@ it.each(['identity', 'ephemeral'] as const)('classifies a low-order legacy %s ke
   expect(await bob.account.decrypt(ALICE, chat.sid, chat, { protocol: 'legacy' })).toEqual(enc('Meet by the doors.'))
 })
 
-it.each(['before', 'after'] as const)('handles a queued legacy message arriving %s the first authenticated reply', async (delivery) => {
+it.each(['before', 'after', 'clock rollback'] as const)('handles queued legacy delivery around selection (%s)', async (delivery) => {
   // Model the peer replacing its pending session with the incoming exchange. The separate
   // interoperability harness verifies this behavior with an actual oldmemo manager.
   class ReplacePendingStore extends MemoryStore {
@@ -167,9 +167,9 @@ it.each(['before', 'after'] as const)('handles a queued legacy message arriving 
   await expect(ours.account.decrypt(peer.jid, ack.sid, { ...ack, payload: corrupt }, options))
     .rejects.toMatchObject({ code: 'malformed' })
   expect(await ours.account.decrypt(peer.jid, ack.sid, ack, options)).toEqual(enc('I see you.'))
-  if (delivery === 'after') {
+  if (delivery !== 'before') {
     expect(await ours.account.decrypt(peer.jid, queued.sid, queued, options)).toEqual(enc('I moved to the doors.'))
-    time += CROSSED_START_WINDOW_MS + 1
+    time += delivery === 'clock rollback' ? -1 : CROSSED_START_WINDOW_MS + 1
     await expect(ours.account.decrypt(peer.jid, expires.sid, expires, options)).rejects.toMatchObject({ code: 'malformed' })
   }
   const normal = await send(ours, peer, 'See you at the doors.', protocol)
@@ -192,6 +192,10 @@ it.each(['omemo2', 'legacy'] as const)('converges crossed %s initiations and kee
   expect(await bob.account.decrypt(ALICE, aFirst.sid, aFirst, options)).toEqual(enc('I picked up the tickets.'))
   expect(await alice.account.decrypt(BOB, bLate.sid, bLate, options)).toEqual(enc('The table is near the window.'))
   expect(await bob.account.decrypt(ALICE, aLate.sid, aLate, options)).toEqual(enc('I have both tickets.'))
+  if (protocol === 'legacy') {
+    await expect(alice.account.decrypt(BOB, bLate.sid, bLate, options)).rejects.toMatchObject({ code: 'duplicate' })
+    await expect(bob.account.decrypt(ALICE, aLate.sid, aLate, options)).rejects.toMatchObject({ code: 'duplicate' })
+  }
   const aNext = await send(alice, bob, 'See you there.', protocol)
   expect(await bob.account.decrypt(ALICE, aNext.sid, aNext, options)).toEqual(enc('See you there.'))
   const bNext = await send(bob, alice, 'See you soon.', protocol)
