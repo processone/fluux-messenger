@@ -127,6 +127,15 @@ export function dropOuterForwardedCopy(stanza: Element): void {
   })
 }
 
+const LEGACY_OMEMO_NAMESPACE = 'eu.siacs.conversations.axolotl'
+
+/** Legacy OMEMO authenticates text, not extensions capable of changing existing messages. */
+export function dropUnauthenticatedLegacyExtensions(stanza: Element): void {
+  if (!stanza.getChild('encrypted', LEGACY_OMEMO_NAMESPACE)) return
+  stanza.children = stanza.children.filter((child) => typeof child === 'string' ||
+    !ALLOWED_PAYLOAD_CHILDREN.has(`${child.getName()}\0${child.getNS()}`))
+}
+
 function isAllowedPayloadChild(child: Element): boolean {
   if (child.name === 'body') return true
   const xmlns = child.attrs?.xmlns as string | undefined
@@ -256,6 +265,8 @@ export async function decryptStanzaInPlace(
       }),
     }
   }
+
+  dropUnauthenticatedLegacyExtensions(stanza)
 
   let claim: ReturnType<E2EEManager['claimInbound']> = null
   const encryptedChildren: Element[] = []
@@ -620,7 +631,7 @@ function stashPayload(stanza: Element, payloadXml: string): void {
  * EME `name` attribute, then the raw namespace, when not listed here.
  */
 const EME_PROTOCOL_NAMES: Record<string, string> = {
-  'eu.siacs.conversations.axolotl': 'OMEMO',
+  [LEGACY_OMEMO_NAMESPACE]: 'OMEMO',
   'urn:xmpp:omemo:2': 'OMEMO 2',
   'urn:xmpp:openpgp:0': 'OpenPGP',
   'jabber:x:encrypted': 'Legacy OpenPGP',
@@ -630,7 +641,7 @@ const EME_PROTOCOL_NAMES: Record<string, string> = {
 const KNOWN_ENCRYPTION_NAMESPACES = new Set(Object.keys(EME_PROTOCOL_NAMES))
 
 const EME_NAMESPACE_PLUGIN_IDS: Record<string, string> = {
-  'eu.siacs.conversations.axolotl': 'omemo:2',
+  [LEGACY_OMEMO_NAMESPACE]: 'omemo:2',
   'urn:xmpp:openpgp:0': 'openpgp',
   'urn:xmpp:omemo:2': 'omemo:2',
 }
@@ -725,7 +736,7 @@ function findEncryptionTarget(
  * `<header>` + optional `<payload>` shape. Both the legacy siacs namespace and
  * OMEMO 2 use it; OpenPGP (`<openpgp>` wrapping base64 directly) does not.
  */
-const OMEMO_NAMESPACES = new Set(['eu.siacs.conversations.axolotl', 'urn:xmpp:omemo:2'])
+const OMEMO_NAMESPACES = new Set([LEGACY_OMEMO_NAMESPACE, 'urn:xmpp:omemo:2'])
 
 /** Does `el` have a direct child element named `name`, whatever its namespace? */
 function hasChildElement(el: Element, name: string): boolean {

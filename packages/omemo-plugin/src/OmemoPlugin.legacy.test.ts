@@ -6,7 +6,7 @@ import { xml } from '@xmpp/client'
 import { OmemoPlugin } from './OmemoPlugin'
 import { parseEncrypted } from './encryptedElement'
 import { buildLegacyEncrypted, parseLegacyBundle, parseLegacyEncrypted } from './legacyWire'
-import { NS_LEGACY_DEVICELIST, NS_LEGACY_OMEMO, NS_OMEMO, bundlesNode } from './namespaces'
+import { NS_LEGACY_DEVICELIST, NS_LEGACY_OMEMO, NS_OMEMO, bundlesNode, devicesNode } from './namespaces'
 import { bundleFromXml, fetchDeviceList, legacyBundleNode, publishDeviceList } from './pep'
 import { dataToElement, elementToData } from './stanzaData'
 import { PluginStorageOmemoStore } from './store'
@@ -70,6 +70,54 @@ describe('legacy OMEMO one-to-one messaging', () => {
     expect(await restarted.ensureIdentity()).toEqual(alice.identity)
   })
 
+  it('appends to an existing legacy list without imposing creation options', async () => {
+    const alice = await ready(aliceJid)
+    const { ctx } = createMockPluginContext(aliceJid, alice.network)
+    const publish = ctx.xmpp.publishPEP.bind(ctx.xmpp)
+    ctx.xmpp.publishPEP = async (node, item, options) => {
+      if (node === NS_LEGACY_DEVICELIST && options) throw new Error('conflicting node configuration')
+      await publish(node, item, options)
+    }
+    const sibling = new OmemoPlugin()
+    await sibling.init(ctx)
+    const identity = await sibling.ensureIdentity()
+    expect(await fetchDeviceList(ctx.xmpp, aliceJid, 'legacy')).toEqual([alice.id, Number(identity.devices?.[0]?.deviceId)])
+  })
+
+  it('keeps the bundle for a version whose list withdrawal fails', async () => {
+    const alice = await ready(aliceJid)
+    const { xmpp } = alice.ctx
+    const publish = xmpp.publishPEP.bind(xmpp)
+    xmpp.publishPEP = async (node, item, options) => {
+      if (node === NS_LEGACY_DEVICELIST) throw new Error('legacy list write forbidden')
+      await publish(node, item, options)
+    }
+    await expect(alice.plugin.withdrawIdentity()).rejects.toMatchObject({ code: 'omemo-withdraw-list' })
+    expect(await fetchDeviceList(xmpp, aliceJid, 'legacy')).toEqual([alice.id])
+    expect((await xmpp.queryPEP(aliceJid, legacyBundleNode(alice.id))).map(({ id }) => id)).toEqual(['current'])
+    expect(await xmpp.queryPEP(aliceJid, bundlesNode())).toEqual([])
+    expect((await xmpp.queryPEP(aliceJid, devicesNode()))[0].payload.children).toEqual([])
+  })
+
+  it('sends protected OMEMO 2 content when only an own legacy sibling cannot read it', async () => {
+    const alice = await ready(aliceJid)
+    await ready(aliceJid, alice.network)
+    const bob = await ready(bobJid, alice.network)
+    await list(alice, 'omemo2', [alice.id])
+    const correction = xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: 'm1' })
+    const message = 'I left the tickets at the front desk.'
+    const plaintext = new TextEncoder().encode(serializePayloadEnvelope([xml('body', {}, message), correction]))
+    const sent = await alice.plugin.encrypt(await alice.plugin.openConversation(direct(bobJid)), plaintext)
+    expect(sent.stanzaElement.attrs.xmlns).toBe(NS_OMEMO)
+    expect(sent.additionalStanzaElements).toBeUndefined()
+    const received = await bob.plugin.decrypt(await bob.plugin.openConversation(direct(aliceJid)), requireClaim(bob.plugin, sent.stanzaElement))
+    expect(body(received.plaintext)).toBe(message)
+    expect(parsePayloadEnvelope(new TextDecoder().decode(received.plaintext))?.[1]?.toString()).toBe(correction.toString())
+    await list(bob, 'omemo2', [])
+    await expect(alice.plugin.encrypt(await alice.plugin.openConversation(direct(bobJid)), plaintext))
+      .rejects.toMatchObject({ code: 'omemo-legacy-text-only' })
+  })
+
   it('delivers once to each selected version, including a legacy sibling carbon and consumed archive replay', async () => {
     const alice = await ready(aliceJid)
     const sibling = await ready(aliceJid, alice.network)
@@ -106,14 +154,55 @@ describe('legacy OMEMO one-to-one messaging', () => {
   it('authenticates a legacy key transport without manufacturing a message', async () => {
     const alice = await ready(aliceJid)
     const bob = await ready(bobJid, alice.network)
+    const sibling = await ready(aliceJid, alice.network)
     const reference = await OmemoAccount.create(new PluginStorageOmemoStore(bob.ctx.storage), rng)
     const [item] = await alice.ctx.xmpp.queryPEP(aliceJid, legacyBundleNode(alice.id))
     await reference.processBundle(aliceJid, alice.id, parseLegacyBundle(dataToElement(item.payload)), { protocol: 'legacy' })
     const transport = await reference.encrypt([{ jid: aliceJid, deviceIds: [alice.id] }], new Uint8Array(), { protocol: 'legacy' })
     const payload = requireClaim(alice.plugin, elementToData(buildLegacyEncrypted(transport)))
     const result = await alice.plugin.decrypt(await alice.plugin.openConversation(direct(bobJid)), payload)
+    const archived = await sibling.plugin.decryptArchive(await sibling.plugin.openConversation(direct(bobJid)), payload)
+    expect(archived.status).toBe('control-message')
+    expect(archived.plaintext).toBeUndefined()
     expect(result).toMatchObject({ status: 'control-message', senderDevice: { jid: bobJid, deviceId: String(bob.id) } })
     expect(result.plaintext).toBeUndefined()
+  })
+
+  it('holds a replacement modern key after first authenticating the same device on legacy', async () => {
+    const alice = await ready(aliceJid)
+    const bob = await ready(bobJid, alice.network)
+    await bob.ctx.xmpp.retractPEP(bundlesNode(), String(bob.id))
+    const [listed] = await alice.plugin.listPeerIdentities(bobJid)
+    expect(listed).toMatchObject({ deviceId: bob.id, version: 'omemo2', fingerprint: '' })
+
+    const reference = await OmemoAccount.create(new PluginStorageOmemoStore(bob.ctx.storage), rng)
+    const [aliceBundle] = await alice.ctx.xmpp.queryPEP(aliceJid, legacyBundleNode(alice.id))
+    await reference.processBundle(aliceJid, alice.id, parseLegacyBundle(dataToElement(aliceBundle.payload)), { protocol: 'legacy' })
+    const message = 'I left your book at the front desk.'
+    const inbound = await reference.encrypt([{ jid: aliceJid, deviceIds: [alice.id] }], new TextEncoder().encode(message), { protocol: 'legacy' })
+    const claim = requireClaim(alice.plugin, elementToData(buildLegacyEncrypted(inbound)))
+    const result = await alice.plugin.decrypt(await alice.plugin.openConversation(direct(bobJid)), claim)
+    expect(body(result.plaintext)).toBe(message)
+    const [original] = await alice.plugin.listPeerIdentities(bobJid)
+    expect(original).toMatchObject({ fingerprint: bob.identity.fingerprint, version: 'omemo2' })
+    await alice.plugin.setIdentityTrust(bobJid, original.id, 'untrusted')
+
+    const replacement = await ready(bobJid, alice.network)
+    const bundles = await bob.ctx.xmpp.queryPEP(bobJid, bundlesNode())
+    const bundle = bundles.find((item) => item.id === String(replacement.id))!
+    await bob.ctx.xmpp.publishPEP(bundlesNode(), { ...bundle, id: String(bob.id) })
+    await list(bob, 'omemo2', [bob.id])
+    await list(bob, 'legacy', [bob.id])
+    const [held] = await alice.plugin.listPeerIdentities(bobJid)
+    expect(held).toMatchObject({ fingerprint: replacement.identity.fingerprint, notUsedReason: 'awaiting-decision' })
+    await expect(send(alice, bobJid, 'I can pick it up tomorrow.')).rejects.toMatchObject({ code: 'omemo-no-trusted-devices' })
+    await alice.plugin.setIdentityTrust(bobJid, held.id, 'tofu')
+    expect(parseEncrypted(dataToElement((await send(alice, bobJid, 'I can pick it up tomorrow.')).stanzaElement))
+      .keys.map(({ rid }) => rid)).toEqual([bob.id])
+
+    await list(bob, 'omemo2', [])
+    const [returned] = await alice.plugin.listPeerIdentities(bobJid)
+    expect(returned).toMatchObject({ fingerprint: bob.identity.fingerprint, version: 'legacy', trust: 'untrusted' })
   })
 
   it('retains a refusal when a key moves lists and marks it Inactive only after its last departure', async () => {

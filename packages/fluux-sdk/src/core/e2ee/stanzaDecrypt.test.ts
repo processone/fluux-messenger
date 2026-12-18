@@ -1002,6 +1002,29 @@ describe('recordUnclaimedEME — payload-less OMEMO (empty message)', () => {
 // decryptStanzaInPlace: unsupported protocol with a registered plugin
 // ---------------------------------------------------------------------------
 
+it.each(['live', 'archive'] as const)('keeps only the authenticated legacy body on %s delivery (FLM-1201 part 5)', async (source) => {
+  const namespace = 'eu.siacs.conversations.axolotl'
+  const plugin = new class extends FakeE2EEPlugin {
+    override tryClaimInbound(child: XMLElementData): EncryptedPayload | null {
+      if (child.name !== 'encrypted' || child.attrs?.xmlns !== namespace) return null
+      return { protocolId: TEST_PROTOCOL_ID, stanzaElement: child }
+    }
+  }(undefined)
+  const manager = await makeManager(plugin)
+  const stanza = xml('message', { from: 'peer@example.com/laptop', type: 'chat', id: 'm2' },
+    xml('body', {}, 'OMEMO fallback'),
+    xml('encrypted', { xmlns: namespace }),
+    xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: 'm1' }),
+    xml('delay', { xmlns: 'urn:xmpp:delay', stamp: '2026-12-01T10:00:00Z' }),
+  ) as Element
+
+  await decryptStanzaInPlace(stanza, manager, 'peer@example.com', source)
+
+  expect(stanza.getChild('replace', 'urn:xmpp:message-correct:0')).toBeUndefined()
+  expect(stanza.getChild('delay', 'urn:xmpp:delay')?.attrs.stamp).toBe('2026-12-01T10:00:00Z')
+  expect(stanza.getChildText('body')).toBe('decrypted body')
+})
+
 describe('decryptStanzaInPlace unsupported encryption', () => {
   function omemoStanza(): Element {
     return xml(

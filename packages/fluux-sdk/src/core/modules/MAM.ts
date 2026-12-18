@@ -111,6 +111,7 @@ import { getDomain } from '../jid'
 import { logInfo, logError as logErr } from '../logger'
 import {
   decryptStanzaInPlace,
+  dropUnauthenticatedLegacyExtensions,
   deriveConversationContext,
   readStashedAuthoredAt,
   readStashedEncryptedPayload,
@@ -3344,6 +3345,7 @@ export class MAM extends BaseModule {
     archiveTimestamp?: Date,
     archiveId?: string,
   ): Promise<boolean> {
+    dropUnauthenticatedLegacyExtensions(messageEl)
     const session = this.captureQuery()
     const scope = captureStorageScope()
     const chat = messageEl.attrs.type !== 'groupchat' ? this.deps.stores?.chat : undefined

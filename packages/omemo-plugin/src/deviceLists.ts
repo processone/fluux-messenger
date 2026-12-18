@@ -277,5 +277,6 @@ export async function addOwnDevice(
     attrs: { id: String(deviceId) },
     children: [],
   }
-  await pep.publish(node, { id: current?.id ?? 'current', payload: { ...root, children: [...root.children, device] } }, options)
+  await pep.publish(node, { id: current?.id ?? 'current', payload: { ...root, children: [...root.children, device] } },
+    protocol === 'legacy' && current ? undefined : options)
 }

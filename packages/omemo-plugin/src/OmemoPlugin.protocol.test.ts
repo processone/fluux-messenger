@@ -169,7 +169,7 @@ describe('failure classification', () => {
     ).rejects.toMatchObject({ kind: 'permanent', code: 'malformed-data' })
   })
 
-  it('reports a message whose session was lost as a broken session', async () => {
+  it('reports the failed wire version after session loss so repair cannot switch versions (FLM-1201 part 5)', async () => {
     const alice = await ready('alice@x')
     const bob = await ready('bob@x', alice.c.net)
     const handle = await bob.p.openConversation({ kind: 'direct', peer: 'alice@x' })
@@ -180,7 +180,7 @@ describe('failure classification', () => {
     const followUp = await send(alice, 'bob@x', 'after loss')
     for (const key of await bob.c.ctx.storage.list(`session/alice@x/${alice.deviceId}/`)) await bob.c.ctx.storage.delete(key)
     const res = await bob.p.decrypt(handle, claim(bob.p, followUp), {})
-    expect(res.status).toBe('broken-session')
+    expect(res).toMatchObject({ status: 'broken-session', senderDevice: { jid: 'alice@x', deviceId: String(alice.deviceId), version: 'omemo2' } })
   })
 
   it('treats a forged message as unreadable input, never as a reason to repair the session', async () => {

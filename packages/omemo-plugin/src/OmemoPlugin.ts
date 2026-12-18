@@ -144,26 +144,27 @@ export class OmemoPlugin implements E2EEPlugin {
       const identity = await new PluginStorageOmemoStore(this.ctx.storage).loadIdentity()
       if (!identity) return
       const { xmpp, account } = this.ctx
-      const results = await Promise.allSettled(VERSIONS.flatMap((version) => [
-        removeOwnDevices({
-          query: (jid, node, max) => xmpp.queryPEP(jid, node, max, { strict: true }),
-          publish: (node, item, options) => {
-            beforePublish?.()
-            return xmpp.publishPEP(node, item, options)
-          },
-        }, account.jid, version, [identity.deviceId]).catch((error) => {
+      const results = await Promise.allSettled(VERSIONS.map(async (version) => {
+        try {
+          await removeOwnDevices({
+            query: (jid, node, max) => xmpp.queryPEP(jid, node, max, { strict: true }),
+            publish: (node, item, options) => {
+              beforePublish?.()
+              return xmpp.publishPEP(node, item, options)
+            },
+          }, account.jid, version, [identity.deviceId])
+        } catch (error) {
           throw new E2EEPluginError('transient', 'omemo-withdraw-list', `Could not withdraw the ${version} device ID`, error)
-        }),
-        Promise.resolve().then(() => {
+        }
+        try {
           beforePublish?.()
-          return version === 'omemo2'
-            ? xmpp.retractPEP(bundlesNode(), String(identity.deviceId))
-            : xmpp.retractPEP(legacyBundleNode(identity.deviceId), 'current')
-        }).catch((error) => {
+          if (version === 'omemo2') await xmpp.retractPEP(bundlesNode(), String(identity.deviceId))
+          else await xmpp.retractPEP(legacyBundleNode(identity.deviceId), 'current')
+        } catch (error) {
           if (isNodeAbsent(error)) return
           throw new E2EEPluginError('transient', 'omemo-withdraw-bundle', `Could not withdraw the ${version} bundle`, error)
-        }),
-      ]))
+        }
+      }))
       const failed = results.filter((result) => result.status === 'rejected')
       if (failed.length === 1) throw failed[0].reason
       if (failed.length > 1) throw new E2EEPluginError('transient', 'omemo-withdraw-incomplete',
@@ -555,7 +556,7 @@ export class OmemoPlugin implements E2EEPlugin {
     const lists = new Map([[peer, current]])
     if (peer !== own) lists.set(own, await this.refresh(own))
     const children = parsePayloadEnvelope(new TextDecoder().decode(plaintext)) ?? []
-    const outbound: Array<{ version: OmemoProtocol; message: OmemoMessage }> = []
+    const routes: Array<{ version: OmemoProtocol; recipients: Array<{ jid: string; deviceIds: number[] }>; text: string }> = []
     for (const version of VERSIONS) {
       const recipients = []
       for (const [jid, list] of lists) {
@@ -567,6 +568,7 @@ export class OmemoPlugin implements E2EEPlugin {
       if (version === 'legacy') {
         const body = children[0]
         if (children.length !== 1 || body.name !== 'body' || body.children.some((part) => typeof part !== 'string')) {
+          if (!recipients.some(({ jid }) => jid === peer)) continue
           throw new E2EEPluginError('permanent', 'omemo-legacy-text-only', 'Legacy OMEMO supports message text only')
         }
         const ids = recipients.flatMap(({ deviceIds }) => deviceIds)
@@ -577,6 +579,11 @@ export class OmemoPlugin implements E2EEPlugin {
       } else {
         text = buildEnvelope(children, { to: peer, from: own, timeIso: new Date().toISOString() }, this.rng).toString()
       }
+      routes.push({ version, recipients, text })
+    }
+    if (!routes.some(({ recipients }) => recipients.some(({ jid }) => jid === peer))) throw this.noRecipients(current.state)
+    const outbound: Array<{ version: OmemoProtocol; message: OmemoMessage }> = []
+    for (const { version, recipients, text } of routes) {
       const message = await acc.encrypt(recipients, new TextEncoder().encode(text), {
         protocol: version, authorize: this.authorizeSend(lists),
       })
@@ -680,7 +687,7 @@ export class OmemoPlugin implements E2EEPlugin {
   private brokenResult(jid: string, deviceId: number | string = '0', version: OmemoProtocol = 'omemo2'): DecryptResult {
     return {
       status: 'broken-session',
-      senderDevice: { jid, deviceId: String(deviceId), ...(version === 'legacy' && { version }) },
+      senderDevice: { jid, deviceId: String(deviceId), version },
       securityContext: {
         protocolId: this.descriptor.id,
         trust: 'untrusted',
@@ -696,10 +703,10 @@ export class OmemoPlugin implements E2EEPlugin {
       : await this.trust.update(senderJid, (record) => {
         const previous = record.devices[sid]?.fingerprint
         const preferred = record.devices[sid]?.version
-        observeKey(record, sid, fp, preferred && preferred !== version ? 'archive' : source)
+        observeKey(record, sid, fp, previous && preferred && preferred !== version ? 'archive' : source)
         if (!preferred && source === 'live') record.devices[sid].version = version
         const watch = this.watched.get(senderJid)
-        if (watch && source === 'live' && previous && previous !== record.devices[sid]?.fingerprint) ++watch.revision
+        if (watch && source === 'live' && previous !== record.devices[sid]?.fingerprint) ++watch.revision
       })
     return { protocolId: this.descriptor.id, trust: toSecurityTrust(surface(state.keys[fp])) }
   }
@@ -785,6 +792,13 @@ export class OmemoPlugin implements E2EEPlugin {
       }))
     } catch (err) {
       if (!(err instanceof OmemoError)) throw err
+      if (version === 'legacy' && !msg.payload && (err.code === 'not-addressed' || err.code === 'session-broken')) {
+        return {
+          status: 'control-message',
+          senderDevice: { jid: senderJid, deviceId: String(msg.sid) },
+          securityContext: { protocolId: this.descriptor.id, trust: 'untrusted' },
+        }
+      }
       if (err.code === 'session-broken') return this.brokenResult(senderJid, msg.sid, version)
       if (err.code === 'duplicate') {
         // Already consumed (redelivery, replay): nothing to show, and nothing to repair.
