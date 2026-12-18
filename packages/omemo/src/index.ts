@@ -14,4 +14,5 @@ export type {
 export { OmemoError } from './errors'
 export type { OmemoErrorCode } from './errors'
 export { MemoryStore } from './store/MemoryStore'
-export { fingerprint } from './identity/identity'
+export type { OmemoProtocol } from './protocol'
+export { fingerprint, sameIdentity } from './identity/identity'

@@ -5,21 +5,25 @@ import { concatBytes, bytesEqual } from '../primitives/bytes'
 import type { Rng } from '../primitives/bytes'
 import { encodeOmemoMessage, decodeOmemoMessage } from '../omemo2/wire'
 import { OmemoError } from '../errors'
+import { encodeLegacyMessage, decodeLegacyMessage } from '../legacy/wire'
+import type { OmemoProtocol } from '../protocol'
 
-// OMEMO 2 Double Ratchet message cipher (XEP-0384 §4.3). The exact KDF labels, chain
-// constants, MAC-over-AD construction, and AES-256-CBC cipher below are an interop
-// contract with Conversations / python-omemo and MUST NOT be changed casually.
 const ROOT_INFO = new TextEncoder().encode('OMEMO Root Chain')
 const MSG_INFO = new TextEncoder().encode('OMEMO Message Key Material')
+const LEGACY_ROOT_INFO = new TextEncoder().encode('WhisperRatchet')
+const LEGACY_MSG_INFO = new TextEncoder().encode('WhisperMessageKeys')
+const LEGACY_MAC_LENGTH = 8
+const OMEMO2_MAC_LENGTH = 16
 const ZERO32 = new Uint8Array(32)
 const MAX_SKIP = 1000
-const MAX_STORED_SKIPPED_KEYS = 1000
+export const MAX_STORED_SKIPPED_KEYS = 1000
 export const MAX_RETIRED_CHAINS = 1000
 
 interface Header {
   dhPub: Uint8Array
   pn: number
   n: number
+  crossedAck?: Uint8Array
 }
 
 export interface RatchetState {
@@ -44,9 +48,8 @@ export interface RatchetState {
   skipped: Map<string, Uint8Array> // `${dhPubHex}:${n}` -> messageKey
 }
 
-// KDF_RK: HKDF(dh_out, salt=rootKey, info="OMEMO Root Chain", 64) -> rk' | ck
-function kdfRoot(rootKey: Uint8Array, dhOut: Uint8Array): { rootKey: Uint8Array; chainKey: Uint8Array } {
-  const okm = hkdf(dhOut, rootKey, ROOT_INFO, 64)
+function kdfRoot(rootKey: Uint8Array, dhOut: Uint8Array, protocol?: OmemoProtocol): { rootKey: Uint8Array; chainKey: Uint8Array } {
+  const okm = hkdf(dhOut, rootKey, protocol === 'legacy' ? LEGACY_ROOT_INFO : ROOT_INFO, 64)
   return { rootKey: okm.slice(0, 32), chainKey: okm.slice(32, 64) }
 }
 
@@ -58,10 +61,8 @@ function kdfChain(chainKey: Uint8Array): { chainKey: Uint8Array; messageKey: Uin
   return { chainKey: nextChain, messageKey }
 }
 
-// Message keys: HKDF(mk, salt=32 zero bytes, info="OMEMO Message Key Material", 80)
-// -> enc(32) | auth(32) | iv(16).
-function deriveMsgKeys(mk: Uint8Array): { enc: Uint8Array; auth: Uint8Array; iv: Uint8Array } {
-  const okm = hkdf(mk, ZERO32, MSG_INFO, 80)
+function deriveMsgKeys(mk: Uint8Array, protocol?: OmemoProtocol): { enc: Uint8Array; auth: Uint8Array; iv: Uint8Array } {
+  const okm = hkdf(mk, ZERO32, protocol === 'legacy' ? LEGACY_MSG_INFO : MSG_INFO, 80)
   return { enc: okm.slice(0, 32), auth: okm.slice(32, 64), iv: okm.slice(64, 80) }
 }
 
@@ -78,11 +79,13 @@ function sealMessage(
   ad: Uint8Array,
   header: Header,
   plaintext: Uint8Array,
+  protocol?: OmemoProtocol,
 ): { mac: Uint8Array; message: Uint8Array } {
-  const { enc, auth, iv } = deriveMsgKeys(mk)
+  const { enc, auth, iv } = deriveMsgKeys(mk, protocol)
   const ciphertext = cbc(enc, iv).encrypt(plaintext)
-  const message = encodeOmemoMessage({ n: header.n, pn: header.pn, dhPub: header.dhPub, ciphertext })
-  const mac = hmacSha256(auth, concatBytes(ad, message)).slice(0, 16)
+  const encode = protocol === 'legacy' ? encodeLegacyMessage : encodeOmemoMessage
+  const message = encode({ ...header, ciphertext })
+  const mac = hmacSha256(auth, concatBytes(ad, message)).slice(0, protocol === 'legacy' ? LEGACY_MAC_LENGTH : OMEMO2_MAC_LENGTH)
   return { mac, message }
 }
 
@@ -90,20 +93,25 @@ function openMessage(
   mk: Uint8Array,
   ad: Uint8Array,
   authMessage: { mac: Uint8Array; message: Uint8Array },
+  protocol?: OmemoProtocol,
 ): Uint8Array {
-  const { enc, auth, iv } = deriveMsgKeys(mk)
+  const { enc, auth, iv } = deriveMsgKeys(mk, protocol)
   // Verify-before-decrypt: recompute the MAC over ad || message and compare
   // constant-time. Throw BEFORE touching AES-decrypt on mismatch.
-  if (!bytesEqual(hmacSha256(auth, concatBytes(ad, authMessage.message)).slice(0, 16), authMessage.mac)) {
+  if (!bytesEqual(hmacSha256(auth, concatBytes(ad, authMessage.message)).slice(0, protocol === 'legacy' ? LEGACY_MAC_LENGTH : OMEMO2_MAC_LENGTH), authMessage.mac)) {
     throw new OmemoError('malformed', 'ratchet message authentication failed')
   }
-  const parsed = decodeOmemoMessage(authMessage.message)
+  const parsed = decodeRatchetMessage(authMessage.message, protocol)
   return cbc(enc, iv).decrypt(parsed.ciphertext!)
 }
 
-export function initRatchetInitiator(sharedSecret: Uint8Array, remoteSpkPub: Uint8Array, rng: Rng): RatchetState {
+export function decodeRatchetMessage(message: Uint8Array, protocol?: OmemoProtocol) {
+  return protocol === 'legacy' ? decodeLegacyMessage(message) : decodeOmemoMessage(message)
+}
+
+export function initRatchetInitiator(sharedSecret: Uint8Array, remoteSpkPub: Uint8Array, rng: Rng, protocol?: OmemoProtocol): RatchetState {
   const dh = generateX25519(rng)
-  const first = kdfRoot(sharedSecret, x25519.scalarMult(dh.priv, remoteSpkPub))
+  const first = kdfRoot(sharedSecret, x25519.scalarMult(dh.priv, remoteSpkPub), protocol)
   return {
     rng,
     dhSelfPriv: dh.priv,
@@ -141,22 +149,25 @@ export function ratchetEncrypt(
   state: RatchetState,
   plaintext: Uint8Array,
   ad: Uint8Array,
+  protocol?: OmemoProtocol,
+  crossedAck?: Uint8Array,
 ): { state: RatchetState; authMessage: { mac: Uint8Array; message: Uint8Array } } {
   const s = { ...state, skipped: new Map(state.skipped) }
   if (!s.sendChain) throw new Error('ratchet: no send chain established')
   const step = kdfChain(s.sendChain)
   s.sendChain = step.chainKey
-  const header: Header = { dhPub: s.dhSelfPub, pn: s.pn, n: s.ns }
+  const header: Header = { dhPub: s.dhSelfPub, pn: s.pn, n: s.ns, crossedAck }
   s.ns += 1
-  return { state: s, authMessage: sealMessage(step.messageKey, ad, header, plaintext) }
+  return { state: s, authMessage: sealMessage(step.messageKey, ad, header, plaintext, protocol) }
 }
 
 export function ratchetDecrypt(
   state: RatchetState,
   authMessage: { mac: Uint8Array; message: Uint8Array },
   ad: Uint8Array,
+  protocol?: OmemoProtocol,
 ): { state: RatchetState; plaintext: Uint8Array } {
-  const header = decodeOmemoMessage(authMessage.message)
+  const header = decodeRatchetMessage(authMessage.message, protocol)
   let s: RatchetState = { ...state, skipped: new Map(state.skipped), retiredChains: new Map(state.retiredChains) }
 
   // A previously-skipped (out-of-order) message: consume its stored key exactly once.
@@ -164,7 +175,7 @@ export function ratchetDecrypt(
   const skippedKey = s.skipped.get(skipId)
   if (skippedKey) {
     s.skipped.delete(skipId)
-    return { state: s, plaintext: openMessage(skippedKey, ad, authMessage) }
+    return { state: s, plaintext: openMessage(skippedKey, ad, authMessage, protocol) }
   }
 
   // Same sending chain, index already consumed and not held as a skipped key: a replay.
@@ -183,20 +194,28 @@ export function ratchetDecrypt(
   const isNewRemote = !s.dhRemote || !bytesEqual(s.dhRemote, header.dhPub)
   if (isNewRemote) {
     s = skipMessageKeys(s, header.pn)
+    // Signal v3 can report the last index rather than the old chain length. Keep one
+    // extra candidate, authenticated on delivery, without widening the normal skip window.
+    if (protocol === 'legacy' && s.nr === header.pn) s = skipMessageKeys(s, header.pn + 1)
     if (s.dhRemote) {
       s.retiredChains.set(chainId(s.dhRemote), s.nr)
       if (s.retiredChains.size > MAX_RETIRED_CHAINS) {
-        s.retiredChains.delete(s.retiredChains.keys().next().value!)
+        const [chain, until] = s.retiredChains.entries().next().value!
+        s.retiredChains.delete(chain)
+        // The last index is either consumed or speculative; normal skipped keys
+        // precede it and must remain available after the chain marker is gone.
+        if (protocol === 'legacy') s.skipped.delete(`${chain}:${until - 1}`)
       }
     }
-    s = dhRatchet(s, header.dhPub)
+    s = dhRatchet(s, header.dhPub, protocol)
   }
   s = skipMessageKeys(s, header.n)
+  trimSkipped(s.skipped, protocol === 'legacy' ? s.retiredChains : undefined)
 
   const step = kdfChain(s.recvChain!)
   s.recvChain = step.chainKey
   s.nr += 1
-  return { state: s, plaintext: openMessage(step.messageKey, ad, authMessage) }
+  return { state: s, plaintext: openMessage(step.messageKey, ad, authMessage, protocol) }
 }
 
 function skipMessageKeys(state: RatchetState, until: number): RatchetState {
@@ -207,25 +226,24 @@ function skipMessageKeys(state: RatchetState, until: number): RatchetState {
     const step = kdfChain(s.recvChain!)
     s.recvChain = step.chainKey
     s.skipped.set(hexKey(s.dhRemote!, s.nr), step.messageKey)
-    trimSkipped(s.skipped)
     s.nr += 1
   }
   return s
 }
 
-function dhRatchet(state: RatchetState, remoteDhPub: Uint8Array): RatchetState {
+function dhRatchet(state: RatchetState, remoteDhPub: Uint8Array, protocol?: OmemoProtocol): RatchetState {
   const s = { ...state }
   s.pn = s.ns
   s.ns = 0
   s.nr = 0
   s.dhRemote = remoteDhPub
-  const recv = kdfRoot(s.rootKey, x25519.scalarMult(s.dhSelfPriv, remoteDhPub))
+  const recv = kdfRoot(s.rootKey, x25519.scalarMult(s.dhSelfPriv, remoteDhPub), protocol)
   s.rootKey = recv.rootKey
   s.recvChain = recv.chainKey
   const dh = generateX25519(s.rng)
   s.dhSelfPriv = dh.priv
   s.dhSelfPub = dh.pub
-  const send = kdfRoot(s.rootKey, x25519.scalarMult(s.dhSelfPriv, remoteDhPub))
+  const send = kdfRoot(s.rootKey, x25519.scalarMult(s.dhSelfPriv, remoteDhPub), protocol)
   s.rootKey = send.rootKey
   s.sendChain = send.chainKey
   return s
@@ -262,7 +280,15 @@ export function serializeRatchet(s: RatchetState): Uint8Array {
   return new TextEncoder().encode(JSON.stringify(obj))
 }
 
-function trimSkipped(skipped: Map<string, Uint8Array>): void {
+function trimSkipped(skipped: Map<string, Uint8Array>, legacyChains?: Map<string, number>): void {
+  // A legacy boundary candidate may never have been sent. Prefer evicting it over
+  // a key for a known gap, without exceeding the same storage ceiling.
+  if (legacyChains && skipped.size > MAX_STORED_SKIPPED_KEYS) {
+    for (const [chain, until] of legacyChains) {
+      skipped.delete(`${chain}:${until - 1}`)
+      if (skipped.size <= MAX_STORED_SKIPPED_KEYS) return
+    }
+  }
   // Map iteration preserves insertion order across serialization and across DH chains.
   while (skipped.size > MAX_STORED_SKIPPED_KEYS) skipped.delete(skipped.keys().next().value!)
 }
