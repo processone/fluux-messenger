@@ -20,13 +20,14 @@ type CapturedEvents = Pick<NotificationEventHandlers, 'onConversationRead'> & {
 }
 let events: CapturedEvents
 let settled: (event: { kind: 'chat' | 'room'; conversationId: string }) => void
+let status: 'reconnecting' | 'online'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }))
 vi.mock('@fluux/sdk', async importOriginal => ({
   ...await importOriginal<typeof import('@fluux/sdk')>(),
   usePresence: () => ({ presenceStatus: 'online' }),
-  useConnectionStatus: () => ({ status: 'online' }),
+  useConnectionStatus: () => ({ status }),
   subscribeSettledReads: (listener: typeof settled) => { settled = listener; return () => {} },
 }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
@@ -68,6 +69,9 @@ describe('Windows message alert cleanup', () => {
   let restorePlatform: () => void
   beforeEach(() => {
     resetNotificationFixtures()
+    status = 'online'
+    chatStore.getState().resetMAMStates()
+    roomStore.getState().resetRoomMAMStates()
     connectionStore.setState({ jid: `${accountId}/laptop` })
     invoke.mockReset().mockResolvedValue(false)
     vi.mocked(getNotificationAvatarUrl).mockReset().mockResolvedValue(undefined)
@@ -137,7 +141,39 @@ describe('Windows message alert cleanup', () => {
     ])
   })
 
-  it.each(['chat', 'room'] as const)('clears a confirmed live-edge %s read even when the badge was already zero', async kind => {
+  it('tries another catch-up target while the newest conversation is still clearing', async () => {
+    const clear = deferred<void>()
+    invoke.mockImplementation((command, data) => command === clearCommand ? clear.promise :
+      Promise.resolve(command === postCommand && data.notification.target.messageId !== 'draft'))
+    const { rerender } = renderHook(() => useDesktopNotifications())
+    await act(async () => { await deliverChat('draft', 'The room draft is ready.') })
+    act(readChat)
+    await waitFor(() => expect(operations().at(-1)?.[0]).toBe(clearCommand))
+
+    vi.useFakeTimers()
+    try {
+      act(() => {
+        connectionStore.setState({ windowVisible: true })
+        status = 'reconnecting'
+        rerender()
+      })
+      act(() => { status = 'online'; rerender() })
+      await act(async () => {
+        await deliverRoom()
+        await vi.advanceTimersByTimeAsync(1)
+        await deliverChat('revision', 'The revised draft is ready.')
+        await vi.advanceTimersByTimeAsync(3000 + FOREGROUND_DEADLINE_MS)
+      })
+      expect(operations().map(([command, data]) => [command, data.notification?.target.messageId])).toEqual([
+        [postCommand, 'draft'], [clearCommand, undefined], [postCommand, 'agenda'],
+      ])
+    } finally { clear.resolve(undefined) }
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(operations().at(-1)?.[1].notification.target.messageId).toBe('revision')
+    expect(useToastStore.getState().toasts.map(toast => toast.roomBanner?.body)).toEqual(['The review agenda is ready.'])
+  })
+
+  it.each(['chat', 'room'] as const)('keeps an unverified cached %s toast and clears it after a covered zero-count read', async kind => {
     const address = kind === 'chat' ? peer : room
     const [entity, latest] = kind === 'chat'
       ? chatNotificationFixture({ id: peer, unreadCount: 0 }, { id: 'notes', body: 'The notes are ready.' })
@@ -150,6 +186,14 @@ describe('Windows message alert cleanup', () => {
     reportWindowsLiveEdgeRead(kind, address, row, true)
     if (kind === 'chat') chatStore.getState().markReadToNewest(peer)
     else roomStore.getState().markReadToNewest(room)
+    // A cached row can already be read while a newer retained toast has not caught up.
+    reportWindowsLiveEdgeRead(kind, address, row, true)
+    await act(async () => {})
+    expect(operations()).toEqual([])
+
+    const caughtUp = { isLoading: false, error: null, hasQueried: true, isHistoryComplete: false, isCaughtUpToLive: true }
+    if (kind === 'chat') chatStore.setState({ mamQueryStates: new Map([[address, caughtUp]]) })
+    else roomStore.setState({ mamQueryStates: new Map([[address, caughtUp]]) })
     reportWindowsLiveEdgeRead(kind, address, row, false)
     reportWindowsLiveEdgeRead(kind, address, 'earlier-notes', true)
     await act(async () => {})

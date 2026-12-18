@@ -19,10 +19,14 @@ export function reportWindowsLiveEdgeRead(kind: 'chat' | 'room', id: string, row
   const state = kind === 'chat' ? chats : rooms
   const activeId = kind === 'chat' ? chats.activeConversationId : rooms.activeRoomJid
   if (activeId !== id || state.activationPending || state.windowAtLiveEdge.get(id) === false) return
+  // A cached tail can render at the bottom before this session loads a newer retained toast's row.
+  const history = kind === 'chat' ? chats.getMAMQueryState(id) : rooms.getRoomMAMQueryState(id)
+  if (!history.isCaughtUpToLive || history.isLoading || history.coverageBottomUnproven) return
   const newest = state.messages.get(id)?.at(-1)
   const entity = kind === 'chat' ? chats.conversations.get(id) : rooms.rooms.get(id)
   if (!entity || (entity.unreadCount ?? 0) !== 0 || !newest || messageRowId(newest) !== rowId ||
-      isNotificationMessageUnread(newest, entity.readPointer)) return
+      isNotificationMessageUnread(newest, entity.readPointer) ||
+      (entity.lastMessage && isNotificationMessageUnread(entity.lastMessage, entity.readPointer))) return
   for (const listener of liveEdgeReadListeners) listener(kind, id)
 }
 

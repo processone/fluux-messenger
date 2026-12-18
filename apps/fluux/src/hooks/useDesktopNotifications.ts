@@ -31,7 +31,7 @@ import { useToastStore, type RoomBanner } from '@/stores/toastStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { iosHaptic } from '@/platform/ios/haptics'
 import { platform } from '@/platform'
-import { usesWindowsForeground, withForegroundDeadline } from '@/utils/windowsForeground'
+import { FOREGROUND_DEADLINE_MS, usesWindowsForeground, withForegroundDeadline } from '@/utils/windowsForeground'
 import { queueWindowsMessageToast, subscribeWindowsLiveEdgeReads, type WindowsMessageToastKind } from '@/utils/windowsMessageToastQueue'
 
 /** Duration of the post-reconnect window during which offline-delivery
@@ -324,22 +324,26 @@ export function useDesktopNotifications(): void {
         : undefined
       if (!accountId || !currentWindowsArrival()) return false
       const inFront = await new Promise<boolean | undefined | null>(reply => {
+        // Catch-up can try a different target while this group's OS operations stay ordered.
+        const queueWait = stopAfterBanner ? setTimeout(() => reply(null), FOREGROUND_DEADLINE_MS) : undefined
+        const finish = (result: boolean | undefined | null) => { clearTimeout(queueWait); reply(result) }
         void queueWindowsMessageToast(accountId, windowsKind, windowsAddress, async () => {
           const latest = await resolveTarget(original)
-          if (!latest || !currentWindowsArrival()) { reply(null); return }
+          if (!latest || !currentWindowsArrival()) { finish(null); return }
           const entity = latest.kind === 'chat' ? chatStore.getState().conversations.get(latest.entity.id)
             : roomStore.getState().rooms.get(latest.entity.jid)
-          if (!entity || !isNotificationMessageUnread(latest.message, entity.readPointer)) { reply(null); return }
+          if (!entity || !isNotificationMessageUnread(latest.message, entity.readPointer)) { finish(null); return }
           const notification = buildLocalMessageNotification(latest, t, i18n?.language ?? 'en', false)
-          if (!notification) { reply(null); return }
+          if (!notification) { finish(null); return }
           const { title, body, navType, navTarget, messageId } = notification
+          clearTimeout(queueWait)
           const posting = postWindowsMessageAlert(getNotificationPermissionGranted() ? {
             title, body, navType, navTarget, messageId, accountId,
             avatarPath: avatarUrl?.startsWith('file://') ? avatarUrl.slice('file://'.length) : null,
           } : null)
-          void withForegroundDeadline(posting).then(reply)
+          void withForegroundDeadline(posting).then(finish)
           await posting
-        }).catch(() => reply(undefined))
+        }).catch(() => finish(undefined))
       })
       if (inFront === null) return false
       if (inFront) {
