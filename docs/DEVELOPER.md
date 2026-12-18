@@ -849,8 +849,13 @@ user's session bus or keyring. To check writable snapshot isolation, set
 `FLUUX_TEST_BTRFS_DIR` to a disposable writable Btrfs directory and run
 `cargo test --locked --bin fluux writable_btrfs_snapshot_has_an_independent_sealed_store -- --ignored --nocapture`
 with `btrfs-progs` installed. To check duplicate mount refusal, set
-`FLUUX_TEST_BTRFS_ORIGINAL` and `FLUUX_TEST_BTRFS_DUPLICATE` to disposable
-mounts with the same metadata UUID and run
+`FLUUX_TEST_BTRFS_ORIGINAL` to a mounted disposable volume and
+`FLUUX_TEST_BTRFS_DUPLICATE` to a separate disposable mount point. Set
+`FLUUX_TEST_BTRFS_CONTROL` to an isolated test controller. Its `attach` action
+must take a consistent byte-for-byte copy after the fixture writes its store
+and mount both volumes, with the original mounted first. Its idempotent
+`detach` action must remove the duplicate and leave the original mounted.
+Use a kernel that assigns a different mount UUID and statfs ID to the copy. Run
 `cargo test --locked --bin fluux detected_btrfs_duplicate_blocks_both_volumes -- --ignored --nocapture`.
 Both fixtures use disposable credentials.
 

@@ -314,8 +314,24 @@ fn scoped_profile(root: &Path) -> Result<(PathBuf, String)> {
 
 #[cfg(unix)]
 fn profile_file_identity(root: &Path) -> Result<String> {
+    let directory = File::open(root)?;
+    let inode = unix_profile_inode(&directory)?;
+    #[cfg(target_os = "linux")]
+    {
+        let stat = rustix::fs::fstatfs(&directory).context("Identify sealed store filesystem")?;
+        const BTRFS_SUPER_MAGIC: u32 = 0x9123_683e;
+        if stat.f_type as u32 == BTRFS_SUPER_MAGIC {
+            let ids = btrfs_profile_ids(&directory)?;
+            reject_duplicate_btrfs_mount(ids.mount, ids.metadata)?;
+            return Ok(ids.locator(&inode));
+        }
+    }
+    Ok(inode)
+}
+
+#[cfg(unix)]
+fn unix_profile_inode(directory: &File) -> Result<String> {
     use std::{os::unix::fs::MetadataExt, time::UNIX_EPOCH};
-    let directory = fs::File::open(root)?;
     let metadata = directory.metadata()?;
     // Device numbers can change across reboots. Birth time and inode together
     // distinguish a copied directory without relying on its current path.
@@ -323,29 +339,34 @@ fn profile_file_identity(root: &Path) -> Result<String> {
         .created()
         .context("Sealed storage requires a filesystem with directory creation times")?
         .duration_since(UNIX_EPOCH)?;
-    let identity = format!(
+    Ok(format!(
         "profile-{:x}-{:x}-{:x}",
         metadata.ino(),
         birth.as_secs(),
         birth.subsec_nanos()
-    );
-    #[cfg(target_os = "linux")]
-    {
-        let stat = rustix::fs::fstatfs(&directory).context("Identify sealed store filesystem")?;
-        const BTRFS_SUPER_MAGIC: u32 = 0x9123_683e;
-        if stat.f_type as u32 == BTRFS_SUPER_MAGIC {
-            let (filesystem, subvolume) = btrfs_profile_ids(&directory)?;
-            return Ok(format!(
-                "{identity}-btrfs-{}-{subvolume:x}",
-                hex::encode(filesystem)
-            ));
-        }
-    }
-    Ok(identity)
+    ))
 }
 
 #[cfg(target_os = "linux")]
-fn btrfs_profile_ids(directory: &File) -> Result<([u8; 16], u64)> {
+struct BtrfsProfileIds {
+    mount: [u8; 16],
+    metadata: [u8; 16],
+    subvolume: u64,
+}
+
+#[cfg(target_os = "linux")]
+impl BtrfsProfileIds {
+    fn locator(&self, inode: &str) -> String {
+        format!(
+            "{inode}-btrfs-{}-{:x}",
+            hex::encode(self.metadata),
+            self.subvolume
+        )
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn btrfs_profile_ids(directory: &File) -> Result<BtrfsProfileIds> {
     use rustix::ioctl::{ioctl, opcode, Opcode, Updater};
 
     #[repr(C)]
@@ -401,8 +422,11 @@ fn btrfs_profile_ids(directory: &File) -> Result<([u8; 16], u64)> {
     if fs.flags & METADATA_UUID == 0 || fs.metadata_uuid == [0; 16] || subvolume.treeid == 0 {
         bail!("Incomplete Btrfs profile identity");
     }
-    reject_duplicate_btrfs_mount(fs.mount_fsid, fs.metadata_uuid)?;
-    Ok((fs.metadata_uuid, subvolume.treeid))
+    Ok(BtrfsProfileIds {
+        mount: fs.mount_fsid,
+        metadata: fs.metadata_uuid,
+        subvolume: subvolume.treeid,
+    })
 }
 
 #[cfg(target_os = "linux")]
