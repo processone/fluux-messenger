@@ -3,7 +3,8 @@ import { renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { MemoryRouter } from 'react-router'
 import { useMessageRequestPreviewStore } from '@/stores/messageRequestPreviewStore'
-import { APP_NAME, formatWindowTitle, useNativeWindowTitle, useOpenConversationName } from './useWindowTitle'
+import { DEFAULT_WINDOW_TITLE } from '@/platform/windowChrome'
+import { formatWindowTitle, useNativeWindowTitle, useOpenConversationName } from './useWindowTitle'
 
 const setTitle = vi.fn(async (_title: string) => {})
 vi.mock('@tauri-apps/api/window', () => ({
@@ -116,6 +117,6 @@ describe('useNativeWindowTitle', () => {
     await waitFor(() => expect(setTitle).toHaveBeenLastCalledWith('Fluux Messenger — Alice'))
 
     unmount()
-    await waitFor(() => expect(setTitle).toHaveBeenLastCalledWith(APP_NAME))
+    await waitFor(() => expect(setTitle).toHaveBeenLastCalledWith(DEFAULT_WINDOW_TITLE))
   })
 })

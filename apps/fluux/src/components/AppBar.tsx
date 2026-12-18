@@ -25,20 +25,10 @@ type DraggableWindow = { startDragging: () => Promise<void>; toggleMaximize: () 
 // from the window edge; 84px leaves a comfortable gap after the green button.
 const TRAFFIC_LIGHT_INSET = 84
 
-/**
- * The window title as the frameless Windows title bar shows it, mirrored to the
- * OS window title so the taskbar and Alt+Tab name the same conversation.
- */
-function WindowTitle() {
+function NativeWindowTitle() {
   const conversationName = useOpenConversationName()
   useNativeWindowTitle(formatWindowTitle(conversationName))
-  return (
-    <div className="flex-1 min-w-0 truncate text-xs text-fluux-muted">
-      {formatWindowTitle(null)}
-      {/* bdi: a right-to-left name must not reorder the app name around it. */}
-      {conversationName && <> — <bdi>{conversationName}</bdi></>}
-    </div>
-  )
+  return null
 }
 
 export interface AppBarProps {
@@ -207,7 +197,10 @@ export const AppBar = memo(function AppBar({ onOpenPinned }: AppBarProps = {}) {
       )}
 
       {isTitleBar ? (
-        <WindowTitle />
+        <>
+          <NativeWindowTitle />
+          <div className="flex-1 min-w-0" aria-hidden="true" />
+        </>
       ) : (
         /* Global command palette (⌘K) — a plain shortcut pill. Deliberately
            not a magnifier, so it doesn't read as the sidebar's message search. */

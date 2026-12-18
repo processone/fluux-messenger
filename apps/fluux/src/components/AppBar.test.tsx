@@ -226,21 +226,15 @@ describe('AppBar', () => {
       roomState = { rooms: new Map([[jid, { name }]]), activeRoomJid: jid }
     }
 
-    it('shows the app name as the window title when no conversation is open', () => {
-      renderAppBar()
-      expect(screen.getByText('Fluux Messenger')).toBeInTheDocument()
-    })
-
-    it('follows the app name with the open conversation', () => {
-      openRoom('Team Chat')
+    it.each([
+      { room: null, title: 'Fluux Messenger' },
+      { room: 'Team Chat', title: 'Fluux Messenger — Team Chat' },
+    ])('sets the native title to $title without drawing a caption on the empty bar', async ({ room, title }) => {
+      if (room) openRoom(room)
       const { container } = renderAppBar()
-      expect(container).toHaveTextContent('Fluux Messenger — Team Chat')
-    })
-
-    it('gives the OS window the same title, for the taskbar and Alt+Tab', async () => {
-      openRoom('Team Chat')
-      renderAppBar()
-      await waitFor(() => expect(setTitle).toHaveBeenLastCalledWith('Fluux Messenger — Team Chat'))
+      expect(container).not.toHaveTextContent('Fluux Messenger')
+      if (room) expect(container).not.toHaveTextContent(room)
+      await waitFor(() => expect(setTitle).toHaveBeenLastCalledWith(title))
     })
 
     it('hides the command-palette pill but keeps history navigation', () => {

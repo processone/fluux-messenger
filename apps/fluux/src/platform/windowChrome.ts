@@ -14,6 +14,8 @@
 import { useSyncExternalStore } from 'react'
 import { platform } from './index'
 
+export const DEFAULT_WINDOW_TITLE = 'Fluux Messenger'
+
 let custom = false
 const listeners = new Set<() => void>()
 
@@ -34,14 +36,24 @@ function subscribe(listener: () => void): () => void {
   }
 }
 
-/** Ask the window whether it has a native frame. Resolves once it has answered. */
+/** Initialize the custom Windows chrome after checking the actual frame. */
 export async function detectWindowChrome(): Promise<void> {
   if (!platform().drawsWindowControls) return
   try {
     const { getCurrentWindow } = await import('@tauri-apps/api/window')
+    const window = getCurrentWindow()
     // Removing tauri.windows.conf.json restores the native frame; querying
     // decorations prevents app-drawn buttons from duplicating native buttons.
-    setCustom(!(await getCurrentWindow().isDecorated()))
+    const decorated = await window.isDecorated()
+    if (!decorated) {
+      // A WebView reload keeps its HWND and may interrupt the title owner's
+      // cleanup. Reset before exposing custom chrome so the authenticated bar
+      // can assert a newer title only after the startup write has settled.
+      await window.setTitle(DEFAULT_WINDOW_TITLE).catch(() => {
+        // A denied title write must not leave the frameless window without buttons.
+      })
+    }
+    setCustom(!decorated)
   } catch {
     // An unanswered query leaves the chrome native: a window without buttons
     // can still be closed from the taskbar, a window with two sets cannot be

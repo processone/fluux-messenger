@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { useStore } from 'zustand'
-import { render, screen, fireEvent, act } from '@testing-library/react'
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { pinnedStore, chatStore, roomStore, rosterStore } from '@fluux/sdk'
 import { setPlatformForTesting } from '@/platform'
@@ -23,11 +23,6 @@ vi.mock('@fluux/sdk/react', async () => {
 })
 vi.mock('./Avatar', () => ({ Avatar: () => null }))
 vi.mock('./RoomAvatar', () => ({ RoomAvatar: () => null }))
-vi.mock('@/hooks/useWindowTitle', () => ({
-  formatWindowTitle: (name: string | null) => (name ? `Fluux Messenger — ${name}` : 'Fluux Messenger'),
-  useNativeWindowTitle: () => {},
-  useOpenConversationName: () => null,
-}))
 let mockIsDesktop = true
 vi.mock('@/hooks/useIsDesktop', () => ({ useIsDesktop: () => mockIsDesktop }))
 vi.mock('@/hooks/useHasHover', () => ({ useHasHover: () => true, hasHover: () => true }))
@@ -35,8 +30,9 @@ vi.mock('@/hooks/useFullscreen', () => ({ useFullscreen: () => false }))
 vi.mock('@/stores/modalStore', () => ({
   useModalStore: (selector: (s: { toggle: () => void }) => unknown) => selector({ toggle: () => {} }),
 }))
+const setTitle = vi.fn(async (_title: string) => {})
 vi.mock('@tauri-apps/api/window', () => ({
-  getCurrentWindow: () => ({ startDragging: async () => {}, toggleMaximize: async () => {} }),
+  getCurrentWindow: () => ({ setTitle, startDragging: async () => {}, toggleMaximize: async () => {} }),
 }))
 
 import { AppBar } from './AppBar'
@@ -180,17 +176,58 @@ describe('AppBar pinned conversations', () => {
     })
     afterEach(() => restoreChrome?.())
 
-    it('keeps the title after the chips and the window buttons clear', () => {
-      pinAll(2)
-      barWidth(1000)
-      const { container } = renderBar()
-      const last = document.querySelector(`[data-pin-jid="${jids[1]}"]`)!
-      const title = screen.getByText('Fluux Messenger')
-      expect(last.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-      expect(container.firstElementChild).toHaveStyle({ paddingInlineEnd: `${WINDOW_CONTROLS_WIDTH}px` })
+    // Unmounting the native title owner resets the OS title to the bare app name.
+    it('keeps the native title and no caption while pins appear, overflow and are removed', async () => {
+      let resizeBar: (() => void) | undefined
+      vi.stubGlobal('ResizeObserver', class {
+        constructor(private readonly callback: () => void) {}
+        observe(element: Element) {
+          if (element.classList.contains('window-drag-region')) resizeBar = this.callback
+        }
+        disconnect() {}
+      })
+      try {
+        setTitle.mockClear()
+        barWidth(1000)
+        pinAll(2)
+        const pins = pinnedStore.getState().pins
+        pinnedStore.setState({ pins: [] })
+        chatStore.setState({ activeConversationId: jids[0] })
+        const { container } = renderBar()
+        const bar = container.firstElementChild!
+        const expectNoCaption = () => {
+          const pinRow = screen.queryByTestId('pinned-chips')
+          const textOutsidePins = Array.from(bar.childNodes)
+            .filter((node) => node !== pinRow)
+            .map((node) => node.textContent)
+            .join('')
+          expect(textOutsidePins).not.toContain('Fluux Messenger')
+          expect(textOutsidePins).not.toContain('Emma Wilson')
+        }
+        await waitFor(() => expect(setTitle).toHaveBeenLastCalledWith('Fluux Messenger — Emma Wilson'))
+        setTitle.mockClear()
+
+        await act(async () => pinnedStore.setState({ pins }))
+        expect(chipJids()).toEqual(jids.slice(0, 2))
+        expectNoCaption()
+        expect(bar).toHaveStyle({ paddingInlineEnd: `${WINDOW_CONTROLS_WIDTH}px` })
+
+        barWidth(360)
+        await act(async () => resizeBar?.())
+        expect(chipJids()).toEqual([])
+        expect(container.querySelector('[data-pin-more]')).toHaveTextContent('+2')
+        expectNoCaption()
+
+        await act(async () => pinnedStore.setState({ pins: [] }))
+        expect(screen.queryByTestId('pinned-chips')).not.toBeInTheDocument()
+        expectNoCaption()
+        expect(setTitle).not.toHaveBeenCalled()
+      } finally {
+        vi.unstubAllGlobals()
+      }
     })
 
-    it('leaves 160 px for the title and drag area', () => {
+    it('leaves 160 px for the drag area', () => {
       barWidth(1000)
       pinAll()
       renderBar()

@@ -31,6 +31,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'changed',
       items: [
+        'The Windows top bar no longer repeats the window title, even when no conversations are pinned. The title still appears in the taskbar and Alt+Tab',
         'Recently opened rooms are quicker to reopen, and busy rooms stay more responsive as messages and typing indicators arrive',
         'On iPhone in landscape, the conversation list sits beside the chat when there is room and opens over it on smaller screens. A shorter header and single-row message box leave more room to read above the keyboard',
         'File uploads show their progress in the message box and can be cancelled. A stalled upload stops with an error after 60 seconds without progress',
