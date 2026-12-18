@@ -145,7 +145,7 @@ import { setPlatformForTesting } from '@/platform'
 
 // One seam for the platform, shared with the app code under test.
 let restorePlatform: (() => void) | undefined
-function usePlatform(shell: 'desktop' | 'web' | 'mobile', os: 'macos' | 'windows' | 'linux' | 'ios' = 'macos') {
+function setTestPlatform(shell: 'desktop' | 'web' | 'mobile', os: 'macos' | 'windows' | 'linux' | 'ios' = 'macos') {
   restorePlatform?.()
   restorePlatform = setPlatformForTesting({ shell, os })
 }
@@ -186,7 +186,7 @@ describe('LoginScreen', () => {
     })
 
     function setupPhoneReview() {
-        usePlatform('mobile', 'ios')
+        setTestPlatform('mobile', 'ios')
         mockUseConnection.mockReturnValue({ status: 'error', error: 'tls-error: certificate-untrusted', connect: mockConnect })
         reviewNative.getCertificateReview.mockResolvedValue({
             challenge: 'fixture-review', kind: 'unknown-issuer', account: 'alex@xmpp.fixture.test',
@@ -264,7 +264,7 @@ describe('LoginScreen', () => {
     })
 
     it('restores a native proxy endpoint on iOS without accessing the keychain', async () => {
-        usePlatform('mobile', 'ios')
+        setTestPlatform('mobile', 'ios')
         localStorage.setItem('xmpp-last-server', 'chat.process-one.net:5222')
         render(<LoginScreen />)
         expect(await screen.findByPlaceholderText('login.serverPlaceholderDesktop')).toHaveValue('chat.process-one.net:5222')
@@ -615,7 +615,7 @@ describe('LoginScreen', () => {
     // credential over a hiccup, leaving the user to re-enter it every restart.
     describe('keychain credential preservation on auth error (desktop)', () => {
         beforeEach(() => {
-            usePlatform('desktop')
+            setTestPlatform('desktop')
             mockHasSavedCredentials.mockReturnValue(true)
             mockGetCredentials.mockResolvedValue({
                 jid: 'user@example.com',
@@ -626,7 +626,7 @@ describe('LoginScreen', () => {
         })
 
         afterEach(() => {
-            usePlatform('web')
+            setTestPlatform('web')
             mockHasSavedCredentials.mockReturnValue(false)
             mockGetCredentials.mockReset()
         })
@@ -664,11 +664,11 @@ describe('LoginScreen keychain on iOS', () => {
         mockConnect.mockResolvedValue(undefined)
         mockUseConnection.mockReturnValue({ status: 'offline', error: null, connect: mockConnect })
         useAdvancedModeStore.setState({ advancedMode: false })
-        usePlatform('mobile', 'ios')
+        setTestPlatform('mobile', 'ios')
     })
 
     afterEach(() => {
-        usePlatform('web')
+        setTestPlatform('web')
         mockHasSavedCredentials.mockReturnValue(false)
         mockGetCredentials.mockReset()
     })
@@ -903,7 +903,7 @@ describe('LoginScreen credential validation', () => {
         localStorage.clear()
         useLoginPrefillStore.getState().clearPrefill()
         useAdvancedModeStore.setState({ advancedMode: false })
-        usePlatform('mobile', 'ios')
+        setTestPlatform('mobile', 'ios')
         mockHasSavedCredentials.mockReturnValue(false)
         mockGetDomainFromJid.mockReturnValue('example.invalid')
         mockGetFallbackWebsocketUrlForDomain.mockReturnValue(null)
@@ -957,7 +957,7 @@ describe('LoginScreen credential validation', () => {
     // #1224: a Linux desktop without a running Secret Service signs in, but
     // the keyring refuses the password the user asked to be remembered.
     it('tells the user when the keychain could not save the password', async () => {
-        usePlatform('desktop', 'linux')
+        setTestPlatform('desktop', 'linux')
         useToastStore.setState({ toasts: [] })
         mockConnect.mockResolvedValue({ jid: 'fixture@example.invalid', authentication: { method: 'password', mechanism: 'PLAIN' } })
         mockSaveCredentials.mockRejectedValueOnce('keychain-unavailable: Keychain platform error during save: '
