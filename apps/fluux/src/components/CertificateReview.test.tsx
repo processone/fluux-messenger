@@ -6,7 +6,9 @@ import { formatFingerprint } from '@/utils/certificateTrust'
 // Source: FLM-1215 fingerprint-check answer, then the captain's reply that checking is up to the
 // user: the field starts empty, Trust and retry works on an empty or exactly matching field and
 // not on a differing one, Cancel is the default, and the panel saves nothing itself.
-const FINGERPRINT = 'ab01'.repeat(16)
+// SHA-256 digests of the checked-in nse-openpgp server and emudhra control leaves.
+const FINGERPRINT = 'afb87d3a58a70a240fb1c6d94893aa8fb76ecfd426cd9907f7676b1fa1b7ad09'
+const SAVED_FINGERPRINT = '811ef59d74d536eb9c59c42e3948e3f746b18107b8a7d53dc2b2daf383b45ab4'
 const api = vi.hoisted(() => ({
   getCertificateReview: vi.fn(), trustCertificate: vi.fn(), withdrawCertificateReview: vi.fn(),
   forgetTrustedCertificate: vi.fn(),
@@ -46,25 +48,56 @@ describe('CertificateReview', () => {
     expect(api.trustCertificate).toHaveBeenCalledWith('me@example.org', 'c1', FINGERPRINT.toUpperCase().match(/.{2}/g)!.join(':'))
   })
 
-  // The approved phone build requires the administrator's fingerprint; the desktop choice is unchanged.
-  it('requires all 64 matching digits before a phone retries', async () => {
+  // FLM-1852: a phone can approve the shown leaf without an administrator comparison.
+  it.each([
+    { kind: 'unknown-issuer', savedFingerprint: null, entry: '' },
+    { kind: 'changed', savedFingerprint: SAVED_FINGERPRINT, entry: '   ' },
+  ])('approves a $kind leaf from a blank phone field with an explicit warning', async ({ entry, ...refusal }) => {
+    shell.current = 'mobile'
+    api.getCertificateReview.mockResolvedValue(review(refusal))
+    const onRetry = vi.fn()
+    render(<CertificateReview account="me@example.org" rawError="e" onRetry={onRetry} />)
+    fireEvent.click(await screen.findByText('login.certificate.review'))
+    const field = screen.getByRole('textbox', { name: 'login.certificate.paste' })
+    expect(field).toHaveValue('')
+    expect(field).not.toBeRequired()
+    expect(field).toHaveAccessibleDescription('login.certificate.risk')
+    expect(screen.getByText('login.certificate.cancel')).toHaveFocus()
+    if (entry) fireEvent.change(field, { target: { value: entry } })
+    const trust = screen.getByText('login.certificate.trust')
+    expect(trust).toBeEnabled()
+    expect(api.trustCertificate).not.toHaveBeenCalled()
+    fireEvent.click(trust)
+    await waitFor(() => expect(onRetry).toHaveBeenCalledExactlyOnceWith('c1'))
+    expect(api.trustCertificate).toHaveBeenCalledExactlyOnceWith('me@example.org', 'c1', FINGERPRINT)
+  })
+
+  // FLM-1852: an entry is optional, but if supplied, it must be the exact leaf digest.
+  it('rejects invalid phone entries and forwards a matching entry without rewriting it', async () => {
     shell.current = 'mobile'
     api.getCertificateReview.mockResolvedValue(review())
     const onRetry = vi.fn()
     render(<CertificateReview account="me@example.org" rawError="e" onRetry={onRetry} />)
     fireEvent.click(await screen.findByText('login.certificate.review'))
-    const trust = screen.getByText('login.certificate.trust') as HTMLButtonElement
-    expect(screen.getByText('login.certificate.mobileIntro')).toBeTruthy()
-    expect(screen.getByText('login.certificate.fingerprint')).toBeTruthy()
-    const field = screen.getByLabelText('login.certificate.administratorFingerprint')
-    expect(trust.disabled).toBe(true)
-    fireEvent.change(field, { target: { value: `f${FINGERPRINT.slice(1)}` } })
-    expect(trust.disabled).toBe(true)
-    fireEvent.change(field, { target: { value: FINGERPRINT } })
-    expect(trust.disabled).toBe(false)
+    const field = screen.getByRole('textbox')
+    const trust = screen.getByText('login.certificate.trust')
+    for (const invalid of [' : : ', FINGERPRINT.slice(0, -1), `${FINGERPRINT.slice(0, -1)}z`, SAVED_FINGERPRINT]) {
+      fireEvent.change(field, { target: { value: invalid } })
+      expect(screen.getByRole('alert')).toHaveTextContent('login.certificate.mismatch')
+      expect(field).toHaveAttribute('aria-invalid', 'true')
+      expect(trust).toBeDisabled()
+      fireEvent.click(trust)
+      expect(api.trustCertificate).not.toHaveBeenCalled()
+      expect(onRetry).not.toHaveBeenCalled()
+    }
+    const entry = ' AF:B8:7D:3A:58:A7:0A:24: 0F:B1:C6:D9:48:93:AA:8F: b7:6e:cf:d4:26:cd:99:07:f7:67:6b:1f:a1:b7:ad:09 '
+    fireEvent.change(field, { target: { value: entry } })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText('login.certificate.risk')).not.toBeInTheDocument()
+    expect(trust).toBeEnabled()
     fireEvent.click(trust)
     await waitFor(() => expect(onRetry).toHaveBeenCalledExactlyOnceWith('c1'))
-    expect(api.trustCertificate).toHaveBeenCalledWith('me@example.org', 'c1', FINGERPRINT)
+    expect(api.trustCertificate).toHaveBeenCalledExactlyOnceWith('me@example.org', 'c1', entry)
   })
 
   // FLM-1215: cancel a phone approval even while the native command is unresolved.
@@ -107,7 +140,7 @@ describe('CertificateReview', () => {
   })
 
   it('shows both fingerprints for a changed certificate and Forget certificate', async () => {
-    const saved = 'cd02'.repeat(16)
+    const saved = SAVED_FINGERPRINT
     api.getCertificateReview.mockResolvedValue(review({ kind: 'changed', savedFingerprint: saved }))
     render(<CertificateReview account="me@example.org" rawError="e" onRetry={vi.fn()} />)
     expect(await screen.findByText('login.certificate.changedTitle')).toBeTruthy()

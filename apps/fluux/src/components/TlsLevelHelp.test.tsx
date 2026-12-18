@@ -18,8 +18,7 @@ async function view(child: React.ReactNode, language = 'en', host: Parameters<ty
   return render(<I18nextProvider i18n={i18n}>{child}</I18nextProvider>)
 }
 
-// The approved inline-help design covers wording and disclosure, not classification. Only desktop can count a
-// trusted certificate as verified identity without a fingerprint comparison.
+// The approved inline help explains how the app reports TLS levels; the native verifier classifies them.
 describe('TLS inline reference', () => {
   it.each([
     ['en', 'About TLS levels', 'These levels describe TLS between Fluux and your server, not end-to-end message encryption or connections between servers.', 'Levels 1–3 require verified server identity, an approved cipher suite and an approved key exchange method. In the desktop app, a certificate you trusted for the account counts too, even if you did not compare its fingerprint.', 'TLS 1.2 with classical key exchange.', 'TLS 1.3 with classical key exchange.', 'TLS 1.3 with hybrid post-quantum key exchange (classical and ML-KEM).', 'Level 0 warns about an obsolete algorithm; it isn’t a minimum you can choose.'],
@@ -68,10 +67,10 @@ describe('TLS inline reference', () => {
     expect(onChange).not.toHaveBeenCalled()
   })
 
-  // The phone certificate plan requires the administrator fingerprint and leaves the encryption floor in force.
+  // FLM-1852: a phone can count explicit certificate trust without a fingerprint comparison, but still enforces the encryption floor.
   it.each([
-    ['ios', 'en', false, 'About TLS levels', 'A certificate trusted for this account after matching the fingerprint from your server administrator counts as verified identity. The connection must still meet the encryption requirements of the level.'],
-    ['android', 'fr', true, 'À propos des niveaux minimaux', 'Un certificat approuvé pour ce compte après vérification de l’empreinte fournie par votre administrateur de serveur compte comme identité vérifiée. La connexion doit toujours respecter les exigences de chiffrement du niveau.'],
+    ['ios', 'en', false, 'About TLS levels', 'A certificate you trust for this account counts as verified identity, even if you did not compare its fingerprint. The connection must still meet the encryption requirements of the level.'],
+    ['android', 'fr', true, 'À propos des niveaux minimaux', 'Un certificat approuvé pour ce compte permet de vérifier l’identité du serveur, même si vous n’avez pas comparé son empreinte. La connexion doit toujours respecter les exigences de chiffrement du niveau.'],
   ] as const)('explains phone certificate identity on %s in %s', async (os, language, minimum, title, explanation) => {
     await view(<TlsLevelHelp minimum={minimum} />, language, { shell: 'mobile', os })
     const summary = screen.getByRole('button', { name: title })
