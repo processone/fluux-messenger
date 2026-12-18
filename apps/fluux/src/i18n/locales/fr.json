@@ -1113,7 +1113,7 @@
         },
         "soundsSection": "Sons",
         "inAppSection": "Quand Fluux est ouvert",
-        "inAppBanner": "Afficher la bannière",
+        "inAppBanner": "Afficher une bannière dans l'application",
         "inAppBannerDescription": "Pour les nouveaux messages des autres conversations",
         "soundInApp": "Jouer les sons dans l'app",
         "soundInAppDescription": "Quand Fluux est ouvert, pour les nouveaux messages et demandes de contact",
@@ -1410,6 +1410,7 @@
         "archiveRefresh": "Relire le réglage serveur",
         "systemTray": {
             "title": "Zone de notification",
+            "title_windows": "Zone de notification (près de l’horloge)",
             "keepInTray": "Conserver Fluux dans la zone de notification",
             "descriptionWindows": "Lorsque cette option est activée, réduire ou fermer Fluux le masque dans la zone de notification.",
             "descriptionLinux": "Lorsque cette option est activée, fermer Fluux le masque dans la zone de notification si elle est prise en charge. La réduction conserve le comportement normal du bureau.",

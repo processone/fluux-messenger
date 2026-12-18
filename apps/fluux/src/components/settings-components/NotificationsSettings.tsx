@@ -455,7 +455,7 @@ export function NotificationsSettings() {
 
       {showTraySetting && (
         <SettingsSection
-          title={t('settings.systemTray.title')}
+          title={t('settings.systemTray.title', { context: windowsDesktop ? 'windows' : undefined })}
           description={t(
             linuxDesktop
               ? 'settings.systemTray.descriptionLinux'
