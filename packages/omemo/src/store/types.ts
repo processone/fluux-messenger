@@ -40,7 +40,9 @@ export interface OmemoStore {
   listPreKeyIds(): Promise<number[]>
 
   loadSession(peer: string, deviceId: number): Promise<SessionRecord | null>
-  saveSession(peer: string, deviceId: number, s: SessionRecord): Promise<void>
+  saveSession(peer: string, deviceId: number, s: SessionRecord, identityKey?: Uint8Array): Promise<void>
+  /** When implemented, saveSession must keep a separate slot for each provided identityKey. */
+  listSessions?(peer: string, deviceId: number): Promise<SessionRecord[]>
 
   loadTrust(peer: string, deviceId: number): Promise<TrustRecord | null>
   saveTrust(peer: string, deviceId: number, t: TrustRecord): Promise<void>

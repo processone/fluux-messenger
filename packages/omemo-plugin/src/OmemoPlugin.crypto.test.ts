@@ -1,3 +1,4 @@
+// Intent: valid OMEMO content and a device-scoped repair retain their separate wire outcomes.
 import { describe, it, expect } from 'vitest'
 import { xml } from '@xmpp/client'
 import { serializePayloadEnvelope } from '@fluux/sdk'
@@ -199,7 +200,8 @@ describe('OmemoPlugin encrypt/decrypt (SCE seam)', () => {
       sent = s
     }
     const aHandle = await alice.p.openConversation({ kind: 'direct', peer: 'bob@x' })
-    await alice.p.repairSession(aHandle, 'bob@x')
+    const broken = (await bob.p.ensureIdentity()).devices![0]
+    await alice.p.repairSession(aHandle, 'bob@x', broken)
     expect(sent).toBeDefined()
 
     const encryptedChild = sent!.children.find(

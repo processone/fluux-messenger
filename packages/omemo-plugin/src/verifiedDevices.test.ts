@@ -1,6 +1,7 @@
+// Intent: read the legacy per-device fingerprint map without adding verifications during migration.
 import { describe, it, expect } from 'vitest'
 import type { PluginStorage } from '@fluux/sdk'
-import { loadVerified, isVerified, setVerified, clearVerified, hasAnyVerified } from './verifiedDevices'
+import { loadVerified, setVerified } from './verifiedDevices'
 
 function memStorage(): PluginStorage {
   const m = new Map<string, Uint8Array>()
@@ -24,14 +25,12 @@ describe('verifiedDevices', () => {
     expect(await loadVerified(s, 'bob@x')).toEqual({ '5': 'aabb' })
   })
 
-  it('isVerified is fingerprint-bound: matches only the exact stored fp', async () => {
+  it('returns the exact fingerprint and device ID from storage', async () => {
     const s = memStorage()
     await setVerified(s, 'bob@x', 5, 'aabb')
-    expect(await isVerified(s, 'bob@x', 5, 'aabb')).toBe(true)
-    // Same device, DIFFERENT fingerprint (key changed) → not verified.
-    expect(await isVerified(s, 'bob@x', 5, 'ccdd')).toBe(false)
-    // Different device → not verified.
-    expect(await isVerified(s, 'bob@x', 6, 'aabb')).toBe(false)
+    const markers = await loadVerified(s, 'bob@x')
+    expect(markers['5']).toBe('aabb')
+    expect(markers['6']).toBeUndefined()
   })
 
   it('setVerified for a second device keeps the first', async () => {
@@ -41,34 +40,30 @@ describe('verifiedDevices', () => {
     expect(await loadVerified(s, 'bob@x')).toEqual({ '5': 'aabb', '6': 'eeff' })
   })
 
-  it('clearVerified removes only that device', async () => {
+  it('does not reintroduce a removed marker from an earlier read', async () => {
     const s = memStorage()
     await setVerified(s, 'bob@x', 5, 'aabb')
     await setVerified(s, 'bob@x', 6, 'eeff')
-    await clearVerified(s, 'bob@x', 5)
+    expect(await loadVerified(s, 'bob@x')).toEqual({ '5': 'aabb', '6': 'eeff' })
+    await s.put('verified/bob@x', new TextEncoder().encode('{"6":"eeff"}'))
     expect(await loadVerified(s, 'bob@x')).toEqual({ '6': 'eeff' })
   })
 
-  it('clearVerified on an absent device is a no-op', async () => {
+  it('ignores a non-fingerprint legacy entry without losing the other entries', async () => {
     const s = memStorage()
-    await setVerified(s, 'bob@x', 6, 'eeff')
-    await clearVerified(s, 'bob@x', 99)
+    await s.put('verified/bob@x', new TextEncoder().encode('{"6":"eeff","99":false}'))
     expect(await loadVerified(s, 'bob@x')).toEqual({ '6': 'eeff' })
   })
 
-  it('hasAnyVerified reflects presence of ≥1 marker', async () => {
+  it('does not import a marker from a malformed legacy map', async () => {
     const s = memStorage()
-    expect(await hasAnyVerified(s, 'bob@x')).toBe(false)
-    await setVerified(s, 'bob@x', 5, 'aabb')
-    expect(await hasAnyVerified(s, 'bob@x')).toBe(true)
-    await clearVerified(s, 'bob@x', 5)
-    expect(await hasAnyVerified(s, 'bob@x')).toBe(false)
+    await s.put('verified/bob@x', new TextEncoder().encode('{"5":"aabb"'))
+    expect(await loadVerified(s, 'bob@x')).toEqual({})
   })
 
   it('peers are isolated by key', async () => {
     const s = memStorage()
     await setVerified(s, 'bob@x', 5, 'aabb')
     expect(await loadVerified(s, 'alice@x')).toEqual({})
-    expect(await hasAnyVerified(s, 'alice@x')).toBe(false)
   })
 })

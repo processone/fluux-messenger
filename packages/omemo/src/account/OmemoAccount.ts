@@ -1,5 +1,5 @@
 import type { Rng } from '../primitives/bytes'
-import type { OmemoStore } from '../store/types'
+import type { OmemoStore, SessionRecord } from '../store/types'
 import { createIdentity, fingerprint, randomDeviceId } from '../identity/identity'
 import { generateSignedPreKey, generatePreKeys } from '../prekeys/prekeys'
 import { x3dhInitiator, x3dhResponder } from '../x3dh/x3dh'
@@ -34,6 +34,7 @@ interface SessionMeta {
   ad: number[] // Ed25519(IK_initiator) || Ed25519(IK_responder), fixed for the session's life
   kexPending: boolean
   pkId?: number
+  pendingRepair?: number[]
   spkId?: number
   ek?: number[] // ephemeral pub, initiator side, while kexPending
   peerEk?: number[] // ephemeral pub of the key exchange that created this session, responder side
@@ -78,7 +79,7 @@ function assertUsableBundle(bundle: Bundle): void {
   for (const otk of bundle.preKeys) {
     if (otk.key.length !== 32) throw new Error(`OMEMO bundle one-time prekey must be 32 bytes, got ${otk.key.length}`)
   }
-  if (!xeddsaVerify(bundle.ik, bundle.spk, bundle.spkSig)) {
+  if (!OmemoAccount.hasValidBundleIdentity(bundle)) {
     throw new Error('OMEMO bundle signed-prekey signature verification failed')
   }
 }
@@ -216,34 +217,67 @@ export class OmemoAccount {
    * Establishes an initiator session for (peer, rid) from the peer's bundle, using one
    * randomly chosen published one-time prekey. An existing session is kept (returns
    * `false`) unless `replace` is set, because a second X3DH over a live ratchet would
-   * desynchronise the peer; repair passes `replace: true`.
+   * desynchronise the peer. An identity-scoped store keeps other keys' sessions.
    */
   processBundle(peer: string, rid: number, bundle: Bundle, opts?: { replace?: boolean }): Promise<boolean> {
     return this.serialize(async () => {
       assertUsableBundle(bundle)
-      if (!opts?.replace && (await this.store.loadSession(peer, rid))) return false
-      const pick = this.rng(4)
-      const index = (((pick[0] << 24) | (pick[1] << 16) | (pick[2] << 8) | pick[3]) >>> 0) % bundle.preKeys.length
-      const otk = bundle.preKeys[index]
-      const init = x3dhInitiator({
-        identitySeed: this.id.edSeed,
-        rng: this.rng,
-        remoteIdentityEd: bundle.ik,
-        remoteSignedPreKey: bundle.spk,
-        remoteOneTimePreKey: otk.key,
-      })
-      const ratchet = initRatchetInitiator(init.sharedSecret, bundle.spk, this.rng)
-      const meta: SessionMeta = {
-        ad: [...this.id.edPub, ...bundle.ik], // initiator=us, responder=them
-        kexPending: true,
-        pkId: otk.id,
-        spkId: bundle.spkId,
-        ek: [...init.ephemeralPub],
-      }
-      await this.store.saveSession(peer, rid, packSession(meta, serializeRatchet(ratchet)))
+      const existing = (await this.sessions(peer, rid)).some((session) =>
+        !this.store.listSessions || bytesEqual(session.key, bundle.ik))
+      if (existing && !opts?.replace) return false
+      const { meta, ratchet } = this.initBundleSession(bundle)
+      await this.store.saveSession(peer, rid, packSession(meta, serializeRatchet(ratchet)), bundle.ik)
       await this.bindRemoteIdentity(peer, rid, bundle.ik)
       return true
     })
+  }
+
+  /** Persist the new ratchet and exact transport together so a failed handoff retries the same exchange. */
+  repairMissingSession(peer: string, rid: number, bundle: Bundle, deliver: (msg: OmemoMessage) => Promise<boolean>): Promise<void> {
+    return this.serialize(async () => {
+      assertUsableBundle(bundle)
+      const existing = (await this.sessions(peer, rid)).find((session) =>
+        !this.store.listSessions || bytesEqual(session.key, bundle.ik))
+      if (existing && !existing.meta.pendingRepair) return
+      let meta: SessionMeta
+      let ratchet: Uint8Array
+      if (existing) {
+        ({ meta, ratchet } = existing)
+      } else {
+        const initial = this.initBundleSession(bundle)
+        const wrapped = this.wrapKey(peer, rid, initial.meta, initial.ratchet, new Uint8Array(32))
+        meta = { ...initial.meta, pendingRepair: [...wrapped.key.data] }
+        ratchet = serializeRatchet(wrapped.state)
+        await this.store.saveSession(peer, rid, packSession(meta, ratchet), bundle.ik)
+      }
+      const key = { jid: peer, rid, kex: true, data: Uint8Array.from(meta.pendingRepair!) }
+      if (!await deliver({ sid: this.id.deviceId, keys: [key] })) return
+      delete meta.pendingRepair
+      await this.store.saveSession(peer, rid, packSession(meta, ratchet), bundle.ik)
+      await this.bindRemoteIdentity(peer, rid, bundle.ik)
+    })
+  }
+
+  private initBundleSession(bundle: Bundle) {
+    const pick = this.rng(4)
+    const index = (((pick[0] << 24) | (pick[1] << 16) | (pick[2] << 8) | pick[3]) >>> 0) % bundle.preKeys.length
+    const otk = bundle.preKeys[index]
+    const init = x3dhInitiator({
+      identitySeed: this.id.edSeed,
+      rng: this.rng,
+      remoteIdentityEd: bundle.ik,
+      remoteSignedPreKey: bundle.spk,
+      remoteOneTimePreKey: otk.key,
+    })
+    const ratchet = initRatchetInitiator(init.sharedSecret, bundle.spk, this.rng)
+    const meta: SessionMeta = {
+      ad: [...this.id.edPub, ...bundle.ik], // initiator=us, responder=them
+      kexPending: true,
+      pkId: otk.id,
+      spkId: bundle.spkId,
+      ek: [...init.ephemeralPub],
+    }
+    return { meta, ratchet }
   }
 
   /**
@@ -275,37 +309,36 @@ export class OmemoAccount {
       const keys: OmemoKey[] = []
       for (const { jid, deviceIds } of recipients) {
         for (const rid of deviceIds) {
-          const stored = await this.store.loadSession(jid, rid)
-          if (!stored) throw new Error(`no session for ${jid}/${rid}; call processBundle first`)
-          const { meta, ratchet } = unpackSession(stored)
-          // Authorize against the identity that actually backs THIS session, read inside the
-          // serialized operation, so a session replaced or re-bound since the caller checked
-          // trust is never wrapped for. A refused device is skipped without advancing its ratchet.
-          if (opts?.authorize && !(await opts.authorize(jid, rid, this.peerKeyFromAd(Uint8Array.from(meta.ad))))) continue
+          const candidates = await this.sessions(jid, rid)
+          if (!candidates.length) throw new Error(`no session for ${jid}/${rid}; call processBundle first`)
+          let selected: typeof candidates[number] | undefined
+          for (const candidate of candidates) {
+            // Authorize the key that actually backs the ratchet, inside the account's serialized operation.
+            if (!opts?.authorize || await opts.authorize(jid, rid, candidate.key)) {
+              selected = candidate
+              break
+            }
+          }
+          if (!selected) continue
+          const { meta, ratchet, key } = selected
           const state = deserializeRatchet(ratchet)
           state.rng = this.rng // re-inject real rng before any ratchet step (fail-loud stub otherwise)
-          const ad = Uint8Array.from(meta.ad)
-          const step = ratchetEncrypt(state, keyAndHmac, ad)
-          const authBytes = encodeAuthMessage(step.authMessage)
-
-          let data: Uint8Array
-          if (meta.kexPending) {
-            data = encodeKeyExchange({
-              pkId: meta.pkId!,
-              spkId: meta.spkId!,
-              ik: this.id.edPub,
-              ek: Uint8Array.from(meta.ek!),
-              message: authBytes,
-            })
-          } else {
-            data = authBytes
-          }
-          keys.push({ jid, rid, kex: meta.kexPending, data })
-          await this.store.saveSession(jid, rid, packSession(meta, serializeRatchet(step.state)))
+          const wrapped = this.wrapKey(jid, rid, meta, state, keyAndHmac)
+          keys.push(wrapped.key)
+          await this.store.saveSession(jid, rid, packSession(meta, serializeRatchet(wrapped.state)), key)
         }
       }
       return payload ? { sid: this.id.deviceId, keys, payload } : { sid: this.id.deviceId, keys }
     })
+  }
+
+  private wrapKey(jid: string, rid: number, meta: SessionMeta, state: RatchetState, keyAndHmac: Uint8Array) {
+    const step = ratchetEncrypt(state, keyAndHmac, Uint8Array.from(meta.ad))
+    const auth = encodeAuthMessage(step.authMessage)
+    const data = meta.kexPending ? encodeKeyExchange({
+      pkId: meta.pkId!, spkId: meta.spkId!, ik: this.id.edPub, ek: Uint8Array.from(meta.ek!), message: auth,
+    }) : auth
+    return { key: { jid, rid, kex: meta.kexPending, data }, state: step.state }
   }
 
   /**
@@ -345,9 +378,32 @@ export class OmemoAccount {
    * none. Read-only: it never creates or changes a session.
    */
   async sessionPeerKey(peer: string, rid: number): Promise<Uint8Array | null> {
-    const stored = await this.store.loadSession(peer, rid)
-    if (!stored) return null
-    return this.peerKeyFromAd(Uint8Array.from(unpackSession(stored).meta.ad))
+    return (await this.sessionPeerKeys(peer, rid))[0] ?? null
+  }
+
+  async sessionPeerKeys(peer: string, rid: number): Promise<Uint8Array[]> {
+    return (await this.sessions(peer, rid)).map((session) => session.key)
+  }
+
+  private async sessions(peer: string, rid: number) {
+    const primary = !this.store.listSessions && await this.store.loadSession(peer, rid)
+    const records = this.store.listSessions ? await this.store.listSessions(peer, rid) : primary ? [primary] : []
+    const seen = new Set<string>()
+    return records.flatMap((record: SessionRecord) => {
+      const decoded = unpackSession(record)
+      const key = this.peerKeyFromAd(Uint8Array.from(decoded.meta.ad))
+      const id = key.join(',')
+      // A scoped slot supersedes an unscoped record for the same key, never for a different key.
+      if (seen.has(id)) return []
+      seen.add(id)
+      return [{ ...decoded, key }]
+    })
+  }
+
+  /** A validated identity is evidence of rotation even when there are too few one-time prekeys to start a session. */
+  static hasValidBundleIdentity(bundle: Bundle): boolean {
+    return bundle.ik.length === 32 && bundle.spk.length === 32 && bundle.spkSig.length === 64 &&
+      xeddsaVerify(bundle.ik, bundle.spk, bundle.spkSig)
   }
 
   /** Whether {@link processBundle} would accept this bundle: well formed, with a valid signed-prekey signature. */
@@ -388,12 +444,36 @@ export class OmemoAccount {
       throw new OmemoError('malformed', e instanceof Error ? e.message : 'malformed OMEMO key data')
     }
 
-    // A kex-flagged message over an established session is either another message of the
-    // initial exchange (the initiator keeps sending kex:true until it hears back; same
-    // ephemeral key) or a genuinely NEW key exchange (crossed initiation, a repair). The
-    // former continues the existing ratchet; the latter builds a replacement session.
-    const stored = await this.store.loadSession(senderJid, sid)
-    const existing = stored ? unpackSession(stored) : undefined
+    const sessions = await this.sessions(senderJid, sid)
+    if (kex) {
+      const existing = this.store.listSessions ? sessions.find(({ key }) => bytesEqual(key, kex.ik)) : sessions[0]
+      return this.decryptInSession(senderJid, sid, msg, authMessage, existing, kex, opts?.archive)
+    }
+    if (!sessions.length) throw new OmemoError('session-broken', `no session for ${senderJid}/${sid}`)
+    let failure: OmemoError | undefined
+    let duplicate: OmemoError | undefined
+    for (const existing of sessions) {
+      try {
+        return await this.decryptInSession(senderJid, sid, msg, authMessage, existing, undefined, opts?.archive)
+      } catch (err) {
+        if (!(err instanceof OmemoError)) throw err
+        if (err.code === 'duplicate') duplicate ??= err
+        else failure ??= err
+      }
+    }
+    // An ordinary (not key-exchange) message carries a ratchet header, not the sender's identity key.
+    // Try retained sessions before treating a plausible old counter as a replay.
+    throw duplicate ?? failure ?? new OmemoError('malformed', 'no matching OMEMO ratchet')
+  }
+
+  private async decryptInSession(
+    senderJid: string, sid: number, msg: OmemoMessage,
+    authMessage: { mac: Uint8Array; message: Uint8Array },
+    existing: { meta: SessionMeta; ratchet: Uint8Array; key: Uint8Array } | undefined,
+    kex: OmemoKeyExchange | undefined,
+    archive?: boolean,
+  ): Promise<{ content: Uint8Array; senderIdentityKey: Uint8Array }> {
+    // A repeated exchange continues the same ratchet; a new exchange may repair this key's session.
     const continuesExisting =
       existing !== undefined &&
       (!kex || (existing.meta.peerEk !== undefined && bytesEqual(Uint8Array.from(existing.meta.peerEk), kex.ek)))
@@ -424,7 +504,7 @@ export class OmemoAccount {
       elapsed <= CROSSED_START_WINDOW_MS &&
       compareBytes(kex.ik, this.id.edPub) < 0
     const crossedAndLost = lostPendingCrossing || listedRejected || withinWindow
-    const persist = !opts?.archive && !crossedAndLost
+    const persist = !archive && !crossedAndLost
 
     let state: RatchetState
     let ad: Uint8Array
@@ -496,18 +576,19 @@ export class OmemoAccount {
       }
     }
 
-    if (lostPendingCrossing && !opts?.archive && existing && kex) {
+    if (lostPendingCrossing && !archive && existing && kex) {
       // Authenticated: remember the rejected handshake next to the session that won.
       {
         const rejected = [...(existing.meta.rejectedEks ?? []), [...kex.ek]].slice(-8)
         const kept: SessionMeta = { ...existing.meta, rejectedEks: rejected }
-        await this.store.saveSession(senderJid, sid, packSession(kept, existing.ratchet))
+        await this.store.saveSession(senderJid, sid, packSession(kept, existing.ratchet), existing.key)
       }
     }
     if (persist) {
       // Receiving any message clears our kex-pending flag (peer now has our session).
       if (meta.kexPending) meta.confirmedAt = this.now()
       meta.kexPending = false
+      delete meta.pendingRepair
       if (newSession) {
         // Authenticated: consume the one-time prekey once and replace it in the published bundle.
         if (newSession.hadOtk) {
@@ -517,7 +598,7 @@ export class OmemoAccount {
         }
         await this.bindRemoteIdentity(senderJid, sid, newSession.ik)
       }
-      await this.store.saveSession(senderJid, sid, packSession(meta, serializeRatchet(result.state)))
+      await this.store.saveSession(senderJid, sid, packSession(meta, serializeRatchet(result.state)), senderIdentityKey)
     }
     return { content, senderIdentityKey }
   }

@@ -20,10 +20,11 @@ The primary value of OMEMO is interoperability with third-party XMPP clients (Co
 Dino, Gajim, Monal). The OMEMO 2 library (`packages/omemo`) and its plugin adapter
 (`packages/omemo-plugin`) are on main but not registered in the app, so Fluux saves no OMEMO key
 and sends no OMEMO message. The one visible part is Settings → Encryption → OMEMO, which lists the account's
-OMEMO 2 and legacy devices and removes one after confirmation, without the plugin. The remaining work (desktop wiring with a sealed key store, per-device
-verification, trust redesigned for key sets) is still on the `features/omemo` branch. The library is a clean-room TypeScript
-implementation of X3DH and the Double Ratchet, built only on permissively licensed primitives
-so that no GPL or AGPL code we don't own enters the client. OMEMO 2 (`urn:xmpp:omemo:2`) comes
+OMEMO 2 and legacy devices and removes one after confirmation, without the plugin. The remaining work
+(desktop wiring with a sealed key store, per-device verification UI, and support for legacy clients)
+is being rebuilt on main. See [OMEMO device trust](ENCRYPTION.md#omemo-device-trust) for the plugin's
+policy. The library is a clean-room TypeScript implementation of X3DH and the Double Ratchet, built
+only on permissively licensed primitives so that no GPL or AGPL code we don't own enters the client. OMEMO 2 (`urn:xmpp:omemo:2`) comes
 first, followed by the legacy `eu.siacs.conversations.axolotl` envelope, which most clients
 still use. OMEMO is not scheduled for a release.
 

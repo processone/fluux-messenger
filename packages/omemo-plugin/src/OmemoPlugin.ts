@@ -13,7 +13,7 @@ import type {
   PluginContext,
   IdentityInfo,
   IdentityTrustDecision,
-  PeerIdentity,
+  E2EESubscription,
   PeerSupport,
   BareJID,
   TrustState,
@@ -23,21 +23,22 @@ import type {
   ConversationHandle,
   EncryptedPayload,
   DecryptResult,
+  DeviceIdentifier,
   InboundDecryptContext,
   ArchiveDecryptItem,
   SecurityContext,
   XMLElementData,
 } from '@fluux/sdk'
-import { OmemoAccount, OmemoError, fingerprint, bytesEqual } from '@fluux/omemo'
+import { OmemoAccount, OmemoError, fingerprint } from '@fluux/omemo'
 import type { OmemoMessage } from '@fluux/omemo'
 import { PluginStorageOmemoStore } from './store'
-import { addDeviceToOwnList, fetchDeviceList, fetchBundle, bundleSource, publishBundle, type BundleLookup } from './pep'
-import { resolveInboundTrust, toTrustState, type BtbvState } from './trust'
-import { isVerified, setVerified, clearVerified, hasAnyVerified } from './verifiedDevices'
+import { addDeviceToOwnList, fetchDeviceList, subscribeDeviceList, bundleSource, publishBundle, type BundleLookup } from './pep'
+import { applyDeviceList, candidateDevices, canSend, canonicalOwner, decisionFingerprint, DeviceTrustStore, hasStoredTrust, holdOtherDevices, identities, keyFingerprint, observeKey, type OmemoPeerIdentity, type OwnerTrust } from './deviceTrust'
 import { buildEnvelope, parseEnvelope } from './sce'
 import { buildEncrypted, parseEncrypted } from './encryptedElement'
 import { elementToData, dataToElement, parseXml } from './stanzaData'
-import { NS_OMEMO } from './namespaces'
+import { NS_DEVICES, NS_OMEMO } from './namespaces'
+import { surface } from './trust'
 
 /** Upper bound on devices we encrypt to per recipient JID (defensive against a hostile device list). */
 const DEVICE_CAP = 50
@@ -54,10 +55,20 @@ function toSecurityTrust(t: TrustState): SecurityContext['trust'] {
   return t === 'unknown' ? 'untrusted' : t
 }
 
+interface CurrentDevices {
+  state: OwnerTrust
+  lookup: BundleLookup
+  ready: Map<number, string>
+  invalid: Set<number>
+  ownDevice?: number
+  checkCurrent(): void
+}
+
 export class OmemoPlugin implements E2EEPlugin {
   readonly descriptor: E2EEProtocolDescriptor = {
     id: 'omemo:2',
     displayName: 'OMEMO',
+    discoFeatures: [`${NS_DEVICES}+notify`],
     securityLevel: 80,
     features: {
       forwardSecrecy: true,
@@ -70,6 +81,9 @@ export class OmemoPlugin implements E2EEPlugin {
   }
 
   private ctx!: PluginContext
+  private trust!: DeviceTrustStore
+  private readonly watched = new Map<string, { subscription: E2EESubscription; revision: number }>()
+  private readonly reads = new Map<string, Promise<CurrentDevices>>()
   private account: OmemoAccount | null = null
   /** In-flight first initialization, shared so concurrent callers never create competing identities. */
   private accountInit: Promise<OmemoAccount> | null = null
@@ -79,9 +93,15 @@ export class OmemoPlugin implements E2EEPlugin {
 
   async init(ctx: PluginContext): Promise<void> {
     this.ctx = ctx
+    this.trust = new DeviceTrustStore(ctx.storage)
+    this.watch(canonicalOwner(ctx.account.jid))
   }
 
   async shutdown(): Promise<void> {
+    for (const watch of this.watched.values()) watch.subscription.unsubscribe()
+    this.watched.clear()
+    this.reads.clear()
+    await this.trust.flush()
     this.account = null
     this.accountInit = null
   }
@@ -131,8 +151,11 @@ export class OmemoPlugin implements E2EEPlugin {
   }
 
   async probePeer(peer: BareJID): Promise<PeerSupport> {
-    const ids = await fetchDeviceList(this.ctx.xmpp, peer)
-    return { supported: ids.length > 0, ttl: 300, variant: NS_OMEMO }
+    const owner = canonicalOwner(peer)
+    const stored = await this.trust.read(owner)
+    // Select OMEMO even on a failed or empty read for known keys, so encrypt reports the reason.
+    const supported = hasStoredTrust(stored) || (await this.refresh(owner)).state.ids.length > 0
+    return { supported, ttl: 0, variant: NS_OMEMO }
   }
 
   getVerificationMethods(): VerificationMethod[] {
@@ -149,227 +172,229 @@ export class OmemoPlugin implements E2EEPlugin {
     throw new Error('fingerprint-compare verification UI is a later sub-project')
   }
 
-  /**
-   * Resolve one peer device to a {@link PeerIdentity}. Identity key comes from
-   * the persisted `TrustRecord.identityKey` (bound on first session) when
-   * present, else a best-effort bundle fetch. No key → `fingerprint:''`,
-   * `trust:'unknown'`. Trust precedence: a fingerprint-bound verified marker
-   * wins (`'verified'`), else the library BTBV state (`toTrustState`). A usable device nobody has
-   * decided on, of a contact with no verified device, is promoted from unknown to `'tofu'` (first
-   * contact is blind-trusted), so the list, getDeviceTrust and getPeerTrust agree.
-   */
-  /**
-   * Trust of a device judged against one specific identity key (the one a session was built
-   * with): a record bound to another key, or an unverified device of a peer that has a verified
-   * one, is `untrusted`; a fingerprint-bound verified marker for this key is `verified`.
-   */
-  private async trustForKey(peer: string, deviceId: number, ik: Uint8Array): Promise<TrustState> {
-    if (await isVerified(this.ctx.storage, peer, deviceId, hex(fingerprint(ik)))) return 'verified'
-    const record = await new PluginStorageOmemoStore(this.ctx.storage).loadTrust(peer, deviceId)
-    if (record && record.identityKey.length > 0 && !bytesEqual(record.identityKey, ik)) return 'untrusted'
-    const state = (record?.state as BtbvState | undefined) ?? 'undecided'
-    if (state === 'undecided' && (await hasAnyVerified(this.ctx.storage, peer))) return 'untrusted'
-    return toTrustState(state)
-  }
-
-  /** The per-device send check handed to the account: peer devices must not be untrusted for the key that backs their session. */
-  private authorizeSend(): (jid: string, rid: number, ik: Uint8Array) => Promise<boolean> {
-    return async (jid, rid, ik) => {
-      if (jid === this.ctx.account.jid) return true // own devices: own-device trust is out of scope here
-      return (await this.trustForKey(jid, rid, ik)) !== 'untrusted'
-    }
-  }
-
-  private async resolvePeerIdentity(peer: string, deviceId: number, lookup?: BundleLookup): Promise<PeerIdentity> {
-    const store = new PluginStorageOmemoStore(this.ctx.storage)
-    const existing = await store.loadTrust(peer, deviceId)
-    let ik: Uint8Array | null =
-      existing?.identityKey && existing.identityKey.length > 0 ? existing.identityKey : null
-    if (!ik) {
-      try {
-        ik = (await (lookup ?? bundleSource(this.ctx.xmpp, peer))(deviceId))?.ik ?? null
-      } catch {
-        ik = null
-      }
-    }
-    const fpHex = ik ? hex(fingerprint(ik)) : ''
-    let trust: TrustState
-    let waiting = false
-    if (fpHex && (await isVerified(this.ctx.storage, peer, deviceId, fpHex))) {
-      trust = 'verified'
-    } else {
-      const state = (existing?.state as BtbvState | undefined) ?? 'undecided'
-      // BTBV: once any of the peer's devices is verified, a device we have not
-      // decided on waits for a decision: it reads unknown and receives nothing.
-      if (state === 'undecided' && (await hasAnyVerified(this.ctx.storage, peer))) {
-        trust = 'unknown'
-        waiting = true
-      } else trust = fpHex ? toTrustState(state) : 'unknown'
-    }
-    const identity: PeerIdentity = { id: String(deviceId), fingerprint: fpHex, trust, usedForEncryption: true, allowedDecisions: [] }
-    if (waiting) {
-      identity.usedForEncryption = false
-      identity.notUsedReason = 'awaiting-decision'
-    } else if (trust === 'untrusted') {
-      identity.usedForEncryption = false
-      identity.notUsedReason = 'distrusted'
-    } else if (!fpHex) {
-      // No key we can fetch: no session can be built, so nothing is encrypted to it.
-      identity.usedForEncryption = false
-      identity.notUsedReason = 'no-key'
-    }
-    // First contact is blind-trusted: a usable device nobody has decided on reads tofu. Done here so
-    // the identity list, getDeviceTrust and getPeerTrust read the same value.
-    if (identity.trust === 'unknown' && fpHex && identity.usedForEncryption) identity.trust = 'tofu'
-    trust = identity.trust
-    if (fpHex) {
-      identity.allowedDecisions = (['verified', 'tofu', 'untrusted'] as const).filter((d) => {
-        if (d === 'untrusted') return trust !== 'untrusted'
-        if (d === 'verified') return trust !== 'verified'
-        return trust !== 'tofu' // tofu: approves a waiting or refused device, or removes a verification
+  private watch(owner: string): { subscription: E2EESubscription; revision: number } {
+    const existing = this.watched.get(owner)
+    if (existing) return existing
+    const watch = { revision: 0, subscription: subscribeDeviceList(this.ctx.xmpp, owner, (ids) => {
+      if (this.watched.get(owner) !== watch) return
+      ++watch.revision
+      const at = Date.now()
+      void this.trust.update(owner, (state) => applyDeviceList(state, ids, at)).catch((err) => {
+        this.ctx.logger.warn('OMEMO: could not save a device list notification', err)
       })
+    }) }
+    this.watched.set(owner, watch)
+    return watch
+  }
+
+  private refresh(owner: string): Promise<CurrentDevices> {
+    const existing = this.reads.get(owner)
+    if (existing) return existing
+    const run = this.readCurrent(owner)
+    this.reads.set(owner, run)
+    const release = () => { if (this.reads.get(owner) === run) this.reads.delete(owner) }
+    void run.then(release, release)
+    return run
+  }
+
+  private async readCurrent(owner: string): Promise<CurrentDevices> {
+    const watch = this.watch(owner)
+    let revision = watch.revision
+    const checkCurrent = () => {
+      if (this.watched.get(owner) !== watch || watch.revision !== revision) {
+        throw new E2EEPluginError('transient', 'omemo-device-list-changed', 'OMEMO: device list or trust changed before handoff')
+      }
     }
-    return identity
-  }
-
-  /** A device that receives nothing because the user has not decided on it or refused it. */
-  private isBlocked(identity: PeerIdentity): boolean {
-    return identity.notUsedReason === 'awaiting-decision' || identity.notUsedReason === 'distrusted'
-  }
-
-  /**
-   * Mark a device not used when a send could not reach it, mirroring ensureSessions and
-   * authorizeSend without creating a session: an existing session must be backed by a key the
-   * send check accepts, otherwise a bundle must be fetchable and valid.
-   */
-  private async applyReachability(identity: PeerIdentity, peer: string, deviceId: number, lookup: BundleLookup): Promise<void> {
-    const acc = await this.ensureAccount()
-    const sessionKey = await acc.sessionPeerKey(peer, deviceId)
-    let key: Uint8Array | null = sessionKey
-    let reason: 'no-key' | 'invalid-key' = 'no-key'
-    if (!key) {
+    let ids: number[]
+    try {
+      ids = await fetchDeviceList(this.ctx.xmpp, owner)
+    } catch (err) {
+      throw new E2EEPluginError('transient', 'omemo-device-list-unavailable', 'OMEMO: device list could not be read', err)
+    }
+    const at = Date.now()
+    await this.trust.update(owner, (state) => {
+      checkCurrent()
+      if (state.ids.length !== ids.length || state.ids.some((id, i) => ids[i] !== id)) revision = ++watch.revision
+      applyDeviceList(state, ids, at)
+    })
+    const lookup = bundleSource(this.ctx.xmpp, owner)
+    const ownDevice = await this.ownDeviceId(owner)
+    const candidates = candidateDevices(ids, DEVICE_CAP, ownDevice)
+    const ready = new Map<number, string>()
+    const invalid = new Set<number>()
+    const keys = await Promise.all(candidates.map(async (id) => {
       try {
-        const bundle = await lookup(deviceId)
-        if (bundle && OmemoAccount.isUsableBundle(bundle)) key = bundle.ik
-        else if (bundle) reason = 'invalid-key'
+        const bundle = await lookup(id)
+        if (!bundle) return null
+        if (!OmemoAccount.hasValidBundleIdentity(bundle)) {
+          invalid.add(id)
+          return null
+        }
+        const fp = keyFingerprint(bundle.ik)
+        if (OmemoAccount.isUsableBundle(bundle)) ready.set(id, fp)
+        else invalid.add(id)
+        return { id, fp }
       } catch {
-        key = null
+        return null // A bundle is not evidence that the owner removed a device or changed its key.
       }
-    }
-    if (key && (await this.trustForKey(peer, deviceId, key)) !== 'untrusted') return
-    identity.usedForEncryption = false
-    identity.notUsedReason = key ? 'invalid-key' : reason
+    }))
+    const state = await this.trust.update(owner, (snapshot) => {
+      checkCurrent()
+      let changed = false
+      for (const key of keys) {
+        if (!key) continue
+        const { fingerprint, needsBundle } = snapshot.devices[key.id] ?? {}
+        observeKey(snapshot, key.id, key.fp, 'bundle')
+        const device = snapshot.devices[key.id]
+        if (device.fingerprint !== fingerprint || device.needsBundle !== needsBundle) changed = true
+      }
+      if (changed) revision = ++watch.revision
+    })
+    checkCurrent()
+    return { state, lookup, ready, invalid, ownDevice, checkCurrent }
   }
 
-  async listPeerIdentities(peer: BareJID): Promise<PeerIdentity[]> {
-    const ids = await fetchDeviceList(this.ctx.xmpp, peer)
-    const out: PeerIdentity[] = []
-    const lookup = bundleSource(this.ctx.xmpp, peer)
-    for (const [index, id] of ids.entries()) {
-      const identity = await this.resolvePeerIdentity(peer, id, lookup)
-      // encrypt and repairSession address only the first DEVICE_CAP devices.
-      if (index >= DEVICE_CAP && identity.usedForEncryption) {
-        identity.usedForEncryption = false
-        identity.notUsedReason = 'over-limit'
-      } else if (identity.usedForEncryption) {
-        await this.applyReachability(identity, peer, id, lookup)
+  private async ownDeviceId(owner: string): Promise<number | undefined> {
+    return owner === canonicalOwner(this.ctx.account.jid)
+      ? (await new PluginStorageOmemoStore(this.ctx.storage).loadIdentity())?.deviceId
+      : undefined
+  }
+
+  private authorizeSend(lists: Map<string, CurrentDevices>): (owner: string, id: number, ik: Uint8Array) => Promise<boolean> {
+    return async (owner, id, ik) => {
+      const current = lists.get(owner)
+      const fp = keyFingerprint(ik)
+      if (!current || current.state.devices[id]?.fingerprint !== fp) return false
+      const state = await this.trust.read(owner)
+      try {
+        current.checkCurrent()
+      } catch {
+        return false
       }
-      out.push(identity)
+      return canSend(state, id, fp)
+    }
+  }
+
+  private async filterWrappedKeys(msg: OmemoMessage, lists: Map<string, CurrentDevices>): Promise<void> {
+    const states = new Map(await Promise.all([...lists.keys()].map(async (owner) =>
+      [owner, await this.trust.read(owner)] as const)))
+    for (const list of lists.values()) list.checkCurrent()
+    msg.keys = msg.keys.filter(({ jid, rid }) => {
+      const fp = lists.get(jid)?.state.devices[rid]?.fingerprint
+      const state = states.get(jid)
+      return !!fp && !!state && canSend(state, rid, fp)
+    })
+  }
+
+  private recordHandoff(msg: OmemoMessage, lists: Map<string, CurrentDevices>): void {
+    for (const [owner, list] of lists) {
+      const keys = msg.keys.filter((key) => key.jid === owner)
+      if (!keys.length) continue
+      // Enqueue only after the last fallible step before handing the ciphertext to its caller.
+      void this.trust.update(owner, (state) => {
+        for (const { rid } of keys) {
+          const fp = list.state.devices[rid]?.fingerprint
+          if (fp && canSend(state, rid, fp)) state.keys[fp] ??= { decision: 'tofu', by: 'blind-trust' }
+        }
+      }).catch((err) => this.ctx.logger.warn('OMEMO: could not record first key use', err))
+    }
+  }
+
+  async listPeerIdentities(peer: BareJID): Promise<OmemoPeerIdentity[]> {
+    const owner = canonicalOwner(peer)
+    let current: CurrentDevices | undefined
+    let state: OwnerTrust
+    try {
+      current = await this.refresh(owner)
+      state = current.state
+    } catch (err) {
+      if (!(err instanceof E2EEPluginError)) throw err
+      state = await this.trust.read(owner)
+      if (Object.keys(state.devices).length === 0) throw err
+    }
+    const ownDevice = current?.ownDevice ?? await this.ownDeviceId(owner)
+    const out = identities(state, DEVICE_CAP, ownDevice)
+    for (const row of out) {
+      if (row.deviceId === ownDevice) {
+        row.isThisDevice = true
+        row.usedForEncryption = false
+        row.allowedDecisions = []
+        continue
+      }
+      if (!row.usedForEncryption) {
+        if (row.notUsedReason === 'no-key' && current?.invalid.has(row.deviceId)) row.notUsedReason = 'invalid-key'
+        continue
+      }
+      const sessions = current && await (await this.ensureAccount()).sessionPeerKeys(owner, row.deviceId)
+      const reachable = current && (current.ready.get(row.deviceId) === row.fingerprint || sessions && sessions.some((key) => keyFingerprint(key) === row.fingerprint))
+      if (reachable && canSend(state, row.deviceId, row.fingerprint)) {
+        if (row.trust === 'unknown') {
+          row.trust = 'tofu'
+          row.allowedDecisions = row.allowedDecisions.filter((decision) => decision !== 'tofu')
+        }
+        continue
+      }
+      row.usedForEncryption = false
+      row.notUsedReason = current?.invalid.has(row.deviceId) || !!sessions?.length ? 'invalid-key' : 'no-key'
     }
     return out
   }
 
-  /**
-   * Write side of per-device trust: mark a device out-of-band `'verified'` or
-   * `'untrusted'`. `'verified'` pins the marker to the device's CURRENT
-   * identity key (fingerprint-bound, per `verifiedDevices.ts`) so a later key
-   * change silently reverts it; it also clears any prior library `untrusted`
-   * verdict so the two stores agree. `'untrusted'` persists the library
-   * verdict and drops any verified marker (never leaves the two stores
-   * disagreeing about the same device).
-   */
   async setIdentityTrust(peer: BareJID, id: string, decision: IdentityTrustDecision): Promise<void> {
-    const deviceId = Number(id)
-    const store = new PluginStorageOmemoStore(this.ctx.storage)
-    const existing = await store.loadTrust(peer, deviceId)
-    // Resolve the device's current identity key (persisted first, else bundle).
-    let ik: Uint8Array | null =
-      existing?.identityKey && existing.identityKey.length > 0 ? existing.identityKey : null
-    if (!ik) {
-      try {
-        ik = (await fetchBundle(this.ctx.xmpp, peer, deviceId))?.ik ?? null
-      } catch {
-        ik = null
-      }
-    }
-    if (decision === 'verified') {
-      // A verify has nothing to pin without a key; ignore the no-key case
-      // (the UI disables verify when fingerprint is '').
-      if (!ik) return
-      await setVerified(this.ctx.storage, peer, deviceId, hex(fingerprint(ik)))
-      // Clear any prior library `untrusted` verdict so the two stores agree.
-      if (existing && existing.state === 'untrusted') {
-        await store.saveTrust(peer, deviceId, { ...existing, state: 'undecided' })
-      }
-    } else if (decision === 'tofu') {
-      // tofu: accept without verifying. Approves a waiting or refused device and
-      // removes a verification, bound to the key we hold; nothing to bind without one.
-      if (!ik) return
-      await store.saveTrust(peer, deviceId, { state: 'trusted', identityKey: ik })
-      await clearVerified(this.ctx.storage, peer, deviceId)
-    } else {
-      // untrusted: persist the library verdict (bound to the key when we have
-      // it) and drop any verified marker.
-      await store.saveTrust(peer, deviceId, { state: 'untrusted', identityKey: ik ?? new Uint8Array(0) })
-      await clearVerified(this.ctx.storage, peer, deviceId)
-    }
+    const owner = canonicalOwner(peer)
+    const stored = await this.trust.read(owner)
+    const deviceId = /^\d+$/.test(id) ? Number(id) : NaN
+    const discover = !decisionFingerprint(stored, id) && Number.isInteger(deviceId) && deviceId <= 0x7fff_ffff
+    // Deciding about one device must not blind-trust its siblings before the verification is saved.
+    const bundle = discover ? await bundleSource(this.ctx.xmpp, owner)(deviceId).catch(() => null) : null
+    const discovered = bundle && OmemoAccount.hasValidBundleIdentity(bundle) ? keyFingerprint(bundle.ik) : undefined
+    await this.trust.update(owner, (state) => {
+      if (discovered && !decisionFingerprint(state, id)) observeKey(state, deviceId, discovered, 'bundle')
+      const fp = decisionFingerprint(state, id)
+      if (!fp) return
+      const watch = this.watched.get(owner)
+      if (watch) ++watch.revision
+      state.keys[fp] = { decision, by: 'user' }
+      if (decision === 'verified') holdOtherDevices(state)
+    })
   }
 
   async getPeerTrust(peer: BareJID): Promise<TrustState> {
-    const ids = await fetchDeviceList(this.ctx.xmpp, peer)
-    // Surface the STRONGEST concern with priority: a single untrusted device
-    // dominates (attention needed), then any explicitly verified device, then
-    // blind-trusted (tofu), else unknown. Never drop an untrusted/verified
-    // signal the way a naive "promote unknown->tofu only" pass would.
-    let sawUntrusted = false
-    let sawVerified = false
-    let sawTofu = false
-    const lookup = bundleSource(this.ctx.xmpp, peer)
-    for (const id of ids) {
-      const identity = await this.resolvePeerIdentity(peer, id, lookup)
-      const { trust } = identity
-      // A device waiting for a decision still dominates, as an untrusted one does.
-      if (this.isBlocked(identity)) sawUntrusted = true
-      else if (trust === 'verified') sawVerified = true
-      else if (trust === 'tofu') sawTofu = true
-    }
-    if (sawUntrusted) return 'untrusted'
-    if (sawVerified) return 'verified'
-    if (sawTofu) return 'tofu'
-    return 'unknown'
+    const owner = canonicalOwner(peer)
+    const current = await this.refresh(owner).catch(async (err: unknown) => {
+      const state = await this.trust.read(owner)
+      if (!hasStoredTrust(state)) throw err
+      return { state, ready: new Map<number, string>() }
+    })
+    const { state, ready } = current
+    const live = state.ids.map((id) => state.keys[state.devices[id]?.fingerprint ?? '']?.decision)
+    if (live.includes('held') || live.includes('untrusted')) return 'untrusted'
+    if (live.includes('verified')) return 'verified'
+    if (live.includes('tofu') || [...ready].some(([id, fp]) => canSend(state, id, fp))) return 'tofu'
+    // History prevents opportunistic downgrade but does not make the current peer verified.
+    return hasStoredTrust(state) ? 'untrusted' : 'unknown'
   }
 
   async getDeviceTrust(peer: BareJID, deviceId: string): Promise<TrustState> {
-    return (await this.resolvePeerIdentity(peer, Number(deviceId))).trust
+    const owner = canonicalOwner(peer)
+    const { state, ready } = await this.refresh(owner).catch(async () => ({ state: await this.trust.read(owner), ready: new Map<number, string>() }))
+    const device = state.devices[deviceId]
+    const fp = device?.fingerprint ?? decisionFingerprint(state, deviceId)
+    if (device?.legacyRefusal) return 'untrusted'
+    const record = state.keys[fp ?? '']
+    return !record && fp && ready.get(Number(deviceId)) === fp && canSend(state, Number(deviceId), fp) ? 'tofu' : surface(record)
   }
 
   async getStoredDeviceTrust(device: NonNullable<SecurityContext['authenticatedDevice']>): Promise<TrustState> {
-    const { jid, deviceId, fingerprint: original } = device
-    const id = Number(deviceId)
-    const { storage } = this.ctx
-    const record = await new PluginStorageOmemoStore(storage).loadTrust(jid, id)
-    const bound = record?.identityKey.length ? hex(fingerprint(record.identityKey)) : undefined
-    // A marker for the old key may still exist after the device has rotated.
-    if (bound && bound !== original) return 'untrusted'
-    if (await isVerified(storage, jid, id, original)) return 'verified'
-    return bound && record ? toTrustState(record.state) : 'unknown'
+    const state = await this.trust.read(canonicalOwner(device.jid))
+    return surface(state.keys[device.fingerprint])
   }
 
   // --- encrypt / claim / decrypt (the SCE seam). ---
 
   async openConversation(target: ConversationTarget): Promise<ConversationHandle> {
     if (target.kind !== 'direct') throw new Error('OMEMO M2a supports 1:1 conversations only')
-    return { protocolId: this.descriptor.id, state: { peer: target.peer } }
+    return { protocolId: this.descriptor.id, state: { peer: canonicalOwner(target.peer) } }
   }
 
   async closeConversation(_handle: ConversationHandle): Promise<void> {}
@@ -378,134 +403,69 @@ export class OmemoPlugin implements E2EEPlugin {
     return (handle.state as { peer: string }).peer
   }
 
-  /**
-   * Ensure a session exists for every device in `deviceIds`, fetching+processing
-   * bundles only for devices we have no session with. Crucially it NEVER
-   * re-processes a bundle for an existing session: `processBundle` overwrites the
-   * stored ratchet with a fresh X3DH, so re-processing an established session
-   * would desync the peer (their ratchet no longer matches ours). Devices whose
-   * bundle is missing or unusable are skipped, not fatal.
-   */
-  private async ensureSessions(acc: OmemoAccount, jid: string, deviceIds: number[], lookup: BundleLookup): Promise<void> {
-    const store = new PluginStorageOmemoStore(this.ctx.storage)
-    for (const rid of deviceIds) {
-      if (await store.loadSession(jid, rid)) continue // established — do not clobber the ratchet
+  private async recipients(acc: OmemoAccount, owner: string, current: CurrentDevices): Promise<number[]> {
+    const reached: number[] = []
+    for (const id of candidateDevices(current.state.ids, DEVICE_CAP, current.ownDevice)) {
+      const fp = current.state.devices[id]?.fingerprint
+      if (!fp || !canSend(current.state, id, fp)) continue
+      const sessions = await acc.sessionPeerKeys(owner, id)
+      if (sessions.some((key) => keyFingerprint(key) === fp)) {
+        reached.push(id)
+        continue
+      }
+      if (current.ready.get(id) !== fp) continue
+      const bundle = await current.lookup(id)
+      if (!bundle || keyFingerprint(bundle.ik) !== fp) continue
+      current.checkCurrent()
+      if (!canSend(await this.trust.read(owner), id, fp)) continue
       try {
-        const bundle = await lookup(rid)
-        if (!bundle) continue
-        await acc.processBundle(jid, rid, bundle)
-      } catch {
-        /* missing, malformed or invalid bundle for this device — skip it, encrypt to the rest */
+        // A newly accepted identity gets its own ratchet slot, without replacing the old key's slot.
+        await acc.processBundle(owner, id, bundle)
+        reached.push(id)
+      } catch (err) {
+        this.ctx.logger.debug('OMEMO: could not establish a device session', err)
       }
     }
+    return reached
   }
 
-  /**
-   * Filter `deviceIds` to only those for which a session was successfully loaded/
-   * established. `ensureSessions` deliberately skips devices with a missing/invalid
-   * bundle, so after it runs some candidate ids may still have NO session. Passing
-   * such an id into `OmemoAccount.encrypt` would throw `no session for …` and brick
-   * the ENTIRE outbound message. Filtering here realises `ensureSessions`'s stated
-   * intent — "encrypt to the rest" — so one unreachable device never sinks the send.
-   */
-  private async reachableDevices(jid: string, deviceIds: number[]): Promise<number[]> {
-    const store = new PluginStorageOmemoStore(this.ctx.storage)
-    const reachable: number[] = []
-    for (const rid of deviceIds) {
-      if (await store.loadSession(jid, rid)) reachable.push(rid)
-    }
-    return reachable
+  private noRecipients(state: OwnerTrust): E2EEPluginError {
+    const active = state.ids.map((id) => state.keys[state.devices[id]?.fingerprint ?? '']?.decision)
+    const code = active.length === 0 ? 'omemo-no-active-devices'
+      : active.every((d) => d === 'held' || d === 'untrusted') ? 'omemo-no-trusted-devices'
+      : 'omemo-no-reachable-devices'
+    return new E2EEPluginError('transient', code, `OMEMO: no usable OMEMO devices (${code})`)
   }
 
   async encrypt(handle: ConversationHandle, plaintext: Uint8Array): Promise<EncryptedPayload> {
     const acc = await this.ensureAccount()
     const peer = this.peerOf(handle)
+    const own = canonicalOwner(this.ctx.account.jid)
+    const current = await this.refresh(peer)
+    const peerIds = await this.recipients(acc, peer, current)
+    if (!peerIds.length) throw this.noRecipients(current.state)
 
-    // Host boundary: `plaintext` is a serialized <payload xmlns='jabber:client'>
-    // fragment. Recover its children and SCE-wrap them (XEP-0420 envelope with a
-    // <to>/<from> affix, a sender-attested <time>, and mandatory <rpad>).
+    const recipients = [{ jid: peer, deviceIds: peerIds }]
+    const lists = new Map([[peer, current]])
+    if (peer !== own) {
+      const siblings = await this.refresh(own)
+      const deviceIds = await this.recipients(acc, own, siblings)
+      if (deviceIds.length) recipients.push({ jid: own, deviceIds })
+      lists.set(own, siblings)
+    }
     const children = parsePayloadEnvelope(new TextDecoder().decode(plaintext)) ?? []
-    const envelope = buildEnvelope(
-      children,
-      { to: peer, from: this.ctx.account.jid, timeIso: new Date().toISOString() },
-      this.rng,
-    )
-    const sceBytes = new TextEncoder().encode(envelope.toString())
-
-    // Recipients = the peer's devices + our OWN other devices (encrypt-to-self so
-    // sibling devices and MAM replay stay readable), never our own sending device.
-    const myDev = acc.publishableDeviceId()
-    const peerDevs = (await fetchDeviceList(this.ctx.xmpp, peer)).slice(0, DEVICE_CAP)
-    // The conversation PEER must have at least one OMEMO device. Otherwise the
-    // encrypt-to-self recipients below would keep `recipients` non-empty (self
-    // only) and we'd emit an <encrypted> addressed to NONE of the peer's devices —
-    // ciphertext the intended recipient can never read, reported to the host as a
-    // secure send. Fail LOUD (a peer with no published devices, or a transient PEP
-    // miss) so the host applies its plaintext policy rather than silently sending.
-    if (peerDevs.length === 0) {
-      throw new Error(`OMEMO: peer ${peer} has no usable OMEMO devices`)
-    }
-
-    // BTBV encrypt exclusion: drop peer devices whose resolved trust is
-    // `untrusted`. Own devices are unaffected (own-device trust is M2c-3).
-    // Before any verification exists all devices are tofu/unknown, so nothing
-    // is dropped (M2b blind-trust behavior preserved). If this empties the
-    // peer set (every device untrusted), the existing zero-usable-devices
-    // guard below fails LOUD rather than silently sending to self only.
-    const peerBundles = bundleSource(this.ctx.xmpp, peer)
-    const ownBundles = bundleSource(this.ctx.xmpp, this.ctx.account.jid)
-    const trustedPeerDevs: number[] = []
-    for (const rid of peerDevs) {
-      if (!this.isBlocked(await this.resolvePeerIdentity(peer, rid, peerBundles))) trustedPeerDevs.push(rid)
-    }
-    if (trustedPeerDevs.length === 0) {
-      throw new Error(`OMEMO: peer ${peer} has no usable OMEMO devices`)
-    }
-
-    const ownDevs = (await fetchDeviceList(this.ctx.xmpp, this.ctx.account.jid))
-      .filter((d) => d !== myDev)
-      .slice(0, DEVICE_CAP)
-
-    await this.ensureSessions(acc, peer, trustedPeerDevs, peerBundles)
-    await this.ensureSessions(acc, this.ctx.account.jid, ownDevs, ownBundles)
-
-    // `ensureSessions` skips devices whose bundle is missing/invalid, so a device id
-    // in the peer's (or our own) list may still have no session. Narrow each group to
-    // the devices that actually have a session — `acc.encrypt` throws on the first
-    // session-less device, which would brick the WHOLE send over one stale/unreachable
-    // device. We encrypt to "the rest", matching ensureSessions's stated intent.
-    // Trust was read BEFORE the sessions above existed. A session built from a bundle that
-    // carries a different identity key re-binds the device and drops it to untrusted, so
-    // authorize each device again against the identity that actually backs its session.
-    const reachablePeerDevs: number[] = []
-    for (const rid of await this.reachableDevices(peer, trustedPeerDevs)) {
-      if (!this.isBlocked(await this.resolvePeerIdentity(peer, rid, peerBundles))) reachablePeerDevs.push(rid)
-    }
-    const reachableOwnDevs = await this.reachableDevices(this.ctx.account.jid, ownDevs)
-
-    // Apply the peer guard to the FILTERED set: a peer whose every device is
-    // unreachable (all bundles retracted/invalid) must still fail LOUD, never fall
-    // back to encrypt-to-self only (undeliverable ciphertext reported as a secure send).
-    if (reachablePeerDevs.length === 0) {
-      throw new Error(`OMEMO: peer ${peer} has no usable OMEMO devices`)
-    }
-
-    const recipients = [
-      { jid: peer, deviceIds: reachablePeerDevs },
-      { jid: this.ctx.account.jid, deviceIds: reachableOwnDevs },
-    ].filter((r) => r.deviceIds.length > 0)
-
-    const msg = await acc.encrypt(recipients, sceBytes, { authorize: this.authorizeSend() })
-    // Authorization runs against each session's own identity at wrapping time and may have
-    // refused every peer device since the checks above: never emit a message with no key for the peer.
-    if (!msg.keys.some((k) => k.jid === peer)) {
-      throw new Error(`OMEMO: peer ${peer} has no usable OMEMO devices`)
-    }
-    return {
+    const envelope = buildEnvelope(children, { to: peer, from: own, timeIso: new Date().toISOString() }, this.rng)
+    const msg = await acc.encrypt(recipients, new TextEncoder().encode(envelope.toString()), { authorize: this.authorizeSend(lists) })
+    await this.filterWrappedKeys(msg, lists)
+    if (!msg.keys.some((k) => k.jid === peer)) throw this.noRecipients(await this.trust.read(peer))
+    const payload = {
       protocolId: this.descriptor.id,
       stanzaElement: elementToData(buildEncrypted(msg)),
       fallbackBody: '[This message is OMEMO-encrypted.]',
     }
+    for (const list of lists.values()) list.checkCurrent()
+    this.recordHandoff(msg, lists)
+    return payload
   }
 
   tryClaimInbound(stanzaChild: XMLElementData): EncryptedPayload | null {
@@ -567,57 +527,17 @@ export class OmemoPlugin implements E2EEPlugin {
     }
   }
 
-  /**
-   * Resolve + persist BTBV trust for a just-decrypted (authenticated) device, and
-   * build the `SecurityContext` for the result. `identityKey` is the key that
-   * authenticated THIS message (from the session it decrypted under), so trust and the
-   * verified marker are judged against that key, never against whatever the stored
-   * record or a freshly fetched bundle says now. `OmemoAccount.decrypt` records a
-   * device's identity key on first contact as `undecided`; here we promote that to
-   * the blind-trust decision (or preserve an explicit prior decision — never a
-   * downgrade).
-   */
-  private async resolveInboundSecurity(senderJid: string, sid: number, identityKey: Uint8Array): Promise<SecurityContext> {
-    const store = new PluginStorageOmemoStore(this.ctx.storage)
-    // A fingerprint-bound verified marker outranks the BTBV state, for this key only.
-    if (await isVerified(this.ctx.storage, senderJid, sid, hex(fingerprint(identityKey)))) {
-      return { protocolId: this.descriptor.id, trust: 'verified' }
-    }
-    const existing = await store.loadTrust(senderJid, sid)
-    if (existing && existing.identityKey.length > 0 && !bytesEqual(existing.identityKey, identityKey)) {
-      // The device now has a different key (an archived message from an older identity): the
-      // record's decision belongs to the other key, so this message is untrusted.
-      return {
-        protocolId: this.descriptor.id,
-        trust: 'untrusted',
-        notes: ['sent with an identity key that is no longer the device\'s current one'],
-      }
-    }
-    const peerHasVerified = await this.peerHasVerifiedDevice(store, senderJid)
-    const resolved = resolveInboundTrust(peerHasVerified, (existing?.state as BtbvState | undefined) ?? null)
-    // Receiving a message never refuses a device. A device the user has not decided on, whose
-    // contact has a verified device, keeps waiting: this message reads untrusted, but only an
-    // explicit refusal stores `untrusted`. Sending still skips it (see resolvePeerIdentity).
-    const arrival: BtbvState = resolved.store === 'untrusted' && (existing?.state ?? 'undecided') === 'undecided' ? 'undecided' : resolved.store
-    if (!existing || existing.state !== arrival || existing.identityKey.length === 0) {
-      // Promote in place (or record a first-seen device, which an archive decrypt does not
-      // bind), keeping the bound key. resolveInboundTrust preserves any explicit prior
-      // decision, so this never downgrades an existing verdict.
-      await store.saveTrust(senderJid, sid, { state: arrival, identityKey })
-    }
-    return { protocolId: this.descriptor.id, trust: toSecurityTrust(resolved.surfaced) }
-  }
-
-  /**
-   * BTBV gate: does the peer have any EXPLICITLY verified device (fingerprint-
-   * bound marker present)? When true, `resolveInboundTrust` forces newly-seen
-   * unverified devices to `untrusted` rather than blind-trusting them.
-   * Blind-trusted (`'trusted'`) devices deliberately do NOT count here —
-   * otherwise the second device a peer adds would be forced to `untrusted`,
-   * defeating blind-trust-before-verification.
-   */
-  private async peerHasVerifiedDevice(_store: PluginStorageOmemoStore, peer: string): Promise<boolean> {
-    return hasAnyVerified(this.ctx.storage, peer)
+  private async resolveInboundSecurity(senderJid: string, sid: number, identityKey: Uint8Array, source: 'live' | 'archive' | 'duplicate'): Promise<SecurityContext> {
+    if (!identityKey.length) return { protocolId: this.descriptor.id, trust: 'untrusted' }
+    const fp = keyFingerprint(identityKey)
+    const state = source === 'duplicate' ? await this.trust.read(senderJid)
+      : await this.trust.update(senderJid, (record) => {
+        const previous = record.devices[sid]?.fingerprint
+        observeKey(record, sid, fp, source)
+        const watch = this.watched.get(senderJid)
+        if (watch && source === 'live' && previous && previous !== record.devices[sid]?.fingerprint) ++watch.revision
+      })
+    return { protocolId: this.descriptor.id, trust: toSecurityTrust(surface(state.keys[fp])) }
   }
 
   /**
@@ -666,7 +586,7 @@ export class OmemoPlugin implements E2EEPlugin {
     // For a self-outgoing carbon/MAM replay the ciphertext came from OUR other
     // device, so the session partner is our own JID, not the conversation peer.
     const conversationPeer = this.peerOf(handle)
-    const senderJid = context?.isSelfOutgoing ? this.ctx.account.jid : conversationPeer
+    const senderJid = context?.isSelfOutgoing ? canonicalOwner(this.ctx.account.jid) : conversationPeer
 
     let msg: OmemoMessage
     try {
@@ -675,6 +595,9 @@ export class OmemoPlugin implements E2EEPlugin {
       throw this.malformed('unreadable <encrypted> element')
     }
 
+    // Import older decisions before a first incoming exchange can update the old session binding.
+    this.watch(senderJid)
+    await this.trust.finishMigration(senderJid)
     let content: Uint8Array
     let senderIdentityKey: Uint8Array
     try {
@@ -695,14 +618,15 @@ export class OmemoPlugin implements E2EEPlugin {
             senderJid,
             msg.sid,
             err.senderIdentityKey ?? new Uint8Array(0),
+            'duplicate',
           ),
         }
       }
       throw this.malformed(err.message)
     }
+    const historical = archive || context?.historicalDelivery
+    const securityContext = await this.resolveInboundSecurity(senderJid, msg.sid, senderIdentityKey, historical ? 'archive' : 'live')
     if (!archive) await this.republishBundleIfDirty(acc)
-
-    const securityContext = await this.resolveInboundSecurity(senderJid, msg.sid, senderIdentityKey)
     const senderDevice = { jid: senderJid, deviceId: String(msg.sid) }
 
     // 0-length recovered content = key-transport / empty ratchet advance.
@@ -740,33 +664,27 @@ export class OmemoPlugin implements E2EEPlugin {
     }
   }
 
-  async repairSession(_handle: ConversationHandle, peer: BareJID): Promise<void> {
-    // Rebuild a desynced session: force a fresh X3DH for the peer's devices
-    // (overwriting the broken ratchet — unlike `ensureSessions`, which preserves
-    // existing sessions) and send an empty key-transport so the peer re-handshakes.
+  async repairSession(_handle: ConversationHandle, peer: BareJID, broken?: DeviceIdentifier): Promise<void> {
+    if (!broken) return
+    const owner = canonicalOwner(broken.jid)
+    if (owner !== canonicalOwner(peer) && owner !== canonicalOwner(this.ctx.account.jid)) return
+    const id = Number(broken.deviceId)
     const acc = await this.ensureAccount()
-    const devs = (await fetchDeviceList(this.ctx.xmpp, peer)).slice(0, DEVICE_CAP)
-    const fresh: number[] = []
-    const lookup = bundleSource(this.ctx.xmpp, peer)
-    for (const rid of devs) {
-      try {
-        const bundle = await lookup(rid)
-        if (!bundle) continue
-        await acc.processBundle(peer, rid, bundle, { replace: true })
-        // A replacement bundle with a different identity key drops the device to untrusted:
-        // never wrap a key for it.
-        if (this.isBlocked(await this.resolvePeerIdentity(peer, rid, lookup))) continue
-        fresh.push(rid)
-      } catch {
-        /* skip devices with missing, malformed or unusable bundles */
-      }
-    }
-    if (fresh.length === 0) return
-    const msg = await acc.encrypt([{ jid: peer, deviceIds: fresh }], new Uint8Array(0), {
-      authorize: this.authorizeSend(),
+    const current = await this.refresh(owner)
+    const fp = current.ready.get(id)
+    if (!fp || !candidateDevices(current.state.ids, DEVICE_CAP, current.ownDevice).includes(id)) return
+    const bundle = await current.lookup(id)
+    if (!bundle || !canSend(await this.trust.read(owner), id, fp)) return
+    current.checkCurrent()
+    const lists = new Map([[owner, current]])
+    await acc.repairMissingSession(owner, id, bundle, async (msg) => {
+      await this.filterWrappedKeys(msg, lists)
+      if (!msg.keys.length) return false
+      current.checkCurrent()
+      await this.ctx.xmpp.sendStanza(this.wrapMessage(owner, elementToData(buildEncrypted(msg))))
+      this.recordHandoff(msg, lists)
+      return true
     })
-    if (msg.keys.length === 0) return
-    await this.ctx.xmpp.sendStanza(this.wrapMessage(peer, elementToData(buildEncrypted(msg))))
   }
 
   private wrapMessage(to: string, encrypted: XMLElementData): XMLElementData {
