@@ -1,16 +1,26 @@
 import { create } from 'zustand'
-import { buildScopedStorageKey } from '@fluux/sdk'
+import { buildScopedStorageKey, getStorageScopeJid } from '@fluux/sdk'
+import { knownSealedAccountIdentity } from '@/e2ee/sealedAccountIdentity'
 
 const STORAGE_KEY_BASE = 'fluux-e2ee-plaintext-overrides'
 
-function getScopedKey(): string {
-  return buildScopedStorageKey(STORAGE_KEY_BASE)
+function getScopedKey(account = getStorageScopeJid()): string {
+  const canonical = account && knownSealedAccountIdentity(account)
+  return buildScopedStorageKey(STORAGE_KEY_BASE, canonical || account)
 }
 
 export function loadConversationPlaintextOverrides(account?: string): Record<string, true> {
   try {
-    const scopedKey = buildScopedStorageKey(STORAGE_KEY_BASE, account)
+    const scopedKey = getScopedKey(account)
     let raw = localStorage.getItem(scopedKey)
+    const typedKey = buildScopedStorageKey(STORAGE_KEY_BASE, account)
+    if (raw === null && typedKey !== scopedKey) {
+      raw = localStorage.getItem(typedKey)
+      if (raw !== null) {
+        localStorage.setItem(scopedKey, raw)
+        localStorage.removeItem(typedKey)
+      }
+    }
     // Migration: copy from base key if scoped key is empty
     if (!raw && scopedKey !== STORAGE_KEY_BASE) {
       const oldRaw = localStorage.getItem(STORAGE_KEY_BASE)

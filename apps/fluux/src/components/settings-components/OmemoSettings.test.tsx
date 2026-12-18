@@ -1,8 +1,10 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useToastStore } from '@/stores/toastStore'
 import { useAdvancedModeStore } from '@/stores/advancedModeStore'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import { prepareAccountEncryption } from '@/e2ee/sealedAccountIdentity'
+import { setStorageScopeJid } from '../../../../../packages/fluux-sdk/src/utils/storageScope'
 import { OmemoSettings } from './OmemoSettings'
 
 const account = 'camille@example.org'
@@ -23,14 +25,19 @@ vi.mock('@fluux/sdk', async (original) => ({
 }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string, opts?: { defaultValue?: string }) => opts?.defaultValue ?? key }) }))
 
-beforeEach(() => {
+beforeEach(async () => {
   invoke.mockReset().mockImplementation(async (command, args) => command === 'e2ee_store_account_key' ? args.account : 'available')
+  setStorageScopeJid(account)
+  await prepareAccountEncryption(account)
+  invoke.mockClear()
   withdrawIdentity.mockReset()
   unregister.mockReset()
   useToastStore.setState({ toasts: [] })
   useAdvancedModeStore.setState({ advancedMode: true })
   useEncryptionSettingsStore.setState({ omemoEnabled: false })
 })
+
+afterEach(() => setStorageScopeJid(null))
 
 it('keeps the experimental switch in Advanced mode (FLM-1201 part 3)', () => {
   useAdvancedModeStore.setState({ advancedMode: false })

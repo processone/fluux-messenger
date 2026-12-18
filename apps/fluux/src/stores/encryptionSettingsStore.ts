@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import { buildScopedStorageKey, setSavedSealing, type E2EEErrorKind } from '@fluux/sdk'
+import { buildScopedStorageKey, getStorageScopeJid, setSavedSealing, type E2EEErrorKind } from '@fluux/sdk'
+import { knownSealedAccountIdentity } from '@/e2ee/sealedAccountIdentity'
 
 /**
  * Typed snapshot of why E2EE plugin registration failed — mirrors
@@ -44,12 +45,18 @@ interface EncryptionSettingsState {
 const STORAGE_KEY_BASE = 'fluux-e2ee-openpgp-enabled'
 const OMEMO_STORAGE_KEY_BASE = 'fluux-e2ee-omemo-enabled'
 
+function omemoPreferenceKey(account = getStorageScopeJid()): string | undefined {
+  const identity = account && knownSealedAccountIdentity(account)
+  return identity ? buildScopedStorageKey(OMEMO_STORAGE_KEY_BASE, identity) : undefined
+}
+
 export function loadOmemoEnabled(account?: string): boolean {
-  try {
-    return localStorage.getItem(buildScopedStorageKey(OMEMO_STORAGE_KEY_BASE, account)) === '1'
-  } catch {
-    return false
-  }
+  const key = omemoPreferenceKey(account)
+  return !!key && localStorage.getItem(key) === '1'
+}
+
+function loadOmemoEnabledForDisplay(): boolean {
+  try { return loadOmemoEnabled() } catch { return false }
 }
 
 export const anyEncryptionEnabled = (state: Pick<EncryptionSettingsState, 'openpgpEnabled' | 'omemoEnabled'>): boolean =>
@@ -96,13 +103,11 @@ export const useEncryptionSettingsStore = create<EncryptionSettingsState>((set) 
     setSavedSealing(enabled)
     set({ openpgpEnabled: enabled, registrationError: null })
   },
-  omemoEnabled: loadOmemoEnabled(),
+  omemoEnabled: loadOmemoEnabledForDisplay(),
   setOmemoEnabled: (enabled) => {
-    try {
-      localStorage.setItem(buildScopedStorageKey(OMEMO_STORAGE_KEY_BASE), enabled ? '1' : '0')
-    } catch {
-      // Account preferences can still apply for the running session.
-    }
+    const key = omemoPreferenceKey()
+    if (!key) throw new Error('No canonical OMEMO account')
+    localStorage.setItem(key, enabled ? '1' : '0')
     set({ omemoEnabled: enabled, omemoRegistrationError: null })
   },
   omemoRegistered: false,
@@ -118,7 +123,7 @@ export const useEncryptionSettingsStore = create<EncryptionSettingsState>((set) 
   notifyPluginRegistrationFailed: (failure) => set({ registrationError: failure }),
   rehydrate: () => {
     const openpgpEnabled = loadOpenpgpEnabled()
-    const omemoEnabled = loadOmemoEnabled()
+    const omemoEnabled = loadOmemoEnabledForDisplay()
     setSavedSealing(openpgpEnabled)
     set({ openpgpEnabled, omemoEnabled, omemoRegistered: false, omemoRegistrationError: null })
   },

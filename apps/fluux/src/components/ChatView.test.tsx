@@ -18,7 +18,7 @@ import { useToastStore } from '@/stores/toastStore'
 import type { ConversationEncryptionState } from '@/hooks/useConversationEncryptionState'
 import { ChatView } from './ChatView'
 import { messageRowId } from './conversation/messageRowIdentity'
-import type { Message, Contact, Conversation, FileAttachment } from '@fluux/sdk'
+import { E2EEPluginError, type Message, type Contact, type Conversation, type FileAttachment } from '@fluux/sdk'
 import type { MessageListProps } from './conversation/MessageList'
 
 // Observe the real list boundary without replacing its rendering or row identity.
@@ -92,6 +92,9 @@ vi.mock('@fluux/sdk', async (importOriginal) => ({
   // FLM-256: draft recovery keys by stable store identity, not per-render action wrappers.
   chatStore: { subscribe: () => () => {}, getState: () => ({ activeConversationId: mockActiveConversation?.id ?? null }) },
   // The list resolves row handles through the SDK's own lookup; keep the real one.
+  E2EEPluginError: (await importOriginal<typeof import('@fluux/sdk')>()).E2EEPluginError,
+  E2EEEncryptionRequiredError: (await importOriginal<typeof import('@fluux/sdk')>()).E2EEEncryptionRequiredError,
+  isE2EEPluginError: (await importOriginal<typeof import('@fluux/sdk')>()).isE2EEPluginError,
   findMessageRowIndex: (await importOriginal<typeof import('@fluux/sdk')>()).findMessageRowIndex,
   connectionSelectors: (await importOriginal<typeof import('@fluux/sdk')>()).connectionSelectors,
   // Saving a message uses the SDK's own identity and builder; keep the real ones.
@@ -591,6 +594,22 @@ describe('ChatView', () => {
     expect(mockHaptic).not.toHaveBeenCalled()
     accept()
     await waitFor(() => expect(mockHaptic).toHaveBeenCalledWith('selection'))
+  })
+
+  it('shows why a protected reaction was not sent (FLM-1201 part 3)', async () => {
+    useToastStore.setState({ toasts: [] })
+    mockActiveConversation = { id: 'alice@example.com', name: 'Alice', type: 'chat', unreadCount: 0 }
+    mockActiveMessages = [createMessage({ body: 'Protected reaction', reactions: { '🔥': ['alice@example.com'] } })]
+    mockSendReaction.mockRejectedValueOnce(new E2EEPluginError('transient', 'omemo-not-ready', 'OMEMO is not ready'))
+    render(<ChatView />)
+    const row = screen.getByText('Protected reaction').closest('[data-message-id]') as HTMLElement
+    const reaction = within(row).getByRole('button', { name: /🔥/ })
+    fireEvent.click(reaction)
+    await waitFor(() => expect(useToastStore.getState().toasts).toEqual([
+      expect.objectContaining({ type: 'error', message: 'chat.encryption.omemoNotReady' }),
+    ]))
+    expect(mockHaptic).not.toHaveBeenCalled()
+    expect(within(row).getByRole('button', { name: /🔥/ })).toHaveTextContent('1')
   })
 
   describe('Empty state', () => {

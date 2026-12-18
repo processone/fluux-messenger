@@ -739,7 +739,11 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
       ? myReactions.filter(e => e !== emoji)
       : [...myReactions, emoji]
 
-    void sendReaction(conversationId, message, newReactions, conversationType).then(() => iosHaptic('selection')).catch(console.error)
+    void sendReaction(conversationId, message, newReactions, conversationType).then(() => iosHaptic('selection')).catch((error: unknown) => {
+      const key = encryptionSendErrorKey(error)
+      if (key) useToastStore.getState().addToast('error', t(key))
+      else console.error(error)
+    })
   }
 
   // Build reply context using shared helper (replyTarget resolved above)

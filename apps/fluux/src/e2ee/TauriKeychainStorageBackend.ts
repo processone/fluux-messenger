@@ -1,4 +1,5 @@
 import type { StorageBackend } from '@fluux/sdk'
+import { resolveSealedAccountIdentity } from './sealedAccountIdentity'
 
 function encode(bytes: Uint8Array): string {
   let binary = ''
@@ -15,8 +16,7 @@ const fences = new Map<string, AccountFence>()
 let sequence = 0
 
 async function fenceFor(account: string): Promise<AccountFence> {
-  const { invoke } = await import('@tauri-apps/api/core')
-  const key = await invoke<string>('e2ee_store_account_key', { account })
+  const key = await resolveSealedAccountIdentity(account)
   let fence = fences.get(key)
   if (!fence) {
     fence = { retiredThrough: 0, erasing: false, pending: new Set() }

@@ -3,11 +3,14 @@ import { buildScopedStorageKey, E2EEManager, InMemoryStorageBackend } from '@flu
 import type { XMPPClient } from '@fluux/sdk/core'
 import { NS_BUNDLES } from '@fluux/omemo-plugin'
 import { setPlatformForTesting } from '@/platform'
+import { useConversationPlaintextOverrideStore } from '@/stores/conversationPlaintextOverrideStore'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { createMockPluginContext } from '../../../../packages/omemo-plugin/src/testing/MockPluginContext'
 import { DummyPlaintextPlugin } from '../../../../packages/fluux-sdk/src/core/e2ee/DummyPlaintextPlugin'
 import { configureAccountEncryption } from './registerPlugins'
 import { setStorageScopeJid } from '../../../../packages/fluux-sdk/src/utils/storageScope'
+import { prepareAccountEncryption } from './sealedAccountIdentity'
+import { assertPlaintextWithoutE2EE } from './omemoSendPolicy'
 import { OMEMO_ID, registerOmemo, turnOffOmemo } from './registerOmemo'
 
 const native = vi.hoisted(() => ({ invoke: vi.fn() }))
@@ -39,7 +42,7 @@ function setup(host: Parameters<typeof setPlatformForTesting>[0], availability =
 afterEach(() => {
   const settings = useEncryptionSettingsStore.getState()
   settings.setOmemoRegistration(false)
-  settings.setOmemoEnabled(false)
+  useEncryptionSettingsStore.setState({ omemoEnabled: false })
   native.invoke.mockReset()
 })
 
@@ -48,6 +51,8 @@ describe('Desktop OMEMO opt-in (FLM-1201 part 3)', () => {
     const { client, manager, ctx, records, restore } = setup({ shell: 'desktop', os: 'macos' })
     const other = new DummyPlaintextPlugin()
     try {
+      setStorageScopeJid(account)
+      await prepareAccountEncryption(account)
       await manager.register(other)
       await Promise.all([registerOmemo(client), registerOmemo(client)])
       const firstBundle = await ctx.xmpp.queryPEP(account, NS_BUNDLES)
@@ -59,7 +64,7 @@ describe('Desktop OMEMO opt-in (FLM-1201 part 3)', () => {
       expect(records.has('e2ee/omemo:2\0identity')).toBe(true)
       expect(manager.getPlugin(OMEMO_ID)).toBeNull()
       expect(manager.getPlugin(other.descriptor.id)).toBe(other)
-    } finally { restore() }
+    } finally { setStorageScopeJid(null); restore() }
   })
 
   it.each([
@@ -86,6 +91,7 @@ it('blocks plaintext before OMEMO starts or when sealed reads fail, but preserve
   const other = { kind: 'direct' as const, peer: 'sasha@example.org' }
   setStorageScopeJid(account)
   try {
+    await prepareAccountEncryption(account)
     useEncryptionSettingsStore.getState().setOmemoEnabled(true)
     localStorage.setItem(overrideKey, JSON.stringify({ [allowed.peer]: true }))
     configureAccountEncryption(manager)
@@ -98,6 +104,38 @@ it('blocks plaintext before OMEMO starts or when sealed reads fail, but preserve
     await expect(manager.assertPlaintextPermitted(allowed)).resolves.toBeUndefined()
   } finally {
     useEncryptionSettingsStore.getState().setOmemoEnabled(false)
+    localStorage.removeItem(overrideKey)
+    setStorageScopeJid(null)
+    restore()
+  }
+})
+
+it('uses the same first-send policy across equivalent sign-ins, not across accounts (FLM-1201 part 3)', async () => {
+  const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+  const alias = 'Casey@example.org'
+  const canonical = 'casey@example.org'
+  const unrelated = 'jordan@example.org'
+  const peer = 'robin@example.org'
+  const explicitPlaintext = 'sasha@example.org'
+  native.invoke.mockImplementation(async (_command, { account: jid }) => jid === alias ? canonical : jid)
+  const overrideKey = buildScopedStorageKey('fluux-e2ee-plaintext-overrides', canonical)
+  try {
+    setStorageScopeJid(alias)
+    await prepareAccountEncryption(alias)
+    useEncryptionSettingsStore.getState().setOmemoEnabled(true)
+    useConversationPlaintextOverrideStore.getState().setForcedPlaintext(explicitPlaintext, true)
+    setStorageScopeJid(canonical)
+    await prepareAccountEncryption(canonical)
+    useEncryptionSettingsStore.setState({ omemoEnabled: false })
+    expect(() => assertPlaintextWithoutE2EE(canonical, peer)).toThrow(expect.objectContaining({ code: 'omemo-not-ready' }))
+    expect(() => assertPlaintextWithoutE2EE(canonical, explicitPlaintext)).not.toThrow()
+    setStorageScopeJid(unrelated)
+    await prepareAccountEncryption(unrelated)
+    expect(() => assertPlaintextWithoutE2EE(unrelated, peer)).not.toThrow()
+  } finally {
+    setStorageScopeJid(alias)
+    useEncryptionSettingsStore.getState().setOmemoEnabled(false)
+    useConversationPlaintextOverrideStore.getState().setForcedPlaintext(explicitPlaintext, false)
     localStorage.removeItem(overrideKey)
     setStorageScopeJid(null)
     restore()

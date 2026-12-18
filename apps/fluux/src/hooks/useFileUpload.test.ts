@@ -4,11 +4,13 @@ import { E2EEPluginError } from '@fluux/sdk'
 import { setStorageScopeJid } from '../../../../packages/fluux-sdk/src/utils/storageScope'
 import { setPlatformForTesting } from '@/platform'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import { prepareAccountEncryption } from '@/e2ee/sealedAccountIdentity'
 import { useFileUpload, formatBytes, type FileAttachment } from './useFileUpload'
 
 const mockRequestUploadSlot = vi.fn()
+let account = 'sasha@example.org'
 const mockClient = { server: { requestUploadSlot: mockRequestUploadSlot }, e2ee: {
-  getAccountJid: () => 'sasha@example.org', selectStrategy: vi.fn(), assertPlaintextPermitted: vi.fn(),
+  getAccountJid: () => account, selectStrategy: vi.fn(), assertPlaintextPermitted: vi.fn(),
   onConversationSecurityChanged: () => () => {}, isForcedPlaintext: () => false,
 } }
 let mockHttpUploadService: { jid: string; maxFileSize?: number } | null = null
@@ -201,11 +203,19 @@ describe('useFileUpload', () => {
       expect(result.current.isUploading).toBe(false)
     })
 
-    it('does not request a clear slot while OMEMO protection is unresolved (FLM-1201 part 3)', async () => {
+    it('does not request a clear slot after an equivalent sign-in while OMEMO protection is unresolved (FLM-1201 part 3)', async () => {
       const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
-      setStorageScopeJid('sasha@example.org')
+      setStorageScopeJid(account)
+      nativeUpload.mockImplementation(async (_command, { account: jid }) => jid === 'Sasha@example.org' ? 'sasha@example.org' : jid)
+      await prepareAccountEncryption(account)
+      nativeUpload.mockClear()
       useEncryptionSettingsStore.getState().setOmemoEnabled(true)
       useEncryptionSettingsStore.setState({ omemoEnabled: false })
+      account = 'Sasha@example.org'
+      setStorageScopeJid(account)
+      nativeUpload.mockImplementation(async (_command, { account: jid }) => jid === 'Sasha@example.org' ? 'sasha@example.org' : jid)
+      await prepareAccountEncryption(account)
+      nativeUpload.mockClear()
       mockClient.e2ee.selectStrategy.mockResolvedValue(null)
       mockClient.e2ee.assertPlaintextPermitted.mockRejectedValue(new E2EEPluginError('transient', 'omemo-not-ready', 'OMEMO is not ready'))
       try {
@@ -220,6 +230,7 @@ describe('useFileUpload', () => {
         expect(nativeUpload).not.toHaveBeenCalled()
       } finally {
         useEncryptionSettingsStore.getState().setOmemoEnabled(false)
+        account = 'sasha@example.org'
         setStorageScopeJid(null)
         restore()
       }
@@ -227,7 +238,10 @@ describe('useFileUpload', () => {
 
     it('stops a clear PUT when protection changes during native listener registration (FLM-1201 part 3)', async () => {
       const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
-      setStorageScopeJid('sasha@example.org')
+      setStorageScopeJid(account)
+      nativeUpload.mockImplementation(async (_command, { account: jid }) => jid === 'Sasha@example.org' ? 'sasha@example.org' : jid)
+      await prepareAccountEncryption(account)
+      nativeUpload.mockClear()
       useEncryptionSettingsStore.getState().setOmemoEnabled(true)
       useEncryptionSettingsStore.setState({ omemoEnabled: false })
       mockClient.e2ee.selectStrategy.mockResolvedValue(null)
@@ -252,6 +266,7 @@ describe('useFileUpload', () => {
         expect(unlisten).toHaveBeenCalledOnce()
       } finally {
         useEncryptionSettingsStore.getState().setOmemoEnabled(false)
+        account = 'sasha@example.org'
         setStorageScopeJid(null)
         restore()
       }

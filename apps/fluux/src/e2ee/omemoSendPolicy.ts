@@ -1,11 +1,19 @@
-import { E2EEPluginError, getStorageScopeJid } from '@fluux/sdk'
+import { E2EEPluginError } from '@fluux/sdk'
 import { loadConversationPlaintextOverrides } from '@/stores/conversationPlaintextOverrideStore'
-import { loadOmemoEnabled, useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import { loadOmemoEnabled } from '@/stores/encryptionSettingsStore'
 import { platform } from '@/platform'
+import { knownSealedAccountIdentity } from './sealedAccountIdentity'
 
 export function omemoEnabledForAccount(account: string | null): boolean {
-  return !!account && platform().shell === 'desktop' && (loadOmemoEnabled(account) ||
-    (getStorageScopeJid() === account && useEncryptionSettingsStore.getState().omemoEnabled))
+  if (platform().shell !== 'desktop') return false
+  if (!account || !knownSealedAccountIdentity(account)) {
+    throw new E2EEPluginError('transient', 'omemo-not-ready', 'The OMEMO account policy could not be resolved')
+  }
+  try {
+    return loadOmemoEnabled(account)
+  } catch (cause) {
+    throw new E2EEPluginError('transient', 'omemo-not-ready', 'The OMEMO account policy could not be read', cause)
+  }
 }
 
 export function assertPlaintextWithoutE2EE(account: string, peer: string): void {

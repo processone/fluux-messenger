@@ -119,7 +119,7 @@ When E2EE is on, images, videos, audio clips, and other files you attach to a co
 
 1. **Your device encrypts the file.** Before the file leaves your machine, Fluux encrypts its bytes with a fresh AES-256-GCM key. A new key is generated for every file you send, and keys are never reused.
 2. **Only ciphertext is uploaded.** The upload server (the XMPP HTTP File Upload service) receives only the encrypted bytes. The filename, size, and type sent to the upload service are also stripped: the server sees `application/octet-stream` with a random name.
-3. **The key travels inside the encrypted message.** The URL where the ciphertext is stored, the AES key, the IV, and the original filename/size/type all ride inside the OpenPGP-encrypted message envelope. The XMPP server sees only the blob; it cannot reconstruct the URL or the key.
+3. **The key travels inside the encrypted message.** The URL where the ciphertext is stored, the AES key, the IV, and the original filename/size/type all ride inside the encrypted message envelope for the selected method, OpenPGP or OMEMO 2. The XMPP server sees only the blob; it cannot reconstruct the URL or the key.
 4. **The recipient's device decrypts the file.** When your contact opens the message, their client fetches the ciphertext, decrypts it locally with the key from the envelope, and shows the file.
 
 Thumbnails for images and videos are encrypted with their own separate key so a preview cannot leak the contents of the protected file.

@@ -134,6 +134,8 @@ export interface XMPPClientConfig {
   e2eePlugins?: readonly string[]
   /** Configure account-specific policy before this manager handles traffic. */
   configureE2EE?: (manager: E2EEManager) => void
+  /** Resolve local account policy before this sign-in can accept sends. */
+  prepareAccountEncryption?: (account: string) => Promise<void>
   /** Enforce account policy on direct sends before the account manager is ready. */
   assertPlaintextWithoutE2EE?: (account: string, peer: string) => void
 }

@@ -284,6 +284,7 @@ export class XMPPClient {
   private privacyOptions?: PrivacyOptions
   private readonly e2eePlugins?: readonly string[]
   private readonly configureE2EE?: XMPPClientConfig['configureE2EE']
+  private readonly prepareAccountEncryption?: XMPPClientConfig['prepareAccountEncryption']
   private readonly assertPlaintextWithoutE2EE?: XMPPClientConfig['assertPlaintextWithoutE2EE']
   private stateSnapshot?: StateSnapshot
   private readonly storageWrites = new AccountStorageWrites()
@@ -560,6 +561,7 @@ export class XMPPClient {
     this.privacyOptions = config.privacyOptions
     this.e2eePlugins = config.e2eePlugins
     this.configureE2EE = config.configureE2EE
+    this.prepareAccountEncryption = config.prepareAccountEncryption
     this.assertPlaintextWithoutE2EE = config.assertPlaintextWithoutE2EE
 
     // Initialize presence actor with persistence
@@ -1306,6 +1308,10 @@ export class XMPPClient {
       if (searchScope.isCurrent()) await migrateSearchFilters()
     })()
 
+    if (this.prepareAccountEncryption) {
+      await this.prepareAccountEncryption(scopedJid)
+      if (!searchScope.isCurrent() || this.connection.disconnectEpoch !== requestEpoch) return
+    }
     this.currentJid = options.jid
     this.stores?.connection.setJid(options.jid)
 

@@ -167,8 +167,7 @@ async function resolveState(manager: E2EEManager, peer: string, retry: () => voi
       }
     }
     case 'encrypted': {
-      // The manager already said messages are encrypted. A listing that fails now must not
-      // downgrade that: the state stays encrypted and carries a list error to retry.
+      // Keep protective rendering, but don’t confirm a method unless both reads agree.
       const groups = await manager.listPeerIdentities(peer).catch((): PeerIdentityGroup[] => [])
       const group = groups.find((g) => g.protocolId === security.protocolId)
       const used = group?.identities.filter((i) => i.usedForEncryption) ?? []
@@ -181,7 +180,7 @@ async function resolveState(manager: E2EEManager, peer: string, retry: () => voi
         displayName: security.displayName,
         trust: security.trust,
         groups,
-        ...(group ? {} : { listError: { retry } }),
+        ...(group?.inUse ? {} : { listError: { retry } }),
         ...((security.fingerprint ?? shown?.fingerprint) ? { fingerprint: security.fingerprint ?? shown?.fingerprint } : {}),
         ...(only ? { identityId: only.id } : {}),
         ...(security.isNew ? { isNew: true as const } : {}),
