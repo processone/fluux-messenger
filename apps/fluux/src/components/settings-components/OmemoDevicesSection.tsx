@@ -1,10 +1,10 @@
-// The account's OMEMO devices, as other apps published them, with a confirmed Remove.
-// Reads and edits the two device lists (OMEMO 2 and legacy) directly: it registers no plugin, saves no trust and
-// makes Fluux no device, so it works before OMEMO is turned on and stores nothing on this device.
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Smartphone, Trash2 } from 'lucide-react'
 import { useConnection, useXMPPContext, getBareJid } from '@fluux/sdk'
+import type { OmemoPeerIdentity, OmemoPlugin } from '@fluux/omemo-plugin'
+import { OMEMO_ID } from '@/e2ee/omemoProtocolPreference'
+import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import {
   pepAccessFor,
   readOwnDeviceLists,
@@ -20,14 +20,16 @@ import { useToastStore } from '@/stores/toastStore'
 
 const PROTOCOLS: readonly DeviceListProtocol[] = ['omemo2', 'legacy']
 
-type LoadState = { kind: 'loading' } | { kind: 'loaded'; lists: OwnDeviceLists } | { kind: 'failed' }
+type LoadState = { kind: 'loading' } | { kind: 'loaded'; lists: OwnDeviceLists; identities: OmemoPeerIdentity[] } | { kind: 'failed' }
+type OwnDeviceRow = OwnDevice & { identity?: OmemoPeerIdentity }
+type Removal = { protocol: DeviceListProtocol; device: OwnDeviceRow; account: string; refuse: boolean }
 
 /** The 64 hex characters of a key in groups of 8, so they can be compared by eye. */
 function groupFingerprint(fp: string): string[] {
   return fp.match(/.{1,8}/g) ?? [fp]
 }
 
-export function OmemoDevicesSection() {
+export function OmemoDevicesSection({ onTurnOff }: { onTurnOff?: () => void } = {}) {
   const { t } = useTranslation()
   const { status, jid } = useConnection()
   const { client } = useXMPPContext()
@@ -35,9 +37,13 @@ export function OmemoDevicesSection() {
   const online = status === 'online' && !!jid
   const accountJid = jid ? getBareJid(jid) : ''
 
+  const registered = useEncryptionSettingsStore((state) => state.omemoRegistered)
+  const manager = registered ? client.e2ee : null
+  const plugin = manager?.getAccountJid() === accountJid ? manager?.getPlugin(OMEMO_ID) as OmemoPlugin | undefined : undefined
   const [state, setState] = useState<LoadState>({ kind: 'loading' })
-  const [pending, setPending] = useState<{ protocol: DeviceListProtocol; device: OwnDevice } | null>(null)
+  const [pending, setPending] = useState<Removal | null>(null)
   const [removing, setRemoving] = useState(false)
+  const [deciding, setDeciding] = useState(false)
   // A reading that finishes after a newer one started, or after the account changed, is dropped.
   const readCounter = useRef(0)
 
@@ -45,12 +51,15 @@ export function OmemoDevicesSection() {
     const mine = ++readCounter.current
     setState({ kind: 'loading' })
     try {
-      const lists = await readOwnDeviceLists(pepAccessFor(client), accountJid)
-      if (mine === readCounter.current) setState({ kind: 'loaded', lists })
+      const [lists, identities] = await Promise.all([
+        readOwnDeviceLists(pepAccessFor(client), accountJid),
+        plugin?.listPeerIdentities(accountJid).catch(() => []) ?? [],
+      ])
+      if (mine === readCounter.current) setState({ kind: 'loaded', lists, identities })
     } catch {
       if (mine === readCounter.current) setState({ kind: 'failed' })
     }
-  }, [client, accountJid])
+  }, [client, accountJid, plugin])
 
   useEffect(() => {
     if (!online) {
@@ -58,17 +67,34 @@ export function OmemoDevicesSection() {
       return
     }
     void load()
-  }, [online, load])
+    const unsubscribe = plugin && manager?.onConversationSecurityChanged((peer) => {
+      if (peer === accountJid) void load()
+    })
+    return () => { readCounter.current++; unsubscribe?.() }
+  }, [online, load, plugin, manager, accountJid])
 
   const confirmRemove = async () => {
-    if (!pending || removing) return
-    const { protocol, device } = pending
+    if (!pending || removing || !online || pending.account !== accountJid || pending.device.identity?.isThisDevice) return
+    const { protocol, device, refuse } = pending
+    const label = 'settings.encryption.omemoDevices'
     setRemoving(true)
     try {
-      await removeOwnDevices(pepAccessFor(client), accountJid, protocol, [device.id])
-      addToast('success', t('settings.encryption.omemoDevices.removed'))
-    } catch {
-      addToast('error', t('settings.encryption.omemoDevices.removeFailed'))
+      const pep = pepAccessFor(client)
+      const guardedPep = refuse ? { ...pep, publish: (...args: Parameters<typeof pep.publish>) => {
+        if (client.e2ee !== manager || getBareJid(client.getJid() ?? '') !== accountJid) throw new Error('Account changed')
+        return pep.publish(...args)
+      } } : pep
+      const unlisted = await removeOwnDevices(guardedPep, accountJid, protocol, [device.id]).then(() => true, () => false)
+      if (!refuse) {
+        addToast(unlisted ? 'success' : 'error', t(`${label}.${unlisted ? 'removed' : 'removeFailed'}`))
+        return
+      }
+      const refused = device.fingerprint && plugin && client.e2ee === manager
+        ? await plugin.refuseOwnFingerprint(device.fingerprint).then(() => true, () => false)
+        : false
+      const result = t(`${label}.${unlisted ? 'unlisted' : 'unlistFailed'}`)
+      const trustResult = t(`${label}.${!device.fingerprint ? 'refusalNoFingerprint' : refused ? 'refused' : 'refusalFailed'}`)
+      addToast(unlisted && (refused || !device.fingerprint) ? 'success' : 'error', `${result} ${trustResult}`)
     } finally {
       setRemoving(false)
       setPending(null)
@@ -79,18 +105,41 @@ export function OmemoDevicesSection() {
 
   const deviceName = (d: OwnDevice) => d.label || t('settings.encryption.omemoDevices.unnamed')
 
-  const renderList = (protocol: DeviceListProtocol, read: DeviceListRead) => (
+  const decide = async (identity: OmemoPeerIdentity, decision: 'tofu' | 'untrusted') => {
+    if (!plugin || !online || deciding || removing || identity.isThisDevice || !identity.allowedDecisions.includes(decision)) return
+    setDeciding(true)
+    try {
+      await plugin.setIdentityTrust(accountJid, identity.id, decision)
+    } catch {
+      addToast('error', t('settings.encryption.omemoDevices.trustFailed'))
+    } finally {
+      setDeciding(false)
+      void load()
+    }
+  }
+
+  const renderList = (protocol: DeviceListProtocol, read: DeviceListRead, identities: OmemoPeerIdentity[]) => {
+    const relevant = protocol === 'omemo2' ? identities : []
+    const published = read.ok ? read.devices : []
+    const rows: OwnDeviceRow[] = published.map((device) => ({
+      ...device,
+      identity: relevant.find((id) => id.deviceId === device.id && (id.isThisDevice || id.fingerprint === (device.fingerprint ?? ''))),
+    }))
+    for (const identity of relevant) {
+      if ((identity.inactiveSince !== undefined || identity.isThisDevice) && !rows.some((row) => row.id === identity.deviceId)) {
+        rows.push({ id: identity.deviceId, fingerprint: identity.fingerprint, identity })
+      }
+    }
+    return (
     <div key={protocol} className="space-y-2" data-testid={`omemo-list-${protocol}`}>
       <h4 className="text-sm font-medium text-fluux-text">
         {t(`settings.encryption.omemoDevices.protocol.${protocol}`)}
       </h4>
-      {!read.ok ? (
-        <p className="text-xs text-fluux-error">{t('settings.encryption.omemoDevices.listUnreadable')}</p>
-      ) : read.devices.length === 0 ? (
-        <p className="text-xs text-fluux-muted">{t('settings.encryption.omemoDevices.empty')}</p>
-      ) : (
+      {!read.ok && <p className="text-xs text-fluux-error">{t('settings.encryption.omemoDevices.listUnreadable')}</p>}
+      {read.ok && rows.length === 0 && <p className="text-xs text-fluux-muted">{t('settings.encryption.omemoDevices.empty')}</p>}
+      {rows.length > 0 && (
         <ul className="space-y-2">
-          {read.devices.map((device) => (
+          {rows.map((device) => (
             <li
               key={device.id}
               className="flex items-start justify-between gap-3 p-3 fluux-card"
@@ -98,7 +147,7 @@ export function OmemoDevicesSection() {
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 text-sm text-fluux-text">
                   <Smartphone className="size-4 flex-shrink-0 text-fluux-muted" />
-                  <span className="truncate">{deviceName(device)}</span>
+                  <span className="truncate">{device.identity?.isThisDevice ? t('settings.encryption.omemoDevices.thisDevice') : deviceName(device)}</span>
                 </div>
                 <p className="mt-0.5 text-xs text-fluux-muted">
                   {t('settings.encryption.omemoDevices.deviceId', { id: device.id })}
@@ -114,23 +163,48 @@ export function OmemoDevicesSection() {
                       ))
                     : t('settings.encryption.omemoDevices.noFingerprint')}
                 </p>
+                {device.identity?.inactiveSince !== undefined && (
+                  <p className="mt-1 text-xs text-fluux-muted">{t('settings.encryption.omemoDevices.inactive')}</p>
+                )}
+                {device.identity && !device.identity.isThisDevice && (
+                  <p className="mt-1 text-xs text-fluux-muted">{t(`contacts.encryption.keyTrust.${device.identity.trust}`)}</p>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={() => setPending({ protocol, device })}
-                disabled={removing}
-                aria-label={t('settings.encryption.omemoDevices.removeDevice', { name: deviceName(device) })}
-                className="flex-shrink-0 flex items-center gap-1.5 px-3 py-1.5 text-sm bg-fluux-hover hover:bg-fluux-active text-fluux-text rounded transition-colors disabled:opacity-50"
-              >
-                <Trash2 className="size-3.5" />
-                {t('settings.encryption.omemoDevices.remove')}
-              </button>
+              <div className="flex flex-wrap justify-end gap-2 text-sm">
+                {device.identity?.isThisDevice ? (
+                  <button type="button" className="underline" disabled={removing || deciding} onClick={onTurnOff}>
+                    {t('settings.encryption.omemoDevices.turnOff')}
+                  </button>
+                ) : (
+                  <>
+                    {device.identity && (['tofu', 'untrusted'] as const).filter((decision) =>
+                      device.identity?.allowedDecisions.includes(decision)).map((decision) => (
+                      <button key={decision} type="button" className="underline" disabled={deciding || removing}
+                        onClick={() => device.identity && void decide(device.identity, decision)}>
+                        {t(`settings.encryption.omemoDevices.${decision === 'tofu' ? 'trust' : 'dontTrust'}`)}
+                      </button>
+                    ))}
+                    {read.ok && device.identity?.inactiveSince === undefined && (
+                      <button type="button"
+                        onClick={() => setPending({ protocol, device, account: accountJid, refuse: !!plugin })}
+                        disabled={removing || deciding}
+                        aria-label={t('settings.encryption.omemoDevices.removeDevice', { name: deviceName(device) })}
+                        className="flex items-center gap-1.5 px-3 py-1.5 bg-fluux-hover hover:bg-fluux-active rounded disabled:opacity-50"
+                      >
+                        <Trash2 className="size-3.5" />
+                        {t('settings.encryption.omemoDevices.remove')}
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
             </li>
           ))}
         </ul>
       )}
     </div>
-  )
+    )
+  }
 
   const retryButton = (
     <button
@@ -159,7 +233,7 @@ export function OmemoDevicesSection() {
     const unreadable = PROTOCOLS.some((p) => !state.lists[p].ok)
     body = (
       <div className="space-y-4">
-        {PROTOCOLS.map((p) => renderList(p, state.lists[p]))}
+        {PROTOCOLS.map((p) => renderList(p, state.lists[p], state.identities))}
         {unreadable && retryButton}
       </div>
     )
@@ -169,14 +243,14 @@ export function OmemoDevicesSection() {
     <>
       <SettingsSection
         title={t('settings.encryption.omemoDevices.title')}
-        description={t('settings.encryption.omemoDevices.description')}
+        description={t(plugin ? 'settings.encryption.omemoDevices.activeDescription' : 'settings.encryption.omemoDevices.description')}
       >
         {body}
       </SettingsSection>
-      {pending && (
+      {pending && pending.account === accountJid && (
         <ConfirmDialog
           title={t('settings.encryption.omemoDevices.removeTitle')}
-          message={t('settings.encryption.omemoDevices.removeMessage', { name: deviceName(pending.device) })}
+          message={`${t(pending.refuse && pending.device.fingerprint ? 'settings.encryption.omemoDevices.removeAndRefuseMessage' : 'settings.encryption.omemoDevices.removeMessage', { name: deviceName(pending.device) })} ${t('settings.encryption.omemoDevices.removeAccessWarning')}`}
           confirmLabel={t('settings.encryption.omemoDevices.removeAction')}
           onConfirm={() => void confirmRemove()}
           busy={removing}

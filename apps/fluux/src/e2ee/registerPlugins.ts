@@ -18,14 +18,15 @@ import { useConversationPlaintextOverrideStore } from '../stores/conversationPla
 import { classifyBoundaryError, OPENPGP_DESCRIPTOR, SequoiaPgpPlugin } from '@fluux/openpgp-plugin'
 import { createAppDesktopHost } from './appDesktopHost'
 import { setOpenPGPTrustView, type OpenPGPTrustView } from './openpgpTrustView'
+import { OMEMO_ID } from './registerOmemo'
 
 /**
- * Plugin ids {@link registerE2EEPlugins} can register, declared to the SDK up
- * front so a message in any other protocol is tagged unsupported on arrival.
- * OpenPGP is listed even while the user has it disabled: its messages then stay
- * pending and decrypt once it is enabled.
+ * Expected plugin IDs are declared before login so messages for a disabled plugin stay pending.
+ * Web and mobile have no OMEMO decryptor, so their OMEMO messages stay unsupported.
  */
-export const E2EE_PLUGIN_IDS: readonly string[] = [OPENPGP_DESCRIPTOR.id]
+export const E2EE_PLUGIN_IDS: readonly string[] = platform().shell === 'desktop'
+  ? [OPENPGP_DESCRIPTOR.id, OMEMO_ID]
+  : [OPENPGP_DESCRIPTOR.id]
 
 const pendingRegistrations = new WeakMap<NonNullable<XMPPClient['e2ee']>, Promise<void>>()
 

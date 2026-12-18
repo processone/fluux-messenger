@@ -21,6 +21,8 @@ import { MessageBubble, MessageList as MessageListComponent, shouldShowAvatar, g
 import type { FindOnPageHandle } from '@/hooks/useFindOnPage'
 import { useConversationEncryptionState, encryptionSendBlock, type ConversationEncryptionState } from '@/hooks/useConversationEncryptionState'
 import { HeldKeysBanner } from './HeldKeysBanner'
+import { EncryptionProtocolNotice } from './EncryptionProtocolNotice'
+import { OMEMO_ID } from '@/e2ee/omemoProtocolPreference'
 import { useContactSecurityRequestStore } from '@/stores/contactSecurityRequestStore'
 import { useConversationFileDropStore } from '@/stores/conversationFileDropStore'
 import { useWebUnlockDialogStore } from '@/stores/webUnlockDialogStore'
@@ -289,6 +291,9 @@ export function ChatView({ onBack, onSwitchToMessages, onSearchInConversation, o
       }
       aboveList={
         <>
+          {myBareJid && activeConversation.type === 'chat' && encryptionState.kind === 'encrypted' && (
+            <EncryptionProtocolNotice account={myBareJid} peer={activeConversation.id} protocol={encryptionState.protocolId} />
+          )}
           {/* Why some or all of the contact's keys receive no messages: a verified
               contact's new key waits for the user's decision, or every key was refused. */}
           {activeConversation.type === 'chat' && (
@@ -937,6 +942,7 @@ export const MessageInput = memo(function MessageInput({
   isDarkMode?: boolean
 }) {
   const { t } = useTranslation()
+  const { client } = useXMPPContext()
   const openWebUnlockDialog = useWebUnlockDialogStore((s) => s.openWebUnlockDialog)
 
   // The registry gates out room-only commands before dispatch. The room
@@ -1050,7 +1056,10 @@ export const MessageInput = memo(function MessageInput({
     // so a staged file is not uploaded unencrypted.
     const sendBlock = encryptionSendBlock(encryptionState)
     if (sendBlock) {
-      const toast = {
+      const omemoGroup = 'groups' in encryptionState && encryptionState.groups?.some(
+        (group) => group.inUse && group.protocolId === OMEMO_ID,
+      )
+      const toast = omemoGroup ? 'chat.encryption.omemoNoTrustedDevices' : {
         'distrusted': 'chat.encryption.sendBlockedKeysDistrusted',
         'trust-pending': 'chat.encryption.sendBlockedTrustPending',
         'awaiting-decision': 'chat.encryption.sendBlockedKeyChanged',
@@ -1074,9 +1083,18 @@ export const MessageInput = memo(function MessageInput({
     // client-side with a fresh AES-256-GCM key before upload; the key/IV
     // then ride inside the OpenPGP `<payload/>` via the SDK's stanza
     // assembly, so the HTTP Upload server stores only ciphertext.
+    const manager = client.e2ee
+    const omemoActive = type === 'chat' && !!manager?.getPlugin(OMEMO_ID)
     let attachment: import('@fluux/sdk').FileAttachment | null | undefined
     if (pendingAttachment && uploadFile) {
-      const encryptAttachment = encryptionState.kind === 'encrypted'
+      let encryptAttachment = encryptionState.kind === 'encrypted'
+      if (omemoActive && manager) {
+        // A stale composer or an empty device list must not authorize a clear upload.
+        const target = { kind: 'direct' as const, peer: conversationId }
+        encryptAttachment = (await manager.selectStrategy(target)) !== null
+        if (!encryptAttachment) await manager.assertPlaintextPermitted(target)
+        if (client.e2ee !== manager || getStorageScopeJid() !== sendingAccount) return false
+      }
       attachment = await uploadFile(pendingAttachment.file, { encrypt: encryptAttachment })
       if (!attachment) {
         // Upload failed - don't send the message
@@ -1102,8 +1120,12 @@ export const MessageInput = memo(function MessageInput({
     // The composer consumed this draft before sending; a newer draft belongs to the user.
 
     // Process link preview in background (don't block on it)
-    // Skip when encrypted — the fastening would leak URL/title/image in cleartext
-    if (processLinkPreview && text && encryptionState.kind !== 'encrypted') {
+    // The preview fastening is plaintext. With OMEMO, strategy selection can outpace
+    // the composer, so require a sent row that confirms the message was clear.
+    const sent = type === 'chat' && (omemoActive || client.e2ee?.getPlugin(OMEMO_ID))
+      ? chatStore.getState().getMessage(conversationId, messageId) : null
+    const mayPreview = sent === null ? encryptionState.kind !== 'encrypted' : !!sent && !isEncryptedSource(sent)
+    if (processLinkPreview && text && mayPreview) {
       processLinkPreview(messageId, text, conversationId, type).catch(console.error)
     }
 

@@ -140,6 +140,7 @@ export default defineConfig(({ mode }) => ({
       '@fluux/sdk': resolve(__dirname, '../../packages/fluux-sdk/src'),
       // Resolved from source like the SDK; no build step.
       '@fluux/omemo-plugin/devices': resolve(__dirname, '../../packages/omemo-plugin/src/devices.ts'),
+      '@fluux/omemo-plugin': resolve(__dirname, '../../packages/omemo-plugin/src'),
       '@fluux/omemo': resolve(__dirname, '../../packages/omemo/src'),
       '@fluux/openpgp-plugin': resolve(__dirname, '../../packages/openpgp-plugin/src'),
       // Override @xmpp/client's browser field which excludes SCRAM-SHA-1 from browser builds.

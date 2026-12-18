@@ -76,6 +76,44 @@ function recipients(stanza: Awaited<ReturnType<typeof send>>) {
 }
 
 describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
+  it('withdraws only this desktop device and republishes its retained identity after a restart', async () => {
+    // FLM-1201 part 3: Turn off OMEMO edits only this device's PEP entries and does not erase its keys.
+    const alice = await ready(aliceJid)
+    const otherDevice = referencePublisher(alice.net, aliceJid)
+    await otherDevice.bundle(phone)
+    await otherDevice.list([phone])
+    const first = await alice.plugin.ensureIdentity()
+    const ownId = first.devices?.[0]?.deviceId
+    if (!ownId) throw new Error('The active OMEMO identity did not publish a device ID')
+    await alice.plugin.withdrawIdentity()
+    const remaining = await alice.ctx.xmpp.queryPEP(aliceJid, NS_DEVICES, 1)
+    expect(dataToElement(remaining[0].payload).getChildren('device', NS_OMEMO).map(({ attrs }) => attrs.id))
+      .toEqual([String(phone)])
+    const bundles = await alice.ctx.xmpp.queryPEP(aliceJid, NS_BUNDLES)
+    expect(bundles.map(({ id }) => id)).toEqual([String(phone)])
+    const reopened = await alice.restart()
+    expect(await reopened.ensureIdentity()).toEqual(first)
+    expect((await alice.ctx.xmpp.queryPEP(aliceJid, NS_BUNDLES)).map(({ id }) => id)).toEqual([String(phone), ownId])
+  })
+
+  it('refuses the shown own-device fingerprint without deciding about a replacement', async () => {
+    // FLM-1229: Remove refuses the fingerprint on the dialog, even if the device changes keys before confirmation.
+    const alice = await ready(aliceJid)
+    await alice.plugin.ensureIdentity()
+    const sibling = referencePublisher(alice.net, aliceJid)
+    await sibling.bundle(laptop)
+    await sibling.list([laptop])
+    const shown = (await alice.plugin.listPeerIdentities(aliceJid)).find((row) => row.deviceId === laptop)
+    if (!shown) throw new Error('The reference device was not listed')
+    await sibling.bundle(laptop, phone)
+    const replacement = (await alice.plugin.listPeerIdentities(aliceJid)).find((row) => row.deviceId === laptop)
+    if (!replacement) throw new Error('The replacement was not listed')
+    await alice.plugin.refuseOwnFingerprint(shown.fingerprint)
+    expect(await alice.plugin.getStoredDeviceTrust({ jid: aliceJid, deviceId: shown.id, fingerprint: fixture.fingerprints[laptop] }))
+      .toBe('untrusted')
+    expect(await alice.plugin.getStoredDeviceTrust({ jid: aliceJid, deviceId: replacement.id, fingerprint: fixture.fingerprints[phone] }))
+      .toBe('unknown')
+  })
   it('keeps a departure and restores the same key; holds a replacement and repairs only after approval', async () => {
     const alice = await ready(aliceJid)
     const bob = referencePublisher(alice.net)

@@ -7,6 +7,8 @@ import { render, screen, waitFor, fireEvent, within } from '@testing-library/rea
 import type { OwnDeviceLists } from '@fluux/omemo-plugin/devices'
 import { OmemoDevicesSection } from './OmemoDevicesSection'
 import { useToastStore } from '@/stores/toastStore'
+import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import type { OmemoPeerIdentity } from '@fluux/omemo-plugin'
 
 const readOwnDeviceLists = vi.fn<(...a: unknown[]) => Promise<OwnDeviceLists>>()
 const removeOwnDevices = vi.fn<(...a: unknown[]) => Promise<{ removed: number[]; missing: number[] }>>()
@@ -19,7 +21,17 @@ vi.mock('@fluux/omemo-plugin/devices', () => ({
 }))
 
 let mockStatus = 'online'
-const mockClient = {}
+const plugin = {
+  listPeerIdentities: vi.fn<() => Promise<OmemoPeerIdentity[]>>(),
+  refuseOwnFingerprint: vi.fn<(fingerprint: string) => Promise<void>>(),
+  setIdentityTrust: vi.fn<(contact: string, id: string, decision: string) => Promise<void>>(),
+}
+const manager = {
+  getAccountJid: () => 'me@example.com',
+  getPlugin: () => plugin,
+  onConversationSecurityChanged: () => () => {},
+}
+const mockClient = { e2ee: manager, getJid: () => 'me@example.com/laptop' }
 vi.mock('@fluux/sdk', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@fluux/sdk')>()
   return {
@@ -48,6 +60,10 @@ beforeEach(() => {
   readOwnDeviceLists.mockReset().mockResolvedValue(lists())
   removeOwnDevices.mockReset().mockResolvedValue({ removed: [111], missing: [] })
   useToastStore.setState({ toasts: [] })
+  useEncryptionSettingsStore.setState({ omemoRegistered: false })
+  plugin.listPeerIdentities.mockReset().mockResolvedValue([])
+  plugin.refuseOwnFingerprint.mockReset().mockResolvedValue(undefined)
+  plugin.setIdentityTrust.mockReset().mockResolvedValue(undefined)
 })
 
 describe('OmemoDevicesSection', () => {
@@ -139,6 +155,52 @@ describe('OmemoDevicesSection', () => {
     await waitFor(() => expect(removeOwnDevices).toHaveBeenCalledWith(pep, 'me@example.com', 'legacy', [333]))
     await waitFor(() => expect(screen.queryByText('Old laptop')).toBeNull())
     expect(useToastStore.getState().toasts.some((x) => x.type === 'success')).toBe(true)
+  })
+
+  it('offers Turn off on this device and Trust on a refused inactive device (FLM-1201 part 3)', async () => {
+    const turnOff = vi.fn()
+    useEncryptionSettingsStore.setState({ omemoRegistered: true })
+    plugin.listPeerIdentities.mockResolvedValue([
+      { id: 'local', deviceId: 111, fingerprint: FP, trust: 'verified', usedForEncryption: false, allowedDecisions: [], isThisDevice: true },
+      { id: 'lost', deviceId: 832, fingerprint: 'cd'.repeat(32), trust: 'untrusted', usedForEncryption: false,
+        allowedDecisions: ['tofu'], inactiveSince: Date.parse('2026-12-01T10:00:00Z') },
+    ])
+    render(<OmemoDevicesSection onTurnOff={turnOff} />)
+    const local = (await screen.findByText('settings.encryption.omemoDevices.thisDevice')).closest('li')!
+    expect(within(local).getAllByRole('button').map((button) => button.textContent)).toEqual(['settings.encryption.omemoDevices.turnOff'])
+    fireEvent.click(within(local).getByRole('button'))
+    expect(turnOff).toHaveBeenCalledOnce()
+    const inactive = (await screen.findByText('settings.encryption.omemoDevices.inactive')).closest('li')!
+    expect(within(inactive).getAllByRole('button').map((button) => button.textContent)).toEqual(['settings.encryption.omemoDevices.trust'])
+    fireEvent.click(within(inactive).getByRole('button'))
+    expect(plugin.setIdentityTrust).toHaveBeenCalledWith('me@example.com', 'lost', 'tofu')
+    expect(removeOwnDevices).not.toHaveBeenCalled()
+    expect(await screen.findByText('settings.encryption.omemoDevices.inactive')).toBeTruthy()
+  })
+
+  it('reports unlisting and refusal separately and refuses only the shown fingerprint (FLM-1201 part 3)', async () => {
+    useEncryptionSettingsStore.setState({ omemoRegistered: true })
+    removeOwnDevices.mockRejectedValue(new Error('forbidden'))
+    render(<OmemoDevicesSection />)
+    fireEvent.click(await screen.findByRole('button', { name: 'settings.encryption.omemoDevices.removeDevice|name=Phone' }))
+    expect(screen.getByText(/settings\.encryption\.omemoDevices\.removeAccessWarning/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'settings.encryption.omemoDevices.removeAction' }))
+    await waitFor(() => expect(useToastStore.getState().toasts).toEqual([
+      expect.objectContaining({ type: 'error', message: 'settings.encryption.omemoDevices.unlistFailed settings.encryption.omemoDevices.refused' }),
+    ]))
+    expect(plugin.refuseOwnFingerprint).toHaveBeenCalledExactlyOnceWith(FP)
+  })
+
+  it('reports no refusal if the device has no fingerprint (FLM-1201 part 3)', async () => {
+    useEncryptionSettingsStore.setState({ omemoRegistered: true })
+    render(<OmemoDevicesSection />)
+    const list = await screen.findByTestId('omemo-list-omemo2')
+    fireEvent.click(within(list).getByRole('button', { name: 'settings.encryption.omemoDevices.removeDevice|name=settings.encryption.omemoDevices.unnamed' }))
+    fireEvent.click(screen.getByRole('button', { name: 'settings.encryption.omemoDevices.removeAction' }))
+    await waitFor(() => expect(useToastStore.getState().toasts).toEqual([
+      expect.objectContaining({ type: 'success', message: 'settings.encryption.omemoDevices.unlisted settings.encryption.omemoDevices.refusalNoFingerprint' }),
+    ]))
+    expect(plugin.refuseOwnFingerprint).not.toHaveBeenCalled()
   })
 
   it('reports a failed removal and keeps the list as the account holds it', async () => {

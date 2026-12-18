@@ -12,23 +12,15 @@ export interface E2EERegistrationFailure {
   code: string
 }
 
-/**
- * User preference for end-to-end encryption, scoped per account.
- *
- * E2EE is currently **opt-in and off by default** because:
- * - The OpenPGP backend has not been independently audited.
- * - First-time users should not silently have a key generated and
- *   published to their server without consent.
- *
- * When the user flips this flag on, the app registers the OpenPGP plugin
- * (desktop only) on the next `online` event or immediately if already
- * online. Flipping it off unregisters the plugin; the Rust-side key stays
- * in memory so a subsequent re-enable reuses the same fingerprint within
- * the same process.
- */
+/** Opt-in preferences are scoped per account: publishing an identity requires consent. */
 interface EncryptionSettingsState {
   openpgpEnabled: boolean
   setOpenpgpEnabled: (enabled: boolean) => void
+  omemoEnabled: boolean
+  setOmemoEnabled: (enabled: boolean) => void
+  omemoRegistered: boolean
+  omemoRegistrationError: E2EERegistrationFailure | null
+  setOmemoRegistration: (registered: boolean, failure?: E2EERegistrationFailure) => void
   /**
    * Incremented each time a plugin finishes registering. Used as a reactive
    * dependency in `useConversationEncryptionState` so the probe effect
@@ -50,6 +42,18 @@ interface EncryptionSettingsState {
 }
 
 const STORAGE_KEY_BASE = 'fluux-e2ee-openpgp-enabled'
+const OMEMO_STORAGE_KEY_BASE = 'fluux-e2ee-omemo-enabled'
+
+function loadOmemoEnabled(): boolean {
+  try {
+    return localStorage.getItem(buildScopedStorageKey(OMEMO_STORAGE_KEY_BASE)) === '1'
+  } catch {
+    return false
+  }
+}
+
+export const anyEncryptionEnabled = (state: Pick<EncryptionSettingsState, 'openpgpEnabled' | 'omemoEnabled'>): boolean =>
+  state.openpgpEnabled || state.omemoEnabled
 
 function getScopedKey(): string {
   return buildScopedStorageKey(STORAGE_KEY_BASE)
@@ -86,15 +90,31 @@ export const useEncryptionSettingsStore = create<EncryptionSettingsState>((set) 
     setSavedSealing(enabled)
     set({ openpgpEnabled: enabled, registrationError: null })
   },
+  omemoEnabled: loadOmemoEnabled(),
+  setOmemoEnabled: (enabled) => {
+    try {
+      localStorage.setItem(buildScopedStorageKey(OMEMO_STORAGE_KEY_BASE), enabled ? '1' : '0')
+    } catch {
+      // Account preferences can still apply for the running session.
+    }
+    set({ omemoEnabled: enabled, omemoRegistrationError: null })
+  },
+  omemoRegistered: false,
+  omemoRegistrationError: null,
+  setOmemoRegistration: (registered, failure) => set({
+    omemoRegistered: registered,
+    omemoRegistrationError: failure ?? null,
+  }),
   pluginRegisteredAt: 0,
   notifyPluginRegistered: () =>
     set((s) => ({ pluginRegisteredAt: s.pluginRegisteredAt + 1, registrationError: null })),
   registrationError: null,
   notifyPluginRegistrationFailed: (failure) => set({ registrationError: failure }),
   rehydrate: () => {
-    const enabled = loadOpenpgpEnabled()
-    setSavedSealing(enabled)
-    set({ openpgpEnabled: enabled })
+    const openpgpEnabled = loadOpenpgpEnabled()
+    const omemoEnabled = loadOmemoEnabled()
+    setSavedSealing(openpgpEnabled)
+    set({ openpgpEnabled, omemoEnabled, omemoRegistered: false, omemoRegistrationError: null })
   },
 }))
 

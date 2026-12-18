@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useConnectionStatus, useXMPPContext } from '@fluux/sdk'
 import type { ConversationSecurity, E2EEManager, PeerIdentity, PeerIdentityGroup, TrustState } from '@fluux/sdk'
-import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import { anyEncryptionEnabled, useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 
 /** Why an identity or certificate cannot receive messages, as the SDK reports it. */
 export interface EncryptionProblem {
@@ -216,8 +216,7 @@ export function useConversationEncryptionState(
   // on unrelated connection churn (ownAvatar, reconnectAttempt, serverInfo, ...).
   const { status } = useConnectionStatus()
   const { client } = useXMPPContext()
-  // The master toggle for end-to-end encryption.
-  const encryptionEnabled = useEncryptionSettingsStore((s) => s.openpgpEnabled)
+  const encryptionEnabled = useEncryptionSettingsStore(anyEncryptionEnabled)
   // Changes when a plugin finishes registering, so the question is asked again
   // after async plugin init instead of staying `disabled`.
   const pluginRegisteredAt = useEncryptionSettingsStore((s) => s.pluginRegisteredAt)

@@ -1701,6 +1701,7 @@ fn main() {
             e2ee_store::commands::e2ee_store_put,
             e2ee_store::commands::e2ee_store_delete,
             e2ee_store::commands::e2ee_store_list,
+            e2ee_store::commands::e2ee_omemo_availability,
             e2ee_store::commands::e2ee_store_erase_account,
             #[cfg(target_os = "macos")]
             e2ee_store::commands::e2ee_store_retry_keychain_access,

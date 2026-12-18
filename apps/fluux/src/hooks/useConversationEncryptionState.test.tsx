@@ -14,7 +14,6 @@ vi.mock('@fluux/sdk', async (importOriginal) => ({
   useConnectionStatus: vi.fn(),
   useXMPPContext: vi.fn(),
 }))
-vi.mock('@/stores/encryptionSettingsStore', () => ({ useEncryptionSettingsStore: vi.fn() }))
 
 import { useConnectionStatus, useXMPPContext } from '@fluux/sdk'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
@@ -45,11 +44,10 @@ function fakeManager(security: ConversationSecurity | (() => Promise<Conversatio
   return { manager, emit: (peer: string | null) => act(async () => { listener?.(peer) }) }
 }
 
-function wire(opts: { manager?: unknown; online?: boolean; enabled?: boolean }) {
+function wire(opts: { manager?: unknown; online?: boolean; enabled?: boolean; omemo?: boolean }) {
   vi.mocked(useConnectionStatus).mockReturnValue({ status: opts.online === false ? 'offline' : 'online' } as never)
   vi.mocked(useXMPPContext).mockReturnValue({ client: { e2ee: opts.manager ?? null } } as never)
-  vi.mocked(useEncryptionSettingsStore).mockImplementation(((selector: (s: object) => unknown) =>
-    selector({ openpgpEnabled: opts.enabled ?? true, pluginRegisteredAt: 1 })) as never)
+  useEncryptionSettingsStore.setState({ openpgpEnabled: opts.enabled ?? true, omemoEnabled: opts.omemo ?? false })
 }
 
 const encrypted = (over: Partial<Extract<ConversationSecurity, { kind: 'encrypted' }>> = {}): ConversationSecurity => ({
@@ -74,7 +72,7 @@ describe('useConversationEncryptionState', () => {
   })
 
   it.each([
-    ['the master toggle is off', { enabled: false }, 'chat'],
+    ['both protocol switches are off', { enabled: false }, 'chat'],
     ['the account is offline', { online: false }, 'chat'],
     ['it is a group chat', {}, 'groupchat'],
   ] as const)('stays disabled and asks nothing when %s', (_name, opts, type) => {
@@ -83,6 +81,15 @@ describe('useConversationEncryptionState', () => {
     const { result } = renderHook(() => useConversationEncryptionState(PEER, type))
     expect(result.current).toEqual({ kind: 'disabled' })
     expect(manager.getConversationSecurity).not.toHaveBeenCalled()
+  })
+
+  it('reports the selected OMEMO method when only OMEMO is enabled (FLM-1201 part 3)', async () => {
+    const { manager } = fakeManager(encrypted({ protocolId: 'omemo:2', displayName: 'OMEMO 2' }))
+    const device = { ...identity('1099'), fingerprint: '1a'.repeat(32) }
+    manager.listPeerIdentities.mockResolvedValue([{ protocolId: 'omemo:2', displayName: 'OMEMO 2', inUse: true, identities: [device] }])
+    wire({ manager, enabled: false, omemo: true })
+    const { result } = renderHook(() => useConversationEncryptionState(PEER, 'chat'))
+    await waitFor(() => expect(result.current).toMatchObject({ kind: 'encrypted', protocolId: 'omemo:2', displayName: 'OMEMO 2' }))
   })
 
   it('stays disabled while no manager exists', () => {

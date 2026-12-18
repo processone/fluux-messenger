@@ -12,7 +12,7 @@ import {
 } from '@fluux/sdk'
 import { getBareJid } from '@fluux/sdk/core'
 import { useWebKeyLocked } from '@/hooks/useWebKeyLocked'
-import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import { anyEncryptionEnabled, useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { conversationDecryptionKey, formatLocalizedPreview } from '@/utils/messagePreviewText'
 import { useChatStore, useConnectionStore, usePinnedStore, useRosterStore, useRoomStore } from '@fluux/sdk/react'
 import { Avatar, TypingIndicator } from '../Avatar'
@@ -231,7 +231,7 @@ export const ConversationItem = memo(function ConversationItem({
   const isTyping = typingCount > 0
   const draft = useChatStore((s) => s.drafts.get(conversationId))
   const locked = useWebKeyLocked()
-  const enabled = useEncryptionSettingsStore((s) => s.openpgpEnabled)
+  const enabled = useEncryptionSettingsStore(anyEncryptionEnabled)
   const decrypting = useSyncExternalStore(subscribeDecryptionActivity,
     () => isMessageDecrypting(conversationId, conversation?.lastMessage), () => false)
   const encryption = { decrypting, locked, enabled }

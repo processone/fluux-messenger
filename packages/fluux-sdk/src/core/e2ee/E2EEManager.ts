@@ -104,6 +104,7 @@ export class E2EEEncryptionRequiredError extends Error {
 export class E2EEManager {
   private readonly plugins = new Map<string, E2EEPlugin>()
   private readonly pins = new Map<string, PinnedStrategy>()
+  private strategyPinPolicy: ((target: ConversationTarget, candidates: readonly E2EEPlugin[]) => Promise<PinnedStrategy>) | null = null
   private readonly capabilityCache: CapabilityCache
   // Advanced on every new session: a probe started before it must not
   // refill the capability cache the new session just emptied.
@@ -388,6 +389,12 @@ export class E2EEManager {
     return this.pins.get(targetKey(target)) ?? null
   }
 
+  /** A host policy can pin a mutually supported protocol; explicit conversation pins still win. */
+  setStrategyPinPolicy(policy: ((target: ConversationTarget, candidates: readonly E2EEPlugin[]) => Promise<PinnedStrategy>) | null): void {
+    this.strategyPinPolicy = policy
+    this.dispatchConversationSecurityChanged(null)
+  }
+
   /**
    * Policy for outgoing messages when no plugin is mutually available.
    * See {@link E2EESendPolicy}. Default is `opportunistic` so an
@@ -496,7 +503,7 @@ export class E2EEManager {
   /**
    * Pick the plugin to use for `target`. Selection rules:
    * 1. User/admin pin wins.
-   * 2. Otherwise, highest securityLevel among mutually-supported plugins.
+   * 2. Otherwise, the host's pin policy or highest securityLevel among mutually supported plugins.
    * 3. Returns `null` if no plugin is mutually available (never plaintext
    *    fallback; the host must surface that in the UI).
    */
@@ -514,8 +521,13 @@ export class E2EEManager {
       this.logger.warn(`no mutual E2EE support for ${targetLabel(target)}`)
       return null
     }
+    if (this.strategyPinPolicy) {
+      const preferred = await this.strategyPinPolicy(target, mutual)
+      const eligible = mutual.find((plugin) => plugin.descriptor.id === preferred && this.plugins.get(preferred) === plugin)
+      if (eligible) return eligible
+    }
     mutual.sort((a, b) => b.descriptor.securityLevel - a.descriptor.securityLevel)
-    return mutual[0]
+    return mutual.find((plugin) => this.plugins.get(plugin.descriptor.id) === plugin) ?? null
   }
 
   /** Probe every plugin against the target and return the ones that fit. */

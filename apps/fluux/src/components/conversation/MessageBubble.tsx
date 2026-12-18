@@ -909,7 +909,7 @@ export const MessageBubble = memo(function MessageBubble({
               an E2EE stanza we couldn't decrypt. unsupportedEncryption: a
               protocol no registered plugin handles (e.g. OMEMO). */}
           {message.encryptedPayload ? (
-            <EncryptedPlaceholder reason={message.securityContext?.failureReason} />
+            <EncryptedPlaceholder reason={message.securityContext?.failureReason} protocolId={message.securityContext?.protocolId} />
           ) : message.unsupportedEncryption ? (
             <UnsupportedEncryptionNotice method={message.unsupportedEncryption.name} />
           ) : (hideForwardFallback && !shown.body) ? null : (

@@ -107,8 +107,9 @@ export function createMockPluginContext(
         net.nodes.set(key, [...kept.filter((i) => i.id !== item.id), item])
         for (const cb of net.subs.get(key) ?? []) cb(item)
       },
-      async retractPEP(node) {
-        net.nodes.delete(pepKey(jid, node))
+      async retractPEP(node, itemId) {
+        const key = pepKey(jid, node)
+        net.nodes.set(key, (net.nodes.get(key) ?? []).filter((item) => item.id !== itemId))
       },
       async deletePEP(node) {
         net.nodes.delete(pepKey(jid, node))

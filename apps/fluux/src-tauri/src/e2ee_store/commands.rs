@@ -2,6 +2,80 @@ use super::{Store, B64};
 use base64::Engine as _;
 use tauri::{AppHandle, Manager, Runtime};
 
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OmemoAvailability {
+    Available,
+    #[cfg(any(target_os = "linux", test))]
+    FlatpakBtrfs,
+    #[cfg(any(target_os = "linux", test))]
+    FlatpakFilesystemUnknown,
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn flatpak_availability(
+    is_flatpak: bool,
+    filesystem: impl FnOnce() -> Option<u32>,
+) -> OmemoAvailability {
+    if !is_flatpak {
+        return OmemoAvailability::Available;
+    }
+    match filesystem() {
+        Some(super::BTRFS_SUPER_MAGIC) => OmemoAvailability::FlatpakBtrfs,
+        Some(_) => OmemoAvailability::Available,
+        None => OmemoAvailability::FlatpakFilesystemUnknown,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn profile_filesystem(path: &std::path::Path) -> Option<u32> {
+    // The store is created on first use; a missing directory inherits its nearest existing parent's filesystem.
+    for path in path.ancestors() {
+        match std::fs::symlink_metadata(path) {
+            Ok(_) => return rustix::fs::statfs(path).ok().map(|stat| stat.f_type as u32),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+#[tauri::command]
+pub fn e2ee_omemo_availability<R: Runtime>(app: AppHandle<R>) -> OmemoAvailability {
+    #[cfg(target_os = "linux")]
+    return flatpak_availability(crate::linux_deep_link::is_flatpak(), || {
+        profile_filesystem(&app.path().app_data_dir().ok()?.join("e2ee-store-v1"))
+    });
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = app;
+        OmemoAvailability::Available
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn omemo_availability_requires_known_non_btrfs_for_flatpak() {
+    // The approved desktop OMEMO rollout excludes Flatpak-on-Btrfs, not native Linux on Btrfs.
+    const EXT4: u32 = 0xef53;
+    assert_eq!(
+        flatpak_availability(true, || Some(0x9123_683e)),
+        OmemoAvailability::FlatpakBtrfs
+    );
+    assert_eq!(
+        flatpak_availability(true, || Some(EXT4)),
+        OmemoAvailability::Available
+    );
+    assert_eq!(
+        flatpak_availability(true, || None),
+        OmemoAvailability::FlatpakFilesystemUnknown
+    );
+    assert_eq!(
+        flatpak_availability(false, || panic!("No Flatpak filesystem check needed")),
+        OmemoAvailability::Available
+    );
+}
+
 async fn run<R: Runtime, T: Send + 'static>(
     app: AppHandle<R>,
     operation: impl FnOnce(&Store) -> anyhow::Result<T> + Send + 'static,

@@ -859,15 +859,17 @@ Use a kernel that assigns a different mount UUID and statfs ID to the copy. Run
 `cargo test --locked --bin fluux detected_btrfs_duplicate_blocks_both_volumes -- --ignored --nocapture`.
 Both fixtures use disposable credentials.
 
-When registering OMEMO, leave it off for Flatpak installations whose app data
-is on Btrfs. Explain that the Flatpak sandbox hides the mount records Fluux
-needs to detect duplicate drives and protect the original key. Do not treat
-missing mount records as confirmation that a drive is unique.
+The desktop registrar checks `e2ee_omemo_availability` before opening this
+adapter. The probe does not open the sealed store. Flatpak stays blocked if
+its app data is on Btrfs or its filesystem cannot be identified; the
+sandbox hides the mount records needed to protect the original key.
 
-Nothing registers the adapter yet. Do not initialize the store at launch, use
-`e2ee_store_delete` for account erasure, or wire `e2ee_store_erase_account` to
-ordinary logout. Invoke erasure only after the user confirms erasing the
-account's local E2EE data. A failed erasure may be retried explicitly.
+For an opted-in account, install the adapter under `omemo:2`; do not replace
+the OpenPGP storage backend. Turning OMEMO off withdraws that device's PEP
+entries rather than deleting local keys. Do not use `e2ee_store_delete` for
+account erasure or wire `e2ee_store_erase_account` to ordinary logout. Invoke
+erasure only after the user confirms erasing that account's local E2EE data.
+A failed erasure may be retried explicitly.
 
 ### Server backup status and backup identity
 
