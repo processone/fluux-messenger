@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto'
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { chatStore, connectionStore, roomStore } from '@fluux/sdk/stores'
@@ -12,6 +13,8 @@ import { reportWindowsLiveEdgeRead } from '@/utils/windowsMessageToastQueue'
 import { getNotificationAvatarUrl } from '@/utils/notificationAvatar'
 import { chatNotificationFixture, resetNotificationFixtures, roomNotificationFixture } from './notification.testHelpers'
 import { useDesktopNotifications } from './useDesktopNotifications'
+import { prepareMessageCacheLogout } from '../../../../packages/fluux-sdk/src/utils/messageCache'
+import { setStorageScopeJid } from '../../../../packages/fluux-sdk/src/utils/storageScope'
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
 type CapturedEvents = Omit<NotificationEventHandlers, 'onConversationMessage' | 'onRoomMessage'> & {
@@ -280,6 +283,40 @@ describe('Windows message alert cleanup', () => {
     expect(banners).toHaveLength(1)
     if (roomActive) expect(banners[0].message).toContain('The revised draft is ready.')
     else expect(banners[0].roomBanner?.body).toBe('The review agenda is ready.')
+  })
+
+  it('continues catch-up when clean logout retires a pending room alert lookup', async () => {
+    // FLM-1908: a cancelled room lookup must not stop delivery to another target.
+    setStorageScopeJid(accountId)
+    let releaseCache: (() => void) | undefined
+    try {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      invoke.mockImplementation(command => Promise.resolve(command === postCommand))
+      connectionStore.setState({ windowVisible: true })
+      status = 'reconnecting'
+      const { rerender } = renderHook(() => useDesktopNotifications())
+      act(() => { status = 'online'; rerender() })
+      const [chat, earlier] = chatNotificationFixture({ id: peer }, {
+        id: 'release-notes', body: 'The release notes are ready.', timestamp: new Date('2026-12-18T15:00:00Z'),
+      })
+      const [entity, pending] = roomNotificationFixture({ jid: room }, {
+        id: 'review', stanzaId: 'design-review', body: 'The review starts at four.', timestamp: new Date('2026-12-18T15:01:00Z'),
+      })
+      await act(async () => {
+        await events.onConversationMessage?.(chat, earlier)
+        await events.onRoomMessage?.(entity, pending)
+      })
+      roomNotificationFixture({ jid: room }, {
+        id: 'agenda', stanzaId: 'design-agenda', body: 'The agenda is available.', timestamp: new Date('2026-12-18T15:02:00Z'),
+      })
+      releaseCache = await prepareMessageCacheLogout(accountId)
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+      expect(operations().map(([command, data]) => [command, data.notification?.target.messageId])).toEqual([[postCommand, 'release-notes']])
+      expect(useToastStore.getState().toasts.map(({ message }) => message)).toEqual([expect.stringContaining('The release notes are ready.')])
+    } finally {
+      releaseCache?.()
+      setStorageScopeJid(null)
+    }
   })
 
   it.each([
