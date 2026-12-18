@@ -6,6 +6,7 @@ use aes_gcm::aead::{Aead, Generate, Payload};
 use aes_gcm::{Aes256Gcm, Key, KeyInit, Nonce};
 use anyhow::{anyhow, bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+use precis_profiles::{precis_core::profile::PrecisFastInvocation, UsernameCaseMapped};
 use sequoia_openpgp::{fmt::hex, types::HashAlgorithm};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -70,23 +71,9 @@ impl Store {
 
     fn account(&self, jid: &str) -> Result<Account> {
         let jid = canonical_account(jid)?;
-        let mut dir = fs::DirBuilder::new();
-        dir.recursive(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            dir.mode(0o700);
-        }
-        dir.create(&self.root)
-            .context("Create sealed store directory")?;
-        // A shared system keyring can serve independent app profiles. Bind the
-        // logical slot to the same resolved directory that owns the file lock.
-        let root = self
-            .root
-            .canonicalize()
-            .context("Resolve sealed store profile")?;
+        let (root, profile) = scoped_profile(&self.root)?;
         let mut hash = HashAlgorithm::SHA256.context()?.for_digest();
-        hash.update(root.as_os_str().as_encoded_bytes());
+        hash.update(profile.as_bytes());
         hash.update(b"\0");
         hash.update(jid.as_bytes());
         let id = hex::encode(hash.into_digest()?);
@@ -285,22 +272,100 @@ impl Store {
     }
 }
 
-fn canonical_account(jid: &str) -> Result<String> {
-    if jid.len() > 3071
-        || jid.contains('/')
-        || jid.chars().any(|c| c.is_whitespace() || c.is_control())
-        || !jid.split_once('@').is_some_and(|(local, domain)| {
-            !local.is_empty() && !domain.is_empty() && !domain.contains('@')
-        })
+fn private_dir(path: &Path) -> Result<()> {
+    let mut dir = fs::DirBuilder::new();
+    dir.recursive(true);
+    #[cfg(unix)]
     {
+        use std::os::unix::fs::DirBuilderExt;
+        dir.mode(0o700);
+    }
+    dir.create(path).context("Create sealed store directory")
+}
+
+fn scoped_profile(root: &Path) -> Result<(PathBuf, String)> {
+    private_dir(root)?;
+    // A rename keeps the directory's file identity; a copy has a different
+    // one even if it includes every byte of the original profile directory.
+    let identity = profile_file_identity(root)?;
+    let root = root.join(&identity);
+    private_dir(&root)?;
+    Ok((root, identity))
+}
+
+#[cfg(unix)]
+fn profile_file_identity(root: &Path) -> Result<String> {
+    use std::{os::unix::fs::MetadataExt, time::UNIX_EPOCH};
+    let metadata = fs::metadata(root)?;
+    // Device numbers can change across reboots. Birth time and inode together
+    // distinguish a copied directory without relying on its current path.
+    let birth = metadata
+        .created()
+        .context("Sealed storage requires a filesystem with directory creation times")?
+        .duration_since(UNIX_EPOCH)?;
+    Ok(format!(
+        "profile-{:x}-{:x}-{:x}",
+        metadata.ino(),
+        birth.as_secs(),
+        birth.subsec_nanos()
+    ))
+}
+
+#[cfg(windows)]
+fn profile_file_identity(root: &Path) -> Result<String> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows::Win32::{
+        Foundation::HANDLE,
+        Storage::FileSystem::{
+            FileIdInfo, GetFileInformationByHandleEx, FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_INFO,
+        },
+    };
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0)
+        .open(root)?;
+    let mut info = FILE_ID_INFO::default();
+    // Windows fills the file-ID structure for this live directory handle.
+    unsafe {
+        GetFileInformationByHandleEx(
+            HANDLE(file.as_raw_handle()),
+            FileIdInfo,
+            (&mut info as *mut FILE_ID_INFO).cast(),
+            std::mem::size_of::<FILE_ID_INFO>() as u32,
+        )?;
+    }
+    let birth = file
+        .metadata()?
+        .created()?
+        .duration_since(std::time::UNIX_EPOCH)?;
+    Ok(format!(
+        "profile-{:x}-{}-{:x}-{:x}",
+        info.VolumeSerialNumber,
+        hex::encode(info.FileId.Identifier),
+        birth.as_secs(),
+        birth.subsec_nanos()
+    ))
+}
+
+fn canonical_account(jid: &str) -> Result<String> {
+    let (local, domain) = jid.split_once('@').context("Expected a bare account JID")?;
+    if jid.len() > 3071 || jid.contains('/') || domain.contains('@') {
         bail!("Expected a bare account JID");
     }
-    let (local, domain) = jid.split_once('@').context("Expected a bare account JID")?;
-    let normalizer = icu_normalizer::ComposingNormalizerBorrowed::new_nfc();
-    let local = normalizer.normalize(&local.to_lowercase()).into_owned();
-    let domain = idna::domain_to_ascii(domain.strip_suffix('.').unwrap_or(domain))
-        .map_err(|_| anyhow!("Invalid account domain"))?;
-    if domain.is_empty() {
+    let local =
+        UsernameCaseMapped::enforce(local).map_err(|_| anyhow!("Invalid account localpart"))?;
+    // XMPP excludes additional ASCII characters after PRECIS width mapping.
+    if local.len() > 1023 || local.contains(['"', '&', '\'', '/', ':', '<', '>', '@']) {
+        bail!("Invalid account localpart");
+    }
+    let ascii = idna::domain_to_ascii(domain).map_err(|_| anyhow!("Invalid account domain"))?;
+    let domain = ascii.strip_suffix('.').unwrap_or(&ascii);
+    if domain.is_empty()
+        || domain.len() > 1023
+        || domain
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '@' | '/'))
+    {
         bail!("Invalid account domain");
     }
     Ok(format!("{local}@{}", domain.to_ascii_lowercase()))
@@ -491,20 +556,26 @@ impl SecretStore for SystemSecrets {
 
 #[cfg(all(not(test), target_os = "linux"))]
 fn no_linux_secret_service() -> bool {
-    use zbus::{
-        blocking::{fdo::DBusProxy, Connection},
-        names::BusName,
-    };
-    fn probe() -> zbus::Result<bool> {
-        const SERVICE: &str = "org.freedesktop.secrets";
-        let connection = Connection::session()?;
+    secret_service_absent(zbus::blocking::Connection::session())
+}
+
+#[cfg(target_os = "linux")]
+const SECRET_SERVICE: &str = "org.freedesktop.secrets";
+
+#[cfg(target_os = "linux")]
+fn secret_service_absent(connection: zbus::Result<zbus::blocking::Connection>) -> bool {
+    use zbus::{blocking::fdo::DBusProxy, names::BusName};
+    let probe = || -> zbus::Result<bool> {
+        let connection = connection?;
         let bus = DBusProxy::new(&connection)?;
-        Ok(!bus.name_has_owner(BusName::from_static_str(SERVICE)?)?
-            && !bus
-                .list_activatable_names()?
-                .iter()
-                .any(|name| name.as_str() == SERVICE))
-    }
+        Ok(
+            !bus.name_has_owner(BusName::from_static_str(SECRET_SERVICE)?)?
+                && !bus
+                    .list_activatable_names()?
+                    .iter()
+                    .any(|name| name.as_str() == SECRET_SERVICE),
+        )
+    };
     probe().unwrap_or(false)
 }
 

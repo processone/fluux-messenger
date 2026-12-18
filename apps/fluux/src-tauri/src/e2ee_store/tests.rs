@@ -280,6 +280,47 @@ fn erasing_one_profile_leaves_the_other_profile_readable() {
     println!("two desktop profiles shared a provider; erasing the first left the other readable with its own key");
 }
 
+// FLM-1201 profile choice: a moved profile keeps its key; a copied directory starts independently.
+#[test]
+fn a_renamed_profile_keeps_keys_and_a_copy_is_isolated() {
+    fn copy_tree(from: &Path, to: &Path) {
+        fs::create_dir(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_tree(&entry.path(), &target);
+            } else {
+                fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+    let fixture = Fixture::new();
+    let mut moved = fixture.store(None);
+    moved.put(ALICE, NS, REFUSAL.into(), DECISION).unwrap();
+    let original = moved.root.clone();
+    let mut copy = fixture.store(None);
+    copy.root = fixture.root.join("copied-profile");
+    copy_tree(&original, &copy.root);
+    assert_eq!(copy.get(ALICE, NS, REFUSAL).unwrap(), None);
+    copy.put(ALICE, NS, REFUSAL.into(), DECISION).unwrap();
+    let renamed = fixture.root.join("renamed-profile");
+    fs::rename(original, &renamed).unwrap();
+    moved.root = renamed;
+    assert_eq!(
+        moved.get(ALICE, NS, REFUSAL).unwrap().as_deref(),
+        Some(DECISION)
+    );
+    moved.erase_account(ALICE, true).unwrap();
+    assert_eq!(moved.get(ALICE, NS, REFUSAL).unwrap(), None);
+    assert_eq!(
+        copy.get(ALICE, NS, REFUSAL).unwrap().as_deref(),
+        Some(DECISION)
+    );
+    assert_eq!(fixture.secrets.0.lock().unwrap().values.len(), 1);
+    println!("same-filesystem rename retained the refusal; erasing the moved profile left only the independent copy's key");
+}
+
 // FLM-1201 part 1: serialized writers must not overwrite each other's changes.
 #[test]
 fn serializes_independent_writers_across_namespaces() {
@@ -383,7 +424,7 @@ fn desktop_ipc_reopens_and_erases_only_the_confirmed_account() {
     };
     let alice = "alice+desktop@example.org";
     let other = "alice_desktop@example.org";
-    let equivalent_alice = "Alice+Desktop@EXAMPLE.ORG.";
+    let equivalent_alice = "Ａlice+Ｄesktop@EXAMPLE.ORG。";
     let get = |account, key| json!({"account": account, "namespace": NS, "key": key});
     with_webview(&|invoke| {
         invoke("e2ee_store_put", json!({"account": alice, "namespace": NS, "key": "omemo\0identity", "valueB64": "AAH+/w=="})).unwrap();
@@ -490,3 +531,7 @@ fn desktop_ipc_reopens_and_erases_only_the_confirmed_account() {
         println!("confirmed erase: selected account returned null; other account retained its session and {keys} master key");
     });
 }
+
+#[cfg(target_os = "linux")]
+#[path = "linux_provider_tests.rs"]
+mod linux_provider_tests;

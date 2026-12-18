@@ -817,7 +817,10 @@ restore the `com.processone.fluux*` ones. In the Flatpak, delete the
 `TauriKeychainStorageBackend` implements the SDK `StorageBackend` for one bare
 account JID and one native namespace. Equivalent spellings of a bare JID address
 one account. Each desktop profile has its own snapshots, locks and master-key
-entries. The native account snapshot commits all namespaces under one filesystem lock. Each AES-256-GCM record authenticates its
+entries. A same-filesystem rename keeps the profile identity. A copied folder,
+including a cross-filesystem copy, starts with an independent identity and does
+not open or erase the original profile's keys. The native account snapshot
+commits all namespaces under one filesystem lock. Each AES-256-GCM record authenticates its
 account, namespace and name; the snapshot tag authenticates the complete set of
 names and ciphertexts. A missing record in an authenticated snapshot is normal.
 A damaged snapshot or a snapshot missing its key (or vice versa) fails closed.
@@ -833,6 +836,10 @@ The file is usable only while Linux confirms there is no provider. A locked
 provider, a missing entry in an available provider or a failing bus does not
 permit using it. On macOS, erasure confirms the current combined item before
 removing the local snapshot; it does not touch fresh or legacy items.
+
+On Linux, `cargo test --locked --bin fluux production_probe_requires_confirmed_provider_absence`
+requires `dbus-daemon`. It launches private test buses and never contacts the
+user's session bus or keyring.
 
 Nothing registers the adapter yet. Do not initialize the store at launch, use
 `e2ee_store_delete` for account erasure, or wire `e2ee_store_erase_account` to

@@ -145,6 +145,7 @@ tracing-appender = "0.2"
 time = "0.3"
 regex = "1"
 dirs = "7"
+precis-profiles = "0.2"
 
 
 # Unicode NFKD normalization for the backup passphrase. BIP-39 wordlists
