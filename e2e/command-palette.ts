@@ -2,7 +2,7 @@ import { DRAFT_SAVE_DELAY_MS } from '../apps/fluux/src/constants/ui'
 import { expect, test, type Page } from '@playwright/test'
 import type { DemoClient } from '@fluux/sdk/demo'
 import { bootDemo } from './harness/demoBoot'
-import { installExitTimerHold } from './harness/holdExitTimer'
+import { holdExitTimer } from './harness/holdExitTimer'
 
 for (const width of [1280, 390]) {
   test(`Cmd-K finds the open conversation by contact name at ${width}px`, async ({ page }) => {
@@ -919,7 +919,6 @@ for (const mode of ['chat-edit', 'room-edit', 'room-whisper'] as const) {
 // Escape in that window must not reach the composer, where it would cancel the edit.
 test('a second Escape while the palette fades leaves the composer edit in place', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('i18nextLng', 'en'))
-  const exit = await installExitTimerHold(page)
   await bootDemo(page, '/demo.html?tutorial=false')
   await page.evaluate(() => (window as unknown as { __demoClient: DemoClient }).__demoClient.stopAnimation())
   await page.locator('[data-nav="messages"]').click()
@@ -935,13 +934,13 @@ test('a second Escape while the palette fades leaves the composer edit in place'
   await page.keyboard.press('ControlOrMeta+k')
   const palette = page.getByRole('dialog')
   await expect(palette).toBeVisible()
-  await exit.hold()
+  const releaseExit = await holdExitTimer(page)
   await page.keyboard.press('Escape')
   await expect(field).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(page.locator('[data-modal="true"]')).toHaveCount(1)
   await expect(editing).toBeVisible()
-  await exit.release()
+  await releaseExit()
   await expect(page.locator('[data-modal="true"]')).toHaveCount(0)
   await expect(editing).toBeVisible()
 })

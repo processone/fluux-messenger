@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import type { DemoClient } from '@fluux/sdk/demo'
 import type { roomStore } from '@fluux/sdk/stores'
 import { bootDemo } from './harness/demoBoot'
-import { installExitTimerHold } from './harness/holdExitTimer'
+import { holdExitTimer } from './harness/holdExitTimer'
 import { settle, scrollToBottom, getMessageOffsetFromTop, sampleScrollTop, wheelUntil, FRAME_SAMPLE_MS } from './harness/scrollHarness'
 import { LAUNCH_ROOM } from '../apps/fluux/src/demo/showcase/constants'
 
@@ -302,27 +302,33 @@ for (const virtualized of [false, true]) {
   })
 }
 
-// A modal unmounts on a 150 ms exit timer, and a loaded WebKit has fired that timer
-// seconds late. Focus and modal ownership must not depend on it, so this holds the
-// timer until the opener is checked, then releases it.
+async function openRoomAtReadMarker(page: Page, width: number) {
+  // At 00:30 the showcase's timestamps put a day boundary beside the read marker.
+  await page.clock.setFixedTime(await page.evaluate(() => new Date(2026, 2, 2, 0, 30).getTime()))
+  const fixture = await openRoom(page, width, false, false)
+  await showReaders(page, fixture.actors, fixture.old)
+  const opener = page.locator(`[data-read-marker-row="${fixture.old}"]`).getByRole('button')
+  const dialog = page.getByRole('dialog', { name: 'Read through this message' })
+  const datePill = page.locator('[data-date-separator]').getByRole('button', { name: 'Today. Jump to date', exact: true })
+  const overlay = page.locator('[data-modal="true"]')
+  await expect(overlay, 'the room info modal has closed').toHaveCount(0)
+  // WebKit can focus the opener without scrolling it into view. Center it to
+  // keep it and the adjoining date pill on screen.
+  await opener.evaluate(element => element.scrollIntoView({ block: 'center' }))
+  return { opener, dialog, datePill, overlay }
+}
+
+// Room read-dialog regression: focus and modal ownership must not depend on
+// the exit timer, which can run seconds late under load in WebKit.
 for (const open of ['click', 'keyboard'] as const) {
   test(`room read dialog hands focus to its opener at Escape while its exit timer is held, opened by ${open}`, async ({ page }) => {
-    const exit = await installExitTimerHold(page)
-    const fixture = await openRoom(page, 1280, false, false)
-    await showReaders(page, fixture.actors, fixture.old)
-    const opener = page.locator(`[data-read-marker-row="${fixture.old}"]`).getByRole('button')
-    const dialog = page.getByRole('dialog', { name: 'Read through this message' })
-    // The press during the fade lands on the opener's centre, so the opener must be in the
-    // window however the dialog opens. The room opens at the top of its history, and a
-    // loaded WebKit has focused the opener without scrolling it into view.
-    await opener.scrollIntoViewIfNeeded()
+    const { opener, dialog, datePill, overlay } = await openRoomAtReadMarker(page, 1280)
     if (open === 'click') await opener.click()
     else { await opener.focus(); await opener.press('Space') }
     await expect(dialog).toBeVisible()
-    await exit.hold()
+    const releaseExit = await holdExitTimer(page)
     await page.keyboard.press('Escape')
     await expect(opener).toBeFocused()
-    const overlay = page.locator('[data-modal="true"]')
     await expect(overlay).toHaveCount(1)
     await expect(overlay.locator('.fluux-glass')).toHaveAttribute('inert', '')
     // A press while the overlay is still up must not take focus off the opener.
@@ -335,23 +341,45 @@ for (const open of ['click', 'keyboard'] as const) {
     await opener.evaluate(element => element.addEventListener('keydown', event => { if ((event as KeyboardEvent).key === 'Escape') element.dataset.escaped = 'true' }))
     await page.keyboard.press('Escape')
     await expect(opener).not.toHaveAttribute('data-escaped')
-    // The app's own Tab order applies again: from the timeline to the composer.
+    // The visible date action belongs to the timeline route, not the reader-list opener's hop.
+    await expect(datePill).toBeInViewport()
     await page.keyboard.press('Tab')
-    await expect(page.locator('.message-input[aria-label^="Message #"]')).toBeFocused()
-    await exit.release()
+    await expect(page.getByRole('combobox', { name: 'Message #Launch Crew', exact: true })).toBeFocused()
+    await expect(overlay).toHaveCount(1)
+    await releaseExit()
     await expect(overlay).toHaveCount(0)
   })
 }
 
+// Preserve the existing date route for room visitors who have no composer.
+test('room read dialog returns to date navigation when a visitor cannot compose', async ({ page }) => {
+  const { opener, dialog, datePill } = await openRoomAtReadMarker(page, 600)
+  await page.evaluate(roomJid => {
+    const rooms = (window as unknown as Scope).__roomStore.getState()
+    const room = rooms.getRoom(roomJid)!
+    const self = room.selfOccupant ?? room.occupants.get(room.nickname)!
+    rooms.setSelfOccupant(roomJid, { ...self, role: 'visitor', affiliation: 'none' })
+  }, LAUNCH_ROOM)
+  await expect(page.getByRole('button', { name: 'Request voice', exact: true })).toBeVisible()
+  await opener.click()
+  await expect(dialog).toBeVisible()
+  const releaseExit = await holdExitTimer(page)
+  await page.keyboard.press('Escape')
+  await expect(opener).toBeFocused()
+  await expect(datePill).toBeInViewport()
+  await page.keyboard.press('Tab')
+  await expect(datePill).toBeFocused()
+  await releaseExit()
+})
+
 // One press, one overlay: a menu opened during the fade is newer than the closing dialog.
 test('the account menu opened while the room read dialog fades takes the next Escape', async ({ page }) => {
-  const exit = await installExitTimerHold(page)
   const fixture = await openRoom(page, 1280, false, false)
   await showReaders(page, fixture.actors, fixture.old)
   const opener = page.locator(`[data-read-marker-row="${fixture.old}"]`).getByRole('button')
   await opener.click()
   await expect(page.getByRole('dialog', { name: 'Read through this message' })).toBeVisible()
-  await exit.hold()
+  const releaseExit = await holdExitTimer(page)
   await page.keyboard.press('Escape')
   await expect(opener).toBeFocused()
   await page.keyboard.press('Alt+y')
@@ -360,7 +388,7 @@ test('the account menu opened while the room read dialog fades takes the next Es
   await page.keyboard.press('Escape')
   await expect(menu).toHaveCount(0)
   await expect(page.locator('[data-modal="true"]')).toHaveCount(1)
-  await exit.release()
+  await releaseExit()
   await expect(page.locator('[data-modal="true"]')).toHaveCount(0)
 })
 

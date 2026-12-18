@@ -135,8 +135,18 @@ export function useFocusZones(refs: FocusZoneRefs, enabled: boolean = true) {
 
       if (currentZone !== 'composer' && (activeElement?.matches('input, textarea') || activeElement?.isContentEditable)) return
 
-      // Conversation actions and visible day pills belong to the message zone's
-      // Tab route; unrelated per-message controls still use the existing zone hop.
+      // Forward Tab from the read-list opener resumes composition. Visitors
+      // without voice still need the regular route when the composer cannot take focus.
+      if (!e.shiftKey && currentZone === 'mainContent' && activeElement?.hasAttribute('data-read-marker-opener')) {
+        const composer = refsRef.current.composer.current
+        composer?.focus({ preventScroll: true })
+        if (composer && document.activeElement === composer) {
+          e.preventDefault()
+          currentZoneRef.current = 'composer'
+          return
+        }
+      }
+
       const main = refsRef.current.mainContent.current
       const conversation = main?.closest('[data-conversation-thread]')
       const dateStops = conversation
