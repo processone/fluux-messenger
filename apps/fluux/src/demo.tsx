@@ -1,3 +1,4 @@
+import { installRoomActivationProfile } from './utils/installRoomActivationProfile'
 import { startSlowMomentLogs } from './utils/startSlowMomentLogs'
 import { installChatOpenTiming } from './utils/chatOpenTiming'
 import { enableSlowMomentSampling } from './components/conversation/slowMomentSwitch'
@@ -102,6 +103,7 @@ if (virtualizeParam === '1' || virtualizeParam === '0') {
 if (params.get('slowMoments') === '1') {
   enableSlowMomentSampling()
 }
+installRoomActivationProfile()
 startSlowMomentLogs()
 if (__FLUUX_ANOMALY__ && params.get('chatOpenTiming') === '1') installChatOpenTiming()
 

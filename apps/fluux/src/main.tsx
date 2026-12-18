@@ -22,6 +22,7 @@ import { installBeforeInputGuard } from './utils/tauriInputFix'
 import { logStartupCapabilities } from './utils/startupDiagnostics'
 import { startStallSentinel } from './utils/stallSentinel'
 import { startStoreDiagnostics } from './utils/storeDiagnostics'
+import { installRoomActivationProfile } from './utils/installRoomActivationProfile'
 import { startSlowMomentLogs } from './utils/startSlowMomentLogs'
 import { installChatOpenTiming } from './utils/chatOpenTiming'
 import { startRecountDeferralTally } from './utils/recountDeferralTally'
@@ -118,6 +119,7 @@ installBeforeInputGuard()
 logStartupCapabilities()
 startStallSentinel()
 startStoreDiagnostics()
+installRoomActivationProfile()
 startSlowMomentLogs()
 if (__FLUUX_ANOMALY__ && platform().shell === 'desktop') installChatOpenTiming()
 

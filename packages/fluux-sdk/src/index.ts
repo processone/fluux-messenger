@@ -781,6 +781,7 @@ export { checkForMention, findMentionRanges, findIrcPrefixRange } from './core/m
 // is tree-shaken out of production app bundles. It is intentionally NOT
 // re-exported here — see src/demo/index.ts.
 
+export { startRoomActivationProfile } from './diagnostics/roomActivationProfile'
 export { setMeasurementEnabled, setSlowStageSink } from './utils/measure'
 export type { SlowStageSink } from './utils/measure'
 
