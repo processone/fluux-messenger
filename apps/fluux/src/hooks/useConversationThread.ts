@@ -232,10 +232,11 @@ export function useConversationThread<M extends ThreadMessage>(source: Conversat
       currentViewportGeneration(viewportEvidenceKey) === viewportGeneration
   }, [id, kind, viewportEvidenceKey, viewportGeneration])
 
-  const handleMessageSeen = useCallback((rowId: string) => {
+  const handleMessageSeen = useCallback((rowId: string, stillVisible?: () => boolean) => {
     if (!id || !chatViewportCanReport()) return
     advanceReadPointer(id, messageRowRefFromRowId(rowId))
-    reportWindowsLiveEdgeRead(kind, id, rowId, listHandleRef.current?.isAtBottom() ?? false)
+    if (stillVisible) reportWindowsLiveEdgeRead(kind, id, rowId, () =>
+      chatViewportCanReport() && stillVisible() && (listHandleRef.current?.isAtBottom() ?? false))
   }, [id, kind, listHandleRef, advanceReadPointer, chatViewportCanReport])
 
   // Delayed callbacks carry the generation of the view that measured the geometry.

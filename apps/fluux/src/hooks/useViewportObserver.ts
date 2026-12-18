@@ -35,7 +35,7 @@ interface UseViewportObserverOptions {
   /** Unique identifier for the conversation/room (resets observer on change) */
   conversationId: string
   /** Callback when the bottom-most visible row changes; receives the row handle. */
-  onMessageSeen?: (rowId: string) => void
+  onMessageSeen?: (rowId: string, stillVisible?: () => boolean) => void
   /** Independent focused-view evidence; never flushed during conversation teardown. */
   onVisibleRows?: (rowIds: readonly string[], isCurrent: () => boolean) => void
   /** Whether the observer is active (e.g., skip while loading) */
@@ -213,7 +213,9 @@ export function useViewportObserver({
       const measurement: ViewMeasurement = { rowId, current, inFlight: true, confirmed: checkWindowsForeground().then(inFront => {
         measurement.inFlight = false
         if (inFront && current() && reportSeen === onMessageSeenRef.current && connectionStore.getState().windowVisible) {
-          reportSeen?.(rowId)
+          reportSeen?.(rowId, () => !stopped && reportSeen === onMessageSeenRef.current &&
+            scrollContainer.isConnected && connectionStore.getState().windowVisible &&
+            !isViewportCovered(scrollContainer) && visibleRows().has(rowId))
           return true
         }
         if (pendingView === measurement) {

@@ -323,9 +323,21 @@ export function useDesktopNotifications(): void {
         ? await withForegroundDeadline(getNotificationAvatarUrl(avatar?.avatar, avatar?.avatarHash))
         : undefined
       if (!accountId || !currentWindowsArrival()) return false
+      const bannerBefore = bannerSeqRef.current
+      let fellBack = false
+      const showForegroundBanner = async () => {
+        const latest = await resolveTarget(original)
+        if (!latest || (fellBack && bannerSeqRef.current !== bannerBefore)) return false
+        if (!currentWindowsArrival()) return true
+        if (latest.kind === 'chat' ? chatStore.getState().activeConversationId === latest.entity.id : roomStore.getState().activeRoomJid === latest.entity.jid) return false
+        const current = buildLocalMessageNotification(latest, t, i18n?.language ?? 'en', false)
+        if (!current) return false
+        showInAppBanner(current, arrival, accountId, latest)
+        return true
+      }
       const inFront = await new Promise<boolean | undefined | null>(reply => {
         // Catch-up can try a different target while this group's OS operations stay ordered.
-        const queueWait = stopAfterBanner ? setTimeout(() => reply(null), FOREGROUND_DEADLINE_MS) : undefined
+        const queueWait = stopAfterBanner ? setTimeout(() => { fellBack = true; reply(null) }, FOREGROUND_DEADLINE_MS) : undefined
         const finish = (result: boolean | undefined | null) => { clearTimeout(queueWait); reply(result) }
         void queueWindowsMessageToast(accountId, windowsKind, windowsAddress, async () => {
           const latest = await resolveTarget(original)
@@ -341,21 +353,15 @@ export function useDesktopNotifications(): void {
             title, body, navType, navTarget, messageId, accountId,
             avatarPath: avatarUrl?.startsWith('file://') ? avatarUrl.slice('file://'.length) : null,
           } : null)
-          void withForegroundDeadline(posting).then(finish)
+          void withForegroundDeadline(posting).then(inFront => {
+            if (fellBack && inFront) void showForegroundBanner()
+            finish(inFront)
+          })
           await posting
         }).catch(() => finish(undefined))
       })
       if (inFront === null) return false
-      if (inFront) {
-        const latest = await resolveTarget(original)
-        if (!latest) return false
-        if (!currentWindowsArrival()) return true
-        if (latest.kind === 'chat' ? chatStore.getState().activeConversationId === latest.entity.id : roomStore.getState().activeRoomJid === latest.entity.jid) return false
-        const current = buildLocalMessageNotification(latest, t, i18n?.language ?? 'en', false)
-        if (!current) return false
-        showInAppBanner(current, arrival, accountId, latest)
-        return true
-      }
+      if (inFront) return showForegroundBanner()
       return !stopAfterBanner
     }
     let notification = buildLocalMessageNotification(target, t, i18n?.language ?? 'en', !desktop)

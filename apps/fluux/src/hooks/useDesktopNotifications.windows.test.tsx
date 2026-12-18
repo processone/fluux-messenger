@@ -141,7 +141,7 @@ describe('Windows message alert cleanup', () => {
     ])
   })
 
-  it('tries another catch-up target while the newest conversation is still clearing', async () => {
+  it.each([false, true])('tries the room while the newest chat is still clearing (room active: %s)', async roomActive => {
     const clear = deferred<void>()
     invoke.mockImplementation((command, data) => command === clearCommand ? clear.promise :
       Promise.resolve(command === postCommand && data.notification.target.messageId !== 'draft'))
@@ -158,6 +158,7 @@ describe('Windows message alert cleanup', () => {
         rerender()
       })
       act(() => { status = 'online'; rerender() })
+      if (roomActive) roomStore.setState({ activeRoomJid: room })
       await act(async () => {
         await deliverRoom()
         await vi.advanceTimersByTimeAsync(1)
@@ -170,10 +171,15 @@ describe('Windows message alert cleanup', () => {
     } finally { clear.resolve(undefined) }
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(operations().at(-1)?.[1].notification.target.messageId).toBe('revision')
-    expect(useToastStore.getState().toasts.map(toast => toast.roomBanner?.body)).toEqual(['The review agenda is ready.'])
+    const banners = useToastStore.getState().toasts
+    expect(banners).toHaveLength(1)
+    if (roomActive) expect(banners[0].message).toContain('The revised draft is ready.')
+    else expect(banners[0].roomBanner?.body).toBe('The review agenda is ready.')
   })
 
-  it.each(['chat', 'room'] as const)('keeps an unverified cached %s toast and clears it after a covered zero-count read', async kind => {
+  it.each([
+    ['chat', true], ['room', true], ['room', false],
+  ] as const)('rechecks a zero-count %s read after coverage completes (row still visible: %s)', async (kind, staysVisible) => {
     const address = kind === 'chat' ? peer : room
     const [entity, latest] = kind === 'chat'
       ? chatNotificationFixture({ id: peer, unreadCount: 0 }, { id: 'notes', body: 'The notes are ready.' })
@@ -181,28 +187,27 @@ describe('Windows message alert cleanup', () => {
     expect(entity.unreadCount).toBe(0)
     if (kind === 'chat') chatStore.setState({ activeConversationId: peer })
     else roomStore.setState({ activeRoomJid: room })
+    invoke.mockImplementation(command => Promise.resolve(command === 'get_windows_foreground'))
     renderHook(() => useDesktopNotifications())
     const row = messageRowId(latest)!
-    reportWindowsLiveEdgeRead(kind, address, row, true)
     if (kind === 'chat') chatStore.getState().markReadToNewest(peer)
     else roomStore.getState().markReadToNewest(room)
-    // A cached row can already be read while a newer retained toast has not caught up.
-    reportWindowsLiveEdgeRead(kind, address, row, true)
+    let visible = true
+    // The already-read cached tail is visible, but may be older than a retained toast.
+    reportWindowsLiveEdgeRead(kind, address, row, () => visible)
     await act(async () => {})
     expect(operations()).toEqual([])
 
     const caughtUp = { isLoading: false, error: null, hasQueried: true, isHistoryComplete: false, isCaughtUpToLive: true }
-    if (kind === 'chat') chatStore.setState({ mamQueryStates: new Map([[address, caughtUp]]) })
-    else roomStore.setState({ mamQueryStates: new Map([[address, caughtUp]]) })
-    reportWindowsLiveEdgeRead(kind, address, row, false)
-    reportWindowsLiveEdgeRead(kind, address, 'earlier-notes', true)
-    await act(async () => {})
-    expect(operations()).toEqual([])
-
-    reportWindowsLiveEdgeRead(kind, address, row, true)
-    await waitFor(() => expect(operations()).toEqual([[clearCommand, {
+    visible = staysVisible
+    await act(async () => {
+      if (kind === 'chat') chatStore.setState({ mamQueryStates: new Map([[address, caughtUp]]) })
+      else roomStore.setState({ mamQueryStates: new Map([[address, caughtUp]]) })
+    })
+    expect(invoke).toHaveBeenCalledWith('get_windows_foreground')
+    expect(operations()).toEqual(staysVisible ? [[clearCommand, {
       navType: kind === 'chat' ? 'conversation' : 'room', navTarget: address, accountId,
-    }]]))
+    }]] : [])
   })
 
   it('does not resurrect a message whose avatar preparation completed after reading', async () => {
