@@ -7,12 +7,33 @@ const clamp01 = (n: number) => (n < 0 ? 0 : n > 1 ? 1 : n)
 // Keep the measurement local to this observation. An intervening scroll write
 // or a row resize can invalidate every rectangle even within the same frame.
 export function readViewport(scroller: HTMLElement, preferredRowId?: string) {
+  return measureViewport(scroller, preferredRowId)
+}
+
+// Only observeGeometry can use this shortcut. It needs the visible row and bottom
+// fraction only for user movement, which requires a change in scrollTop.
+export function readViewportForMovement(
+  scroller: HTMLElement,
+  preferredRowId: string | undefined,
+  previousTop: number | undefined,
+) {
+  return measureViewport(scroller, preferredRowId, previousTop)
+}
+
+function measureViewport(scroller: HTMLElement, preferredRowId?: string, previousTop?: number) {
   const geometry: ViewportGeometry = {
     top: scroller.scrollTop,
     height: scroller.scrollHeight,
     client: scroller.clientHeight,
   }
   const preferred = preferredRowId ? findMessageRowElement(scroller, preferredRowId) : null
+  if (preferred && preferredRowId && geometry.top === previousTop) {
+    // Each mounted row can trigger a measurement. Its siblings may have resized
+    // even at a fixed scroll offset, so always read the retained row's live position.
+    const origin = scroller.getBoundingClientRect().top + scroller.clientTop
+    geometry.anchor = { rowId: preferredRowId, top: preferred.getBoundingClientRect().top - origin + geometry.top }
+    return { geometry, bottomAnchor: null }
+  }
   const { bottomAnchor, row, rect, scrollerTop, preferredRect } = measureBottomRow(scroller, geometry.client, preferred)
   const visibleId = bottomAnchor?.messageId
   // Different occurrences can share a handle. Keep the same first-match

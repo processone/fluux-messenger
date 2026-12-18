@@ -1,19 +1,14 @@
-import { useCallback, useLayoutEffect, useRef, type ReactNode, type RefCallback } from 'react'
+import { useLayoutEffect, useRef, type ReactNode } from 'react'
 
 interface VirtualizerSpacerProps {
   height: number
-  contentRef: RefCallback<HTMLDivElement>
   commitLayout: (commit: () => void) => void
   children: ReactNode
 }
 
-export function VirtualizerSpacer({ height, contentRef, commitLayout, children }: VirtualizerSpacerProps) {
+export function VirtualizerSpacer({ height, commitLayout, children }: VirtualizerSpacerProps) {
   const elementRef = useRef<HTMLDivElement | null>(null)
   const initialStyle = useRef({ height, position: 'relative' as const, width: '100%' }).current
-  const setRef = useCallback((element: HTMLDivElement | null) => {
-    elementRef.current = element
-    contentRef(element)
-  }, [contentRef])
 
   useLayoutEffect(() => {
     const element = elementRef.current
@@ -24,5 +19,5 @@ export function VirtualizerSpacer({ height, contentRef, commitLayout, children }
     commitLayout(() => { element.style.height = nextHeight })
   }, [height, commitLayout])
 
-  return <div ref={setRef} data-virtualizer-spacer style={initialStyle}>{children}</div>
+  return <div ref={elementRef} data-virtualizer-spacer style={initialStyle}>{children}</div>
 }

@@ -184,6 +184,10 @@ export class ViewportSession {
     return this.isCurrent(conversationId) ? this.state.lastUserIntentAt : 0
   }
 
+  observedTopFor(conversationId: string): number | undefined {
+    return this.isCurrent(conversationId) ? this.observedGeometry?.top : undefined
+  }
+
   observedRowIdFor(conversationId: string): string | undefined {
     return this.isCurrent(conversationId) ? this.observedGeometry?.anchor?.rowId : undefined
   }
