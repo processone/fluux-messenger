@@ -276,7 +276,10 @@ nm -u "PATH_TO_APP/Fluux" | grep -E '_(f?stat(at)?|lstat|statv?fs|getattrlist|ma
 
 The iOS host uses the responsive React interface and connects over WebSocket
 (`wss://` with a valid certificate) or through the native TCP/TLS proxy, which
-uses Apple's system trust for unpinned accounts. The [certificate you trust](TLS_TRUST_POLICY.md#certificates-you-trust) for a pinned account is verified by exact leaf in both the app and notification helper. The helper uses bundled roots for accounts without a pin.
+uses Apple's system trust for unpinned accounts. The app and notification helper
+verify [server key pins](TLS_TRUST_POLICY.md#certificates-you-trust) against the
+leaf certificate's DER SPKI. Legacy pins still require the exact leaf. The
+helper uses bundled roots for accounts without a pin.
 
 What runs natively:
 
@@ -429,7 +432,7 @@ file exists, the app reports the store as unreadable too.
 - **Swift runtime link errors with Xcode 27:** verify `llvm-tools` and that the
   Cargo lockfile resolves `swift-rs` 1.0.9 or later; rebuild the iOS target after updates.
 - **TLS failure:** check the certificate chain and XMPP domain, not only the
-  TCP endpoint name. For a pinned account, check the exact leaf fingerprint; otherwise the proxy uses Apple's system trust policy.
+  TCP endpoint name. For a pinned account, check the leaf SPKI fingerprint (the exact leaf only for a legacy pin); otherwise the proxy uses Apple's system trust policy.
 
 Check launch, login, message send/receive and reconnection on the target device.
 Exercise both WebSocket and native TCP/TLS proxy connections. Simulator success

@@ -26,6 +26,8 @@ function certBodyKey(sub: string | null): string {
       return 'untrusted'
     case 'certificate-changed':
       return 'changed'
+    case 'certificate-retry-leaf':
+      return 'retryLeaf'
     default:
       return 'generic'
   }

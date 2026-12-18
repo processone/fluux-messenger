@@ -24,16 +24,19 @@
     },
     "login": {
         "certificate": {
+            "keyChangedTitle": "Palvelimen avain on vaihtunut",
+            "trustedKey": "Luotettu palvelimen avain",
+            "forgetKey": "Unohda palvelimen avain",
             "mobileIntro": "Vertaa SHA-256-sormenjälkeä palvelimen ylläpitäjältä luotettavan kanavan kautta saamaasi sormenjälkeen. Älä kopioi tässä näkyvää sormenjälkeä.",
             "review": "Tarkista sertifikaatti",
-            "intro": "Fluux ei voinut tarkistaa, kuka tämän sertifikaatin on myöntänyt. Jos palvelimen ylläpitäjä antoi sinulle sen SHA-256-sormenjäljen, voit tarkistaa sen alla. Salasana lähetetään vasta, kun olet luottanut sertifikaattiin ja yhteys on tarkistettu.",
+            "intro": "Vertaa palvelimen avaimen sormenjälkeä ylläpitäjältä saamaasi sormenjälkeen.",
             "account": "Tili",
             "domain": "Palvelin",
             "address": "Osoite",
             "validity": "Voimassa {{from}} – {{to}}",
-            "fingerprint": "SHA-256-sormenjälki",
+            "fingerprint": "Palvelimen avaimen sormenjälki (SHA-256)",
             "paste": "Sormenjälki palvelimen ylläpitäjältä (valinnainen)",
-            "risk": "Jos jätät kentän tyhjäksi, luotat näytettyyn sertifikaattiin tarkistamatta sitä. Kuka tahansa, joka pystyy siepaamaan tämän yhteyden, voisi esittää toisen sertifikaatin.",
+            "risk": "Jos et vertaa sormenjälkiä, yhteyden sieppaaja voi tarjota toisen avaimen.",
             "mismatch": "Sormenjälki ei täsmää.",
             "trust": "Luota ja yritä uudelleen",
             "cancel": "Peruuta",
@@ -41,7 +44,7 @@
             "trusted": "Sertifikaatti, johon luotit",
             "sent": "Sertifikaatti, jonka palvelin lähetti",
             "forget": "Unohda sertifikaatti",
-            "forgotten": "Sertifikaatti unohdettu. Seuraavassa kirjautumisessa käytetään tavallisia sertifikaattitarkistuksia.",
+            "forgotten": "Seuraavassa kirjautumisessa käytetään tavallisia sertifikaattitarkistuksia.",
             "notReviewable": "Tämä sertifikaatti on vanhentunut tai myönnetty toiselle nimelle, joten siihen ei voi luottaa.",
             "failed": "Tätä vaihetta ei voitu suorittaa: {{error}}"
         },
@@ -78,11 +81,12 @@
             "timeoutBody": "Palvelin ei vastannut ajoissa. Tarkista verkko ja palvelimen osoite, sitten yritä uudelleen.",
             "refusedBody": "Palvelin hylkäsi yhteyden. Tarkista palvelimen osoite ja portti, sitten yritä uudelleen.",
             "cert": {
+                "retryLeaf": "Palvelin ei esittänyt juuri tarkistamaasi varmennetta. Muodosta yhteys uudelleen ja tarkista nykyinen varmenne.",
                 "expired": "Palvelimen sertifikaatti on vanhentunut. Ota yhteyttä palvelimen ylläpitäjään. Jos osoite on väärä, muokkaa alla olevaa palvelinkenttää.",
                 "nameMismatch": "Palvelimen sertifikaatti on myönnetty eri isäntänimelle. Tarkista alla oleva palvelimen osoite tai ota yhteyttä palvelimen ylläpitäjään.",
                 "untrusted": "Palvelimen sertifikaatti on itse allekirjoitettu tai tuntemattoman viranomaisen myöntämä, joten siihen ei voi luottaa. Tarkista palvelimen osoite tai ota yhteyttä palvelimen ylläpitäjään.",
                 "generic": "Palvelimen turvasertifikaattia ei voitu varmentaa. Tarkista alla oleva palvelimen osoite tai ota yhteyttä palvelimen ylläpitäjään.",
-                "changed": "Palvelin lähetti eri sertifikaatin kuin se, johon luotit tälle tilille, joten kirjautuminen keskeytettiin. Tarkista palvelimen ylläpitäjältä, ennen kuin luotat uuteen."
+                "changed": "Palvelimen turvasertifikaattia ei voitu varmentaa. Tarkista alla oleva palvelimen osoite tai ota yhteyttä palvelimen ylläpitäjään."
             }
         },
         "advancedMode": "Edistynyt tila"
@@ -1464,6 +1468,7 @@
         "copyVersionInfo": "Kopioi versiotiedot"
     },
     "profile": {
+        "trustedServerKeyDescription": "{{domain}} · SHA-256: {{fingerprint}}",
         "trustedCertificate": "Luotettu sertifikaatti",
         "trustedCertificateDescription": "Luotit tähän palvelimen sertifikaattiin verkkotunnukselle {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Todennus",
@@ -1517,7 +1522,7 @@
             "suite": "Salausmenetelmäyhdistelmä",
             "group": "Avaintenvaihtoryhmä",
             "identity": "Palvelimen henkilöllisyys",
-            "identity_pinned": "Sertifikaatti, johon luotit",
+            "identity_pinned": "Luotettu palvelimen avain",
             "identity_verified": "Varmennettu",
             "identity_bypassed": "Ohitettu",
             "identity_unknown": "Ei saatavilla",
@@ -2187,8 +2192,8 @@
         "minimumTitle": "Tietoja vähimmäistasoista",
         "rule": "Jos asetat vähimmäistason, Fluux estää kirjautumisen, kun yhteys ei täytä sitä.",
         "scope": "Nämä tasot kuvaavat TLS-yhteyttä Fluuxin ja palvelimesi välillä, eivät viestien päästä päähän -salausta tai palvelinten välisiä yhteyksiä.",
-        "requirements": "Tasot 1–3 edellyttävät varmennettua palvelimen identiteettiä, hyväksyttyä salausmenetelmäyhdistelmää ja hyväksyttyä avaintenvaihtomenetelmää. Työpöytäsovelluksessa myös sertifikaatti, johon luotit tällä tilillä, kelpaa, vaikka et olisi verrannut sen sormenjälkeä.",
-        "requirementsMobile": "Tasot 1–3 edellyttävät varmennettua palvelimen identiteettiä, hyväksyttyä salausmenetelmäyhdistelmää ja hyväksyttyä avaintenvaihtomenetelmää. Tälle tilille luotetuksi merkitty sertifikaatti varmentaa palvelimen identiteetin, vaikka et olisi verrannut sen sormenjälkeä. Yhteyden on silti täytettävä tason salausvaatimukset.",
+        "requirements": "Tasot 1–3 edellyttävät varmennettua palvelimen identiteettiä, hyväksyttyä salausmenetelmäyhdistelmää ja hyväksyttyä avaintenvaihtomenetelmää. Tälle tilille luotettu avain voi varmentaa palvelimen identiteetin.",
+        "requirementsMobile": "Tasot 1–3 edellyttävät varmennettua palvelimen identiteettiä, hyväksyttyä salausmenetelmäyhdistelmää ja hyväksyttyä avaintenvaihtomenetelmää. Tälle tilille luotettu avain voi varmentaa palvelimen identiteetin. Yhteyden on silti täytettävä tason salausvaatimukset.",
         "level": "Taso {{level}}",
         "level1": "TLS 1.2 klassisella avaintenvaihdolla.",
         "level2": "TLS 1.3 klassisella avaintenvaihdolla.",

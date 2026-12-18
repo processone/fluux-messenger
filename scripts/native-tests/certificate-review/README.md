@@ -8,13 +8,12 @@ What it covers, in one session:
 
 1. Prosody with a self-signed certificate, over direct TLS and STARTTLS, once with the fingerprint typed and once with the
    field empty: the sign-in is refused, **Review certificate** is offered, **Trust and retry** signs in, the connection
-   details say *certificate you trusted*, and **Forget certificate** in Profile returns the account to refusal. A typed
+   details say *Trusted server key*, and **Forget server key** in Profile returns the account to refusal. A typed
    fingerprint one digit off keeps Trust and retry disabled.
 2. Prosody with a private-authority leaf and its chain, over STARTTLS (as step 1) and direct TLS: the typed fingerprint
    signs in.
 3. A second account on the same server stays refused, and trusting for it leaves the first account's saved record unchanged.
-4. A different certificate on the trusted account: **Certificate changed** with both fingerprints, no sign-in, no reconnect, and
-   Forget certificate on the panel.
+4. A valid same-key renewal signs in without a prompt over direct TLS and STARTTLS. A different key stops sign-in and reconnect with **Server key changed**, both key fingerprints and **Forget server key**.
 5. A wrong-name leaf and an expired leaf: refused, and no Review offer.
 6. A trusted certificate meets minimum 2 on TLS 1.3, and fails it on a TLS 1.2-only server.
 7. With `SRV=1` (Linux): sign in by domain only, with a private resolver serving a direct TLS and a STARTTLS SRV record, and
@@ -28,7 +27,7 @@ servers.
 
 Prosody 0.12 or newer (`PROSODY`, `PROSODYCTL` name its binaries), OpenSSL 3.4 or newer, Node, and the setup of the
 [Linux](../linux-gui/README.md) or [Windows](../windows-gui/README.md) GUI harness. Commit the checkout first. The ports are
-`PORT_BASE` (default 24000) plus 12, 13, 22, 23, 32, 33, 41, 42, 43 and, with `SRV=1`, port 53 in a private network namespace.
+`PORT_BASE` (default 24000) plus 12, 13, 22, 23, 32, 33, 41, 42, 43, 62, 63 and, with `SRV=1`, port 53 in a private network namespace.
 The page has a hard-coded English assumption: the Windows display language must be English.
 
 ## Run

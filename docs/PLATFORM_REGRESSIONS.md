@@ -16,7 +16,7 @@ required coverage, not successful test results.
 
 The connection family includes differences below the capability flag: desktop
 loads native CA certificates, unpinned iOS accounts use Apple's platform verifier, and unpinned Android accounts use
-bundled Mozilla roots. Web delegates WSS trust to the browser. An [account pin](TLS_TRUST_POLICY.md#certificates-you-trust) uses exact-leaf validation in the native proxy on all three platforms and in the iOS notification helper. See
+bundled Mozilla roots. Web delegates WSS trust to the browser. An [account pin](TLS_TRUST_POLICY.md#certificates-you-trust) uses SHA-256 of the leaf DER SPKI across the native proxy and iOS notification helper; a legacy pin still means the exact leaf. See
 `apps/fluux/src-tauri/src/xmpp_proxy/mod.rs`. In particular, a private root installed
 on Android is not automatically included in the current native app trust policy.
 Changes to these `cfg` branches require the corresponding native build and `tls`
@@ -222,14 +222,17 @@ fixture root through that mechanism; an app profile alone does not establish
 native trust. Unpinned Android accounts use bundled Mozilla roots, not private roots
 installed on the device: its successful fixture needs a chain trusted by those
 bundled roots, or the successful native-verifier case remains untested. Do not
-change the verifier or bypass verification to count that case as passing. Test a
-pinned account separately at a routed native endpoint with a private-authority
-leaf. On a build with optional entry, review the warning with an empty field and
-choose **Trust and retry**; verify that an exact administrator fingerprint also
-works, and that nonblank malformed or mismatching input does not start a retry.
-The fresh handshake must match the reviewed leaf and meet the supported numbered
-floor, with no WebSocket fallback. Repeat for an eligible replacement. On iPhone
-and Android 0.19.1, the review still requires an exact administrator fingerprint.
+change the verifier or bypass verification to count that case as passing. Test a pinned account
+with a private-authority leaf at a routed native endpoint. With an empty field, review the
+warning and choose **Trust and retry**. Verify that an exact administrator key fingerprint
+also works and nonblank malformed or mismatching input does not start a retry. The fresh
+handshake must match the reviewed leaf and meet the supported numbered floor, with no
+WebSocket fallback. Repeat for an eligible replacement. Exercise direct TLS and STARTTLS
+with a valid same-key renewal and a changed key. Check that the renewal connects silently,
+rotation stops automatic sign-in, and wrong-name and expired same-key certificates cannot
+send credentials. For v1 stores, compare migration on the still-served exact leaf with
+review after renewal already happened; verify that a different leaf, even with the same
+key, cannot use the challenge from an earlier review.
 
 On each qualified platform, a wrong-identity certificate and an untrusted
 certificate must fail before XMPP authentication, without a ranked report. Test
@@ -296,6 +299,13 @@ available, and check that the old level clears and no credentials, resume reques
 or message reaches either fallback. Restore hybrid and check a fresh compliant
 TLS handshake before XMPP resumes. Run a gate-off rollback build without
 rewriting the saved floor. Simulator or emulator results do not qualify a phone.
+
+For the iPhone extension, pair an unsigned simulator build of the actual extension with
+loopback XMPP evidence. Exercise a tagged SPKI snapshot after valid same-key renewal
+and after rotation, then repeat against a legacy untagged snapshot. Confirm that retiring
+one account during provisioning, invalidation and protected publication stops its old
+requests and does not retire another account. Check that refused or retired previews stay
+generic. Simulator evidence does not establish physical APNs background delivery.
 
 On the iPhone, change the floor from sign-in and from Account settings while preview
 fetch, provisioning and invalidation are queued and in flight. Include a change that

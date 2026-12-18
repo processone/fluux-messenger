@@ -24,16 +24,19 @@
     },
     "login": {
         "certificate": {
+            "keyChangedTitle": "Serverschlüssel geändert",
+            "trustedKey": "Vertrauenswürdiger Serverschlüssel",
+            "forgetKey": "Serverschlüssel vergessen",
             "mobileIntro": "Vergleiche den SHA-256-Fingerabdruck mit dem, den du über einen vertrauenswürdigen Kanal vom Serveradministrator erhalten hast. Kopiere nicht den hier angezeigten Fingerabdruck.",
             "review": "Zertifikat prüfen",
-            "intro": "Fluux konnte nicht prüfen, wer dieses Zertifikat ausgestellt hat. Wenn dir dein Serveradministrator den SHA-256-Fingerabdruck genannt hat, kannst du ihn unten prüfen. Dein Passwort wird erst gesendet, nachdem du dem Zertifikat vertraut hast und die Verbindung geprüft wurde.",
+            "intro": "Vergleiche den Fingerabdruck des Serverschlüssels mit dem deines Serveradministrators.",
             "account": "Konto",
             "domain": "Server",
             "address": "Adresse",
             "validity": "Gültig von {{from}} bis {{to}}",
-            "fingerprint": "SHA-256-Fingerabdruck",
+            "fingerprint": "Fingerabdruck des Serverschlüssels (SHA-256)",
             "paste": "Fingerabdruck von deinem Serveradministrator (optional)",
-            "risk": "Wenn du das Feld leer lässt, vertraust du dem angezeigten Zertifikat ohne Prüfung. Jeder, der diese Verbindung abfangen kann, könnte ein anderes Zertifikat vorlegen.",
+            "risk": "Ohne Vergleich kann jemand, der die Verbindung abfängt, einen anderen Schlüssel vorlegen.",
             "mismatch": "Der Fingerabdruck stimmt nicht überein.",
             "trust": "Vertrauen und erneut versuchen",
             "cancel": "Abbrechen",
@@ -41,7 +44,7 @@
             "trusted": "Zertifikat, dem du vertraut hast",
             "sent": "Zertifikat, das der Server gesendet hat",
             "forget": "Zertifikat vergessen",
-            "forgotten": "Zertifikat vergessen. Bei der nächsten Anmeldung gelten wieder die üblichen Zertifikatsprüfungen.",
+            "forgotten": "Bei der nächsten Anmeldung gelten wieder die üblichen Zertifikatsprüfungen.",
             "notReviewable": "Dieses Zertifikat ist abgelaufen oder für einen anderen Namen ausgestellt, daher kann ihm nicht vertraut werden.",
             "failed": "Dieser Schritt konnte nicht abgeschlossen werden: {{error}}"
         },
@@ -78,11 +81,12 @@
             "timeoutBody": "Der Server hat nicht rechtzeitig geantwortet. Prüfe dein Netzwerk und die Serveradresse, und versuche es erneut.",
             "refusedBody": "Der Server hat die Verbindung abgelehnt. Prüfe die Serveradresse und den Port, und versuche es erneut.",
             "cert": {
+                "retryLeaf": "Der Server hat nicht das soeben geprüfte Zertifikat vorgelegt. Stellen Sie erneut eine Verbindung her, um das aktuelle Zertifikat zu prüfen.",
                 "expired": "Das Zertifikat des Servers ist abgelaufen. Wende dich an den Serveradministrator. Wenn die Adresse falsch ist, bearbeite das Serverfeld unten.",
                 "nameMismatch": "Das Zertifikat des Servers wurde für einen anderen Hostnamen ausgestellt. Prüfe die Serveradresse unten oder wende dich an den Serveradministrator.",
                 "untrusted": "Das Sicherheitszertifikat des Servers ist selbstsigniert oder stammt von einer unbekannten Zertifizierungsstelle, daher kann ihm nicht vertraut werden. Überprüfe die Serveradresse, oder wende dich an den Serveradministrator.",
                 "generic": "Das Sicherheitszertifikat des Servers konnte nicht überprüft werden. Prüfe die Serveradresse unten oder wende dich an den Serveradministrator.",
-                "changed": "Der Server hat ein anderes Zertifikat gesendet als das, dem du für dieses Konto vertraut hast, daher wurde die Anmeldung gestoppt. Frage den Serveradministrator, bevor du dem neuen vertraust."
+                "changed": "Das Sicherheitszertifikat des Servers konnte nicht überprüft werden. Prüfe die Serveradresse unten oder wende dich an den Serveradministrator."
             }
         },
         "advancedMode": "Erweiterter Modus"
@@ -1467,6 +1471,7 @@
         "copyVersionInfo": "Versionsinformationen kopieren"
     },
     "profile": {
+        "trustedServerKeyDescription": "{{domain}} · SHA-256: {{fingerprint}}",
         "trustedCertificate": "Vertrauenswürdiges Zertifikat",
         "trustedCertificateDescription": "Du hast diesem Serverzertifikat für {{domain}} vertraut. SHA-256: {{fingerprint}}",
         "authentication": "Authentifizierung",
@@ -1520,7 +1525,7 @@
             "suite": "Verschlüsselungssuite",
             "group": "Schlüsselaustauschgruppe",
             "identity": "Serveridentität",
-            "identity_pinned": "Zertifikat, dem du vertraut hast",
+            "identity_pinned": "Vertrauenswürdiger Serverschlüssel",
             "identity_verified": "Überprüft",
             "identity_bypassed": "Umgangen",
             "identity_unknown": "Nicht verfügbar",
@@ -2190,8 +2195,8 @@
         "minimumTitle": "Über Mindeststufen",
         "rule": "Wenn du eine Mindeststufe festlegst, verhindert Fluux die Anmeldung, wenn die Verbindung sie nicht erreicht.",
         "scope": "Diese Stufen beschreiben TLS zwischen Fluux und deinem Server, nicht die Ende-zu-Ende-Verschlüsselung von Nachrichten oder Verbindungen zwischen Servern.",
-        "requirements": "Die Stufen 1–3 erfordern eine verifizierte Serveridentität, eine zugelassene Cipher Suite und ein zugelassenes Schlüsselaustauschverfahren. In der Desktop-App zählt auch ein Zertifikat, dem du für das Konto vertraut hast, selbst wenn du seinen Fingerabdruck nicht verglichen hast.",
-        "requirementsMobile": "Die Stufen 1–3 erfordern eine verifizierte Serveridentität, eine zugelassene Cipher Suite und ein zugelassenes Schlüsselaustauschverfahren. Ein Zertifikat, dem du für dieses Konto vertraust, gilt als Nachweis der Serveridentität, auch wenn du seinen Fingerabdruck nicht verglichen hast. Die Verbindung muss weiterhin die Verschlüsselungsanforderungen der Stufe erfüllen.",
+        "requirements": "Die Stufen 1–3 erfordern eine verifizierte Serveridentität, eine zugelassene Cipher Suite und ein zugelassenes Schlüsselaustauschverfahren. Ein für dieses Konto vertrauenswürdiger Schlüssel kann die Serveridentität nachweisen.",
+        "requirementsMobile": "Die Stufen 1–3 erfordern eine verifizierte Serveridentität, eine zugelassene Cipher Suite und ein zugelassenes Schlüsselaustauschverfahren. Ein für dieses Konto vertrauenswürdiger Schlüssel kann die Serveridentität nachweisen. Die Verbindung muss weiterhin die Verschlüsselungsanforderungen der Stufe erfüllen.",
         "level": "Stufe {{level}}",
         "level1": "TLS 1.2 mit klassischem Schlüsselaustausch.",
         "level2": "TLS 1.3 mit klassischem Schlüsselaustausch.",

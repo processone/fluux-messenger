@@ -24,16 +24,19 @@
     },
     "login": {
         "certificate": {
+            "keyChangedTitle": "Servernøglen er ændret",
+            "trustedKey": "Servernøgle, du stoler på",
+            "forgetKey": "Glem servernøglen",
             "mobileIntro": "Sammenlign SHA-256-fingeraftrykket med det, du har fået fra serveradministratoren via en betroet kanal. Kopiér ikke det, der vises her.",
             "review": "Gennemgå certifikat",
-            "intro": "Fluux kunne ikke kontrollere, hvem der har udstedt dette certifikat. Hvis din serveradministrator har givet dig dets SHA-256-fingeraftryk, kan du kontrollere det nedenfor. Din adgangskode sendes først, når du har valgt at stole på certifikatet, og forbindelsen er kontrolleret.",
+            "intro": "Sammenlign servernøglens fingeraftryk med det fra serveradministratoren.",
             "account": "Konto",
             "domain": "Server",
             "address": "Adresse",
             "validity": "Gyldigt fra {{from}} til {{to}}",
-            "fingerprint": "SHA-256-fingeraftryk",
+            "fingerprint": "Servernøglens fingeraftryk (SHA-256)",
             "paste": "Fingeraftryk fra din serveradministrator (valgfrit)",
-            "risk": "Hvis du lader feltet stå tomt, stoler du på det viste certifikat uden at kontrollere det. Enhver, der kan opfange denne forbindelse, kan præsentere et andet certifikat.",
+            "risk": "Uden at sammenligne fingeraftrykket kan en, der opsnapper forbindelsen, vise en anden nøgle.",
             "mismatch": "Fingeraftrykket passer ikke.",
             "trust": "Stol på det og prøv igen",
             "cancel": "Annuller",
@@ -41,7 +44,7 @@
             "trusted": "Certifikat, du stolede på",
             "sent": "Certifikat, serveren sendte",
             "forget": "Glem certifikat",
-            "forgotten": "Certifikatet er glemt. Næste login bruger de sædvanlige certifikatkontroller.",
+            "forgotten": "Næste login bruger de sædvanlige certifikatkontroller.",
             "notReviewable": "Dette certifikat er udløbet eller udstedt til et andet navn, så det kan ikke stoles på.",
             "failed": "Dette trin kunne ikke gennemføres: {{error}}"
         },
@@ -78,11 +81,12 @@
             "timeoutBody": "Serveren svarede ikke i tide. Kontroller netværket og serveradressen, og prøv igen.",
             "refusedBody": "Serveren afviste forbindelsen. Kontroller serveradressen og -porten, og prøv igen.",
             "cert": {
+                "retryLeaf": "Serveren viste ikke det certifikat, du lige har gennemgået. Opret forbindelse igen for at kontrollere det aktuelle certifikat.",
                 "expired": "Serverens certifikat er udløbet. Kontakt serveradministratoren. Hvis adressen er forkert, skal du redigere serverfeltet nedenfor.",
                 "nameMismatch": "Serverens certifikat er udstedt til et andet værtsnavn. Kontroller serveradressen nedenfor, eller kontakt serveradministratoren.",
                 "untrusted": "Serverens certifikat er selvsigneret eller udstedt af en ukendt myndighed, så det kan ikke stoles på. Kontroller serveradressen, eller kontakt serveradministratoren.",
                 "generic": "Serverens sikkerhedscertifikat kunne ikke bekræftes. Kontroller serveradressen nedenfor, eller kontakt serveradministratoren.",
-                "changed": "Serveren sendte et andet certifikat end det, du stolede på for denne konto, så login blev stoppet. Tjek med serveradministratoren, før du stoler på det nye."
+                "changed": "Serverens sikkerhedscertifikat kunne ikke bekræftes. Kontroller serveradressen nedenfor, eller kontakt serveradministratoren."
             }
         },
         "advancedMode": "Avanceret tilstand"
@@ -1464,6 +1468,7 @@
         "copyVersionInfo": "Kopier versionsinformation"
     },
     "profile": {
+        "trustedServerKeyDescription": "{{domain}} · SHA-256: {{fingerprint}}",
         "trustedCertificate": "Betroet certifikat",
         "trustedCertificateDescription": "Du stolede på dette servercertifikat for {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Godkendelse",
@@ -1517,7 +1522,7 @@
             "suite": "Krypteringspakke",
             "group": "Nøgleudvekslingsgruppe",
             "identity": "Serverens identitet",
-            "identity_pinned": "Certifikat, du stolede på",
+            "identity_pinned": "Servernøgle, du stoler på",
             "identity_verified": "Bekræftet",
             "identity_bypassed": "Omgået",
             "identity_unknown": "Ikke tilgængelig",
@@ -2187,8 +2192,8 @@
         "minimumTitle": "Om minimumsniveauer",
         "rule": "Hvis du angiver et minimum, blokerer Fluux login, når forbindelsen ikke opfylder det.",
         "scope": "Disse niveauer beskriver TLS mellem Fluux og din server, ikke ende-til-ende-kryptering af beskeder eller forbindelser mellem servere.",
-        "requirements": "Niveau 1–3 kræver en bekræftet serveridentitet, en godkendt krypteringspakke og en godkendt metode til nøgleudveksling. I computerappen tæller et certifikat, du har stolet på for kontoen, også med, selvom du ikke har sammenlignet dets fingeraftryk.",
-        "requirementsMobile": "Niveau 1–3 kræver en bekræftet serveridentitet, en godkendt krypteringspakke og en godkendt metode til nøgleudveksling. Et certifikat, du har valgt at stole på for denne konto, tæller som bekræftet serveridentitet, selvom du ikke har sammenlignet dets fingeraftryk. Forbindelsen skal stadig opfylde niveauets krypteringskrav.",
+        "requirements": "Niveau 1–3 kræver en bekræftet serveridentitet, en godkendt krypteringspakke og en godkendt metode til nøgleudveksling. En servernøgle, du stoler på for denne konto, kan bekræfte serverens identitet.",
+        "requirementsMobile": "Niveau 1–3 kræver en bekræftet serveridentitet, en godkendt krypteringspakke og en godkendt metode til nøgleudveksling. En servernøgle, du stoler på for denne konto, kan bekræfte serverens identitet. Forbindelsen skal stadig opfylde niveauets krypteringskrav.",
         "level": "Niveau {{level}}",
         "level1": "TLS 1.2 med klassisk nøgleudveksling.",
         "level2": "TLS 1.3 med klassisk nøgleudveksling.",

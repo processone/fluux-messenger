@@ -57,7 +57,9 @@ const TRANSPORT_ERROR_MESSAGES: Record<string, string> = {
   'certificate-untrusted':
     "The server's security certificate is not trusted (self-signed or unknown issuer). (certificate-untrusted)",
   'certificate-changed':
-    "The server's security certificate is not the one you trusted for this account. (certificate-changed)",
+    "The server's certificate does not match the saved trust for this account. (certificate-changed)",
+  'certificate-retry-leaf':
+    'The server did not present the certificate just reviewed. Connect again to check the current certificate. (certificate-retry-leaf)',
   certificate:
     "The server's security certificate could not be verified. (certificate)",
   timeout: 'The server did not respond in time. (timeout)',
