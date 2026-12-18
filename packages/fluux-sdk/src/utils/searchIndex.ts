@@ -2288,7 +2288,7 @@ async function queueSearchErasure(scope: string | null, erasure: SearchErasure, 
       await mutateIndex(scope, () => withErasureTransaction(scope, tx => applySearchErasure(tx, erasure)))
       return
     } catch (purgeError) {
-      throw new AggregateError([recordError, purgeError], 'Search erasure could neither be saved nor applied')
+      throw new AggregateError([recordError, purgeError], 'Search erasure could neither be saved nor applied', { cause: purgeError })
     }
   }
   if (waitForFirstAttempt) await attemptErasure(scope)
