@@ -59,7 +59,7 @@
         "serverPlaceholderDesktop": "example.com أو tls://host:port",
         "serverHint": "اتركه فارغًا لاستخدام النطاق من JID",
         "serverHintDesktop": "اتركه فارغًا للكشف التلقائي. يدعم النطاق، tls://host:port، tcp://host:port",
-        "browserTlsHint": "يتحكم متصفحك في TLS لاتصالات WebSocket الآمنة (wss://). لا يمكن لـ Fluux تعيين حد أدنى هنا.",
+        "browserTlsHint": "يتحكم متصفحك في TLS لاتصالات WebSocket الآمنة (\u2066wss://\u2069). لا يمكن لـ Fluux تعيين حد أدنى هنا.",
         "linkSetServer": "قام رابط بتعيين خادم مخصص: {{host}}",
         "rememberMe": "تذكرني",
         "storedInKeychain": "(محفوظ في سلسلة المفاتيح)",

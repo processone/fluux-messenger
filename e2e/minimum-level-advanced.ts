@@ -1,7 +1,7 @@
 /**
  * FLM-1128 locates the legacy minimum picker after the server field and in Profile > Account.
  * FLM-1551 makes the picker discoverable at first native sign-in and offers a WebSocket choice.
- * FLM-1893 approves localized TLS option labels and the web hint only in Advanced mode.
+ * The browser TLS hint is web-only and requires Advanced mode; native picker reveal is independent of that hint.
  * The demo exercises the rendered controls, not native TLS negotiation.
  *
  * Set MINIMUM_LEVEL_SHOTS=<dir> to also save a picture of each state.

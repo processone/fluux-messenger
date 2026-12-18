@@ -59,7 +59,7 @@
         "serverPlaceholderDesktop": "example.com או tls://host:port",
         "serverHint": "השאר ריק לשימוש בדומיין מה-JID",
         "serverHintDesktop": "השאר ריק לזיהוי אוטומטי. תומך בדומיין, tls://host:port, tcp://host:port",
-        "browserTlsHint": "הדפדפן שלך שולט ב־TLS עבור חיבורי WebSocket מאובטחים (wss://). Fluux לא יכול להגדיר כאן רמה מזערית.",
+        "browserTlsHint": "הדפדפן שלך שולט ב־TLS עבור חיבורי WebSocket מאובטחים (\u2066wss://\u2069). Fluux לא יכול להגדיר כאן רמה מזערית.",
         "linkSetServer": "קישור הגדיר שרת מותאם אישית: {{host}}",
         "rememberMe": "זכור אותי",
         "storedInKeychain": "(שמור ב-Keychain)",
