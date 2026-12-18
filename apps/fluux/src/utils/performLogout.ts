@@ -1,9 +1,9 @@
-import { clearSearchIndex, connectionStore, getBareJid } from '@fluux/sdk'
+import { prepareSearchLogout, connectionStore, getBareJid } from '@fluux/sdk'
 import { clearSession } from '@/utils/sessionStorage'
 import { deleteCredentials } from '@/utils/keychain'
 import { clearLocalData, clearAutoReconnectCredentials } from '@/utils/clearLocalData'
 import { endPushSession, type PushRegistrar } from '@/hooks/useNativePush'
-import { captureLogoutIntent, markLoggedOut } from '@/utils/reconnectIntent'
+import { captureLogoutIntent, markConnectActive, markLoggedOut } from '@/utils/reconnectIntent'
 import { clearQueuedDeepLinks } from '@/utils/deepLinkRouter'
 import { clearCachedPassphrase } from '@fluux/openpgp-plugin'
 import { platform } from '@/platform'
@@ -45,13 +45,19 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
     const active = connectionStore.getState().jid
     return sameIntent() && (!active || getBareJid(active) === scope)
   }
-  // Disconnect can replace the webview. Save the original account's search erasure before that boundary.
-  const searchErasure = shouldCleanLocalData ? clearSearchIndex(scope).catch(error => {
-    console.warn('[Fluux] Could not request search erasure:', error)
-  }) : undefined
   // Navigation links still waiting for this account must not replay for the next one.
   clearQueuedDeepLinks()
   await endPushSession(push)
+  if (!logoutStillCurrent()) return
+  // Keep the disconnect-triggered reload behind the search write fence and
+  // confirmed erasure. A blocked search database does not hold this handoff.
+  if (shouldCleanLocalData) {
+    try { await prepareSearchLogout(scope) } catch (error) {
+      if (logoutStillCurrent()) markConnectActive()
+      throw error
+    }
+  }
+  if (!logoutStillCurrent()) return
   // Forget any 24h-cached web passphrase: a deliberate logout should not leave
   // the key unlockable without re-entry. Best-effort; never blocks logout. On
   // desktop there is no record, so this is a harmless no-op.
@@ -78,10 +84,11 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
 
   // 3. Clear persisted session immediately so the UI can leave ChatLayout even
   //    if OS keychain or storage cleanup stalls on this platform.
-  if (logoutStillCurrent()) clearSession()
+  if (!logoutStillCurrent()) return
+  clearSession()
 
   if (shouldCleanLocalData) {
-    await clearLocalData({ accountJid: jid, searchErasure, logoutStillCurrent }).catch(() => {})
+    await clearLocalData({ accountJid: jid, searchPurgePrepared: true, logoutStillCurrent }).catch(() => {})
     return
   }
 

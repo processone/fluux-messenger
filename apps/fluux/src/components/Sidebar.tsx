@@ -480,8 +480,12 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
             onOpenProfile={() => navigateToSettings('profile')}
             onLogout={(shouldCleanLocalData) =>
               performLogout({ disconnect, push: client.push, jid, shouldCleanLocalData }).catch(error => {
-                if (!(error instanceof AndroidPushInvalidationError)) throw error
-                useToastStore.getState().addToast('error', t('settings.androidPush.logoutBlocked'), 0)
+                if (error instanceof AndroidPushInvalidationError) {
+                  useToastStore.getState().addToast('error', t('settings.androidPush.logoutBlocked'), 0)
+                  return
+                }
+                console.warn('[Fluux] Logout could not confirm local search erasure:', error)
+                useToastStore.getState().addToast('error', `${t('menu.cleanLocalData')}: ${t('contacts.error')}`)
               })
             }
           />

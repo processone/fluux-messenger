@@ -256,8 +256,10 @@ describe('retiring the version-6 search lists', () => {
   it('replays a recorded conversation erasure in a fresh module while another account is active', async () => {
     const older = await seedVersion6()
     older.close()
-    const unavailable = vi.spyOn(indexedDB, 'open').mockImplementationOnce(() => {
-      throw new DOMException('The initiating connection was lost', 'AbortError')
+    const open = indexedDB.open.bind(indexedDB)
+    const unavailable = vi.spyOn(indexedDB, 'open').mockImplementation((name, version) => {
+      if (name === NAME) throw new DOMException('The initiating connection was lost', 'AbortError')
+      return open(name, version)
     })
     try {
       await expect(removeConversation('chat', original.conversationId)).rejects.toMatchObject({ name: 'AbortError' })

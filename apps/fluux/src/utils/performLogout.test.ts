@@ -1,4 +1,8 @@
 import 'fake-indexeddb/auto'
+import { IDBFactory, IDBObjectStore, IDBTransaction } from 'fake-indexeddb'
+import * as searchIndex from '../../../../packages/fluux-sdk/src/utils/searchIndex'
+import { setStorageScopeJid } from '../../../../packages/fluux-sdk/src/utils/storageScope'
+import type { Message } from '@fluux/sdk'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { hasFastToken, ROOM_READ_MARKERS_STORAGE_KEY } from '@fluux/sdk'
 import roomFixture from '../../../../packages/fluux-sdk/src/core/modules/fixtures/roomReadMarkers.json'
@@ -15,8 +19,10 @@ vi.mock('@/platform/ios/notificationPreviews', () => ({ purgeIOSNotificationPrev
 const mockReset = vi.fn()
 vi.mock('@fluux/sdk', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@fluux/sdk')>()
+  const { prepareSearchLogout } = await import('../../../../packages/fluux-sdk/src/utils/searchIndex')
   return {
     ...actual,
+    prepareSearchLogout,
     connectionStore: { getState: () => ({ reset: mockReset, status: 'online', webPushEnabled: true }), subscribe: vi.fn(() => vi.fn()) },
   }
 })
@@ -26,6 +32,12 @@ vi.mock('@/utils/keychain', () => ({
 
 const JID = 'user@example.com'
 const SERVER = 'example.com'
+
+const reviewMessage: Message = {
+  type: 'chat', id: 'release-review', stanzaId: undefined, originId: undefined,
+  conversationId: 'emma@example.com', from: 'emma@example.com', isOutgoing: false,
+  body: "Perfect, let me know when it's ready for review", timestamp: new Date('2024-01-01T10:00:00Z'),
+}
 
 function seedFastToken(): void {
   const expiry = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
@@ -68,14 +80,19 @@ describe('performLogout', () => {
   })
 
   beforeEach(() => {
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    searchIndex._resetDBForTesting()
+    setStorageScopeJid(JID)
     localStorage.clear()
     sessionStorage.clear()
     mockReset.mockClear()
     previewCleanup.purge.mockReset().mockResolvedValue(undefined)
   })
 
-  afterEach(() => {
+  afterEach(async () => {
     vi.restoreAllMocks()
+    await searchIndex.resumeSearchErasures()
+    await searchIndex.closeSearchIndex()
     vi.unstubAllGlobals()
   })
 
@@ -121,29 +138,82 @@ describe('performLogout', () => {
     }
   })
 
-  it('records search erasure before disconnect and leaves a subsequent sign-in intact', async () => {
+  it('erases late search writes across logout without touching the next login', async () => {
     const other = 'next@example.com'
     saveSession(JID, 'first-fixture', SERVER)
-    let disconnectEntered!: () => void
-    const disconnectStarted = new Promise<void>(resolve => { disconnectEntered = resolve })
-    let release!: () => void
-    const disconnected = new Promise<void>(resolve => { release = resolve })
-    const logout = performLogout({ jid: JID, shouldCleanLocalData: true, disconnect: () => {
-      disconnectEntered()
-      return disconnected
-    } })
-    const stored = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i))
-      .find(key => key?.startsWith('fluux:search-erasure:'))!
-    expect(JSON.parse(localStorage.getItem(stored)!)).toEqual({ scope: JID, erasure: { kind: 'account' } })
-    await disconnectStarted
-    markConnectActive()
-    saveSession(other, 'second-fixture', SERVER)
-    localStorage.setItem('xmpp-last-jid', other)
-    release()
-    await logout
+    let lateWrite: { intent: string; results: string[] } | undefined
+    previewCleanup.purge.mockImplementationOnce(async () => {
+      await searchIndex.indexMessage(reviewMessage)
+      lateWrite = { intent: getReconnectIntent(), results: (await searchIndex.search('review')).map(row => row.messageId) }
+    })
+    const disconnect = vi.fn(async () => {
+      // A server-search result that arrives after the logout fence cannot repopulate the index.
+      await searchIndex.indexMessage({ ...reviewMessage, id: 'late-review' })
+      markConnectActive()
+      saveSession(other, 'second-fixture', SERVER)
+      localStorage.setItem('xmpp-last-jid', other)
+      setStorageScopeJid(other)
+      await searchIndex.indexMessage(reviewMessage)
+    })
+    await performLogout({ jid: JID, shouldCleanLocalData: true, disconnect })
+    expect(lateWrite).toEqual({ intent: 'logged-out', results: [reviewMessage.id] })
+    await searchIndex.resumeSearchErasures()
+    expect((await searchIndex.search('review')).map(row => row.messageId)).toEqual([reviewMessage.id])
+    setStorageScopeJid(JID)
+    expect(await searchIndex.search('review')).toEqual([])
     expect(getSession()?.jid).toBe(other)
     expect(localStorage.getItem('xmpp-last-jid')).toBe(other)
     expect(mockReset).not.toHaveBeenCalled()
+  })
+
+  it('does not disconnect until IndexedDB confirms the erasure intent transaction', async () => {
+    const dispatch = IDBTransaction.prototype.dispatchEvent
+    let release!: () => void
+    const awaitingCommit = new Promise<void>(resolve => { release = resolve })
+    let deliver!: () => void
+    vi.spyOn(IDBTransaction.prototype, 'dispatchEvent').mockImplementation(function (this: IDBTransaction, event) {
+      if (event.type === 'complete' && this.db.name === 'fluux-search-cleanup' && this.mode === 'readwrite' && !deliver) {
+        expect(this.durability).toBe('strict')
+        deliver = () => { dispatch.call(this, event) }
+        release()
+        return true
+      }
+      return dispatch.call(this, event)
+    })
+    const disconnect = vi.fn(async () => {})
+    const logout = performLogout({ jid: JID, shouldCleanLocalData: true, disconnect })
+    await awaitingCommit
+    try { expect(disconnect).not.toHaveBeenCalled() } finally { deliver() }
+    await logout
+    expect(disconnect).toHaveBeenCalledOnce()
+    await searchIndex.resumeSearchErasures()
+  })
+
+  it.each([false, true])('attempts a direct purge if intent persistence fails (purge blocked: %s)', async blocked => {
+    await searchIndex.indexMessage(reviewMessage)
+    const add = IDBObjectStore.prototype.add
+    vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementation(function (this: IDBObjectStore, value, key) {
+      if (this.transaction.db.name === 'fluux-search-cleanup') throw new DOMException('Quota exhausted', 'QuotaExceededError')
+      return add.call(this, value, key)
+    })
+    if (blocked) {
+      const open = indexedDB.open.bind(indexedDB)
+      vi.spyOn(indexedDB, 'open').mockImplementation((name, version) => {
+        if (name === `fluux-search-index:${JID}`) throw new DOMException('Database unavailable', 'AbortError')
+        return open(name, version)
+      })
+    }
+    const disconnect = vi.fn(async () => {})
+    const logout = performLogout({ jid: JID, shouldCleanLocalData: true, disconnect })
+    if (blocked) {
+      await expect(logout).rejects.toThrow('Search erasure could neither be saved nor applied')
+      expect(disconnect).not.toHaveBeenCalled()
+      expect(getReconnectIntent()).toBe('active')
+    } else {
+      await logout
+      expect(disconnect).toHaveBeenCalledOnce()
+      expect(await searchIndex.search('review')).toEqual([])
+    }
   })
 
   it('purges notification secrets before disconnect and bounds stalled native cleanup', async () => {

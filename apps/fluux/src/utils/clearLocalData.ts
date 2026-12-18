@@ -59,7 +59,7 @@ interface ClearLocalDataOptions {
   /** Live client push module, when clearing data before disconnect. */
   push?: PushRegistrar
   /** Logout records search erasure before disconnect can reload the page. */
-  searchErasure?: Promise<void>
+  searchPurgePrepared?: boolean
   logoutStillCurrent?: () => boolean
   /**
    * When true, clears all local account data.
@@ -84,9 +84,6 @@ export async function clearLocalData(options: ClearLocalDataOptions = {}): Promi
     const active = connectionStore.getState().jid ?? getSession()?.jid
     return !active || getBareJid(active) === scopedJid
   }
-  const searchErasure = options.searchErasure ?? clearSearchIndex(scopedJid).catch(error => {
-    console.warn('[Fluux] Could not request search erasure:', error)
-  })
   await endPushSession(options.push)
 
   console.log(`[Fluux] clearLocalData: starting (${allAccounts ? 'all accounts' : (scopedJid ?? 'current account')})`)
@@ -121,6 +118,7 @@ export async function clearLocalData(options: ClearLocalDataOptions = {}): Promi
     if (await clearRoomReadMarkersLocalData(scopedJid, allAccounts) === false) {
       console.warn('[Fluux] Room read-position data removal could not be coordinated')
     }
+    if (!options.searchPurgePrepared) await clearSearchIndex(scopedJid)
     console.log('[Fluux] clearLocalData: stores reset')
 
     // 3. Clear FAST tokens (XEP-0484) from localStorage
@@ -176,7 +174,6 @@ export async function clearLocalData(options: ClearLocalDataOptions = {}): Promi
       clearSession(allAccounts ? { allAccounts: true } : undefined)
     }
   }
-  if (!options.searchErasure) await searchErasure
 }
 
 /**
