@@ -422,12 +422,9 @@ async fn upgrade_to_tls(
         .connect(server_name, tcp_stream)
         .await
         .map_err(|e| {
-            let missing_issuer = plan.refused();
-            let class = if cfg!(target_os = "ios") && missing_issuer {
-                "certificate-untrusted"
-            } else {
-                minimum::handshake_error_class(&e, minimum)
-            };
+            let class = plan
+                .refused()
+                .unwrap_or_else(|| minimum::handshake_error_class(&e, minimum));
             error!(host, error = %e, error_class = class, "TLS handshake failed");
             // Embed a stable `tls-error: <class>` marker so the connection
             // handler can recover the class for the WebSocket close reason.
@@ -1066,7 +1063,10 @@ where
             }
             Ok(Err(e)) => {
                 // A rejected pin is an identity decision, not a discovery failure.
-                if transport_error_class_from_error(&e).as_deref() == Some("certificate-changed") {
+                if matches!(
+                    transport_error_class_from_error(&e).as_deref(),
+                    Some("certificate-changed" | "certificate-retry-leaf")
+                ) {
                     return Err(e);
                 }
                 if attempt < endpoint_count {

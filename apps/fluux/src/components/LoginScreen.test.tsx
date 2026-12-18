@@ -186,7 +186,7 @@ describe('LoginScreen', () => {
     })
 
     // FLM-1853: desktop renewal approval must not become an ordinary login or discover WSS.
-    it('sends one native desktop approval with Trust and retry', async () => {
+    it.each([false, true])('sends one desktop retry (plain Connect supersedes it: %s)', async (plainConnect) => {
         setTestPlatform('desktop', 'macos')
         mockUseConnection.mockReturnValue({ status: 'error', error: 'tls-error: certificate-untrusted', connect: mockConnect })
         const fingerprint = '17596809a6250e4953dd25deaea73b75714fc09c7fa1e17b3602c61030f2eeb9'
@@ -197,15 +197,29 @@ describe('LoginScreen', () => {
         })
         reviewNative.trustCertificate.mockResolvedValue(undefined)
         reviewNative.withdrawCertificateReview.mockResolvedValue(undefined)
-        render(<LoginScreen claimConnection={async () => true} />)
+        let release!: () => void
+        const held = new Promise<void>(resolve => { release = resolve })
+        const claimConnection = vi.fn(async () => { await held; return true })
+        render(<LoginScreen claimConnection={claimConnection} />)
         fireEvent.change(screen.getByLabelText('login.jidLabel'), { target: { value: 'alex@xmpp.fixture.test' } })
         fireEvent.change(screen.getByLabelText('login.passwordLabel'), { target: { value: 'fixture-password' } })
         fireEvent.click(await screen.findByText('login.certificate.review'))
         const approve = screen.getByText('login.certificate.trust')
         fireEvent.click(approve)
         fireEvent.click(approve)
+        await waitFor(() => expect(claimConnection).toHaveBeenCalledTimes(1))
+        if (plainConnect) {
+            fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
+            await waitFor(() => expect(claimConnection).toHaveBeenCalledTimes(2))
+        }
+        await act(async () => { release(); await held })
         await waitFor(() => expect(mockConnect).toHaveBeenCalledTimes(1))
-        expect(mockConnect).toHaveBeenCalledWith(expect.objectContaining({ certificateApproval: 'fixture-review' }))
+        if (plainConnect) {
+            expect(mockConnect.mock.calls[0][0]).not.toHaveProperty('certificateApproval')
+            expect(reviewNative.withdrawCertificateReview).toHaveBeenCalledWith('alex@xmpp.fixture.test', 'fixture-review')
+        } else {
+            expect(mockConnect).toHaveBeenCalledWith(expect.objectContaining({ certificateApproval: 'fixture-review' }))
+        }
         expect(reviewNative.trustCertificate).toHaveBeenCalledExactlyOnceWith('alex@xmpp.fixture.test', 'fixture-review', fingerprint)
     })
 

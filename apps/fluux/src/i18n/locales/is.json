@@ -81,6 +81,7 @@
             "timeoutBody": "Þjónninn svaraði ekki í tíma. Athugaðu netið og þjónsföng, og reyndu aftur.",
             "refusedBody": "Þjónninn hafnaði tengingunni. Athugaðu þjónsföng og gátt, og reyndu aftur.",
             "cert": {
+                "retryLeaf": "Þjónninn lagði ekki fram vottorðið sem þú skoðaðir rétt í þessu. Tengstu aftur til að athuga núverandi vottorð.",
                 "expired": "Vistunarskírteini þjónsins er útrunnið. Hafðu samband við kerfisstjóra þjónsins. Ef heimilisfangið er rangt, breyttu þjónsreitnum hér að neðan.",
                 "nameMismatch": "Vistunarskírteini þjónsins var gefið út fyrir annað hýsilnafn. Athugaðu þjónsföng hér að neðan eða hafðu samband við kerfisstjóra þjónsins.",
                 "untrusted": "Vistunarskírteini þjónsins er sjálfundirritað eða gefið út af óþekktum aðila, þar af leiðandi er ekki hægt að treysta því. Athugaðu þjónsföng eða hafðu samband við kerfisstjóra þjónsins.",

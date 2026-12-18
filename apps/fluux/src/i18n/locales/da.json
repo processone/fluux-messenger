@@ -81,6 +81,7 @@
             "timeoutBody": "Serveren svarede ikke i tide. Kontroller netværket og serveradressen, og prøv igen.",
             "refusedBody": "Serveren afviste forbindelsen. Kontroller serveradressen og -porten, og prøv igen.",
             "cert": {
+                "retryLeaf": "Serveren viste ikke det certifikat, du lige har gennemgået. Opret forbindelse igen for at kontrollere det aktuelle certifikat.",
                 "expired": "Serverens certifikat er udløbet. Kontakt serveradministratoren. Hvis adressen er forkert, skal du redigere serverfeltet nedenfor.",
                 "nameMismatch": "Serverens certifikat er udstedt til et andet værtsnavn. Kontroller serveradressen nedenfor, eller kontakt serveradministratoren.",
                 "untrusted": "Serverens certifikat er selvsigneret eller udstedt af en ukendt myndighed, så det kan ikke stoles på. Kontroller serveradressen, eller kontakt serveradministratoren.",

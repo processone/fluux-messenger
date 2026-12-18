@@ -381,7 +381,8 @@ async fn renewed_legacy_leaf_needs_review_and_the_retry_proves_that_exact_leaf()
     trusted::approve(ME, WINDOW, &review.challenge, fx::SELF_SPKI).unwrap();
     *current.lock().unwrap() = acceptor(&[fx::SELF.cert], &fx::SELF, DEFAULT_VERSIONS);
     let url = retry(target(port, false), ME, Minimum::None, &review.challenge).await;
-    refused_with(attempt(&url, "different-leaf-on-retry").await, "certificate-changed");
+    refused_with(attempt(&url, "different-leaf-on-retry").await, "certificate-retry-leaf");
+    assert!(trusted::refusal_for(ME, WINDOW).is_none());
     assert!(received.lock().unwrap().is_empty());
     assert!(trusted::claim_approval(ME, WINDOW, &review.challenge).is_err());
     assert_eq!(trusted::get(ME).unwrap().unwrap().fingerprint, pinned::Pin::Leaf(fx::SELF_LEAF.into()));

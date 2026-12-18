@@ -81,6 +81,7 @@
             "timeoutBody": "Serveris laiku neatsiliepė. Patikrinkite tinklą ir serverio adresą, tada bandykite dar kartą.",
             "refusedBody": "Serveris atmetė jungtį. Patikrinkite serverio adresą ir prievadą, tada bandykite dar kartą.",
             "cert": {
+                "retryLeaf": "Serveris nepateikė ką tik patikrinto sertifikato. Prisijunkite dar kartą ir patikrinkite dabartinį sertifikatą.",
                 "expired": "Serverio sertifikatas baigė galioti. Susisiekite su serverio administratoriumi. Jei adresas neteisingas, redaguokite serverio lauką žemiau.",
                 "nameMismatch": "Serverio sertifikatas išduotas kitam pagrindinio kompiuterio vardui. Patikrinkite serverio adresą žemiau arba susisiekite su serverio administratoriumi.",
                 "untrusted": "Serverio sertifikatas yra pasirašytas paties arba išduotas nežinomos institucijos, todėl jo negalima pasitikėti. Patikrinkite serverio adresą arba susisiekite su serverio administratoriumi.",

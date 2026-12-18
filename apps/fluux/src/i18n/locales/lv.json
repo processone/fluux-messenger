@@ -81,6 +81,7 @@
             "timeoutBody": "Serveris laikus neatbildēja. Pārbaudiet tīklu un servera adresi, pēc tam mēģiniet vēlreiz.",
             "refusedBody": "Serveris noraidīja savienojumu. Pārbaudiet servera adresi un portu, pēc tam mēģiniet vēlreiz.",
             "cert": {
+                "retryLeaf": "Serveris neuzrādīja tikko pārbaudīto sertifikātu. Izveidojiet savienojumu vēlreiz, lai pārbaudītu pašreizējo sertifikātu.",
                 "expired": "Servera sertifikāts ir beidzies. Sazinieties ar servera administratoru. Ja adrese ir nepareiza, rediģējiet servera lauku zemāk.",
                 "nameMismatch": "Servera sertifikāts ir izsniegts citam resursdatora nosaukumam. Pārbaudiet servera adresi zemāk vai sazinieties ar servera administratoru.",
                 "untrusted": "Servera sertifikāts ir pašparakstīts vai izsniegts no nezināmas iestādes, tāpēc tam nevar uzticēties. Pārbaudiet servera adresi vai sazinieties ar servera administratoru.",
@@ -2196,8 +2197,8 @@
         "minimumTitle": "Par minimālajiem līmeņiem",
         "rule": "Ja iestatāt minimumu, Fluux bloķē pierakstīšanos, ja savienojums to nesasniedz.",
         "scope": "Šie līmeņi apraksta TLS starp Fluux un jūsu serveri, nevis ziņojumu pilnīgu šifrēšanu vai savienojumus starp serveriem.",
-        "requirements": "1. Šim kontam uzticama atslēga var apliecināt servera identitāti.",
-        "requirementsMobile": "1. Šim kontam uzticama atslēga var apliecināt servera identitāti. Savienojumam tik un tā jāatbilst līmeņa šifrēšanas prasībām.",
+        "requirements": "1.–3. līmenim nepieciešama pārbaudīta servera identitāte, apstiprināts šifru komplekts un apstiprināta atslēgu apmaiņas metode. Šim kontam uzticama atslēga var apliecināt servera identitāti.",
+        "requirementsMobile": "1.–3. līmenim nepieciešama pārbaudīta servera identitāte, apstiprināts šifru komplekts un apstiprināta atslēgu apmaiņas metode. Šim kontam uzticama atslēga var apliecināt servera identitāti. Savienojumam tik un tā jāatbilst līmeņa šifrēšanas prasībām.",
         "level": "{{level}}. līmenis",
         "level1": "TLS 1.2 ar klasisku atslēgu apmaiņu.",
         "level2": "TLS 1.3 ar klasisku atslēgu apmaiņu.",

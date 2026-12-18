@@ -81,6 +81,7 @@
             "timeoutBody": "Serwer nie odpowiedział na czas. Sprawdź sieć i adres serwera, a następnie spróbuj ponownie.",
             "refusedBody": "Serwer odrzucił połączenie. Sprawdź adres i port serwera, a następnie spróbuj ponownie.",
             "cert": {
+                "retryLeaf": "Serwer nie przedstawił właśnie sprawdzonego certyfikatu. Połącz się ponownie, aby sprawdzić bieżący certyfikat.",
                 "expired": "Certyfikat serwera wygasł. Skontaktuj się z administratorem serwera. Jeśli adres jest nieprawidłowy, edytuj pole serwera poniżej.",
                 "nameMismatch": "Certyfikat serwera został wystawiony dla innej nazwy hosta. Sprawdź adres serwera poniżej lub skontaktuj się z administratorem serwera.",
                 "untrusted": "Certyfikat serwera jest samopodpisany lub wystawiony przez nieznany urząd certyfikacji, dlatego nie można mu zaufać. Sprawdź adres serwera lub skontaktuj się z administratorem serwera.",

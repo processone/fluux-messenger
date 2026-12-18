@@ -81,6 +81,7 @@
             "timeoutBody": "Serveren svarte ikke i tide. Sjekk nettverket og serveradressen, og prøv igjen.",
             "refusedBody": "Serveren nektet tilkoblingen. Sjekk serveradressen og -porten, og prøv igjen.",
             "cert": {
+                "retryLeaf": "Serveren viste ikke sertifikatet du nettopp kontrollerte. Koble til på nytt for å kontrollere gjeldende sertifikat.",
                 "expired": "Serverens sertifikat er utløpt. Kontakt serveradministratoren. Hvis adressen er feil, rediger serverfeltet nedenfor.",
                 "nameMismatch": "Serverens sertifikat ble utstedt for et annet vertsnavn. Sjekk serveradressen nedenfor eller kontakt serveradministratoren.",
                 "untrusted": "Serverens sertifikat er selvsignert eller utstedt av en ukjent myndighet, så det kan ikke stoles på. Sjekk serveradressen eller kontakt serveradministratoren.",

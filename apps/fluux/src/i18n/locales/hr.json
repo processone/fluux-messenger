@@ -81,6 +81,7 @@
             "timeoutBody": "Poslužitelj nije odgovorio na vrijeme. Provjerite mrežu i adresu poslužitelja, zatim pokušajte ponovo.",
             "refusedBody": "Poslužitelj je odbio vezu. Provjerite adresu i port poslužitelja, zatim pokušajte ponovo.",
             "cert": {
+                "retryLeaf": "Poslužitelj nije prikazao certifikat koji ste upravo pregledali. Ponovno se povežite kako biste provjerili trenutačni certifikat.",
                 "expired": "Certifikat poslužitelja je istekao. Kontaktirajte administratora poslužitelja. Ako je adresa pogrešna, uredite polje poslužitelja ispod.",
                 "nameMismatch": "Certifikat poslužitelja izdan je za drugi naziv hosta. Provjerite adresu poslužitelja ispod ili kontaktirajte administratora poslužitelja.",
                 "untrusted": "Certifikat poslužitelja je samopotpisan ili izdan od nepoznatog tijela, pa mu se ne može vjerovati. Provjerite adresu poslužitelja ili kontaktirajte administratora poslužitelja.",

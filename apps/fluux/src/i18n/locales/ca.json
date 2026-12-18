@@ -81,6 +81,7 @@
             "timeoutBody": "El servidor no ha respost a temps. Comproveu la xarxa i l'adreça del servidor, i torneu-ho a intentar.",
             "refusedBody": "El servidor ha rebutjat la connexió. Comproveu l'adreça i el port del servidor, i torneu-ho a intentar.",
             "cert": {
+                "retryLeaf": "El servidor no ha presentat el certificat que acabeu de revisar. Torneu a connectar-vos per comprovar el certificat actual.",
                 "expired": "El certificat del servidor ha caducat. Contacteu amb l'administrador del servidor. Si l'adreça és incorrecta, editeu el camp del servidor a continuació.",
                 "nameMismatch": "El certificat del servidor s'ha emès per a un nom d'amfitrió diferent. Comproveu l'adreça del servidor a continuació o contacteu amb l'administrador.",
                 "untrusted": "El certificat del servidor és autofirmat o emès per una autoritat desconeguda, de manera que no es pot confiar. Comproveu l'adreça del servidor o contacteu amb l'administrador.",

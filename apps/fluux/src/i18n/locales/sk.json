@@ -81,6 +81,7 @@
             "timeoutBody": "Server včas neodpovedal. Skontrolujte sieť a adresu servera, a skúste to znova.",
             "refusedBody": "Server odmietol pripojenie. Skontrolujte adresu a port servera, a skúste to znova.",
             "cert": {
+                "retryLeaf": "Server nepredložil certifikát, ktorý ste práve skontrolovali. Pripojte sa znova a skontrolujte aktuálny certifikát.",
                 "expired": "Platnosť certifikátu servera vypršala. Kontaktujte správcu servera. Ak je adresa nesprávna, upravte pole servera nižšie.",
                 "nameMismatch": "Certifikát servera bol vydaný pre iné meno hostiteľa. Skontrolujte adresu servera nižšie alebo kontaktujte správcu servera.",
                 "untrusted": "Certifikát servera je podpísaný sám sebou alebo vydaný neznámou autoritou, preto mu nemožno dôverovať. Skontrolujte adresu servera alebo kontaktujte správcu servera.",

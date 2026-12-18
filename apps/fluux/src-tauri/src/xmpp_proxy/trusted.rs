@@ -316,7 +316,7 @@ pub(crate) struct Refusal {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Approval {
-    challenge: String,
+    pub(super) challenge: String,
     claimed: bool,
     window: String,
     domain: String,

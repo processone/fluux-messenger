@@ -81,6 +81,7 @@
             "timeoutBody": "Níor fhreagair an freastalaí in am. Seiceáil do líonra agus seoladh an fhreastalaí, ansin bain triail as arís.",
             "refusedBody": "Dhiúltaigh an freastalaí don cheangal. Seiceáil seoladh agus calafort an fhreastalaí, ansin bain triail as arís.",
             "cert": {
+                "retryLeaf": "Níor chuir an freastalaí an teastas a sheiceáil tú díreach anois i láthair. Ceangail arís chun an teastas reatha a sheiceáil.",
                 "expired": "Tá deimhniú an fhreastalaí imithe in éag. Déan teagmháil le riarachán an fhreastalaí. Má tá an seoladh mícheart, cuir an réimse freastalaí in eagar thíos.",
                 "nameMismatch": "Eisíodh deimhniú an fhreastalaí d'ainm óstaigh difriúil. Seiceáil seoladh an fhreastalaí thíos nó déan teagmháil le riarachán an fhreastalaí.",
                 "untrusted": "Tá deimhniú an fhreastalaí féin-shínithe nó eisíodh é ag údarás anaithnid, mar sin ní féidir muinín a chur ann. Seiceáil seoladh an fhreastalaí nó déan teagmháil le riarachán an fhreastalaí.",

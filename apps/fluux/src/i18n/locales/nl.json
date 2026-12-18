@@ -81,6 +81,7 @@
             "timeoutBody": "De server heeft niet op tijd gereageerd. Controleer uw netwerk en het serveradres, en probeer het opnieuw.",
             "refusedBody": "De server heeft de verbinding geweigerd. Controleer het serveradres en de poort, en probeer het opnieuw.",
             "cert": {
+                "retryLeaf": "De server heeft het certificaat dat je zojuist hebt gecontroleerd niet aangeboden. Maak opnieuw verbinding om het huidige certificaat te controleren.",
                 "expired": "Het certificaat van de server is verlopen. Neem contact op met de serverbeheerder. Als het adres onjuist is, bewerk dan het serverveld hieronder.",
                 "nameMismatch": "Het certificaat van de server is uitgegeven voor een andere hostnaam. Controleer het serveradres hieronder of neem contact op met de serverbeheerder.",
                 "untrusted": "Het certificaat van de server is zelfondertekend of uitgegeven door een onbekende autoriteit, zodat het niet vertrouwd kan worden. Controleer het serveradres of neem contact op met de serverbeheerder.",

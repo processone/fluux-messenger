@@ -276,7 +276,10 @@ nm -u "PATH_TO_APP/Fluux" | grep -E '_(f?stat(at)?|lstat|statv?fs|getattrlist|ma
 
 The iOS host uses the responsive React interface and connects over WebSocket
 (`wss://` with a valid certificate) or through the native TCP/TLS proxy, which
-uses Apple's system trust for unpinned accounts. The [certificate you trust](TLS_TRUST_POLICY.md#certificates-you-trust) for a pinned account is verified by exact leaf in both the app and notification helper. The helper uses bundled roots for accounts without a pin.
+uses Apple's system trust for unpinned accounts. The app and notification helper
+verify [server key pins](TLS_TRUST_POLICY.md#certificates-you-trust) against the
+leaf certificate's DER SPKI. Legacy pins still require the exact leaf. The
+helper uses bundled roots for accounts without a pin.
 
 What runs natively:
 

@@ -81,6 +81,7 @@
             "timeoutBody": "Der Server hat nicht rechtzeitig geantwortet. Prüfe dein Netzwerk und die Serveradresse, und versuche es erneut.",
             "refusedBody": "Der Server hat die Verbindung abgelehnt. Prüfe die Serveradresse und den Port, und versuche es erneut.",
             "cert": {
+                "retryLeaf": "Der Server hat nicht das soeben geprüfte Zertifikat vorgelegt. Stellen Sie erneut eine Verbindung her, um das aktuelle Zertifikat zu prüfen.",
                 "expired": "Das Zertifikat des Servers ist abgelaufen. Wende dich an den Serveradministrator. Wenn die Adresse falsch ist, bearbeite das Serverfeld unten.",
                 "nameMismatch": "Das Zertifikat des Servers wurde für einen anderen Hostnamen ausgestellt. Prüfe die Serveradresse unten oder wende dich an den Serveradministrator.",
                 "untrusted": "Das Sicherheitszertifikat des Servers ist selbstsigniert oder stammt von einer unbekannten Zertifizierungsstelle, daher kann ihm nicht vertraut werden. Überprüfe die Serveradresse, oder wende dich an den Serveradministrator.",

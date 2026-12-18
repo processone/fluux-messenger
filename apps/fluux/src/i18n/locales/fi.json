@@ -81,6 +81,7 @@
             "timeoutBody": "Palvelin ei vastannut ajoissa. Tarkista verkko ja palvelimen osoite, sitten yritä uudelleen.",
             "refusedBody": "Palvelin hylkäsi yhteyden. Tarkista palvelimen osoite ja portti, sitten yritä uudelleen.",
             "cert": {
+                "retryLeaf": "Palvelin ei esittänyt juuri tarkistamaasi varmennetta. Muodosta yhteys uudelleen ja tarkista nykyinen varmenne.",
                 "expired": "Palvelimen sertifikaatti on vanhentunut. Ota yhteyttä palvelimen ylläpitäjään. Jos osoite on väärä, muokkaa alla olevaa palvelinkenttää.",
                 "nameMismatch": "Palvelimen sertifikaatti on myönnetty eri isäntänimelle. Tarkista alla oleva palvelimen osoite tai ota yhteyttä palvelimen ylläpitäjään.",
                 "untrusted": "Palvelimen sertifikaatti on itse allekirjoitettu tai tuntemattoman viranomaisen myöntämä, joten siihen ei voi luottaa. Tarkista palvelimen osoite tai ota yhteyttä palvelimen ylläpitäjään.",

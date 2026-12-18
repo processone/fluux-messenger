@@ -81,6 +81,7 @@
             "timeoutBody": "Servern svarade inte i tid. Kontrollera nätverket och serveradressen, och försök igen.",
             "refusedBody": "Servern nekade anslutningen. Kontrollera serveradressen och -porten, och försök igen.",
             "cert": {
+                "retryLeaf": "Servern visade inte certifikatet du just granskade. Anslut igen för att kontrollera det aktuella certifikatet.",
                 "expired": "Serverns certifikat har löpt ut. Kontakta serveradministratören. Om adressen är fel, redigera serverfältet nedan.",
                 "nameMismatch": "Serverns certifikat har utfärdats för ett annat värdnamn. Kontrollera serveradressen nedan eller kontakta serveradministratören.",
                 "untrusted": "Serverns certifikat är självsignerat eller utfärdat av en okänd instans, så det kan inte betraktas som tillförlitligt. Kontrollera serveradressen eller kontakta serveradministratören.",

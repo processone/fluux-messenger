@@ -178,20 +178,26 @@ mod native {
             })
         }
 
-        /// Records the refusal and reports whether the verifier diagnosed a missing issuer.
-        pub(in crate::xmpp_proxy) fn refused(&self) -> bool {
-            let Some(account) = self.trust.account.as_deref() else {
-                return false;
-            };
-            let presented: Option<Presented> = self.presented.lock().unwrap().take();
-            let Some(presented) = presented else {
-                return false;
-            };
+        /// Records a reviewable refusal and returns any transport classification override.
+        pub(in crate::xmpp_proxy) fn refused(&self) -> Option<&'static str> {
+            let account = self.trust.account.as_deref()?;
+            let presented: Presented = self.presented.lock().unwrap().take()?;
             let saved = match &self.kind {
                 Kind::Normal => None,
                 Kind::Pinned(saved) => Some(saved.clone()),
-                Kind::Enrolling(approval) => approval.saved.clone(),
-                Kind::Disabled => return false,
+                Kind::Enrolling(approval) => {
+                    let saved = approval.saved.as_ref();
+                    if saved.is_some_and(|record| match &record.fingerprint {
+                        Pin::Leaf(digest) => *digest == presented.leaf_fingerprint,
+                        Pin::Spki(digest) => *digest == presented.fingerprint,
+                    }) {
+                        // The saved pin still matches, but the reviewed leaf did not return.
+                        trusted::withdraw(account, &approval.challenge);
+                        return Some("certificate-retry-leaf");
+                    }
+                    saved.cloned()
+                }
+                Kind::Disabled => return None,
             };
             let kind = match saved.as_ref().map(|record| &record.fingerprint) {
                 Some(Pin::Spki(_)) => ReviewKind::KeyChanged,
@@ -218,7 +224,7 @@ mod native {
                     reviewable: validity.is_some(),
                 },
             );
-            missing_issuer
+            (cfg!(target_os = "ios") && missing_issuer).then_some("certificate-untrusted")
         }
 
         /// Enrollment and legacy promotion may write only after a fresh handshake meets the floor.

@@ -81,6 +81,7 @@
             "timeoutBody": "Serverul nu a răspuns la timp. Verificați rețeaua și adresa serverului, apoi încercați din nou.",
             "refusedBody": "Serverul a refuzat conexiunea. Verificați adresa și portul serverului, apoi încercați din nou.",
             "cert": {
+                "retryLeaf": "Serverul nu a prezentat certificatul pe care tocmai l-ați verificat. Conectați-vă din nou pentru a verifica certificatul actual.",
                 "expired": "Certificatul serverului a expirat. Contactați administratorul serverului. Dacă adresa este greșită, editați câmpul serverului de mai jos.",
                 "nameMismatch": "Certificatul serverului a fost emis pentru un alt nume de gazdă. Verificați adresa serverului de mai jos sau contactați administratorul serverului.",
                 "untrusted": "Certificatul serverului este auto-semnat sau emis de o autoritate necunoscută, deci nu poate fi de încredere. Verificați adresa serverului sau contactați administratorul serverului.",

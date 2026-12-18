@@ -531,9 +531,9 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
         {/* Login Form */}
         <form ref={loginFormRef} onSubmit={e => {
           e.preventDefault()
-          if (platform().shell !== 'mobile') { void submitLogin(); return }
+          if (!nativeLogin) { void submitLogin(); return }
           setReviewAttempt(value => value + 1)
-          const revision = formRevision.current
+          const revision = ++formRevision.current
           void withdrawInFlight().then(() => submitLogin(undefined, revision)).catch(() => undefined)
         }} name="login" className="bg-fluux-sidebar rounded-xl p-7 space-y-4 border border-[color:var(--fluux-surface-divider)] shadow-[var(--fluux-shadow-overlay)]">
           {/* JID Field */}

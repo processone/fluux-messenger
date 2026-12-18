@@ -86,6 +86,7 @@
                 "nameMismatch": "The server's certificate was issued for a different host name. Check the server address below, or contact the server administrator.",
                 "untrusted": "The server's certificate is self-signed or issued by an unknown authority, so it can't be trusted. Check the server address, or contact the server administrator.",
                 "generic": "The server's security certificate could not be verified. Check the server address below, or contact the server administrator.",
+                "retryLeaf": "The server did not present the certificate you just reviewed. Select Connect to check what the server presents now.",
                 "changed": "The server's security certificate could not be verified. Check the server address below, or contact the server administrator."
             }
         }
