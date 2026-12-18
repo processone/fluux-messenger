@@ -978,8 +978,15 @@ Further improvements must work with standard payloads or wait for Apple's notifi
 filtering entitlement; an exact server-pairing change is not planned.
 
 Preview workers hold `fast-token.lock` from credential loading through the network lookup
-and recording its FAST successor/refusal. The app never waits on that network lock:
-`preview-state.lock` protects only short capability and credential transactions, including
+and recording its FAST successor/refusal. When it signs in with FAST, the extension
+verifies the SASL2 responder proof against the token it offered before querying the
+archive or returning that reply’s successor for storage. A missing or invalid proof
+stops the lookup, keeps the stored token unchanged and does not send a password.
+A temporary authentication failure also leaves the token available for the next
+lookup. Without archive data, the existing notification fallback applies.
+
+The app never waits on the network lock: `preview-state.lock` protects only short
+capability and credential transactions, including
 app publication/revocation, worker credential loading and the final capability-check/write.
 Revocation and sign-out can therefore clear the capability and credentials while a lookup
 is active; its late result cannot restore them. A queued worker loads the latest credential

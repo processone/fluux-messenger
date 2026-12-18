@@ -36,6 +36,16 @@ impl std::fmt::Display for Refused {
 }
 impl std::error::Error for Refused {}
 
+/// The FAST reply did not establish a session or authorize a password retry.
+#[derive(Debug)]
+pub(super) struct FastReplyRejected;
+impl std::fmt::Display for FastReplyRejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FAST reply rejected")
+    }
+}
+impl std::error::Error for FastReplyRejected {}
+
 /// This endpoint offers no SASL2 FAST sign-in; another endpoint of the same server may.
 #[derive(Debug)]
 pub struct FastUnavailable;
@@ -84,35 +94,98 @@ fn authenticate_element(r: &Request, mechanism: &str, response: &str, extra: &st
     )
 }
 
-/// Reads the server's verdict; `Ok(None)` is a refusal that leaves the stream open for another try.
-fn verdict(x: &mut Xmpp, r: &Request) -> Result<Option<Option<FastToken>>> {
-    let reply = stanza(&x.next()?)?;
-    ensure!(reply.ns == SASL2, "SASL2 reply");
-    match reply.name.as_str() {
-        "failure" => Ok(None),
-        "success" => {
-            let jid = reply
-                .child("authorization-identifier", SASL2)
-                .context("authorization identifier")?;
-            let (bare, resource) = jid.text.split_once('/').context("bound resource")?;
-            ensure!(
-                same_bare_jid(bare, &r.account) && !resource.is_empty(),
-                "bound account"
-            );
-            let token = reply.child("token", FAST).map(|t| FastToken {
-                token: t.attr("token").to_owned(),
-                expiry: t.attr("expiry").to_owned(),
-            });
-            if let Some(t) = &token {
-                ensure!(
-                    !t.token.is_empty() && t.token.len() <= TOKEN_LIMIT,
-                    "issued token"
-                );
-            }
-            Ok(Some(token))
-        }
-        _ => bail!("SASL2 step"),
+fn verify_responder(reply: &Node, token: &str) -> Result<()> {
+    let mut proofs = reply
+        .children
+        .iter()
+        .filter(|child| child.name == "additional-data" && child.ns == SASL2);
+    let proof = proofs.next().context(FastReplyRejected)?;
+    ensure!(
+        proofs.next().is_none() && proof.children.is_empty(),
+        FastReplyRejected
+    );
+    // Strip only XML whitespace, without allocating from the untrusted proof length.
+    let mut encoded = [0; 44]; // Base64 of a 32-byte HMAC-SHA-256 tag.
+    let mut bytes = proof
+        .text
+        .bytes()
+        .filter(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'));
+    for slot in &mut encoded {
+        *slot = bytes.next().context(FastReplyRejected)?;
     }
+    ensure!(bytes.next().is_none(), FastReplyRejected);
+    let proof = B64.decode(encoded).context(FastReplyRejected)?;
+    // XEP-0484 uses the token sent in this exchange, not the successor carried in the reply.
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, token.as_bytes());
+    ring::hmac::verify(&key, b"Responder", &proof).map_err(|_| FastReplyRejected.into())
+}
+
+/// Reads the server's verdict; `Ok(None)` is a refusal that leaves the stream open for another try.
+fn verdict(
+    x: &mut Xmpp,
+    r: &Request,
+    fast_token: Option<&str>,
+) -> Result<Option<Option<FastToken>>> {
+    let frame = x.next().map_err(|error| {
+        // Bad XML and receive limits are terminal for FAST; a transport drop still permits a retry.
+        if fast_token.is_some() && (error.is::<StreamFraming>() || error.is::<StreamLimit>()) {
+            error.context(FastReplyRejected)
+        } else {
+            error
+        }
+    })?;
+    let reply = stanza(&frame).and_then(|reply| {
+        ensure!(
+            reply.ns == SASL2 && matches!(reply.name.as_str(), "success" | "failure"),
+            "SASL2 verdict"
+        );
+        Ok(reply)
+    });
+    let reply = if fast_token.is_some() {
+        reply.context(FastReplyRejected)?
+    } else {
+        reply?
+    };
+    if reply.name == "failure" {
+        if fast_token.is_some() {
+            // Only a token decline permits password fallback. A temporary failure is not
+            // a refusal of the credential and must not clear the remembered token.
+            let mut conditions = reply
+                .children
+                .iter()
+                .filter(|c| c.ns == SASL && c.name != "text");
+            ensure!(
+                conditions.next().is_some_and(|c| matches!(
+                    c.name.as_str(),
+                    "not-authorized" | "credentials-expired"
+                )) && conditions.next().is_none(),
+                FastReplyRejected
+            );
+        }
+        return Ok(None);
+    }
+    if let Some(token) = fast_token {
+        verify_responder(&reply, token)?;
+    }
+    let jid = reply
+        .child("authorization-identifier", SASL2)
+        .context("authorization identifier")?;
+    let (bare, resource) = jid.text.split_once('/').context("bound resource")?;
+    ensure!(
+        same_bare_jid(bare, &r.account) && !resource.is_empty(),
+        "bound account"
+    );
+    let token = reply.child("token", FAST).map(|t| FastToken {
+        token: t.attr("token").to_owned(),
+        expiry: t.attr("expiry").to_owned(),
+    });
+    if let Some(t) = &token {
+        ensure!(
+            !t.token.is_empty() && t.token.len() <= TOKEN_LIMIT,
+            "issued token"
+        );
+    }
+    Ok(Some(token))
 }
 
 fn sasl2(
@@ -141,7 +214,7 @@ fn sasl2(
                 &extra,
             ),
         )?;
-        if let Some(token) = verdict(x, r)? {
+        if let Some(token) = verdict(x, r, Some(&r.fast_token))? {
             if purpose == Purpose::Session {
                 *issued = token;
             }
@@ -165,7 +238,7 @@ fn sasl2(
             if fast { &request } else { "" },
         ),
     )?;
-    *issued = verdict(x, r)?.ok_or(Refused)?;
+    *issued = verdict(x, r, None)?.ok_or(Refused)?;
     Ok(())
 }
 
@@ -288,11 +361,25 @@ mod tests {
         .unwrap()
     }
 
-    fn success(token: Option<&str>) -> String {
+    fn success_with_data(token: Option<&str>, data: &str) -> String {
         let token = token
-            .map(|t| format!("<token xmlns='{FAST}' token='{t}' expiry='2026-11-20T00:00:00Z'/>"))
+            .map(|t| format!("<token xmlns='{FAST}' token='{t}' expiry='2099-01-01T00:00:00Z'/>"))
             .unwrap_or_default();
-        format!("<success xmlns='{SASL2}'><authorization-identifier>bob@nse.invalid/fluux-notifications.1</authorization-identifier>{token}<bound xmlns='{BIND2}'/></success>")
+        format!("<success xmlns='{SASL2}'>{data}<authorization-identifier>bob@nse.invalid/fluux-notifications.1</authorization-identifier>{token}<bound xmlns='{BIND2}'/></success>")
+    }
+
+    fn success(token: Option<&str>) -> String {
+        success_with_data(token, "")
+    }
+
+    // Independent OpenSSL HMAC-SHA-256 of "Responder" keyed with the fixture's stored token.
+    const RESPONDER: &str = "OpOK1olLgfb82Zj9lyJBmQ9s7POA1XuZN5QwUjAIztM=";
+
+    fn fast_success(token: Option<&str>) -> String {
+        success_with_data(
+            token,
+            &format!("<s:additional-data xmlns:s='{SASL2}'>{RESPONDER}</s:additional-data>"),
+        )
     }
 
     fn failure() -> String {
@@ -349,6 +436,7 @@ mod tests {
             transport: Transport::Plain(TcpStream::connect(addr).unwrap()),
             end: Instant::now() + Duration::from_secs(2),
             pending: Vec::new(),
+            peer_stream: None,
             received: 0,
             wire: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         };
@@ -359,9 +447,13 @@ mod tests {
     }
 
     #[test]
-    fn a_stored_token_signs_in_without_the_password() {
+    fn a_stored_token_signs_in_with_xml_whitespace_in_the_responder_proof() {
+        let folded = format!(" \n{}\t\r\n{} ", &RESPONDER[..20], &RESPONDER[20..]);
         let (result, issued, sent) = exchange(
-            vec![("</authenticate>", success(None))],
+            vec![(
+                "</authenticate>",
+                fast_success(None).replace(RESPONDER, &folded),
+            )],
             request("stored-token", "synthetic"),
             features(true),
         );
@@ -369,7 +461,10 @@ mod tests {
         assert_eq!(issued, None);
         assert_eq!(sent.len(), 1);
         assert!(sent[0].contains(&format!("mechanism='{FAST_MECHANISM}'")));
-        assert!(sent[0].contains(&token_response("bob", "stored-token")));
+        // Base64 of bob, NUL and the OpenSSL HMAC of "Initiator" keyed with stored-token.
+        assert!(sent[0].contains(
+            "<initial-response>Ym9iAErrMfqnS0Blmr0ne5PiUcV1q/ll5Gz++y0vX2nTlWEX</initial-response>"
+        ));
         assert!(sent[0].contains(&format!("<user-agent id='{UA}'>")));
         assert!(sent[0].contains(&format!(
             "<request-token xmlns='{FAST}' mechanism='{FAST_MECHANISM}'/>"
@@ -378,21 +473,66 @@ mod tests {
     }
 
     #[test]
-    fn a_rotated_token_is_kept() {
+    fn a_verified_success_returns_the_rotated_token() {
         let (result, issued, _) = exchange(
-            vec![("</authenticate>", success(Some("rotated")))],
+            vec![("</authenticate>", fast_success(Some("rotated")))],
             request("stored-token", ""),
             features(true),
         );
         result.unwrap();
-        assert_eq!(issued.unwrap().token, "rotated");
+        assert_eq!(
+            issued.unwrap(),
+            FastToken {
+                token: "rotated".into(),
+                expiry: "2099-01-01T00:00:00Z".into()
+            }
+        );
     }
 
     #[test]
-    fn a_refused_token_falls_back_to_the_password_and_requests_a_new_one() {
+    fn fast_rejects_proof_that_does_not_verify_the_offered_token() {
+        let data = |mac| format!("<additional-data>{mac}</additional-data>");
+        let valid = data(RESPONDER);
+        for (case, payload) in [
+            (
+                "not base64",
+                data("!pOK1olLgfb82Zj9lyJBmQ9s7POA1XuZN5QwUjAIztM="),
+            ),
+            ("short tag", data("AA==")),
+            ("non-XML whitespace", data(&format!("\u{a0}{RESPONDER}"))),
+            (
+                "initiator MAC",
+                data("Susx+qdLQGWavSd7k+JRxXWr+WXkbP77LS9fadOVYRc="),
+            ),
+            (
+                "successor MAC",
+                data("yHolgrUbUYvPayLO2IR88PuLbqczcb4D9GVtm6dpZl0="),
+            ),
+            (
+                "wrong namespace",
+                format!("<additional-data xmlns='{FAST}'>{RESPONDER}</additional-data>"),
+            ),
+            ("duplicate proof", format!("{valid}{valid}")),
+        ] {
+            let (result, issued, _) = exchange(
+                vec![(
+                    "</authenticate>",
+                    success_with_data(Some("rotated"), &payload),
+                )],
+                request("stored-token", ""),
+                features(true),
+            );
+            assert!(result.unwrap_err().is::<FastReplyRejected>(), "{case}");
+            assert_eq!(issued, None, "{case}");
+        }
+    }
+
+    #[test]
+    fn an_expired_token_falls_back_to_the_password_and_requests_a_new_one() {
+        let expired = format!("<failure xmlns='{SASL2}'><text xmlns='{SASL}'>Token expired</text><s:credentials-expired xmlns:s='{SASL}'/></failure>");
         let (result, issued, sent) = exchange(
             vec![
-                ("</authenticate>", failure()),
+                ("</authenticate>", expired),
                 ("</authenticate>", success(Some("fresh"))),
             ],
             request("stale-token", "synthetic"),
@@ -434,13 +574,14 @@ mod tests {
 
     #[test]
     fn a_session_bound_to_another_account_is_refused() {
-        let other = success(Some("issued")).replace("bob@nse.invalid", "mallory@nse.invalid");
-        let (result, _, _) = exchange(
+        let other = fast_success(Some("issued")).replace("bob@nse.invalid", "mallory@nse.invalid");
+        let (result, issued, _) = exchange(
             vec![("</authenticate>", other)],
             request("stored-token", ""),
             features(true),
         );
-        assert!(result.is_err());
+        assert_eq!(result.unwrap_err().to_string(), "bound account");
+        assert_eq!(issued, None);
     }
 
     #[test]
@@ -467,7 +608,7 @@ mod tests {
     fn invalidation_authenticates_with_the_token_and_requests_no_successor() {
         let (result, issued, sent) = exchange_for(
             Purpose::Invalidate,
-            vec![("</authenticate>", success(Some("unexpected")))],
+            vec![("</authenticate>", fast_success(Some("unexpected")))],
             request("stored-token", "synthetic"),
             features(true),
         );
@@ -475,7 +616,7 @@ mod tests {
         assert_eq!(issued, None);
         assert_eq!(sent.len(), 1);
         assert!(sent[0].contains(&format!("<fast xmlns='{FAST}' invalidate='true'/>")));
-        assert!(sent[0].contains(&token_response("bob", "stored-token")));
+        assert!(sent[0].contains(&format!("mechanism='{FAST_MECHANISM}'")));
         assert!(!sent[0].contains("request-token"));
     }
 

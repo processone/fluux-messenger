@@ -1,5 +1,10 @@
 use super::*;
-use quick_xml::{encoding::EncodingError, events::Event, Reader};
+use quick_xml::{
+    encoding::EncodingError,
+    errors::{IllFormedError, SyntaxError},
+    events::Event,
+    Reader,
+};
 use std::{
     io::{Read, Write},
     net::{Shutdown, SocketAddr, TcpStream},
@@ -8,7 +13,7 @@ use std::{
 use tls_trust_policy::{classify, Evidence, Identity, Minimum};
 use xml::{same_bare_jid, stanza, Node};
 mod sasl;
-use sasl::Purpose;
+use sasl::{FastReplyRejected, Purpose};
 pub use sasl::{FastToken, FastUnavailable, Refused};
 const CLIENT: &str = "jabber:client";
 const STREAM: &str = "http://etherx.jabber.org/streams";
@@ -62,6 +67,15 @@ impl Transport {
     }
 }
 #[derive(Debug)]
+struct StreamFraming;
+impl std::fmt::Display for StreamFraming {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("invalid XML stream frame")
+    }
+}
+impl std::error::Error for StreamFraming {}
+
+#[derive(Debug)]
 struct StreamLimit;
 impl std::fmt::Display for StreamLimit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -74,6 +88,7 @@ struct Xmpp {
     transport: Transport,
     end: Instant,
     pending: Vec<u8>,
+    peer_stream: Option<String>,
     received: usize,
     wire: Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -111,8 +126,10 @@ impl Xmpp {
     fn next(&mut self) -> Result<Vec<u8>> {
         loop {
             self.timeout()?;
-            if let Some(end) = frame_end(&self.pending)? {
-                return Ok(self.pending.drain(..end).collect());
+            match frame_end(&self.pending, self.peer_stream.as_deref()).context(StreamFraming)? {
+                Some(Frame::Element(end)) => return Ok(self.pending.drain(..end).collect()),
+                Some(Frame::Closed) => bail!("stream closed"),
+                None => {}
             }
             ensure!(
                 self.pending.len() < LIMIT * 2 && self.received < 1024 * 1024,
@@ -138,12 +155,14 @@ impl Xmpp {
         }
     }
     fn features(&mut self) -> Result<Node> {
+        self.peer_stream = None;
         let opening = self.next()?;
         let mut reader = Reader::from_reader(opening.as_slice());
         loop {
             match reader.read_event()? {
                 Event::Start(e) => {
                     ensure!(e.local_name().as_ref() == "stream", "stream open");
+                    self.peer_stream = Some(e.name().as_ref().to_owned());
                     break;
                 }
                 Event::Decl(_) => {}
@@ -178,29 +197,66 @@ fn socket_result<T>(end: Instant, result: std::io::Result<T>) -> Result<T> {
         result
     }
 }
-fn frame_end(bytes: &[u8]) -> Result<Option<usize>> {
+#[derive(Debug, PartialEq, Eq)]
+enum Frame {
+    Element(usize),
+    Closed,
+}
+
+fn frame_end(bytes: &[u8], peer_stream: Option<&str>) -> Result<Option<Frame>> {
     let mut reader = Reader::from_reader(bytes);
     let mut depth = 0usize;
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => {
                 if depth == 0 && e.local_name().as_ref() == "stream" {
-                    return Ok(Some(reader.buffer_position() as usize));
+                    return Ok(Some(Frame::Element(reader.buffer_position() as usize)));
                 }
                 depth += 1;
                 ensure!(depth <= 16, "XML depth");
             }
             Ok(Event::Empty(_)) if depth == 0 => {
-                return Ok(Some(reader.buffer_position() as usize))
+                return Ok(Some(Frame::Element(reader.buffer_position() as usize)))
             }
             Ok(Event::End(_)) => {
                 depth = depth.checked_sub(1).context("stream end")?;
                 if depth == 0 {
-                    return Ok(Some(reader.buffer_position() as usize));
+                    return Ok(Some(Frame::Element(reader.buffer_position() as usize)));
                 }
             }
             Ok(Event::DocType(_)) => bail!("DOCTYPE forbidden"),
             Ok(Event::Eof) => return Ok(None),
+            // The stream's opening tag was consumed separately; only its own end tag can close it.
+            Err(quick_xml::Error::IllFormed(IllFormedError::UnmatchedEndTag(name)))
+                if peer_stream == Some(name.as_str()) =>
+            {
+                return Ok(Some(Frame::Closed))
+            }
+            // Before `<` or another `&`, the reader stops at that delimiter, not at the buffer end.
+            Err(quick_xml::Error::IllFormed(IllFormedError::UnclosedReference))
+                if reader.buffer_position() == bytes.len() as u64 =>
+            {
+                return Ok(None)
+            }
+            Err(
+                error @ quick_xml::Error::Syntax(
+                    SyntaxError::InvalidBangMarkup
+                    | SyntaxError::UnclosedComment
+                    | SyntaxError::UnclosedCData
+                    | SyntaxError::UnclosedDoctype,
+                ),
+            ) => {
+                // The slice reader reports some invalid declaration openers as incomplete.
+                let tail = &bytes[reader.error_position() as usize..];
+                if [b"<!--".as_slice(), b"<![CDATA["]
+                    .into_iter()
+                    .any(|prefix| prefix.starts_with(tail) || tail.starts_with(prefix))
+                    || (tail.len() < b"<!DOCTYPE".len() && b"<!DOCTYPE".starts_with(tail))
+                {
+                    return Ok(None);
+                }
+                return Err(error.into());
+            }
             Err(quick_xml::Error::Syntax(_)) => return Ok(None),
             // A read may stop inside a UTF-8 character; invalid complete bytes remain errors.
             Err(quick_xml::Error::Encoding(EncodingError::Utf8(_))) if matches!(std::str::from_utf8(bytes), Err(e) if e.error_len().is_none()) => {
@@ -515,8 +571,14 @@ fn each_endpoint<T>(
                 then,
             ) {
                 Ok(value) => return Ok(value),
-                // Every endpoint serves the same account, so neither answer changes on another one.
-                Err(e) if e.is::<ArchiveUnavailable>() || e.is::<Refused>() => return Err(e),
+                // Authentication refusals and definitive archive failures end the attempt, not just this route.
+                Err(e)
+                    if e.is::<ArchiveUnavailable>()
+                        || e.is::<Refused>()
+                        || e.is::<FastReplyRejected>() =>
+                {
+                    return Err(e)
+                }
                 // The gate retires the whole attempt; another endpoint must not continue it.
                 Err(e) if e.is::<PolicyRetired>() => return Err(e),
                 // The provider is the same for every endpoint, so no other one can succeed.
@@ -577,6 +639,7 @@ fn on_endpoint<T>(
         transport: Transport::Plain(socket),
         end,
         pending: Vec::new(),
+        peer_stream: None,
         received: 0,
         wire,
     };
@@ -1274,9 +1337,10 @@ mod tests {
                 if let Some((flag, Moment::FirstVerdict)) = &script.retire {
                     flag.store(true, Ordering::SeqCst);
                 }
-                if let Some(reply) = script.verdicts.get(verdicts - 1) {
-                    let _ = tls.write_all(reply.as_bytes());
-                }
+                let Some(reply) = script.verdicts.get(verdicts - 1) else {
+                    break;
+                };
+                let _ = tls.write_all(reply.as_bytes());
             }
         }
         seen
@@ -1524,6 +1588,123 @@ mod tests {
         // base64 of "\0bob\0synthetic-password"
         assert!(seen.contains("AGJvYgBzeW50aGV0aWMtcGFzc3dvcmQ="), "{seen}");
         assert_eq!(request.account, "Bob@NSE.invalid");
+    }
+
+    fn assert_fast_reply_ends_attempt(purpose: Purpose, reply: &'static str) {
+        let (address, server) = serve_scripted(
+            &rustls::version::TLS13,
+            script(SASL2_FEATURES, None, vec![reply]),
+            1,
+        );
+        let fallback = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        fallback.set_nonblocking(true).unwrap();
+        let password = if purpose == Purpose::Session {
+            "synthetic-password"
+        } else {
+            ""
+        };
+        let mut request = signed_in(
+            address,
+            "stored-token",
+            password,
+            gate_of(&Arc::new(AtomicBool::new(false))),
+        );
+        request.endpoints.push(Endpoint {
+            address: fallback.local_addr().unwrap().to_string(),
+            ..request.endpoints[0].clone()
+        });
+        let mut issued = None;
+        let end = Instant::now() + DEADLINE;
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let result = match purpose {
+            Purpose::Session => fetch(&request, end, cancelled, &mut issued).map(|_| ()),
+            Purpose::Invalidate => invalidate(&request, end, cancelled),
+        };
+        assert!(result.as_ref().is_err_and(|e| e.is::<FastReplyRejected>()));
+        assert_eq!(issued, None);
+        let seen = heard(server);
+        assert_eq!(seen.matches("</authenticate>").count(), 1);
+        assert!(seen.contains("mechanism='HT-SHA-256-NONE'"));
+        assert!(!seen.contains("<iq"));
+        assert_eq!(
+            fallback.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
+
+    #[test]
+    fn proofless_success_ends_fast_without_archive_access_or_rotation() {
+        let reply = "<success xmlns='urn:xmpp:sasl:2'><authorization-identifier>bob@nse.invalid/preview</authorization-identifier><token xmlns='urn:xmpp:fast:0' token='unverified' expiry='2099-01-01T00:00:00Z'/></success>";
+        assert_fast_reply_ends_attempt(Purpose::Session, reply);
+    }
+
+    #[test]
+    fn malformed_fast_frame_ends_preview_and_invalidation_without_retry() {
+        for reply in [
+            "<success xmlns='urn:xmpp:sasl:2'><additional-data></success>",
+            "<!X",
+        ] {
+            for purpose in [Purpose::Session, Purpose::Invalidate] {
+                assert_fast_reply_ends_attempt(purpose, reply);
+            }
+        }
+    }
+
+    #[test]
+    fn transport_drop_or_stream_close_during_fast_still_tries_the_next_route() {
+        for replies in [vec![], vec![" \r\n</stream:stream >"]] {
+            let (address, server) = serve_scripted(
+                &rustls::version::TLS13,
+                script(SASL2_FEATURES, None, replies),
+                2,
+            );
+            let mut request = signed_in(
+                address,
+                "stored-token",
+                "",
+                gate_of(&Arc::new(AtomicBool::new(false))),
+            );
+            request.endpoints.push(request.endpoints[0].clone());
+            let result = invalidate(
+                &request,
+                Instant::now() + DEADLINE,
+                Arc::new(AtomicBool::new(false)),
+            );
+            assert!(!result.unwrap_err().is::<FastReplyRejected>());
+            let seen = heard(server);
+            assert_eq!(seen.matches("</authenticate>").count(), 2);
+            assert_eq!(seen.matches("invalidate='true'").count(), 2);
+        }
+    }
+
+    #[test]
+    fn temporary_fast_failure_does_not_send_the_password_or_clear_the_token() {
+        let reply = "<failure xmlns='urn:xmpp:sasl:2'><text xmlns='urn:ietf:params:xml:ns:xmpp-sasl'>Please try again</text><s:temporary-auth-failure xmlns:s='urn:ietf:params:xml:ns:xmpp-sasl'/></failure>";
+        let (address, server) = serve_scripted(
+            &rustls::version::TLS13,
+            script(SASL2_FEATURES, None, vec![reply, SASL2_FAILURE]),
+            1,
+        );
+        let request = signed_in(
+            address,
+            "stored-token",
+            "synthetic-password",
+            gate_of(&Arc::new(AtomicBool::new(false))),
+        );
+        let mut issued = None;
+        let result = fetch(
+            &request,
+            Instant::now() + DEADLINE,
+            Arc::new(AtomicBool::new(false)),
+            &mut issued,
+        );
+        assert!(result.as_ref().is_err_and(|e| e.is::<FastReplyRejected>()));
+        assert!(!crate::token_refused(&request, &result));
+        assert_eq!(issued, None);
+        let seen = heard(server);
+        assert_eq!(seen.matches("</authenticate>").count(), 1);
+        assert!(seen.contains("mechanism='HT-SHA-256-NONE'"));
+        assert!(!seen.contains("<iq"));
     }
 
     // A FAST refusal is followed by the password; that second credential write is a
@@ -1882,6 +2063,7 @@ mod tests {
             transport: Transport::Plain(TcpStream::connect(addr)?),
             end: Instant::now() + budget,
             pending: Vec::new(),
+            peer_stream: None,
             received: 0,
             wire: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         };
@@ -2177,15 +2359,41 @@ mod tests {
         }
     }
     #[test]
-    fn framing_survives_chunked_utf8_and_rejects_mismatched_tags() {
-        let bytes = "<message><body>é</body></message>".as_bytes();
+    fn framing_waits_for_incomplete_markup_and_rejects_malformed_frames() {
+        let bytes =
+            "<message><body>é &amp; &#x20; <![CDATA[excerpt]]><!-- kept --></body></message>"
+                .as_bytes();
         for end in 0..bytes.len() {
-            assert_eq!(frame_end(&bytes[..end]).unwrap(), None);
+            assert_eq!(frame_end(&bytes[..end], None).unwrap(), None, "byte {end}");
         }
-        assert_eq!(frame_end(bytes).unwrap(), Some(bytes.len()));
-        assert!(frame_end(b"<message></presence>").is_err());
-        assert!(frame_end(b"<!DOCTYPE x><message/>").is_err());
-        assert!(frame_end(b"<message>\xff</message>").is_err());
-        assert!(frame_end(b"<message>\xff").is_err());
+        assert_eq!(
+            frame_end(bytes, None).unwrap(),
+            Some(Frame::Element(bytes.len()))
+        );
+        for invalid in [
+            b"<message></presence>".as_slice(),
+            b"<!DOCTYPE x><message/>",
+            b"<message>\xff</message>",
+            b"<message>\xff",
+            b"<!X",
+            b"<!-X",
+            b"<![CDATX",
+            b"<message><body>&amp<",
+            b"<message><body>&amp&",
+        ] {
+            assert!(frame_end(invalid, None).is_err(), "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_current_streams_matching_end_tag_is_a_close() {
+        let opening = Some("s:stream");
+        assert_eq!(
+            frame_end(b"\r\n</s:stream >", opening).unwrap(),
+            Some(Frame::Closed)
+        );
+        assert!(frame_end(b"</other:stream>", opening).is_err());
+        assert!(frame_end(b"<success></s:stream>", opening).is_err());
+        assert!(frame_end(b"</s:stream>", None).is_err());
     }
 }
