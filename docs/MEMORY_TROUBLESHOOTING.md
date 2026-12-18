@@ -171,7 +171,7 @@ Stop-Process -Name fluux-messenger,msedgewebview2 -Force
 
 Use **Settings → Storage → Troubleshooting → Save diagnostics…** and review the file before sharing it (see [Save Diagnostics](TROUBLESHOOTING.md#save-diagnostics-for-a-bug-report)).
 
-If the app cannot make that export, fall back to the log files. They are **not redacted**: they can contain chat and server addresses, so look through them before sharing. Logs are written to a daily-rotating file. Paths:
+If the app cannot make that export, fall back to the log files. New desktop connection diagnostics omit WebSocket URL credentials, paths, query strings, and fragments from both the log files and verbose output. Older log lines are not rewritten. Chat and server addresses and other private data may still be present, so review the logs before sharing. Logs are written to a daily-rotating file. Paths:
 
 | OS      | Path                                                  |
 |---------|-------------------------------------------------------|

@@ -231,7 +231,7 @@ mod link_preview;
 mod logging;
 use logging::{
     default_log_directory, default_log_identity, earlier_log_directory, log_destination,
-    open_log_writer, LOG_DAILY_DIR,
+    open_log_writer, RedactWebSocketUrls, LOG_DAILY_DIR,
 };
 mod mcp;
 mod notifications;
@@ -1523,8 +1523,9 @@ fn main() {
             .map(|writer| {
                 let (non_blocking, guard) = tracing_appender::non_blocking(writer);
                 let layer = tracing_subscriber::fmt::layer()
-                    .with_writer(non_blocking)
                     .with_ansi(false)
+                    .fmt_fields(RedactWebSocketUrls)
+                    .with_writer(non_blocking)
                     .with_filter(file_filter);
                 (layer, guard)
             })
@@ -1550,6 +1551,7 @@ fn main() {
 
                 Some(
                     tracing_subscriber::fmt::layer()
+                        .fmt_fields(RedactWebSocketUrls)
                         .with_writer(std::io::stderr)
                         .with_filter(stderr_filter),
                 )

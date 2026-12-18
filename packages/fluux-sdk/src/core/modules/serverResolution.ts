@@ -7,6 +7,7 @@
 
 import type { DiscoveryFailure } from '../types/connection'
 import { discoverWebSocket, type DiscoveryDiagnostics } from '../../utils/websocketDiscovery'
+import { endpointForDiagnostics, redactWebSocketUrls, webSocketEndpointForDiagnostics } from '../../utils/websocketDiagnostics'
 
 /** Console-like interface for logging (avoids direct store dependency). */
 export interface ResolutionLogger {
@@ -78,7 +79,7 @@ export async function discoverWebSocketUrl(
   const discoveryDomain = server || domain
 
   logger?.addEvent(
-    `Attempting XEP-0156 WebSocket discovery for ${discoveryDomain}...`,
+    `Attempting XEP-0156 WebSocket discovery for ${endpointForDiagnostics(discoveryDomain)}...`,
     'connection'
   )
 
@@ -86,14 +87,14 @@ export async function discoverWebSocketUrl(
     const discoveredUrl = await discoverWebSocket(discoveryDomain, timeoutMs, onDiagnostics)
     if (discoveredUrl) {
       logger?.addEvent(
-        `XEP-0156 discovery successful: ${discoveredUrl}`,
+        `XEP-0156 discovery successful: ${webSocketEndpointForDiagnostics(discoveredUrl)}`,
         'connection'
       )
       return discoveredUrl
     }
     return null
   } catch (err) {
-    const errorMsg = err instanceof Error ? err.message : String(err)
+    const errorMsg = redactWebSocketUrls(err instanceof Error ? err.message : String(err))
     logger?.addEvent(
       `XEP-0156 discovery failed: ${errorMsg}`,
       'connection'
@@ -167,20 +168,20 @@ export function reportDiscoveryFallback(
   const outcomes = diagnostics?.attempts.map((attempt) => {
     let text: string
     switch (attempt.outcome) {
-      case 'endpoint-found': text = `WebSocket endpoint ${attempt.websocket}`; break
+      case 'endpoint-found': text = `WebSocket endpoint ${webSocketEndpointForDiagnostics(attempt.websocket)}`; break
       case 'no-websocket': text = 'document read; no usable secure WebSocket endpoint'; break
       case 'http-error': text = `HTTP ${attempt.status}`; break
       case 'invalid-document': text = 'unreadable or unparsable document'; break
       case 'timeout': text = 'request timed out'; break
       case 'request-failed': text = 'request failed (network error, possibly blocked by CORS)'; break
-      case 'redirect-rejected': text = `redirect rejected (${attempt.reason})`; break
+      case 'redirect-rejected': text = `redirect rejected (${redactWebSocketUrls(attempt.reason)})`; break
     }
     return `${attempt.url}: ${text}`
   }).join('; ') ?? 'discovery diagnostics unavailable'
-  const fallback = kind === 'configured' ? `configured WebSocket URL ${target}`
-    : kind === 'guess' ? `guessed WebSocket URL ${target}` : `native TCP/SRV for ${target}`
+  const fallback = kind === 'configured' ? `configured WebSocket URL ${webSocketEndpointForDiagnostics(target)}`
+    : kind === 'guess' ? `guessed WebSocket URL ${webSocketEndpointForDiagnostics(target)}` : `native TCP/SRV for ${endpointForDiagnostics(target)}`
   logger?.addEvent(
-    `XEP-0156 discovery for ${domain}: ${outcomes}. Falling back to ${fallback}. Host-meta must send Access-Control-Allow-Origin for web clients.`,
+    `XEP-0156 discovery for ${endpointForDiagnostics(domain)}: ${outcomes}. Falling back to ${fallback}. Host-meta must send Access-Control-Allow-Origin for web clients.`,
     'connection'
   )
   const failed = diagnostics?.attempts.some(({ outcome }) =>

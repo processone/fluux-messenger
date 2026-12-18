@@ -296,6 +296,11 @@ an HTTP error, timeout, unreadable or unparsable document, rejected redirect, or
 Known redirect rejection reasons are included; failures hidden by the browser remain request
 failures.
 
+New desktop log files, verbose output, and XMPP console diagnostic events identify WebSocket
+endpoints by scheme, host, and non-default port. They omit URL usernames, passwords, paths,
+query strings, and fragments. The connection still uses the original URL. Older logs are not
+rewritten. The XMPP console export also includes raw XMPP traffic; review it before sharing.
+
 For web clients fetching host-meta across origins, the discovery responses must include
 `Access-Control-Allow-Origin` allowing the origin serving Fluux. A failed browser request may
 mean a network error or a CORS restriction; the log identifies CORS as a possibility, not a

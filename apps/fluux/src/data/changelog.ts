@@ -45,6 +45,7 @@ export const changelog: ChangelogEntry[] = [
         'Room read positions survive presence changes and switching windows. Edits and reactions to encrypted messages stay out of shared read markers',
         'Fluux verifies the server\'s identity proof when you sign in with a password over SCRAM or resume sign-in with a saved token. A missing or invalid proof stops sign-in',
         'Desktop sign-in and reconnect now use the right server after you switch accounts. Cancelling a reconnect takes you back to sign-in with your saved details',
+        'Desktop logs and XMPP console diagnostic events show the WebSocket server without including its URL credentials or private path and query values',
         'Windows can show message notifications and flash the taskbar while Fluux is minimized, without bringing the window forward',
         'Chats keep your archive or unarchive choice after reconnecting',
         'Updating your profile or a room picture preserves details set by other apps. Fluux also clears your profile picture when you remove it on another device',

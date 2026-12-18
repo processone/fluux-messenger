@@ -49,6 +49,21 @@ describe('ProxyManager', () => {
   })
 
   describe('ensureProxy', () => {
+    // Refusals must remain useful for diagnosis without copying the refused WebSocket URL.
+    it('logs only the origin when a numbered minimum refuses WebSocket', async () => {
+      proxyAdapter.supportsMinimumConnectionLevel = true
+      const pm = new ProxyManager(deps)
+      pm.setMinimumLevel(1)
+
+      await expect(pm.ensureProxy('wss://relay:fixture-password@edge.example:5443/tenant?access=fixture#route', 'example.com'))
+        .rejects.toMatchObject({ kind: 'connection-policy' })
+      expect(proxyAdapter.startProxy).not.toHaveBeenCalled()
+      expect(deps.console.addEvent).toHaveBeenCalledExactlyOnceWith(
+        expect.stringMatching(/^Proxy op#\d+ failed: ensureProxy\(wss:\/\/edge\.example:5443\) after \d+ms \(Minimum connection level requires a native TCP endpoint, not WebSocket\)$/),
+        'error'
+      )
+    })
+
     it('should start proxy and return server result', async () => {
       vi.mocked(proxyAdapter.startProxy).mockResolvedValue(PROXY_RESULT)
       const pm = new ProxyManager(deps)
