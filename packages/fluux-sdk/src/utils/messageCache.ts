@@ -3565,8 +3565,8 @@ async function roomReadMessages(
     let cursor = await index.openCursor(range, goBackwards ? 'prev' : 'next')
 
     while (cursor && (!limit || results.length < limit)) {
-      // A limit can cut through a history burst. Read the whole millisecond before
-      // selecting rows, since the IDB index cannot see the XEP-0045 order within it.
+      // The index breaks ties by primary key. Order the entire millisecond
+      // like the resident timeline before applying a page limit.
       const timestamp = cursor.value.timestamp
       let tied: RoomMessage[] = []
       do {
@@ -3578,7 +3578,7 @@ async function roomReadMessages(
         cursor = await cursor.continue()
       } while (cursor?.value.timestamp === timestamp)
 
-      if (tied.some(message => message.joinHistoryOrder)) {
+      if (tied.length > 1) {
         tied = sortMessagesByTimestamp(tied, 'room')
         if (goBackwards) tied.reverse()
       }

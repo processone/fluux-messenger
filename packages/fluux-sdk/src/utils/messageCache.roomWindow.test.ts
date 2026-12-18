@@ -22,6 +22,19 @@ it.each([false, true])('returns only the exact anchor for a zero-sized window (u
   await cache.saveMessages('room', [b, a])
   for (const target of [a,b]) expect(await cache.getMessagesAround('room', ROOM, messageRowRef(target), { before: 0, after: 0 })).toMatchObject([target])
 })
+it('selects both ends of a tied room page in resident order even with reused client IDs', async () => {
+  const rows = Array.from({ length: 102 }, (_, index) => {
+    const nick = index < 2 ? 'Zoe' : 'Alice'
+    return row(index, { from: ROOM + '/' + nick, nick, occupantId: nick })
+  })
+  await cache.saveMessages('room', rows)
+  const resident = sortMessagesByTimestamp(rows, 'room').map(messageRowRef)
+  const latest = await cache.getMessages('room', ROOM, { latest: true, limit: 100 })
+  const earliest = await cache.getMessages('room', ROOM, { limit: 2 })
+  expect(latest.map(messageRowRef)).toEqual(resident.slice(-100))
+  expect(earliest.map(messageRowRef)).toEqual(resident.slice(0, 2))
+})
+
 it('orders full tied boundary groups without scanning unrelated room history', async () => {
   const sameTime = Array.from({ length: 125 }, (_, index) => row(index))
   const older = Array.from({ length: 5 }, (_, index) => row(index + 200, { timestamp: new Date(500) }))
