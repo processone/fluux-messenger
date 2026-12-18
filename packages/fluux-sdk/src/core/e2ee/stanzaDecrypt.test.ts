@@ -1030,10 +1030,10 @@ it.each(['live', 'archive'] as const)('keeps mixed-stanza reply metadata only on
   const legacy = 'eu.siacs.conversations.axolotl'
   const replyNs = 'urn:xmpp:reply:0'
   const fallbackNs = 'urn:xmpp:fallback:0'
-  for (const [addressed, retainsReply] of [[modern, true], [legacy, false]] as const) {
+  for (const [addressed, claimsModern, retainsReply] of [[modern, true, true], [legacy, true, false], [legacy, false, false]] as const) {
     const plugin = new class extends FakeE2EEPlugin {
       override tryClaimInbound(child: XMLElementData): EncryptedPayload | null {
-        if (child.name !== 'encrypted') return null
+        if (child.name !== 'encrypted' || (!claimsModern && child.attrs.xmlns === modern)) return null
         return { protocolId: TEST_PROTOCOL_ID, stanzaElement: child }
       }
       async selectInboundEnvelope(elements: XMLElementData[]): Promise<XMLElementData> {

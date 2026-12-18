@@ -141,6 +141,23 @@ describe('own OMEMO device lists, from reference-client lists and bundles', () =
     expect(devicesOf(stored(net, NS_DEVICES)).some(({ attrs }) => attrs.id === String(modernId))).toBe(false)
   })
 
+  it.each(['omemo2', 'legacy'] as const)('keeps a device added during the %s key lookup (FLM-1201 part 5)', async (version) => {
+    const { pep, net } = setup()
+    const side = fixture[version]
+    const [target] = ids(side)
+    const listNode = version === 'omemo2' ? NS_DEVICES : NS_LEGACY_DEVICELIST
+    const bundleNode = version === 'omemo2' ? NS_BUNDLES : `${NS_LEGACY_BUNDLES_PREFIX}${target}`
+    const complete = stored(net, listNode)
+    const kept = devicesOf(complete).filter(({ attrs }) => attrs.id !== String(target))
+    seedPeer(net, ME, listNode, { ...complete, children: complete.children.filter((child) => child !== kept[0]) })
+    const concurrent: OwnPepAccess = { ...pep, query: async (jid, node, max) => {
+      if (node === bundleNode) seedPeer(net, ME, listNode, complete)
+      return pep.query(jid, node, max)
+    } }
+    await removeOwnDevices(concurrent, ME, version, [target], { fingerprint: side.fingerprints[target], otherVersion: false })
+    expect(devicesOf(stored(net, listNode))).toEqual(kept)
+  })
+
   it('does not remove an unrelated extension that is also called device', async () => {
     const { pep, net } = setup()
     const list = stored(net, NS_DEVICES)

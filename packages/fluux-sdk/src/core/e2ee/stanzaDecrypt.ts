@@ -23,7 +23,7 @@ import { publishDiagnostic, type BadgeDecisionDiagnostic } from '../../diagnosti
 import { getStorageScopeJid } from '../../utils/storageScope'
 import { xml } from '@xmpp/client'
 import type { Element } from '@xmpp/client'
-import { elementToData } from './stanzaAdapter'
+import { dataToElement, elementToData } from './stanzaAdapter'
 import { parse as parsePayloadEnvelope } from './payloadEnvelope'
 import type { E2EEManager, SecurityContext } from './index'
 import { isE2EEPluginError } from './errors'
@@ -130,11 +130,13 @@ export function dropOuterForwardedCopy(stanza: Element): void {
 const LEGACY_OMEMO_NAMESPACE = 'eu.siacs.conversations.axolotl'
 const OMEMO2_NAMESPACE = 'urn:xmpp:omemo:2'
 
+const isEncryptedEnvelope = (child: Element, ns: string) =>
+  child.is?.('encrypted', ns) ?? (child.name === 'encrypted' && child.attrs.xmlns === ns)
+
 /** Legacy OMEMO authenticates text, not extensions capable of changing existing messages. */
 export function dropUnauthenticatedLegacyExtensions(stanza: Element, selectedLegacy = false): void {
   // A deferred wrapper may expose the encrypted child without the live stanza methods.
-  const encrypted = (ns: string) => stanza.children.some((child) => typeof child !== 'string' &&
-    (child.is?.('encrypted', ns) ?? (child.name === 'encrypted' && child.attrs.xmlns === ns)))
+  const encrypted = (ns: string) => stanza.children.some((child) => typeof child !== 'string' && isEncryptedEnvelope(child, ns))
   if (!encrypted(LEGACY_OMEMO_NAMESPACE)) return
   // OMEMO 2 replies still carry their quote metadata outside the ciphertext.
   const keepReply = !selectedLegacy && encrypted(OMEMO2_NAMESPACE)
@@ -357,7 +359,8 @@ export async function decryptStanzaInPlace(
     const target = { kind: 'direct' as const, peer: senderPeer }
     const selected = envelopes.length > 1 && claim.plugin.selectInboundEnvelope
       ? await claim.plugin.selectInboundEnvelope(envelopes) : claim.payload.stanzaElement
-    if (envelopes.length > 1 && encryptedChildren[envelopes.indexOf(selected)]?.is?.('encrypted', LEGACY_OMEMO_NAMESPACE)) {
+    const wireElement = encryptedChildren[envelopes.indexOf(selected)] ?? dataToElement(selected)
+    if (isEncryptedEnvelope(wireElement, LEGACY_OMEMO_NAMESPACE)) {
       dropUnauthenticatedLegacyExtensions(stanza, true)
       originalStanzaXml = stanza.toString()
     }

@@ -236,11 +236,12 @@ export async function removeOwnDevices(
   confirmed?: { fingerprint?: string; otherVersion: boolean },
 ): Promise<RemoveResult> {
   const wanted = new Set(ids)
+  // Read the list after the key lookup so the edit starts from any changes made during that lookup.
+  const prints = confirmed && await readFingerprints(pep, accountJid, protocol, [...wanted])
   const current = await readCurrent(pep, accountJid, protocol)
   const entries = current ? deviceEntries(current.payload, protocol) : []
   const present = new Set(entries.flatMap(({ id }) => id !== null && wanted.has(id) ? [id] : []))
-  if (confirmed && present.size) {
-    const prints = await readFingerprints(pep, accountJid, protocol, [...present])
+  if (confirmed && prints) {
     for (const id of present) {
       const currentFingerprint = prints.get(id)
       if (confirmed.fingerprint && currentFingerprint === confirmed.fingerprint) continue
