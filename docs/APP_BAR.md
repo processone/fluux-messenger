@@ -21,13 +21,14 @@ for navigation and the command palette.
   at the first history entry (`window.history.state.idx === 0`); forward is
   enabled after stepping back within the history tracked by the mounted bar.
 - A right-aligned **command-palette shortcut pill** opening the `commandPalette`
-  modal (⌘K on macOS, Ctrl+K elsewhere). The Windows desktop app shows the
-  window title instead; the keyboard shortcut remains available.
-- In the Windows desktop app, the **window title**: "Fluux Messenger", followed
-  by the name of the open conversation or room ("Fluux Messenger — Team Chat").
-  The same string is sent to the OS window title for the taskbar and Alt+Tab. Settings,
-  message-request previews, and panes without a named conversation use the bare
-  app name. Leaving the authenticated layout resets the OS title to that name.
+  modal (⌘K on macOS, Ctrl+K elsewhere). The frameless Windows app bar has no
+  pill or visible title, even without pins; Ctrl+K still opens the palette.
+- The frameless Windows app bar still sets the **native window title** for the
+  taskbar, Alt+Tab and accessibility: "Fluux Messenger", followed by the name of
+  the open conversation or room ("Fluux Messenger — Team Chat"). Pinning and
+  resizing do not change it. Settings, message-request previews and panes
+  without a named conversation use the bare app name. Leaving the authenticated
+  layout resets the native title to that name.
 
 - **Pinned conversation chips** right after back/forward: avatar, name and the
   sidebar's unread signals, with the open conversation highlighted. Contact pins
@@ -41,9 +42,10 @@ for navigation and the command palette.
   at least 160 px of bar stay free to drag the window, except in the narrowest
   macOS window (360 px), where the `+N` button alone leaves 102 px
   (`utils/pinnedBar.ts` estimates chip widths; the chip row then measures
-  itself and folds one more chip while it overflows). On Windows the title takes
-  the room the pins leave. Alt+P (Option+P on macOS) pins or unpins the conversation on
-  screen wherever the bar shows; it matches the physical key and works while typing.
+  itself and folds one more chip while it overflows). On Windows the space
+  after the pins stays empty for dragging. Alt+P (Option+P on macOS) pins or
+  unpins the conversation on screen wherever the bar shows; it matches the
+  physical key and works while typing.
   Ctrl/Cmd+1 to 9 open pins 1 to 9 in the desktop app only. A chip's tooltip shows its
   current shortcut when it has one. The Pinned conversations section of Keyboard
   Shortcuts lists the available pin commands. The bar is absent on touch and
@@ -71,7 +73,8 @@ means re-checking the dot alignment** on a real macOS build.
 | Platform           | Window controls            | App bar |
 | ------------------ | -------------------------- | ------- |
 | macOS (Tauri)      | Native traffic lights overlay the bar's start; bar is the drag region. `TRAFFIC_LIGHT_INSET` keeps controls clear of the dots. | Yes |
-| Windows (Tauri)    | No native frame. The app draws minimize, maximize/restore and close at the bar's inline end | Yes, as the window's title bar |
+| Windows (Tauri, frameless) | The app draws minimize, maximize/restore and close at the bar's inline end | Yes, as the window's title bar |
+| Windows (Tauri, decorated) | Native title bar and controls above | Yes, as a toolbar with the palette pill |
 | Linux (Tauri)      | Native GTK header above     | Yes, as a toolbar below it (left edge free) |
 | Web (desktop)      | None                        | Yes (drag attrs inert) |
 | Web (narrow or touch) | None                     | No: single-pane layout owns navigation  |

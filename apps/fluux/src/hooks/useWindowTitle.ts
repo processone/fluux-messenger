@@ -38,7 +38,7 @@ async function setNativeWindowTitle(title: string): Promise<void> {
     const { getCurrentWindow } = await import('@tauri-apps/api/window')
     await getCurrentWindow().setTitle(title)
   } catch {
-    // The taskbar keeps the previous title; the in-app title is unaffected.
+    // The window can close before the desktop API receives the update.
   }
 }
 
