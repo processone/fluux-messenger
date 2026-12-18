@@ -339,7 +339,7 @@ export function useDesktopNotifications(): void {
         // Catch-up can try a different target while this group's OS operations stay ordered.
         const queueWait = stopAfterBanner ? setTimeout(() => { fellBack = true; reply(null) }, FOREGROUND_DEADLINE_MS) : undefined
         const finish = (result: boolean | undefined | null) => { clearTimeout(queueWait); reply(result) }
-        void queueWindowsMessageToast(accountId, windowsKind, windowsAddress, async () => {
+        void queueWindowsMessageToast(accountId, windowsKind, windowsAddress, 'post', async () => {
           const latest = await resolveTarget(original)
           if (!latest || !currentWindowsArrival()) { finish(null); return }
           const entity = latest.kind === 'chat' ? chatStore.getState().conversations.get(latest.entity.id)
@@ -556,7 +556,7 @@ export function useDesktopNotifications(): void {
     windowsReadVersionsRef.current.set(key, readVersion)
     // Queue at the zero-unread transition, before a newer unread can post. Checking
     // for zero again after an in-flight post would strand that older, now-read toast.
-    void queueWindowsMessageToast(accountId, kind, target, async () => {
+    void queueWindowsMessageToast(accountId, kind, target, 'clear', async () => {
       if (accountGenerationRef.current !== generation || currentAccountId() !== accountId || !entity() ||
           windowsReadVersionsRef.current.get(key) !== readVersion) return
       await invoke('dismiss_notifications', { navType: kind, navTarget: target, accountId })

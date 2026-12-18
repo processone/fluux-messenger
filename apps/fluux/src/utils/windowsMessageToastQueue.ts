@@ -62,18 +62,27 @@ export function reportWindowsLiveEdgeRead(kind: Kind, id: string, rowId: string,
   for (const listener of liveEdgeReadListeners) listener(kind, id)
 }
 
-const tails = new Map<string, Promise<unknown>>()
+type Group = { posts: Set<Promise<unknown>>; clear?: Promise<unknown> }
+const groups = new Map<string, Group>()
 
 export function queueWindowsMessageToast<T>(
-  account: string, kind: WindowsMessageToastKind, target: string, submit: () => Promise<T>,
+  account: string, kind: WindowsMessageToastKind, target: string, operation: 'post' | 'clear', submit: () => Promise<T>,
 ): Promise<T> {
   const key = JSON.stringify([account, kind, getBareJid(target)])
-  const previous = tails.get(key)
-  const next = previous ? previous.then(submit, submit) : Promise.resolve().then(submit)
-  tails.set(key, next)
-  const release = () => { if (tails.get(key) === next) tails.delete(key) }
-  // The UI's foreground deadline may expire before IPC finishes. Only the real
-  // completion can release the next operation for this group.
+  const group: Group = groups.get(key) ?? { posts: new Set() }
+  groups.set(key, group)
+  // Distinct tags let posts proceed without waiting on each other's foreground replies.
+  // A clear is the barrier: only raw IPC completion protects either side from reordering.
+  const before = group.clear ? [group.clear] : []
+  if (operation === 'clear') before.push(...group.posts)
+  const next = Promise.allSettled(before).then(submit)
+  if (operation === 'clear') group.clear = next
+  else group.posts.add(next)
+  const release = () => {
+    group.posts.delete(next)
+    if (group.clear === next) group.clear = undefined
+    if (!group.posts.size && !group.clear) groups.delete(key)
+  }
   void next.then(release, release)
   return next
 }
