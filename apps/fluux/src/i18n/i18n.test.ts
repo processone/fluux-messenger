@@ -89,9 +89,17 @@ describe('i18n', () => {
       expect(missing).toEqual([])
     })
 
-    it.each(nonEnglish)('%s should not have extra keys beyond English (excluding plural variants)', (code) => {
+    it.each(nonEnglish)('%s should only have extra keys for plural forms or explicit locale overrides', (code) => {
       const extra = keysByLang[code].filter(key => !enKeys.includes(key) && !isPluralVariant(key))
-      expect(extra).toEqual([])
+      expect(extra).toEqual(code === 'fr' ? ['settings.systemTray.title_windows'] : [])
+    })
+
+    it('uses the requested French tray heading only in the Windows context', () => {
+      const french = testI18n.getFixedT('fr')
+      const english = testI18n.getFixedT('en')
+      expect(french('settings.systemTray.title', { context: 'windows' })).toBe('Zone de notification (près de l’horloge)')
+      expect(french('settings.systemTray.title')).toBe('Zone de notification')
+      expect(english('settings.systemTray.title', { context: 'windows' })).toBe('System tray')
     })
 
     it.each(languageCodes)('%s should not have empty translation values', (code) => {
