@@ -313,9 +313,13 @@ results refresh the sidebar previews as they arrive.
 - A completed forward catch-up can also repair an unusable counting anchor,
   even when it returns no messages. The replacement must resolve from that
   walk's resume cursor or persistable extent; an unrelated cached message is
-  not proof of continuity. Repair rebases coverage conservatively and never
-  moves the read pointer. Bounded repair queries and walks carrying message
-  modifications cannot certify coverage without a durability proof.
+  not proof of continuity. A recount can drop the exact unusable record while
+  that lookup is in flight without discarding the completed walk's proof. A
+  newer coverage record, an independent purge, or a stale account or entity
+  still prevents that handoff. Repair never moves the read pointer or counts
+  from a pointer below its proven bottom. Bounded repair queries and walks
+  carrying message modifications cannot certify coverage without a durability
+  proof.
 - In rooms and direct-chat SDK consumers without the shared opening queue, for
   an inactive entity whose XEP-0490 read marker is still unresolved, a second phase looks for the marked message, cheapest place first. The store
   orders the marker from the message cache every time the marker is delivered,

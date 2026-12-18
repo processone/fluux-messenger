@@ -1413,10 +1413,13 @@ export const chatReadTracker = createReadTracker('chat', {
     isCaughtUpForCounting(mamState.getMAMQueryState(chatStore.getState().mamQueryStates, conversationId)),
   coverageRecord: (conversationId) => chatStore.getState().conversationCoverage.get(conversationId),
   resolveCoverageBottom: (conversationId, record) => resolveCoverageBottom(conversationId, record, false),
-  invalidateCoverage: (conversationId, record) => {
-    // Guarded on the same bottomId, so a record a concurrent merge already moved on is kept.
-    chatStore.getState().clearConversationCoverage(conversationId, record.bottomId)
-  },
+  invalidateCoverage: (conversationId, record) => chatStore.setState((state) => {
+    if (state.conversationCoverage.get(conversationId) !== record) return state
+    const next = clearCoverageEntry(state.conversationCoverage, conversationId)
+    if (!next) return state
+    chatArchiveMerge.noteCountingCoverageInvalidated(conversationId, record)
+    return { conversationCoverage: next }
+  }),
   countUnreadFromArchive: (conversationId, range) => messageCache.countUnreadInArchive('chat', conversationId, range),
   archiveReadyForCounting: (conversationId) => {
     const mam = mamState.getMAMQueryState(chatStore.getState().mamQueryStates, conversationId)
@@ -1470,6 +1473,11 @@ const chatArchiveMerge = createArchiveMerge<Message>('chat', {
   pendingRemoteMarker: (conversationId) =>
     chatReadView(chatStore.getState(), conversationId)?.pendingRemoteMarker,
   coverageOf: (conversationId) => chatStore.getState().conversationCoverage.get(conversationId),
+  subscribeCoverage: (conversationId, listener) => chatStore.subscribe((state, previous) => {
+    const next = state.conversationCoverage.get(conversationId)
+    const prior = previous.conversationCoverage.get(conversationId)
+    if (next !== prior) listener(next, prior)
+  }),
 })
 
 function currentChatEntityEpoch(conversationId: string): number {
@@ -3994,6 +4002,7 @@ export const chatStore = createStore<ChatState>()(
       getConversationCoverage: (conversationId) => get().conversationCoverage.get(conversationId),
 
       clearConversationCoverage: (conversationId, ifBottomId) => {
+        chatArchiveMerge.noteCoveragePurged(conversationId, ifBottomId)
         set((state) => {
           const next = clearCoverageEntry(state.conversationCoverage, conversationId, ifBottomId)
           return next ? { conversationCoverage: next } : state
