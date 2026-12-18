@@ -14,7 +14,7 @@ import { chatNotificationFixture, resetNotificationFixtures, roomNotificationFix
 import { useDesktopNotifications } from './useDesktopNotifications'
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
-type CapturedEvents = NotificationEventHandlers & {
+type CapturedEvents = Omit<NotificationEventHandlers, 'onConversationMessage' | 'onRoomMessage'> & {
   onConversationMessage?: (...args: ReturnType<typeof chatNotificationFixture>) => Promise<unknown>
   onRoomMessage?: (...args: ReturnType<typeof roomNotificationFixture>) => Promise<unknown>
 }
