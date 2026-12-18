@@ -262,6 +262,8 @@ export interface InboundDecryptContext {
    * (OpenPGP, OMEMO) must branch on this flag.
    */
   isSelfOutgoing?: boolean
+  /** A delayed live stanza or stream replay is not evidence of the sender's current key. */
+  historicalDelivery?: boolean
   /**
    * `true` when this stanza was replayed from the XEP-0313 MAM archive.
    * Plugins should relax time-based anti-replay checks (e.g. signcrypt

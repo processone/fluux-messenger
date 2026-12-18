@@ -59,7 +59,7 @@ export function observeKey(state: OwnerTrust, id: number, fp: string, source: 'b
   // Late traffic and bundles for an old binding cannot undo a live rotation.
   // After confirmed departure, a fresh bundle can reannounce an old key.
   const announcesCurrentKey = source === 'live' && !retired || source === 'bundle' && (!retired || device.needsBundle)
-  if (!device.fingerprint || announcesCurrentKey) {
+  if (source !== 'archive' && (!device.fingerprint || announcesCurrentKey)) {
     device.firstFingerprint ??= fp
     if (device.fingerprint && changed) {
       device.previousFingerprints = [...new Set([...(device.previousFingerprints ?? []), device.fingerprint])]
@@ -67,12 +67,12 @@ export function observeKey(state: OwnerTrust, id: number, fp: string, source: 'b
     device.fingerprint = fp
   }
   if (source === 'bundle' && device.fingerprint === fp) delete device.needsBundle
-  if (device.legacyRefusal) {
+  if (device.legacyRefusal && source !== 'archive') {
     state.keys[fp] = { decision: 'untrusted', by: 'legacy' }
     delete device.legacyRefusal
   }
   const existing = state.keys[fp]
-  const mustWait = !existing && (device.holdFirstKey || changed || hasVerification(state))
+  const mustWait = !existing && (device.legacyRefusal || device.holdFirstKey || changed || hasVerification(state))
   const record = resolveKeyDecision(existing, mustWait, source !== 'bundle')
   if (record) state.keys[fp] = record
   if (device.fingerprint === fp) delete device.holdFirstKey

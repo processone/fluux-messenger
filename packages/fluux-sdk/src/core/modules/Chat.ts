@@ -665,7 +665,7 @@ export class Chat extends BaseModule {
     // Delayed replay has a known target now. Ordinary live traffic never starts
     // a retrieval indicator, and the global ping/decrypt deadline cannot end it.
     const delayed = context.delayEl || stanza.getChild('delay', NS_DELAY)
-      || this.deps.stores?.connection?.isReceivingReplay?.()
+      || this.replayedStanzas.has(stanza) || this.deps.stores?.connection?.isReceivingReplay?.()
     const room = stanza.attrs.type === 'groupchat' || !!this.deps.stores?.room?.getRoom(peer)
     const endUpdate = delayed && peer
       ? this.deps.stores?.connection?.beginUpdate?.(room ? [`room:${peer}`, 'rooms'] : [`chat:${peer}`, 'messages'])
@@ -674,7 +674,7 @@ export class Chat extends BaseModule {
     const recover = holdInboundRecovery(stanza)
     try {
       await decryptStanzaInPlace(stanza, manager, peer, 'live', {
-        isSelfOutgoing, entityKind: this.badgeEntityKind(stanza),
+        isSelfOutgoing, historicalDelivery: !!delayed, entityKind: this.badgeEntityKind(stanza),
       })
       if (!scope.isCurrent() || jid !== this.deps.getCurrentJid() || manager !== this.deps.getE2EEManager?.()) return
       this.handleMessageInternal(stanza, context)

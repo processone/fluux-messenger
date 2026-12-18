@@ -337,14 +337,27 @@ describe('session repair', () => {
     for (const key of await alice.c.ctx.storage.list(`session/bob@x/${bob.deviceId}/`)) await alice.c.ctx.storage.delete(key)
     const broken = await alice.p.decrypt(aHandle, claim(alice.p, missing), {})
     expect(broken.status).toBe('broken-session')
-    alice.c.ctx.xmpp.sendStanza = async () => { throw new Error('connection lost before send') }
+    const storage = alice.c.ctx.storage
+    const put = storage.put.bind(storage)
+    storage.put = async (key, value) => {
+      if (key.startsWith(`session/bob@x/${bob.deviceId}/`)) throw new Error('ratchet write failed')
+      await put(key, value)
+    }
+    let attemptedTransport: unknown
+    alice.c.ctx.xmpp.sendStanza = async (stanza) => {
+      attemptedTransport = stanza
+      throw new Error('connection lost before send')
+    }
+    await expect(alice.p.repairSession(aHandle, 'bob@x', broken.senderDevice)).rejects.toThrow('ratchet write failed')
+    expect(attemptedTransport).toBeUndefined()
+    storage.put = put
     await expect(alice.p.repairSession(aHandle, 'bob@x', broken.senderDevice)).rejects.toThrow('connection lost before send')
+    expect(await aliceStore.listSessions('bob@x', bob.deviceId)).toHaveLength(1)
     expect((await alice.p.decrypt(aHandle, claim(alice.p, missing), {})).status).toBe('broken-session')
     const sent: unknown[] = []
-    alice.c.ctx.xmpp.sendStanza = async (s) => {
-      sent.push(s)
-    }
+    alice.c.ctx.xmpp.sendStanza = async (stanza) => { sent.push(stanza) }
     await alice.p.repairSession(aHandle, 'bob@x', broken.senderDevice)
+    expect(sent).toEqual([attemptedTransport])
     const stanza = sent[0] as { children: Array<{ name: string; children: Array<{ name: string }> }> }
     const encrypted = stanza.children[0]
     expect(encrypted.children.map((c) => c.name)).toEqual(['header']) // key transport: no <payload>

@@ -58,7 +58,7 @@ function toSecurityTrust(t: TrustState): SecurityContext['trust'] {
 interface CurrentDevices {
   state: OwnerTrust
   lookup: BundleLookup
-  ready: Set<number>
+  ready: Map<number, string>
   invalid: Set<number>
   ownDevice?: number
   checkCurrent(): void
@@ -219,7 +219,7 @@ export class OmemoPlugin implements E2EEPlugin {
     const lookup = bundleSource(this.ctx.xmpp, owner)
     const ownDevice = await this.ownDeviceId(owner)
     const candidates = candidateDevices(ids, DEVICE_CAP, ownDevice)
-    const ready = new Set<number>()
+    const ready = new Map<number, string>()
     const invalid = new Set<number>()
     const keys = await Promise.all(candidates.map(async (id) => {
       try {
@@ -229,9 +229,10 @@ export class OmemoPlugin implements E2EEPlugin {
           invalid.add(id)
           return null
         }
-        if (OmemoAccount.isUsableBundle(bundle)) ready.add(id)
+        const fp = keyFingerprint(bundle.ik)
+        if (OmemoAccount.isUsableBundle(bundle)) ready.set(id, fp)
         else invalid.add(id)
-        return { id, fp: keyFingerprint(bundle.ik) }
+        return { id, fp }
       } catch {
         return null // A bundle is not evidence that the owner removed a device or changed its key.
       }
@@ -316,7 +317,7 @@ export class OmemoPlugin implements E2EEPlugin {
         continue
       }
       const sessions = current && await (await this.ensureAccount()).sessionPeerKeys(owner, row.deviceId)
-      const reachable = current && (current.ready.has(row.deviceId) || sessions && sessions.some((key) => keyFingerprint(key) === row.fingerprint))
+      const reachable = current && (current.ready.get(row.deviceId) === row.fingerprint || sessions && sessions.some((key) => keyFingerprint(key) === row.fingerprint))
       if (reachable && canSend(state, row.deviceId, row.fingerprint)) {
         if (row.trust === 'unknown') {
           row.trust = 'tofu'
@@ -342,6 +343,8 @@ export class OmemoPlugin implements E2EEPlugin {
       if (discovered && !decisionFingerprint(state, id)) observeKey(state, deviceId, discovered, 'bundle')
       const fp = decisionFingerprint(state, id)
       if (!fp) return
+      const watch = this.watched.get(owner)
+      if (watch) ++watch.revision
       state.keys[fp] = { decision, by: 'user' }
       if (decision === 'verified') holdOtherDevices(state)
     })
@@ -352,28 +355,25 @@ export class OmemoPlugin implements E2EEPlugin {
     const current = await this.refresh(owner).catch(async (err: unknown) => {
       const state = await this.trust.read(owner)
       if (!hasStoredTrust(state)) throw err
-      return { state, ready: new Set<number>() }
+      return { state, ready: new Map<number, string>() }
     })
     const { state, ready } = current
     const live = state.ids.map((id) => state.keys[state.devices[id]?.fingerprint ?? '']?.decision)
     if (live.includes('held') || live.includes('untrusted')) return 'untrusted'
     if (live.includes('verified')) return 'verified'
-    if (live.includes('tofu') || [...ready].some((id) => {
-      const fp = state.devices[id]?.fingerprint
-      return !!fp && canSend(state, id, fp)
-    })) return 'tofu'
+    if (live.includes('tofu') || [...ready].some(([id, fp]) => canSend(state, id, fp))) return 'tofu'
     // History prevents opportunistic downgrade but does not make the current peer verified.
     return hasStoredTrust(state) ? 'untrusted' : 'unknown'
   }
 
   async getDeviceTrust(peer: BareJID, deviceId: string): Promise<TrustState> {
     const owner = canonicalOwner(peer)
-    const { state, ready } = await this.refresh(owner).catch(async () => ({ state: await this.trust.read(owner), ready: new Set<number>() }))
+    const { state, ready } = await this.refresh(owner).catch(async () => ({ state: await this.trust.read(owner), ready: new Map<number, string>() }))
     const device = state.devices[deviceId]
     const fp = device?.fingerprint ?? decisionFingerprint(state, deviceId)
     if (device?.legacyRefusal) return 'untrusted'
     const record = state.keys[fp ?? '']
-    return !record && ready.has(Number(deviceId)) && fp && canSend(state, Number(deviceId), fp) ? 'tofu' : surface(record)
+    return !record && fp && ready.get(Number(deviceId)) === fp && canSend(state, Number(deviceId), fp) ? 'tofu' : surface(record)
   }
 
   async getStoredDeviceTrust(device: NonNullable<SecurityContext['authenticatedDevice']>): Promise<TrustState> {
@@ -404,7 +404,7 @@ export class OmemoPlugin implements E2EEPlugin {
         reached.push(id)
         continue
       }
-      if (!current.ready.has(id)) continue
+      if (current.ready.get(id) !== fp) continue
       const bundle = await current.lookup(id)
       if (!bundle || keyFingerprint(bundle.ik) !== fp) continue
       current.checkCurrent()
@@ -615,7 +615,8 @@ export class OmemoPlugin implements E2EEPlugin {
       }
       throw this.malformed(err.message)
     }
-    const securityContext = await this.resolveInboundSecurity(senderJid, msg.sid, senderIdentityKey, archive ? 'archive' : 'live')
+    const historical = archive || context?.historicalDelivery
+    const securityContext = await this.resolveInboundSecurity(senderJid, msg.sid, senderIdentityKey, historical ? 'archive' : 'live')
     if (!archive) await this.republishBundleIfDirty(acc)
     const senderDevice = { jid: senderJid, deviceId: String(msg.sid) }
 
@@ -661,9 +662,10 @@ export class OmemoPlugin implements E2EEPlugin {
     const id = Number(broken.deviceId)
     const acc = await this.ensureAccount()
     const current = await this.refresh(owner)
-    if (!candidateDevices(current.state.ids, DEVICE_CAP, current.ownDevice).includes(id) || !current.ready.has(id)) return
+    const fp = current.ready.get(id)
+    if (!fp || !candidateDevices(current.state.ids, DEVICE_CAP, current.ownDevice).includes(id)) return
     const bundle = await current.lookup(id)
-    if (!bundle || !canSend(await this.trust.read(owner), id, keyFingerprint(bundle.ik))) return
+    if (!bundle || !canSend(await this.trust.read(owner), id, fp)) return
     current.checkCurrent()
     const lists = new Map([[owner, current]])
     await acc.repairMissingSession(owner, id, bundle, async (msg) => {

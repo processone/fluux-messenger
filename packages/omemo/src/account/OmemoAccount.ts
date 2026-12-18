@@ -34,6 +34,7 @@ interface SessionMeta {
   ad: number[] // Ed25519(IK_initiator) || Ed25519(IK_responder), fixed for the session's life
   kexPending: boolean
   pkId?: number
+  pendingRepair?: number[]
   spkId?: number
   ek?: number[] // ephemeral pub, initiator side, while kexPending
   peerEk?: number[] // ephemeral pub of the key exchange that created this session, responder side
@@ -231,17 +232,28 @@ export class OmemoAccount {
     })
   }
 
-  /** Hand off a repair transport before making its new ratchet visible to later sends or receives. */
+  /** Persist the new ratchet and exact transport together so a failed handoff retries the same exchange. */
   repairMissingSession(peer: string, rid: number, bundle: Bundle, deliver: (msg: OmemoMessage) => Promise<boolean>): Promise<void> {
     return this.serialize(async () => {
       assertUsableBundle(bundle)
-      const existing = (await this.sessions(peer, rid)).some((session) =>
+      const existing = (await this.sessions(peer, rid)).find((session) =>
         !this.store.listSessions || bytesEqual(session.key, bundle.ik))
-      if (existing) return
-      const { meta, ratchet } = this.initBundleSession(bundle)
-      const wrapped = this.wrapKey(peer, rid, meta, ratchet, new Uint8Array(32))
-      if (!await deliver({ sid: this.id.deviceId, keys: [wrapped.key] })) return
-      await this.store.saveSession(peer, rid, packSession(meta, serializeRatchet(wrapped.state)), bundle.ik)
+      if (existing && !existing.meta.pendingRepair) return
+      let meta: SessionMeta
+      let ratchet: Uint8Array
+      if (existing) {
+        ({ meta, ratchet } = existing)
+      } else {
+        const initial = this.initBundleSession(bundle)
+        const wrapped = this.wrapKey(peer, rid, initial.meta, initial.ratchet, new Uint8Array(32))
+        meta = { ...initial.meta, pendingRepair: [...wrapped.key.data] }
+        ratchet = serializeRatchet(wrapped.state)
+        await this.store.saveSession(peer, rid, packSession(meta, ratchet), bundle.ik)
+      }
+      const key = { jid: peer, rid, kex: true, data: Uint8Array.from(meta.pendingRepair!) }
+      if (!await deliver({ sid: this.id.deviceId, keys: [key] })) return
+      delete meta.pendingRepair
+      await this.store.saveSession(peer, rid, packSession(meta, ratchet), bundle.ik)
       await this.bindRemoteIdentity(peer, rid, bundle.ik)
     })
   }
@@ -451,6 +463,9 @@ export class OmemoAccount {
     }
     // An ordinary (not key-exchange) message carries a ratchet header, not the sender's identity key.
     // Try retained sessions before treating a plausible old counter as a replay.
+    if (!duplicate && sessions.some(({ meta }) => meta.pendingRepair)) {
+      throw new OmemoError('session-broken', `repair exchange not confirmed for ${senderJid}/${sid}`)
+    }
     throw duplicate ?? failure ?? new OmemoError('malformed', 'no matching OMEMO ratchet')
   }
 
@@ -576,6 +591,7 @@ export class OmemoAccount {
       // Receiving any message clears our kex-pending flag (peer now has our session).
       if (meta.kexPending) meta.confirmedAt = this.now()
       meta.kexPending = false
+      delete meta.pendingRepair
       if (newSession) {
         // Authenticated: consume the one-time prekey once and replace it in the published bundle.
         if (newSession.hadOtk) {

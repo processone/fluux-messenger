@@ -43,7 +43,7 @@ async function ready(owner: string, network?: MockNetwork) {
     await manager.register(next)
     return next
   }
-  return { ctx, net, manager, plugin, restart, persisted: new PluginStorageOmemoStore(createPluginStorage(storage, 'e2ee/omemo:2')) }
+  return { ctx, net, manager, plugin, restart, storage, persisted: new PluginStorageOmemoStore(createPluginStorage(storage, 'e2ee/omemo:2')) }
 }
 
 function referencePublisher(network: MockNetwork, owner = bobJid) {
@@ -166,6 +166,13 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     await publishBundle(ctx.xmpp, laptop, { ...replacement, preKeys: [] })
     expect(await alice.plugin.listPeerIdentities(bobJid)).toContainEqual(expect.objectContaining({ deviceId: laptop, fingerprint: fixture.fingerprints[phone], decisionSource: 'policy', notUsedReason: 'awaiting-decision' }))
     await expect(send(alice, 'Do not wrap for the former laptop key')).rejects.toMatchObject({ code: 'omemo-no-trusted-devices' })
+    const [held] = await alice.plugin.listPeerIdentities(bobJid)
+    await alice.plugin.setIdentityTrust(bobJid, held.id, 'tofu')
+    await bob.bundle(laptop)
+    expect(await alice.plugin.listPeerIdentities(bobJid)).toContainEqual(expect.objectContaining({
+      deviceId: laptop, fingerprint: held.fingerprint, trust: 'tofu', usedForEncryption: false,
+    }))
+    await expect(send(alice, 'The available bundle is for the retired key')).rejects.toMatchObject({ code: 'omemo-no-reachable-devices' })
   })
 
   it('retains a refusal under a new ID and a hold after the last verified device leaves and reloads', async () => {
@@ -276,6 +283,44 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     }
     await alice.plugin.setIdentityTrust(bobJid, String(laptop), 'verified')
     expect(recipients(await send(alice, 'The never-used sibling must still wait'))).toEqual([{ jid: bobJid, rid: laptop }])
+  })
+
+  it('rejects a send when a refusal saves between the two final trust reads', async () => {
+    const alice = await ready(aliceJid)
+    const bob = referencePublisher(alice.net)
+    await bob.bundle(laptop)
+    await bob.list([laptop])
+    const [row] = await alice.plugin.listPeerIdentities(bobJid)
+    const encrypt = OmemoAccount.prototype.encrypt
+    const get = alice.storage.get.bind(alice.storage)
+    let waiting!: () => void
+    const readingOwn = new Promise<void>((resolve) => { waiting = resolve })
+    let resume!: () => void
+    const release = new Promise<void>((resolve) => { resume = resolve })
+    let restoreGet: (() => void) | undefined
+    const wrapping = vi.spyOn(OmemoAccount.prototype, 'encrypt').mockImplementationOnce(async function (this: OmemoAccount, ...args) {
+      const wrapped = await encrypt.apply(this, args)
+      const reading = vi.spyOn(alice.storage, 'get').mockImplementation(async (key) => {
+        if (key.endsWith(`/2/${aliceJid}`)) {
+          waiting()
+          await release
+        }
+        return get(key)
+      })
+      restoreGet = () => reading.mockRestore()
+      return wrapped
+    })
+    const outbound = send(alice, 'A saved refusal must win before handoff')
+    try {
+      await Promise.race([readingOwn, outbound.then(() => { throw new Error('send completed before the final own-list trust read') })])
+      await alice.plugin.setIdentityTrust(bobJid, row.id, 'untrusted')
+      resume()
+      await expect(outbound).rejects.toMatchObject({ code: 'omemo-device-list-changed' })
+    } finally {
+      resume()
+      restoreGet?.()
+      wrapping.mockRestore()
+    }
   })
 
   it('filters wrapped keys for the account’s own refused devices and resumes after acceptance', async () => {

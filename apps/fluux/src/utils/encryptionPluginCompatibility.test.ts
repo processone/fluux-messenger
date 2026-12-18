@@ -41,9 +41,11 @@ import type { ModuleDependencies } from '../../../../packages/fluux-sdk/src/core
 import { createPresenceReader } from '../../../../packages/fluux-sdk/src/core/presenceReader'
 import * as cache from '../../../../packages/fluux-sdk/src/utils/messageCache'
 import { _resetStorageScopeForTesting, setStorageScopeJid } from '../../../../packages/fluux-sdk/src/utils/storageScope'
-import { dataToElement } from '../../../../packages/omemo-plugin/src/stanzaData'
+import { dataToElement, elementToData } from '../../../../packages/omemo-plugin/src/stanzaData'
 import { OmemoPlugin } from '../../../../packages/omemo-plugin/src/OmemoPlugin'
-import { publishBundle } from '../../../../packages/omemo-plugin/src/pep'
+import { buildEncrypted } from '../../../../packages/omemo-plugin/src/encryptedElement'
+import { buildEnvelope } from '../../../../packages/omemo-plugin/src/sce'
+import { fetchBundle, publishBundle } from '../../../../packages/omemo-plugin/src/pep'
 import { PluginStorageOmemoStore } from '../../../../packages/omemo-plugin/src/store'
 import { NS_DEVICES } from '../../../../packages/omemo-plugin/src/namespaces'
 import {
@@ -342,14 +344,20 @@ describe('stored messages awaiting trust', () => {
     vi.unstubAllGlobals()
   })
 
-  async function deliver(receiver: E2EEManager, ciphertext: XMLElementData, id: string) {
+  async function deliver(receiver: E2EEManager, ciphertext: XMLElementData, id: string, historical?: 'delay' | 'replay') {
     const stanza = xml('message', { id, from: `${aliceJid}/test`, to: bobJid, type: 'chat' },
       dataToElement(ciphertext), xml('body', {}, '[Encrypted message]'))
+    if (historical === 'delay') stanza.append(xml('delay', { xmlns: 'urn:xmpp:delay', stamp: new Date().toISOString() }))
+    const stores = historical === 'replay' ? createDefaultStoreBindings() : null
+    if (stores) {
+      stores.connection.isReceivingReplay = vi.fn(() => false).mockReturnValueOnce(true)
+      stores.roster.hasContact = (jid) => jid === aliceJid
+    }
     // Chat emits the parsed message; the fixture writes it to the real SDK cache
     // without a resident conversation, so the durable retry pass owns the row.
     return new Promise<Message>((resolve) => {
       const deps: ModuleDependencies = {
-        stores: null, presence: createPresenceReader(), sendStanza: async () => {},
+        stores, presence: createPresenceReader(), sendStanza: async () => {},
         sendIQ: async () => xml('iq', {}), getCurrentJid: () => bobJid, getXmpp: () => null,
         getE2EEManager: () => receiver, emit: () => {}, emitSDK: (event, payload) => {
           if (event === 'chat:message') resolve((payload as { message: Message }).message)
@@ -383,6 +391,29 @@ describe('stored messages awaiting trust', () => {
       new PluginStorageOmemoStore(createPluginStorage(storage, `e2ee/${protocolId}`))
     return { net, bob, sender, device, protocolId, store: storeFor(bob.storage) }
   }
+
+  it.each(['delay', 'replay'] as const)('decrypts a first-seen historical key without retiring the current key (%s)', async (mode) => {
+    const { net, bob, sender, device, protocolId } = await omemoPeers()
+    const group = (await bob.host.listPeerIdentities(aliceJid)).find((candidate) => candidate.protocolId === protocolId)!
+    const current = group.identities.find((row) => row.id === device.deviceId)!
+    await bob.host.setIdentityTrust(protocolId, aliceJid, current.id, 'verified')
+    const host = createMockPluginContext(bobJid, net).ctx.xmpp
+    const recipient = (await new PluginStorageOmemoStore(createPluginStorage(bob.storage, `e2ee/${protocolId}`)).loadIdentity())!
+    const rng = (size: number) => crypto.getRandomValues(new Uint8Array(size))
+    const store = new MemoryStore()
+    await OmemoAccount.create(store, rng)
+    await store.saveIdentity({ ...(await store.loadIdentity())!, deviceId: Number(device.deviceId) })
+    const historical = await OmemoAccount.create(store, rng)
+    await historical.processBundle(bobJid, recipient.deviceId, (await fetchBundle(host, bobJid, recipient.deviceId))!)
+    const body = 'Authenticated text from a historical key'
+    const envelope = buildEnvelope([xml('body', {}, body)], { from: aliceJid, to: bobJid, timeIso: new Date().toISOString() }, rng)
+    const msg = await historical.encrypt([{ jid: bobJid, deviceIds: [recipient.deviceId] }], new TextEncoder().encode(envelope.toString()))
+    const received = await deliver(bob.host, elementToData(buildEncrypted(msg)), `historical-${mode}`, mode)
+    expect(received).toMatchObject({ body, securityContext: { trust: 'untrusted', authenticatedDevice: { deviceId: device.deviceId } } })
+    expect(received.securityContext?.authenticatedDevice?.fingerprint).not.toBe(current.fingerprint)
+    const reply = await send(bob.host, toAlice, 'Continue using the verified live key')
+    expectBody(await sender.host.decryptInbound(reply, toBob), 'Continue using the verified live key', protocolId)
+  })
 
   it('keeps authenticated OMEMO text out of the queue across a ratchet turn but recovers unopened ciphertext', async () => {
     const { bob, sender, device, store, protocolId } = await omemoPeers()
