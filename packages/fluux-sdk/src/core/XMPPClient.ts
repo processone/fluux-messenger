@@ -2162,8 +2162,8 @@ export class XMPPClient {
       deletePEP: async (node) => {
         await this.#internal.pubsub.deleteNode(node)
       },
-      queryPEP: async (jid, node, maxItems) => {
-        return this.#internal.pubsub.query(jid, node, maxItems)
+      queryPEP: async (jid, node, maxItems, options) => {
+        return this.#internal.pubsub.query(jid, node, maxItems, options)
       },
       subscribePEP: (jid, node, cb) => {
         return this.#internal.pubsub.subscribe(jid, node, cb)

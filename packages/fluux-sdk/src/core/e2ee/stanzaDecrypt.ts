@@ -348,7 +348,7 @@ export async function decryptStanzaInPlace(
         // placeholder + untrusted security context. Not stashed for retry.
         sessionNeedsRepair = true
         failureReason = result.securityContext?.notes?.[0] ?? 'broken session'
-        void manager.repairSession(target).catch(() => {})
+        void manager.repairSession(target, result.senderDevice, claim.plugin.descriptor.id).catch(() => {})
       } else {
         // `ok` and `unverifiable` carry plaintext; `control-message` carries
         // none (a key-transport / ratchet-advance message). When plaintext is

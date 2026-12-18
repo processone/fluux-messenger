@@ -49,8 +49,8 @@ export function bundleFromXml(el: Element): Bundle {
   const ik = el.getChild('ik')
   const spks = el.getChild('spks')
   const prekeys = el.getChild('prekeys')
-  if (!spk || !ik || !spks || !prekeys) {
-    throw new Error('malformed OMEMO 2 bundle: missing ik/spk/spks/prekeys')
+  if (!spk || !ik || !spks) {
+    throw new Error('malformed OMEMO 2 bundle: missing ik/spk/spks')
   }
   const spkId = parseDeviceId(spk.attrs.id as string | undefined)
   if (spkId === null) {
@@ -61,8 +61,7 @@ export function bundleFromXml(el: Element): Bundle {
     spkId,
     spk: b64decode(spk.text()),
     spkSig: b64decode(spks.text()),
-    preKeys: prekeys
-      .getChildren('pk')
+    preKeys: (prekeys?.getChildren('pk', NS_OMEMO) ?? [])
       .map((p) => ({ id: parseDeviceId(p.attrs.id as string | undefined), key: b64decode(p.text()) }))
       .filter((p): p is { id: number; key: Uint8Array } => p.id !== null),
   }
@@ -91,7 +90,7 @@ export function addDeviceToOwnList(xmpp: XMPPPrimitives, jid: string, deviceId: 
 }
 
 export async function fetchDeviceList(xmpp: XMPPPrimitives, jid: string): Promise<number[]> {
-  const items = await xmpp.queryPEP(jid, devicesNode(), 1)
+  const items = await xmpp.queryPEP(jid, devicesNode(), 1, { strict: true })
   return items[0] ? parseCurrentList(dataToElement(items[0].payload)) : []
 }
 

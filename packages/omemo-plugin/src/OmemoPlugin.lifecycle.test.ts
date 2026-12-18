@@ -1,9 +1,12 @@
 // Intent: the approved OMEMO device trust lifecycle keeps decisions, departure times and late messages.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import { E2EEManager, InMemoryStorageBackend, parsePayloadEnvelope, serializePayloadEnvelope } from '@fluux/sdk'
+import { E2EEManager, InMemoryStorageBackend, createPluginStorage, parsePayloadEnvelope, serializePayloadEnvelope } from '@fluux/sdk'
 import { xml } from '@xmpp/client'
+import { MemoryStore, OmemoAccount } from '@fluux/omemo'
 import { OmemoPlugin } from './OmemoPlugin'
+import { PluginStorageOmemoStore } from './store'
+import { bundleFromXml, publishBundle } from './pep'
 import { parseEncrypted } from './encryptedElement'
 import { NS_BUNDLES, NS_DEVICES, NS_OMEMO } from './namespaces'
 import { dataToElement, elementToData, parseXml } from './stanzaData'
@@ -13,6 +16,7 @@ const fixture = (JSON.parse(readFileSync(new URL('./fixtures/own_devices.json', 
   omemo2: { devices: string; bundles: Record<string, string>; fingerprints: Record<string, string> }
 }).omemo2
 const [laptop, phone, tablet] = Object.keys(fixture.bundles).map(Number)
+const rng = (size: number) => crypto.getRandomValues(new Uint8Array(size))
 const aliceJid = 'alice@example.org'
 const bobJid = 'bob@example.org'
 const observations: Record<string, unknown> = {}
@@ -38,7 +42,7 @@ async function ready(owner: string, network?: MockNetwork) {
     await manager.register(next)
     return next
   }
-  return { ctx, net, manager, plugin, restart }
+  return { ctx, net, manager, plugin, restart, persisted: new PluginStorageOmemoStore(createPluginStorage(storage, 'e2ee/omemo:2')) }
 }
 
 function referencePublisher(network: MockNetwork, owner = bobJid) {
@@ -77,7 +81,8 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     await bob.bundle(laptop)
     await bob.list([laptop])
     const [first] = await alice.plugin.listPeerIdentities(bobJid)
-    expect(first).toMatchObject({ fingerprint: fixture.fingerprints[laptop], trust: 'tofu', decisionSource: 'blind-trust' })
+    expect(first).toMatchObject({ fingerprint: fixture.fingerprints[laptop], trust: 'tofu' })
+    expect(first.decisionSource).toBeUndefined()
     await alice.plugin.setIdentityTrust(bobJid, first.id, 'verified')
     expect(recipients(await send(alice, 'Before the device leaves'))).toEqual([{ jid: bobJid, rid: laptop }])
 
@@ -97,6 +102,8 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     const [returning] = await alice.plugin.listPeerIdentities(bobJid)
     expect(returning).toMatchObject({ fingerprint: first.fingerprint, trust: 'verified', usedForEncryption: true })
     expect(returning.inactiveSince).toBeUndefined()
+    const sameKeyRecipients = recipients(await send(alice, 'Same key back on the list'))
+    expect(sameKeyRecipients).toEqual([{ jid: bobJid, rid: laptop }])
 
     await bob.list([])
     await bob.bundle(laptop, phone)
@@ -107,7 +114,24 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     await expect(send(alice, 'Waiting for the new key')).rejects.toMatchObject({ code: 'omemo-no-trusted-devices' })
     await alice.plugin.setIdentityTrust(bobJid, rotated.id, 'tofu')
     expect(recipients(await send(alice, 'Approved replacement'))).toEqual([{ jid: bobJid, rid: laptop }])
-    observations['device-returns'] = { first, withoutBundle, inactive, returning, rotated, approved: await alice.plugin.listPeerIdentities(bobJid) }
+    observations['device-returns'] = { first, withoutBundle, inactive, returning, sameKeyRecipients, rotated, approved: await alice.plugin.listPeerIdentities(bobJid) }
+  })
+
+  it('holds a valid replacement with no one-time prekeys and ignores an invalid signed bundle', async () => {
+    const alice = await ready(aliceJid)
+    const bob = referencePublisher(alice.net)
+    const { ctx } = createMockPluginContext(bobJid, alice.net)
+    await bob.bundle(laptop)
+    await bob.list([laptop])
+    await send(alice, 'Use the laptop key first')
+    const replacement = bundleFromXml(parseXml(fixture.bundles[phone]))
+    const wrongSignature = bundleFromXml(parseXml(fixture.bundles[tablet])).spkSig
+    await publishBundle(ctx.xmpp, laptop, { ...replacement, spkSig: wrongSignature })
+    expect(await alice.plugin.listPeerIdentities(bobJid)).toContainEqual(expect.objectContaining({ deviceId: laptop, fingerprint: fixture.fingerprints[laptop], trust: 'tofu' }))
+    expect(await alice.plugin.getStoredDeviceTrust({ jid: bobJid, deviceId: String(laptop), fingerprint: fixture.fingerprints[phone] })).toBe('unknown')
+    await publishBundle(ctx.xmpp, laptop, { ...replacement, preKeys: [] })
+    expect(await alice.plugin.listPeerIdentities(bobJid)).toContainEqual(expect.objectContaining({ deviceId: laptop, fingerprint: fixture.fingerprints[phone], decisionSource: 'policy', notUsedReason: 'awaiting-decision' }))
+    await expect(send(alice, 'Do not wrap for the former laptop key')).rejects.toMatchObject({ code: 'omemo-no-trusted-devices' })
   })
 
   it('retains a refusal under a new ID and a hold after the last verified device leaves and reloads', async () => {
@@ -116,8 +140,13 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     await bob.bundle(laptop)
     await bob.bundle(phone)
     await bob.list([laptop, phone])
-    await alice.plugin.setIdentityTrust(bobJid, String(laptop), 'verified')
-    await alice.plugin.setIdentityTrust(bobJid, String(phone), 'untrusted')
+    const groups = await alice.manager.listPeerIdentities(bobJid)
+    const [listedLaptop, listedPhone] = groups.find((group) => group.protocolId === 'omemo:2')!.identities
+    expect(listedPhone.trust).toBe('tofu')
+    await alice.manager.setIdentityTrust('omemo:2', bobJid, listedLaptop.id, 'verified')
+    const provisionalRecipients = recipients(await send(alice, 'Verify one key without accepting the unused sibling'))
+    expect(provisionalRecipients).toEqual([{ jid: bobJid, rid: laptop }])
+    await alice.plugin.setIdentityTrust(bobJid, listedPhone.id, 'untrusted')
     const newId = 683051126
     await bob.bundle(newId, phone)
     await bob.bundle(tablet)
@@ -133,7 +162,7 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
       expect.objectContaining({ deviceId: tablet, fingerprint: fixture.fingerprints[tablet], trust: 'unknown', decisionSource: 'policy', notUsedReason: 'awaiting-decision' }),
     ]))
     await expect(send(alice, 'Neither device may receive')).rejects.toMatchObject({ code: 'omemo-no-trusted-devices' })
-    observations['refusal-and-hold'] = rows
+    observations['refusal-and-hold'] = { provisionalRecipients, rows }
   })
 
   it('fails closed on a PEP list error and on confirmed departure, without trusting a stale reply', async () => {
@@ -199,40 +228,112 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     await alice.plugin.setIdentityTrust(aliceJid, sibling.id, 'tofu')
     const accepted = recipients(await send(alice, 'Include the sibling again'))
     expect(accepted).toEqual([{ jid: bobJid, rid: laptop }, { jid: aliceJid, rid: phone }])
-    observations['own-devices'] = { thisDevice, refused, accepted }
+    const query = alice.ctx.xmpp.queryPEP
+    alice.ctx.xmpp.queryPEP = (owner, node, count, options) => owner === aliceJid && node === NS_DEVICES
+      ? Promise.reject(new Error('service-unavailable')) : query(owner, node, count, options)
+    const ownReadFailure = await send(alice, 'Do not silently skip an unreadable own list').catch((err) => err)
+    expect(ownReadFailure).toMatchObject({ name: 'E2EEPluginError', code: 'omemo-device-list-unavailable' })
+    observations['own-devices'] = { thisDevice, refused, accepted, ownReadFailure: ownReadFailure.code }
   })
 
-  it('decrypts a late archive message with the old fingerprint decision after departure and reload', async () => {
+  it('excludes this device before applying the own-device recipient cap', async () => {
+    const alice = await ready(aliceJid)
+    const bob = referencePublisher(alice.net)
+    const own = referencePublisher(alice.net, aliceJid)
+    const self = Number((await alice.plugin.ensureIdentity()).devices![0].deviceId)
+    const unbundled = Array.from({ length: 51 }, (_, i) => tablet + i + 1)
+      .filter((id) => id !== self && id !== phone).slice(0, 49)
+    await bob.bundle(laptop)
+    await bob.list([laptop])
+    await own.bundle(phone)
+    await own.list([self, ...unbundled, phone], Object.fromEntries([self, ...unbundled].map((id) => [id, tablet])))
+    expect(await alice.plugin.listPeerIdentities(aliceJid)).toContainEqual(expect.objectContaining({ deviceId: phone, usedForEncryption: true }))
+    expect(recipients(await send(alice, 'The fiftieth other device still receives a copy'))).toEqual([
+      { jid: bobJid, rid: laptop }, { jid: aliceJid, rid: phone },
+    ])
+  })
+
+  it('decrypts a late ordinary archive message after accepting and sending to the replacement key', async () => {
     const alice = await ready(aliceJid)
     const bob = await ready(bobJid, alice.net)
-    await alice.plugin.ensureIdentity()
+    const local = (await alice.plugin.ensureIdentity()).devices![0].deviceId
     const sender = (await bob.plugin.ensureIdentity()).devices![0].deviceId
     const bobRef = referencePublisher(alice.net)
     await bobRef.bundle(laptop)
     await bobRef.list([Number(sender), laptop], { [Number(sender)]: phone })
     await alice.plugin.setIdentityTrust(bobJid, sender, 'verified')
-    const sent = await bob.manager.encryptOutbound(target(aliceJid), body('First message, delivered live'))
-    expect(await alice.manager.decryptInbound(sent!.payload.stanzaElement, target())).toMatchObject({ status: 'ok' })
+    const first = await bob.manager.encryptOutbound(target(aliceJid), body('First message, delivered live'))
+    expect(await alice.manager.decryptInbound(first!.payload.stanzaElement, target())).toMatchObject({ status: 'ok' })
+    expect(await bob.manager.decryptInbound(await send(alice, 'Live reply'), target(aliceJid))).toMatchObject({ status: 'ok' })
     const late = await bob.manager.encryptOutbound(target(aliceJid), body('A late message from the archive'))
+    expect(parseEncrypted(dataToElement(late!.payload.stanzaElement)).keys).toContainEqual(expect.objectContaining({ rid: Number(local), kex: false }))
     await bobRef.list([laptop])
+    const departed = (await alice.plugin.listPeerIdentities(bobJid)).find((row) => row.id === sender)
+    expect(departed).toMatchObject({ inactiveSince: expect.any(Number), trust: 'verified' })
+
+    const replacementStore = new MemoryStore()
+    await OmemoAccount.create(replacementStore, rng)
+    await replacementStore.saveIdentity({ ...(await replacementStore.loadIdentity())!, deviceId: Number(sender) })
+    const replacement = await OmemoAccount.create(replacementStore, rng)
+    await publishBundle(bob.ctx.xmpp, Number(sender), await replacement.publishableBundleAsync())
+    await bobRef.list([Number(sender), laptop], { [Number(sender)]: phone })
+    const rotated = (await alice.plugin.listPeerIdentities(bobJid)).find((row) => row.deviceId === Number(sender))!
+    expect(rotated).toMatchObject({ notUsedReason: 'awaiting-decision' })
+    await alice.plugin.setIdentityTrust(bobJid, rotated.id, 'verified')
+    const toReplacement = parseEncrypted(dataToElement(await send(alice, 'Only the approved replacement can read this')))
+    const replacementPlain = await replacement.decrypt(aliceJid, toReplacement.sid, toReplacement, { ownJid: bobJid })
+    expect(new TextDecoder().decode(replacementPlain)).toContain('Only the approved replacement can read this')
+
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 45 * 24 * 60 * 60 * 1_000)
     try {
-      const reloaded = await alice.restart()
-      const rows = await reloaded.listPeerIdentities(bobJid)
-      expect(rows).toContainEqual(expect.objectContaining({ deviceId: Number(sender), inactiveSince: expect.any(Number), trust: 'verified' }))
+      await alice.restart()
       const archived = await alice.manager.decryptArchive(late!.payload.stanzaElement, target())
-      expect(archived).toMatchObject({ status: 'ok', securityContext: { trust: 'verified' } })
+      expect(archived).toMatchObject({ status: 'ok', securityContext: { trust: 'verified', authenticatedDevice: { fingerprint: departed!.fingerprint } } })
       const [message] = parsePayloadEnvelope(new TextDecoder().decode(archived?.plaintext))!
       expect(message.text()).toBe('A late message from the archive')
-      observations['late-archive'] = { daysLater: 45, rows, body: message.text(), trust: archived?.securityContext.trust }
+      observations['late-archive'] = { daysLater: 45, departed, rotated, body: message.text(), trust: archived?.securityContext.trust,
+        replacementRecipients: toReplacement.keys.map(({ jid, rid }) => ({ jid, rid })) }
     } finally {
       clock.mockRestore()
     }
   })
 
+  it('preserves a keyless legacy refusal and blocks plaintext after a legacy session leaves the list', async () => {
+    const alice = await ready(aliceJid)
+    const bob = referencePublisher(alice.net)
+    const old = new MemoryStore()
+    const account = await OmemoAccount.create(old, rng)
+    await account.processBundle(bobJid, laptop, bundleFromXml(parseXml(fixture.bundles[laptop])))
+    await alice.persisted.saveSession(bobJid, laptop, (await old.loadSession(bobJid, laptop))!)
+    await alice.persisted.saveTrust(bobJid, laptop, (await old.loadTrust(bobJid, laptop))!)
+    await alice.persisted.saveTrust(bobJid, phone, { state: 'untrusted', identityKey: new Uint8Array() })
+
+    await bob.bundle(phone)
+    await bob.list([phone])
+    const rows = await alice.plugin.listPeerIdentities(bobJid)
+    expect(rows).toContainEqual(expect.objectContaining({ deviceId: phone, trust: 'untrusted', decisionSource: 'legacy', fingerprint: fixture.fingerprints[phone] }))
+    await bob.list([])
+    await expect(send(alice, 'No plaintext after an old device leaves')).rejects.toMatchObject({ code: 'omemo-no-active-devices' })
+    const second = await ready(aliceJid)
+    await second.persisted.saveSession(bobJid, laptop, (await old.loadSession(bobJid, laptop))!)
+    await expect(send(second, 'No plaintext without a migrated decision either')).rejects.toMatchObject({ code: 'omemo-no-active-devices' })
+  })
+
   it('compacts the oldest excess undecided inactive listing but keeps its ID and fingerprint evidence', async () => {
     const alice = await ready(aliceJid)
     const bob = referencePublisher(alice.net)
+    const peer = await ready(bobJid, alice.net)
+    const sessionId = Number((await peer.plugin.ensureIdentity()).devices![0].deviceId)
+    await alice.plugin.setIdentityTrust(bobJid, String(sessionId), 'verified')
+    await bob.bundle(phone)
+    await bob.bundle(tablet)
+    await bob.list([sessionId, phone, tablet], { [sessionId]: laptop })
+    await alice.plugin.listPeerIdentities(bobJid)
+    await alice.plugin.setIdentityTrust(bobJid, String(tablet), 'untrusted')
+    await alice.plugin.setIdentityTrust(bobJid, String(sessionId), 'tofu')
+    await send(alice, 'Ratchet retained during listing compaction')
+    const sessions = await alice.persisted.listSessions(bobJid, sessionId)
+    expect(sessions).toHaveLength(1)
     const { ctx: owner } = createMockPluginContext(bobJid, alice.net)
     const incomplete = parseXml(fixture.bundles[laptop])
     incomplete.getChild('prekeys', NS_OMEMO)!.children.length = 0
@@ -245,13 +346,20 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     }
     const reloaded = await alice.restart()
     const before = await reloaded.listPeerIdentities(bobJid)
-    expect(before.map((row) => row.deviceId)).toEqual(expect.arrayContaining(ids.slice(1)))
-    expect(before).toHaveLength(5)
+    const undecided = before.filter((row) => !row.decisionSource)
+    expect(undecided.map((row) => row.deviceId)).toEqual(expect.arrayContaining(ids.slice(1)))
+    expect(undecided).toHaveLength(5)
+    expect(before).toEqual(expect.arrayContaining([
+      expect.objectContaining({ deviceId: phone, decisionSource: 'policy', trust: 'unknown', inactiveSince: expect.any(Number) }),
+      expect.objectContaining({ deviceId: tablet, decisionSource: 'user', trust: 'untrusted', inactiveSince: expect.any(Number) }),
+      expect.objectContaining({ deviceId: sessionId, trust: 'tofu', inactiveSince: expect.any(Number) }),
+    ]))
+    expect(await alice.persisted.listSessions(bobJid, sessionId)).toEqual(sessions)
     await bob.list([laptop])
     // The compacted fingerprint is remembered even if the device returns without its bundle.
     await owner.xmpp.deletePEP(NS_BUNDLES)
     const after = await reloaded.listPeerIdentities(bobJid)
     expect(after[0]).toMatchObject({ id: String(laptop), fingerprint: fixture.fingerprints[laptop], usedForEncryption: false })
-    observations.maintenance = { retainedListings: before, remembered: after[0] }
+    observations.maintenance = { retainedListings: before, remembered: after[0], retainedSessionCount: sessions.length }
   })
 })

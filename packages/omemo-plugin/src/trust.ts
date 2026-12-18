@@ -13,9 +13,9 @@ export function allowsEncryption(record: KeyDecision | undefined): boolean {
   return record?.decision === 'tofu' || record?.decision === 'verified'
 }
 
-export function resolveKeyDecision(existing: KeyDecision | undefined, mustWait: boolean, usable: boolean): KeyDecision | undefined {
+export function resolveKeyDecision(existing: KeyDecision | undefined, mustWait: boolean, used: boolean): KeyDecision | undefined {
   if (existing) return existing
   if (mustWait) return { decision: 'held', by: 'policy' }
-  if (usable) return { decision: 'tofu', by: 'blind-trust' }
+  if (used) return { decision: 'tofu', by: 'blind-trust' }
   return undefined
 }

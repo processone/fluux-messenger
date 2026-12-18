@@ -221,7 +221,8 @@ Not yet for messages. Fluux's encryption engine is built as a plugin layer so OM
 OMEMO is in development and is not enabled in the app yet. The OMEMO plugin
 keeps trust separately for each account owner and key fingerprint, including
 for your own other devices. Before you verify a contact, it can accept a new
-key by blind trust. After verification, new keys wait for your decision. A
+key by blind trust when it is first used, not when it appears in the device list.
+After verification, new keys wait for your decision. A
 known device that changes keys waits too, even if you have never verified it.
 The old key keeps its decision. A key already waiting stays held when the last
 verified device leaves.
@@ -241,5 +242,6 @@ contact, keeping their IDs and fingerprints. The library consumes one-time
 prekeys after authenticated use and keeps at most 1,000 skipped message keys
 per session, oldest removed first. Repair can replace a broken session without
 changing trust. A retained session can still decrypt a late archive message
-after a device leaves. Erasing all OMEMO data requires confirmed account erasure;
+after a device leaves or you accept and use a replacement key. Erasing all
+OMEMO data requires confirmed account erasure;
 removing a device from a list does not erase its keys or recall a message.

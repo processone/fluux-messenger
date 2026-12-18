@@ -83,8 +83,17 @@ export class PluginStorageOmemoStore implements OmemoStore {
     return this.storage.get(sessKey(peer, deviceId))
   }
 
-  async saveSession(peer: string, deviceId: number, s: SessionRecord): Promise<void> {
-    await this.storage.put(sessKey(peer, deviceId), s)
+  async saveSession(peer: string, deviceId: number, s: SessionRecord, identityKey?: Uint8Array): Promise<void> {
+    const base = sessKey(peer, deviceId)
+    const identity = identityKey && Array.from(identityKey, (byte) => byte.toString(16).padStart(2, '0')).join('')
+    await this.storage.put(identity ? `${base}/${identity}` : base, s)
+  }
+
+  async listSessions(peer: string, deviceId: number): Promise<SessionRecord[]> {
+    const base = sessKey(peer, deviceId)
+    const indexed = await this.storage.list(`${base}/`)
+    const records = await Promise.all([...indexed, base].map((key) => this.storage.get(key)))
+    return records.filter((record): record is SessionRecord => record !== null)
   }
 
   loadTrust(peer: string, deviceId: number): Promise<TrustRecord | null> {

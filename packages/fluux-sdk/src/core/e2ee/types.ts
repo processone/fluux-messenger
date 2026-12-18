@@ -493,7 +493,7 @@ export interface PluginStorage {
 export interface PEPItem {
   id: string
   payload: XMLElementData
-  /** Notifications delivered with XEP-0203 delay are not current snapshots. */
+  /** Delayed or stream-replayed notifications are not current snapshots. */
   delayed?: true
 }
 
@@ -562,8 +562,9 @@ export interface XMPPPrimitives {
   /**
    * Fetch items from a remote PEP node. `maxItems` maps to PubSub's
    * `max_items` attribute and lets callers request only the latest item.
+   * Use strict mode when an empty response is evidence that published state was removed.
    */
-  queryPEP(jid: BareJID, node: string, maxItems?: number): Promise<PEPItem[]>
+  queryPEP(jid: BareJID, node: string, maxItems?: number, options?: { strict?: boolean }): Promise<PEPItem[]>
   /** Subscribe to PEP notifications from a remote JID for a given node. */
   subscribePEP(jid: BareJID, node: string, cb: (item: PEPItem) => void): Subscription
 }
@@ -723,10 +724,11 @@ export interface E2EEPlugin {
    * reports {@link DecryptStatus} `broken-session`, the host calls this to let
    * the plugin re-handshake — typically by discarding the broken session and
    * sending an empty/key-transport message to re-establish the ratchet. The
-   * call should be idempotent and safe to invoke repeatedly. Stateless
+   * call should be idempotent and safe to invoke repeatedly. When the failing
+   * device is known, leave other devices' sessions alone. Stateless
    * protocols (OpenPGP) have no session to repair and omit this.
    */
-  repairSession?(handle: ConversationHandle, peer: BareJID): Promise<void>
+  repairSession?(handle: ConversationHandle, peer: BareJID, brokenDevice?: DeviceIdentifier): Promise<void>
 
   /**
    * Optional: apply admin-tunable, plugin-internal settings.

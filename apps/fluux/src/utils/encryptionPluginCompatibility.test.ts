@@ -25,6 +25,7 @@ import {
   type XMLElementData,
 } from '@fluux/sdk'
 import { xml } from '@fluux/sdk/xmpp'
+import { MemoryStore, OmemoAccount } from '@fluux/omemo'
 import { WebOpenPGPPlugin } from '@fluux/openpgp-plugin/web'
 import { clearSessionPassphrase, setSessionPassphrase } from '@fluux/openpgp-plugin'
 import { normalizeFingerprint } from '@fluux/openpgp-plugin/fingerprintCompare'
@@ -42,6 +43,7 @@ import * as cache from '../../../../packages/fluux-sdk/src/utils/messageCache'
 import { _resetStorageScopeForTesting, setStorageScopeJid } from '../../../../packages/fluux-sdk/src/utils/storageScope'
 import { dataToElement } from '../../../../packages/omemo-plugin/src/stanzaData'
 import { OmemoPlugin } from '../../../../packages/omemo-plugin/src/OmemoPlugin'
+import { publishBundle } from '../../../../packages/omemo-plugin/src/pep'
 import { PluginStorageOmemoStore } from '../../../../packages/omemo-plugin/src/store'
 import { NS_DEVICES } from '../../../../packages/omemo-plugin/src/namespaces'
 import {
@@ -191,9 +193,9 @@ describe.each(protocols)('$name SDK host compatibility', ({ name, create }) => {
     const sessions = new PluginStorageOmemoStore(createPluginStorage(bob.storage, `e2ee/${id}`))
     const senderDevices = (await plugin.ensureIdentity()).devices ?? []
     if (plugin instanceof OmemoPlugin) expect(senderDevices).toHaveLength(1)
-    const readSessions = () => Promise.all(senderDevices.map((device) => sessions.loadSession(aliceJid, Number(device.deviceId))))
+    const readSessions = () => Promise.all(senderDevices.map((device) => sessions.listSessions(aliceJid, Number(device.deviceId))))
     const before = await readSessions()
-    for (const session of before) expect(session).not.toBeNull()
+    for (const deviceSessions of before) expect(deviceSessions).toHaveLength(1)
     // MAM uses the single-message entry point; batch is a separate API contract.
     expectBody(await bob.host.decryptArchive(first, toAlice, { fromArchive: true }), 'First archived private message', id)
     expectBody(await bob.host.decryptArchive(second, toAlice, { fromArchive: true }), 'Second archived private message', id)
@@ -236,7 +238,7 @@ describe.each(protocols)('$name SDK host compatibility', ({ name, create }) => {
       const sessions = new PluginStorageOmemoStore(createPluginStorage(bob.storage, `e2ee/${protocolId}`))
       const devices = (await plugin.ensureIdentity()).devices ?? []
       if (plugin instanceof OmemoPlugin) expect(devices).toHaveLength(1)
-      readSessions = () => Promise.all(devices.map((device) => sessions.loadSession(aliceJid, Number(device.deviceId))))
+      readSessions = () => Promise.all(devices.map((device) => sessions.listSessions(aliceJid, Number(device.deviceId))))
       earlierChain = await send(alice.host, toBob, 'earlier chain private message')
       expectBody(await receiver.decryptInbound(earlierChain, toAlice), 'earlier chain private message', protocolId)
       const reply = await send(bob.host, toAlice, 'private reply advancing the ratchet')
@@ -368,7 +370,7 @@ describe('stored messages awaiting trust', () => {
   async function omemoPeers() {
     const net = newMockNetwork()
     const siblingPlugin = new OmemoPlugin()
-    const sibling = await ready(aliceJid, net, [siblingPlugin])
+    await ready(aliceJid, net, [siblingPlugin])
     const bob = await ready(bobJid, net, [new OmemoPlugin()])
     const protocolId = siblingPlugin.descriptor.id
     const verifiedSibling = await identity(bob.host, protocolId, aliceJid)
@@ -379,7 +381,7 @@ describe('stored messages awaiting trust', () => {
     expect(device.deviceId).not.toBe(verifiedSibling.id)
     const storeFor = (storage: InMemoryStorageBackend) =>
       new PluginStorageOmemoStore(createPluginStorage(storage, `e2ee/${protocolId}`))
-    return { net, bob, sender, device, protocolId, store: storeFor(bob.storage), siblingStore: storeFor(sibling.storage) }
+    return { net, bob, sender, device, protocolId, store: storeFor(bob.storage) }
   }
 
   it('keeps authenticated OMEMO text out of the queue across a ratchet turn but recovers unopened ciphertext', async () => {
@@ -396,9 +398,9 @@ describe('stored messages awaiting trust', () => {
     await bob.host.setIdentityTrust(protocolId, aliceJid, device.deviceId, 'untrusted')
     const current = await deliver(bob.host, await send(sender.host, toBob, currentText), 'current')
     await cache.saveMessage('chat', current)
-    const session = () => store.loadSession(aliceJid, Number(device.deviceId))
+    const session = () => store.listSessions(aliceJid, Number(device.deviceId))
     const before = await session()
-    expect(before).not.toBeNull()
+    expect(before).toHaveLength(1)
     const archive = vi.spyOn(bob.host, 'decryptArchive')
     const engine = retryEngine(bob.host)
     expect(await cache.getMessagesWithEncryptedPayload()).toEqual([])
@@ -430,8 +432,8 @@ describe('stored messages awaiting trust', () => {
     expect(await session()).toEqual(before)
   })
 
-  it('reads saved OMEMO trust offline without trusting a sibling or replacement key', async () => {
-    const { net, bob, sender, device, protocolId, store, siblingStore } = await omemoPeers()
+  it('reads saved OMEMO trust offline by the message key after device rotation', async () => {
+    const { net, bob, sender, device, protocolId } = await omemoPeers()
     const text = 'Private text from a device awaiting a decision'
     const received = await deliver(bob.host, await send(sender.host, toBob, text), 'decision')
     await cache.saveMessage('chat', received)
@@ -451,11 +453,24 @@ describe('stored messages awaiting trust', () => {
       expect(await trust()).toBe(decision)
     }
     expect(await bob.host.getMessageTrust({ protocolId, trust: 'untrusted' })).toBe('untrusted')
-    const replacement = (await siblingStore.loadIdentity())!.edPub
-    await store.saveTrust(aliceJid, Number(device.deviceId), { state: 'undecided', identityKey: replacement })
-    expect(await trust()).toBe('untrusted') // The old verification marker still exists.
-    await bob.host.setIdentityTrust(protocolId, aliceJid, device.deviceId, 'verified')
-    expect(await trust()).toBe('untrusted')
+    expect(bob.queryPEP).not.toHaveBeenCalled()
+
+    const replacement = await OmemoAccount.create(new MemoryStore(), (size) => crypto.getRandomValues(new Uint8Array(size)))
+    const { ctx } = createMockPluginContext(aliceJid, net)
+    bob.queryPEP.mockImplementation(createMockPluginContext(bobJid, net).ctx.xmpp.queryPEP)
+    await ctx.xmpp.publishPEP(NS_DEVICES, { id: 'current', payload: {
+      name: 'devices', attrs: { xmlns: 'urn:xmpp:omemo:2' },
+      children: [{ name: 'device', attrs: { id: device.deviceId }, children: [] }],
+    } })
+    await publishBundle(ctx.xmpp, Number(device.deviceId), await replacement.publishableBundleAsync())
+    const group = (await bob.host.listPeerIdentities(aliceJid)).find((g) => g.protocolId === protocolId)!
+    const rotated = group.identities.find((row) => row.notUsedReason === 'awaiting-decision')!
+    expect(rotated).toMatchObject({ deviceId: Number(device.deviceId), trust: 'unknown', notUsedReason: 'awaiting-decision' })
+    expect(rotated.fingerprint).not.toBe(fingerprint)
+    bob.queryPEP.mockClear().mockRejectedValue(new Error('offline'))
+    expect(await trust()).toBe('verified')
+    await bob.host.setIdentityTrust(protocolId, aliceJid, rotated.id, 'untrusted')
+    expect(await trust()).toBe('verified')
     expect(bob.queryPEP).not.toHaveBeenCalled()
     expect(await cache.getMessagesWithEncryptedPayload()).toEqual([])
     expect(await cache.getMessages('chat', aliceJid)).toEqual([stored])

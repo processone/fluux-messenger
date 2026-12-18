@@ -71,7 +71,8 @@ export class PubSub extends BaseModule {
       if (pubsubEvent) {
         const from = stanza.attrs.from
         if (from) {
-          this.handlePubSubEvent(from, pubsubEvent, !!stanza.getChild('delay', NS_DELAY))
+          const replayed = this.deps.stores?.connection?.isReceivingReplay?.()
+          this.handlePubSubEvent(from, pubsubEvent, !!stanza.getChild('delay', NS_DELAY) || !!replayed)
         }
         return true
       }
@@ -239,7 +240,7 @@ export class PubSub extends BaseModule {
    * server is asked for at most that many of the most recent items;
    * otherwise the default retained set is returned.
    */
-  async query(jid: string, node: string, maxItems?: number): Promise<PEPItem[]> {
+  async query(jid: string, node: string, maxItems?: number, options?: { strict?: boolean }): Promise<PEPItem[]> {
     const itemsEl = maxItems !== undefined
       ? xml('items', { node, max_items: String(maxItems) })
       : xml('items', { node })
@@ -248,9 +249,16 @@ export class PubSub extends BaseModule {
     )
     const result = await this.deps.sendIQ(iq)
     const pubsub = result.getChild('pubsub', NS_PUBSUB)
-    const items = pubsub?.getChild('items')
+    const items = pubsub?.getChild('items', options?.strict ? NS_PUBSUB : undefined)
+    if (options?.strict && (result.attrs.type !== 'result' || !items || items.attrs.node !== node)) {
+      throw new Error('unexpected PEP items response')
+    }
     if (!items) return []
-    return parseItems(items)
+    const parsed = parseItems(items)
+    if (options?.strict && (parsed.length !== items.getChildren('item').length || parsed.length !== items.getChildren('item', NS_PUBSUB).length)) {
+      throw new Error('malformed PEP item')
+    }
+    return parsed
   }
 
   /**

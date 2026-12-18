@@ -39,22 +39,6 @@ async function saveVerified(storage: PluginStorage, peer: string, map: VerifiedM
   await storage.put(verifiedKey(peer), enc.encode(JSON.stringify(map)))
 }
 
-/**
- * A device counts as verified only when a marker exists AND its stored
- * fingerprint hex equals `fpHex` (fingerprint-bound). An empty `fpHex`
- * (no key known) can never be verified.
- */
-export async function isVerified(
-  storage: PluginStorage,
-  peer: string,
-  deviceId: number,
-  fpHex: string,
-): Promise<boolean> {
-  if (!fpHex) return false
-  const map = await loadVerified(storage, peer)
-  return map[String(deviceId)] === fpHex
-}
-
 export async function setVerified(
   storage: PluginStorage,
   peer: string,
@@ -64,16 +48,4 @@ export async function setVerified(
   const map = await loadVerified(storage, peer)
   map[String(deviceId)] = fpHex
   await saveVerified(storage, peer, map)
-}
-
-export async function clearVerified(storage: PluginStorage, peer: string, deviceId: number): Promise<void> {
-  const map = await loadVerified(storage, peer)
-  if (!(String(deviceId) in map)) return
-  delete map[String(deviceId)]
-  await saveVerified(storage, peer, map)
-}
-
-export async function hasAnyVerified(storage: PluginStorage, peer: string): Promise<boolean> {
-  const map = await loadVerified(storage, peer)
-  return Object.keys(map).length > 0
 }
