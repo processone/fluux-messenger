@@ -336,36 +336,62 @@ test('keeps unsent edits and private replies with their target', async ({ page }
   if (await showMembers.isVisible()) await showMembers.click()
   const member = page.locator('.touch-menu-row').filter({ has: page.getByText('Emma', { exact: true }) }).first()
   const rightEdge = await member.evaluate(row => ({ x: row.clientWidth - 6, y: Math.floor(row.clientHeight / 2) }))
-  // The WebKit regression happened before Playwright's click found a stable target.
+  // A locator click could wait out the WebKit slide. Aim once at the first measured layout instead.
   const placement = await page.evaluateHandle(() => {
     const positions: { left: number; right: number }[] = []
+    let openingButton: HTMLButtonElement | undefined
+    let openingPoint: { x: number; y: number } | undefined
+    let firstPress: { x: number; y: number; hitWhisper: boolean } | undefined
     const sample = () => {
-      const menu = Array.from(document.querySelectorAll('.fluux-popover')).find(popover =>
-        Array.from(popover.querySelectorAll('button')).some(button => button.textContent?.trim() === 'Whisper'))
-      if (!menu) return
+      const button = Array.from(document.querySelectorAll<HTMLButtonElement>('.fluux-popover button'))
+        .find(action => action.textContent?.trim() === 'Whisper')
+      const menu = button?.closest('.fluux-popover')
+      if (!button || !menu) return
+      if (!openingPoint) {
+        const { x, y, width, height } = button.getBoundingClientRect()
+        openingButton = button
+        openingPoint = { x: x + width / 2, y: y + height / 2 }
+      }
       const { left, right } = menu.getBoundingClientRect()
       const last = positions.at(-1)
       if (last?.left !== left || last.right !== right) positions.push({ left, right })
     }
+    const capturePress = (event: PointerEvent) => {
+      if (event.button !== 0 || !event.isPrimary || firstPress) return
+      firstPress = {
+        x: event.clientX,
+        y: event.clientY,
+        hitWhisper: event.target instanceof Node && openingButton?.contains(event.target) === true,
+      }
+      sample()
+    }
     const observer = new MutationObserver(sample)
     observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] })
-    document.addEventListener('pointerdown', sample, true)
+    document.addEventListener('pointerdown', capturePress, true)
     return {
+      readOpeningPoint() {
+        sample()
+        if (!openingPoint) throw new Error('No opening bounds for Whisper')
+        return openingPoint
+      },
       finish() {
         observer.disconnect()
-        document.removeEventListener('pointerdown', sample, true)
-        return { viewportWidth: window.innerWidth, positions }
+        document.removeEventListener('pointerdown', capturePress, true)
+        return { viewportWidth: window.innerWidth, positions, openingPoint, firstPress }
       },
     }
   })
   await member.click({ button: 'right', position: rightEdge })
   const whisper = page.getByRole('button', { name: 'Whisper', exact: true })
-  await whisper.click()
+  await whisper.waitFor({ state: 'attached' })
+  const point = await placement.evaluate(probe => probe.readOpeningPoint())
+  await page.mouse.click(point.x, point.y)
   const observed = await placement.evaluate(probe => probe.finish())
   await placement.dispose()
   await testInfo.attach('Member menu positions from opening through mouse press', {
     contentType: 'application/json', body: JSON.stringify(observed),
   })
+  expect(observed.firstPress?.hitWhisper, 'the first primary press should hit Whisper').toBe(true)
   expect(observed.positions, 'the right-edge menu should not move between opening and the press').toHaveLength(1)
   expect(observed.positions[0].right).toBeLessThanOrEqual(observed.viewportWidth)
   await expect(whisper).toBeHidden()
