@@ -17,6 +17,12 @@ export function AndroidNotificationsCard() {
     try { await setAndroidPushOptIn(enabled) } catch { setFailed(true) }
     finally { setChanging(false) }
   }
+  const retry = async () => {
+    setChanging(true)
+    setFailed(false)
+    try { await retryAndroidPush() } catch { setFailed(true) }
+    finally { setChanging(false) }
+  }
   const title = t('settings.closedAppPush.title')
   return (
     <SettingsSection title={title}>
@@ -34,7 +40,7 @@ export function AndroidNotificationsCard() {
             </button>
           )}
           {optedIn && phase === 'failed' && (
-            <button type="button" className="text-sm text-fluux-brand" disabled={changing} onClick={retryAndroidPush}>
+            <button type="button" className="text-sm text-fluux-brand" disabled={changing} onClick={() => void retry()}>
               {t('settings.closedAppPush.retry')}
             </button>
           )}

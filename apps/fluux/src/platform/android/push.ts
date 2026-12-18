@@ -62,8 +62,9 @@ type Invalidation = 'disarm' | 'revoke' | 'preference'
 const newAccount = (account: string) => ({
   account, revision: 0, ending: false, busy: false, requested: 0, handled: 0,
   resumed: false, checking: false, unsupported: false, failed: false, disarming: false,
-  invalidation: undefined as { operation: Invalidation } | undefined,
+  invalidation: undefined as { operation: Invalidation; failed: boolean } | undefined,
   enabling: undefined as { attempt: Registration; previous?: Registration } | undefined,
+  retired: new Map<string, Registration>(),
   retirement: undefined as Promise<void> | undefined,
 })
 type Account = ReturnType<typeof newAccount>
@@ -117,16 +118,38 @@ async function retire(records: Registration[], owner: Account, adapter: AndroidP
   const disables = new Map<string, Promise<void>>()
   await Promise.all(records.map(async ({ registration, generation }) => {
     const { jid, node } = registration
+    let disabled: Promise<void> | undefined
     if (enableSent && (!next || next.jid !== jid || next.node !== node)) {
       const key = JSON.stringify([jid, node])
-      const disabled = disables.get(key) ?? xmpp.disable(registration, 1000, { preserveStatus: true }).catch(() => {})
+      disabled = disables.get(key) ?? xmpp.disable(registration, 1000, { preserveStatus: true }).catch(() => {})
       disables.set(key, disabled)
-      await disabled
     }
-    if (canRetire() && Date.now() < deadline) {
-      await adapter.revoke(generation, deadline - Date.now()).catch(() => {})
-    }
+    // The disable has been dispatched; a slow reply must not withhold the
+    // generation-scoped revocation or let it escape the logout deadline.
+    const revoked = canRetire() && Date.now() < deadline ? adapter.revoke(generation, deadline - Date.now()).catch(() => {}) : undefined
+    await Promise.all([disabled, revoked])
   }))
+}
+
+function trackRetirement(owner: Account, next?: Registration) {
+  const adapter = provider
+  const xmpp = push
+  if (!adapter || !xmpp || current !== owner || !online(owner.account) || owner.retired.size === 0) return owner.retirement
+  const records = [...owner.retired.values()].filter(record => record.generation !== next?.generation)
+  owner.retired.clear()
+  const prior = owner.retirement
+  const retiring = Promise.all([prior, retire(records, owner, adapter, xmpp, next?.registration)]).then(() => {})
+  owner.retirement = retiring
+  void retiring.finally(() => { if (owner.retirement === retiring) owner.retirement = undefined })
+  return retiring
+}
+
+async function waitForRetirement(retiring?: Promise<void>) {
+  if (!retiring) return
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([retiring, new Promise<void>(resolve => { timer = setTimeout(resolve, NATIVE_DEADLINE_MS) })])
+  } finally { clearTimeout(timer) }
 }
 
 async function reconcile(owner: Account, previous: NativeStatus, adapter: AndroidPushProvider, xmpp: XmppPushRegistration) {
@@ -153,15 +176,14 @@ async function reconcile(owner: Account, previous: NativeStatus, adapter: Androi
         lease: previous.lease, generation, registration: { jid: registration.jid, node: registration.node },
       })
       activated = result.activated === true
-      if (!stillCurrent()) return
-      if (!activated) throw new Error('Android push owner changed')
-      owner.enabling = undefined
-      if (enabling.previous) await retire([enabling.previous], owner, adapter, xmpp, registration)
-      return true
+      if (!activated && stillCurrent()) throw new Error('Android push owner changed')
+      return activated && stillCurrent()
     } finally {
       if (owner.enabling === enabling && !owner.invalidation) {
+        const retired = activated ? enabling.previous : attempt
+        if (retired) owner.retired.set(retired.generation, retired)
         owner.enabling = undefined
-        if (!activated) await retire([attempt], owner, adapter, xmpp, previous.registration)
+        await waitForRetirement(trackRetirement(owner, activated ? attempt : enabling.previous))
       }
     }
   } catch {
@@ -192,10 +214,22 @@ async function refresh(register = false): Promise<void> {
       publish({ provider: adapter.route, optedIn, phase: optedIn ? 'unsupported' : 'off' })
       return
     }
+    const active = isRegistration(snapshot) ? snapshot : undefined
+    if (!owner.invalidation) {
+      // A failed disarm may have held a completed enable until the current
+      // server decision changed. Keep the native winner, retire the other.
+      if (!owner.busy && owner.enabling) {
+        for (const record of [owner.enabling.attempt, owner.enabling.previous]) {
+          if (record && record.generation !== active?.generation) owner.retired.set(record.generation, record)
+        }
+        owner.enabling = undefined
+      }
+      trackRetirement(owner, active)
+    }
     const validRegistration = snapshot.registered === true
     const discoveryFailed = pushStatus === 'unsupported' && !validRegistration
     const phase = !optedIn ? 'off' : !permission ? 'permission' : !connected ? 'offline' :
-      owner.failed || discoveryFailed || (owner.invalidation && !owner.disarming) ? 'failed' : owner.busy || !validRegistration ? 'pending' : 'active'
+      owner.failed || discoveryFailed || owner.invalidation?.failed ? 'failed' : owner.busy || !validRegistration ? 'pending' : 'active'
     publish({ provider: adapter.route, optedIn, phase })
     if (!register || owner.busy || owner.invalidation || !permission || !connected || !snapshot.lease || !optedIn) return
     if (pushStatus === 'unknown' || pushStatus === 'unsupported') {
@@ -236,6 +270,11 @@ export function setAndroidPushQuiet(jid: string | null, enabled: boolean): void 
   void syncPolicy(current)
 }
 
+function supersedeDisarm(owner: Account) {
+  owner.unsupported = false
+  if (owner.invalidation?.operation === 'disarm' && owner.invalidation.failed) owner.invalidation = undefined
+}
+
 export function connectAndroidPush(client: AndroidPushClient): () => void {
   push = client.push
   const unsubscribe = client.subscribe(
@@ -244,7 +283,7 @@ export function connectAndroidPush(client: AndroidPushClient): () => void {
       const owner = current
       if (!owner || !provider || owner.ending) return
       if (next === 'available') {
-        owner.unsupported = false
+        supersedeDisarm(owner)
         if (!owner.checking) owner.requested++
       }
       if (confirmedUnsupported && (!owner.unsupported || owner.invalidation?.operation === 'disarm')) {
@@ -260,7 +299,7 @@ export function connectAndroidPush(client: AndroidPushClient): () => void {
     current.resumed = kind === 'resumed'
     if (kind === 'resumed') void refresh(true)
     else {
-      current.unsupported = false
+      supersedeDisarm(current)
       current.revision++
       current.requested++
     }
@@ -304,44 +343,35 @@ export async function prepareAndroidPushAccount(jid: string): Promise<void> {
 }
 
 async function invalidate(owner: Account, operation: Invalidation): Promise<void> {
-  const pending = { operation }
+  const pending = { operation, failed: false }
   owner.invalidation = pending
   owner.revision++
-  const snapshot = await native(operation, owner.account, operation === 'preference' ? { optedIn: false } : undefined)
+  let snapshot: NativeStatus
+  try { snapshot = await native(operation, owner.account, operation === 'preference' ? { optedIn: false } : undefined) }
+  catch (error) {
+    pending.failed = true
+    throw error
+  }
   const enabling = owner.enabling
   owner.enabling = undefined
-  const adapter = provider
-  const xmpp = push
-  const byGeneration = new Map<string, Registration>()
   for (const record of [isRegistration(snapshot) ? snapshot : undefined, enabling?.previous, enabling?.attempt]) {
-    if (record) byGeneration.set(record.generation, record)
+    if (record) owner.retired.set(record.generation, record)
   }
   // Concurrent opt-out and logout share retirement already sent, not a held enable reply.
-  const prior = owner.retirement
-  const retired = adapter && xmpp && byGeneration.size > 0
-    ? retire([...byGeneration.values()], owner, adapter, xmpp) : undefined
-  const retirement = prior || retired ? Promise.all([prior, retired]).then(() => {}) : undefined
-  owner.retirement = retirement
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-    if (retirement) await Promise.race([
-      retirement,
-      new Promise<void>(resolve => { timer = setTimeout(resolve, NATIVE_DEADLINE_MS) }),
-    ])
-  } finally {
-    clearTimeout(timer)
-    if (owner.retirement === retirement) owner.retirement = undefined
-    if (owner.invalidation === pending) owner.invalidation = undefined
-  }
+  await waitForRetirement(trackRetirement(owner))
+  if (owner.invalidation === pending) owner.invalidation = undefined
 }
 
 async function disarmUnsupported(owner: Account) {
-  if (owner.disarming || owner.ending) return
+  if (owner.disarming || owner.ending || !owner.unsupported || owner.invalidation?.operation === 'preference') return
   owner.disarming = true
   try { await invalidate(owner, 'disarm') }
   catch {
-    if (current === owner && !owner.ending) publish({ provider: provider?.route ?? null, optedIn: status.optedIn, phase: 'failed' })
-    return
+    if (owner.unsupported) {
+      if (current === owner && !owner.ending) publish({ provider: provider?.route ?? null, optedIn: status.optedIn, phase: 'failed' })
+      return
+    }
+    supersedeDisarm(owner)
   } finally { owner.disarming = false }
   if (current === owner) void refresh(!owner.unsupported)
 }
@@ -368,7 +398,13 @@ export async function setAndroidPushOptIn(optedIn: boolean): Promise<void> {
   const owner = current
   const adapter = provider
   if (!owner || owner.ending || !adapter || status.provider !== adapter.route) return
-  if (!optedIn) await invalidate(owner, 'preference')
+  if (!optedIn) {
+    try { await invalidate(owner, 'preference') }
+    catch (error) {
+      if (current === owner && !owner.ending) publish({ ...status, phase: 'failed' })
+      throw error
+    }
+  }
   else {
     if (owner.invalidation) return
     owner.revision++
@@ -379,7 +415,11 @@ export async function setAndroidPushOptIn(optedIn: boolean): Promise<void> {
   void refresh(optedIn)
 }
 
-export function retryAndroidPush(): void {
-  if (current?.invalidation?.operation === 'disarm') void disarmUnsupported(current)
+export async function retryAndroidPush(): Promise<void> {
+  const owner = current
+  if (!owner || owner.ending) return
+  const pending = owner.invalidation
+  if (pending?.operation === 'preference' && pending.failed) await setAndroidPushOptIn(false)
+  else if (pending?.operation === 'disarm' && owner.unsupported) await disarmUnsupported(owner)
   else void refresh(true)
 }
