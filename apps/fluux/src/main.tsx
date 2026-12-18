@@ -5,7 +5,7 @@ import ReactDOM from 'react-dom/client'
 import { HashRouter } from 'react-router'
 import { XMPPProvider } from '@fluux/sdk'
 import { ThemeProvider } from './providers/ThemeProvider'
-import { RenderLoopBoundary, RenderLoopWarningBanner } from './components/RenderLoopBoundary'
+import { RenderLoopBoundary, RenderLoopWarningLayout } from './components/RenderLoopBoundary'
 import { StorageOutdatedBanner } from './components/StorageOutdatedBanner'
 import { WindowControls } from './components/WindowControls'
 import { ROUTER_USE_TRANSITIONS } from './config/routerTransitions'
@@ -178,9 +178,11 @@ const AnomalyInstaller = __FLUUX_ANOMALY__
 
 const application = (
   <ThemeProvider>
-    <HashRouter useTransitions={ROUTER_USE_TRANSITIONS}>
-      <App />
-    </HashRouter>
+    <RenderLoopWarningLayout>
+      <HashRouter useTransitions={ROUTER_USE_TRANSITIONS}>
+        <App />
+      </HashRouter>
+    </RenderLoopWarningLayout>
     <StorageOutdatedBanner />
   </ThemeProvider>
 )
@@ -203,7 +205,6 @@ const renderApp = () => ReactDOM.createRoot(document.getElementById('root')!).re
           </React.Suspense>
         ) : application}
       </XMPPProvider>
-      {import.meta.env.DEV && <RenderLoopWarningBanner />}
     </RenderLoopBoundary>
     {/* Outside the boundary: the window must stay closable when the app tree
         has crashed. */}
