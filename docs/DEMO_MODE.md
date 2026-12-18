@@ -83,20 +83,13 @@ Output is written to the git-ignored `video/` directory at the repo root, as **n
 FLUUX_VIDEO_OUTPUT_DIR=/path/to/temporary-output npm run demo:video:reel
 ```
 
-The introduction reads the version from the root `package.json`. The README
-transcode command below assumes the default `video/` location; with a custom
-output directory, use that directory's reel as the input instead.
+The introduction reads the version from the root `package.json`.
 
 ### README clip
 
-The project `README.md` links to a compact copy of the reel, using a current desktop screenshot as its preview. The clip lives at `assets/readme/fluux-demo.mp4` (tracked, unlike `video/`), so refreshing it does not leave a separately uploaded embed pointing at an older version. To refresh it after a storyboard change:
+The project `README.md` links to the compact iOS preview at `assets/readme/fluux-demo.mp4` and uses a desktop screenshot as its poster. To refresh the clip, use the finished export from [the iOS preview project](https://github.com/processone/demo-videos/tree/main/fluux-ios-video), not a new desktop capture. Keep the path and the silent, fast-start 1080p H.264/BT.709 MP4 format.
 
-```bash
-npm run demo:video:reel      # 1. (re)generate the native 1080p reel
-npm run demo:video:readme    # 2. re-encode it to a compact clip
-```
-
-`demo:video:readme` runs ffmpeg on `video/fluux-demo-reel.mp4` (so generate the reel first) and writes a 1080p H.264 clip at CRF 30, small enough to commit, full resolution preserved. File size depends on the captured scenes.
+`npm run demo:video:readme` is for the desktop reel: it encodes `video/fluux-demo-reel.mp4` at CRF 30 and overwrites the same tracked path. Do not run it when refreshing the iOS preview.
 
 ### Prerequisites
 
