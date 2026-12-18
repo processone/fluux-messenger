@@ -1,4 +1,4 @@
-use super::{private_dir, Fixture, ALICE, DECISION, NS, REFUSAL};
+use super::{assert_unrecognized_profile, private_dir, Fixture, ALICE, DECISION, NS, REFUSAL};
 use std::{path::PathBuf, process::Command};
 
 struct Scratch(PathBuf);
@@ -44,12 +44,12 @@ fn writable_btrfs_snapshot_has_an_independent_sealed_store() {
     btrfs("snapshot", &[&original, &snapshot]);
     let mut copy = fixture.store(None);
     copy.root = snapshot.join("e2ee-store-v1");
-    assert_eq!(copy.get(ALICE, NS, REFUSAL).unwrap(), None);
-    copy.erase_account(ALICE, true).unwrap();
+    assert_unrecognized_profile(copy.get(ALICE, NS, REFUSAL));
+    assert_unrecognized_profile(copy.erase_account(ALICE, true));
     assert_eq!(
         store.get(ALICE, NS, REFUSAL).unwrap().as_deref(),
         Some(DECISION)
     );
     assert_eq!(fixture.secrets.0.lock().unwrap().values.len(), 1);
-    println!("The writable snapshot opened no trust records; erasing it retained the original refusal and master key.");
+    println!("The writable snapshot rejected reads and erasure; the original refusal and master key remained.");
 }

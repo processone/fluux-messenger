@@ -817,10 +817,12 @@ restore the `com.processone.fluux*` ones. In the Flatpak, delete the
 `TauriKeychainStorageBackend` implements the SDK `StorageBackend` for one bare
 account JID and one native namespace. Equivalent spellings of a bare JID address
 one account. Each desktop profile has its own snapshots, locks and master-key
-entries. A same-filesystem rename keeps the profile identity. A copied folder
-or writable Btrfs snapshot starts with an independent identity and does not
-open or erase the original profile's keys. Moving by copying across filesystems
-does not transfer the sealed store. The native account snapshot commits all
+entries. A same-filesystem rename keeps the profile identity. A folder copy,
+writable Btrfs snapshot, or cross-filesystem move that carries sealed data stops
+with `e2ee-store-unrecognized-profile`. The app does not open or erase the
+original keys or create replacements. Restore the original profile or use a
+separate empty profile; transferring a sealed store between drives is not
+supported. The native account snapshot commits all
 namespaces under one filesystem lock. Each AES-256-GCM record authenticates its
 account, namespace and name; the snapshot tag authenticates the complete set of
 names and ciphertexts. A missing record in an authenticated snapshot is normal.

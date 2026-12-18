@@ -280,7 +280,17 @@ fn erasing_one_profile_leaves_the_other_profile_readable() {
     println!("two desktop profiles shared a provider; erasing the first left the other readable with its own key");
 }
 
-// FLM-1201 profile choice: a moved profile keeps its key; a copied directory starts independently.
+fn assert_unrecognized_profile<T>(result: Result<T>) {
+    let error = result
+        .err()
+        .expect("copied sealed data must not be used or erased");
+    assert!(
+        error.to_string().starts_with(UNRECOGNIZED_PROFILE),
+        "{error}"
+    );
+}
+
+// The approved profile choices preserve keys on rename and reject unrecognized sealed data.
 #[test]
 fn a_renamed_profile_keeps_keys_and_a_copy_is_isolated() {
     fn copy_tree(from: &Path, to: &Path) {
@@ -302,8 +312,12 @@ fn a_renamed_profile_keeps_keys_and_a_copy_is_isolated() {
     let mut copy = fixture.store(None);
     copy.root = fixture.root.join("copied-profile");
     copy_tree(&original, &copy.root);
-    assert_eq!(copy.get(ALICE, NS, REFUSAL).unwrap(), None);
-    copy.put(ALICE, NS, REFUSAL.into(), DECISION).unwrap();
+    assert_unrecognized_profile(copy.get(ALICE, NS, REFUSAL));
+    assert_unrecognized_profile(copy.list(ALICE, NS, ""));
+    assert_unrecognized_profile(copy.put(ALICE, NS, REFUSAL.into(), DECISION));
+    assert_unrecognized_profile(copy.delete(ALICE, NS, REFUSAL));
+    assert_unrecognized_profile(copy.erase_account(ALICE, true));
+    assert_eq!(fixture.secrets.0.lock().unwrap().values.len(), 1);
     let renamed = fixture.root.join("renamed-profile");
     fs::rename(original, &renamed).unwrap();
     moved.root = renamed;
@@ -313,12 +327,9 @@ fn a_renamed_profile_keeps_keys_and_a_copy_is_isolated() {
     );
     moved.erase_account(ALICE, true).unwrap();
     assert_eq!(moved.get(ALICE, NS, REFUSAL).unwrap(), None);
-    assert_eq!(
-        copy.get(ALICE, NS, REFUSAL).unwrap().as_deref(),
-        Some(DECISION)
-    );
-    assert_eq!(fixture.secrets.0.lock().unwrap().values.len(), 1);
-    println!("same-filesystem rename retained the refusal; erasing the moved profile left only the independent copy's key");
+    assert!(fixture.secrets.0.lock().unwrap().values.is_empty());
+    assert_unrecognized_profile(copy.get(ALICE, NS, REFUSAL));
+    println!("the copied profile rejected reads, writes and erasure; the renamed profile retained the refusal and erased its original key");
 }
 
 // FLM-1201 part 1: serialized writers must not overwrite each other's changes.

@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 pub mod commands;
 
 const VERSION: u8 = 1;
+const UNRECOGNIZED_PROFILE: &str = "e2ee-store-unrecognized-profile";
 const TAMPERED: &str = "e2ee-store-tampered";
 type Records = BTreeMap<String, BTreeMap<String, String>>;
 
@@ -288,6 +289,24 @@ fn scoped_profile(root: &Path) -> Result<(PathBuf, String)> {
     // A rename keeps the directory's file identity; a copy has a different
     // one even if it includes every byte of the original profile directory.
     let identity = profile_file_identity(root)?;
+    for entry in fs::read_dir(root).context("Inspect sealed store profile")? {
+        let entry = entry?;
+        if entry.file_name() == std::ffi::OsStr::new(&identity) {
+            continue;
+        }
+        if !entry.file_type()?.is_dir() {
+            bail!("{UNRECOGNIZED_PROFILE}: sealed data does not belong to this profile");
+        }
+        for file in fs::read_dir(entry.path())? {
+            // Erasure retains lock files so waiters cannot lock a new inode.
+            let file = file?;
+            if !file.file_type()?.is_file()
+                || file.path().extension() != Some(std::ffi::OsStr::new("lock"))
+            {
+                bail!("{UNRECOGNIZED_PROFILE}: sealed data does not belong to this profile");
+            }
+        }
+    }
     let root = root.join(&identity);
     private_dir(&root)?;
     Ok((root, identity))
@@ -315,14 +334,63 @@ fn profile_file_identity(root: &Path) -> Result<String> {
         let stat = rustix::fs::fstatfs(&directory).context("Identify sealed store filesystem")?;
         const BTRFS_SUPER_MAGIC: u32 = 0x9123_683e;
         if stat.f_type as u32 == BTRFS_SUPER_MAGIC {
-            // Linux's fsid_t is two 32-bit words. Btrfs folds its filesystem
-            // UUID and root object ID into them, unlike inode and birth time
-            // which a writable snapshot preserves.
-            let [high, low] = unsafe { std::mem::transmute::<_, [u32; 2]>(stat.f_fsid) };
-            return Ok(format!("{identity}-btrfs-{high:08x}{low:08x}"));
+            let (filesystem, subvolume) = btrfs_profile_ids(&directory)?;
+            return Ok(format!(
+                "{identity}-btrfs-{}-{subvolume:x}",
+                hex::encode(filesystem)
+            ));
         }
     }
     Ok(identity)
+}
+
+#[cfg(target_os = "linux")]
+fn btrfs_profile_ids(directory: &File) -> Result<([u8; 16], u64)> {
+    use rustix::ioctl::{ioctl, opcode, Opcode, Updater};
+
+    #[repr(C)]
+    struct FsInfo {
+        max_id: u64,
+        num_devices: u64,
+        fsid: [u8; 16],
+        remaining: [u8; 992],
+    }
+
+    #[repr(C)]
+    struct InoLookup {
+        treeid: u64,
+        objectid: u64,
+        name: [u8; 4080],
+    }
+
+    const MAGIC: u8 = 0x94;
+    const FS_INFO: Opcode = opcode::read::<FsInfo>(MAGIC, 31);
+    const INO_LOOKUP: Opcode = opcode::read_write::<InoLookup>(MAGIC, 18);
+    const FIRST_FREE_OBJECTID: u64 = 256;
+    let mut fs = FsInfo {
+        max_id: 0,
+        num_devices: 0,
+        fsid: [0; 16],
+        remaining: [0; 992],
+    };
+    let mut subvolume = InoLookup {
+        treeid: 0,
+        objectid: FIRST_FREE_OBJECTID,
+        name: [0; 4080],
+    };
+    // These UAPI buffers have the kernel's 1 KiB and 4 KiB layouts. Looking
+    // up object 256 with tree ID zero returns the directory's containing
+    // subvolume without privileges. The statfs ID may include a mount device.
+    unsafe {
+        ioctl(directory, Updater::<FS_INFO, _>::new(&mut fs))
+            .context("Read Btrfs filesystem UUID")?;
+        ioctl(directory, Updater::<INO_LOOKUP, _>::new(&mut subvolume))
+            .context("Read Btrfs subvolume ID")?;
+    }
+    if fs.fsid == [0; 16] || subvolume.treeid == 0 {
+        bail!("Incomplete Btrfs profile identity");
+    }
+    Ok((fs.fsid, subvolume.treeid))
 }
 
 #[cfg(windows)]
