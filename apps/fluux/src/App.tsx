@@ -110,7 +110,7 @@ function App() {
   // native keepalive / wake listeners are what unstick reconnect after long sleep.
   const { displayActive } = usePlatformState()
   useEffect(() => {
-    if (platform().hasAndroidPushBridge) return connectAndroidPush(client.push)
+    if (platform().hasAndroidPushBridge) return connectAndroidPush(client)
   }, [client])
   useFinishSendsInBackground(client)
   useAccountScopeRehydration()

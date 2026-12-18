@@ -22,15 +22,21 @@ that APK's application ID for `PACKAGE`. These steps have no network effects.
 2. Compare `deliver --es event room-1 --ez direct false`, `deliver --es event
    old-1 --es generation retired`, and `deliver --es event expired-1 --el ttl
    -1`; all must return false. Revoke the OS permission and check a fresh event
-   also returns false; restore permission for the remaining checks.
+   also returns false. Restore permission, then send `deliver --es event cold-1`
+   while Fluux is not open and verify a fresh tray alert before tapping.
 3. Tap in the system tray; Fluux opens normally. Run `consume` twice from the
    fixture build's sign-in screen; expect true, then false. On the existing
    Fluux activity, another delivery returns false. Press Home and verify a
    new delivery and a warm tap. For ordinary process death use `am kill` after
    backgrounding, not `am force-stop`.
 4. Check the `sound` step with `--ez sound true` and false, the corresponding
-   OS channels and DND behavior. Send a new event while offline, then run
-   `logout`; the tray alert must be gone and the old generation rejected.
+   OS channels and system DND. Verify that `quiet --ez quiet true` suppresses a
+   fresh event, then clear quiet mode. Background Fluux, send another event and
+   verify its tray alert. Rotate with `arm --es generation second-registration`;
+   sending the same, still-unexpired event ID under that generation must return
+   false. Disconnect the emulator network, post a fresh event for the new
+   generation, and verify the tray row before running `logout`. The alert must
+   be gone and another event for the retired generation rejected.
    Run `prepare --es account sam@chat.example.test`; it must not inherit the
    old preference, registration or pending tap. Uninstall the fixture APK.
 

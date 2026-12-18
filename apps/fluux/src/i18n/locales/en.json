@@ -1381,7 +1381,9 @@
             "unsupported": "Your server does not support closed-app alerts",
             "pending": "Registering with {{provider}}…",
             "active": "On · {{provider}}",
-            "failed": "Could not update closed-app alerts"
+            "failed": "Could not update closed-app alerts",
+            "logoutBlocked": "Fluux could not turn off closed-app alerts on this phone. Try signing out again.",
+            "accountSwitchBlocked": "Fluux could not clear closed-app alerts for the previous account. Try signing in again."
         },
         "soundsSection": "Sounds",
         "inAppSection": "While Fluux is open",

@@ -234,8 +234,9 @@ may additionally permit access to the development server.
 Check preparation with `npm run test:android`, and native changes with
 `cargo test --locked` and `cargo clippy --locked -- -D warnings` from
 `apps/fluux/src-tauri`. A desktop test run does not validate the Android JNI
-bridge, APK installation or a live connection on a phone. Background connection
-survival and push notifications are not implemented by this host.
+bridge, APK installation or a live connection on a phone. The app does not keep a
+persistent background connection. The ordinary build has no enabled push
+provider; see [Closed-app push bridge](#closed-app-push-bridge).
 
 While the app is connected, message and actionable-event notifications use the
 Tauri notification plugin. With sound disabled, Android 8 and later use a
@@ -320,9 +321,9 @@ contract and then the SDK's XEP-0357 enable IQ. Revocation must target the exact
 old generation, not all registrations for an installation. The bridge does
 not choose a gateway, a provider token API, or a provider unregister command.
 
-Android checks app notification permission and the selected audible/silent
-channel at delivery. The OS controls channel policy and DND; the bridge does
-not request an exemption. Private, non-backup state binds deliveries and tap
+Android checks app notification permission, Fluux Do Not Disturb, and the
+selected audible/silent channel at delivery. The OS controls channel policy
+and DND; the bridge does not request an exemption. Private, non-backup state binds deliveries and tap
 receipts to the current account and registration independently of the WebView.
 Opt-out, logout and account replacement invalidate native ownership and clear
 remote alerts even when no server can be reached. A valid tap opens the normal

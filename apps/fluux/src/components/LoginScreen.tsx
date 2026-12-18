@@ -1,3 +1,4 @@
+import { AndroidPushInvalidationError } from '@/platform/android/push'
 import { withdrawCertificateReview } from '@/utils/certificateTrust'
 import { LoginMinimumConnectionLevel } from './MinimumConnectionLevel'
 import { acceptSavedMinimum, commitConnectionMinimum, holdForMinimumSaves, MINIMUM_STORAGE_ERROR, MINIMUM_STORAGE_UNAVAILABLE, subscribeConnectionMinimum } from '@/utils/connectionMinimum'
@@ -498,8 +499,10 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
         stopSaving()
         throw error
       }
-    } catch {
-      // Error is handled in hook
+    } catch (error) {
+      if (error instanceof AndroidPushInvalidationError) {
+        connectionStore.getState().setError(t('settings.androidPush.accountSwitchBlocked'))
+      }
     }
   }
 

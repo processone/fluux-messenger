@@ -27,7 +27,8 @@ class PushFixture : BroadcastReceiver() {
                 }.getBoolean("activated").toString()
             }
             "status" -> command("status").let { "available=${it.optBoolean("available")} permission=${it.optBoolean("permission")} registered=${it.optBoolean("registered")}" }
-            "sound" -> command("sound") { put("sound", intent.getBooleanExtra("sound", false)) }.toString()
+            "sound" -> command("policy") { put("sound", intent.getBooleanExtra("sound", false)) }.toString()
+            "quiet" -> command("policy") { put("quiet", intent.getBooleanExtra("quiet", false)) }.toString()
             "deliver" -> AndroidPush.deliver(
                 context,
                 intent.getStringExtra("provider") ?: "fixture",

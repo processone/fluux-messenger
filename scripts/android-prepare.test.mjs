@@ -69,13 +69,23 @@ test('Android preparation emits network and activity configuration and installs 
       cleartextTrafficPermitted: 'true',
       domains: ['127.0.0.1', 'localhost', '::1'].sort((a, b) => a.localeCompare(b)).map(name => ({ name, includeSubdomains: 'false' })),
     }])
-    const plugin = join(main, 'java/com/processone/fluux/keyboard/KeyboardInsetsPlugin.kt')
-    const sourcePlugin = readFileSync(new URL('../apps/fluux/src-tauri/mobile/android/KeyboardInsetsPlugin.kt', import.meta.url))
-    assert.deepEqual(readFileSync(plugin), sourcePlugin)
+    const overlays = [
+      ['KeyboardInsetsPlugin.kt', 'java/com/processone/fluux/keyboard/KeyboardInsetsPlugin.kt'],
+      ['AndroidPush.kt', 'java/com/processone/fluux/push/AndroidPush.kt'],
+      ['AndroidPushPlugin.kt', 'java/com/processone/fluux/push/AndroidPushPlugin.kt'],
+      ['push-strings.xml', 'res/values/fluux_push_strings.xml'],
+    ]
+    const checkOverlays = () => {
+      for (const [source, target] of overlays) {
+        assert.deepEqual(readFileSync(join(main, target)),
+          readFileSync(new URL(`../apps/fluux/src-tauri/mobile/android/${source}`, import.meta.url)), target)
+      }
+    }
+    checkOverlays()
     prepareAndroid(project)
     assert.equal(readFileSync(manifest, 'utf8'), first)
     assert.ok(parseXml(readFileSync(policyPath, 'utf8')).documentElement.isEqualNode(policy.documentElement))
-    assert.deepEqual(readFileSync(plugin), sourcePlugin)
+    checkOverlays()
   } finally {
     rmSync(project, { recursive: true, force: true })
   }

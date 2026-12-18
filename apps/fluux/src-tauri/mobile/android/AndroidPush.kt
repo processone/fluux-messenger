@@ -103,7 +103,6 @@ object AndroidPush {
             state.optString(GENERATION) == generation && marker.matches(generation)
 
     private fun clearAlert(context: Context, state: JSONObject) {
-        state.remove("events")
         state.remove("alert")
         state.remove("pending")
         write(context, state)
@@ -124,7 +123,7 @@ object AndroidPush {
         val account = args.optString("account").takeIf { it.isNotEmpty() }?.let(::owner)
         val matches = account != null && state.optString("owner") == account && state.optString("route") == route
         val retired = JSONObject()
-        if (matches && (operation == "revoke" || (operation == "preference" && !args.getBoolean("optedIn")))) {
+        if (matches && (operation in listOf("revoke", "disarm") || (operation == "preference" && !args.getBoolean("optedIn")))) {
             if (state.has(GENERATION)) retired.put(GENERATION, state.getString(GENERATION))
             if (state.has("registration")) retired.put("registration", state.getJSONObject("registration"))
         }
@@ -134,7 +133,14 @@ object AndroidPush {
                 clearAlert(context, state)
             }
             "revoke" -> {
+                check(matches || account == null || !state.has(GENERATION))
                 state = JSONObject()
+                clearAlert(context, state)
+            }
+            "disarm" -> if (matches) {
+                state.put("lease", UUID.randomUUID().toString())
+                state.remove(GENERATION)
+                state.remove("registration")
                 clearAlert(context, state)
             }
             "preference" -> if (matches) {
@@ -146,8 +152,9 @@ object AndroidPush {
                     clearAlert(context, state)
                 }
             }
-            "sound" -> if (matches) {
-                state.put("sound", args.getBoolean("sound"))
+            "policy" -> if (matches) {
+                if (args.has("sound")) state.put("sound", args.getBoolean("sound"))
+                if (args.has("quiet")) state.put("quiet", args.getBoolean("quiet"))
                 write(context, state)
             }
             "activate" -> if (matches && state.optBoolean("optedIn") && allowed(context) &&
@@ -166,7 +173,8 @@ object AndroidPush {
                 if (!matches || pending == null) return JSONObject().put("consumed", false)
                 state.remove("pending")
                 write(context, state)
-                return JSONObject().put("consumed", allowed(context) && validAlert(state, route, pending))
+                return JSONObject().put("consumed", allowed(context) && matching(state, route, pending.optString(GENERATION)) &&
+                    pending.optLong("tapUntil") > System.currentTimeMillis())
             }
             "status" -> Unit
             else -> error("Unknown Android push operation")
@@ -199,7 +207,7 @@ object AndroidPush {
         if (events.has(eventId) || events.length() >= MAX_EVENTS) return false
         events.put(eventId, expiresAt)
         state.put("events", events)
-        if (foreground != null) { write(context, state); return false }
+        if (foreground != null || state.optBoolean("quiet")) { write(context, state); return false }
 
         val sound = state.optBoolean("sound")
         ensureChannel(context, sound)
@@ -228,7 +236,8 @@ object AndroidPush {
     }
 
     private fun validAlert(state: JSONObject, route: String, alert: JSONObject): Boolean =
-        matching(state, route, alert.optString(GENERATION)) && alert.optLong("expires") > System.currentTimeMillis()
+        matching(state, route, alert.optString(GENERATION)) &&
+            (Build.VERSION.SDK_INT < 26 || alert.optLong("expires") > System.currentTimeMillis())
 
     @Synchronized
     internal fun recordTap(context: Context, nonce: String?): Boolean {
@@ -237,7 +246,7 @@ object AndroidPush {
         val alert = state.optJSONObject("alert") ?: return false
         if (nonce == null || alert.optString(NONCE) != nonce || !allowed(context) || !validAlert(state, route, alert)) return false
         state.remove("alert")
-        state.put("pending", alert)
+        state.put("pending", alert.put("tapUntil", System.currentTimeMillis() + MAX_AGE_MS))
         write(context, state)
         return true
     }

@@ -43,6 +43,9 @@ export interface ConnectionEvents {
     discoveryFailure?: DiscoveryFailure | null
   }
 
+  /** The session has resumed or must run fresh discovery and setup. */
+  'connection:session': { kind: 'fresh' | 'resumed' }
+
   /** Successfully authenticated */
   'connection:authenticated': {
     jid: string
