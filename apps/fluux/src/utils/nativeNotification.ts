@@ -2,7 +2,6 @@ import { invoke } from '@tauri-apps/api/core'
 import { connectionStore, getBareJid } from '@fluux/sdk'
 import { osNotificationSilent } from './notificationSound'
 import { communicationAvailable } from '@/platform'
-import { withForegroundDeadline } from './windowsForeground'
 
 export interface NotificationNames {
   title: string
@@ -39,7 +38,7 @@ export function currentAccountId(): string | null {
 }
 
 /** Windows decides attention and toast eligibility together at native submission. */
-export function postWindowsMessageAlert(payload: NativeDesktopNotification | null): Promise<boolean | undefined> {
+export function postWindowsMessageAlert(payload: NativeDesktopNotification | null, tag?: string): Promise<boolean | undefined> {
   const notification = payload && {
     title: payload.title,
     body: payload.body,
@@ -47,10 +46,10 @@ export function postWindowsMessageAlert(payload: NativeDesktopNotification | nul
     avatarPath: payload.avatarPath,
     silent: osNotificationSilent(),
   }
-  return withForegroundDeadline(invoke<boolean>('post_windows_message_alert', { notification }).catch(error => {
+  return invoke<boolean>('post_windows_message_alert', { notification, ...(tag && { tag }) }).catch(error => {
     console.error('[Notifications] Windows message alert failed:', error)
     return undefined
-  }))
+  })
 }
 
 /**

@@ -44,8 +44,8 @@ export function useWindowVisibility(): void {
       // read position the user never caught up to. Gajim gates the same transition
       // on view_is_at_bottom(); this is that gate.
       //
-      // The notification dismissal stays unconditional — the user IS at the app now,
-      // so the OS-level alert has served its purpose either way.
+      // Only other platforms dismiss on focus. On Windows, the OS alert stays until the
+      // foreground viewport confirms the read or the store commits a synced read.
       if (!wasFocused && isFocused && allowFocusRegain) {
         const activeConversationId = chatStore.getState().activeConversationId
         if (activeConversationId) {

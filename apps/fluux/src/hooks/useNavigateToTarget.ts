@@ -50,7 +50,7 @@ export function useNavigateToTarget() {
    * Navigate to a 1:1 conversation.
    * Uses URL-based navigation (/messages/:jid) and sets active conversation.
    * Optionally scrolls to a specific message.
-   * Dismisses this conversation's notification.
+   * On Windows, the notification stays until the read is confirmed.
    */
   const navigateToConversation = (conversationId: string, messageId?: string | MessageRowRef) => {
     if (messageId) {
@@ -103,7 +103,7 @@ export function useNavigateToTarget() {
    * Navigate to a MUC room.
    * Uses URL-based navigation (/rooms/:jid) and sets active room.
    * Optionally scrolls to a specific message.
-   * Dismisses this room's notification.
+   * On Windows, the notification stays until the read is confirmed.
    */
   const navigateToRoom = (roomJid: string, messageId?: string | MessageRowRef) => {
     if (messageId) {

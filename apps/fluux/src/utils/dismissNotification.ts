@@ -3,6 +3,7 @@ import { isMobileTauri } from '@/utils/tauriPlatform'
 import { webTag, type NavType } from './notificationNavigation'
 import { serviceWorkerRegistration } from './webNotification'
 import { platform } from '@/platform'
+import { usesWindowsForeground } from './windowsForeground'
 
 export type { NavType }
 
@@ -17,8 +18,8 @@ function inTauri(): boolean {
  * is read, leaving other conversations' notifications untouched. Best-effort
  * and platform-specific:
  * - Desktop Tauri: native backend, grouped by account + conversation.
- *   Windows currently treats the command as best-effort because the inbox
- *   WinRT wrapper does not expose notification history tags.
+ *   Windows message history is handled by the read callback's ordered path,
+ *   not by focus, navigation or this best-effort helper.
  * - iOS: the push plugin removes delivered pushes and local notifications
  *   for the conversation. Only store-confirmed read callbacks set `read` for
  *   the account-checked, content-free widget diagnostic; navigation does not.
@@ -26,6 +27,7 @@ function inTauri(): boolean {
  * - Web (PWA): service worker registration, keyed by tag.
  */
 export async function dismissNotification(navType: NavType, navTarget: string, options: { read?: boolean } = {}): Promise<void> {
+  if (usesWindowsForeground()) return
   try {
     const jid = connectionStore.getState().jid
     const accountId = jid ? getBareJid(jid) : null
