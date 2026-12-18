@@ -57,6 +57,7 @@ import { computeMediaAutoload } from '@/utils/mediaAutoload'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { getRoomJoinErrorMessage } from '@/utils/roomJoinError'
 import { auroraSenderColor, nickColorSeed } from '@/utils/senderColor'
+import { RoomToolbarGate } from './conversation/RoomToolbarGate'
 import type { MessageListHandle } from './conversation/messageListBoundary'
 import { messageRowId } from './conversation/messageRowIdentity'
 import { donateIOSConversation } from '@/platform/ios/shareSuggestions'
@@ -1128,12 +1129,8 @@ const RoomTimeline = memo(function RoomTimeline({
     )
   }
 
-  return (
+  const list = (
     <MessageList
-      // Remount the message view (fresh virtualizer + scroll refs) per room so no imperative
-      // scroll state — the @tanstack virtualizer's measurement/offset cache above all — bleeds
-      // between rooms. Restoration survives via scrollStateManager (keyed by room jid).
-      key={room.jid}
       conversationId={room.jid}
       timeline={{
         messages,
@@ -1178,6 +1175,10 @@ const RoomTimeline = memo(function RoomTimeline({
       extraContent={extraContent}
     />
   )
+  // Remount the message view (fresh virtualizer + scroll refs) per room so no imperative
+  // scroll state — the @tanstack virtualizer's measurement/offset cache above all — bleeds
+  // between rooms. Restoration survives via scrollStateManager (keyed by room jid).
+  return <RoomToolbarGate key={room.jid} hasMessages={messages.length > 0}>{list}</RoomToolbarGate>
 })
 
 interface RoomMessageBubbleWrapperProps {

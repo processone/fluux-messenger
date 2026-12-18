@@ -16,6 +16,7 @@ import { Avatar } from '../Avatar'
 import { NickText, NickSentence } from '../NickText'
 import { AvatarLightbox } from '../AvatarLightbox'
 import { MessageToolbar, type MessageToolbarProps } from './MessageToolbar'
+import { RoomToolbarsPending } from './RoomToolbarGate'
 import { useForwardMessage } from './forwardMessageContext'
 import { ForwardedCopyCard } from './ForwardedCopyCard'
 import { RoomMessageLinkPreview } from './RoomMessageLinkPreview'
@@ -70,7 +71,11 @@ function replyQuoteCardStyle(senderColor: string): ReplyQuoteCardStyle {
 // initial mount so the virtualizer can position the list first. Keep the update
 // local to this boundary and mount even idle controls for keyboard navigation.
 function DeferredMessageToolbar(props: MessageToolbarProps) {
-  const ready = useDeferredValue(true, false)
+  const pending = useContext(RoomToolbarsPending)
+  // Chats and rows virtualized in later keep the normal React deferral.
+  const [mountedDuringEntry] = useState(pending)
+  const deferred = useDeferredValue(!mountedDuringEntry, false)
+  const ready = mountedDuringEntry ? !pending : deferred
   if (!ready && props.isHovered === false && !props.isSelected && !props.interactionHeld
     && !props.showReactionPicker && !props.showMoreMenu) return null
   return <MessageToolbar {...props} />
