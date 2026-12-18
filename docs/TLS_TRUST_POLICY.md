@@ -6,11 +6,13 @@ cipher suite, named key exchange group and server identity verification, where
 available. The Authentication row continues to show the sign-in mechanism. On
 short screens, Tab focuses the details body for keyboard scrolling. The web
 version offers no level and no details, because the browser negotiates TLS
-itself and reports no level, version, suite or group to the page. Its Connection
+itself and reports no level, version, suite or group to the page. The server hint
+in Advanced sign-in explains that the browser controls TLS for secure WebSocket
+(`wss://`) and Fluux cannot set a minimum there. Its Connection
 row shows the transport, and says Encrypted over secure WebSocket, Not encrypted over plain WebSocket and Checking
 connection while reconnecting.
 
-On desktop, iPhone and Android, Fluux selects **Level 1 or higher** when you enter
+On desktop, iPhone and Android, Fluux selects **Level 1 or higher — TLS 1.2+** when you enter
 an account that is new to this installation and the build reports Level 1 support.
 The picker appears on sign-in without Advanced mode. Fluux saves the floor before
 connecting, unless you explicitly choose another level. While support is still
@@ -33,6 +35,10 @@ unreadable level also keeps it visible. Once shown for an address, it stays unti
 the person leaves the screen or types another address. On sign-in it sits after
 the server field, under the Advanced mode switch. After sign-in it is in
 Settings → Profile → Account, under Connection. The web build never shows it.
+The numbered choices read **Level 1 or higher — TLS 1.2+**, **Level 2 or higher —
+TLS 1.3** and **Level 3 only — TLS 1.3 hybrid**, where available. A version match
+alone is not enough: the connection must also meet the level's server identity,
+cipher suite and key exchange requirements. Hybrid refers to key exchange.
 The live level remains separate from the chosen requirement. Neither describes
 message encryption or server-to-server connections.
 
@@ -49,8 +55,7 @@ authentication. A server key trusted for the account can verify server identity.
 The connection still has to meet the encryption requirements of the level. The live guide
 also explains that Level 0 is not a selectable minimum.
 Opening either guide changes no selection or saved preference. Neither guide appears
-on the web. The browser remains reporting-only for
-minimum enforcement. Mobile builds enforce the same gate but list a level only when
+on the web. Mobile builds enforce the same gate but list a level only when
 the build reports it (see Mobile enforcement below).
 
 ## Classification owner

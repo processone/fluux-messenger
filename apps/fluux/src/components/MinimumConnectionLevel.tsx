@@ -12,6 +12,13 @@ function useSavedMinimum(jid: string): number {
   return useSyncExternalStore(subscribeConnectionMinimum, () => connectionMinimumForDisplay(jid))
 }
 
+const minimumOptions = [
+  [0, 'connectionMinimum.none'],
+  [1, 'connectionMinimum.level1Option'],
+  [2, 'connectionMinimum.level2Option'],
+  [3, 'connectionMinimum.level3Option'],
+] as const
+
 export function MinimumLevelSelect({ value, onChange, disabled = false }: {
   value: number
   onChange: (value: number) => void
@@ -28,7 +35,9 @@ export function MinimumLevelSelect({ value, onChange, disabled = false }: {
         aria-describedby={storageUnavailable ? `${id}-storage` : undefined}
         className="w-full rounded-lg border border-fluux-muted/30 bg-fluux-bg px-3 py-2 text-sm text-fluux-text disabled:opacity-50">
         {value < 0 && <option value={value} disabled>{t(storageUnavailable ? 'connectionMinimum.refusal.invalid.title' : 'connectionMinimum.invalid')}</option>}
-        {!storageUnavailable && [0, 1, 2, 3].filter(level => level === 0 || level === value || available.includes(level)).map(level => <option key={level} value={level}>{level === 0 ? t('connectionMinimum.none') : level === 3 ? t('connectionMinimum.only') : t('connectionMinimum.atLeast', { level })}</option>)}
+        {!storageUnavailable && minimumOptions
+          .filter(([level]) => level === 0 || level === value || available.includes(level))
+          .map(([level, label]) => <option key={level} value={level}>{t(label)}</option>)}
       </select>
       <p id={`${id}-storage`} className="text-xs text-fluux-muted">{t(storageUnavailable ? 'connectionMinimum.storageUnavailable' : 'connectionMinimum.description')}</p>
       <TlsLevelHelp minimum />
