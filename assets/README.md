@@ -9,6 +9,7 @@ Media used by the repository's README and docs.
   outlines so it needs no font). `readme/fluux-logo.png` is a 2x raster fallback.
 - `readme/fluux-demo.mp4` - Compact demo reel embedded in the README. See
   [docs/DEMO_MODE.md](../docs/DEMO_MODE.md) for how to refresh it.
+- `readme/fluux-ios-preview.mp4` - Compact iOS preview linked separately from the README.
 
 ## App icons
 

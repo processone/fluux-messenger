@@ -98,6 +98,20 @@ npm run demo:video:readme    # 2. re-encode it to a compact clip
 
 `demo:video:readme` runs ffmpeg on `video/fluux-demo-reel.mp4` (so generate the reel first) and writes a 1080p H.264 clip at CRF 30, small enough to commit, full resolution preserved. File size depends on the captured scenes.
 
+The README also links separately to `assets/readme/fluux-ios-preview.mp4`.
+The desktop reel commands do not update it. To refresh it, start from the
+finished 1080p MP4 from [the iOS preview project](https://github.com/processone/demo-videos/tree/main/fluux-ios-video).
+Set `IOS_EXPORT` to that file and convert it without re-rendering. This command
+removes the AAC soundtrack and preserves the resolution and frame rate:
+
+```bash
+ffmpeg -i "$IOS_EXPORT" \
+  -vf 'scale=out_range=tv:out_color_matrix=bt709,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv' \
+  -c:v libx264 -threads 4 -crf 30 -preset slow \
+  -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 \
+  -movflags +faststart -an assets/readme/fluux-ios-preview.mp4
+```
+
 ### Prerequisites
 
 ```bash
