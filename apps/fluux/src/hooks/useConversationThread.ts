@@ -12,6 +12,7 @@ import { findLastEditableMessage } from '@/utils/messageUtils'
 import { useExpandedMessagesStore } from '@/stores/expandedMessagesStore'
 import { reactionMentionStore } from '@/stores/reactionMentionStore'
 import { easterEggMentionStore } from '@/stores/easterEggMentionStore'
+import { reportWindowsLiveEdgeRead } from '@/utils/windowsMessageToastQueue'
 
 type ThreadMessage = Message | RoomMessage
 
@@ -232,8 +233,10 @@ export function useConversationThread<M extends ThreadMessage>(source: Conversat
   }, [id, kind, viewportEvidenceKey, viewportGeneration])
 
   const handleMessageSeen = useCallback((rowId: string) => {
-    if (id && chatViewportCanReport()) advanceReadPointer(id, messageRowRefFromRowId(rowId))
-  }, [id, advanceReadPointer, chatViewportCanReport])
+    if (!id || !chatViewportCanReport()) return
+    advanceReadPointer(id, messageRowRefFromRowId(rowId))
+    reportWindowsLiveEdgeRead(kind, id, rowId, listHandleRef.current?.isAtBottom() ?? false)
+  }, [id, kind, listHandleRef, advanceReadPointer, chatViewportCanReport])
 
   // Delayed callbacks carry the generation of the view that measured the geometry.
   const reportLiveEdge = useCallback(

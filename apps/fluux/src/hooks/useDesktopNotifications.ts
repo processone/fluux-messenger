@@ -32,7 +32,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { iosHaptic } from '@/platform/ios/haptics'
 import { platform } from '@/platform'
 import { usesWindowsForeground, withForegroundDeadline } from '@/utils/windowsForeground'
-import { queueWindowsMessageToast, type WindowsMessageToastKind } from '@/utils/windowsMessageToastQueue'
+import { queueWindowsMessageToast, subscribeWindowsLiveEdgeReads, type WindowsMessageToastKind } from '@/utils/windowsMessageToastQueue'
 
 /** Duration of the post-reconnect window during which offline-delivery
  *  notifications are coalesced to one per conversation. */
@@ -323,21 +323,24 @@ export function useDesktopNotifications(): void {
         ? await withForegroundDeadline(getNotificationAvatarUrl(avatar?.avatar, avatar?.avatarHash))
         : undefined
       if (!accountId || !currentWindowsArrival()) return false
-      const submitted = queueWindowsMessageToast(accountId, windowsKind, windowsAddress, async () => {
-        const latest = await resolveTarget(original)
-        if (!latest || !currentWindowsArrival()) return null
-        const entity = latest.kind === 'chat' ? chatStore.getState().conversations.get(latest.entity.id)
-          : roomStore.getState().rooms.get(latest.entity.jid)
-        if (!entity || !isNotificationMessageUnread(latest.message, entity.readPointer)) return null
-        const notification = buildLocalMessageNotification(latest, t, i18n?.language ?? 'en', false)
-        if (!notification) return null
-        const { title, body, navType, navTarget, messageId } = notification
-        return postWindowsMessageAlert(getNotificationPermissionGranted() ? {
-          title, body, navType, navTarget, messageId, accountId,
-          avatarPath: avatarUrl?.startsWith('file://') ? avatarUrl.slice('file://'.length) : null,
-        } : null)
+      const inFront = await new Promise<boolean | undefined | null>(reply => {
+        void queueWindowsMessageToast(accountId, windowsKind, windowsAddress, async () => {
+          const latest = await resolveTarget(original)
+          if (!latest || !currentWindowsArrival()) { reply(null); return }
+          const entity = latest.kind === 'chat' ? chatStore.getState().conversations.get(latest.entity.id)
+            : roomStore.getState().rooms.get(latest.entity.jid)
+          if (!entity || !isNotificationMessageUnread(latest.message, entity.readPointer)) { reply(null); return }
+          const notification = buildLocalMessageNotification(latest, t, i18n?.language ?? 'en', false)
+          if (!notification) { reply(null); return }
+          const { title, body, navType, navTarget, messageId } = notification
+          const posting = postWindowsMessageAlert(getNotificationPermissionGranted() ? {
+            title, body, navType, navTarget, messageId, accountId,
+            avatarPath: avatarUrl?.startsWith('file://') ? avatarUrl.slice('file://'.length) : null,
+          } : null)
+          void withForegroundDeadline(posting).then(reply)
+          await posting
+        }).catch(() => reply(undefined))
       })
-      const inFront = await withForegroundDeadline(submitted)
       if (inFront === null) return false
       if (inFront) {
         const latest = await resolveTarget(original)
@@ -564,13 +567,15 @@ export function useDesktopNotifications(): void {
 
   // A read that settled during catch-up never crosses unread > 0 → 0: the message and a
   // XEP-0490 marker from another client arrive together after a fresh session.
-  useEffect(
-    () => subscribeSettledReads(({ kind, conversationId }) => {
+  useEffect(() => {
+    const onRead = (kind: 'chat' | 'room', conversationId: string) => {
       if (kind === 'chat') handleConversationRead(conversationId)
       else handleRoomRead(conversationId)
-    }),
-    [],
-  )
+    }
+    const stopSettled = subscribeSettledReads(({ kind, conversationId }) => onRead(kind, conversationId))
+    const stopLiveEdge = subscribeWindowsLiveEdgeReads(onRead)
+    return () => { stopSettled(); stopLiveEdge() }
+  }, [])
 
   // Subscribe to notification events
   useNotificationEvents({

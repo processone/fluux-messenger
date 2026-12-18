@@ -4,6 +4,11 @@ import { chatStore, connectionStore, roomStore } from '@fluux/sdk/stores'
 import type { NotificationEventHandlers } from '@fluux/sdk'
 import { setPlatformForTesting } from '@/platform'
 import { dismissNotification } from '@/utils/dismissNotification'
+import { messageRowId } from '@/components/conversation/messageRowIdentity'
+import { useSettingsStore } from '@/stores/settingsStore'
+import { useToastStore } from '@/stores/toastStore'
+import { FOREGROUND_DEADLINE_MS } from '@/utils/windowsForeground'
+import { reportWindowsLiveEdgeRead } from '@/utils/windowsMessageToastQueue'
 import { getNotificationAvatarUrl } from '@/utils/notificationAvatar'
 import { chatNotificationFixture, resetNotificationFixtures, roomNotificationFixture } from './notification.testHelpers'
 import { useDesktopNotifications } from './useDesktopNotifications'
@@ -66,10 +71,12 @@ describe('Windows message alert cleanup', () => {
     connectionStore.setState({ jid: `${accountId}/laptop` })
     invoke.mockReset().mockResolvedValue(false)
     vi.mocked(getNotificationAvatarUrl).mockReset().mockResolvedValue(undefined)
+    useSettingsStore.setState({ inAppBannerEnabled: true })
+    useToastStore.setState({ toasts: [] })
     restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'windows' })
   })
 
-  afterEach(() => { cleanup(); restorePlatform() })
+  afterEach(() => { cleanup(); restorePlatform(); vi.useRealTimers() })
 
   it('does not clear from navigation, but clears only the room after a settled read', async () => {
     renderHook(() => useDesktopNotifications())
@@ -105,6 +112,53 @@ describe('Windows message alert cleanup', () => {
       [clearCommand, { navType: 'conversation', navTarget: peer, accountId }],
       [postCommand, { notification: expect.objectContaining({ target: expect.objectContaining({ messageId: 'review', accountId }) }) }],
     ]))
+  })
+
+  it('gives the native foreground reply its own deadline after earlier cleanup', async () => {
+    const clear = deferred<void>()
+    invoke.mockImplementation((command, data) => command === clearCommand ? clear.promise :
+      Promise.resolve(command === postCommand && data.notification.target.messageId === 'correction'))
+    renderHook(() => useDesktopNotifications())
+    await act(async () => { await deliverChat('meeting', 'The meeting moved to 3 PM.') })
+    act(readChat)
+    await waitFor(() => expect(operations().at(-1)?.[0]).toBe(clearCommand))
+    vi.useFakeTimers()
+    let next: Promise<unknown> | undefined
+    try {
+      await act(async () => {
+        next = deliverChat('correction', 'The meeting is now at 4 PM.')
+        await vi.advanceTimersByTimeAsync(FOREGROUND_DEADLINE_MS + 1)
+      })
+      expect(operations().map(([command]) => command)).toEqual([postCommand, clearCommand])
+    } finally { clear.resolve(undefined) }
+    await act(async () => { await next })
+    expect(useToastStore.getState().toasts).toEqual([
+      expect.objectContaining({ message: expect.stringContaining('The meeting is now at 4 PM.') }),
+    ])
+  })
+
+  it.each(['chat', 'room'] as const)('clears a confirmed live-edge %s read even when the badge was already zero', async kind => {
+    const address = kind === 'chat' ? peer : room
+    const [entity, latest] = kind === 'chat'
+      ? chatNotificationFixture({ id: peer, unreadCount: 0 }, { id: 'notes', body: 'The notes are ready.' })
+      : roomNotificationFixture({ jid: room, unreadCount: 0 }, { id: 'notes', body: 'The notes are ready.' })
+    expect(entity.unreadCount).toBe(0)
+    if (kind === 'chat') chatStore.setState({ activeConversationId: peer })
+    else roomStore.setState({ activeRoomJid: room })
+    renderHook(() => useDesktopNotifications())
+    const row = messageRowId(latest)!
+    reportWindowsLiveEdgeRead(kind, address, row, true)
+    if (kind === 'chat') chatStore.getState().markReadToNewest(peer)
+    else roomStore.getState().markReadToNewest(room)
+    reportWindowsLiveEdgeRead(kind, address, row, false)
+    reportWindowsLiveEdgeRead(kind, address, 'earlier-notes', true)
+    await act(async () => {})
+    expect(operations()).toEqual([])
+
+    reportWindowsLiveEdgeRead(kind, address, row, true)
+    await waitFor(() => expect(operations()).toEqual([[clearCommand, {
+      navType: kind === 'chat' ? 'conversation' : 'room', navTarget: address, accountId,
+    }]]))
   })
 
   it('does not resurrect a message whose avatar preparation completed after reading', async () => {
