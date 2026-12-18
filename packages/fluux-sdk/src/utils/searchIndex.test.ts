@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi, expectTypeOf } from 'vitest'
 import 'fake-indexeddb/auto'
-import { IDBFactory, IDBObjectStore, IDBIndex, IDBCursor } from 'fake-indexeddb'
+import { IDBFactory, IDBObjectStore, IDBIndex } from 'fake-indexeddb'
 import { openDB } from 'idb'
 import type { RoomMessage } from '../core/types'
 import type { StoredMessage } from '../core/types/message-internal'
@@ -22,7 +22,6 @@ import {
   rebuildSearchIndex,
   clearSearchIndex,
   closeSearchIndex,
-  isPostingsReady,
   isFilterIndexReady,
   tokenize,
   parseSearchQuery,
@@ -68,15 +67,16 @@ function createRoomMessage(roomJid: string, overrides: Partial<RoomMessage> = {}
   }
 }
 
-/**
- * Put the open database back in the state of one not yet copied to the time-sorted
- * index: a search then reads the old posting lists, as an upgraded database does.
- */
-async function useOldLists(scope = 'test@example.com') {
-  await initSearchIndex(scope)
-  const db = await openDB(`fluux-search-index:${scope}`)
-  await db.delete('search-meta', 'postings-ready')
-  db.close()
+async function openVersion4Search(scope = 'test@example.com') {
+  return openDB(`fluux-search-index:${scope}`, 4, {
+    upgrade(db) {
+      db.createObjectStore('search-tokens', { keyPath: 'token' })
+      const docs = db.createObjectStore('search-docs', { keyPath: 'indexId' })
+      docs.createIndex('conversationId', 'conversationId')
+      docs.createIndex('identityKeys', 'identityKeys', { multiEntry: true })
+      db.createObjectStore('search-meta', { keyPath: 'key' })
+    },
+  })
 }
 
 // Observing a no-op or initialization must not create the database being checked.
@@ -305,9 +305,7 @@ describe('searchIndex', () => {
     })
 
     it('should read a legacy document without optional identity fields', async () => {
-      // A legacy document has no time-sorted rows, so only the old lists find it.
-      await useOldLists()
-      const db = await openDB('fluux-search-index:test@example.com')
+      const db = await openVersion4Search()
       const tx = db.transaction(['search-tokens', 'search-docs'], 'readwrite')
       await tx.objectStore('search-docs').put({
         indexId: 'room:legacy-archive',
@@ -487,13 +485,8 @@ describe('searchIndex', () => {
     })
   })
 
-  // Both read paths owe the same scoped answers; only the old lists are pinned to
-  // how they read, because the time-sorted path reads differently by design.
-  describe.each([
-    { path: 'old lists', old: true },
-    { path: 'time-sorted index', old: false },
-  ])('scoped searches read only what can appear ($path)', ({ old }) => {
-    beforeEach(async () => { if (old) await useOldLists() })
+  describe.each([{ upgraded: false }, { upgraded: true }])('scoped searches (upgraded=$upgraded)', ({ upgraded }) => {
+    beforeEach(async () => { if (upgraded) (await openVersion4Search()).close() })
 
     async function seed() {
       for (let i = 0; i < 60; i++) {
@@ -521,29 +514,16 @@ describe('searchIndex', () => {
       expect(rooms[0].isRoom).toBe(true)
     })
 
-    it.runIf(old)('never fetches a document outside the conversation or type filter', async () => {
+    it('uses the conversation lookup for a small scoped search', async () => {
       await seed()
-      const fetched: string[] = []
-      const get = IDBObjectStore.prototype.get
-      const spy = vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (this: IDBObjectStore, ...args) {
-        if (this.name === 'search-docs') fetched.push(String(args[0]))
-        return get.apply(this, args)
-      })
-      const scopes = [
-        { conversationId: 'alice@example.com' },
-        { isRoom: true },
-        { isRoom: false },
-        { conversationId: 'dev@conference.example.com', isRoom: true },
-      ]
-      for (const scope of scopes) {
-        fetched.length = 0
-        const results = await search('common', { ...scope, limit: 100 })
-        expect(results.length).toBeGreaterThan(0)
-        const allowed = new Set(results.map((r) => r.indexId))
-        expect(fetched.length).toBe(allowed.size)
-        expect(fetched.every((id) => allowed.has(id))).toBe(true)
-      }
-      spy.mockRestore()
+      const reads = vi.spyOn(IDBIndex.prototype, 'getAll')
+      try {
+        expect((await search('common', { conversationId: 'alice@example.com', limit: 3 })).map(row => row.messageId))
+          .toEqual(['scoped-59', 'scoped-57', 'scoped-55'])
+        const ranges = reads.mock.calls.flatMap(([query], i) =>
+          (reads.mock.instances[i] as IDBIndex).name === 'conversationId' ? [query] : [])
+        expect(ranges).toEqual([expect.objectContaining({ lower: 'alice@example.com', upper: 'alice@example.com' })])
+      } finally { reads.mockRestore() }
     })
 
     it('matches an unscoped search filtered afterwards, ties and phrases included', async () => {
@@ -592,7 +572,7 @@ describe('searchIndex', () => {
       vi.restoreAllMocks()
     })
 
-    it.runIf(old)('probes one rare candidate without enumerating the conversation', async () => {
+    it('reads only one document for a rare match in a global search', async () => {
       for (let i = 0; i < 80; i++) {
         await indexMessage(createChatMessage('alice@example.com', {
           id: `busy-${i}`, body: `ordinary chatter ${i}`,
@@ -603,14 +583,11 @@ describe('searchIndex', () => {
         id: 'rare-1', body: 'ordinary zebrafish sighting',
         timestamp: new Date(1_700_000_100_000),
       }))
-      const getAllKeys = vi.spyOn(IDBIndex.prototype, 'getAllKeys')
-      const step = vi.spyOn(IDBCursor.prototype, 'continue')
-      const results = await search('zebrafish', { conversationId: 'alice@example.com' })
-      expect(results.map((r) => r.messageId)).toEqual(['rare-1'])
-      // A conversation-wide enumeration would collect keys or step the cursor once per message.
-      expect(getAllKeys).not.toHaveBeenCalled()
-      expect(step.mock.calls.length).toBeLessThan(5)
-      vi.restoreAllMocks()
+      const reads = vi.spyOn(IDBIndex.prototype, 'get')
+      try {
+        expect((await search('zebrafish')).map(r => r.messageId)).toEqual(['rare-1'])
+        expect(reads.mock.instances.filter(index => (index as IDBIndex).name === 'docNo')).toHaveLength(1)
+      } finally { reads.mockRestore() }
     })
 
     it('judges retractions only for the documents it walks, not every match', async () => {
@@ -669,11 +646,13 @@ describe('searchIndex', () => {
   })
 
   describe('removeConversation', () => {
-    async function storedTokens(): Promise<Map<string, string[]>> {
+    async function storedWordCounts(): Promise<Map<string, number>> {
       const db = await openDB('fluux-search-index:test@example.com')
       try {
-        const rows = await db.getAll('search-tokens') as { token: string; postings: string[] }[]
-        return new Map(rows.map(row => [row.token, row.postings]))
+        const keys = await db.getAllKeys('search-postings') as [string, number, number][]
+        const counts = new Map<string, number>()
+        for (const [word] of keys) counts.set(word, (counts.get(word) ?? 0) + 1)
+        return counts
       } finally { db.close() }
     }
 
@@ -690,10 +669,10 @@ describe('searchIndex', () => {
         ['alice@example.com', true], ['bob@example.com', false],
       ])
       expect(await search('alpaca')).toEqual([])
-      const tokens = await storedTokens()
+      const tokens = await storedWordCounts()
       // A token only the deleted chat used is gone, not left with an empty list.
       expect(tokens.has('alpaca')).toBe(false)
-      expect(tokens.get('secret')).toHaveLength(2)
+      expect(tokens.get('secret')).toBe(2)
     })
 
     it('drops a deleted room without touching a chat sharing its JID', async () => {
@@ -704,7 +683,7 @@ describe('searchIndex', () => {
       await removeConversation('room', 'dev@conference.example.com')
 
       expect(await search('deploy')).toEqual([expect.objectContaining({ isRoom: false, body: 'deploy privately' })])
-      expect((await storedTokens()).has('tonight')).toBe(false)
+      expect((await storedWordCounts()).has('tonight')).toBe(false)
     })
 
     it('is a no-op for a conversation with no documents', async () => {
@@ -1250,8 +1229,7 @@ describe('searchIndex', () => {
       const second = twin('alice@example.com', 'archive-2', 'twin second')
       await messageCache.saveMessage('chat', first)
       await messageCache.saveMessage('chat', second)
-      await initSearchIndex('test@example.com')
-      const db = await openDB('fluux-search-index:test@example.com')
+      const db = await openVersion4Search()
       const tx = db.transaction(['search-tokens', 'search-docs', 'search-meta'], 'readwrite')
       await tx.objectStore('search-docs').put({
         indexId: 'chat:reused', messageId: 'reused', tokens: ['twin', 'first'],
@@ -1467,7 +1445,7 @@ describe('searchIndex', () => {
       _resetDBForTesting()
       await initSearchIndex('user@example.com')
       expect(Object.keys(await readIndexState('user@example.com'))).toEqual([
-        'search-docs', 'search-meta', 'search-postings', 'search-tokens',
+        'search-docs', 'search-meta', 'search-postings',
       ])
     })
   })
@@ -1494,16 +1472,17 @@ describe('searchIndex', () => {
         operations.push({ store: this.name, kind: 'get', key: args[0] }); return get.apply(this, args)
       })
       vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
-        operations.push({ store: this.name, kind: 'put', key: args[0].token })
-        if (this.name === 'search-tokens' && args[0].token === failToken) throw new Error('posting write failed')
+        operations.push({ store: this.name, kind: 'put', key: args[1] })
+        if (this.name === 'search-postings' && failToken && Array.isArray(args[1]) && args[1][0] === failToken) throw new Error('posting write failed')
         return put.apply(this, args)
       })
       vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementation(function (this: IDBObjectStore, ...args) {
         operations.push({ store: this.name, kind: 'delete', key: args[0] }); return remove.apply(this, args)
       })
       await indexMessages(rows)
-      expect(operations.filter(op => op.store === 'search-tokens' && op.kind === 'get')).toHaveLength(2)
-      expect(operations.filter(op => op.store === 'search-tokens' && op.kind === 'put')).toHaveLength(2)
+      const postings = (kind: string, word: string) => operations.filter(op => op.store === 'search-postings' && op.kind === kind && Array.isArray(op.key) && op.key[0] === word)
+      expect(postings('put', 'shared')).toHaveLength(50)
+      expect(postings('put', 'original')).toHaveLength(50)
       expect(await search('original', { limit: 100 })).toHaveLength(50)
       operations.length = 0
       await indexMessages(rows); await indexMessages(rows)
@@ -1512,8 +1491,8 @@ describe('searchIndex', () => {
       await saveRows(edited)
       operations.length = 0
       await indexMessages(edited)
-      expect(operations.filter(op => op.store === 'search-tokens' && op.kind === 'get')).toHaveLength(3)
-      expect(operations.filter(op => op.store === 'search-tokens' && op.kind !== 'get')).toHaveLength(2)
+      expect(postings('delete', 'original')).toHaveLength(50)
+      expect(postings('put', 'replacement')).toHaveLength(50)
       expect(await search('original')).toEqual([])
       expect(await search('replacement', { limit: 100 })).toHaveLength(50)
       const failedRows = edited.map(row => ({ ...row, body: 'shared failure' }))
@@ -1529,17 +1508,13 @@ describe('searchIndex', () => {
     })
   })
 
-  it.each([false, true])('removes an obsolete fallback while retaining an unchanged enriched document (legacy=%s)', async legacy => {
-    if (legacy) await useOldLists()
+  it.each([false, true])('removes an obsolete fallback while retaining an unchanged enriched document (upgraded=%s)', async upgraded => {
+    if (upgraded) (await openVersion4Search()).close()
     const original = createRoomMessage('room@example.com', { id: 'original', originId: 'origin', occupantId: 'occupant', body: 'obsolete caption' })
     const current = { ...backfillRoomStanzaId(original, { ...original, stanzaId: 'archive-original' }), body: '', isEdited: true }
     await indexMessage(original)
     await indexMessage(current)
     expect(await search('obsolete')).toHaveLength(1)
-    if (legacy) {
-      const db = await openDB('fluux-search-index:test@example.com')
-      try { expect(await db.count('search-tokens')).toBeGreaterThan(0) } finally { db.close() }
-    }
     await messageCache.saveMessages('room', [current])
     const put = vi.spyOn(IDBObjectStore.prototype, 'put')
     try {
@@ -1549,7 +1524,8 @@ describe('searchIndex', () => {
       const db = await openDB('fluux-search-index:test@example.com')
       try {
         expect(await db.getAll('search-docs')).toMatchObject([{ stanzaId: current.stanzaId, body: '', tokens: [] }])
-        expect(await db.getAll('search-tokens')).toEqual([])
+        const keys = await db.getAllKeys('search-postings') as [string, number, number][]
+        expect(keys.map(([word]) => word)).not.toContain('obsolete')
       } finally { db.close() }
     } finally { put.mockRestore() }
   })
@@ -1931,7 +1907,7 @@ describe('searchIndex', () => {
       for (const [store, rows] of Object.entries(state)) {
         if (store !== 'search-meta') expect(rows).toEqual({ keys: [], values: [] })
       }
-      expect(await isPostingsReady()).toBe(true)
+      expect(state['search-meta'].keys).toContain('postings-ready')
       expect(await isFilterIndexReady()).toBe(true)
     })
   })

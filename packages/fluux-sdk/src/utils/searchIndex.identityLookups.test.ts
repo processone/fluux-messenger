@@ -138,7 +138,7 @@ describe('indexed room retraction identities', () => {
     migrationReads.mockRestore()
     const db = await openDB(DB_NAME)
     try {
-      expect(db.version).toBe(6)
+      expect(db.version).toBe(7)
       expect(await db.count('search-docs')).toBe(rows.length)
       expect(await db.getAll('search-docs')).toEqual(expect.arrayContaining(
         rows.map(row => expect.objectContaining(document(row))),
@@ -155,9 +155,7 @@ describe('indexed room retraction identities', () => {
       expect(new Set(fetched)).toEqual(new Set([fallbackCopy, ambiguous, otherOccupant].map(row => document(row).indexId)))
       const expected = [ambiguous, otherOccupant, otherRoom, ...unrelated].map(row => row.id).sort()
       expect((await db.getAll('search-docs')).map(row => row.messageId).sort()).toEqual(expected)
-      expect((await db.get('search-tokens', 'cleanup')).postings.sort()).toEqual(
-        [ambiguous, otherOccupant, otherRoom, ...unrelated].map(row => document(row).indexId).sort(),
-      )
+      expect((await search('cleanup', { limit: rows.length })).map(row => row.messageId).sort()).toEqual(expected)
     } finally { db.close() }
   })
 
@@ -181,7 +179,7 @@ describe('indexed room retraction identities', () => {
     await initSearchIndex(SCOPE)
     const upgraded = await openDB(DB_NAME)
     try {
-      expect(upgraded.version).toBe(6)
+      expect(upgraded.version).toBe(7)
       expect(await upgraded.count('search-docs')).toBe(2)
     } finally { upgraded.close() }
   })

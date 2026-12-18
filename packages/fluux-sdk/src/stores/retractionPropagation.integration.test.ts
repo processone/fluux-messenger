@@ -860,8 +860,9 @@ describe('retraction propagates to the cache and the search index', () => {
         const docs = await index.getAll('search-docs')
         expect(docs).toHaveLength(1)
         expect(docs[0].receivedAt).toBe(departed.receivedAt!.getTime())
-        const tokens = await index.getAll('search-tokens')
-        expect(tokens.every(token => token.postings.every((id: string) => id === docs[0].indexId))).toBe(true)
+        const keys = await index.getAllKeys('search-postings') as [string, number, number][]
+        expect(keys.length).toBeGreaterThan(0)
+        expect(new Set(keys.map(([, , docNo]) => docNo))).toEqual(new Set([docs[0].docNo]))
       } finally { index.close() }
       expect(await dumpStorage()).not.toContain('chromium')
     })
@@ -1779,14 +1780,14 @@ describe('retraction propagates to the cache and the search index', () => {
       const index = await openDB(`fluux-search-index:${SCOPE}`)
       try {
         expect(await index.count('search-docs')).toBe(2)
-        expect(await index.count('search-tokens')).toBeGreaterThan(0)
+        expect(await index.count('search-postings')).toBeGreaterThan(0)
         const cacheProbe = vi.spyOn(messageCache, 'areRetractedInCache')
         expect(await searchIndex.search(SECRET)).toEqual([])
         expect(cacheProbe).toHaveBeenCalledTimes(1)
         expect(cacheProbe.mock.calls[0][0]).toHaveLength(2)
         cacheProbe.mockRestore()
         expect(await index.count('search-docs')).toBe(0)
-        expect(await index.count('search-tokens')).toBe(0)
+        expect(await index.count('search-postings')).toBe(0)
       } finally { index.close() }
     })
 
@@ -1810,7 +1811,7 @@ describe('retraction propagates to the cache and the search index', () => {
       removal.mockRestore()
       const before = await openDB(`fluux-search-index:${SCOPE}`)
       expect(await before.count('search-docs')).toBe(1)
-      expect(await before.count('search-tokens')).toBeGreaterThan(0)
+      expect(await before.count('search-postings')).toBeGreaterThan(0)
       before.close()
       await restart()
 
@@ -1818,7 +1819,7 @@ describe('retraction propagates to the cache and the search index', () => {
       const after = await openDB(`fluux-search-index:${SCOPE}`)
       try {
         expect(await after.count('search-docs')).toBe(0)
-        expect(await after.count('search-tokens')).toBe(0)
+        expect(await after.count('search-postings')).toBe(0)
       } finally { after.close() }
     })
 

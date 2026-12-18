@@ -1,18 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import 'fake-indexeddb/auto'
-import { IDBFactory } from 'fake-indexeddb'
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { openDB, type IDBPDatabase } from 'idb'
 import type { Message } from '../core/types'
 import { _resetStorageScopeForTesting, setStorageScopeJid } from './storageScope'
-import { _resetDBForTesting as resetMessageCache } from './messageCache'
+import { _resetDBForTesting as resetMessageCache, chatCacheKey, saveMessages } from './messageCache'
 import {
   _resetDBForTesting, clearSearchIndex, closeSearchIndex, indexMessage, initSearchIndex,
-  isPostingsReady, migrateSearchPostings, removeConversation, removeMessage, search,
+  removeConversation, removeMessage, search,
 } from './searchIndex'
 
 // Intent (FLM-470 step 1): every write keeps the time-sorted rows in step with the
-// documents, and a resumable background copy numbers the documents of an upgraded
-// version 4 database without changing what search returns.
+// documents. The dedicated upgrade now completes the historical copy before opening search.
 
 const SCOPE = 'postings@example.test'
 const DB_NAME = `fluux-search-index:${SCOPE}`
@@ -29,7 +28,7 @@ function chat(id: string, body: string, minute: number, conversationId = 'alice@
 function legacyDoc(n: number, body: string, conversationId = 'alice@example.test') {
   const id = `m${String(n).padStart(5, '0')}`
   return {
-    indexId: `chat:${conversationId}\u0000${id}`, messageId: id, conversationId,
+    indexId: `chat:${chatCacheKey(chat(id, body, n, conversationId))}`, messageId: id, conversationId,
     from: conversationId, timestamp: Date.UTC(2024, 0, 1, 0, n), isRoom: false, body,
     tokens: [...new Set(body.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(t => t.length >= 2))],
   }
@@ -86,7 +85,6 @@ describe('time-sorted search index', () => {
 
   it('starts a brand-new database ready, with rows for every write', async () => {
     await initSearchIndex(SCOPE)
-    expect(await isPostingsReady(SCOPE)).toBe(true)
     await indexMessage(chat('a', 'hello brave world', 1), SCOPE)
     await indexMessage(chat('b', 'hello again', 2), SCOPE)
     const db = await openRaw()
@@ -127,133 +125,85 @@ describe('time-sorted search index', () => {
   })
 
   describe('upgrading a version 4 database', () => {
-    it('opens at version 6, not ready, with the old lists untouched and search unchanged', async () => {
-      await seedV4(Array.from({ length: 5 }, (_, i) => legacyDoc(i + 1, `shared word number${i}`)))
-      const before = await (async () => { await initSearchIndex(SCOPE); return search('shared') })()
-      expect(before).toHaveLength(5)
-      expect(await isPostingsReady(SCOPE)).toBe(false)
+    it('opens directly with rows for documents written before native postings existed', async () => {
+      await seedV4([legacyDoc(1, 'Shared notes from the discussion')])
+      await initSearchIndex(SCOPE)
+      expect((await search('notes')).map(row => row.messageId)).toEqual(['m00001'])
       const db = await openRaw()
-      expect(db.version).toBe(6)
-      expect((await db.get('search-tokens', 'shared')).postings).toHaveLength(5)
-      expect(await db.count('search-postings')).toBe(0)
-      db.close()
+      try { await expectRowsMatchDocuments(db, { allNumbered: true }) } finally { db.close() }
     })
 
-    it('copies every stored document, including ones with no cached message, and then marks ready', async () => {
-      const docs = Array.from({ length: 450 }, (_, i) => legacyDoc(i + 1, `shared word number${i}`))
+    it('copies all stored documents across more than one read batch', async () => {
+      const docs = Array.from({ length: 450 }, (_, i) => legacyDoc(i + 1, 'Shared notes from the discussion'))
       await seedV4(docs)
       await initSearchIndex(SCOPE)
-      const before = await search('shared', { limit: 500 })
-      await migrateSearchPostings()
-      expect(await isPostingsReady(SCOPE)).toBe(true)
       const db = await openRaw()
-      await expectRowsMatchDocuments(db, { allNumbered: true })
-      expect(await db.count('search-docs')).toBe(450)
-      db.close()
-      expect(await search('shared', { limit: 500 })).toEqual(before)
+      try {
+        expect(await db.count('search-docs')).toBe(450)
+        await expectRowsMatchDocuments(db, { allNumbered: true })
+      } finally { db.close() }
+      expect((await search('shared', { limit: 500 })).map(row => row.messageId)).toEqual(docs.map(doc => doc.messageId).reverse())
     })
 
-    it('resumes at the cursor after a quit without losing or duplicating a document', async () => {
-      await seedV4(Array.from({ length: 450 }, (_, i) => legacyDoc(i + 1, `shared word number${i}`)))
+    it('keeps the in-flight upgrade bound to the original account', async () => {
+      await seedV4([legacyDoc(1, 'Comments on the final review')])
+      const first = initSearchIndex(SCOPE)
+      const other = 'someone-else@example.test'
+      setStorageScopeJid(other)
+      await initSearchIndex(other)
+      expect(await search('comments')).toEqual([])
+      await first
+      setStorageScopeJid(SCOPE)
+      expect((await search('comments')).map(row => row.messageId)).toEqual(['m00001'])
+    })
+
+    it('does not expose a stored document already retracted in the cache', async () => {
+      const doc = legacyDoc(1, 'The launch notes are ready to review')
+      await seedV4([doc])
+      await saveMessages('chat', [{ ...chat(doc.messageId, '', 1), isRetracted: true }])
       await initSearchIndex(SCOPE)
-      // Stop after the first batch: the account changes, as on a quit or a switch.
-      const timeout = vi.spyOn(globalThis, 'setTimeout')
-      timeout.mockImplementationOnce(((fn: () => void) => {
-        _resetStorageScopeForTesting(); setStorageScopeJid('someone-else@example.test')
-        fn(); return 0 as never
-      }) as never)
-      await expect(migrateSearchPostings()).rejects.toThrow('Storage account changed')
-      timeout.mockRestore()
-      let db = await openRaw()
-      expect((await db.get('search-meta', 'postings-cursor'))?.value).toBeDefined()
-      expect((await db.getAll('search-docs')).filter(d => d.docNo !== undefined)).toHaveLength(200)
-      expect(await isPostingsReady(SCOPE)).toBe(false)
-      db.close()
-
-      _resetStorageScopeForTesting(); setStorageScopeJid(SCOPE)
-      await migrateSearchPostings()
-      db = await openRaw()
-      await expectRowsMatchDocuments(db, { allNumbered: true })
-      expect(await isPostingsReady(SCOPE)).toBe(true)
-      db.close()
+      expect(await search('launch')).toEqual([])
+      const db = await openRaw()
+      try {
+        expect(await db.count('search-docs')).toBe(0)
+        expect(await db.count('search-postings')).toBe(0)
+      } finally { db.close() }
     })
 
-    it('never brings back a message removed between batches', async () => {
-      const ROOM = 'room@conference.example.test'
-      const roomDoc = (n: number) => ({
-        indexId: `room:archive-${n}`, messageId: `r${n}`, conversationId: ROOM, from: `${ROOM}/alice`, nick: 'alice',
-        timestamp: Date.UTC(2024, 0, 1, 0, n), isRoom: true, body: `shared word number${n}`,
-        tokens: ['shared', 'word', `number${n}`], stanzaId: `archive-${n}`, occupantId: 'alice-one',
-        identityKeys: [],
+    it('keeps an upgraded conversation gone across a reopen after deletion', async () => {
+      await seedV4([legacyDoc(1, 'Shared notes on the project'), legacyDoc(2, 'Shared calendar invite', 'zed@example.test')])
+      await initSearchIndex(SCOPE)
+      await removeConversation('chat', 'zed@example.test', SCOPE)
+      await closeSearchIndex()
+      await initSearchIndex(SCOPE)
+      expect((await search('shared')).map(row => row.messageId)).toEqual(['m00001'])
+      const db = await openRaw()
+      try { await expectRowsMatchDocuments(db, { allNumbered: true }) } finally { db.close() }
+    })
+
+    it('keeps the previous schema and lists if storage fills before the copy completes', async () => {
+      await seedV4([legacyDoc(1, 'Shared agenda and meeting details')])
+      const put = IDBObjectStore.prototype.put
+      const fault = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
+        if (this.name === 'search-postings') throw new DOMException('full', 'QuotaExceededError')
+        return put.apply(this, args)
       })
-      await seedV4(Array.from({ length: 450 }, (_, i) => roomDoc(i + 1)) as never)
+      await expect(initSearchIndex(SCOPE)).rejects.toMatchObject({ name: 'AbortError' })
+      fault.mockRestore()
+      const old = await openDB(DB_NAME, 4)
+      try {
+        expect((await old.get('search-tokens', 'shared')).postings).toEqual([legacyDoc(1, 'Shared agenda and meeting details').indexId])
+        expect(await old.count('search-docs')).toBe(1)
+      } finally { old.close() }
       await initSearchIndex(SCOPE)
-      const timeout = vi.spyOn(globalThis, 'setTimeout')
-      let removed = false
-      timeout.mockImplementation(((fn: () => void) => {
-        if (removed) { fn(); return 0 as never }
-        removed = true
-        // After the first batch: one document already copied, one not yet copied.
-        const room = (n: number) => ({
-          type: 'groupchat', id: `r${n}`, roomJid: ROOM, from: `${ROOM}/alice`, nick: 'alice', occupantId: 'alice-one',
-          stanzaId: `archive-${n}`, originId: undefined, body: '', timestamp: new Date(roomDoc(n).timestamp), isOutgoing: false,
-        }) as never
-        void Promise.all([removeMessage(room(1), SCOPE), removeMessage(room(400), SCOPE)]).then(() => fn())
-        return 0 as never
-      }) as never)
-      await migrateSearchPostings()
-      timeout.mockRestore()
-      const db = await openRaw()
-      await expectRowsMatchDocuments(db, { allNumbered: true })
-      const ids = (await db.getAll('search-docs')).map(d => d.messageId)
-      expect(ids).not.toContain('r1')
-      expect(ids).not.toContain('r400')
-      expect(ids).toHaveLength(448)
-      db.close()
-    })
-
-    it('keeps a deleted conversation gone', async () => {
-      await seedV4([
-        ...Array.from({ length: 250 }, (_, i) => legacyDoc(i + 1, `shared word number${i}`)),
-        ...Array.from({ length: 250 }, (_, i) => legacyDoc(i + 1000, `shared other number${i}`, 'zed@example.test')),
-      ])
-      await initSearchIndex(SCOPE)
-      const timeout = vi.spyOn(globalThis, 'setTimeout')
-      let done = false
-      timeout.mockImplementation(((fn: () => void) => {
-        if (!done) { done = true; void removeConversation('chat', 'zed@example.test', SCOPE).then(() => fn()); return 0 as never }
-        fn(); return 0 as never
-      }) as never)
-      await migrateSearchPostings()
-      timeout.mockRestore()
-      const db = await openRaw()
-      await expectRowsMatchDocuments(db, { allNumbered: true })
-      expect((await db.getAll('search-docs')).some(d => d.conversationId === 'zed@example.test')).toBe(false)
-      db.close()
-    })
-
-    it('stops quietly when storage is full and leaves search on the old lists', async () => {
-      await seedV4(Array.from({ length: 10 }, (_, i) => legacyDoc(i + 1, `shared word number${i}`)))
-      await initSearchIndex(SCOPE)
-      const put = IDBObjectStorePut()
-      put.mockImplementation(function () { throw new DOMException('full', 'QuotaExceededError') })
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-      await expect(migrateSearchPostings()).resolves.toBeUndefined()
-      put.mockRestore()
-      expect(warn).toHaveBeenCalled()
-      expect(await isPostingsReady(SCOPE)).toBe(false)
-      expect(await search('shared')).toHaveLength(10)
-      await migrateSearchPostings()
-      expect(await isPostingsReady(SCOPE)).toBe(true)
+      expect((await search('shared')).map(row => row.messageId)).toEqual(['m00001'])
     })
 
     it('copies a stored document whose timestamp is not a number and still finds it', async () => {
       const bad = { ...legacyDoc(2, 'shared malformed stamp'), timestamp: Number.NaN }
       await seedV4([legacyDoc(1, 'shared fine'), bad, legacyDoc(3, 'shared also fine')])
       await initSearchIndex(SCOPE)
-      await migrateSearchPostings()
-      expect(await isPostingsReady(SCOPE)).toBe(true)
-      const db = await openRaw()
+        const db = await openRaw()
       expect((await db.getAll('search-docs')).every(d => d.docNo !== undefined)).toBe(true)
       expect(await db.count('search-docs')).toBe(3)
       expect(((await db.getAllKeys('search-postings')) as unknown as [string, number, number][]).filter(k => k[0] === 'malformed')).toHaveLength(1)
@@ -271,24 +221,15 @@ describe('time-sorted search index', () => {
       db.close()
     })
 
-    it('numbers a legacy document that a collision moves behind the copy cursor', async () => {
+    it('preserves the rows when a room identity collision relocates an upgraded document', async () => {
       const ROOM = 'team@conference.example.test'
-      const legacy = (n: number) => ({
-        indexId: `room:archive-${n}`, messageId: `r${n}`, conversationId: ROOM, from: `${ROOM}/alice`, nick: 'alice',
-        timestamp: Date.UTC(2024, 0, 1, 0, n), isRoom: true, body: `shared word number${n}`,
-        tokens: ['shared', 'word', `number${n}`], identityKeys: [],
-        ...(n === 5 ? {} : { stanzaId: `archive-${n}`, occupantId: 'alice-one' }),
-      })
-      await seedV4(Array.from({ length: 300 }, (_, i) => legacy(i + 1)) as never)
+      const legacy = {
+        indexId: 'room:archive-5', messageId: 'r5', conversationId: ROOM, from: `${ROOM}/alice`, nick: 'alice',
+        timestamp: Date.UTC(2024, 0, 1, 0, 5), isRoom: true, body: 'Shared notes from the discussion',
+        tokens: ['shared', 'notes', 'from', 'the', 'discussion'], identityKeys: [],
+      }
+      await seedV4([legacy])
       await initSearchIndex(SCOPE)
-      // The copy cursor sits past every id the relocated document can take.
-      const db0 = await openRaw()
-      const cursorTx = db0.transaction(['search-docs', 'search-meta'], 'readwrite')
-      const all = await cursorTx.objectStore('search-docs').getAll()
-      await cursorTx.objectStore('search-meta').put({ key: 'postings-cursor', value: 'room:z' })
-      await cursorTx.done
-      expect(all.length).toBe(300)
-      db0.close()
       // A colliding message makes the writer relocate the legacy document.
       const colliding = {
         type: 'groupchat', id: 'other', roomJid: ROOM, from: `${ROOM}/bob`, nick: 'bob', occupantId: 'bob-one',
@@ -296,58 +237,41 @@ describe('time-sorted search index', () => {
         isOutgoing: false,
       } as never
       await indexMessage(colliding, SCOPE)
-      await migrateSearchPostings()
       const db = await openRaw()
       const docs = await db.getAll('search-docs')
       const moved = docs.find(d => d.messageId === 'r5' && d.indexId !== 'room:archive-5')
-      // The copy cursor is past the destination, so only the relocation can number it.
-      expect(moved?.docNo).toBeDefined()
-      await expectRowsMatchDocuments(db, { allNumbered: false })
-      expect(((await db.getAllKeys('search-postings')) as unknown as [string, number, number][]).filter(k => k[2] === moved?.docNo)).toHaveLength(3)
+      expect(moved?.docNo).toBe(1)
+      await expectRowsMatchDocuments(db, { allNumbered: true })
+      expect(((await db.getAllKeys('search-postings')) as unknown as [string, number, number][]).filter(k => k[2] === moved?.docNo)).toHaveLength(5)
       db.close()
     })
 
-    it('finishes one correct index when two copies run at once', async () => {
+    it('finishes one correct index when two opens race', async () => {
       await seedV4(Array.from({ length: 450 }, (_, i) => legacyDoc(i + 1, `shared word number${i}`)))
-      await initSearchIndex(SCOPE)
-      await Promise.all([migrateSearchPostings(), migrateSearchPostings()])
+      await Promise.all([initSearchIndex(SCOPE), initSearchIndex(SCOPE)])
       const db = await openRaw()
       await expectRowsMatchDocuments(db, { allNumbered: true })
       db.close()
     })
 
-    it('numbers a live write made before the copy reaches it', async () => {
-      await seedV4(Array.from({ length: 5 }, (_, i) => legacyDoc(i + 1, `shared word number${i}`)))
-      await initSearchIndex(SCOPE)
-      await indexMessage(chat('live', 'shared live message', 99), SCOPE)
-      let db = await openRaw()
-      await expectRowsMatchDocuments(db, { allNumbered: false })
-      db.close()
-      await migrateSearchPostings()
-      db = await openRaw()
-      await expectRowsMatchDocuments(db, { allNumbered: true })
-      db.close()
+    it('numbers a write waiting for the upgraded database without reusing a historical number', async () => {
+      await seedV4([legacyDoc(1, 'Shared plans for the next release')])
+      await Promise.all([initSearchIndex(SCOPE), indexMessage(chat('live', 'Shared draft release notes', 99), SCOPE)])
+      const db = await openRaw()
+      try {
+        expect((await db.getAll('search-docs')).map(row => row.docNo).sort()).toEqual([1, 2])
+        await expectRowsMatchDocuments(db, { allNumbered: true })
+      } finally { db.close() }
     })
   })
 
-  it('sets the ready marker again after logout clears the index', async () => {
-    await seedV4([legacyDoc(1, 'shared word')])
+  it('keeps cleared search empty across restart and accepts new writes after logout', async () => {
+    await seedV4([legacyDoc(1, 'Shared meeting notes')])
     await initSearchIndex(SCOPE)
-    expect(await isPostingsReady(SCOPE)).toBe(false)
     await clearSearchIndex()
-    expect(await isPostingsReady(SCOPE)).toBe(true)
-    const db = await openRaw()
-    expect(await db.count('search-postings')).toBe(0)
-    expect(await db.count('search-docs')).toBe(0)
-    db.close()
+    await closeSearchIndex()
+    expect(await search('shared')).toEqual([])
+    await indexMessage(chat('new', 'Shared release notes', 2), SCOPE)
+    expect((await search('shared')).map(row => row.messageId)).toEqual(['new'])
   })
 })
-
-import { IDBObjectStore } from 'fake-indexeddb'
-function IDBObjectStorePut() {
-  const original = IDBObjectStore.prototype.put
-  return vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args: Parameters<typeof original>) {
-    if (this.name === 'search-postings') throw new DOMException('full', 'QuotaExceededError')
-    return original.apply(this, args)
-  } as never)
-}

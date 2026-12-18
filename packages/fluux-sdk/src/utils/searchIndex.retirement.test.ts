@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import 'fake-indexeddb/auto'
-import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
+import { IDBDatabase, IDBFactory } from 'fake-indexeddb'
 import { openDB } from 'idb'
 import type { Message } from '../core/types'
 import { seedVersion5SearchHistory } from './fixtures/searchHistory'
@@ -8,11 +8,10 @@ import { _resetStorageScopeForTesting, setStorageScopeJid } from './storageScope
 import * as cache from './messageCache'
 import {
   _resetDBForTesting, closeSearchIndex, indexMessage, initSearchIndex,
-  migrateSearchFilters, migrateSearchPostings, search, updateMessage,
+  backfillFromMessageCache, migrateSearchFilters, search, updateMessage,
 } from './searchIndex'
 
-// The deferred-retirement decision keeps version-6 lists complete for older
-// tabs; the native reader must not depend on them, including across readiness.
+// The dedicated upgrade must retain all search documents and fence version-6 tabs.
 const SCOPE = 'retirement@example.test'
 const NAME = `fluux-search-index:${SCOPE}`
 // Conversation text from the application's Emma demo; fixed timestamps make order explicit.
@@ -27,24 +26,26 @@ const added: Message = {
 }
 const resultIds = async () => (await search('re')).map(row => row.messageId)
 
-async function snapshot() {
-  const db = await openDB(NAME)
-  try {
-    return { version: db.version, stores: [...db.objectStoreNames],
-      tokens: await db.getAll('search-tokens'), docs: await db.getAll('search-docs'), rows: await db.getAllKeys('search-postings') }
-  } finally { db.close() }
-}
-
-async function seed(ready = true) {
-  await seedVersion5SearchHistory(SCOPE, [original])
-  await initSearchIndex(SCOPE)
-  if (!ready) {
-    const db = await openDB(NAME)
-    try { await db.delete('search-meta', 'postings-ready') } finally { db.close() }
+async function seedVersion6(partial = false) {
+  await seedVersion5SearchHistory(SCOPE, [added, original])
+  const db = await openDB(NAME, 6)
+  if (!partial) return db
+  const tx = db.transaction(['search-docs', 'search-meta', 'search-postings'], 'readwrite')
+  const docs = tx.objectStore('search-docs')
+  const meta = tx.objectStore('search-meta')
+  const [copied, pending] = await docs.getAll()
+  await meta.delete('postings-ready')
+  await meta.put({ key: 'postings-cursor', value: copied.indexId })
+  for (const token of pending.tokens) {
+    await tx.objectStore('search-postings').delete([token, -pending.timestamp, pending.docNo])
   }
+  delete pending.docNo
+  await docs.put(pending)
+  await tx.done
+  return db
 }
 
-describe('preparing safe search-list retirement', () => {
+describe('retiring the version-6 search lists', () => {
   beforeEach(() => {
     globalThis.indexedDB = new IDBFactory()
     _resetStorageScopeForTesting()
@@ -54,80 +55,79 @@ describe('preparing safe search-list retirement', () => {
   })
   afterEach(async () => { vi.restoreAllMocks(); await closeSearchIndex() })
 
-  it('discovers ready prefix words from rows even if matching legacy keys are incomplete', async () => {
-    await seed()
-    const before = await snapshot()
-    await indexMessage(added)
+  it('discards the populated lists without losing prefix results or using the old store for corrections', async () => {
+    const old = await seedVersion6()
+    try { expect(await old.count('search-tokens')).toBeGreaterThan(0) } finally { old.close() }
+    await initSearchIndex(SCOPE)
+    expect(await resultIds()).toEqual(['motion', 'review'])
+    const next = { ...added, id: 'release', body: 'Ready to release the update', timestamp: new Date('2024-01-01T10:02:00Z') }
+    await indexMessage(next)
+    await updateMessage({ ...next, body: 'Published the update' })
+    expect(await resultIds()).toEqual(['motion', 'review'])
+    expect((await search('published')).map(row => row.messageId)).toEqual(['release'])
+    const db = await openDB(NAME)
+    try { expect([...db.objectStoreNames]).not.toContain('search-tokens') } finally { db.close() }
+  })
+
+  it('finishes an interrupted copy from stored documents even if the old lists are empty', async () => {
+    const old = await seedVersion6(true)
+    try { await old.clear('search-tokens') } finally { old.close() }
+    await initSearchIndex(SCOPE)
+    await backfillFromMessageCache()
+    expect(await resultIds()).toEqual(['motion', 'review'])
     const db = await openDB(NAME)
     try {
-      const tx = db.transaction('search-tokens', 'readwrite')
-      await tx.store.clear()
-      for (const token of before.tokens) await tx.store.put(token)
-      await tx.done
+      const docs = await db.getAll('search-docs')
+      expect(docs.map(doc => doc.docNo)).toEqual([1, 3])
+      expect(await db.get('search-meta', 'postings-cursor')).toBeUndefined()
+      expect([...db.objectStoreNames]).not.toContain('search-tokens')
     } finally { db.close() }
-    expect(await resultIds()).toEqual(['motion', 'review'])
   })
 
-  it('keeps the complete legacy dictionary across ready maintenance, insertion and correction until a schema upgrade', async () => {
-    await seed()
-    const before = await snapshot()
-    await migrateSearchPostings()
-    expect((await snapshot()).tokens).toEqual(before.tokens)
-    await indexMessage(added)
-    let state = await snapshot()
-    expect(state.tokens.find(row => row.token === 'reduced')?.postings).toEqual([`chat:${cache.chatCacheKey(added)}`])
-    await updateMessage({ ...added, body: original.body })
-    state = await snapshot()
-    expect(state.tokens.some(row => row.token === 'reduced')).toBe(false)
-    expect(state.tokens.find(row => row.token === 'review')?.postings).toEqual([`chat:${cache.chatCacheKey(original)}`, `chat:${cache.chatCacheKey(added)}`])
-    expect(await resultIds()).toEqual(['motion', 'review'])
-    expect(state.version).toBe(before.version)
-    expect(state.stores).toEqual(before.stores)
-  })
-
-  it('rechecks readiness before reading legacy lists when a correction wins the transaction ordering', async () => {
-    await seed(false)
-    const db = await openDB(NAME)
-    const doc = (await db.getAll('search-docs'))[0]
-    const get = IDBObjectStore.prototype.get
-    let corrected: Promise<void> | undefined
-    let raced = false
-    const read = vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (this: IDBObjectStore, key) {
-      const request = get.call(this, key)
-      if (!raced && this.name === 'search-meta' && key === 'postings-ready' && this.transaction.objectStoreNames.length === 1) {
-        raced = true
-        request.addEventListener('success', () => {
-          const tx = db.transaction(['search-docs', 'search-postings', 'search-meta'], 'readwrite')
-          corrected = (async () => {
-            for (const token of doc.tokens) await tx.objectStore('search-postings').delete([token, -doc.timestamp, doc.docNo])
-            const tokens = ['smart', 'we', 'should', 'also', 'add', 'reduced', 'motion', 'media', 'query', 'fallback', 'for', 'accessibility']
-            await tx.objectStore('search-docs').put({ ...doc, body: added.body, tokens })
-            for (const token of tokens) await tx.objectStore('search-postings').put(1, [token, -doc.timestamp, doc.docNo])
-            await tx.objectStore('search-meta').put({ key: 'postings-ready', value: '1' })
-            await tx.done
-          })()
-        })
-      }
-      return request
+  it('rolls back both the copy and the store deletion if the upgrade aborts', async () => {
+    const seeded = await seedVersion6(true)
+    const before = await Promise.all(['search-tokens', 'search-docs', 'search-postings', 'search-meta'].map(store => seeded.getAll(store)))
+    seeded.close()
+    const removeStore = IDBDatabase.prototype.deleteObjectStore
+    const fault = vi.spyOn(IDBDatabase.prototype, 'deleteObjectStore').mockImplementation(function (this: IDBDatabase, name) {
+      removeStore.call(this, name)
+      if (name === 'search-tokens') throw new Error('Abort after deletion')
     })
+    await expect(initSearchIndex(SCOPE)).rejects.toMatchObject({ name: 'AbortError' })
+    fault.mockRestore()
+    const old = await openDB(NAME, 6)
     try {
-      expect(await search('review')).toEqual([])
-      expect(raced).toBe(true)
-      await corrected
-      expect((await search('reduced')).map(row => row.messageId)).toEqual(['review'])
-    } finally { read.mockRestore(); await corrected; db.close() }
+      expect(await Promise.all(['search-tokens', 'search-docs', 'search-postings', 'search-meta'].map(store => old.getAll(store)))).toEqual(before)
+    } finally { old.close() }
+    await initSearchIndex(SCOPE)
+    expect(await resultIds()).toEqual(['motion', 'review'])
   })
 
-  it.each([false, true])('facet-copy deletion maintains legacy compatibility with ready=%s', async ready => {
-    await seed(ready)
-    await cache.saveMessages('chat', [{ ...original, body: '', isRetracted: true }])
-    const before = await snapshot()
+  it('waits for an older connection to close and will not let it reopen at version 6', async () => {
+    const old = await seedVersion6()
+    let release!: (version: number | null) => void
+    const versionChange = new Promise<number | null>(resolve => { release = resolve })
+    old.addEventListener('versionchange', event => release(event.newVersion), { once: true })
+    const opening = initSearchIndex(SCOPE)
+    try {
+      expect(await versionChange).toBe(7)
+      expect(await old.count('search-tokens')).toBeGreaterThan(0)
+    } finally { old.close() }
+    await opening
+    await expect(openDB(NAME, 6)).rejects.toMatchObject({ name: 'VersionError' })
+    expect(await resultIds()).toEqual(['motion', 'review'])
+  })
+
+  it.each([false, true])('removes retracted words and facet rows after upgrade (interrupted=%s)', async partial => {
+    const old = await seedVersion6(partial)
+    old.close()
+    const retracted = { ...original, body: '', isRetracted: true }
+    await cache.saveMessages('chat', [retracted])
     await migrateSearchFilters()
-    const after = await snapshot()
-    expect(after.docs).toEqual([])
-    expect(after.rows).toEqual([])
-    expect(before.tokens.length).toBeGreaterThan(0)
-    expect(after.tokens).toEqual([])
+    const db = await openDB(NAME)
+    try {
+      expect((await db.getAll('search-docs')).map(row => row.messageId)).toEqual(['motion'])
+      expect((await db.getAllKeys('search-postings')).map(key => (key as IDBValidKey[])[0])).not.toContain('review')
+    } finally { db.close() }
   })
-
 })
