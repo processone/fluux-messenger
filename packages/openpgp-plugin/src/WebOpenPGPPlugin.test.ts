@@ -333,6 +333,22 @@ afterEach(() => {
 })
 
 describe('WebOpenPGPPlugin', () => {
+  it('detaches both verification subscriptions on shutdown (P1)', async () => {
+    const { ctx } = makeCtx('alice@example.test')
+    const subscriptions = new Set<string>()
+    ctx.xmpp.subscribePEP = (_jid, node) => {
+      subscriptions.add(node)
+      return { unsubscribe: () => { subscriptions.delete(node) } }
+    }
+    const plugin = new WebOpenPGPPlugin()
+    setSessionPassphrase('disposable test passphrase')
+    await plugin.init(ctx)
+    const active = subscriptions.size
+    await plugin.shutdown()
+    expect(active).toBe(2)
+    expect([...subscriptions]).toEqual([])
+  })
+
   describe('ensureKeyMaterial', () => {
     it('throws key-locked when no session passphrase is set', async () => {
       const plugin = new TestableWebOpenPGPPlugin()

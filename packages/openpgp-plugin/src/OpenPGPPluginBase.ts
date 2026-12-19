@@ -482,6 +482,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
 
   private _trustRecordsReportUnsub: (() => void) | null = null
   private _trustRecordsSyncUnsub: (() => void) | null = null
+  private readonly verificationSubscriptions: ReturnType<PluginContext['xmpp']['subscribePEP']>[] = []
   private _trustStateSealTimeout: ReturnType<typeof setTimeout> | null = null
   private _syncingFromRemoteCount = 0
   private _publishVerificationTimeout: ReturnType<typeof setTimeout> | null = null
@@ -913,14 +914,11 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     this._trustRecordsSyncUnsub = this.trustRecords.subscribe((change) => this.onTrustRecordsChanged(change))
     // The first sync runs once the trust-state check accepts the stored state
     // (see `verifyTrustStateOnInit`).
-    ctx.xmpp.subscribePEP(ctx.account.jid, VERIFICATION_SETS_NODE, () => {
-      void this.syncVerificationsFromServer()
-    })
+    const sync = () => { void this.syncVerificationsFromServer() }
+    this.verificationSubscriptions.push(ctx.xmpp.subscribePEP(ctx.account.jid, VERIFICATION_SETS_NODE, sync))
     // An older client of this account may still publish the older node; while
     // the set node is absent, its update starts the migration to the set node.
-    ctx.xmpp.subscribePEP(ctx.account.jid, LEGACY_VERIFICATIONS_NODE, () => {
-      void this.syncVerificationsFromServer()
-    })
+    this.verificationSubscriptions.push(ctx.xmpp.subscribePEP(ctx.account.jid, LEGACY_VERIFICATIONS_NODE, sync))
     void this.verifyTrustStateOnInit()
   }
 
@@ -1380,6 +1378,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     }
     this._trustRecordsSyncUnsub?.()
     this._trustRecordsSyncUnsub = null
+    for (const subscription of this.verificationSubscriptions.splice(0)) subscription.unsubscribe()
     if (this._trustStateSealTimeout !== null) {
       clearTimeout(this._trustStateSealTimeout)
       this._trustStateSealTimeout = null

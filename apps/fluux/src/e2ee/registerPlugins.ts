@@ -57,7 +57,8 @@ export function configureAccountEncryption(manager: E2EEManager): void {
   })
 }
 
-const pendingRegistrations = new WeakMap<NonNullable<XMPPClient['e2ee']>, Promise<void>>()
+type Manager = NonNullable<XMPPClient['e2ee']>
+const pendingRegistrations = new WeakMap<Manager, { controller: AbortController; promise: Promise<void> }>()
 
 export function registerE2EEPlugins(client: XMPPClient): Promise<void> {
   if (!isOpenpgpEnabled()) return Promise.resolve()
@@ -66,25 +67,29 @@ export function registerE2EEPlugins(client: XMPPClient): Promise<void> {
     console.warn('[Fluux] Cannot register OpenPGP: E2EE manager is not ready')
     return Promise.resolve()
   }
+  const pending = pendingRegistrations.get(manager)
+  if (pending) {
+    if (!pending.controller.signal.aborted) return pending.promise
+    return pending.promise.then(() => client.e2ee === manager ? registerE2EEPlugins(client) : undefined)
+  }
   if (manager.getPlugin('openpgp')) {
     manager.getDiagnosticLogger().info('OpenPGP registration: state=ready phase=already-registered elapsedMs=0')
     return Promise.resolve()
   }
-  const pending = pendingRegistrations.get(manager)
-  if (pending) return pending
-
-  const registration = registerPluginsOnManager(client, manager).finally(() => {
+  const controller = new AbortController()
+  const promise = registerPluginsOnManager(client, manager, controller.signal).finally(() => {
     pendingRegistrations.delete(manager)
   })
-  pendingRegistrations.set(manager, registration)
-  return registration
+  pendingRegistrations.set(manager, { controller, promise })
+  return promise
 }
 
 async function registerPluginsOnManager(
   client: XMPPClient,
-  manager: NonNullable<XMPPClient['e2ee']>,
+  manager: Manager,
+  signal: AbortSignal,
 ): Promise<void> {
-  const isCurrent = () => client.e2ee === manager && isOpenpgpEnabled()
+  const isCurrent = () => !signal.aborted && client.e2ee === manager && isOpenpgpEnabled()
   const logger = manager.getDiagnosticLogger()
   const startedAt = performance.now()
   const engine = platform().nativeOpenpgp ? 'native' : 'web'
@@ -140,11 +145,11 @@ async function registerPluginsOnManager(
     phase = 'complete'
     progress('ready')
   } catch (err) {
+    if (!isCurrent()) return
     const { kind, code } = err instanceof E2EEPluginError ? err : classifyBoundaryError(err)
     logger.error(
       `OpenPGP registration: state=failed phase=${phase} elapsedMs=${Math.max(0, Math.round(performance.now() - startedAt))} kind=${kind} code=${code}`,
     )
-    if (client.e2ee !== manager) return
     // Surface the typed cause so the settings UI can explain the failure
     // immediately (e.g. `pep-unsupported` on servers without XEP-0163)
     // instead of spinning until the key-generation poll times out.
@@ -155,8 +160,11 @@ async function registerPluginsOnManager(
 export async function unregisterE2EEPlugins(client: XMPPClient): Promise<void> {
   const manager = client.e2ee
   if (!manager) return
-  if (!manager.getPlugin('openpgp')) return
-  setOpenPGPTrustView(null)
+  const pending = pendingRegistrations.get(manager)
+  const active = manager.getPlugin('openpgp')
+  if (!pending && !active) return
+  pending?.controller.abort()
+  if (active) setOpenPGPTrustView(null)
   try {
     await manager.unregister('openpgp')
   } catch (err) {

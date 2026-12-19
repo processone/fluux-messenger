@@ -186,6 +186,35 @@ describe('E2EE manager across a network loss', () => {
       await expectDropped(shutdown)
     })
 
+    it('retires pending plugins and their transport access on logout (P1)', async () => {
+      const manager = client.e2ee!
+      const plugin = new DummyPlaintextPlugin()
+      Object.assign(plugin, { descriptor: { ...plugin.descriptor, id: 'pending-plugin' } })
+      let resume!: () => void
+      let enter!: () => void
+      const pending = new Promise<void>(resolve => { resume = resolve })
+      const started = new Promise<void>(resolve => { enter = resolve })
+      let accessError: unknown
+      vi.spyOn(plugin, 'init').mockImplementation(async (ctx) => {
+        enter()
+        await pending
+        await ctx.xmpp.queryDisco(BOB).catch(error => { accessError = error })
+      })
+      const shutdown = vi.spyOn(plugin, 'shutdown')
+      const registrations: string[] = []
+      client.subscribe('e2ee:plugin-registered', ({ pluginId }) => { registrations.push(pluginId) })
+      const registering = manager.register(plugin)
+      await started
+      await client.disconnect()
+      expect(client.e2ee).toBeNull()
+      resume()
+
+      await expect(registering).rejects.toThrow('registration cancelled')
+      expect(accessError).toEqual(expect.objectContaining({ message: 'E2EE account session ended' }))
+      expect(shutdown).toHaveBeenCalledOnce()
+      expect(registrations).toEqual([])
+    })
+
     it('on an explicit disconnect while reconnecting', async () => {
       const shutdown = spyShutdown()
       loseNetwork()
