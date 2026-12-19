@@ -382,6 +382,8 @@ export interface GapInterval {
    *  COVERAGE marker; id-exact resume cursor for the heal. Optional: legacy
    *  persisted gaps simply lack it and fall back to `start` (timestamp). */
   startId?: string
+  /** Saved chat rows after a hidden read marker in this millisecond; not a paging cursor. */
+  landingEdge?: { marker: string; through: string }
   /** Archive id of the oldest message held above the gap (mirrors `end`).
    *  Optional for the same legacy-tolerance reason as `startId`. */
   endId?: string

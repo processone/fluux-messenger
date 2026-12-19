@@ -58,12 +58,15 @@ export type GapMap = Map<string, GapList>
 
 const EMPTY_GAP_LIST: GapList = Object.freeze([])
 
-function buildGap(start: number, end?: number, startId?: string, endId?: string): GapInterval {
+function buildGap(start: number, end?: number, startId?: string, endId?: string, landingEdge?: GapInterval['landingEdge']): GapInterval {
   return {
     start,
     ...(end !== undefined ? { end } : {}),
     ...(startId ? { startId } : {}),
     ...(endId ? { endId } : {}),
+    ...(typeof landingEdge?.marker === 'string' && landingEdge.marker &&
+      typeof landingEdge.through === 'string' && landingEdge.through &&
+      { landingEdge: { marker: landingEdge.marker, through: landingEdge.through } }),
   }
 }
 
@@ -92,16 +95,17 @@ export function normalizeGapList(list: readonly GapInterval[]): GapList {
       const gapOpen = gap.end === undefined
       const end = prevOpen || gapOpen ? undefined : Math.max(prev.end!, gap.end!)
       const endId = end === undefined ? undefined : end === gap.end ? gap.endId : prev.endId
-      out[out.length - 1] = buildGap(prev.start, end, prev.startId, endId)
+      out[out.length - 1] = buildGap(prev.start, end, prev.startId, endId, prev.landingEdge ?? (prev.start === gap.start ? gap.landingEdge : undefined))
     } else {
-      out.push(buildGap(gap.start, gap.end, gap.startId, gap.endId))
+      out.push(buildGap(gap.start, gap.end, gap.startId, gap.endId, gap.landingEdge))
     }
   }
   return out
 }
 
 function sameGap(a: GapInterval, b: GapInterval): boolean {
-  return a.start === b.start && a.end === b.end && a.startId === b.startId && a.endId === b.endId
+  return a.start === b.start && a.end === b.end && a.startId === b.startId && a.endId === b.endId &&
+    a.landingEdge?.marker === b.landingEdge?.marker && a.landingEdge?.through === b.landingEdge?.through
 }
 
 function sameGapList(a: GapList, b: GapList): boolean {
@@ -311,6 +315,7 @@ export function closeGapWithBackwardPage(
       start: gap.start,
       end: page.oldestTs,
       ...(gap.startId ? { startId: gap.startId } : {}),
+      ...(gap.landingEdge && { landingEdge: gap.landingEdge }),
       ...(pageOldestId ? { endId: pageOldestId } : {}),
     }
   }
@@ -403,7 +408,7 @@ export function healGapsWithForwardPage(list: GapList, page: ForwardPageEvidence
     walked = true
     if (newestTs === undefined) {
       const advance = firstTarget && gap.start === originTs && lastId
-      out.push(advance ? buildGap(gap.start, gap.end, lastId, gap.endId) : gap)
+      out.push(advance ? buildGap(gap.start, gap.end, lastId, gap.endId, gap.landingEdge) : gap)
     } else if (newestTs <= gap.start) {
       out.push(gap)
     } else if (gap.end === undefined || newestTs < gap.end) {
@@ -432,7 +437,7 @@ export function splitGapsAroundDatePage(
       out.push(gap)
       continue
     }
-    if (gap.start < oldest) out.push(buildGap(gap.start, oldest, gap.startId, first.stanzaId))
+    if (gap.start < oldest) out.push(buildGap(gap.start, oldest, gap.startId, first.stanzaId, gap.landingEdge))
     if (newest < (gap.end ?? Infinity)) out.push(buildGap(newest, gap.end, last.stanzaId, gap.endId))
   }
   return out

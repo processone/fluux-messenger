@@ -4,6 +4,7 @@ import * as cache from '../../utils/messageCache'
 import { indexMessages } from '../../utils/searchIndex'
 import { captureStorageScope } from '../../utils/storageScope'
 import { splitGapsAroundDatePage, type GapList } from './mamGap'
+import { compareExact, exactPosition } from './readState'
 
 /** Store a detached date page without attaching it to the currently open timeline. */
 export async function saveDateLookupPage(
@@ -70,7 +71,13 @@ export async function saveDateLookupPage(
   const top = admitted.at(-1)
   if (bottom && top) {
     const verifiedStart = positionOnlyStart(admitted)
-    updateGaps(held => splitGapsAroundDatePage(held, verifiedStart ? { timestamp: verifiedStart } : bottom, top))
+    const marker = verifiedAnchor?.ownArchiveId
+    const bound = verifiedStart && +verifiedStart === +top.timestamp && marker
+      ? admitted.reduce<Message | undefined>((latest, row) => row.type === 'chat' && row.ownArchiveId && row.ownArchiveBy === scope.jid &&
+        +row.timestamp === +verifiedStart && (!latest || compareExact(exactPosition(latest, 'chat'), exactPosition(row, 'chat')) < 0)
+        ? row : latest, undefined)?.ownArchiveId : undefined
+    updateGaps(held => splitGapsAroundDatePage(held, verifiedStart ? { timestamp: verifiedStart } : bottom, top)
+      .map(gap => marker && bound && gap.start === +top.timestamp ? { ...gap, landingEdge: { marker, through: bound } } : gap))
     void indexMessages(admitted, {}, scope.jid).catch(error => console.warn('[searchIndex] Date lookup indexing failed:', error))
   }
   if (admitted !== messages) messages.splice(0, messages.length, ...admitted)

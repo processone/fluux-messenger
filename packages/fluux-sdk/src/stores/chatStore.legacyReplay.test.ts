@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { xml, type Element } from '@xmpp/client'
 import { chatReadTracker, chatStore, registerChatReadContextLoader } from './chatStore'
 import { deserializeReadPointer, makeReadPointer } from './shared/readPointer'
+import { deserializeGaps, serializeGaps } from './shared/mamGap'
 import { search, indexMessages } from '../utils/searchIndex'
 import type { Message, SDKEvents } from '../core/types'
 import * as cache from '../utils/messageCache'
@@ -233,7 +234,7 @@ it('does not purge a verified ordinary-page marker while its placement is staged
   } finally { chatReadTracker.cancelChatOpening() }
 })
 
-it.each(['later', 'same', 'live then same', 'live then later'])('lands on the first unread successor outside the latest page on opening and reopening (%s timestamp, FLM-1870)', async (mode) => {
+it.each(['later', 'same', 'live then same', 'live then later', 'existing gap without cursor', 'existing gap with older cursor'])('lands on the first unread successor outside the latest page on opening and reopening (%s timestamp, FLM-1870)', async (mode) => {
   const firstUnread = mode.endsWith('later') ? successor : { ...successor, timestamp: repeat.timestamp }
   const newest = Array.from({ length: 101 }, (_, index): Message => {
     const id = String(2123821900000000 + index)
@@ -247,6 +248,16 @@ it.each(['later', 'same', 'live then same', 'live then later'])('lands on the fi
   const previous = mode.startsWith('live') ? older : history
   expect(await cache.saveMessages('chat', [previous, tied, ...newest])).toBe(true)
   markRepeatAsDisplayed(previous)
+  const existingGap = mode.startsWith('existing gap')
+  const gap = { start: +repeat.timestamp, end: +newest[0].timestamp, endId: newest[0].stanzaId,
+    ...(mode.endsWith('older cursor') && { startId: '2123821883945000' }) }
+  if (existingGap) {
+    if (gap.startId) {
+      const earlier = { ...tied, id: 'bob-desktop-577', originId: undefined, ownArchiveId: gap.startId, stanzaId: gap.startId }
+      expect(await cache.saveMessages('chat', [earlier])).toBe(true)
+    }
+    chatStore.setState({ conversationGaps: deserializeGaps(JSON.stringify([[contact, [gap]]])) })
+  }
   const { mam, marker } = replayArchive(firstUnread, false, mode.startsWith('live') ? async () => {
     await new Promise<void>(onAccepted => chatStore.getState().addMessage(history, { onAccepted }))
     await vi.waitFor(async () => expect(await cache.getMessage('chat', contact, history.id)).toMatchObject({ id: history.id }))
@@ -263,12 +274,18 @@ it.each(['later', 'same', 'live then same', 'live then later'])('lands on the fi
     expect(chatStore.getState().openingReadAnchor?.row).toMatchObject({ id: firstUnread.id })
     expect(chatStore.getState().conversationMeta.get(contact)?.readPointer).toMatchObject({ positionOnly: true, identity: { archiveId: marker } })
     expect(chatStore.getState().messages.get(contact)?.some(row => row.ownArchiveId === marker)).toBe(false)
+    if (existingGap) {
+      const heldGap = chatStore.getState().conversationGaps.get(contact)?.find(gap => gap.start === +repeat.timestamp)
+      expect(heldGap?.startId).toBe(gap.startId)
+      expect(heldGap?.endId).toBe(gap.endId)
+    }
   }
   assertLanding()
   await chatStore.getState().activateConversation(null)
   const meta = chatStore.getState().conversationMeta.get(contact)!
   const readPointer = deserializeReadPointer(JSON.parse(JSON.stringify(meta.readPointer)))
-  chatStore.setState({ conversationMeta: new Map([[contact, { ...meta, readPointer }]]) })
+  chatStore.setState({ conversationMeta: new Map([[contact, { ...meta, readPointer }]]),
+    conversationGaps: deserializeGaps(serializeGaps(chatStore.getState().conversationGaps)) })
   await chatStore.getState().activateConversation(contact)
   assertLanding()
 })

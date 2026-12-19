@@ -2693,14 +2693,17 @@ function isStrictlyAfterPointer(position: ExactPosition, pointerPosition: Pointe
 
 /** Find a visible landing row without requiring the exact read-position row to exist. */
 export async function readFirstUnreadChatMessage(
-  conversationId: string, pointer: PointerOrder, gap?: { start: number; startId?: string },
+  conversationId: string, pointer: PointerOrder, marker: string,
+  gap?: { start: number; startId?: string; landingEdge?: { marker: string; through: string } },
 ): Promise<Message | undefined> {
   const through = gap?.start ?? Number.MAX_SAFE_INTEGER
   if (through < pointer.timestamp) return
   try {
     const scope = captureStorageScope()
-    const edge = gap?.startId && (await readChatMessageByArchiveId(conversationId, gap.startId)
-      ?? await chatGetMessageByStanzaId(conversationId, gap.startId))
+    const landed = gap?.landingEdge?.marker === marker
+      ? await readChatMessageByArchiveId(conversationId, gap.landingEdge.through) : undefined
+    const edge = landed || (gap?.startId && (await readChatMessageByArchiveId(conversationId, gap.startId)
+      ?? await chatGetMessageByStanzaId(conversationId, gap.startId)))
     if (!scope.isCurrent()) return
     // A gap can start in the pointer's millisecond. Its verified row bounds that tie group.
     const upper = edge && edge.ownArchiveBy === scope.jid && edge.ownArchiveId && +edge.timestamp === through

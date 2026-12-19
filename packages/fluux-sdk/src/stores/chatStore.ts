@@ -2575,8 +2575,8 @@ export const chatStore = createStore<ChatState>()(
             const pointerRow = rowRefOfPointer(boundary)
             const gapAfterBoundary = boundary && getGapList(get().conversationGaps, id)
               .find(gap => (gap.end ?? Infinity) > boundary.order.timestamp)
-            const successor = boundary?.positionOnly
-              ? await messageCache.readFirstUnreadChatMessage(id, boundary.order, gapAfterBoundary) : undefined
+            const successor = boundary?.positionOnly && boundary.identity.state === 'addressable'
+              ? await messageCache.readFirstUnreadChatMessage(id, boundary.order, boundary.identity.archiveId, gapAfterBoundary) : undefined
             if (!current()) return
             if (boundary !== pointer()) continue
             const anchor = boundary?.positionOnly ? (successor ? messageRowRef(successor) : undefined) : pointerRow
