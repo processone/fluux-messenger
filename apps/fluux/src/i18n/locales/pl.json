@@ -804,6 +804,8 @@
             "omemoDeviceListUnavailable": "Nie wysłano wiadomości. Nie udało się odczytać listy urządzeń OMEMO.",
             "omemoDeviceListChanged": "Nie wysłano wiadomości. Lista OMEMO lub zaufanie się zmieniły. Spróbuj ponownie.",
             "omemoNotReady": "Nie wysłano. Ochrona OMEMO nie jest gotowa. Sprawdź ustawienia szyfrowania i spróbuj ponownie.",
+            "omemoLegacyTextOnly": "Wiadomość nie została wysłana. Jedno z urządzeń odbiorcy może odbierać tylko tekst przy użyciu starszej wersji OMEMO.",
+            "omemoLegacyDeviceIdCollision": "Wiadomość nie została wysłana. Zablokowano dostarczenie: dwa urządzenia mają ten sam identyfikator w starszej wersji OMEMO.",
             "sendBlockedGeneric": "Wiadomość nie została wysłana. Szyfrowanie nie powiodło się.",
             "sendBlockedKeysDistrusted": "Wiadomość nie została wysłana. Nie ufasz żadnemu kluczowi tego kontaktu. Zaufaj jednemu z nich przed wysłaniem.",
             "sendBlockedTrustPending": "Wiadomość nie została wysłana. Klucze tego kontaktu czekają na Twoje decyzje dotyczące zaufania z wcześniejszej wersji lub z Twoich innych urządzeń. Spróbuj ponownie za chwilę.",

@@ -348,3 +348,76 @@ for (const action of ['correction', 'retraction'] as const) {
     console.log(JSON.stringify({ action, wording, text: await field.inputValue() }))
   })
 }
+
+async function openLegacySendChat(page: Page) {
+  await bootDemo(page, '/demo.html?tutorial=false')
+  await page.evaluate(() => (window as any).__demoClient.stopAnimation())
+  await activateChat(page, PEER)
+  const field = page.getByPlaceholder('Message Emma Wilson', { exact: true })
+  await expect(field).toBeVisible()
+  return field
+}
+
+async function captureLegacySend(page: Page, name: string) {
+  const folder = process.env.FLUUX_LEGACY_SEND_PROOF
+  if (folder) await page.screenshot({ path: `${folder}/${name}.png`, animations: 'disabled' })
+}
+
+// Session 01: a final legacy OMEMO send rejection must explain the block without losing the draft or file.
+for (const { code, kind, message } of [
+  {
+    code: 'omemo-legacy-text-only', kind: 'permanent',
+    message: 'Message not sent. One of the recipient’s devices can only receive text with legacy OMEMO.',
+  },
+  {
+    code: 'omemo-legacy-device-id-collision', kind: 'transient',
+    message: 'Message not sent. Two devices share a legacy OMEMO ID, so delivery was blocked.',
+  },
+]) {
+  test(`legacy send: ${code} preserves the draft and file`, async ({ page }) => {
+    const field = await openLegacySendChat(page)
+    const body = 'Here are the meeting notes.'
+    const file = 'meeting-notes.txt'
+    const upload = new URL(`/__test_upload/${file}`, page.url()).href
+    await page.route(upload, route => route.fulfill({ status: 201 }))
+    await page.evaluate(({ code, kind, upload }) => {
+      const w = window as any
+      w.__connectionStore.getState().setHttpUploadService({ jid: 'upload.fluux.chat', maxFileSize: 10_000_000 })
+      w.__demoClient.server.requestUploadSlot = async () => ({ putUrl: upload, getUrl: upload, headers: {} })
+      w.__demoClient.messages.sendMessage = async () => {
+        throw Object.assign(new Error('Send blocked'), { name: 'E2EEPluginError', code, kind })
+      }
+    }, { code, kind, upload })
+    await page.locator('.composer-actions input[type="file"]').setInputFiles({
+      name: file, mimeType: 'text/plain', buffer: Buffer.from('Review the schedule on Friday.'),
+    })
+    await field.fill(body)
+    await field.press('Enter')
+
+    const status = page.locator('[data-toast-stack]').getByRole('status')
+    await expect(status).toHaveCount(1)
+    await expect(field).toHaveValue(body)
+    await expect(page.getByRole('button', { name: 'Remove attachment' })).toBeVisible()
+    await expect(page.getByText(file, { exact: true })).toBeVisible()
+    await expect(page.locator('[data-message-body]').filter({ hasText: body })).toHaveCount(0)
+    await captureLegacySend(page, code)
+    await expect(status).toHaveText(message)
+    await field.press('End')
+    await page.keyboard.insertText(' See page two.')
+    await expect(field).toHaveValue(`${body} See page two.`)
+  })
+}
+
+// Session 01: the new reasons must not change ordinary sends.
+test('legacy send: an ordinary send still adds one message', async ({ page }) => {
+  const field = await openLegacySendChat(page)
+  const body = 'See you at the review on Friday.'
+  await field.fill(body)
+  await field.press('Enter')
+  const row = page.locator('[data-message-body]').filter({ hasText: body })
+  await expect(row).toHaveCount(1)
+  await expect(row).toBeVisible()
+  await expect(field).toHaveValue('')
+  await expect(page.locator('[data-toast-stack]').getByRole('status')).toHaveCount(0)
+  await captureLegacySend(page, 'ordinary-send')
+})

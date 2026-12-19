@@ -38,6 +38,10 @@ export function encryptionSendErrorKey(err: unknown): string | null {
         return 'chat.encryption.omemoDeviceListUnavailable'
       case 'omemo-device-list-changed':
         return 'chat.encryption.omemoDeviceListChanged'
+      case 'omemo-legacy-text-only':
+        return 'chat.encryption.omemoLegacyTextOnly'
+      case 'omemo-legacy-device-id-collision':
+        return 'chat.encryption.omemoLegacyDeviceIdCollision'
       default:
         return 'chat.encryption.sendBlockedGeneric'
     }
