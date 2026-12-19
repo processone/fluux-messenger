@@ -198,7 +198,10 @@ describe('E2EE manager across a network loss', () => {
       vi.spyOn(plugin, 'init').mockImplementation(async (ctx) => {
         enter()
         await pending
-        await ctx.xmpp.queryDisco(BOB).catch(error => { accessError = error })
+        await ctx.xmpp.sendStanza({
+          name: 'message', attrs: { id: 'retired-plugin-write', to: BOB, type: 'chat' },
+          children: [{ name: 'body', attrs: {}, children: ['Pending plugin fixture'] }],
+        }).catch(error => { accessError = error })
       })
       const shutdown = vi.spyOn(plugin, 'shutdown')
       const registrations: string[] = []
@@ -207,10 +210,18 @@ describe('E2EE manager across a network loss', () => {
       await started
       await client.disconnect()
       expect(client.e2ee).toBeNull()
+      useNewSocket()
+      const connecting = client.connect({
+        jid: BOB, password: 'fixture-only', server: 'wss://example.test/ws', resource: 'web', skipDiscovery: true,
+      })
+      socket._emit('online')
+      await connecting
+      expect(client.e2ee?.getAccountJid()).toBe(BOB)
       resume()
 
       await expect(registering).rejects.toThrow('registration cancelled')
       expect(accessError).toEqual(expect.objectContaining({ message: 'E2EE account session ended' }))
+      expect(socket.send.mock.calls.some(([stanza]) => stanza.attrs.id === 'retired-plugin-write')).toBe(false)
       expect(shutdown).toHaveBeenCalledOnce()
       expect(registrations).toEqual([])
     })

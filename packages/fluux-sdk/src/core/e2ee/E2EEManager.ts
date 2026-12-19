@@ -1110,7 +1110,6 @@ export class E2EEManager {
     this.pins.clear()
     this.capabilitySession++
     this.capabilityCache.clear()
-    this.pendingPeerKeyChanges.clear()
     this.securityContextListeners.clear()
     this.conversationSecurityListeners.clear()
     this.forcedPlaintextConversations.clear()

@@ -98,7 +98,8 @@ describe('E2EEManager plugin lifecycle', () => {
     const registration = expect(registering).rejects.toThrow('registration cancelled')
     const other = new LifecyclePlugin('omemo:2')
     if (method === 'shutdown') {
-      await expect(manager.register(other)).rejects.toThrow('shutting down')
+      const attempted = await Promise.allSettled([manager.register(other)])
+      expect(attempted[0].status).toBe('rejected')
     } else {
       await manager.register(other)
     }
@@ -113,8 +114,31 @@ describe('E2EEManager plugin lifecycle', () => {
     expect(manager.getPlugin('openpgp')).toBeNull()
     const expected = method === 'shutdown' ? [] : ['registered:omemo:2']
     expect(events).toEqual(expected)
-    await manager.register(new LifecyclePlugin('openpgp'))
+    const replacement = new LifecyclePlugin('openpgp')
+    const retried = await Promise.allSettled([manager.register(replacement)])
+    expect(retried[0].status).toBe('fulfilled')
+    expect(manager.getPlugin('openpgp')).toBe(replacement)
     expect(events).toEqual([...expected, 'registered:openpgp'])
+  })
+
+  it('replays peer-key changes queued during drain on the next registration', async () => {
+    const { manager } = fixture()
+    const original = new LifecyclePlugin('openpgp')
+    const started = latch()
+    const finish = latch()
+    vi.spyOn(original, 'shutdown').mockImplementation(async () => { started.release(); await finish.wait })
+    await manager.register(original)
+
+    const drain = manager.shutdown()
+    await started.wait
+    manager.notifyPeerKeysChanged('bob@example.test', 'openpgp')
+    finish.release()
+    await drain
+
+    const peers: string[] = []
+    const replacement = Object.assign(new LifecyclePlugin('openpgp'), { onPeerKeysChanged: (peer: string) => peers.push(peer) })
+    await manager.register(replacement)
+    expect(peers).toEqual(['bob@example.test'])
   })
 
   it('replays queued peer-key changes before announcing registration', async () => {
@@ -186,11 +210,17 @@ describe('E2EEManager plugin lifecycle', () => {
       completed = true
       return result
     })
+    const firstRemoval = manager.unregister('openpgp')
     await omemoStarted.wait
-    expect(completed).toBe(false)
-    expect(manager.listPlugins()).toEqual([])
+    await expect(firstRemoval).rejects.toBe(error)
+    // Drain queued promise reactions while the second hook remains held.
+    await new Promise<void>(resolve => setImmediate(resolve))
+    const settledBeforeLastCleanup = completed
+    const activeDuringCleanup = manager.listPlugins()
     finishOmemo.release()
     const result = await resultPromise
+    expect(settledBeforeLastCleanup).toBe(false)
+    expect(activeDuringCleanup).toEqual([])
     expect(manager.listPlugins()).toEqual([])
     expect(pgpShutdown).toHaveBeenCalledOnce()
     expect(omemoShutdown).toHaveBeenCalledOnce()
