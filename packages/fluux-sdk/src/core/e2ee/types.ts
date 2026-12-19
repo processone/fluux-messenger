@@ -183,6 +183,8 @@ export interface SecurityContext {
    * never infer it from a ciphertext header, a duplicate or a failed decrypt.
    */
   authenticatedDevice?: DeviceIdentifier & { fingerprint: string }
+  /** Local delivery identity, set only after authenticating the legacy ciphertext. */
+  legacyReplayKey?: string
 }
 
 /**

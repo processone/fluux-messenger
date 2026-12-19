@@ -168,6 +168,29 @@ describe('legacy OMEMO one-to-one messaging', () => {
     }
   })
 
+  it('identifies archive-first legacy content without consuming the live exchange (FLM-1870)', async () => {
+    const alice = await ready(aliceJid)
+    const bob = await ready(bobJid, alice.network)
+    await list(bob, 'omemo2', [])
+    const message = 'I left the tickets at reception.'
+    const sent = await send(alice, bobJid, message)
+    const claim = requireClaim(bob.plugin, sent.stanzaElement)
+    const handle = await bob.plugin.openConversation(direct(aliceJid))
+
+    const archived = await bob.plugin.decryptArchive(handle, claim)
+    const delivered = await bob.plugin.decrypt(handle, claim)
+    expect(body(archived.plaintext)).toBe(message)
+    expect(body(delivered.plaintext)).toBe(message)
+    expect(archived.securityContext.legacyReplayKey).toMatch(/^[A-Za-z0-9+/]{43}=$/)
+    expect(delivered.securityContext.legacyReplayKey).toBe(archived.securityContext.legacyReplayKey)
+    expect((await bob.plugin.decrypt(handle, claim)).status).toBe('control-message')
+
+    const next = await send(alice, bobJid, message)
+    const received = await bob.plugin.decrypt(handle, requireClaim(bob.plugin, next.stanzaElement))
+    expect(body(received.plaintext)).toBe(message)
+    expect(received.securityContext.legacyReplayKey).not.toBe(archived.securityContext.legacyReplayKey)
+  })
+
   it('authenticates a legacy key transport without manufacturing a message', async () => {
     const alice = await ready(aliceJid)
     const bob = await ready(bobJid, alice.network)

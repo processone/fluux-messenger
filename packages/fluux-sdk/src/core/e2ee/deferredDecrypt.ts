@@ -816,6 +816,7 @@ export class DeferredDecryptEngine {
           ...(result.securityContext.notes && { notes: result.securityContext.notes }),
           ...(result.securityContext.fingerprint && { fingerprint: result.securityContext.fingerprint }),
           ...(result.securityContext.authenticatedDevice && { authenticatedDevice: result.securityContext.authenticatedDevice }),
+          ...(result.securityContext.legacyReplayKey && { legacyReplayKey: result.securityContext.legacyReplayKey }),
         }
       }
 

@@ -69,3 +69,13 @@ export function parseLegacyEncrypted(el: Element, ownJid: string, ownId: number)
     ...(payloads[0] ? { payload: b64decode(payloads[0].text()) } : {}),
   }
 }
+
+/** Other recipients and XMPP envelope metadata do not identify the copy opened on this device. */
+export async function legacyReplayKey(msg: OmemoMessage, ownId: number, senderFingerprint: string): Promise<string | undefined> {
+  const key = msg.keys.find(({ rid }) => rid === ownId)
+  if (!key || !msg.iv || !msg.payload) return undefined
+  const material = JSON.stringify([
+    senderFingerprint, msg.sid, key.rid, key.kex, b64encode(key.data), b64encode(msg.iv), b64encode(msg.payload),
+  ])
+  return b64encode(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(material))))
+}

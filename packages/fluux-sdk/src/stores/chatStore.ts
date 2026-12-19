@@ -24,6 +24,7 @@ import {
   type CorrectionReferences,
   chatArchiveConflict,
   sameChatMessage,
+  isRewrappedLegacyChatCopy,
   sameMessageRow,
   isMessageRow,
   sharesChatRecoveryIdentity,
@@ -2700,6 +2701,8 @@ export const chatStore = createStore<ChatState>()(
         const checkArchive = resentAfterResume && !!incoming.isDelayed && !incoming.isOutgoing
           && !isNoLocalStore(incoming) && messageCache.isMessageCacheAvailable()
         const accountScope = getStorageScopeJid()
+        const replayKey = incoming.securityContext?.legacyReplayKey
+        const checkReplay = !!replayKey && messageCache.isMessageCacheAvailable()
         const checkLedger = recover && !isNoLocalStore(incoming) && messageCache.isMessageCacheAvailable()
         const hydrateLedger = checkLedger && !isRetractionLedgerReady(accountScope)
         const blocked = recover && !isNoLocalStore(incoming) && unloadedChat?.key === getScopedStorageKey(accountScope)
@@ -2710,9 +2713,19 @@ export const chatStore = createStore<ChatState>()(
         let checkedIncoming = incoming
         let committedIncoming = false
         const checkedRetractions = new Set<PendingRetraction>()
-        commitChatArrivalInOrder(incoming.conversationId, blocked || checkArchive || hydrateLedger || needsRetractionCheck || chatMessageArrivals.has(incoming.conversationId)
+        let savedReplay = false
+        commitChatArrivalInOrder(incoming.conversationId, blocked || checkArchive || checkReplay || hydrateLedger || needsRetractionCheck || chatMessageArrivals.has(incoming.conversationId)
           ? async () => {
               if (blocked && !await blocked.ready) return null
+              if (checkReplay) {
+                await conversationArchiveSaves.pending(incoming.conversationId)
+                try {
+                  savedReplay = await messageCache.hasRewrappedLegacyChatCopy(incoming, accountScope)
+                  if (savedReplay) return []
+                } catch (error) {
+                  logWarn(`Chat arrival replay check failed: ${String(error)}`)
+                }
+              }
               if (hydrateLedger && !await ensureRetractionLedgerForArrival(accountScope)) return null
               const checking = prepareChatRetractionRows(get(), incoming.conversationId, [incoming], checkedRetractions)
               if (checking) {
@@ -2738,6 +2751,12 @@ export const chatStore = createStore<ChatState>()(
             }
           : undefined, (heldCopies) => {
           const conversationId = incoming.conversationId
+          if (savedReplay || (replayKey && get().messages.get(conversationId)
+            ?.some(held => isRewrappedLegacyChatCopy(held, incoming)))) {
+            onAccepted?.()
+            recover?.()
+            return
+          }
           if (fallbackConversation && !get().conversations.has(conversationId)) {
             const { type, name } = fallbackConversation
             get().addConversation({ id: conversationId, type, name, unreadCount: 0 })

@@ -551,6 +551,18 @@ export function sameChatMessage(a: IdentityFields & ChatRetractionIdentity, b: I
   return !chatArchiveConflict(a, b) && sameLogicalMessage(CHAT_SCOPE, a, b)
 }
 
+type ChatReplayFields = IdentityFields & ChatRetractionIdentity & {
+  conversationId: string
+  securityContext?: { legacyReplayKey?: string }
+}
+
+/** A verified replay is not a new identity alias: do not adopt any of its outer stanza IDs. */
+export function isRewrappedLegacyChatCopy(held: ChatReplayFields, incoming: ChatReplayFields): boolean {
+  const key = incoming.securityContext?.legacyReplayKey
+  return !!key && held.securityContext?.legacyReplayKey === key && held.from === incoming.from
+    && held.conversationId === incoming.conversationId && !sameChatMessage(held, incoming)
+}
+
 export interface ChatRetractionIdentity {
   originId?: string
   ownArchiveId?: string

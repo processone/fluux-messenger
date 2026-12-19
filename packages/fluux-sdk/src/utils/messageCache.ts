@@ -29,6 +29,7 @@ import {
   archiveIdentityConflict,
   chatArchiveConflict,
   sameChatMessage,
+  isRewrappedLegacyChatCopy,
   selectRoomReference,
   adoptDeliveryEvidence,
   canMergeOccupantSet,
@@ -463,15 +464,22 @@ export function chatCacheKey(m: Pick<Message, 'conversationId'> & IdentityFields
   return `${m.conversationId}\u0000${identity}`
 }
 
+// Separate namespace in the existing multi-entry index; not a reply, mutation, or merge identity.
+const legacyChatReplayIndexKey = (key: string) => `legacy-replay:${key}`
+
 /**
  * Convert a Message to storage format (Date -> number).
  */
 function serializeMessage(message: Message): StoredMessage {
   const { liveCorrection: _liveCorrection, ...stored } = message as Message & MessageImplState
+  const replayKey = message.securityContext?.legacyReplayKey
   return {
     ...stored,
     cacheKey: chatCacheKey(message),
-    identityKeys: [...identityKeys(CHAT_SCOPE, message), ...correctionReferenceKeys(CHAT_SCOPE, message)],
+    identityKeys: [
+      ...identityKeys(CHAT_SCOPE, message), ...correctionReferenceKeys(CHAT_SCOPE, message),
+      ...(replayKey ? [legacyChatReplayIndexKey(replayKey)] : []),
+    ],
     ids: [message.id],
     timestamp: message.timestamp.getTime(),
     retractedAt: message.retractedAt?.getTime(),
@@ -3089,6 +3097,15 @@ export interface ChatMessageCopy {
   identityKeys: string[]
   ids: string[]
   message: Message
+}
+
+/** Find an already saved copy before adding a live row with different XMPP IDs. */
+export async function hasRewrappedLegacyChatCopy(message: Message, scopeJid: string | null): Promise<boolean> {
+  const key = message.securityContext?.legacyReplayKey
+  if (!key) return false
+  const db = await getDB(scopeJid)
+  const rows = await db.getAllFromIndex(MESSAGES_STORE, 'identityKeys', legacyChatReplayIndexKey(key))
+  return rows.some(row => isRewrappedLegacyChatCopy(row, message))
 }
 
 /**

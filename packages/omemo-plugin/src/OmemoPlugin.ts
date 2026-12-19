@@ -35,7 +35,7 @@ import { elementToData, dataToElement, parseXml } from './stanzaData'
 import { NS_DEVICES, NS_OMEMO, NS_LEGACY_OMEMO, NS_LEGACY_DEVICELIST, bundlesNode } from './namespaces'
 import { isNodeAbsent, removeOwnDevices } from './deviceLists'
 import { surface } from './trust'
-import { buildLegacyEncrypted, parseLegacyEncrypted } from './legacyWire'
+import { buildLegacyEncrypted, legacyReplayKey, parseLegacyEncrypted } from './legacyWire'
 
 const VERSIONS = ['omemo2', 'legacy'] as const
 
@@ -832,8 +832,10 @@ export class OmemoPlugin implements E2EEPlugin {
         throw this.malformed('invalid legacy OMEMO text')
       }
       const plaintext = new TextEncoder().encode(serializePayloadEnvelope([dataToElement({ name: 'body', attrs: {}, children: [text] })]))
+      const senderFingerprint = keyFingerprint(senderIdentityKey)
       return { status: 'ok', plaintext, senderDevice, securityContext: {
-        ...securityContext, authenticatedDevice: { ...senderDevice, fingerprint: keyFingerprint(senderIdentityKey) },
+        ...securityContext, authenticatedDevice: { ...senderDevice, fingerprint: senderFingerprint },
+        legacyReplayKey: await legacyReplayKey(msg, acc.publishableDeviceId(), senderFingerprint),
       } }
     }
 

@@ -704,6 +704,7 @@ export class Chat extends BaseModule {
       ...(stash.notes && { notes: stash.notes }),
       ...(stash.fingerprint && { fingerprint: stash.fingerprint }),
       ...(stash.authenticatedDevice && { authenticatedDevice: stash.authenticatedDevice }),
+      ...(stash.legacyReplayKey && { legacyReplayKey: stash.legacyReplayKey }),
     }
   }
 
