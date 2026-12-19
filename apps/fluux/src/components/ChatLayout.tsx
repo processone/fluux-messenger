@@ -10,6 +10,7 @@ import { ChatView } from './ChatView'
 import { ChatHeader } from './ChatHeader'
 import { RoomView } from './RoomView'
 import { ConfirmDialog } from './ConfirmDialog'
+import { ModalShell } from './ModalShell'
 import { canResumeDraftRequest, type DraftResumeTarget, type RegisterDraftResume } from '@/hooks/useDraftResumeTarget'
 import { MemberList } from './MemberList'
 
@@ -226,19 +227,26 @@ function ModalHost({
   onAddContact: () => void
   onStartConversation: (jid: string) => void
 }) {
+  const { t } = useTranslation()
   const showChangelog = useModalStore((s) => s.changelog)
   const showShortcutHelp = useModalStore((s) => s.shortcutHelp)
   const showCommandPalette = useModalStore((s) => s.commandPalette)
   const modalClose = useModalStore((s) => s.close)
   return (
     <>
+      {showChangelog && (
+        <RegionErrorBoundary region="changelog" fallback={(
+          <ModalShell title={t('errorBoundary.title')} onClose={() => modalClose('changelog')}>
+            <p className="p-4 text-fluux-muted">{t('errorBoundary.description')}</p>
+          </ModalShell>
+        )}>
+          <Suspense fallback={null}>
+            <ChangelogModal onClose={() => modalClose('changelog')} />
+          </Suspense>
+        </RegionErrorBoundary>
+      )}
       {showShortcutHelp && (
         <ShortcutHelp shortcuts={shortcuts} onClose={() => modalClose('shortcutHelp')} />
-      )}
-      {showChangelog && (
-        <Suspense fallback={null}>
-          <ChangelogModal onClose={() => modalClose('changelog')} />
-        </Suspense>
       )}
       <CommandPalette
         isOpen={showCommandPalette}

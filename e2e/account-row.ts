@@ -174,6 +174,56 @@ test.describe('account row (desktop)', () => {
     await expect(page.getByRole('menu')).toHaveCount(0)
   })
 
+  for (const entry of ['Account', 'About']) {
+    const openChangelog = async (page: Page) => {
+      await row(page).click()
+      if (entry === 'Account') {
+        await page.getByRole('menuitem', { name: 'Help & info' }).click()
+        await page.getByRole('menuitem', { name: "What's New", exact: true }).click()
+        return row(page)
+      }
+      await page.getByRole('menuitem', { name: 'About', exact: true }).click()
+      const opener = page.getByRole('button', { name: "What's New", exact: true })
+      await opener.focus()
+      await page.keyboard.press('Enter')
+      return opener
+    }
+
+    test(`FLM-1973: shortcut help closes before What's New from ${entry}`, async ({ page }) => {
+      await boot(page)
+      const opener = await openChangelog(page)
+      const changelog = page.locator('[data-modal="true"] > .fluux-glass').filter({
+        has: page.getByRole('heading', { name: "What's New", exact: true }),
+      })
+      const shortcuts = page.getByRole('dialog', { name: 'Keyboard Shortcuts', exact: true })
+      await expect(changelog).toBeFocused()
+      await page.keyboard.press('Control+Shift+Slash')
+      await expect(shortcuts.getByRole('heading', { name: 'Keyboard Shortcuts', exact: true })).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(shortcuts).toHaveCount(0)
+      await expect(changelog).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(changelog).toHaveCount(0)
+      await expect(opener).toBeFocused()
+    })
+
+    test(`FLM-1973: a failed changelog download from ${entry} leaves the app usable`, async ({ page }) => {
+      await page.route(/\/ChangelogModal[^/]*\.js(?:\?.*)?$/, route => route.abort())
+      await boot(page)
+      const opener = await openChangelog(page)
+      const failure = page.locator('[data-modal="true"]').filter({
+        has: page.getByRole('heading', { name: 'Something went wrong', exact: true }),
+      })
+      await expect(failure.getByText("This part of Fluux couldn't be displayed. The rest of the app keeps working.")).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(failure).toHaveCount(0)
+      await expect(opener).toBeFocused()
+      await row(page).click()
+      await page.getByRole('menuitem', { name: 'About', exact: true }).click()
+      await expect(page.getByText(`Version ${pkg.version}`, { exact: true })).toBeVisible()
+    })
+  }
+
   test('with advanced mode on, the help flyout lists the console and toggles it', async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem('fluux-advanced-mode', 'true'))
     await boot(page)
@@ -650,12 +700,14 @@ test.describe('About in the landscape drawer', () => {
     await expect(backdrop).toBeVisible()
     await row(page).tap()
     await page.getByRole('menuitem', { name: 'About', exact: true }).tap()
+    await expect(page).toHaveURL(/#\/settings\/about$/)
     await expect(backdrop).toHaveCount(0)
     await expect(heading).toBeFocused()
     await expect(version).toBeInViewport()
     await settings.tap()
     await expect(backdrop).toBeVisible()
     await page.getByRole('button', { name: 'About', exact: true }).tap()
+    await expect(page).toHaveURL(/#\/settings\/about$/)
     await expect(backdrop).toHaveCount(0)
     await expect(heading).toBeFocused()
     await expect(version).toBeInViewport()
