@@ -1,0 +1,154 @@
+// Intent: OMEMO roadmap session 02. An attachment check must use the same contact routes as the final send.
+import { E2EEManager, InMemoryStorageBackend, createPluginStorage, serializePayloadEnvelope } from '@fluux/sdk'
+import { xml } from '@xmpp/client'
+import { describe, expect, it, vi } from 'vitest'
+import { OmemoPlugin, OMEMO_PLUGIN_ID } from './OmemoPlugin'
+import type { OwnerTrust } from './deviceTrust'
+import { NS_LEGACY_DEVICELIST, NS_LEGACY_OMEMO, NS_OMEMO } from './namespaces'
+import { publishDeviceList } from './pep'
+import { createMockPluginContext, type MockNetwork } from './testing/MockPluginContext'
+
+const alice = 'alice@example.org'
+const bob = 'bob@example.org'
+const direct = { kind: 'direct', peer: bob } as const
+const payload = (...children: ReturnType<typeof xml>[]) => new TextEncoder().encode(serializePayloadEnvelope(children))
+const attachment = payload(xml('body', {}, 'Meeting agenda'), xml('x', { xmlns: 'jabber:x:oob' },
+  xml('url', {}, 'https://uploads.example.org/agenda.pdf')))
+const deviceTrust = async (storage: ReturnType<typeof createPluginStorage>): Promise<OwnerTrust['keys']> => {
+  const bytes = await storage.get(`device-trust/2/${bob}`)
+  return bytes ? (JSON.parse(new TextDecoder().decode(bytes)) as OwnerTrust).keys : {}
+}
+
+async function device(jid: string, network?: MockNetwork, publish = true) {
+  const { ctx, net, publishes } = createMockPluginContext(jid, network)
+  const sendStanza = vi.spyOn(ctx.xmpp, 'sendStanza')
+  const storage = new InMemoryStorageBackend()
+  const manager = new E2EEManager({ xmpp: ctx.xmpp, account: ctx.account, storage })
+  const plugin = new OmemoPlugin()
+  await manager.register(plugin)
+  const identity = publish ? await plugin.ensureIdentity() : undefined
+  return { xmpp: ctx.xmpp, manager, plugin, storage: createPluginStorage(storage, `e2ee/${OMEMO_PLUGIN_ID}`),
+    net, publishes, sendStanza, id: Number(identity?.devices?.[0]?.deviceId) }
+}
+
+describe('direct attachment eligibility', () => {
+  it('blocks a legacy-only contact without blocking their next text message', async () => {
+    const sender = await device(alice)
+    const peer = await device(bob, sender.net)
+    await publishDeviceList(peer.xmpp, [])
+
+    await expect(sender.manager.checkAttachmentEligibility(direct)).resolves.toEqual({
+      status: 'unsupported', code: 'omemo-legacy-text-only',
+    })
+    const result = await sender.manager.encryptOutbound(direct, payload(xml('body', {}, 'Meet at the station.')))
+    expect(result?.payload.stanzaElement.attrs.xmlns).toBe(NS_LEGACY_OMEMO)
+  })
+
+  it.each(['modern-only', 'dual-capable', 'own legacy sibling'])(
+    'supports attachments for %s without emitting a legacy envelope', async (scenario) => {
+      const sender = await device(alice)
+      const peer = await device(bob, sender.net)
+      if (scenario === 'modern-only') await peer.xmpp.retractPEP(NS_LEGACY_DEVICELIST, 'current')
+      if (scenario === 'own legacy sibling') {
+        await device(alice, sender.net)
+        await publishDeviceList(sender.xmpp, [sender.id])
+      }
+      await expect(sender.manager.checkAttachmentEligibility(direct)).resolves.toEqual({ status: 'supported' })
+      const result = await sender.manager.encryptOutbound(direct, attachment)
+      expect(result?.payload.stanzaElement.attrs.xmlns).toBe(NS_OMEMO)
+      expect(result?.payload.additionalStanzaElements).toBeUndefined()
+    },
+  )
+
+  it('blocks mixed contact routes until the legacy recipient is excluded', async () => {
+    const sender = await device(alice)
+    const peer = await device(bob, sender.net)
+    const legacy = await device(bob, sender.net)
+    await publishDeviceList(peer.xmpp, [peer.id])
+    await expect(sender.manager.checkAttachmentEligibility(direct)).resolves.toEqual({
+      status: 'unsupported', code: 'omemo-legacy-text-only',
+    })
+    await expect(sender.manager.encryptOutbound(direct, attachment)).rejects.toMatchObject({ code: 'omemo-legacy-text-only' })
+    const row = (await sender.plugin.listPeerIdentities(bob)).find(({ deviceId }) => deviceId === legacy.id)!
+    await sender.plugin.setIdentityTrust(bob, row.id, 'untrusted')
+    await expect(sender.manager.checkAttachmentEligibility(direct)).resolves.toEqual({ status: 'supported' })
+  })
+
+  it('cannot use a positive snapshot for final encryption after the contact moves to legacy', async () => {
+    const sender = await device(alice)
+    const peer = await device(bob, sender.net)
+    await expect(sender.manager.checkAttachmentEligibility(direct)).resolves.toEqual({ status: 'supported' })
+    await publishDeviceList(peer.xmpp, [])
+    await expect(sender.manager.encryptOutbound(direct, attachment)).rejects.toMatchObject({ code: 'omemo-legacy-text-only' })
+  })
+
+  it('distinguishes an unreadable list from a fresh list with no eligible recipient', async () => {
+    const sender = await device(alice)
+    const peer = await device(bob, sender.net)
+    const query = sender.xmpp.queryPEP
+    vi.spyOn(sender.xmpp, 'queryPEP').mockImplementation((owner, node, ...options) => {
+      if (owner === bob && node === NS_LEGACY_DEVICELIST) return Promise.reject(new Error('PEP unavailable'))
+      return query(owner, node, ...options)
+    })
+    sender.manager.setPinnedStrategy(direct, OMEMO_PLUGIN_ID)
+    await expect(sender.manager.checkAttachmentEligibility(direct)).resolves.toEqual({
+      status: 'unresolved', code: 'omemo-device-list-unavailable',
+    })
+    vi.mocked(sender.xmpp.queryPEP).mockRestore()
+    const [row] = await sender.plugin.listPeerIdentities(bob)
+    await sender.plugin.setIdentityTrust(bob, row.id, 'untrusted')
+    expect(row.deviceId).toBe(peer.id)
+    await expect(sender.manager.checkAttachmentEligibility(direct)).resolves.toEqual({
+      status: 'unresolved', code: 'omemo-no-trusted-devices',
+    })
+  })
+
+  it('discards an in-flight result when the account manager is shut down', async () => {
+    const sender = await device(alice)
+    const peer = await device(bob, sender.net)
+    let markEntered!: () => void
+    const entered = new Promise<void>((resolve) => { markEntered = resolve })
+    let releaseRead!: () => void
+    const resume = new Promise<void>((resolve) => { releaseRead = resolve })
+    const query = sender.xmpp.queryPEP
+    vi.spyOn(sender.xmpp, 'queryPEP').mockImplementation(async (owner, node, ...options) => {
+      if (owner === bob && node === NS_LEGACY_DEVICELIST) {
+        markEntered()
+        await resume
+      }
+      return query(owner, node, ...options)
+    })
+    const old = sender.manager.checkAttachmentEligibility(direct)
+    await entered
+    await sender.manager.shutdown()
+    releaseRead()
+    expect(await old).toMatchObject({ status: 'unresolved' })
+    const next = await device('charlie@example.org', peer.net)
+    await expect(next.manager.checkAttachmentEligibility(direct)).resolves.toEqual({ status: 'supported' })
+  })
+
+  it('checks a cold sender and a sender with an existing session without sending or accepting keys', async () => {
+    const sender = await device(alice, undefined, false)
+    await device(bob, sender.net)
+    const sessions = async () => Promise.all((await sender.storage.list('session/'))
+      .sort().map(async (key) => [key, await sender.storage.get(key)]))
+
+    await expect(sender.manager.checkAttachmentEligibility(direct)).resolves.toEqual({ status: 'supported' })
+    expect(await sender.plugin.getLocalDeviceId()).toBeNull()
+    expect(await sessions()).toEqual([])
+    expect(await deviceTrust(sender.storage)).toEqual({})
+    expect(sender.publishes).toEqual([])
+    expect(sender.sendStanza).not.toHaveBeenCalled()
+
+    const result = await sender.manager.encryptOutbound(direct, payload(xml('body', {}, 'Meet at the station.')))
+    expect(result?.payload.stanzaElement.attrs.xmlns).toBe(NS_OMEMO)
+    await sender.plugin.getPeerTrust(bob)
+    const established = await sessions()
+    expect(established).toHaveLength(1)
+    const decisions = await deviceTrust(sender.storage)
+    expect(Object.values(decisions)).toEqual([{ decision: 'tofu', by: 'blind-trust' }])
+    await expect(sender.manager.checkAttachmentEligibility(direct)).resolves.toEqual({ status: 'supported' })
+    expect(await sessions()).toEqual(established)
+    expect(await deviceTrust(sender.storage)).toEqual(decisions)
+  })
+})

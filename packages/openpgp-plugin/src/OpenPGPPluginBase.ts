@@ -47,6 +47,7 @@ import type {
   DecryptResult,
   E2EEPlugin,
   E2EEReconnectInfo,
+  EncryptedAttachmentEligibility,
   EncryptedPayload,
   IdentityInfo,
   InboundDecryptContext,
@@ -3614,8 +3615,12 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     // Stateless — no per-conversation resources to release.
   }
 
-  async encrypt(handle: ConversationHandle, plaintext: Uint8Array): Promise<EncryptedPayload> {
-    const ctx = this.requireCtx()
+  async checkAttachmentEligibility(peer: BareJID): Promise<EncryptedAttachmentEligibility> {
+    await this.outboundPeerKeys(peer)
+    return { status: 'supported' }
+  }
+
+  private async outboundPeerKeys(peer: BareJID): Promise<string[]> {
     if (this._ownKeyConflict) {
       throw new E2EEPluginError(
         'permanent',
@@ -3623,10 +3628,6 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
         `${this.pluginName()}: own key conflict (${this._ownKeyConflict.kind}) must be resolved before encrypting`,
       )
     }
-    const peer = extractPeer(handle)
-    const ownBareJid = getBareJid(ctx.account.jid)
-    const isSelfChat = peer === ownBareJid
-
     // Metadata freshness: the first send to a peer this session forces a
     // definitive metadata refresh. A transient failure fails closed with a
     // retryable `peer-keyset-incomplete` — never a silent plaintext downgrade.
@@ -3666,6 +3667,16 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
           : ['peer-keys-distrusted', `the user refused every key of ${peer}`]
       throw new E2EEPluginError('permanent', code, `${this.pluginName()}: ${why}`)
     }
+
+    return peerPublics
+  }
+
+  async encrypt(handle: ConversationHandle, plaintext: Uint8Array): Promise<EncryptedPayload> {
+    const ctx = this.requireCtx()
+    const peer = extractPeer(handle)
+    const ownBareJid = getBareJid(ctx.account.jid)
+    const isSelfChat = peer === ownBareJid
+    const peerPublics = await this.outboundPeerKeys(peer)
 
     // Also fan out to our OWN announced siblings so every one of our devices can
     // read this outgoing message. Self-chat needs no extra set — the peer IS our

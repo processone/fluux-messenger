@@ -505,6 +505,7 @@ export type { SigncryptEnvelope } from './core/e2ee'
 export type {
   AccountInfo,
   ArchiveDecryptItem,
+  AttachmentEligibility,
   BareJID,
   CapabilityCacheOptions,
   ConversationHandle,
@@ -520,6 +521,7 @@ export type {
   E2EEPlugin,
   E2EEProtocolDescriptor,
   E2EEReconnectInfo,
+  EncryptedAttachmentEligibility,
   EncryptedPayload,
   OutboundEncryptionOptions,
   IdentityInfo,

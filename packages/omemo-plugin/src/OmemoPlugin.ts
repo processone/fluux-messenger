@@ -17,6 +17,7 @@ import type {
   ConversationTarget,
   ConversationHandle,
   EncryptedPayload,
+  EncryptedAttachmentEligibility,
   OutboundEncryptionOptions,
   DecryptResult,
   DeviceIdentifier,
@@ -381,6 +382,7 @@ export class OmemoPlugin implements E2EEPlugin {
     }
     const ownDevice = current?.ownDevice ?? await this.ownDeviceId(owner)
     const out = identities(state, DEVICE_CAP, ownDevice)
+    const acc = current && await this.loadRoutingAccount()
     for (const row of out) {
       if (row.deviceId === ownDevice) {
         row.isThisDevice = true
@@ -397,7 +399,7 @@ export class OmemoPlugin implements E2EEPlugin {
         if (row.notUsedReason === 'no-key' && current?.invalid.has(row.deviceId)) row.notUsedReason = 'invalid-key'
         continue
       }
-      const sessions = current && await (await this.ensureAccount()).sessionPeerKeys(owner, row.deviceId, row.version)
+      const sessions = await acc?.sessionPeerKeys(owner, row.deviceId, row.version)
       const reachable = current && (current.ready.get(row.deviceId) === row.fingerprint || sessions && sessions.some((key) => keyFingerprint(key) === row.fingerprint))
       if (reachable && canSend(state, row.deviceId, row.fingerprint)) {
         if (row.trust === 'unknown') {
@@ -522,23 +524,38 @@ export class OmemoPlugin implements E2EEPlugin {
     return (handle.state as { peer: string }).peer
   }
 
-  private async recipients(acc: OmemoAccount, owner: string, current: CurrentDevices, version: OmemoProtocol): Promise<number[]> {
-    const reached: number[] = []
+  private async loadRoutingAccount(): Promise<OmemoAccount | undefined> {
+    if (this.account) return this.account
+    const store = new PluginStorageOmemoStore(this.ctx.storage)
+    if (await store.loadIdentity()) return OmemoAccount.load(store, this.rng)
+  }
+
+  private async *recipientCandidates(acc: OmemoAccount | undefined, owner: string, current: CurrentDevices, version: OmemoProtocol) {
     for (const id of candidateDevices(current.state.ids, DEVICE_CAP, current.ownDevice)) {
       const device = current.state.devices[id]
       if ((device?.version ?? 'omemo2') !== version) continue
       const fp = device?.fingerprint
       if (!fp || !canSend(current.state, id, fp)) continue
-      const sessions = await acc.sessionPeerKeys(owner, id, version)
-      if (sessions.some((key) => keyFingerprint(key) === fp)) {
-        reached.push(id)
+      const sessions = await acc?.sessionPeerKeys(owner, id, version)
+      if (sessions?.some((key) => keyFingerprint(key) === fp)) {
+        yield { id, fp }
         continue
       }
       if (current.ready.get(id) !== fp) continue
       const bundle = await current.lookup(version, id)
       if (!bundle || keyFingerprint(bundle.ik) !== fp) continue
       current.checkCurrent()
-      if (!canSend(await this.trust.read(owner), id, fp)) continue
+      if (canSend(await this.trust.read(owner), id, fp)) yield { id, fp, bundle }
+    }
+  }
+
+  private async recipients(acc: OmemoAccount, owner: string, current: CurrentDevices, version: OmemoProtocol): Promise<number[]> {
+    const reached: number[] = []
+    for await (const { id, bundle } of this.recipientCandidates(acc, owner, current, version)) {
+      if (!bundle) {
+        reached.push(id)
+        continue
+      }
       try {
         // A newly accepted identity gets its own ratchet slot, without replacing the old key's slot.
         await acc.processBundle(owner, id, bundle, { protocol: version })
@@ -558,13 +575,42 @@ export class OmemoPlugin implements E2EEPlugin {
     return new E2EEPluginError('transient', code, `OMEMO: no usable OMEMO devices (${code})`)
   }
 
-  async encrypt(handle: ConversationHandle, plaintext: Uint8Array, options?: OutboundEncryptionOptions): Promise<EncryptedPayload> {
-    const acc = await this.ensureAccount()
-    const peer = this.peerOf(handle)
+  private async outboundLists(peer: string) {
     const own = canonicalOwner(this.ctx.account.jid)
     const current = await this.refresh(peer)
     const lists = new Map([[peer, current]])
     if (peer !== own) lists.set(own, await this.refresh(own))
+    return { own, current, lists }
+  }
+
+  async checkAttachmentEligibility(jid: BareJID, options?: OutboundEncryptionOptions): Promise<EncryptedAttachmentEligibility> {
+    const peer = canonicalOwner(jid)
+    const acc = await this.loadRoutingAccount()
+    const { current, lists } = await this.outboundLists(peer)
+    let modern = false
+    let legacy = false
+    let verified = false
+    // Non-text content skips legacy copies to our own siblings. Only the contact's legacy routes block it.
+    for (const version of VERSIONS) {
+      for await (const { fp } of this.recipientCandidates(acc, peer, current, version)) {
+        if (version === 'legacy') legacy = true
+        else {
+          modern = true
+          verified ||= current.state.keys[fp]?.decision === 'verified'
+        }
+      }
+    }
+    for (const list of lists.values()) list.checkCurrent()
+    if (legacy) return { status: 'unsupported', code: 'omemo-legacy-text-only' }
+    if (!modern) return { status: 'unresolved', code: this.noRecipients(current.state).code }
+    if (options?.requireVerifiedRecipient && !verified) return { status: 'unresolved', code: 'omemo-device-list-changed' }
+    return { status: 'supported' }
+  }
+
+  async encrypt(handle: ConversationHandle, plaintext: Uint8Array, options?: OutboundEncryptionOptions): Promise<EncryptedPayload> {
+    const acc = await this.ensureAccount()
+    const peer = this.peerOf(handle)
+    const { own, current, lists } = await this.outboundLists(peer)
     const children = parsePayloadEnvelope(new TextDecoder().decode(plaintext)) ?? []
     const routes: Array<{ version: OmemoProtocol; recipients: Array<{ jid: string; deviceIds: number[] }>; text: string }> = []
     for (const version of VERSIONS) {

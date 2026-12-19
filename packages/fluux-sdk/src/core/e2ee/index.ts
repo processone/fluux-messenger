@@ -9,6 +9,7 @@
 export type {
   AccountInfo,
   ArchiveDecryptItem,
+  AttachmentEligibility,
   BareJID,
   ConversationHandle,
   ConversationTarget,
@@ -21,6 +22,7 @@ export type {
   E2EEPlugin,
   E2EEProtocolDescriptor,
   E2EEReconnectInfo,
+  EncryptedAttachmentEligibility,
   EncryptedPayload,
   OutboundEncryptionOptions,
   IdentityInfo,

@@ -654,6 +654,15 @@ export interface OutboundEncryptionOptions {
   requireVerifiedRecipient?: boolean
 }
 
+/** Advisory result for the selected encrypted delivery routes, not a send guarantee. */
+export type EncryptedAttachmentEligibility =
+  | { status: 'supported' }
+  | { status: 'unsupported'; code: string }
+  | { status: 'unresolved'; code?: string }
+
+export type AttachmentEligibility = EncryptedAttachmentEligibility
+  | { status: 'not-encrypted'; reason: 'forced-plaintext' | 'no-strategy' }
+
 /**
  * The E2EE plugin trait. All methods are async to accommodate both pure-TS
  * plugins and ones bridged over Tauri/WASM boundaries.
@@ -687,6 +696,9 @@ export interface E2EEPlugin {
    * lookup, disco, etc.). Result is cached by the host using `ttl`.
    */
   probePeer(peer: BareJID): Promise<PeerSupport>
+
+  /** Discover attachment support without encrypting, changing sessions or accepting identities. */
+  checkAttachmentEligibility?(peer: BareJID, options?: OutboundEncryptionOptions): Promise<EncryptedAttachmentEligibility>
 
   /** Open a conversation, returning an opaque handle for subsequent calls. */
   openConversation(target: ConversationTarget): Promise<ConversationHandle>
