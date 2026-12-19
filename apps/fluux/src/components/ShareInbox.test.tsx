@@ -73,9 +73,11 @@ describe('imported shares', () => {
     expect(mocks.send).not.toHaveBeenCalled()
     expect(api.remove).not.toHaveBeenCalled()
   })
-  // Issue #1452: a contact whose keys all wait for a decision would otherwise receive the file unencrypted.
-  it('offers no Send to a contact whose keys all wait for a decision, so nothing is uploaded', async () => {
-    mocks.encryption = { kind: 'unsupported', needsDecision: true }
+  it.each([
+    ['the contact’s keys all wait for a decision (issue #1452)', { kind: 'unsupported', needsDecision: true }],
+    ['the selected device list cannot be read (FLM-1201 part 5)', { kind: 'listUnavailable', retry: vi.fn() }],
+  ])('offers no Send when %s, so nothing is uploaded', async (_reason, encryption) => {
+    mocks.encryption = encryption
     const api = inbox()
     vi.mocked(api.file).mockResolvedValue(new File(['x'], 'test.pdf'))
     render(<ShareInbox api={api} />)

@@ -31,6 +31,7 @@ export type {
   PEPPublishOptions,
   PeerIdentity,
   PeerIdentityGroup,
+  PeerIdentityListing,
   IdentityTrustDecision,
   IdentityNotUsedReason,
   ConversationSecurity,

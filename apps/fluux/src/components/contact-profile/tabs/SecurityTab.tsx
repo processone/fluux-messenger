@@ -303,8 +303,7 @@ function IdentityRow({
                   : 'contacts.encryption.receivesMessages',
             )
           : `${t('contacts.encryption.receivesNoMessages')}${
-              identity.notUsedReason && identity.notUsedReason !== 'list-unavailable'
-                ? `: ${t(`contacts.encryption.notUsedReason.${identity.notUsedReason}`)}` : ''
+              identity.notUsedReason ? `: ${t(`contacts.encryption.notUsedReason.${identity.notUsedReason}`)}` : ''
             }`}
       </div>
       {identity.problem && (

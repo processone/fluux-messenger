@@ -21,6 +21,7 @@ import type {
   PluginConfiguration,
   PeerIdentity,
   PeerIdentityGroup,
+  PeerIdentityListing,
   PluginContext,
   SecurityContext,
   SecurityContextUpdate,
@@ -872,18 +873,18 @@ export class E2EEManager {
 
   /**
    * Every registered plugin's identities for `peer`, one group per plugin
-   * that lists them, highest `securityLevel` first. `inUse` marks the group
-   * of the protocol a direct chat with `peer` would use. A plugin that fails
-   * or lists nothing is left out.
+   * that lists them, highest `securityLevel` first. `inUse` marks the ready
+   * protocol a direct chat with `peer` would use. Keep a reported unavailable
+   * list so callers can distinguish saved decisions from recipients.
    */
   async listPeerIdentities(peer: BareJID): Promise<PeerIdentityGroup[]> {
     const chosen = await this.selectStrategy({ kind: 'direct', peer }).catch(() => null)
     const groups: PeerIdentityGroup[] = []
     for (const plugin of this.sortedPlugins()) {
-      const identities = await this.pluginIdentities(plugin, peer)
-      if (!identities || identities.length === 0) continue
+      const listing = await this.pluginIdentityListing(plugin, peer)
+      if (!listing || (!listing.listUnavailable && listing.identities.length === 0)) continue
       const { id, displayName } = plugin.descriptor
-      groups.push({ protocolId: id, displayName, inUse: chosen?.descriptor.id === id, identities })
+      groups.push({ protocolId: id, displayName, inUse: !listing.listUnavailable && chosen?.descriptor.id === id, ...listing })
     }
     return groups
   }
@@ -897,10 +898,13 @@ export class E2EEManager {
     if (chosen) return this.securityFor(chosen, peer)
     // No protocol is mutually supported. A plugin may still know keys it cannot use.
     for (const plugin of this.sortedPlugins()) {
-      const identities = await this.pluginIdentities(plugin, peer)
-      if (!identities || identities.length === 0) continue
+      const listing = await this.pluginIdentityListing(plugin, peer)
+      if (!listing) continue
       const { id, displayName } = plugin.descriptor
-      return { kind: 'unusable', protocolId: id, displayName, problems: problemsOf(identities) }
+      if (listing.listUnavailable) return unavailableList(id, displayName)
+      if (listing.identities.length > 0) {
+        return { kind: 'unusable', protocolId: id, displayName, problems: problemsOf(listing.identities) }
+      }
     }
     return { kind: 'unsupported' }
   }
@@ -910,14 +914,16 @@ export class E2EEManager {
     if (plugin.isLocked?.()) return { kind: 'locked', protocolId, displayName }
     // Only a plugin that lists no identities falls back to its aggregate trust. A failed or
     // empty listing is not encryption: report what the plugin could not give.
-    if (!plugin.listPeerIdentities) {
+    if (!plugin.listPeerIdentities && !plugin.readPeerIdentities) {
       const trust = await plugin.getPeerTrust(peer).catch((): TrustState => 'unknown')
       return { kind: 'encrypted', protocolId, displayName, trust, used: 1, verified: trust === 'verified' ? 1 : 0, waiting: 0, pending: 0 }
     }
-    const identities = await this.pluginIdentities(plugin, peer)
-    if (identities === null) {
+    const listing = await this.pluginIdentityListing(plugin, peer)
+    if (listing === null) {
       return { kind: 'unusable', protocolId, displayName, problems: [{ id: '', code: 'listing-failed', detail: '' }] }
     }
+    if (listing.listUnavailable) return unavailableList(protocolId, displayName)
+    const { identities } = listing
     if (identities.length === 0) return { kind: 'unusable', protocolId, displayName, problems: [] }
     const used = identities.filter((i) => i.usedForEncryption)
     // A key whose trust data is still being prepared waits like one awaiting the user's
@@ -926,11 +932,8 @@ export class E2EEManager {
     const waiting =
       identities.filter((i) => !i.usedForEncryption && i.notUsedReason === 'awaiting-decision').length + pending
     if (used.length === 0) {
-      const problems = problemsOf(identities)
-      if (waiting > 0 && !problems.some((problem) => problem.code === 'list-unavailable')) {
-        return { kind: 'needsDecision', protocolId, displayName, waiting, pending }
-      }
-      return { kind: 'unusable', protocolId, displayName, problems }
+      if (waiting > 0) return { kind: 'needsDecision', protocolId, displayName, waiting, pending }
+      return { kind: 'unusable', protocolId, displayName, problems: problemsOf(identities) }
     }
     const verified = used.filter((i) => i.trust === 'verified').length
     const trust: TrustState =
@@ -953,10 +956,10 @@ export class E2EEManager {
   }
 
   /** `null` when the plugin does not list identities or fails; the failure is logged. */
-  private async pluginIdentities(plugin: E2EEPlugin, peer: BareJID): Promise<PeerIdentity[] | null> {
-    if (!plugin.listPeerIdentities) return null
+  private async pluginIdentityListing(plugin: E2EEPlugin, peer: BareJID): Promise<PeerIdentityListing | null> {
     try {
-      return await plugin.listPeerIdentities(peer)
+      if (plugin.readPeerIdentities) return await plugin.readPeerIdentities(peer)
+      return plugin.listPeerIdentities ? { identities: await plugin.listPeerIdentities(peer) } : null
     } catch (err) {
       this.logger.warn(`E2EE plugin ${plugin.descriptor.id} listPeerIdentities(${getDomain(peer)}) threw`, err)
       return null
@@ -1055,6 +1058,10 @@ function targetLabel(target: ConversationTarget): string {
 
 function targetKey(target: ConversationTarget): string {
   return target.kind === 'direct' ? `direct\u0000${target.peer}` : `muc\u0000${target.room}`
+}
+
+function unavailableList(protocolId: string, displayName: string): ConversationSecurity {
+  return { kind: 'unusable', protocolId, displayName, problems: [{ id: '', code: 'list-unavailable', detail: '' }] }
 }
 
 /** The identities that receive nothing, each with the reason the plugin gave. */

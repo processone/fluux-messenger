@@ -401,7 +401,6 @@ export interface PeerIdentity {
  *   nothing until that is done; a decision may be refused meanwhile.
  * - `distrusted`: the user refused it.
  * - `no-key`: the peer no longer publishes it.
- * - `list-unavailable`: the current list could not be read; saved membership is not a departure.
  * - `invalid-key`: its key failed validation.
  * - `over-limit`: the peer has more identities than are encrypted to.
  */
@@ -410,7 +409,6 @@ export type IdentityNotUsedReason =
   | 'trust-pending'
   | 'distrusted'
   | 'no-key'
-  | 'list-unavailable'
   | 'invalid-key'
   | 'over-limit'
 
@@ -422,13 +420,19 @@ export type IdentityNotUsedReason =
  */
 export type IdentityTrustDecision = 'verified' | 'tofu' | 'untrusted'
 
+/** A listing can keep saved decisions even when its current device list is unavailable. */
+export interface PeerIdentityListing<T extends PeerIdentity = PeerIdentity> {
+  identities: T[]
+  /** The current device list could not be confirmed. Saved rows do not authorize a send. */
+  listUnavailable?: true
+}
+
 /** One protocol's identities for a peer, as the manager aggregates them. */
-export interface PeerIdentityGroup {
+export interface PeerIdentityGroup extends PeerIdentityListing {
   protocolId: string
   displayName: string
   /** True for the protocol {@link E2EEManager.getConversationSecurity} would use. */
   inUse: boolean
-  identities: PeerIdentity[]
 }
 
 /**
@@ -776,10 +780,12 @@ export interface E2EEPlugin {
   /**
    * Optional: enumerate a peer's trustable identities (OMEMO: one per device)
    * for the per-identity verification UI. Returns `[]` if the peer has none.
-   * The host feature-detects (`if (plugin.listPeerIdentities) …`); a plugin
-   * that omits it keeps the aggregate-only trust surface.
+   * A plugin with neither listing method keeps the aggregate-only trust surface.
    */
   listPeerIdentities?(peer: BareJID): Promise<PeerIdentity[]>
+
+  /** Prefer this over {@link listPeerIdentities} when saved rows can outlive a failed read. */
+  readPeerIdentities?(peer: BareJID): Promise<PeerIdentityListing>
 
   /** Optional: the account's own fingerprint for out-of-band comparison; `null` when there is none yet. */
   getOwnFingerprint?(): string | null | Promise<string | null>

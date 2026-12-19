@@ -447,9 +447,10 @@ const { MockMessageComposer, mockComposerCallbacks } = vi.hoisted(() => {
   return {
     mockComposerCallbacks,
     MockMessageComposer: function MockMessageComposer(
-      { placeholder, onSend, editingMessage, pendingAttachment, onRemovePendingAttachment, onEncryptionClick, onComposingChange, onCancelEdit, replyingTo }: {
+      { placeholder, onSend, editingMessage, pendingAttachment, onRemovePendingAttachment, onEncryptionClick, onComposingChange, onCancelEdit, replyingTo, replyQuoteHidden }: {
         onCancelEdit?: () => void
         replyingTo?: { body: string } | null
+        replyQuoteHidden?: boolean
         onEncryptionClick?: () => void
         onComposingChange?: (active: boolean) => void
         placeholder: string
@@ -461,6 +462,7 @@ const { MockMessageComposer, mockComposerCallbacks } = vi.hoisted(() => {
     ) {
       mockComposerCallbacks({ onEncryptionClick, onComposingChange, onCancelEdit, replyingTo })
       return React.createElement('div', { 'data-testid': 'message-composer', 'data-edit-id': editingMessage?.id, 'data-edit-row-id': editingMessage?.rowId },
+        replyQuoteHidden && React.createElement('span', null, 'chat.replyQuoteHiddenEncrypted'),
         pendingAttachment && React.createElement('div', { 'data-testid': 'pending-attachment' },
           pendingAttachment.file.name,
           React.createElement('button', { type: 'button', onClick: onRemovePendingAttachment }, 'Remove attachment'),
@@ -774,6 +776,20 @@ describe('ChatView', () => {
         fireEvent.mouseEnter(row)
         await waitFor(() => expect(within(row).getByTestId('icon-reply')).toBeInTheDocument())
       }
+    })
+
+    it('does not warn that an encrypted reply quote will be removed while sending is blocked (FLM-1201 part 5)', () => {
+      mockEncryptionState = { kind: 'listUnavailable', retry: vi.fn() }
+      mockActiveMessages = [createMessage({
+        id: 'maria-notes-12', body: 'The library opens again on Tuesday.',
+        securityContext: { protocolId: 'omemo:2', trust: 'verified' },
+      })]
+      render(<ChatView />)
+      const row = screen.getByText('The library opens again on Tuesday.').closest('[data-message-id]') as HTMLElement
+      fireEvent.click(within(row).getByTestId('icon-reply').closest('button')!)
+
+      expect(mockComposerCallbacks.mock.calls.at(-1)![0].replyingTo.body).toBe('The library opens again on Tuesday.')
+      expect(screen.queryByText('chat.replyQuoteHiddenEncrypted')).not.toBeInTheDocument()
     })
 
     // The reply's quote is sent to the contact, so the SDK writes its name from the message itself;
@@ -1187,6 +1203,11 @@ describe('ChatView', () => {
         'every key was refused',
         { kind: 'rejected', reasons: [{ id: 'A', code: 'distrusted', detail: '' }], distrusted: true } as const,
         'chat.encryption.sendBlockedKeysDistrusted',
+      ],
+      [
+        'the selected device list cannot be read (FLM-1201 part 5)',
+        { kind: 'listUnavailable', retry: vi.fn() } as const,
+        'contacts.encryption.listErrorDescription',
       ],
     ])('uploads and sends nothing when %s', async (_case, state, toast) => {
       const file = createPrivateFile()

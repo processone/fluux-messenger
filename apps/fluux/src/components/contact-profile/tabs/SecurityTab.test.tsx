@@ -62,10 +62,10 @@ describe('SecurityTab key list', () => {
   it('shows a retry and retains the verified device when its list cannot be read (FLM-1201 part 5)', () => {
     const retry = vi.fn()
     renderTab({ kind: 'listUnavailable', retry, groups: [{
-      protocolId: 'omemo:2', displayName: 'OMEMO 2', inUse: true,
+      protocolId: 'omemo:2', displayName: 'OMEMO 2', inUse: false, listUnavailable: true,
       identities: [identity({
         id: '2065886932', fingerprint: '64f2851657f7430640cc65b05d9d5348e9223606a14401c806552afef6938342',
-        trust: 'verified', version: 'omemo2', usedForEncryption: false, notUsedReason: 'list-unavailable',
+        trust: 'verified', version: 'omemo2', usedForEncryption: false,
       })],
     }] })
     const row = within(screen.getByTestId('identity-row'))

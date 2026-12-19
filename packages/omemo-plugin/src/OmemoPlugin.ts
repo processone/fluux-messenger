@@ -7,6 +7,7 @@ import type {
   PluginContext,
   IdentityInfo,
   IdentityTrustDecision,
+  PeerIdentityListing,
   E2EESubscription,
   PeerSupport,
   BareJID,
@@ -363,6 +364,10 @@ export class OmemoPlugin implements E2EEPlugin {
   }
 
   async listPeerIdentities(peer: BareJID): Promise<OmemoPeerIdentity[]> {
+    return (await this.readPeerIdentities(peer)).identities
+  }
+
+  async readPeerIdentities(peer: BareJID): Promise<PeerIdentityListing<OmemoPeerIdentity>> {
     const owner = canonicalOwner(peer)
     let current: CurrentDevices | undefined
     let state: OwnerTrust
@@ -385,7 +390,7 @@ export class OmemoPlugin implements E2EEPlugin {
       }
       if (!current && state.ids.includes(row.deviceId) && (row.usedForEncryption || row.notUsedReason === 'no-key')) {
         row.usedForEncryption = false
-        row.notUsedReason = 'list-unavailable'
+        delete row.notUsedReason
         continue
       }
       if (!row.usedForEncryption) {
@@ -404,7 +409,7 @@ export class OmemoPlugin implements E2EEPlugin {
       row.usedForEncryption = false
       row.notUsedReason = current?.invalid.has(row.deviceId) || !!sessions?.length ? 'invalid-key' : 'no-key'
     }
-    return out
+    return { identities: out, ...(current ? {} : { listUnavailable: true }) }
   }
 
   async setIdentityTrust(peer: BareJID, id: string, decision: IdentityTrustDecision): Promise<void> {

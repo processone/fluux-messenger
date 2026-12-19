@@ -262,12 +262,12 @@ describe('legacy OMEMO one-to-one messaging', () => {
       return query(owner, node, maxItems, options)
     }
 
-    const [unavailable] = await alice.plugin.listPeerIdentities(bobJid)
-    expect(unavailable).toMatchObject({
-      id: original.id, fingerprint: bob.identity.fingerprint, trust: 'verified',
-      usedForEncryption: false, notUsedReason: 'list-unavailable',
-    })
-    expect(unavailable.inactiveSince).toBeUndefined()
+    const unavailable = await alice.plugin.readPeerIdentities(bobJid)
+    expect(unavailable).toMatchObject({ listUnavailable: true, identities: [{
+      id: original.id, fingerprint: bob.identity.fingerprint, trust: 'verified', usedForEncryption: false,
+    }] })
+    expect(unavailable.identities[0].inactiveSince).toBeUndefined()
+    expect(unavailable.identities[0].notUsedReason).toBeUndefined()
     await expect(send(alice, bobJid, 'The library opens again on Tuesday.')).rejects.toMatchObject({ code: 'omemo-device-list-unavailable' })
 
     xmpp.queryPEP = query
