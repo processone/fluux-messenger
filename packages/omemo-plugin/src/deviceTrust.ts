@@ -1,3 +1,4 @@
+import type { OmemoProtocol } from '@fluux/omemo'
 import type { PeerIdentity, PluginStorage } from '@fluux/sdk'
 import { fingerprint } from '@fluux/omemo'
 import { PluginStorageOmemoStore } from './store'
@@ -9,6 +10,7 @@ export const keyFingerprint = (ik: Uint8Array): string => [...fingerprint(ik)].m
 
 interface Device {
   fingerprint?: string
+  version?: OmemoProtocol
   firstFingerprint?: string
   previousFingerprints?: string[]
   inactiveSince?: number
@@ -21,6 +23,7 @@ interface Device {
 
 export interface OwnerTrust {
   ids: number[]
+  lists?: Partial<Record<OmemoProtocol, number[]>>
   departureSequence?: number
   hadLegacySession?: true
   devices: Record<string, Device>
@@ -31,6 +34,7 @@ export interface OwnerTrust {
 export interface OmemoPeerIdentity extends PeerIdentity {
   /** Wire device ID. The inherited id is an opaque trust-decision handle. */
   deviceId: number
+  version?: OmemoProtocol
   /** Milliseconds since epoch, present only after an authoritative list omitted the device. */
   inactiveSince?: number
   /** Older stores did not distinguish an explicit acceptance from blind trust. */
@@ -91,7 +95,22 @@ export function candidateDevices(ids: number[], cap: number, ownDevice?: number)
   return ids.filter((id) => id !== ownDevice).slice(0, cap)
 }
 
-export function applyDeviceList(state: OwnerTrust, ids: number[], now: number): void {
+export function applyVersionedLists(state: OwnerTrust, lists: Partial<Record<OmemoProtocol, number[]>>, now: number): void {
+  state.lists = { ...(state.lists ?? (state.ids.length > 0 ? { omemo2: state.ids } : {})), ...lists }
+  const modern = state.lists.omemo2 ?? []
+  const legacy = state.lists.legacy ?? []
+  applyDeviceList(state, [...new Set([...modern, ...legacy])], now, (device) =>
+    state.lists?.[device.version ?? 'omemo2'] !== undefined)
+  const modernIds = new Set(modern)
+  for (const id of state.ids) {
+    const device = state.devices[id]
+    const version = modernIds.has(id) ? 'omemo2' : 'legacy'
+    if ((device.version ?? 'omemo2') !== version && device.fingerprint) device.needsBundle = true
+    device.version = version
+  }
+}
+
+export function applyDeviceList(state: OwnerTrust, ids: number[], now: number, canDepart = (_device: Device) => true): void {
   const listed = new Set(ids)
   const verified = hasVerification(state)
   for (const id of ids) {
@@ -103,7 +122,7 @@ export function applyDeviceList(state: OwnerTrust, ids: number[], now: number): 
     delete device.compacted
   }
   for (const [id, device] of Object.entries(state.devices)) {
-    if (!listed.has(Number(id)) && device.inactiveSince === undefined) {
+    if (!listed.has(Number(id)) && device.inactiveSince === undefined && canDepart(device)) {
       device.inactiveSince = now
       device.inactiveOrder = state.departureSequence = (state.departureSequence ?? 0) + 1
     }
@@ -146,6 +165,7 @@ export function identities(state: OwnerTrust, cap: number, ownDevice?: number): 
       : !fp || d.needsBundle ? 'no-key' : undefined
     return [{
       id: identityId(deviceId, d), deviceId, fingerprint: fp, trust,
+      ...(d.version && { version: d.version }),
       ...(d.inactiveSince === undefined ? {} : { inactiveSince: d.inactiveSince }),
       ...(record ? { decisionSource: record.by } : {}),
       usedForEncryption: !notUsedReason,

@@ -111,6 +111,7 @@ import { getDomain } from '../jid'
 import { logInfo, logError as logErr } from '../logger'
 import {
   decryptStanzaInPlace,
+  dropUnauthenticatedLegacyExtensions,
   deriveConversationContext,
   readStashedAuthoredAt,
   readStashedEncryptedPayload,
@@ -175,17 +176,25 @@ interface RawArchiveEntry {
   roomPrivate: boolean
 }
 
+function accountArchiveChatPeer(message: Element, own: string): string | undefined {
+  if (!own) return
+  const account = own.toLowerCase()
+  const from = getBareJid(message.attrs.from ?? '').toLowerCase()
+  const to = getBareJid(message.attrs.to ?? '').toLowerCase()
+  return from === account ? to : to === account ? from : undefined
+}
+
 /**
  * The archive's answer to "do you hold this archive id?" (see {@link MAM.lookUpArchivedMessage}).
  * `found` carries the parsed row unless it is an entry this client does not display.
  */
 export type ArchivedMessageLookup<T> =
-  | { kind: 'found'; timestamp: Date; row?: T; action?: ArchiveAction }
+  | { kind: 'found'; timestamp: Date; row?: T; action?: ArchiveAction; positionOnly?: T }
   | { kind: 'absent' }
   | { kind: 'unknown' }
 
 type ChatReadAnchor =
-  | { kind: 'found'; row: Message }
+  | { kind: 'found'; row: Message; positionOnly?: true }
   | { kind: 'absent' }
   | { kind: 'wrong-chat' }
   | { kind: ArchiveAction }
@@ -596,7 +605,7 @@ export class MAM extends BaseModule {
 
   private async queryConversationArchive(
     options: HistoryQueryOptions,
-    readContext?: { anchor: Message; isCurrent: () => boolean; rejectAnchor: () => void; controls?: ChatReadContextControls; countPage?: () => void; trace?: ChatOpenTrace },
+    readContext?: { anchor: Message; positionOnly?: true; isCurrent: () => boolean; rejectAnchor: () => void; controls?: ChatReadContextControls; countPage?: () => void; trace?: ChatOpenTrace },
   ): Promise<HistoryResult> {
     const session = this.captureQuery()
     const requestId = generateUUID()
@@ -624,7 +633,8 @@ export class MAM extends BaseModule {
 
     // Track total messages across automatic pagination
     // A canceled context walk can already have applied modifications to its anchor.
-    const allMessages: Message[] = readContext ? [structuredClone(readContext.anchor)] : []
+    const allMessages: Message[] = readContext && !readContext.positionOnly ? [structuredClone(readContext.anchor)] : []
+    const replayPositions = new Map<string, Message>()
     // Accumulate modifications (corrections/reactions/retractions/fastenings)
     // across ALL pages, then resolve them once against the full message set
     // after the loop. A modification in a later page can target a message from
@@ -777,7 +787,8 @@ export class MAM extends BaseModule {
           // Drain the buffer: E2EE decrypt first (so modification bodies are
           // plaintext, not fallback hints), then modification detection, then parse.
           const correctionStart = modifications.corrections.length
-          for (const { forwarded, messageEl, archiveId, roomPrivate } of rawEntries) {
+          for (const entry of rawEntries) {
+            const { forwarded, messageEl, archiveId, roomPrivate } = entry
             if (roomPrivate) continue
             const forwardedDelayEl = forwarded.getChild('delay', NS_DELAY)
             const journaled = await this.decryptArchiveEntryIfNeeded(messageEl, conversationId, 'chat', delayStamp(forwardedDelayEl), archiveId)
@@ -790,6 +801,19 @@ export class MAM extends BaseModule {
             }
             const msg = this.parseArchiveMessage(forwarded, conversationId, archiveId)
             if (msg) collectedMessages.push(msg)
+            const position = !detached && (msg ?? await this.confirmConsumedLegacyArchivePosition(entry, conversationId))
+            assertCurrent()
+            if (position && position.securityContext?.legacyReplayKey && position.ownArchiveId &&
+              position.ownArchiveBy === getBareJid(this.deps.getCurrentJid() ?? '')) {
+              replayPositions.set(position.ownArchiveId, position)
+            }
+          }
+
+          const visiblePage = this.filterLegacyChatReplays(collectedMessages)
+          if (visiblePage) {
+            const visible = await visiblePage
+            assertCurrent()
+            collectedMessages.splice(0, collectedMessages.length, ...visible)
           }
 
           // Modifications are accumulated across pages and resolved once after
@@ -883,15 +907,26 @@ export class MAM extends BaseModule {
       const reconciled = await this.deps.stores?.chat.reconcileHistoryMessages?.(allMessages)
       assertCurrent()
       if (reconciled) allMessages.splice(0, allMessages.length, ...reconciled)
+      const visibleHistory = this.filterLegacyChatReplays(allMessages)
+      if (visibleHistory) {
+        const visible = await visibleHistory
+        assertCurrent()
+        allMessages.splice(0, allMessages.length, ...visible)
+      }
       if (detached) {
         // Keep seams around an isolated landing page instead of certifying the surrounding archive.
         trace?.({ phase: 'save', rows: allMessages.length })
-        if (allMessages.length > 0 && !await this.deps.stores?.chat.saveDateLookupPage?.(
-          conversationId, allMessages, end === undefined && isComplete,
-          ...(readContext ? [readContext.isCurrent] as const : [] as const),
-        )) {
-          trace?.({ phase: 'finish', result: 'save-failed' })
-          throw new Error('Could not save the archive context page')
+        if (allMessages.length > 0) {
+          const chat = this.deps.stores?.chat
+          const reachesLive = end === undefined && isComplete
+          const saved = readContext?.anchor.securityContext?.legacyReplayKey
+            ? await chat?.saveDateLookupPage?.(conversationId, allMessages, reachesLive, readContext.isCurrent, readContext.anchor)
+            : await chat?.saveDateLookupPage?.(conversationId, allMessages, reachesLive,
+              ...(readContext ? [readContext.isCurrent] as const : [] as const))
+          if (!saved) {
+            trace?.({ phase: 'finish', result: 'save-failed' })
+            throw new Error('Could not save the archive context page')
+          }
         }
         trace?.({ phase: 'finish', result: 'saved' })
         assertCurrent()
@@ -928,6 +963,13 @@ export class MAM extends BaseModule {
       // already in the store (prior query or cache) — emit them now that the
       // batch has been merged.
       this.emitUnresolvedChatModifications(conversationId, unresolved)
+      const chat = this.deps.stores?.chat
+      const marker = chat?.getConversationPendingStanzaId?.(conversationId)
+      const position = marker && replayPositions.get(marker)
+      if (position) {
+        await chat?.settleLegacyArchiveMarker?.(position, session.isCurrent)
+        assertCurrent()
+      }
 
       // Surface unresolved gaps for diagnosis (parity with rooms): a forward
       // catch-up that ends without reaching live means a hole remains.
@@ -939,7 +981,9 @@ export class MAM extends BaseModule {
       }
 
       assertCurrent()
-      return { messages: allMessages, complete: isComplete, page: lastPage }
+      return { messages: allMessages, complete: isComplete, page: lastPage,
+        ...(position && { verifiedLegacyMarker: position.ownArchiveId }),
+      }
     } catch (error) {
       assertCurrent()
       const msg = error instanceof Error ? error.message : 'Unknown error'
@@ -1020,7 +1064,7 @@ export class MAM extends BaseModule {
         trace?.({ phase: 'finish', result: 'boundary' })
         outcome = 'covered-by-local-boundary'
         if (controls) return async current => {
-          if (sessionCurrent()) await chat?.placeRemoteDisplayedRow?.(conversationId, marker, row, () => sessionCurrent() && current())
+          if (sessionCurrent()) await chat?.placeRemoteDisplayedRow?.(conversationId, marker, row, () => sessionCurrent() && current(), anchor.positionOnly)
         }
         return
       }
@@ -1030,7 +1074,7 @@ export class MAM extends BaseModule {
         return controls ? 'unavailable' : undefined
       }
       const context = await this.queryConversationArchive({ with: conversationId, after: marker, max: MAM_CATCHUP_BACKWARD_MAX }, {
-        anchor: row, isCurrent, trace, countPage: () => { pages++ },
+        anchor: row, positionOnly: anchor.positionOnly, isCurrent, trace, countPage: () => { pages++ },
         controls: controls && {
           async nextPage() {
             waitingForAdoption = true
@@ -1041,12 +1085,19 @@ export class MAM extends BaseModule {
           if (sessionCurrent() && this.chatReadAnchors.get(key) === evidence) this.chatReadAnchors.delete(key)
         },
       })
+      const suppressedDuringAdmission = !!row.securityContext?.legacyReplayKey &&
+        !context.messages.some(message => message.ownArchiveBy === own && message.ownArchiveId === marker)
+      const positionOnly = anchor.positionOnly || (suppressedDuringAdmission ? true : undefined)
+      if (positionOnly && !anchor.positionOnly) remember({ ...anchor, positionOnly })
       const foundUnread = context.messages.some(message => message.ownArchiveId !== marker && !message.isOutgoing && isRenderableStoredMessage(message))
       outcome = foundUnread ? 'first-unread-context' : context.complete ? 'archive-complete' : 'bounded-gap'
       // A detached slice without a readable successor cannot settle an inactive landing.
       // Keep the marker so opening can still stop at the recorded gap.
       if (controls && (foundUnread || context.complete)) return current => chat?.placeRemoteDisplayedRow?.(conversationId, marker, row,
-        () => sessionCurrent() && current())
+        () => sessionCurrent() && current(), positionOnly)
+      if (!controls && positionOnly && isCurrent()) {
+        await chat?.placeRemoteDisplayedRow?.(conversationId, marker, row, isCurrent, true)
+      }
     } catch (error) {
       outcome = isCurrent() ? 'unavailable' : 'interrupted'
       throw error
@@ -1070,10 +1121,7 @@ export class MAM extends BaseModule {
     if (found.kind === 'absent') return found
     // RSM resolves the ID in the account archive, not in the peer's filtered view.
     const { entry } = found
-    const from = getBareJid(entry.messageEl.attrs.from ?? '').toLowerCase()
-    const to = getBareJid(entry.messageEl.attrs.to ?? '').toLowerCase()
-    const account = own.toLowerCase()
-    const peer = from === account ? to : to === account ? from : undefined
+    const peer = accountArchiveChatPeer(entry.messageEl, own)
     if (!peer) return unavailable
     if (entry.roomPrivate || peer !== conversationId.toLowerCase()) return { kind: 'wrong-chat' }
     const timestamp = this.extractForwardedTimestamp(entry.forwarded)
@@ -1083,8 +1131,17 @@ export class MAM extends BaseModule {
     const action = archiveAction(entry.messageEl)
     if (action) return { kind: action }
     const row = this.parseArchiveMessage(entry.forwarded, conversationId, entry.archiveId)
-    if (row && hasUnresolvedContent(row)) return unavailable
-    return row?.ownArchiveId === marker && row.ownArchiveBy === own ? { kind: 'found', row } : unavailable
+    if (!row) {
+      const position = await this.confirmConsumedLegacyArchivePosition(entry, conversationId)
+      return isCurrent() && position?.ownArchiveId === marker && position.ownArchiveBy === own
+        ? { kind: 'found', row: position, positionOnly: true } : unavailable
+    }
+    if (hasUnresolvedContent(row)) return unavailable
+    if (row.ownArchiveId !== marker || row.ownArchiveBy !== own) return unavailable
+    const visible = this.filterLegacyChatReplays([row])
+    const positionOnly = visible && !(await visible).length
+    if (!isCurrent()) return unavailable
+    return { kind: 'found', row, ...(positionOnly && { positionOnly: true }) }
   }
 
   /**
@@ -1540,6 +1597,12 @@ export class MAM extends BaseModule {
       const reconciled = await this.deps.stores?.chat.reconcileHistoryMessages?.(collectedMessages)
       session.assertCurrent()
       collectedMessages.splice(0, collectedMessages.length, ...this.filterReconciledSearchMessages(originalBodies, reconciled ?? collectedMessages, query))
+      const visibleSearchRows = this.filterLegacyChatReplays(collectedMessages)
+      if (visibleSearchRows) {
+        const visible = await visibleSearchRows
+        session.assertCurrent()
+        collectedMessages.splice(0, collectedMessages.length, ...visible)
+      }
 
       logInfo(`MAM search result: ${collectedMessages.length} msg(s), complete=${complete}`)
       return { messages: collectedMessages, complete, page: pageInfo }
@@ -2037,6 +2100,7 @@ export class MAM extends BaseModule {
     // marker-specific catch-up uses the same bounded operation as prefetch and opening.
     const enqueue = options.stitchReadPointer ? this.enqueueChatReadContext : undefined
     const session = this.captureQuery()
+    const legacyPositions = new Set<string>()
     await this.runCatchUpHistory(messages, enqueue ? { ...options, stitchReadPointer: false } : options, {
       label: `...@${getDomain(conversationId) || '*'}`,
       getGaps: () => this.deps.stores?.chat.getConversationGaps?.(conversationId) ?? [],
@@ -2048,8 +2112,10 @@ export class MAM extends BaseModule {
       resolvePendingFromCache: async () =>
         (await this.deps.stores?.chat.resolvePendingRemoteDisplayedFromCache?.(conversationId)) === true,
       lookUpArchivedMessage: (stanzaId) => this.lookUpArchivedMessage(conversationId, false, stanzaId),
-      placeMarkerRow: async (stanzaId, row) =>
-        this.deps.stores?.chat.placeRemoteDisplayedRow?.(conversationId, stanzaId, row as Message),
+      placeMarkerRow: async (stanzaId, row, positionOnly) => positionOnly
+        ? this.deps.stores?.chat.placeRemoteDisplayedRow?.(conversationId, stanzaId, row as Message,
+          () => session.isCurrent() && this.deps.stores?.chat.getConversationPendingStanzaId?.(conversationId) === stanzaId, positionOnly)
+        : this.deps.stores?.chat.placeRemoteDisplayedRow?.(conversationId, stanzaId, row as Message),
       verifyCoverageBottom: async () =>
         (await this.deps.stores?.chat.verifyConversationCoverageBottom?.(conversationId)) === true,
       isActive: () => this.deps.stores?.chat.getActiveConversationId?.() === conversationId,
@@ -2059,7 +2125,12 @@ export class MAM extends BaseModule {
           peek: true,
           oldest: true,
         })) ?? []) as Array<{ timestamp?: Date; stanzaId?: string }>,
-      query: (opts) => this.queryArchive({ with: conversationId, ...opts }),
+      hasVerifiedLegacyPosition: id => legacyPositions.has(id),
+      query: async (opts) => {
+        const result = await this.queryArchive({ with: conversationId, ...opts })
+        if (result.verifiedLegacyMarker) legacyPositions.add(result.verifiedLegacyMarker)
+        return result
+      },
     }).finally(() => endUpdate?.())
     if (session.isCurrent() && enqueue === this.enqueueChatReadContext) enqueue?.(conversationId)
   }
@@ -2234,11 +2305,12 @@ export class MAM extends BaseModule {
       getPendingStanzaId: () => string | undefined
       /** Drop a marker proven absent or known to name a modification. */
       markPendingPurged: (stanzaId: string) => void
+      hasVerifiedLegacyPosition?: (stanzaId: string) => boolean
       /** Order the pending marker against the message cache; resolves, once applied, to whether the cache holds it. */
       resolvePendingFromCache: () => Promise<boolean>
       lookUpArchivedMessage: (stanzaId: string) => Promise<ArchivedMessageLookup<Message | RoomMessage>>
       /** Order the pending marker against its archived row. Stores nothing. */
-      placeMarkerRow: (stanzaId: string, row: Message | RoomMessage) => Promise<void>
+      placeMarkerRow: (stanzaId: string, row: Message | RoomMessage, positionOnly?: true) => Promise<void>
       /** Whether the coverage record's bottom is still cached (drops the record when not). */
       verifyCoverageBottom: () => Promise<boolean>
       isActive: () => boolean
@@ -2315,7 +2387,7 @@ export class MAM extends BaseModule {
      */
     const concludePurged = (): void => {
       if (!frozenProofTargetStanzaId) return
-      if (io.getPendingStanzaId() !== frozenProofTargetStanzaId) return
+      if (io.getPendingStanzaId() !== frozenProofTargetStanzaId || io.hasVerifiedLegacyPosition?.(frozenProofTargetStanzaId)) return
       io.markPendingPurged(frozenProofTargetStanzaId)
     }
 
@@ -2325,8 +2397,8 @@ export class MAM extends BaseModule {
     // the archive (complete: true), nothing older exists. Every query that can
     // set that flag is archive-exhausting — a `before: ''` fetch-latest, or a
     // forward query that degraded into one — and merges run synchronously
-    // inside each query's emit, so a marker still pending after it was not in
-    // the archive at all.
+    // inside each query's emit. A verified legacy position is the exception:
+    // its entry can be present without a row that can settle the marker.
     if (!stitchReadPointer) return
     const target = frozenProofTargetStanzaId
     if (!target || io.getPendingStanzaId() !== target) return
@@ -2341,6 +2413,8 @@ export class MAM extends BaseModule {
       // must wait for decryption even though the archive walk is finished.
       if (windowBottomComplete) {
         if (await io.resolvePendingFromCache()) return 'found in the cache'
+        if (!stillPending()) return 'resolved during the cache lookup'
+        if (io.hasVerifiedLegacyPosition?.(target)) return 'verified legacy position left pending'
         concludePurged()
         return 'the latest page held the whole archive, marker discarded'
       }
@@ -2377,13 +2451,15 @@ export class MAM extends BaseModule {
       const located = await io.lookUpArchivedMessage(target)
       lookup = located.kind
       if (!stillPending()) return 'resolved during the archive lookup'
+      if (located.kind === 'absent' && io.hasVerifiedLegacyPosition?.(target)) return 'verified legacy position left pending'
       if (located.kind === 'absent' || (located.kind === 'found' && located.action)) {
         io.markPendingPurged(target)
         return 'marker discarded'
       }
       // The archive holds the marked entry but this client does not display it:
       // it is not gone, and no page can place it.
-      if (located.kind === 'found' && (!located.row || hasUnresolvedContent(located.row))) {
+      const markerRow = located.kind === 'found' ? located.row ?? located.positionOnly : undefined
+      if (located.kind === 'found' && (!markerRow || hasUnresolvedContent(markerRow))) {
         return 'entry not displayed by this client, marker left pending'
       }
       // The count needs every message after the marker. Once the archive said
@@ -2392,8 +2468,8 @@ export class MAM extends BaseModule {
       // held history when the marker is older than all of it.
       const markerTs = located.kind === 'found' ? located.timestamp.getTime() : undefined
       let reachedMarker = false
-      if (located.kind === 'found' && located.row && markerTs !== undefined) {
-        await io.placeMarkerRow(target, located.row)
+      if (markerRow && markerTs !== undefined) {
+        await io.placeMarkerRow(target, markerRow, located.kind === 'found' && located.positionOnly ? true : undefined)
         const holding = io.getGaps().find((g) => g.start < markerTs && (g.end === undefined || markerTs <= g.end))
         if (holding?.endId) windowBottom = holding.endId
         else if (holding && !windowBottom) {
@@ -2472,6 +2548,7 @@ export class MAM extends BaseModule {
         if (!res.page.first || res.page.first === windowBottom) return `${placed}walk cursor stopped advancing`
         if (res.complete) {
           if (markerTs === undefined && (windowBottomDescendedFromLiveEdge || await heldHistoryRuledOut())) {
+            if (io.hasVerifiedLegacyPosition?.(target)) return 'verified legacy position left pending'
             concludePurged()
             return 'walk reached the archive start, marker discarded'
           }
@@ -2604,7 +2681,8 @@ export class MAM extends BaseModule {
           await this.decryptArchiveEntryIfNeeded(messageEl, conversationId, 'chat', forwardedTimestamp, archiveId)
           session.assertCurrent()
           const msg = this.parseArchiveMessage(forwarded, conversationId, archiveId)
-          if (msg) latestMessage = msg
+          const visible = msg && this.filterLegacyChatReplays([msg])
+          if (msg && (!visible || (await visible).length)) latestMessage = msg
         }
 
         const message = latestMessage
@@ -3344,6 +3422,7 @@ export class MAM extends BaseModule {
     archiveTimestamp?: Date,
     archiveId?: string,
   ): Promise<boolean> {
+    dropUnauthenticatedLegacyExtensions(messageEl)
     const session = this.captureQuery()
     const scope = captureStorageScope()
     const chat = messageEl.attrs.type !== 'groupchat' ? this.deps.stores?.chat : undefined
@@ -3450,6 +3529,34 @@ export class MAM extends BaseModule {
     }
   }
 
+  private filterLegacyChatReplays(messages: Message[]): Promise<Message[]> | undefined {
+    if (messages.some(row => row.securityContext?.legacyReplayKey)) {
+      return this.deps.stores?.chat.filterLegacyChatReplays?.(messages)
+    }
+  }
+
+  private async confirmConsumedLegacyArchivePosition(entry: RawArchiveEntry, conversationId: string): Promise<Message | undefined> {
+    const { messageEl: message, forwarded, archiveId } = entry
+    if (!archiveId) return
+    const security = readStashedSecurityContext(message)
+    const candidate = security?.legacyReplayCandidate
+    const timestamp = this.extractForwardedTimestamp(forwarded)
+    if (!candidate || !timestamp || !Number.isFinite(+timestamp)) return
+    const own = getBareJid(this.deps.getCurrentJid() ?? '')
+    if (accountArchiveChatPeer(message, own) !== conversationId.toLowerCase()) return
+    const from = getBareJid(message.attrs.from ?? '')
+    // Only the account-archive position survives. Never parse this control
+    // as content or feed its outer aliases back into the retained row.
+    const position: Message = {
+      type: 'chat', conversationId, from, timestamp, body: '', isOutgoing: from.toLowerCase() === own.toLowerCase(),
+      id: message.attrs.id || archiveId, ownArchiveId: archiveId, ownArchiveBy: own,
+      stanzaId: undefined, originId: undefined,
+      securityContext: { protocolId: security.protocolId, trust: 'untrusted', legacyReplayKey: candidate },
+    }
+    const visible = this.filterLegacyChatReplays([position])
+    if (visible && !(await visible).length) return position
+  }
+
   /**
    * Extract a {@link MessageSecurityContext} from a decrypted archive
    * message, or `undefined` if the entry was cleartext. Mirrors the shape
@@ -3465,6 +3572,7 @@ export class MAM extends BaseModule {
       ...(stash.notes && { notes: stash.notes }),
       ...(stash.fingerprint && { fingerprint: stash.fingerprint }),
       ...(stash.authenticatedDevice && { authenticatedDevice: stash.authenticatedDevice }),
+      ...(stash.legacyReplayKey && { legacyReplayKey: stash.legacyReplayKey }),
     }
   }
 
@@ -3811,6 +3919,17 @@ export class MAM extends BaseModule {
     const row = isRoom
       ? this.parseRoomArchiveMessage(entry.forwarded, entityId, roomSelf(this.deps.stores?.room.getRoom(entityId)), archiveId)
       : this.parseArchiveMessage(entry.forwarded, entityId, archiveId)
+    if (!isRoom && !row) {
+      const position = await this.confirmConsumedLegacyArchivePosition(entry, entityId)
+      if (!session.isCurrent()) return { kind: 'unknown' }
+      if (position) return { kind: 'found', timestamp, positionOnly: position }
+    }
+    const visible = !isRoom && row?.type === 'chat' && this.filterLegacyChatReplays([row])
+    if (visible) {
+      const rows = await visible
+      if (!session.isCurrent()) return { kind: 'unknown' }
+      if (!rows.length) return { kind: 'found', timestamp, positionOnly: row }
+    }
     return row ? { kind: 'found', timestamp, row } : { kind: 'found', timestamp }
   }
 

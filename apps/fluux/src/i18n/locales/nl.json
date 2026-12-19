@@ -1146,7 +1146,7 @@
             "omemo": {
                 "experimental": "Experimenteel",
                 "label": "OMEMO-versleuteling inschakelen",
-                "description": "Publiceer dit apparaat en gebruik OMEMO 2 in één-op-ééngesprekken.",
+                "description": "Publiceer dit apparaat en gebruik OMEMO in één-op-ééngesprekken.",
                 "availability": {
                     "checking": "Beschikbaarheid van OMEMO controleren…",
                     "flatpak-btrfs": "OMEMO is niet beschikbaar in Flatpak als de appgegevens op Btrfs staan. De sandbox verbergt aankoppelgegevens die Fluux nodig heeft om de oorspronkelijke sleutel te beschermen.",

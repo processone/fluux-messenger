@@ -5,6 +5,7 @@ import { createMockPluginContext } from './testing/MockPluginContext'
 import { PluginStorageOmemoStore } from './store'
 import { fetchBundle, publishBundle, publishDeviceList } from './pep'
 import { fingerprint, OmemoAccount } from '@fluux/omemo'
+import { NS_LEGACY_DEVICELIST } from './namespaces'
 import { setVerified } from './verifiedDevices'
 import { E2EEManager, E2EEEncryptionRequiredError, InMemoryStorageBackend } from '@fluux/sdk'
 import type { PluginStorage } from '@fluux/sdk'
@@ -69,7 +70,7 @@ describe('OmemoPlugin.listPeerIdentities', () => {
     const { seedPeer } = await import('./testing/MockPluginContext')
     seedPeer(alice.net, 'ghost@x', devicesNode(), elementToData(deviceListToXml([777])))
     const list = await pa.listPeerIdentities('ghost@x')
-    expect(list).toEqual([{ id: '777', deviceId: 777, fingerprint: '', trust: 'unknown', usedForEncryption: false, notUsedReason: 'no-key', allowedDecisions: [] }])
+    expect(list).toEqual([{ id: '777', deviceId: 777, version: 'omemo2', fingerprint: '', trust: 'unknown', usedForEncryption: false, notUsedReason: 'no-key', allowedDecisions: [] }])
   })
 
   it('reflects a stored blind-trusted (tofu) device', async () => {
@@ -377,8 +378,9 @@ describe('plaintext to an OMEMO contact, through the manager and the real plugin
     await expect(manager.assertPlaintextPermitted(target)).rejects.toBeInstanceOf(E2EEEncryptionRequiredError)
   })
 
-  it('still permits plaintext to a contact with no usable key, and when plaintext is forced', async () => {
+  it('still permits opportunistic plaintext to a contact with no usable key in either version', async () => {
     const { manager, bob } = await managed()
+    await bob.ctx.xmpp.deletePEP(NS_LEGACY_DEVICELIST)
     await publishDeviceList(bob.ctx.xmpp, [777]) // advertised device with no bundle
     expect(await manager.hasEstablishedTrust('bob@x')).toBe(false)
     await expect(manager.assertPlaintextPermitted(target)).resolves.toBeUndefined()

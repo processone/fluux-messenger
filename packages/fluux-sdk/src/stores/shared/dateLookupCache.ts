@@ -4,6 +4,7 @@ import * as cache from '../../utils/messageCache'
 import { indexMessages } from '../../utils/searchIndex'
 import { captureStorageScope } from '../../utils/storageScope'
 import { splitGapsAroundDatePage, type GapList } from './mamGap'
+import { compareExact, exactPosition } from './readState'
 
 /** Store a detached date page without attaching it to the currently open timeline. */
 export async function saveDateLookupPage(
@@ -14,6 +15,9 @@ export async function saveDateLookupPage(
   isCurrent: () => boolean,
   updateGaps: (transition: (held: GapList) => GapList) => void,
   writeRows: () => Promise<boolean>,
+  admitChatRows?: (beforeCommit: (admitted: Message[]) => boolean) => Promise<Message[] | null>,
+  verifiedAnchor?: Message,
+  writesRetractionsBeforeAdmission = false,
 ): Promise<boolean> {
   const scope = captureStorageScope()
   const stillCurrent = () => scope.isCurrent() && isCurrent()
@@ -34,15 +38,59 @@ export async function saveDateLookupPage(
   const heldLast = identities.at(-1)?.cached
   const lower = older.value.at(-1)
   const upper = newer.value[0]
-  const gaps: GapInterval[] = []
-  if (lower && !heldFirst) gaps.push({ start: +lower.timestamp, end: +first.timestamp, startId: lower.stanzaId, endId: first.stanzaId })
-  if (!heldLast && !reachesLive) gaps.push({ start: +last.timestamp, end: upper && +upper.timestamp, startId: last.stanzaId, endId: upper?.stanzaId })
-  // Record a seam before exposing its rows in the cache. A failed write can
-  // leave a conservative gap, never a false claim of adjacent history.
-  if (gaps.length > 0) updateGaps(held => [...held, ...gaps])
-  if (!stillCurrent() || !await writeRows() || !stillCurrent()) return false
-  // Only a durable page can fill part of a previously recorded gap.
-  updateGaps(held => splitGapsAroundDatePage(held, first, last))
-  void indexMessages(messages, {}, scope.jid).catch(error => console.warn('[searchIndex] Date lookup indexing failed:', error))
+  const positionOnlyStart = (admitted: (Message | RoomMessage)[]) => verifiedAnchor && !admitted.some(row =>
+    row.type === 'chat' && row.ownArchiveId === verifiedAnchor.ownArchiveId && row.ownArchiveBy === verifiedAnchor.ownArchiveBy)
+    ? verifiedAnchor.timestamp : undefined
+  const recordSeams = (admitted: (Message | RoomMessage)[]) => {
+    if (!stillCurrent()) return false
+    const bottom = admitted[0]
+    const top = admitted.at(-1)
+    if (!bottom || !top) return true
+    const verifiedStart = positionOnlyStart(admitted)
+    const lowerBoundary = verifiedStart ?? bottom.timestamp
+    const gaps: GapInterval[] = []
+    if (lower && (bottom !== first || !heldFirst) && (!verifiedStart || +lower.timestamp < +lowerBoundary)) {
+      gaps.push({ start: +lower.timestamp, end: +lowerBoundary, startId: lower.stanzaId, endId: verifiedStart ? undefined : bottom.stanzaId })
+    }
+    if ((top !== last || !heldLast) && !reachesLive) gaps.push({ start: +top.timestamp, end: upper && +upper.timestamp, startId: top.stanzaId, endId: upper?.stanzaId })
+    // Record seams before exposing the admitted rows. An aborted write can leave a conservative gap.
+    if (gaps.length > 0) updateGaps(held => [...held, ...gaps])
+    return true
+  }
+  if (admitChatRows && writesRetractionsBeforeAdmission) {
+    // The retraction ledger can materialize a tombstone before the page commits.
+    // Keep this seam conservative until admission exposes the actual page edges.
+    updateGaps(held => [...held, { start: +(lower?.timestamp ?? verifiedAnchor?.timestamp ?? first.timestamp),
+      end: upper && +upper.timestamp, startId: lower?.stanzaId, endId: upper?.stanzaId }])
+  }
+  const admitted = admitChatRows
+    ? await admitChatRows(recordSeams)
+    : recordSeams(messages) && await writeRows() ? messages : null
+  if (!admitted || !stillCurrent()) return false
+  const bottom = admitted[0]
+  const top = admitted.at(-1)
+  if (bottom && top) {
+    const verifiedStart = positionOnlyStart(admitted)
+    const marker = verifiedAnchor?.ownArchiveId
+    let edge: Message | undefined
+    if (verifiedStart && +verifiedStart === +top.timestamp && marker && scope.jid) {
+      // Identity reconciliation can keep an earlier timestamp than the archive input.
+      const candidates = await Promise.all(admitted.map(async row => {
+        if (row.type !== 'chat' || !row.ownArchiveId || row.ownArchiveBy !== scope.jid) return
+        const saved = await cache.readChatMessageByArchiveId(id, row.ownArchiveId)
+        if (saved?.ownArchiveId === row.ownArchiveId && saved.ownArchiveBy === scope.jid &&
+          +saved.timestamp === +verifiedStart) return saved
+      }))
+      if (!stillCurrent()) return false
+      for (const saved of candidates) {
+        if (saved && (!edge || compareExact(exactPosition(edge, 'chat'), exactPosition(saved, 'chat')) < 0)) edge = saved
+      }
+    }
+    const bound = edge?.ownArchiveId
+    updateGaps(held => splitGapsAroundDatePage(held, verifiedStart ? { timestamp: verifiedStart } : bottom, top)
+      .map(gap => marker && bound && gap.start === +top.timestamp ? { ...gap, landingEdge: { marker, through: bound } } : gap))
+    void indexMessages(admitted, {}, scope.jid).catch(error => console.warn('[searchIndex] Date lookup indexing failed:', error))
+  }
+  if (admitted !== messages) messages.splice(0, messages.length, ...admitted)
   return true
 }

@@ -16,6 +16,13 @@ export function encryptionLabel(
   state: Encrypted,
   { withNewContact = false }: { withNewContact?: boolean } = {},
 ): string {
+  if (state.protocolId === 'omemo:2') {
+    const versions = new Set(state.groups?.find((group) => group.protocolId === state.protocolId)?.identities
+      .filter((identity) => identity.usedForEncryption).map((identity) => identity.version))
+    const labels = (['omemo2', 'legacy'] as const).filter((version) => versions.has(version))
+      .map((version) => t(`settings.encryption.omemoDevices.protocol.${version}`))
+    if (labels.length) return labels.join(' · ')
+  }
   if (state.protocolId !== OPENPGP_PROTOCOL_ID) return state.displayName
   if (state.trust === 'verified') return t('chat.encryption.verifiedTooltip')
   if (state.partlyVerified) return t('chat.encryption.unverifiedKeysetTooltip')

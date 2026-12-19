@@ -1148,7 +1148,7 @@
             "omemo": {
                 "experimental": "Katsetusjärgus",
                 "label": "Lülita OMEMO-krüptimine sisse",
-                "description": "Avalda see seade ja kasuta OMEMO 2 krüptimist üks ühele vestlustes.",
+                "description": "Avalda see seade ja kasuta OMEMO krüptimist üks ühele vestlustes.",
                 "availability": {
                     "checking": "Kontrollime OMEMO saadavust…",
                     "flatpak-btrfs": "OMEMO pole Flatpakis saadaval, kui rakenduse andmed asuvad Btrfs-il. Liivakast varjab algse võtme kaitsmiseks vajalikke haakeandmeid.",

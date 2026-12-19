@@ -1,7 +1,7 @@
 {
   "name": "@fluux/omemo-plugin",
   "version": "0.0.0",
-  "description": "OMEMO 2 E2EEPlugin adapter for the Fluux SDK, built on @fluux/omemo.",
+  "description": "OMEMO E2EEPlugin adapter for the Fluux SDK, built on @fluux/omemo.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.cjs",

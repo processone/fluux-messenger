@@ -1146,7 +1146,7 @@
             "omemo": {
                 "experimental": "Kokeellinen",
                 "label": "Ota OMEMO-salaus käyttöön",
-                "description": "Julkaise tämä laite ja käytä OMEMO 2:ta kahdenkeskisissä keskusteluissa.",
+                "description": "Julkaise tämä laite ja käytä OMEMOa kahdenkeskisissä keskusteluissa.",
                 "availability": {
                     "checking": "Tarkistetaan OMEMOn saatavuutta…",
                     "flatpak-btrfs": "OMEMO ei ole käytettävissä Flatpakissa, kun sovelluksen tiedot ovat Btrfs-levyllä. Hiekkalaatikko piilottaa liitostiedot, joita Fluux tarvitsee alkuperäisen avaimen suojaamiseen.",

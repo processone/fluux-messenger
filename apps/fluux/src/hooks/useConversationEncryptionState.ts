@@ -40,6 +40,7 @@ export interface EncryptionProblem {
  *                     `waiting` and `pending` count them as for `encrypted`;
  *                     `listError` marks keys that could not be read, with a way
  *                     to ask again. `groups` lists the keys known meanwhile.
+ * - `listUnavailable` — sending waits for a new read; show saved decisions with a retry.
  * - `rejected`      — keys exist but none can receive messages; `reasons`
  *                     carries one entry per problem so the UI can explain.
  *                     `distrusted` marks a contact whose usable keys the user
@@ -83,6 +84,7 @@ export type ConversationEncryptionState =
       pending?: number
       listError?: { retry: () => void }
     }
+  | { kind: 'listUnavailable'; groups?: PeerIdentityGroup[]; retry: () => void }
   | { kind: 'rejected'; reasons: EncryptionProblem[]; groups?: PeerIdentityGroup[]; distrusted?: true }
   | { kind: 'keyLocked'; fingerprint?: string; groups?: PeerIdentityGroup[]; listError?: { retry: () => void } }
 
@@ -97,12 +99,13 @@ export function waitsOnlyForTrustData(state: { waiting?: number; pending?: numbe
 /**
  * Why nothing can be sent to this contact now, if so: every key waits for the
  * user's decision, every key waits for the protocol to finish preparing its
- * trust data, or the user refused every key. The SDK then refuses to encrypt
+ * trust data, the device list cannot be read, or the user refused every key. The SDK then refuses to encrypt
  * and never sends plaintext, so a send must not start, nor an upload.
  */
 export function encryptionSendBlock(
   state: ConversationEncryptionState,
-): 'awaiting-decision' | 'trust-pending' | 'distrusted' | null {
+): 'awaiting-decision' | 'trust-pending' | 'distrusted' | 'list-unavailable' | null {
+  if (state.kind === 'listUnavailable') return 'list-unavailable'
   if (state.kind === 'unsupported' && state.needsDecision) {
     return waitsOnlyForTrustData(state) ? 'trust-pending' : 'awaiting-decision'
   }
@@ -117,6 +120,7 @@ function shownIdentity(identities: PeerIdentity[]): PeerIdentity | undefined {
 
 async function resolveState(manager: E2EEManager, peer: string, retry: () => void): Promise<ConversationEncryptionState> {
   const listFailed: ConversationEncryptionState = { kind: 'unsupported', listError: { retry } }
+  const listUnavailable = (groups: PeerIdentityGroup[]): ConversationEncryptionState => ({ kind: 'listUnavailable', groups, retry })
   const security: ConversationSecurity = await manager.getConversationSecurity({ kind: 'direct', peer })
   switch (security.kind) {
     case 'plaintextForced':
@@ -127,7 +131,9 @@ async function resolveState(manager: E2EEManager, peer: string, retry: () => voi
       // Nothing can receive messages yet, but the person can still decide on each key.
       const groups = await manager.listPeerIdentities(peer)
       // The manager leaves out a plugin whose listing failed this time; that is a failure to retry.
-      if (!groups.some((g) => g.protocolId === security.protocolId)) return listFailed
+      const group = groups.find((g) => g.protocolId === security.protocolId)
+      if (group?.listUnavailable) return listUnavailable(groups)
+      if (!group) return listFailed
       return {
         kind: 'unsupported',
         needsDecision: true,
@@ -137,6 +143,9 @@ async function resolveState(manager: E2EEManager, peer: string, retry: () => voi
       }
     }
     case 'unusable': {
+      if (security.problems.some((p) => p.code === 'list-unavailable')) {
+        return listUnavailable(await manager.listPeerIdentities(peer).catch(() => []))
+      }
       // The SDK could not read the keys: say so and offer another try, not "no encryption" or "invalid".
       // A protocol was chosen for this contact, so messages and attachments still go out encrypted
       // with it: keep the conversation encrypted rather than let an upload fall back to plaintext.
@@ -146,6 +155,7 @@ async function resolveState(manager: E2EEManager, peer: string, retry: () => voi
       if (security.problems.length === 0) return { kind: 'unsupported' }
       // The reasons are known already; the rows are a bonus if the listing fails.
       const groups = await manager.listPeerIdentities(peer).catch(() => [])
+      if (groups.some((g) => g.protocolId === security.protocolId && g.listUnavailable)) return listUnavailable(groups)
       return {
         kind: 'rejected',
         reasons: security.problems,
@@ -170,6 +180,7 @@ async function resolveState(manager: E2EEManager, peer: string, retry: () => voi
       // Keep protective rendering, but don’t confirm a method unless both reads agree.
       const groups = await manager.listPeerIdentities(peer).catch((): PeerIdentityGroup[] => [])
       const group = groups.find((g) => g.protocolId === security.protocolId)
+      if (group?.listUnavailable) return listUnavailable(groups)
       const used = group?.identities.filter((i) => i.usedForEncryption) ?? []
       const shown = shownIdentity(group?.identities ?? [])
       // A decision is offered only for a contact with exactly one key in use.

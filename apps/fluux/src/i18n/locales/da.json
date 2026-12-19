@@ -1146,7 +1146,7 @@
             "omemo": {
                 "experimental": "Eksperimentel",
                 "label": "Slå OMEMO-kryptering til",
-                "description": "Offentliggør denne enhed, og brug OMEMO 2 i samtaler mellem to personer.",
+                "description": "Offentliggør denne enhed, og brug OMEMO i samtaler mellem to personer.",
                 "availability": {
                     "checking": "Tjekker, om OMEMO er tilgængelig…",
                     "flatpak-btrfs": "OMEMO er ikke tilgængelig i Flatpak med appdata på Btrfs. Sandkassen skjuler de monteringsoplysninger, Fluux skal bruge for at beskytte den oprindelige nøgle.",

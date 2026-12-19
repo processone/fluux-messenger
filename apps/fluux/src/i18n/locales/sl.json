@@ -1152,7 +1152,7 @@
             "omemo": {
                 "experimental": "Poskusno",
                 "label": "Vklopi šifriranje OMEMO",
-                "description": "Objavite to napravo in uporabljajte OMEMO 2 v pogovorih v dvoje.",
+                "description": "Objavite to napravo in uporabljajte OMEMO v pogovorih v dvoje.",
                 "availability": {
                     "checking": "Preverjanje razpoložljivosti OMEMO …",
                     "flatpak-btrfs": "OMEMO v Flatpaku s podatki na Btrfs ni na voljo. Izolirano okolje skrije podatke o priklopu, potrebne za zaščito prvotnega ključa.",

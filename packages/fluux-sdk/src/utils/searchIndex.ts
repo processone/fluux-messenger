@@ -25,6 +25,8 @@ import { setChatIdentityObserver } from './chatIdentityObserver'
 import { roomRetractionRecordApplies } from './moderation'
 import { getRoomModerationId, roomStanzaIdsMergeable } from './roomStanzaId'
 import { messageFilterTokens } from './searchFilters'
+import { hasUnresolvedContent } from './encryptedSource'
+import { hasStashedLegacyEnvelope } from '../core/e2ee/stanzaDecrypt'
 
 import {
   archiveIdentityConflict,
@@ -1103,6 +1105,10 @@ async function commitIndexBatch(
       const entry = resolved[i]
       if (!entry) continue
       const { message, cached } = entry
+      // Deferred legacy cleanup can delete a placeholder before this queued write.
+      // A readable archive search result can retain ciphertext without a cache row.
+      if (!cached && message.type === 'chat' && message.ownArchiveId && message.encryptedPayload &&
+          hasUnresolvedContent(message) && hasStashedLegacyEnvelope(message.encryptedPayload)) continue
       let indexId = getIndexId(message)
       const collision = await docsStore.get(indexId)
       if (message.type === 'groupchat' && collision && !docBelongsToRoom(collision, message)) {

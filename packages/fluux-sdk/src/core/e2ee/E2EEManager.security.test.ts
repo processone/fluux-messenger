@@ -131,6 +131,26 @@ describe('E2EEManager.getConversationSecurity', () => {
     expect(await manager.getConversationSecurity(target)).not.toHaveProperty('isNew')
   })
 
+  // FLM-1201 part 5: availability belongs to the whole read, not to an eligible key.
+  it.each([
+    ['held', { trust: 'unknown', notUsedReason: 'awaiting-decision' }],
+    ['refused', { trust: 'untrusted', notUsedReason: 'distrusted' }],
+    ['departed', { trust: 'verified', notUsedReason: 'no-key', inactiveSince: Date.parse('2026-12-19') }],
+  ] as const)('reports a failed list with a %s-only cache without changing the saved row', async (_state, cached) => {
+    const listing = new ListingPlugin()
+    listing.identities = [identity('2065886932', { usedForEncryption: false, ...cached })]
+    const plugin = Object.assign(listing, {
+      readPeerIdentities: async () => ({ identities: listing.identities, listUnavailable: true as const }),
+    })
+    const { manager } = await setup(plugin)
+    expect(await manager.getConversationSecurity(target)).toMatchObject({
+      kind: 'unusable', problems: [{ id: '', code: 'list-unavailable', detail: '' }],
+    })
+    expect(await manager.listPeerIdentities(PEER)).toMatchObject([{
+      inUse: false, listUnavailable: true, identities: listing.identities,
+    }])
+  })
+
   it('a verified contact whose keys all wait needs a decision, not encryption', async () => {
     const { manager, plugin } = await setup()
     plugin.identities = [

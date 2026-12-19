@@ -1,15 +1,16 @@
-// OMEMO 2 (XEP-0384) device-list + bundle PEP mapping, published/fetched over
-// the host-provided `XMPPPrimitives`. This module owns the Bundle/DeviceList
-// <-> XML mapping and never talks to `@xmpp/client` directly except to build
-// or read the payload `Element` at the plugin trait boundary.
+// OMEMO device lists and bundles at the host PEP boundary.
 import { xml } from '@xmpp/client'
 import type { Element } from '@xmpp/client'
 import type { XMPPPrimitives, E2EESubscription, PEPItem } from '@fluux/sdk'
-import type { Bundle } from '@fluux/omemo'
+import type { Bundle, OmemoProtocol } from '@fluux/omemo'
 import { b64encode, b64decode } from '@fluux/omemo'
 import { elementToData, dataToElement } from './stanzaData'
-import { NS_OMEMO, devicesNode, bundlesNode } from './namespaces'
-import { addOwnOmemo2Device } from './deviceLists'
+import { NS_OMEMO, NS_LEGACY_OMEMO, NS_LEGACY_DEVICELIST, NS_LEGACY_BUNDLES_PREFIX, devicesNode, bundlesNode } from './namespaces'
+import { addOwnDevice, isNodeAbsent } from './deviceLists'
+import { buildLegacyBundle, parseLegacyBundle } from './legacyWire'
+
+export const legacyBundleNode = (id: number): string => `${NS_LEGACY_BUNDLES_PREFIX}${id}`
+const listNode = (protocol: OmemoProtocol): string => protocol === 'legacy' ? NS_LEGACY_DEVICELIST : devicesNode()
 
 const CURRENT_ITEM_ID = 'current'
 const PUBLISH_OPTIONS = { accessModel: 'open' as const, maxItems: 1 }
@@ -80,33 +81,38 @@ export async function publishDeviceList(xmpp: XMPPPrimitives, deviceIds: number[
  * clients published them. `publishDeviceList` rebuilds a list from ids and so drops names: never use it on a
  * list that may hold devices this code did not create.
  */
-export function addDeviceToOwnList(xmpp: XMPPPrimitives, jid: string, deviceId: number, beforePublish?: () => void): Promise<void> {
-  return addOwnOmemo2Device(
+export function addDeviceToOwnList(xmpp: XMPPPrimitives, jid: string, deviceId: number, beforePublish?: () => void, protocol: OmemoProtocol = 'omemo2'): Promise<void> {
+  return addOwnDevice(
     { query: (j, node, max) => xmpp.queryPEP(j, node, max, { strict: true }), publish: (node, item, options) => {
       beforePublish?.()
       return xmpp.publishPEP(node, item, options)
     } },
     jid,
     deviceId,
+    protocol,
     PUBLISH_OPTIONS,
   )
 }
 
-export async function fetchDeviceList(xmpp: XMPPPrimitives, jid: string): Promise<number[]> {
-  const items = await xmpp.queryPEP(jid, devicesNode(), 1, { strict: true })
-  return items[0] ? parseCurrentList(dataToElement(items[0].payload)) : []
+export async function fetchDeviceList(xmpp: XMPPPrimitives, jid: string, protocol: OmemoProtocol = 'omemo2'): Promise<number[]> {
+  const items = await xmpp.queryPEP(jid, listNode(protocol), 1, { strict: true }).catch((err: unknown) => {
+    if (isNodeAbsent(err)) return []
+    throw err
+  })
+  return items[0] ? parseCurrentList(dataToElement(items[0].payload), protocol) : []
 }
 
 export function subscribeDeviceList(
   xmpp: XMPPPrimitives,
   jid: string,
   cb: (ids: number[]) => void,
+  protocol: OmemoProtocol = 'omemo2',
 ): E2EESubscription {
-  return xmpp.subscribePEP(jid, devicesNode(), (item) => {
+  return xmpp.subscribePEP(jid, listNode(protocol), (item) => {
     if (item.delayed) return
     let ids: number[]
     try {
-      ids = parseCurrentList(dataToElement(item.payload))
+      ids = parseCurrentList(dataToElement(item.payload), protocol)
     } catch {
       return // A malformed notification is not a confirmed empty list.
     }
@@ -114,10 +120,11 @@ export function subscribeDeviceList(
   })
 }
 
-function parseCurrentList(el: Element): number[] {
-  if (!el.is('devices', NS_OMEMO)) throw new Error('unexpected OMEMO device list payload')
+function parseCurrentList(el: Element, protocol: OmemoProtocol): number[] {
+  const ns = protocol === 'legacy' ? NS_LEGACY_OMEMO : NS_OMEMO
+  if (!el.is(protocol === 'legacy' ? 'list' : 'devices', ns)) throw new Error('unexpected OMEMO device list payload')
   const entries = el.getChildren('device')
-  if (entries.some((d) => !d.is('device', NS_OMEMO))) throw new Error('invalid OMEMO device namespace')
+  if (entries.some((d) => !d.is('device', ns))) throw new Error('invalid OMEMO device namespace')
   const ids = entries.map((d) => parseDeviceId(d.attrs.id))
   const validated: number[] = []
   for (const id of ids) {
@@ -127,7 +134,11 @@ function parseCurrentList(el: Element): number[] {
   return [...new Set(validated)]
 }
 
-export async function publishBundle(xmpp: XMPPPrimitives, deviceId: number, bundle: Bundle): Promise<void> {
+export async function publishBundle(xmpp: XMPPPrimitives, deviceId: number, bundle: Bundle, protocol: OmemoProtocol = 'omemo2'): Promise<void> {
+  if (protocol === 'legacy') {
+    await xmpp.publishPEP(legacyBundleNode(deviceId), { id: CURRENT_ITEM_ID, payload: elementToData(buildLegacyBundle(bundle)) }, PUBLISH_OPTIONS)
+    return
+  }
   await xmpp.publishPEP(
     bundlesNode(),
     { id: String(deviceId), payload: elementToData(bundleToXml(bundle)) },
@@ -143,7 +154,19 @@ export type BundleLookup = (deviceId: number) => Promise<Bundle | null>
  * devices are looked up. The node holds every device's bundle, so a per-device download
  * would cost devices x node-size for a single send.
  */
-export function bundleSource(xmpp: XMPPPrimitives, jid: string): BundleLookup {
+export function bundleSource(xmpp: XMPPPrimitives, jid: string, protocol: OmemoProtocol = 'omemo2'): BundleLookup {
+  if (protocol === 'legacy') {
+    const reads = new Map<number, Promise<Bundle | null>>()
+    return (id) => {
+      let read = reads.get(id)
+      if (!read) {
+        read = xmpp.queryPEP(jid, legacyBundleNode(id), 1).then(([item]) =>
+          item ? parseLegacyBundle(dataToElement(item.payload)) : null)
+        reads.set(id, read)
+      }
+      return read
+    }
+  }
   let items: Promise<Map<string, PEPItem>> | undefined
   return async (deviceId) => {
     items ??= xmpp.queryPEP(jid, bundlesNode()).then((published) => new Map(published.map((item) => [item.id, item])))

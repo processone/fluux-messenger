@@ -46,6 +46,7 @@ import { E2EEEncryptionRequiredError } from '../e2ee'
 import { WhisperCounterpartGoneError } from '../errors'
 import {
   decryptStanzaInPlace,
+  dropUnauthenticatedLegacyExtensions,
   deriveConversationContext,
   readStashedAuthoredAt,
   readStashedEncryptedPayload,
@@ -345,6 +346,7 @@ export class Chat extends BaseModule {
       return { handled: true }
     }
 
+    dropUnauthenticatedLegacyExtensions(stanza)
     this.correctionReceipts.observe(stanza)
 
     // E2EE decrypt hook: if a registered plugin claims one of the stanza's
@@ -702,6 +704,7 @@ export class Chat extends BaseModule {
       ...(stash.notes && { notes: stash.notes }),
       ...(stash.fingerprint && { fingerprint: stash.fingerprint }),
       ...(stash.authenticatedDevice && { authenticatedDevice: stash.authenticatedDevice }),
+      ...(stash.legacyReplayKey && { legacyReplayKey: stash.legacyReplayKey }),
     }
   }
 
@@ -846,7 +849,8 @@ export class Chat extends BaseModule {
             children.unshift(xml('body', {}, fallbackBody))
           }
         }
-        children.push(dataToElement(result.payload.stanzaElement))
+        children.push(dataToElement(result.payload.stanzaElement),
+          ...(result.payload.additionalStanzaElements ?? []).map(dataToElement))
         children.push(
           xml('encryption', {
             xmlns: NS_EME,

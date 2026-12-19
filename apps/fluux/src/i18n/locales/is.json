@@ -1146,7 +1146,7 @@
             "omemo": {
                 "experimental": "Tilraunaeiginleiki",
                 "label": "Kveikja á OMEMO-dulritun",
-                "description": "Birta þetta tæki og nota OMEMO 2 í einkaspjalli.",
+                "description": "Birta þetta tæki og nota OMEMO í einkaspjalli.",
                 "availability": {
                     "checking": "Athuga hvort OMEMO sé í boði …",
                     "flatpak-btrfs": "OMEMO er ekki í boði í Flatpak þegar forritsgögn eru á Btrfs. Einangrunin felur tengiupplýsingar sem Fluux þarf til að verja upprunalega lykilinn.",

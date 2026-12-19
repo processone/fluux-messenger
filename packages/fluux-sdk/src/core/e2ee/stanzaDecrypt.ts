@@ -22,12 +22,13 @@ import type { BaseMessage } from '../types/message-base'
 import { publishDiagnostic, type BadgeDecisionDiagnostic } from '../../diagnostics/channel'
 import { getStorageScopeJid } from '../../utils/storageScope'
 import { xml } from '@xmpp/client'
+import { parse as parseXml } from 'ltx'
 import type { Element } from '@xmpp/client'
-import { elementToData } from './stanzaAdapter'
+import { dataToElement, elementToData } from './stanzaAdapter'
 import { parse as parsePayloadEnvelope } from './payloadEnvelope'
 import type { E2EEManager, SecurityContext } from './index'
 import { isE2EEPluginError } from './errors'
-import type { DecryptFailureReason, InboundDecryptContext, InboundSource } from './types'
+import type { DecryptFailureReason, InboundDecryptContext, InboundSource, XMLElementData } from './types'
 import { getBareJid, getDomain } from '../jid'
 import { logInfo } from '../logger'
 import {
@@ -91,27 +92,27 @@ export function decryptFailureReasonFor(code: string | undefined): DecryptFailur
 // A correction or reply lifted out of the payload goes through the same
 // sender and conversation checks as a cleartext one, because both take the
 // sender from the stanza envelope rather than from the payload.
-const ALLOWED_PAYLOAD_CHILDREN = new Set([
-  `reference\0${NS_REFERENCE}`,
+const ALLOWED_PAYLOAD_CHILDREN = [
+  ['reference', NS_REFERENCE],
   // A forwarded copy of one message; the parser reads only its plain body, sender and time.
-  `forwarded\0${NS_FORWARD}`,
-  `x\0${NS_OOB}`,
-  `file\0${NS_FILE_METADATA}`,
-  `reactions\0${NS_REACTIONS}`,
-  `retract\0${NS_RETRACT}`,
-  `apply-to\0${NS_FASTEN}`,
-  `easter-egg\0${NS_EASTER_EGG}`,
-  `replace\0${NS_CORRECTION}`,
-  `reply\0${NS_REPLY}`,
-  `fallback\0${NS_FALLBACK}`,
-  `request\0${NS_RECEIPTS}`,
-  `received\0${NS_RECEIPTS}`,
-  `markable\0${NS_CHAT_MARKERS}`,
-  `received\0${NS_CHAT_MARKERS}`,
-  `displayed\0${NS_CHAT_MARKERS}`,
-  `acknowledged\0${NS_CHAT_MARKERS}`,
-  ...['active', 'composing', 'paused', 'inactive', 'gone'].map((state) => `${state}\0${NS_CHATSTATES}`),
-])
+  ['forwarded', NS_FORWARD],
+  ['x', NS_OOB],
+  ['file', NS_FILE_METADATA],
+  ['reactions', NS_REACTIONS],
+  ['retract', NS_RETRACT],
+  ['apply-to', NS_FASTEN],
+  ['easter-egg', NS_EASTER_EGG],
+  ['replace', NS_CORRECTION],
+  ['reply', NS_REPLY],
+  ['fallback', NS_FALLBACK],
+  ['request', NS_RECEIPTS],
+  ['received', NS_RECEIPTS],
+  ['markable', NS_CHAT_MARKERS],
+  ['received', NS_CHAT_MARKERS],
+  ['displayed', NS_CHAT_MARKERS],
+  ['acknowledged', NS_CHAT_MARKERS],
+  ...['active', 'composing', 'paused', 'inactive', 'gone'].map((state) => [state, NS_CHATSTATES] as const),
+] as const
 
 /**
  * A forwarded copy holds text the forwarder chose, so on an encrypted message only the copy
@@ -127,10 +128,39 @@ export function dropOuterForwardedCopy(stanza: Element): void {
   })
 }
 
+const LEGACY_OMEMO_NAMESPACE = 'eu.siacs.conversations.axolotl'
+const OMEMO2_NAMESPACE = 'urn:xmpp:omemo:2'
+
+const isEncryptedEnvelope = (child: Element, ns: string) =>
+  child.is?.('encrypted', ns) ?? (child.name === 'encrypted' && child.attrs.xmlns === ns)
+
+export function hasStashedLegacyEnvelope(payload: string): boolean {
+  try {
+    const element = parseXml(payload) as Element
+    return isEncryptedEnvelope(element, LEGACY_OMEMO_NAMESPACE) ||
+      (element.name === 'message' && element.children.some(child =>
+        typeof child !== 'string' && isEncryptedEnvelope(child, LEGACY_OMEMO_NAMESPACE)))
+  } catch {
+    return false
+  }
+}
+
+/** Legacy OMEMO authenticates text, not extensions capable of changing existing messages. */
+export function dropUnauthenticatedLegacyExtensions(stanza: Element, selectedLegacy = false): void {
+  // A deferred wrapper may expose the encrypted child without the live stanza methods.
+  const encrypted = (ns: string) => stanza.children.some((child) => typeof child !== 'string' && isEncryptedEnvelope(child, ns))
+  if (!encrypted(LEGACY_OMEMO_NAMESPACE)) return
+  // OMEMO 2 replies still carry their quote metadata outside the ciphertext.
+  const keepReply = !selectedLegacy && encrypted(OMEMO2_NAMESPACE)
+  stanza.children = stanza.children.filter((child) => typeof child === 'string' ||
+    !ALLOWED_PAYLOAD_CHILDREN.some(([name, ns]) => child.is(name, ns)) ||
+    (keepReply && (child.is('reply', NS_REPLY) || (child.is('fallback', NS_FALLBACK) && child.attrs.for === NS_REPLY))))
+}
+
 function isAllowedPayloadChild(child: Element): boolean {
   if (child.name === 'body') return true
   const xmlns = child.attrs?.xmlns as string | undefined
-  return xmlns ? ALLOWED_PAYLOAD_CHILDREN.has(`${child.name}\0${xmlns}`) : false
+  return ALLOWED_PAYLOAD_CHILDREN.some(([name, ns]) => child.name === name && xmlns === ns)
 }
 
 /**
@@ -160,6 +190,8 @@ const CONTENT_AVAILABILITY_STASH = '__contentAvailability'
  */
 export interface DecryptInPlaceResult {
   attempted: boolean
+  legacyBodyOnly?: true
+  legacyControl?: true
   contentAvailability?: BaseMessage['contentAvailability']
   securityContext?: SecurityContext
   /**
@@ -170,8 +202,8 @@ export interface DecryptInPlaceResult {
    */
   authoredAt?: Date
   /**
-   * Serialized XML of the full original `<message>` stanza (captured before
-   * any mutation), present when:
+   * Serialized XML of the `<message>` after legacy extension filtering and
+   * before ciphertext removal, present when:
    * - a plugin claimed the stanza but decrypt failed (e.g. key locked), or
    * - decrypt succeeded but the signature could not be verified yet
    *   (deferred re-verification), or
@@ -257,19 +289,23 @@ export async function decryptStanzaInPlace(
     }
   }
 
+  dropUnauthenticatedLegacyExtensions(stanza)
+
   let claim: ReturnType<E2EEManager['claimInbound']> = null
-  let encryptedChild: Element | null = null
+  const encryptedChildren: Element[] = []
+  const envelopes: XMLElementData[] = []
   for (const child of stanza.children) {
     if (typeof child === 'string') continue
     const childEl = child as Element
     const c = manager.claimInbound(elementToData(childEl))
-    if (c) {
-      claim = c
-      encryptedChild = childEl
-      break
+    if (c && (!claim || (claim.plugin === c.plugin && c.plugin.selectInboundEnvelope))) {
+      claim ??= c
+      encryptedChildren.push(childEl)
+      envelopes.push(c.payload.stanzaElement)
+      if (!c.plugin.selectInboundEnvelope) break
     }
   }
-  if (!claim || !encryptedChild) {
+  if (!claim) {
     // No plugin claimed. recordUnclaimedEME tells apart "E2EE not ready yet"
     // (no plugin registered — stash for deferred retry) from "protocol we have
     // no plugin for" (e.g. OMEMO when only OpenPGP is wired — surface the
@@ -287,12 +323,10 @@ export async function decryptStanzaInPlace(
   report('decrypt-start', 'pending')
   options?.onDecryptStart?.()
 
-  // Serialize BEFORE any mutation — the encrypted element will be stripped
-  // below regardless of success/failure. The full stanza is what gets
-  // stashed for deferred retry: the encrypted child alone would lose outer
-  // cleartext context (XEP-0461 <reply>, XEP-0428 <fallback> ranges) that
-  // the retry needs to re-run fallback stripping on the decrypted body.
-  const originalStanzaXml = stanza.toString()
+  // Keep the ciphertext and surviving outer context for deferred retry.
+  // Legacy extensions were already filtered; a mixed stanza keeps reply metadata
+  // until selection determines which envelope carries this device’s key.
+  let originalStanzaXml = stanza.toString()
   // Whatever the outcome, an outer copy is unauthenticated; the payload's own copy is added back on success.
   dropOuterForwardedCopy(stanza)
 
@@ -316,6 +350,7 @@ export async function decryptStanzaInPlace(
   // Set when the plugin consumed a control message (key transport, replay): it carries no
   // content, so there is nothing to verify later and nothing to stash or archive.
   let consumedControl = false
+  let legacyBodyOnly = false
 
   try {
     const messageId = stanza.attrs.id
@@ -337,10 +372,18 @@ export async function decryptStanzaInPlace(
           }
         : undefined
     const target = { kind: 'direct' as const, peer: senderPeer }
+    const selected = envelopes.length > 1 && claim.plugin.selectInboundEnvelope
+      ? await claim.plugin.selectInboundEnvelope(envelopes) : claim.payload.stanzaElement
+    const wireElement = encryptedChildren[envelopes.indexOf(selected)] ?? dataToElement(selected)
+    legacyBodyOnly = isEncryptedEnvelope(wireElement, LEGACY_OMEMO_NAMESPACE)
+    if (legacyBodyOnly) {
+      dropUnauthenticatedLegacyExtensions(stanza, true)
+      originalStanzaXml = stanza.toString()
+    }
     const result =
       source === 'archive'
-        ? await manager.decryptArchive(claim.payload.stanzaElement, target, context)
-        : await manager.decryptInbound(claim.payload.stanzaElement, target, context)
+        ? await manager.decryptArchive(selected, target, context)
+        : await manager.decryptInbound(selected, target, context)
     if (result) {
       const status = result.status ?? 'ok'
       if (status === 'broken-session') {
@@ -394,8 +437,10 @@ export async function decryptStanzaInPlace(
   // plaintext (success) or we fall through to whatever fallback <body> the
   // sender included per XEP-0373. Leaving the encrypted element in place
   // would cause re-entry to claim it again and loop.
-  const encryptedIdx = stanza.children.indexOf(encryptedChild)
-  if (encryptedIdx >= 0) stanza.children.splice(encryptedIdx, 1)
+  for (const child of encryptedChildren) {
+    const index = stanza.children.indexOf(child)
+    if (index >= 0) stanza.children.splice(index, 1)
+  }
 
   if (failureReason !== null) {
     const isRejection = securityContext?.trust === 'rejected'
@@ -536,6 +581,8 @@ export async function decryptStanzaInPlace(
     attempted: true,
     contentAvailability,
     ...(securityContext && { securityContext }),
+    ...(legacyBodyOnly && { legacyBodyOnly: true as const }),
+    ...(legacyBodyOnly && consumedControl && { legacyControl: true as const }),
     ...(authoredAt && { authoredAt }),
     ...((failureReason !== null && !terminalFailure && !sessionNeedsRepair && securityContext?.trust !== 'rejected' || needsDeferredVerification) && {
       encryptedPayloadXml: originalStanzaXml,
@@ -614,8 +661,8 @@ function stashPayload(stanza: Element, payloadXml: string): void {
  * EME `name` attribute, then the raw namespace, when not listed here.
  */
 const EME_PROTOCOL_NAMES: Record<string, string> = {
-  'eu.siacs.conversations.axolotl': 'OMEMO',
-  'urn:xmpp:omemo:2': 'OMEMO 2',
+  [LEGACY_OMEMO_NAMESPACE]: 'OMEMO',
+  [OMEMO2_NAMESPACE]: 'OMEMO 2',
   'urn:xmpp:openpgp:0': 'OpenPGP',
   'jabber:x:encrypted': 'Legacy OpenPGP',
   'urn:xmpp:otr:0': 'OTR',
@@ -624,8 +671,9 @@ const EME_PROTOCOL_NAMES: Record<string, string> = {
 const KNOWN_ENCRYPTION_NAMESPACES = new Set(Object.keys(EME_PROTOCOL_NAMES))
 
 const EME_NAMESPACE_PLUGIN_IDS: Record<string, string> = {
+  [LEGACY_OMEMO_NAMESPACE]: 'omemo:2',
   'urn:xmpp:openpgp:0': 'openpgp',
-  'urn:xmpp:omemo:2': 'omemo:2',
+  [OMEMO2_NAMESPACE]: 'omemo:2',
 }
 
 /** Plugin id that handles an EME namespace, if any (for supported-vs-unsupported classification). */
@@ -718,7 +766,7 @@ function findEncryptionTarget(
  * `<header>` + optional `<payload>` shape. Both the legacy siacs namespace and
  * OMEMO 2 use it; OpenPGP (`<openpgp>` wrapping base64 directly) does not.
  */
-const OMEMO_NAMESPACES = new Set(['eu.siacs.conversations.axolotl', 'urn:xmpp:omemo:2'])
+const OMEMO_NAMESPACES = new Set([LEGACY_OMEMO_NAMESPACE, OMEMO2_NAMESPACE])
 
 /** Does `el` have a direct child element named `name`, whatever its namespace? */
 function hasChildElement(el: Element, name: string): boolean {

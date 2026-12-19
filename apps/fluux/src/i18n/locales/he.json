@@ -1149,7 +1149,7 @@
             "omemo": {
                 "experimental": "ניסיוני",
                 "label": "הפעלת הצפנת OMEMO",
-                "description": "לפרסם את המכשיר הזה ולהשתמש ב־OMEMO 2 בשיחות אישיות.",
+                "description": "לפרסם את המכשיר הזה ולהשתמש ב־OMEMO בשיחות אישיות.",
                 "availability": {
                     "checking": "זמינות OMEMO נבדקת…",
                     "flatpak-btrfs": "OMEMO אינו זמין ב־Flatpak כשהנתונים מאוחסנים ב־Btrfs. ארגז החול מסתיר את פרטי העיגון הנחוצים ל־Fluux להגנת המפתח המקורי.",

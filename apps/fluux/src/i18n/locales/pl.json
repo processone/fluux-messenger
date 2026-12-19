@@ -1152,7 +1152,7 @@
             "omemo": {
                 "experimental": "Eksperymentalne",
                 "label": "Włącz szyfrowanie OMEMO",
-                "description": "Opublikuj to urządzenie i używaj OMEMO 2 w rozmowach indywidualnych.",
+                "description": "Opublikuj to urządzenie i używaj OMEMO w rozmowach indywidualnych.",
                 "availability": {
                     "checking": "Sprawdzanie dostępności OMEMO…",
                     "flatpak-btrfs": "OMEMO jest niedostępne we Flatpaku z danymi aplikacji na Btrfs. Piaskownica ukrywa dane montowania potrzebne Fluux do ochrony pierwotnego klucza.",

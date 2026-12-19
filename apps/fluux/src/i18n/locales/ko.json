@@ -999,7 +999,7 @@
             "omemo": {
                 "experimental": "실험적 기능",
                 "label": "OMEMO 암호화 사용",
-                "description": "이 기기를 게시하고 일대일 채팅에서 OMEMO 2를 사용합니다.",
+                "description": "이 기기를 게시하고 일대일 채팅에서 OMEMO를 사용합니다.",
                 "availability": {
                     "checking": "OMEMO 사용 가능 여부를 확인하는 중…",
                     "flatpak-btrfs": "Flatpak 앱 저장소가 Btrfs에 있으면 OMEMO를 사용할 수 없습니다. 샌드박스가 원래 키를 보호하는 데 필요한 마운트 정보를 숨깁니다.",

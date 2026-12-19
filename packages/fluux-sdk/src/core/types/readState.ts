@@ -122,6 +122,8 @@ export type PointerIdentity = { readonly unconfirmed?: boolean } & (
  * @category Read state
  */
 export interface ReadPointer {
+  /** A verified chat archive boundary with no visible row of its own. */
+  readonly positionOnly?: true
   /**
    * Where this position sits in message-cache order. Never rewritten to a
    * different position; server identity proof or constrained local evidence may

@@ -16,7 +16,7 @@ details.
 
 ### OMEMO (experimental on desktop)
 
-OMEMO 2 (`urn:xmpp:omemo:2`) is an experimental, opt-in method for one-to-one
+OMEMO 2 (`urn:xmpp:omemo:2`) and legacy OMEMO text messaging are experimental, opt-in methods for one-to-one
 chats. It is off by default and appears under Settings → Encryption → OMEMO
 in Advanced mode. The desktop plugin keeps its keys in the sealed store. Fluux
 leaves OMEMO off in Flatpak on Btrfs because the sandbox hides the mount records
@@ -25,8 +25,8 @@ lists but do not register an OMEMO plugin.
 
 The [library](../packages/omemo/README.md) implements both OMEMO 2 and legacy
 OMEMO (`eu.siacs.conversations.axolotl`) in TypeScript with permissively licensed
-crypto primitives. Legacy message support, room encryption, and broader client
-interoperability checks remain future work. See the [OMEMO device trust
+crypto primitives. Room encryption and broader client interoperability checks
+remain future work. See the [OMEMO device trust
 policy](ENCRYPTION.md#omemo-device-trust).
 
 Crossed session starts: when both devices use this library and start at the same moment, the
