@@ -13,7 +13,7 @@ function latch() {
 class LifecyclePlugin extends DummyPlaintextPlugin {
   constructor(id: string) {
     super()
-    this.descriptor = { ...this.descriptor, id }
+    Object.assign(this, { descriptor: { ...this.descriptor, id } })
   }
 }
 
