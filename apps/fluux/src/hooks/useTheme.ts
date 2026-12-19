@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { useSettingsStore, type ThemeMode } from '@/stores/settingsStore'
 import { resolveAccentPreset, useThemeStore } from '@/stores/themeStore'
-import type { AccentPreset } from '@/themes/types'
+import type { AccentPreset, ThemeDefinition } from '@/themes/types'
 import { resolveTransparency } from '@/themes/transparency'
 import { guardedFocusRing, paintedFocusSurfaces, type FocusRgba } from '@/themes/focusRing'
 import { platform } from '@/platform'
@@ -93,61 +93,22 @@ function updateThemeColorMeta(resolved: 'light' | 'dark') {
   })
 }
 
-/**
- * Apply a theme's CSS variable overrides to document.documentElement.
- * For the default 'fluux' theme, clears any inline overrides so :root defaults apply.
- */
-function applyThemeVariables(variables: Record<string, string> | undefined, previousVarsRef: React.MutableRefObject<string[]>) {
-  const root = document.documentElement
-
-  // Clear previously applied theme variables
-  for (const name of previousVarsRef.current) {
-    root.style.removeProperty(name)
+function accentOverrideVariables(accent: AccentPreset, resolved: 'light' | 'dark'): Record<string, string> {
+  const { h, s, l } = accent[resolved]
+  const onAccent = contrastColorForHsl(h, s, l)
+  const vars: Record<string, string> = {
+    '--fluux-accent-h': `${h}`,
+    '--fluux-accent-s': `${s}%`,
+    '--fluux-accent-l': `${l}%`,
+    '--fluux-text-on-accent': onAccent,
   }
-  previousVarsRef.current = []
-
-  // Apply new theme variables (if any)
-  if (variables && Object.keys(variables).length > 0) {
-    for (const [name, value] of Object.entries(variables)) {
-      root.style.setProperty(name, value)
-      previousVarsRef.current.push(name)
-    }
-  }
-}
-
-/**
- * Apply accent color override to document.documentElement.
- * Uses the dark or light HSL values depending on the resolved mode.
- */
-function applyAccentOverride(accent: AccentPreset | null, resolved: 'light' | 'dark', previousAccentVarsRef: React.MutableRefObject<string[]>) {
-  const root = document.documentElement
-
-  // Clear previously applied accent overrides
-  for (const name of previousAccentVarsRef.current) {
-    root.style.removeProperty(name)
-  }
-  previousAccentVarsRef.current = []
-
-  if (!accent) return
-
-  const hsl = resolved === 'light' ? accent.light : accent.dark
-  const onAccent = contrastColorForHsl(hsl.h, hsl.s, hsl.l)
-  const vars: [string, string][] = [
-    ['--fluux-accent-h', `${hsl.h}`],
-    ['--fluux-accent-s', `${hsl.s}%`],
-    ['--fluux-accent-l', `${hsl.l}%`],
-    ['--fluux-text-on-accent', onAccent],
-  ]
   // A luminous dark fill (black text) reads as text at its own color, so undo
   // any theme-level text lift. A deep dark fill (white text, e.g. Aurora's
   // Periwinkle) keeps the theme's lift: it is too deep to read as text.
   if (resolved === 'light' || onAccent === '#000000') {
-    vars.push(['--fluux-text-accent', 'var(--fluux-bg-accent)'])
+    vars['--fluux-text-accent'] = 'var(--fluux-bg-accent)'
   }
-  for (const [name, value] of vars) {
-    root.style.setProperty(name, value)
-    previousAccentVarsRef.current.push(name)
-  }
+  return vars
 }
 
 /**
@@ -213,6 +174,37 @@ function applyFocusRing(accent: { h: number; s: number; l: number }, resolved: '
   }
 }
 
+function applyThemePalette(
+  theme: ThemeDefinition | undefined,
+  resolved: 'light' | 'dark',
+  accentPreset: AccentPreset | null,
+  previousVarsRef: React.MutableRefObject<string[]>,
+) {
+  const root = document.documentElement
+  root.classList.remove('light', 'dark')
+  if (resolved === 'light') root.classList.add('light')
+
+  // Aurora keeps its explicit teal–violet signature; other themes harmonize
+  // with their own accents through the theme-scoped quartet rules in CSS.
+  root.dataset.theme = theme?.id || 'fluux'
+
+  // Theme and preset share inline keys. Clear the old palette before writing
+  // either layer so resetting a preset can't remove the theme's new values.
+  for (const name of previousVarsRef.current) root.style.removeProperty(name)
+  const modeVars = theme?.variables?.[resolved]
+  const palette = { ...modeVars, ...(accentPreset && accentOverrideVariables(accentPreset, resolved)) }
+  previousVarsRef.current = Object.keys(palette)
+  for (const [name, value] of Object.entries(palette)) root.style.setProperty(name, value)
+
+  const effectiveAccent = getEffectiveAccentHsl(accentPreset, resolved, modeVars)
+  if (!accentPreset) {
+    const { h, s, l } = effectiveAccent
+    root.style.setProperty('--fluux-text-on-accent', contrastColorForHsl(h, s, l))
+  }
+  applyFocusRing(effectiveAccent, resolved)
+  applyEmojiPickerColors()
+}
+
 /** Snippet <style> element data attribute */
 const SNIPPET_ATTR = 'data-fluux-snippet'
 
@@ -264,49 +256,14 @@ export function useTheme() {
   const accentPreset = resolveAccentPreset(storedAccent, accentPresets)
   const snippets = useThemeStore((s) => s.snippets)
 
-  // Track which CSS variables we've set inline so we can clean them up on theme change
   const previousVarsRef = useRef<string[]>([])
-  const previousAccentVarsRef = useRef<string[]>([])
 
-  // Apply mode class + theme variables
   useEffect(() => {
-    const root = document.documentElement
     const resolved = resolveMode(mode)
-
-    // 1. Apply mode class
-    root.classList.remove('light', 'dark')
-    if (resolved === 'light') {
-      root.classList.add('light')
-    }
-
-    // 2. Apply theme variable overrides
-    const theme = getActiveTheme()
-    // Expose the active theme id so CSS can scope per-theme rules — notably the
-    // aurora-quartet derivation, which harmonizes non-Aurora themes with their
-    // own accent while Aurora keeps its explicit teal→violet signature.
-    root.dataset.theme = theme?.id || 'fluux'
-    const modeVars = theme?.variables?.[resolved]
-    applyThemeVariables(modeVars, previousVarsRef)
-
-    // 3. Apply accent color override (after theme variables)
-    applyAccentOverride(accentPreset, resolved, previousAccentVarsRef)
-
-    // 3b. Ensure --fluux-text-on-accent is set even without a preset
-    if (!accentPreset) {
-      const effectiveHsl = getEffectiveAccentHsl(null, resolved, modeVars)
-      root.style.setProperty('--fluux-text-on-accent', contrastColorForHsl(effectiveHsl.h, effectiveHsl.s, effectiveHsl.l))
-    }
-
-    // Guard the shared keyboard indicator after theme and accent overrides.
-    applyFocusRing(getEffectiveAccentHsl(accentPreset, resolved, modeVars), resolved)
-
-    // 3c. Derive emoji-picker RGB triples from the now-resolved theme tokens
-    applyEmojiPickerColors()
-
-    // 4. Sync status bar color
+    applyThemePalette(getActiveTheme(), resolved, accentPreset, previousVarsRef)
     updateThemeColorMeta(resolved)
 
-    // 5. Sync Tauri native title bar
+    // Sync Tauri native title bar
     if (platform().syncsNativeTitleBarTheme) {
       void import('@tauri-apps/api/window')
         .then(({ getCurrentWindow }) => {
@@ -316,7 +273,7 @@ export function useTheme() {
         .catch(() => {})
     }
 
-    // 6. Sync native iOS views drawn over the app
+    // Sync native iOS views drawn over the app
     setIosAppearance(mode === 'system' ? null : resolved)
 
     syncKeyboardBackdrop()
@@ -329,27 +286,7 @@ export function useTheme() {
     const mediaQuery = window.matchMedia('(prefers-color-scheme: light)')
     const handler = () => {
       const resolved = resolveMode(mode)
-      const root = document.documentElement
-      root.classList.remove('light', 'dark')
-      if (resolved === 'light') root.classList.add('light')
-
-      // Re-apply theme variables for the new mode
-      const theme = getActiveTheme()
-      const modeVars = theme?.variables?.[resolved]
-      applyThemeVariables(modeVars, previousVarsRef)
-
-      // Re-apply accent override for the new mode
-      applyAccentOverride(accentPreset, resolved, previousAccentVarsRef)
-
-      // Re-compute text-on-accent for the new mode
-      if (!accentPreset) {
-        const effectiveHsl = getEffectiveAccentHsl(null, resolved, modeVars)
-        document.documentElement.style.setProperty('--fluux-text-on-accent', contrastColorForHsl(effectiveHsl.h, effectiveHsl.s, effectiveHsl.l))
-      }
-
-      applyFocusRing(getEffectiveAccentHsl(accentPreset, resolved, modeVars), resolved)
-      applyEmojiPickerColors()
-
+      applyThemePalette(getActiveTheme(), resolved, accentPreset, previousVarsRef)
       updateThemeColorMeta(resolved)
       syncKeyboardBackdrop()
     }
