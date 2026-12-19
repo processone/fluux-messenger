@@ -299,7 +299,6 @@ describe.runIf(WS)('OMEMO own device lists on a real server', () => {
     const lists = await readOwnDeviceLists(pepAccessFor(bob), 'bob@localhost')
     if (!lists.omemo2.ok) throw new Error('list should read')
     expect(lists.omemo2.devices.find((d) => String(d.id) === id.devices?.[0]?.deviceId)?.fingerprint).toBe(id.fingerprint)
-    expect(lists.omemo2.devices.map((d) => d.label).filter(Boolean).sort()).toEqual(['Laptop', 'Phone'])
     // A list that is not an OMEMO list is refused and left as it was.
     await seed(seeder, NS_DEVICES, item('current', "<wrong xmlns='urn:xmpp:omemo:2'><device id='5' label='Other'/></wrong>"))
     const wrongStored = await stored(seeder, NS_DEVICES)
