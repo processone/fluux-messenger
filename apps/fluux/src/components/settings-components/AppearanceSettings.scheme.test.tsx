@@ -14,7 +14,6 @@ afterEach(() => {
   localStorage.clear()
 })
 
-// FLM-1975: changing the OS scheme while Appearance is open must refresh both pickers.
 it('updates the visible theme swatches and accent dots in both directions in System mode', () => {
   let scheme: 'dark' | 'light' = 'dark'
   const queries = new Map<string, MediaQueryList>()
