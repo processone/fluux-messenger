@@ -31,28 +31,34 @@ async function expectWithin(control: Locator, top: number, bottom: number) {
   }).toBe(true)
 }
 
-// Mobile web overflow report: the form, not the document behind the keyboard, must scroll to Connect.
-test('keeps Connect reachable inside the shorter sign-in view', async ({ page }) => {
-  await page.goto('/')
-  const app = page.locator('#root')
-  const form = page.locator('.login-surface')
-  const address = page.locator('#jid')
-  const connect = page.getByRole('button', { name: 'Connect', exact: true })
-  await address.focus()
-  await changeVisibleArea(page, SHORT_VIEWPORT_HEIGHT, 0)
-  await expect.poll(() => verticalBounds(app)).toEqual({ top: 0, bottom: SHORT_VIEWPORT_HEIGHT })
-  expect((await verticalBounds(connect)).bottom).toBeGreaterThan(SHORT_VIEWPORT_HEIGHT)
+test.describe('sign-in scrolling', () => {
+  // Playwright mobile WebKit has no swipe or wheel action. Keep the phone viewport,
+  // user agent and touch support but let WebKit deliver a real wheel scroll.
+  test.use({ isMobile: false })
 
-  const scrollBefore = await form.evaluate(el => el.scrollTop)
-  // Page Down scrolls from the focused field even where Playwright cannot send a mobile swipe.
-  await page.keyboard.press('PageDown')
-  await expect.poll(() => form.evaluate(el => el.scrollTop)).toBeGreaterThan(scrollBefore)
-  await expectWithin(connect, 0, SHORT_VIEWPORT_HEIGHT)
-  expect(await page.evaluate(() => window.scrollY)).toBe(0)
+  // Mobile web overflow report: the form, not the document behind the keyboard, must scroll to Connect.
+  test('keeps Connect reachable inside the shorter sign-in view', async ({ page }) => {
+    await page.goto('/')
+    const app = page.locator('#root')
+    const form = page.locator('.login-surface')
+    const address = page.locator('#jid')
+    const connect = page.getByRole('button', { name: 'Connect', exact: true })
+    await address.focus()
+    await changeVisibleArea(page, SHORT_VIEWPORT_HEIGHT, 0)
+    await expect.poll(() => verticalBounds(app)).toEqual({ top: 0, bottom: SHORT_VIEWPORT_HEIGHT })
+    expect((await verticalBounds(connect)).bottom).toBeGreaterThan(SHORT_VIEWPORT_HEIGHT)
 
-  await address.blur()
-  await changeVisibleArea(page, LAYOUT_HEIGHT, 0)
-  await expect.poll(() => verticalBounds(app)).toEqual({ top: 0, bottom: LAYOUT_HEIGHT })
+    const scrollBefore = await form.evaluate(el => el.scrollTop)
+    await page.mouse.move(201, 300)
+    await page.mouse.wheel(0, LAYOUT_HEIGHT)
+    await expect.poll(() => form.evaluate(el => el.scrollTop)).toBeGreaterThan(scrollBefore)
+    await expectWithin(connect, 0, SHORT_VIEWPORT_HEIGHT)
+    expect(await page.evaluate(() => window.scrollY)).toBe(0)
+
+    await address.blur()
+    await changeVisibleArea(page, LAYOUT_HEIGHT, 0)
+    await expect.poll(() => verticalBounds(app)).toEqual({ top: 0, bottom: LAYOUT_HEIGHT })
+  })
 })
 
 // Mobile web overflow report: when Safari pans to the composer, keep both edges of the conversation in view.
