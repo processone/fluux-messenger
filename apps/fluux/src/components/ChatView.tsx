@@ -24,6 +24,7 @@ import { useConversationEncryptionState, encryptionSendBlock, type ConversationE
 import { HeldKeysBanner } from './HeldKeysBanner'
 import { EncryptionProtocolNotice } from './EncryptionProtocolNotice'
 import { OMEMO_ID } from '@/e2ee/omemoProtocolPreference'
+import { omemoVerificationIdentity } from '@/e2ee/omemoVerificationIdentity'
 import { useContactSecurityRequestStore } from '@/stores/contactSecurityRequestStore'
 import { useConversationFileDropStore } from '@/stores/conversationFileDropStore'
 import type { FileUploadOptions } from '@/hooks/useFileUpload'
@@ -165,28 +166,31 @@ export function ChatView({ onBack, onSwitchToMessages, onSearchInConversation, o
         peerIdentity?: PeerIdentity
       }
   >({ open: false })
-  // The verify dialog is offered only when the protocol accepts a decision for this contact.
-  const canDecideTrust =
-    encryptionState.kind === 'encrypted' && (encryptionState.canVerify === true || encryptionState.canClearVerification === true)
+  const omemoIdentity = omemoVerificationIdentity(encryptionState)
+  // Trust and fingerprint must come from the same device, not the earlier conversation summary.
+  const omemoCanDecide = !!omemoIdentity?.fingerprint && (omemoIdentity.allowedDecisions.includes('verified')
+    || (omemoIdentity.trust === 'verified' && omemoIdentity.allowedDecisions.includes('tofu')))
+  const canDecideTrust = encryptionState.kind === 'encrypted' && (encryptionState.protocolId === OMEMO_ID
+    ? omemoCanDecide
+    : (encryptionState.canVerify === true || encryptionState.canClearVerification === true))
   const handleOpenVerify = useCallback(async () => {
     if (activeConversation?.type !== 'chat' || !activeConversation?.id) return
-    // The dialog shows the key in use; the decision is recorded through the SDK.
     if (encryptionState.kind !== 'encrypted') return
-    const { protocolId, fingerprint, identityId, groups } = encryptionState
-    const peerIdentity = groups?.find((group) => group.protocolId === protocolId)?.identities.find((identity) => identity.id === identityId)
-    const peerFingerprint = protocolId === OMEMO_ID ? peerIdentity?.fingerprint : fingerprint
+    const { protocolId, fingerprint, identityId } = encryptionState
+    const isOmemo = protocolId === OMEMO_ID
+    const peerFingerprint = isOmemo ? omemoIdentity?.fingerprint : fingerprint
     if (!peerFingerprint) return
-    const ownFingerprint = (await client.e2ee?.getOwnFingerprint(protocolId)) ?? null
+    const ownFingerprint = isOmemo ? null : (await client.e2ee?.getOwnFingerprint(protocolId)) ?? null
     setVerifyDialogState({
       open: true,
       peerJid: activeConversation.id,
       peerFingerprint,
       ownFingerprint,
       protocolId,
-      identityId: identityId ?? null,
-      peerIdentity,
+      identityId: (isOmemo ? omemoIdentity?.id : identityId) ?? null,
+      peerIdentity: omemoIdentity,
     })
-  }, [client, activeConversation, encryptionState])
+  }, [client, activeConversation, encryptionState, omemoIdentity])
   const handleEncryptionClick = useCallback(() => void handleOpenVerify(), [handleOpenVerify])
   const decideTrust = useCallback(
     async (decision: 'verified' | 'tofu', successKey: string) => {
@@ -312,7 +316,7 @@ export function ChatView({ onBack, onSwitchToMessages, onSearchInConversation, o
           )}
 
           {/* Verify-peer dialog — opened from the encryption icon in the header */}
-          {verifyDialogState.open && jid && (
+          {verifyDialogState.open && jid && (verifyDialogState.protocolId !== OMEMO_ID || verifyDialogState.peerJid === activeConversation.id) && (
             <VerifyPeerDialog
               protocolId={verifyDialogState.protocolId}
               peerIdentity={verifyDialogState.peerIdentity}
@@ -321,10 +325,15 @@ export function ChatView({ onBack, onSwitchToMessages, onSearchInConversation, o
               peerFingerprint={verifyDialogState.peerFingerprint}
               ownJid={jid}
               ownFingerprint={verifyDialogState.ownFingerprint}
-              alreadyVerified={encryptionState.kind === 'encrypted' && encryptionState.trust === 'verified'}
+              omemoFingerprintSource={client.e2ee}
+              alreadyVerified={verifyDialogState.protocolId === OMEMO_ID
+                ? verifyDialogState.peerIdentity?.trust === 'verified'
+                : encryptionState.kind === 'encrypted' && encryptionState.trust === 'verified'}
               onConfirm={() => void handleVerifyConfirm()}
               onCancel={() => setVerifyDialogState({ open: false })}
-              onRevoke={() => void decideTrust('tofu', 'contacts.encryption.removeVerificationSuccess')}
+              onRevoke={verifyDialogState.protocolId !== OMEMO_ID || verifyDialogState.peerIdentity?.allowedDecisions.includes('tofu')
+                ? () => void decideTrust('tofu', 'contacts.encryption.removeVerificationSuccess')
+                : undefined}
             />
           )}
         </>

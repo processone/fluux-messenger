@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ShieldCheck, ShieldOff, AlertTriangle, Check, ChevronDown, ChevronRight } from 'lucide-react'
-import { deriveSas, splitSas, type PeerIdentity } from '@fluux/sdk'
+import { deriveSas, splitSas, type E2EEManager, type PeerIdentity } from '@fluux/sdk'
 import { OMEMO_ID } from '@/e2ee/omemoProtocolPreference'
 import { ModalOverlay } from './ModalOverlay'
+
+type OmemoFingerprintSource = Pick<E2EEManager, 'getOwnFingerprint'>
 
 interface VerifyPeerDialogProps {
   protocolId: string
@@ -17,11 +19,11 @@ interface VerifyPeerDialogProps {
   /** Bare or full JID of the local account — used to assign our half of
    *  the SAS. The resource is stripped internally so either form works. */
   ownJid: string
-  /** Local public-key fingerprint in hex, if available. Only the short code requires it. */
+  /** The local OpenPGP fingerprint used to derive the short code, if available. */
   ownFingerprint: string | null
-  /** True when this exact fingerprint has already been verified by the
-   *  user. Shows a green confirmation banner and changes the button
-   *  label to "re-verify". */
+  /** The local OMEMO fingerprint is optional and may arrive after the dialog opens. */
+  omemoFingerprintSource?: OmemoFingerprintSource | null
+  /** Shows the existing verification and changes the OpenPGP short-code button to "re-verify". */
   alreadyVerified?: boolean
   /** Called with `peerFingerprint` when the user confirms the match
    *  (via either the SAS input or the manual fingerprint comparison). */
@@ -50,6 +52,7 @@ export function VerifyPeerDialog({
   peerFingerprint,
   ownJid,
   ownFingerprint,
+  omemoFingerprintSource,
   alreadyVerified = false,
   onConfirm,
   onCancel,
@@ -69,6 +72,20 @@ export function VerifyPeerDialog({
   const [sas, setSas] = useState<{ mine: string; theirs: string } | null>(null)
   const [input, setInput] = useState('')
   const [showFingerprints, setShowFingerprints] = useState(false)
+  const [localOmemo, setLocalOmemo] = useState<{ source: OmemoFingerprintSource; jid: string; fingerprint: string | null } | null>(null)
+  const displayedOwnFingerprint = isOmemo
+    ? (localOmemo?.jid === ownJid && localOmemo.source === omemoFingerprintSource ? localOmemo.fingerprint : null)
+    : ownFingerprint
+
+  useEffect(() => {
+    if (!isOmemo || !omemoFingerprintSource) return
+    let cancelled = false
+    // A failed local read leaves the independent peer comparison available.
+    void omemoFingerprintSource.getOwnFingerprint(OMEMO_ID).catch(() => null).then((fingerprint) => {
+      if (!cancelled) setLocalOmemo({ source: omemoFingerprintSource, jid: ownJid, fingerprint })
+    })
+    return () => { cancelled = true }
+  }, [isOmemo, omemoFingerprintSource, ownJid])
 
   // Derive the SAS once both fingerprints are available. Cleared if the
   // dialog re-mounts with a different peer (cancellation guard against
@@ -204,20 +221,20 @@ export function VerifyPeerDialog({
               {t('chat.verifyPeer.peerFingerprintLabel', { name: peerName })}
             </label>
             <div className="rounded-lg border border-fluux-border bg-fluux-bg p-2 mb-3">
-              <code className={`block text-xs font-mono text-fluux-text ${fingerprintWrap} leading-relaxed`}>
+              <code dir={isOmemo ? 'ltr' : undefined} className={`block text-xs font-mono text-fluux-text ${fingerprintWrap} leading-relaxed`}>
                 {formatFingerprint(peerFingerprint)}
               </code>
             </div>
 
-            {(!isOmemo || ownFingerprint) && (
+            {(!isOmemo || displayedOwnFingerprint) && (
               <>
                 <label className="block text-sm font-medium text-fluux-text mb-1">
                   {t('chat.verifyPeer.ownFingerprintLabel')}
                 </label>
                 <div className="rounded-lg border border-fluux-border bg-fluux-bg p-2 mb-3">
-                  {ownFingerprint ? (
-                    <code className={`block text-xs font-mono text-fluux-text ${fingerprintWrap} leading-relaxed`}>
-                      {formatFingerprint(ownFingerprint)}
+                  {displayedOwnFingerprint ? (
+                    <code dir={isOmemo ? 'ltr' : undefined} className={`block text-xs font-mono text-fluux-text ${fingerprintWrap} leading-relaxed`}>
+                      {formatFingerprint(displayedOwnFingerprint)}
                     </code>
                   ) : (
                     <p className="text-xs text-fluux-muted italic">

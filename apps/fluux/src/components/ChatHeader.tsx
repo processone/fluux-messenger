@@ -30,6 +30,7 @@ import { inlineClass, kebabClass } from './header/headerOverflow'
 import { trustVisual } from '@/e2ee/trustVisual'
 import { encryptionLabel } from '@/e2ee/encryptionLabel'
 import { OMEMO_ID } from '@/e2ee/omemoProtocolPreference'
+import { omemoVerificationIdentity } from '@/e2ee/omemoVerificationIdentity'
 
 export interface ChatHeaderProps {
   name: string
@@ -547,7 +548,10 @@ function EncryptionIcon({
   }
 
   // encrypted — shield/lock icon + popover with verify + disable options.
-  const verified = state.kind === 'encrypted' && state.trust === 'verified'
+  const isOmemo = state.kind === 'encrypted' && state.protocolId === OMEMO_ID
+  const peerIdentity = omemoVerificationIdentity(state)
+  const verified = state.kind === 'encrypted' && (peerIdentity?.trust ?? state.trust) === 'verified'
+  const fingerprint = peerIdentity?.fingerprint ?? (state.kind === 'encrypted' ? state.fingerprint : undefined)
   // A contact met recently and not yet verified renders the same neutral gray
   // Shield as any other unverified contact — homogeneous with the Settings
   // → Encryption screen and the Security tab. The flag only picks a gentler
@@ -564,8 +568,8 @@ function EncryptionIcon({
     const tooltip = (
       <div>
         <div>{state.kind === 'encrypted' && encryptionLabel(t, state, { withNewContact: true })}</div>
-        {state.kind === 'encrypted' && state.fingerprint && (
-          <div className="font-mono text-xs mt-0.5 opacity-75">{formatFingerprint(state.fingerprint)}</div>
+        {fingerprint && (
+          <div dir={isOmemo ? 'ltr' : undefined} className="font-mono text-xs mt-0.5 opacity-75">{formatFingerprint(fingerprint)}</div>
         )}
       </div>
     )
@@ -578,7 +582,6 @@ function EncryptionIcon({
     )
   }
 
-  const isOmemo = state.kind === 'encrypted' && state.protocolId === OMEMO_ID
   const verifyLabel = isOmemo
     ? (verified ? 'chat.verifyPeer.omemoMenuViewVerified' : 'chat.verifyPeer.omemoTitle')
     : (verified ? 'chat.verifyPeer.menuViewVerified' : 'chat.verifyPeer.dialogTitle')
@@ -592,8 +595,8 @@ function EncryptionIcon({
         content={state.kind === 'encrypted' ? (
           <div>
             <div>{encryptionLabel(t, state, { withNewContact: true })}</div>
-            {state.fingerprint && (
-              <div className="font-mono text-xs mt-0.5 opacity-75">{formatFingerprint(state.fingerprint)}</div>
+            {fingerprint && (
+              <div dir={isOmemo ? 'ltr' : undefined} className="font-mono text-xs mt-0.5 opacity-75">{formatFingerprint(fingerprint)}</div>
             )}
           </div>
         ) : null}

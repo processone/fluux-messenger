@@ -7,6 +7,7 @@ import { APP_OFFLINE_PRESENCE_COLOR, PRESENCE_COLORS } from '@/constants/ui'
 import { getTranslatedStatusText } from '@/utils/statusText'
 import { useWindowDrag } from '@/hooks'
 import { useConversationEncryptionState } from '@/hooks/useConversationEncryptionState'
+import { OMEMO_ID } from '@/e2ee/omemoProtocolPreference'
 import { useToastStore } from '@/stores/toastStore'
 import { useContactSecurityRequestStore } from '@/stores/contactSecurityRequestStore'
 import { useConversationPlaintextOverrideStore } from '@/stores/conversationPlaintextOverrideStore'
@@ -71,10 +72,9 @@ export function ContactProfileView({
   const addToast = useToastStore((s) => s.addToast)
   const [ownFingerprint, setOwnFingerprint] = useState<string | null>(null)
 
-  /** Read the own fingerprint when Verify opens, so a replaced or recovered key never shows a stale code. */
   const openVerify = async (target: TrustTarget) => {
     setTrustTarget(target)
-    setOwnFingerprint((await client.e2ee?.getOwnFingerprint(target.protocolId)) ?? null)
+    setOwnFingerprint(target.protocolId === OMEMO_ID ? null : (await client.e2ee?.getOwnFingerprint(target.protocolId)) ?? null)
     setShowVerifyDialog(true)
   }
 
@@ -337,6 +337,7 @@ export function ContactProfileView({
           peerFingerprint={trustTarget.identity.fingerprint}
           ownJid={ownJid}
           ownFingerprint={ownFingerprint}
+          omemoFingerprintSource={client.e2ee}
           onConfirm={() => {
             void decideTrust('verified').then(() => setShowVerifyDialog(false))
           }}
