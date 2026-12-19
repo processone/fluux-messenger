@@ -802,6 +802,8 @@
             "omemoDeviceListUnavailable": "Žinutė neišsiųsta. Nepavyko perskaityti OMEMO įrenginių sąrašo.",
             "omemoDeviceListChanged": "Žinutė neišsiųsta. OMEMO sąrašas arba pasitikėjimas pasikeitė. Bandykite dar kartą.",
             "omemoNotReady": "Neišsiųsta. OMEMO apsauga neparuošta. Patikrinkite šifravimo nustatymus ir bandykite dar kartą.",
+            "omemoLegacyTextOnly": "Pranešimas neišsiųstas. Vienas iš gavėjo įrenginių naudojant senesnę OMEMO versiją gali gauti tik tekstą.",
+            "omemoLegacyDeviceIdCollision": "Pranešimas neišsiųstas. Du įrenginiai senesnėje OMEMO versijoje turi tą patį identifikatorių, todėl pristatymas užblokuotas.",
             "sendBlockedGeneric": "Pranešimas neišsiųstas. Šifravimas nepavyko.",
             "sendBlockedKeysDistrusted": "Pranešimas neišsiųstas. Nepasitikite nė vienu šio kontakto raktu. Prieš siųsdami pasitikėkite vienu iš jų.",
             "sendBlockedTrustPending": "Pranešimas neišsiųstas. Šio kontakto raktai laukia jūsų pasitikėjimo sprendimų iš ankstesnės versijos ar kitų jūsų įrenginių. Pabandykite dar kartą po akimirkos.",

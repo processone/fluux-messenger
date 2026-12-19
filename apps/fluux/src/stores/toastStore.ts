@@ -14,6 +14,7 @@ export interface Toast {
   id: string
   type: ToastType
   message: string
+  wrap?: boolean
   createdAt: number
   onClick?: () => void
   roomBanner?: RoomBanner
@@ -21,7 +22,7 @@ export interface Toast {
 
 interface ToastState {
   toasts: Toast[]
-  addToast: (type: ToastType, message: string, duration?: number, onClick?: () => void, roomBanner?: RoomBanner) => string
+  addToast: (type: ToastType, message: string | { text: string; wrap: true }, duration?: number, onClick?: () => void, roomBanner?: RoomBanner) => string
   removeToast: (id: string) => void
 }
 
@@ -36,7 +37,14 @@ export const useToastStore = create<ToastState>((set, get) => ({
 
   addToast: (type, message, duration = DEFAULT_DURATION_MS, onClick, roomBanner) => {
     const id = `toast-${++nextId}`
-    const toast: Toast = { id, type, message, createdAt: Date.now(), ...(onClick ? { onClick } : {}), ...(roomBanner ? { roomBanner } : {}) }
+    const toast: Toast = {
+      id,
+      type,
+      ...(typeof message === 'string' ? { message } : { message: message.text, wrap: message.wrap }),
+      createdAt: Date.now(),
+      ...(onClick ? { onClick } : {}),
+      ...(roomBanner ? { roomBanner } : {}),
+    }
 
     set((state) => {
       // Clear timeout for evicted toast

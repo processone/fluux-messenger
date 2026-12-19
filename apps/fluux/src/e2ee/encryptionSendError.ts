@@ -38,11 +38,21 @@ export function encryptionSendErrorKey(err: unknown): string | null {
         return 'chat.encryption.omemoDeviceListUnavailable'
       case 'omemo-device-list-changed':
         return 'chat.encryption.omemoDeviceListChanged'
+      case 'omemo-legacy-text-only':
+        return 'chat.encryption.omemoLegacyTextOnly'
+      case 'omemo-legacy-device-id-collision':
+        return 'chat.encryption.omemoLegacyDeviceIdCollision'
       default:
         return 'chat.encryption.sendBlockedGeneric'
     }
   }
   return null
+}
+
+export function encryptionSendErrorMessage(key: string, text: string) {
+  return key === 'chat.encryption.omemoLegacyTextOnly' || key === 'chat.encryption.omemoLegacyDeviceIdCollision'
+    ? { text, wrap: true as const }
+    : text
 }
 
 /** True when every key of the contact waits for the user's decision, so Review keys can unblock the send. */

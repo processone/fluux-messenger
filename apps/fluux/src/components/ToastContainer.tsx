@@ -137,7 +137,7 @@ export function ToastContainer() {
             ) : (
               <>
                 <Icon className={`size-5 shrink-0 ${colors.icon}`} />
-                <span className="text-sm text-fluux-text flex-1 line-clamp-3 break-words">{toast.message}</span>
+                <span className={`text-sm text-fluux-text flex-1 break-words ${toast.wrap ? 'min-w-0' : 'line-clamp-3'}`}>{toast.message}</span>
               </>
             )}
             <button

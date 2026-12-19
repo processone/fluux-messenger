@@ -43,7 +43,7 @@ import { auroraSenderColor } from '@/utils/senderColor'
 import type { MessageListHandle } from './conversation/messageListBoundary'
 import { donateIOSConversation } from '@/platform/ios/shareSuggestions'
 import { trackSend } from '@/utils/pendingSends'
-import { encryptionSendErrorKey } from '@/e2ee/encryptionSendError'
+import { encryptionSendErrorKey, encryptionSendErrorMessage } from '@/e2ee/encryptionSendError'
 
 interface ChatViewProps {
   onRegisterDraftResume?: RegisterDraftResume
@@ -761,7 +761,7 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
 
     void sendReaction(conversationId, message, newReactions, conversationType).then(() => iosHaptic('selection')).catch((error: unknown) => {
       const key = encryptionSendErrorKey(error)
-      if (key) useToastStore.getState().addToast('error', t(key))
+      if (key) useToastStore.getState().addToast('error', encryptionSendErrorMessage(key, t(key)))
       else console.error(error)
     })
   }
@@ -857,7 +857,7 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
         onRetry={message.deliveryError ? () => {
           retryMessage(conversationId, message.id).catch((err: unknown) => {
             const key = encryptionSendErrorKey(err)
-            if (key) useToastStore.getState().addToast('error', t(key))
+            if (key) useToastStore.getState().addToast('error', encryptionSendErrorMessage(key, t(key)))
             else console.error('Failed to resend message:', err)
           })
         } : undefined}

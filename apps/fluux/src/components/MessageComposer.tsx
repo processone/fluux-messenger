@@ -17,7 +17,7 @@ const EmojiPicker = lazy(emojiPickerImport)
 import type { FileAttachment } from '@fluux/sdk'
 import { useConnectionStore } from '@fluux/sdk/react'
 import { mergeFailedDraft } from '@/utils/mergeFailedDraft'
-import { encryptionSendErrorKey } from '@/e2ee/encryptionSendError'
+import { encryptionSendErrorKey, encryptionSendErrorMessage } from '@/e2ee/encryptionSendError'
 import type { ConversationEncryptionState } from '@/hooks/useConversationEncryptionState'
 import { trustVisual } from '@/e2ee/trustVisual'
 import { encryptionLabel } from '@/e2ee/encryptionLabel'
@@ -776,7 +776,8 @@ export function MessageComposer({
     }, (err) => {
       if (!editingMessage) restore()
       const toastKey = encryptionSendErrorKey(err)
-      addToast('error', t(toastKey ?? failureKey))
+      const key = toastKey ?? failureKey
+      addToast('error', encryptionSendErrorMessage(key, t(key)))
       if (!toastKey) console.error('Failed to send message:', err)
     }, () => {
       submitting.current = false

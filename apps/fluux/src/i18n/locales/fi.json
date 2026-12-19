@@ -798,6 +798,8 @@
             "omemoDeviceListUnavailable": "Viestiä ei lähetetty. OMEMO-laiteluetteloa ei voitu lukea.",
             "omemoDeviceListChanged": "Viestiä ei lähetetty. OMEMO-luettelo tai luottamus muuttui. Yritä uudelleen.",
             "omemoNotReady": "Ei lähetetty. OMEMO-suojaus ei ole valmis. Tarkista salausasetukset ja yritä uudelleen.",
+            "omemoLegacyTextOnly": "Viestiä ei lähetetty. Yksi vastaanottajan laitteista voi vastaanottaa vain tekstiä vanhalla OMEMO-versiolla.",
+            "omemoLegacyDeviceIdCollision": "Viestiä ei lähetetty. Kahdella laitteella on vanhassa OMEMO-versiossa sama tunniste, joten toimitus estettiin.",
             "sendBlockedGeneric": "Viestiä ei lähetetty. Salaus epäonnistui.",
             "sendBlockedKeysDistrusted": "Viestiä ei lähetetty. Et luota yhteenkään tämän yhteyshenkilön avaimeen. Luota johonkin niistä ennen lähettämistä.",
             "sendBlockedTrustPending": "Viestiä ei lähetetty. Tämän yhteyshenkilön avaimet odottavat luottamuspäätöksiäsi aiemmasta versiosta tai muilta laitteiltasi. Yritä hetken kuluttua uudelleen.",

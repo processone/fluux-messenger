@@ -802,6 +802,8 @@
             "omemoDeviceListUnavailable": "El missatge no s’ha enviat. No s’ha pogut llegir la llista de dispositius OMEMO.",
             "omemoDeviceListChanged": "El missatge no s’ha enviat. La llista OMEMO o la confiança han canviat. Torna-ho a provar.",
             "omemoNotReady": "No s’ha enviat. La protecció OMEMO no està a punt. Comproveu la configuració del xifratge i torneu-ho a provar.",
+            "omemoLegacyTextOnly": "No s’ha enviat el missatge. Un dels dispositius del destinatari només pot rebre text amb l’OMEMO antic.",
+            "omemoLegacyDeviceIdCollision": "No s’ha enviat el missatge. Dos dispositius comparteixen un identificador de l’OMEMO antic i s’ha blocat el lliurament.",
             "sendBlockedGeneric": "Missatge no enviat. El xifratge ha fallat.",
             "sendBlockedKeysDistrusted": "Missatge no enviat. No confieu en cap clau d'aquest contacte. Confieu en una d'elles abans d'enviar.",
             "sendBlockedTrustPending": "Missatge no enviat. Les claus d'aquest contacte esperen les vostres decisions de confiança d'una versió anterior o dels vostres altres dispositius. Torneu-ho a provar d'aquí a un moment.",
