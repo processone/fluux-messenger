@@ -49,6 +49,12 @@ export function encryptionSendErrorKey(err: unknown): string | null {
   return null
 }
 
+export function encryptionSendErrorMessage(key: string, text: string) {
+  return key === 'chat.encryption.omemoLegacyTextOnly' || key === 'chat.encryption.omemoLegacyDeviceIdCollision'
+    ? { text, wrap: true as const }
+    : text
+}
+
 /** True when every key of the contact waits for the user's decision, so Review keys can unblock the send. */
 export function isKeysAwaitingDecision(err: unknown): boolean {
   return isE2EEPluginError(err) && err.code === 'peer-keys-awaiting-decision'

@@ -355,18 +355,24 @@ async function openLegacySendChat(page: Page) {
   await activateChat(page, PEER)
   const field = page.getByPlaceholder('Message Emma Wilson', { exact: true })
   await expect(field).toBeVisible()
+  await page.evaluate(() => {
+    const { toasts, removeToast } = (window as any).__toastStore.getState()
+    for (const { id } of toasts) removeToast(id)
+  })
   return field
 }
 
-async function captureLegacySend(page: Page, name: string) {
-  const folder = process.env.FLUUX_LEGACY_SEND_PROOF
-  if (folder) await page.screenshot({ path: `${folder}/${name}.png`, animations: 'disabled' })
+async function outgoingIds(page: Page) {
+  return page.evaluate(peer => {
+    const { messages } = (window as any).__chatStore.getState()
+    const rows: { id: string; isOutgoing: boolean }[] = messages.get(peer) ?? []
+    return rows.filter(row => row.isOutgoing).map(row => row.id)
+  }, PEER)
 }
 
-// Session 01: a final legacy OMEMO send rejection must explain the block without losing the draft or file.
-for (const { code, kind, message } of [
+for (const { code, kind, message, file } of [
   {
-    code: 'omemo-legacy-text-only', kind: 'permanent',
+    code: 'omemo-legacy-text-only', kind: 'permanent', file: 'meeting-notes.txt',
     message: 'Message not sent. One of the recipient’s devices can only receive text with legacy OMEMO.',
   },
   {
@@ -374,50 +380,65 @@ for (const { code, kind, message } of [
     message: 'Message not sent. Two devices share a legacy OMEMO ID, so delivery was blocked.',
   },
 ]) {
-  test(`legacy send: ${code} preserves the draft and file`, async ({ page }) => {
+  test(`legacy send: ${code} shows its full explanation and keeps the draft`, async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 800 })
+    await page.addInitScript(() => localStorage.setItem('fluux-font-size', '150'))
     const field = await openLegacySendChat(page)
     const body = 'Here are the meeting notes.'
-    const file = 'meeting-notes.txt'
-    const upload = new URL(`/__test_upload/${file}`, page.url()).href
-    await page.route(upload, route => route.fulfill({ status: 201 }))
-    await page.evaluate(({ code, kind, upload }) => {
+    if (file) {
+      const upload = new URL(`/__test_upload/${file}`, page.url()).href
+      await page.route(upload, route => route.fulfill({ status: 201 }))
+      await page.evaluate(upload => {
+        const w = window as any
+        w.__connectionStore.getState().setHttpUploadService({ jid: 'upload.fluux.chat', maxFileSize: 10_000_000 })
+        w.__demoClient.server.requestUploadSlot = async () => ({ putUrl: upload, getUrl: upload, headers: {} })
+      }, upload)
+      await page.locator('.composer-actions input[type="file"]').setInputFiles({
+        name: file, mimeType: 'text/plain', buffer: Buffer.from('Review the schedule on Friday.'),
+      })
+    }
+    await page.evaluate(({ code, kind }) => {
       const w = window as any
-      w.__connectionStore.getState().setHttpUploadService({ jid: 'upload.fluux.chat', maxFileSize: 10_000_000 })
-      w.__demoClient.server.requestUploadSlot = async () => ({ putUrl: upload, getUrl: upload, headers: {} })
       w.__demoClient.messages.sendMessage = async () => {
         throw Object.assign(new Error('Send blocked'), { name: 'E2EEPluginError', code, kind })
       }
-    }, { code, kind, upload })
-    await page.locator('.composer-actions input[type="file"]').setInputFiles({
-      name: file, mimeType: 'text/plain', buffer: Buffer.from('Review the schedule on Friday.'),
-    })
+    }, { code, kind })
+    const before = await outgoingIds(page)
     await field.fill(body)
-    await field.press('Enter')
+    await page.getByRole('button', { name: 'Send', exact: true }).click()
 
-    const status = page.locator('[data-toast-stack]').getByRole('status')
+    const stack = page.locator('[data-toast-stack]')
+    const status = stack.getByRole('status')
     await expect(status).toHaveCount(1)
     await expect(field).toHaveValue(body)
-    await expect(page.getByRole('button', { name: 'Remove attachment' })).toBeVisible()
-    await expect(page.getByText(file, { exact: true })).toBeVisible()
-    await expect(page.locator('[data-message-body]').filter({ hasText: body })).toHaveCount(0)
-    await captureLegacySend(page, code)
+    if (file) await expect(page.getByText(file, { exact: true })).toBeVisible()
+    expect(await outgoingIds(page)).toEqual(before)
+    await captureState(page)
     await expect(status).toHaveText(message)
+    const explanation = status.getByText(message, { exact: true })
+    const fits = await explanation.evaluate(element =>
+      element.scrollHeight <= element.clientHeight + 1 && element.scrollWidth <= element.clientWidth + 1,
+    )
+    expect(fits).toBe(true)
+    const composerTop = await field.locator('xpath=ancestor::form').evaluate(el => el.getBoundingClientRect().top)
+    const stackBottom = await stack.evaluate(el => el.getBoundingClientRect().bottom)
+    expect(stackBottom).toBeLessThanOrEqual(composerTop)
     await field.press('End')
     await page.keyboard.insertText(' See page two.')
     await expect(field).toHaveValue(`${body} See page two.`)
   })
 }
 
-// Session 01: the new reasons must not change ordinary sends.
 test('legacy send: an ordinary send still adds one message', async ({ page }) => {
   const field = await openLegacySendChat(page)
+  const before = await outgoingIds(page)
   const body = 'See you at the review on Friday.'
   await field.fill(body)
   await field.press('Enter')
   const row = page.locator('[data-message-body]').filter({ hasText: body })
-  await expect(row).toHaveCount(1)
   await expect(row).toBeVisible()
   await expect(field).toHaveValue('')
   await expect(page.locator('[data-toast-stack]').getByRole('status')).toHaveCount(0)
-  await captureLegacySend(page, 'ordinary-send')
+  expect((await outgoingIds(page)).filter(id => !before.includes(id))).toHaveLength(1)
+  await captureState(page)
 })

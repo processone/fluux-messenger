@@ -46,7 +46,6 @@ describe('encryptionSendErrorKey', () => {
     expect(encryptionSendErrorKey(new E2EEPluginError('transient', code, 'Send blocked'))).toBe(`chat.encryption.${key}`)
   })
 
-  // Session 01: legacy send failures have separate explanations rather than the generic fallback.
   it.each([
     ['permanent', 'omemo-legacy-text-only', 'chat.encryption.omemoLegacyTextOnly'],
     ['transient', 'omemo-legacy-device-id-collision', 'chat.encryption.omemoLegacyDeviceIdCollision'],
