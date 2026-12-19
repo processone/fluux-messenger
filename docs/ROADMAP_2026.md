@@ -25,9 +25,9 @@ lists but do not register an OMEMO plugin.
 
 The [library](../packages/omemo/README.md) implements both OMEMO 2 and legacy
 OMEMO (`eu.siacs.conversations.axolotl`) in TypeScript with permissively licensed
-crypto primitives. Room encryption and broader client interoperability checks
-remain future work. See the [OMEMO device trust
-policy](ENCRYPTION.md#omemo-device-trust).
+crypto primitives. Room encryption remains future work. The
+[interoperability notes](OMEMO_INTEROP.md) distinguish client test results from
+protocol support. See the [OMEMO device trust policy](ENCRYPTION.md#omemo-device-trust).
 
 Crossed session starts: when both devices use this library and start at the same moment, the
 exchange whose initiator identity key sorts higher wins. A legacy peer can instead adopt the
