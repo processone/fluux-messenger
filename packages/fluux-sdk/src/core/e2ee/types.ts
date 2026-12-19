@@ -661,9 +661,19 @@ export interface OutboundEncryptionOptions {
 export interface E2EEPlugin {
   readonly descriptor: E2EEProtocolDescriptor
 
-  /** Called once after registration with the host-provided context. */
+  /**
+   * Called once per accepted registration attempt with an account-scoped
+   * context. The manager reserves the ID before init starts and exposes the
+   * plugin only after init succeeds and if the attempt was not cancelled.
+   */
   init(ctx: PluginContext): Promise<void>
-  /** Called when the plugin is being torn down. Must free resources. */
+  /**
+   * Releases resources from this attempt, including any acquired before a
+   * rejected init. The manager calls shutdown exactly once, after init has
+   * settled, even when unregister or manager shutdown cancels initialization.
+   * Hooks must settle without waiting for their own registration or removal.
+   * Once teardown settles, an open manager accepts another attempt for the ID.
+   */
   shutdown(): Promise<void>
 
   /**

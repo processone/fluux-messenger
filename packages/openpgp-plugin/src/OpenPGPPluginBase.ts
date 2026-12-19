@@ -482,6 +482,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
 
   private _trustRecordsReportUnsub: (() => void) | null = null
   private _trustRecordsSyncUnsub: (() => void) | null = null
+  private readonly verificationSubscriptions: ReturnType<PluginContext['xmpp']['subscribePEP']>[] = []
   private _trustStateSealTimeout: ReturnType<typeof setTimeout> | null = null
   private _syncingFromRemoteCount = 0
   private _publishVerificationTimeout: ReturnType<typeof setTimeout> | null = null
@@ -913,14 +914,11 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     this._trustRecordsSyncUnsub = this.trustRecords.subscribe((change) => this.onTrustRecordsChanged(change))
     // The first sync runs once the trust-state check accepts the stored state
     // (see `verifyTrustStateOnInit`).
-    ctx.xmpp.subscribePEP(ctx.account.jid, VERIFICATION_SETS_NODE, () => {
-      void this.syncVerificationsFromServer()
-    })
+    const sync = () => { void this.syncVerificationsFromServer() }
+    this.verificationSubscriptions.push(ctx.xmpp.subscribePEP(ctx.account.jid, VERIFICATION_SETS_NODE, sync))
     // An older client of this account may still publish the older node; while
     // the set node is absent, its update starts the migration to the set node.
-    ctx.xmpp.subscribePEP(ctx.account.jid, LEGACY_VERIFICATIONS_NODE, () => {
-      void this.syncVerificationsFromServer()
-    })
+    this.verificationSubscriptions.push(ctx.xmpp.subscribePEP(ctx.account.jid, LEGACY_VERIFICATIONS_NODE, sync))
     void this.verifyTrustStateOnInit()
   }
 
@@ -1380,18 +1378,25 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     }
     this._trustRecordsSyncUnsub?.()
     this._trustRecordsSyncUnsub = null
+    const errors: unknown[] = []
+    for (const subscription of this.verificationSubscriptions.splice(0)) {
+      try {
+        subscription.unsubscribe()
+      } catch (error) {
+        errors.push(error)
+      }
+    }
     if (this._trustStateSealTimeout !== null) {
       clearTimeout(this._trustStateSealTimeout)
       this._trustStateSealTimeout = null
       // A change still waiting for its seal is sealed before the account
       // leaves: the next start would otherwise report it as made behind the
       // plugin's back.
-      if (this.trustStateAccepted()) await this.sealTrustStateNow()
+      if (this.trustStateAccepted()) await this.sealTrustStateNow().catch(error => { errors.push(error) })
     }
     // The keys held while the migration waits are kept before the account leaves.
-    if (this._deferredMigration) await this._deferredHoldsWrite
-    // Forget this account's trust view; the report listener still tells the
-    // manager and the app which contacts changed, then goes.
+    if (this._deferredMigration) await this._deferredHoldsWrite.catch(error => { errors.push(error) })
+    // Forget this account's trust view independently of retirement notifications.
     this.trustRecords.detach()
     this.trustRecords.onPersistError = null
     this._trustRecordsReportUnsub?.()
@@ -1414,6 +1419,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     this.clearKeysetSessionState()
     this.pendingVerifications.clear()
     this.ctx = null
+    if (errors.length) throw new AggregateError(errors, 'OpenPGP shutdown failed')
   }
 
   /**
