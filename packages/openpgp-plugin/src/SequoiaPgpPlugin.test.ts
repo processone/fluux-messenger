@@ -7371,7 +7371,10 @@ describe('SequoiaPgpPlugin', () => {
       const { bobPlugin, built, ownFp } = await makeBob()
       const A = validPeerKey('AAAA000000000000000000000000000000000001')
       const B = validPeerKey('BBBB000000000000000000000000000000000002')
-      const internals = bobPlugin as unknown as PeerKeysInternals
+      const internals = bobPlugin as unknown as PeerKeysInternals & {
+        refetchAndCachePeerKey(peer: string): Promise<unknown>
+      }
+      const refresh = vi.spyOn(internals, 'refetchAndCachePeerKey')
 
       // The message from B arrives before we hold ANY key → deferred untrusted.
       const stanza = craftSigncryptStanza({
@@ -7388,9 +7391,10 @@ describe('SequoiaPgpPlugin', () => {
       const stashed = (internals.pendingVerifications.get(PEER) ?? [])[0] as { receivedAt: string }
       expect(stashed).toBeDefined()
 
-      // B is later fetched, then RETIRED: its `inactiveAt` lands AFTER the
-      // message's receivedAt, so B is still eligible to verify THIS message but
-      // not fresh live traffic. Seed that state directly for determinism.
+      // Let the missing-key refresh finish before seeding the later cache state;
+      // otherwise the pending empty result can overwrite the test’s certificates.
+      await refresh.mock.results[0].value
+      refresh.mockRestore()
       const inactiveAt = new Date(new Date(stashed.receivedAt).getTime() + 60_000).toISOString()
       internals.peerKeys.set(PEER, [
         { fingerprint: A.fingerprint, publicArmored: A.publicArmored, keychainBacked: false, active: true },
