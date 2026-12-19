@@ -226,6 +226,8 @@ When both methods are available, Fluux prefers OMEMO unless you verified the con
 
 ## OMEMO device trust
 
+Fluux shows an OMEMO 2 name only when the device’s published bundle verifies the name’s signature. A signed name does not make the key trusted; compare the fingerprint when you verify a key.
+
 Enabling OMEMO publishes this desktop's ID and a bundle for each version, using the same identity. **Turn off OMEMO**
 withdraws only this desktop's ID and bundles from both versions, keeping its local keys and trust.
 **Remove** on another own device edits the account's list and refuses the

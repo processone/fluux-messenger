@@ -315,24 +315,27 @@ describe.runIf(WS)('OMEMO own device lists on a real server', () => {
     // by a pass-through that moves it up: valid XML, the prefix bound above the payload, as another server may send.
     const seeder = await rawClient('dave', 'seed')
     await wipe(seeder)
-    await seed(seeder, NS_DEVICES, `<item id='current'><o:devices xmlns:o='urn:xmpp:omemo:2'><o:device id='1' label='A'/><o:device id='2' label='B'/><o:device id='3'/></o:devices></item>`)
+    await seedAccount(seeder)
     const wire = await startWire({ hoistPrefix: true })
     const dave = await sdkClient('dave', wire)
     const pep = pepAccessFor(dave)
     const read = await readOwnDeviceLists(pep, 'dave@localhost')
     log.inheritedHoisted = { count: wire.hoisted, serverFrame: wire.sample }
     expect(wire.hoisted).toBeGreaterThan(0)
-    expect(read.omemo2).toEqual({ ok: true, devices: [{ id: 1, label: 'A' }, { id: 2, label: 'B' }, { id: 3 }] })
-    expect(await removeOwnDevices(pep, 'dave@localhost', 'omemo2', [1])).toEqual({ removed: [1], missing: [] })
+    const [removedId, ...keptIds] = sorted(omemo2Ids)
+    expect(read.omemo2.ok && sorted(read.omemo2.devices.map((d) => d.id))).toEqual(sorted(omemo2Ids))
+    expect(await removeOwnDevices(pep, 'dave@localhost', 'omemo2', [removedId])).toEqual({ removed: [removedId], missing: [] })
     expect(wire.publishes).toEqual([NS_DEVICES])
     const after = await stored(seeder, NS_DEVICES)
     log.inheritedAfter = { raw: after, full: lastResponse[NS_DEVICES] }
     // Read straight from the server: the remaining entries are OMEMO 2 devices, their prefix bound by the republished payload.
     const root = parse(after[0]).children.find((c) => typeof c !== 'string') as { getNS(): string; getChildren(n: string): { getNS(): string; attrs: Record<string, string> }[]; name: string }
-    expect(root.name).toBe('o:devices')
+    const expectedRoot = parse(fixture.omemo2.devices).name
+    expect(root.name).toBe(expectedRoot)
     expect(root.getNS()).toBe('urn:xmpp:omemo:2')
-    const kept = (root as unknown as { children: unknown[] }).children.filter((c): c is { name: string; getNS(): string; attrs: Record<string, string> } => typeof c !== 'string' && (c as { name: string }).name === 'o:device')
-    expect(kept.map((d) => d.attrs.id)).toEqual(['2', '3'])
+    const deviceTag = expectedRoot.replace(/devices$/, 'device')
+    const kept = (root as unknown as { children: unknown[] }).children.filter((c): c is { name: string; getNS(): string; attrs: Record<string, string> } => typeof c !== 'string' && (c as { name: string }).name === deviceTag)
+    expect(sorted(kept.map((d) => Number(d.attrs.id)))).toEqual(keptIds)
     expect(kept.every((d) => d.getNS() === 'urn:xmpp:omemo:2')).toBe(true)
     await dave.disconnect()
     await seeder.stop()

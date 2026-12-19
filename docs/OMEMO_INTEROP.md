@@ -10,7 +10,7 @@ These entries refer to Fluux desktop against disposable ejabberd. A protocol nam
 
 | Peer | Version | Observed protocol | Result and coverage |
 | --- | --- | --- | --- |
-| python-omemo (OMEMO 2) | — | — | Live check pending. |
+| python-omemo (OMEMO 2) | 2.1.0 | `urn:xmpp:omemo:2` | Fluux on macOS and the modern-only Python peer exchanged text in both directions on ejabberd 26.09. Lifecycle coverage is incomplete. |
 | python-omemo (legacy) | — | — | Live check pending. |
 | Gajim | — | — | Live check pending. |
 | Dino | — | — | Live check pending. |

@@ -52,6 +52,23 @@ describe('own OMEMO device lists, from reference-client lists and bundles', () =
     for (const d of lists.legacy.devices) expect(d.fingerprint).toBe(fixture.legacy.fingerprints[d.id])
   })
 
+  it.each(['missing', 'tampered'] as const)('omits an OMEMO 2 name with a %s signature, as XEP-0384 §5.3.1 requires', async (variant) => {
+    const { pep, net } = setup()
+    const list = data(fixture.omemo2.devices)
+    const laptop = devicesOf(list).find((device) => device.attrs.label === 'Laptop')!
+    const id = Number(laptop.attrs.id)
+    if (variant === 'missing') delete laptop.attrs.labelsig
+    else {
+      const signature = Buffer.from(laptop.attrs.labelsig, 'base64')
+      signature[0] ^= 1
+      laptop.attrs.labelsig = signature.toString('base64')
+    }
+    seedPeer(net, ME, NS_DEVICES, list)
+    const result = (await readOwnDeviceLists(pep, ME)).omemo2
+    if (!result.ok) throw new Error('device list should remain readable')
+    expect(result.devices.find((device) => device.id === id)).toEqual({ id, fingerprint: fixture.omemo2.fingerprints[id] })
+  })
+
   it('reads only the device lists, with no bundle requests, when fingerprints are not wanted', async () => {
     const { pep } = setup()
     const nodes: string[] = []
@@ -72,7 +89,7 @@ describe('own OMEMO device lists, from reference-client lists and bundles', () =
     const lists = await readOwnDeviceLists(pep, ME)
     if (!lists.omemo2.ok || !lists.legacy.ok) throw new Error('lists should read')
     expect(lists.omemo2.devices).toHaveLength(3)
-    expect(lists.omemo2.devices.find((d) => d.id === missingOmemo2)!.fingerprint).toBeUndefined()
+    expect(lists.omemo2.devices.find((d) => d.id === missingOmemo2)).toEqual({ id: missingOmemo2 })
     expect(lists.omemo2.devices.filter((d) => d.fingerprint)).toHaveLength(2)
     expect(lists.legacy.devices.map((d) => d.fingerprint)).toEqual([undefined, undefined])
   })
@@ -196,7 +213,8 @@ describe('own OMEMO device lists, from reference-client lists and bundles', () =
     await readOwnDeviceLists(pep, ME)
     seedPeer(net, ME, NS_DEVICES, data("<devices xmlns='urn:xmpp:omemo:2'><device id='111'/><device id='777' label='New'/></devices>"))
     await removeOwnDevices(pep, ME, 'omemo2', [111])
-    expect((await readOwnDeviceLists(pep, ME)).omemo2).toEqual({ ok: true, devices: [{ id: 777, label: 'New' }] })
+    const read = (await readOwnDeviceLists(pep, ME)).omemo2
+    expect(read.ok && read.devices.map((device) => device.id)).toEqual([777])
   })
 })
 
