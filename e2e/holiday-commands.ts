@@ -186,16 +186,17 @@ for (const preference of ['full', 'reduced'] as const) {
 test('birthday shower does not replay when System motion changes', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.addInitScript(() => localStorage.setItem('fluux-motion', 'system'))
+  await page.clock.install()
   const field = await openComposer(page, 'room')
   const root = page.locator('html')
   await expect(root).toHaveAttribute('data-motion', 'full')
   await field.pressSequentially('/birthday')
 
-  // Pause the JavaScript dismissal timer before sending. CSS animations still
-  // run on the browser timeline regardless of the paused page clock.
-  const now = Date.now()
-  await page.clock.install({ time: now })
-  await page.clock.pauseAt(now + 5_000)
+  // Fix Date so protocol latency cannot move the page clock past the pause
+  // target. Pausing JavaScript timers leaves the CSS timeline running.
+  const now = await page.evaluate(() => Date.now())
+  await page.clock.setFixedTime(now)
+  await page.clock.pauseAt(now)
   const cake = page.getByLabel('Birthday cake', { exact: true })
   const shower = page.locator('[data-birthday-shower]')
   try {
@@ -203,9 +204,10 @@ test('birthday shower does not replay when System motion changes', async ({ page
       await field.press('Enter')
       await expect(cake).toBeVisible()
       await expect(shower).toBeVisible()
-      const animations = await shower.evaluateHandle(layer => layer.getAnimations({ subtree: true }))
+      const animations = await shower.evaluateHandle(layer => layer.getAnimations({ subtree: true })
+        .map(animation => ({ animation, finished: animation.finished })))
       await expect.poll(() => animations.evaluate(list =>
-        list.length > 0 && list.every(animation => animation.playState === 'finished')
+        list.length > 0 && list.every(({ animation }) => animation.playState === 'finished')
       )).toBe(true)
       return animations
     })
@@ -222,15 +224,18 @@ test('birthday shower does not replay when System motion changes', async ({ page
       await expect(root).toHaveAttribute('data-motion', 'full')
       await expect(cake).toBeVisible()
       await expect(shower).toBeVisible()
-      // A replacement animation would be a replay even if it already finished.
+      // Leaving the finished state replaces the promise even if the same
+      // animation finishes again before this check.
       const stayedFinished = await shower.evaluate((layer, original) => {
         const current = layer.getAnimations({ subtree: true })
-        return current.length === original.length
-          && original.every(animation => current.includes(animation) && animation.playState === 'finished')
+        return current.length === original.length && original.every(({ animation, finished }) =>
+          current.includes(animation) && animation.playState === 'finished' && animation.finished === finished
+        )
       }, originalAnimations)
-      expect(stayedFinished, 'the original shower animations are still finished').toBe(true)
+      expect(stayedFinished, 'the original shower animations stayed finished').toBe(true)
     })
   } finally {
+    await page.clock.setSystemTime(now)
     await page.clock.resume()
   }
 })
