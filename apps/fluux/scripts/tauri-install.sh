@@ -21,8 +21,8 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="Fluux Messenger Dev"
 DEST="/Applications/${APP_NAME}.app"
 
-# Forward all arguments to tauri-build.sh
-"$SCRIPT_DIR/tauri-build.sh" "$@"
+# The installer only copies the app, so default to no disk image.
+"$SCRIPT_DIR/tauri-build.sh" --config '{"bundle":{"targets":["app"]}}' "$@"
 
 # Resolve bundle location based on requested target
 BUNDLE_DIR=""
