@@ -134,6 +134,7 @@ export class E2EEManager {
   // Advanced on every new session: a probe started before it must not
   // refill the capability cache the new session just emptied.
   private capabilitySession = 0
+  private readonly pendingAttachmentChecks = new Set<{ peer: BareJID; invalidated: boolean }>()
   private storage: StorageBackend
   /**
    * Per-plugin backend overrides. A plugin id present here receives its own
@@ -606,7 +607,9 @@ export class E2EEManager {
     const pin = this.getPinnedStrategy(target)
     const policy = this.strategyPinPolicy
     const session = this.capabilitySession
-    const current = () => !this.shutdownPromise && session === this.capabilitySession &&
+    const pending = { peer: target.peer, invalidated: false }
+    if (!pin || !this.plugins.has(pin)) this.pendingAttachmentChecks.add(pending)
+    const current = () => !this.shutdownPromise && !pending.invalidated && session === this.capabilitySession &&
       !this.isForcedPlaintext(target) && pin === this.getPinnedStrategy(target) && policy === this.strategyPinPolicy
     try {
       const discovery: AttachmentDiscovery = { incomplete: false, snapshots: new Map(), verification: new Map() }
@@ -630,6 +633,8 @@ export class E2EEManager {
     } catch (error) {
       return current() && isE2EEPluginError(error)
         ? { status: 'unresolved', code: error.code } : { status: 'unresolved' }
+    } finally {
+      this.pendingAttachmentChecks.delete(pending)
     }
   }
 
@@ -737,6 +742,9 @@ export class E2EEManager {
   invalidateCapability(peer: BareJID, protocolId?: string): void {
     if (protocolId) this.capabilityCache.invalidate(protocolId, peer)
     else this.capabilityCache.invalidatePeer(peer)
+    for (const pending of this.pendingAttachmentChecks) {
+      if (pending.peer === peer) pending.invalidated = true
+    }
   }
 
   /**

@@ -105,6 +105,27 @@ it('checks verified OpenPGP rather than a legacy OMEMO route unless explicitly o
 const openPgpId = 'openpgp'
 const publicKeys = 'urn:xmpp:openpgp:0:public-keys'
 
+it('discards an automatic no-route snapshot when a key arrives during OMEMO discovery', async () => {
+  const target = { kind: 'direct', peer: 'robin@notification.example.org' } as const
+  const sender = await account('camille@notification.example.org')
+  const peer = await account(target.peer, sender.net)
+  setSessionPassphrase('disposable test session passphrase')
+  try {
+    const probe = sender.omemo.probePeer.bind(sender.omemo)
+    vi.spyOn(sender.omemo, 'probePeer').mockImplementationOnce(async (jid) => {
+      await peer.pgp.ensureIdentity()
+      sender.manager.notifyPeerKeysChanged(target.peer, openPgpId)
+      return probe(jid)
+    })
+    const eligibility = await sender.manager.checkAttachmentEligibility(target)
+    expect(await sender.manager.selectStrategy(target)).toBe(sender.pgp)
+    expect(eligibility).toEqual({ status: 'unresolved' })
+  } finally {
+    await Promise.all([sender.manager.shutdown(), peer.manager.shutdown()])
+    clearSessionPassphrase()
+  }
+})
+
 it.each(['automatic', 'pinned'])('does not save or publish a newly discovered OpenPGP hold during %s selection', async (selection) => {
   const target = { kind: 'direct', peer: `robin@${selection}.example.org` } as const
   setSessionPassphrase('disposable test session passphrase')
