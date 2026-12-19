@@ -17,6 +17,7 @@ import { dismissAllTooltips } from '../utils/tooltipBus'
 export type ModalName =
   | 'commandPalette'
   | 'shortcutHelp'
+  | 'changelog'
   | 'presenceMenu'
   | 'quickChat'
   | 'addContact'
@@ -30,6 +31,7 @@ export type ModalName =
 export const MODAL_ESCAPE_PRIORITY: ModalName[] = [
   'commandPalette',
   'shortcutHelp',
+  'changelog',
   'presenceMenu',
   'quickChat',
   'newMessage',
@@ -40,6 +42,7 @@ export const MODAL_ESCAPE_PRIORITY: ModalName[] = [
 interface ModalStoreState {
   commandPalette: boolean
   shortcutHelp: boolean
+  changelog: boolean
   presenceMenu: boolean
   quickChat: boolean
   newMessage: boolean
@@ -64,6 +67,7 @@ interface ModalStoreState {
 const ALL_CLOSED = {
   commandPalette: false,
   shortcutHelp: false,
+  changelog: false,
   presenceMenu: false,
   quickChat: false,
   newMessage: false,

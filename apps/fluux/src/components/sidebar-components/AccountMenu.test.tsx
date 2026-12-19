@@ -85,7 +85,6 @@ vi.mock('@/hooks', () => ({
   }),
 }))
 
-vi.mock('../ChangelogModal', () => ({ ChangelogModal: () => <div>changelog-modal</div> }))
 vi.mock('../Avatar', () => ({ Avatar: () => null }))
 vi.mock('../Tooltip', () => ({
   Tooltip: ({ children, content }: { children: React.ReactNode; content: string }) => <div data-tooltip={content}>{children}</div>,
@@ -140,7 +139,7 @@ beforeEach(() => {
   setPresence.mockClear()
   cancelReconnect.mockClear()
   useAdvancedModeStore.setState({ advancedMode: false })
-  useModalStore.getState().close('presenceMenu')
+  useModalStore.getState().closeAll()
 })
 
 describe('AccountMenu row and menu', () => {
@@ -407,13 +406,14 @@ describe('AccountMenu row and menu', () => {
     expect(link.querySelector('svg.lucide-external-link')).not.toBeNull()
   })
 
-  it('loads the What\'s New window when it is chosen from the menu', async () => {
+  it('hands What\'s New to the dialog host and leaves the account row as opener', () => {
     render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
-    expect(screen.queryByText('changelog-modal')).not.toBeInTheDocument()
     fireEvent.click(row())
     openHelp()
     fireEvent.click(within(helpFlyout()).getByRole('menuitem', { name: 'menu.whatsNew' }))
-    expect(await screen.findByText('changelog-modal')).toBeInTheDocument()
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    expect(row()).toHaveFocus()
+    expect(useModalStore.getState().changelog).toBe(true)
   })
 
   it('opens when the Alt+Y shortcut opens the presence menu', () => {

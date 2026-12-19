@@ -31,6 +31,9 @@ async function shot(page: Page, name: string) {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` })
 }
 
+// Safari on macOS uses Option-Tab to include links and buttons with its default keyboard settings.
+const settingsTab = (browserName: string) => browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab'
+
 const row = (page: Page) => page.getByTestId('account-row')
 const rowHeight = (page: Page) => row(page).evaluate(el => el.getBoundingClientRect().height)
 
@@ -195,6 +198,17 @@ test.describe('account row (desktop)', () => {
     const commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim()
     const about = page.getByRole('heading', { name: 'About', exact: true })
     const copy = page.getByRole('button', { name: 'Copy version info', exact: true })
+    const readback = `Fluux Messenger ${pkg.version}\nCommit: ${commit}`
+    await page.context().grantPermissions(browserName === 'chromium'
+      ? ['clipboard-read', 'clipboard-write'] : ['clipboard-read'])
+    const copyFromHeading = async () => {
+      await expect(about).toBeFocused()
+      await page.keyboard.press(settingsTab(browserName))
+      await expect(copy).toBeFocused()
+      await page.keyboard.press('Enter')
+      await expect(page.getByRole('status').filter({ hasText: 'Copied' })).toBeAttached()
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(readback)
+    }
     const startingUrl = page.url()
     await row(page).click()
     await page.getByRole('menuitem', { name: 'About', exact: true }).click()
@@ -202,6 +216,7 @@ test.describe('account row (desktop)', () => {
     await expect(page.getByRole('menu')).toHaveCount(0)
     await expect(page.getByText(version, { exact: true })).toBeInViewport()
     await expect(page.getByText(commit, { exact: true })).toBeVisible()
+    await copyFromHeading()
     await page.goBack()
     await expect(page).toHaveURL(startingUrl)
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
@@ -212,20 +227,25 @@ test.describe('account row (desktop)', () => {
     await expect(page.getByText('Community Edition', { exact: true })).toBeVisible()
     await expect(page.getByText(commit, { exact: true })).toBeVisible()
     await shot(page, 'wide-about')
-    if (browserName === 'chromium') await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
-    await copy.click()
-    await expect(page.getByRole('status').filter({ hasText: 'Copied' })).toBeAttached()
-    if (browserName === 'chromium') {
-      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`Fluux Messenger ${pkg.version}\nCommit: ${commit}`)
+    await copyFromHeading()
+    for (const name of ['View on GitHub', 'ProcessOne', 'Contact us']) {
+      await page.keyboard.press(settingsTab(browserName))
+      await expect(page.getByRole('link', { name, exact: true })).toBeFocused()
     }
-    for (const [label, heading] of [["What's New", "What's New"], ['Keyboard Shortcuts', 'Keyboard Shortcuts']]) {
+    for (const label of ["What's New", 'Keyboard Shortcuts']) {
       const opener = page.getByRole('button', { name: label, exact: true })
-      await opener.press('Enter')
-      await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
+      await page.keyboard.press(settingsTab(browserName))
+      await expect(opener).toBeFocused()
+      await page.keyboard.press('Enter')
+      const dialogHeading = page.getByRole('heading', { name: label, exact: true })
+      await expect(dialogHeading).toBeVisible()
       await page.keyboard.press('Escape')
+      await expect(dialogHeading).toHaveCount(0)
       await expect(opener).toBeFocused()
     }
     const report = page.getByRole('link', { name: 'Report an issue' })
+    await page.keyboard.press(settingsTab(browserName))
+    await expect(report).toBeFocused()
     await expect(report).toHaveAttribute('href', 'https://github.com/processone/fluux-messenger/issues')
     await expect(report).toHaveAttribute('target', '_blank')
     await reloadDemo(page)
@@ -234,7 +254,7 @@ test.describe('account row (desktop)', () => {
     await expect(page.getByText(version, { exact: true })).toBeVisible()
   })
 
-  test('FLM-1973: Advanced settings opens the same console only while the mode is on', async ({ page }) => {
+  test('FLM-1973: Advanced settings opens the same console only while the mode is on', async ({ page, browserName }) => {
     await boot(page)
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
     await page.getByRole('button', { name: 'Advanced', exact: true }).click()
@@ -244,10 +264,13 @@ test.describe('account row (desktop)', () => {
     const log = page.locator('.xmpp-console-log')
     await expect(show).toHaveCount(0)
     await shot(page, 'wide-advanced-off')
-    await mode.click()
+    await mode.focus()
+    await page.keyboard.press('Enter')
     await expect(show).toBeVisible()
     await shot(page, 'wide-advanced-on')
-    await show.press('Enter')
+    await page.keyboard.press(settingsTab(browserName))
+    await expect(show).toBeFocused()
+    await page.keyboard.press('Enter')
     await expect(log).toBeFocused()
     await expect(hide).toBeVisible()
     await hide.click()
@@ -257,6 +280,23 @@ test.describe('account row (desktop)', () => {
     await mode.click()
     await expect(log).toHaveCount(0)
     await expect(show).toHaveCount(0)
+  })
+
+  test('FLM-1973: browser Back to About keeps focus in the open shortcut dialog', async ({ page }) => {
+    await boot(page)
+    await row(page).click()
+    await page.getByRole('menuitem', { name: 'About', exact: true }).click()
+    await page.getByRole('button', { name: 'Profile', exact: true }).click()
+    await row(page).click()
+    await page.getByRole('menuitem', { name: 'Help & info' }).click()
+    await page.getByRole('menuitem', { name: 'Keyboard Shortcuts' }).click()
+    const shortcuts = page.getByRole('dialog', { name: 'Keyboard Shortcuts' })
+    await expect(shortcuts.getByRole('heading', { name: 'Keyboard Shortcuts', exact: true })).toBeFocused()
+    await page.goBack()
+    await expect(page).toHaveURL(/#\/settings\/about$/)
+    await expect(shortcuts.getByRole('heading', { name: 'Keyboard Shortcuts', exact: true })).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(shortcuts.getByRole('button', { name: 'Close', exact: true })).toBeFocused()
   })
 
   test('an open flyout stays beside the menu and inside the window when the window shrinks', async ({ page }) => {
@@ -592,6 +632,34 @@ test.describe('account row (phone)', () => {
       expect((await names()).index).toBe(lastIndex)
     })
   }
+})
+
+test.describe('About in the landscape drawer', () => {
+  test.use({ viewport: { width: 667, height: 375 }, hasTouch: true, isMobile: true })
+
+  test('FLM-1973: either About opener dismisses the drawer before focusing the pane', async ({ page }) => {
+    await boot(page)
+    const messages = page.locator('[data-nav="messages"]')
+    const settings = page.locator('[data-nav="settings"]')
+    const backdrop = page.getByTestId('slide-over-backdrop')
+    const heading = page.getByRole('heading', { name: 'About', exact: true })
+    const version = page.getByText(`Version ${pkg.version}`, { exact: true })
+    await page.locator('.sidebar-row').filter({ hasText: 'Emma Wilson' }).first().tap()
+    await expect(page.locator('[data-conversation-column]')).toBeVisible()
+    await messages.tap()
+    await expect(backdrop).toBeVisible()
+    await row(page).tap()
+    await page.getByRole('menuitem', { name: 'About', exact: true }).tap()
+    await expect(backdrop).toHaveCount(0)
+    await expect(heading).toBeFocused()
+    await expect(version).toBeInViewport()
+    await settings.tap()
+    await expect(backdrop).toBeVisible()
+    await page.getByRole('button', { name: 'About', exact: true }).tap()
+    await expect(backdrop).toHaveCount(0)
+    await expect(heading).toBeFocused()
+    await expect(version).toBeInViewport()
+  })
 })
 
 test.describe('account row (short phone viewport)', () => {

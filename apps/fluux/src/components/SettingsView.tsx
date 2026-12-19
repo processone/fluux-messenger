@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { detectRenderLoop } from '@/utils/renderLoopDetector'
 import { useWindowDrag } from '@/hooks'
 import { useRouteSync } from '@/hooks/useRouteSync'
+import { hasOpenKeyboardOverlay } from '@/hooks/useCloseOnEscape'
 import {
   ProfileSettings,
   AppearanceSettings,
@@ -54,7 +55,7 @@ export function SettingsView({ onBack, onSubPageBack, showOverview = false }: Se
     if (activeCategory !== 'about') return
     // The Settings pane keeps its scroll container when the route changes.
     if (contentRef.current) contentRef.current.scrollTop = 0
-    aboutHeadingRef.current?.focus({ preventScroll: true })
+    if (!hasOpenKeyboardOverlay()) aboutHeadingRef.current?.focus({ preventScroll: true })
   }, [activeCategory, routeKey])
 
   // Get the active category's config for icon and label

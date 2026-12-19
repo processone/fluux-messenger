@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Code, Copy, Check, ExternalLink, Keyboard, Sparkles } from 'lucide-react'
 import { Tooltip } from '@/components/Tooltip'
@@ -9,14 +9,11 @@ import { useIsMobileWeb } from '@/hooks/useIsMobileWeb'
 import { useModalStore } from '@/stores/modalStore'
 import { useAutoUpdate } from '@/hooks/useAutoUpdate'
 
-const ChangelogModal = lazy(() => import('@/components/ChangelogModal').then((m) => ({ default: m.ChangelogModal })))
-
 export function AboutSettings() {
   const { t } = useTranslation()
   const update = useAutoUpdate()
   const version = update.updaterEnabled ? update.installedVersion : __APP_VERSION__
   const [copied, setCopied] = useState(false)
-  const [showChangelog, setShowChangelog] = useState(false)
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const isMobile = useIsMobileWeb()
   const openModal = useModalStore((s) => s.open)
@@ -108,7 +105,7 @@ export function AboutSettings() {
       <SettingsGroup>
         <SettingsRow label={t('menu.whatsNew')} onClick={(event) => {
           event.currentTarget.focus()
-          setShowChangelog(true)
+          openModal('changelog')
         }}>
           <Sparkles className="size-4 text-fluux-muted" aria-hidden="true" />
         </SettingsRow>
@@ -130,11 +127,6 @@ export function AboutSettings() {
           <ExternalLink className="size-4 text-fluux-muted" aria-hidden="true" />
         </a>
       </SettingsGroup>
-      {showChangelog && (
-        <Suspense fallback={null}>
-          <ChangelogModal onClose={() => setShowChangelog(false)} />
-        </Suspense>
-      )}
     </section>
   )
 }

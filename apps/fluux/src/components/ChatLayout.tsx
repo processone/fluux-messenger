@@ -22,6 +22,7 @@ const XmppConsole = lazy(() => import('./XmppConsole').then(m => ({ default: m.X
 const SearchContextView = lazy(() => import('./SearchContextView').then(m => ({ default: m.SearchContextView })))
 const SavedPane = lazy(() => import('./SavedPane').then(m => ({ default: m.SavedPane })))
 const StrangerRequestPreviewView = lazy(() => import('./StrangerRequestPreviewView').then(m => ({ default: m.StrangerRequestPreviewView })))
+const ChangelogModal = lazy(() => import('./ChangelogModal').then(m => ({ default: m.ChangelogModal })))
 import { ShortcutHelp } from './ShortcutHelp'
 import { CommandPalette } from './CommandPalette'
 import { AppBar } from './AppBar'
@@ -225,6 +226,7 @@ function ModalHost({
   onAddContact: () => void
   onStartConversation: (jid: string) => void
 }) {
+  const showChangelog = useModalStore((s) => s.changelog)
   const showShortcutHelp = useModalStore((s) => s.shortcutHelp)
   const showCommandPalette = useModalStore((s) => s.commandPalette)
   const modalClose = useModalStore((s) => s.close)
@@ -232,6 +234,11 @@ function ModalHost({
     <>
       {showShortcutHelp && (
         <ShortcutHelp shortcuts={shortcuts} onClose={() => modalClose('shortcutHelp')} />
+      )}
+      {showChangelog && (
+        <Suspense fallback={null}>
+          <ChangelogModal onClose={() => modalClose('changelog')} />
+        </Suspense>
       )}
       <CommandPalette
         isOpen={showCommandPalette}
@@ -443,8 +450,8 @@ function ChatLayoutContent() {
     account: accountRef,
   }
 
-  // Enable Tab cycling between focus zones
-  useFocusZones(focusZoneRefs)
+  // Settings has its own controls in the normal tab order, not chat focus zones.
+  useFocusZones(focusZoneRefs, sidebarView !== 'settings')
 
   // Ref for find-on-page handle in the active ChatView/RoomView
   const findOnPageRef = useRef<import('@/hooks/useFindOnPage').FindOnPageHandle | null>(null)
@@ -1438,7 +1445,7 @@ function ChatLayoutContent() {
         <XmppConsole />
       </Suspense>
 
-      {/* Command palette + shortcut-help overlay. ModalHost owns their open-state
+      {/* ModalHost owns open-state
           subscription, so a toggle re-renders only the host, not the sidebar column. */}
       <ModalHost
         shortcuts={shortcuts}

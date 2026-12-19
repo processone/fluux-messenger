@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react'
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useClickOutside, useIsMobileWeb, useAnchoredMenu } from '@/hooks'
 import { useCloseOnEscape } from '@/hooks/useCloseOnEscape'
@@ -31,8 +31,6 @@ import { BottomSheet } from '../ui/BottomSheet'
 import { DEGRADED_STATUS_GRACE_MS, useConnectionStep } from '../ConnectionStep'
 import { PRESENCE_COLORS, REPORT_ISSUE_URL } from '@/constants/ui'
 import { markReconnectCancelled } from '@/utils/reconnectIntent'
-
-const ChangelogModal = lazy(() => import('../ChangelogModal').then((m) => ({ default: m.ChangelogModal })))
 
 export { DEGRADED_STATUS_GRACE_MS }
 
@@ -172,7 +170,6 @@ export function AccountMenu({ onLogout, onOpenProfile, onOpenAbout, zoneRef }: A
   const step = useConnectionStep()
 
   const [statusInput, setStatusInput] = useState(statusMessage || '')
-  const [showChangelog, setShowChangelog] = useState(false)
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false)
   // Help is a flyout beside the menu on desktop, a second
   // page of the sheet on a phone.
@@ -410,7 +407,10 @@ export function AccountMenu({ onLogout, onOpenProfile, onOpenAbout, zoneRef }: A
 
   const helpItems = (
     <>
-      <button type="button" role="menuitem" data-account-item onClick={run(() => setShowChangelog(true))} className={itemClass}>
+      <button type="button" role="menuitem" data-account-item onClick={() => {
+        close(true)
+        modalOpen('changelog')
+      }} className={itemClass}>
         <Sparkles className="size-4 flex-shrink-0" aria-hidden="true" />
         <span className="truncate">{t('menu.whatsNew')}</span>
       </button>
@@ -670,12 +670,6 @@ export function AccountMenu({ onLogout, onOpenProfile, onOpenAbout, zoneRef }: A
           {helpOpen ? helpPage : menuBody}
         </div>
       </BottomSheet>
-
-      {showChangelog && (
-        <Suspense fallback={null}>
-          <ChangelogModal onClose={() => setShowChangelog(false)} />
-        </Suspense>
-      )}
 
       {showLogoutConfirm && (
         <ModalOverlay onClose={() => setShowLogoutConfirm(false)} width="max-w-xs" panelClassName="overflow-hidden">
