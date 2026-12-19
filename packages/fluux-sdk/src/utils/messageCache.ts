@@ -2165,7 +2165,13 @@ async function chatSaveMessageWithResult(message: Message): Promise<boolean> {
  * write silently failed would skip that page forever.
  */
 async function chatSaveMessages(messages: Message[]): Promise<boolean> {
-  if (messages.length === 0) return true
+  return (await saveAdmittedChatMessages(messages)) !== null
+}
+
+export async function saveAdmittedChatMessages(
+  messages: Message[], beforeCommit?: (rows: Message[]) => boolean,
+): Promise<Message[] | null> {
+  if (messages.length === 0) return []
 
   const scopeJid = getStorageScopeJid()
   try {
@@ -2173,6 +2179,7 @@ async function chatSaveMessages(messages: Message[]): Promise<boolean> {
     const tx = db.transaction([MESSAGES_STORE, ARCHIVE_SIGNALS_STORE], 'readwrite')
     const store = tx.objectStore(MESSAGES_STORE)
     const changes = []
+    const admitted: Message[] = []
     for (const msg of messages) {
       const signal = msg.ownArchiveId && msg.ownArchiveBy === scopeJid
         ? await tx.objectStore(ARCHIVE_SIGNALS_STORE).get(archiveSignalKey(msg.conversationId, msg.ownArchiveId)) : undefined
@@ -2180,6 +2187,7 @@ async function chatSaveMessages(messages: Message[]): Promise<boolean> {
         (msg.securityContext?.legacyReplayKey && await hasStoredLegacyReplay(store, msg))) continue
       const change = await upsertChatRowByIdentity(store, msg, scopeJid, messages)
       changes.push(change)
+      admitted.push(msg)
       if (change.current.isRetracted) {
         await scrubRetractedArchiveSignals(store, tx.objectStore(ARCHIVE_SIGNALS_STORE), msg.conversationId,
           correctionReferences(change.current, change.current.ids).references, scopeJid)
@@ -2188,14 +2196,24 @@ async function chatSaveMessages(messages: Message[]): Promise<boolean> {
     for (const conversationId of new Set(messages.map(message => message.conversationId))) {
       await applyPendingArchiveSignals(store, tx.objectStore(ARCHIVE_SIGNALS_STORE), conversationId, scopeJid)
     }
+    if (beforeCommit) {
+      let proceed = false
+      try { proceed = beforeCommit(admitted) } finally {
+        if (!proceed) {
+          tx.abort()
+          await tx.done.catch(() => undefined)
+        }
+      }
+      if (!proceed) return null
+    }
     await tx.done
     await reconcileChatIndexChanges(changes, scopeJid)
-    return true
+    return admitted
   } catch (error) {
     if (isIndexedDBAvailable()) {
       console.warn('Failed to save messages:', error)
     }
-    return false
+    return null
   }
 }
 
@@ -2665,6 +2683,29 @@ export interface ArchiveCount {
  */
 function isStrictlyAfterPointer(position: ExactPosition, pointerPosition: PointerOrder | undefined): boolean {
   return pointerPosition ? isAfterBoundary(position, pointerPosition) : true
+}
+
+/** Find a visible landing row without requiring the exact read-position row to exist. */
+export async function readFirstUnreadChatMessage(
+  conversationId: string, pointer: PointerOrder, through = Number.MAX_SAFE_INTEGER,
+): Promise<Message | undefined> {
+  if (through < pointer.timestamp) return
+  try {
+    const db = await getDB(getStorageScopeJid())
+    const index = db.transaction(MESSAGES_STORE).store.index('conv_timestamp')
+    const range = IDBKeyRange.bound([conversationId, pointer.timestamp], [conversationId, through])
+    let first: { message: Message; position: ExactPosition } | undefined
+    for (let cursor = await index.openCursor(range); cursor; cursor = await cursor.continue()) {
+      const message = deserializeMessage(cursor.value)
+      const position = exactPosition(message, 'chat')
+      if (first && position.timestamp > first.position.timestamp) break
+      if (!message.isOutgoing && isRenderableStoredMessage(message) && isAfterBoundary(position, pointer) &&
+        (!first || compareExact(position, first.position) < 0)) first = { message, position }
+    }
+    return first?.message
+  } catch (error) {
+    console.warn('Failed to find the first unread chat message:', error)
+  }
 }
 
 /**

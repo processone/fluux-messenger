@@ -626,6 +626,7 @@ export class MAM extends BaseModule {
     // Track total messages across automatic pagination
     // A canceled context walk can already have applied modifications to its anchor.
     const allMessages: Message[] = readContext && !readContext.positionOnly ? [structuredClone(readContext.anchor)] : []
+    const replayPositions = new Map<string, Message>()
     // Accumulate modifications (corrections/reactions/retractions/fastenings)
     // across ALL pages, then resolve them once against the full message set
     // after the loop. A modification in a later page can target a message from
@@ -790,7 +791,13 @@ export class MAM extends BaseModule {
               continue
             }
             const msg = this.parseArchiveMessage(forwarded, conversationId, archiveId)
-            if (msg) collectedMessages.push(msg)
+            if (msg) {
+              collectedMessages.push(msg)
+              if (!detached && msg.securityContext?.legacyReplayKey && msg.ownArchiveId &&
+                msg.ownArchiveBy === getBareJid(this.deps.getCurrentJid() ?? '')) {
+                replayPositions.set(msg.ownArchiveId, msg)
+              }
+            }
           }
 
           const visiblePage = this.filterLegacyChatReplays(collectedMessages)
@@ -900,12 +907,17 @@ export class MAM extends BaseModule {
       if (detached) {
         // Keep seams around an isolated landing page instead of certifying the surrounding archive.
         trace?.({ phase: 'save', rows: allMessages.length })
-        if (allMessages.length > 0 && !await this.deps.stores?.chat.saveDateLookupPage?.(
-          conversationId, allMessages, end === undefined && isComplete,
-          ...(readContext ? [readContext.isCurrent] as const : [] as const),
-        )) {
-          trace?.({ phase: 'finish', result: 'save-failed' })
-          throw new Error('Could not save the archive context page')
+        if (allMessages.length > 0) {
+          const chat = this.deps.stores?.chat
+          const reachesLive = end === undefined && isComplete
+          const saved = readContext?.positionOnly
+            ? await chat?.saveDateLookupPage?.(conversationId, allMessages, reachesLive, readContext.isCurrent, readContext.anchor.timestamp)
+            : await chat?.saveDateLookupPage?.(conversationId, allMessages, reachesLive,
+              ...(readContext ? [readContext.isCurrent] as const : [] as const))
+          if (!saved) {
+            trace?.({ phase: 'finish', result: 'save-failed' })
+            throw new Error('Could not save the archive context page')
+          }
         }
         trace?.({ phase: 'finish', result: 'saved' })
         assertCurrent()
@@ -942,6 +954,13 @@ export class MAM extends BaseModule {
       // already in the store (prior query or cache) — emit them now that the
       // batch has been merged.
       this.emitUnresolvedChatModifications(conversationId, unresolved)
+      const chat = this.deps.stores?.chat
+      const marker = chat?.getConversationPendingStanzaId?.(conversationId)
+      const position = marker && replayPositions.get(marker)
+      if (position) {
+        await chat?.settleLegacyArchiveMarker?.(position, session.isCurrent)
+        assertCurrent()
+      }
 
       // Surface unresolved gaps for diagnosis (parity with rooms): a forward
       // catch-up that ends without reaching live means a hole remains.
@@ -953,7 +972,9 @@ export class MAM extends BaseModule {
       }
 
       assertCurrent()
-      return { messages: allMessages, complete: isComplete, page: lastPage }
+      return { messages: allMessages, complete: isComplete, page: lastPage,
+        ...(position && { verifiedLegacyMarker: position.ownArchiveId }),
+      }
     } catch (error) {
       assertCurrent()
       const msg = error instanceof Error ? error.message : 'Unknown error'
@@ -1060,9 +1081,9 @@ export class MAM extends BaseModule {
       // A detached slice without a readable successor cannot settle an inactive landing.
       // Keep the marker so opening can still stop at the recorded gap.
       if (controls && (foundUnread || context.complete)) return current => chat?.placeRemoteDisplayedRow?.(conversationId, marker, row,
-        () => sessionCurrent() && current())
+        () => sessionCurrent() && current(), anchor.positionOnly)
       if (!controls && anchor.positionOnly && isCurrent()) {
-        await chat?.placeRemoteDisplayedRow?.(conversationId, marker, row, isCurrent)
+        await chat?.placeRemoteDisplayedRow?.(conversationId, marker, row, isCurrent, true)
       }
     } catch (error) {
       outcome = isCurrent() ? 'unavailable' : 'interrupted'
@@ -2064,6 +2085,7 @@ export class MAM extends BaseModule {
     // marker-specific catch-up uses the same bounded operation as prefetch and opening.
     const enqueue = options.stitchReadPointer ? this.enqueueChatReadContext : undefined
     const session = this.captureQuery()
+    const legacyPositions = new Set<string>()
     await this.runCatchUpHistory(messages, enqueue ? { ...options, stitchReadPointer: false } : options, {
       label: `...@${getDomain(conversationId) || '*'}`,
       getGaps: () => this.deps.stores?.chat.getConversationGaps?.(conversationId) ?? [],
@@ -2075,8 +2097,10 @@ export class MAM extends BaseModule {
       resolvePendingFromCache: async () =>
         (await this.deps.stores?.chat.resolvePendingRemoteDisplayedFromCache?.(conversationId)) === true,
       lookUpArchivedMessage: (stanzaId) => this.lookUpArchivedMessage(conversationId, false, stanzaId),
-      placeMarkerRow: async (stanzaId, row) =>
-        this.deps.stores?.chat.placeRemoteDisplayedRow?.(conversationId, stanzaId, row as Message),
+      placeMarkerRow: async (stanzaId, row, positionOnly) => positionOnly
+        ? this.deps.stores?.chat.placeRemoteDisplayedRow?.(conversationId, stanzaId, row as Message,
+          () => session.isCurrent() && this.deps.stores?.chat.getConversationPendingStanzaId?.(conversationId) === stanzaId, positionOnly)
+        : this.deps.stores?.chat.placeRemoteDisplayedRow?.(conversationId, stanzaId, row as Message),
       verifyCoverageBottom: async () =>
         (await this.deps.stores?.chat.verifyConversationCoverageBottom?.(conversationId)) === true,
       isActive: () => this.deps.stores?.chat.getActiveConversationId?.() === conversationId,
@@ -2086,7 +2110,12 @@ export class MAM extends BaseModule {
           peek: true,
           oldest: true,
         })) ?? []) as Array<{ timestamp?: Date; stanzaId?: string }>,
-      query: (opts) => this.queryArchive({ with: conversationId, ...opts }),
+      hasVerifiedLegacyPosition: id => legacyPositions.has(id),
+      query: async (opts) => {
+        const result = await this.queryArchive({ with: conversationId, ...opts })
+        if (result.verifiedLegacyMarker) legacyPositions.add(result.verifiedLegacyMarker)
+        return result
+      },
     }).finally(() => endUpdate?.())
     if (session.isCurrent() && enqueue === this.enqueueChatReadContext) enqueue?.(conversationId)
   }
@@ -2261,11 +2290,12 @@ export class MAM extends BaseModule {
       getPendingStanzaId: () => string | undefined
       /** Drop a marker proven absent or known to name a modification. */
       markPendingPurged: (stanzaId: string) => void
+      hasVerifiedLegacyPosition?: (stanzaId: string) => boolean
       /** Order the pending marker against the message cache; resolves, once applied, to whether the cache holds it. */
       resolvePendingFromCache: () => Promise<boolean>
       lookUpArchivedMessage: (stanzaId: string) => Promise<ArchivedMessageLookup<Message | RoomMessage>>
       /** Order the pending marker against its archived row. Stores nothing. */
-      placeMarkerRow: (stanzaId: string, row: Message | RoomMessage) => Promise<void>
+      placeMarkerRow: (stanzaId: string, row: Message | RoomMessage, positionOnly?: true) => Promise<void>
       /** Whether the coverage record's bottom is still cached (drops the record when not). */
       verifyCoverageBottom: () => Promise<boolean>
       isActive: () => boolean
@@ -2342,7 +2372,7 @@ export class MAM extends BaseModule {
      */
     const concludePurged = (): void => {
       if (!frozenProofTargetStanzaId) return
-      if (io.getPendingStanzaId() !== frozenProofTargetStanzaId) return
+      if (io.getPendingStanzaId() !== frozenProofTargetStanzaId || io.hasVerifiedLegacyPosition?.(frozenProofTargetStanzaId)) return
       io.markPendingPurged(frozenProofTargetStanzaId)
     }
 
@@ -2352,8 +2382,8 @@ export class MAM extends BaseModule {
     // the archive (complete: true), nothing older exists. Every query that can
     // set that flag is archive-exhausting — a `before: ''` fetch-latest, or a
     // forward query that degraded into one — and merges run synchronously
-    // inside each query's emit, so a marker still pending after it was not in
-    // the archive at all.
+    // inside each query's emit. A verified legacy position is the exception:
+    // its entry can be present without a row that can settle the marker.
     if (!stitchReadPointer) return
     const target = frozenProofTargetStanzaId
     if (!target || io.getPendingStanzaId() !== target) return
@@ -2368,6 +2398,8 @@ export class MAM extends BaseModule {
       // must wait for decryption even though the archive walk is finished.
       if (windowBottomComplete) {
         if (await io.resolvePendingFromCache()) return 'found in the cache'
+        if (!stillPending()) return 'resolved during the cache lookup'
+        if (io.hasVerifiedLegacyPosition?.(target)) return 'verified legacy position left pending'
         concludePurged()
         return 'the latest page held the whole archive, marker discarded'
       }
@@ -2404,6 +2436,7 @@ export class MAM extends BaseModule {
       const located = await io.lookUpArchivedMessage(target)
       lookup = located.kind
       if (!stillPending()) return 'resolved during the archive lookup'
+      if (located.kind === 'absent' && io.hasVerifiedLegacyPosition?.(target)) return 'verified legacy position left pending'
       if (located.kind === 'absent' || (located.kind === 'found' && located.action)) {
         io.markPendingPurged(target)
         return 'marker discarded'
@@ -2421,7 +2454,7 @@ export class MAM extends BaseModule {
       const markerTs = located.kind === 'found' ? located.timestamp.getTime() : undefined
       let reachedMarker = false
       if (markerRow && markerTs !== undefined) {
-        await io.placeMarkerRow(target, markerRow)
+        await io.placeMarkerRow(target, markerRow, located.kind === 'found' && located.positionOnly ? true : undefined)
         const holding = io.getGaps().find((g) => g.start < markerTs && (g.end === undefined || markerTs <= g.end))
         if (holding?.endId) windowBottom = holding.endId
         else if (holding && !windowBottom) {
@@ -2500,6 +2533,7 @@ export class MAM extends BaseModule {
         if (!res.page.first || res.page.first === windowBottom) return `${placed}walk cursor stopped advancing`
         if (res.complete) {
           if (markerTs === undefined && (windowBottomDescendedFromLiveEdge || await heldHistoryRuledOut())) {
+            if (io.hasVerifiedLegacyPosition?.(target)) return 'verified legacy position left pending'
             concludePurged()
             return 'walk reached the archive start, marker discarded'
           }

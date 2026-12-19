@@ -441,7 +441,7 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
     }
   }
 
-  type OpeningEvidence = { marker: string; rows: NotificationMessage[]; cacheAnswer: boolean; pointer?: ReadPointer }
+  type OpeningEvidence = { marker: string; rows: NotificationMessage[]; cacheAnswer: boolean; pointer?: ReadPointer; positionOnly?: true }
   let openingChat: {
     entityId: string
     evidence: Map<string, OpeningEvidence>
@@ -477,6 +477,7 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
     messagesOverride?: NotificationMessage[],
     cacheAnswer = false,
     write = ports.storage.update,
+    positionOnly?: true,
   ): void => {
     // A marker proven not to name a row for this entity cannot be ordered here.
     // The node keeps serving it until a valid position replaces it; re-stashing
@@ -509,10 +510,11 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
           requireVerifiedChatArchive: !cacheAnswer,
         },
       )
+      const markPositionOnly = (pointer: ReadPointer): ReadPointer => positionOnly ? { ...pointer, positionOnly } : pointer
       if (openingChat?.entityId === entityId &&
         (resolution.kind === 'advanced' || resolution.kind === 'clear-pending')) {
-        openingChat.evidence.set(stanzaId, { marker: stanzaId, rows: messages, cacheAnswer,
-          pointer: resolution.kind === 'advanced' ? resolution.readPointer : undefined })
+        openingChat.evidence.set(stanzaId, { marker: stanzaId, rows: messages, cacheAnswer, positionOnly,
+          pointer: resolution.kind === 'advanced' ? markPositionOnly(resolution.readPointer) : undefined })
         // Proven rows can wait separately; they cannot evict an unresolved notification.
         if (view.pendingRemoteMarker || view.displacedRemoteMarker) return undefined
         return { pendingRemoteMarker: stanzaId }
@@ -551,7 +553,7 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
         case 'advanced-active':
           // The pointer moves now; the count is re-derived from the archive
           // below, which defers while coverage cannot support it.
-          patch.readPointer = resolution.readPointer
+          patch.readPointer = markPositionOnly(resolution.readPointer)
           if (resolution.kind === 'advanced') advancedBackground = true
           else advancedActive = true
           break
@@ -883,7 +885,7 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
             // Evidence outside the stash can advance the pointer but cannot replace the stash.
             return activateView(view, markerView.pendingRemoteMarker === staged.marker ? remote
               : remote?.readPointer ? { readPointer: remote.readPointer } : undefined)
-          }))
+          }), staged.positionOnly)
       } else ports.storage.update(entityId, activateView)
       // The live-edge convergence advances the pointer, and nothing else re-derives the count for
       // an entity already at the newest message: opening one would strand a stale badge for as

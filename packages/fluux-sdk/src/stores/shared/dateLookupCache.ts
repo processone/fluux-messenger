@@ -14,6 +14,9 @@ export async function saveDateLookupPage(
   isCurrent: () => boolean,
   updateGaps: (transition: (held: GapList) => GapList) => void,
   writeRows: () => Promise<boolean>,
+  admitChatRows?: (beforeCommit: (admitted: Message[]) => boolean) => Promise<Message[] | null>,
+  verifiedStart?: Date,
+  writesRetractionsBeforeAdmission = false,
 ): Promise<boolean> {
   const scope = captureStorageScope()
   const stillCurrent = () => scope.isCurrent() && isCurrent()
@@ -34,15 +37,37 @@ export async function saveDateLookupPage(
   const heldLast = identities.at(-1)?.cached
   const lower = older.value.at(-1)
   const upper = newer.value[0]
-  const gaps: GapInterval[] = []
-  if (lower && !heldFirst) gaps.push({ start: +lower.timestamp, end: +first.timestamp, startId: lower.stanzaId, endId: first.stanzaId })
-  if (!heldLast && !reachesLive) gaps.push({ start: +last.timestamp, end: upper && +upper.timestamp, startId: last.stanzaId, endId: upper?.stanzaId })
-  // Record a seam before exposing its rows in the cache. A failed write can
-  // leave a conservative gap, never a false claim of adjacent history.
-  if (gaps.length > 0) updateGaps(held => [...held, ...gaps])
-  if (!stillCurrent() || !await writeRows() || !stillCurrent()) return false
-  // Only a durable page can fill part of a previously recorded gap.
-  updateGaps(held => splitGapsAroundDatePage(held, first, last))
-  void indexMessages(messages, {}, scope.jid).catch(error => console.warn('[searchIndex] Date lookup indexing failed:', error))
+  const recordSeams = (admitted: (Message | RoomMessage)[]) => {
+    if (!stillCurrent()) return false
+    const bottom = admitted[0]
+    const top = admitted.at(-1)
+    if (!bottom || !top) return true
+    const lowerBoundary = verifiedStart ?? bottom.timestamp
+    const gaps: GapInterval[] = []
+    if (lower && (bottom !== first || !heldFirst) && (!verifiedStart || +lower.timestamp < +lowerBoundary)) {
+      gaps.push({ start: +lower.timestamp, end: +lowerBoundary, startId: lower.stanzaId, endId: verifiedStart ? undefined : bottom.stanzaId })
+    }
+    if ((top !== last || !heldLast) && !reachesLive) gaps.push({ start: +top.timestamp, end: upper && +upper.timestamp, startId: top.stanzaId, endId: upper?.stanzaId })
+    // Record seams before exposing the admitted rows. An aborted write can leave a conservative gap.
+    if (gaps.length > 0) updateGaps(held => [...held, ...gaps])
+    return true
+  }
+  if (admitChatRows && writesRetractionsBeforeAdmission) {
+    // The retraction ledger can materialize a tombstone before the page commits.
+    // Keep this seam conservative until admission exposes the actual page edges.
+    updateGaps(held => [...held, { start: +(lower?.timestamp ?? verifiedStart ?? first.timestamp),
+      end: upper && +upper.timestamp, startId: lower?.stanzaId, endId: upper?.stanzaId }])
+  }
+  const admitted = admitChatRows
+    ? await admitChatRows(recordSeams)
+    : recordSeams(messages) && await writeRows() ? messages : null
+  if (!admitted || !stillCurrent()) return false
+  const bottom = admitted[0]
+  const top = admitted.at(-1)
+  if (bottom && top) {
+    updateGaps(held => splitGapsAroundDatePage(held, verifiedStart ? { timestamp: verifiedStart } : bottom, top))
+    void indexMessages(admitted, {}, scope.jid).catch(error => console.warn('[searchIndex] Date lookup indexing failed:', error))
+  }
+  if (admitted !== messages) messages.splice(0, messages.length, ...admitted)
   return true
 }

@@ -183,8 +183,9 @@ export interface ChatBindings {
   setMAMLoading: (conversationId: string, isLoading: boolean, requestId?: string) => void
   setMAMError: (conversationId: string, error: string | null, requestId?: string) => void
   resolveCorrectionReferences?: (conversationId: string, targetId: string, actor: MessageActor) => Promise<CorrectionReferences | null | undefined>
-  saveDateLookupPage?: (conversationId: string, messages: Message[], reachesLive: boolean, stillOpening?: () => boolean) => Promise<boolean>
+  saveDateLookupPage?: (conversationId: string, messages: Message[], reachesLive: boolean, stillOpening?: () => boolean, verifiedStart?: Date) => Promise<boolean>
   reconcileHistoryMessages?: (messages: Message[]) => Promise<Message[]>
+  settleLegacyArchiveMarker?: (position: Message, sessionCurrent: () => boolean) => Promise<void>
   filterLegacyChatReplays?: (messages: Message[]) => Promise<Message[]>
   admitLegacyChatRecovery?: (placeholder: Message, updates: Partial<Message> & MessageImplState) => Promise<boolean>
 
@@ -281,7 +282,7 @@ export interface ChatBindings {
   /** XEP-0490: order the stashed marker against the message cache. Resolves, once applied, to whether the cache holds it. */
   resolvePendingRemoteDisplayedFromCache?: (conversationId: string) => Promise<boolean>
   /** XEP-0490: order the stashed marker against its archived row, fetched by id. Stores nothing. */
-  placeRemoteDisplayedRow?: (conversationId: string, stanzaId: string, row: Message, isCurrent?: () => boolean) => Promise<void>
+  placeRemoteDisplayedRow?: (conversationId: string, stanzaId: string, row: Message, isCurrent?: () => boolean, positionOnly?: true) => Promise<void>
   /**
    * Whether the coverage record's oldest message is still in the message cache. A record whose
    * bottom is gone (local storage cleared underneath it) is dropped and reported false.

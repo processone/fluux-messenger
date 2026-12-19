@@ -106,6 +106,8 @@ export interface HistoryQueryOptions {
  * @category MAM
  */
 export interface HistoryResult {
+  /** @internal A verified marker from this page, even if its row was suppressed. */
+  verifiedLegacyMarker?: string
   /** Retrieved messages */
   messages: Message[]
   /** True if no more messages before this batch */

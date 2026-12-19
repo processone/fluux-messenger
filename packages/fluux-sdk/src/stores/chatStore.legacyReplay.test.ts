@@ -1,9 +1,10 @@
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { xml, type Element } from '@xmpp/client'
-import { chatStore } from './chatStore'
-import { makeReadPointer } from './shared/readPointer'
-import type { Message } from '../core/types'
+import { chatReadTracker, chatStore, registerChatReadContextLoader } from './chatStore'
+import { deserializeReadPointer, makeReadPointer } from './shared/readPointer'
+import { search, indexMessages } from '../utils/searchIndex'
+import type { Message, SDKEvents } from '../core/types'
 import * as cache from '../utils/messageCache'
 import { createDefaultStoreBindings } from '../core/defaultStoreBindings'
 import { E2EEManager, InMemoryStorageBackend } from '../core/e2ee'
@@ -149,23 +150,33 @@ it.each(['resident', 'cached'])('waits for an in-flight archive write before adm
 })
 
 
-it('uses a suppressed archive copy to locate a displayed marker without creating a row (FLM-1870)', async () => {
-  expect(await cache.saveMessages('chat', [history])).toBe(true)
-  markRepeatAsDisplayed()
+const successor: Message = {
+  ...repeat, id: 'bob-desktop-589', originId: 'bob-desktop-589', stanzaId: '2123821887034153',
+  ownArchiveId: '2123821887034153', timestamp: new Date('2026-12-18T18:24:22Z'),
+  body: 'I’ll meet you by the entrance.', securityContext: undefined,
+}
+
+function replayArchive(firstUnread?: Message, ordinaryPage = false) {
   const marker = repeat.ownArchiveId!
   const ns = 'urn:xmpp:mam:2'
   const rsm = 'http://jabber.org/protocol/rsm'
   const collectors = new Map<string, (stanza: Element) => void>()
   const cursors: string[] = []
   const mam = new MAM({ stores: createDefaultStoreBindings(), presence: createPresenceReader(),
-    getCurrentJid: () => account, getXmpp: () => null, sendStanza: async () => {}, emit() {}, emitSDK() {},
+    getCurrentJid: () => account, getXmpp: () => null, sendStanza: async () => {}, emit() {}, emitSDK(event, payload) {
+      if (event === 'chat:history-messages') {
+        const page = payload as SDKEvents['chat:history-messages']
+        chatStore.getState().mergeMAMMessages(contact, page.messages, page.page, page.complete, page.direction, { isFetchLatest: page.isFetchLatest })
+      }
+    },
     registerMAMCollector(queryId, fn) { collectors.set(queryId, fn); return () => { collectors.delete(queryId) } },
     async sendIQ(iq) {
       const query = iq.getChild('query', ns)!
       const before = query.getChild('set', rsm)?.getChildText('before')
       const after = query.getChild('set', rsm)?.getChildText('after')
-      const row = before === marker ? history : after === history.ownArchiveId ? repeat : undefined
-      cursors.push(before ? `before:${before}` : `after:${after}`)
+      const row = before === marker ? history : after === history.ownArchiveId ? repeat : after === marker ? firstUnread
+        : ordinaryPage ? repeat : undefined
+      cursors.push(after ? `after:${after}` : before ? `before:${before}` : 'latest')
       if (row) {
         const stanza = xml('message', { from: contact, to: account, type: 'chat', id: row.id }, xml('body', {}, row.body!))
         restoreArchiveSignalContext(stanza, row.securityContext)
@@ -174,10 +185,17 @@ it('uses a suppressed archive copy to locate a displayed marker without creating
             xml('forwarded', { xmlns: 'urn:xmpp:forward:0' },
               xml('delay', { xmlns: 'urn:xmpp:delay', stamp: row.timestamp.toISOString() }), stanza))))
       }
-      return xml('iq', { type: 'result' }, xml('fin', { xmlns: ns, complete: String(!row) },
+      return xml('iq', { type: 'result' }, xml('fin', { xmlns: ns, complete: String(!row || (ordinaryPage && before === '')) },
         xml('set', { xmlns: rsm }, ...(row ? [xml('first', {}, row.ownArchiveId!), xml('last', {}, row.ownArchiveId!)] : []))))
     },
   })
+  return { mam, marker, cursors }
+}
+
+it('uses a suppressed archive copy to locate a displayed marker without creating a row (FLM-1870)', async () => {
+  expect(await cache.saveMessages('chat', [history])).toBe(true)
+  markRepeatAsDisplayed()
+  const { mam, marker, cursors } = replayArchive()
   const found = await mam.lookUpArchivedMessage(contact, false, marker)
   expect(found).toMatchObject({ kind: 'found', positionOnly: { ownArchiveId: marker } })
   expect(found).not.toHaveProperty('row')
@@ -186,4 +204,81 @@ it('uses a suppressed archive copy to locate a displayed marker without creating
   expect(chatStore.getState().conversationMeta.get(contact)?.pendingRemoteDisplayedStanzaId).toBeUndefined()
   expect(chatStore.getState().conversationMeta.get(contact)?.readPointer?.identity).toMatchObject({ archiveId: marker })
   expect((await cache.getMessages('chat', contact)).map(row => row.ownArchiveId)).toEqual([history.ownArchiveId])
+})
+
+
+it('settles a replay marker on a complete ordinary catch-up page without marking it purged (FLM-1870)', async () => {
+  expect(await cache.saveMessages('chat', [history])).toBe(true)
+  markRepeatAsDisplayed()
+  const { mam, marker, cursors } = replayArchive(undefined, true)
+  await mam.catchUpConversationHistory(contact, [], { stitchReadPointer: true })
+  expect(cursors).toEqual(['latest'])
+  const meta = chatStore.getState().conversationMeta.get(contact)
+  expect(meta?.pendingRemoteDisplayedStanzaId).toBeUndefined()
+  expect(meta?.readPointer).toMatchObject({ positionOnly: true, identity: { archiveId: marker } })
+  expect((await cache.getMessages('chat', contact)).map(row => row.ownArchiveId)).toEqual([history.ownArchiveId])
+})
+
+it('does not purge a verified ordinary-page marker while its placement is staged for opening (FLM-1870)', async () => {
+  expect(await cache.saveMessages('chat', [history])).toBe(true)
+  markRepeatAsDisplayed()
+  const { mam, marker, cursors } = replayArchive(undefined, true)
+  chatReadTracker.beginChatOpening(contact)
+  try {
+    await mam.catchUpConversationHistory(contact, [], { stitchReadPointer: true })
+    expect(cursors).toEqual(['latest'])
+    expect(chatStore.getState().conversationMeta.get(contact)?.pendingRemoteDisplayedStanzaId).toBe(marker)
+    expect(chatReadTracker.chatOpeningEvidence(contact)?.pointer?.identity).toMatchObject({ archiveId: marker })
+  } finally { chatReadTracker.cancelChatOpening() }
+})
+
+it('lands on the first unread successor outside the latest page on opening and reopening (FLM-1870)', async () => {
+  const newest = Array.from({ length: 101 }, (_, index): Message => {
+    const id = String(2123821900000000 + index)
+    return { ...successor, id: `bob-desktop-${591 + index}`, originId: undefined, stanzaId: id, ownArchiveId: id,
+      timestamp: new Date(+successor.timestamp + 1000 * (index + 1)) }
+  })
+  const tied = { ...successor, id: 'bob-desktop-590', originId: 'bob-desktop-590',
+    ownArchiveId: '2123821887034152', stanzaId: '2123821887034152' }
+  expect(await cache.saveMessages('chat', [history, tied, ...newest])).toBe(true)
+  markRepeatAsDisplayed()
+  const { mam, marker } = replayArchive(successor)
+  const unregister = registerChatReadContextLoader(() => true, async (id, displayed, current, signal) => {
+    const apply = await mam.loadConversationReadContext(id, displayed, current, undefined, signal, { nextPage: async () => true })
+    if (typeof apply === 'function') await apply(current)
+  })
+  try {
+    await chatStore.getState().activateConversation(contact)
+  } finally { unregister() }
+  const assertLanding = () => {
+    expect(chatStore.getState().firstNewMessageMarkers.get(contact)).toMatchObject({ id: successor.id })
+    expect(chatStore.getState().openingReadAnchor?.row).toMatchObject({ id: successor.id })
+    expect(chatStore.getState().conversationMeta.get(contact)?.readPointer).toMatchObject({ positionOnly: true, identity: { archiveId: marker } })
+    expect(chatStore.getState().messages.get(contact)?.some(row => row.ownArchiveId === marker)).toBe(false)
+  }
+  assertLanding()
+  await chatStore.getState().activateConversation(null)
+  const meta = chatStore.getState().conversationMeta.get(contact)!
+  const readPointer = deserializeReadPointer(JSON.parse(JSON.stringify(meta.readPointer)))
+  chatStore.setState({ conversationMeta: new Map([[contact, { ...meta, readPointer }]]) })
+  await chatStore.getState().activateConversation(contact)
+  assertLanding()
+})
+
+it('uses only committed rows for the detached page, its search entries and its gap edges (FLM-1870)', async () => {
+  const original = cache.saveAdmittedChatMessages
+  vi.spyOn(cache, 'saveAdmittedChatMessages').mockImplementationOnce(async (rows, beforeCommit) => {
+    // The competing write commits after the detached preflight and before its admission transaction.
+    expect(await cache.saveMessages('chat', [history])).toBe(true)
+    await indexMessages([history], {}, account)
+    return original(rows, beforeCommit)
+  })
+  const rows = [repeat, successor]
+  expect(await chatStore.getState().saveDateLookupPage(contact, rows, false)).toBe(true)
+  expect(rows.map(row => row.id)).toEqual([successor.id])
+  expect((await cache.getMessages('chat', contact)).map(row => row.id)).toEqual([history.id, successor.id])
+  expect(chatStore.getState().conversationGaps.get(contact)).toEqual([
+    expect.objectContaining({ start: +successor.timestamp, startId: successor.stanzaId }),
+  ])
+  expect((await search('tickets')).map(row => row.messageId)).toEqual([history.id])
 })
