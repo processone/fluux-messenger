@@ -864,6 +864,9 @@
             "couldNotDecryptUnreadable": "تعذّرت قراءة هذه الرسالة"
         },
         "verifyPeer": {
+            "omemoTitle": "تحقّق من جهاز OMEMO الخاص بـ{{name}}",
+            "omemoMenuViewVerified": "عرض جهاز OMEMO الذي تم التحقّق منه لـ{{name}}",
+            "omemoBody": "اطلب من {{name}} عرض بصمة الإصبع على ذلك الجهاز. قارن كل خانة بالبصمة أدناه.",
             "chipAriaLabel": "مشفّر إلى {{name}}. انقر للتحقق من البصمة",
             "dialogTitle": "التحقق من مفتاح OpenPGP الخاص بـ {{name}}",
             "menuViewVerified": "عرض مفتاح OpenPGP الموثّق الخاص بـ {{name}}",

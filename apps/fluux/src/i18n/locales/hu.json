@@ -853,6 +853,9 @@
             "couldNotDecryptUnreadable": "Ezt az üzenetet nem sikerült elolvasni"
         },
         "verifyPeer": {
+            "omemoTitle": "{{name}} OMEMO-eszközének ellenőrzése",
+            "omemoMenuViewVerified": "{{name}} ellenőrzött OMEMO-eszközének megtekintése",
+            "omemoBody": "Kérd meg {{name}} felhasználót, hogy jelenítse meg az ujjlenyomatot azon az eszközön. Hasonlíts össze minden karaktert az alábbi ujjlenyomattal.",
             "chipAriaLabel": "Titkosítva {{name}} számára. Kattintson a ujjlenyomat ellenőrzéséhez",
             "dialogTitle": "{{name}} OpenPGP-kulcsának ellenőrzése",
             "menuViewVerified": "{{name}} ellenőrzött OpenPGP-kulcsának megtekintése",

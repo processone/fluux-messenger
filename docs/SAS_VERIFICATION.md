@@ -1,13 +1,14 @@
 # SAS Identity Verification
 
-How Fluux verifies a contact's encryption key with a short code, how another XMPP
-client can interoperate, and how to fall back to fingerprint comparison. For the
-end-user encryption guide, see [ENCRYPTION.md](ENCRYPTION.md).
+How Fluux verifies a contact's OpenPGP key with a short code, how another XMPP
+client can interoperate, and how to fall back to fingerprint comparison. OMEMO
+compares the full fingerprint of the selected device without a short code; see
+[OMEMO device trust](ENCRYPTION.md#omemo-device-trust).
 
-## Verification roadmap
+## OpenPGP verification roadmap
 
-People skip verification when it means comparing 40 to 64 hex characters. Fluux
-makes the first step trivial and layers stronger checks on top:
+People skip verification when it means comparing long fingerprints. For OpenPGP,
+Fluux offers a short code first and layers stronger checks on top:
 
 1. **Short code (SAS)** (shipped, specified below): an 8-digit code derived from
    both fingerprints; seconds to read out.
@@ -61,9 +62,9 @@ JIDs (strip any resource); the lexicographically smaller JID owns `firstHalf`,
 the other owns `secondHalf`. Each side reads its own half aloud and types the
 peer's. A client that just shows all 8 digits still interoperates.
 
-## Verification flow
+## OpenPGP verification flow
 
-`apps/fluux/src/components/VerifyPeerDialog.tsx`:
+For an OpenPGP key, `apps/fluux/src/components/VerifyPeerDialog.tsx` follows this flow:
 
 1. Both sides have exchanged a message, so each holds the other's PEP key.
 2. The dialog shows "your code" (read aloud) and an input for "their code".
@@ -256,10 +257,10 @@ Nothing here is bound to Fluux internals: the SAS is two fingerprints plus SHA-2
 
 ## Fingerprint-only fallback
 
-Many clients (Gajim, Dino, Conversations) show the raw fingerprint but not this
-SAS. Fall back to comparing the **full fingerprint** out-of-band. In Fluux this is
-the "show full fingerprints" toggle in the verify dialog; it records the same
-verified fingerprint, so trust behaves identically.
+When the other client shows an OpenPGP fingerprint but does not support this
+short code, compare the **full fingerprint** out-of-band. In the OpenPGP verify
+dialog, choose **Compare full fingerprints instead**. This records the same
+verified fingerprint as the short-code path.
 
 Compare the **entire** fingerprint, ignoring case and whitespace: the native
 (Sequoia) backend emits upper-case, openpgp.js lower-case, and clients may insert

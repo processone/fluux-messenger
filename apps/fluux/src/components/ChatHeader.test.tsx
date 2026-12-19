@@ -276,6 +276,25 @@ describe('ChatHeader', () => {
       expect(screen.queryByText('chat.verifyPeer.dialogTitle')).not.toBeInTheDocument()
     })
 
+    it('offers OMEMO verification when the selected device is unverified despite an earlier verified summary', () => {
+      const contact = setupContact()
+      const encryptionState: ConversationEncryptionState = {
+        kind: 'encrypted', protocolId: 'omemo:2', displayName: 'OMEMO', trust: 'verified',
+        fingerprint: '9c3d42223ae166a71633570dcb766366348e353bdc411628c550fe75e5cf9316',
+        identityId: '88394539', canVerify: true,
+        groups: [{ protocolId: 'omemo:2', displayName: 'OMEMO', inUse: true, identities: [{
+          id: '88394539', fingerprint: '7c92e1a3cbbe04ac8340a82dc0dcf21105d951d2e596fce43f986325795d4a1b',
+          trust: 'tofu', usedForEncryption: true, allowedDecisions: ['verified'],
+        }] }],
+      }
+      render(<ChatHeader name={contact.name} type="chat" jid={contact.jid} contact={contact}
+        encryptionState={encryptionState} onEncryptionClick={vi.fn()} />)
+
+      fireEvent.click(screen.getByRole('button', { name: 'chat.verifyPeer.chipAriaLabel' }))
+      expect(screen.getByRole('button', { name: 'chat.verifyPeer.omemoTitle' })).toBeVisible()
+      expect(screen.queryByRole('button', { name: 'chat.verifyPeer.omemoMenuViewVerified' })).not.toBeInTheDocument()
+    })
+
     it('still invokes onVerifyClick when the verified "view" item is clicked', () => {
       const contact = setupContact()
       const onEncryptionClick = vi.fn()

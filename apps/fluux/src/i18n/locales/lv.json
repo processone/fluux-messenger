@@ -856,6 +856,9 @@
             "couldNotDecryptUnreadable": "Šo ziņojumu neizdevās izlasīt"
         },
         "verifyPeer": {
+            "omemoTitle": "Pārbaudīt kontaktpersonas {{name}} OMEMO ierīci",
+            "omemoMenuViewVerified": "Rādīt kontaktpersonas {{name}} pārbaudīto OMEMO ierīci",
+            "omemoBody": "Palūdziet kontaktpersonai {{name}} parādīt pirkstu nospiedumu šajā ierīcē. Salīdziniet katru rakstzīmi ar tālāk redzamo nospiedumu.",
             "chipAriaLabel": "Šifrēts {{name}}. Noklikšķiniet, lai pārbaudītu pirkstu nospiedumu",
             "dialogTitle": "Pārbaudīt {{name}} OpenPGP atslēgu",
             "menuViewVerified": "Skatīt {{name}} pārbaudīto OpenPGP atslēgu",

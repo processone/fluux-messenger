@@ -855,6 +855,9 @@
             "couldNotDecryptUnreadable": "Ovu poruku nije bilo moguće pročitati"
         },
         "verifyPeer": {
+            "omemoTitle": "Provjeri OMEMO uređaj kontakta {{name}}",
+            "omemoMenuViewVerified": "Prikaži provjereni OMEMO uređaj kontakta {{name}}",
+            "omemoBody": "Zamoli kontakt {{name}} da prikaže otisak na tom uređaju. Usporedi svaki znak s otiskom u nastavku.",
             "chipAriaLabel": "Šifrirano za {{name}}. Kliknite za provjeru otiska",
             "dialogTitle": "Provjeri OpenPGP ključ korisnika {{name}}",
             "menuViewVerified": "Prikaži provjereni OpenPGP ključ korisnika {{name}}",

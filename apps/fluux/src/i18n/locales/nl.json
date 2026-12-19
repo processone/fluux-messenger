@@ -853,6 +853,9 @@
             "couldNotDecryptUnreadable": "Dit bericht kon niet gelezen worden"
         },
         "verifyPeer": {
+            "omemoTitle": "Verifieer het OMEMO-apparaat van {{name}}",
+            "omemoMenuViewVerified": "Bekijk het geverifieerde OMEMO-apparaat van {{name}}",
+            "omemoBody": "Vraag {{name}} om de vingerafdruk op dat apparaat te tonen. Vergelijk elk teken met de vingerafdruk hieronder.",
             "chipAriaLabel": "Versleuteld naar {{name}}. Klik om vingerafdruk te verifiëren",
             "dialogTitle": "Verifieer de OpenPGP-sleutel van {{name}}",
             "menuViewVerified": "Bekijk de geverifieerde OpenPGP-sleutel van {{name}}",

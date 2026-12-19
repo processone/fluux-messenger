@@ -856,6 +856,9 @@
             "couldNotDecryptUnreadable": "Diese Nachricht konnte nicht gelesen werden"
         },
         "verifyPeer": {
+            "omemoTitle": "OMEMO-Gerät von {{name}} verifizieren",
+            "omemoMenuViewVerified": "Verifiziertes OMEMO-Gerät von {{name}} anzeigen",
+            "omemoBody": "Bitte {{name}}, den Fingerabdruck auf diesem Gerät anzuzeigen. Vergleiche jedes Zeichen mit dem Fingerabdruck unten.",
             "chipAriaLabel": "Verschlüsselt an {{name}}. Klicken, um Fingerabdruck zu verifizieren",
             "dialogTitle": "OpenPGP-Schlüssel von {{name}} verifizieren",
             "menuViewVerified": "Verifizierten OpenPGP-Schlüssel von {{name}} anzeigen",

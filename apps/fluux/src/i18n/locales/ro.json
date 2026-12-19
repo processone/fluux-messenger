@@ -857,6 +857,9 @@
             "couldNotDecryptUnreadable": "Acest mesaj nu a putut fi citit"
         },
         "verifyPeer": {
+            "omemoTitle": "Verifică dispozitivul OMEMO al contactului {{name}}",
+            "omemoMenuViewVerified": "Vezi dispozitivul OMEMO verificat al contactului {{name}}",
+            "omemoBody": "Cere-i contactului {{name}} să afișeze amprenta pe acel dispozitiv. Compară fiecare caracter cu amprenta de mai jos.",
             "chipAriaLabel": "Criptat către {{name}}. Faceți clic pentru a verifica amprenta",
             "dialogTitle": "Verifică cheia OpenPGP a lui {{name}}",
             "menuViewVerified": "Vezi cheia OpenPGP verificată a lui {{name}}",

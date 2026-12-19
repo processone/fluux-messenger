@@ -856,6 +856,9 @@
             "couldNotDecryptUnreadable": "Ce message n'a pas pu être lu"
         },
         "verifyPeer": {
+            "omemoTitle": "Vérifier l’appareil OMEMO de {{name}}",
+            "omemoMenuViewVerified": "Voir l’appareil OMEMO vérifié de {{name}}",
+            "omemoBody": "Demandez à {{name}} d’afficher l’empreinte sur cet appareil. Comparez chaque caractère avec l’empreinte ci-dessous.",
             "chipAriaLabel": "Chiffré à destination de {{name}}. Cliquez pour vérifier l'empreinte",
             "dialogTitle": "Vérifier la clé OpenPGP de {{name}}",
             "menuViewVerified": "Voir la clé OpenPGP vérifiée de {{name}}",

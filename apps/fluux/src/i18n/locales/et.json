@@ -855,6 +855,9 @@
             "couldNotDecryptUnreadable": "Seda sõnumit ei õnnestunud lugeda"
         },
         "verifyPeer": {
+            "omemoTitle": "Kontrolli kasutaja {{name}} OMEMO seadet",
+            "omemoMenuViewVerified": "Kuva kasutaja {{name}} kontrollitud OMEMO seade",
+            "omemoBody": "Palu kasutajal {{name}} selles seadmes sõrmejälge näidata. Võrdle iga märki alloleva sõrmejäljega.",
             "chipAriaLabel": "Krüpteeritud {{name}}-le. Klõpsa sõrmejälje kinnitamiseks",
             "dialogTitle": "Kinnita {{name}} OpenPGP võti",
             "menuViewVerified": "Kuva {{name}} kinnitatud OpenPGP võti",
