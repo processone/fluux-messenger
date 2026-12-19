@@ -391,9 +391,9 @@ export function OpenPgpSettings() {
     setIsToggling(true)
     try {
       if (!next) {
-        // Turning OFF — unchanged behaviour.
         setOpenpgpEnabled(false)
-        if (online) await unregisterE2EEPlugins(client)
+        // A retained active plugin must still handle replay while reconnecting.
+        await unregisterE2EEPlugins(client, { pendingOnly: !online })
         setFingerprint(null)
         return
       }

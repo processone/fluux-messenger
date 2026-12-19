@@ -242,19 +242,62 @@ describe('unregisterE2EEPlugins', () => {
     expect(unregister).not.toHaveBeenCalled()
   })
 
+  it('cancels a pending OpenPGP registration without publishing app readiness (P1)', async () => {
+    useEncryptionSettingsStore.setState({ openpgpEnabled: true, pluginRegisteredAt: 0, registrationError: null })
+    let enter!: () => void
+    let finish!: () => void
+    const started = new Promise<void>(resolve => { enter = resolve })
+    const pending = new Promise<void>(resolve => { finish = resolve })
+    const client = makeClient(async () => { enter(); await pending })
+    const unregister = vi.fn(async () => { finish() })
+    Object.assign(client.e2ee!, { unregister })
+    const registering = registerE2EEPlugins(client)
+    await started
+    await unregisterE2EEPlugins(client)
+    finish()
+    await registering
+
+    expect(unregister).toHaveBeenCalledExactlyOnceWith('openpgp')
+    expect(useEncryptionSettingsStore.getState().pluginRegisteredAt).toBe(0)
+    expect(useEncryptionSettingsStore.getState().registrationError).toBeNull()
+  })
+
   it('unregisters the openpgp plugin once', async () => {
     const unregister = vi.fn().mockResolvedValue(undefined)
     await unregisterE2EEPlugins(clientWith({}, unregister))
     expect(unregister).toHaveBeenCalledExactlyOnceWith('openpgp')
   })
 
-  it('logs and swallows an unregistration failure', async () => {
+  it('waits for active removal before re-enabling OpenPGP (P1)', async () => {
+    useEncryptionSettingsStore.setState({ openpgpEnabled: true, pluginRegisteredAt: 0, registrationError: null })
+    let release!: () => void
+    const hold = new Promise<void>(resolve => { release = resolve })
+    const register = vi.fn(async () => {})
+    const client = makeClient(register)
+    let active = true
+    const getPlugin = vi.fn(() => active ? {} : null)
+    Object.assign(client.e2ee!, {
+      getPlugin,
+      unregister: async () => { active = false; await hold },
+    })
+    const removing = unregisterE2EEPlugins(client)
+    getPlugin.mockClear()
+    const reenabling = registerE2EEPlugins(client)
+    expect(getPlugin).not.toHaveBeenCalled()
+    release()
+    await Promise.all([removing, reenabling])
+    expect(register).toHaveBeenCalledOnce()
+    expect(useEncryptionSettingsStore.getState().pluginRegisteredAt).toBe(1)
+    expect(useEncryptionSettingsStore.getState().registrationError).toBeNull()
+  })
+
+  it('logs and swallows an unregistration failure without exporting its detail (P1)', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
       await expect(
-        unregisterE2EEPlugins(clientWith({}, () => Promise.reject(new Error('boom')))),
+        unregisterE2EEPlugins(clientWith({}, () => Promise.reject(new Error('storage path: /private/account-store')))),
       ).resolves.toBeUndefined()
-      expect(error).toHaveBeenCalledWith('[Fluux] E2EE plugin unregistration failed:', expect.any(Error))
+      expect(error).toHaveBeenCalledExactlyOnceWith('[Fluux] E2EE plugin unregistration failed')
     } finally {
       error.mockRestore()
     }

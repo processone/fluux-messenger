@@ -2063,23 +2063,23 @@ export class XMPPClient {
       if (this.e2ee.getAccountJid() === bareJid) return
       // Different JID: tear down and rebuild. Fire-and-forget shutdown
       // since we don't want to block the connect path on plugin cleanup.
-      void this.e2ee.shutdown().catch(() => {})
-      this.e2ee = null
+      void this.tearDownE2EEManager()
     }
 
     const e2eeLogger = createE2EEDiagnosticLogger({
       addEvent: (message, category) => this.stores?.console.addEvent(message, category),
     })
 
-    this.e2ee = new E2EEManager({
+    const manager: E2EEManager = new E2EEManager({
       storage: this.e2eeStorageBackend,
       storageByPlugin: this.e2eeStorageByPlugin,
-      xmpp: this.buildE2EEPrimitives(),
+      xmpp: this.buildE2EEPrimitives(() => this.e2ee === manager && !!this.currentJid && getBareJid(this.currentJid) === bareJid),
       account: { jid: bareJid },
       logger: e2eeLogger,
       ...(this.e2eePlugins && { expectedPlugins: this.e2eePlugins }),
     })
-    this.configureE2EE?.(this.e2ee)
+    this.e2ee = manager
+    this.configureE2EE?.(manager)
     // Route plugin-reported security upgrades (e.g. a late-arriving
     // sender key flipping a previously-untrusted message to trusted)
     // onto the SDK event surface so store bindings can patch messages
@@ -2164,7 +2164,9 @@ export class XMPPClient {
     const manager = this.e2ee
     if (!manager) return
     this.e2ee = null
-    await manager.shutdown().catch(() => {})
+    await manager.shutdown().catch(() => {
+      manager.getDiagnosticLogger().warn('One or more E2EE plugins failed to shut down')
+    })
   }
 
   /**
@@ -2174,28 +2176,39 @@ export class XMPPClient {
    *
    * @internal
    */
-  private buildE2EEPrimitives(): XMPPPrimitives {
+  private buildE2EEPrimitives(isCurrent: () => boolean): XMPPPrimitives {
+    const assertCurrent = () => {
+      // Init can still be unwinding after the client replaces this manager.
+      if (!isCurrent()) throw new Error('E2EE account session ended')
+    }
     return {
       sendStanza: async (data) => {
+        assertCurrent()
         await this.sendStanza(dataToElement(data))
       },
       queryDisco: async (jid) => {
+        assertCurrent()
         return this.server.queryInfo(jid)
       },
       publishPEP: async (node, item, options) => {
+        assertCurrent()
         await this.#internal.pubsub.publish(node, item, options)
       },
       retractPEP: async (node, itemId) => {
+        assertCurrent()
         await this.#internal.pubsub.retract(node, itemId)
       },
       deletePEP: async (node) => {
+        assertCurrent()
         await this.#internal.pubsub.deleteNode(node)
       },
       queryPEP: async (jid, node, maxItems, options) => {
+        assertCurrent()
         return this.#internal.pubsub.query(jid, node, maxItems, options)
       },
       subscribePEP: (jid, node, cb) => {
-        return this.#internal.pubsub.subscribe(jid, node, cb)
+        assertCurrent()
+        return this.#internal.pubsub.subscribe(jid, node, item => { if (isCurrent()) cb(item) })
       },
     }
   }

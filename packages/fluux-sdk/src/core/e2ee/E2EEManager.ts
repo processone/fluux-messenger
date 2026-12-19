@@ -102,6 +102,12 @@ export class E2EEEncryptionRequiredError extends Error {
   }
 }
 
+interface PluginRegistration {
+  plugin: E2EEPlugin
+  initialized: Promise<void>
+  teardown?: Promise<void>
+}
+
 /**
  * Host that owns registered plugins and dispatches encrypt/decrypt to the
  * right one. Plugins do not negotiate among themselves; all selection
@@ -109,6 +115,8 @@ export class E2EEEncryptionRequiredError extends Error {
  */
 export class E2EEManager {
   private readonly plugins = new Map<string, E2EEPlugin>()
+  private readonly registrations = new Map<string, PluginRegistration>()
+  private shutdownPromise?: Promise<void>
   private readonly pins = new Map<string, PinnedStrategy>()
   private plaintextGuard?: (peer: BareJID) => Promise<void>
   private strategyPinPolicy: StrategyPolicy | null = null
@@ -201,12 +209,18 @@ export class E2EEManager {
   }
 
   /**
-   * Register and initialize a plugin. Calls {@link E2EEPlugin.init} with a
-   * context scoped to this manager. Throws if the plugin id is already taken.
+   * Reserve the plugin ID through initialization, active use and teardown.
+   * Concurrent registrations of distinct IDs are independent. The plugin
+   * becomes visible and emits a registration notification only after init
+   * succeeds, unless unregister or shutdown cancelled the attempt first.
+   * A failed attempt rejects after cleanup and can then be retried on an
+   * manager once it is not draining. Duplicate attempts and attempts during
+   * manager shutdown reject.
    */
   async register(plugin: E2EEPlugin): Promise<void> {
     const id = plugin.descriptor.id
-    if (this.plugins.has(id)) {
+    if (this.shutdownPromise) throw new Error('E2EE manager is shutting down')
+    if (this.registrations.has(id)) {
       throw new Error(`E2EE plugin already registered: ${id}`)
     }
     const backend = this.storageByPlugin.get(id) ?? this.storage
@@ -218,20 +232,42 @@ export class E2EEManager {
       xmpp: this.xmpp,
       logger: this.logger,
       account: this.account,
-      reportSecurityContextUpdate: (update) => this.dispatchSecurityContextUpdate(update),
+      reportSecurityContextUpdate: (update) => {
+        if (!entry.teardown) this.dispatchSecurityContextUpdate(update)
+      },
       notifyKeyUnlocked: () => {
+        if (entry.teardown) return
         this.keyUnlockedCallback?.()
         this.dispatchConversationSecurityChanged(null)
       },
-      reportPeerIdentitiesChanged: (peer) => this.dispatchConversationSecurityChanged(peer),
-      reportLocalKeyStateChanged: () => this.dispatchConversationSecurityChanged(null),
+      reportPeerIdentitiesChanged: (peer) => {
+        if (!entry.teardown) this.dispatchConversationSecurityChanged(peer)
+      },
+      reportLocalKeyStateChanged: () => {
+        if (!entry.teardown) this.dispatchConversationSecurityChanged(null)
+      },
     }
-    await plugin.init(ctx)
+    const entry: PluginRegistration = {
+      plugin,
+      initialized: Promise.resolve().then(() => plugin.init(ctx)),
+    }
+    this.registrations.set(id, entry)
+    try {
+      await entry.initialized
+    } catch (error) {
+      await this.teardownRegistration(id, entry).catch(() => {
+        this.logger.warn(`E2EE plugin ${id} cleanup after initialization failed`)
+      })
+      throw error
+    }
+    if (entry.teardown) {
+      await entry.teardown
+      throw new E2EEPluginError('transient', 'registration-cancelled', `E2EE plugin registration cancelled: ${id}`)
+    }
     this.plugins.set(id, plugin)
     this.logger.info(`E2EE plugin registered: ${id}`)
     this.drainPendingPeerKeyChanges(id, plugin)
-    this.pluginRegisteredCallback?.(id)
-    this.dispatchConversationSecurityChanged(null)
+    this.notifyPluginChange(id, 'registered')
   }
 
   /**
@@ -255,14 +291,40 @@ export class E2EEManager {
     }
   }
 
-  /** Shut down and remove a plugin. Safe to call with an unknown id. */
+  /**
+   * Remove an active plugin immediately, or cancel a pending registration.
+   * Waits for that attempt's initialization and teardown to settle. Calls
+   * for an ID already tearing down share its result; unknown IDs are a no-op.
+   * A previously active plugin emits one removal notification even if its
+   * teardown rejects; a cancelled registration emits neither notification.
+   */
   async unregister(id: string): Promise<void> {
-    const plugin = this.plugins.get(id)
-    if (!plugin) return
-    this.plugins.delete(id)
-    await plugin.shutdown()
-    this.logger.info(`E2EE plugin unregistered: ${id}`)
-    this.pluginUnregisteredCallback?.(id)
+    const entry = this.registrations.get(id)
+    if (entry) await this.teardownRegistration(id, entry)
+  }
+
+  private teardownRegistration(id: string, entry: PluginRegistration): Promise<void> {
+    if (entry.teardown) return entry.teardown
+    const wasActive = this.plugins.delete(id)
+    entry.teardown = entry.initialized.catch(() => {
+      // A failed init can still have acquired resources owned by shutdown.
+    }).then(() => entry.plugin.shutdown()).finally(() => {
+      this.registrations.delete(id)
+      if (wasActive) {
+        this.logger.info(`E2EE plugin unregistered: ${id}`)
+        this.notifyPluginChange(id, 'unregistered')
+      }
+    })
+    return entry.teardown
+  }
+
+  private notifyPluginChange(id: string, change: 'registered' | 'unregistered'): void {
+    try {
+      const callback = change === 'registered' ? this.pluginRegisteredCallback : this.pluginUnregisteredCallback
+      callback?.(id)
+    } catch {
+      this.logger.warn(`E2EE plugin ${id} ${change} listener threw`)
+    }
     this.dispatchConversationSecurityChanged(null)
   }
 
@@ -1033,17 +1095,26 @@ export class E2EEManager {
     }
   }
 
-  /** Tear everything down — e.g. on account switch or logout. */
-  async shutdown(): Promise<void> {
-    const ids = [...this.plugins.keys()]
-    for (const id of ids) {
-      await this.unregister(id)
-    }
+  /**
+   * Cancel pending registrations, remove active plugins and wait for every
+   * teardown, including ones in progress. Concurrent calls share the drain.
+   * Rejects with an AggregateError if a teardown failed, after all manager
+   * cleanup has finished. The manager then accepts new registrations.
+   */
+  shutdown(): Promise<void> {
+    return this.shutdownPromise ??= this.shutdownPlugins().finally(() => { this.shutdownPromise = undefined })
+  }
+
+  private async shutdownPlugins(): Promise<void> {
+    const results = await Promise.allSettled([...this.registrations.keys()].map(id => this.unregister(id)))
     this.pins.clear()
+    this.capabilitySession++
     this.capabilityCache.clear()
     this.securityContextListeners.clear()
     this.conversationSecurityListeners.clear()
     this.forcedPlaintextConversations.clear()
+    const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
+    if (errors.length) throw new AggregateError(errors, 'E2EE plugin shutdown failed')
   }
 }
 
