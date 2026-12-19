@@ -154,8 +154,8 @@ describe('ContactProfileView', () => {
       await i18n.init({ lng: 'en', resources: { en: { translation: en } } })
       render(<I18nextProvider i18n={i18n}><ContactProfileView {...props} /></I18nextProvider>)
       fireEvent.click(screen.getByRole('button', { name: 'Encrypted, not verified' }))
-      const laptopRow = screen.getByText('Laptop · OMEMO 2').closest('[data-testid="identity-row"]')!
-      fireEvent.click(within(laptopRow).getByRole('button', { name: 'Trust', exact: true }))
+      const laptopRow = screen.getByText('Laptop · OMEMO 2').closest<HTMLElement>('[data-testid="identity-row"]')!
+      fireEvent.click(within(laptopRow).getByRole('button', { name: 'Trust' }))
 
       const heading = await screen.findByRole('heading', { name: "Verify Sofia's OMEMO device" })
       const dialog = within(heading.closest('.fluux-glass')!)
