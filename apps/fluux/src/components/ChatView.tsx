@@ -166,6 +166,10 @@ export function ChatView({ onBack, onSwitchToMessages, onSearchInConversation, o
         peerIdentity?: PeerIdentity
       }
   >({ open: false })
+  // Hiding the prompt on a chat switch would let it reopen with an old fingerprint on return.
+  if (verifyDialogState.open && verifyDialogState.protocolId === OMEMO_ID && verifyDialogState.peerJid !== activeConversation?.id) {
+    setVerifyDialogState({ open: false })
+  }
   const omemoIdentity = omemoVerificationIdentity(encryptionState)
   // Trust and fingerprint must come from the same device, not the earlier conversation summary.
   const omemoCanDecide = !!omemoIdentity?.fingerprint && (omemoIdentity.allowedDecisions.includes('verified')
@@ -316,7 +320,7 @@ export function ChatView({ onBack, onSwitchToMessages, onSearchInConversation, o
           )}
 
           {/* Verify-peer dialog — opened from the encryption icon in the header */}
-          {verifyDialogState.open && jid && (verifyDialogState.protocolId !== OMEMO_ID || verifyDialogState.peerJid === activeConversation.id) && (
+          {verifyDialogState.open && jid && (
             <VerifyPeerDialog
               protocolId={verifyDialogState.protocolId}
               peerIdentity={verifyDialogState.peerIdentity}

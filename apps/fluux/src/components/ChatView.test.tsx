@@ -584,6 +584,48 @@ describe('ChatView', () => {
     expect(composerCallbacks().onEncryptionClick).toBeUndefined()
   })
 
+  describe('OMEMO verification from the chat shield', () => {
+    const device = {
+      id: '88394539', fingerprint: '7c92e1a3cbbe04ac8340a82dc0dcf21105d951d2e596fce43f986325795d4a1b',
+      trust: 'tofu' as const, usedForEncryption: true, allowedDecisions: ['verified' as const],
+    }
+    const chat = { id: 'alice@example.com', name: 'Alice', type: 'chat' as const, unreadCount: 0 }
+    const encryption = (inUse: boolean): ConversationEncryptionState => ({
+      kind: 'encrypted', protocolId: 'omemo:2', displayName: 'OMEMO', fingerprint: device.fingerprint,
+      trust: 'tofu', identityId: device.id, canVerify: true,
+      groups: [{ protocolId: 'omemo:2', displayName: 'OMEMO', inUse, identities: [device] }],
+    })
+    const openShield = () => fireEvent.click(screen.getByRole('button', { name: 'chat.verifyPeer.chipAriaLabel' }))
+
+    it('dismisses the device comparison when leaving the chat and does not reopen it on return', () => {
+      mockActiveConversation = chat
+      mockEncryptionState = encryption(true)
+      const { rerender } = render(<ChatView />)
+      openShield()
+      fireEvent.click(screen.getByRole('button', { name: /chat\.verifyPeer\.omemoTitle$/ }))
+      expect(screen.getByRole('heading', { name: 'chat.verifyPeer.omemoTitle' })).toBeVisible()
+
+      mockActiveConversation = { ...chat, id: 'bob@example.com', name: 'Bob' }
+      mockEncryptionState = { kind: 'disabled' }
+      rerender(<ChatView />)
+      expect(screen.queryByRole('heading', { name: 'chat.verifyPeer.omemoTitle' })).not.toBeInTheDocument()
+
+      mockActiveConversation = chat
+      mockEncryptionState = encryption(true)
+      rerender(<ChatView />)
+      expect(screen.queryByRole('heading', { name: 'chat.verifyPeer.omemoTitle' })).not.toBeInTheDocument()
+    })
+
+    it('does not offer chat verification if the latest group is not in use', () => {
+      mockActiveConversation = chat
+      mockEncryptionState = encryption(false)
+      render(<ChatView />)
+      openShield()
+      expect(screen.getByRole('button', { name: /chat\.encryption\.disableEncryption$/ })).toBeVisible()
+      expect(screen.queryByRole('button', { name: /chat\.verifyPeer\.omemoTitle$/ })).not.toBeInTheDocument()
+    })
+  })
+
   it('confirms a reaction only after the send is accepted', async () => {
     mockActiveConversation = { id: 'alice@example.com', name: 'Alice', type: 'chat', unreadCount: 0 }
     mockActiveMessages = [createMessage({ body: 'Accepted reaction', reactions: { '🔥': ['alice@example.com'] } })]
