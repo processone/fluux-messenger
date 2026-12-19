@@ -11,6 +11,7 @@ import { NS_LEGACY_DEVICELIST, NS_LEGACY_OMEMO, NS_OMEMO, bundlesNode, devicesNo
 import { bundleFromXml, fetchDeviceList, legacyBundleNode, publishDeviceList } from './pep'
 import { dataToElement, elementToData } from './stanzaData'
 import { PluginStorageOmemoStore } from './store'
+import { setVerified } from './verifiedDevices'
 import { createMockPluginContext, type MockNetwork } from './testing/MockPluginContext'
 
 const aliceJid = 'alice@example.org'
@@ -274,6 +275,34 @@ describe('legacy OMEMO one-to-one messaging', () => {
     expect((await alice.plugin.listPeerIdentities(bobJid))[0]).toMatchObject({
       id: original.id, trust: 'verified', usedForEncryption: true,
     })
+  })
+
+  it('distinguishes unconfirmed and confirmed departures after a denied list read (FLM-1201 part 5)', async () => {
+    const alice = await ready(aliceJid)
+    const bob = await ready(bobJid, alice.network)
+    await setVerified(alice.ctx.storage, bobJid, bob.id, bob.identity.fingerprint)
+    const xmpp = alice.ctx.xmpp
+    const query = xmpp.queryPEP.bind(xmpp)
+    const denied: typeof query = (owner, node, ...args) =>
+      owner === bobJid && (node === devicesNode() || node === NS_LEGACY_DEVICELIST)
+        ? Promise.reject(new Error('not-allowed')) : query(owner, node, ...args)
+
+    xmpp.queryPEP = denied
+    const unconfirmed = await alice.plugin.readPeerIdentities(bobJid)
+    expect(unconfirmed).toMatchObject({ listUnavailable: true, identities: [{
+      deviceId: bob.id, fingerprint: bob.identity.fingerprint, trust: 'verified', usedForEncryption: false,
+    }] })
+    expect(unconfirmed.identities[0].inactiveSince).toBeUndefined()
+    expect(unconfirmed.identities[0].notUsedReason).toBeUndefined()
+
+    xmpp.queryPEP = query
+    expect((await alice.plugin.readPeerIdentities(bobJid)).identities[0].usedForEncryption).toBe(true)
+    await list(bob, 'omemo2', [])
+    await list(bob, 'legacy', [])
+    const [departed] = (await alice.plugin.readPeerIdentities(bobJid)).identities
+    expect(departed).toMatchObject({ inactiveSince: expect.any(Number), trust: 'verified' })
+    xmpp.queryPEP = denied
+    expect(await alice.plugin.readPeerIdentities(bobJid)).toEqual({ listUnavailable: true, identities: [departed] })
   })
 
   it('retains a refusal when a key moves lists and marks it Inactive only after its last departure', async () => {

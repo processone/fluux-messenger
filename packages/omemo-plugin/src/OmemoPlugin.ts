@@ -388,7 +388,7 @@ export class OmemoPlugin implements E2EEPlugin {
         row.allowedDecisions = []
         continue
       }
-      if (!current && state.ids.includes(row.deviceId) && (row.usedForEncryption || row.notUsedReason === 'no-key')) {
+      if (!current && (row.usedForEncryption || (row.notUsedReason === 'no-key' && row.inactiveSince === undefined))) {
         row.usedForEncryption = false
         delete row.notUsedReason
         continue
