@@ -4,11 +4,24 @@ Fluux has experimental, opt-in OMEMO 2 and text-only legacy OMEMO for one-to-one
 
 The [Python reference harness](../packages/omemo/src/interop/README.md) checks interoperability with python-omemo at the library and plugin layers. Its in-memory PEP cases do not verify a desktop client on a live XMPP server.
 
+## Live compatibility results
+
+These entries refer to Fluux desktop against disposable ejabberd. A protocol name in the peer column describes the reference backend, not an observed result.
+
+| Peer | Version | Observed protocol | Result and coverage |
+| --- | --- | --- | --- |
+| python-omemo (OMEMO 2) | — | — | Live check pending. |
+| python-omemo (legacy) | — | — | Live check pending. |
+| Gajim | — | — | Live check pending. |
+| Dino | — | — | Live check pending. |
+| Conversations (Android emulator) | — | — | Untested: the isolated Android setup was not selected. |
+| Monal for macOS | — | — | Untested: the isolated macOS setup was not selected. |
+
 ## Live client check
 
 Use a disposable local ejabberd instance with PEP and MAM enabled, offline delivery disabled, and reciprocal roster subscriptions. Use fresh accounts and separate profiles for Fluux, the contact, and a second device on each account. Preserve the profiles only for steps that check restart behavior. Do not use shared accounts or a production server.
 
-Record the Fluux, peer and server versions. Send a distinct message in each direction and check the exact received text at both clients. Record the observed encrypted namespace (`urn:xmpp:omemo:2` or `eu.siacs.conversations.axolotl`) and whether the wire recipients match the eligible devices. A visible chat bubble alone does not establish that the message was encrypted.
+Record the Fluux, peer and server versions. Send a distinct message in each direction and check the exact received text at both clients. Inspect the outer stanza for the encrypted namespace (`urn:xmpp:omemo:2` or `eu.siacs.conversations.axolotl`) and check that the wire recipients match the eligible devices. The unique test body must not appear in cleartext anywhere in the outer stanza. A generic fallback notice is allowed. A visible chat bubble alone does not establish that the message was encrypted.
 
 Run the following cases separately for each peer and wire version. Record the outcome of each case independently; do not infer a pass for one peer from a result for another.
 
@@ -20,10 +33,10 @@ Run the following cases separately for each peer and wire version. Record the ou
 | Refused key reappears | The refusal follows the fingerprint, even under a different device ID or protocol. The refused key is not a recipient. |
 | Own device removed | Remove excludes the confirmed device from the applicable lists and records a local refusal. Reannouncement does not lift that refusal. |
 | Crossed starts | Send from both ends before either initial exchange arrives. Verify both original bodies and a follow-up in each direction without a manual session reset. |
-| Late archive delivery | While the receiving client is offline, send an encrypted message and confirm it is stored by MAM. Reconnect and verify that the archive delivers the body once, then exchange a new live message. |
+| Late archive delivery | While Fluux is offline, send an encrypted message and confirm it is stored in MAM. After Fluux reconnects, keep the older archive item out of the initial timeline until a newer live exchange succeeds. Fetch the older item through MAM and verify that its body appears once. Then exchange protected messages in both directions and check that neither side needed session repair. |
 | Restart | Restart both clients with the same profiles. Verify that decisions persist and the clients can still exchange protected messages. |
 
-When no contact device remains eligible, inspect the wire for an unexpected cleartext send; Fluux should block that send for a contact with stored OMEMO trust. If the peer cannot perform a step, record the missing case and why, rather than marking it passed.
+When no contact device remains eligible, Fluux should block the send for a contact with stored OMEMO trust. Confirm on the wire that Fluux sent neither an encrypted copy to an ineligible device nor the unique test body in cleartext. If the peer cannot perform a step, record the missing case and why, rather than marking it passed.
 
 ### Signed device labels
 
