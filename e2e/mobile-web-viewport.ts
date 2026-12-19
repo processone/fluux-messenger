@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { bootDemo } from './harness/demoBoot'
 import { activateChat } from './harness/scrollHarness'
 
@@ -18,48 +18,71 @@ async function changeVisibleArea(page: Page, height: number, top: number, event 
   }, { height, top, event })
 }
 
-const appBounds = (page: Page) => page.locator('#root').evaluate(el => {
+const verticalBounds = (control: Locator) => control.evaluate(el => {
   const { top, bottom } = el.getBoundingClientRect()
   return { top: Math.round(top), bottom: Math.round(bottom) }
 })
 
+async function expectWithin(control: Locator, top: number, bottom: number) {
+  await expect(control).toBeVisible()
+  await expect.poll(async () => {
+    const bounds = await verticalBounds(control)
+    return bounds.top >= top && bounds.bottom <= bottom
+  }).toBe(true)
+}
+
 // Mobile web overflow report: the form, not the document behind the keyboard, must scroll to Connect.
 test('keeps Connect reachable inside the shorter sign-in view', async ({ page }) => {
   await page.goto('/')
+  const app = page.locator('#root')
+  const form = page.locator('.login-surface')
   const address = page.locator('#jid')
   const connect = page.getByRole('button', { name: 'Connect', exact: true })
   await address.focus()
   await changeVisibleArea(page, SHORT_VIEWPORT_HEIGHT, 0)
-  await expect.poll(() => appBounds(page)).toEqual({ top: 0, bottom: SHORT_VIEWPORT_HEIGHT })
+  await expect.poll(() => verticalBounds(app)).toEqual({ top: 0, bottom: SHORT_VIEWPORT_HEIGHT })
+  expect((await verticalBounds(connect)).bottom).toBeGreaterThan(SHORT_VIEWPORT_HEIGHT)
 
-  await connect.scrollIntoViewIfNeeded()
-  await expect.poll(() => connect.evaluate(el => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(SHORT_VIEWPORT_HEIGHT)
+  const scrollBefore = await form.evaluate(el => el.scrollTop)
+  // Page Down scrolls from the focused field even where Playwright cannot send a mobile swipe.
+  await page.keyboard.press('PageDown')
+  await expect.poll(() => form.evaluate(el => el.scrollTop)).toBeGreaterThan(scrollBefore)
+  await expectWithin(connect, 0, SHORT_VIEWPORT_HEIGHT)
   expect(await page.evaluate(() => window.scrollY)).toBe(0)
 
   await address.blur()
   await changeVisibleArea(page, LAYOUT_HEIGHT, 0)
-  await expect.poll(() => appBounds(page)).toEqual({ top: 0, bottom: LAYOUT_HEIGHT })
+  await expect.poll(() => verticalBounds(app)).toEqual({ top: 0, bottom: LAYOUT_HEIGHT })
 })
 
 // Mobile web overflow report: when Safari pans to the composer, keep both edges of the conversation in view.
 test('follows keyboard resize and pan without losing the chat draft', async ({ page }) => {
   await bootDemo(page, '/demo.html?tutorial=false')
   await activateChat(page, 'emma@fluux.chat')
-  const editor = page.locator('textarea.message-input')
+  const app = page.locator('#root')
+  const editor = page.getByPlaceholder('Message Emma Wilson', { exact: true })
+  const header = page.locator('header').filter({ has: page.getByRole('heading', { name: 'Emma Wilson', exact: true }) })
+  const composer = page.locator('[data-conversation-tail] .composer-card')
   await editor.focus()
   const pan = LAYOUT_HEIGHT - SHORT_VIEWPORT_HEIGHT
   await changeVisibleArea(page, SHORT_VIEWPORT_HEIGHT, pan)
-  await expect.poll(() => appBounds(page)).toEqual({ top: pan, bottom: LAYOUT_HEIGHT })
+  await expect.poll(() => verticalBounds(app)).toEqual({ top: pan, bottom: LAYOUT_HEIGHT })
+  await expectWithin(header, pan, LAYOUT_HEIGHT)
+  await expectWithin(composer, pan, LAYOUT_HEIGHT)
+  await expect(editor).toBeFocused()
 
-  // Dismissing an input accessory can move the visible viewport before its next resize.
+  // Dispatch scroll alone so a resize-only listener cannot pass the pan check.
   const movedTop = pan - 24
+  const movedBottom = movedTop + SHORT_VIEWPORT_HEIGHT
   await changeVisibleArea(page, SHORT_VIEWPORT_HEIGHT, movedTop, 'scroll')
-  await expect.poll(() => appBounds(page)).toEqual({ top: movedTop, bottom: movedTop + SHORT_VIEWPORT_HEIGHT })
-  const composer = page.locator('[data-conversation-tail] .composer-card')
-  expect(await composer.evaluate(el => Math.ceil(el.getBoundingClientRect().bottom))).toBeLessThanOrEqual(movedTop + SHORT_VIEWPORT_HEIGHT)
-  await editor.fill('Can we sync at four?')
+  await expect.poll(() => verticalBounds(app)).toEqual({ top: movedTop, bottom: movedBottom })
+  await expectWithin(header, movedTop, movedBottom)
+  await expectWithin(composer, movedTop, movedBottom)
+  await expect(editor).toBeFocused()
+
+  await page.keyboard.type('Can we sync at four?')
   await editor.blur()
   await changeVisibleArea(page, LAYOUT_HEIGHT, 0)
-  await expect.poll(() => appBounds(page)).toEqual({ top: 0, bottom: LAYOUT_HEIGHT })
+  await expect.poll(() => verticalBounds(app)).toEqual({ top: 0, bottom: LAYOUT_HEIGHT })
   await expect(editor).toHaveValue('Can we sync at four?')
 })
