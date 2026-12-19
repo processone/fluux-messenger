@@ -22,7 +22,7 @@ import type { ConversationEncryptionState } from '@/hooks/useConversationEncrypt
 import { trustVisual } from '@/e2ee/trustVisual'
 import { encryptionLabel } from '@/e2ee/encryptionLabel'
 import { useToastStore } from '@/stores/toastStore'
-import { platform } from '@/platform'
+import { isMobileDevice, platform } from '@/platform'
 import { photoBlocksSend, type PendingAttachment } from '@/hooks/usePendingAttachment'
 import { PendingPhotoDetails } from './composer/PendingPhotoDetails'
 import type { ComposerChangeEvent, ComposerInputElement, ComposerSelectEvent } from './composer/composerInput'
@@ -527,7 +527,7 @@ export function MessageComposer({
     input.setSelectionRange(end, end)
   }, [editedRowId, editBody, setText, text])
 
-  // Auto-resize textarea based on content (1-8 lines).
+  // Auto-resize the textarea to its content, up to the current line limit.
   // Kept identity-stable (refs for the callback prop) so the width observer
   // below doesn't re-subscribe on parent re-renders.
   const onInputResizeRef = useRef(onInputResize)
@@ -536,6 +536,7 @@ export function MessageComposer({
   // measurement, with the input frame holding its space until the final height
   // is known so the browser cannot clamp the adjacent message list's scrollTop.
   const inputFrameRef = useRef<HTMLDivElement>(null)
+  const lineLimitRef = useRef(COMPOSER_MAX_LINES)
   const prevValueRef = useRef('')
   const lastSetHeightRef = useRef(0)
   const lastOverflowRef = useRef('')
@@ -548,8 +549,8 @@ export function MessageComposer({
   // mount-scoped for the resize observer, independently of compiler inference.
   const [resizeToContent] = useState(() => (forceRemeasure = false) => {
     const textarea = inputRef.current
-    // A contenteditable input sizes itself in CSS (1 to 8 lines); only a textarea
-    // needs its height written.
+    // A contenteditable input sizes itself between its CSS bounds; only a
+    // textarea needs an explicit height.
     if (!(textarea instanceof HTMLTextAreaElement)) return
 
     if (paddingBlockRef.current < 0 || forceRemeasure) {
@@ -566,7 +567,7 @@ export function MessageComposer({
     // overflow:hidden box with no scrollbar to explain it.
     const paddingBlock = paddingBlockRef.current
     const minHeight = COMPOSER_LINE_HEIGHT + paddingBlock
-    const maxHeight = COMPOSER_LINE_HEIGHT * COMPOSER_MAX_LINES + paddingBlock
+    const maxHeight = COMPOSER_LINE_HEIGHT * lineLimitRef.current + paddingBlock
 
     const value = textarea.value
     const prev = prevValueRef.current
@@ -626,6 +627,49 @@ export function MessageComposer({
 
     if (heightChanged) onInputResizeRef.current?.()
   })
+
+  useLayoutEffect(() => {
+    if (platform().shell !== 'web' || !isMobileDevice() || typeof ResizeObserver === 'undefined') return
+    const editor = inputRef.current
+    const tail = editor?.closest<HTMLElement>('[data-conversation-tail]')
+    const column = tail?.closest<HTMLElement>('[data-conversation-column]')
+    const messages = column?.querySelector(':scope > [data-conversation-messages]')
+    if (!editor || !tail || !column || !messages) return
+
+    column.dataset.fitMobileComposer = ''
+    const previousMaxHeight = editor.style.maxHeight
+    let frame = 0
+    const fit = () => {
+      frame = 0
+      if (!column.clientHeight) return
+      // Reserve all layout outside the editor: everything above the message list,
+      // plus the footer's controls, notices and padding. Only the draft can scroll.
+      const listStyle = getComputedStyle(messages)
+      const listPadding = parseFloat(listStyle.paddingTop) + parseFloat(listStyle.paddingBottom)
+      const available = column.getBoundingClientRect().bottom - messages.getBoundingClientRect().top - listPadding
+      const footerChrome = tail.getBoundingClientRect().height - editor.getBoundingClientRect().height
+      const lines = Math.max(1, Math.min(COMPOSER_MAX_LINES, Math.floor((available - footerChrome) / COMPOSER_LINE_HEIGHT)))
+      if (lines === lineLimitRef.current) return
+      lineLimitRef.current = lines
+      if (editor instanceof HTMLTextAreaElement) resizeToContent(true)
+      else editor.style.maxHeight = `${lines * COMPOSER_LINE_HEIGHT}px`
+    }
+    const observer = new ResizeObserver(() => {
+      // The write can resize the observed footer, so apply it outside observer delivery.
+      if (!frame) frame = requestAnimationFrame(fit)
+    })
+    observer.observe(column)
+    observer.observe(messages)
+    observer.observe(tail)
+    fit()
+    return () => {
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+      delete column.dataset.fitMobileComposer
+      editor.style.maxHeight = previousMaxHeight
+      lineLimitRef.current = COMPOSER_MAX_LINES
+    }
+  }, [resizeToContent])
 
   useEffect(() => {
     resizeToContent()

@@ -1815,6 +1815,11 @@ input[type="range"]::-moz-range-thumb {
   cursor: pointer;
 }
 
+/* The mobile browser gives up draft lines rather than shrinking the header. */
+[data-fit-mobile-composer] > .aurora-horizon {
+  flex-shrink: 0;
+}
+
 /* Message input sizing. A textarea gets its height from MessageComposer's
    autosize; the room composer's contenteditable grows with its content between
    these same bounds. */
