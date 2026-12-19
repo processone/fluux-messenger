@@ -6,16 +6,24 @@ The [Python reference harness](../packages/omemo/src/interop/README.md) checks i
 
 ## Live compatibility results
 
-These entries refer to Fluux desktop against disposable ejabberd. A protocol name in the peer column describes the reference backend, not an observed result.
+These results are for a Fluux 0.19.1 development build on disposable ejabberd 26.09. For each tested peer, both clients received the exact text before and after a same-profile restart. The outer stanzas showed the encrypted namespace and device recipients, with no cleartext copy of the message.
 
-| Peer | Version | Observed protocol | Result and coverage |
+| Peer | Version | Observed protocol | What else the live check showed |
 | --- | --- | --- | --- |
-| python-omemo (OMEMO 2) | 2.1.0 | `urn:xmpp:omemo:2` | Fluux on macOS and the modern-only Python peer exchanged text in both directions on ejabberd 26.09. Lifecycle coverage is incomplete. |
-| python-omemo (legacy) | — | — | Live check pending. |
-| Gajim | — | — | Live check pending. |
-| Dino | — | — | Live check pending. |
-| Conversations (Android emulator) | — | — | Untested: the isolated Android setup was not selected. |
-| Monal for macOS | — | — | Untested: the isolated macOS setup was not selected. |
+| python-omemo with Twomemo, macOS | 2.1.0 | `urn:xmpp:omemo:2` | Fluux held the newly observed and replacement keys, and showed the original fingerprint as Verified on a later departure and return. Retention of the original decision across replacement without a new trust action: untested. |
+| python-omemo with Oldmemo, macOS | 2.1.0 | `eu.siacs.conversations.axolotl` | Fluux held the newly observed and replacement keys. It blocked sends to a refused fingerprint reannounced under another device ID. Retention of the original decision across replacement without a new trust action: untested. |
+| Gajim, Linux | 2.4.3-1 | `eu.siacs.conversations.axolotl` | Passed new-device delivery, withdrawal and return with the prior trusted decision, refusal under a new device ID, own-device removal and refusal, crossed starts, and late archive retrieval. Same-ID key replacement: untested. |
+| Dino, Linux | 0.5.1-1build2 | `eu.siacs.conversations.axolotl` | Passed new-device delivery, withdrawal and return with the prior trusted decision, refusal under a new device ID, own-device removal and refusal, crossed starts, and late archive retrieval. Same-ID key replacement: untested. |
+| Conversations (Android emulator) | — | — | Untested: the private Android emulator and app were not set up. |
+| Monal for macOS | — | — | Untested: a separate macOS environment was not set up. |
+
+Both Python runs also verified ordinary departure and return, refusal under another device ID, and own-device removal with refusal persisting on reannouncement.
+
+All four runs verified simultaneous first sends and older archive-only delivery after newer live traffic. Fluux showed the older text once, and each pair still exchanged protected messages without session repair. The Python runs used **Load earlier messages**. The Linux runs used **Jump to date** because Fluux marked history complete after reconnect. The server's test archive policy stored the encrypted Dino message without a store hint.
+
+The Linux runs used unsigned Fluux 0.19.1 with the production TLS configuration. Neither establishes OMEMO 2 support. Fluux's unit tests cover replacement-key trust decisions. The live Linux refusal checks established that a refused fingerprint stayed blocked under a new device ID, not that Fluux withheld delivery when a different key appeared at an existing ID.
+
+The native Settings check separately showed the signed OMEMO 2 fixture name only with a valid signature; the two invalid variants retained the device ID and fingerprint.
 
 ## Live client check
 
