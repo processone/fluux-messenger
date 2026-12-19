@@ -668,8 +668,8 @@ export interface AttachmentPeerProbe {
   supported: boolean
   /** Discovery could not confirm absence when the peer was not selected. */
   incomplete?: boolean
-  /** Verified recipient in this snapshot; undefined when trust could not be read. */
-  hasVerifiedRecipient?: boolean
+  /** Current verification for the discovered recipients; undefined if the snapshot is stale. */
+  hasVerifiedRecipient?(): boolean | undefined
   check(options?: OutboundEncryptionOptions): Promise<EncryptedAttachmentEligibility>
 }
 

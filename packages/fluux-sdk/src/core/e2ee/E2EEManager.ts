@@ -80,6 +80,7 @@ type StrategyPolicy = (
 interface AttachmentDiscovery {
   incomplete: boolean
   snapshots: Map<E2EEPlugin, AttachmentPeerProbe>
+  verification: Map<AttachmentPeerProbe, boolean | undefined>
 }
 
 
@@ -608,17 +609,24 @@ export class E2EEManager {
     const current = () => !this.shutdownPromise && session === this.capabilitySession &&
       !this.isForcedPlaintext(target) && pin === this.getPinnedStrategy(target) && policy === this.strategyPinPolicy
     try {
-      const discovery = { incomplete: false, snapshots: new Map<E2EEPlugin, AttachmentPeerProbe>() }
+      const discovery: AttachmentDiscovery = { incomplete: false, snapshots: new Map(), verification: new Map() }
+      const selectionAgrees = () => current() &&
+        [...discovery.snapshots].every(([plugin, probe]) => {
+          const cached = this.capabilityCache.get(plugin.descriptor.id, target.peer)
+          return !cached || cached.supported === probe.supported
+        }) && [...discovery.verification].every(([probe, verified]) =>
+          verified !== undefined && verified === probe.hasVerifiedRecipient?.())
       const selected = await this.resolveStrategy(target, discovery)
-      if (!current()) return { status: 'unresolved' }
+      if (!selectionAgrees()) return { status: 'unresolved' }
       if (!selected) return discovery.incomplete || (pin !== null && !this.plugins.has(pin))
         ? { status: 'unresolved' }
         : { status: 'not-encrypted', reason: 'no-strategy' }
       const { plugin, options } = selected
-      const snapshot = discovery.snapshots.get(plugin)
+      const snapshot = discovery.snapshots.get(plugin) ?? await plugin.probeAttachmentPeer?.(target.peer)
+      if (!selectionAgrees()) return { status: 'unresolved' }
       const result = await (snapshot ? snapshot.check(options) : plugin.checkAttachmentEligibility?.(target.peer, options))
-      return current() && this.plugins.get(plugin.descriptor.id) === plugin && result
-        ? result : { status: 'unresolved' }
+      return selectionAgrees() && this.plugins.get(plugin.descriptor.id) === plugin && result &&
+        !(discovery.incomplete && result.status === 'supported') ? result : { status: 'unresolved' }
     } catch (error) {
       return current() && isE2EEPluginError(error)
         ? { status: 'unresolved', code: error.code } : { status: 'unresolved' }
@@ -642,7 +650,11 @@ export class E2EEManager {
     if (this.strategyPinPolicy) {
       const preferred = await this.strategyPinPolicy(target, mutual, async (plugin, peer) => {
         const snapshot = discovery?.snapshots.get(plugin)
-        if (snapshot && target.kind === 'direct' && target.peer === peer) return snapshot.hasVerifiedRecipient
+        if (snapshot && target.kind === 'direct' && target.peer === peer) {
+          const verified = snapshot.hasVerifiedRecipient?.()
+          if (snapshot.hasVerifiedRecipient) discovery?.verification.set(snapshot, verified)
+          return verified
+        }
         const identities = await plugin.listPeerIdentities?.(peer).catch(() => undefined)
         return identities?.some(({ trust, usedForEncryption }) => trust === 'verified' && usedForEncryption)
       })

@@ -48,7 +48,6 @@ import type {
   DecryptResult,
   E2EEPlugin,
   E2EEReconnectInfo,
-  EncryptedAttachmentEligibility,
   EncryptedPayload,
   IdentityInfo,
   InboundDecryptContext,
@@ -3083,7 +3082,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
       const meta = await (advisory
         ? ctx.xmpp.queryPEP(peer, PUBLIC_KEYS_METADATA_NODE, 1, { strict: true })
         : ctx.xmpp.queryPEP(peer, PUBLIC_KEYS_METADATA_NODE, 1))
-      announced = parseAdvertisedFingerprints(meta)
+      announced = parseAdvertisedFingerprints(meta, advisory)
     } catch (err) {
       const { kind, code } = classifyBoundaryError(err)
       const condition = err instanceof Error ? (err as Error & { condition?: string }).condition ?? err.message : undefined
@@ -3603,7 +3602,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     return {
       supported,
       incomplete,
-      hasVerifiedRecipient: current() ? this.activeKeyStandings(peer, certs)
+      hasVerifiedRecipient: () => current() && !incomplete ? this.activeKeyStandings(peer, certs)
         .some(({ standing }) => standing.used && standing.trust === 'verified') : undefined,
       check: async () => {
         await this._firstVerificationsRead?.done
@@ -3617,10 +3616,6 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
         return { status: 'supported' }
       },
     }
-  }
-
-  async checkAttachmentEligibility(peer: BareJID): Promise<EncryptedAttachmentEligibility> {
-    return (await this.probeAttachmentPeer(peer)).check()
   }
 
   private async outboundPeerKeys(peer: BareJID): Promise<string[]> {
@@ -4446,16 +4441,23 @@ function isPreconditionNotMet(err: unknown): boolean {
   return false
 }
 
-function parseAdvertisedFingerprints(items: PEPItem[]): string[] {
+function parseAdvertisedFingerprints(items: PEPItem[], strict = false): string[] {
   const fingerprints: string[] = []
   const seen = new Set<string>()
   for (const item of items) {
     const list = item.payload
-    if (list.name !== 'public-keys-list' || list.attrs?.xmlns !== OX_NAMESPACE) continue
+    if (list.name !== 'public-keys-list' || list.attrs?.xmlns !== OX_NAMESPACE) {
+      if (strict) throw new Error('Unrecognized OpenPGP key list')
+      continue
+    }
     for (const child of list.children) {
-      if (typeof child === 'string') continue
-      if (child.name !== 'pubkey-metadata') continue
-      const fp = firstAttr(child.attrs, ['v6-fingerprint', 'v4-fingerprint'])
+      if (typeof child === 'string' && !child.trim()) continue
+      const fp = typeof child !== 'string' && child.name === 'pubkey-metadata' &&
+        (!strict || !child.attrs?.xmlns || child.attrs.xmlns === OX_NAMESPACE)
+        ? firstAttr(child.attrs, ['v6-fingerprint', 'v4-fingerprint']) : null
+      if (strict && (!fp || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(normalizeFingerprint(fp)))) {
+        throw new Error('Malformed OpenPGP key metadata')
+      }
       if (!fp) continue
       const normalized = normalizeFingerprint(fp)
       if (seen.has(normalized)) continue

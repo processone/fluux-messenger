@@ -47,6 +47,18 @@ it('checks verified OpenPGP rather than a legacy OMEMO route unless explicitly o
       xml('url', {}, 'https://uploads.example.org/agenda.pdf'))])
     const encrypted = await sender.manager.encryptOutbound(target, new TextEncoder().encode(attachment))
     expect(encrypted?.payload.stanzaElement.name).toBe('openpgp')
+
+    sender.manager.invalidateCapability(target.peer, OMEMO_ID)
+    const probeOmemo = sender.omemo.probePeer.bind(sender.omemo)
+    vi.spyOn(sender.omemo, 'probePeer').mockImplementationOnce(async (jid) => {
+      await sender.pgp.setIdentityTrust(target.peer, identity.id, 'tofu')
+      return probeOmemo(jid)
+    })
+    await expect.soft(sender.manager.checkAttachmentEligibility(target)).resolves.toEqual({
+      status: 'unsupported', code: 'omemo-legacy-text-only',
+    })
+    expect(await sender.manager.selectStrategy(target)).toBe(sender.omemo)
+    await sender.pgp.setIdentityTrust(target.peer, identity.id, 'verified')
     clearSessionPassphrase()
     await expect(sender.manager.checkAttachmentEligibility(target)).resolves.toEqual({
       status: 'unresolved', code: 'key-locked',
@@ -127,8 +139,12 @@ it.each(['automatic', 'pinned'])('does not save or publish a newly discovered Op
 it('reports unreadable OpenPGP discovery as unresolved even after an ordinary negative probe', async () => {
   const target = { kind: 'direct', peer: 'robin@unavailable.example.org' } as const
   const sender = await account('camille@unavailable.example.org')
+  const peer = await account(target.peer, sender.net)
+  setSessionPassphrase('disposable test session passphrase')
   try {
     await sender.manager.unregister(OMEMO_ID)
+    await sender.pgp.ensureIdentity()
+    await peer.pgp.ensureIdentity()
     const query = sender.xmpp.queryPEP
     const unreadable = vi.spyOn(sender.xmpp, 'queryPEP').mockImplementation(async (peer, node, ...options) => {
       if (peer === target.peer && node === publicKeys) throw new Error('PEP unavailable')
@@ -138,6 +154,16 @@ it('reports unreadable OpenPGP discovery as unresolved even after an ordinary ne
     await expect(sender.manager.checkAttachmentEligibility(target)).resolves.toEqual({ status: 'unresolved' })
     await expect(sender.manager.checkAttachmentEligibility(target)).resolves.toEqual({ status: 'unresolved' })
     expect(unreadable).toHaveBeenCalledWith(target.peer, publicKeys, 1, { strict: true })
+    unreadable.mockImplementation(query)
+    await expect.soft(sender.manager.checkAttachmentEligibility(target)).resolves.toEqual({ status: 'unresolved' })
+    expect(await sender.manager.selectStrategy(target)).toBeNull()
+    sender.manager.invalidateCapability(target.peer, openPgpId)
+    await expect(sender.manager.checkAttachmentEligibility(target)).resolves.toEqual({ status: 'supported' })
+
+    unreadable.mockImplementation(async (peer, node, ...options) => peer === target.peer && node === publicKeys
+      ? [{ id: 'current', payload: { name: 'public-key-list', attrs: { xmlns: 'urn:xmpp:openpgp:0' }, children: [] } }]
+      : query(peer, node, ...options))
+    await expect.soft(sender.manager.checkAttachmentEligibility(target)).resolves.toEqual({ status: 'unresolved' })
     unreadable.mockImplementation(async (peer, node, ...options) => {
       if (peer === target.peer && node === publicKeys) {
         throw Object.assign(new Error('item-not-found'), { name: 'StanzaError', condition: 'item-not-found' })
@@ -148,6 +174,7 @@ it('reports unreadable OpenPGP discovery as unresolved even after an ordinary ne
       status: 'not-encrypted', reason: 'no-strategy',
     })
   } finally {
-    await sender.manager.shutdown()
+    await Promise.all([sender.manager.shutdown(), peer.manager.shutdown()])
+    clearSessionPassphrase()
   }
 })
