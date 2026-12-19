@@ -176,6 +176,14 @@ interface RawArchiveEntry {
   roomPrivate: boolean
 }
 
+function accountArchiveChatPeer(message: Element, own: string): string | undefined {
+  if (!own) return
+  const account = own.toLowerCase()
+  const from = getBareJid(message.attrs.from ?? '').toLowerCase()
+  const to = getBareJid(message.attrs.to ?? '').toLowerCase()
+  return from === account ? to : to === account ? from : undefined
+}
+
 /**
  * The archive's answer to "do you hold this archive id?" (see {@link MAM.lookUpArchivedMessage}).
  * `found` carries the parsed row unless it is an entry this client does not display.
@@ -1113,10 +1121,7 @@ export class MAM extends BaseModule {
     if (found.kind === 'absent') return found
     // RSM resolves the ID in the account archive, not in the peer's filtered view.
     const { entry } = found
-    const from = getBareJid(entry.messageEl.attrs.from ?? '').toLowerCase()
-    const to = getBareJid(entry.messageEl.attrs.to ?? '').toLowerCase()
-    const account = own.toLowerCase()
-    const peer = from === account ? to : to === account ? from : undefined
+    const peer = accountArchiveChatPeer(entry.messageEl, own)
     if (!peer) return unavailable
     if (entry.roomPrivate || peer !== conversationId.toLowerCase()) return { kind: 'wrong-chat' }
     const timestamp = this.extractForwardedTimestamp(entry.forwarded)
@@ -3538,13 +3543,12 @@ export class MAM extends BaseModule {
     const timestamp = this.extractForwardedTimestamp(forwarded)
     if (!candidate || !timestamp || !Number.isFinite(+timestamp)) return
     const own = getBareJid(this.deps.getCurrentJid() ?? '')
+    if (accountArchiveChatPeer(message, own) !== conversationId.toLowerCase()) return
     const from = getBareJid(message.attrs.from ?? '')
-    const to = getBareJid(message.attrs.to ?? '')
-    if (!own || !(from === conversationId && to === own || from === own && to === conversationId)) return
     // Only the account-archive position survives. Never parse this control
     // as content or feed its outer aliases back into the retained row.
     const position: Message = {
-      type: 'chat', conversationId, from, timestamp, body: '', isOutgoing: from === own,
+      type: 'chat', conversationId, from, timestamp, body: '', isOutgoing: from.toLowerCase() === own.toLowerCase(),
       id: message.attrs.id || archiveId, ownArchiveId: archiveId, ownArchiveBy: own,
       stanzaId: undefined, originId: undefined,
       securityContext: { protocolId: security.protocolId, trust: 'untrusted', legacyReplayKey: candidate },

@@ -22,6 +22,7 @@ import type { BaseMessage } from '../types/message-base'
 import { publishDiagnostic, type BadgeDecisionDiagnostic } from '../../diagnostics/channel'
 import { getStorageScopeJid } from '../../utils/storageScope'
 import { xml } from '@xmpp/client'
+import { parse as parseXml } from 'ltx'
 import type { Element } from '@xmpp/client'
 import { dataToElement, elementToData } from './stanzaAdapter'
 import { parse as parsePayloadEnvelope } from './payloadEnvelope'
@@ -132,6 +133,17 @@ const OMEMO2_NAMESPACE = 'urn:xmpp:omemo:2'
 
 const isEncryptedEnvelope = (child: Element, ns: string) =>
   child.is?.('encrypted', ns) ?? (child.name === 'encrypted' && child.attrs.xmlns === ns)
+
+export function hasStashedLegacyEnvelope(payload: string): boolean {
+  try {
+    const element = parseXml(payload) as Element
+    return isEncryptedEnvelope(element, LEGACY_OMEMO_NAMESPACE) ||
+      (element.name === 'message' && element.children.some(child =>
+        typeof child !== 'string' && isEncryptedEnvelope(child, LEGACY_OMEMO_NAMESPACE)))
+  } catch {
+    return false
+  }
+}
 
 /** Legacy OMEMO authenticates text, not extensions capable of changing existing messages. */
 export function dropUnauthenticatedLegacyExtensions(stanza: Element, selectedLegacy = false): void {

@@ -1,4 +1,6 @@
 import 'fake-indexeddb/auto'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { xml, type Element } from '@xmpp/client'
 import { chatReadTracker, chatStore, registerChatReadContextLoader } from './chatStore'
@@ -117,8 +119,8 @@ it.each(['resident', 'cached'])('recovers the displayed position but not a secon
 
 const legacy = 'eu.siacs.conversations.axolotl'
 
-function legacyRepeatStanza() {
-  return xml('message', { from: contact, to: account, type: 'chat', id: repeat.id },
+function legacyRepeatStanza(to = account) {
+  return xml('message', { from: contact, to, type: 'chat', id: repeat.id },
     xml('encrypted', { xmlns: legacy }, xml('header', { sid: '600125587' },
       xml('key', { rid: '445710346' }, 'Mwoh'), xml('iv', {}, '4pEg')), xml('payload', {}, 'zqPUb2xwZQ')),
     xml('body', {}, 'I sent an encrypted message.'))
@@ -176,6 +178,20 @@ it.each(['resident', 'cached', 'indexing'])('removes the archive placeholder fro
   })
 })
 
+it('indexes a readable OpenPGP archive search result while signature verification is pending (FLM-1870)', async () => {
+  const armor = readFileSync(resolve(process.cwd(), '../openpgp-plugin/src/fixtures/sequoia_alice_to_bob.asc'), 'utf8')
+  const ciphertext = armor.trim().split(/\r?\n/).filter(line => /^[A-Za-z0-9+/]/.test(line) && !line.includes(':')).join('')
+  const result: Message = {
+    ...history, body: 'Hello from Sequoia — cross-library interop test',
+    encryptedPayload: xml('message', { from: contact, to: account, id: history.id },
+      xml('openpgp', { xmlns: 'urn:xmpp:openpgp:0' }, ciphertext)).toString(),
+    contentAvailability: { state: 'verification' }, securityContext: { protocolId: 'openpgp', trust: 'untrusted' },
+  }
+  expect(await cache.getMessages('chat', contact)).toEqual([])
+  await indexMessages([result])
+  expect(await search('interop')).toMatchObject([{ messageId: history.id, ownArchiveId: history.ownArchiveId, body: result.body }])
+})
+
 it.each(['resident', 'cached'])('waits for an in-flight archive write before admitting a %s recovery (FLM-1870)', async location => {
   expect(await cache.saveMessages('chat', [pending])).toBe(true)
   if (location === 'resident') chatStore.setState({ messages: new Map([[contact, [pending]]]) })
@@ -219,7 +235,7 @@ const successor: Message = {
   body: 'I’ll meet you by the entrance.', securityContext: undefined,
 }
 
-function replayArchive(firstUnread?: Message, ordinaryPage = false, beforeSuccessor?: () => Promise<void>, afterSuccessor?: Message, manager?: E2EEManager) {
+function replayArchive(firstUnread?: Message, ordinaryPage = false, beforeSuccessor?: () => Promise<void>, afterSuccessor?: Message, manager?: E2EEManager, repeatRecipient = account) {
   const marker = repeat.ownArchiveId!
   const ns = 'urn:xmpp:mam:2'
   const rsm = 'http://jabber.org/protocol/rsm'
@@ -244,7 +260,7 @@ function replayArchive(firstUnread?: Message, ordinaryPage = false, beforeSucces
       const rows = row ? (after === marker && afterSuccessor ? [row, afterSuccessor] : [row]) : []
       for (const row of rows) {
         const consumed = manager && row === repeat
-        const stanza = consumed ? legacyRepeatStanza()
+        const stanza = consumed ? legacyRepeatStanza(repeatRecipient)
           : xml('message', { from: contact, to: account, type: 'chat', id: row.id }, xml('body', {}, row.body!))
         if (!consumed) restoreArchiveSignalContext(stanza, row.securityContext)
         collectors.get(query.attrs.queryid)!(xml('message', { from: account },
@@ -259,20 +275,20 @@ function replayArchive(firstUnread?: Message, ordinaryPage = false, beforeSucces
   return { mam, marker, cursors }
 }
 
-it.each(['exact lookup and opening', 'ordinary catch-up'])('places a marker first received after deferred cleanup through %s (FLM-1870)', async (mode) => {
+it.each(['exact lookup and opening', 'ordinary catch-up'])('places a later marker from an archive repeat with mixed-case recipient through %s (FLM-1870)', async (mode) => {
   expect(await cache.saveMessages('chat', [history, waitingLegacy])).toBe(true)
   const { engine, manager } = await consumedLegacyEngine()
   expect(await engine.retryPending()).toBe(0)
   expect((await cache.getMessages('chat', contact)).map(row => row.ownArchiveId)).toEqual([history.ownArchiveId])
   markRepeatAsDisplayed()
   const ordinary = mode === 'ordinary catch-up'
-  const { mam, marker, cursors } = replayArchive(undefined, ordinary, undefined, undefined, manager)
+  const { mam, marker, cursors } = replayArchive(undefined, ordinary, undefined, undefined, manager, 'alice@EXAMPLE.com')
   if (ordinary) {
     await mam.catchUpConversationHistory(contact, [], { stitchReadPointer: true })
     expect(cursors).toEqual(['latest'])
   } else {
     const found = await mam.lookUpArchivedMessage(contact, false, marker)
-    expect(found).toMatchObject({ kind: 'found', positionOnly: { ownArchiveId: marker } })
+    expect(found).toMatchObject({ kind: 'found', positionOnly: { ownArchiveId: marker, ownArchiveBy: account, from: contact } })
     expect(found).not.toHaveProperty('row')
     await mam.loadConversationReadContext(contact, marker, () => true)
     expect(cursors.at(-1)).toBe(`after:${marker}`)
