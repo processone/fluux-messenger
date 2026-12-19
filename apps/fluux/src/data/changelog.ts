@@ -67,6 +67,7 @@ export const changelog: ChangelogEntry[] = [
         'Dialogs open with focus on their content and return focus to the control that opened them. In the desktop update dialog, Tab stays inside during the download and when Restart Now appears',
         'File and poll previews, missing-reply notices, copied date headings and contact statuses now follow the app language more consistently',
         'The web app prepares for offline access on the first online visit in Chromium',
+        'On mobile web, the sign-in form and conversations fit above the on-screen keyboard',
         '**Windows installer warning:** The MSI and NSIS installers are not Authenticode-signed. Windows will show an unsigned-publisher warning. Fluux still verifies Tauri updater signatures for both installers.',
       ],
     }],
