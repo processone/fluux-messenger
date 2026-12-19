@@ -31,7 +31,7 @@ import { captureContentSource, resolveCorrectionUpdates, compareCorrectionRevisi
 import { hasUnresolvedContent } from '../../utils/encryptedSource'
 import { captureStorageScope } from '../../utils/storageScope'
 import type { ArchiveSignal } from '../../utils/archiveSignal'
-import { chatMessageAuthor, resolveMessageReference } from '../../utils/messageIdentity'
+import { chatMessageAuthor, isRewrappedLegacyChatCopy, resolveMessageReference } from '../../utils/messageIdentity'
 import { NS_FASTEN, NS_DELAY } from '../namespaces'
 import { chatCacheKey, type CachedChatMessage } from '../../utils/messageCache'
 
@@ -276,6 +276,17 @@ export class DeferredDecryptEngine {
 
     try {
       const chatBindings = stores.chat
+      const discardRecoveredReplay = async (message: Message, updates: Partial<Message>): Promise<boolean> => {
+        if (!updates.securityContext?.legacyReplayKey) return false
+        const incoming = { ...message, ...updates }
+        const visible = await chatBindings.filterLegacyChatReplays?.([incoming])
+        if (accountChanged()) return true
+        const replay = visible ? visible.length === 0 : chatBindings.getConversationMessages(message.conversationId)
+          .some(row => isRewrappedLegacyChatCopy(row, incoming))
+        if (!replay) return false
+        await this.dropChatPlaceholder(message.conversationId, message, stores, accountScope, accountChanged)
+        return true
+      }
       const roomBindings = stores.room
       const handledRoomKeys = new Set<string>()
       for (const [key, request] of this.correctionRecoveries) {
@@ -330,6 +341,7 @@ export class DeferredDecryptEngine {
           if (accountChanged()) return decryptedCount
           if (outcome.kind === 'decrypted') {
             const updates = recoveredUpdates(msg, outcome, accountScope)
+            if (updates.securityContext?.legacyReplayKey && await discardRecoveredReplay(msg, updates)) continue
             chatBindings.updateMessage(conversationId, msg, updates)
             const marker = chatBindings.getConversationPendingStanzaId?.(conversationId)
             if (marker && msg.ownArchiveId === marker && msg.ownArchiveBy === accountScope) {
@@ -444,6 +456,7 @@ export class DeferredDecryptEngine {
         if (accountChanged()) return decryptedCount
         if (outcome.kind === 'decrypted') {
           const updates = recoveredUpdates(msg, outcome, accountScope)
+          if (updates.securityContext?.legacyReplayKey && await discardRecoveredReplay(msg, updates)) continue
           await this.deps.cache.updateMessage('chat', conversationId, msg.id, updates, msg.from, accountScope, msg.cacheKey)
           if (accountChanged()) return decryptedCount
           await this.deps.updateSearchIndex({ ...msg, ...updates }, accountScope)
@@ -524,7 +537,9 @@ export class DeferredDecryptEngine {
         ))
         if (accountChanged()) return decryptedCount
         if (outcome.kind === 'decrypted') {
-          chatBindings.refreshLastMessageContent?.(conversationId, lastMessage, recoveredUpdates(lastMessage, outcome, accountScope))
+          const updates = recoveredUpdates(lastMessage, outcome, accountScope)
+          if (updates.securityContext?.legacyReplayKey && await discardRecoveredReplay(lastMessage, updates)) continue
+          chatBindings.refreshLastMessageContent?.(conversationId, lastMessage, updates)
           decryptedCount++
         } else if (outcome.kind === 'unavailable') {
           const updates = unavailableUpdates(lastMessage, outcome)

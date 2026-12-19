@@ -793,6 +793,13 @@ export class MAM extends BaseModule {
             if (msg) collectedMessages.push(msg)
           }
 
+          const visiblePage = this.filterLegacyChatReplays(collectedMessages)
+          if (visiblePage) {
+            const visible = await visiblePage
+            assertCurrent()
+            collectedMessages.splice(0, collectedMessages.length, ...visible)
+          }
+
           // Modifications are accumulated across pages and resolved once after
           // the loop (see the `modifications` declaration above) so a later
           // page's correction/reaction can still land on an earlier page's message.
@@ -884,6 +891,12 @@ export class MAM extends BaseModule {
       const reconciled = await this.deps.stores?.chat.reconcileHistoryMessages?.(allMessages)
       assertCurrent()
       if (reconciled) allMessages.splice(0, allMessages.length, ...reconciled)
+      const visibleHistory = this.filterLegacyChatReplays(allMessages)
+      if (visibleHistory) {
+        const visible = await visibleHistory
+        assertCurrent()
+        allMessages.splice(0, allMessages.length, ...visible)
+      }
       if (detached) {
         // Keep seams around an isolated landing page instead of certifying the surrounding archive.
         trace?.({ phase: 'save', rows: allMessages.length })
@@ -1085,6 +1098,8 @@ export class MAM extends BaseModule {
     if (action) return { kind: action }
     const row = this.parseArchiveMessage(entry.forwarded, conversationId, entry.archiveId)
     if (row && hasUnresolvedContent(row)) return unavailable
+    const visible = row && this.filterLegacyChatReplays([row])
+    if (visible && (!(await visible).length || !isCurrent())) return unavailable
     return row?.ownArchiveId === marker && row.ownArchiveBy === own ? { kind: 'found', row } : unavailable
   }
 
@@ -1541,6 +1556,12 @@ export class MAM extends BaseModule {
       const reconciled = await this.deps.stores?.chat.reconcileHistoryMessages?.(collectedMessages)
       session.assertCurrent()
       collectedMessages.splice(0, collectedMessages.length, ...this.filterReconciledSearchMessages(originalBodies, reconciled ?? collectedMessages, query))
+      const visibleSearchRows = this.filterLegacyChatReplays(collectedMessages)
+      if (visibleSearchRows) {
+        const visible = await visibleSearchRows
+        session.assertCurrent()
+        collectedMessages.splice(0, collectedMessages.length, ...visible)
+      }
 
       logInfo(`MAM search result: ${collectedMessages.length} msg(s), complete=${complete}`)
       return { messages: collectedMessages, complete, page: pageInfo }
@@ -2605,7 +2626,8 @@ export class MAM extends BaseModule {
           await this.decryptArchiveEntryIfNeeded(messageEl, conversationId, 'chat', forwardedTimestamp, archiveId)
           session.assertCurrent()
           const msg = this.parseArchiveMessage(forwarded, conversationId, archiveId)
-          if (msg) latestMessage = msg
+          const visible = msg && this.filterLegacyChatReplays([msg])
+          if (msg && (!visible || (await visible).length)) latestMessage = msg
         }
 
         const message = latestMessage
@@ -3458,6 +3480,12 @@ export class MAM extends BaseModule {
    * narrowing done in Chat so downstream consumers don't depend on the
    * e2ee module's SecurityContext type.
    */
+  private filterLegacyChatReplays(messages: Message[]): Promise<Message[]> | undefined {
+    if (messages.some(row => row.securityContext?.legacyReplayKey)) {
+      return this.deps.stores?.chat.filterLegacyChatReplays?.(messages)
+    }
+  }
+
   private archiveSecurityContext(messageEl: Element): MessageSecurityContext | undefined {
     const stash = readStashedSecurityContext(messageEl)
     if (!stash) return undefined
@@ -3814,6 +3842,12 @@ export class MAM extends BaseModule {
     const row = isRoom
       ? this.parseRoomArchiveMessage(entry.forwarded, entityId, roomSelf(this.deps.stores?.room.getRoom(entityId)), archiveId)
       : this.parseArchiveMessage(entry.forwarded, entityId, archiveId)
+    const visible = !isRoom && row?.type === 'chat' && this.filterLegacyChatReplays([row])
+    if (visible) {
+      const rows = await visible
+      if (!session.isCurrent()) return { kind: 'unknown' }
+      if (!rows.length) return { kind: 'found', timestamp }
+    }
     return row ? { kind: 'found', timestamp, row } : { kind: 'found', timestamp }
   }
 

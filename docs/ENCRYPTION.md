@@ -204,7 +204,7 @@ On supported desktops, turn on Advanced mode and go to **Settings → Encryption
 
 If a contact device and one of your other devices share a legacy device ID, Fluux blocks the send. The legacy format cannot distinguish the two recipients.
 
-Reading legacy OMEMO history does not advance the live encryption session. If the same authenticated ciphertext arrives live under a different message ID, Fluux keeps the original chat row while it is still in memory or the local cache.
+Reading legacy OMEMO history does not advance the live encryption session. If the same authenticated ciphertext arrives under a different message ID, Fluux keeps the original chat row while it is still in memory or the local cache.
 
 When both methods are available, Fluux prefers OMEMO unless you verified the contact with OpenPGP and no verified OMEMO device can currently receive the message. The chat notes the change of method. Saved Messages sealing still uses OpenPGP only.
 

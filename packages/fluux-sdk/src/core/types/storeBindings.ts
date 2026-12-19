@@ -184,6 +184,7 @@ export interface ChatBindings {
   resolveCorrectionReferences?: (conversationId: string, targetId: string, actor: MessageActor) => Promise<CorrectionReferences | null | undefined>
   saveDateLookupPage?: (conversationId: string, messages: Message[], reachesLive: boolean, stillOpening?: () => boolean) => Promise<boolean>
   reconcileHistoryMessages?: (messages: Message[]) => Promise<Message[]>
+  filterLegacyChatReplays?: (messages: Message[]) => Promise<Message[]>
 
   /**
    * Merge MAM messages into conversation and update query state.

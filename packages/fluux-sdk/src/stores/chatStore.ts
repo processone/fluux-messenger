@@ -42,6 +42,7 @@ import type { HistoryQueryDirection } from './shared/mamState'
 import { gapMapFromPersisted, getGapList, setGapList, type GapInterval, type GapList, type GapMap } from './shared/mamGap'
 import {
   isCaughtUpForCounting,
+  walkExtentBottomId,
   type CoverageRecord,
 } from './shared/mamCoverage'
 import {
@@ -1176,6 +1177,7 @@ interface ChatState {
   resolveCorrectionReferences: (conversationId: string, targetId: string, actor: MessageActor) => Promise<CorrectionReferences | null | undefined>
   saveDateLookupPage: (conversationId: string, messages: Message[], reachesLive: boolean, stillOpening?: () => boolean) => Promise<boolean>
   reconcileHistoryMessages: (messages: Message[]) => Promise<Message[]>
+  filterLegacyChatReplays: (messages: Message[]) => Promise<Message[]>
   /**
    * Return the cached slice, hydrating the resident window unless `peek` or `oldest` is set.
    * A latest-N read preserves a nonempty window parked off the live edge; use
@@ -2702,7 +2704,6 @@ export const chatStore = createStore<ChatState>()(
           && !isNoLocalStore(incoming) && messageCache.isMessageCacheAvailable()
         const accountScope = getStorageScopeJid()
         const replayKey = incoming.securityContext?.legacyReplayKey
-        const checkReplay = !!replayKey && messageCache.isMessageCacheAvailable()
         const checkLedger = recover && !isNoLocalStore(incoming) && messageCache.isMessageCacheAvailable()
         const hydrateLedger = checkLedger && !isRetractionLedgerReady(accountScope)
         const blocked = recover && !isNoLocalStore(incoming) && unloadedChat?.key === getScopedStorageKey(accountScope)
@@ -2714,17 +2715,13 @@ export const chatStore = createStore<ChatState>()(
         let committedIncoming = false
         const checkedRetractions = new Set<PendingRetraction>()
         let savedReplay = false
-        commitChatArrivalInOrder(incoming.conversationId, blocked || checkArchive || checkReplay || hydrateLedger || needsRetractionCheck || chatMessageArrivals.has(incoming.conversationId)
+        commitChatArrivalInOrder(incoming.conversationId, blocked || checkArchive || replayKey || hydrateLedger || needsRetractionCheck || chatMessageArrivals.has(incoming.conversationId)
           ? async () => {
               if (blocked && !await blocked.ready) return null
-              if (checkReplay) {
+              if (replayKey) {
                 await conversationArchiveSaves.pending(incoming.conversationId)
-                try {
-                  savedReplay = await messageCache.hasRewrappedLegacyChatCopy(incoming, accountScope)
-                  if (savedReplay) return []
-                } catch (error) {
-                  logWarn(`Chat arrival replay check failed: ${String(error)}`)
-                }
+                savedReplay = !(await get().filterLegacyChatReplays([incoming])).length
+                if (savedReplay) return []
               }
               if (hydrateLedger && !await ensureRetractionLedgerForArrival(accountScope)) return null
               const checking = prepareChatRetractionRows(get(), incoming.conversationId, [incoming], checkedRetractions)
@@ -3866,10 +3863,47 @@ export const chatStore = createStore<ChatState>()(
         }))
       },
 
+      filterLegacyChatReplays: async (messages) => {
+        const candidates = messages.filter(message => message.securityContext?.legacyReplayKey)
+        if (!candidates.length) return messages
+        const scope = captureStorageScope()
+        const saved = new Set<Message>()
+        if (messageCache.isMessageCacheAvailable()) {
+          try {
+            await Promise.all(candidates.map(async message => {
+              if (await messageCache.hasRewrappedLegacyChatCopy(message, scope.jid)) saved.add(message)
+            }))
+          } catch (error) {
+            logWarn(`Chat history replay check failed: ${String(error)}`)
+          }
+        }
+        scope.assertCurrent()
+        const held = new Map<string, Message[]>()
+        for (const conversationId of new Set(candidates.map(row => row.conversationId))) {
+          for (const row of get().messages.get(conversationId) ?? []) {
+            const key = row.securityContext?.legacyReplayKey
+            if (key) held.set(key, [...(held.get(key) ?? []), row])
+          }
+        }
+        return messages.filter(message => {
+          const key = message.securityContext?.legacyReplayKey
+          if (!key) return true
+          const copies = held.get(key) ?? []
+          if (saved.has(message) || copies.some(row => isRewrappedLegacyChatCopy(row, message))) return false
+          copies.push(message)
+          held.set(key, copies)
+          return true
+        })
+      },
+
       mergeMAMMessages: (conversationId, archivePage, page, complete, direction, options = {}) => {
         const merge = (archivePage: Message[]) => {
           const { isFetchLatest = false } = options
-          const run = chatArchiveMerge.begin(conversationId, archivePage, page, complete, direction, options)
+          // RSM cursors belong to the server page, but coverage anchors must name retained rows.
+          const mergeOptions = archivePage.length !== prepared.length && options.extras?.walkOldestId
+            ? { ...options, extras: { ...options.extras, walkOldestId: walkExtentBottomId(archivePage) } }
+            : options
+          const run = chatArchiveMerge.begin(conversationId, archivePage, page, complete, direction, mergeOptions)
           const mamMessages = run.messages
 
           // Captured from inside set() so the post-set MDS marker resolution can read the
@@ -4003,12 +4037,16 @@ export const chatStore = createStore<ChatState>()(
         let prepared = archivePage
         const needsCheck = get().pendingRetractions.get(conversationId)
           ?.some(record => needsChatRetractionLookup(record, archivePage, true))
-        commitChatArrivalInOrder(conversationId, needsCheck || chatMessageArrivals.has(conversationId) ? async () => {
+        const checkReplay = archivePage.some(message => message.securityContext?.legacyReplayKey)
+        let visible = prepared
+        commitChatArrivalInOrder(conversationId, needsCheck || checkReplay || chatMessageArrivals.has(conversationId) ? async () => {
           const checked = await prepareChatRetractionRows(get(), conversationId, archivePage)
           if (checked === null) return null
           prepared = checked ?? archivePage
+          if (checkReplay) await conversationArchiveSaves.pending(conversationId)
+          visible = checkReplay ? await get().filterLegacyChatReplays(prepared) : prepared
           return []
-        } : undefined, () => merge(prepared))
+        } : undefined, () => merge(visible))
       },
 
       clearConversationGapAnchor: (conversationId, purgedStartId) => {

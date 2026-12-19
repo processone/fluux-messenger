@@ -80,6 +80,7 @@ export const chatBindingMethodKeys = [
   'setMAMError',
   'resolveCorrectionReferences',
   'reconcileHistoryMessages',
+  'filterLegacyChatReplays',
   'saveDateLookupPage',
   'mergeMAMMessages',
   'getMAMQueryState',
