@@ -15,7 +15,7 @@ export async function saveDateLookupPage(
   updateGaps: (transition: (held: GapList) => GapList) => void,
   writeRows: () => Promise<boolean>,
   admitChatRows?: (beforeCommit: (admitted: Message[]) => boolean) => Promise<Message[] | null>,
-  verifiedStart?: Date,
+  verifiedAnchor?: Message,
   writesRetractionsBeforeAdmission = false,
 ): Promise<boolean> {
   const scope = captureStorageScope()
@@ -37,11 +37,15 @@ export async function saveDateLookupPage(
   const heldLast = identities.at(-1)?.cached
   const lower = older.value.at(-1)
   const upper = newer.value[0]
+  const positionOnlyStart = (admitted: (Message | RoomMessage)[]) => verifiedAnchor && !admitted.some(row =>
+    row.type === 'chat' && row.ownArchiveId === verifiedAnchor.ownArchiveId && row.ownArchiveBy === verifiedAnchor.ownArchiveBy)
+    ? verifiedAnchor.timestamp : undefined
   const recordSeams = (admitted: (Message | RoomMessage)[]) => {
     if (!stillCurrent()) return false
     const bottom = admitted[0]
     const top = admitted.at(-1)
     if (!bottom || !top) return true
+    const verifiedStart = positionOnlyStart(admitted)
     const lowerBoundary = verifiedStart ?? bottom.timestamp
     const gaps: GapInterval[] = []
     if (lower && (bottom !== first || !heldFirst) && (!verifiedStart || +lower.timestamp < +lowerBoundary)) {
@@ -55,7 +59,7 @@ export async function saveDateLookupPage(
   if (admitChatRows && writesRetractionsBeforeAdmission) {
     // The retraction ledger can materialize a tombstone before the page commits.
     // Keep this seam conservative until admission exposes the actual page edges.
-    updateGaps(held => [...held, { start: +(lower?.timestamp ?? verifiedStart ?? first.timestamp),
+    updateGaps(held => [...held, { start: +(lower?.timestamp ?? verifiedAnchor?.timestamp ?? first.timestamp),
       end: upper && +upper.timestamp, startId: lower?.stanzaId, endId: upper?.stanzaId }])
   }
   const admitted = admitChatRows
@@ -65,6 +69,7 @@ export async function saveDateLookupPage(
   const bottom = admitted[0]
   const top = admitted.at(-1)
   if (bottom && top) {
+    const verifiedStart = positionOnlyStart(admitted)
     updateGaps(held => splitGapsAroundDatePage(held, verifiedStart ? { timestamp: verifiedStart } : bottom, top))
     void indexMessages(admitted, {}, scope.jid).catch(error => console.warn('[searchIndex] Date lookup indexing failed:', error))
   }

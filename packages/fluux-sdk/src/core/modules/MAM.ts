@@ -910,8 +910,8 @@ export class MAM extends BaseModule {
         if (allMessages.length > 0) {
           const chat = this.deps.stores?.chat
           const reachesLive = end === undefined && isComplete
-          const saved = readContext?.positionOnly
-            ? await chat?.saveDateLookupPage?.(conversationId, allMessages, reachesLive, readContext.isCurrent, readContext.anchor.timestamp)
+          const saved = readContext?.anchor.securityContext?.legacyReplayKey
+            ? await chat?.saveDateLookupPage?.(conversationId, allMessages, reachesLive, readContext.isCurrent, readContext.anchor)
             : await chat?.saveDateLookupPage?.(conversationId, allMessages, reachesLive,
               ...(readContext ? [readContext.isCurrent] as const : [] as const))
           if (!saved) {
@@ -1076,13 +1076,17 @@ export class MAM extends BaseModule {
           if (sessionCurrent() && this.chatReadAnchors.get(key) === evidence) this.chatReadAnchors.delete(key)
         },
       })
+      const suppressedDuringAdmission = !!row.securityContext?.legacyReplayKey &&
+        !context.messages.some(message => message.ownArchiveBy === own && message.ownArchiveId === marker)
+      const positionOnly = anchor.positionOnly || (suppressedDuringAdmission ? true : undefined)
+      if (positionOnly && !anchor.positionOnly) remember({ ...anchor, positionOnly })
       const foundUnread = context.messages.some(message => message.ownArchiveId !== marker && !message.isOutgoing && isRenderableStoredMessage(message))
       outcome = foundUnread ? 'first-unread-context' : context.complete ? 'archive-complete' : 'bounded-gap'
       // A detached slice without a readable successor cannot settle an inactive landing.
       // Keep the marker so opening can still stop at the recorded gap.
       if (controls && (foundUnread || context.complete)) return current => chat?.placeRemoteDisplayedRow?.(conversationId, marker, row,
-        () => sessionCurrent() && current(), anchor.positionOnly)
-      if (!controls && anchor.positionOnly && isCurrent()) {
+        () => sessionCurrent() && current(), positionOnly)
+      if (!controls && positionOnly && isCurrent()) {
         await chat?.placeRemoteDisplayedRow?.(conversationId, marker, row, isCurrent, true)
       }
     } catch (error) {

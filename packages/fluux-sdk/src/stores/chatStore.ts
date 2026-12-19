@@ -1176,7 +1176,7 @@ interface ChatState {
   /** See ChatBindings.refreshLastMessageContent in core/types/storeBindings.ts for the contract. */
   refreshLastMessageContent: (conversationId: string, messageId: ChatMessageTarget, updates: Partial<StoredMessage>) => void
   resolveCorrectionReferences: (conversationId: string, targetId: string, actor: MessageActor) => Promise<CorrectionReferences | null | undefined>
-  saveDateLookupPage: (conversationId: string, messages: Message[], reachesLive: boolean, stillOpening?: () => boolean, verifiedStart?: Date) => Promise<boolean>
+  saveDateLookupPage: (conversationId: string, messages: Message[], reachesLive: boolean, stillOpening?: () => boolean, verifiedAnchor?: Message) => Promise<boolean>
   reconcileHistoryMessages: (messages: Message[]) => Promise<Message[]>
   filterLegacyChatReplays: (messages: Message[]) => Promise<Message[]>
   settleLegacyArchiveMarker: (position: Message, sessionCurrent: () => boolean) => Promise<void>
@@ -2575,8 +2575,8 @@ export const chatStore = createStore<ChatState>()(
             const pointerRow = rowRefOfPointer(boundary)
             const gapAfterBoundary = boundary && getGapList(get().conversationGaps, id)
               .find(gap => (gap.end ?? Infinity) > boundary.order.timestamp)
-            const successor = boundary?.positionOnly && (!gapAfterBoundary || gapAfterBoundary.start > boundary.order.timestamp)
-              ? await messageCache.readFirstUnreadChatMessage(id, boundary.order, gapAfterBoundary?.start) : undefined
+            const successor = boundary?.positionOnly
+              ? await messageCache.readFirstUnreadChatMessage(id, boundary.order, gapAfterBoundary) : undefined
             if (!current()) return
             if (boundary !== pointer()) continue
             const anchor = boundary?.positionOnly ? (successor ? messageRowRef(successor) : undefined) : pointerRow
@@ -2761,6 +2761,10 @@ export const chatStore = createStore<ChatState>()(
                 if (records.length) {
                   const saved = await commitProvisionalChatRetraction(checkedIncoming, records, accountScope, current)
                   if (!saved) return null
+                  if (saved.candidateRejected) {
+                    savedReplay = true
+                    return []
+                  }
                   checkedIncoming = saved.message
                   committedIncoming = saved.candidateCommitted
                 }
@@ -4217,14 +4221,14 @@ export const chatStore = createStore<ChatState>()(
         return references
       },
 
-      saveDateLookupPage: async (conversationId, messages, reachesLive, stillOpening, verifiedStart) => {
+      saveDateLookupPage: async (conversationId, messages, reachesLive, stillOpening, verifiedAnchor) => {
         const scope = getStorageScopeJid()
         const currentEntity = captureChatCacheRead(conversationId)
         const current = () => currentEntity() && (stillOpening?.() ?? true)
         const stagedPage = messages.map(message => provisionalChatRetractions.get(message))
         if (stagedPage.some(staged => staged?.isCurrent() === false)) return false
         const checked = stagedPage.some(Boolean) ? [...messages] : messages
-        const guarded = checked.some(row => row.securityContext?.legacyReplayKey) || !!verifiedStart
+        const guarded = checked.some(row => row.securityContext?.legacyReplayKey) || !!verifiedAnchor
         const prepare = async () => {
           if (checked === messages) return true
           const stage = checked.map(row => provisionalChatRetractions.get(row))
@@ -4249,7 +4253,7 @@ export const chatStore = createStore<ChatState>()(
             if (!await prepare()) return null
             return messageCache.saveAdmittedChatMessages(checked, beforeCommit)
           } : undefined,
-          verifiedStart,
+          verifiedAnchor,
           checked !== messages,
         )
         const saved = guarded ? await new Promise<boolean>(resolve => {

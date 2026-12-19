@@ -183,7 +183,7 @@ export interface ChatBindings {
   setMAMLoading: (conversationId: string, isLoading: boolean, requestId?: string) => void
   setMAMError: (conversationId: string, error: string | null, requestId?: string) => void
   resolveCorrectionReferences?: (conversationId: string, targetId: string, actor: MessageActor) => Promise<CorrectionReferences | null | undefined>
-  saveDateLookupPage?: (conversationId: string, messages: Message[], reachesLive: boolean, stillOpening?: () => boolean, verifiedStart?: Date) => Promise<boolean>
+  saveDateLookupPage?: (conversationId: string, messages: Message[], reachesLive: boolean, stillOpening?: () => boolean, verifiedAnchor?: Message) => Promise<boolean>
   reconcileHistoryMessages?: (messages: Message[]) => Promise<Message[]>
   settleLegacyArchiveMarker?: (position: Message, sessionCurrent: () => boolean) => Promise<void>
   filterLegacyChatReplays?: (messages: Message[]) => Promise<Message[]>

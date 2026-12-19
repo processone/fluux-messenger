@@ -93,10 +93,10 @@ async function recoveryEngine() {
   return { engine, stores }
 }
 
-function markRepeatAsDisplayed() {
+function markRepeatAsDisplayed(previous = history) {
   const meta = chatStore.getState().conversationMeta.get(contact)!
   chatStore.setState({ conversationMeta: new Map([[contact, {
-    ...meta, pendingRemoteDisplayedStanzaId: repeat.ownArchiveId, readPointer: makeReadPointer(history, 'chat'),
+    ...meta, pendingRemoteDisplayedStanzaId: repeat.ownArchiveId, readPointer: makeReadPointer(previous, 'chat'),
   }]]) })
 }
 
@@ -156,7 +156,7 @@ const successor: Message = {
   body: 'I’ll meet you by the entrance.', securityContext: undefined,
 }
 
-function replayArchive(firstUnread?: Message, ordinaryPage = false) {
+function replayArchive(firstUnread?: Message, ordinaryPage = false, beforeSuccessor?: () => Promise<void>) {
   const marker = repeat.ownArchiveId!
   const ns = 'urn:xmpp:mam:2'
   const rsm = 'http://jabber.org/protocol/rsm'
@@ -177,6 +177,7 @@ function replayArchive(firstUnread?: Message, ordinaryPage = false) {
       const row = before === marker ? history : after === history.ownArchiveId ? repeat : after === marker ? firstUnread
         : ordinaryPage ? repeat : undefined
       cursors.push(after ? `after:${after}` : before ? `before:${before}` : 'latest')
+      if (after === marker) await beforeSuccessor?.()
       if (row) {
         const stanza = xml('message', { from: contact, to: account, type: 'chat', id: row.id }, xml('body', {}, row.body!))
         restoreArchiveSignalContext(stanza, row.securityContext)
@@ -232,17 +233,24 @@ it('does not purge a verified ordinary-page marker while its placement is staged
   } finally { chatReadTracker.cancelChatOpening() }
 })
 
-it('lands on the first unread successor outside the latest page on opening and reopening (FLM-1870)', async () => {
+it.each(['later', 'same', 'live then same', 'live then later'])('lands on the first unread successor outside the latest page on opening and reopening (%s timestamp, FLM-1870)', async (mode) => {
+  const firstUnread = mode.endsWith('later') ? successor : { ...successor, timestamp: repeat.timestamp }
   const newest = Array.from({ length: 101 }, (_, index): Message => {
     const id = String(2123821900000000 + index)
-    return { ...successor, id: `bob-desktop-${591 + index}`, originId: undefined, stanzaId: id, ownArchiveId: id,
-      timestamp: new Date(+successor.timestamp + 1000 * (index + 1)) }
+    return { ...firstUnread, id: `bob-desktop-${591 + index}`, originId: undefined, stanzaId: id, ownArchiveId: id,
+      timestamp: new Date(+firstUnread.timestamp + 1000 * (index + 1)) }
   })
-  const tied = { ...successor, id: 'bob-desktop-590', originId: 'bob-desktop-590',
+  const tied = { ...firstUnread, id: 'bob-desktop-590', originId: 'bob-desktop-590',
     ownArchiveId: '2123821887034152', stanzaId: '2123821887034152' }
-  expect(await cache.saveMessages('chat', [history, tied, ...newest])).toBe(true)
-  markRepeatAsDisplayed()
-  const { mam, marker } = replayArchive(successor)
+  const older = { ...history, id: 'bob-desktop-470', originId: 'bob-desktop-470',
+    ownArchiveId: '2123821861000000', stanzaId: '2123821861000000', securityContext: undefined }
+  const previous = mode.startsWith('live') ? older : history
+  expect(await cache.saveMessages('chat', [previous, tied, ...newest])).toBe(true)
+  markRepeatAsDisplayed(previous)
+  const { mam, marker } = replayArchive(firstUnread, false, mode.startsWith('live') ? async () => {
+    await new Promise<void>(onAccepted => chatStore.getState().addMessage(history, { onAccepted }))
+    await vi.waitFor(async () => expect(await cache.getMessage('chat', contact, history.id)).toMatchObject({ id: history.id }))
+  } : undefined)
   const unregister = registerChatReadContextLoader(() => true, async (id, displayed, current, signal) => {
     const apply = await mam.loadConversationReadContext(id, displayed, current, undefined, signal, { nextPage: async () => true })
     if (typeof apply === 'function') await apply(current)
@@ -251,8 +259,8 @@ it('lands on the first unread successor outside the latest page on opening and r
     await chatStore.getState().activateConversation(contact)
   } finally { unregister() }
   const assertLanding = () => {
-    expect(chatStore.getState().firstNewMessageMarkers.get(contact)).toMatchObject({ id: successor.id })
-    expect(chatStore.getState().openingReadAnchor?.row).toMatchObject({ id: successor.id })
+    expect(chatStore.getState().firstNewMessageMarkers.get(contact)).toMatchObject({ id: firstUnread.id })
+    expect(chatStore.getState().openingReadAnchor?.row).toMatchObject({ id: firstUnread.id })
     expect(chatStore.getState().conversationMeta.get(contact)?.readPointer).toMatchObject({ positionOnly: true, identity: { archiveId: marker } })
     expect(chatStore.getState().messages.get(contact)?.some(row => row.ownArchiveId === marker)).toBe(false)
   }
@@ -281,4 +289,23 @@ it('uses only committed rows for the detached page, its search entries and its g
     expect.objectContaining({ start: +successor.timestamp, startId: successor.stanzaId }),
   ])
   expect((await search('tickets')).map(row => row.messageId)).toEqual([history.id])
+})
+
+
+it.each(['competing', 'already admitted'])('applies a detached retraction without creating a tombstone for a %s replay (FLM-1870)', async (mode) => {
+  if (mode === 'already admitted') expect(await cache.saveMessages('chat', [repeat])).toBe(true)
+  const pending = [{ targetId: repeat.id, actorJid: contact, retractedAt: +successor.timestamp }]
+  chatStore.setState({ pendingRetractions: new Map([[contact, pending]]) })
+  const rows = await chatStore.getState().reconcileHistoryMessages([repeat])
+  expect(rows[0]).toMatchObject({ isRetracted: true })
+  if (mode === 'competing') {
+    const commit = cache.commitChatReplayRetractions
+    vi.spyOn(cache, 'commitChatReplayRetractions').mockImplementationOnce(async (...args) => {
+      expect(await cache.saveMessages('chat', [history])).toBe(true)
+      return commit(...args)
+    })
+  }
+  expect(await chatStore.getState().saveDateLookupPage(contact, rows, true)).toBe(true)
+  const observed = (await cache.getMessages('chat', contact)).map(row => [row.id, row.body, row.isRetracted === true])
+  expect(observed).toEqual(mode === 'competing' ? [[history.id, history.body, false]] : [[repeat.id, '', true]])
 })

@@ -2069,7 +2069,7 @@ export interface ChatReplayRetraction extends MessageActor {
 export async function commitChatReplayRetractions(
   candidate: Message, records: readonly ChatReplayRetraction[], scopeJid: string | null,
   page: readonly Message[] = [candidate],
-): Promise<{ message: Message; candidateCommitted: boolean; deletions: Array<{ record: ChatReplayRetraction; target: Message }> } | null> {
+): Promise<{ message: Message; candidateCommitted: boolean; candidateRejected: boolean; deletions: Array<{ record: ChatReplayRetraction; target: Message }> } | null> {
   try {
     const db = await getDB(scopeJid)
     const tx = db.transaction([MESSAGES_STORE, ARCHIVE_SIGNALS_STORE], 'readwrite')
@@ -2080,6 +2080,7 @@ export async function commitChatReplayRetractions(
     const deletions: Array<{ record: ChatReplayRetraction; target: Message }> = []
     let message = candidate
     let candidateCommitted = false
+    let candidateRejected = false
     for (const record of records) {
       const cached = await findChatRowsByReference(store, candidate.conversationId, record.targetId)
       const pageMatch = resolveMessageReference(page, record.targetId, 'archive-first')
@@ -2090,6 +2091,11 @@ export async function commitChatReplayRetractions(
         const target = existing ? deserializeMessage(existing) : incoming || undefined
         if (!target) break
         const matchesCandidate = target === candidate || sameVerifiedChatOccurrence(candidate, target)
+        // An existing occurrence can be retracted, but a rejected replay cannot acquire a new row as a tombstone.
+        if (!existing && target.securityContext?.legacyReplayKey && await hasStoredLegacyReplay(store, target)) {
+          candidateRejected ||= matchesCandidate
+          break
+        }
         const retractedAt = target.retractedAt ?? new Date(record.retractedAt)
         const retraction = { isRetracted: true, retractedAt, retractionMaskOnly: undefined } as const
         const tombstone = scrubRetractedContent({ ...target, ...retraction })
@@ -2119,7 +2125,7 @@ export async function commitChatReplayRetractions(
     }
     await tx.done
     void reconcileChatIndexChanges(changes, scopeJid)
-    return { message, candidateCommitted, deletions }
+    return { message, candidateCommitted, candidateRejected, deletions }
   } catch (error) {
     console.warn('Failed to commit a deferred chat retraction:', error)
     return null
@@ -2687,11 +2693,20 @@ function isStrictlyAfterPointer(position: ExactPosition, pointerPosition: Pointe
 
 /** Find a visible landing row without requiring the exact read-position row to exist. */
 export async function readFirstUnreadChatMessage(
-  conversationId: string, pointer: PointerOrder, through = Number.MAX_SAFE_INTEGER,
+  conversationId: string, pointer: PointerOrder, gap?: { start: number; startId?: string },
 ): Promise<Message | undefined> {
+  const through = gap?.start ?? Number.MAX_SAFE_INTEGER
   if (through < pointer.timestamp) return
   try {
-    const db = await getDB(getStorageScopeJid())
+    const scope = captureStorageScope()
+    const edge = gap?.startId && (await readChatMessageByArchiveId(conversationId, gap.startId)
+      ?? await chatGetMessageByStanzaId(conversationId, gap.startId))
+    if (!scope.isCurrent()) return
+    // A gap can start in the pointer's millisecond. Its verified row bounds that tie group.
+    const upper = edge && edge.ownArchiveBy === scope.jid && edge.ownArchiveId && +edge.timestamp === through
+      ? exactPosition(edge, 'chat') : undefined
+    if (gap && through === pointer.timestamp && !upper) return
+    const db = await getDB(scope.jid)
     const index = db.transaction(MESSAGES_STORE).store.index('conv_timestamp')
     const range = IDBKeyRange.bound([conversationId, pointer.timestamp], [conversationId, through])
     let first: { message: Message; position: ExactPosition } | undefined
@@ -2699,7 +2714,8 @@ export async function readFirstUnreadChatMessage(
       const message = deserializeMessage(cursor.value)
       const position = exactPosition(message, 'chat')
       if (first && position.timestamp > first.position.timestamp) break
-      if (!message.isOutgoing && isRenderableStoredMessage(message) && isAfterBoundary(position, pointer) &&
+      if ((!gap || position.timestamp < through || (upper && compareExact(position, upper) <= 0)) &&
+        !message.isOutgoing && isRenderableStoredMessage(message) && isAfterBoundary(position, pointer) &&
         (!first || compareExact(position, first.position) < 0)) first = { message, position }
     }
     return first?.message
