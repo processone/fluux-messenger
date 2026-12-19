@@ -1243,22 +1243,25 @@ describe('RoomView', () => {
     beforeEach(() => {
       mockActiveRoom = createRoom({ occupantsList: [createOccupant()] })
       mockActiveMessages = [createRoomMessage({ id: 'msg-1', body: 'Hello!' })]
-      mockTypingUsers = ['Alice']
     })
 
     it('shows the nickname of the person typing', () => {
+      mockTypingUsers = ['Alice']
       render(<RoomView />)
 
       expect(screen.getByText('Alice is typing...')).toBeVisible()
     })
 
-    it('removes the typing pill when the last person stops typing', () => {
+    it('keeps the typing pill hidden when idle, including after typing stops', () => {
       const { container, rerender } = render(<RoomView />)
+      expect(container.querySelector('[data-typing-pill]')).not.toBeInTheDocument()
+
+      mockTypingUsers = ['Alice']
+      rerender(<RoomView />)
       expect(container.querySelector('[data-typing-pill]')).toBeInTheDocument()
 
       mockTypingUsers = []
       rerender(<RoomView />)
-
       expect(container.querySelector('[data-typing-pill]')).not.toBeInTheDocument()
     })
   })
