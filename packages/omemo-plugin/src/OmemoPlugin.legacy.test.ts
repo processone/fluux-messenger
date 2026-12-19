@@ -183,7 +183,11 @@ describe('legacy OMEMO one-to-one messaging', () => {
     expect(body(delivered.plaintext)).toBe(message)
     expect(archived.securityContext.legacyReplayKey).toMatch(/^[A-Za-z0-9+/]{43}=$/)
     expect(delivered.securityContext.legacyReplayKey).toBe(archived.securityContext.legacyReplayKey)
-    expect((await bob.plugin.decrypt(handle, claim)).status).toBe('control-message')
+    const consumed = await bob.plugin.decryptArchive(handle, claim)
+    expect(consumed).toMatchObject({ status: 'control-message', securityContext: {
+      legacyReplayCandidate: archived.securityContext.legacyReplayKey,
+    } })
+    expect(consumed.securityContext).not.toHaveProperty('legacyReplayKey')
 
     const next = await send(alice, bobJid, message)
     const received = await bob.plugin.decrypt(handle, requireClaim(bob.plugin, next.stanzaElement))

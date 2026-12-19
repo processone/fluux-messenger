@@ -803,15 +803,15 @@ export class OmemoPlugin implements E2EEPlugin {
       if (err.code === 'duplicate') {
         // Already consumed (redelivery, replay): nothing to show, and nothing to repair.
         // The host discards the stanza's cleartext body for a control message.
+        const securityContext = await this.resolveInboundSecurity(
+          senderJid, msg.sid, err.senderIdentityKey ?? new Uint8Array(0), 'duplicate', version,
+        )
+        const candidate = version === 'legacy' && err.senderIdentityKey?.length
+          ? await legacyReplayKey(msg, acc.publishableDeviceId(), keyFingerprint(err.senderIdentityKey)) : undefined
         return {
           status: 'control-message',
           senderDevice: { jid: senderJid, deviceId: String(msg.sid) },
-          securityContext: await this.resolveInboundSecurity(
-            senderJid,
-            msg.sid,
-            err.senderIdentityKey ?? new Uint8Array(0),
-            'duplicate',
-          ),
+          securityContext: { ...securityContext, ...(candidate && { legacyReplayCandidate: candidate }) },
         }
       }
       throw this.malformed(err.message)

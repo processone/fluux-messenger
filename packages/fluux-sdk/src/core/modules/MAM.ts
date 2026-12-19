@@ -779,7 +779,8 @@ export class MAM extends BaseModule {
           // Drain the buffer: E2EE decrypt first (so modification bodies are
           // plaintext, not fallback hints), then modification detection, then parse.
           const correctionStart = modifications.corrections.length
-          for (const { forwarded, messageEl, archiveId, roomPrivate } of rawEntries) {
+          for (const entry of rawEntries) {
+            const { forwarded, messageEl, archiveId, roomPrivate } = entry
             if (roomPrivate) continue
             const forwardedDelayEl = forwarded.getChild('delay', NS_DELAY)
             const journaled = await this.decryptArchiveEntryIfNeeded(messageEl, conversationId, 'chat', delayStamp(forwardedDelayEl), archiveId)
@@ -791,12 +792,12 @@ export class MAM extends BaseModule {
               continue
             }
             const msg = this.parseArchiveMessage(forwarded, conversationId, archiveId)
-            if (msg) {
-              collectedMessages.push(msg)
-              if (!detached && msg.securityContext?.legacyReplayKey && msg.ownArchiveId &&
-                msg.ownArchiveBy === getBareJid(this.deps.getCurrentJid() ?? '')) {
-                replayPositions.set(msg.ownArchiveId, msg)
-              }
+            if (msg) collectedMessages.push(msg)
+            const position = !detached && (msg ?? await this.confirmConsumedLegacyArchivePosition(entry, conversationId))
+            assertCurrent()
+            if (position && position.securityContext?.legacyReplayKey && position.ownArchiveId &&
+              position.ownArchiveBy === getBareJid(this.deps.getCurrentJid() ?? '')) {
+              replayPositions.set(position.ownArchiveId, position)
             }
           }
 
@@ -1055,7 +1056,7 @@ export class MAM extends BaseModule {
         trace?.({ phase: 'finish', result: 'boundary' })
         outcome = 'covered-by-local-boundary'
         if (controls) return async current => {
-          if (sessionCurrent()) await chat?.placeRemoteDisplayedRow?.(conversationId, marker, row, () => sessionCurrent() && current())
+          if (sessionCurrent()) await chat?.placeRemoteDisplayedRow?.(conversationId, marker, row, () => sessionCurrent() && current(), anchor.positionOnly)
         }
         return
       }
@@ -1125,8 +1126,13 @@ export class MAM extends BaseModule {
     const action = archiveAction(entry.messageEl)
     if (action) return { kind: action }
     const row = this.parseArchiveMessage(entry.forwarded, conversationId, entry.archiveId)
-    if (row && hasUnresolvedContent(row)) return unavailable
-    if (!row || row.ownArchiveId !== marker || row.ownArchiveBy !== own) return unavailable
+    if (!row) {
+      const position = await this.confirmConsumedLegacyArchivePosition(entry, conversationId)
+      return isCurrent() && position?.ownArchiveId === marker && position.ownArchiveBy === own
+        ? { kind: 'found', row: position, positionOnly: true } : unavailable
+    }
+    if (hasUnresolvedContent(row)) return unavailable
+    if (row.ownArchiveId !== marker || row.ownArchiveBy !== own) return unavailable
     const visible = this.filterLegacyChatReplays([row])
     const positionOnly = visible && !(await visible).length
     if (!isCurrent()) return unavailable
@@ -3524,6 +3530,29 @@ export class MAM extends BaseModule {
     }
   }
 
+  private async confirmConsumedLegacyArchivePosition(entry: RawArchiveEntry, conversationId: string): Promise<Message | undefined> {
+    const { messageEl: message, forwarded, archiveId } = entry
+    if (!archiveId) return
+    const security = readStashedSecurityContext(message)
+    const candidate = security?.legacyReplayCandidate
+    const timestamp = this.extractForwardedTimestamp(forwarded)
+    if (!candidate || !timestamp || !Number.isFinite(+timestamp)) return
+    const own = getBareJid(this.deps.getCurrentJid() ?? '')
+    const from = getBareJid(message.attrs.from ?? '')
+    const to = getBareJid(message.attrs.to ?? '')
+    if (!own || !(from === conversationId && to === own || from === own && to === conversationId)) return
+    // Only the account-archive position survives. Never parse this control
+    // as content or feed its outer aliases back into the retained row.
+    const position: Message = {
+      type: 'chat', conversationId, from, timestamp, body: '', isOutgoing: from === own,
+      id: message.attrs.id || archiveId, ownArchiveId: archiveId, ownArchiveBy: own,
+      stanzaId: undefined, originId: undefined,
+      securityContext: { protocolId: security.protocolId, trust: 'untrusted', legacyReplayKey: candidate },
+    }
+    const visible = this.filterLegacyChatReplays([position])
+    if (visible && !(await visible).length) return position
+  }
+
   /**
    * Extract a {@link MessageSecurityContext} from a decrypted archive
    * message, or `undefined` if the entry was cleartext. Mirrors the shape
@@ -3886,6 +3915,11 @@ export class MAM extends BaseModule {
     const row = isRoom
       ? this.parseRoomArchiveMessage(entry.forwarded, entityId, roomSelf(this.deps.stores?.room.getRoom(entityId)), archiveId)
       : this.parseArchiveMessage(entry.forwarded, entityId, archiveId)
+    if (!isRoom && !row) {
+      const position = await this.confirmConsumedLegacyArchivePosition(entry, entityId)
+      if (!session.isCurrent()) return { kind: 'unknown' }
+      if (position) return { kind: 'found', timestamp, positionOnly: position }
+    }
     const visible = !isRoom && row?.type === 'chat' && this.filterLegacyChatReplays([row])
     if (visible) {
       const rows = await visible

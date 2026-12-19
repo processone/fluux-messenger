@@ -185,6 +185,8 @@ export interface SecurityContext {
   authenticatedDevice?: DeviceIdentifier & { fingerprint: string }
   /** Local delivery identity, set only after authenticating the legacy ciphertext. */
   legacyReplayKey?: string
+  /** On a consumed legacy payload, not proof unless it matches a retained authenticated copy. */
+  legacyReplayCandidate?: string
 }
 
 /**

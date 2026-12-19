@@ -4,7 +4,7 @@ import { xml, type Element } from '@xmpp/client'
 import { chatReadTracker, chatStore, registerChatReadContextLoader } from './chatStore'
 import { deserializeReadPointer, makeReadPointer } from './shared/readPointer'
 import { deserializeGaps, serializeGaps } from './shared/mamGap'
-import { search, indexMessages } from '../utils/searchIndex'
+import { search, indexMessages, removeMessage as removeSearchMessage, clearSearchIndex } from '../utils/searchIndex'
 import type { Message, SDKEvents } from '../core/types'
 import * as cache from '../utils/messageCache'
 import { createDefaultStoreBindings } from '../core/defaultStoreBindings'
@@ -41,6 +41,7 @@ afterEach(async () => {
   chatStore.getState().reset()
   vi.restoreAllMocks()
   await cache.clearAllMessages()
+  await clearSearchIndex(account)
   setStorageScopeJid(null)
 })
 
@@ -90,7 +91,7 @@ async function recoveryEngine() {
   })
   const stores = createDefaultStoreBindings()
   const engine = new DeferredDecryptEngine({ getManager: () => manager, getStores: () => stores,
-    getOwnBareJid: () => account, cache, updateSearchIndex: async () => {} })
+    getOwnBareJid: () => account, cache, updateSearchIndex: async () => {}, removeSearchMessage })
   return { engine, stores, manager }
 }
 
@@ -114,26 +115,59 @@ it.each(['resident', 'cached'])('recovers the displayed position but not a secon
 })
 
 
-it.each(['resident', 'cached'])('removes a %s archive placeholder when legacy OMEMO consumes the repeat (FLM-1870 native revisit)', async (location) => {
-  const legacy = 'eu.siacs.conversations.axolotl'
-  const stanza = xml('message', { from: contact, type: 'chat', id: repeat.id },
+const legacy = 'eu.siacs.conversations.axolotl'
+
+function legacyRepeatStanza() {
+  return xml('message', { from: contact, to: account, type: 'chat', id: repeat.id },
     xml('encrypted', { xmlns: legacy }, xml('header', { sid: '600125587' },
       xml('key', { rid: '445710346' }, 'Mwoh'), xml('iv', {}, '4pEg')), xml('payload', {}, 'zqPUb2xwZQ')),
     xml('body', {}, 'I sent an encrypted message.'))
-  const waiting: Message = { ...pending, encryptedPayload: stanza.toString(), contentAvailability: { state: 'waiting' } }
-  expect(await cache.saveMessages('chat', [history, waiting])).toBe(true)
-  if (location === 'resident') chatStore.setState({ messages: new Map([[contact, [history, waiting]]]) })
-  markRepeatAsDisplayed()
-  const { engine, manager } = await recoveryEngine()
+}
+
+const waitingLegacy: Message = { ...pending, encryptedPayload: legacyRepeatStanza().toString(), contentAvailability: { state: 'waiting' } }
+
+async function consumedLegacyEngine() {
+  const recovery = await recoveryEngine()
+  const { manager } = recovery
   const plugin = manager.getPlugin('dummy-plaintext')!
   vi.spyOn(manager, 'claimInbound').mockImplementation(element => element.attrs.xmlns === legacy
     ? { plugin, payload: { protocolId: plugin.descriptor.id, stanzaElement: element } } : null)
   vi.mocked(manager.decryptArchive).mockResolvedValue({
     status: 'control-message', senderDevice: { jid: contact, deviceId: '600125587' },
-    securityContext: { protocolId: 'omemo:2', trust: 'tofu' },
+    securityContext: { protocolId: 'omemo:2', trust: 'tofu', legacyReplayCandidate: history.securityContext!.legacyReplayKey },
   })
+  return recovery
+}
 
-  expect(await engine.retryPending()).toBe(0)
+it.each(['resident', 'cached', 'indexing'])('removes the archive placeholder from history and search (%s, FLM-1870 native revisit)', async (location) => {
+  const waiting = waitingLegacy
+  expect(await cache.saveMessages('chat', [history, waiting])).toBe(true)
+  if (location === 'resident') chatStore.setState({ messages: new Map([[contact, [history, waiting]]]) })
+  await indexMessages([history, waiting])
+  expect((await search('decrypt')).map(hit => hit.messageId)).toContain(waiting.id)
+  let releaseIndex!: () => void
+  let startIndex!: () => void
+  const held = new Promise<void>(resolve => { releaseIndex = resolve })
+  const started = new Promise<void>(resolve => { startIndex = resolve })
+  const areRetracted = cache.areRetractedInCache
+  if (location === 'indexing') vi.spyOn(cache, 'areRetractedInCache').mockImplementationOnce(async (...args) => {
+    startIndex()
+    await held
+    return areRetracted(...args)
+  })
+  const indexing = location === 'indexing' ? indexMessages([waiting]) : undefined
+  if (indexing) await started
+  markRepeatAsDisplayed()
+  const { engine } = await consumedLegacyEngine()
+
+  try {
+    expect(await engine.retryPending()).toBe(0)
+  } finally {
+    releaseIndex()
+    await indexing
+  }
+  await vi.waitFor(async () => expect((await search('decrypt')).map(hit => hit.messageId)).not.toContain(waiting.id))
+  expect((await search('reception')).map(hit => hit.messageId)).toContain(history.id)
   const rows = await cache.getMessages('chat', contact)
   expect(rows.map(({ id, ownArchiveId, body }) => [id, ownArchiveId, body])).toEqual([[history.id, history.ownArchiveId, history.body]])
   if (location === 'resident') expect(chatStore.getState().messages.get(contact)?.map(row => row.id)).toEqual([history.id])
@@ -185,13 +219,13 @@ const successor: Message = {
   body: 'I’ll meet you by the entrance.', securityContext: undefined,
 }
 
-function replayArchive(firstUnread?: Message, ordinaryPage = false, beforeSuccessor?: () => Promise<void>, afterSuccessor?: Message) {
+function replayArchive(firstUnread?: Message, ordinaryPage = false, beforeSuccessor?: () => Promise<void>, afterSuccessor?: Message, manager?: E2EEManager) {
   const marker = repeat.ownArchiveId!
   const ns = 'urn:xmpp:mam:2'
   const rsm = 'http://jabber.org/protocol/rsm'
   const collectors = new Map<string, (stanza: Element) => void>()
   const cursors: string[] = []
-  const mam = new MAM({ stores: createDefaultStoreBindings(), presence: createPresenceReader(),
+  const mam = new MAM({ getE2EEManager: () => manager ?? null, stores: createDefaultStoreBindings(), presence: createPresenceReader(),
     getCurrentJid: () => account, getXmpp: () => null, sendStanza: async () => {}, emit() {}, emitSDK(event, payload) {
       if (event === 'chat:history-messages') {
         const page = payload as SDKEvents['chat:history-messages']
@@ -209,8 +243,10 @@ function replayArchive(firstUnread?: Message, ordinaryPage = false, beforeSucces
       if (after === marker) await beforeSuccessor?.()
       const rows = row ? (after === marker && afterSuccessor ? [row, afterSuccessor] : [row]) : []
       for (const row of rows) {
-        const stanza = xml('message', { from: contact, to: account, type: 'chat', id: row.id }, xml('body', {}, row.body!))
-        restoreArchiveSignalContext(stanza, row.securityContext)
+        const consumed = manager && row === repeat
+        const stanza = consumed ? legacyRepeatStanza()
+          : xml('message', { from: contact, to: account, type: 'chat', id: row.id }, xml('body', {}, row.body!))
+        if (!consumed) restoreArchiveSignalContext(stanza, row.securityContext)
         collectors.get(query.attrs.queryid)!(xml('message', { from: account },
           xml('result', { xmlns: ns, id: row.ownArchiveId!, queryid: query.attrs.queryid },
             xml('forwarded', { xmlns: 'urn:xmpp:forward:0' },
@@ -222,6 +258,41 @@ function replayArchive(firstUnread?: Message, ordinaryPage = false, beforeSucces
   })
   return { mam, marker, cursors }
 }
+
+it.each(['exact lookup and opening', 'ordinary catch-up'])('places a marker first received after deferred cleanup through %s (FLM-1870)', async (mode) => {
+  expect(await cache.saveMessages('chat', [history, waitingLegacy])).toBe(true)
+  const { engine, manager } = await consumedLegacyEngine()
+  expect(await engine.retryPending()).toBe(0)
+  expect((await cache.getMessages('chat', contact)).map(row => row.ownArchiveId)).toEqual([history.ownArchiveId])
+  markRepeatAsDisplayed()
+  const ordinary = mode === 'ordinary catch-up'
+  const { mam, marker, cursors } = replayArchive(undefined, ordinary, undefined, undefined, manager)
+  if (ordinary) {
+    await mam.catchUpConversationHistory(contact, [], { stitchReadPointer: true })
+    expect(cursors).toEqual(['latest'])
+  } else {
+    const found = await mam.lookUpArchivedMessage(contact, false, marker)
+    expect(found).toMatchObject({ kind: 'found', positionOnly: { ownArchiveId: marker } })
+    expect(found).not.toHaveProperty('row')
+    await mam.loadConversationReadContext(contact, marker, () => true)
+    expect(cursors.at(-1)).toBe(`after:${marker}`)
+  }
+  expect(chatStore.getState().conversationMeta.get(contact)?.readPointer).toMatchObject({
+    positionOnly: true, identity: { archiveId: marker },
+  })
+  expect((await cache.getMessages('chat', contact)).map(row => row.ownArchiveId)).toEqual([history.ownArchiveId])
+})
+
+it.each(['generic control', 'no matching retained copy'])('does not place a legacy displayed marker without replay evidence (%s, FLM-1870)', async (mode) => {
+  if (mode === 'generic control') expect(await cache.saveMessages('chat', [history])).toBe(true)
+  const { manager } = await consumedLegacyEngine()
+  if (mode === 'generic control') vi.mocked(manager.decryptArchive).mockResolvedValue({
+    status: 'control-message', senderDevice: { jid: contact, deviceId: '600125587' },
+    securityContext: { protocolId: 'omemo:2', trust: 'untrusted' },
+  })
+  const { mam, marker } = replayArchive(undefined, false, undefined, undefined, manager)
+  expect(await mam.lookUpArchivedMessage(contact, false, marker)).toEqual({ kind: 'found', timestamp: repeat.timestamp })
+})
 
 it('uses a suppressed archive copy to locate a displayed marker without creating a row (FLM-1870)', async () => {
   expect(await cache.saveMessages('chat', [history])).toBe(true)

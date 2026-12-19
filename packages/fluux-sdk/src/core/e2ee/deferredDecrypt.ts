@@ -61,7 +61,7 @@ type RetryOutcome =
   | { kind: 'unsupported'; info: { namespace: string; name: string } }
   | { kind: 'rejected'; securityContext?: MessageSecurityContext }
   | { kind: 'pending' }
-  | { kind: 'legacy-control' }
+  | { kind: 'legacy-control'; replayCandidate?: string; protocolId?: string }
   | { kind: 'unavailable'; contentAvailability: NonNullable<Message['contentAvailability']>; clearPayload?: true; securityContext?: MessageSecurityContext }
 
 function unavailableUpdates(message: Pick<Message, 'contentAvailability'>, outcome: Extract<RetryOutcome, { kind: 'unavailable' }>): Partial<Pick<Message, 'contentAvailability' | 'encryptedPayload' | 'body' | 'securityContext'>> | undefined {
@@ -116,6 +116,7 @@ export interface DeferredDecryptDeps {
   getOwnBareJid: () => string
   cache: DeferredDecryptCache
   updateSearchIndex: (message: Message, scopeJid: string | null) => Promise<void>
+  removeSearchMessage?: (message: Message, scopeJid: string | null) => Promise<void>
   /** Bound on one plugin decrypt, in milliseconds. Defaults to {@link DEFAULT_DECRYPT_TIMEOUT_MS}. */
   decryptTimeoutMs?: number
 }
@@ -636,17 +637,21 @@ export class DeferredDecryptEngine {
       await this.deps.cache.deleteMessage('chat', conversationId, placeholder.id, placeholder.from, accountScope, key)
     }
     if (accountChanged() || !isCurrent()) return false
+    if (outcome?.kind === 'legacy-control') {
+      await this.deps.removeSearchMessage?.(placeholder, accountScope).catch(error => logWarn(`Could not remove consumed legacy placeholder from search: ${String(error)}`))
+      if (accountChanged() || !isCurrent()) return false
+    }
     const selected = { ...placeholder, contentRecovery }
     if (modification && !(archiveId && stores.chat.rememberArchiveSignalForRecovery && modification.modification.type === 'reactions')) {
       this.applyChatModification(conversationId, selected, modification.modification, stores.chat)
     } else stores.chat.removeMessage(conversationId, selected)
     if (modification && archiveId && !accountChanged()) {
       stores.chat.discardPurgedRemoteDisplayed?.(conversationId, archiveId)
-    } else if (archiveId && outcome?.kind === 'legacy-control') {
-      const markerCurrent = () => !accountChanged() && stores.chat.getConversationPendingStanzaId?.(conversationId) === archiveId
-      if (markerCurrent()) await stores.chat.placeRemoteDisplayedRow?.(conversationId, archiveId, {
+    } else if (archiveId && outcome?.kind === 'legacy-control' && outcome.replayCandidate && outcome.protocolId) {
+      await stores.chat.settleLegacyArchiveMarker?.({
         ...placeholder, encryptedPayload: undefined, contentAvailability: { state: 'ready' },
-      }, markerCurrent, true)
+        securityContext: { protocolId: outcome.protocolId, trust: 'untrusted', legacyReplayKey: outcome.replayCandidate },
+      }, () => !accountChanged())
     }
     await stores.chat.recomputeUnreadForConversation?.(conversationId, { allowActive: true })
     return true
@@ -755,7 +760,10 @@ export class DeferredDecryptEngine {
       }
 
       // A consumed legacy envelope has no body by design, not because it needs another retry.
-      if (messageContext === 'chat' && result.legacyControl) return { kind: 'legacy-control' }
+      if (messageContext === 'chat' && result.legacyControl) return {
+        kind: 'legacy-control', replayCandidate: result.securityContext?.legacyReplayCandidate,
+        protocolId: result.securityContext?.protocolId,
+      }
 
       // Protocol we have no plugin for (e.g. OMEMO): nothing to retry. Drop the
       // encryptedPayload and tag the message so the already-stored fallback body

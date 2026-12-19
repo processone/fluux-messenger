@@ -1103,6 +1103,9 @@ async function commitIndexBatch(
       const entry = resolved[i]
       if (!entry) continue
       const { message, cached } = entry
+      // An archive retry can delete a placeholder while indexing waits for the
+      // mutation queue. Without a durable source the old stash must not return.
+      if (!cached && message.type === 'chat' && message.ownArchiveId && message.encryptedPayload) continue
       let indexId = getIndexId(message)
       const collision = await docsStore.get(indexId)
       if (message.type === 'groupchat' && collision && !docBelongsToRoom(collision, message)) {
