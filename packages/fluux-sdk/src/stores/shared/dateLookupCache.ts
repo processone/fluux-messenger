@@ -72,10 +72,21 @@ export async function saveDateLookupPage(
   if (bottom && top) {
     const verifiedStart = positionOnlyStart(admitted)
     const marker = verifiedAnchor?.ownArchiveId
-    const bound = verifiedStart && +verifiedStart === +top.timestamp && marker
-      ? admitted.reduce<Message | undefined>((latest, row) => row.type === 'chat' && row.ownArchiveId && row.ownArchiveBy === scope.jid &&
-        +row.timestamp === +verifiedStart && (!latest || compareExact(exactPosition(latest, 'chat'), exactPosition(row, 'chat')) < 0)
-        ? row : latest, undefined)?.ownArchiveId : undefined
+    let edge: Message | undefined
+    if (verifiedStart && +verifiedStart === +top.timestamp && marker && scope.jid) {
+      // Identity reconciliation can keep an earlier timestamp than the archive input.
+      const candidates = await Promise.all(admitted.map(async row => {
+        if (row.type !== 'chat' || !row.ownArchiveId || row.ownArchiveBy !== scope.jid) return
+        const saved = await cache.readChatMessageByArchiveId(id, row.ownArchiveId)
+        if (saved?.ownArchiveId === row.ownArchiveId && saved.ownArchiveBy === scope.jid &&
+          +saved.timestamp === +verifiedStart) return saved
+      }))
+      if (!stillCurrent()) return false
+      for (const saved of candidates) {
+        if (saved && (!edge || compareExact(exactPosition(edge, 'chat'), exactPosition(saved, 'chat')) < 0)) edge = saved
+      }
+    }
+    const bound = edge?.ownArchiveId
     updateGaps(held => splitGapsAroundDatePage(held, verifiedStart ? { timestamp: verifiedStart } : bottom, top)
       .map(gap => marker && bound && gap.start === +top.timestamp ? { ...gap, landingEdge: { marker, through: bound } } : gap))
     void indexMessages(admitted, {}, scope.jid).catch(error => console.warn('[searchIndex] Date lookup indexing failed:', error))

@@ -157,7 +157,7 @@ const successor: Message = {
   body: 'I’ll meet you by the entrance.', securityContext: undefined,
 }
 
-function replayArchive(firstUnread?: Message, ordinaryPage = false, beforeSuccessor?: () => Promise<void>) {
+function replayArchive(firstUnread?: Message, ordinaryPage = false, beforeSuccessor?: () => Promise<void>, afterSuccessor?: Message) {
   const marker = repeat.ownArchiveId!
   const ns = 'urn:xmpp:mam:2'
   const rsm = 'http://jabber.org/protocol/rsm'
@@ -179,7 +179,8 @@ function replayArchive(firstUnread?: Message, ordinaryPage = false, beforeSucces
         : ordinaryPage ? repeat : undefined
       cursors.push(after ? `after:${after}` : before ? `before:${before}` : 'latest')
       if (after === marker) await beforeSuccessor?.()
-      if (row) {
+      const rows = row ? (after === marker && afterSuccessor ? [row, afterSuccessor] : [row]) : []
+      for (const row of rows) {
         const stanza = xml('message', { from: contact, to: account, type: 'chat', id: row.id }, xml('body', {}, row.body!))
         restoreArchiveSignalContext(stanza, row.securityContext)
         collectors.get(query.attrs.queryid)!(xml('message', { from: account },
@@ -188,7 +189,7 @@ function replayArchive(firstUnread?: Message, ordinaryPage = false, beforeSucces
               xml('delay', { xmlns: 'urn:xmpp:delay', stamp: row.timestamp.toISOString() }), stanza))))
       }
       return xml('iq', { type: 'result' }, xml('fin', { xmlns: ns, complete: String(!row || (ordinaryPage && before === '')) },
-        xml('set', { xmlns: rsm }, ...(row ? [xml('first', {}, row.ownArchiveId!), xml('last', {}, row.ownArchiveId!)] : []))))
+        xml('set', { xmlns: rsm }, ...(row ? [xml('first', {}, row.ownArchiveId!), xml('last', {}, rows.at(-1)!.ownArchiveId!)] : []))))
     },
   })
   return { mam, marker, cursors }
@@ -234,7 +235,7 @@ it('does not purge a verified ordinary-page marker while its placement is staged
   } finally { chatReadTracker.cancelChatOpening() }
 })
 
-it.each(['later', 'same', 'live then same', 'live then later', 'existing gap without cursor', 'existing gap with older cursor'])('lands on the first unread successor outside the latest page on opening and reopening (%s timestamp, FLM-1870)', async (mode) => {
+it.each(['later', 'same', 'live then same', 'live then later', 'existing gap without cursor', 'existing gap with older cursor', 'existing gap with canonical merge'])('lands on the first unread successor outside the latest page on opening and reopening (%s timestamp, FLM-1870)', async (mode) => {
   const firstUnread = mode.endsWith('later') ? successor : { ...successor, timestamp: repeat.timestamp }
   const newest = Array.from({ length: 101 }, (_, index): Message => {
     const id = String(2123821900000000 + index)
@@ -245,6 +246,10 @@ it.each(['later', 'same', 'live then same', 'live then later', 'existing gap wit
     ownArchiveId: '2123821887034152', stanzaId: '2123821887034152' }
   const older = { ...history, id: 'bob-desktop-470', originId: 'bob-desktop-470',
     ownArchiveId: '2123821861000000', stanzaId: '2123821861000000', securityContext: undefined }
+  const moved = mode.endsWith('canonical merge') ? { ...tied, id: 'bob-phone-671', originId: undefined,
+    ownArchiveId: '2123821887034154', stanzaId: '2123821887034154' } : undefined
+  const liveCopy = moved && { ...moved, timestamp: new Date(+repeat.timestamp - 1) }
+  if (liveCopy) expect(await cache.saveMessages('chat', [liveCopy])).toBe(true)
   const previous = mode.startsWith('live') ? older : history
   expect(await cache.saveMessages('chat', [previous, tied, ...newest])).toBe(true)
   markRepeatAsDisplayed(previous)
@@ -261,7 +266,7 @@ it.each(['later', 'same', 'live then same', 'live then later', 'existing gap wit
   const { mam, marker } = replayArchive(firstUnread, false, mode.startsWith('live') ? async () => {
     await new Promise<void>(onAccepted => chatStore.getState().addMessage(history, { onAccepted }))
     await vi.waitFor(async () => expect(await cache.getMessage('chat', contact, history.id)).toMatchObject({ id: history.id }))
-  } : undefined)
+  } : undefined, moved)
   const unregister = registerChatReadContextLoader(() => true, async (id, displayed, current, signal) => {
     const apply = await mam.loadConversationReadContext(id, displayed, current, undefined, signal, { nextPage: async () => true })
     if (typeof apply === 'function') await apply(current)
@@ -269,6 +274,9 @@ it.each(['later', 'same', 'live then same', 'live then later', 'existing gap wit
   try {
     await chatStore.getState().activateConversation(contact)
   } finally { unregister() }
+  if (moved) expect(await cache.readChatMessageByArchiveId(contact, moved.ownArchiveId!)).toMatchObject({
+    id: moved.id, timestamp: liveCopy!.timestamp,
+  })
   const assertLanding = () => {
     expect(chatStore.getState().firstNewMessageMarkers.get(contact)).toMatchObject({ id: firstUnread.id })
     expect(chatStore.getState().openingReadAnchor?.row).toMatchObject({ id: firstUnread.id })
