@@ -67,6 +67,13 @@ export function SecurityTab({
           </>
         )}
 
+        {state.kind === 'listUnavailable' && (
+          <>
+            <ListError retry={state.retry} />
+            {state.groups && <IdentityGroups groups={state.groups} onDecide={onDecide} />}
+          </>
+        )}
+
         {state.kind === 'unsupported' && state.listError && <ListError retry={state.listError.retry} />}
 
         {state.kind === 'unsupported' && !state.listError && (
@@ -296,7 +303,8 @@ function IdentityRow({
                   : 'contacts.encryption.receivesMessages',
             )
           : `${t('contacts.encryption.receivesNoMessages')}${
-              identity.notUsedReason ? `: ${t(`contacts.encryption.notUsedReason.${identity.notUsedReason}`)}` : ''
+              identity.notUsedReason && identity.notUsedReason !== 'list-unavailable'
+                ? `: ${t(`contacts.encryption.notUsedReason.${identity.notUsedReason}`)}` : ''
             }`}
       </div>
       {identity.problem && (

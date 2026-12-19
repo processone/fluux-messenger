@@ -248,6 +248,28 @@ describe('useConversationEncryptionState', () => {
     }))
   })
 
+  // FLM-1201 part 5: a denied device-list read does not reject the saved keys or allow plaintext.
+  it('keeps sending blocked and retries the unavailable route independently of saved trust', async () => {
+    const { manager } = fakeManager({
+      kind: 'unusable', protocolId: 'omemo:2', displayName: 'OMEMO 2',
+      problems: [{ id: '2065886932', code: 'list-unavailable', detail: '' }],
+    })
+    const saved = [{ ...group([identity('2065886932', { trust: 'verified', usedForEncryption: false })]), protocolId: 'omemo:2' }]
+    manager.listPeerIdentities.mockResolvedValue(saved)
+    wire({ manager, omemo: true })
+    const { result } = renderHook(() => useConversationEncryptionState(PEER, 'chat'))
+    await waitFor(() => expect(result.current.kind).not.toBe('checking'))
+    const unavailable = result.current
+    expect(unavailable).toMatchObject({ kind: 'listUnavailable', groups: saved })
+    expect(encryptionSendBlock(unavailable)).toBe('list-unavailable')
+    if (unavailable.kind !== 'listUnavailable') throw new Error('device list was not reported unavailable')
+
+    manager.getConversationSecurity.mockResolvedValueOnce(encrypted({ protocolId: 'omemo:2', displayName: 'OMEMO 2', trust: 'verified' }))
+    act(unavailable.retry)
+    await waitFor(() => expect(result.current).toMatchObject({ kind: 'encrypted', trust: 'verified' }))
+    expect(encryptionSendBlock(result.current)).toBeNull()
+  })
+
   it('reports keys the SDK could not read as a list error, not as a rejected certificate', async () => {
     const state = await stateFor({ kind: 'unusable', protocolId: 'openpgp', displayName: 'OpenPGP', problems: [{ id: '', code: 'listing-failed', detail: '' }] })
     // The conversation is still encrypted: attachments must not fall back to plaintext.

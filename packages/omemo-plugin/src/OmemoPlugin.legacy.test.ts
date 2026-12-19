@@ -249,6 +249,33 @@ describe('legacy OMEMO one-to-one messaging', () => {
     expect(returned).toMatchObject({ fingerprint: bob.identity.fingerprint, version: 'legacy', trust: 'untrusted' })
   })
 
+  // FLM-1201 part 5: a failed read is not an authoritative departure.
+  it('preserves verified trust but does not advertise an eligible key after a denied list read', async () => {
+    const alice = await ready(aliceJid)
+    const bob = await ready(bobJid, alice.network)
+    const [original] = await alice.plugin.listPeerIdentities(bobJid)
+    await alice.plugin.setIdentityTrust(bobJid, original.id, 'verified')
+    const xmpp = alice.ctx.xmpp
+    const query = xmpp.queryPEP.bind(xmpp)
+    xmpp.queryPEP = (owner, node, maxItems, options) => {
+      if (owner === bobJid && node === devicesNode()) return Promise.reject(new Error('not-allowed'))
+      return query(owner, node, maxItems, options)
+    }
+
+    const [unavailable] = await alice.plugin.listPeerIdentities(bobJid)
+    expect(unavailable).toMatchObject({
+      id: original.id, fingerprint: bob.identity.fingerprint, trust: 'verified',
+      usedForEncryption: false, notUsedReason: 'list-unavailable',
+    })
+    expect(unavailable.inactiveSince).toBeUndefined()
+    await expect(send(alice, bobJid, 'The library opens again on Tuesday.')).rejects.toMatchObject({ code: 'omemo-device-list-unavailable' })
+
+    xmpp.queryPEP = query
+    expect((await alice.plugin.listPeerIdentities(bobJid))[0]).toMatchObject({
+      id: original.id, trust: 'verified', usedForEncryption: true,
+    })
+  })
+
   it('retains a refusal when a key moves lists and marks it Inactive only after its last departure', async () => {
     const alice = await ready(aliceJid)
     const bob = await ready(bobJid, alice.network)

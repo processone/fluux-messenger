@@ -926,8 +926,11 @@ export class E2EEManager {
     const waiting =
       identities.filter((i) => !i.usedForEncryption && i.notUsedReason === 'awaiting-decision').length + pending
     if (used.length === 0) {
-      if (waiting > 0) return { kind: 'needsDecision', protocolId, displayName, waiting, pending }
-      return { kind: 'unusable', protocolId, displayName, problems: problemsOf(identities) }
+      const problems = problemsOf(identities)
+      if (waiting > 0 && !problems.some((problem) => problem.code === 'list-unavailable')) {
+        return { kind: 'needsDecision', protocolId, displayName, waiting, pending }
+      }
+      return { kind: 'unusable', protocolId, displayName, problems }
     }
     const verified = used.filter((i) => i.trust === 'verified').length
     const trust: TrustState =

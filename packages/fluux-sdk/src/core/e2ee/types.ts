@@ -401,6 +401,7 @@ export interface PeerIdentity {
  *   nothing until that is done; a decision may be refused meanwhile.
  * - `distrusted`: the user refused it.
  * - `no-key`: the peer no longer publishes it.
+ * - `list-unavailable`: the current list could not be read; saved membership is not a departure.
  * - `invalid-key`: its key failed validation.
  * - `over-limit`: the peer has more identities than are encrypted to.
  */
@@ -409,6 +410,7 @@ export type IdentityNotUsedReason =
   | 'trust-pending'
   | 'distrusted'
   | 'no-key'
+  | 'list-unavailable'
   | 'invalid-key'
   | 'over-limit'
 

@@ -59,6 +59,23 @@ describe('SecurityTab key list', () => {
     expect(within(row).getByRole('button', { name: 'contacts.encryption.trustButton' })).toBeInTheDocument()
   })
 
+  it('shows a retry and retains the verified device when its list cannot be read (FLM-1201 part 5)', () => {
+    const retry = vi.fn()
+    renderTab({ kind: 'listUnavailable', retry, groups: [{
+      protocolId: 'omemo:2', displayName: 'OMEMO 2', inUse: true,
+      identities: [identity({
+        id: '2065886932', fingerprint: '64f2851657f7430640cc65b05d9d5348e9223606a14401c806552afef6938342',
+        trust: 'verified', version: 'omemo2', usedForEncryption: false, notUsedReason: 'list-unavailable',
+      })],
+    }] })
+    const row = within(screen.getByTestId('identity-row'))
+    expect(row.getByText('contacts.encryption.keyTrust.verified')).toBeInTheDocument()
+    expect(screen.queryByText('contacts.encryption.rejectedDescription')).not.toBeInTheDocument()
+    expect(row.queryByText(/notUsedReason\.no-key|omemoDevices\.inactive/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'contacts.encryption.tryAgain' }))
+    expect(retry).toHaveBeenCalledOnce()
+  })
+
   it('groups keys by method and marks the one in use only when there are several methods', () => {
     const openpgp: PeerIdentityGroup = { protocolId: 'openpgp', displayName: 'OpenPGP', inUse: false, identities: [identity({ id: 'AAAA1111' })] }
     const omemo: PeerIdentityGroup = { protocolId: 'omemo', displayName: 'OMEMO', inUse: true, identities: [identity({ id: '42', fingerprint: 'CCCC3333' })] }

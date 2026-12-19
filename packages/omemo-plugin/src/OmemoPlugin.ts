@@ -383,6 +383,11 @@ export class OmemoPlugin implements E2EEPlugin {
         row.allowedDecisions = []
         continue
       }
+      if (!current && state.ids.includes(row.deviceId) && (row.usedForEncryption || row.notUsedReason === 'no-key')) {
+        row.usedForEncryption = false
+        row.notUsedReason = 'list-unavailable'
+        continue
+      }
       if (!row.usedForEncryption) {
         if (row.notUsedReason === 'no-key' && current?.invalid.has(row.deviceId)) row.notUsedReason = 'invalid-key'
         continue

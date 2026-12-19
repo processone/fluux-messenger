@@ -247,7 +247,8 @@ no longer includes that device. The plugin keeps the departure time and shows
 its fingerprint and decision; it does not send anything to the device. A list
 error or a missing key bundle does not mark a device inactive. If a contact
 with stored trust has no eligible device, the plugin blocks an automatic
-plaintext fallback, including when it cannot read the device list.
+plaintext fallback, including when it cannot read the device list. If the list
+cannot be read, Security keeps the saved decisions visible and offers a retry.
 
 The plugin does not age out trust decisions, held keys or sessions. It drops
 only the listing for the oldest undecided inactive devices beyond five per

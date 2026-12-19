@@ -329,6 +329,14 @@ describe('ChatHeader', () => {
       expect(screen.queryByRole('button', { name: 'contacts.encryption.needsDecisionTitle' })).not.toBeInTheDocument()
     })
 
+    it('opens the keys from a list-failure warning rather than a rejected certificate (FLM-1201 part 5)', () => {
+      const onReviewKeysClick = vi.fn()
+      renderHeader({ kind: 'listUnavailable', retry: vi.fn() }, onReviewKeysClick)
+
+      fireEvent.click(screen.getByRole('button', { name: 'contacts.encryption.listErrorTitle' }))
+      expect(onReviewKeysClick).toHaveBeenCalledOnce()
+    })
+
     it('shows no encryption icon for a contact without keys', () => {
       const { container } = renderHeader({ kind: 'unsupported' }, vi.fn())
 
