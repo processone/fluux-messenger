@@ -853,6 +853,9 @@
             "couldNotDecryptUnreadable": "이 메시지를 읽을 수 없습니다"
         },
         "verifyPeer": {
+            "omemoTitle": "{{name}}의 OMEMO 기기 확인",
+            "omemoMenuViewVerified": "{{name}}의 확인된 OMEMO 기기 보기",
+            "omemoBody": "{{name}}에게 해당 기기에서 지문을 표시해 달라고 요청하세요. 아래 지문과 모든 문자를 비교하세요.",
             "chipAriaLabel": "{{name}}에게 암호화됨. 지문을 확인하려면 클릭",
             "dialogTitle": "{{name}}의 OpenPGP 키 확인",
             "menuViewVerified": "{{name}}의 확인된 OpenPGP 키 보기",

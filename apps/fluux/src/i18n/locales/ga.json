@@ -859,6 +859,9 @@
             "couldNotDecryptUnreadable": "Níorbh fhéidir an teachtaireacht seo a léamh"
         },
         "verifyPeer": {
+            "omemoTitle": "Fíoraigh gléas OMEMO {{name}}",
+            "omemoMenuViewVerified": "Féach ar ghléas fíoraithe OMEMO {{name}}",
+            "omemoBody": "Iarr ar {{name}} an méarlorg a thaispeáint ar an ngléas sin. Cuir gach carachtar i gcomparáid leis an méarlorg thíos.",
             "chipAriaLabel": "Criptithe go {{name}}. Cliceáil chun méarlorg a fhíorú",
             "dialogTitle": "Fíoraigh eochair OpenPGP {{name}}",
             "menuViewVerified": "Taispeáin eochair OpenPGP fhíoraithe {{name}}",

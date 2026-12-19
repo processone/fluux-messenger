@@ -31,6 +31,7 @@ interface ContactProfileViewProps {
 }
 
 type PendingConfirm = 'remove' | 'block' | 'revokeVerify' | null
+type TrustTarget = { protocolId: string; identity: PeerIdentity }
 
 export function ContactProfileView({
   contact,
@@ -58,7 +59,7 @@ export function ContactProfileView({
   const [showVerifyDialog, setShowVerifyDialog] = useState(false)
   // The key a dialog opened for. A decision is sent for it, so if the contact's keys changed
   // meanwhile the SDK refuses it and the person sees why, rather than the dialog doing nothing.
-  const [trustTarget, setTrustTarget] = useState<{ protocolId: string; identityId: string; fingerprint: string } | null>(null)
+  const [trustTarget, setTrustTarget] = useState<TrustTarget | null>(null)
   const [pepNickname, setPepNickname] = useState<string | null>(null)
   const [details, setDetails] = useState<ProfileDetails | null>(null)
 
@@ -71,7 +72,7 @@ export function ContactProfileView({
   const [ownFingerprint, setOwnFingerprint] = useState<string | null>(null)
 
   /** Read the own fingerprint when Verify opens, so a replaced or recovered key never shows a stale code. */
-  const openVerify = async (target: { protocolId: string; identityId: string; fingerprint: string }) => {
+  const openVerify = async (target: TrustTarget) => {
     setTrustTarget(target)
     setOwnFingerprint((await client.e2ee?.getOwnFingerprint(target.protocolId)) ?? null)
     setShowVerifyDialog(true)
@@ -83,11 +84,11 @@ export function ContactProfileView({
    */
   const decideTrust = async (
     decision: IdentityTrustDecision,
-    target: { protocolId: string; identityId: string } | null = trustTarget,
+    target: TrustTarget | null = trustTarget,
   ) => {
     if (!target) return
     try {
-      await client.e2ee?.setIdentityTrust(target.protocolId, contact.jid, target.identityId, decision)
+      await client.e2ee?.setIdentityTrust(target.protocolId, contact.jid, target.identity.id, decision)
     } catch (err) {
       addToast('error', err instanceof Error ? err.message : String(err))
     }
@@ -95,7 +96,7 @@ export function ContactProfileView({
 
   /** A button on a key's row in the Security tab. Verifying and removing a verification ask first. */
   const handleDecide = (protocolId: string, identity: PeerIdentity, decision: IdentityTrustDecision) => {
-    const target = { protocolId, identityId: identity.id, fingerprint: identity.fingerprint }
+    const target = { protocolId, identity }
     if (decision === 'verified') {
       void openVerify(target)
     } else if (decision === 'tofu' && identity.trust === 'verified') {
@@ -327,11 +328,13 @@ export function ContactProfileView({
         />
       )}
 
-      {showVerifyDialog && trustTarget?.fingerprint && ownJid && (
+      {showVerifyDialog && trustTarget?.identity.fingerprint && ownJid && (
         <VerifyPeerDialog
+          protocolId={trustTarget.protocolId}
+          peerIdentity={trustTarget.identity}
           peerName={contact.name}
           peerJid={contact.jid}
-          peerFingerprint={trustTarget.fingerprint}
+          peerFingerprint={trustTarget.identity.fingerprint}
           ownJid={ownJid}
           ownFingerprint={ownFingerprint}
           onConfirm={() => {

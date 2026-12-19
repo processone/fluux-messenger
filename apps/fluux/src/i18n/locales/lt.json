@@ -857,6 +857,9 @@
             "couldNotDecryptUnreadable": "Šios žinutės nepavyko perskaityti"
         },
         "verifyPeer": {
+            "omemoTitle": "Patvirtinti kontakto {{name}} OMEMO įrenginį",
+            "omemoMenuViewVerified": "Rodyti patvirtintą kontakto {{name}} OMEMO įrenginį",
+            "omemoBody": "Paprašykite kontakto {{name}} tame įrenginyje parodyti piršto atspaudą. Palyginkite kiekvieną ženklą su toliau pateiktu atspaudu.",
             "chipAriaLabel": "Užšifruota {{name}}. Spustelėkite norėdami patvirtinti pirštų atspaudą",
             "dialogTitle": "Patvirtinti {{name}} OpenPGP raktą",
             "menuViewVerified": "Peržiūrėti {{name}} patvirtintą OpenPGP raktą",

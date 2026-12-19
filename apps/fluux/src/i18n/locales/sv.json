@@ -853,6 +853,9 @@
             "couldNotDecryptUnreadable": "Meddelandet gick inte att läsa"
         },
         "verifyPeer": {
+            "omemoTitle": "Verifiera OMEMO-enheten för {{name}}",
+            "omemoMenuViewVerified": "Visa den verifierade OMEMO-enheten för {{name}}",
+            "omemoBody": "Be {{name}} visa fingeravtrycket på den enheten. Jämför varje tecken med fingeravtrycket nedan.",
             "chipAriaLabel": "Krypterat till {{name}}. Klicka för att verifiera fingeravtrycket",
             "dialogTitle": "Verifiera {{name}}s OpenPGP-nyckel",
             "menuViewVerified": "Visa {{name}}s verifierade OpenPGP-nyckel",

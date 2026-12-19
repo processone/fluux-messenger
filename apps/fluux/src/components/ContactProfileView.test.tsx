@@ -1,13 +1,17 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import i18next from 'i18next'
+import { I18nextProvider } from 'react-i18next'
 import type { Contact } from '@fluux/sdk'
+import type { OmemoPeerIdentity } from '@fluux/omemo-plugin'
+import en from '@/i18n/locales/en.json'
 import { ContactProfileView } from './ContactProfileView'
 import { useToastStore } from '@/stores/toastStore'
 import { useContactSecurityRequestStore } from '@/stores/contactSecurityRequestStore'
 
 const e2ee = vi.hoisted(() => ({
   setIdentityTrust: vi.fn(async () => {}),
-  getOwnFingerprint: vi.fn(async () => 'OWN1234'),
+  getOwnFingerprint: vi.fn<() => Promise<string | null>>(async () => 'OWN1234'),
 }))
 
 const encState = vi.hoisted(() => ({
@@ -126,6 +130,44 @@ describe('ContactProfileView', () => {
     expect(screen.queryByText('Security details')).not.toBeInTheDocument()
     useContactSecurityRequestStore.getState().clearContactSecurityRequest()
   })
+
+  // Follow-up to the native OMEMO interop check: Trust must open a full comparison for the selected device.
+  it.each([null, 'eaeffb730583a2f32f27fc91c5007fdc5729fec41498adea7fdbb6ed75196648'])(
+    'verifies a selected OMEMO device by full fingerprint with local fingerprint %s',
+    async (ownFingerprint) => {
+      const laptop: OmemoPeerIdentity = {
+        id: '88394539', deviceId: 88394539, version: 'omemo2', label: 'Laptop',
+        fingerprint: '7c92e1a3cbbe04ac8340a82dc0dcf21105d951d2e596fce43f986325795d4a1b',
+        trust: 'tofu', usedForEncryption: true, allowedDecisions: ['verified'],
+      }
+      const phone: OmemoPeerIdentity = {
+        id: '131988235', deviceId: 131988235, version: 'omemo2', label: 'Phone',
+        fingerprint: '9c3d42223ae166a71633570dcb766366348e353bdc411628c550fe75e5cf9316',
+        trust: 'unknown', usedForEncryption: false, allowedDecisions: ['verified'],
+      }
+      encState.current = {
+        kind: 'encrypted', protocolId: 'omemo:2', displayName: 'OMEMO', trust: 'tofu',
+        groups: [{ protocolId: 'omemo:2', displayName: 'OMEMO', inUse: true, identities: [phone, laptop] }],
+      }
+      e2ee.getOwnFingerprint.mockResolvedValueOnce(ownFingerprint)
+      const i18n = i18next.createInstance()
+      await i18n.init({ lng: 'en', resources: { en: { translation: en } } })
+      render(<I18nextProvider i18n={i18n}><ContactProfileView {...props} /></I18nextProvider>)
+      fireEvent.click(screen.getByRole('button', { name: 'Encrypted, not verified' }))
+      const laptopRow = screen.getByText('Laptop · OMEMO 2').closest('[data-testid="identity-row"]')!
+      fireEvent.click(within(laptopRow).getByRole('button', { name: 'Trust', exact: true }))
+
+      const heading = await screen.findByRole('heading', { name: "Verify Sofia's OMEMO device" })
+      const dialog = within(heading.closest('.fluux-glass')!)
+      expect(dialog.getByText('OMEMO 2 · Device ID 88394539')).toBeVisible()
+      expect(dialog.getByText(/Compare every digit and letter/)).toBeVisible()
+      expect(dialog.getByText('7c92 e1a3 cbbe 04ac 8340 a82d c0dc f211 05d9 51d2 e596 fce4 3f98 6325 795d 4a1b')).toBeVisible()
+      expect(dialog.queryByRole('textbox')).not.toBeInTheDocument()
+      expect(dialog.queryByText('Your fingerprint') !== null).toBe(ownFingerprint !== null)
+      fireEvent.click(dialog.getByRole('button', { name: 'Fingerprints match, verify' }))
+      await waitFor(() => expect(e2ee.setIdentityTrust).toHaveBeenCalledExactlyOnceWith('omemo:2', contact.jid, '88394539', 'verified'))
+    },
+  )
 
   it('removes a verification through the SDK for the key in use', async () => {
     render(<ContactProfileView {...props} />)

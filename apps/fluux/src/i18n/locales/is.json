@@ -853,6 +853,9 @@
             "couldNotDecryptUnreadable": "Ekki tókst að lesa þessi skilaboð"
         },
         "verifyPeer": {
+            "omemoTitle": "Staðfesta OMEMO-tæki {{name}}",
+            "omemoMenuViewVerified": "Skoða staðfest OMEMO-tæki {{name}}",
+            "omemoBody": "Biddu {{name}} að sýna fingrafarið á því tæki. Berðu hvern staf saman við fingrafarið hér að neðan.",
             "chipAriaLabel": "Dulritað til {{name}}. Smelltu til að staðfesta fingrafarið",
             "dialogTitle": "Staðfesta OpenPGP-lykil {{name}}",
             "menuViewVerified": "Sýna staðfestan OpenPGP-lykil {{name}}",

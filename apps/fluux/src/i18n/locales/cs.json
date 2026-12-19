@@ -859,6 +859,9 @@
             "couldNotDecryptUnreadable": "Tuto zprávu se nepodařilo přečíst"
         },
         "verifyPeer": {
+            "omemoTitle": "Ověřit zařízení OMEMO kontaktu {{name}}",
+            "omemoMenuViewVerified": "Zobrazit ověřené zařízení OMEMO kontaktu {{name}}",
+            "omemoBody": "Požádejte kontakt {{name}}, aby na tomto zařízení zobrazil otisk. Porovnejte každý znak s otiskem níže.",
             "chipAriaLabel": "Šifrováno pro {{name}}. Kliknutím ověříte otisk",
             "dialogTitle": "Ověřit klíč OpenPGP uživatele {{name}}",
             "menuViewVerified": "Zobrazit ověřený klíč OpenPGP uživatele {{name}}",

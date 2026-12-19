@@ -29,6 +29,7 @@ import { HeaderOverflowKebab, type OverflowEntry } from './header/HeaderOverflow
 import { inlineClass, kebabClass } from './header/headerOverflow'
 import { trustVisual } from '@/e2ee/trustVisual'
 import { encryptionLabel } from '@/e2ee/encryptionLabel'
+import { OMEMO_ID } from '@/e2ee/omemoProtocolPreference'
 
 export interface ChatHeaderProps {
   name: string
@@ -577,6 +578,10 @@ function EncryptionIcon({
     )
   }
 
+  const isOmemo = state.kind === 'encrypted' && state.protocolId === OMEMO_ID
+  const verifyLabel = isOmemo
+    ? (verified ? 'chat.verifyPeer.omemoMenuViewVerified' : 'chat.verifyPeer.omemoTitle')
+    : (verified ? 'chat.verifyPeer.menuViewVerified' : 'chat.verifyPeer.dialogTitle')
   const ariaLabel = verified
     ? t('chat.encryption.encryptedTo', { name: peerName })
     : t('chat.verifyPeer.chipAriaLabel', { name: peerName })
@@ -619,9 +624,7 @@ function EncryptionIcon({
               onClick={() => { setOpen(false); onVerifyClick() }}
             >
               <ShieldCheck className={`size-4 flex-shrink-0 ${verified ? 'text-fluux-encryption' : 'text-fluux-muted'}`} />
-              {verified
-                ? t('chat.verifyPeer.menuViewVerified', { name: peerName })
-                : t('chat.verifyPeer.dialogTitle', { name: peerName })}
+              {t(verifyLabel, { name: peerName })}
             </button>
           )}
           {onDisableClick && (

@@ -853,6 +853,9 @@
             "couldNotDecryptUnreadable": "This message could not be read"
         },
         "verifyPeer": {
+            "omemoTitle": "Verify {{name}}'s OMEMO device",
+            "omemoMenuViewVerified": "View {{name}}'s verified OMEMO device",
+            "omemoBody": "Ask {{name}} to show the fingerprint on that device. Compare every digit and letter with the fingerprint below.",
             "chipAriaLabel": "Encrypted to {{name}}. Click to verify fingerprint",
             "dialogTitle": "Verify {{name}}'s OpenPGP key",
             "menuViewVerified": "View {{name}}'s verified OpenPGP key",

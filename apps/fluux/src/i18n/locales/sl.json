@@ -859,6 +859,9 @@
             "couldNotDecryptUnreadable": "Tega sporočila ni bilo mogoče prebrati"
         },
         "verifyPeer": {
+            "omemoTitle": "Preveri napravo OMEMO stika {{name}}",
+            "omemoMenuViewVerified": "Prikaži preverjeno napravo OMEMO stika {{name}}",
+            "omemoBody": "Prosi stik {{name}}, naj na tej napravi prikaže prstni odtis. Primerjaj vsak znak s spodnjim prstnim odtisom.",
             "chipAriaLabel": "Šifrirano za {{name}}. Kliknite za preverjanje prstnega odtisa",
             "dialogTitle": "Preveri ključ OpenPGP uporabnika {{name}}",
             "menuViewVerified": "Prikaži preverjeni ključ OpenPGP uporabnika {{name}}",

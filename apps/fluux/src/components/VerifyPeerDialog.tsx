@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ShieldCheck, ShieldOff, AlertTriangle, Check, ChevronDown, ChevronRight } from 'lucide-react'
-import { deriveSas, splitSas } from '@fluux/sdk'
+import { deriveSas, splitSas, type PeerIdentity } from '@fluux/sdk'
+import { OMEMO_ID } from '@/e2ee/omemoProtocolPreference'
 import { ModalOverlay } from './ModalOverlay'
 
 interface VerifyPeerDialogProps {
+  protocolId: string
+  peerIdentity?: PeerIdentity
   /** Display name of the peer (the "Are you talking to {name}?" subject). */
   peerName: string
   /** Bare JID of the peer — used to assign each side its half of the SAS. */
@@ -14,10 +17,7 @@ interface VerifyPeerDialogProps {
   /** Bare or full JID of the local account — used to assign our half of
    *  the SAS. The resource is stripped internally so either form works. */
   ownJid: string
-  /** Hex fingerprint of our own public key, no separators. May be null
-   *  if the local key isn't loaded yet — we still show the dialog so
-   *  the user can verify the peer half, but the SAS section displays
-   *  an "unavailable" placeholder rather than a guess. */
+  /** Local public-key fingerprint in hex, if available. Only the short code requires it. */
   ownFingerprint: string | null
   /** True when this exact fingerprint has already been verified by the
    *  user. Shows a green confirmation banner and changes the button
@@ -33,26 +33,18 @@ interface VerifyPeerDialogProps {
 }
 
 /**
- * Modal that lets the user upgrade BTBV `trusted` to `verified`.
+ * OMEMO uses the full device fingerprint: another OMEMO client need not
+ * implement Fluux's four-digit OpenPGP comparison. OpenPGP keeps that code
+ * as its primary path and offers full fingerprints for cross-client use.
  *
- * Two parallel verification paths are offered, so the user can choose
- * whichever the peer's client supports:
- *
- * - **Short Authentication String (SAS)** — primary flow when both peers
- *   run Fluux. Each side displays a different 4-digit half (assigned by
- *   lexicographic JID order so both clients agree) and types the half
- *   the other reads aloud. The deliberate input forces a real comparison.
- *
- * - **Full fingerprint match** — fallback for cross-client verification
- *   (Gajim, Dino, Conversations, …). Hidden behind a toggle to keep the
- *   default UX uncluttered, but always available.
- *
- * Either path records `verified` for that one key, through the SDK. The
+ * Either path records `verified` for that one identity, through the SDK. The
  * decision belongs to the key, not the contact: a key the contact adds later
  * is not verified, and while the contact has a verified key it receives no
  * messages until the user approves it.
  */
 export function VerifyPeerDialog({
+  protocolId,
+  peerIdentity,
   peerName,
   peerJid,
   peerFingerprint,
@@ -64,6 +56,16 @@ export function VerifyPeerDialog({
   onRevoke,
 }: VerifyPeerDialogProps) {
   const { t } = useTranslation()
+  const isOmemo = protocolId === OMEMO_ID
+  const deviceId = peerIdentity && 'deviceId' in peerIdentity && typeof peerIdentity.deviceId === 'number'
+    ? peerIdentity.deviceId
+    : null
+  const version = peerIdentity?.version
+  const deviceDetails = isOmemo ? [
+    version === 'omemo2' || version === 'legacy' ? t(`settings.encryption.omemoDevices.protocol.${version}`) : null,
+    deviceId !== null ? t('settings.encryption.omemoDevices.deviceId', { id: deviceId }) : null,
+  ].filter(Boolean).join(' · ') : ''
+  const fingerprintWrap = isOmemo ? 'break-words' : 'break-all'
   const [sas, setSas] = useState<{ mine: string; theirs: string } | null>(null)
   const [input, setInput] = useState('')
   const [showFingerprints, setShowFingerprints] = useState(false)
@@ -72,7 +74,7 @@ export function VerifyPeerDialog({
   // dialog re-mounts with a different peer (cancellation guard against
   // a late promise resolving for the previous peer's keys).
   useEffect(() => {
-    if (!ownFingerprint) {
+    if (isOmemo || !ownFingerprint) {
       setSas(null)
       return
     }
@@ -84,7 +86,7 @@ export function VerifyPeerDialog({
     return () => {
       cancelled = true
     }
-  }, [peerFingerprint, ownFingerprint, ownJid, peerJid])
+  }, [isOmemo, peerFingerprint, ownFingerprint, ownJid, peerJid])
 
   const inputMatches = useMemo(
     () => sas !== null && input.length === 4 && input === sas.theirs,
@@ -100,10 +102,11 @@ export function VerifyPeerDialog({
     >
         <div className="px-5 pt-5 pb-3">
           <h3 className="text-lg font-semibold text-fluux-text mb-1">
-            {t('chat.verifyPeer.dialogTitle', { name: peerName })}
+            {t(isOmemo ? 'chat.verifyPeer.omemoTitle' : 'chat.verifyPeer.dialogTitle', { name: peerName })}
           </h3>
+          {deviceDetails && <p className="text-xs text-fluux-muted mb-2">{deviceDetails}</p>}
           <p className="text-sm text-fluux-muted">
-            {t('chat.verifyPeer.dialogBody', { name: peerName })}
+            {t(isOmemo ? 'chat.verifyPeer.omemoBody' : 'chat.verifyPeer.dialogBody', { name: peerName })}
           </p>
         </div>
 
@@ -124,8 +127,7 @@ export function VerifyPeerDialog({
           </p>
         </div>
 
-        {/* SAS — the primary verification flow. */}
-        {sas ? (
+        {!isOmemo && (sas ? (
           <>
             <label className="block text-sm font-medium text-fluux-text mb-1">
               {t('chat.verifyPeer.myCodeLabel', { name: peerName })}
@@ -181,11 +183,9 @@ export function VerifyPeerDialog({
               {t('chat.verifyPeer.codeUnavailable')}
             </p>
           </div>
-        )}
+        ))}
 
-        {/* Manual fingerprint comparison — fallback path for cross-client
-            verification. Hidden by default to keep the default UX clean. */}
-        <button
+        {!isOmemo && <button
           type="button"
           onClick={() => setShowFingerprints((v) => !v)}
           className="flex items-center gap-1 text-xs text-fluux-muted hover:text-fluux-text mb-2"
@@ -196,42 +196,48 @@ export function VerifyPeerDialog({
             <ChevronRight className="size-3.5" />
           )}
           {t(showFingerprints ? 'chat.verifyPeer.hideFullFingerprints' : 'chat.verifyPeer.showFullFingerprints')}
-        </button>
+        </button>}
 
-        {showFingerprints && (
+        {(isOmemo || showFingerprints) && (
           <div className="mb-4">
             <label className="block text-sm font-medium text-fluux-text mb-1">
               {t('chat.verifyPeer.peerFingerprintLabel', { name: peerName })}
             </label>
             <div className="rounded-lg border border-fluux-border bg-fluux-bg p-2 mb-3">
-              <code className="block text-xs font-mono text-fluux-text break-all leading-relaxed">
+              <code className={`block text-xs font-mono text-fluux-text ${fingerprintWrap} leading-relaxed`}>
                 {formatFingerprint(peerFingerprint)}
               </code>
             </div>
 
-            <label className="block text-sm font-medium text-fluux-text mb-1">
-              {t('chat.verifyPeer.ownFingerprintLabel')}
-            </label>
-            <div className="rounded-lg border border-fluux-border bg-fluux-bg p-2 mb-3">
-              {ownFingerprint ? (
-                <code className="block text-xs font-mono text-fluux-text break-all leading-relaxed">
-                  {formatFingerprint(ownFingerprint)}
-                </code>
-              ) : (
-                <p className="text-xs text-fluux-muted italic">
-                  {t('chat.verifyPeer.ownFingerprintUnavailable')}
-                </p>
-              )}
-            </div>
+            {(!isOmemo || ownFingerprint) && (
+              <>
+                <label className="block text-sm font-medium text-fluux-text mb-1">
+                  {t('chat.verifyPeer.ownFingerprintLabel')}
+                </label>
+                <div className="rounded-lg border border-fluux-border bg-fluux-bg p-2 mb-3">
+                  {ownFingerprint ? (
+                    <code className={`block text-xs font-mono text-fluux-text ${fingerprintWrap} leading-relaxed`}>
+                      {formatFingerprint(ownFingerprint)}
+                    </code>
+                  ) : (
+                    <p className="text-xs text-fluux-muted italic">
+                      {t('chat.verifyPeer.ownFingerprintUnavailable')}
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
 
-            <button
-              type="button"
-              onClick={() => onConfirm(peerFingerprint)}
-              className="w-full flex items-center justify-center gap-1.5 px-4 py-2 text-sm text-fluux-text border border-fluux-border hover:bg-fluux-hover rounded-lg transition-colors"
-            >
-              <ShieldCheck className="size-3.5" />
-              {t('chat.verifyPeer.confirmByFingerprint')}
-            </button>
+            {!isOmemo && (
+              <button
+                type="button"
+                onClick={() => onConfirm(peerFingerprint)}
+                className="w-full flex items-center justify-center gap-1.5 px-4 py-2 text-sm text-fluux-text border border-fluux-border hover:bg-fluux-hover rounded-lg transition-colors"
+              >
+                <ShieldCheck className="size-3.5" />
+                {t('chat.verifyPeer.confirmByFingerprint')}
+              </button>
+            )}
           </div>
         )}
 
@@ -260,11 +266,11 @@ export function VerifyPeerDialog({
               <button
                 type="button"
                 onClick={() => onConfirm(peerFingerprint)}
-                disabled={!inputMatches}
+                disabled={!isOmemo && !inputMatches}
                 className="flex items-center gap-1.5 px-4 py-2 text-sm text-white bg-fluux-brand hover:opacity-90 rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <ShieldCheck className="size-3.5" />
-                {t(alreadyVerified ? 'chat.verifyPeer.reconfirmAction' : 'chat.verifyPeer.confirmAction')}
+                {t(isOmemo ? 'chat.verifyPeer.confirmByFingerprint' : alreadyVerified ? 'chat.verifyPeer.reconfirmAction' : 'chat.verifyPeer.confirmAction')}
               </button>
             </div>
           </div>

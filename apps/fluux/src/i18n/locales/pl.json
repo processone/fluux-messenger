@@ -859,6 +859,9 @@
             "couldNotDecryptUnreadable": "Nie udało się odczytać tej wiadomości"
         },
         "verifyPeer": {
+            "omemoTitle": "Zweryfikuj urządzenie OMEMO kontaktu {{name}}",
+            "omemoMenuViewVerified": "Wyświetl zweryfikowane urządzenie OMEMO kontaktu {{name}}",
+            "omemoBody": "Poproś kontakt {{name}} o wyświetlenie odcisku palca na tym urządzeniu. Porównaj każdy znak z odciskiem poniżej.",
             "chipAriaLabel": "Szyfrowane do {{name}}. Kliknij, aby zweryfikować odcisk klucza",
             "dialogTitle": "Zweryfikuj klucz OpenPGP użytkownika {{name}}",
             "menuViewVerified": "Wyświetl zweryfikowany klucz OpenPGP użytkownika {{name}}",

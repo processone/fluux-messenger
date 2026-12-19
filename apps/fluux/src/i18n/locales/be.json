@@ -857,6 +857,9 @@
             "couldNotDecryptUnreadable": "Не ўдалося прачытаць гэта паведамленне"
         },
         "verifyPeer": {
+            "omemoTitle": "Праверыць прыладу OMEMO кантакту {{name}}",
+            "omemoMenuViewVerified": "Паказаць правераную прыладу OMEMO кантакту {{name}}",
+            "omemoBody": "Папрасіце {{name}} паказаць адбітак на гэтай прыладзе. Параўнайце кожны знак з адбіткам ніжэй.",
             "chipAriaLabel": "Зашыфравана для {{name}}. Націсніце, каб праверыць адбітак",
             "dialogTitle": "Праверыць ключ OpenPGP карыстальніка {{name}}",
             "menuViewVerified": "Праглядзець правераны ключ OpenPGP карыстальніка {{name}}",

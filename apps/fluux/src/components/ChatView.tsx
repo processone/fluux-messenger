@@ -1,5 +1,5 @@
 import { iosHaptic } from '@/platform/ios/haptics'
-import type { ChatMessageTarget, GapInterval } from '@fluux/sdk'
+import type { ChatMessageTarget, GapInterval, PeerIdentity } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
 import type { MessageRowRef } from '@fluux/sdk'
 import { messageRowId } from './conversation/messageRowIdentity'
@@ -162,6 +162,7 @@ export function ChatView({ onBack, onSwitchToMessages, onSearchInConversation, o
         ownFingerprint: string | null
         protocolId: string
         identityId: string | null
+        peerIdentity?: PeerIdentity
       }
   >({ open: false })
   // The verify dialog is offered only when the protocol accepts a decision for this contact.
@@ -170,16 +171,20 @@ export function ChatView({ onBack, onSwitchToMessages, onSearchInConversation, o
   const handleOpenVerify = useCallback(async () => {
     if (activeConversation?.type !== 'chat' || !activeConversation?.id) return
     // The dialog shows the key in use; the decision is recorded through the SDK.
-    if (encryptionState.kind !== 'encrypted' || !encryptionState.fingerprint) return
-    const { protocolId, fingerprint, identityId } = encryptionState
+    if (encryptionState.kind !== 'encrypted') return
+    const { protocolId, fingerprint, identityId, groups } = encryptionState
+    const peerIdentity = groups?.find((group) => group.protocolId === protocolId)?.identities.find((identity) => identity.id === identityId)
+    const peerFingerprint = protocolId === OMEMO_ID ? peerIdentity?.fingerprint : fingerprint
+    if (!peerFingerprint) return
     const ownFingerprint = (await client.e2ee?.getOwnFingerprint(protocolId)) ?? null
     setVerifyDialogState({
       open: true,
       peerJid: activeConversation.id,
-      peerFingerprint: fingerprint,
+      peerFingerprint,
       ownFingerprint,
       protocolId,
       identityId: identityId ?? null,
+      peerIdentity,
     })
   }, [client, activeConversation, encryptionState])
   const handleEncryptionClick = useCallback(() => void handleOpenVerify(), [handleOpenVerify])
@@ -309,6 +314,8 @@ export function ChatView({ onBack, onSwitchToMessages, onSearchInConversation, o
           {/* Verify-peer dialog — opened from the encryption icon in the header */}
           {verifyDialogState.open && jid && (
             <VerifyPeerDialog
+              protocolId={verifyDialogState.protocolId}
+              peerIdentity={verifyDialogState.peerIdentity}
               peerName={activeConversation.name}
               peerJid={verifyDialogState.peerJid}
               peerFingerprint={verifyDialogState.peerFingerprint}

@@ -858,6 +858,9 @@
             "couldNotDecryptUnreadable": "Non è stato possibile leggere questo messaggio"
         },
         "verifyPeer": {
+            "omemoTitle": "Verifica il dispositivo OMEMO di {{name}}",
+            "omemoMenuViewVerified": "Mostra il dispositivo OMEMO verificato di {{name}}",
+            "omemoBody": "Chiedi a {{name}} di mostrare l’impronta su quel dispositivo. Confronta ogni carattere con l’impronta qui sotto.",
             "chipAriaLabel": "Cifrato per {{name}}. Fai clic per verificare l'impronta",
             "dialogTitle": "Verifica la chiave OpenPGP di {{name}}",
             "menuViewVerified": "Mostra la chiave OpenPGP verificata di {{name}}",
