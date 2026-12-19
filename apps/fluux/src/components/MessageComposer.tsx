@@ -658,11 +658,22 @@ export function MessageComposer({
       // The write can resize the observed footer, so apply it outside observer delivery.
       if (!frame) frame = requestAnimationFrame(fit)
     })
-    observer.observe(column)
-    observer.observe(messages)
-    observer.observe(tail)
+    const observeLayout = () => {
+      observer.disconnect()
+      observer.observe(column)
+      observer.observe(tail)
+      // A late banner can move a collapsed message area without resizing it.
+      for (const child of column.children) {
+        observer.observe(child, { box: 'border-box' })
+        if (child === messages) break
+      }
+    }
+    const children = new MutationObserver(observeLayout)
+    children.observe(column, { childList: true })
+    observeLayout()
     fit()
     return () => {
+      children.disconnect()
       observer.disconnect()
       cancelAnimationFrame(frame)
       delete column.dataset.fitMobileComposer

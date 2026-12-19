@@ -1,5 +1,9 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
+import type { DemoClient } from '@fluux/sdk/demo'
+import type { roomStore } from '@fluux/sdk/stores'
+import { ROOM_JID } from '../apps/fluux/src/demo/constants'
 import { bootDemo } from './harness/demoBoot'
+import { syncEngineGeometry } from './harness/compositorSync'
 import { activateChat } from './harness/scrollHarness'
 
 // Safari on iPhone 18 Pro reports a 714 CSS px layout viewport and 384 visible px with its keyboard open.
@@ -101,6 +105,21 @@ const LONG_DRAFT = [
   'I will keep this as a draft.', 'See you this afternoon.',
 ]
 
+async function typeLongDraft(page: Page, editor: Locator) {
+  await editor.focus()
+  for (const [index, line] of LONG_DRAFT.entries()) {
+    if (index) await page.keyboard.press('Shift+Enter')
+    await page.keyboard.insertText(line)
+  }
+  await expect.poll(() => readDraft(editor)).toBe(LONG_DRAFT.join('\n'))
+}
+
+const readDraft = (editor: Locator) => editor.evaluate(el => (el as HTMLTextAreaElement).value)
+const messageSpace = (page: Page) => page.locator('[data-conversation-messages]').evaluate(el => {
+  const style = getComputedStyle(el)
+  return el.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
+})
+
 for (const view of ['chat', 'room'] as const) {
   test(`keeps the ${view} header and controls visible when a long draft scrolls`, async ({ page }) => {
     await bootDemo(page, '/demo.html?tutorial=false')
@@ -111,7 +130,6 @@ for (const view of ['chat', 'room'] as const) {
       await activateChat(page, 'emma@fluux.chat')
     }
     const editor = page.locator(view === 'chat' ? 'textarea.message-input' : '.message-input[contenteditable="true"]')
-    const readDraft = () => editor.evaluate(el => (el as HTMLTextAreaElement).value)
     const composer = page.locator('[data-conversation-tail] .composer-card')
     const header = page.locator('[data-conversation-column] > header')
     const actions = [
@@ -126,12 +144,7 @@ for (const view of ['chat', 'room'] as const) {
       overflow: getComputedStyle(el).overflowY,
     }))
     const scrollTop = () => editor.evaluate(el => el.scrollTop)
-    await editor.focus()
-    for (const [index, line] of LONG_DRAFT.entries()) {
-      if (index) await page.keyboard.press('Shift+Enter')
-      await page.keyboard.insertText(line)
-    }
-    await expect.poll(readDraft).toBe(LONG_DRAFT.join('\n'))
+    await typeLongDraft(page, editor)
     await expect.poll(async () => {
       const { height, line } = await editorSize()
       return height / line
@@ -148,11 +161,7 @@ for (const view of ['chat', 'room'] as const) {
     expect(short).toMatchObject({ overflow: 'auto' })
     expect(short.height % short.line).toBe(0)
     expect(short.height).toBeLessThan(short.content)
-    const remaining = await page.locator('[data-conversation-messages]').evaluate(el => {
-      const style = getComputedStyle(el)
-      return el.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
-    })
-    expect(remaining).toBeLessThan(short.line)
+    expect(await messageSpace(page)).toBeLessThan(short.line)
     await expect(editor).toBeFocused()
 
     for (const _ of LONG_DRAFT) await page.keyboard.press('ArrowUp')
@@ -166,6 +175,75 @@ for (const view of ['chat', 'room'] as const) {
       const { height, line } = await editorSize()
       return height / line
     }).toBe(LONG_DRAFT.length)
-    await expect.poll(readDraft).toBe(LONG_DRAFT.join('\n'))
+    await expect.poll(() => readDraft(editor)).toBe(LONG_DRAFT.join('\n'))
+  })
+}
+
+// The chosen browser layout must keep controls visible as a room notice arrives without a viewport resize.
+test('makes room for an arriving poll without hiding composer actions', async ({ page }) => {
+  await bootDemo(page, '/demo.html?tutorial=false')
+  await page.locator('[data-nav="rooms"]').click()
+  await page.getByText('Team Chat', { exact: true }).first().click()
+  const pollTitle = 'Sprint retrospective format?'
+  const banner = page.getByRole('button', { name: `Tap to vote on ${pollTitle}` })
+  await expect(banner).toBeVisible()
+  await banner.locator('..').getByRole('button', { name: 'Dismiss', exact: true }).click()
+  await expect(banner).toBeHidden()
+
+  const editor = page.locator('.message-input[contenteditable="true"]')
+  const attach = page.locator('.composer-card').getByRole('button', { name: 'Attach file' })
+  const draftHeight = () => editor.evaluate(el => el.clientHeight)
+  await typeLongDraft(page, editor)
+  await changeVisibleArea(page, TIGHT_VIEWPORT_HEIGHT, 0)
+  await expectWithin(attach, 0, TIGHT_VIEWPORT_HEIGHT)
+  await syncEngineGeometry(page)
+  // Use up the leftover space above the footer so the poll cannot shrink the message area.
+  const fixedHeight = TIGHT_VIEWPORT_HEIGHT - await messageSpace(page)
+  await changeVisibleArea(page, fixedHeight, 0)
+  await expect.poll(() => messageSpace(page)).toBe(0)
+  await expectWithin(attach, 0, fixedHeight)
+  await syncEngineGeometry(page)
+  // Drain resize feedback from the height change before simulating a separate arrival.
+  await syncEngineGeometry(page)
+  const before = await draftHeight()
+  await page.evaluate(({ roomJid, pollTitle }) => {
+    const { __demoClient, __roomStore } = window as unknown as { __demoClient: DemoClient; __roomStore: typeof roomStore }
+    const message = __roomStore.getState().messages.get(roomJid)?.find(row => row.poll?.title === pollTitle)
+    if (!message) throw new Error('Demo poll was not loaded')
+    __demoClient.emitSDK('room:message', {
+      roomJid, isLiveArrival: true, incrementUnread: false,
+      message: {
+        type: 'groupchat', roomJid, id: `${message.id}-next`, from: message.from, nick: message.nick,
+        body: message.body, isOutgoing: false, timestamp: new Date(), poll: message.poll,
+        occupantId: undefined, stanzaId: undefined, originId: undefined,
+      },
+    })
+  }, { roomJid: ROOM_JID, pollTitle })
+
+  await expect(banner).toBeVisible()
+  await expectWithin(attach, 0, fixedHeight)
+  expect(await draftHeight()).toBeLessThan(before)
+  await expect(editor).toBeFocused()
+  expect(await readDraft(editor)).toBe(LONG_DRAFT.join('\n'))
+})
+
+// Native-layout compatibility: the web-only cap must not replace either native editor cap.
+for (const os of ['ios', 'android'] as const) {
+  test(`keeps the native ${os} composer at eight lines`, async ({ page }) => {
+    await bootDemo(page, '/demo.html?tutorial=false')
+    await page.evaluate(os => {
+      const demo = window as unknown as { __setPlatformForTesting(host: { shell: 'mobile'; os: typeof os }): void }
+      demo.__setPlatformForTesting({ shell: 'mobile', os })
+    }, os)
+    await activateChat(page, 'emma@fluux.chat')
+    const editor = page.getByPlaceholder('Message Emma Wilson', { exact: true })
+    await typeLongDraft(page, editor)
+    await changeVisibleArea(page, TIGHT_VIEWPORT_HEIGHT, 0)
+    await expect.poll(() => verticalBounds(page.locator('#root'))).toEqual({ top: 0, bottom: TIGHT_VIEWPORT_HEIGHT })
+    await syncEngineGeometry(page)
+    await syncEngineGeometry(page)
+    const visibleLines = await editor.evaluate(el => el.clientHeight / parseFloat(getComputedStyle(el).lineHeight))
+    expect(visibleLines).toBe(LONG_DRAFT.length)
+    await expect(editor).toBeFocused()
   })
 }
