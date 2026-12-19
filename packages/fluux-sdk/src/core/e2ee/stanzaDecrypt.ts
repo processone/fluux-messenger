@@ -179,6 +179,7 @@ const CONTENT_AVAILABILITY_STASH = '__contentAvailability'
 export interface DecryptInPlaceResult {
   attempted: boolean
   legacyBodyOnly?: true
+  legacyControl?: true
   contentAvailability?: BaseMessage['contentAvailability']
   securityContext?: SecurityContext
   /**
@@ -569,6 +570,7 @@ export async function decryptStanzaInPlace(
     contentAvailability,
     ...(securityContext && { securityContext }),
     ...(legacyBodyOnly && { legacyBodyOnly: true as const }),
+    ...(legacyBodyOnly && consumedControl && { legacyControl: true as const }),
     ...(authoredAt && { authoredAt }),
     ...((failureReason !== null && !terminalFailure && !sessionNeedsRepair && securityContext?.trust !== 'rejected' || needsDeferredVerification) && {
       encryptedPayloadXml: originalStanzaXml,

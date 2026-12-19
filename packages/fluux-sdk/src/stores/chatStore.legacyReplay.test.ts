@@ -91,7 +91,7 @@ async function recoveryEngine() {
   const stores = createDefaultStoreBindings()
   const engine = new DeferredDecryptEngine({ getManager: () => manager, getStores: () => stores,
     getOwnBareJid: () => account, cache, updateSearchIndex: async () => {} })
-  return { engine, stores }
+  return { engine, stores, manager }
 }
 
 function markRepeatAsDisplayed(previous = history) {
@@ -113,6 +113,34 @@ it.each(['resident', 'cached'])('recovers the displayed position but not a secon
   if (location === 'resident') expect(chatStore.getState().messages.get(contact)?.map(row => row.id)).toEqual([history.id])
 })
 
+
+it.each(['resident', 'cached'])('removes a %s archive placeholder when legacy OMEMO consumes the repeat (FLM-1870 native revisit)', async (location) => {
+  const legacy = 'eu.siacs.conversations.axolotl'
+  const stanza = xml('message', { from: contact, type: 'chat', id: repeat.id },
+    xml('encrypted', { xmlns: legacy }, xml('header', { sid: '600125587' },
+      xml('key', { rid: '445710346' }, 'Mwoh'), xml('iv', {}, '4pEg')), xml('payload', {}, 'zqPUb2xwZQ')),
+    xml('body', {}, 'I sent an encrypted message.'))
+  const waiting: Message = { ...pending, encryptedPayload: stanza.toString(), contentAvailability: { state: 'waiting' } }
+  expect(await cache.saveMessages('chat', [history, waiting])).toBe(true)
+  if (location === 'resident') chatStore.setState({ messages: new Map([[contact, [history, waiting]]]) })
+  markRepeatAsDisplayed()
+  const { engine, manager } = await recoveryEngine()
+  const plugin = manager.getPlugin('dummy-plaintext')!
+  vi.spyOn(manager, 'claimInbound').mockImplementation(element => element.attrs.xmlns === legacy
+    ? { plugin, payload: { protocolId: plugin.descriptor.id, stanzaElement: element } } : null)
+  vi.mocked(manager.decryptArchive).mockResolvedValue({
+    status: 'control-message', senderDevice: { jid: contact, deviceId: '600125587' },
+    securityContext: { protocolId: 'omemo:2', trust: 'tofu' },
+  })
+
+  expect(await engine.retryPending()).toBe(0)
+  const rows = await cache.getMessages('chat', contact)
+  expect(rows.map(({ id, ownArchiveId, body }) => [id, ownArchiveId, body])).toEqual([[history.id, history.ownArchiveId, history.body]])
+  if (location === 'resident') expect(chatStore.getState().messages.get(contact)?.map(row => row.id)).toEqual([history.id])
+  expect(chatStore.getState().conversationMeta.get(contact)?.readPointer).toMatchObject({
+    positionOnly: true, identity: { archiveId: repeat.ownArchiveId },
+  })
+})
 
 it.each(['resident', 'cached'])('waits for an in-flight archive write before admitting a %s recovery (FLM-1870)', async location => {
   expect(await cache.saveMessages('chat', [pending])).toBe(true)
