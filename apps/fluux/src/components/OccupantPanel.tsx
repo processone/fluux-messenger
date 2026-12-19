@@ -771,9 +771,9 @@ export function OccupantPanel({
       {menu.isOpen && menuTarget && (
         <div
           ref={menu.menuRef}
-          // Measure at the final width before clamping. Otherwise wrapped labels
-          // can unwrap as the menu moves left and shift actions under the pointer.
-          className="fixed fluux-popover rounded-lg py-1 z-50 min-w-40 w-max max-w-[calc(100vw-1rem)]"
+          // Measure at the final width before clamping. Opt out of transitions so
+          // reduced motion cannot leave WebKit hit-testing the unclamped position.
+          className="fixed fluux-popover rounded-lg py-1 z-50 min-w-40 w-max max-w-[calc(100vw-1rem)] transition-none"
           style={{ left: menu.position.x, top: menu.position.y }}
         >
           {/* Private message */}
