@@ -1,7 +1,8 @@
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { xml } from '@xmpp/client'
+import { xml, type Element } from '@xmpp/client'
 import { chatStore } from './chatStore'
+import { makeReadPointer } from './shared/readPointer'
 import type { Message } from '../core/types'
 import * as cache from '../utils/messageCache'
 import { createDefaultStoreBindings } from '../core/defaultStoreBindings'
@@ -9,7 +10,9 @@ import { E2EEManager, InMemoryStorageBackend } from '../core/e2ee'
 import { DeferredDecryptEngine } from '../core/e2ee/deferredDecrypt'
 import { DummyPlaintextPlugin } from '../core/e2ee/DummyPlaintextPlugin'
 import { serialize } from '../core/e2ee/payloadEnvelope'
-import { COULD_NOT_DECRYPT_BODY } from '../core/e2ee/stanzaDecrypt'
+import { COULD_NOT_DECRYPT_BODY, restoreArchiveSignalContext } from '../core/e2ee/stanzaDecrypt'
+import { MAM } from '../core/modules/MAM'
+import { createPresenceReader } from '../core/presenceReader'
 import { setStorageScopeJid } from '../utils/storageScope'
 
 const account = 'alice@example.com'
@@ -69,11 +72,10 @@ it.each(['on the same page', 'on revisit'])('keeps one archived row %s without l
   expect(chatStore.getState().getMAMQueryState(contact)).toMatchObject({ oldestFetchedId: rsmFirst, isHistoryComplete: false })
 })
 
-it.each(['resident', 'cached'])('does not recover a second readable row from a %s waiting legacy copy (FLM-1870)', async (location) => {
-  const pending = { ...repeat, body: COULD_NOT_DECRYPT_BODY, securityContext: undefined,
-    encryptedPayload: '<plain xmlns="urn:fluux:e2ee-dummy:0">Y2lwaGVydGV4dA==</plain>' }
-  expect(await cache.saveMessages('chat', [history, pending])).toBe(true)
-  if (location === 'resident') chatStore.setState({ messages: new Map([[contact, [history, pending]]]) })
+const pending = { ...repeat, body: COULD_NOT_DECRYPT_BODY, securityContext: undefined,
+  encryptedPayload: '<plain xmlns="urn:fluux:e2ee-dummy:0">Y2lwaGVydGV4dA==</plain>' }
+
+async function recoveryEngine() {
   const manager = new E2EEManager({ storage: new InMemoryStorageBackend(), account: { jid: account }, xmpp: {
     sendStanza: async () => {}, queryDisco: async () => ({ features: [], identities: [] }),
     publishPEP: async () => {}, retractPEP: async () => {}, deletePEP: async () => {},
@@ -87,8 +89,101 @@ it.each(['resident', 'cached'])('does not recover a second readable row from a %
   const stores = createDefaultStoreBindings()
   const engine = new DeferredDecryptEngine({ getManager: () => manager, getStores: () => stores,
     getOwnBareJid: () => account, cache, updateSearchIndex: async () => {} })
+  return { engine, stores }
+}
 
+function markRepeatAsDisplayed() {
+  const meta = chatStore.getState().conversationMeta.get(contact)!
+  chatStore.setState({ conversationMeta: new Map([[contact, {
+    ...meta, pendingRemoteDisplayedStanzaId: repeat.ownArchiveId, readPointer: makeReadPointer(history, 'chat'),
+  }]]) })
+}
+
+it.each(['resident', 'cached'])('recovers the displayed position but not a second row from a %s waiting legacy copy (FLM-1870)', async (location) => {
+  expect(await cache.saveMessages('chat', [history, pending])).toBe(true)
+  if (location === 'resident') chatStore.setState({ messages: new Map([[contact, [history, pending]]]) })
+  markRepeatAsDisplayed()
+  const { engine } = await recoveryEngine()
   expect(await engine.retryPending()).toBe(0)
+  expect(chatStore.getState().conversationMeta.get(contact)?.pendingRemoteDisplayedStanzaId).toBeUndefined()
+  expect(chatStore.getState().conversationMeta.get(contact)?.readPointer?.identity).toMatchObject({ archiveId: repeat.ownArchiveId })
   expect((await cache.getMessages('chat', contact)).map(({ id, body }) => [id, body])).toEqual([[history.id, history.body]])
   if (location === 'resident') expect(chatStore.getState().messages.get(contact)?.map(row => row.id)).toEqual([history.id])
+})
+
+
+it.each(['resident', 'cached'])('waits for an in-flight archive write before admitting a %s recovery (FLM-1870)', async location => {
+  expect(await cache.saveMessages('chat', [pending])).toBe(true)
+  if (location === 'resident') chatStore.setState({ messages: new Map([[contact, [pending]]]) })
+  const save = cache.saveMessages
+  let writing!: () => void
+  const started = new Promise<void>(resolve => { writing = resolve })
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  vi.spyOn(cache, 'saveMessages').mockImplementationOnce(async (_kind, rows) => {
+    writing()
+    await gate
+    return save('chat', rows as Message[])
+  })
+  chatStore.getState().mergeMAMMessages(contact, [history], { first: history.ownArchiveId, last: history.ownArchiveId }, false, 'forward')
+  await started
+  const { engine, stores } = await recoveryEngine()
+  const admit = stores.chat.admitLegacyChatRecovery!
+  let startedRecovery!: () => void
+  const recovering = new Promise<void>(resolve => { startedRecovery = resolve })
+  vi.spyOn(stores.chat, 'admitLegacyChatRecovery').mockImplementation((...args) => {
+    startedRecovery()
+    return admit(...args)
+  })
+  const write = vi.spyOn(cache, 'recoverLegacyChatMessage')
+  const recovery = engine.retryPending()
+  try {
+    await recovering
+    expect((await cache.getMessages('chat', contact)).map(row => row.body)).toEqual([COULD_NOT_DECRYPT_BODY])
+    expect(write).not.toHaveBeenCalled()
+  } finally {
+    release()
+  }
+  expect(await recovery).toBe(0)
+  expect((await cache.getMessages('chat', contact)).map(({ id, body }) => [id, body])).toEqual([[history.id, history.body]])
+})
+
+
+it('uses a suppressed archive copy to locate a displayed marker without creating a row (FLM-1870)', async () => {
+  expect(await cache.saveMessages('chat', [history])).toBe(true)
+  markRepeatAsDisplayed()
+  const marker = repeat.ownArchiveId!
+  const ns = 'urn:xmpp:mam:2'
+  const rsm = 'http://jabber.org/protocol/rsm'
+  const collectors = new Map<string, (stanza: Element) => void>()
+  const cursors: string[] = []
+  const mam = new MAM({ stores: createDefaultStoreBindings(), presence: createPresenceReader(),
+    getCurrentJid: () => account, getXmpp: () => null, sendStanza: async () => {}, emit() {}, emitSDK() {},
+    registerMAMCollector(queryId, fn) { collectors.set(queryId, fn); return () => { collectors.delete(queryId) } },
+    async sendIQ(iq) {
+      const query = iq.getChild('query', ns)!
+      const before = query.getChild('set', rsm)?.getChildText('before')
+      const after = query.getChild('set', rsm)?.getChildText('after')
+      const row = before === marker ? history : after === history.ownArchiveId ? repeat : undefined
+      cursors.push(before ? `before:${before}` : `after:${after}`)
+      if (row) {
+        const stanza = xml('message', { from: contact, to: account, type: 'chat', id: row.id }, xml('body', {}, row.body!))
+        restoreArchiveSignalContext(stanza, row.securityContext)
+        collectors.get(query.attrs.queryid)!(xml('message', { from: account },
+          xml('result', { xmlns: ns, id: row.ownArchiveId!, queryid: query.attrs.queryid },
+            xml('forwarded', { xmlns: 'urn:xmpp:forward:0' },
+              xml('delay', { xmlns: 'urn:xmpp:delay', stamp: row.timestamp.toISOString() }), stanza))))
+      }
+      return xml('iq', { type: 'result' }, xml('fin', { xmlns: ns, complete: String(!row) },
+        xml('set', { xmlns: rsm }, ...(row ? [xml('first', {}, row.ownArchiveId!), xml('last', {}, row.ownArchiveId!)] : []))))
+    },
+  })
+  const found = await mam.lookUpArchivedMessage(contact, false, marker)
+  expect(found).toMatchObject({ kind: 'found', positionOnly: { ownArchiveId: marker } })
+  expect(found).not.toHaveProperty('row')
+  await mam.loadConversationReadContext(contact, marker, () => true)
+  expect(cursors.at(-1)).toBe(`after:${marker}`)
+  expect(chatStore.getState().conversationMeta.get(contact)?.pendingRemoteDisplayedStanzaId).toBeUndefined()
+  expect(chatStore.getState().conversationMeta.get(contact)?.readPointer?.identity).toMatchObject({ archiveId: marker })
+  expect((await cache.getMessages('chat', contact)).map(row => row.ownArchiveId)).toEqual([history.ownArchiveId])
 })

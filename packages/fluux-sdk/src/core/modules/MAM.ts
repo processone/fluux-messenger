@@ -181,12 +181,12 @@ interface RawArchiveEntry {
  * `found` carries the parsed row unless it is an entry this client does not display.
  */
 export type ArchivedMessageLookup<T> =
-  | { kind: 'found'; timestamp: Date; row?: T; action?: ArchiveAction }
+  | { kind: 'found'; timestamp: Date; row?: T; action?: ArchiveAction; positionOnly?: T }
   | { kind: 'absent' }
   | { kind: 'unknown' }
 
 type ChatReadAnchor =
-  | { kind: 'found'; row: Message }
+  | { kind: 'found'; row: Message; positionOnly?: true }
   | { kind: 'absent' }
   | { kind: 'wrong-chat' }
   | { kind: ArchiveAction }
@@ -597,7 +597,7 @@ export class MAM extends BaseModule {
 
   private async queryConversationArchive(
     options: HistoryQueryOptions,
-    readContext?: { anchor: Message; isCurrent: () => boolean; rejectAnchor: () => void; controls?: ChatReadContextControls; countPage?: () => void; trace?: ChatOpenTrace },
+    readContext?: { anchor: Message; positionOnly?: true; isCurrent: () => boolean; rejectAnchor: () => void; controls?: ChatReadContextControls; countPage?: () => void; trace?: ChatOpenTrace },
   ): Promise<HistoryResult> {
     const session = this.captureQuery()
     const requestId = generateUUID()
@@ -625,7 +625,7 @@ export class MAM extends BaseModule {
 
     // Track total messages across automatic pagination
     // A canceled context walk can already have applied modifications to its anchor.
-    const allMessages: Message[] = readContext ? [structuredClone(readContext.anchor)] : []
+    const allMessages: Message[] = readContext && !readContext.positionOnly ? [structuredClone(readContext.anchor)] : []
     // Accumulate modifications (corrections/reactions/retractions/fastenings)
     // across ALL pages, then resolve them once against the full message set
     // after the loop. A modification in a later page can target a message from
@@ -1044,7 +1044,7 @@ export class MAM extends BaseModule {
         return controls ? 'unavailable' : undefined
       }
       const context = await this.queryConversationArchive({ with: conversationId, after: marker, max: MAM_CATCHUP_BACKWARD_MAX }, {
-        anchor: row, isCurrent, trace, countPage: () => { pages++ },
+        anchor: row, positionOnly: anchor.positionOnly, isCurrent, trace, countPage: () => { pages++ },
         controls: controls && {
           async nextPage() {
             waitingForAdoption = true
@@ -1061,6 +1061,9 @@ export class MAM extends BaseModule {
       // Keep the marker so opening can still stop at the recorded gap.
       if (controls && (foundUnread || context.complete)) return current => chat?.placeRemoteDisplayedRow?.(conversationId, marker, row,
         () => sessionCurrent() && current())
+      if (!controls && anchor.positionOnly && isCurrent()) {
+        await chat?.placeRemoteDisplayedRow?.(conversationId, marker, row, isCurrent)
+      }
     } catch (error) {
       outcome = isCurrent() ? 'unavailable' : 'interrupted'
       throw error
@@ -1098,9 +1101,11 @@ export class MAM extends BaseModule {
     if (action) return { kind: action }
     const row = this.parseArchiveMessage(entry.forwarded, conversationId, entry.archiveId)
     if (row && hasUnresolvedContent(row)) return unavailable
-    const visible = row && this.filterLegacyChatReplays([row])
-    if (visible && (!(await visible).length || !isCurrent())) return unavailable
-    return row?.ownArchiveId === marker && row.ownArchiveBy === own ? { kind: 'found', row } : unavailable
+    if (!row || row.ownArchiveId !== marker || row.ownArchiveBy !== own) return unavailable
+    const visible = this.filterLegacyChatReplays([row])
+    const positionOnly = visible && !(await visible).length
+    if (!isCurrent()) return unavailable
+    return { kind: 'found', row, ...(positionOnly && { positionOnly: true }) }
   }
 
   /**
@@ -2405,7 +2410,8 @@ export class MAM extends BaseModule {
       }
       // The archive holds the marked entry but this client does not display it:
       // it is not gone, and no page can place it.
-      if (located.kind === 'found' && (!located.row || hasUnresolvedContent(located.row))) {
+      const markerRow = located.kind === 'found' ? located.row ?? located.positionOnly : undefined
+      if (located.kind === 'found' && (!markerRow || hasUnresolvedContent(markerRow))) {
         return 'entry not displayed by this client, marker left pending'
       }
       // The count needs every message after the marker. Once the archive said
@@ -2414,8 +2420,8 @@ export class MAM extends BaseModule {
       // held history when the marker is older than all of it.
       const markerTs = located.kind === 'found' ? located.timestamp.getTime() : undefined
       let reachedMarker = false
-      if (located.kind === 'found' && located.row && markerTs !== undefined) {
-        await io.placeMarkerRow(target, located.row)
+      if (markerRow && markerTs !== undefined) {
+        await io.placeMarkerRow(target, markerRow)
         const holding = io.getGaps().find((g) => g.start < markerTs && (g.end === undefined || markerTs <= g.end))
         if (holding?.endId) windowBottom = holding.endId
         else if (holding && !windowBottom) {
@@ -3474,18 +3480,18 @@ export class MAM extends BaseModule {
     }
   }
 
-  /**
-   * Extract a {@link MessageSecurityContext} from a decrypted archive
-   * message, or `undefined` if the entry was cleartext. Mirrors the shape
-   * narrowing done in Chat so downstream consumers don't depend on the
-   * e2ee module's SecurityContext type.
-   */
   private filterLegacyChatReplays(messages: Message[]): Promise<Message[]> | undefined {
     if (messages.some(row => row.securityContext?.legacyReplayKey)) {
       return this.deps.stores?.chat.filterLegacyChatReplays?.(messages)
     }
   }
 
+  /**
+   * Extract a {@link MessageSecurityContext} from a decrypted archive
+   * message, or `undefined` if the entry was cleartext. Mirrors the shape
+   * narrowing done in Chat so downstream consumers don't depend on the
+   * e2ee module's SecurityContext type.
+   */
   private archiveSecurityContext(messageEl: Element): MessageSecurityContext | undefined {
     const stash = readStashedSecurityContext(messageEl)
     if (!stash) return undefined
@@ -3846,7 +3852,7 @@ export class MAM extends BaseModule {
     if (visible) {
       const rows = await visible
       if (!session.isCurrent()) return { kind: 'unknown' }
-      if (!rows.length) return { kind: 'found', timestamp }
+      if (!rows.length) return { kind: 'found', timestamp, positionOnly: row }
     }
     return row ? { kind: 'found', timestamp, row } : { kind: 'found', timestamp }
   }

@@ -1178,6 +1178,7 @@ interface ChatState {
   saveDateLookupPage: (conversationId: string, messages: Message[], reachesLive: boolean, stillOpening?: () => boolean) => Promise<boolean>
   reconcileHistoryMessages: (messages: Message[]) => Promise<Message[]>
   filterLegacyChatReplays: (messages: Message[]) => Promise<Message[]>
+  admitLegacyChatRecovery: (placeholder: Message, updates: Partial<StoredMessage>) => Promise<boolean>
   /**
    * Return the cached slice, hydrating the resident window unless `peek` or `oldest` is set.
    * A latest-N read preserves a nonempty window parked off the live edge; use
@@ -1261,6 +1262,7 @@ function commitChatArrivalInOrder(
   check: (() => Promise<Message[] | null>) | undefined,
   commit: (heldCopies: Message[]) => void,
   discard?: () => void,
+  cancelled?: () => void,
 ): void {
   const previous = chatMessageArrivals.get(conversationId)
   if (!previous && !check) {
@@ -1285,7 +1287,10 @@ function commitChatArrivalInOrder(
       finish()
     }
     if (isCurrent() && heldCopies) commit(heldCopies)
-    else if (isCurrent.discarded()) discard?.()
+    else {
+      if (isCurrent.discarded()) discard?.()
+      cancelled?.()
+    }
   })()
 }
 
@@ -3862,6 +3867,57 @@ export const chatStore = createStore<ChatState>()(
           mamQueryStates: mamState.setMAMError(state.mamQueryStates, conversationId, error, requestId),
         }))
       },
+
+      admitLegacyChatRecovery: (placeholder, updates) => new Promise(resolve => {
+        const { conversationId } = placeholder
+        const scope = getStorageScopeJid()
+        const isCurrent = captureChatCacheRead(conversationId)
+        const incoming = { ...placeholder, ...updates }
+        let admitted = false
+        commitChatArrivalInOrder(conversationId, async () => {
+          await conversationArchiveSaves.pending(conversationId)
+          if (!isCurrent()) return null
+          const resident = get().messages.get(conversationId) ?? []
+          const held = get().getMessage(conversationId, placeholder) ?? previewSource(get().conversationMeta.get(conversationId)?.lastMessage)
+          const currentHeld = held && sameChatMessage(held, placeholder) && resolveCorrectionUpdates(held, updates, scope)
+          const residentReplay = resident.some(row => isRewrappedLegacyChatCopy(row, incoming))
+          const result = messageCache.isMessageCacheAvailable()
+            ? await messageCache.recoverLegacyChatMessage(placeholder, updates, residentReplay, scope)
+            : 'missing'
+          if (!isCurrent()) return null
+          if (result === 'failed' || result === 'declined' || (result === 'missing' && !currentHeld)) return []
+          const replay = result === 'replay' || (result === 'missing' && !(await get().filterLegacyChatReplays([incoming])).length)
+          if (!isCurrent()) return null
+          if (replay) {
+            const selected: StoredMessage = { ...placeholder, contentRecovery: updates.contentRecovery }
+            get().removeMessage(conversationId, selected)
+            if (!currentHeld) void searchIndex.removeMessage(placeholder, scope)
+            void get().recomputeUnreadForConversation(conversationId, { allowActive: true })
+          } else {
+            const written = result === 'updated'
+              ? await messageCache.getMessage('chat', conversationId, placeholder.id, placeholder)
+              : incoming
+            if (!isCurrent()) return null
+            if (written?.isRetracted) return []
+            if (written) {
+              set(state => withResidentMessageUpdate(state, conversationId, placeholder, updates, scope))
+              get().refreshLastMessageContent(conversationId, placeholder, updates)
+              if (result === 'updated') {
+                void searchIndex.updateMessage(written, scope).catch(error => logWarn(`Failed to index recovered message: ${String(error)}`))
+              }
+              admitted = true
+            }
+          }
+          const marker = placeholder.ownArchiveId
+          const markerCurrent = () => isCurrent() && get().conversationMeta.get(conversationId)?.pendingRemoteDisplayedStanzaId === marker
+          if (marker && placeholder.ownArchiveBy === scope && markerCurrent()) {
+            // Placement reads this position without putting the repeated row back into history.
+            const position = replay ? incoming : get().getMessage(conversationId, placeholder) ?? incoming
+            await get().placeRemoteDisplayedRow(conversationId, marker, position, markerCurrent)
+          }
+          return []
+        }, () => resolve(admitted), undefined, () => resolve(false))
+      }),
 
       filterLegacyChatReplays: async (messages) => {
         const candidates = messages.filter(message => message.securityContext?.legacyReplayKey)

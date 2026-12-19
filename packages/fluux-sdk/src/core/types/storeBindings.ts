@@ -30,6 +30,7 @@ import type { WebPushService, WebPushStatus } from './webpush'
 import type { PushStatus } from './push'
 import type { Contact, PresenceShow, ProfileDetails } from './roster'
 import type { Message, Conversation } from './chat'
+import type { MessageImplState } from './message-internal'
 import type { Room, RoomMessage, RoomOccupant, RoomAffiliation } from './room'
 import type { SystemNotificationType } from './events'
 import type { AdminCommand, AdminSession, ServerStats } from './admin'
@@ -185,6 +186,7 @@ export interface ChatBindings {
   saveDateLookupPage?: (conversationId: string, messages: Message[], reachesLive: boolean, stillOpening?: () => boolean) => Promise<boolean>
   reconcileHistoryMessages?: (messages: Message[]) => Promise<Message[]>
   filterLegacyChatReplays?: (messages: Message[]) => Promise<Message[]>
+  admitLegacyChatRecovery?: (placeholder: Message, updates: Partial<Message> & MessageImplState) => Promise<boolean>
 
   /**
    * Merge MAM messages into conversation and update query state.

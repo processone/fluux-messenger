@@ -2137,7 +2137,8 @@ async function chatSaveMessageWithResult(message: Message): Promise<boolean> {
     const store = tx.objectStore(MESSAGES_STORE)
     const signal = message.ownArchiveId && message.ownArchiveBy === scopeJid
       ? await tx.objectStore(ARCHIVE_SIGNALS_STORE).get(archiveSignalKey(message.conversationId, message.ownArchiveId)) : undefined
-    if (signal?.from === message.from && signal.id === message.id) { await tx.done; return true }
+    if ((signal?.from === message.from && signal.id === message.id) ||
+      (message.securityContext?.legacyReplayKey && await hasStoredLegacyReplay(store, message))) { await tx.done; return true }
     const change = await upsertChatRowByIdentity(store, message, scopeJid)
     if (change.current.isRetracted) {
       await scrubRetractedArchiveSignals(store, tx.objectStore(ARCHIVE_SIGNALS_STORE), message.conversationId,
@@ -2175,7 +2176,8 @@ async function chatSaveMessages(messages: Message[]): Promise<boolean> {
     for (const msg of messages) {
       const signal = msg.ownArchiveId && msg.ownArchiveBy === scopeJid
         ? await tx.objectStore(ARCHIVE_SIGNALS_STORE).get(archiveSignalKey(msg.conversationId, msg.ownArchiveId)) : undefined
-      if (signal?.from === msg.from && signal.id === msg.id) continue
+      if ((signal?.from === msg.from && signal.id === msg.id) ||
+        (msg.securityContext?.legacyReplayKey && await hasStoredLegacyReplay(store, msg))) continue
       const change = await upsertChatRowByIdentity(store, msg, scopeJid, messages)
       changes.push(change)
       if (change.current.isRetracted) {
@@ -2910,6 +2912,19 @@ export function updateChatMessageIf(
   return writeChatMessageUpdate(conversationId, id, updates, undefined, scopeJid, selected, guard)
 }
 
+/** Admit recovered content using the same snapshot that can delete its waiting row. */
+export async function recoverLegacyChatMessage(
+  placeholder: Message,
+  updates: Partial<Message> & MessageImplState,
+  residentReplay: boolean,
+  scopeJid: string | null,
+): Promise<GuardedMessageUpdate | 'replay'> {
+  let suppressed = false
+  const result = await writeChatMessageUpdate(placeholder.conversationId, placeholder.id, updates,
+    placeholder.from, scopeJid, placeholder, undefined, { residentReplay, suppressed: () => { suppressed = true } })
+  return suppressed && result === 'declined' ? 'replay' : result
+}
+
 async function writeChatMessageUpdate(
   conversationId: string,
   id: string,
@@ -2918,6 +2933,7 @@ async function writeChatMessageUpdate(
   scopeJid: string | null,
   selected?: ChatRowSelector,
   guard?: { accepts: (row: Message) => boolean; insert?: Message },
+  legacyRecovery?: { residentReplay: boolean; suppressed: () => void },
 ): Promise<GuardedMessageUpdate> {
   try {
     const db = await getDB(scopeJid)
@@ -2938,6 +2954,12 @@ async function writeChatMessageUpdate(
     const applicable = applicableCorrectionUpdates(existing, updates, scopeJid)
     if (!applicable) { await tx.done; return 'declined' }
     const updated = { ...deserializeMessage(existing), ...applicable } as Message
+    if (legacyRecovery && (legacyRecovery.residentReplay || await hasStoredLegacyReplay(store, updated))) {
+      await store.delete(existing.cacheKey)
+      await tx.done
+      legacyRecovery.suppressed()
+      return 'declined'
+    }
     const serialized = serializeMessage(updated)
     if (existing.isRetracted && !('isRetracted' in applicable && applicable.isRetracted === true)) {
       serialized.retractionMaskOnly = mergedChatRetractionMask(serialized, existing)
@@ -3104,7 +3126,13 @@ export async function hasRewrappedLegacyChatCopy(message: Message, scopeJid: str
   const key = message.securityContext?.legacyReplayKey
   if (!key) return false
   const db = await getDB(scopeJid)
-  const rows = await db.getAllFromIndex(MESSAGES_STORE, 'identityKeys', legacyChatReplayIndexKey(key))
+  return hasStoredLegacyReplay(db.transaction(MESSAGES_STORE).store, message)
+}
+
+async function hasStoredLegacyReplay(store: ChatIdentityStore, message: Message): Promise<boolean> {
+  const key = message.securityContext?.legacyReplayKey
+  if (!key) return false
+  const rows = await store.index('identityKeys').getAll(legacyChatReplayIndexKey(key))
   return rows.some(row => isRewrappedLegacyChatCopy(row, message))
 }
 

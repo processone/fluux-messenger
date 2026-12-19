@@ -341,7 +341,14 @@ export class DeferredDecryptEngine {
           if (accountChanged()) return decryptedCount
           if (outcome.kind === 'decrypted') {
             const updates = recoveredUpdates(msg, outcome, accountScope)
-            if (updates.securityContext?.legacyReplayKey && await discardRecoveredReplay(msg, updates)) continue
+            if (updates.securityContext?.legacyReplayKey) {
+              if (chatBindings.admitLegacyChatRecovery) {
+                if (await chatBindings.admitLegacyChatRecovery(msg, updates)) decryptedCount++
+                if (accountChanged()) return decryptedCount
+                continue
+              }
+              if (await discardRecoveredReplay(msg, updates)) continue
+            }
             chatBindings.updateMessage(conversationId, msg, updates)
             const marker = chatBindings.getConversationPendingStanzaId?.(conversationId)
             if (marker && msg.ownArchiveId === marker && msg.ownArchiveBy === accountScope) {
@@ -456,7 +463,14 @@ export class DeferredDecryptEngine {
         if (accountChanged()) return decryptedCount
         if (outcome.kind === 'decrypted') {
           const updates = recoveredUpdates(msg, outcome, accountScope)
-          if (updates.securityContext?.legacyReplayKey && await discardRecoveredReplay(msg, updates)) continue
+          if (updates.securityContext?.legacyReplayKey) {
+            if (chatBindings.admitLegacyChatRecovery) {
+              if (await chatBindings.admitLegacyChatRecovery(msg, updates)) decryptedCount++
+              if (accountChanged()) return decryptedCount
+              continue
+            }
+            if (await discardRecoveredReplay(msg, updates)) continue
+          }
           await this.deps.cache.updateMessage('chat', conversationId, msg.id, updates, msg.from, accountScope, msg.cacheKey)
           if (accountChanged()) return decryptedCount
           await this.deps.updateSearchIndex({ ...msg, ...updates }, accountScope)
@@ -538,7 +552,14 @@ export class DeferredDecryptEngine {
         if (accountChanged()) return decryptedCount
         if (outcome.kind === 'decrypted') {
           const updates = recoveredUpdates(lastMessage, outcome, accountScope)
-          if (updates.securityContext?.legacyReplayKey && await discardRecoveredReplay(lastMessage, updates)) continue
+          if (updates.securityContext?.legacyReplayKey) {
+            if (chatBindings.admitLegacyChatRecovery) {
+              if (await chatBindings.admitLegacyChatRecovery(lastMessage, updates)) decryptedCount++
+              if (accountChanged()) return decryptedCount
+              continue
+            }
+            if (await discardRecoveredReplay(lastMessage, updates)) continue
+          }
           chatBindings.refreshLastMessageContent?.(conversationId, lastMessage, updates)
           decryptedCount++
         } else if (outcome.kind === 'unavailable') {
