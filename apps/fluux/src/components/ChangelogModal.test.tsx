@@ -15,10 +15,10 @@ vi.mock('@/data/changelog', () => ({
 }))
 
 describe('ChangelogModal', () => {
-  it('shows only the three newest releases', () => {
+  it('shows only the three newest releases', async () => {
     render(<ChangelogModal onClose={vi.fn()} />)
 
-    expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual([
+    expect((await screen.findAllByRole('heading', { level: 3 })).map((heading) => heading.textContent)).toEqual([
       'v5.0.0',
       'v4.0.0',
       'v3.0.0',
@@ -27,10 +27,10 @@ describe('ChangelogModal', () => {
     expect(screen.queryByText('change in 1.0.0')).not.toBeInTheDocument()
   })
 
-  it('links to the full changelog in a new window', () => {
+  it('links to the full changelog in a new window', async () => {
     render(<ChangelogModal onClose={vi.fn()} />)
 
-    const link = screen.getByRole('link', { name: 'changelog.viewFull' })
+    const link = await screen.findByRole('link', { name: 'changelog.viewFull' })
     expect(link).toHaveAttribute('href', 'https://github.com/processone/fluux-messenger/blob/main/CHANGELOG.md')
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
@@ -38,8 +38,8 @@ describe('ChangelogModal', () => {
 
   it('does not start with focus on the changelog link', async () => {
     render(<ChangelogModal onClose={vi.fn()} />)
-    await new Promise((resolve) => requestAnimationFrame(() => resolve(null)))
+    await screen.findByRole('link', { name: 'changelog.viewFull' })
 
-    expect(document.activeElement).not.toBe(screen.getByRole('link', { name: 'changelog.viewFull' }))
+    expect(screen.getByRole('dialog', { name: 'changelog.title' })).toHaveFocus()
   })
 })

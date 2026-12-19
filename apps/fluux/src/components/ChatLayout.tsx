@@ -10,7 +10,7 @@ import { ChatView } from './ChatView'
 import { ChatHeader } from './ChatHeader'
 import { RoomView } from './RoomView'
 import { ConfirmDialog } from './ConfirmDialog'
-import { ModalShell } from './ModalShell'
+import { ChangelogModal } from './ChangelogModal'
 import { canResumeDraftRequest, type DraftResumeTarget, type RegisterDraftResume } from '@/hooks/useDraftResumeTarget'
 import { MemberList } from './MemberList'
 
@@ -23,7 +23,6 @@ const XmppConsole = lazy(() => import('./XmppConsole').then(m => ({ default: m.X
 const SearchContextView = lazy(() => import('./SearchContextView').then(m => ({ default: m.SearchContextView })))
 const SavedPane = lazy(() => import('./SavedPane').then(m => ({ default: m.SavedPane })))
 const StrangerRequestPreviewView = lazy(() => import('./StrangerRequestPreviewView').then(m => ({ default: m.StrangerRequestPreviewView })))
-const ChangelogModal = lazy(() => import('./ChangelogModal').then(m => ({ default: m.ChangelogModal })))
 import { ShortcutHelp } from './ShortcutHelp'
 import { CommandPalette } from './CommandPalette'
 import { AppBar } from './AppBar'
@@ -227,24 +226,13 @@ function ModalHost({
   onAddContact: () => void
   onStartConversation: (jid: string) => void
 }) {
-  const { t } = useTranslation()
   const showChangelog = useModalStore((s) => s.changelog)
   const showShortcutHelp = useModalStore((s) => s.shortcutHelp)
   const showCommandPalette = useModalStore((s) => s.commandPalette)
   const modalClose = useModalStore((s) => s.close)
   return (
     <>
-      {showChangelog && (
-        <RegionErrorBoundary region="changelog" fallback={(
-          <ModalShell title={t('errorBoundary.title')} onClose={() => modalClose('changelog')}>
-            <p className="p-4 text-fluux-muted">{t('errorBoundary.description')}</p>
-          </ModalShell>
-        )}>
-          <Suspense fallback={null}>
-            <ChangelogModal onClose={() => modalClose('changelog')} />
-          </Suspense>
-        </RegionErrorBoundary>
-      )}
+      {showChangelog && <ChangelogModal onClose={() => modalClose('changelog')} />}
       {showShortcutHelp && (
         <ShortcutHelp shortcuts={shortcuts} onClose={() => modalClose('shortcutHelp')} />
       )}
