@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Sun, Moon, Monitor, Upload, Trash2, Pencil, Plus, RotateCcw } from 'lucide-react'
 import { useSettingsStore, type ThemeMode, type DensityMode } from '@/stores/settingsStore'
@@ -194,6 +194,20 @@ function SnippetEditorModal({
 }
 
 
+function useIsDarkPreview(mode: ThemeMode): boolean {
+  const lightQuery = useMemo(
+    () => mode === 'system' ? window.matchMedia('(prefers-color-scheme: light)') : null,
+    [mode],
+  )
+  const subscribe = useCallback((onChange: () => void) => {
+    lightQuery?.addEventListener('change', onChange)
+    return () => lightQuery?.removeEventListener('change', onChange)
+  }, [lightQuery])
+
+  // Match the theme renderer's dark fallback when the light query does not match.
+  return useSyncExternalStore(subscribe, () => lightQuery ? !lightQuery.matches : mode === 'dark')
+}
+
 export function AppearanceSettings() {
   const { t } = useTranslation()
   const themeMode = useSettingsStore((s) => s.themeMode)
@@ -222,7 +236,7 @@ export function AppearanceSettings() {
   const allThemes = getAllThemes()
   const activeCustomTheme = allThemes.find(theme => theme.id === activeThemeId && !getBuiltinTheme(theme.id))
   const activeCssCount = snippets.filter(snippet => snippet.enabled).length
-  const isDark = themeMode === 'dark' || (themeMode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+  const isDark = useIsDarkPreview(themeMode)
 
   /** Handle theme JSON file import */
   function handleThemeImport(e: React.ChangeEvent<HTMLInputElement>) {
