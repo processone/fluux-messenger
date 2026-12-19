@@ -322,7 +322,9 @@ describe.runIf(WS)('OMEMO own device lists on a real server', () => {
     log.inheritedHoisted = { count: wire.hoisted, serverFrame: wire.sample }
     expect(wire.hoisted).toBeGreaterThan(0)
     const [removedId, ...keptIds] = sorted(omemo2Ids)
-    expect(read.omemo2.ok && sorted(read.omemo2.devices.map((d) => d.id))).toEqual(sorted(omemo2Ids))
+    if (!read.omemo2.ok) throw read.omemo2.error
+    expect(sorted(read.omemo2.devices.map((d) => d.id))).toEqual(sorted(omemo2Ids))
+    expect(read.omemo2.devices.map((d) => d.label).filter(Boolean).sort()).toEqual(['Laptop', 'Phone'])
     expect(await removeOwnDevices(pep, 'dave@localhost', 'omemo2', [removedId])).toEqual({ removed: [removedId], missing: [] })
     expect(wire.publishes).toEqual([NS_DEVICES])
     const after = await stored(seeder, NS_DEVICES)

@@ -208,13 +208,17 @@ describe('own OMEMO device lists, from reference-client lists and bundles', () =
     expect(publishes).toHaveLength(0)
   })
 
-  it('keeps a device another client added after the screen loaded', async () => {
+  it('keeps the published attributes of a device another client added after the screen loaded', async () => {
     const { pep, net } = setup()
+    const list = data(fixture.omemo2.devices)
+    const incoming = devicesOf(list).find((device) => device.attrs.label === 'Laptop')!
+    const selected = devicesOf(list).find((device) => device.attrs.label === 'Phone')!
+    const expectedAttributes = { ...incoming.attrs }
+    seedPeer(net, ME, NS_DEVICES, { ...list, children: [selected] })
     await readOwnDeviceLists(pep, ME)
-    seedPeer(net, ME, NS_DEVICES, data("<devices xmlns='urn:xmpp:omemo:2'><device id='111'/><device id='777' label='New'/></devices>"))
-    await removeOwnDevices(pep, ME, 'omemo2', [111])
-    const read = (await readOwnDeviceLists(pep, ME)).omemo2
-    expect(read.ok && read.devices.map((device) => device.id)).toEqual([777])
+    seedPeer(net, ME, NS_DEVICES, { ...list, children: [selected, incoming] })
+    await removeOwnDevices(pep, ME, 'omemo2', [Number(selected.attrs.id)])
+    expect(devicesOf(stored(net, NS_DEVICES)).map((device) => device.attrs)).toEqual([expectedAttributes])
   })
 })
 
