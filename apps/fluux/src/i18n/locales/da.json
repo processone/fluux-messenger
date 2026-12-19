@@ -798,6 +798,8 @@
             "omemoDeviceListUnavailable": "Beskeden blev ikke sendt. Kunne ikke læse listen over OMEMO-enheder.",
             "omemoDeviceListChanged": "Beskeden blev ikke sendt. OMEMO-listen eller tilliden er ændret. Prøv igen.",
             "omemoNotReady": "Ikke sendt. OMEMO-beskyttelsen er ikke klar. Tjek krypteringsindstillingerne, og prøv igen.",
+            "omemoLegacyTextOnly": "Beskeden blev ikke sendt. En af modtagerens enheder kan kun modtage tekst med den ældre version af OMEMO.",
+            "omemoLegacyDeviceIdCollision": "Beskeden blev ikke sendt. To enheder har samme id i den ældre version af OMEMO, så leveringen blev blokeret.",
             "sendBlockedGeneric": "Beskeden blev ikke sendt. Kryptering mislykkedes.",
             "sendBlockedKeysDistrusted": "Beskeden blev ikke sendt. Du stoler ikke på nogen af denne kontakts nøgler. Stol på en af dem, før du sender.",
             "sendBlockedTrustPending": "Beskeden blev ikke sendt. Denne kontakts nøgler venter på dine tillidsbeslutninger fra en tidligere version eller fra dine andre enheder. Prøv igen om lidt.",

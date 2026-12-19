@@ -803,6 +803,8 @@
             "omemoDeviceListUnavailable": "Mensagem não enviada. Não foi possível ler a lista de dispositivos OMEMO.",
             "omemoDeviceListChanged": "Mensagem não enviada. A lista OMEMO ou a confiança mudou. Tente novamente.",
             "omemoNotReady": "Não enviado. A proteção OMEMO não está pronta. Verifique as configurações de criptografia e tente novamente.",
+            "omemoLegacyTextOnly": "A mensagem não foi enviada. Um dos dispositivos do destinatário só pode receber texto com a versão anterior do OMEMO.",
+            "omemoLegacyDeviceIdCollision": "A mensagem não foi enviada. Entrega bloqueada: dois dispositivos têm o mesmo ID na versão anterior do OMEMO.",
             "sendBlockedGeneric": "Mensagem não enviada. A criptografia falhou.",
             "sendBlockedKeysDistrusted": "Mensagem não enviada. Não confia em nenhuma chave deste contacto. Confie numa delas antes de enviar.",
             "sendBlockedTrustPending": "Mensagem não enviada. As chaves deste contacto aguardam as suas decisões de confiança de uma versão anterior ou dos seus outros dispositivos. Tente novamente dentro de momentos.",
