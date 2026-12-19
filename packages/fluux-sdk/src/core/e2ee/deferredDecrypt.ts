@@ -31,7 +31,7 @@ import { captureContentSource, resolveCorrectionUpdates, compareCorrectionRevisi
 import { hasUnresolvedContent } from '../../utils/encryptedSource'
 import { captureStorageScope } from '../../utils/storageScope'
 import type { ArchiveSignal } from '../../utils/archiveSignal'
-import { chatMessageAuthor, resolveMessageReference } from '../../utils/messageIdentity'
+import { chatMessageAuthor, isRewrappedLegacyChatCopy, resolveMessageReference } from '../../utils/messageIdentity'
 import { NS_FASTEN, NS_DELAY } from '../namespaces'
 import { chatCacheKey, type CachedChatMessage } from '../../utils/messageCache'
 
@@ -56,11 +56,12 @@ type RetryModification = ArchiveSignal['effect']
  *   leave `encryptedPayload`.
  */
 type RetryOutcome =
-  | { kind: 'decrypted'; authoredAt?: Date; body: string; references?: MessageReference[]; forwarded?: ForwardedCopy; securityContext?: MessageSecurityContext; attachment?: FileAttachment; unverified?: true }
+  | { kind: 'decrypted'; authoredAt?: Date; body: string; references?: MessageReference[]; replyTo?: Message['replyTo']; forwarded?: ForwardedCopy; securityContext?: MessageSecurityContext; attachment?: FileAttachment; unverified?: true }
   | { kind: 'modification'; modification: RetryModification; stanza: string; securityContext?: MessageSecurityContext; authoredAt?: Date }
   | { kind: 'unsupported'; info: { namespace: string; name: string } }
   | { kind: 'rejected'; securityContext?: MessageSecurityContext }
   | { kind: 'pending' }
+  | { kind: 'legacy-control'; replayCandidate?: string; protocolId?: string }
   | { kind: 'unavailable'; contentAvailability: NonNullable<Message['contentAvailability']>; clearPayload?: true; securityContext?: MessageSecurityContext }
 
 function unavailableUpdates(message: Pick<Message, 'contentAvailability'>, outcome: Extract<RetryOutcome, { kind: 'unavailable' }>): Partial<Pick<Message, 'contentAvailability' | 'encryptedPayload' | 'body' | 'securityContext'>> | undefined {
@@ -115,6 +116,7 @@ export interface DeferredDecryptDeps {
   getOwnBareJid: () => string
   cache: DeferredDecryptCache
   updateSearchIndex: (message: Message, scopeJid: string | null) => Promise<void>
+  removeSearchMessage?: (message: Message, scopeJid: string | null) => Promise<void>
   /** Bound on one plugin decrypt, in milliseconds. Defaults to {@link DEFAULT_DECRYPT_TIMEOUT_MS}. */
   decryptTimeoutMs?: number
 }
@@ -161,7 +163,9 @@ function recoveredUpdates(
     contentAvailability: { state: outcome.unverified ? 'verification' as const : 'ready' as const },
     body: outcome.body,
     references: outcome.references,
-    // A comment-only correction carries no copy of its own; the original's copy stays.
+    // A correction edits content, not the original message’s reply target.
+    ...(!message.isEdited && 'replyTo' in outcome && { replyTo: outcome.replyTo }),
+    // A comment-only correction keeps the original’s forwarded copy.
     ...((outcome.forwarded || !message.isEdited) && { forwarded: outcome.forwarded }),
     ...(outcome.securityContext && { securityContext: outcome.securityContext }),
     ...(outcome.attachment && { attachment: outcome.attachment }),
@@ -274,6 +278,17 @@ export class DeferredDecryptEngine {
 
     try {
       const chatBindings = stores.chat
+      const discardRecoveredReplay = async (message: Message, updates: Partial<Message>): Promise<boolean> => {
+        if (!updates.securityContext?.legacyReplayKey) return false
+        const incoming = { ...message, ...updates }
+        const visible = await chatBindings.filterLegacyChatReplays?.([incoming])
+        if (accountChanged()) return true
+        const replay = visible ? visible.length === 0 : chatBindings.getConversationMessages(message.conversationId)
+          .some(row => isRewrappedLegacyChatCopy(row, incoming))
+        if (!replay) return false
+        await this.dropChatPlaceholder(message.conversationId, message, stores, accountScope, accountChanged)
+        return true
+      }
       const roomBindings = stores.room
       const handledRoomKeys = new Set<string>()
       for (const [key, request] of this.correctionRecoveries) {
@@ -299,6 +314,7 @@ export class DeferredDecryptEngine {
         }
         if (outcome.kind === 'pending') continue
         this.correctionRecoveries.delete(key)
+        if (outcome.kind === 'legacy-control') continue
         if (outcome.kind === 'decrypted') {
           request.apply(recoveredUpdates(message, outcome, accountScope))
           decryptedCount++
@@ -328,6 +344,14 @@ export class DeferredDecryptEngine {
           if (accountChanged()) return decryptedCount
           if (outcome.kind === 'decrypted') {
             const updates = recoveredUpdates(msg, outcome, accountScope)
+            if (updates.securityContext?.legacyReplayKey) {
+              if (chatBindings.admitLegacyChatRecovery) {
+                if (await chatBindings.admitLegacyChatRecovery(msg, updates)) decryptedCount++
+                if (accountChanged()) return decryptedCount
+                continue
+              }
+              if (await discardRecoveredReplay(msg, updates)) continue
+            }
             chatBindings.updateMessage(conversationId, msg, updates)
             const marker = chatBindings.getConversationPendingStanzaId?.(conversationId)
             if (marker && msg.ownArchiveId === marker && msg.ownArchiveBy === accountScope) {
@@ -340,10 +364,10 @@ export class DeferredDecryptEngine {
           } else if (outcome.kind === 'unavailable') {
             const updates = unavailableUpdates(msg, outcome)
             if (updates) chatBindings.updateMessage(conversationId, msg, guardedUpdates(msg, updates, accountScope))
-          } else if (outcome.kind === 'modification') {
+          } else if (outcome.kind === 'modification' || outcome.kind === 'legacy-control') {
             if (!await this.dropChatPlaceholder(conversationId, msg, stores, accountScope, accountChanged, outcome)) continue
             if (accountChanged()) return decryptedCount
-            decryptedCount++
+            if (outcome.kind === 'modification') decryptedCount++
           } else if (outcome.kind === 'rejected') {
             if (msg.body === COULD_NOT_DECRYPT_BODY) {
               await this.dropChatPlaceholder(conversationId, msg, stores, accountScope, accountChanged)
@@ -442,6 +466,14 @@ export class DeferredDecryptEngine {
         if (accountChanged()) return decryptedCount
         if (outcome.kind === 'decrypted') {
           const updates = recoveredUpdates(msg, outcome, accountScope)
+          if (updates.securityContext?.legacyReplayKey) {
+            if (chatBindings.admitLegacyChatRecovery) {
+              if (await chatBindings.admitLegacyChatRecovery(msg, updates)) decryptedCount++
+              if (accountChanged()) return decryptedCount
+              continue
+            }
+            if (await discardRecoveredReplay(msg, updates)) continue
+          }
           await this.deps.cache.updateMessage('chat', conversationId, msg.id, updates, msg.from, accountScope, msg.cacheKey)
           if (accountChanged()) return decryptedCount
           await this.deps.updateSearchIndex({ ...msg, ...updates }, accountScope)
@@ -468,10 +500,10 @@ export class DeferredDecryptEngine {
             if (accountChanged()) return decryptedCount
           }
           stores.chat.refreshLastMessageContent?.(conversationId, msg, updates)
-        } else if (outcome.kind === 'modification') {
+        } else if (outcome.kind === 'modification' || outcome.kind === 'legacy-control') {
           if (!await this.dropChatPlaceholder(conversationId, msg, stores, accountScope, accountChanged, outcome)) continue
           if (accountChanged()) return decryptedCount
-          decryptedCount++
+          if (outcome.kind === 'modification') decryptedCount++
         } else if (outcome.kind === 'rejected') {
           if (msg.body === COULD_NOT_DECRYPT_BODY) {
             await this.dropChatPlaceholder(conversationId, msg, stores, accountScope, accountChanged)
@@ -522,17 +554,26 @@ export class DeferredDecryptEngine {
         ))
         if (accountChanged()) return decryptedCount
         if (outcome.kind === 'decrypted') {
-          chatBindings.refreshLastMessageContent?.(conversationId, lastMessage, recoveredUpdates(lastMessage, outcome, accountScope))
+          const updates = recoveredUpdates(lastMessage, outcome, accountScope)
+          if (updates.securityContext?.legacyReplayKey) {
+            if (chatBindings.admitLegacyChatRecovery) {
+              if (await chatBindings.admitLegacyChatRecovery(lastMessage, updates)) decryptedCount++
+              if (accountChanged()) return decryptedCount
+              continue
+            }
+            if (await discardRecoveredReplay(lastMessage, updates)) continue
+          }
+          chatBindings.refreshLastMessageContent?.(conversationId, lastMessage, updates)
           decryptedCount++
         } else if (outcome.kind === 'unavailable') {
           const updates = unavailableUpdates(lastMessage, outcome)
           if (updates) chatBindings.refreshLastMessageContent?.(conversationId, lastMessage, guardedUpdates(lastMessage, updates, accountScope))
-        } else if (outcome.kind === 'modification') {
+        } else if (outcome.kind === 'modification' || outcome.kind === 'legacy-control') {
           // Until decrypted, an outgoing signal can carry a fallback body and
           // become the preview even though it has no row in loaded history.
           if (!await this.dropChatPlaceholder(conversationId, lastMessage, stores, accountScope, accountChanged, outcome)) continue
           if (accountChanged()) return decryptedCount
-          decryptedCount++
+          if (outcome.kind === 'modification') decryptedCount++
         } else if (outcome.kind === 'unsupported') {
           chatBindings.refreshLastMessageContent?.(conversationId, lastMessage, guardedUpdates(lastMessage, {
             encryptedPayload: undefined,
@@ -570,8 +611,9 @@ export class DeferredDecryptEngine {
     stores: StoreBindings,
     accountScope: string | null,
     accountChanged: () => boolean,
-    outcome?: Extract<RetryOutcome, { kind: 'modification' }>,
+    outcome?: Extract<RetryOutcome, { kind: 'modification' | 'legacy-control' }>,
   ): Promise<boolean> {
+    const modification = outcome?.kind === 'modification' ? outcome : undefined
     const contentRecovery = captureContentSource(placeholder, accountScope)
     const isCurrent = () => {
       const current = stores.chat.getMessage(conversationId, placeholder)
@@ -581,11 +623,11 @@ export class DeferredDecryptEngine {
     const archiveId = placeholder.ownArchiveBy === accountScope ? placeholder.ownArchiveId : undefined
     // The journal owns the revision check, target write and placeholder deletion
     // in one transaction. Deleting first would prevent rollback on a failed write.
-    if (outcome && archiveId && stores.chat.rememberArchiveSignalForRecovery) {
+    if (modification && archiveId && stores.chat.rememberArchiveSignalForRecovery) {
       if (!await stores.chat.rememberArchiveSignalForRecovery({
         conversationId, archiveId, from: getBareJid(placeholder.from), id: placeholder.id,
-        stanza: outcome.stanza, timestamp: placeholder.timestamp.getTime(), effect: outcome.modification,
-        securityContext: outcome.securityContext, authoredAt: outcome.authoredAt?.getTime(),
+        stanza: modification.stanza, timestamp: placeholder.timestamp.getTime(), effect: modification.modification,
+        securityContext: modification.securityContext, authoredAt: modification.authoredAt?.getTime(),
       }, placeholder, accountScope)) return false
     } else if (this.deps.cache.deleteMessageForRecovery) {
       if (!await this.deps.cache.deleteMessageForRecovery(conversationId, placeholder, accountScope)) return false
@@ -595,12 +637,21 @@ export class DeferredDecryptEngine {
       await this.deps.cache.deleteMessage('chat', conversationId, placeholder.id, placeholder.from, accountScope, key)
     }
     if (accountChanged() || !isCurrent()) return false
+    if (outcome?.kind === 'legacy-control') {
+      await this.deps.removeSearchMessage?.(placeholder, accountScope).catch(error => logWarn(`Could not remove consumed legacy placeholder from search: ${String(error)}`))
+      if (accountChanged() || !isCurrent()) return false
+    }
     const selected = { ...placeholder, contentRecovery }
-    if (outcome && !(archiveId && stores.chat.rememberArchiveSignalForRecovery && outcome.modification.type === 'reactions')) {
-      this.applyChatModification(conversationId, selected, outcome.modification, stores.chat)
+    if (modification && !(archiveId && stores.chat.rememberArchiveSignalForRecovery && modification.modification.type === 'reactions')) {
+      this.applyChatModification(conversationId, selected, modification.modification, stores.chat)
     } else stores.chat.removeMessage(conversationId, selected)
-    if (outcome && archiveId && !accountChanged()) {
+    if (modification && archiveId && !accountChanged()) {
       stores.chat.discardPurgedRemoteDisplayed?.(conversationId, archiveId)
+    } else if (archiveId && outcome?.kind === 'legacy-control' && outcome.replayCandidate && outcome.protocolId) {
+      await stores.chat.settleLegacyArchiveMarker?.({
+        ...placeholder, encryptedPayload: undefined, contentAvailability: { state: 'ready' },
+        securityContext: { protocolId: outcome.protocolId, trust: 'untrusted', legacyReplayKey: outcome.replayCandidate },
+      }, () => !accountChanged())
     }
     await stores.chat.recomputeUnreadForConversation?.(conversationId, { allowActive: true })
     return true
@@ -706,6 +757,12 @@ export class DeferredDecryptEngine {
       if (result === TIMED_OUT) {
         logWarn(`E2EE deferred decrypt timed out for message from ${getDomain(senderJid)}; leaving it pending`)
         return { kind: 'pending' }
+      }
+
+      // A consumed legacy envelope has no body by design, not because it needs another retry.
+      if (messageContext === 'chat' && result.legacyControl) return {
+        kind: 'legacy-control', replayCandidate: result.securityContext?.legacyReplayCandidate,
+        protocolId: result.securityContext?.protocolId,
       }
 
       // Protocol we have no plugin for (e.g. OMEMO): nothing to retry. Drop the
@@ -814,6 +871,7 @@ export class DeferredDecryptEngine {
           ...(result.securityContext.notes && { notes: result.securityContext.notes }),
           ...(result.securityContext.fingerprint && { fingerprint: result.securityContext.fingerprint }),
           ...(result.securityContext.authenticatedDevice && { authenticatedDevice: result.securityContext.authenticatedDevice }),
+          ...(result.securityContext.legacyReplayKey && { legacyReplayKey: result.securityContext.legacyReplayKey }),
         }
       }
 
@@ -822,6 +880,8 @@ export class DeferredDecryptEngine {
         ...(parsed.timestampSource === 'authored' && { authoredAt: parsed.timestamp }),
         body: processedBody,
         references: parsed.references,
+        // Old bare stashes may have no reply element even when the row has a valid reply.
+        ...(messageContext === 'chat' && (parsed.replyTo || result.legacyBodyOnly) && { replyTo: parsed.replyTo }),
         ...(parsed.forwarded && { forwarded: parsed.forwarded }),
         ...(securityContext && { securityContext }),
         ...(attachment && { attachment }),

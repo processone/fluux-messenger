@@ -421,17 +421,18 @@ function EncryptionIcon({
     return <KeyLockedIcon fingerprint={state.fingerprint} />
   }
 
-  // Every key of the contact waits for the person's decision, or for trust
-  // data from an earlier version or another device. Nothing can be sent, so
-  // the header must not look like a contact without keys.
-  if (state.kind === 'unsupported') {
-    const pending = waitsOnlyForTrustData(state)
-    const label = t(pending ? 'contacts.encryption.trustPendingTitle' : 'contacts.encryption.needsDecisionTitle')
+  // These states block sends. The warning opens Security for a retry or a key decision.
+  if (state.kind === 'unsupported' || state.kind === 'listUnavailable') {
+    const listUnavailable = state.kind === 'listUnavailable'
+    const pending = state.kind === 'unsupported' && waitsOnlyForTrustData(state)
+    const label = t(listUnavailable ? 'contacts.encryption.listErrorTitle'
+      : pending ? 'contacts.encryption.trustPendingTitle' : 'contacts.encryption.needsDecisionTitle')
     const tooltip = (
       <div>
         <div>{label}</div>
         <div className="text-xs mt-0.5 opacity-75">
-          {t(pending ? 'contacts.encryption.trustPendingDescription' : 'contacts.encryption.needsDecisionDescription')}
+          {t(listUnavailable ? 'contacts.encryption.listErrorDescription'
+            : pending ? 'contacts.encryption.trustPendingDescription' : 'contacts.encryption.needsDecisionDescription')}
         </div>
       </div>
     )

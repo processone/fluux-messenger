@@ -1146,7 +1146,7 @@
             "omemo": {
                 "experimental": "Kísérleti",
                 "label": "OMEMO-titkosítás bekapcsolása",
-                "description": "Tegye közzé ezt az eszközt, és használjon OMEMO 2-t a kétszemélyes beszélgetésekben.",
+                "description": "Tegye közzé ezt az eszközt, és használjon OMEMO-t a kétszemélyes beszélgetésekben.",
                 "availability": {
                     "checking": "Az OMEMO elérhetőségének ellenőrzése…",
                     "flatpak-btrfs": "Az OMEMO nem érhető el Btrfs-en tárolt Flatpak-adatok esetén. Az elkülönített környezet elrejti az eredeti kulcs védelméhez szükséges csatolási adatokat.",

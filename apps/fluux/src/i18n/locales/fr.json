@@ -1182,7 +1182,7 @@
             "omemo": {
                 "experimental": "Expérimental",
                 "label": "Activer le chiffrement OMEMO",
-                "description": "Publiez cet appareil et utilisez OMEMO 2 dans les conversations individuelles.",
+                "description": "Publiez cet appareil et utilisez OMEMO dans les conversations individuelles.",
                 "availability": {
                     "checking": "Vérification de la disponibilité d’OMEMO…",
                     "flatpak-btrfs": "OMEMO n’est pas disponible dans Flatpak sur Btrfs. Le bac à sable masque les informations de montage dont Fluux a besoin pour protéger la clé d’origine.",

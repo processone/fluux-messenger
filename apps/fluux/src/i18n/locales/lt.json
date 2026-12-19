@@ -1150,7 +1150,7 @@
             "omemo": {
                 "experimental": "Eksperimentinė funkcija",
                 "label": "Įjungti OMEMO šifravimą",
-                "description": "Paskelbkite šį įrenginį ir naudokite OMEMO 2 asmeniniuose pokalbiuose.",
+                "description": "Paskelbkite šį įrenginį ir naudokite OMEMO asmeniniuose pokalbiuose.",
                 "availability": {
                     "checking": "Tikrinama, ar OMEMO pasiekiama…",
                     "flatpak-btrfs": "OMEMO neprieinama „Flatpak“, kai duomenys saugomi Btrfs. Izoliuotoji aplinka slepia prijungimo informaciją, kurios „Fluux“ reikia pradiniam raktui apsaugoti.",

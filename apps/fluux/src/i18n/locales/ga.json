@@ -1152,7 +1152,7 @@
             "omemo": {
                 "experimental": "Turgnamhach",
                 "label": "Cumasaigh criptiú OMEMO",
-                "description": "Foilsigh an gléas seo agus úsáid OMEMO 2 i gcomhráite duine le duine.",
+                "description": "Foilsigh an gléas seo agus úsáid OMEMO i gcomhráite duine le duine.",
                 "availability": {
                     "checking": "Infhaighteacht OMEMO á seiceáil…",
                     "flatpak-btrfs": "Níl OMEMO ar fáil in Flatpak má tá sonraí an aip ar Btrfs. Ceileann an timpeallacht aonraithe faisnéis gléasta a theastaíonn ó Fluux chun an eochair bhunaidh a chosaint.",

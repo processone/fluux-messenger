@@ -24,7 +24,9 @@ import {
   type CorrectionReferences,
   chatArchiveConflict,
   sameChatMessage,
+  isRewrappedLegacyChatCopy,
   sameMessageRow,
+  messageRowRef,
   isMessageRow,
   sharesChatRecoveryIdentity,
   identityFieldsEqual,
@@ -41,6 +43,7 @@ import type { HistoryQueryDirection } from './shared/mamState'
 import { gapMapFromPersisted, getGapList, setGapList, type GapInterval, type GapList, type GapMap } from './shared/mamGap'
 import {
   isCaughtUpForCounting,
+  walkExtentBottomId,
   type CoverageRecord,
 } from './shared/mamCoverage'
 import {
@@ -1036,7 +1039,7 @@ interface ChatState {
   /** XEP-0490: order the stashed marker against the message cache. Resolves, once applied, to whether the cache holds it. */
   resolvePendingRemoteDisplayedFromCache: (conversationId: string) => Promise<boolean>
   /** XEP-0490: order the stashed marker against its archived row, fetched by id. Stores nothing. */
-  placeRemoteDisplayedRow: (conversationId: string, stanzaId: string, row: Message, isCurrent?: () => boolean) => Promise<void>
+  placeRemoteDisplayedRow: (conversationId: string, stanzaId: string, row: Message, isCurrent?: () => boolean, positionOnly?: true) => Promise<void>
   resolveReadContextBehindBoundary: (conversationId: string, marker: string, row: Message, apply?: boolean, isCurrent?: () => boolean) => Promise<boolean>
   /** Whether the coverage record's oldest message is still cached; drops a record whose bottom is gone. */
   verifyConversationCoverageBottom: (conversationId: string) => Promise<boolean>
@@ -1173,8 +1176,11 @@ interface ChatState {
   /** See ChatBindings.refreshLastMessageContent in core/types/storeBindings.ts for the contract. */
   refreshLastMessageContent: (conversationId: string, messageId: ChatMessageTarget, updates: Partial<StoredMessage>) => void
   resolveCorrectionReferences: (conversationId: string, targetId: string, actor: MessageActor) => Promise<CorrectionReferences | null | undefined>
-  saveDateLookupPage: (conversationId: string, messages: Message[], reachesLive: boolean, stillOpening?: () => boolean) => Promise<boolean>
+  saveDateLookupPage: (conversationId: string, messages: Message[], reachesLive: boolean, stillOpening?: () => boolean, verifiedAnchor?: Message) => Promise<boolean>
   reconcileHistoryMessages: (messages: Message[]) => Promise<Message[]>
+  filterLegacyChatReplays: (messages: Message[]) => Promise<Message[]>
+  settleLegacyArchiveMarker: (position: Message, sessionCurrent: () => boolean) => Promise<void>
+  admitLegacyChatRecovery: (placeholder: Message, updates: Partial<StoredMessage>) => Promise<boolean>
   /**
    * Return the cached slice, hydrating the resident window unless `peek` or `oldest` is set.
    * A latest-N read preserves a nonempty window parked off the live edge; use
@@ -1212,6 +1218,10 @@ interface ChatState {
 
 // Serializes this store's archive-page writes; see shared/archiveSaveChain.ts.
 const conversationArchiveSaves = createArchiveSaveChain()
+const legacyArrivalWrites = new Map<string, Promise<boolean>>()
+const waitForChatReplayWrites = (id: string) => Promise.all([
+  conversationArchiveSaves.pending(id), legacyArrivalWrites.get(id),
+])
 // Later arrivals and message updates wait behind the local archive or ledger check
 // so they keep their order and find its message.
 const chatMessageArrivals = new Map<string, Promise<void>>()
@@ -1258,6 +1268,7 @@ function commitChatArrivalInOrder(
   check: (() => Promise<Message[] | null>) | undefined,
   commit: (heldCopies: Message[]) => void,
   discard?: () => void,
+  cancelled?: () => void,
 ): void {
   const previous = chatMessageArrivals.get(conversationId)
   if (!previous && !check) {
@@ -1282,7 +1293,10 @@ function commitChatArrivalInOrder(
       finish()
     }
     if (isCurrent() && heldCopies) commit(heldCopies)
-    else if (isCurrent.discarded()) discard?.()
+    else {
+      if (isCurrent.discarded()) discard?.()
+      cancelled?.()
+    }
   })()
 }
 
@@ -1497,6 +1511,7 @@ let chatCacheEpoch = 0
 /** Test-only: drop all per-conversation archive-save chain entries. */
 export function _resetChatArchiveSavesForTesting(): void {
   conversationArchiveSaves.clear()
+  legacyArrivalWrites.clear()
   chatMessageArrivals.clear()
   chatCacheEpoch++
 }
@@ -1567,6 +1582,7 @@ function invalidateChatEntity(conversationId: string): void {
   }
   chatEntityEpoch.set(conversationId, currentChatEntityEpoch(conversationId) + 1)
   conversationArchiveSaves.cancel(conversationId)
+  legacyArrivalWrites.delete(conversationId)
   chatMessageArrivals.delete(conversationId)
   if (chatMetadataWaiters.size) queueMicrotask(settleChatMetadataWaiters)
   chatReadTracker.forgetEntity(conversationId)
@@ -2429,6 +2445,7 @@ function invalidateChatAccountWork(): void {
   forgetAllDurableMapBaselines()
   clearAllTypingTimeouts()
   conversationArchiveSaves.clear()
+  legacyArrivalWrites.clear()
   chatMessageArrivals.clear()
   chatMetadataWaiters.clear()
   savedChatMetadataRevision = 0
@@ -2555,7 +2572,14 @@ export const chatStore = createStore<ChatState>()(
 
             const beforeAround = pending()
             const boundary = pointer()
-            const anchor = rowRefOfPointer(boundary)
+            const pointerRow = rowRefOfPointer(boundary)
+            const gapAfterBoundary = boundary && getGapList(get().conversationGaps, id)
+              .find(gap => (gap.end ?? Infinity) > boundary.order.timestamp)
+            const successor = boundary?.positionOnly && boundary.identity.state === 'addressable'
+              ? await messageCache.readFirstUnreadChatMessage(id, boundary.order, boundary.identity.archiveId, gapAfterBoundary) : undefined
+            if (!current()) return
+            if (boundary !== pointer()) continue
+            const anchor = boundary?.positionOnly ? (successor ? messageRowRef(successor) : undefined) : pointerRow
             if (anchor && findMessageRowIndex(get().messages.get(id) ?? [], anchor) === -1) {
               reportStage?.('cache-start')
               await get().loadMessagesAroundFromCache(id, anchor)
@@ -2564,9 +2588,9 @@ export const chatStore = createStore<ChatState>()(
               const marker = pending()
               if (marker) chatReadTracker.applyRemoteDisplayed(id, marker)
               if ((marker !== beforeAround && !deadline.signal.aborted) ||
-                !sameMessageRow(rowRefOfPointer(pointer()), anchor)) continue
+                (boundary?.positionOnly ? boundary !== pointer() : !sameMessageRow(rowRefOfPointer(pointer()), anchor))) continue
             }
-            const gap = syncedOpening && boundary && anchor && findMessageRowIndex(get().messages.get(id) ?? [], anchor) !== -1
+            const gap = (syncedOpening || boundary?.positionOnly) && boundary && anchor && findMessageRowIndex(get().messages.get(id) ?? [], anchor) !== -1
               ? getGapList(get().conversationGaps, id).find(gap => (gap.end ?? Infinity) > boundary.order.timestamp)
               : undefined
             reportStage?.('activate')
@@ -2700,6 +2724,7 @@ export const chatStore = createStore<ChatState>()(
         const checkArchive = resentAfterResume && !!incoming.isDelayed && !incoming.isOutgoing
           && !isNoLocalStore(incoming) && messageCache.isMessageCacheAvailable()
         const accountScope = getStorageScopeJid()
+        const replayKey = incoming.securityContext?.legacyReplayKey
         const checkLedger = recover && !isNoLocalStore(incoming) && messageCache.isMessageCacheAvailable()
         const hydrateLedger = checkLedger && !isRetractionLedgerReady(accountScope)
         const blocked = recover && !isNoLocalStore(incoming) && unloadedChat?.key === getScopedStorageKey(accountScope)
@@ -2710,9 +2735,15 @@ export const chatStore = createStore<ChatState>()(
         let checkedIncoming = incoming
         let committedIncoming = false
         const checkedRetractions = new Set<PendingRetraction>()
-        commitChatArrivalInOrder(incoming.conversationId, blocked || checkArchive || hydrateLedger || needsRetractionCheck || chatMessageArrivals.has(incoming.conversationId)
+        let savedReplay = false
+        commitChatArrivalInOrder(incoming.conversationId, blocked || checkArchive || replayKey || hydrateLedger || needsRetractionCheck || chatMessageArrivals.has(incoming.conversationId)
           ? async () => {
               if (blocked && !await blocked.ready) return null
+              if (replayKey) {
+                await waitForChatReplayWrites(incoming.conversationId)
+                savedReplay = !(await get().filterLegacyChatReplays([incoming])).length
+                if (savedReplay) return []
+              }
               if (hydrateLedger && !await ensureRetractionLedgerForArrival(accountScope)) return null
               const checking = prepareChatRetractionRows(get(), incoming.conversationId, [incoming], checkedRetractions)
               if (checking) {
@@ -2730,6 +2761,10 @@ export const chatStore = createStore<ChatState>()(
                 if (records.length) {
                   const saved = await commitProvisionalChatRetraction(checkedIncoming, records, accountScope, current)
                   if (!saved) return null
+                  if (saved.candidateRejected) {
+                    savedReplay = true
+                    return []
+                  }
                   checkedIncoming = saved.message
                   committedIncoming = saved.candidateCommitted
                 }
@@ -2738,6 +2773,12 @@ export const chatStore = createStore<ChatState>()(
             }
           : undefined, (heldCopies) => {
           const conversationId = incoming.conversationId
+          if (savedReplay || (replayKey && get().messages.get(conversationId)
+            ?.some(held => isRewrappedLegacyChatCopy(held, incoming)))) {
+            onAccepted?.()
+            recover?.()
+            return
+          }
           if (fallbackConversation && !get().conversations.has(conversationId)) {
             const { type, name } = fallbackConversation
             get().addConversation({ id: conversationId, type, name, unreadCount: 0 })
@@ -2889,6 +2930,12 @@ export const chatStore = createStore<ChatState>()(
           const writeArrival = !committedIncoming && acceptedMessage && !isNoLocalStore(msg)
             ? messageCache.saveMessageWithResult('chat', msg)
             : undefined
+          if (replayKey && writeArrival) {
+            legacyArrivalWrites.set(conversationId, writeArrival)
+            void writeArrival.finally(() => {
+              if (legacyArrivalWrites.get(conversationId) === writeArrival) legacyArrivalWrites.delete(conversationId)
+            })
+          }
           const durableWrite = committedIncoming ? Promise.resolve(true) : writeArrival
           if (msg.isOutgoing && msg.stanzaId) {
             // Live archive IDs and durable archive pages establish delivery without a tab's mark.
@@ -2953,10 +3000,13 @@ export const chatStore = createStore<ChatState>()(
       resolvePendingRemoteDisplayedFromCache: (conversationId) =>
         chatReadTracker.resolvePendingFromCache(conversationId),
 
-      placeRemoteDisplayedRow: async (conversationId, stanzaId, row, isCurrent = () => true) => {
+      placeRemoteDisplayedRow: async (conversationId, stanzaId, row, isCurrent = () => true, positionOnly) => {
         const stillCurrent = captureChatCacheRead(conversationId)
         const rows = await withFloorPointerRow(conversationId, row)
-        if (stillCurrent() && isCurrent()) chatReadTracker.applyRemoteDisplayed(conversationId, stanzaId, rows, true)
+        if (!stillCurrent() || !isCurrent()) return
+        const resident = positionOnly ? get().messages.get(conversationId) ?? [] : []
+        const evidence = resident.length ? sortMessagesByTimestamp([...resident.filter(held => !rows.some(candidate => sameChatMessage(held, candidate))), ...rows], 'chat') : rows
+        chatReadTracker.applyRemoteDisplayed(conversationId, stanzaId, evidence, true, undefined, positionOnly)
       },
 
       resolveReadContextBehindBoundary: async (id, marker, row, apply = true, isCurrent = () => true) => {
@@ -3847,10 +3897,113 @@ export const chatStore = createStore<ChatState>()(
         }))
       },
 
+      admitLegacyChatRecovery: (placeholder, updates) => new Promise(resolve => {
+        const { conversationId } = placeholder
+        const scope = getStorageScopeJid()
+        const isCurrent = captureChatCacheRead(conversationId)
+        const incoming = { ...placeholder, ...updates }
+        let admitted = false
+        commitChatArrivalInOrder(conversationId, async () => {
+          await waitForChatReplayWrites(conversationId)
+          if (!isCurrent()) return null
+          const resident = get().messages.get(conversationId) ?? []
+          const held = get().getMessage(conversationId, placeholder) ?? previewSource(get().conversationMeta.get(conversationId)?.lastMessage)
+          const currentHeld = held && sameChatMessage(held, placeholder) && resolveCorrectionUpdates(held, updates, scope)
+          const residentReplay = resident.some(row => isRewrappedLegacyChatCopy(row, incoming))
+          const result = messageCache.isMessageCacheAvailable()
+            ? await messageCache.recoverLegacyChatMessage(placeholder, updates, residentReplay, scope)
+            : 'missing'
+          if (!isCurrent()) return null
+          if (result === 'failed' || result === 'declined' || (result === 'missing' && !currentHeld)) return []
+          const replay = result === 'replay' || (result === 'missing' && !(await get().filterLegacyChatReplays([incoming])).length)
+          if (!isCurrent()) return null
+          if (replay) {
+            const selected: StoredMessage = { ...placeholder, contentRecovery: updates.contentRecovery }
+            get().removeMessage(conversationId, selected)
+            if (!currentHeld) void searchIndex.removeMessage(placeholder, scope)
+            void get().recomputeUnreadForConversation(conversationId, { allowActive: true })
+          } else {
+            const written = result === 'updated'
+              ? await messageCache.getMessage('chat', conversationId, placeholder.id, placeholder)
+              : incoming
+            if (!isCurrent()) return null
+            if (written?.isRetracted) return []
+            if (written) {
+              set(state => withResidentMessageUpdate(state, conversationId, placeholder, updates, scope))
+              get().refreshLastMessageContent(conversationId, placeholder, updates)
+              if (result === 'updated') {
+                void searchIndex.updateMessage(written, scope).catch(error => logWarn(`Failed to index recovered message: ${String(error)}`))
+              }
+              admitted = true
+            }
+          }
+          const marker = placeholder.ownArchiveId
+          const markerCurrent = () => isCurrent() && get().conversationMeta.get(conversationId)?.pendingRemoteDisplayedStanzaId === marker
+          if (marker && placeholder.ownArchiveBy === scope && markerCurrent()) {
+            // Placement reads this position without putting the repeated row back into history.
+            const position = replay ? incoming : get().getMessage(conversationId, placeholder) ?? incoming
+            await get().placeRemoteDisplayedRow(conversationId, marker, position, markerCurrent, replay ? true : undefined)
+          }
+          return []
+        }, () => resolve(admitted), undefined, () => resolve(false))
+      }),
+
+      settleLegacyArchiveMarker: (position, sessionCurrent) => new Promise(resolve => {
+        const { conversationId, ownArchiveId, ownArchiveBy } = position
+        const scope = getStorageScopeJid()
+        const currentEntity = captureChatCacheRead(conversationId)
+        const current = () => currentEntity() && sessionCurrent() && get().conversationMeta.get(conversationId)?.pendingRemoteDisplayedStanzaId === ownArchiveId
+        if (!ownArchiveId || !scope || ownArchiveBy !== scope || !current()) return resolve()
+        commitChatArrivalInOrder(conversationId, async () => {
+          await waitForChatReplayWrites(conversationId)
+          if (!current()) return null
+          const suppressed = !(await get().filterLegacyChatReplays([position])).length
+          if (suppressed && current()) await get().placeRemoteDisplayedRow(conversationId, ownArchiveId, position, current, true)
+          return []
+        }, () => resolve(), undefined, () => resolve())
+      }),
+
+      filterLegacyChatReplays: async (messages) => {
+        const candidates = messages.filter(message => message.securityContext?.legacyReplayKey)
+        if (!candidates.length) return messages
+        const scope = captureStorageScope()
+        const saved = new Set<Message>()
+        if (messageCache.isMessageCacheAvailable()) {
+          try {
+            await Promise.all(candidates.map(async message => {
+              if (await messageCache.hasRewrappedLegacyChatCopy(message, scope.jid)) saved.add(message)
+            }))
+          } catch (error) {
+            logWarn(`Chat history replay check failed: ${String(error)}`)
+          }
+        }
+        scope.assertCurrent()
+        const held = new Map<string, Message[]>()
+        for (const conversationId of new Set(candidates.map(row => row.conversationId))) {
+          for (const row of get().messages.get(conversationId) ?? []) {
+            const key = row.securityContext?.legacyReplayKey
+            if (key) held.set(key, [...(held.get(key) ?? []), row])
+          }
+        }
+        return messages.filter(message => {
+          const key = message.securityContext?.legacyReplayKey
+          if (!key) return true
+          const copies = held.get(key) ?? []
+          if (saved.has(message) || copies.some(row => isRewrappedLegacyChatCopy(row, message))) return false
+          copies.push(message)
+          held.set(key, copies)
+          return true
+        })
+      },
+
       mergeMAMMessages: (conversationId, archivePage, page, complete, direction, options = {}) => {
         const merge = (archivePage: Message[]) => {
           const { isFetchLatest = false } = options
-          const run = chatArchiveMerge.begin(conversationId, archivePage, page, complete, direction, options)
+          // RSM cursors belong to the server page, but coverage anchors must name retained rows.
+          const mergeOptions = archivePage.length !== prepared.length && options.extras?.walkOldestId
+            ? { ...options, extras: { ...options.extras, walkOldestId: walkExtentBottomId(archivePage) } }
+            : options
+          const run = chatArchiveMerge.begin(conversationId, archivePage, page, complete, direction, mergeOptions)
           const mamMessages = run.messages
 
           // Captured from inside set() so the post-set MDS marker resolution can read the
@@ -3984,12 +4137,16 @@ export const chatStore = createStore<ChatState>()(
         let prepared = archivePage
         const needsCheck = get().pendingRetractions.get(conversationId)
           ?.some(record => needsChatRetractionLookup(record, archivePage, true))
-        commitChatArrivalInOrder(conversationId, needsCheck || chatMessageArrivals.has(conversationId) ? async () => {
+        const checkReplay = archivePage.some(message => message.securityContext?.legacyReplayKey)
+        let visible = prepared
+        commitChatArrivalInOrder(conversationId, needsCheck || checkReplay || chatMessageArrivals.has(conversationId) ? async () => {
           const checked = await prepareChatRetractionRows(get(), conversationId, archivePage)
           if (checked === null) return null
           prepared = checked ?? archivePage
+          if (checkReplay) await waitForChatReplayWrites(conversationId)
+          visible = checkReplay ? await get().filterLegacyChatReplays(prepared) : prepared
           return []
-        } : undefined, () => merge(prepared))
+        } : undefined, () => merge(visible))
       },
 
       clearConversationGapAnchor: (conversationId, purgedStartId) => {
@@ -4064,34 +4221,53 @@ export const chatStore = createStore<ChatState>()(
         return references
       },
 
-      saveDateLookupPage: async (conversationId, messages, reachesLive, stillOpening) => {
+      saveDateLookupPage: async (conversationId, messages, reachesLive, stillOpening, verifiedAnchor) => {
         const scope = getStorageScopeJid()
         const currentEntity = captureChatCacheRead(conversationId)
         const current = () => currentEntity() && (stillOpening?.() ?? true)
         const stagedPage = messages.map(message => provisionalChatRetractions.get(message))
         if (stagedPage.some(staged => staged?.isCurrent() === false)) return false
         const checked = stagedPage.some(Boolean) ? [...messages] : messages
-        const saved = await saveDateLookupPage(
+        const guarded = checked.some(row => row.securityContext?.legacyReplayKey) || !!verifiedAnchor
+        const prepare = async () => {
+          if (checked === messages) return true
+          const stage = checked.map(row => provisionalChatRetractions.get(row))
+          const sources = checked.map((row, i) => stage[i]?.original ?? row)
+          for (const [i, staged] of stage.entries()) {
+            if (!staged) continue
+            if (!staged.isCurrent() || !current()) return false
+            const committed = await commitProvisionalChatRetraction(staged.original, staged.records, scope, current, sources, false)
+            if (!committed) return false
+            checked[i] = committed.message
+          }
+          return true
+        }
+        const save = () => saveDateLookupPage(
           'chat', conversationId, checked, reachesLive, current,
           (transition) => set(state => {
             const gaps = setGapList(state.conversationGaps, conversationId, transition(getGapList(state.conversationGaps, conversationId)))
             return gaps === state.conversationGaps ? state : { conversationGaps: gaps }
           }),
-          async () => {
-            // The page records its gaps before this transaction can insert a landing row.
-            if (checked !== messages) {
-              const sources = messages.map((message, i) => stagedPage[i]?.original ?? message)
-              for (const [i, staged] of stagedPage.entries()) {
-                if (!staged) continue
-                if (!staged.isCurrent() || !current()) return false
-                const committed = await commitProvisionalChatRetraction(staged.original, staged.records, scope, current, sources, false)
-                if (!committed) return false
-                checked[i] = committed.message
-              }
-            }
-            return messageCache.saveMessages('chat', checked)
-          },
+          async () => await prepare() && messageCache.saveMessages('chat', checked),
+          guarded ? async beforeCommit => {
+            if (!await prepare()) return null
+            return messageCache.saveAdmittedChatMessages(checked, beforeCommit)
+          } : undefined,
+          verifiedAnchor,
+          checked !== messages,
         )
+        const saved = guarded ? await new Promise<boolean>(resolve => {
+          let committed = false
+          commitChatArrivalInOrder(conversationId, async () => {
+            await waitForChatReplayWrites(conversationId)
+            if (!current()) return null
+            const visible = await get().filterLegacyChatReplays(checked)
+            // Durable admission remains authoritative; this rejects resident-only repeats.
+            if (visible !== checked) checked.splice(0, checked.length, ...visible)
+            committed = await save()
+            return []
+          }, () => resolve(committed), undefined, () => resolve(false))
+        }) : await save()
         if (saved && checked !== messages) messages.splice(0, messages.length, ...checked)
         return saved
       },
@@ -4185,6 +4361,7 @@ export const chatStore = createStore<ChatState>()(
         clearMessageIngressVersions('chat')
         clearAllTypingTimeouts()
         conversationArchiveSaves.clear()
+        legacyArrivalWrites.clear()
         chatMessageArrivals.clear()
         chatMetadataWaiters.clear()
         savedChatMetadataRevision = 0

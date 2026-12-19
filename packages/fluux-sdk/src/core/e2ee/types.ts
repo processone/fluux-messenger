@@ -19,6 +19,8 @@ export type BareJID = string
 export interface DeviceIdentifier {
   jid: BareJID
   deviceId: string
+  /** Optional wire version for routing a repair to the correct ratchet. */
+  version?: string
 }
 
 // The element shape plugins emit is the SDK-wide one, not an E2EE dialect: the
@@ -121,6 +123,8 @@ export interface EncryptedPayload {
   protocolId: string
   /** Full XMPP element the plugin wants inserted into the outgoing stanza. */
   stanzaElement: XMLElementData
+  /** Alternate envelopes for other recipients of the same outgoing stanza. */
+  additionalStanzaElements?: XMLElementData[]
   /** Optional user-visible body for clients that cannot decrypt. */
   fallbackBody?: string
 }
@@ -179,6 +183,10 @@ export interface SecurityContext {
    * never infer it from a ciphertext header, a duplicate or a failed decrypt.
    */
   authenticatedDevice?: DeviceIdentifier & { fingerprint: string }
+  /** Local delivery identity, set only after authenticating the legacy ciphertext. */
+  legacyReplayKey?: string
+  /** On a consumed legacy payload, not proof unless it matches a retained authenticated copy. */
+  legacyReplayCandidate?: string
 }
 
 /**
@@ -372,6 +380,8 @@ export interface PeerIdentity {
   notUsedReason?: IdentityNotUsedReason
   /** What is wrong with the identity itself, e.g. a rejected OpenPGP certificate. */
   problem?: { code: string; detail: string }
+  /** Wire version selected for this identity when a plugin supports more than one. */
+  version?: string
   /** Device name, when the protocol publishes one. */
   label?: string
   /** True while the identity appeared without the user having seen it; drives the "new contact" nudge. */
@@ -410,13 +420,19 @@ export type IdentityNotUsedReason =
  */
 export type IdentityTrustDecision = 'verified' | 'tofu' | 'untrusted'
 
+/** A listing can keep saved decisions even when its current device list is unavailable. */
+export interface PeerIdentityListing<T extends PeerIdentity = PeerIdentity> {
+  identities: T[]
+  /** The current device list could not be confirmed. Saved rows do not authorize a send. */
+  listUnavailable?: true
+}
+
 /** One protocol's identities for a peer, as the manager aggregates them. */
-export interface PeerIdentityGroup {
+export interface PeerIdentityGroup extends PeerIdentityListing {
   protocolId: string
   displayName: string
   /** True for the protocol {@link E2EEManager.getConversationSecurity} would use. */
   inUse: boolean
-  identities: PeerIdentity[]
 }
 
 /**
@@ -764,10 +780,12 @@ export interface E2EEPlugin {
   /**
    * Optional: enumerate a peer's trustable identities (OMEMO: one per device)
    * for the per-identity verification UI. Returns `[]` if the peer has none.
-   * The host feature-detects (`if (plugin.listPeerIdentities) …`); a plugin
-   * that omits it keeps the aggregate-only trust surface.
+   * A plugin with neither listing method keeps the aggregate-only trust surface.
    */
   listPeerIdentities?(peer: BareJID): Promise<PeerIdentity[]>
+
+  /** Prefer this over {@link listPeerIdentities} when saved rows can outlive a failed read. */
+  readPeerIdentities?(peer: BareJID): Promise<PeerIdentityListing>
 
   /** Optional: the account's own fingerprint for out-of-band comparison; `null` when there is none yet. */
   getOwnFingerprint?(): string | null | Promise<string | null>
@@ -811,6 +829,9 @@ export interface E2EEPlugin {
    * `securityLevel` order, until one claims the stanza.
    */
   tryClaimInbound(stanzaChild: XMLElementData): EncryptedPayload | null
+
+  /** Select the addressed envelope when this plugin claims multiple children of one stanza. */
+  selectInboundEnvelope?(elements: XMLElementData[]): Promise<XMLElementData>
 
   /**
    * Optional hook: the host noticed (via a PEP headline or an explicit

@@ -252,6 +252,8 @@ export interface MessageSecurityContext {
   fingerprint?: string
   /** The original device identity that authenticated the stored content, if known. */
   authenticatedDevice?: { jid: string; deviceId: string; fingerprint: string }
+  /** Local delivery identity, set only after authenticating the legacy ciphertext. */
+  legacyReplayKey?: string
 }
 
 /**

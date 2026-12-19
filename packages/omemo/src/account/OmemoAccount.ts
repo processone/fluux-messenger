@@ -101,7 +101,7 @@ function assertUsableBundle(bundle: Bundle, protocol?: OmemoProtocol): void {
       ids.add(id)
       stripKey(key)
     }
-    if (!bundle.preKeys.length || !verifyLegacyPreKey(bundle.ik, bundle.spk, bundle.spkSig)) {
+    if (!bundle.preKeys.length || !OmemoAccount.hasValidBundleIdentity(bundle, protocol)) {
       throw new Error('invalid legacy OMEMO bundle or signed-prekey signature')
     }
     return
@@ -298,17 +298,21 @@ export class OmemoAccount {
       const sessionKey = sessionPeer(peer, protocol)
       assertUsableBundle(bundle, protocol)
       const existing = (await this.sessions(peer, rid, protocol)).some((session) =>
-        protocol === 'legacy' || !this.store.listSessions || bytesEqual(session.key, bundle.ik))
+        !this.store.listSessions || bytesEqual(session.key, bundle.ik))
       if (existing && !opts?.replace) return false
       const { meta, ratchet } = this.initBundleSession(bundle, protocol)
-      await this.store.saveSession(sessionKey, rid, packSession(meta, serializeRatchet(ratchet)), protocol === 'legacy' ? undefined : bundle.ik)
+      await this.store.saveSession(sessionKey, rid, packSession(meta, serializeRatchet(ratchet)), bundle.ik)
       await this.bindRemoteIdentity(peer, rid, bundle.ik, protocol)
       return true
     })
   }
 
   /** Persist the new ratchet and exact transport together so a failed handoff retries the same exchange. */
-  repairMissingSession(peer: string, rid: number, bundle: Bundle, deliver: (msg: OmemoMessage) => Promise<boolean>): Promise<void> {
+  repairMissingSession(peer: string, rid: number, bundle: Bundle, deliver: (msg: OmemoMessage) => Promise<boolean>, protocol: OmemoProtocol = 'omemo2'): Promise<void> {
+    if (protocol === 'legacy') {
+      // A repeated legacy repair can use a fresh transport IV; the IV is not in the ratchet MAC.
+      return this.repairLegacySession(peer, rid, bundle, deliver)
+    }
     return this.serialize(async () => {
       assertUsableBundle(bundle)
       const existing = (await this.sessions(peer, rid)).find((session) =>
@@ -330,6 +334,34 @@ export class OmemoAccount {
       delete meta.pendingRepair
       await this.store.saveSession(peer, rid, packSession(meta, ratchet), bundle.ik)
       await this.bindRemoteIdentity(peer, rid, bundle.ik)
+    })
+  }
+  private repairLegacySession(peer: string, rid: number, bundle: Bundle, deliver: (msg: OmemoMessage) => Promise<boolean>): Promise<void> {
+    return this.serialize(async () => {
+      assertUsableBundle(bundle, 'legacy')
+      const slot = sessionPeer(peer, 'legacy')
+      const existing = (await this.sessions(peer, rid, 'legacy')).find(({ key }) => bytesEqual(key, bundle.ik))
+      if (existing && !existing.meta.pendingRepair) return
+      let meta: SessionMeta
+      let ratchet: Uint8Array
+      if (existing) {
+        ({ meta, ratchet } = existing)
+      } else {
+        const initial = this.initBundleSession(bundle, 'legacy')
+        const ad = concatBytes(this.wireIdentity('legacy'), bundle.ik)
+        const step = ratchetEncrypt(initial.ratchet, this.rng(16), ad, 'legacy')
+        const data = encodeLegacyKeyExchange({
+          pkId: initial.meta.pkId!, spkId: initial.meta.spkId!, ik: this.wireIdentity('legacy'),
+          ek: Uint8Array.from(initial.meta.ek!), message: encodeLegacyAuth(step.authMessage),
+        })
+        meta = { ...initial.meta, pendingRepair: [...data] }
+        ratchet = serializeRatchet(step.state)
+        await this.store.saveSession(slot, rid, packSession(meta, ratchet), bundle.ik)
+      }
+      if (!await deliver({ sid: this.id.deviceId, keys: [{ jid: peer, rid, kex: true, data: Uint8Array.from(meta.pendingRepair!) }], iv: this.rng(12) })) return
+      delete meta.pendingRepair
+      await this.store.saveSession(slot, rid, packSession(meta, ratchet), bundle.ik)
+      await this.bindRemoteIdentity(peer, rid, bundle.ik, 'legacy')
     })
   }
 
@@ -417,19 +449,26 @@ export class OmemoAccount {
             continue
           }
           const sessionKey = sessionPeer(jid, protocol)
-          const stored = await this.store.loadSession(sessionKey, rid)
-          if (!stored) throw new Error(`no session for ${jid}/${rid}; call processBundle first`)
-          const { meta, ratchet } = unpackSession(stored)
+          const candidates = await this.sessions(jid, rid, protocol)
+          if (!candidates.length) throw new Error(`no session for ${jid}/${rid}; call processBundle first`)
+          let selected: typeof candidates[number] | undefined
+          for (const candidate of candidates) {
+            if (!opts?.authorize || await opts.authorize(jid, rid, candidate.key)) {
+              selected = candidate
+              break
+            }
+          }
+          if (!selected) continue
+          const { meta, ratchet, key } = selected
           // A legacy peer may have adopted our initiating session instead of keeping its own.
           if (meta.provisional?.drainUntil !== undefined && !withinCrossingWindow(this.now(), meta.provisional.drainUntil - CROSSED_START_WINDOW_MS)) {
             meta.provisional = undefined
           }
           const outbound = legacy && meta.provisional?.drainUntil === undefined ? meta.provisional : undefined
           const sending = outbound?.meta ?? meta
-          // Authorize the identity bound to the exact session that will wrap the payload key.
           const wireIdentities = Uint8Array.from(sending.ad)
           const peerKey = this.peerKeyFromAd(wireIdentities, protocol)
-          if (opts?.authorize && !(await opts.authorize(jid, rid, peerKey))) continue
+          if (!bytesEqual(key, peerKey)) throw new Error('provisional OMEMO identity does not match the authorized session')
           const state = deserializeRatchet(outbound ? Uint8Array.from(outbound.ratchet) : ratchet)
           state.rng = this.rng
           // Legacy authenticates the sender first on each message; OMEMO 2 keeps initiator first.
@@ -453,7 +492,7 @@ export class OmemoAccount {
           keys.push({ jid, rid, kex: sending.kexPending, data })
           const next = serializeRatchet(step.state)
           if (outbound) meta.provisional = { ...outbound, ratchet: [...next] }
-          await this.store.saveSession(sessionKey, rid, packSession(meta, outbound ? ratchet : next))
+          await this.store.saveSession(sessionKey, rid, packSession(meta, outbound ? ratchet : next), key)
         }
       }
       return { sid: this.id.deviceId, keys, ...(payload ? { payload } : {}), ...(iv ? { iv } : {}) }
@@ -515,7 +554,7 @@ export class OmemoAccount {
 
   private async sessions(peer: string, rid: number, protocol?: OmemoProtocol) {
     const sessionKey = sessionPeer(peer, protocol)
-    const scoped = protocol !== 'legacy' && this.store.listSessions
+    const scoped = this.store.listSessions
     const primary = !scoped && await this.store.loadSession(sessionKey, rid)
     const records = scoped ? await scoped.call(this.store, sessionKey, rid) : primary ? [primary] : []
     const seen = new Set<string>()
@@ -531,7 +570,8 @@ export class OmemoAccount {
   }
 
   /** A validated identity is evidence of rotation even when there are too few one-time prekeys to start a session. */
-  static hasValidBundleIdentity(bundle: Bundle): boolean {
+  static hasValidBundleIdentity(bundle: Bundle, protocol?: OmemoProtocol): boolean {
+    if (protocol === 'legacy') return verifyLegacyPreKey(bundle.ik, bundle.spk, bundle.spkSig)
     return bundle.ik.length === 32 && bundle.spk.length === 32 && bundle.spkSig.length === 64 &&
       xeddsaVerify(bundle.ik, bundle.spk, bundle.spkSig)
   }
@@ -588,7 +628,7 @@ export class OmemoAccount {
 
     const sessions = await this.sessions(senderJid, sid, protocol)
     if (kex) {
-      const existing = !legacy && this.store.listSessions ? sessions.find(({ key }) => bytesEqual(key, kex.ik)) : sessions[0]
+      const existing = this.store.listSessions ? sessions.find(({ key }) => bytesEqual(key, kex.ik)) : sessions[0]
       return this.decryptInSession(senderJid, sid, msg, authMessage, existing, kex, protocol, opts, crossedAck)
     }
     if (!sessions.length) throw new OmemoError('session-broken', `no session for ${senderJid}/${sid}`)
@@ -632,7 +672,7 @@ export class OmemoAccount {
     const saveDrain = async (result: ReturnType<typeof authenticateDrain>) => {
       if (!opts?.archive) {
         const meta = { ...existing!.meta, provisional: { ...drain!, ratchet: [...serializeRatchet(result.state)] } }
-        await this.store.saveSession(sessionKey, sid, packSession(meta, existing!.ratchet))
+        await this.store.saveSession(sessionKey, sid, packSession(meta, existing!.ratchet), existing!.key)
       }
       return { content: result.content, senderIdentityKey: result.senderIdentityKey }
     }
@@ -770,7 +810,7 @@ export class OmemoAccount {
         const start = lostPendingCrossing ? this.now() : kept.confirmedAt!
         kept.provisional = { meta, ratchet: [...serializeRatchet(opened.state)], drainUntil: start + CROSSED_START_WINDOW_MS }
       }
-      await this.store.saveSession(sessionKey, sid, packSession(kept, existing.ratchet), legacy ? undefined : existing.key)
+      await this.store.saveSession(sessionKey, sid, packSession(kept, existing.ratchet), existing.key)
     }
     if (persist) {
       if (meta.provisional?.drainUntil !== undefined && !withinCrossingWindow(this.now(), meta.provisional.drainUntil - CROSSED_START_WINDOW_MS)) {
@@ -789,7 +829,7 @@ export class OmemoAccount {
         }
         await this.bindRemoteIdentity(senderJid, sid, newSession.ik, protocol)
       }
-      await this.store.saveSession(sessionKey, sid, packSession(meta, serializeRatchet(opened.state)), legacy ? undefined : senderIdentityKey)
+      await this.store.saveSession(sessionKey, sid, packSession(meta, serializeRatchet(opened.state)), senderIdentityKey)
     }
     return { content: opened.content, senderIdentityKey }
   }

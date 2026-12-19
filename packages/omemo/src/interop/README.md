@@ -53,7 +53,7 @@ protobuf field number, or the ratchet KDF labels.
 
 `@fluux/omemo` is **content-agnostic**: `encrypt` transports the caller's opaque `content` bytes
 verbatim — it does **not** wrap them in any envelope. Producing real XEP-0420 `<envelope>` SCE
-XML is the **SDK adapter's** job (`@fluux/omemo-plugin`, ported but not yet wired into the app),
+XML is the **SDK adapter's** job (`@fluux/omemo-plugin`),
 not this crypto core's. Consequence: a full
 **body-level** round-trip against a *strict XEP-0420* reference is **not** achievable from this
 library alone — this harness only proves the transport recovers our content bytes byte-for-byte.
@@ -75,6 +75,18 @@ encrypts two XEP-0420 envelopes to the plugin's published bundle (a key exchange
 ordinary ratchet message) and the plugin, registered in the SDK's `E2EEManager`, decrypts them
 through the manager's normal receive entry point. PEP itself is still the in-memory mock in both
 directions; a live XMPP server is not part of this harness.
+
+The dual-backend protocol matrix uses the same pinned reference environment:
+
+```bash
+VITEST_INTEROP=1 OMEMO_INTEROP_PYTHON=/path/to/venv/bin/python \
+  npm run test:run --workspace=@fluux/omemo-plugin -- src/interop/dualInterop.test.ts
+```
+
+This test exercises a Python peer with both backends registered and a peer with
+only the legacy backend registered. It checks which XML envelope the plugin
+sends and checks the recovered body in both directions. Its PEP is in-memory;
+it is not a substitute for native desktop proof against ejabberd.
 
 ## Dependency pin
 

@@ -1148,7 +1148,7 @@
             "omemo": {
                 "experimental": "Eksperimentalno",
                 "label": "Uključi OMEMO šifriranje",
-                "description": "Objavite ovaj uređaj i upotrebljavajte OMEMO 2 u razgovorima udvoje.",
+                "description": "Objavite ovaj uređaj i upotrebljavajte OMEMO u razgovorima udvoje.",
                 "availability": {
                     "checking": "Provjerava se dostupnost OMEMO-a…",
                     "flatpak-btrfs": "OMEMO nije dostupan u Flatpaku s podacima na Btrfs-u. Izolirano okruženje skriva podatke o montiranju potrebne za zaštitu izvornog ključa.",

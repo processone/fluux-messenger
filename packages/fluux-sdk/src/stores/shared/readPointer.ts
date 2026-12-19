@@ -97,6 +97,7 @@ export type SerializedPointerOrder =
  * blob path leaves it in, and hydration ignores it either way.
  */
 export interface SerializedReadPointer {
+  positionOnly?: true
   order: SerializedPointerOrder
   identity: PointerIdentity
 }
@@ -409,6 +410,7 @@ export function serializeReadPointer(pointer: ReadPointer): SerializedReadPointe
           }
         : { role: 'floor', timestamp: order.timestamp },
     identity: pointer.identity,
+    ...(pointer.positionOnly && { positionOnly: true }),
   }
 }
 
@@ -519,10 +521,13 @@ function hydrateNested(raw: Record<string, unknown>): ReadPointer | undefined {
       ? hydrateCacheOrderKey(orderFields.tiebreak, messageId, occupantId)
       : undefined
 
+  const hasArchiveId = typeof archiveId === 'string' && archiveId.length > 0
   return {
+    ...(raw.positionOnly === true && tiebreak?.kind === 'chat' && archiveBy && hasArchiveId &&
+      identityFields.state === 'addressable' && { positionOnly: true }),
     order: tiebreak ? { role: 'exact', timestamp, tiebreak } : { role: 'floor', timestamp },
     identity:
-      identityFields.state === 'addressable' && typeof archiveId === 'string' && archiveId.length > 0
+      identityFields.state === 'addressable' && hasArchiveId
         ? { state: 'addressable', messageId, ...occupant, archiveId,
           ...(archiveScope ? { archiveScope } : {}), ...(archiveBy ? { archiveBy } : {}) }
         : { state: 'local', messageId, ...occupant },

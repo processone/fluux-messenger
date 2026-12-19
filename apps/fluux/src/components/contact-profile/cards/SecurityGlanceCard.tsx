@@ -36,6 +36,8 @@ export function getGlance(
       return waitsOnlyForTrustData(state)
         ? { icon: ShieldAlert, label: t('contacts.encryption.trustPendingTitle'), tone: 'warning' }
         : { icon: ShieldAlert, label: t('contacts.encryption.needsDecisionTitle'), tone: 'warning' }
+    case 'listUnavailable':
+      return { icon: ShieldAlert, label: t('contacts.encryption.listErrorTitle'), tone: 'warning' }
     case 'rejected':
       return { icon: ShieldX, label: t(state.distrusted ? 'contacts.encryption.distrustedTitle' : 'contacts.encryption.rejectedTitle'), tone: 'danger' }
     case 'blocked':

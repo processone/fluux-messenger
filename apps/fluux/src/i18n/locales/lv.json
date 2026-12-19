@@ -1149,7 +1149,7 @@
             "omemo": {
                 "experimental": "Eksperimentāli",
                 "label": "Ieslēgt OMEMO šifrēšanu",
-                "description": "Publicējiet šo ierīci un izmantojiet OMEMO 2 divpusējās sarunās.",
+                "description": "Publicējiet šo ierīci un izmantojiet OMEMO divpusējās sarunās.",
                 "availability": {
                     "checking": "Tiek pārbaudīta OMEMO pieejamība…",
                     "flatpak-btrfs": "OMEMO nav pieejams Flatpak, ja lietotnes dati ir Btrfs. Izolētā vide slēpj montēšanas datus, kas Fluux vajadzīgi sākotnējās atslēgas aizsardzībai.",

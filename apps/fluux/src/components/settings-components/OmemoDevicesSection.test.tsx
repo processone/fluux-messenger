@@ -158,9 +158,26 @@ describe('OmemoDevicesSection', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'settings.encryption.omemoDevices.removeDevice|name=Old laptop' }))
     readOwnDeviceLists.mockResolvedValue({ omemo2: lists().omemo2, legacy: { ok: true, devices: [] } })
     fireEvent.click(screen.getByRole('button', { name: 'settings.encryption.omemoDevices.removeAction' }))
-    await waitFor(() => expect(removeOwnDevices).toHaveBeenCalledWith(pep, 'me@example.com', 'legacy', [333]))
+    await waitFor(() => expect(removeOwnDevices).toHaveBeenCalledWith(expect.objectContaining({ query: pep.query }), 'me@example.com', 'legacy', [333], { otherVersion: false }))
     await waitFor(() => expect(screen.queryByText('Old laptop')).toBeNull())
     expect(useToastStore.getState().toasts.some((x) => x.type === 'success')).toBe(true)
+  })
+
+  it('reports the legacy failure when the confirmed device is unlisted only from OMEMO 2 (FLM-1201 part 5)', async () => {
+    readOwnDeviceLists.mockResolvedValue({ ...lists(), legacy: { ok: true, devices: [{ id: 111, label: 'Phone', fingerprint: FP }] } })
+    useEncryptionSettingsStore.setState({ omemoRegistered: true })
+    removeOwnDevices.mockImplementation(async (_pep, _owner, version) => {
+      if (version === 'legacy') throw new Error('Legacy list write forbidden')
+      return { removed: [111], missing: [] }
+    })
+    render(<OmemoDevicesSection />)
+    const modern = within(await screen.findByTestId('omemo-list-omemo2'))
+    fireEvent.click(modern.getByRole('button', { name: 'settings.encryption.omemoDevices.removeDevice|name=Phone' }))
+    fireEvent.click(screen.getByRole('button', { name: 'settings.encryption.omemoDevices.removeAction' }))
+    await waitFor(() => expect(useToastStore.getState().toasts).toEqual([
+      expect.objectContaining({ type: 'error', message: expect.stringContaining('omemoDevices.protocol.legacy: settings.encryption.omemoDevices.unlistFailed') }),
+    ]))
+    expect(plugin.refuseOwnFingerprint).toHaveBeenCalledWith(FP)
   })
 
   it('offers Turn off on this device and Trust on a refused inactive device (FLM-1201 part 3)', async () => {
@@ -192,6 +209,22 @@ describe('OmemoDevicesSection', () => {
     render(<OmemoDevicesSection onTurnOff={() => {}} />)
     const local = (await screen.findByText('settings.encryption.omemoDevices.thisDevice')).closest('li')!
     expect(within(local).getAllByRole('button').map((button) => button.textContent)).toEqual(['settings.encryption.omemoDevices.turnOff'])
+  })
+
+  it('offers only Turn off for this desktop in the legacy list too (OMEMO part 5)', async () => {
+    useEncryptionSettingsStore.setState({ omemoRegistered: true })
+    plugin.getLocalDeviceId.mockResolvedValue(111)
+    readOwnDeviceLists.mockResolvedValue({ ...lists(), legacy: { ok: true, devices: [{ id: 111, fingerprint: FP }] } })
+    const turnOff = vi.fn()
+    render(<OmemoDevicesSection onTurnOff={turnOff} />)
+    const legacy = within(await screen.findByTestId('omemo-list-legacy'))
+    expect(legacy.getByText('settings.encryption.omemoDevices.thisDevice')).toBeInTheDocument()
+    const [action] = legacy.getAllByRole('button')
+    expect(action).toHaveTextContent('settings.encryption.omemoDevices.turnOff')
+    expect(legacy.getAllByRole('button')).toHaveLength(1)
+    fireEvent.click(action)
+    expect(turnOff).toHaveBeenCalledOnce()
+    expect(removeOwnDevices).not.toHaveBeenCalled()
   })
 
   it('offers Trust on a removed legacy device without adding it back (FLM-1229)', async () => {

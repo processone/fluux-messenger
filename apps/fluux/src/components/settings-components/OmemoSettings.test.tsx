@@ -4,7 +4,8 @@ import { buildScopedStorageKey, E2EEManager, InMemoryStorageBackend } from '@flu
 import type { XMPPClient } from '@fluux/sdk/core'
 import { NS_BUNDLES, NS_DEVICES, OmemoPlugin } from '@fluux/omemo-plugin'
 import { createMockPluginContext } from '../../../../../packages/omemo-plugin/src/testing/MockPluginContext'
-import { fetchDeviceList } from '../../../../../packages/omemo-plugin/src/pep'
+import { NS_LEGACY_DEVICELIST } from '../../../../../packages/omemo-plugin/src/namespaces'
+import { fetchDeviceList, legacyBundleNode } from '../../../../../packages/omemo-plugin/src/pep'
 import { useE2EEPluginRegistration } from '@/hooks/useE2EEPluginRegistration'
 import { useToastStore } from '@/stores/toastStore'
 import { useAdvancedModeStore } from '@/stores/advancedModeStore'
@@ -101,7 +102,8 @@ it('withdraws without publishing when canonical identity first resolves during c
   manager = new E2EEManager({ storage: new InMemoryStorageBackend(), xmpp: ctx.xmpp, account: ctx.account })
   const omemo = new OmemoPlugin()
   await manager.register(omemo)
-  await omemo.ensureIdentity()
+  const identity = await omemo.ensureIdentity()
+  const localId = Number(identity.devices?.[0]?.deviceId)
   const publishedBefore = publishes.length
   const optIn = buildScopedStorageKey('fluux-e2ee-omemo-enabled', owner)
   setStorageScopeJid(owner)
@@ -128,9 +130,11 @@ it('withdraws without publishing when canonical identity first resolves during c
     await waitFor(() => expect(useToastStore.getState().toasts).toEqual([
       expect.objectContaining({ type: 'success', message: `${label}.erased` }),
     ]))
-    expect(publishes.slice(publishedBefore).map(({ node }) => node)).toEqual([NS_DEVICES])
+    expect(publishes.slice(publishedBefore).map(({ node }) => node).sort()).toEqual([NS_DEVICES, NS_LEGACY_DEVICELIST].sort())
     expect(await fetchDeviceList(ctx.xmpp, owner)).toEqual([])
+    expect(await fetchDeviceList(ctx.xmpp, owner, 'legacy')).toEqual([])
     expect(await ctx.xmpp.queryPEP(owner, NS_BUNDLES)).toEqual([])
+    expect(await ctx.xmpp.queryPEP(owner, legacyBundleNode(localId))).toEqual([])
     expect(invoke).toHaveBeenLastCalledWith('e2ee_store_erase_account', { account: owner, confirmed: true })
   } finally {
     registration.unmount()

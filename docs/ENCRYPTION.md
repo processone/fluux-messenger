@@ -2,13 +2,13 @@
 
 This guide explains how end-to-end encryption (E2EE) works in Fluux Messenger and walks you through enabling it, sharing your identity with contacts, backing up your key, and moving to a new device.
 
-For OpenPGP, turn it on in **Settings → Encryption → OpenPGP** and keep your backup code somewhere safe. For experimental desktop OMEMO 2, turn on Advanced mode and go to **Settings → Encryption → OMEMO**.
+For OpenPGP, turn it on in **Settings → Encryption → OpenPGP** and keep your backup code somewhere safe. For experimental desktop OMEMO, turn on Advanced mode and go to **Settings → Encryption → OMEMO**.
 
 ## What end-to-end encryption means
 
 When E2EE is on, the messages you send and receive are scrambled on your device before they leave it, and only the people in the conversation can read them. Your XMPP server relays the ciphertext but cannot decrypt it. Neither can anyone who intercepts the traffic between servers, nor an administrator with access to server logs.
 
-Fluux supports experimental **OMEMO 2** for one-to-one chats on desktop. The OpenPGP instructions below describe the separate **OpenPGP for XMPP** method, standardised as [XEP-0373](https://xmpp.org/extensions/xep-0373.html) (often called *"OX"*), the modern redesign of OpenPGP encryption for XMPP. If you have come across [XEP-0027](https://xmpp.org/extensions/xep-0027.html) (the older "Current Jabber OpenPGP Usage"), that is a different, now-deprecated approach with known security weaknesses: no authenticated message envelope, signed-plaintext exposure, and no multi-device story. Fluux uses XEP-0373 rather than XEP-0027 for OpenPGP. XEP-0373 uses a proper content-encryption layer ([XEP-0420](https://xmpp.org/extensions/xep-0420.html)) that authenticates the full message context and hides metadata from the server. It is built on the same OpenPGP cryptography used by email tools like GnuPG, adapted correctly to fit instant messaging.
+Fluux supports experimental **OMEMO 2 and legacy OMEMO** for one-to-one chats on desktop. The OpenPGP instructions below describe the separate **OpenPGP for XMPP** method, standardised as [XEP-0373](https://xmpp.org/extensions/xep-0373.html) (often called *"OX"*), the modern redesign of OpenPGP encryption for XMPP. If you have come across [XEP-0027](https://xmpp.org/extensions/xep-0027.html) (the older "Current Jabber OpenPGP Usage"), that is a different, now-deprecated approach with known security weaknesses: no authenticated message envelope, signed-plaintext exposure, and no multi-device story. Fluux uses XEP-0373 rather than XEP-0027 for OpenPGP. XEP-0373 uses a proper content-encryption layer ([XEP-0420](https://xmpp.org/extensions/xep-0420.html)) that authenticates the full message context and hides metadata from the server. It is built on the same OpenPGP cryptography used by email tools like GnuPG, adapted correctly to fit instant messaging.
 
 ## How OpenPGP works, in plain terms
 
@@ -115,7 +115,7 @@ Treat the backup code like the recovery phrase of a cryptocurrency wallet: write
 
 ## Media and file sharing
 
-When E2EE is on, images, videos, audio clips, and other files you attach to a conversation are protected the same way your messages are. Fluux follows the approach described in [XEP-0454](https://xmpp.org/extensions/xep-0454.html), used with OpenPGP and experimental OMEMO 2 in direct chats:
+In OpenPGP and OMEMO 2 direct chats, attachments are protected along with your messages. A contact device that needs legacy OMEMO cannot receive attachments. Fluux follows the approach described in [XEP-0454](https://xmpp.org/extensions/xep-0454.html), used with OpenPGP and experimental OMEMO 2 in direct chats:
 
 1. **Your device encrypts the file.** Before the file leaves your machine, Fluux encrypts its bytes with a fresh AES-256-GCM key. A new key is generated for every file you send, and keys are never reused.
 2. **Only ciphertext is uploaded.** The upload server (the XMPP HTTP File Upload service) receives only the encrypted bytes. The filename, size, and type sent to the upload service are also stripped: the server sees `application/octet-stream` with a random name.
@@ -200,7 +200,11 @@ Not currently. Encryption is enabled per account. If your contact's client suppo
 If you had published a backup, restore it: open Settings → Encryption → OpenPGP and enter the backup code. If you had not, generate a new key and your old encrypted messages will no longer be readable.
 
 **Will this work with OMEMO?**
-On supported desktops, turn on Advanced mode and go to **Settings → Encryption → OMEMO** to try [OMEMO 2](https://xmpp.org/extensions/xep-0384.html). It is experimental and off by default. It does not enable OMEMO on web or mobile, in rooms, or for legacy OMEMO clients. Flatpak cannot enable it with Btrfs app storage because the sandbox hides the mount records needed to protect the original key.
+On supported desktops, turn on Advanced mode and go to **Settings → Encryption → OMEMO** to try [OMEMO 2](https://xmpp.org/extensions/xep-0384.html). It is experimental and off by default. It does not enable OMEMO on web or mobile or in rooms. A device on both lists receives OMEMO 2; legacy-only devices receive the legacy envelope in the same stanza. Legacy OMEMO carries text only. If a contact device needs legacy OMEMO, Fluux blocks actions that would require sending unsupported encrypted content. An own legacy-only device does not block those actions for a contact who can receive OMEMO 2. It does not send that content in cleartext. Flatpak cannot enable it with Btrfs app storage because the sandbox hides the mount records needed to protect the original key.
+
+If a contact device and one of your other devices share a legacy device ID, Fluux blocks the send. The legacy format cannot distinguish the two recipients.
+
+Reading legacy OMEMO history does not advance the live encryption session. If the same authenticated ciphertext arrives under a different message ID, Fluux keeps the original chat row while it is still in memory or the local cache.
 
 When both methods are available, Fluux prefers OMEMO unless you verified the contact with OpenPGP and no verified OMEMO device can currently receive the message. The chat notes the change of method. Saved Messages sealing still uses OpenPGP only.
 
@@ -220,8 +224,8 @@ When both methods are available, Fluux prefers OMEMO unless you verified the con
 
 ## OMEMO device trust
 
-Enabling OMEMO publishes this desktop's ID and key bundle. **Turn off OMEMO**
-withdraws only this desktop's ID and bundle, keeping its local keys and trust.
+Enabling OMEMO publishes this desktop's ID and a bundle for each version, using the same identity. **Turn off OMEMO**
+withdraws only this desktop's ID and bundles from both versions, keeping its local keys and trust.
 **Remove** on another own device edits the account's list and refuses the
 fingerprint Fluux showed, if available. **Trust** lifts that refusal without
 adding the device back to the list. Removing a lost device cannot wipe it or
@@ -229,7 +233,7 @@ recall messages it already received; revoke its account access. If OMEMO is
 unavailable or off, Remove edits only the list.
 
 The OMEMO plugin keeps trust separately for each account owner and key fingerprint, including
-for your own other devices. Before you verify a contact, it can accept a new
+for your own other devices. A decision applies on both lists. A device becomes Inactive only when it is absent from both lists. Before you verify a contact, it can accept a new
 key by blind trust when it is first used, not when it appears in the device list.
 After verification, new keys wait for your decision. A
 known device that changes keys waits too, even if you have never verified it.
@@ -243,7 +247,8 @@ no longer includes that device. The plugin keeps the departure time and shows
 its fingerprint and decision; it does not send anything to the device. A list
 error or a missing key bundle does not mark a device inactive. If a contact
 with stored trust has no eligible device, the plugin blocks an automatic
-plaintext fallback, including when it cannot read the device list.
+plaintext fallback, including when it cannot read the device list. If the list
+cannot be read, Security keeps the saved decisions visible and offers a retry.
 
 The plugin does not age out trust decisions, held keys or sessions. It drops
 only the listing for the oldest undecided inactive devices beyond five per

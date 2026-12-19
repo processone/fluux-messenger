@@ -146,7 +146,7 @@ import {
 import { NS_MAM, NS_PING } from './namespaces'
 import { createDefaultStoreBindings } from './defaultStoreBindings'
 import { createPresenceReader, type PresenceReader } from './presenceReader'
-import { initSearchIndex, backfillFromMessageCache, migrateSearchPostings, migrateSearchFilters, updateMessage as updateSearchIndex } from '../utils/searchIndex'
+import { initSearchIndex, backfillFromMessageCache, migrateSearchPostings, migrateSearchFilters, removeMessage as removeSearchMessage, updateMessage as updateSearchIndex } from '../utils/searchIndex'
 import { getMessagesWithEncryptedPayload, updateMessage, deleteMessage, deleteMessageForRecovery } from '../utils/messageCache'
 import { queryPepNodeSymbol, publishPepNodeSymbol } from './rawXmppAccess'
 
@@ -755,6 +755,7 @@ export class XMPPClient {
     // the current manager, stores, and identity — never a captured snapshot.
     this.deferredDecrypt = new DeferredDecryptEngine({
       updateSearchIndex,
+      removeSearchMessage,
       getManager: () => this.e2ee,
       getStores: () => this.stores,
       getOwnBareJid: () => (this.currentJid ? getBareJid(this.currentJid) : ''),

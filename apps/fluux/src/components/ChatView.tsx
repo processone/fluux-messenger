@@ -1010,17 +1010,20 @@ export const MessageInput = memo(function MessageInput({
       }
     : null
 
+  const sendBlock = encryptionSendBlock(encryptionState)
+
   // Show a banner notice when the reply will be sent in cleartext but the
   // quoted message arrived encrypted — the SDK strips the quote in that case.
   // Excluded kinds are those where the reply will NOT go out as cleartext:
   // `encrypted` encrypts; `keyLocked` blocks until unlock then encrypts;
-  // `blocked` throws on encrypt (never sent); `checking` is an in-flight probe.
+  // `blocked` never sends; `checking` or a send block cannot promise delivery.
   const replyQuoteHidden =
     !!replyingTo &&
     encryptionState.kind !== 'encrypted' &&
     encryptionState.kind !== 'keyLocked' &&
     encryptionState.kind !== 'blocked' &&
     encryptionState.kind !== 'checking' &&
+    !sendBlock &&
     isEncryptedSource(replyingTo)
 
   // Convert Message to EditInfo for the composer
@@ -1059,15 +1062,15 @@ export const MessageInput = memo(function MessageInput({
 
     // Nothing can be sent while every key of the contact waits for the user's
     // decision or for trust data of an earlier version or of the account's
-    // other devices, or was refused:
+    // other devices, was refused, or could not be read:
     // the SDK refuses to encrypt and never falls back to plaintext. Stop here
     // so a staged file is not uploaded unencrypted.
-    const sendBlock = encryptionSendBlock(encryptionState)
     if (sendBlock) {
       const omemoGroup = 'groups' in encryptionState && encryptionState.groups?.some(
         (group) => group.inUse && group.protocolId === OMEMO_ID,
       )
-      const toast = omemoGroup ? 'chat.encryption.omemoNoTrustedDevices' : {
+      const toast = sendBlock !== 'list-unavailable' && omemoGroup ? 'chat.encryption.omemoNoTrustedDevices' : {
+        'list-unavailable': 'contacts.encryption.listErrorDescription',
         'distrusted': 'chat.encryption.sendBlockedKeysDistrusted',
         'trust-pending': 'chat.encryption.sendBlockedTrustPending',
         'awaiting-decision': 'chat.encryption.sendBlockedKeyChanged',
