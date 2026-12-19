@@ -16,6 +16,7 @@ import { render, screen, fireEvent, waitFor, act, within } from '@testing-librar
 import { RoomView } from './RoomView'
 import { DRAFT_SAVE_DELAY_MS } from '@/constants/ui'
 import { useConversationDraft } from '@/hooks/useConversationDraft'
+import { useMessageHoverState } from '@/hooks/useMessageHoverState'
 import { occupantsCoverRoom } from '@/hooks'
 import type { RoomMessage, Room, RoomOccupant, Contact, FileAttachment } from '@fluux/sdk'
 
@@ -191,6 +192,8 @@ vi.mock('@fluux/sdk', async (importOriginal) => ({
   findSavedEntry: (await importOriginal<typeof import('@fluux/sdk')>()).findSavedEntry,
   savedStore: (await importOriginal<typeof import('@fluux/sdk')>()).savedStore,
   findRoomMessageLink: (await importOriginal<typeof import('@fluux/sdk')>()).findRoomMessageLink,
+  findMentionRanges: (await importOriginal<typeof import('@fluux/sdk')>()).findMentionRanges,
+  findIrcPrefixRange: (await importOriginal<typeof import('@fluux/sdk')>()).findIrcPrefixRange,
   resolveNotifyLevel: (await importOriginal<typeof import('@fluux/sdk')>()).resolveNotifyLevel,
   savedNotifyLevel: (await importOriginal<typeof import('@fluux/sdk')>()).savedNotifyLevel,
   forwardedCopyQuoteRange: (await importOriginal<typeof import('@fluux/sdk')>()).forwardedCopyQuoteRange,
@@ -449,10 +452,7 @@ vi.mock('@/hooks', () => ({
   })),
   useMode: () => ({ resolvedMode: 'dark', isDark: true }),
   useTimeFormat: () => ({ formatTime: () => '14:30', timeFormat: '24h', effectiveTimeFormat: '24h' }),
-  // useMessageSelection must return STABLE references. If vi.fn() is created
-  // inside the hook function, it's a new ref each render, and the useEffect in
-  // RoomView that depends on clearSelection re-fires every render — which calls
-  // setDismissedPollIds(new Set()), triggering yet another render → infinite loop.
+  // The thread's reset effect depends on clearSelection's identity.
   useMessageSelection: (() => {
     const stable = {
       selectedMessageId: null,
@@ -470,15 +470,7 @@ vi.mock('@/hooks', () => ({
     }
     return () => stable
   })(),
-  // Same stable-reference requirement as useMessageSelection above.
-  useMessageHoverState: (() => {
-    const stable = {
-      hoveredMessageId: null,
-      handleMessageHover: vi.fn(),
-      handleMessageLeave: vi.fn(),
-    }
-    return () => stable
-  })(),
+  useMessageHoverState: (...args: Parameters<typeof useMessageHoverState>) => useMessageHoverState(...args),
   useTauriFileDrop: () => ({
     isDragging: false,
     isTauri: false,
@@ -536,11 +528,6 @@ vi.mock('@/utils/dateFormat', () => ({
   formatDateHeader: () => 'Today',
   formatTime: () => '10:00',
   getEffectiveTimeFormat: () => '24h',
-}))
-
-vi.mock('@/utils/messageStyles', () => ({
-  renderStyledMessage: (body: string) => body,
-  renderTextWithLinks: (body: string) => body,
 }))
 
 vi.mock('@/utils/messageUtils', () => ({
@@ -1134,7 +1121,6 @@ describe('RoomView', () => {
 
   describe('With active room', () => {
     beforeEach(() => {
-      // Use non-joined room to avoid memory issues with RoomMessageInput mocking
       mockActiveRoom = createRoom({
         joined: false,
         occupantsList: [createOccupant()],
@@ -1147,12 +1133,10 @@ describe('RoomView', () => {
       expect(screen.getByText('Test Room')).toBeInTheDocument()
     })
 
-    // Skip message composer test - RoomMessageInput has complex mocking requirements
-    // that cause memory issues. This can be addressed when extracting shared components.
-    it.skip('should render message composer', () => {
+    it('renders the composer in a joined room', () => {
       mockActiveRoom = createRoom({ occupantsList: [createOccupant()] })
       render(<RoomView />)
-      expect(screen.getByTestId('message-composer')).toBeInTheDocument()
+      expect(screen.getByRole('textbox')).toBeVisible()
     })
 
     it('should show back button when onBack is provided', () => {
@@ -1200,118 +1184,98 @@ describe('RoomView', () => {
     }
   })
 
-  // Message rendering tests are skipped for now due to memory issues with RoomMessageBubble mocking.
-  // These will be addressed when extracting shared components.
-  describe.skip('Message rendering', () => {
+  describe('Message rendering', () => {
     beforeEach(() => {
-      mockActiveRoom = createRoom({
-        occupantsList: [createOccupant()],
-      })
+      mockActiveRoom = createRoom({ occupantsList: [createOccupant()] })
     })
 
-    it('should render messages with nicknames', () => {
+    it('renders each message with its sender nickname', () => {
       mockActiveMessages = [
-        createRoomMessage({ id: 'msg-1', nick: 'Alice', body: 'Hello everyone!' }),
-        createRoomMessage({ id: 'msg-2', nick: 'Bob', body: 'Hi Alice!', from: 'room@conference.example.com/bob' }),
+        createRoomMessage({ id: 'msg-1', body: 'Hello everyone!' }),
+        createRoomMessage({ id: 'msg-2', nick: 'Bob', body: 'Hi Alice!', from: 'room@conference.example.com/Bob' }),
       ]
 
       render(<RoomView />)
 
-      expect(screen.getByText('Hello everyone!')).toBeInTheDocument()
-      expect(screen.getByText('Hi Alice!')).toBeInTheDocument()
+      const aliceRow = screen.getByText('Hello everyone!').closest<HTMLElement>('[data-message-body]')!
+      const bobRow = screen.getByText('Hi Alice!').closest<HTMLElement>('[data-message-body]')!
+      expect(within(aliceRow).getByText('Alice')).toBeVisible()
+      expect(within(bobRow).getByText('Bob')).toBeVisible()
     })
 
-    it('should render /me action messages', () => {
+    it('renders /me as an action with the sender in the body', () => {
+      mockActiveMessages = [createRoomMessage({ id: 'msg-1', body: '/me waves hello' })]
+
+      render(<RoomView />)
+
+      expect(screen.getByText('waves hello')).toHaveTextContent('Alice waves hello')
+      expect(screen.queryByText('/me waves hello')).not.toBeInTheDocument()
+    })
+
+    it('labels only the corrected message', () => {
       mockActiveMessages = [
-        createRoomMessage({ id: 'msg-1', nick: 'Alice', body: '/me waves hello' }),
+        createRoomMessage({ id: 'msg-1', body: 'The meeting moved to Friday.', isEdited: true }),
+        createRoomMessage({ id: 'msg-2', body: 'I can make it.' }),
       ]
 
       render(<RoomView />)
 
-      expect(screen.getByText(/waves hello/)).toBeInTheDocument()
+      expect(screen.getByText('The meeting moved to Friday.').closest('[data-msg-text]')).toHaveTextContent('chat.edited')
+      expect(screen.getByText('I can make it.').closest('[data-msg-text]')).not.toHaveTextContent('chat.edited')
     })
 
-    it('should show edit indicator for edited messages', () => {
-      mockActiveMessages = [
-        createRoomMessage({ id: 'msg-1', body: 'Edited message', isEdited: true }),
-      ]
+    it('replaces a retracted message with the deletion placeholder', () => {
+      mockActiveMessages = [createRoomMessage({
+        id: 'msg-1',
+        body: 'Original message',
+        isRetracted: true,
+        retractedAt: new Date('2024-01-15T10:01:00Z'),
+      })]
 
       render(<RoomView />)
 
-      expect(screen.getByText(/chat.edited/)).toBeInTheDocument()
-    })
-
-    it('should show retracted message placeholder', () => {
-      mockActiveMessages = [
-        createRoomMessage({
-          id: 'msg-1',
-          body: 'Original message',
-          isRetracted: true,
-          retractedAt: new Date(),
-        }),
-      ]
-
-      render(<RoomView />)
-
-      expect(screen.getByText(/chat.messageDeleted/)).toBeInTheDocument()
+      expect(screen.getByText('chat.messageDeleted').closest('[data-message-body]')).toHaveAttribute('data-message-id', 'msg-1')
+      expect(screen.queryByText('Original message')).not.toBeInTheDocument()
     })
   })
 
-  // Typing indicator, mentions, reactions, reply/edit flow tests are skipped for now
-  // due to memory issues with joined room + message rendering mocking.
-  // These will be addressed when extracting shared components.
-  describe.skip('Typing indicator', () => {
+  describe('Typing indicator', () => {
     beforeEach(() => {
-      mockActiveRoom = createRoom({
-        occupantsList: [createOccupant()],
-      })
-    })
-
-    it('should show typing indicator when someone is typing', () => {
+      mockActiveRoom = createRoom({ occupantsList: [createOccupant()] })
+      mockActiveMessages = [createRoomMessage({ id: 'msg-1', body: 'Hello!' })]
       mockTypingUsers = ['Alice']
-      mockActiveMessages = [
-        createRoomMessage({ id: 'msg-1', body: 'Hello!' }),
-      ]
-
-      render(<RoomView />)
-
-      // RoomView shows "Alice is typing..."
-      expect(screen.getByText(/is typing/)).toBeInTheDocument()
     })
 
-    it('should not show typing indicator when no one is typing', () => {
-      mockTypingUsers = []
-      mockActiveMessages = [
-        createRoomMessage({ id: 'msg-1', body: 'Hello!' }),
-      ]
-
+    it('shows the nickname of the person typing', () => {
       render(<RoomView />)
 
-      expect(screen.queryByText(/is typing/)).not.toBeInTheDocument()
+      expect(screen.getByText('Alice is typing...')).toBeVisible()
+    })
+
+    it('removes the typing pill when the last person stops typing', () => {
+      const { container, rerender } = render(<RoomView />)
+      expect(container.querySelector('[data-typing-pill]')).toBeInTheDocument()
+
+      mockTypingUsers = []
+      rerender(<RoomView />)
+
+      expect(container.querySelector('[data-typing-pill]')).not.toBeInTheDocument()
     })
   })
 
-  describe.skip('Mentions', () => {
-    beforeEach(() => {
-      mockActiveRoom = createRoom({
-        occupantsList: [createOccupant()],
-      })
-    })
+  it('highlights a mention within the rendered message', () => {
+    mockActiveRoom = createRoom({ occupantsList: [createOccupant()] })
+    mockActiveMessages = [createRoomMessage({
+      id: 'msg-1',
+      body: 'Hey @Me, can you check this?',
+      mentions: [{ type: 'mention', begin: 4, end: 7, uri: 'xmpp:room@conference.example.com/Me' }],
+    })]
 
-    it('should highlight mention in message', () => {
-      mockActiveMessages = [
-        createRoomMessage({
-          id: 'msg-1',
-          body: 'Hey @Me check this out',
-          isMention: true,
-        }),
-      ]
+    render(<RoomView />)
 
-      render(<RoomView />)
-
-      // Message with mention should be in the DOM
-      expect(screen.getByText(/Hey @Me check this out/)).toBeInTheDocument()
-    })
+    const mention = screen.getByText('@Me')
+    expect(mention).toHaveAttribute('data-mention', 'Me')
+    expect(mention.closest('[data-msg-text]')).toHaveTextContent('Hey @Me, can you check this?')
   })
 
   it('shows room reactor nicknames including our own nick in the sheet', () => {
@@ -1356,57 +1320,40 @@ describe('RoomView', () => {
     } finally { vi.useRealTimers() }
   })
 
-  describe.skip('Reactions', () => {
-    beforeEach(() => {
-      mockActiveRoom = createRoom({
-        occupantsList: [createOccupant()],
-      })
-    })
+  it('displays the reactions and counts on the message they belong to', () => {
+    mockActiveRoom = createRoom({ supportsReactions: true, occupantsList: [createOccupant()] })
+    mockActiveMessages = [createRoomMessage({
+      id: 'msg-1',
+      body: 'Great news!',
+      reactions: { '👍': ['Alice', 'Me'], '❤️': ['Bob'] },
+    })]
 
-    it('should display reactions on messages', () => {
-      mockActiveMessages = [
-        createRoomMessage({
-          id: 'msg-1',
-          body: 'Great news!',
-          reactions: { '👍': ['Alice'], '❤️': ['Bob'] },
-        }),
-      ]
+    render(<RoomView />)
 
-      render(<RoomView />)
-
-      // Reactions may appear multiple times (toolbar + message)
-      expect(screen.getAllByText('👍').length).toBeGreaterThan(0)
-      expect(screen.getAllByText('❤️').length).toBeGreaterThan(0)
-    })
+    const row = within(screen.getByText('Great news!').closest<HTMLElement>('[data-message-body]')!)
+    expect(row.getByRole('button', { name: /^👍\s*2$/ })).toBeVisible()
+    expect(row.getByRole('button', { name: /^❤️\s*1$/ })).toBeVisible()
   })
 
-  describe.skip('Edit flow', () => {
-    beforeEach(() => {
-      mockActiveRoom = createRoom({
-        occupantsList: [createOccupant()],
-      })
-    })
+  it('offers edit on the hovered own message but not on an incoming message', async () => {
+    mockActiveRoom = createRoom({ occupantsList: [createOccupant()] })
+    mockActiveMessages = [
+      createRoomMessage({ id: 'msg-1', body: 'From Alice' }),
+      createRoomMessage({ id: 'msg-2', body: 'My message', isOutgoing: true, nick: 'Me', from: 'room@conference.example.com/Me' }),
+    ]
 
-    it('should show edit button only on own messages', async () => {
-      mockActiveMessages = [
-        createRoomMessage({ id: 'msg-1', body: 'From other', isOutgoing: false }),
-        createRoomMessage({ id: 'msg-2', body: 'My message', isOutgoing: true, nick: 'Me' }),
-      ]
+    render(<RoomView />)
 
-      render(<RoomView />)
+    const incoming = screen.getByText('From Alice').closest<HTMLElement>('[data-message-body]')!
+    const outgoing = screen.getByText('My message').closest<HTMLElement>('[data-message-body]')!
+    fireEvent.mouseEnter(incoming)
+    await waitFor(() => expect(incoming.querySelector('[data-message-toolbar]')).toHaveClass('opacity-100'))
+    expect(within(incoming).queryByRole('button', { name: 'chat.editMessage' })).not.toBeInTheDocument()
 
-      // Hover on own message
-      const ownMessage = screen.getByText('My message')
-      const ownMessageContainer = ownMessage.closest('[data-message-id]')
-
-      if (ownMessageContainer) {
-        fireEvent.mouseEnter(ownMessageContainer)
-
-        await waitFor(() => {
-          expect(screen.getByTestId('icon-edit')).toBeInTheDocument()
-        })
-      }
-    })
+    fireEvent.mouseLeave(incoming)
+    fireEvent.mouseEnter(outgoing)
+    await waitFor(() => expect(outgoing.querySelector('[data-message-toolbar]')).toHaveClass('opacity-100'))
+    expect(within(outgoing).getByRole('button', { name: 'chat.editMessage' })).toBeEnabled()
   })
 
   describe('Snapshots', () => {
@@ -1428,45 +1375,41 @@ describe('RoomView', () => {
       expect(screen.queryByTestId('update-text')).toBeNull()
       expect(screen.queryByTestId('update-icon')).toBeNull()
     })
+  })
 
-    // Snapshot tests with messages/typing are skipped due to memory issues
-    // with RoomMessageBubble mocking. Will be addressed when extracting shared components.
-    it.skip('should match snapshot with messages', () => {
-      mockActiveRoom = createRoom({
-        occupantsList: [createOccupant()],
-      })
-      mockActiveMessages = [
-        createRoomMessage({
-          id: 'msg-1',
-          nick: 'Alice',
-          body: 'Hello everyone!',
-          timestamp: new Date('2024-01-15T10:00:00Z'),
-        }),
-        createRoomMessage({
-          id: 'msg-2',
-          nick: 'Me',
-          body: 'Hi! How is everyone?',
-          isOutgoing: true,
-          timestamp: new Date('2024-01-15T10:01:00Z'),
-        }),
-      ]
+  it('renders the incoming and outgoing history in timeline order', () => {
+    mockActiveRoom = createRoom({ occupantsList: [createOccupant()] })
+    mockActiveMessages = [
+      createRoomMessage({ id: 'msg-1', body: 'The room is ready.' }),
+      createRoomMessage({
+        id: 'msg-2',
+        nick: 'Me',
+        from: 'room@conference.example.com/Me',
+        body: 'Thanks for setting it up!',
+        isOutgoing: true,
+        timestamp: new Date('2024-01-15T10:01:00Z'),
+      }),
+    ]
 
-      const { container } = render(<RoomView />)
-      expect(container).toMatchSnapshot()
-    })
+    const { container } = render(<RoomView />)
+    const bodies = Array.from(container.querySelectorAll('[data-message-list] [data-msg-text]'), body => body.textContent)
+    expect(bodies).toEqual(['The room is ready.', 'Thanks for setting it up!'])
+  })
 
-    it.skip('should match snapshot with typing indicator', () => {
-      mockActiveRoom = createRoom({
-        occupantsList: [createOccupant()],
-      })
-      mockTypingUsers = ['Alice']
-      mockActiveMessages = [
-        createRoomMessage({ id: 'msg-1', body: 'Hello!' }),
-      ]
+  it('places the typing pill outside room history, before the composer', () => {
+    mockActiveRoom = createRoom({ occupantsList: [createOccupant()] })
+    mockTypingUsers = ['Alice']
+    mockActiveMessages = [createRoomMessage({ id: 'msg-1', body: 'Hello!' })]
 
-      const { container } = render(<RoomView />)
-      expect(container).toMatchSnapshot()
-    })
+    const { container } = render(<RoomView />)
+
+    const pill = container.querySelector('[data-typing-pill]')!
+    const message = screen.getByText('Hello!')
+    const composer = screen.getByRole('textbox')
+    expect(pill).toBeInTheDocument()
+    expect(pill.closest('[data-message-list]')).toBeNull()
+    expect(message.compareDocumentPosition(pill)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(pill.compareDocumentPosition(composer)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
   })
 
   describe('Upload-on-send privacy protection', () => {
