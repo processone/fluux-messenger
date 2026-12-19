@@ -937,6 +937,7 @@
             "accessibility": "Textgröße, Lesebreite, Bewegung und Transparenz.",
             "language": "Sprache der Oberfläche und regionale Formate.",
             "notifications": "Legen Sie fest, wie und wann Fluux Sie benachrichtigt.",
+            "about": "Version, Build-Informationen und Hilfe-Links.",
             "encryption": "Ende-zu-Ende-Verschlüsselungsschlüssel für Ihre Unterhaltungen.",
             "privacy": "Nachrichtenarchivierung auf dem Server und automatische Mediendownloads.",
             "blocked": "Personen, die Ihnen nicht schreiben und Ihren Status nicht sehen können.",
@@ -1456,7 +1457,7 @@
         },
         "advanced": {
             "toolLocations": "Wo sind diese Werkzeuge?",
-            "consoleLocation": "Öffne nach dem Aktivieren dieses Modus die Konsole über die Befehlspalette.",
+            "consoleSettingsLocation": "Aktiviere den erweiterten Modus und wähle hier „Konsole anzeigen“ oder nutze die Befehlspalette.",
             "serverLocation": "Das Feld für einen eigenen Server erscheint auf dem Anmeldebildschirm.",
             "minimumLocation": "Die Mindestverbindungsstufe erscheint auf dem Anmeldebildschirm und nach der Anmeldung unter Verbindung in Profil › Konto.",
             "title": "Erweitert",

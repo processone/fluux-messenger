@@ -938,6 +938,7 @@
             "accessibility": "Mida del text, amplada de lectura, moviment i transparència.",
             "language": "Idioma de la interfície i formats regionals.",
             "notifications": "Tria com i quan t'avisa Fluux.",
+            "about": "Versió, informació de compilació i enllaços d’ajuda.",
             "encryption": "Claus de xifratge d'extrem a extrem per a les teves converses.",
             "privacy": "Arxiu de missatges al servidor i baixada automàtica de multimèdia.",
             "blocked": "Persones que no et poden escriure ni veure el teu estat.",
@@ -1457,7 +1458,7 @@
         },
         "advanced": {
             "toolLocations": "On trobar aquestes eines",
-            "consoleLocation": "Un cop activat aquest mode, obre la consola des de la paleta d’ordres.",
+            "consoleSettingsLocation": "Activa el mode avançat i tria Mostra la consola aquí o utilitza la paleta d’ordres.",
             "serverLocation": "El camp del servidor personalitzat apareix a la pantalla d’inici de sessió.",
             "minimumLocation": "El nivell mínim de connexió apareix a la pantalla d’inici de sessió i, un cop iniciada, a Connexió dins de Perfil › Compte.",
             "title": "Avançat",

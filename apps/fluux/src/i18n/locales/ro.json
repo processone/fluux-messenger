@@ -938,6 +938,7 @@
             "accessibility": "Dimensiunea textului, lățimea de citire, animații și transparență.",
             "language": "Limba interfeței și formatele regionale.",
             "notifications": "Alegeți cum și când vă anunță Fluux.",
+            "about": "Versiune, informații despre compilare și linkuri de ajutor.",
             "encryption": "Chei de criptare end-to-end pentru conversațiile dumneavoastră.",
             "privacy": "Arhivarea mesajelor pe server și descărcarea automată a fișierelor media.",
             "blocked": "Persoane care nu vă pot scrie și nu vă pot vedea starea.",
@@ -1457,7 +1458,7 @@
         },
         "advanced": {
             "toolLocations": "Unde găsești aceste instrumente",
-            "consoleLocation": "După activarea acestui mod, deschide consola din paleta de comenzi.",
+            "consoleSettingsLocation": "Activează modul avansat, apoi alege Afișează consola aici sau folosește paleta de comenzi.",
             "serverLocation": "Câmpul pentru serverul personalizat apare pe ecranul de autentificare.",
             "minimumLocation": "Nivelul minim de conexiune apare pe ecranul de autentificare și, după autentificare, sub Conexiune în Profil › Cont.",
             "title": "Avansat",

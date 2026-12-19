@@ -934,6 +934,7 @@
             "accessibility": "Textastærð, lesbreidd, hreyfing og gegnsæi.",
             "language": "Tungumál viðmóts og svæðisbundin snið.",
             "notifications": "Veldu hvernig og hvenær Fluux lætur þig vita.",
+            "about": "Útgáfa, smíðaupplýsingar og hjálpartenglar.",
             "encryption": "Lyklar fyrir enda-á-milli dulritun samtala þinna.",
             "privacy": "Geymsla skilaboða á þjóni og sjálfvirk niðurhal margmiðlunarefnis.",
             "blocked": "Fólk sem getur ekki sent þér skilaboð eða séð stöðu þína.",
@@ -1453,7 +1454,7 @@
         },
         "advanced": {
             "toolLocations": "Hvar eru þessi verkfæri?",
-            "consoleLocation": "Opnaðu stjórnborðið úr skipanavalmyndinni þegar þessi hamur hefur verið virkjaður.",
+            "consoleSettingsLocation": "Kveiktu á ítarlegri stillingu og veldu að sýna stjórnborðið hér eða notaðu skipanavalmyndina.",
             "serverLocation": "Reiturinn fyrir sérsniðinn þjón birtist á innskráningarskjánum.",
             "minimumLocation": "Lágmarkstengingarstigið birtist á innskráningarskjánum og, eftir innskráningu, undir Tenging í Prófíll › Reikningur.",
             "title": "Ítarlegt",

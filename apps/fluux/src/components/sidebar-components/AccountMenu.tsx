@@ -26,11 +26,10 @@ import {
 import { Avatar } from '../Avatar'
 import { SidebarTooltip as Tooltip } from './SidebarTooltip'
 import { ModalOverlay } from '../ModalOverlay'
-import { AboutModal } from '../AboutModal'
 import { TextInput } from '../ui/TextInput'
 import { BottomSheet } from '../ui/BottomSheet'
 import { DEGRADED_STATUS_GRACE_MS, useConnectionStep } from '../ConnectionStep'
-import { PRESENCE_COLORS } from '@/constants/ui'
+import { PRESENCE_COLORS, REPORT_ISSUE_URL } from '@/constants/ui'
 import { markReconnectCancelled } from '@/utils/reconnectIntent'
 
 const ChangelogModal = lazy(() => import('../ChangelogModal').then((m) => ({ default: m.ChangelogModal })))
@@ -65,6 +64,7 @@ const ITEM_SELECTOR = '[data-account-item]:not(:disabled)'
 interface AccountMenuProps {
   onLogout: (shouldCleanLocalData: boolean) => void | Promise<void>
   onOpenProfile: () => void
+  onOpenAbout: () => void
   /** Tab-cycling zone ref (the account row is the fourth keyboard area). */
   zoneRef?: React.MutableRefObject<HTMLElement | null>
 }
@@ -154,7 +154,7 @@ function AccountStatusLine({ text, tone }: { text: string; tone: StatusTone }) {
   )
 }
 
-export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuProps) {
+export function AccountMenu({ onLogout, onOpenProfile, onOpenAbout, zoneRef }: AccountMenuProps) {
   const { t } = useTranslation()
   const isOpen = useModalStore((s) => s.presenceMenu)
   const modalOpen = useModalStore((s) => s.open)
@@ -172,10 +172,9 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
   const step = useConnectionStep()
 
   const [statusInput, setStatusInput] = useState(statusMessage || '')
-  const [showAbout, setShowAbout] = useState(false)
   const [showChangelog, setShowChangelog] = useState(false)
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false)
-  // Help and app info live behind one row: a flyout beside the menu on desktop, a second
+  // Help is a flyout beside the menu on desktop, a second
   // page of the sheet on a phone.
   const [helpOpen, setHelpOpen] = useState(false)
   const [helpPos, setHelpPos] = useState<{ left: number; top: number } | null>(null)
@@ -422,7 +421,7 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
         </button>
       )}
       <a
-        href="https://github.com/processone/fluux-messenger/issues"
+        href={REPORT_ISSUE_URL}
         target="_blank"
         rel="noopener noreferrer"
         role="menuitem"
@@ -440,10 +439,6 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
           <span className="truncate">{consoleOpen ? t('menu.hideConsole') : t('menu.showConsole')}</span>
         </button>
       )}
-      <button type="button" role="menuitem" data-account-item onClick={run(() => setShowAbout(true))} className={itemClass}>
-        <Info className="size-4 flex-shrink-0" aria-hidden="true" />
-        <span className="truncate">{t('menu.about')}</span>
-      </button>
     </>
   )
 
@@ -493,6 +488,10 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
   const menuBody = (
     <>
       {helpRow}
+      <button type="button" role="menuitem" data-account-item onClick={run(onOpenAbout)} className={itemClass}>
+        <Info className="size-4 flex-shrink-0" aria-hidden="true" />
+        <span className="truncate">{t('menu.about')}</span>
+      </button>
 
       <div className="my-1 border-t border-fluux-hover" role="separator" />
 
@@ -672,7 +671,6 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
         </div>
       </BottomSheet>
 
-      {showAbout && <AboutModal onClose={() => setShowAbout(false)} />}
       {showChangelog && (
         <Suspense fallback={null}>
           <ChangelogModal onClose={() => setShowChangelog(false)} />

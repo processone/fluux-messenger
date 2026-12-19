@@ -6,8 +6,10 @@
  *
  * Set ACCOUNT_ROW_SHOTS=<dir> to also save screenshots.
  */
+import { execFileSync } from 'node:child_process'
 import { test, expect, type Page } from '@playwright/test'
-import { bootDemo } from './harness/demoBoot'
+import { bootDemo, reloadDemo } from './harness/demoBoot'
+import pkg from '../apps/fluux/package.json' with { type: 'json' }
 
 const SHOTS = process.env.ACCOUNT_ROW_SHOTS
 const GRACE_MS = 2000
@@ -58,18 +60,18 @@ test.describe('account row (desktop)', () => {
       await expect(menu.getByRole('menuitemradio', { name })).toBeVisible()
     }
     await expect(menu.getByLabel('Status Message')).toBeVisible()
-    for (const name of ['Help & info', 'View profile', 'Log out']) {
+    for (const name of ['Help & info', 'About', 'View profile', 'Log out']) {
       await expect(menu.getByRole('menuitem', { name: new RegExp(name, 'i') })).toBeVisible()
     }
-    // The menu reads help, presence, status message, then profile beside Log out.
+    // The menu reads help, About, presence, status message, then profile beside Log out.
     const order = await menu.locator('[role=menuitem], [role=menuitemradio], input').evaluateAll(els => els.map(e => e instanceof HTMLInputElement ? 'status message' : e.textContent?.trim()))
-    expect(order).toEqual(['Help & info', 'Online', 'Away', 'Do Not Disturb', 'status message', 'View profile', 'Log out'])
+    expect(order).toEqual(['Help & info', 'About', 'Online', 'Away', 'Do Not Disturb', 'status message', 'View profile', 'Log out'])
     // Help items sit one step further: hover, Enter, Space or ArrowRight open the flyout.
     await expect(page.getByRole('menuitem', { name: "What's New" })).toHaveCount(0)
     await menu.getByRole('menuitem', { name: 'Help & info' }).hover()
     const flyout = page.getByRole('menu', { name: 'Help & info' })
     await expect(flyout).toBeVisible()
-    for (const name of ["What's New", 'Keyboard Shortcuts', 'Report an issue', 'About']) {
+    for (const name of ["What's New", 'Keyboard Shortcuts', 'Report an issue']) {
       await expect(flyout.getByRole('menuitem', { name })).toBeVisible()
     }
     await expect(flyout.getByRole('menuitem', { name: /console/i })).toHaveCount(0)
@@ -111,10 +113,13 @@ test.describe('account row (desktop)', () => {
     await page.keyboard.press('ArrowLeft')
     await expect(flyout).toHaveCount(0)
     await expect(help).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    const about = menu.getByRole('menuitem', { name: 'About', exact: true })
+    await expect(about).toBeFocused()
     await page.keyboard.press('Enter')
-    await flyout.getByRole('menuitem', { name: 'About' }).click()
     await expect(page.getByRole('menu')).toHaveCount(0)
-    await expect(page.locator('[data-modal="true"]')).toBeVisible()
+    await expect(page).toHaveURL(/#\/settings\/about$/)
+    await expect(page.getByRole('heading', { name: 'About', exact: true })).toBeFocused()
   })
 
   test('focus follows a hover-opened flyout into a key press or a pointerless click, and back out', async ({ page }) => {
@@ -153,7 +158,7 @@ test.describe('account row (desktop)', () => {
     const report = flyout.getByRole('menuitem', { name: 'Report an issue' })
     await expect(report).toHaveAttribute('href', 'https://github.com/processone/fluux-messenger/issues')
     await expect(report).toHaveAttribute('target', '_blank')
-    for (const [item, dialog] of [["What's New", "What's New"], ['Keyboard Shortcuts', /shortcuts/i], ['About', 'About']] as const) {
+    for (const [item, dialog] of [["What's New", "What's New"], ['Keyboard Shortcuts', /shortcuts/i]] as const) {
       await flyout.getByRole('menuitem', { name: item }).click()
       await expect(page.getByRole('menu')).toHaveCount(0)
       await expect(modal.filter({ hasText: dialog })).toBeVisible()
@@ -177,11 +182,81 @@ test.describe('account row (desktop)', () => {
     }
     await openHelp()
     const names = await flyout.getByRole('menuitem').evaluateAll(els => els.map(e => e.textContent?.trim()))
-    expect(names).toEqual(["What's New", 'Keyboard Shortcuts', 'Report an issue', 'Show Console', 'About'])
+    expect(names).toEqual(["What's New", 'Keyboard Shortcuts', 'Report an issue', 'Show Console'])
     await flyout.getByRole('menuitem', { name: 'Show Console' }).click()
     await expect(page.getByText('XMPP Console').first()).toBeVisible()
     await openHelp()
     await expect(flyout.getByRole('menuitem', { name: 'Hide Console' })).toBeVisible()
+  })
+
+  test('FLM-1973: both routes share version and copy, and About keeps the help actions', async ({ page, browserName }) => {
+    await boot(page)
+    const version = `Version ${pkg.version}`
+    const commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim()
+    const about = page.getByRole('heading', { name: 'About', exact: true })
+    const copy = page.getByRole('button', { name: 'Copy version info', exact: true })
+    const startingUrl = page.url()
+    await row(page).click()
+    await page.getByRole('menuitem', { name: 'About', exact: true }).click()
+    await expect(about).toBeVisible()
+    await expect(page.getByRole('menu')).toHaveCount(0)
+    await expect(page.getByText(version, { exact: true })).toBeInViewport()
+    await expect(page.getByText(commit, { exact: true })).toBeVisible()
+    await page.goBack()
+    await expect(page).toHaveURL(startingUrl)
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Profile', exact: true })).toBeVisible()
+    await shot(page, 'wide-general')
+    await page.getByRole('button', { name: 'About', exact: true }).click()
+    await expect(page.getByText(version, { exact: true })).toBeVisible()
+    await expect(page.getByText('Community Edition', { exact: true })).toBeVisible()
+    await expect(page.getByText(commit, { exact: true })).toBeVisible()
+    await shot(page, 'wide-about')
+    if (browserName === 'chromium') await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+    await copy.click()
+    await expect(page.getByRole('status').filter({ hasText: 'Copied' })).toBeAttached()
+    if (browserName === 'chromium') {
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`Fluux Messenger ${pkg.version}\nCommit: ${commit}`)
+    }
+    for (const [label, heading] of [["What's New", "What's New"], ['Keyboard Shortcuts', 'Keyboard Shortcuts']]) {
+      const opener = page.getByRole('button', { name: label, exact: true })
+      await opener.press('Enter')
+      await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(opener).toBeFocused()
+    }
+    const report = page.getByRole('link', { name: 'Report an issue' })
+    await expect(report).toHaveAttribute('href', 'https://github.com/processone/fluux-messenger/issues')
+    await expect(report).toHaveAttribute('target', '_blank')
+    await reloadDemo(page)
+    await expect(page).toHaveURL(/#\/settings\/about$/)
+    await expect(about).toBeVisible()
+    await expect(page.getByText(version, { exact: true })).toBeVisible()
+  })
+
+  test('FLM-1973: Advanced settings opens the same console only while the mode is on', async ({ page }) => {
+    await boot(page)
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await page.getByRole('button', { name: 'Advanced', exact: true }).click()
+    const mode = page.getByRole('switch', { name: 'Advanced mode' })
+    const show = page.getByRole('button', { name: 'Show Console', exact: true })
+    const hide = page.getByRole('button', { name: 'Hide Console', exact: true })
+    const log = page.locator('.xmpp-console-log')
+    await expect(show).toHaveCount(0)
+    await shot(page, 'wide-advanced-off')
+    await mode.click()
+    await expect(show).toBeVisible()
+    await shot(page, 'wide-advanced-on')
+    await show.press('Enter')
+    await expect(log).toBeFocused()
+    await expect(hide).toBeVisible()
+    await hide.click()
+    await expect(log).toHaveCount(0)
+    await show.click()
+    await expect(log).toBeVisible()
+    await mode.click()
+    await expect(log).toHaveCount(0)
+    await expect(show).toHaveCount(0)
   })
 
   test('an open flyout stays beside the menu and inside the window when the window shrinks', async ({ page }) => {
@@ -414,6 +489,39 @@ test.describe('account row (desktop)', () => {
 test.describe('account row (phone)', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 
+  test('FLM-1973: About opens from the phone sheet and Settings, with a way back to the list', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('fluux-advanced-mode', 'true'))
+    await boot(page)
+    await row(page).tap()
+    const menu = page.getByRole('menu')
+    await shot(page, 'narrow-menu')
+    await menu.getByRole('menuitem', { name: 'Help & info' }).tap()
+    await expect(menu.getByRole('menuitem', { name: 'About', exact: true })).toHaveCount(0)
+    await shot(page, 'narrow-help')
+    await menu.getByRole('menuitem', { name: 'Back' }).tap()
+    await menu.getByRole('menuitem', { name: 'About', exact: true }).tap()
+    await expect(menu).toHaveCount(0)
+    await expect(page).toHaveURL(/#\/settings\/about$/)
+    await expect(page.getByText(`Version ${pkg.version}`, { exact: true })).toBeInViewport()
+    await shot(page, 'narrow-about')
+    await expect(page.getByRole('button', { name: 'Keyboard Shortcuts', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: "What's New", exact: true })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Report an issue' })).toBeVisible()
+    await page.getByRole('button', { name: 'Back', exact: true }).tap()
+    const about = page.getByRole('button', { name: 'About', exact: true })
+    await expect(about).toBeInViewport()
+    await shot(page, 'narrow-general')
+    await about.tap()
+    await reloadDemo(page)
+    await expect(page).toHaveURL(/#\/settings\/about$/)
+    await expect(page.getByText(`Version ${pkg.version}`, { exact: true })).toBeInViewport()
+    await page.getByRole('button', { name: 'Back', exact: true }).tap()
+    await page.getByRole('button', { name: 'Advanced', exact: true }).tap()
+    await expect(page.getByRole('switch', { name: 'Advanced mode' })).toHaveAttribute('aria-checked', 'true')
+    await expect(page.getByRole('button', { name: /^(Show|Hide) Console$/ })).toHaveCount(0)
+    await shot(page, 'narrow-advanced')
+  })
+
   // FLM-960: the Android capture measured 63 physical pixels at 2.625 DPR (24 CSS px).
   test('keeps the Android gesture edge below the account button without counting it twice', async ({ page, browserName }) => {
     await boot(page)
@@ -462,7 +570,7 @@ test.describe('account row (phone)', () => {
       await page.waitForTimeout(600)
       await shot(page, `phone-sheet-${online ? 'online' : 'offline'}`)
       const rows = await sheet.getByRole('menuitem').evaluateAll(els => els.map(el => el.getBoundingClientRect().height))
-      expect(rows.length).toBe(3)
+      expect(rows.length).toBe(4)
       for (const h of rows) expect(h).toBeGreaterThanOrEqual(44)
       const box = await sheet.boundingBox()
       expect(box!.y + box!.height).toBeGreaterThan(844 - 2)
@@ -518,19 +626,18 @@ test.describe('account row (short phone viewport)', () => {
     const back = sheet.getByRole('menuitem', { name: 'Back' })
     await expect(back).toBeFocused()
     await shot(page, 'phone-short-help')
-    for (const name of ["What's New", 'Report an issue', 'About']) {
+    for (const name of ["What's New", 'Report an issue']) {
       const item = sheet.getByRole('menuitem', { name })
       await item.scrollIntoViewIfNeeded()
       await expect(item).toBeInViewport()
     }
     await expect(sheet.getByRole('menuitem', { name: /shortcuts|console/i })).toHaveCount(0)
-    // Tab wraps inside the help page: forward from About reaches Back, Shift+Tab from Back reaches About.
-    const about = sheet.getByRole('menuitem', { name: 'About' })
-    await about.focus()
+    const report = sheet.getByRole('menuitem', { name: 'Report an issue' })
+    await report.focus()
     await page.keyboard.press('Tab')
     await expect(back).toBeFocused()
     await page.keyboard.press('Shift+Tab')
-    await expect(about).toBeFocused()
+    await expect(report).toBeFocused()
     await back.tap()
     await expect(sheet.getByRole('menuitem', { name: 'Help & info' })).toBeFocused()
     // Escape on the help page closes the whole sheet.
@@ -542,7 +649,7 @@ test.describe('account row (short phone viewport)', () => {
 })
 
 test.describe('account row (very short phone viewport)', () => {
-  test.use({ viewport: { width: 390, height: 250 }, hasTouch: true, isMobile: true })
+  test.use({ viewport: { width: 390, height: 145 }, hasTouch: true, isMobile: true })
 
   test('the help page itself overflows, scrolls to an item that opens, and the sheet reopens on its main page', async ({ page }) => {
     await boot(page)
@@ -558,13 +665,13 @@ test.describe('account row (very short phone viewport)', () => {
     })
     const geo = await overflow()
     expect(geo.scrolls).toBe(true)
-    expect(geo.bottom).toBeLessThanOrEqual(250)
+    expect(geo.bottom).toBeLessThanOrEqual(145)
     await shot(page, 'phone-tiny-help')
-    const about = sheet.getByRole('menuitem', { name: 'About' })
-    await about.scrollIntoViewIfNeeded()
-    await expect(about).toBeInViewport()
-    await about.tap()
-    await expect(page.locator('[data-modal="true"]').filter({ hasText: 'About' })).toBeVisible()
+    const report = sheet.getByRole('menuitem', { name: 'Report an issue' })
+    await report.scrollIntoViewIfNeeded()
+    await expect(report).toBeInViewport()
+    await sheet.getByRole('menuitem', { name: "What's New" }).tap()
+    await expect(page.getByRole('heading', { name: "What's New", exact: true })).toBeVisible()
     await page.keyboard.press('Escape')
     await row(page).tap()
     await expect(page.getByRole('dialog').getByRole('menuitem', { name: 'Help & info' })).toBeVisible()
@@ -623,7 +730,7 @@ test.describe('account row (desktop shell stand-in, narrow window)', () => {
     const box = (await menu.boundingBox())!
     expect(box.x).toBeGreaterThanOrEqual(0)
     expect(box.x + box.width).toBeLessThanOrEqual(360)
-    for (const name of ["What's New", 'Keyboard Shortcuts', 'Report an issue', 'About']) {
+    for (const name of ["What's New", 'Keyboard Shortcuts', 'Report an issue']) {
       const item = await menu.getByRole('menuitem', { name }).boundingBox()
       expect(item!.x).toBeGreaterThanOrEqual(box.x)
       expect(item!.x + item!.width).toBeLessThanOrEqual(box.x + box.width + 1)
@@ -635,9 +742,10 @@ test.describe('account row (desktop shell stand-in, narrow window)', () => {
     await expect(back).toBeFocused()
     await page.keyboard.press('Escape')
     await expect(menu.getByRole('menuitem', { name: 'Help & info' })).toBeFocused()
-    await menu.getByRole('menuitem', { name: 'Help & info' }).click()
-    await menu.getByRole('menuitem', { name: 'About' }).click()
-    await expect(page.locator('[data-modal="true"]').filter({ hasText: 'About' })).toBeVisible()
+    await menu.getByRole('menuitem', { name: 'About', exact: true }).click()
+    await expect(page).toHaveURL(/#\/settings\/about$/)
+    await expect(page.getByRole('heading', { name: 'About', exact: true })).toBeFocused()
+    await expect(page.getByRole('button', { name: 'Keyboard Shortcuts', exact: true })).toBeVisible()
   })
 
   test('with 150% text in a 768 px window the panels no longer fit, so help is a page', async ({ page }) => {

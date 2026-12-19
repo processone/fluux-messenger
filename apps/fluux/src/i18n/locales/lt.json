@@ -938,6 +938,7 @@
             "accessibility": "Teksto dydis, skaitymo plotis, animacija ir skaidrumas.",
             "language": "Sąsajos kalba ir regioniniai formatai.",
             "notifications": "Pasirinkite, kaip ir kada Fluux jus įspės.",
+            "about": "Versija, darinio informacija ir pagalbos nuorodos.",
             "encryption": "Jūsų pokalbių ištisinio šifravimo raktai.",
             "privacy": "Žinučių archyvavimas serveryje ir automatinis medijos atsisiuntimas.",
             "blocked": "Žmonės, kurie negali jums rašyti ar matyti jūsų būsenos.",
@@ -1457,7 +1458,7 @@
         },
         "advanced": {
             "toolLocations": "Kur rasti šiuos įrankius",
-            "consoleLocation": "Įjungę šį režimą, atverkite konsolę iš komandų paletės.",
+            "consoleSettingsLocation": "Įjunkite išplėstinę veikseną ir čia pasirinkite rodyti konsolę arba naudokite komandų paletę.",
             "serverLocation": "Pasirinktinio serverio laukas rodomas prisijungimo ekrane.",
             "minimumLocation": "Mažiausias ryšio lygis rodomas prisijungimo ekrane, o prisijungus – skiltyje Ryšys, esančioje Profilis › Paskyra.",
             "title": "Išplėstiniai",

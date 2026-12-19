@@ -35,7 +35,7 @@ export const changelog: ChangelogEntry[] = [
         'Recently opened rooms are quicker to reopen, and busy rooms stay more responsive as messages and typing indicators arrive',
         'On iPhone in landscape, the conversation list sits beside the chat when there is room and opens over it on smaller screens. A shorter header and single-row message box leave more room to read above the keyboard',
         'File uploads show their progress in the message box and can be cancelled. A stalled upload stops with an error after 60 seconds without progress',
-        'Find What\'s New, About, Report an issue and desktop keyboard shortcuts under Help & info in the account menu',
+        'Find the app version and help links in Settings → About, or open About directly from the account menu. With Advanced mode on, use Settings → Advanced to show or hide the console on desktop and wide layouts',
         'On macOS, Fluux stops asking for access to old, separate Keychain entries. If your sign-in was saved only in those entries, sign in again. If your OpenPGP key still depends on an old entry, restore the original key from a backup to recover encrypted history. A local integration may need a new MCP token',
       ],
     }, {

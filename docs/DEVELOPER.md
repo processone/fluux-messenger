@@ -1109,8 +1109,9 @@ The desktop startup log reports the build's short Git commit as `commit` on the
 checked-out commit changes, even when Cargo reuses the same target directory.
 Builds without Git commit information report `unknown`.
 
-About and Updates display the full version from `desktop-release.json`, separately
-from the numeric installer version. Use the disposable update-candidate workflow
+On updater-enabled desktops, Settings → About and Settings → Updates display the
+same installed release version, separately from the numeric installer version.
+On other platforms, About displays the bundled application version. Use the disposable update-candidate workflow
 and native journeys in [Release](RELEASE.md#qualification-before-activation) for
 release ordering qualification.
 

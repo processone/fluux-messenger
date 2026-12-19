@@ -939,6 +939,7 @@
             "accessibility": "Veľkosť textu, šírka čítania, animácie a priehľadnosť.",
             "language": "Jazyk rozhrania a regionálne formáty.",
             "notifications": "Zvoľte, ako a kedy vás Fluux upozorní.",
+            "about": "Verzia, informácie o zostave a odkazy na pomocníka.",
             "encryption": "Kľúče koncového šifrovania pre vaše konverzácie.",
             "privacy": "Archivácia správ na serveri a automatické sťahovanie médií.",
             "blocked": "Ľudia, ktorí vám nemôžu písať ani vidieť váš stav.",
@@ -1458,7 +1459,7 @@
         },
         "advanced": {
             "toolLocations": "Kde nájsť tieto nástroje",
-            "consoleLocation": "Po zapnutí tohto režimu otvorte konzolu z palety príkazov.",
+            "consoleSettingsLocation": "Zapnite pokročilý režim a potom tu vyberte zobrazenie konzoly alebo použite paletu príkazov.",
             "serverLocation": "Pole vlastného servera sa zobrazí na prihlasovacej obrazovke.",
             "minimumLocation": "Minimálna úroveň pripojenia sa zobrazuje na prihlasovacej obrazovke a po prihlásení v časti Pripojenie v Profil › Účet.",
             "title": "Pokročilé",

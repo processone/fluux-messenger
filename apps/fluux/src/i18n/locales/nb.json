@@ -934,6 +934,7 @@
             "accessibility": "Tekststørrelse, lesebredde, bevegelse og gjennomsiktighet.",
             "language": "Grensesnittets språk og regionale formater.",
             "notifications": "Velg hvordan og når Fluux varsler deg.",
+            "about": "Versjon, bygginformasjon og hjelpelinker.",
             "encryption": "Nøkler for ende-til-ende-kryptering av samtalene dine.",
             "privacy": "Arkivering av meldinger på serveren og automatisk nedlasting av medier.",
             "blocked": "Personer som ikke kan sende deg meldinger eller se statusen din.",
@@ -1453,7 +1454,7 @@
         },
         "advanced": {
             "toolLocations": "Hvor finner du disse verktøyene?",
-            "consoleLocation": "Åpne konsollen fra kommandopaletten når denne modusen er aktivert.",
+            "consoleSettingsLocation": "Slå på avansert modus, og velg Vis konsoll her eller bruk kommandopaletten.",
             "serverLocation": "Feltet for en egendefinert server vises på innloggingsskjermen.",
             "minimumLocation": "Laveste tilkoblingsnivå vises på påloggingsskjermen og, etter pålogging, under Tilkobling i Profil › Konto.",
             "title": "Avansert",

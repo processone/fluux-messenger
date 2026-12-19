@@ -934,6 +934,7 @@
             "accessibility": "Szövegméret, olvasási szélesség, mozgás és átlátszóság.",
             "language": "A felület nyelve és a területi formátumok.",
             "notifications": "Válaszd ki, hogyan és mikor értesítsen a Fluux.",
+            "about": "Verzió, buildinformációk és súgóhivatkozások.",
             "encryption": "Végpontok közötti titkosítási kulcsok a beszélgetéseidhez.",
             "privacy": "Üzenetek archiválása a szerveren és a médiafájlok automatikus letöltése.",
             "blocked": "Akik nem írhatnak neked és nem láthatják az állapotodat.",
@@ -1453,7 +1454,7 @@
         },
         "advanced": {
             "toolLocations": "Hol találhatók ezek az eszközök?",
-            "consoleLocation": "A mód bekapcsolása után nyissa meg a konzolt a parancspalettáról.",
+            "consoleSettingsLocation": "Kapcsolja be a haladó módot, majd válassza itt a konzol megjelenítését, vagy használja a parancspalettát.",
             "serverLocation": "Az egyéni kiszolgáló mezője a bejelentkezési képernyőn jelenik meg.",
             "minimumLocation": "A minimális kapcsolati szint a bejelentkezési képernyőn jelenik meg, bejelentkezés után pedig a Profil › Fiók menü Kapcsolat részében.",
             "title": "Speciális",

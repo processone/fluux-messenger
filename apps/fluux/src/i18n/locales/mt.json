@@ -942,6 +942,7 @@
             "accessibility": "Daqs tat-test, wisa' tal-qari, moviment u trasparenza.",
             "language": "Il-lingwa tal-interfaċċja u l-formati reġjonali.",
             "notifications": "Agħżel kif u meta Fluux javżak.",
+            "about": "Verżjoni, informazzjoni dwar il-build u links għall-għajnuna.",
             "encryption": "Ċwievet tal-kriptaġġ minn tarf għal tarf għall-konversazzjonijiet tiegħek.",
             "privacy": "Arkivjar tal-messaġġi fuq is-server u tniżżil awtomatiku tal-midja.",
             "blocked": "Nies li ma jistgħux jiktbulek jew jaraw l-istatus tiegħek.",
@@ -1461,7 +1462,7 @@
         },
         "advanced": {
             "toolLocations": "Fejn issib dawn l-għodod",
-            "consoleLocation": "Wara li tattiva din il-modalità, iftaħ il-console mill-paletta tal-kmandi.",
+            "consoleSettingsLocation": "Attiva l-modalità avvanzata u agħżel li turi l-console hawn, jew uża l-paletta tal-kmandi.",
             "serverLocation": "Il-qasam tas-server personalizzat jidher fuq l-iskrin tad-dħul.",
             "minimumLocation": "Il-livell minimu tal-konnessjoni jidher fuq l-iskrin tad-dħul u, wara d-dħul, taħt Konnessjoni f’Profil › Kont.",
             "title": "Avvanzat",

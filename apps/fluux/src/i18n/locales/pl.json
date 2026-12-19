@@ -940,6 +940,7 @@
             "accessibility": "Rozmiar tekstu, szerokość czytania, animacje i przezroczystość.",
             "language": "Język interfejsu i formaty regionalne.",
             "notifications": "Wybierz, jak i kiedy Fluux ma cię powiadamiać.",
+            "about": "Wersja, informacje o kompilacji i linki do pomocy.",
             "encryption": "Klucze szyfrowania end-to-end dla twoich rozmów.",
             "privacy": "Archiwizacja wiadomości na serwerze i automatyczne pobieranie multimediów.",
             "blocked": "Osoby, które nie mogą do ciebie pisać ani widzieć twojego statusu.",
@@ -1459,7 +1460,7 @@
         },
         "advanced": {
             "toolLocations": "Gdzie znaleźć te narzędzia?",
-            "consoleLocation": "Po włączeniu tego trybu otwórz konsolę z palety poleceń.",
+            "consoleSettingsLocation": "Włącz tryb zaawansowany, a następnie wybierz tutaj opcję Pokaż konsolę lub skorzystaj z palety poleceń.",
             "serverLocation": "Pole własnego serwera pojawia się na ekranie logowania.",
             "minimumLocation": "Minimalny poziom połączenia pojawia się na ekranie logowania, a po zalogowaniu w sekcji Połączenie w Profil › Konto.",
             "title": "Zaawansowane",

@@ -1,34 +1,43 @@
-import { useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Code, Copy, Check } from 'lucide-react'
-import { Tooltip } from './Tooltip'
-import { ModalShell } from './ModalShell'
+import { Code, Copy, Check, ExternalLink, Keyboard, Sparkles } from 'lucide-react'
+import { Tooltip } from '@/components/Tooltip'
+import { SettingsGroup } from '@/components/ui/SettingsGroup'
+import { SettingsRow } from '@/components/ui/SettingsRow'
+import { REPORT_ISSUE_URL } from '@/constants/ui'
+import { useIsMobileWeb } from '@/hooks/useIsMobileWeb'
+import { useModalStore } from '@/stores/modalStore'
 import { useAutoUpdate } from '@/hooks/useAutoUpdate'
 
-interface AboutModalProps {
-  onClose: () => void
-}
+const ChangelogModal = lazy(() => import('@/components/ChangelogModal').then((m) => ({ default: m.ChangelogModal })))
 
-export function AboutModal({ onClose }: AboutModalProps) {
+export function AboutSettings() {
   const { t } = useTranslation()
   const update = useAutoUpdate()
   const version = update.updaterEnabled ? update.installedVersion : __APP_VERSION__
   const [copied, setCopied] = useState(false)
+  const [showChangelog, setShowChangelog] = useState(false)
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const isMobile = useIsMobileWeb()
+  const openModal = useModalStore((s) => s.open)
+
+  useEffect(() => () => clearTimeout(copyTimer.current), [])
 
   const copyVersionInfo = async () => {
     const info = `Fluux Messenger ${version}\nCommit: ${__GIT_COMMIT__}`
     try {
       await navigator.clipboard.writeText(info)
       setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
+      clearTimeout(copyTimer.current)
+      copyTimer.current = setTimeout(() => setCopied(false), 2000)
     } catch (err) {
       console.error('Failed to copy:', err)
     }
   }
 
   return (
-    <ModalShell title={t('about.title')} onClose={onClose} width="max-w-xs">
-      <div className="p-6 text-center">
+    <section className="space-y-4">
+      <div className="fluux-card p-6 text-center select-text">
         <img
           src="/logo.png"
           alt="Fluux Messenger"
@@ -48,6 +57,7 @@ export function AboutModal({ onClose }: AboutModalProps) {
           <Tooltip content={copied ? t('common.copied') : t('about.copyVersionInfo')}>
             <button
               type="button"
+              aria-label={t('about.copyVersionInfo')}
               onClick={copyVersionInfo}
               className="p-1 text-fluux-muted hover:text-fluux-text rounded hover:bg-fluux-hover"
             >
@@ -58,6 +68,7 @@ export function AboutModal({ onClose }: AboutModalProps) {
               )}
             </button>
           </Tooltip>
+          <span role="status" className="sr-only">{copied ? t('common.copied') : ''}</span>
         </div>
         <p className="text-fluux-text text-sm mb-4">
           {t('about.description')}
@@ -94,6 +105,36 @@ export function AboutModal({ onClose }: AboutModalProps) {
           </a>.
         </p>
       </div>
-    </ModalShell>
+      <SettingsGroup>
+        <SettingsRow label={t('menu.whatsNew')} onClick={(event) => {
+          event.currentTarget.focus()
+          setShowChangelog(true)
+        }}>
+          <Sparkles className="size-4 text-fluux-muted" aria-hidden="true" />
+        </SettingsRow>
+        {!isMobile && (
+          <SettingsRow label={t('menu.keyboardShortcuts')} onClick={(event) => {
+            event.currentTarget.focus()
+            openModal('shortcutHelp')
+          }}>
+            <Keyboard className="size-4 text-fluux-muted" aria-hidden="true" />
+          </SettingsRow>
+        )}
+        <a
+          href={REPORT_ISSUE_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex items-center justify-between gap-4 px-4 py-3 text-sm text-fluux-text fluux-card-row-hover transition-colors"
+        >
+          {t('menu.reportIssue')}
+          <ExternalLink className="size-4 text-fluux-muted" aria-hidden="true" />
+        </a>
+      </SettingsGroup>
+      {showChangelog && (
+        <Suspense fallback={null}>
+          <ChangelogModal onClose={() => setShowChangelog(false)} />
+        </Suspense>
+      )}
+    </section>
   )
 }

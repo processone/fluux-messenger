@@ -478,6 +478,7 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
           <AccountMenu
             zoneRef={accountRef}
             onOpenProfile={() => navigateToSettings('profile')}
+            onOpenAbout={() => navigateToSettings('about')}
             onLogout={(shouldCleanLocalData) =>
               performLogout({ disconnect, push: client.push, jid, shouldCleanLocalData }).catch(error => {
                 if (error instanceof AndroidPushInvalidationError) {

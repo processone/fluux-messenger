@@ -934,6 +934,7 @@
             "accessibility": "글자 크기, 읽기 너비, 움직임 및 투명도.",
             "language": "인터페이스 언어 및 지역 형식.",
             "notifications": "Fluux가 언제 어떻게 알릴지 선택하세요.",
+            "about": "버전, 빌드 정보 및 도움말 링크.",
             "encryption": "대화를 위한 종단 간 암호화 키.",
             "privacy": "서버 메시지 보관 및 미디어 자동 다운로드.",
             "blocked": "나에게 메시지를 보내거나 내 상태를 볼 수 없는 사람들.",
@@ -969,7 +970,7 @@
         },
         "advanced": {
             "toolLocations": "도구를 찾을 수 있는 곳",
-            "consoleLocation": "이 모드를 활성화한 후 명령 팔레트에서 콘솔을 여세요.",
+            "consoleSettingsLocation": "고급 모드를 켠 후 여기에서 콘솔 표시를 선택하거나 명령 팔레트를 사용하세요.",
             "serverLocation": "사용자 지정 서버 입력란은 로그인 화면에 표시됩니다.",
             "minimumLocation": "최소 연결 수준은 로그인 화면에 표시되며, 로그인 후에는 프로필 › 계정의 연결 아래에 표시됩니다.",
             "title": "고급",

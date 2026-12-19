@@ -934,6 +934,7 @@
             "accessibility": "Textstorlek, läsbredd, rörelse och genomskinlighet.",
             "language": "Gränssnittets språk och regionala format.",
             "notifications": "Välj hur och när Fluux meddelar dig.",
+            "about": "Version, bygginformation och hjälplänkar.",
             "encryption": "Nycklar för end-to-end-kryptering av dina konversationer.",
             "privacy": "Arkivering av meddelanden på servern och automatisk nedladdning av media.",
             "blocked": "Personer som inte kan skriva till dig eller se din status.",
@@ -1453,7 +1454,7 @@
         },
         "advanced": {
             "toolLocations": "Var finns dessa verktyg?",
-            "consoleLocation": "Öppna konsolen från kommandopaletten när detta läge har aktiverats.",
+            "consoleSettingsLocation": "Aktivera avancerat läge och välj Visa konsol här eller använd kommandopaletten.",
             "serverLocation": "Fältet för en egen server visas på inloggningsskärmen.",
             "minimumLocation": "Den lägsta anslutningsnivån visas på inloggningsskärmen och, efter inloggning, under Anslutning i Profil › Konto.",
             "title": "Avancerat",

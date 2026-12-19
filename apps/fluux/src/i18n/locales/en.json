@@ -934,6 +934,7 @@
             "accessibility": "Text size, reading width, motion and transparency.",
             "language": "Interface language and regional formats.",
             "notifications": "Choose how and when Fluux alerts you.",
+            "about": "Version, build information and help links.",
             "encryption": "End-to-end encryption keys for your conversations.",
             "privacy": "Server message archiving and automatic media downloads.",
             "blocked": "People who cannot message you or see your status.",
@@ -969,7 +970,7 @@
         },
         "advanced": {
             "toolLocations": "Where to find these tools",
-            "consoleLocation": "Once this mode is enabled, open the console from the command palette.",
+            "consoleSettingsLocation": "Turn on Advanced mode, then choose Show Console here or use the command palette.",
             "serverLocation": "The custom server field appears on the sign-in screen.",
             "minimumLocation": "The minimum connection level appears on the sign-in screen and, once signed in, under Connection in Profile › Account.",
             "title": "Advanced",
