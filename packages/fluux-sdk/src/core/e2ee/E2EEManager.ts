@@ -626,7 +626,7 @@ export class E2EEManager {
       if (!selectionAgrees()) return { status: 'unresolved' }
       const result = await (snapshot ? snapshot.check(options) : plugin.checkAttachmentEligibility?.(target.peer, options))
       return selectionAgrees() && this.plugins.get(plugin.descriptor.id) === plugin && result &&
-        !(discovery.incomplete && result.status === 'supported') ? result : { status: 'unresolved' }
+        (!discovery.incomplete || result.status === 'unresolved') ? result : { status: 'unresolved' }
     } catch (error) {
       return current() && isE2EEPluginError(error)
         ? { status: 'unresolved', code: error.code } : { status: 'unresolved' }
@@ -699,7 +699,7 @@ export class E2EEManager {
       try {
         const session = this.capabilitySession
         const support = await plugin.probePeer(peer)
-        if (session === this.capabilitySession) this.capabilityCache.put(plugin.descriptor.id, peer, support)
+        if (!discovery && session === this.capabilitySession) this.capabilityCache.put(plugin.descriptor.id, peer, support)
         if (!support.supported) return false
       } catch (err) {
         if (discovery) discovery.incomplete = true

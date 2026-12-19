@@ -7,7 +7,7 @@ import { clearSessionPassphrase, setSessionPassphrase } from '@fluux/openpgp-plu
 import { WebOpenPGPPlugin } from '@fluux/openpgp-plugin/web'
 import { expect, it, vi } from 'vitest'
 import { publishDeviceList } from '../../../../packages/omemo-plugin/src/pep'
-import { createMockPluginContext, type MockNetwork } from '../../../../packages/omemo-plugin/src/testing/MockPluginContext'
+import { createMockPluginContext, seedPeer, type MockNetwork } from '../../../../packages/omemo-plugin/src/testing/MockPluginContext'
 import { installOmemoProtocolPreference, OMEMO_ID } from './omemoProtocolPreference'
 
 async function account(jid: string, network?: MockNetwork) {
@@ -28,6 +28,7 @@ it('checks verified OpenPGP rather than a legacy OMEMO route unless explicitly o
   const target = { kind: 'direct', peer: 'robin@example.org' } as const
   const sender = await account('camille@example.org')
   const peer = await account(target.peer, sender.net)
+  const replacement = await account(target.peer)
   setSessionPassphrase('disposable test session passphrase')
   try {
     await sender.pgp.ensureIdentity()
@@ -35,6 +36,18 @@ it('checks verified OpenPGP rather than a legacy OMEMO route unless explicitly o
     await peer.omemo.ensureIdentity()
     await publishDeviceList(peer.xmpp, [])
     installOmemoProtocolPreference(sender.manager, () => true)
+    const query = sender.xmpp.queryPEP
+    const metadata = vi.spyOn(sender.xmpp, 'queryPEP').mockImplementation(async (jid, node, ...options) => {
+      if (jid === target.peer && node === publicKeys) throw new Error('PEP unavailable')
+      return query(jid, node, ...options)
+    })
+    await expect.soft(sender.manager.checkAttachmentEligibility(target)).resolves.toEqual({ status: 'unresolved' })
+    sender.manager.setPinnedStrategy(target, OMEMO_ID)
+    await expect(sender.manager.checkAttachmentEligibility(target)).resolves.toEqual({
+      status: 'unsupported', code: 'omemo-legacy-text-only',
+    })
+    sender.manager.setPinnedStrategy(target, null)
+    metadata.mockRestore()
     await sender.pgp.probePeer(target.peer)
     const [identity] = await sender.pgp.listPeerIdentities(target.peer)
     await sender.pgp.setIdentityTrust(target.peer, identity.id, 'verified')
@@ -47,6 +60,17 @@ it('checks verified OpenPGP rather than a legacy OMEMO route unless explicitly o
       xml('url', {}, 'https://uploads.example.org/agenda.pdf'))])
     const encrypted = await sender.manager.encryptOutbound(target, new TextEncoder().encode(attachment))
     expect(encrypted?.payload.stanzaElement.name).toBe('openpgp')
+
+    const [original] = await query(target.peer, publicKeys, 1)
+    const { fingerprint } = await replacement.pgp.ensureIdentity()
+    const bundleNode = `${publicKeys}:${fingerprint.toUpperCase()}`
+    const [bundle] = await replacement.xmpp.queryPEP(target.peer, bundleNode, 1)
+    const [changed] = await replacement.xmpp.queryPEP(target.peer, publicKeys, 1)
+    seedPeer(sender.net, target.peer, bundleNode, bundle.payload, bundle.id)
+    seedPeer(sender.net, target.peer, publicKeys, changed.payload, changed.id)
+    await expect.soft(sender.manager.checkAttachmentEligibility(target)).resolves.toEqual({ status: 'unresolved' })
+    expect(await sender.manager.selectStrategy(target)).toBe(sender.pgp)
+    seedPeer(sender.net, target.peer, publicKeys, original.payload, original.id)
 
     sender.manager.invalidateCapability(target.peer, OMEMO_ID)
     const probeOmemo = sender.omemo.probePeer.bind(sender.omemo)
@@ -73,7 +97,7 @@ it('checks verified OpenPGP rather than a legacy OMEMO route unless explicitly o
       status: 'not-encrypted', reason: 'forced-plaintext',
     })
   } finally {
-    await Promise.all([sender.manager.shutdown(), peer.manager.shutdown()])
+    await Promise.all([sender.manager.shutdown(), peer.manager.shutdown(), replacement.manager.shutdown()])
     clearSessionPassphrase()
   }
 }, 15_000)

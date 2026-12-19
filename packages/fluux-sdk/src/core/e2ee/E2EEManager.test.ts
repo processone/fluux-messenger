@@ -464,6 +464,24 @@ describe('E2EEManager — strategy selection', () => {
     expect(plugin.probed).toEqual(['bob@example.com']) // only once
   })
 
+  it.each([true, false])('roadmap session 02: advisory discovery does not cache support=%s for an older plugin', async (initialSupport) => {
+    const mgr = makeManager()
+    const target = { kind: 'direct', peer: 'robin@example.com' } as const
+    let supported = initialSupport
+    const plugin = new FakePlugin(weakDescriptor, 'urn:test:weak', {
+      support: () => ({ supported, ttl: 60 }),
+    })
+    await mgr.register(plugin)
+    try {
+      expect(await mgr.checkAttachmentEligibility(target)).toEqual(initialSupport
+        ? { status: 'unresolved' } : { status: 'not-encrypted', reason: 'no-strategy' })
+      supported = !initialSupport
+      expect(await mgr.selectStrategy(target)).toBe(initialSupport ? null : plugin)
+    } finally {
+      await mgr.shutdown()
+    }
+  })
+
   it('re-probes after invalidateCapability', async () => {
     const mgr = makeManager()
     const plugin = new FakePlugin(strongDescriptor, 'urn:test:strong')

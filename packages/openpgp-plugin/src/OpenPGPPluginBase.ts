@@ -3593,9 +3593,13 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     const generation = this.peerRefreshGenerations.get(peer)
     const existing = this.peerKeys.get(peer) ?? []
     const read = await this.readPeerKeyset(ctx, peer, existing, true)
-    const incomplete = read.kind !== 'complete'
     const certs = read.kind === 'complete' ? read.certs : existing
     const current = () => this.ctx === ctx && generation === this.peerRefreshGenerations.get(peer)
+    // Ordinary selection reuses a fresh send keyset until it handles a change notification.
+    const incomplete = read.kind !== 'complete' || !current() ||
+      (this.isCurrentPeerKeysetFresh(peer) && !peerCertSetsEqual(
+        existing.filter(({ active }) => active), certs.filter(({ active }) => active),
+      ))
     const supported = read.kind === 'incomplete' || (read.kind === 'unreadable'
       ? existing.length > 0 || this.everSupported.has(peer)
       : certs.some(({ active }) => active))
