@@ -1378,19 +1378,25 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     }
     this._trustRecordsSyncUnsub?.()
     this._trustRecordsSyncUnsub = null
-    for (const subscription of this.verificationSubscriptions.splice(0)) subscription.unsubscribe()
+    const errors: unknown[] = []
+    for (const subscription of this.verificationSubscriptions.splice(0)) {
+      try {
+        subscription.unsubscribe()
+      } catch (error) {
+        errors.push(error)
+      }
+    }
     if (this._trustStateSealTimeout !== null) {
       clearTimeout(this._trustStateSealTimeout)
       this._trustStateSealTimeout = null
       // A change still waiting for its seal is sealed before the account
       // leaves: the next start would otherwise report it as made behind the
       // plugin's back.
-      if (this.trustStateAccepted()) await this.sealTrustStateNow()
+      if (this.trustStateAccepted()) await this.sealTrustStateNow().catch(error => { errors.push(error) })
     }
     // The keys held while the migration waits are kept before the account leaves.
-    if (this._deferredMigration) await this._deferredHoldsWrite
-    // Forget this account's trust view; the report listener still tells the
-    // manager and the app which contacts changed, then goes.
+    if (this._deferredMigration) await this._deferredHoldsWrite.catch(error => { errors.push(error) })
+    // Forget this account's trust view independently of retirement notifications.
     this.trustRecords.detach()
     this.trustRecords.onPersistError = null
     this._trustRecordsReportUnsub?.()
@@ -1413,6 +1419,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     this.clearKeysetSessionState()
     this.pendingVerifications.clear()
     this.ctx = null
+    if (errors.length) throw new AggregateError(errors, 'OpenPGP shutdown failed')
   }
 
   /**

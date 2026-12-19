@@ -59,6 +59,7 @@ export function configureAccountEncryption(manager: E2EEManager): void {
 
 type Manager = NonNullable<XMPPClient['e2ee']>
 const pendingRegistrations = new WeakMap<Manager, { controller: AbortController; promise: Promise<void> }>()
+const pendingRemovals = new WeakMap<Manager, Promise<void>>()
 
 export function registerE2EEPlugins(client: XMPPClient): Promise<void> {
   if (!isOpenpgpEnabled()) return Promise.resolve()
@@ -67,10 +68,13 @@ export function registerE2EEPlugins(client: XMPPClient): Promise<void> {
     console.warn('[Fluux] Cannot register OpenPGP: E2EE manager is not ready')
     return Promise.resolve()
   }
+  const retryOnSameManager = () => client.e2ee === manager ? registerE2EEPlugins(client) : undefined
+  const removing = pendingRemovals.get(manager)
+  if (removing) return removing.then(retryOnSameManager)
   const pending = pendingRegistrations.get(manager)
   if (pending) {
     if (!pending.controller.signal.aborted) return pending.promise
-    return pending.promise.then(() => client.e2ee === manager ? registerE2EEPlugins(client) : undefined)
+    return pending.promise.then(retryOnSameManager)
   }
   if (manager.getPlugin('openpgp')) {
     manager.getDiagnosticLogger().info('OpenPGP registration: state=ready phase=already-registered elapsedMs=0')
@@ -157,17 +161,20 @@ async function registerPluginsOnManager(
   }
 }
 
-export async function unregisterE2EEPlugins(client: XMPPClient): Promise<void> {
+export async function unregisterE2EEPlugins(client: XMPPClient, { pendingOnly = false } = {}): Promise<void> {
   const manager = client.e2ee
   if (!manager) return
+  const removing = pendingRemovals.get(manager)
+  if (removing) return removing
   const pending = pendingRegistrations.get(manager)
   const active = manager.getPlugin('openpgp')
+  if (pendingOnly && active) return
   if (!pending && !active) return
   pending?.controller.abort()
   if (active) setOpenPGPTrustView(null)
-  try {
-    await manager.unregister('openpgp')
-  } catch (err) {
-    console.error('[Fluux] E2EE plugin unregistration failed:', err)
-  }
+  const removal = manager.unregister('openpgp').catch(() => {
+    console.error('[Fluux] E2EE plugin unregistration failed')
+  }).finally(() => { pendingRemovals.delete(manager) })
+  pendingRemovals.set(manager, removal)
+  return removal
 }

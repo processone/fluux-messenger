@@ -15,7 +15,9 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react'
-import { E2EEPluginError } from '@fluux/sdk'
+import { E2EEManager, E2EEPluginError, InMemoryStorageBackend } from '@fluux/sdk'
+import type { XMPPClient } from '@fluux/sdk/core'
+import { registerE2EEPlugins } from '@/e2ee/registerPlugins'
 import { OpenPgpSettings } from './OpenPgpSettings'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { useToastStore } from '@/stores/toastStore'
@@ -33,9 +35,12 @@ let mockStatus = 'online'
 // Plugin returned by client.e2ee.getPlugin('openpgp'). Null for the PEP
 // tests (which never reach a registered plugin); a stub for the import tests.
 let mockPlugin: Record<string, unknown> | null = null
+let lifecycleManager: E2EEManager | undefined
+const mockE2EE = { getDiagnosticLogger: () => ({ info: vi.fn() }), getAccountJid: () => 'me@example.com', getPlugin: (name: string) => (name === 'openpgp' ? mockPlugin : null) }
 const mockClient = {
   server: { checkPepSupport: mockCheckPepSupport },
-  e2ee: { getDiagnosticLogger: () => ({ info: vi.fn() }), getAccountJid: () => 'me@example.com', getPlugin: (name: string) => (name === 'openpgp' ? mockPlugin : null) },
+  get e2ee() { return lifecycleManager ?? mockE2EE },
+  setE2EEStorageBackend: vi.fn(),
 }
 
 vi.mock('@fluux/sdk', async (importOriginal) => {
@@ -92,6 +97,51 @@ describe('OpenPgpSettings PEP support', () => {
       pluginRegisteredAt: 0,
       registrationError: null,
     })
+  })
+
+  it.each(['pending', 'active'] as const)('disables during reconnect with a %s plugin (P1)', async state => {
+    usePlatform('desktop')
+    mockStatus = 'reconnecting'
+    useEncryptionSettingsStore.setState({ openpgpEnabled: true })
+    const manager = new E2EEManager({
+      account: { jid: 'me@example.com' },
+      storage: new InMemoryStorageBackend(),
+      xmpp: {
+        sendStanza: async () => {}, queryDisco: async () => ({ features: [], identities: [] }),
+        publishPEP: async () => {}, retractPEP: async () => {}, deletePEP: async () => {},
+        queryPEP: async () => [], subscribePEP: () => ({ unsubscribe() {} }),
+      },
+    })
+    lifecycleManager = manager
+    const register = manager.register.bind(manager)
+    let enter!: () => void
+    let release!: () => void
+    const started = new Promise<void>(resolve => { enter = resolve })
+    const hold = new Promise<void>(resolve => { release = resolve })
+    const shutdown = vi.fn(async () => {})
+    vi.spyOn(manager, 'register').mockImplementation(plugin => register(Object.assign(plugin, {
+      init: async () => { enter(); if (state === 'pending') await hold },
+      shutdown,
+    })))
+    const registering = registerE2EEPlugins(mockClient as unknown as XMPPClient)
+    try {
+      await started
+      if (state === 'active') await registering
+      render(<OpenPgpSettings />)
+      await act(async () => {
+        fireEvent.click(toggleButton())
+        release()
+        await registering
+      })
+      expect(toggleButton()).toHaveAttribute('aria-checked', 'false')
+      expect(manager.listPlugins().map(p => p.id)).toEqual(state === 'active' ? ['openpgp'] : [])
+      expect(shutdown).toHaveBeenCalledTimes(state === 'active' ? 0 : 1)
+      expect(useEncryptionSettingsStore.getState().pluginRegisteredAt).toBe(state === 'active' ? 1 : 0)
+    } finally {
+      release()
+      await manager.shutdown()
+      lifecycleManager = undefined
+    }
   })
 
   describe('proactive probe', () => {

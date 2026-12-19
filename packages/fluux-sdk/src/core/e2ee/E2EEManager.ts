@@ -214,11 +214,12 @@ export class E2EEManager {
    * becomes visible and emits a registration notification only after init
    * succeeds, unless unregister or shutdown cancelled the attempt first.
    * A failed attempt rejects after cleanup and can then be retried on an
-   * open manager. Duplicate attempts and attempts on a closed manager reject.
+   * manager once it is not draining. Duplicate attempts and attempts during
+   * manager shutdown reject.
    */
   async register(plugin: E2EEPlugin): Promise<void> {
     const id = plugin.descriptor.id
-    if (this.shutdownPromise) throw new Error('E2EE manager is shut down')
+    if (this.shutdownPromise) throw new Error('E2EE manager is shutting down')
     if (this.registrations.has(id)) {
       throw new Error(`E2EE plugin already registered: ${id}`)
     }
@@ -254,8 +255,8 @@ export class E2EEManager {
     try {
       await entry.initialized
     } catch (error) {
-      await this.teardownRegistration(id, entry).catch((cleanupError) => {
-        this.logger.warn(`E2EE plugin ${id} cleanup after initialization failed`, cleanupError)
+      await this.teardownRegistration(id, entry).catch(() => {
+        this.logger.warn(`E2EE plugin ${id} cleanup after initialization failed`)
       })
       throw error
     }
@@ -265,8 +266,8 @@ export class E2EEManager {
     }
     this.plugins.set(id, plugin)
     this.logger.info(`E2EE plugin registered: ${id}`)
+    this.drainPendingPeerKeyChanges(id, plugin)
     this.notifyPluginChange(id, 'registered')
-    if (!entry.teardown) this.drainPendingPeerKeyChanges(id, plugin)
   }
 
   /**
@@ -321,8 +322,8 @@ export class E2EEManager {
     try {
       const callback = change === 'registered' ? this.pluginRegisteredCallback : this.pluginUnregisteredCallback
       callback?.(id)
-    } catch (error) {
-      this.logger.warn(`E2EE plugin ${id} ${change} listener threw`, error)
+    } catch {
+      this.logger.warn(`E2EE plugin ${id} ${change} listener threw`)
     }
     this.dispatchConversationSecurityChanged(null)
   }
@@ -1095,13 +1096,13 @@ export class E2EEManager {
   }
 
   /**
-   * Permanently close the manager. Cancels pending registrations, removes
-   * active plugins and waits for every teardown, including ones in progress.
-   * Repeated calls share the result. If any teardown failed, rejects with an
-   * AggregateError after all teardowns and manager cleanup have finished.
+   * Cancel pending registrations, remove active plugins and wait for every
+   * teardown, including ones in progress. Concurrent calls share the drain.
+   * Rejects with an AggregateError if a teardown failed, after all manager
+   * cleanup has finished. The manager then accepts new registrations.
    */
   shutdown(): Promise<void> {
-    return this.shutdownPromise ??= this.shutdownPlugins()
+    return this.shutdownPromise ??= this.shutdownPlugins().finally(() => { this.shutdownPromise = undefined })
   }
 
   private async shutdownPlugins(): Promise<void> {
@@ -1113,12 +1114,6 @@ export class E2EEManager {
     this.securityContextListeners.clear()
     this.conversationSecurityListeners.clear()
     this.forcedPlaintextConversations.clear()
-    this.pluginRegisteredCallback = null
-    this.pluginUnregisteredCallback = null
-    this.peerKeysChangedCallback = null
-    this.keyUnlockedCallback = null
-    this.plaintextGuard = undefined
-    this.strategyPinPolicy = null
     const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
     if (errors.length) throw new AggregateError(errors, 'E2EE plugin shutdown failed')
   }

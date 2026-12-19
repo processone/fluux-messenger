@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { DummyPlaintextPlugin } from './DummyPlaintextPlugin'
 import { E2EEManager } from './E2EEManager'
 import { InMemoryStorageBackend } from './PluginStorage'
+import type { Logger } from './types'
 
 function latch() {
   let release!: () => void
@@ -16,8 +17,9 @@ class LifecyclePlugin extends DummyPlaintextPlugin {
   }
 }
 
-function fixture() {
+function fixture(logger?: Logger) {
   const manager = new E2EEManager({
+    logger,
     storage: new InMemoryStorageBackend(),
     account: { jid: 'alice@example.test' },
     xmpp: {
@@ -81,25 +83,68 @@ describe('E2EEManager plugin lifecycle', () => {
     const finish = latch()
     const plugin = new LifecyclePlugin('openpgp')
     vi.spyOn(plugin, 'init').mockImplementation(async () => { started.release(); await finish.wait })
-    const shutdown = vi.spyOn(plugin, 'shutdown')
+    const cleanupStarted = latch()
+    const finishCleanup = latch()
+    const shutdown = vi.spyOn(plugin, 'shutdown').mockImplementation(async () => {
+      cleanupStarted.release()
+      await finishCleanup.wait
+    })
     const registering = manager.register(plugin)
     await started.wait
 
-    const remove = method === 'shutdown' ? manager.shutdown() : manager.unregister('openpgp')
+    let removed = false
+    const remove = (method === 'shutdown' ? manager.shutdown() : manager.unregister('openpgp')).then(() => { removed = true })
     const overlapping = manager.unregister('openpgp')
     const registration = expect(registering).rejects.toThrow('registration cancelled')
+    const other = new LifecyclePlugin('omemo:2')
+    if (method === 'shutdown') {
+      await expect(manager.register(other)).rejects.toThrow('shutting down')
+    } else {
+      await manager.register(other)
+    }
     expect(shutdown).not.toHaveBeenCalled()
+    expect(removed).toBe(false)
     finish.release()
+    await cleanupStarted.wait
+    expect(removed).toBe(false)
+    finishCleanup.release()
     await Promise.all([registration, remove, overlapping])
     expect(shutdown).toHaveBeenCalledOnce()
     expect(manager.getPlugin('openpgp')).toBeNull()
-    expect(events).toEqual([])
-    if (method === 'shutdown') {
-      await expect(manager.register(new LifecyclePlugin('omemo:2'))).rejects.toThrow('shut down')
-    } else {
-      await manager.register(new LifecyclePlugin('openpgp'))
-      expect(events).toEqual(['registered:openpgp'])
-    }
+    const expected = method === 'shutdown' ? [] : ['registered:omemo:2']
+    expect(events).toEqual(expected)
+    await manager.register(new LifecyclePlugin('openpgp'))
+    expect(events).toEqual([...expected, 'registered:openpgp'])
+  })
+
+  it('replays queued peer-key changes before announcing registration', async () => {
+    const { manager } = fixture()
+    const plugin = Object.assign(new LifecyclePlugin('openpgp'), { onPeerKeysChanged: vi.fn() })
+    const observed: string[] = []
+    manager.onPluginRegistered(() => { observed.push(...plugin.onPeerKeysChanged.mock.calls.flat()) })
+    manager.notifyPeerKeysChanged('bob@example.test', 'openpgp')
+    await manager.register(plugin)
+    expect(observed).toEqual(['bob@example.test'])
+  })
+
+  it('reports lifecycle failures without logging raw exception detail', async () => {
+    const warn = vi.fn()
+    const { manager } = fixture({ debug() {}, info() {}, warn, error() {} })
+    const failure = new Error('plugin account storage unavailable')
+    const plugin = new LifecyclePlugin('openpgp')
+    vi.spyOn(plugin, 'init').mockRejectedValueOnce(failure)
+    vi.spyOn(plugin, 'shutdown').mockRejectedValueOnce(failure)
+    const badListener = () => { throw failure }
+    manager.onPluginRegistered(badListener)
+    manager.onPluginUnregistered(badListener)
+    await expect(manager.register(plugin)).rejects.toBe(failure)
+    await manager.register(plugin)
+    await manager.unregister('openpgp')
+    expect(warn.mock.calls).toEqual([
+      ['E2EE plugin openpgp cleanup after initialization failed'],
+      ['E2EE plugin openpgp registered listener threw'],
+      ['E2EE plugin openpgp unregistered listener threw'],
+    ])
   })
 
   it('holds a removed ID until teardown settles', async () => {
@@ -126,11 +171,26 @@ describe('E2EEManager plugin lifecycle', () => {
     const omemo = new LifecyclePlugin('omemo:2')
     const error = new Error('plugin storage flush failed')
     const pgpShutdown = vi.spyOn(pgp, 'shutdown').mockRejectedValue(error)
-    const omemoShutdown = vi.spyOn(omemo, 'shutdown')
+    const omemoStarted = latch()
+    const finishOmemo = latch()
+    const omemoShutdown = vi.spyOn(omemo, 'shutdown').mockImplementation(async () => {
+      omemoStarted.release()
+      await finishOmemo.wait
+    })
     await manager.register(pgp)
     await manager.register(omemo)
 
-    const result = await Promise.allSettled([manager.shutdown(), manager.shutdown()])
+    const closing = manager.shutdown()
+    let completed = false
+    const resultPromise = Promise.allSettled([closing, manager.shutdown()]).then(result => {
+      completed = true
+      return result
+    })
+    await omemoStarted.wait
+    expect(completed).toBe(false)
+    expect(manager.listPlugins()).toEqual([])
+    finishOmemo.release()
+    const result = await resultPromise
     expect(manager.listPlugins()).toEqual([])
     expect(pgpShutdown).toHaveBeenCalledOnce()
     expect(omemoShutdown).toHaveBeenCalledOnce()

@@ -333,20 +333,34 @@ afterEach(() => {
 })
 
 describe('WebOpenPGPPlugin', () => {
-  it('detaches both verification subscriptions on shutdown (P1)', async () => {
+  it.each([false, true])('detaches both verification subscriptions on shutdown (P1, disposal error: %s)', async fail => {
     const { ctx } = makeCtx('alice@example.test')
     const subscriptions = new Set<string>()
+    const error = new Error('PEP subscription disposal failed')
+    let failOnce = fail
     ctx.xmpp.subscribePEP = (_jid, node) => {
       subscriptions.add(node)
-      return { unsubscribe: () => { subscriptions.delete(node) } }
+      return { unsubscribe: () => {
+        subscriptions.delete(node)
+        if (failOnce) {
+          failOnce = false
+          throw error
+        }
+      } }
     }
     const plugin = new WebOpenPGPPlugin()
     setSessionPassphrase('disposable test passphrase')
     await plugin.init(ctx)
-    const active = subscriptions.size
-    await plugin.shutdown()
-    expect(active).toBe(2)
+    expect(subscriptions.size).toBe(2)
+    if (fail) {
+      await expect(plugin.shutdown()).rejects.toMatchObject({ errors: [error] })
+    } else {
+      await plugin.shutdown()
+    }
     expect([...subscriptions]).toEqual([])
+    await plugin.init(ctx)
+    expect(subscriptions.size).toBe(2)
+    await plugin.shutdown()
   })
 
   describe('ensureKeyMaterial', () => {
