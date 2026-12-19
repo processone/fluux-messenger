@@ -240,6 +240,14 @@ known device that changes keys waits too, even if you have never verified it.
 The old key keeps its decision. A key already waiting stays held when the last
 verified device leaves.
 
+To verify a contact's OMEMO device, open their **Security details** and choose
+**Trust** on its row. Ask the contact to show the fingerprint on that device
+using a channel you already trust. Compare the full fingerprint and choose
+**Fingerprints match, verify** only if it matches exactly. Fluux names the
+selected device and displays its ID and OMEMO version when available. It can
+show your own fingerprint for the contact to check, but you can compare
+theirs even when yours is unavailable. OMEMO does not use the OpenPGP short code.
+
 **Don't trust** explicitly refuses a fingerprint. Renumbering the device does
 not lift that refusal. If the same key returns, it has the same decision.
 **Inactive** means a successful read or notification of the owner's device list

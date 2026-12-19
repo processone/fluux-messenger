@@ -856,6 +856,9 @@
             "couldNotDecryptUnreadable": "לא ניתן היה לקרוא את ההודעה הזאת"
         },
         "verifyPeer": {
+            "omemoTitle": "אימות מכשיר ה־OMEMO של {{name}}",
+            "omemoMenuViewVerified": "הצגת מכשיר ה־OMEMO המאומת של {{name}}",
+            "omemoBody": "יש לבקש מ־{{name}} להציג את טביעת האצבע במכשיר הזה. יש להשוות כל תו לטביעת האצבע שלהלן.",
             "chipAriaLabel": "מוצפן ל-{{name}}. לחץ כדי לאמת את טביעת האצבע",
             "dialogTitle": "אמת את מפתח OpenPGP של {{name}}",
             "menuViewVerified": "הצג את מפתח OpenPGP המאומת של {{name}}",

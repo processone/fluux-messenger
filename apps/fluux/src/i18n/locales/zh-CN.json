@@ -853,6 +853,9 @@
             "couldNotDecryptUnreadable": "无法读取此消息"
         },
         "verifyPeer": {
+            "omemoTitle": "验证 {{name}} 的 OMEMO 设备",
+            "omemoMenuViewVerified": "查看 {{name}} 已验证的 OMEMO 设备",
+            "omemoBody": "请让 {{name}} 在该设备上显示指纹，并与下方指纹逐一比对每个字符。",
             "chipAriaLabel": "已加密至 {{name}}。点击即可验证指纹",
             "dialogTitle": "验证 {{name}} 的 OpenPGP 密钥",
             "menuViewVerified": "查看 {{name}} 的已验证 OpenPGP 密钥",

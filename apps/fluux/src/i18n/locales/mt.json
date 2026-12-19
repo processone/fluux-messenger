@@ -861,6 +861,9 @@
             "couldNotDecryptUnreadable": "Dan il-messaġġ ma setax jinqara"
         },
         "verifyPeer": {
+            "omemoTitle": "Ivverifika l-apparat OMEMO ta’ {{name}}",
+            "omemoMenuViewVerified": "Uri l-apparat OMEMO vverifikat ta’ {{name}}",
+            "omemoBody": "Itlob lil {{name}} juri l-marka tas-swaba’ fuq dak l-apparat. Qabbel kull karattru mal-marka hawn taħt.",
             "chipAriaLabel": "Ikkriptat lil {{name}}. Ikklikkja biex tivverifika l-marka tas-saba'",
             "dialogTitle": "Ivverifika ċ-ċavetta OpenPGP ta' {{name}}",
             "menuViewVerified": "Uri ċ-ċavetta OpenPGP verifikata ta' {{name}}",

@@ -29,6 +29,7 @@ vi.mock('react-i18next', () => ({
 }))
 
 const baseProps = {
+  protocolId: 'openpgp',
   peerName: 'Bob',
   peerJid: 'bob@example.com',
   peerFingerprint: 'AABBCCDD11223344',

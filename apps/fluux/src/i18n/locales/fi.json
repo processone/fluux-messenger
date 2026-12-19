@@ -853,6 +853,9 @@
             "couldNotDecryptUnreadable": "Viestiä ei voitu lukea"
         },
         "verifyPeer": {
+            "omemoTitle": "Vahvista käyttäjän {{name}} OMEMO-laite",
+            "omemoMenuViewVerified": "Näytä käyttäjän {{name}} vahvistettu OMEMO-laite",
+            "omemoBody": "Pyydä käyttäjää {{name}} näyttämään sormenjälki kyseisessä laitteessa. Vertaa jokaista merkkiä alla olevaan sormenjälkeen.",
             "chipAriaLabel": "Salattu vastaanottajalle {{name}}. Napsauta vahvistaaksesi sormenjäljen",
             "dialogTitle": "Vahvista käyttäjän {{name}} OpenPGP-avain",
             "menuViewVerified": "Näytä käyttäjän {{name}} vahvistettu OpenPGP-avain",

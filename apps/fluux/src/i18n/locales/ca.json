@@ -857,6 +857,9 @@
             "couldNotDecryptUnreadable": "No s'ha pogut llegir aquest missatge"
         },
         "verifyPeer": {
+            "omemoTitle": "Verifica el dispositiu OMEMO de {{name}}",
+            "omemoMenuViewVerified": "Mostra el dispositiu OMEMO verificat de {{name}}",
+            "omemoBody": "Demana a {{name}} que mostri l’empremta digital en aquell dispositiu. Compara cada caràcter amb l’empremta de sota.",
             "chipAriaLabel": "Xifrat per a {{name}}. Fes clic per verificar l'empremta",
             "dialogTitle": "Verifica la clau OpenPGP de {{name}}",
             "menuViewVerified": "Mostra la clau OpenPGP verificada de {{name}}",
