@@ -1,5 +1,5 @@
 // Intent: OMEMO roadmap session 02. An attachment check must use the same contact routes as the final send.
-import { E2EEManager, InMemoryStorageBackend, createPluginStorage, serializePayloadEnvelope } from '@fluux/sdk'
+import { E2EEManager, InMemoryStorageBackend, createPluginStorage, parsePayloadEnvelope, serializePayloadEnvelope, type XMLElementData } from '@fluux/sdk'
 import { xml } from '@xmpp/client'
 import { describe, expect, it, vi } from 'vitest'
 import { OmemoPlugin, OMEMO_PLUGIN_ID } from './OmemoPlugin'
@@ -27,8 +27,13 @@ async function device(jid: string, network?: MockNetwork, publish = true) {
   const plugin = new OmemoPlugin()
   await manager.register(plugin)
   const identity = publish ? await plugin.ensureIdentity() : undefined
-  return { xmpp: ctx.xmpp, manager, plugin, storage: createPluginStorage(storage, `e2ee/${OMEMO_PLUGIN_ID}`),
+  return { xmpp: ctx.xmpp, manager, plugin, backend: storage, storage: createPluginStorage(storage, `e2ee/${OMEMO_PLUGIN_ID}`),
     net, publishes, sendStanza, id: Number(identity?.devices?.[0]?.deviceId) }
+}
+
+async function recoveredText(receiver: Awaited<ReturnType<typeof device>>, envelope: XMLElementData) {
+  const result = await receiver.manager.decryptInbound(envelope, { kind: 'direct', peer: alice })
+  return result?.plaintext && parsePayloadEnvelope(new TextDecoder().decode(result.plaintext))?.[0]?.text()
 }
 
 describe('direct attachment eligibility', () => {
@@ -40,8 +45,10 @@ describe('direct attachment eligibility', () => {
     await expect(sender.manager.checkAttachmentEligibility(direct)).resolves.toEqual({
       status: 'unsupported', code: 'omemo-legacy-text-only',
     })
-    const result = await sender.manager.encryptOutbound(direct, payload(xml('body', {}, 'Meet at the station.')))
+    const message = 'Meet at the station.'
+    const result = await sender.manager.encryptOutbound(direct, payload(xml('body', {}, message)))
     expect(result?.payload.stanzaElement.attrs.xmlns).toBe(NS_LEGACY_OMEMO)
+    expect(await recoveredText(peer, result!.payload.stanzaElement)).toBe(message)
   })
 
   it.each(['modern-only', 'dual-capable', 'own legacy sibling'])(
@@ -69,6 +76,13 @@ describe('direct attachment eligibility', () => {
       status: 'unsupported', code: 'omemo-legacy-text-only',
     })
     await expect(sender.manager.encryptOutbound(direct, attachment)).rejects.toMatchObject({ code: 'omemo-legacy-text-only' })
+    const message = 'The schedule is ready.'
+    const { payload: sent } = (await sender.manager.encryptOutbound(direct, payload(xml('body', {}, message))))!
+    const envelopes = [sent.stanzaElement, ...(sent.additionalStanzaElements ?? [])]
+    const modernEnvelope = envelopes.find(({ attrs }) => attrs.xmlns === NS_OMEMO)!
+    const legacyEnvelope = envelopes.find(({ attrs }) => attrs.xmlns === NS_LEGACY_OMEMO)!
+    expect(await recoveredText(peer, modernEnvelope)).toBe(message)
+    expect(await recoveredText(legacy, legacyEnvelope)).toBe(message)
     const row = (await sender.plugin.listPeerIdentities(bob)).find(({ deviceId }) => deviceId === legacy.id)!
     await sender.plugin.setIdentityTrust(bob, row.id, 'untrusted')
     await expect(sender.manager.checkAttachmentEligibility(direct)).resolves.toEqual({ status: 'supported' })
@@ -127,9 +141,38 @@ describe('direct attachment eligibility', () => {
     await expect(next.manager.checkAttachmentEligibility(direct)).resolves.toEqual({ status: 'supported' })
   })
 
-  it('checks a cold sender and a sender with an existing session without sending or accepting keys', async () => {
+  it.each(['automatic', 'pinned'])('does not start discovery after shutdown interrupts a %s check', async (selection) => {
     const sender = await device(alice, undefined, false)
     await device(bob, sender.net)
+    if (selection === 'pinned') sender.manager.setPinnedStrategy(direct, OMEMO_PLUGIN_ID)
+    const readKey = selection === 'pinned' ? 'identity' : `device-trust/2/${bob}`
+    let markEntered!: () => void
+    const entered = new Promise<void>((resolve) => { markEntered = resolve })
+    let releaseRead!: () => void
+    const resume = new Promise<void>((resolve) => { releaseRead = resolve })
+    const get = sender.backend.get.bind(sender.backend)
+    vi.spyOn(sender.backend, 'get').mockImplementation(async (key) => {
+      if (key.endsWith(`\u0000${readKey}`)) {
+        markEntered()
+        await resume
+      }
+      return get(key)
+    })
+    const query = vi.spyOn(sender.xmpp, 'queryPEP')
+    const subscribe = vi.spyOn(sender.xmpp, 'subscribePEP')
+    const pending = sender.manager.checkAttachmentEligibility(direct)
+    await entered
+    const closed = sender.manager.shutdown()
+    releaseRead()
+    await closed
+    expect(await pending).toEqual({ status: 'unresolved' })
+    expect(query).not.toHaveBeenCalled()
+    expect(subscribe).not.toHaveBeenCalled()
+  })
+
+  it('checks a cold sender and a sender with an existing session without sending or accepting keys', async () => {
+    const sender = await device(alice, undefined, false)
+    const peer = await device(bob, sender.net)
     const sessions = async () => Promise.all((await sender.storage.list('session/'))
       .sort().map(async (key) => [key, await sender.storage.get(key)]))
 
@@ -140,8 +183,9 @@ describe('direct attachment eligibility', () => {
     expect(sender.publishes).toEqual([])
     expect(sender.sendStanza).not.toHaveBeenCalled()
 
-    const result = await sender.manager.encryptOutbound(direct, payload(xml('body', {}, 'Meet at the station.')))
-    expect(result?.payload.stanzaElement.attrs.xmlns).toBe(NS_OMEMO)
+    const message = 'Meet at the station.'
+    const result = await sender.manager.encryptOutbound(direct, payload(xml('body', {}, message)))
+    expect(await recoveredText(peer, result!.payload.stanzaElement)).toBe(message)
     await sender.plugin.getPeerTrust(bob)
     const established = await sessions()
     expect(established).toHaveLength(1)

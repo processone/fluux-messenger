@@ -41,6 +41,7 @@
  */
 
 import type {
+  AttachmentPeerProbe,
   BareJID,
   ConversationHandle,
   ConversationTarget,
@@ -101,7 +102,6 @@ import {
 import {
   deserializePeerCache,
   serializePeerCache,
-  activePublics,
   activeFingerprints,
   eligibleVerifierPublics,
   upsertActive,
@@ -3047,106 +3047,85 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     this.freshThisSession.delete(peer)
     this.freshPeerRefreshGenerations.delete(peer)
     const existing = this.peerKeys.get(peer) ?? []
-    // ANY prior validated cert (active OR inactive) for a still-announced fp
-    // lets us ride out a transient data-node failure — an inactive cert that is
-    // authoritatively re-announced is reactivated and reused.
-    const hasPriorCert = (fp: string) =>
-      existing.some((c) => fingerprintsEqual(c.fingerprint, fp))
-    // "Prior evidence" the peer supports OX: any cached cert or a prior success.
-    const priorEvidence = existing.length > 0 || this.everSupported.has(peer)
-
-    let announced: string[]
-    try {
-      const meta = await ctx.xmpp.queryPEP(peer, PUBLIC_KEYS_METADATA_NODE, 1)
-      announced = parseAdvertisedFingerprints(meta)
-    } catch (err) {
-      // Metadata snapshot unavailable → keyset NOT fresh. With prior evidence
-      // OX is supported, keep supported:true so encrypt() runs and throws
-      // peer-keyset-incomplete (a transient the send path retries) — never a
-      // silent plaintext downgrade. Only with no evidence report unsupported.
-      const { kind, code } = classifyBoundaryError(err)
-      ctx.logger.debug(
-        `${this.pluginName()}: metadata refresh for ${peer} failed (${kind}/${code}): ${formatError(err)}`,
-      )
-      if (!this.isLatestPeerRefresh(peer, generation)) return this.cachedPeerSupport(peer)
+    const read = await this.readPeerKeyset(ctx, peer, existing)
+    if (!this.isLatestPeerRefresh(peer, generation)) return this.cachedPeerSupport(peer)
+    if (read.kind === 'unreadable') {
+      // Keep selecting OpenPGP for known keys so the send can report the outage.
       this.markKeysetIncomplete(peer)
-      return {
-        supported: priorEvidence,
-        ttl: kind === 'transient' ? PROBE_TRANSIENT_TTL_SECONDS : PROBE_NEGATIVE_TTL_SECONDS,
-      }
+      return { supported: existing.length > 0 || this.everSupported.has(peer), ttl: read.ttl }
     }
-
-    const nowIso = new Date().toISOString()
-
-    if (announced.length === 0) {
-      // Definitive: the account announces no keys. Retire every cert, clear
-      // stale health/rejections, mark the snapshot fresh (not incomplete).
-      if (!this.isLatestPeerRefresh(peer, generation)) return this.cachedPeerSupport(peer)
-      this.setPeerCerts(peer, markDepartedInactive(existing, new Set(), nowIso))
-      this.recordKeysetHealth(peer, { incomplete: false, rejections: [] })
-      this.markKeysetFresh(peer, generation)
-      return { supported: false, ttl: PROBE_NEGATIVE_TTL_SECONDS }
-    }
-
-    const rejections: CertRejection[] = []
-    const validated: KeyBundle[] = []
-    const retainedReannounced: string[] = [] // canonical fps kept across a blip
-    let unresolvedTransient = false
-    for (const fp of announced) {
-      const result = await this.fetchAdvertisedKeyClassified(peer, fp, rejections)
-      if (result.kind === 'valid') validated.push(result.bundle)
-      else if (result.kind === 'transient') {
-        // A transient blip on an fp we already hold is fine — reuse it. Only a
-        // transient on a re-announced fp with NO prior cert is truly incomplete.
-        if (hasPriorCert(fp)) retainedReannounced.push(toXep0373Fingerprint(fp))
-        else unresolvedTransient = true
-      }
-      // 'definitively-invalid' → recorded in `rejections`, excluded (not a recipient).
-    }
-
-    if (unresolvedTransient) {
-      // Retain prior certs across the blip; do not commit a pruned set. Health
-      // is BOTH incomplete AND whatever we definitively rejected this pass —
-      // a definitive rejection stays definitive even when a sibling key was
-      // only transiently unavailable, so it must not be hidden until that
-      // sibling recovers. MERGE rather than replace: an incomplete pass may not
-      // re-observe an earlier rejection (the rejected key's own data node may be
-      // the transient one this time), and replacing would erase it. Only a
-      // definitive refresh may replace or clear the stored set.
-      if (!this.isLatestPeerRefresh(peer, generation)) return this.cachedPeerSupport(peer)
+    if (read.kind === 'incomplete') {
+      // An incomplete pass can add rejections but cannot retire prior keys or rejections.
       this.markKeysetIncomplete(peer)
-      this.mergeKeysetRejections(peer, rejections)
+      this.mergeKeysetRejections(peer, read.rejections)
       return { supported: true, ttl: PROBE_TRANSIENT_TTL_SECONDS }
     }
-
-    // Definitive refresh: commit. Upsert validated (active); reactivate any
-    // re-announced fp retained across a blip; mark departed inactive; cap.
-    let next = existing
-    for (const b of validated) next = upsertActive(next, b)
-    next = next.map((c) =>
-      retainedReannounced.some((fp) => fingerprintsEqual(fp, c.fingerprint))
-        ? { ...c, active: true, inactiveAt: undefined }
-        : c,
-    )
-    // Build the still-announced set in CANONICAL form so markDepartedInactive's
-    // `Set.has()` matches the canonical stored fingerprints.
-    const stillAnnounced = new Set<string>([
-      ...validated.map((b) => toXep0373Fingerprint(b.fingerprint)),
-      ...retainedReannounced,
-    ])
-    next = markDepartedInactive(next, stillAnnounced, nowIso)
-    next = capUnverifiedInactive(next, (fp) => this.trustRecords.isVerified(peer, fp), UNVERIFIED_INACTIVE_CAP)
-    if (!this.isLatestPeerRefresh(peer, generation)) return this.cachedPeerSupport(peer)
-    this.setPeerCerts(peer, next)
-    this.recordKeysetHealth(peer, { incomplete: false, rejections })
+    this.setPeerCerts(peer, read.certs)
+    this.recordKeysetHealth(peer, { incomplete: false, rejections: read.rejections })
     this.markKeysetFresh(peer, generation)
-    const activeFps = activeFingerprints(next)
+    const activeFps = activeFingerprints(read.certs)
     if (activeFps.length > 0) this.everSupported.add(peer)
     return {
       supported: activeFps.length > 0,
       ttl: PROBE_NEGATIVE_TTL_SECONDS,
       ...(activeFps.length > 0 && { fingerprint: activeFps[0] }),
     }
+  }
+
+  /** Discover the keyset without updating freshness, holds, or publication state. */
+  private async readPeerKeyset(ctx: PluginContext, peer: BareJID, existing: CachedPeerCert[], advisory = false): Promise<
+    | { kind: 'unreadable'; ttl: number }
+    | { kind: 'incomplete'; rejections: CertRejection[] }
+    | { kind: 'complete'; certs: CachedPeerCert[]; rejections: CertRejection[] }
+  > {
+    let announced: string[]
+    try {
+      const meta = await (advisory
+        ? ctx.xmpp.queryPEP(peer, PUBLIC_KEYS_METADATA_NODE, 1, { strict: true })
+        : ctx.xmpp.queryPEP(peer, PUBLIC_KEYS_METADATA_NODE, 1))
+      announced = parseAdvertisedFingerprints(meta)
+    } catch (err) {
+      const { kind, code } = classifyBoundaryError(err)
+      const condition = err instanceof Error ? (err as Error & { condition?: string }).condition ?? err.message : undefined
+      if (advisory && condition === 'item-not-found' && existing.length === 0 && !this.everSupported.has(peer)) {
+        return { kind: 'complete', certs: [], rejections: [] }
+      }
+      ctx.logger.debug(
+        `${this.pluginName()}: metadata refresh for ${peer} failed (${kind}/${code}): ${formatError(err)}`,
+      )
+      return { kind: 'unreadable', ttl: kind === 'transient' ? PROBE_TRANSIENT_TTL_SECONDS : PROBE_NEGATIVE_TTL_SECONDS }
+    }
+
+    const nowIso = new Date().toISOString()
+    if (announced.length === 0) {
+      return { kind: 'complete', certs: markDepartedInactive(existing, new Set(), nowIso), rejections: [] }
+    }
+    const rejections: CertRejection[] = []
+    const validated: KeyBundle[] = []
+    const retainedReannounced: string[] = []
+    let unresolvedTransient = false
+    for (const fp of announced) {
+      if (this.ctx !== ctx) return { kind: 'unreadable', ttl: PROBE_TRANSIENT_TTL_SECONDS }
+      const result = await this.fetchAdvertisedKeyClassified(peer, fp, rejections)
+      if (result.kind === 'valid') validated.push(result.bundle)
+      else if (result.kind === 'transient') {
+        // A still-announced cert previously validated for this peer survives a transient PEP failure.
+        if (existing.some((cert) => fingerprintsEqual(cert.fingerprint, fp))) retainedReannounced.push(toXep0373Fingerprint(fp))
+        else unresolvedTransient = true
+      }
+    }
+    if (unresolvedTransient) return { kind: 'incomplete', rejections }
+
+    let next = existing
+    for (const bundle of validated) next = upsertActive(next, bundle)
+    next = next.map((cert) =>
+      retainedReannounced.some((fp) => fingerprintsEqual(fp, cert.fingerprint))
+        ? { ...cert, active: true, inactiveAt: undefined }
+        : cert,
+    )
+    const stillAnnounced = new Set([...validated.map((bundle) => toXep0373Fingerprint(bundle.fingerprint)), ...retainedReannounced])
+    next = markDepartedInactive(next, stillAnnounced, nowIso)
+    return { kind: 'complete', certs: capUnverifiedInactive(next, (fp) => this.trustRecords.isVerified(peer, fp), UNVERIFIED_INACTIVE_CAP), rejections }
   }
 
   /**
@@ -3396,11 +3375,6 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
   // Keyset read helpers (consumed by encrypt/decrypt — Tasks 6-7)
   // ---------------------------------------------------------------------------
 
-  /** Active (still-announced) validated public certs — the encryption recipients. */
-  private getActivePeerPublics(peer: BareJID): string[] {
-    return activePublics(this.peerKeys.get(peer) ?? [])
-  }
-
   /**
    * Our OWN account's active announced public certs — the sibling devices we
    * fan an outgoing message out to so every one of our clients can read it
@@ -3418,8 +3392,8 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
    * decision wait; our own account's never do, as before (#1452 covers
    * contacts).
    */
-  private activeKeyStandings(peer: BareJID): Array<{ cert: CachedPeerCert; standing: KeyStanding }> {
-    return this.keyStandings(peer).filter((k) => k.cert.active)
+  private activeKeyStandings(peer: BareJID, certs?: CachedPeerCert[]): Array<{ cert: CachedPeerCert; standing: KeyStanding }> {
+    return this.keyStandings(peer, true, certs).filter((k) => k.cert.active)
   }
 
   /**
@@ -3428,11 +3402,11 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
    * verification list (see {@link _verificationsKnown}): that wait is no
    * decision about the key, so it is never saved as a hold.
    */
-  private keyStandings(peer: BareJID, withListWait = true): Array<{ cert: CachedPeerCert; standing: KeyStanding }> {
+  private keyStandings(peer: BareJID, withListWait = true, certs = this.peerKeys.get(peer) ?? []): Array<{ cert: CachedPeerCert; standing: KeyStanding }> {
     const holdsNewKeys = this.holdsNewKeys(peer)
     const trustPending = this.trustPending(peer)
     const listWait = withListWait && !holdsNewKeys && this.waitsForVerifications(peer)
-    return (this.peerKeys.get(peer) ?? []).map((cert) => {
+    return certs.map((cert) => {
       const decision = this.trustRecords.decisionOf(peer, cert.fingerprint)
       return { cert, standing: keyStanding(decision, holdsNewKeys, trustPending || (listWait && decision === undefined)) }
     })
@@ -3615,9 +3589,38 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     // Stateless — no per-conversation resources to release.
   }
 
+  async probeAttachmentPeer(peer: BareJID): Promise<AttachmentPeerProbe> {
+    const ctx = this.requireCtx()
+    const generation = this.peerRefreshGenerations.get(peer)
+    const existing = this.peerKeys.get(peer) ?? []
+    const read = await this.readPeerKeyset(ctx, peer, existing, true)
+    const incomplete = read.kind !== 'complete'
+    const certs = read.kind === 'complete' ? read.certs : existing
+    const current = () => this.ctx === ctx && generation === this.peerRefreshGenerations.get(peer)
+    const supported = read.kind === 'incomplete' || (read.kind === 'unreadable'
+      ? existing.length > 0 || this.everSupported.has(peer)
+      : certs.some(({ active }) => active))
+    return {
+      supported,
+      incomplete,
+      hasVerifiedRecipient: current() ? this.activeKeyStandings(peer, certs)
+        .some(({ standing }) => standing.used && standing.trust === 'verified') : undefined,
+      check: async () => {
+        await this._firstVerificationsRead?.done
+        if (!current() || incomplete) return { status: 'unresolved', code: 'peer-keyset-incomplete' }
+        if (this._ownKeyConflict) return { status: 'unresolved', code: 'own-key-conflict' }
+        const readiness = this.selfSealState()
+        if (readiness !== 'ready') {
+          return { status: 'unresolved', code: readiness === 'locked' ? 'key-locked' : 'key-unavailable' }
+        }
+        this.requireOutboundPeerPublics(peer, this.activeKeyStandings(peer, certs))
+        return { status: 'supported' }
+      },
+    }
+  }
+
   async checkAttachmentEligibility(peer: BareJID): Promise<EncryptedAttachmentEligibility> {
-    await this.outboundPeerKeys(peer)
-    return { status: 'supported' }
+    return (await this.probeAttachmentPeer(peer)).check()
   }
 
   private async outboundPeerKeys(peer: BareJID): Promise<string[]> {
@@ -3643,23 +3646,27 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     // The keys held on the account's devices, and the verifications made
     // there, are known once this session read the account's list.
     await this._firstVerificationsRead?.done
+    return this.requireOutboundPeerPublics(peer, this.activeKeyStandings(peer))
+  }
+
+  private requireOutboundPeerPublics(peer: BareJID, keys: ReturnType<OpenPGPPluginBase['activeKeyStandings']>): string[] {
     // Fan out to every active (still-announced) validated peer cert the user
     // has not refused and that is not waiting for their decision (#1059, #1452).
-    if (this.getActivePeerPublics(peer).length === 0) {
+    if (keys.length === 0) {
       throw new E2EEPluginError(
         'transient',
         'peer-key-missing',
         `${this.pluginName()}: no cached public key for ${peer} — probe first`,
       )
     }
-    const peerPublics = this.getUsedPeerPublics(peer)
+    const peerPublics = keys.filter(({ standing }) => standing.used).map(({ cert }) => cert.publicArmored)
     if (peerPublics.length === 0) {
       // Every key is held or refused. Sending to none of them would not be
       // encryption, and falling back to plaintext would leak the message.
       // Keys that wait only for trust data of an earlier version, or for
       // the account's verification list, need no decision: both are tried
       // again on their own.
-      const reasons = new Set(this.activeKeyStandings(peer).map((k) => k.standing.notUsedReason))
+      const reasons = new Set(keys.map((k) => k.standing.notUsedReason))
       const [code, why] = reasons.has('awaiting-decision')
         ? ['peer-keys-awaiting-decision', `every key of ${peer} waits for the user's decision`]
         : reasons.has('trust-pending')

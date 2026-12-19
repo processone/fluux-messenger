@@ -10,6 +10,7 @@ export type {
   AccountInfo,
   ArchiveDecryptItem,
   AttachmentEligibility,
+  AttachmentPeerProbe,
   BareJID,
   ConversationHandle,
   ConversationTarget,

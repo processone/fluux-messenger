@@ -93,19 +93,20 @@ still need a signature check continue to use deferred decryption.
 Call `await manager.checkAttachmentEligibility({ kind: 'direct', peer })` on
 the active account's `E2EEManager`. It follows the same protocol selection as
 `encryptOutbound`, including host preference and explicit overrides. It does
-not send a stanza, open an encryption conversation, establish or advance an
-OMEMO session, or record a trust decision for first use.
+not send a message, open an encryption conversation, establish or advance an
+OMEMO session, publish verification data, or accept a recipient identity.
 
 | Result | What it means |
 | --- | --- |
 | `supported` | The selected encrypted routes support attachment content. Continue applying normal upload protection and send checks. |
 | `unsupported` | A selected route cannot carry the attachment. For `omemo-legacy-text-only`, a contact needs legacy OMEMO; a sender's own legacy-only sibling does not block the upload. |
-| `unresolved` | The SDK could not establish attachment support. Examples include an unreadable OMEMO device list, no eligible recipients on the selected route, a replaced account, or a plugin without the optional check. The result can include the plugin's error code. Do not retry unencrypted. |
+| `unresolved` | The SDK could not establish attachment support. Examples include unreadable discovery, a known unavailable signing key, no eligible recipients, a replaced account, or a plugin without the optional check. The result can include the plugin's error code. Do not retry unencrypted. |
 | `not-encrypted` | No encrypted strategy was selected, or the user explicitly forced plaintext. This is not permission to upload or send in cleartext; apply the normal plaintext policy. |
 
-Discovery can refresh OpenPGP recipient key metadata or read OMEMO 2 and legacy
+Discovery can send read requests for OpenPGP recipient keys, OMEMO 2 and legacy
 PEP device lists for the contact and account, and the bundles needed for route
-selection. OMEMO may refresh observed device metadata and read existing session
+selection. OpenPGP does not persist holds from the advisory snapshot; normal
+sends still refresh and persist them. OMEMO may refresh observed device metadata and read existing session
 records without using them to encrypt. A usable bundle is only a candidate:
 creating a session, wrapping keys, and verifying the final recipient set still
 happen at send time. Discard the result if the client switches accounts, and

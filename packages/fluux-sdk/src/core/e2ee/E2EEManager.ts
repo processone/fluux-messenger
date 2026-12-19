@@ -6,6 +6,7 @@ import type {
   AccountInfo,
   ArchiveDecryptItem,
   AttachmentEligibility,
+  AttachmentPeerProbe,
   BareJID,
   ConversationSecurity,
   ConversationTarget,
@@ -70,9 +71,16 @@ export type SecurityContextUpdateListener = (update: SecurityContextUpdate) => v
  * `null` means "no pin — use automatic selection".
  */
 export type PinnedStrategy = string | null
-type StrategyPolicy = (target: ConversationTarget, candidates: readonly E2EEPlugin[]) => Promise<
-  PinnedStrategy | ({ id: string } & OutboundEncryptionOptions)
->
+type StrategyPolicy = (
+  target: ConversationTarget,
+  candidates: readonly E2EEPlugin[],
+  hasVerifiedRecipient: (plugin: E2EEPlugin, peer: BareJID) => Promise<boolean | undefined>,
+) => Promise<PinnedStrategy | ({ id: string } & OutboundEncryptionOptions)>
+
+interface AttachmentDiscovery {
+  incomplete: boolean
+  snapshots: Map<E2EEPlugin, AttachmentPeerProbe>
+}
 
 
 /**
@@ -600,14 +608,15 @@ export class E2EEManager {
     const current = () => !this.shutdownPromise && session === this.capabilitySession &&
       !this.isForcedPlaintext(target) && pin === this.getPinnedStrategy(target) && policy === this.strategyPinPolicy
     try {
-      let probeFailed = false
-      const selected = await this.resolveStrategy(target, () => { probeFailed = true })
+      const discovery = { incomplete: false, snapshots: new Map<E2EEPlugin, AttachmentPeerProbe>() }
+      const selected = await this.resolveStrategy(target, discovery)
       if (!current()) return { status: 'unresolved' }
-      if (!selected) return probeFailed || (pin !== null && !this.plugins.has(pin))
+      if (!selected) return discovery.incomplete || (pin !== null && !this.plugins.has(pin))
         ? { status: 'unresolved' }
         : { status: 'not-encrypted', reason: 'no-strategy' }
       const { plugin, options } = selected
-      const result = await plugin.checkAttachmentEligibility?.(target.peer, options)
+      const snapshot = discovery.snapshots.get(plugin)
+      const result = await (snapshot ? snapshot.check(options) : plugin.checkAttachmentEligibility?.(target.peer, options))
       return current() && this.plugins.get(plugin.descriptor.id) === plugin && result
         ? result : { status: 'unresolved' }
     } catch (error) {
@@ -616,7 +625,7 @@ export class E2EEManager {
     }
   }
 
-  private async resolveStrategy(target: ConversationTarget, onProbeFailure?: () => void): Promise<{ plugin: E2EEPlugin; options?: OutboundEncryptionOptions } | null> {
+  private async resolveStrategy(target: ConversationTarget, discovery?: AttachmentDiscovery): Promise<{ plugin: E2EEPlugin; options?: OutboundEncryptionOptions } | null> {
     if (this.isForcedPlaintext(target)) return null
     const pin = this.getPinnedStrategy(target)
     if (pin) {
@@ -625,13 +634,18 @@ export class E2EEManager {
       this.logger.warn(`Pinned strategy unavailable, falling back: ${pin}`)
     }
 
-    const mutual = await this.mutuallySupported(target, onProbeFailure)
+    const mutual = await this.mutuallySupported(target, discovery)
     if (mutual.length === 0) {
       this.logger.warn(`no mutual E2EE support for ${targetLabel(target)}`)
       return null
     }
     if (this.strategyPinPolicy) {
-      const preferred = await this.strategyPinPolicy(target, mutual)
+      const preferred = await this.strategyPinPolicy(target, mutual, async (plugin, peer) => {
+        const snapshot = discovery?.snapshots.get(plugin)
+        if (snapshot && target.kind === 'direct' && target.peer === peer) return snapshot.hasVerifiedRecipient
+        const identities = await plugin.listPeerIdentities?.(peer).catch(() => undefined)
+        return identities?.some(({ trust, usedForEncryption }) => trust === 'verified' && usedForEncryption)
+      })
       const id = typeof preferred === 'object' && preferred ? preferred.id : preferred
       const eligible = id && mutual.find((plugin) => plugin.descriptor.id === id && this.plugins.get(id) === plugin)
       if (eligible) return { plugin: eligible, options: typeof preferred === 'object' && preferred ? preferred : undefined }
@@ -642,18 +656,28 @@ export class E2EEManager {
   }
 
   /** Probe every plugin against the target and return the ones that fit. */
-  private async mutuallySupported(target: ConversationTarget, onProbeFailure?: () => void): Promise<E2EEPlugin[]> {
+  private async mutuallySupported(target: ConversationTarget, discovery?: AttachmentDiscovery): Promise<E2EEPlugin[]> {
     const peers = targetPeers(target)
     const out: E2EEPlugin[] = []
     for (const plugin of this.plugins.values()) {
       if (target.kind === 'muc' && !plugin.descriptor.features.groupChat) continue
-      const ok = await this.peersAllSupport(plugin, peers, onProbeFailure)
-      if (ok) out.push(plugin)
+      if (discovery && target.kind === 'direct' && plugin.probeAttachmentPeer) {
+        try {
+          const snapshot = await plugin.probeAttachmentPeer(target.peer)
+          discovery.snapshots.set(plugin, snapshot)
+          if (snapshot.incomplete) discovery.incomplete = true
+          if (snapshot.supported) out.push(plugin)
+        } catch {
+          discovery.incomplete = true
+        }
+        continue
+      }
+      if (await this.peersAllSupport(plugin, peers, discovery)) out.push(plugin)
     }
     return out
   }
 
-  private async peersAllSupport(plugin: E2EEPlugin, peers: BareJID[], onProbeFailure?: () => void): Promise<boolean> {
+  private async peersAllSupport(plugin: E2EEPlugin, peers: BareJID[], discovery?: { incomplete: boolean }): Promise<boolean> {
     for (const peer of peers) {
       const cached = this.capabilityCache.get(plugin.descriptor.id, peer)
       if (cached) {
@@ -666,7 +690,7 @@ export class E2EEManager {
         if (session === this.capabilitySession) this.capabilityCache.put(plugin.descriptor.id, peer, support)
         if (!support.supported) return false
       } catch (err) {
-        onProbeFailure?.()
+        if (discovery) discovery.incomplete = true
         this.logger.warn(`Capability probe failed: ${plugin.descriptor.id} ${getDomain(peer)}`, err)
         return false
       }
