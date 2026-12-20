@@ -855,7 +855,9 @@
             },
             "couldNotDecryptKeyUnavailable": "Šifrēts ar atslēgu, kuras šai ierīcei nav",
             "couldNotDecryptSignature": "Šis ziņojums netika parādīts, jo tā parakstam nevarēja uzticēties",
-            "couldNotDecryptUnreadable": "Šo ziņojumu neizdevās izlasīt"
+            "couldNotDecryptUnreadable": "Šo ziņojumu neizdevās izlasīt",
+            "deviceNotIncluded": "Ierīce netika iekļauta",
+            "deviceNotIncludedHelp": "Izlasiet ziņojumu ierīcē, kas to jau var atvērt, vai lūdziet sūtītājam pārbaudīt šo ierīci un nosūtīt ziņojumu vēlreiz ar jaunu šifrējumu."
         },
         "verifyPeer": {
             "omemoTitle": "Pārbaudīt kontaktpersonas {{name}} OMEMO ierīci",

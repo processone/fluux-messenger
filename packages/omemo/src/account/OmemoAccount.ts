@@ -21,6 +21,7 @@ import {
   decodeAuthMessage,
   encodeKeyExchange,
   decodeKeyExchange,
+  omemo2KeyMaterialLength,
   type OmemoKeyExchange,
 } from '../omemo2/wire'
 import { assertValidBundle, type Bundle, type OmemoMessage, type OmemoKey } from '../omemo2/codec'
@@ -857,7 +858,7 @@ export class OmemoAccount {
     const legacy = protocol === 'legacy'
     const keyAndHmac = result.plaintext
     const validLength = legacy ? keyAndHmac.length === 32 || (!msg.payload && keyAndHmac.length === 16)
-      : keyAndHmac.length === (msg.payload ? 48 : 32)
+      : keyAndHmac.length === omemo2KeyMaterialLength(!!msg.payload)
     if (!validLength) {
       throw new OmemoError('malformed', 'unexpected key material length')
     }

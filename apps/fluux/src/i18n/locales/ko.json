@@ -852,7 +852,9 @@
             },
             "couldNotDecryptKeyUnavailable": "이 기기에 없는 키로 암호화됨",
             "couldNotDecryptSignature": "이 메시지는 서명을 신뢰할 수 없어 표시되지 않았습니다",
-            "couldNotDecryptUnreadable": "이 메시지를 읽을 수 없습니다"
+            "couldNotDecryptUnreadable": "이 메시지를 읽을 수 없습니다",
+            "deviceNotIncluded": "이 기기가 포함되지 않음",
+            "deviceNotIncludedHelp": "이미 메시지를 열 수 있는 기기에서 읽거나, 보낸 사람에게 이 기기를 확인한 뒤 메시지를 새로 암호화해 다시 보내 달라고 요청하세요."
         },
         "verifyPeer": {
             "omemoTitle": "{{name}}의 OMEMO 기기 확인",

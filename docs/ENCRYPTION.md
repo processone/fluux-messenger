@@ -224,6 +224,10 @@ When both methods are available, Fluux prefers OMEMO unless you verified the con
 | [XEP-0446](https://xmpp.org/extensions/xep-0446.html) File Metadata          | Original filename, size, mimetype, encrypted with body  |
 | [RFC 9580](https://www.rfc-editor.org/rfc/rfc9580) OpenPGP                   | The underlying cryptography (via Sequoia-PGP)           |
 
+## When an OMEMO 2 message did not include this device
+
+If Fluux shows **Device not included**, the sender did not encrypt the original message for this device. Reopening the chat or downloading its archive cannot add the missing key. Read the message on a device that can already open it, or ask the sender to verify this device and resend the message with fresh encryption.
+
 ## OMEMO device trust
 
 Fluux shows an OMEMO 2 name only when the device’s published bundle verifies the name’s signature. A signed name does not make the key trusted; compare the fingerprint when you verify a key.

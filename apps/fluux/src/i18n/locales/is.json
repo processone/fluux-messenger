@@ -852,7 +852,9 @@
             },
             "couldNotDecryptKeyUnavailable": "Dulkóðað með lykli sem þetta tæki hefur ekki",
             "couldNotDecryptSignature": "Þessi skilaboð voru ekki sýnd því ekki var hægt að treysta undirskrift þeirra",
-            "couldNotDecryptUnreadable": "Ekki tókst að lesa þessi skilaboð"
+            "couldNotDecryptUnreadable": "Ekki tókst að lesa þessi skilaboð",
+            "deviceNotIncluded": "Tækið var ekki tekið með",
+            "deviceNotIncludedHelp": "Lestu skilaboðin í tæki sem getur þegar opnað þau eða biddu sendandann að staðfesta þetta tæki og senda skilaboðin aftur með nýrri dulkóðun."
         },
         "verifyPeer": {
             "omemoTitle": "Staðfesta OMEMO-tæki {{name}}",

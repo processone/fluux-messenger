@@ -45,6 +45,7 @@ type RetryModification = ArchiveSignal['effect']
  *   untrusted and `encryptedPayload` stays for the later signature check.
  * - `modification`: decrypt surfaced a signal targeting another message —
  *   durably record it, apply its target effect and remove the placeholder.
+ * - `control`: a consumed transport or legacy control, with no row to keep.
  * - `unsupported`: protocol we have no plugin for — clear `encryptedPayload`, tag `unsupportedEncryption`, keep body.
  * - `rejected`: signature is invalid (final, never retryable) — a real message placeholder is
  *   replaced with a "[Message rejected]" body; a bodiless-signal placeholder (forged reaction/
@@ -61,7 +62,7 @@ type RetryOutcome =
   | { kind: 'unsupported'; info: { namespace: string; name: string } }
   | { kind: 'rejected'; securityContext?: MessageSecurityContext }
   | { kind: 'pending' }
-  | { kind: 'legacy-control'; replayCandidate?: string; protocolId?: string }
+  | { kind: 'control'; replayCandidate?: string; protocolId?: string; transport?: true }
   | { kind: 'unavailable'; contentAvailability: NonNullable<Message['contentAvailability']>; clearPayload?: true; securityContext?: MessageSecurityContext }
 
 function unavailableUpdates(message: Pick<Message, 'contentAvailability'>, outcome: Extract<RetryOutcome, { kind: 'unavailable' }>): Partial<Pick<Message, 'contentAvailability' | 'encryptedPayload' | 'body' | 'securityContext'>> | undefined {
@@ -314,7 +315,7 @@ export class DeferredDecryptEngine {
         }
         if (outcome.kind === 'pending') continue
         this.correctionRecoveries.delete(key)
-        if (outcome.kind === 'legacy-control') continue
+        if (outcome.kind === 'control') continue
         if (outcome.kind === 'decrypted') {
           request.apply(recoveredUpdates(message, outcome, accountScope))
           decryptedCount++
@@ -364,7 +365,7 @@ export class DeferredDecryptEngine {
           } else if (outcome.kind === 'unavailable') {
             const updates = unavailableUpdates(msg, outcome)
             if (updates) chatBindings.updateMessage(conversationId, msg, guardedUpdates(msg, updates, accountScope))
-          } else if (outcome.kind === 'modification' || outcome.kind === 'legacy-control') {
+          } else if (outcome.kind === 'modification' || outcome.kind === 'control') {
             if (!await this.dropChatPlaceholder(conversationId, msg, stores, accountScope, accountChanged, outcome)) continue
             if (accountChanged()) return decryptedCount
             if (outcome.kind === 'modification') decryptedCount++
@@ -500,7 +501,7 @@ export class DeferredDecryptEngine {
             if (accountChanged()) return decryptedCount
           }
           stores.chat.refreshLastMessageContent?.(conversationId, msg, updates)
-        } else if (outcome.kind === 'modification' || outcome.kind === 'legacy-control') {
+        } else if (outcome.kind === 'modification' || outcome.kind === 'control') {
           if (!await this.dropChatPlaceholder(conversationId, msg, stores, accountScope, accountChanged, outcome)) continue
           if (accountChanged()) return decryptedCount
           if (outcome.kind === 'modification') decryptedCount++
@@ -568,7 +569,7 @@ export class DeferredDecryptEngine {
         } else if (outcome.kind === 'unavailable') {
           const updates = unavailableUpdates(lastMessage, outcome)
           if (updates) chatBindings.refreshLastMessageContent?.(conversationId, lastMessage, guardedUpdates(lastMessage, updates, accountScope))
-        } else if (outcome.kind === 'modification' || outcome.kind === 'legacy-control') {
+        } else if (outcome.kind === 'modification' || outcome.kind === 'control') {
           // Until decrypted, an outgoing signal can carry a fallback body and
           // become the preview even though it has no row in loaded history.
           if (!await this.dropChatPlaceholder(conversationId, lastMessage, stores, accountScope, accountChanged, outcome)) continue
@@ -611,7 +612,7 @@ export class DeferredDecryptEngine {
     stores: StoreBindings,
     accountScope: string | null,
     accountChanged: () => boolean,
-    outcome?: Extract<RetryOutcome, { kind: 'modification' | 'legacy-control' }>,
+    outcome?: Extract<RetryOutcome, { kind: 'modification' | 'control' }>,
   ): Promise<boolean> {
     const modification = outcome?.kind === 'modification' ? outcome : undefined
     const contentRecovery = captureContentSource(placeholder, accountScope)
@@ -637,17 +638,17 @@ export class DeferredDecryptEngine {
       await this.deps.cache.deleteMessage('chat', conversationId, placeholder.id, placeholder.from, accountScope, key)
     }
     if (accountChanged() || !isCurrent()) return false
-    if (outcome?.kind === 'legacy-control') {
-      await this.deps.removeSearchMessage?.(placeholder, accountScope).catch(error => logWarn(`Could not remove consumed legacy placeholder from search: ${String(error)}`))
+    if (outcome?.kind === 'control') {
+      await this.deps.removeSearchMessage?.(placeholder, accountScope).catch(error => logWarn(`Could not remove consumed encrypted placeholder from search: ${String(error)}`))
       if (accountChanged() || !isCurrent()) return false
     }
     const selected = { ...placeholder, contentRecovery }
     if (modification && !(archiveId && stores.chat.rememberArchiveSignalForRecovery && modification.modification.type === 'reactions')) {
       this.applyChatModification(conversationId, selected, modification.modification, stores.chat)
     } else stores.chat.removeMessage(conversationId, selected)
-    if (modification && archiveId && !accountChanged()) {
+    if ((modification || (outcome?.kind === 'control' && outcome.transport)) && archiveId && !accountChanged()) {
       stores.chat.discardPurgedRemoteDisplayed?.(conversationId, archiveId)
-    } else if (archiveId && outcome?.kind === 'legacy-control' && outcome.replayCandidate && outcome.protocolId) {
+    } else if (archiveId && outcome?.kind === 'control' && outcome.replayCandidate && outcome.protocolId) {
       await stores.chat.settleLegacyArchiveMarker?.({
         ...placeholder, encryptedPayload: undefined, contentAvailability: { state: 'ready' },
         securityContext: { protocolId: outcome.protocolId, trust: 'untrusted', legacyReplayKey: outcome.replayCandidate },
@@ -759,10 +760,11 @@ export class DeferredDecryptEngine {
         return { kind: 'pending' }
       }
 
-      // A consumed legacy envelope has no body by design, not because it needs another retry.
-      if (messageContext === 'chat' && result.legacyControl) return {
-        kind: 'legacy-control', replayCandidate: result.securityContext?.legacyReplayCandidate,
+      // A consumed transport has no body by design, not because it needs another retry.
+      if (result.chatControl) return {
+        kind: 'control', replayCandidate: result.securityContext?.legacyReplayCandidate,
         protocolId: result.securityContext?.protocolId,
+        ...(result.chatControl === 'omemo2-transport' && { transport: true }),
       }
 
       // Protocol we have no plugin for (e.g. OMEMO): nothing to retry. Drop the

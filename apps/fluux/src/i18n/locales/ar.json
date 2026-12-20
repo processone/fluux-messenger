@@ -863,7 +863,9 @@
             },
             "couldNotDecryptKeyUnavailable": "مشفَّرة بمفتاح لا يملكه هذا الجهاز",
             "couldNotDecryptSignature": "لم تُعرض هذه الرسالة لأنه تعذّر الوثوق بتوقيعها",
-            "couldNotDecryptUnreadable": "تعذّرت قراءة هذه الرسالة"
+            "couldNotDecryptUnreadable": "تعذّرت قراءة هذه الرسالة",
+            "deviceNotIncluded": "لم يُشمَل هذا الجهاز",
+            "deviceNotIncludedHelp": "اقرأ الرسالة على جهاز يمكنه فتحها بالفعل، أو اطلب من المرسِل التحقق من هذا الجهاز وإعادة إرسال الرسالة بتشفير جديد."
         },
         "verifyPeer": {
             "omemoTitle": "تحقّق من جهاز OMEMO الخاص بـ{{name}}",

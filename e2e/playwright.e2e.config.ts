@@ -62,6 +62,7 @@ const SUITES = [
   { name: 'backup-recovery', testMatch: 'backup-recovery.ts' },
   { name: 'archiving', testMatch: 'archiving-preferences.ts' },
   { name: 'message-updates', testMatch: 'message-updates.ts' },
+  { name: 'omemo-omitted-device', testMatch: 'omemo-omitted-device.ts' },
   { name: 'message-links', testMatch: 'message-links.ts' },
   { name: 'xmpp-link-actions', testMatch: 'xmpp-link-actions.ts' },
   { name: 'contact-presence', testMatch: 'contact-presence.ts' },

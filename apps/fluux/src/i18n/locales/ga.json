@@ -858,7 +858,9 @@
             },
             "couldNotDecryptKeyUnavailable": "Criptithe le heochair nach bhfuil ag an ngléas seo",
             "couldNotDecryptSignature": "Níor taispeánadh an teachtaireacht seo toisc nárbh fhéidir muinín a chur ina síniú",
-            "couldNotDecryptUnreadable": "Níorbh fhéidir an teachtaireacht seo a léamh"
+            "couldNotDecryptUnreadable": "Níorbh fhéidir an teachtaireacht seo a léamh",
+            "deviceNotIncluded": "Gléas nár cuireadh san áireamh",
+            "deviceNotIncludedHelp": "Léigh an teachtaireacht ar ghléas atá in ann í a oscailt cheana féin, nó iarr ar an seoltóir an gléas seo a fhíorú agus an teachtaireacht a chriptiú agus a sheoladh arís."
         },
         "verifyPeer": {
             "omemoTitle": "Fíoraigh gléas OMEMO {{name}}",

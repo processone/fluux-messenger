@@ -855,7 +855,9 @@
             },
             "couldNotDecryptKeyUnavailable": "מוצפן במפתח שאין במכשיר הזה",
             "couldNotDecryptSignature": "ההודעה לא הוצגה משום שלא ניתן היה לסמוך על החתימה שלה",
-            "couldNotDecryptUnreadable": "לא ניתן היה לקרוא את ההודעה הזאת"
+            "couldNotDecryptUnreadable": "לא ניתן היה לקרוא את ההודעה הזאת",
+            "deviceNotIncluded": "המכשיר לא נכלל",
+            "deviceNotIncludedHelp": "אפשר לקרוא את ההודעה במכשיר שכבר יכול לפתוח אותה, או לבקש מהשולח לאמת את המכשיר הזה ולשלוח את ההודעה שוב בהצפנה חדשה."
         },
         "verifyPeer": {
             "omemoTitle": "אימות מכשיר ה־OMEMO של {{name}}",

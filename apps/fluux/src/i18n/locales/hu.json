@@ -852,7 +852,9 @@
             },
             "couldNotDecryptKeyUnavailable": "Olyan kulccsal titkosítva, amellyel ez az eszköz nem rendelkezik",
             "couldNotDecryptSignature": "Ez az üzenet nem jelent meg, mert az aláírása nem volt megbízható",
-            "couldNotDecryptUnreadable": "Ezt az üzenetet nem sikerült elolvasni"
+            "couldNotDecryptUnreadable": "Ezt az üzenetet nem sikerült elolvasni",
+            "deviceNotIncluded": "Az eszköz kimaradt",
+            "deviceNotIncludedHelp": "Olvasd el az üzenetet egy olyan eszközön, amely már meg tudja nyitni, vagy kérd meg a küldőt, hogy ellenőrizze ezt az eszközt, majd új titkosítással küldje el újra az üzenetet."
         },
         "verifyPeer": {
             "omemoTitle": "{{name}} OMEMO-eszközének ellenőrzése",

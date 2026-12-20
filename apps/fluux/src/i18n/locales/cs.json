@@ -858,7 +858,9 @@
             },
             "couldNotDecryptKeyUnavailable": "Zašifrováno klíčem, který toto zařízení nemá",
             "couldNotDecryptSignature": "Tato zpráva nebyla zobrazena, protože jejímu podpisu nelze důvěřovat",
-            "couldNotDecryptUnreadable": "Tuto zprávu se nepodařilo přečíst"
+            "couldNotDecryptUnreadable": "Tuto zprávu se nepodařilo přečíst",
+            "deviceNotIncluded": "Zařízení nebylo zahrnuto",
+            "deviceNotIncludedHelp": "Přečtěte si zprávu na zařízení, které ji už může otevřít, nebo požádejte odesílatele, aby toto zařízení ověřil a zprávu znovu zašifroval a odeslal."
         },
         "verifyPeer": {
             "omemoTitle": "Ověřit zařízení OMEMO kontaktu {{name}}",

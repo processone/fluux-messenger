@@ -6,6 +6,8 @@ import { bytesField, varintField } from '../primitives/protobuf'
 // No external protobuf dependency — field numbers and wire types below are an exact interop contract
 // with Conversations/python-omemo and must not be changed casually.
 
+export const OMEMO2_MAC_LENGTH = 16
+
 const WIRE_VARINT = 0
 const WIRE_LENGTH_DELIMITED = 2
 
@@ -146,4 +148,46 @@ export function decodeKeyExchange(b: Uint8Array): OmemoKeyExchange {
     else skipField(r, wireType)
   }
   return out
+}
+
+export function omemo2KeyMaterialLength(hasPayload: boolean): number {
+  return hasPayload ? 48 : 32
+}
+
+// The addressed receive decoders keep their defaults for compatibility. Omission
+// requires evidence that every required tag was actually present with its declared type.
+function assertWireFields(buf: Uint8Array, types: readonly number[]): void {
+  const r: Reader = { buf, off: 0 }
+  const fields = new Set<number>()
+  while (r.off < buf.length) {
+    const { field, wireType } = readTag(r)
+    const expected = types[field - 1]
+    if (expected !== undefined) {
+      if (expected !== wireType) throw new Error('omemo2 wire: incorrect field type')
+      fields.add(field)
+    }
+    skipField(r, wireType)
+  }
+  if (fields.size !== types.length) throw new Error('omemo2 wire: missing wrapped-key field')
+}
+
+/** Check the wire shape of a wrapped key without a recipient's session or authentication. */
+export function assertOmemo2KeyStructure(data: Uint8Array, keyExchange: boolean, hasPayload: boolean): void {
+  if (keyExchange) assertWireFields(data, [WIRE_VARINT, WIRE_VARINT, WIRE_LENGTH_DELIMITED, WIRE_LENGTH_DELIMITED, WIRE_LENGTH_DELIMITED])
+  const exchange = keyExchange ? decodeKeyExchange(data) : undefined
+  if (exchange && (exchange.ik.length !== 32 || exchange.ek.length !== 32)) {
+    throw new Error('invalid OMEMO key exchange')
+  }
+  const authenticatedBytes = exchange?.message ?? data
+  assertWireFields(authenticatedBytes, [WIRE_LENGTH_DELIMITED, WIRE_LENGTH_DELIMITED])
+  const auth = decodeAuthMessage(authenticatedBytes)
+  // Ciphertext is optional on OMEMOMessage generally, but this message wraps a key.
+  assertWireFields(auth.message, [WIRE_VARINT, WIRE_VARINT, WIRE_LENGTH_DELIMITED, WIRE_LENGTH_DELIMITED])
+  const message = decodeOmemoMessage(auth.message)
+  // Both key material lengths are block-aligned, so PKCS#7 adds one full block.
+  const wrappedLength = omemo2KeyMaterialLength(hasPayload) + 16
+  if (auth.mac.length !== OMEMO2_MAC_LENGTH || message.dhPub.length !== 32 ||
+      message.ciphertext?.length !== wrappedLength) {
+    throw new Error('invalid OMEMO wrapped key')
+  }
 }

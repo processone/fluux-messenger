@@ -852,7 +852,9 @@
             },
             "couldNotDecryptKeyUnavailable": "Encrypted to a key this device doesn't have",
             "couldNotDecryptSignature": "This message wasn't shown because its signature could not be trusted",
-            "couldNotDecryptUnreadable": "This message could not be read"
+            "couldNotDecryptUnreadable": "This message could not be read",
+            "deviceNotIncluded": "Device not included",
+            "deviceNotIncludedHelp": "Read this message on a device that can already open it, or ask the sender to verify this device and resend the message with fresh encryption."
         },
         "verifyPeer": {
             "omemoTitle": "Verify {{name}}'s OMEMO device",

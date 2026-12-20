@@ -855,7 +855,9 @@
             },
             "couldNotDecryptKeyUnavailable": "Mit einem Schlüssel verschlüsselt, den dieses Gerät nicht hat",
             "couldNotDecryptSignature": "Diese Nachricht wurde nicht angezeigt, weil ihrer Signatur nicht vertraut werden konnte",
-            "couldNotDecryptUnreadable": "Diese Nachricht konnte nicht gelesen werden"
+            "couldNotDecryptUnreadable": "Diese Nachricht konnte nicht gelesen werden",
+            "deviceNotIncluded": "Gerät nicht einbezogen",
+            "deviceNotIncludedHelp": "Lies die Nachricht auf einem Gerät, das sie bereits öffnen kann, oder bitte den Absender, dieses Gerät zu verifizieren und die Nachricht erneut zu verschlüsseln und zu senden."
         },
         "verifyPeer": {
             "omemoTitle": "OMEMO-Gerät von {{name}} verifizieren",

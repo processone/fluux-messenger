@@ -855,7 +855,9 @@
             },
             "couldNotDecryptKeyUnavailable": "Chiffré avec une clé que cet appareil ne possède pas",
             "couldNotDecryptSignature": "Ce message n'a pas été affiché car sa signature n'a pas pu être validée",
-            "couldNotDecryptUnreadable": "Ce message n'a pas pu être lu"
+            "couldNotDecryptUnreadable": "Ce message n'a pas pu être lu",
+            "deviceNotIncluded": "Appareil non inclus",
+            "deviceNotIncludedHelp": "Lisez ce message sur un appareil qui peut déjà l’ouvrir, ou demandez à l’expéditeur de vérifier cet appareil et de renvoyer le message avec un nouveau chiffrement."
         },
         "verifyPeer": {
             "omemoTitle": "Vérifier l’appareil OMEMO de {{name}}",

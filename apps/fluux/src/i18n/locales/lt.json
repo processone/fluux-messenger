@@ -856,7 +856,9 @@
             },
             "couldNotDecryptKeyUnavailable": "Užšifruota raktu, kurio šis įrenginys neturi",
             "couldNotDecryptSignature": "Ši žinutė nebuvo parodyta, nes jos parašu nepavyko pasitikėti",
-            "couldNotDecryptUnreadable": "Šios žinutės nepavyko perskaityti"
+            "couldNotDecryptUnreadable": "Šios žinutės nepavyko perskaityti",
+            "deviceNotIncluded": "Įrenginys neįtrauktas",
+            "deviceNotIncludedHelp": "Perskaitykite žinutę įrenginyje, kuris jau gali ją atverti, arba paprašykite siuntėjo patvirtinti šį įrenginį ir iš naujo užšifruoti bei išsiųsti žinutę."
         },
         "verifyPeer": {
             "omemoTitle": "Patvirtinti kontakto {{name}} OMEMO įrenginį",

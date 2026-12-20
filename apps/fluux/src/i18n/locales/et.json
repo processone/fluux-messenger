@@ -854,7 +854,9 @@
             },
             "couldNotDecryptKeyUnavailable": "Krüpteeritud võtmega, mida sellel seadmel pole",
             "couldNotDecryptSignature": "Seda sõnumit ei kuvatud, sest selle allkirja ei saanud usaldada",
-            "couldNotDecryptUnreadable": "Seda sõnumit ei õnnestunud lugeda"
+            "couldNotDecryptUnreadable": "Seda sõnumit ei õnnestunud lugeda",
+            "deviceNotIncluded": "Seadet ei kaasatud",
+            "deviceNotIncludedHelp": "Loe sõnumit seadmes, mis saab selle juba avada, või palu saatjal see seade kinnitada ja sõnum uuesti krüpteerida ning saata."
         },
         "verifyPeer": {
             "omemoTitle": "Kontrolli kasutaja {{name}} OMEMO seadet",
