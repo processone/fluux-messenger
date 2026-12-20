@@ -656,6 +656,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0384.html"/>
         <xmpp:status>partial</xmpp:status>
+        <xmpp:note>Experimental OMEMO 2 and text-only legacy OMEMO for one-to-one desktop chats. Off by default; opt in from Advanced mode. No room, web, or mobile encryption.</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
 

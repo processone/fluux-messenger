@@ -200,7 +200,9 @@ Not currently. Encryption is enabled per account. If your contact's client suppo
 If you had published a backup, restore it: open Settings → Encryption → OpenPGP and enter the backup code. If you had not, generate a new key and your old encrypted messages will no longer be readable.
 
 **Will this work with OMEMO?**
-On supported desktops, turn on Advanced mode and go to **Settings → Encryption → OMEMO** to try [OMEMO 2](https://xmpp.org/extensions/xep-0384.html). It is experimental and off by default. It does not enable OMEMO on web or mobile or in rooms. A device on both lists receives OMEMO 2; legacy-only devices receive the legacy envelope in the same stanza. Legacy OMEMO carries text only. If a contact device needs legacy OMEMO, Fluux blocks actions that would require sending unsupported encrypted content. An own legacy-only device does not block those actions for a contact who can receive OMEMO 2. It does not send that content in cleartext. Flatpak cannot enable it with Btrfs app storage because the sandbox hides the mount records needed to protect the original key.
+On supported desktops, Fluux can send and receive [OMEMO 2](https://xmpp.org/extensions/xep-0384.html) and legacy OMEMO in one-to-one chats. To try it, turn on Advanced mode and go to **Settings → Encryption → OMEMO**. It is experimental and off by default. It does not enable OMEMO on web or mobile or in rooms. Flatpak cannot enable it with Btrfs app storage because the sandbox hides the mount records needed to protect the original key.
+
+A device on both lists receives OMEMO 2; legacy-only devices receive the legacy envelope in the same stanza. Legacy OMEMO carries text only. If a contact device needs legacy OMEMO, Fluux blocks actions that would require sending unsupported encrypted content. An own legacy-only device does not block those actions for a contact who can receive OMEMO 2. Fluux does not send unsupported protected content in cleartext. See [OMEMO interoperability](OMEMO_INTEROP.md) for what the checks cover.
 
 If a contact device and one of your other devices share a legacy device ID, Fluux blocks the send. The legacy format cannot distinguish the two recipients.
 
@@ -223,6 +225,8 @@ When both methods are available, Fluux prefers OMEMO unless you verified the con
 | [RFC 9580](https://www.rfc-editor.org/rfc/rfc9580) OpenPGP                   | The underlying cryptography (via Sequoia-PGP)           |
 
 ## OMEMO device trust
+
+Fluux shows an OMEMO 2 name only when the device’s published bundle verifies the name’s signature. A signed name does not make the key trusted; compare the fingerprint when you verify a key.
 
 Enabling OMEMO publishes this desktop's ID and a bundle for each version, using the same identity. **Turn off OMEMO**
 withdraws only this desktop's ID and bundles from both versions, keeping its local keys and trust.
