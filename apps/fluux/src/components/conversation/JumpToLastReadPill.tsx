@@ -3,6 +3,7 @@ import { formatUnreadCount } from '@/utils/formatUnreadCount'
 
 interface JumpToLastReadPillProps {
   visible: boolean
+  reserveSpace?: boolean
   /** Messages after the divider when known; 0 = unknown (deep/degraded). */
   count: number
   onJump: () => void
@@ -13,11 +14,15 @@ interface JumpToLastReadPillProps {
  * divider sits above the viewport, so the reading position stays one click
  * away after a jump-to-present. Styling mirrors FloatingDateHeader's pill.
  */
-export function JumpToLastReadPill({ visible, count, onJump }: JumpToLastReadPillProps) {
+export function JumpToLastReadPill({ visible, reserveSpace, count, onJump }: JumpToLastReadPillProps) {
   const { t } = useTranslation()
-  if (!visible) return null
+  if (!visible && !reserveSpace) return null
   return (
-    <div data-jump-to-last-read className="relative z-30 flex justify-center pt-3 pointer-events-none">
+    <div
+      data-jump-to-last-read={visible ? '' : undefined}
+      inert={!visible || undefined}
+      className={`relative z-30 flex justify-center pt-3 pointer-events-none${visible ? '' : ' invisible'}`}
+    >
       <button
         type="button"
         onClick={onJump}

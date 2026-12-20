@@ -210,14 +210,17 @@ for (const view of ['chat', 'room'] as const) {
     for (const action of actions) await expectWithin(action, 0, TIGHT_VIEWPORT_HEIGHT)
 
     if (view === 'chat') {
-      await unreadJump.click()
-      await expect.poll(async () => {
-        const marker = page.locator('[data-new-message-marker]')
+      const marker = page.locator('[data-new-message-marker]')
+      const dividerFits = async () => {
         if (await marker.count() !== 1) return false
         const bounds = await verticalBounds(marker)
         const list = await verticalBounds(scroller)
-        return bounds.bottom > list.top && bounds.top < list.bottom
-      }, { message: 'The shortcut returns to the unread divider while space is tight' }).toBe(true)
+        return bounds.top >= list.top && bounds.bottom <= list.bottom
+      }
+      await unreadJump.click()
+      await expect.poll(dividerFits, { message: 'The shortcut returns to the full unread divider while space is tight' }).toBe(true)
+      await syncEngineGeometry(page)
+      await expect.poll(dividerFits, { message: 'The full unread divider stays in view after the composer settles' }).toBe(true)
     }
 
     await changeVisibleArea(page, LAYOUT_HEIGHT, 0)
