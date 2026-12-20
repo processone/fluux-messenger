@@ -16,9 +16,12 @@ afterEach(() => clearSessionPassphrase())
 describeEncryptionPluginContract('Web OpenPGP', () => ({
   create: () => new WebOpenPGPPlugin(),
   interactiveMethods: [],
-  fingerprintComparison: true,
+  retiredMethodIds: ['fingerprint'],
+  ownFingerprint: true,
+  peerIdentityTrust: true,
   selfSealing: true,
   attachmentEligibility: 'probe',
+  probeVerification: true,
 }))
 
 describeEncryptionPluginContract('Sequoia', () => {
@@ -31,15 +34,20 @@ describeEncryptionPluginContract('Sequoia', () => {
       fileIO: { saveFile: unexpectedDialog, pickFile: unexpectedDialog },
     }),
     interactiveMethods: [],
-    fingerprintComparison: true,
+    retiredMethodIds: ['fingerprint'],
+    ownFingerprint: true,
+    peerIdentityTrust: true,
     selfSealing: true,
     attachmentEligibility: 'probe',
+    probeVerification: true,
   }
 })
 
 describeEncryptionPluginContract('OMEMO', () => ({
   create: () => new OmemoPlugin(),
   interactiveMethods: [],
-  fingerprintComparison: true,
+  retiredMethodIds: ['fingerprint-compare'],
+  ownFingerprint: true,
+  peerIdentityTrust: true,
   attachmentEligibility: 'direct-check',
 }))

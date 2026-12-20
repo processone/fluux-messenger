@@ -22,9 +22,12 @@ const toAlice = { kind: 'direct', peer: aliceJid } as const
 interface ContractFixture {
   create: () => E2EEPlugin
   interactiveMethods: readonly VerificationMethod['id'][]
-  fingerprintComparison?: true
+  retiredMethodIds?: readonly VerificationMethod['id'][]
+  peerIdentityTrust?: true
+  ownFingerprint?: true
   selfSealing?: true
   attachmentEligibility?: 'direct-check' | 'probe'
+  probeVerification?: true
 }
 
 /** Session P2: exercise the public contract without inspecting plugin state or network node names. */
@@ -44,8 +47,7 @@ export function describeEncryptionPluginContract(name: string, setup: () => Cont
       if (errors.length) throw new AggregateError(errors, 'Conformance hosts could not shut down')
     })
 
-    function session(fixture: ContractFixture) {
-      const net = newMockNetwork()
+    function session(fixture: ContractFixture, net = newMockNetwork()) {
       async function start(jid: string, storage = new InMemoryStorageBackend()) {
         const plugin = fixture.create()
         const { ctx } = createMockPluginContext(jid, net)
@@ -67,13 +69,18 @@ export function describeEncryptionPluginContract(name: string, setup: () => Cont
       return { net, start }
     }
 
+    async function peerIdentities(host: E2EEManager, id: string) {
+      const group = (await host.listPeerIdentities(bobJid)).find(group => group.protocolId === id)
+      return group?.identities.map(({ id, fingerprint, trust }) => ({ id, fingerprint, trust })) ?? []
+    }
+
     async function peerIdentity(host: E2EEManager, id: string) {
       const group = (await host.listPeerIdentities(bobJid)).find(group => group.protocolId === id)
       expect(group?.identities).toHaveLength(1)
       return group!.identities[0]
     }
 
-    it('advertises only the interactive flows it can start, and rejects an unknown method without changing trust', async () => {
+    it('advertises only implemented flows and rejects unknown and retired methods without changing trust', async () => {
       const fixture = setup()
       const { start } = session(fixture)
       const alice = await start(aliceJid)
@@ -81,18 +88,23 @@ export function describeEncryptionPluginContract(name: string, setup: () => Cont
       const { plugin } = alice
       const methods = plugin.getVerificationMethods()
       expect(methods.map(method => method.id).sort()).toEqual([...fixture.interactiveMethods].sort())
-      const before = await plugin.getPeerTrust(bobJid)
-      const rejected = await plugin.startVerification(bobJid, {
-        id: 'outside-the-advertised-methods', displayName: 'Unadvertised method',
-      }).then(() => null, (error: unknown) => error)
-      if (!isE2EEPluginError(rejected)) throw new Error('Unadvertised method did not reject with an E2EEPluginError', { cause: rejected })
-      expect(rejected).toMatchObject({ kind: 'permanent', code: 'verification-method-unsupported' })
-      const after = await plugin.getPeerTrust(bobJid)
-      expect(after).toBe(before)
-      observe('verification-discovery', {
-        methods: methods.map(method => method.id), rejection: rejected.code,
-        trustBefore: before, trustAfter: after,
-      })
+      const before = await peerIdentities(alice.host, alice.id)
+      if (fixture.peerIdentityTrust) expect(before).not.toHaveLength(0)
+      const peerTrust = await plugin.getPeerTrust(bobJid)
+      for (const id of ['outside-the-advertised-methods', ...fixture.retiredMethodIds ?? []]) {
+        const rejected = await plugin.startVerification(bobJid, {
+          id, displayName: 'Unadvertised method',
+        }).then(() => null, (error: unknown) => error)
+        if (!isE2EEPluginError(rejected)) throw new Error(`Unadvertised method ${id} did not reject with an E2EEPluginError`, { cause: rejected })
+        expect(rejected).toMatchObject({ kind: 'permanent', code: 'verification-method-unsupported' })
+        const after = await peerIdentities(alice.host, alice.id)
+        expect(after).toEqual(before)
+        expect(await plugin.getPeerTrust(bobJid)).toBe(peerTrust)
+        observe('verification-discovery', {
+          methods: methods.map(method => method.id), requested: id, rejection: rejected.code,
+          trustBefore: before.map(row => row.trust), trustAfter: after.map(row => row.trust),
+        })
+      }
       for (const method of methods) {
         const flow = await plugin.startVerification(bobJid, method)
         try {
@@ -163,9 +175,12 @@ export function describeEncryptionPluginContract(name: string, setup: () => Cont
 
     it('restores its identity and exercises the declared trust and optional operation profiles', async () => {
       const fixture = setup()
-      const { start } = session(fixture)
-      const alice = await start(aliceJid)
+      const { net, start } = session(fixture)
       const bob = await start(bobJid)
+      const isolatedNetwork = newMockNetwork()
+      // Seed only Bob's publications, before Alice can publish synced trust.
+      isolatedNetwork.nodes = structuredClone(net.nodes)
+      const alice = await start(aliceJid)
       const { plugin, host, id } = alice
       if (fixture.selfSealing) {
         const sealState = plugin.selfSealState?.()
@@ -176,32 +191,43 @@ export function describeEncryptionPluginContract(name: string, setup: () => Cont
         expect(opened).toBe(text)
         observe('self-sealing', { sealState, opened })
       }
-      const row = fixture.fingerprintComparison ? await peerIdentity(host, id) : undefined
+      const ownFingerprint = fixture.ownFingerprint ? await bob.host.getOwnFingerprint(id) : undefined
+      if (fixture.ownFingerprint) expect(ownFingerprint?.toLowerCase()).toBe(bob.identity.fingerprint.toLowerCase())
+      const row = fixture.peerIdentityTrust ? await peerIdentity(host, id) : undefined
+      if (row && fixture.ownFingerprint) expect(row.fingerprint.toLowerCase()).toBe(ownFingerprint?.toLowerCase())
+
+      async function checkAttachment(verified: boolean) {
+        const before = await peerIdentities(host, id)
+        if (fixture.attachmentEligibility === 'direct-check') {
+          const result = await plugin.checkAttachmentEligibility?.(bobJid, { requireVerifiedRecipient: true })
+          expect(result?.status).toBe(verified ? 'supported' : 'unresolved')
+          observe('attachment-check', { verified, result })
+        } else if (fixture.attachmentEligibility === 'probe') {
+          const probe = await plugin.probeAttachmentPeer?.(bobJid)
+          expect(probe).toMatchObject({ supported: true, incomplete: false })
+          const verifiedRecipient = probe?.hasVerifiedRecipient?.()
+          if (fixture.probeVerification) expect(verifiedRecipient).toBe(verified)
+          const result = await probe?.check()
+          expect(result).toEqual({ status: 'supported' })
+          observe('attachment-probe', { verified, verifiedRecipient, result })
+        } else return
+        const after = await peerIdentities(host, id)
+        expect(after).toEqual(before)
+        observe('attachment-trust', { verified, before: before.map(row => row.trust), after: after.map(row => row.trust) })
+      }
+
+      await checkAttachment(false)
       if (row) {
-        const bobFingerprint = await bob.host.getOwnFingerprint(id)
-        expect(row.fingerprint.toLowerCase()).toBe(bobFingerprint?.toLowerCase())
+        expect(row.trust).not.toBe('verified')
         expect(row.allowedDecisions).toContain('verified')
         await host.setIdentityTrust(id, bobJid, row.id, 'verified')
         const decided = await peerIdentity(host, id)
         expect(decided).toMatchObject({ id: row.id, trust: 'verified' })
         observe('host-fingerprint-comparison', {
-          fingerprintsMatch: row.fingerprint.toLowerCase() === bobFingerprint?.toLowerCase(),
+          fingerprintsMatch: fixture.ownFingerprint ? row.fingerprint.toLowerCase() === ownFingerprint?.toLowerCase() : undefined,
           initialTrust: row.trust, recordedTrust: decided.trust,
         })
-      }
-
-      if (fixture.attachmentEligibility === 'direct-check') {
-        const result = await plugin.checkAttachmentEligibility?.(bobJid, { requireVerifiedRecipient: Boolean(row) })
-        expect(result).toEqual({ status: 'supported' })
-        observe('attachment-check', { result })
-      } else if (fixture.attachmentEligibility === 'probe') {
-        const probe = await plugin.probeAttachmentPeer?.(bobJid)
-        expect(probe).toMatchObject({ supported: true, incomplete: false })
-        const verifiedRecipient = probe?.hasVerifiedRecipient?.()
-        if (row) expect(verifiedRecipient).toBe(true)
-        const result = await probe?.check()
-        expect(result).toEqual({ status: 'supported' })
-        observe('attachment-probe', { verifiedRecipient, result })
+        await checkAttachment(true)
       }
 
       await host.shutdown()
@@ -211,14 +237,13 @@ export function describeEncryptionPluginContract(name: string, setup: () => Cont
       if (row) {
         const saved = await peerIdentity(restored.host, id)
         expect(saved).toMatchObject({ id: row.id, fingerprint: row.fingerprint, trust: 'verified' })
-        const isolated = session(fixture)
-        await isolated.start(bobJid)
-        const fresh = await isolated.start(aliceJid)
-        const freshTrust = (await peerIdentity(fresh.host, id)).trust
-        expect(freshTrust).not.toBe('verified')
+        const fresh = await session(fixture, isolatedNetwork).start(aliceJid)
+        const isolated = await peerIdentity(fresh.host, id)
+        expect(isolated).toMatchObject({ id: row.id, fingerprint: row.fingerprint, trust: row.trust })
         observe('storage-isolation', {
           identityRestored: restored.identity.fingerprint === alice.identity.fingerprint,
-          restoredTrust: saved.trust, freshTrust,
+          samePeerIdentity: isolated.id === saved.id && isolated.fingerprint === saved.fingerprint,
+          restoredTrust: saved.trust, freshTrust: isolated.trust,
         })
       }
     }, 30_000)
