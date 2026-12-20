@@ -93,18 +93,18 @@ describe('OmemoPlugin encrypt/decrypt (SCE seam)', () => {
     ).rejects.toMatchObject({ kind: 'permanent', code: 'malformed-data' })
   })
 
-  it('a message with no <key> for our device is rejected as malformed, not as a broken session', async () => {
+  it('reports valid content for another account as not addressed (FLM-2007)', async () => {
     const alice = await ready('alice@x')
-    await ready('bob@x', alice.c.net) // publishes bob's devices so alice can address them
-    const carol = await ready('carol@x', alice.c.net) // never addressed
+    await ready('bob@x', alice.c.net)
+    const carol = await ready('carol@x', alice.c.net)
 
     const handle = await alice.p.openConversation({ kind: 'direct', peer: 'bob@x' })
     const enc = await alice.p.encrypt(handle, bodyPayload('for bob only'))
 
     const carolHandle = await carol.p.openConversation({ kind: 'direct', peer: 'alice@x' })
-    await expect(
-      carol.p.decrypt(carolHandle, carol.p.tryClaimInbound(enc.stanzaElement)!, {}),
-    ).rejects.toMatchObject({ kind: 'permanent', code: 'malformed-data' })
+    const result = await carol.p.decrypt(carolHandle, carol.p.tryClaimInbound(enc.stanzaElement)!, {})
+    expect(result.status).toBe('not-addressed')
+    expect(result.plaintext).toBeUndefined()
   })
 
   it('encrypt with no peer devices throws rather than sending plaintext', async () => {
