@@ -5,6 +5,8 @@ import { createPluginStorage, type StorageBackend } from './PluginStorage'
 import type {
   AccountInfo,
   ArchiveDecryptItem,
+  AttachmentEligibility,
+  AttachmentPeerProbe,
   BareJID,
   ConversationSecurity,
   ConversationTarget,
@@ -69,9 +71,17 @@ export type SecurityContextUpdateListener = (update: SecurityContextUpdate) => v
  * `null` means "no pin — use automatic selection".
  */
 export type PinnedStrategy = string | null
-type StrategyPolicy = (target: ConversationTarget, candidates: readonly E2EEPlugin[]) => Promise<
-  PinnedStrategy | ({ id: string } & OutboundEncryptionOptions)
->
+type StrategyPolicy = (
+  target: ConversationTarget,
+  candidates: readonly E2EEPlugin[],
+  hasVerifiedRecipient: (plugin: E2EEPlugin, peer: BareJID) => Promise<boolean | undefined>,
+) => Promise<PinnedStrategy | ({ id: string } & OutboundEncryptionOptions)>
+
+interface AttachmentDiscovery {
+  incomplete: boolean
+  snapshots: Map<E2EEPlugin, AttachmentPeerProbe>
+  verification: Map<AttachmentPeerProbe, boolean | undefined>
+}
 
 
 /**
@@ -124,6 +134,7 @@ export class E2EEManager {
   // Advanced on every new session: a probe started before it must not
   // refill the capability cache the new session just emptied.
   private capabilitySession = 0
+  private readonly pendingAttachmentChecks = new Set<{ peer: BareJID; invalidated: boolean }>()
   private storage: StorageBackend
   /**
    * Per-plugin backend overrides. A plugin id present here receives its own
@@ -567,9 +578,8 @@ export class E2EEManager {
    * fallback embeds the original body in cleartext and must be skipped
    * whenever the recipient can be reached over E2EE.
    *
-   * Implemented on top of {@link selectStrategy} so the answer is exactly
-   * "would `encryptOutbound` succeed for this target". Hits the capability
-   * cache when warm, so repeated calls in a single send path are free.
+   * This checks strategy selection, not content eligibility or whether a final
+   * send would succeed. It hits the capability cache when warm.
    */
   async canEncryptTo(target: ConversationTarget): Promise<boolean> {
     return (await this.selectStrategy(target)) !== null
@@ -586,7 +596,49 @@ export class E2EEManager {
     return (await this.resolveStrategy(target))?.plugin ?? null
   }
 
-  private async resolveStrategy(target: ConversationTarget): Promise<{ plugin: E2EEPlugin; options?: OutboundEncryptionOptions } | null> {
+  /**
+   * Advisory check for attachments in a direct chat. Never encrypts or opens a
+   * conversation. Discovery may read the network. A result neither authorizes
+   * plaintext nor replaces send-time policy and encryption checks.
+   */
+  async checkAttachmentEligibility(target: Extract<ConversationTarget, { kind: 'direct' }>): Promise<AttachmentEligibility> {
+    if (this.shutdownPromise) return { status: 'unresolved' }
+    if (this.isForcedPlaintext(target)) return { status: 'not-encrypted', reason: 'forced-plaintext' }
+    const pin = this.getPinnedStrategy(target)
+    const policy = this.strategyPinPolicy
+    const session = this.capabilitySession
+    const pending = { peer: target.peer, invalidated: false }
+    if (!pin || !this.plugins.has(pin)) this.pendingAttachmentChecks.add(pending)
+    const current = () => !this.shutdownPromise && !pending.invalidated && session === this.capabilitySession &&
+      !this.isForcedPlaintext(target) && pin === this.getPinnedStrategy(target) && policy === this.strategyPinPolicy
+    try {
+      const discovery: AttachmentDiscovery = { incomplete: false, snapshots: new Map(), verification: new Map() }
+      const selectionAgrees = () => current() &&
+        [...discovery.snapshots].every(([plugin, probe]) => {
+          const cached = this.capabilityCache.get(plugin.descriptor.id, target.peer)
+          return !cached || cached.supported === probe.supported
+        }) && [...discovery.verification].every(([probe, verified]) =>
+          verified !== undefined && verified === probe.hasVerifiedRecipient?.())
+      const selected = await this.resolveStrategy(target, discovery)
+      if (!selectionAgrees()) return { status: 'unresolved' }
+      if (!selected) return discovery.incomplete || (pin !== null && !this.plugins.has(pin))
+        ? { status: 'unresolved' }
+        : { status: 'not-encrypted', reason: 'no-strategy' }
+      const { plugin, options } = selected
+      const snapshot = discovery.snapshots.get(plugin) ?? await plugin.probeAttachmentPeer?.(target.peer)
+      if (!selectionAgrees()) return { status: 'unresolved' }
+      const result = await (snapshot ? snapshot.check(options) : plugin.checkAttachmentEligibility?.(target.peer, options))
+      return selectionAgrees() && this.plugins.get(plugin.descriptor.id) === plugin && result &&
+        (!discovery.incomplete || result.status === 'unresolved') ? result : { status: 'unresolved' }
+    } catch (error) {
+      return current() && isE2EEPluginError(error)
+        ? { status: 'unresolved', code: error.code } : { status: 'unresolved' }
+    } finally {
+      this.pendingAttachmentChecks.delete(pending)
+    }
+  }
+
+  private async resolveStrategy(target: ConversationTarget, discovery?: AttachmentDiscovery): Promise<{ plugin: E2EEPlugin; options?: OutboundEncryptionOptions } | null> {
     if (this.isForcedPlaintext(target)) return null
     const pin = this.getPinnedStrategy(target)
     if (pin) {
@@ -595,13 +647,22 @@ export class E2EEManager {
       this.logger.warn(`Pinned strategy unavailable, falling back: ${pin}`)
     }
 
-    const mutual = await this.mutuallySupported(target)
+    const mutual = await this.mutuallySupported(target, discovery)
     if (mutual.length === 0) {
       this.logger.warn(`no mutual E2EE support for ${targetLabel(target)}`)
       return null
     }
     if (this.strategyPinPolicy) {
-      const preferred = await this.strategyPinPolicy(target, mutual)
+      const preferred = await this.strategyPinPolicy(target, mutual, async (plugin, peer) => {
+        const snapshot = discovery?.snapshots.get(plugin)
+        if (snapshot && target.kind === 'direct' && target.peer === peer) {
+          const verified = snapshot.hasVerifiedRecipient?.()
+          if (snapshot.hasVerifiedRecipient) discovery?.verification.set(snapshot, verified)
+          return verified
+        }
+        const identities = await plugin.listPeerIdentities?.(peer).catch(() => undefined)
+        return identities?.some(({ trust, usedForEncryption }) => trust === 'verified' && usedForEncryption)
+      })
       const id = typeof preferred === 'object' && preferred ? preferred.id : preferred
       const eligible = id && mutual.find((plugin) => plugin.descriptor.id === id && this.plugins.get(id) === plugin)
       if (eligible) return { plugin: eligible, options: typeof preferred === 'object' && preferred ? preferred : undefined }
@@ -612,18 +673,28 @@ export class E2EEManager {
   }
 
   /** Probe every plugin against the target and return the ones that fit. */
-  private async mutuallySupported(target: ConversationTarget): Promise<E2EEPlugin[]> {
+  private async mutuallySupported(target: ConversationTarget, discovery?: AttachmentDiscovery): Promise<E2EEPlugin[]> {
     const peers = targetPeers(target)
     const out: E2EEPlugin[] = []
     for (const plugin of this.plugins.values()) {
       if (target.kind === 'muc' && !plugin.descriptor.features.groupChat) continue
-      const ok = await this.peersAllSupport(plugin, peers)
-      if (ok) out.push(plugin)
+      if (discovery && target.kind === 'direct' && plugin.probeAttachmentPeer) {
+        try {
+          const snapshot = await plugin.probeAttachmentPeer(target.peer)
+          discovery.snapshots.set(plugin, snapshot)
+          if (snapshot.incomplete) discovery.incomplete = true
+          if (snapshot.supported) out.push(plugin)
+        } catch {
+          discovery.incomplete = true
+        }
+        continue
+      }
+      if (await this.peersAllSupport(plugin, peers, discovery)) out.push(plugin)
     }
     return out
   }
 
-  private async peersAllSupport(plugin: E2EEPlugin, peers: BareJID[]): Promise<boolean> {
+  private async peersAllSupport(plugin: E2EEPlugin, peers: BareJID[], discovery?: { incomplete: boolean }): Promise<boolean> {
     for (const peer of peers) {
       const cached = this.capabilityCache.get(plugin.descriptor.id, peer)
       if (cached) {
@@ -633,9 +704,10 @@ export class E2EEManager {
       try {
         const session = this.capabilitySession
         const support = await plugin.probePeer(peer)
-        if (session === this.capabilitySession) this.capabilityCache.put(plugin.descriptor.id, peer, support)
+        if (!discovery && session === this.capabilitySession) this.capabilityCache.put(plugin.descriptor.id, peer, support)
         if (!support.supported) return false
       } catch (err) {
+        if (discovery) discovery.incomplete = true
         this.logger.warn(`Capability probe failed: ${plugin.descriptor.id} ${getDomain(peer)}`, err)
         return false
       }
@@ -670,6 +742,9 @@ export class E2EEManager {
   invalidateCapability(peer: BareJID, protocolId?: string): void {
     if (protocolId) this.capabilityCache.invalidate(protocolId, peer)
     else this.capabilityCache.invalidatePeer(peer)
+    for (const pending of this.pendingAttachmentChecks) {
+      if (pending.peer === peer) pending.invalidated = true
+    }
   }
 
   /**
