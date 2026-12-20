@@ -9,7 +9,6 @@ import { getOmemoAvailability, type OmemoAvailability } from '@/e2ee/omemoAvaila
 import { eraseSealedAccount } from '@/e2ee/TauriKeychainStorageBackend'
 import { pauseOmemoPublicationForErasure, registerOmemo, turnOffOmemo, unregisterOmemoForAccount } from '@/e2ee/registerOmemo'
 import { platform } from '@/platform'
-import { useAdvancedModeStore } from '@/stores/advancedModeStore'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { useToastStore } from '@/stores/toastStore'
 import { OmemoDevicesSection } from './OmemoDevicesSection'
@@ -18,7 +17,6 @@ export function OmemoSettings() {
   const { t } = useTranslation()
   const { client } = useXMPPContext()
   const { jid, status } = useConnectionStatus()
-  const advanced = useAdvancedModeStore((state) => state.advancedMode)
   const enabled = useEncryptionSettingsStore((state) => state.omemoEnabled)
   const registered = useEncryptionSettingsStore((state) => state.omemoRegistered)
   const failure = useEncryptionSettingsStore((state) => state.omemoRegistrationError)
@@ -29,17 +27,16 @@ export function OmemoSettings() {
   const desktop = platform().shell === 'desktop'
   const account = jid ? getBareJid(jid) : null
   const online = status === 'online' && !!account
-  const showControls = desktop && advanced
   const key = 'settings.encryption.omemo'
 
   useEffect(() => {
-    if (!showControls) return
+    if (!desktop) return
     let cancelled = false
     void getOmemoAvailability().then((result) => {
       if (!cancelled) setAvailability(result)
     })
     return () => { cancelled = true }
-  }, [showControls])
+  }, [desktop])
 
   const setEnabled = async (value: boolean) => {
     if (busy || !online || (value && availability !== 'available')) return
@@ -99,7 +96,7 @@ export function OmemoSettings() {
 
   return (
     <section className="w-full space-y-6">
-      {showControls && (
+      {desktop && (
         <SettingsSection title={t(`${key}.experimental`)}>
           <div className="flex items-center justify-between gap-3">
             <p id="omemo-availability" className="text-sm text-fluux-muted">

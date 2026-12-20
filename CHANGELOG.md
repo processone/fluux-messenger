@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Try experimental OMEMO 2 and legacy OMEMO in one-to-one chats on supported desktops. It is off by default. To turn it on, use Settings → Encryption → OMEMO in Advanced mode. Legacy OMEMO carries text only.
+- Try experimental OMEMO 2 and legacy OMEMO in one-to-one chats on supported desktops. It is off by default. To turn it on, go to Settings → Encryption → OMEMO. Legacy OMEMO carries text only.
 
 ### Changed
 
