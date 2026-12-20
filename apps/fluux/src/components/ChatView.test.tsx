@@ -1251,6 +1251,11 @@ describe('ChatView', () => {
         { kind: 'listUnavailable', retry: vi.fn() } as const,
         'contacts.encryption.listErrorDescription',
       ],
+      [
+        'P3 reports registration churn',
+        { kind: 'listUnavailable', reason: 'strategy-unavailable', retry: vi.fn() } as const,
+        'contacts.encryption.unavailableNowTitle',
+      ],
     ])('uploads and sends nothing when %s', async (_case, state, toast) => {
       const file = createPrivateFile()
       mockEncryptionState = state

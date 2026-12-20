@@ -76,6 +76,15 @@ describe('SecurityTab key list', () => {
     expect(retry).toHaveBeenCalledOnce()
   })
 
+  it('P3: describes temporary encryption unavailability and keeps the retry button', () => {
+    const retry = vi.fn()
+    renderTab({ kind: 'listUnavailable', reason: 'strategy-unavailable', retry })
+    expect(screen.getByText('contacts.encryption.unavailableNowTitle')).toBeInTheDocument()
+    expect(screen.queryByText('contacts.encryption.listErrorDescription')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'contacts.encryption.tryAgain' }))
+    expect(retry).toHaveBeenCalledOnce()
+  })
+
   it('groups keys by method and marks the one in use only when there are several methods', () => {
     const openpgp: PeerIdentityGroup = { protocolId: 'openpgp', displayName: 'OpenPGP', inUse: false, identities: [identity({ id: 'AAAA1111' })] }
     const omemo: PeerIdentityGroup = { protocolId: 'omemo', displayName: 'OMEMO', inUse: true, identities: [identity({ id: '42', fingerprint: 'CCCC3333' })] }

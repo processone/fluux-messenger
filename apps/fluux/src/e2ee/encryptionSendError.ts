@@ -1,5 +1,11 @@
 import { E2EEEncryptionRequiredError, isE2EEPluginError } from '@fluux/sdk'
 
+export function encryptionUnavailableCopy(reason?: 'strategy-unavailable'): { title: string; description?: string } {
+  return reason === 'strategy-unavailable'
+    ? { title: 'contacts.encryption.unavailableNowTitle' }
+    : { title: 'contacts.encryption.listErrorTitle', description: 'contacts.encryption.listErrorDescription' }
+}
+
 /**
  * Map a thrown send error to an i18n key for a user-facing toast, or `null`
  * when the error is unrelated to encryption (the caller should log it).
@@ -16,6 +22,8 @@ export function encryptionSendErrorKey(err: unknown): string | null {
   }
   if (isE2EEPluginError(err)) {
     switch (err.code) {
+      case 'strategy-unavailable':
+        return encryptionUnavailableCopy(err.code).title
       case 'peer-keys-awaiting-decision':
         return 'chat.encryption.sendBlockedKeyChanged'
       case 'peer-keys-trust-pending':

@@ -356,6 +356,15 @@ describe('ChatHeader', () => {
       expect(onReviewKeysClick).toHaveBeenCalledOnce()
     })
 
+    it('P3: opens Security from the temporary encryption warning', () => {
+      const onReviewKeysClick = vi.fn()
+      renderHeader({ kind: 'listUnavailable', reason: 'strategy-unavailable', retry: vi.fn() }, onReviewKeysClick)
+
+      fireEvent.click(screen.getByRole('button', { name: 'contacts.encryption.unavailableNowTitle' }))
+      expect(screen.queryByRole('button', { name: 'contacts.encryption.listErrorTitle' })).not.toBeInTheDocument()
+      expect(onReviewKeysClick).toHaveBeenCalledOnce()
+    })
+
     it('shows no encryption icon for a contact without keys', () => {
       const { container } = renderHeader({ kind: 'unsupported' }, vi.fn())
 
