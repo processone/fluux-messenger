@@ -186,23 +186,56 @@ for (const preference of ['full', 'reduced'] as const) {
 test('birthday shower does not replay when System motion changes', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.addInitScript(() => localStorage.setItem('fluux-motion', 'system'))
+  await page.clock.install()
   const field = await openComposer(page, 'room')
   const root = page.locator('html')
   await expect(root).toHaveAttribute('data-motion', 'full')
   await field.pressSequentially('/birthday')
-  await field.press('Enter')
 
+  // Fix Date so protocol latency cannot move the page clock past the pause
+  // target. Pausing JavaScript timers leaves the CSS timeline running.
+  const now = await page.evaluate(() => Date.now())
+  await page.clock.setFixedTime(now)
+  await page.clock.pauseAt(now)
+  const cake = page.getByLabel('Birthday cake', { exact: true })
   const shower = page.locator('[data-birthday-shower]')
-  const showerFinished = () => shower.evaluate(layer => {
-    const animations = layer.getAnimations({ subtree: true })
-    return animations.length > 0 && animations.every(animation => animation.playState === 'finished')
-  })
-  await expect.poll(showerFinished).toBe(true)
-  await page.emulateMedia({ reducedMotion: 'reduce' })
-  await expect(root).toHaveAttribute('data-motion', 'reduced')
-  await expect(shower).toBeHidden()
-  await page.emulateMedia({ reducedMotion: 'no-preference' })
-  await expect(root).toHaveAttribute('data-motion', 'full')
-  await expect(page.getByLabel('Birthday cake', { exact: true })).toBeVisible()
-  expect(await showerFinished()).toBe(true)
+  try {
+    const originalAnimations = await test.step('Send /birthday and let the Full motion shower finish', async () => {
+      await field.press('Enter')
+      await expect(cake).toBeVisible()
+      await expect(shower).toBeVisible()
+      const animations = await shower.evaluateHandle(layer => layer.getAnimations({ subtree: true })
+        .map(animation => ({ animation, finished: animation.finished })))
+      await expect.poll(() => animations.evaluate(list =>
+        list.length > 0 && list.every(({ animation }) => animation.playState === 'finished')
+      )).toBe(true)
+      return animations
+    })
+
+    await test.step('Reduced motion hides the mounted shower, not the cake', async () => {
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      await expect(root).toHaveAttribute('data-motion', 'reduced')
+      await expect(shower).toHaveCSS('visibility', 'hidden')
+      await expect(cake).toBeVisible()
+    })
+
+    await test.step('Returning to Full motion reveals the layer without replaying it', async () => {
+      await page.emulateMedia({ reducedMotion: 'no-preference' })
+      await expect(root).toHaveAttribute('data-motion', 'full')
+      await expect(cake).toBeVisible()
+      await expect(shower).toBeVisible()
+      // Leaving the finished state replaces the promise even if the same
+      // animation finishes again before this check.
+      const stayedFinished = await shower.evaluate((layer, original) => {
+        const current = layer.getAnimations({ subtree: true })
+        return current.length === original.length && original.every(({ animation, finished }) =>
+          current.includes(animation) && animation.playState === 'finished' && animation.finished === finished
+        )
+      }, originalAnimations)
+      expect(stayedFinished, 'the original shower animations stayed finished').toBe(true)
+    })
+  } finally {
+    await page.clock.setSystemTime(now)
+    await page.clock.resume()
+  }
 })
