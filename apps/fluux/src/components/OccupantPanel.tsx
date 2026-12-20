@@ -9,7 +9,7 @@
  * - Shows contact avatars for known roster contacts
  * - Right-click context menu: private message, copy JID, ignore, user info
  */
-import { useState, useRef, useMemo, memo } from 'react'
+import { useState, useRef, useMemo, memo, type MouseEvent } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useTranslation } from 'react-i18next'
 import type { Room, RoomOccupant, ContactIdentity, RoomAffiliation, RoomRole } from '@fluux/sdk'
@@ -36,7 +36,7 @@ export interface OccupantPanelProps {
   room: Room
   contactsByJid: Map<string, ContactIdentity>
   ownAvatar?: string | null
-  onClose: () => void
+  onClose: (event: MouseEvent<HTMLButtonElement>) => void
   onStartChat?: (jid: string) => void
   /** Start a private "whisper" (XEP-0045 §7.5) with an occupant by nick */
   onWhisper?: (nick: string) => void
@@ -727,6 +727,7 @@ export function OccupantPanel({
             <Tooltip content={t('rooms.closePanel')} position="left">
               <button
                 type="button"
+                data-room-members-close
                 onClick={onClose}
                 aria-label={t('rooms.closePanel')}
                 className="p-1 rounded hover:bg-fluux-hover text-fluux-muted hover:text-fluux-text transition-colors tap-target"

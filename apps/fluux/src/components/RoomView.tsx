@@ -17,6 +17,7 @@ import { MessageBubble, MessageList, RoomSystemLine, shouldShowAvatar, groupHead
 import type { FindOnPageHandle } from '@/hooks/useFindOnPage'
 import { selectSelfOccupant, stableNickSet, resolveRoomSender, resolveReplyAvatar, resolveRoomAvatar, resolveSenderColor, rememberRoomNickIdentities, resolveRoomMentionColors, type RoomNickIdentity } from './conversation/roomSenderResolution'
 import { selectRoomInitialLoading, selectRoomMembershipPhase } from './conversation/roomLoadingState'
+import { isDockedMembersToggle } from './conversation/roomMembersFocus'
 import type { ReactorDetails } from './conversation/MessageReactorsSheet'
 import { format } from 'date-fns'
 import type { CopyMessageMeta } from '@/utils/buildCopyText'
@@ -248,7 +249,16 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
     onShowOccupantsChange?.(show)
   }
 
+  const membersToggleRef = useRef<HTMLButtonElement>(null)
   const handleCloseOccupants = () => setShowOccupants(false)
+  const handleCloseMembersPanel = (event: React.MouseEvent<HTMLButtonElement>) => {
+    const toggle = membersToggleRef.current
+    // Restore focus before the focused close button is removed from the dock.
+    if (document.activeElement === event.currentTarget && isDockedMembersToggle(toggle)) {
+      toggle.focus({ preventScroll: true })
+    }
+    handleCloseOccupants()
+  }
 
   // Nick context menu state (right-click / long-press on nick in messages)
   const nickMenu = useContextMenu()
@@ -395,6 +405,7 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
             onBack={onBack}
             showOccupants={showOccupants}
             onToggleOccupants={() => setShowOccupants(!showOccupants)}
+            membersToggleRef={membersToggleRef}
             setRoomNotifyLevel={setRoomNotifyLevel}
             setRoomAvatar={setRoomAvatar}
             clearRoomAvatar={clearRoomAvatar}
@@ -549,7 +560,7 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
                 room={activeRoom}
                 contactsByJid={contactsByJid}
                 ownAvatar={ownAvatar}
-                onClose={handleCloseOccupants}
+                onClose={handleCloseMembersPanel}
                 onStartChat={onStartChat}
                 onWhisper={enterWhisperMode}
                 onShowProfile={onShowProfile}

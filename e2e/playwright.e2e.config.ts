@@ -75,6 +75,7 @@ const SUITES = [
   { name: 'forward-card', testMatch: 'forward-card.ts' },
   { name: 'mobile-members', testMatch: 'mobile-members.ts' },
   { name: 'members-header', testMatch: 'members-header.ts' },
+  { name: 'members-keyboard', testMatch: 'members-keyboard.ts' },
   { name: 'command-palette', testMatch: 'command-palette.ts' },
   { name: 'close-conversation', testMatch: 'close-conversation.ts' },
   { name: 'pinned-top-bar', testMatch: 'pinned-top-bar.ts' },
