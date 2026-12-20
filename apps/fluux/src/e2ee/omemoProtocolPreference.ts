@@ -47,7 +47,7 @@ export function dismissProtocolSwitch(account: string, peer: string) {
 }
 
 export function installOmemoProtocolPreference(manager: E2EEManager, accountIsCurrent: () => boolean) {
-  manager.setStrategyPinPolicy(async (target, candidates) => {
+  manager.setStrategyPinPolicy(async (target, candidates, hasVerifiedRecipient) => {
     if (target.kind !== 'direct' || !accountIsCurrent()) return null
     const pgp = candidates.find(({ descriptor }) => descriptor.id === PGP_ID)
     const omemo = candidates.find(({ descriptor }) => descriptor.id === OMEMO_ID)
@@ -55,14 +55,12 @@ export function installOmemoProtocolPreference(manager: E2EEManager, accountIsCu
     let chosen: Protocol = omemo ? OMEMO_ID : PGP_ID
     let requireVerifiedRecipient = false
     if (pgp && omemo) {
-      const [pgpKeys, omemoDevices] = await Promise.all([
-        pgp.listPeerIdentities?.(target.peer).catch(() => undefined),
-        omemo.listPeerIdentities?.(target.peer).catch(() => undefined),
+      const [pgpVerified, omemoVerified] = await Promise.all([
+        hasVerifiedRecipient(pgp, target.peer),
+        hasVerifiedRecipient(omemo, target.peer),
       ])
-      const verifiedRecipient = ({ trust, usedForEncryption }: { trust: string; usedForEncryption: boolean }) =>
-        trust === 'verified' && usedForEncryption
-      if (!pgpKeys || pgpKeys.some(verifiedRecipient)) {
-        if (omemoDevices?.some(verifiedRecipient)) requireVerifiedRecipient = true
+      if (pgpVerified !== false) {
+        if (omemoVerified) requireVerifiedRecipient = true
         else chosen = PGP_ID
       }
     }

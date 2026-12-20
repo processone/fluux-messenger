@@ -654,6 +654,25 @@ export interface OutboundEncryptionOptions {
   requireVerifiedRecipient?: boolean
 }
 
+/** Advisory result for the selected encrypted delivery routes, not a send guarantee. */
+export type EncryptedAttachmentEligibility =
+  | { status: 'supported' }
+  | { status: 'unsupported'; code: string }
+  | { status: 'unresolved'; code?: string }
+
+export type AttachmentEligibility = EncryptedAttachmentEligibility
+  | { status: 'not-encrypted'; reason: 'forced-plaintext' | 'no-strategy' }
+
+/** An advisory discovery snapshot for plugins whose ordinary probe can write trust state. */
+export interface AttachmentPeerProbe {
+  supported: boolean
+  /** Discovery could not confirm absence when the peer was not selected. */
+  incomplete?: boolean
+  /** Current verification for the discovered recipients; undefined if the snapshot is stale. */
+  hasVerifiedRecipient?(): boolean | undefined
+  check(options?: OutboundEncryptionOptions): Promise<EncryptedAttachmentEligibility>
+}
+
 /**
  * The E2EE plugin trait. All methods are async to accommodate both pure-TS
  * plugins and ones bridged over Tauri/WASM boundaries.
@@ -687,6 +706,12 @@ export interface E2EEPlugin {
    * lookup, disco, etc.). Result is cached by the host using `ttl`.
    */
   probePeer(peer: BareJID): Promise<PeerSupport>
+
+  /** When ordinary discovery has write effects, supply a read-only snapshot for an attachment check. */
+  probeAttachmentPeer?(peer: BareJID): Promise<AttachmentPeerProbe>
+
+  /** Discover attachment support without encrypting, changing sessions or accepting identities. */
+  checkAttachmentEligibility?(peer: BareJID, options?: OutboundEncryptionOptions): Promise<EncryptedAttachmentEligibility>
 
   /** Open a conversation, returning an opaque handle for subsequent calls. */
   openConversation(target: ConversationTarget): Promise<ConversationHandle>
