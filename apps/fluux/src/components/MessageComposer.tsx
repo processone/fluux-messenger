@@ -646,6 +646,7 @@ export function MessageComposer({
     column.dataset.fitMobileComposer = ''
     const thread = column.closest('[data-conversation-thread]')
     let unreadJumpBand: HTMLElement | null = null
+    let typingBand: HTMLElement | null = null
     const previousMaxHeight = editor.style.maxHeight
     let frame = 0
     const fit = () => {
@@ -658,8 +659,10 @@ export function MessageComposer({
       // The jump shortcut floats, so the list can collapse under it. Reserve its
       // natural height and a line of history to give the divider somewhere to land.
       const jumpHeight = unreadJumpBand?.getBoundingClientRect().height ?? 0
-      const historySpace = jumpHeight > 0 ? jumpHeight + COMPOSER_LINE_HEIGHT : 0
-      const lines = Math.max(1, Math.min(COMPOSER_MAX_LINES, Math.floor((available - footerChrome - historySpace) / COMPOSER_LINE_HEIGHT)))
+      const dividerSpace = jumpHeight > 0 ? jumpHeight + COMPOSER_LINE_HEIGHT : 0
+      // The typing band is outside the scrollport, so it cannot share the divider's landing space.
+      const typingHeight = typingBand?.getBoundingClientRect().height ?? 0
+      const lines = Math.max(1, Math.min(COMPOSER_MAX_LINES, Math.floor((available - footerChrome - dividerSpace - typingHeight) / COMPOSER_LINE_HEIGHT)))
       if (lines === lineLimitRef.current) return
       lineLimitRef.current = lines
       if (editor instanceof HTMLTextAreaElement) resizeToContent(true)
@@ -675,6 +678,8 @@ export function MessageComposer({
       observer.observe(tail)
       unreadJumpBand = messages.querySelector<HTMLElement>('[data-unread-jump-band]')
       if (unreadJumpBand) observer.observe(unreadJumpBand)
+      typingBand = messages.querySelector<HTMLElement>('[data-typing-band]')
+      if (typingBand) observer.observe(typingBand, { box: 'border-box' })
       // A late banner can move a collapsed message area without resizing it.
       for (const child of column.children) {
         observer.observe(child, { box: 'border-box' })

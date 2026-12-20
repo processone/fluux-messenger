@@ -4,6 +4,7 @@ import type { roomStore } from '@fluux/sdk/stores'
 import { ROOM_JID } from '../apps/fluux/src/demo/constants'
 import { bootDemo } from './harness/demoBoot'
 import { syncEngineGeometry } from './harness/compositorSync'
+import { setInteractionTyping } from './harness/messageInteraction'
 import { activateChat } from './harness/scrollHarness'
 
 // Safari on iPhone 18 Pro reports a 714 CSS px layout viewport and 384 visible px with its keyboard open.
@@ -217,10 +218,14 @@ for (const view of ['chat', 'room'] as const) {
         const list = await verticalBounds(scroller)
         return bounds.top >= list.top && bounds.bottom <= list.bottom
       }
+      // A late typing notice must not take the space reserved for the unread divider.
+      await setInteractionTyping(page, 'chat', 'one')
+      await expect(editor).toBeFocused()
       await unreadJump.click()
-      await expect.poll(dividerFits, { message: 'The shortcut returns to the full unread divider while space is tight' }).toBe(true)
+      await expect.poll(dividerFits, { message: 'The full unread divider fits with the typing notice visible' }).toBe(true)
       await syncEngineGeometry(page)
       await expect.poll(dividerFits, { message: 'The full unread divider stays in view after the composer settles' }).toBe(true)
+      await setInteractionTyping(page, 'chat', 'off')
     }
 
     await changeVisibleArea(page, LAYOUT_HEIGHT, 0)
@@ -276,6 +281,12 @@ test('makes room for an arriving poll without hiding composer actions', async ({
   await expect(banner).toBeVisible()
   await expectWithin(attach, 0, fixedHeight)
   expect(await draftHeight()).toBeLessThan(before)
+
+  const withPoll = await draftHeight()
+  await setInteractionTyping(page, 'room', 'one')
+  await expect.poll(draftHeight, { message: 'The room editor makes space for a late typing notice without a resize' }).toBeLessThan(withPoll)
+  await expectWithin(page.locator('[data-typing-pill]'), 0, (await verticalBounds(editor)).top)
+  await expectWithin(attach, 0, fixedHeight)
   await expect(editor).toBeFocused()
   expect(await readDraft(editor)).toBe(LONG_DRAFT.join('\n'))
 })
