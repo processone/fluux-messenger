@@ -74,6 +74,35 @@ The SDK performs many operations automatically without app intervention:
 
 Your app just renders what's in the stores—no orchestration needed.
 
+### Comparing fingerprints and starting verification
+
+A host can compare fingerprints out of band without starting a plugin flow.
+Read the available identities with `await manager.listPeerIdentities(peer)` and
+optionally show the account’s own fingerprint with
+`await manager.getOwnFingerprint(protocolId)`. After the user confirms a
+match over a trusted channel, record the decision with
+`await manager.setIdentityTrust(protocolId, peer, identity.id, 'verified')`
+if `verified` is in the identity’s `allowedDecisions`. The adapter owns how
+that decision is applied and stored.
+
+`plugin.getVerificationMethods()` is synchronous and lists only interactive
+flows that the plugin can start with `await plugin.startVerification(peer, method)`.
+The method signatures and verification types are unchanged. Web OpenPGP,
+Sequoia OpenPGP, and OMEMO advertise no interactive methods. In particular,
+consumers should not offer `fingerprint` or `fingerprint-compare` as interactive
+choices. An unadvertised method ID rejects with permanent
+`verification-method-unsupported`; it does not change trust.
+
+New adapters can return an empty list and reject all starts if they do not
+implement an interactive flow. The signatures stay required so existing SDK
+consumers can still call them on `E2EEPlugin`. Identity listing, per-identity
+trust decisions, and other optional hooks remain independent capabilities.
+For conformance, register an adapter factory and its expected capabilities in
+[`encryptionPluginContract.test.ts`](../../apps/fluux/src/utils/encryptionPluginContract.test.ts).
+The common suite uses the SDK host with isolated storage and in-process PEP.
+The Sequoia fixture exercises the TypeScript adapter through a disposable
+IPC stand-in, not the Rust backend or OS keychain.
+
 ### Displaying device trust for stored encrypted messages
 
 OMEMO can authenticate a message before the user has decided whether to trust

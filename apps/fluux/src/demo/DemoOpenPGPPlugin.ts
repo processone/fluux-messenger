@@ -1,3 +1,4 @@
+import { E2EEPluginError } from '@fluux/sdk'
 import type {
   E2EEPlugin,
   E2EEProtocolDescriptor,
@@ -10,6 +11,7 @@ import type {
   DecryptResult,
   PeerIdentity,
   IdentityTrustDecision,
+  VerificationFlow,
 } from '@fluux/sdk'
 import type {
   KeyBundle,
@@ -151,12 +153,8 @@ export class DemoOpenPGPPlugin implements E2EEPlugin {
     return []
   }
 
-  async startVerification() {
-    return {
-      method: { id: '', displayName: '' },
-      cancel: async () => {},
-      result: Promise.resolve('unknown' as const),
-    }
+  async startVerification(): Promise<VerificationFlow> {
+    throw new E2EEPluginError('permanent', 'verification-method-unsupported', 'The demo does not start interactive verification')
   }
 
   async getPeerTrust(peer?: string) {

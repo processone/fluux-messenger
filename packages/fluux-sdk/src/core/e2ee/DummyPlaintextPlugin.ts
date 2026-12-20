@@ -1,3 +1,4 @@
+import { E2EEPluginError } from './errors'
 import type {
   BareJID,
   ConversationHandle,
@@ -124,7 +125,7 @@ export class DummyPlaintextPlugin implements E2EEPlugin {
   }
 
   async startVerification(_peer: BareJID, _method: VerificationMethod): Promise<VerificationFlow> {
-    throw new Error('DummyPlaintextPlugin does not support verification')
+    throw new E2EEPluginError('permanent', 'verification-method-unsupported', 'Plaintext does not support interactive verification')
   }
 
   async getPeerTrust(_peer: BareJID): Promise<TrustState> {

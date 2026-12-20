@@ -214,17 +214,11 @@ export class OmemoPlugin implements E2EEPlugin {
   }
 
   getVerificationMethods(): VerificationMethod[] {
-    return [
-      {
-        id: 'fingerprint-compare',
-        displayName: 'Compare fingerprints',
-        description: 'Confirm the safety number out of band.',
-      },
-    ]
+    return []
   }
 
   async startVerification(_peer: BareJID, _method: VerificationMethod): Promise<VerificationFlow> {
-    throw new Error('fingerprint-compare verification UI is a later sub-project')
+    throw new E2EEPluginError('permanent', 'verification-method-unsupported', 'OMEMO does not start interactive verification')
   }
 
   private activeLifecycle(lifecycle = this.lifecycle): symbol {
