@@ -3968,17 +3968,11 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
   // ---------------------------------------------------------------------------
 
   getVerificationMethods(): VerificationMethod[] {
-    return [
-      {
-        id: 'fingerprint',
-        displayName: 'Fingerprint comparison',
-        description: "Compare the hex fingerprint with your contact's other client.",
-      },
-    ]
+    return []
   }
 
   async startVerification(_peer: BareJID, _method: VerificationMethod): Promise<VerificationFlow> {
-    throw new Error(`${this.pluginName()}: verification UI not wired yet`)
+    throw new E2EEPluginError('permanent', 'verification-method-unsupported', 'OpenPGP does not start interactive verification')
   }
 
   async getPeerTrust(peer: BareJID): Promise<TrustState> {
