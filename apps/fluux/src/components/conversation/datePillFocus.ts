@@ -1,7 +1,7 @@
 const findCoverageUpdates = new WeakMap<HTMLElement, () => void>()
 
-/** A date opener must still be visible, including inside the clipped timeline. */
-export function isDatePillVisible(opener: HTMLElement | null): opener is HTMLElement {
+/** A focus stop must still be visible, including inside a clipped timeline. */
+export function isConversationStopVisible(opener: HTMLElement | null | undefined): opener is HTMLElement {
   if (!opener?.isConnected || opener.closest('[inert], [aria-hidden="true"]')) return false
   const style = getComputedStyle(opener)
   if (style.display === 'none' || style.visibility === 'hidden') return false
