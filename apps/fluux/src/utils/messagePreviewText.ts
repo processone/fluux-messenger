@@ -7,6 +7,10 @@ type TranslateFn = (key: string, options?: Record<string, unknown>) => string
 type PreviewMessage = Parameters<typeof getMessagePreview>[0] &
   Pick<BaseMessage, 'isRetracted' | 'isModerated' | 'moderationReason' | 'unsupportedEncryption' | 'encryptedPayload' | 'securityContext' | 'contentAvailability'>
 
+export function isOmittedDevice(message: Pick<BaseMessage, 'contentAvailability'>): boolean {
+  return message.contentAvailability?.state === 'failed' && message.contentAvailability.reason === 'not-addressed'
+}
+
 export interface PreviewEncryptionState {
   decrypting: boolean
   locked: boolean
@@ -16,6 +20,7 @@ export interface PreviewEncryptionState {
 /** Conversation-list policy only; other preview surfaces keep their existing policy. */
 export function conversationDecryptionKey(message: PreviewMessage, state: PreviewEncryptionState): string | undefined {
   if (message.isRetracted || isSpamModerated(message) || message.unsupportedEncryption) return undefined
+  if (isOmittedDevice(message)) return decryptFailureKey('not-addressed')
   if (message.encryptedPayload) {
     if (message.contentAvailability?.state === 'verification') return 'chat.encryption.previewVerification'
     if (!state.enabled) return 'chat.encryption.previewDisabled'
@@ -62,7 +67,10 @@ export function formatLocalizedPreview(message: PreviewMessage, t: TranslateFn, 
   if (encryption) {
     const status = conversationDecryptionKey(message, encryption)
     if (status) return t(status)
-  } else if (message.encryptedPayload) return t(decryptFailureKey(message.securityContext?.failureReason))
+  } else {
+    if (isOmittedDevice(message)) return t(decryptFailureKey('not-addressed'))
+    if (message.encryptedPayload) return t(decryptFailureKey(message.securityContext?.failureReason))
+  }
 
   const unsupported = message.unsupportedEncryption
   if (unsupported) {
@@ -94,6 +102,7 @@ export function decryptFailureKey(reason?: DecryptFailureReason): string {
   switch (reason) {
     case 'key-unavailable': return 'chat.encryption.couldNotDecryptKeyUnavailable'
     case 'signature-invalid': return 'chat.encryption.couldNotDecryptSignature'
+    case 'not-addressed': return 'chat.encryption.deviceNotIncluded'
     default: return 'chat.encryption.couldNotDecryptUnreadable'
   }
 }

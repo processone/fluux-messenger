@@ -854,7 +854,9 @@
             },
             "couldNotDecryptKeyUnavailable": "Šifrirano ključem koji ovaj uređaj nema",
             "couldNotDecryptSignature": "Ova poruka nije prikazana jer se njezinu potpisu nije moglo vjerovati",
-            "couldNotDecryptUnreadable": "Ovu poruku nije bilo moguće pročitati"
+            "couldNotDecryptUnreadable": "Ovu poruku nije bilo moguće pročitati",
+            "deviceNotIncluded": "Uređaj nije uključen",
+            "deviceNotIncludedHelp": "Pročitajte poruku na uređaju koji je već može otvoriti ili zamolite pošiljatelja da provjeri ovaj uređaj te ponovno šifrira i pošalje poruku."
         },
         "verifyPeer": {
             "omemoTitle": "Provjeri OMEMO uređaj kontakta {{name}}",

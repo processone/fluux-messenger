@@ -18,7 +18,7 @@ import { parseXml } from './stanzaData'
 import { setVerified } from './verifiedDevices'
 import { bundlesNode } from './namespaces'
 import { buildEncrypted } from './encryptedElement'
-import { elementToData } from './stanzaData'
+import { dataToElement, elementToData } from './stanzaData'
 
 async function ready(jid: string, net?: MockNetwork) {
   const c = createMockPluginContext(jid, net)
@@ -147,6 +147,64 @@ describe('blind trust before verification on send', () => {
 })
 
 describe('failure classification', () => {
+  // FLM-2007: only a complete OMEMO 2 envelope for other recipients establishes omission.
+  it('distinguishes omitted content, malformed copies, empty transport, and a sending-device reflection', async () => {
+    const alice = await ready('alice@x')
+    const bob = await ready('bob@x', alice.c.net)
+    const enc = await send(alice, 'bob@x', 'encrypted for the original installation')
+    const added = await ready('bob@x', alice.c.net)
+    const handle = await added.p.openConversation({ kind: 'direct', peer: 'alice@x' })
+    const account = await OmemoAccount.create(new PluginStorageOmemoStore(alice.c.ctx.storage), (n) =>
+      crypto.getRandomValues(new Uint8Array(n)))
+    const transport = await account.encrypt([{ jid: 'bob@x', deviceIds: [bob.deviceId] }], new Uint8Array())
+    const payload = (element: ReturnType<typeof dataToElement>) => claim(added.p, { ...enc, stanzaElement: elementToData(element) })
+
+    const result = await added.p.decrypt(handle, claim(added.p, enc))
+    expect(result.status).toBe('not-addressed')
+    expect(result.plaintext).toBeUndefined()
+    const anotherAccount = dataToElement(enc.stanzaElement)
+    const otherKeys = anotherAccount.getChild('header')!.getChild('keys')!
+    otherKeys.attrs.jid = 'carol@x'
+    otherKeys.getChild('key')!.attrs.rid = String(added.deviceId)
+    expect((await added.p.decrypt(handle, payload(anotherAccount))).status).toBe('not-addressed')
+
+    const empty = await added.p.decrypt(handle, payload(buildEncrypted(transport)))
+    expect(empty.status).toBe('control-message')
+    expect(empty.plaintext).toBeUndefined()
+    // XEP-0384 §5.5.2 wraps different quantities of key material for content and transport.
+    const transportWithPayload = buildEncrypted(transport)
+    transportWithPayload.append(dataToElement(enc.stanzaElement).getChild('payload')!)
+    const contentWithoutPayload = dataToElement(enc.stanzaElement)
+    contentWithoutPayload.children = contentWithoutPayload.children.filter(child =>
+      typeof child === 'string' || child.name !== 'payload')
+    for (const inconsistent of [transportWithPayload, contentWithoutPayload]) {
+      await expect(added.p.decrypt(handle, payload(inconsistent)))
+        .rejects.toMatchObject({ kind: 'permanent', code: 'malformed-data' })
+    }
+
+    const reflected = await alice.p.openConversation({ kind: 'direct', peer: 'bob@x' })
+    await expect(alice.p.decrypt(reflected, claim(alice.p, enc), { isSelfOutgoing: true }))
+      .rejects.toMatchObject({ kind: 'permanent', code: 'malformed-data', message: expect.stringContaining('same-device outgoing reflection') })
+
+    const malformedCopies = {
+      'duplicate header': (el: ReturnType<typeof dataToElement>) => el.append(xml('header', { sid: String(alice.deviceId) })),
+      'foreign header namespace': (el: ReturnType<typeof dataToElement>) => { el.getChild('header')!.attrs.xmlns = 'urn:other' },
+      'missing recipient groups': (el: ReturnType<typeof dataToElement>) => { el.getChild('header')!.children = [] },
+      'resource in recipient JID': (el: ReturnType<typeof dataToElement>) => { el.getChild('header')!.getChild('keys')!.attrs.jid = 'bob@x/desktop' },
+      'empty recipient group': (el: ReturnType<typeof dataToElement>) => { el.getChild('header')!.getChild('keys')!.children = [] },
+      'invalid recipient ID': (el: ReturnType<typeof dataToElement>) => { el.getChild('header')!.getChild('keys')!.getChild('key')!.attrs.rid = '' },
+      'invalid wrapped key': (el: ReturnType<typeof dataToElement>) => { el.getChild('header')!.getChild('keys')!.getChild('key')!.children = ['AA=='] },
+      'empty payload': (el: ReturnType<typeof dataToElement>) => { el.getChild('payload')!.children = [] },
+      'partial payload block': (el: ReturnType<typeof dataToElement>) => { el.getChild('payload')!.children = ['AA=='] },
+    }
+    for (const [description, corrupt] of Object.entries(malformedCopies)) {
+      const element = dataToElement(enc.stanzaElement)
+      corrupt(element)
+      await expect(added.p.decrypt(handle, payload(element)), description)
+        .rejects.toMatchObject({ kind: 'permanent', code: 'malformed-data' })
+    }
+  })
+
   it('reports a redelivered message as a silent control message, not a broken session', async () => {
     const alice = await ready('alice@x')
     const bob = await ready('bob@x', alice.c.net)

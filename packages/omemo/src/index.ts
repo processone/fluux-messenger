@@ -11,6 +11,7 @@ export type {
   SessionRecord,
   TrustRecord,
 } from './store/types'
+export { assertOmemo2KeyStructure } from './omemo2/wire'
 export { OmemoError } from './errors'
 export type { OmemoErrorCode } from './errors'
 export { MemoryStore } from './store/MemoryStore'

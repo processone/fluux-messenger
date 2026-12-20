@@ -414,6 +414,125 @@ describe('stored messages awaiting trust', () => {
     return { net, bob, sender, device, protocolId, store: storeFor(bob.storage) }
   }
 
+  // FLM-2007: the same ciphertext can be readable on one device and terminal on another.
+  it.each(['live', 'carbon', 'archive'] as const)('keeps OMEMO 2 omission terminal through %s delivery and cache reload', async (path) => {
+    const net = newMockNetwork()
+    const alice = await ready(aliceJid, net, [new OmemoPlugin()])
+    const original = await ready(bobJid, net, [new OmemoPlugin()])
+    const olderText = 'The office will open at nine on Monday.'
+    const omitted = await send(alice.host, toBob, olderText)
+    const desktop = await ready(bobJid, net, [new OmemoPlugin()])
+    const addressedText = 'Please use the side entrance on Monday.'
+    const addressed = await send(alice.host, toBob, addressedText)
+    const repair = vi.spyOn(desktop.host, 'repairSession')
+    const outerText = 'This fallback is not the encrypted message.'
+
+    const eventRows: Message[] = []
+    const invitations: unknown[] = []
+    const messages = [omitted, addressed].map((data, i) => xml('message', {
+      from: `${aliceJid}/laptop`, to: `${bobJid}/desktop`, type: 'chat', id: `monday-${i}`,
+    }, xml('body', {}, outerText), dataToElement(data), ...(i === 0 ? [
+      xml('x', { xmlns: 'jabber:x:oob' }, xml('url', {}, 'https://example.test/untrusted.pdf')),
+      xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: 'monday-1' }),
+      xml('x', { xmlns: 'jabber:x:conference', jid: 'planning@conference.example.test' }),
+    ] : [])))
+    let collect: (() => void) | undefined
+    const deps: ModuleDependencies = {
+      stores: null, presence: createPresenceReader(), getCurrentJid: () => `${bobJid}/desktop`, getXmpp: () => null,
+      getE2EEManager: () => desktop.host, emit: () => {},
+      emitSDK: (event, payload) => {
+        if (event === 'chat:message') eventRows.push((payload as { message: Message }).message)
+        if (event === 'events:room-invitation') invitations.push(payload)
+      },
+      sendStanza: async () => {},
+      registerMAMCollector: (queryid, collector) => {
+        collect = () => messages.forEach((message, index) => collector(xml('message', {},
+          xml('result', { xmlns: 'urn:xmpp:mam:2', queryid, id: `archive-${index}` },
+            xml('forwarded', { xmlns: 'urn:xmpp:forward:0' },
+              xml('delay', { xmlns: 'urn:xmpp:delay', stamp: `2026-12-20T10:0${index}:00Z` }), message)))))
+        return () => { collect = undefined }
+      },
+      sendIQ: async () => {
+        collect?.()
+        return xml('iq', {}, xml('fin', { xmlns: 'urn:xmpp:mam:2', complete: 'true' }))
+      },
+    }
+    const mam = new MAM(deps)
+    let rows: Message[]
+    if (path === 'archive') {
+      rows = (await mam.queryArchive({ with: aliceJid, max: 10 })).messages
+    } else {
+      const chat = new Chat(deps, mam)
+      const deliver = async (message: ReturnType<typeof xml>) => {
+        const delivery = path === 'live' ? message : xml('message', { from: bobJid, to: `${bobJid}/desktop`, type: 'chat' },
+          xml('received', { xmlns: 'urn:xmpp:carbons:2' }, xml('forwarded', { xmlns: 'urn:xmpp:forward:0' }, message)))
+        expect(chat.handle(delivery)).toBe(true)
+        await chat.whenLiveDecryptsSettled()
+      }
+      for (const message of messages) await deliver(message)
+      await deliver(xml('message', { ...messages[0].attrs, id: 'monday-private' },
+        dataToElement(omitted), xml('private', { xmlns: 'urn:xmpp:carbons:2' })))
+      const roomJid = 'planning@conference.example.test'
+      const roomAffiliation = xml('x', { xmlns: 'http://jabber.org/protocol/muc#user' },
+        xml('item', { affiliation: 'member', role: 'participant' }))
+      const roomDelivery = xml('message', { ...messages[0].attrs, from: `${roomJid}/alice`, id: 'monday-room' },
+        dataToElement(omitted), roomAffiliation)
+      await deliver(roomDelivery)
+      expect(roomDelivery.getChild('x', 'http://jabber.org/protocol/muc#user')).toBe(roomAffiliation)
+      rows = eventRows
+    }
+    expect(rows).toHaveLength(2)
+    const unavailable = rows.find(row => row.id === 'monday-0')!
+    expect(unavailable).toMatchObject({
+      conversationId: aliceJid, contentAvailability: { state: 'failed', reason: 'not-addressed' },
+      securityContext: { protocolId: 'omemo:2', trust: 'untrusted' },
+    })
+    expect(unavailable.body).not.toContain(outerText)
+    expect(unavailable.attachment).toBeUndefined()
+    expect(invitations).toEqual([])
+    expect(unavailable.encryptedPayload).toBeUndefined()
+    expect(repair).not.toHaveBeenCalled()
+    expect(rows.find(row => row.id === 'monday-1')).toMatchObject({ body: addressedText, contentAvailability: { state: 'ready' } })
+    expectBody(await original.host.decryptInbound(omitted, toAlice), olderText, 'omemo:2')
+
+    expect(await cache.saveMessages('chat', rows)).toBe(true)
+    const reopened = (await cache.getMessages('chat', aliceJid)).find(row => row.id === unavailable.id)
+    expect(reopened).toMatchObject({ contentAvailability: { state: 'failed', reason: 'not-addressed' } })
+    expect(await cache.getMessagesWithEncryptedPayload()).toEqual([])
+  })
+
+  it('removes a deferred OMEMO 2 empty transport instead of retrying it again (FLM-2007)', async () => {
+    const net = newMockNetwork()
+    const sender = await ready(aliceJid, net, [new OmemoPlugin()])
+    const originalPlugin = new OmemoPlugin()
+    await ready(bobJid, net, [originalPlugin])
+    await send(sender.host, toBob, 'The sender already knows this installation.')
+    const originalDeviceId = (await originalPlugin.ensureIdentity()).devices![0].deviceId
+    const account = await OmemoAccount.create(new PluginStorageOmemoStore(createPluginStorage(sender.storage, 'e2ee/omemo:2')),
+      n => crypto.getRandomValues(new Uint8Array(n)))
+    const transport = await account.encrypt([{ jid: bobJid, deviceIds: [Number(originalDeviceId)] }], new Uint8Array())
+    const desktop = await ready(bobJid, net, [new OmemoPlugin()])
+    const wire = xml('message', { from: `${aliceJid}/laptop`, to: bobJid, type: 'chat', id: 'deferred-key-transport' },
+      buildEncrypted(transport))
+    // Seed a deferred-cache fixture for a claimed transport whose first decrypt did not finish.
+    await cache.saveMessage('chat', {
+      type: 'chat', id: 'deferred-key-transport', conversationId: aliceJid, from: aliceJid,
+      originId: undefined, stanzaId: undefined,
+      timestamp: new Date(), isOutgoing: false, body: '[Encrypted message: could not decrypt]',
+      encryptedPayload: wire.toString(), contentAvailability: { state: 'waiting' },
+    })
+    expect(await cache.getMessagesWithEncryptedPayload()).toHaveLength(1)
+    const decrypt = vi.spyOn(desktop.host, 'decryptArchive')
+    const repair = vi.spyOn(desktop.host, 'repairSession')
+    const engine = retryEngine(desktop.host)
+    await engine.retryPending()
+    expect(await cache.getMessages('chat', aliceJid)).toEqual([])
+    expect(await cache.getMessagesWithEncryptedPayload()).toEqual([])
+    await engine.retryPending()
+    expect(decrypt).toHaveBeenCalledTimes(1)
+    expect(repair).not.toHaveBeenCalled()
+  })
+
   it('does not make the first delayed message an outbound key through migration', async () => {
     const net = newMockNetwork()
     const sender = await ready(aliceJid, net, [new OmemoPlugin()])

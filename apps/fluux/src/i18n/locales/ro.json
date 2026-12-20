@@ -856,7 +856,9 @@
             },
             "couldNotDecryptKeyUnavailable": "Criptat cu o cheie pe care acest dispozitiv nu o are",
             "couldNotDecryptSignature": "Acest mesaj nu a fost afișat deoarece semnătura sa nu a putut fi considerată de încredere",
-            "couldNotDecryptUnreadable": "Acest mesaj nu a putut fi citit"
+            "couldNotDecryptUnreadable": "Acest mesaj nu a putut fi citit",
+            "deviceNotIncluded": "Dispozitivul nu a fost inclus",
+            "deviceNotIncludedHelp": "Citiți mesajul pe un dispozitiv care îl poate deschide deja sau cereți expeditorului să verifice acest dispozitiv și să retrimită mesajul cu o nouă criptare."
         },
         "verifyPeer": {
             "omemoTitle": "Verifică dispozitivul OMEMO al contactului {{name}}",

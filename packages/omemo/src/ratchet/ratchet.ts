@@ -3,7 +3,7 @@ import { x25519, generateX25519 } from '../primitives/curve'
 import { hkdf, hmacSha256 } from '../primitives/hash'
 import { concatBytes, bytesEqual } from '../primitives/bytes'
 import type { Rng } from '../primitives/bytes'
-import { encodeOmemoMessage, decodeOmemoMessage } from '../omemo2/wire'
+import { encodeOmemoMessage, decodeOmemoMessage, OMEMO2_MAC_LENGTH } from '../omemo2/wire'
 import { OmemoError } from '../errors'
 import { encodeLegacyMessage, decodeLegacyMessage } from '../legacy/wire'
 import type { OmemoProtocol } from '../protocol'
@@ -13,7 +13,6 @@ const MSG_INFO = new TextEncoder().encode('OMEMO Message Key Material')
 const LEGACY_ROOT_INFO = new TextEncoder().encode('WhisperRatchet')
 const LEGACY_MSG_INFO = new TextEncoder().encode('WhisperMessageKeys')
 const LEGACY_MAC_LENGTH = 8
-const OMEMO2_MAC_LENGTH = 16
 const ZERO32 = new Uint8Array(32)
 const MAX_SKIP = 1000
 export const MAX_STORED_SKIPPED_KEYS = 1000

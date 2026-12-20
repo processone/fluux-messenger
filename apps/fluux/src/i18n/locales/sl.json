@@ -858,7 +858,9 @@
             },
             "couldNotDecryptKeyUnavailable": "Šifrirano s ključem, ki ga ta naprava nima",
             "couldNotDecryptSignature": "To sporočilo ni bilo prikazano, ker njegovemu podpisu ni bilo mogoče zaupati",
-            "couldNotDecryptUnreadable": "Tega sporočila ni bilo mogoče prebrati"
+            "couldNotDecryptUnreadable": "Tega sporočila ni bilo mogoče prebrati",
+            "deviceNotIncluded": "Naprava ni bila vključena",
+            "deviceNotIncludedHelp": "Preberite sporočilo na napravi, ki ga že lahko odpre, ali prosite pošiljatelja, naj preveri to napravo ter sporočilo znova šifrira in pošlje."
         },
         "verifyPeer": {
             "omemoTitle": "Preveri napravo OMEMO stika {{name}}",
