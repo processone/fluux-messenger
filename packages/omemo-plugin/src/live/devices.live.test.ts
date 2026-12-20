@@ -13,8 +13,9 @@ import { XMPPClient } from '@fluux/sdk/core'
 import { OmemoPlugin } from '../OmemoPlugin'
 import { pepAccessFor, readOwnDeviceLists, removeOwnDevices } from '../devices'
 import { NS_DEVICES, NS_BUNDLES, NS_LEGACY_DEVICELIST, NS_LEGACY_BUNDLES_PREFIX } from '../namespaces'
+import { loopbackWebSocket } from './messagingFixture'
 
-const WS = process.env.OMEMO_LIVE_WS
+const WS = loopbackWebSocket(process.env.OMEMO_LIVE_WS)
 const EVIDENCE = process.env.OMEMO_LIVE_EVIDENCE
 interface Side { devices: string; bundles: Record<string, string>; fingerprints: Record<string, string> }
 const fixture = JSON.parse(readFileSync(new URL('../fixtures/own_devices.json', import.meta.url), 'utf8')) as { omemo2: Side; legacy: Side }

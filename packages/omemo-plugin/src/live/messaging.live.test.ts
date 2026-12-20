@@ -49,7 +49,7 @@ describe.runIf(ws)('direct OMEMO delivery through ejabberd', () => {
     expect(primary.outgoing).toHaveLength(1)
     expect(primary.outgoing[0]).toMatchObject({
       format: [...new Set([...scenario.routes, legacy])],
-      hasClearContent: false,
+      hasClearContent: false, hasClearAttachment: false,
     })
     const modernRecipients = peers.filter((_, index) => scenario.routes[index] === modern)
     const legacyRecipients = [...peers.filter((_, index) => scenario.routes[index] === legacy), sibling]
@@ -67,7 +67,7 @@ describe.runIf(ws)('direct OMEMO delivery through ejabberd', () => {
       expect(attached.code).toBeUndefined()
       expect(attached.id).toBeDefined()
       expect(attached.outgoing).toEqual([{
-        carbon: null, format: [modern], hasClearContent: false,
+        carbon: null, format: [modern], hasClearContent: false, hasClearAttachment: false,
         recipients: { omemo2: modernRecipients.map(({ device, jid }) => ({ device, jid })), legacy: [] },
       }])
       await Promise.all(peers.map((peer) => peer.wait({ id: attached.id!, ...file })))
@@ -82,30 +82,47 @@ describe.runIf(ws)('direct OMEMO delivery through ejabberd', () => {
     expect(final.id).toBeDefined()
     await Promise.all(targets.map((peer) => peer.wait({ id: final.id!, ...followup })))
 
-    const observed = await Promise.all(targets.map((peer) => peer.observe({ id: primary.id!, ...text })))
-    for (const [index, result] of observed.entries()) {
-      const own = index === peers.length
-      expect(result).toMatchObject({ delivered: 1, outgoing: own ? 1 : 0 })
-      expect(result.wire).toHaveLength(1)
-      expect(result.wire[0]).toMatchObject({
-        format: primary.outgoing[0].format, recipients: primary.outgoing[0].recipients, hasClearContent: false,
-      })
-      if (own) expect(result.wire[0].carbon).toBe('sent')
-    }
-    const later = await Promise.all(targets.map((peer) => peer.observe({ id: final.id!, ...followup })))
-    expect(later.map(({ delivered }) => delivered)).toEqual(targets.map(() => 1))
-    let attachments: number[] = []
-    if (attached.id) {
-      const fileCopies = await Promise.all(targets.map((peer) => peer.observe({ id: attached.id!, ...file })))
-      attachments = fileCopies.map(({ attachment }) => attachment)
-      expect(fileCopies.map(({ delivered }) => delivered)).toEqual([...peers.map(() => 1), 0])
-      expect(attachments).toEqual([...peers.map(() => 1), 0])
-      for (const copy of fileCopies.slice(0, peers.length)) {
-        expect(copy.wire).toEqual([expect.objectContaining({ format: [modern], hasClearContent: false })])
+    expect(final.outgoing).toEqual(primary.outgoing)
+    const observe = (id: string, content: Parameters<LivePeer['send']>[0]) =>
+      Promise.all(targets.map((peer) => peer.observe({ id, ...content })))
+    const observed = await observe(primary.id!, text)
+    const later = await observe(final.id!, followup)
+    for (const copies of [observed, later]) {
+      for (const [index, result] of copies.entries()) {
+        const own = index === peers.length
+        expect(result).toMatchObject({ events: 1, delivered: 1, outgoing: own ? 1 : 0 })
+        expect(result.wire).toHaveLength(1)
+        expect(result.wire[0]).toMatchObject({
+          format: primary.outgoing[0].format, recipients: primary.outgoing[0].recipients,
+          hasClearContent: false, hasClearAttachment: false,
+        })
+        if (own) expect(result.wire[0].carbon).toBe('sent')
       }
     }
+    const fileCopies = attached.id ? await observe(attached.id, file) : []
+    for (const [index, copy] of fileCopies.entries()) {
+      const own = index === peers.length
+      if (own) expect(copy.events).toBeLessThanOrEqual(1)
+      else expect(copy.events).toBe(1)
+      expect(copy).toMatchObject({ delivered: own ? 0 : 1, attachment: own ? 0 : 1 })
+      expect(copy.wire).toHaveLength(1)
+      expect(copy.wire[0]).toMatchObject({
+        format: [modern], recipients: attached.outgoing[0].recipients, hasClearContent: false, hasClearAttachment: false,
+        ...(own && { carbon: 'sent' }),
+      })
+    }
+    const counts = (sent: typeof primary, copies: typeof observed) => ({
+      handoffs: sent.outgoing.length,
+      envelopes: sent.outgoing.flatMap(({ format }) => format),
+      devicesPerEnvelope: sent.outgoing.map(({ recipients }) => ({ modern: recipients.omemo2.length, legacy: recipients.legacy.length })),
+      copies: copies.map(({ wire, events, delivered, attachment }, index) => ({
+        role: index === peers.length ? 'sender sibling' : 'contact device',
+        wireCount: wire.length, sentCarbons: wire.filter(({ carbon }) => carbon === 'sent').length,
+        events, delivered, attachment,
+      })),
+    })
     evidence.push({ scenario: scenario.name, peerImplementation: 'Fluux SDK (simulated capability profiles)',
-      recipientProtocols: scenario.routes, sentCarbonProtocol: legacy, delivered: observed.map((row) => row.delivered),
-      followupDelivered: later.map((row) => row.delivered), attachmentDeliveries: attachments, attachmentBlock: attached.code ?? null })
+      text: counts(primary, observed), followup: counts(final, later),
+      attachment: counts(attached, fileCopies), attachmentBlock: attached.code ?? null })
   }, 120_000)
 })

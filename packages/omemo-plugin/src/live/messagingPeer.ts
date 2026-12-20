@@ -2,7 +2,7 @@ import { parentPort, workerData } from 'node:worker_threads'
 import { XMPPClient, setLogSink, type FileAttachment, type Message } from '@fluux/sdk/core'
 import { subscribeDiagnostics } from '@fluux/sdk'
 import { parse } from 'ltx'
-import { NS_CARBONS, NS_FORWARD, NS_PING, xml, type Element } from '@fluux/sdk/xmpp'
+import { NS_CARBONS, NS_FILE_METADATA, NS_FALLBACK, NS_FORWARD, NS_OOB, NS_PING, NS_STANZA_ID, xml, type Element } from '@fluux/sdk/xmpp'
 import type * as pluginExports from '../index'
 import type * as deviceExports from '../devices'
 
@@ -23,13 +23,14 @@ type Wire = {
   format: Protocol[]
   recipients: Record<Protocol, { device: number; jid?: string }[]>
   hasClearContent: boolean
+  hasClearAttachment: boolean
 }
 
 export interface PeerRequests {
   connect: { input: undefined; output: { jid: string; device: number } }
   send: { input: Content & { to: string }; output: { id?: string; code?: string; outgoing: Wire[] } }
   wait: { input: { id: string; body: string }; output: { received: true } }
-  observe: { input: Content & { id: string }; output: { wire: Wire[]; delivered: number; outgoing: number; attachment: number } }
+  observe: { input: Content & { id: string }; output: { wire: Wire[]; events: number; delivered: number; outgoing: number; attachment: number } }
   disconnect: { input: undefined; output: undefined }
 }
 
@@ -55,7 +56,7 @@ const deliveredContent = (message: Message, body: string) =>
 const unwatch = [
   client.subscribe('chat:message', ({ message }) => {
     messages.push(message)
-    waiting.get(message.id)?.(message)
+    waiting.get(message.originId ?? message.id)?.(message)
   }),
   client.onStanza((incoming) => {
     if (!incoming.is('message')) return
@@ -71,7 +72,7 @@ const unwatch = [
     received.push({ stanza, carbon: null })
   }),
   subscribeDiagnostics((event) => {
-    if (event.kind === 'application-stanza-out' && event.stanza.is('message') && event.stanza.attrs.type === 'chat') {
+    if (event.kind === 'application-stanza-out' && event.stanza.is('message')) {
       outgoing.push(event.stanza)
     }
   }, { kinds: ['application-stanza-out'] }),
@@ -94,11 +95,15 @@ function summarize(stanza: Element, carbon: Wire['carbon'], content: Content): W
   }
   const wireText = stanza.toString()
   const clear = [content.body, content.attachment?.url, content.attachment?.name]
-  return { carbon, format, recipients, hasClearContent: clear.some((part) => part && wireText.includes(part)) }
+  const hasClearAttachment = stanza.children.some((element) => typeof element !== 'string' && (
+    element.is('x', NS_OOB) || element.is('file', NS_FILE_METADATA) ||
+    (element.is('fallback', NS_FALLBACK) && element.attrs.for === NS_OOB)
+  ))
+  return { carbon, format, recipients, hasClearContent: clear.some((part) => part && wireText.includes(part)), hasClearAttachment }
 }
 
 async function waitForMessage({ id, body }: PeerRequests['wait']['input']): Promise<{ received: true }> {
-  if (!messages.some((message) => message.id === id && deliveredContent(message, body))) {
+  if (!messages.some((message) => (message.originId ?? message.id) === id && deliveredContent(message, body))) {
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         waiting.delete(id)
@@ -147,15 +152,18 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
       const { name, code: errorCode } = error as { name?: string; code?: string }
       code = errorCode ?? name ?? 'unknown-error'
     }
-    return { id, code, outgoing: outgoing.slice(start).filter((stanza) => stanza.attrs.to === content.to)
-      .map((stanza) => summarize(stanza, null, content)) }
+    return { id, code, outgoing: outgoing.slice(start).map((stanza) => summarize(stanza, null, content)) }
   },
   wait: waitForMessage,
   async observe(content) {
     await client.barrier()
-    const matching = messages.filter((message) => message.id === content.id && deliveredContent(message, content.body))
+    await client.messages.whenLiveDecryptsSettled()
+    const events = messages.filter((message) => (message.originId ?? message.id) === content.id)
+    const matching = events.filter((message) => deliveredContent(message, content.body))
     return {
-      wire: received.filter(({ stanza }) => stanza.attrs.id === content.id).map(({ stanza, carbon }) => summarize(stanza, carbon, content)),
+      wire: received.filter(({ stanza }) => (stanza.getChild('origin-id', NS_STANZA_ID)?.attrs.id ?? stanza.attrs.id) === content.id)
+        .map(({ stanza, carbon }) => summarize(stanza, carbon, content)),
+      events: events.length,
       delivered: matching.length,
       outgoing: matching.filter((message) => message.isOutgoing).length,
       attachment: matching.filter(({ attachment }) => content.attachment !== undefined &&
