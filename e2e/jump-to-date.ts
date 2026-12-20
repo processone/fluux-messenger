@@ -773,19 +773,24 @@ for (const kind of ['chat', 'room'] as const) {
         const originalSpacing = await body.evaluate(element => (element as HTMLElement).style.lineHeight)
         if (direction === 'cover') await body.evaluate(element => { (element as HTMLElement).style.lineHeight = '1.75' })
         await settle(page)
-        // A virtual row can be measured again after the first scroll. Establish
-        // the one-pixel starting offset before testing reflow at fixed scroll.
         const target = direction === 'reveal' ? -1 : 1
+        const offsetError = (pillBottom: number, findBottom: number) => Math.abs(pillBottom - findBottom - target)
+        // A late virtual row measurement can move a pill that already looks aligned.
+        // Settle even on that path before accepting the starting offset.
         await expect.poll(async () => {
-          const error = await pill.evaluate((element, offset) => {
+          await pill.evaluate((element, offset) => {
             const scroller = element.closest<HTMLElement>('[data-message-list]')!
             const bar = element.closest('[data-conversation-thread]')!.querySelector('[data-find-on-page-bar]')!
             const delta = element.getBoundingClientRect().bottom - bar.getBoundingClientRect().bottom - offset
             if (Math.abs(delta) >= 1) scroller.scrollTop += delta
-            return Math.abs(delta)
           }, target)
-          if (error >= 1) await settle(page)
-          return error
+          await settle(page)
+          const { pill: bounds, bar } = await readFindCoverage(pill)
+          return offsetError(bounds.bottom, bar.bottom)
+        }, {
+          // Allow two 10-second settles plus compositor frames on slow WebKit.
+          timeout: 30_000,
+          message: 'the settled pill must start one pixel from the Find edge',
         }).toBeLessThan(1)
         if (!virtualized) {
           // An existing toolbar focus hold keeps this row's top, not a later reading anchor.
@@ -800,10 +805,11 @@ for (const kind of ['chat', 'room'] as const) {
           const bar = element.closest('[data-conversation-thread]')!.querySelector('[data-find-on-page-bar]')!
           return { scroll: scroller.scrollTop, pill: element.getBoundingClientRect().toJSON(), previous: previous.getBoundingClientRect().toJSON(), viewport: scroller.getBoundingClientRect().toJSON(), find: bar.getBoundingClientRect().toJSON(), hidden: element.hasAttribute('data-find-covered') }
         }, rowId)
-        const before = await read()
-        expect(before.previous.bottom).toBeGreaterThan(before.viewport.top)
         if (direction === 'reveal') await expect(pill).not.toBeVisible()
         else await expect(pill).toBeVisible()
+        const before = await read()
+        expect(before.previous.bottom).toBeGreaterThan(before.viewport.top)
+        expect(offsetError(before.pill.bottom, before.find.bottom), 'the pill must still be aligned before reflow').toBeLessThan(1)
         await body.evaluate((element, value) => { (element as HTMLElement).style.lineHeight = value }, direction === 'reveal' ? '1.75' : originalSpacing)
         await settle(page)
         const changed = await read()
