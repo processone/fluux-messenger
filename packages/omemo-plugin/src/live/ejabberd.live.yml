@@ -1,5 +1,5 @@
-# Disposable ejabberd for devices.live.test.ts: loopback only, WebSocket on 45281, internal accounts.
-#   ejabberdctl register alice localhost pw-alice-1   (likewise bob, carol, dave)
+# Disposable ejabberd for the OMEMO live suite: loopback only, WebSocket on 45281.
+# See README.md for account registration and clean-state runs.
 hosts: [localhost]
 loglevel: warning
 listen:
@@ -19,10 +19,14 @@ access_rules:
   pubsub_createnode: [allow: local]
   trusted_network: [allow: all]
 auth_method: internal
+s2s_access: none
 modules:
+  mod_carboncopy: {}
   mod_disco: {}
   mod_roster: {}
   mod_caps: {}
+  mod_mam: {db_type: mnesia, default: always}
+  mod_ping: {}
   mod_stream_mgmt: {}
   mod_pubsub:
     access_createnode: pubsub_createnode
