@@ -17,7 +17,7 @@ export function JumpToLastReadPill({ visible, count, onJump }: JumpToLastReadPil
   const { t } = useTranslation()
   if (!visible) return null
   return (
-    <div data-jump-to-last-read className="absolute top-3 inset-x-0 z-30 flex justify-center pointer-events-none">
+    <div data-jump-to-last-read className="relative z-30 flex justify-center pt-3 pointer-events-none">
       <button
         type="button"
         onClick={onJump}

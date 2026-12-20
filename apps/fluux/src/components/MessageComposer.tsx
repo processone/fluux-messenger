@@ -637,18 +637,22 @@ export function MessageComposer({
     if (!editor || !tail || !column || !messages) return
 
     column.dataset.fitMobileComposer = ''
+    const thread = column.closest('[data-conversation-thread]')
+    let unreadJumpBand: HTMLElement | null = null
     const previousMaxHeight = editor.style.maxHeight
     let frame = 0
     const fit = () => {
       frame = 0
       if (!column.clientHeight) return
-      // Reserve all layout outside the editor: everything above the message list,
-      // plus the footer's controls, notices and padding. Only the draft can scroll.
       const listStyle = getComputedStyle(messages)
       const listPadding = parseFloat(listStyle.paddingTop) + parseFloat(listStyle.paddingBottom)
       const available = column.getBoundingClientRect().bottom - messages.getBoundingClientRect().top - listPadding
       const footerChrome = tail.getBoundingClientRect().height - editor.getBoundingClientRect().height
-      const lines = Math.max(1, Math.min(COMPOSER_MAX_LINES, Math.floor((available - footerChrome) / COMPOSER_LINE_HEIGHT)))
+      // The jump shortcut floats, so the list can collapse under it. Reserve its
+      // natural height and a line of history to give the divider somewhere to land.
+      const jumpHeight = unreadJumpBand?.getBoundingClientRect().height ?? 0
+      const historySpace = jumpHeight > 0 ? jumpHeight + COMPOSER_LINE_HEIGHT : 0
+      const lines = Math.max(1, Math.min(COMPOSER_MAX_LINES, Math.floor((available - footerChrome - historySpace) / COMPOSER_LINE_HEIGHT)))
       if (lines === lineLimitRef.current) return
       lineLimitRef.current = lines
       if (editor instanceof HTMLTextAreaElement) resizeToContent(true)
@@ -662,18 +666,22 @@ export function MessageComposer({
       observer.disconnect()
       observer.observe(column)
       observer.observe(tail)
+      unreadJumpBand = messages.querySelector<HTMLElement>('[data-unread-jump-band]')
+      if (unreadJumpBand) observer.observe(unreadJumpBand)
       // A late banner can move a collapsed message area without resizing it.
       for (const child of column.children) {
         observer.observe(child, { box: 'border-box' })
         if (child === messages) break
       }
     }
-    const children = new MutationObserver(observeLayout)
-    children.observe(column, { childList: true })
+    const layout = new MutationObserver(observeLayout)
+    layout.observe(column, { childList: true })
+    // Changing conversations remounts the message list, not necessarily the column or composer.
+    if (thread) layout.observe(thread, { attributeFilter: ['data-conversation-thread'] })
     observeLayout()
     fit()
     return () => {
-      children.disconnect()
+      layout.disconnect()
       observer.disconnect()
       cancelAnimationFrame(frame)
       delete column.dataset.fitMobileComposer

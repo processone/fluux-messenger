@@ -143,7 +143,20 @@ for (const view of ['chat', 'room'] as const) {
       line: parseFloat(getComputedStyle(el).lineHeight),
       overflow: getComputedStyle(el).overflowY,
     }))
-    const scrollTop = () => editor.evaluate(el => el.scrollTop)
+    const draftPosition = () => editor.evaluate(el => {
+      const input = el as HTMLTextAreaElement
+      const line = parseFloat(getComputedStyle(el).lineHeight)
+      return {
+        scroll: el.scrollTop,
+        caret: input.selectionStart,
+        firstLineVisible: el.scrollTop < line / 2,
+        lastLineVisible: el.scrollTop + el.clientHeight > el.scrollHeight - line / 2,
+        pageScroll: window.scrollY,
+      }
+    })
+    const moveThroughDraft = async (direction: 'ArrowUp' | 'ArrowDown') => {
+      for (const _ of LONG_DRAFT) await page.keyboard.press(direction)
+    }
     await typeLongDraft(page, editor)
     await expect.poll(async () => {
       const { height, line } = await editorSize()
@@ -157,18 +170,55 @@ for (const view of ['chat', 'room'] as const) {
     const shortHeader = await verticalBounds(header)
     expect(shortHeader.bottom - shortHeader.top).toBe(fullHeader.bottom - fullHeader.top)
     for (const action of actions) await expectWithin(action, 0, TIGHT_VIEWPORT_HEIGHT)
+    const scroller = page.locator('[data-message-list]')
+    const unreadJump = page.locator('[data-jump-to-last-read]').getByRole('button')
+    if (view === 'chat') {
+      // Moving past the demo's unread divider exposes the shortcut without disturbing draft focus.
+      await scroller.evaluate(el => el.scrollTo(0, el.scrollHeight))
+      await expect(unreadJump).toBeVisible()
+      await expect.poll(async () => {
+        const pill = await verticalBounds(unreadJump)
+        return pill.top >= shortHeader.bottom && pill.bottom <= (await verticalBounds(composer)).top
+      }, { message: 'Unread history shortcut fits above the composer' }).toBe(true)
+    }
     const short = await editorSize()
     expect(short).toMatchObject({ overflow: 'auto' })
     expect(short.height % short.line).toBe(0)
     expect(short.height).toBeLessThan(short.content)
-    expect(await messageSpace(page)).toBeLessThan(short.line)
     await expect(editor).toBeFocused()
 
-    for (const _ of LONG_DRAFT) await page.keyboard.press('ArrowUp')
-    await expect.poll(scrollTop).toBe(0)
-    for (const _ of LONG_DRAFT) await page.keyboard.press('ArrowDown')
-    await expect.poll(scrollTop).toBeGreaterThan(0)
-    expect(await page.evaluate(() => window.scrollY)).toBe(0)
+    const expectFirstLine = () => expect.poll(async () => {
+      const pos = await draftPosition()
+      return pos.firstLineVisible && pos.caret <= LONG_DRAFT[0].length && pos.pageScroll === 0
+    }, { message: 'The caret reaches the visible first draft line without scrolling the page' }).toBe(true)
+    await moveThroughDraft('ArrowUp')
+    await expectFirstLine()
+    const firstScroll = (await draftPosition()).scroll
+
+    await moveThroughDraft('ArrowDown')
+    const lastLineStart = LONG_DRAFT.slice(0, -1).join('\n').length + 1
+    await expect.poll(async () => {
+      const pos = await draftPosition()
+      return pos.lastLineVisible && pos.caret >= lastLineStart && pos.scroll > firstScroll && pos.pageScroll === 0
+    }, { message: 'The editor scrolls down to the last draft line, not the page' }).toBe(true)
+    const lastScroll = (await draftPosition()).scroll
+
+    await moveThroughDraft('ArrowUp')
+    await expectFirstLine()
+    expect((await draftPosition()).scroll).toBeLessThan(lastScroll)
+    await expect(editor).toBeFocused()
+    for (const action of actions) await expectWithin(action, 0, TIGHT_VIEWPORT_HEIGHT)
+
+    if (view === 'chat') {
+      await unreadJump.click()
+      await expect.poll(async () => {
+        const marker = page.locator('[data-new-message-marker]')
+        if (await marker.count() !== 1) return false
+        const bounds = await verticalBounds(marker)
+        const list = await verticalBounds(scroller)
+        return bounds.bottom > list.top && bounds.top < list.bottom
+      }, { message: 'The shortcut returns to the unread divider while space is tight' }).toBe(true)
+    }
 
     await changeVisibleArea(page, LAYOUT_HEIGHT, 0)
     await expect.poll(async () => {
