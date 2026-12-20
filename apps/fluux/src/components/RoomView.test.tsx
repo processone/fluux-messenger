@@ -144,6 +144,7 @@ vi.mock('@fluux/sdk', async (importOriginal) => ({
   findSavedEntry: (await importOriginal<typeof import('@fluux/sdk')>()).findSavedEntry,
   savedStore: (await importOriginal<typeof import('@fluux/sdk')>()).savedStore,
   findRoomMessageLink: (await importOriginal<typeof import('@fluux/sdk')>()).findRoomMessageLink,
+  getResource: (await importOriginal<typeof import('@fluux/sdk')>()).getResource,
   findMentionRanges: (await importOriginal<typeof import('@fluux/sdk')>()).findMentionRanges,
   findIrcPrefixRange: (await importOriginal<typeof import('@fluux/sdk')>()).findIrcPrefixRange,
   resolveNotifyLevel: (await importOriginal<typeof import('@fluux/sdk')>()).resolveNotifyLevel,
@@ -1154,6 +1155,28 @@ describe('RoomView', () => {
       const bobRow = screen.getByText('Hi Alice!').closest<HTMLElement>('[data-message-body]')!
       expect(within(aliceRow).getByText('Alice')).toBeVisible()
       expect(within(bobRow).getByText('Bob')).toBeVisible()
+    })
+
+    it('shows the full occupant nickname when a reply’s original message is unavailable', () => {
+      const room = createRoom()
+      mockActiveRoom = room
+      mockActiveMessages = [createRoomMessage({
+        id: 'bob-reply',
+        roomJid: room.jid,
+        nick: 'Bob',
+        from: `${room.jid}/Bob`,
+        body: 'Thanks, that covers the morning.',
+        replyTo: {
+          id: 'alice-plan',
+          to: `${room.jid}/Alice/Work`,
+          fallbackBody: 'I can take the morning shift.',
+        },
+      })]
+
+      render(<RoomView />)
+
+      const quote = screen.getByRole('button', { name: /I can take the morning shift\./ })
+      expect(quote).toHaveAccessibleName('Alice/Work I can take the morning shift.')
     })
 
     it('renders /me as an action with the sender in the body', () => {
