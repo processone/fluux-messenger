@@ -130,6 +130,24 @@ async function send(host: E2EEManager, target: ConversationTarget, text: string)
   return encrypted!.payload.stanzaElement
 }
 
+it('P3: retains OpenPGP positive and negative discovery but re-probes OMEMO', async () => {
+  const net = newMockNetwork()
+  const openpgp = new WebOpenPGPPlugin()
+  const omemo = new OmemoPlugin()
+  const { host } = await ready(aliceJid, net, [openpgp, omemo])
+  await ready(bobJid, net, [new WebOpenPGPPlugin()])
+  const withoutKeys = { kind: 'direct', peer: 'carol@example.test' } as const
+  const openpgpProbes = vi.spyOn(openpgp, 'probePeer')
+  const omemoProbes = vi.spyOn(omemo, 'probePeer')
+
+  for (let selection = 0; selection < 2; selection++) {
+    expect(await host.selectStrategy(toBob)).toBe(openpgp)
+    expect(await host.selectStrategy(withoutKeys)).toBeNull()
+  }
+  expect(openpgpProbes.mock.calls).toEqual([[bobJid], [withoutKeys.peer]])
+  expect(omemoProbes.mock.calls).toEqual([[bobJid], [withoutKeys.peer], [bobJid], [withoutKeys.peer]])
+}, 30_000)
+
 describe.each(protocols)('$name SDK host compatibility', ({ name, create }) => {
   it('keeps listed identity trust, send eligibility and plaintext protection consistent', async () => {
     const net = newMockNetwork()

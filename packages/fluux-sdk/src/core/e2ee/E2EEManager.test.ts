@@ -482,6 +482,82 @@ describe('E2EEManager — strategy selection', () => {
     }
   })
 
+  describe('P3 — capability ownership across registrations', () => {
+    const target = { kind: 'direct', peer: 'robin@example.com' } as const
+
+    it.each([false, true])('replaces cached support=%s without evicting another protocol', async (initialSupport) => {
+      const mgr = makeManager()
+      const original = new FakePlugin(weakDescriptor, 'urn:test:openpgp', {
+        support: () => ({ supported: initialSupport, ttl: 60 }),
+      })
+      const replacement = new FakePlugin(weakDescriptor, 'urn:test:openpgp', {
+        support: () => ({ supported: !initialSupport, ttl: 60 }),
+      })
+      const other = new FakePlugin(strongDescriptor, 'urn:test:other', {
+        support: () => ({ supported: false, ttl: 60 }),
+      })
+      await Promise.all([mgr.register(original), mgr.register(other)])
+      expect(await mgr.selectStrategy(target)).toBe(initialSupport ? original : null)
+
+      await mgr.unregister(weakDescriptor.id)
+      await mgr.register(replacement)
+
+      expect(await mgr.getConversationSecurity(target)).toMatchObject(initialSupport
+        ? { kind: 'unsupported' }
+        : { kind: 'encrypted', protocolId: weakDescriptor.id })
+      const outbound = await mgr.encryptOutbound(target, new TextEncoder().encode('See you tomorrow'))
+      expect(outbound?.plugin ?? null).toBe(initialSupport ? null : replacement)
+      expect(replacement.probed).toEqual([target.peer])
+      expect(other.probed).toEqual([target.peer])
+    })
+
+    it.each([false, true])('ignores a retired probe after replacement (same instance: %s)', async (reuseInstance) => {
+      const mgr = makeManager()
+      const original = new FakePlugin(weakDescriptor, 'urn:test:openpgp')
+      const replacement = reuseInstance ? original : new FakePlugin(weakDescriptor, 'urn:test:openpgp')
+      let started!: () => void
+      const probeStarted = new Promise<void>((resolve) => { started = resolve })
+      let answerStale!: (support: PeerSupport) => void
+      vi.spyOn(original, 'probePeer').mockImplementationOnce(() => {
+        const answer = new Promise<PeerSupport>((resolve) => { answerStale = resolve })
+        started()
+        return answer
+      })
+      await mgr.register(original)
+      const firstSelection = mgr.selectStrategy(target)
+      await probeStarted
+
+      await mgr.unregister(weakDescriptor.id)
+      await mgr.register(replacement)
+      expect(await mgr.selectStrategy(target)).toBe(replacement)
+      answerStale({ supported: false, ttl: 60 })
+      await firstSelection
+
+      expect(await mgr.selectStrategy(target)).toBe(replacement)
+      expect(replacement.probed).toEqual([target.peer])
+    })
+
+    it('re-probes a warm result at the TTL boundary', async () => {
+      let now = 1_000_000
+      const mgr = new E2EEManager({
+        storage: new InMemoryStorageBackend(), xmpp: makeXmpp(), account: { jid: 'me@example.com' },
+        capabilityCache: { now: () => now },
+      })
+      const ttl = 60
+      let supported = true
+      const plugin = new FakePlugin(weakDescriptor, 'urn:test:openpgp', {
+        support: () => ({ supported, ttl }),
+      })
+      await mgr.register(plugin)
+      expect(await mgr.selectStrategy(target)).toBe(plugin)
+      supported = false
+      now += ttl * 1000 - 1
+      expect(await mgr.selectStrategy(target)).toBe(plugin)
+      now += 1
+      expect(await mgr.selectStrategy(target)).toBeNull()
+    })
+  })
+
   it('re-probes after invalidateCapability', async () => {
     const mgr = makeManager()
     const plugin = new FakePlugin(strongDescriptor, 'urn:test:strong')
