@@ -216,6 +216,16 @@ export default defineConfig({
 
   projects: [
     {
+      name: 'mobile-web-viewport-chromium',
+      testMatch: 'mobile-web-viewport.ts',
+      use: { ...devices['Pixel 7'], viewport: { width: 402, height: 714 } },
+    },
+    {
+      name: 'mobile-web-viewport-webkit',
+      testMatch: 'mobile-web-viewport.ts',
+      use: { ...devices['iPhone 16 Pro'], ...WEBKIT_TRACE, viewport: { width: 402, height: 714 } },
+    },
+    {
       name: 'pwa-startup-chromium',
       testMatch: 'pwa-startup.ts',
       use: { ...devices['Desktop Chrome'] },

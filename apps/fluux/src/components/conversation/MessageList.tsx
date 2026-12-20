@@ -1106,13 +1106,19 @@ export function MessageList<T extends BaseMessage>({
 
       {/* Jump-to-last-read pill — shown while the "New messages" divider sits above the viewport.
           Presence stays governed by firstNewRowId (matching the divider); the pill's own
-          count>0 ternary already degrades to "You were away" when the count isn't (yet) known
-          (Read-state PR B, Task 12 — same rationale as dividerCount above). */}
-      <JumpToLastReadPill
-        visible={!!firstNewRowId && markerAboveViewport}
-        count={dividerCount ?? 0}
-        onJump={scrollToMarker}
-      />
+          count>0 ternary degrades to "You were away" when the count isn't known.
+          Keep the measured band when the divider replaces the pill, so the mobile
+          composer can't grow and push the divider away after the jump. */}
+      <div data-unread-jump-layer className="absolute inset-0 pointer-events-none">
+        <div data-unread-jump-band>
+          <JumpToLastReadPill
+            visible={!!firstNewRowId && markerAboveViewport}
+            reserveSpace={!!firstNewRowId}
+            count={dividerCount ?? 0}
+            onJump={scrollToMarker}
+          />
+        </div>
+      </div>
 
       {/* Typing indicator — a band BELOW the scrollport, not inside the scroll content and not an
           overlay on top of it.
