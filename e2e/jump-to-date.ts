@@ -787,7 +787,11 @@ for (const kind of ['chat', 'room'] as const) {
           await settle(page)
           const { pill: bounds, bar } = await readFindCoverage(pill)
           return offsetError(bounds.bottom, bar.bottom)
-        }, { message: 'the settled pill must start one pixel from the Find edge' }).toBeLessThan(1)
+        }, {
+          // Allow two 10-second settles plus compositor frames on slow WebKit.
+          timeout: 30_000,
+          message: 'the settled pill must start one pixel from the Find edge',
+        }).toBeLessThan(1)
         if (!virtualized) {
           // An existing toolbar focus hold keeps this row's top, not a later reading anchor.
           await page.keyboard.press('Shift')
