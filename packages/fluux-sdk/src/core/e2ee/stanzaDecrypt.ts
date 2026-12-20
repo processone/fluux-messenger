@@ -33,9 +33,11 @@ import type { DecryptFailureReason, InboundDecryptContext, InboundSource, XMLEle
 import { getBareJid, getDomain } from '../jid'
 import { logInfo } from '../logger'
 import {
+  NS_CARBONS,
   NS_DELAY,
   NS_EME,
   NS_HINTS,
+  NS_MUC_USER,
   NS_STANZA_ID,
   NS_REFERENCE,
   NS_FORWARD,
@@ -389,14 +391,17 @@ export async function decryptStanzaInPlace(
     if (result) {
       const status = result.status ?? 'ok'
       if (status === 'not-addressed') {
-        terminalFailure = 'not-addressed'
+        const directChat = entityKind === 'chat' && !stanza.getChild('x', NS_MUC_USER)
+        terminalFailure = directChat ? 'not-addressed' : true
         failureReason = 'OMEMO 2 envelope omitted the local device'
         // No extensions were authenticated. Keep only transport metadata so an outer
         // invitation or other feature child cannot take precedence over the notice.
-        stanza.children = stanza.children.filter((child) => typeof child !== 'string' && (
-          child.is('delay', NS_DELAY) || child.is('origin-id', NS_STANZA_ID) || child.is('stanza-id', NS_STANZA_ID) ||
-          child.is('no-store', NS_HINTS) || child.is('no-permanent-store', NS_HINTS)
-        ))
+        if (directChat) {
+          stanza.children = stanza.children.filter((child) => typeof child !== 'string' && (
+            child.is('delay', NS_DELAY) || child.is('origin-id', NS_STANZA_ID) || child.is('stanza-id', NS_STANZA_ID) ||
+            child.is('private', NS_CARBONS) || child.is('no-store', NS_HINTS) || child.is('no-permanent-store', NS_HINTS)
+          ))
+        }
       } else if (status === 'broken-session') {
         // Ratchet desync — the message cannot be opened until the session is
         // rebuilt. Trigger repair (fire-and-forget; a plain retry can't fix a

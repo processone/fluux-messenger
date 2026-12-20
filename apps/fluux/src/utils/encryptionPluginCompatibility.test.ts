@@ -463,12 +463,22 @@ describe('stored messages awaiting trust', () => {
       rows = (await mam.queryArchive({ with: aliceJid, max: 10 })).messages
     } else {
       const chat = new Chat(deps, mam)
-      for (const message of messages) {
+      const deliver = async (message: ReturnType<typeof xml>) => {
         const delivery = path === 'live' ? message : xml('message', { from: bobJid, to: `${bobJid}/desktop`, type: 'chat' },
           xml('received', { xmlns: 'urn:xmpp:carbons:2' }, xml('forwarded', { xmlns: 'urn:xmpp:forward:0' }, message)))
         expect(chat.handle(delivery)).toBe(true)
         await chat.whenLiveDecryptsSettled()
       }
+      for (const message of messages) await deliver(message)
+      await deliver(xml('message', { ...messages[0].attrs, id: 'monday-private' },
+        dataToElement(omitted), xml('private', { xmlns: 'urn:xmpp:carbons:2' })))
+      const roomJid = 'planning@conference.example.test'
+      const roomAffiliation = xml('x', { xmlns: 'http://jabber.org/protocol/muc#user' },
+        xml('item', { affiliation: 'member', role: 'participant' }))
+      const roomDelivery = xml('message', { ...messages[0].attrs, from: `${roomJid}/alice`, id: 'monday-room' },
+        dataToElement(omitted), roomAffiliation)
+      await deliver(roomDelivery)
+      expect(roomDelivery.getChild('x', 'http://jabber.org/protocol/muc#user')).toBe(roomAffiliation)
       rows = eventRows
     }
     expect(rows).toHaveLength(2)
@@ -504,7 +514,7 @@ describe('stored messages awaiting trust', () => {
     const desktop = await ready(bobJid, net, [new OmemoPlugin()])
     const wire = xml('message', { from: `${aliceJid}/laptop`, to: bobJid, type: 'chat', id: 'deferred-key-transport' },
       buildEncrypted(transport))
-    // Before plugin registration the unopened, bodiless stanza can be stored as waiting.
+    // Seed a deferred-cache fixture for a claimed transport whose first decrypt did not finish.
     await cache.saveMessage('chat', {
       type: 'chat', id: 'deferred-key-transport', conversationId: aliceJid, from: aliceJid,
       timestamp: new Date(), isOutgoing: false, body: '[Encrypted message: could not decrypt]',
