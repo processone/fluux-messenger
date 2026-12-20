@@ -15,7 +15,7 @@ vi.mock('@fluux/sdk', async (importOriginal) => ({
   useXMPPContext: vi.fn(),
 }))
 
-import { useConnectionStatus, useXMPPContext } from '@fluux/sdk'
+import { E2EEPluginError, useConnectionStatus, useXMPPContext } from '@fluux/sdk'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 
 const PEER = 'bob@example.com'
@@ -109,6 +109,21 @@ describe('useConversationEncryptionState', () => {
       groups: [{ protocolId: 'openpgp', displayName: 'OpenPGP', inUse: true, identities: [identity('1')] }],
     })
     expect(manager.getConversationSecurity).toHaveBeenCalledWith({ kind: 'direct', peer: PEER })
+  })
+
+  it('blocks sending while P3 strategy selection is temporarily unavailable and allows retry', async () => {
+    const { manager } = fakeManager(encrypted())
+    manager.getConversationSecurity.mockRejectedValueOnce(
+      new E2EEPluginError('transient', 'strategy-unavailable', 'Encryption plugins are changing'),
+    )
+    wire({ manager })
+    const { result } = renderHook(() => useConversationEncryptionState(PEER, 'chat'))
+    await waitFor(() => expect(result.current.kind).toBe('listUnavailable'))
+    const unavailable = result.current
+    expect(encryptionSendBlock(unavailable)).toBe('list-unavailable')
+    if (unavailable.kind !== 'listUnavailable') throw new Error('Expected the retry state')
+    act(unavailable.retry)
+    await waitFor(() => expect(result.current.kind).toBe('encrypted'))
   })
 
   it('offers removing a verification, not verifying, for a verified one-key contact', async () => {

@@ -112,6 +112,8 @@ export class E2EEEncryptionRequiredError extends Error {
   }
 }
 
+const STRATEGY_UNAVAILABLE = 'strategy-unavailable'
+
 interface PluginRegistration {
   plugin: E2EEPlugin
   capabilities: CapabilityCache
@@ -600,6 +602,9 @@ export class E2EEManager {
    * 2. Otherwise, the host's pin policy or highest securityLevel among mutually supported plugins.
    * 3. Returns `null` if no plugin is mutually available (never plaintext
    *    fallback; the host must surface that in the UI).
+   *
+   * If active registrations change across both attempts, rejects with a
+   * transient `strategy-unavailable` error rather than returning no route.
    */
   async selectStrategy(target: ConversationTarget): Promise<E2EEPlugin | null> {
     return (await this.resolveStrategy(target))?.plugin ?? null
@@ -652,7 +657,8 @@ export class E2EEManager {
   }
 
   private async resolveStrategy(target: ConversationTarget, discovery?: AttachmentDiscovery): Promise<{ plugin: E2EEPlugin; options?: OutboundEncryptionOptions } | null> {
-    while (!this.isForcedPlaintext(target)) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (this.isForcedPlaintext(target)) return null
       const pin = this.getPinnedStrategy(target)
       if (pin) {
         const pinned = this.plugins.get(pin)
@@ -668,7 +674,7 @@ export class E2EEManager {
         if (discovery || revision === this.activeRegistrationsRevision) throw error
       }
     }
-    return null
+    throw new E2EEPluginError('transient', STRATEGY_UNAVAILABLE, 'Encryption plugins are changing; try again')
   }
 
   private async resolveAutomaticStrategy(target: ConversationTarget, discovery?: AttachmentDiscovery): Promise<{ plugin: E2EEPlugin; options?: OutboundEncryptionOptions } | null> {
@@ -854,6 +860,7 @@ export class E2EEManager {
    * End-to-end outbound helper: pick a strategy, open a conversation, encrypt.
    * Returns `null` if no plugin is available — the caller decides whether to
    * fall back to plaintext (requires explicit user opt-in per architecture).
+   * A transient `strategy-unavailable` error is not permission to fall back.
    *
    * The handle is opened and closed internally; plugins that need persistent
    * state should cache it themselves, keyed by `target`.
@@ -1063,12 +1070,18 @@ export class E2EEManager {
     return groups
   }
 
-  /** The encryption state of a conversation. Group chats report `unsupported` until a plugin lists identities for them. */
+  /**
+   * The encryption state of a conversation. Group chats report `unsupported` until a plugin lists identities for them.
+   * Rejects with a transient `strategy-unavailable` error if the active registrations do not stabilize.
+   */
   async getConversationSecurity(target: ConversationTarget): Promise<ConversationSecurity> {
     if (this.isForcedPlaintext(target)) return { kind: 'plaintextForced' }
     if (target.kind !== 'direct') return { kind: 'unsupported' }
     const peer = target.peer
-    const chosen = await this.selectStrategy(target).catch(() => null)
+    const chosen = await this.selectStrategy(target).catch((error: unknown) => {
+      if (isE2EEPluginError(error) && error.code === STRATEGY_UNAVAILABLE) throw error
+      return null
+    })
     if (chosen) return this.securityFor(chosen, peer)
     // No protocol is mutually supported. A plugin may still know keys it cannot use.
     for (const plugin of this.sortedPlugins()) {

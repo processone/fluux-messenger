@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { useConnectionStatus, useXMPPContext } from '@fluux/sdk'
+import { isE2EEPluginError, useConnectionStatus, useXMPPContext } from '@fluux/sdk'
 import type { ConversationSecurity, E2EEManager, PeerIdentity, PeerIdentityGroup, TrustState } from '@fluux/sdk'
 import { anyEncryptionEnabled, useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 
@@ -260,8 +260,12 @@ export function useConversationEncryptionState(
         if (!cancelled) setAnswer({ peer: peerJid, state })
       },
       // A failed question is not a correctness signal: we just cannot encrypt right now.
-      () => {
-        if (!cancelled) setAnswer({ peer: peerJid, state: { kind: 'unsupported', listError: { retry } } })
+      (error: unknown) => {
+        if (cancelled) return
+        const state: ConversationEncryptionState = isE2EEPluginError(error) && error.code === 'strategy-unavailable'
+          ? { kind: 'listUnavailable', retry }
+          : { kind: 'unsupported', listError: { retry } }
+        setAnswer({ peer: peerJid, state })
       },
     )
     return () => {

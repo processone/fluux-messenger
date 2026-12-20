@@ -570,6 +570,30 @@ describe('E2EEManager — strategy selection', () => {
       expect(replacement.probed).toEqual([target.peer])
     })
 
+    it.each(['strategy', 'status', 'outbound'] as const)('reports temporary unavailability for %s after one registration retry', async (operation) => {
+      const mgr = makeManager()
+      const plugin = new FakePlugin(weakDescriptor, 'urn:test:openpgp')
+      const openConversation = vi.spyOn(plugin, 'openConversation')
+      await mgr.register(plugin)
+      const policy = vi.fn(async () => weakDescriptor.id)
+      const changeRegistrations = async () => {
+        const temporary = new FakePlugin(strongDescriptor, 'urn:test:auxiliary')
+        await mgr.register(temporary)
+        await mgr.unregister(strongDescriptor.id)
+        return weakDescriptor.id
+      }
+      policy.mockImplementationOnce(changeRegistrations).mockImplementationOnce(changeRegistrations)
+      mgr.setStrategyPinPolicy(policy)
+
+      const result = operation === 'strategy' ? mgr.selectStrategy(target)
+        : operation === 'status' ? mgr.getConversationSecurity(target)
+        : mgr.encryptOutbound(target, new TextEncoder().encode('See you tomorrow'))
+      await expect(result).rejects.toMatchObject({ kind: 'transient', code: 'strategy-unavailable' })
+      expect(policy).toHaveBeenCalledTimes(2)
+      expect(openConversation).not.toHaveBeenCalled()
+      expect(await mgr.selectStrategy(target)).toBe(plugin)
+    })
+
     it.each(['snapshot', 'fallback'] as const)('reports unresolved when an automatic attachment %s retires', async (probe) => {
       const mgr = makeManager()
       const plugin: E2EEPlugin = new FakePlugin(weakDescriptor, 'urn:test:openpgp')
