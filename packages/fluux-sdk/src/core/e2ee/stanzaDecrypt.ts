@@ -392,7 +392,7 @@ export async function decryptStanzaInPlace(
       const status = result.status ?? 'ok'
       if (status === 'not-addressed') {
         const directChat = entityKind === 'chat' && !stanza.getChild('x', NS_MUC_USER)
-        terminalFailure = directChat ? 'not-addressed' : true
+        terminalFailure = directChat ? 'not-addressed' : 'malformed'
         failureReason = 'OMEMO 2 envelope omitted the local device'
         // No extensions were authenticated. Keep only transport metadata so an outer
         // invitation or other feature child cannot take precedence over the notice.
