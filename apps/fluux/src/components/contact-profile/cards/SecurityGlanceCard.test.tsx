@@ -16,6 +16,11 @@ describe('SecurityGlanceCard', () => {
     expect(screen.getByText('Encrypted, not verified')).toBeInTheDocument()
   })
 
+  it('P3: labels temporary encryption unavailability without blaming the contact’s keys', () => {
+    render(<SecurityGlanceCard state={{ kind: 'listUnavailable', reason: 'strategy-unavailable', retry: vi.fn() }} onOpen={() => {}} />)
+    expect(screen.getByRole('button', { name: 'contacts.encryption.unavailableNowTitle' })).toBeInTheDocument()
+  })
+
   it('renders nothing for the disabled state', () => {
     const { container } = render(<SecurityGlanceCard state={{ kind: 'disabled' }} onOpen={() => {}} />)
     expect(container).toBeEmptyDOMElement()

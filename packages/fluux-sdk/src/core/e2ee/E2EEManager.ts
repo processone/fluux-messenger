@@ -112,8 +112,11 @@ export class E2EEEncryptionRequiredError extends Error {
   }
 }
 
+const STRATEGY_UNAVAILABLE = 'strategy-unavailable'
+
 interface PluginRegistration {
   plugin: E2EEPlugin
+  capabilities: CapabilityCache
   initialized: Promise<void>
   teardown?: Promise<void>
 }
@@ -126,11 +129,12 @@ interface PluginRegistration {
 export class E2EEManager {
   private readonly plugins = new Map<string, E2EEPlugin>()
   private readonly registrations = new Map<string, PluginRegistration>()
+  private activeRegistrationsRevision = 0
   private shutdownPromise?: Promise<void>
   private readonly pins = new Map<string, PinnedStrategy>()
   private plaintextGuard?: (peer: BareJID) => Promise<void>
   private strategyPinPolicy: StrategyPolicy | null = null
-  private readonly capabilityCache: CapabilityCache
+  private readonly capabilityCacheOptions: CapabilityCacheOptions
   // Advanced on every new session: a probe started before it must not
   // refill the capability cache the new session just emptied.
   private capabilitySession = 0
@@ -169,7 +173,10 @@ export class E2EEManager {
     this.xmpp = options.xmpp
     this.account = options.account
     this.logger = options.logger ?? silentLogger
-    this.capabilityCache = new CapabilityCache(options.capabilityCache)
+    this.capabilityCacheOptions = {
+      now: options.capabilityCache?.now,
+      maxTtlSeconds: options.capabilityCache?.maxTtlSeconds,
+    }
     this.expectedPlugins = options.expectedPlugins ? new Set(options.expectedPlugins) : null
     if (options.storageByPlugin) {
       for (const [id, backend] of options.storageByPlugin) this.storageByPlugin.set(id, backend)
@@ -260,6 +267,7 @@ export class E2EEManager {
     }
     const entry: PluginRegistration = {
       plugin,
+      capabilities: new CapabilityCache(this.capabilityCacheOptions),
       initialized: Promise.resolve().then(() => plugin.init(ctx)),
     }
     this.registrations.set(id, entry)
@@ -276,6 +284,7 @@ export class E2EEManager {
       throw new E2EEPluginError('transient', 'registration-cancelled', `E2EE plugin registration cancelled: ${id}`)
     }
     this.plugins.set(id, plugin)
+    this.activeRegistrationsRevision++
     this.logger.info(`E2EE plugin registered: ${id}`)
     this.drainPendingPeerKeyChanges(id, plugin)
     this.notifyPluginChange(id, 'registered')
@@ -317,6 +326,8 @@ export class E2EEManager {
   private teardownRegistration(id: string, entry: PluginRegistration): Promise<void> {
     if (entry.teardown) return entry.teardown
     const wasActive = this.plugins.delete(id)
+    if (wasActive) this.activeRegistrationsRevision++
+    entry.capabilities.clear()
     entry.teardown = entry.initialized.catch(() => {
       // A failed init can still have acquired resources owned by shutdown.
     }).then(() => entry.plugin.shutdown()).finally(() => {
@@ -591,6 +602,9 @@ export class E2EEManager {
    * 2. Otherwise, the host's pin policy or highest securityLevel among mutually supported plugins.
    * 3. Returns `null` if no plugin is mutually available (never plaintext
    *    fallback; the host must surface that in the UI).
+   *
+   * If active registrations change across both attempts, rejects with a
+   * transient `strategy-unavailable` error rather than returning no route.
    */
   async selectStrategy(target: ConversationTarget): Promise<E2EEPlugin | null> {
     return (await this.resolveStrategy(target))?.plugin ?? null
@@ -607,15 +621,19 @@ export class E2EEManager {
     const pin = this.getPinnedStrategy(target)
     const policy = this.strategyPinPolicy
     const session = this.capabilitySession
+    const revision = this.activeRegistrationsRevision
+    const pinned = pin && this.plugins.has(pin) ? this.registrations.get(pin) : undefined
     const pending = { peer: target.peer, invalidated: false }
-    if (!pin || !this.plugins.has(pin)) this.pendingAttachmentChecks.add(pending)
+    if (!pinned) this.pendingAttachmentChecks.add(pending)
     const current = () => !this.shutdownPromise && !pending.invalidated && session === this.capabilitySession &&
+      (pinned ? this.isActiveRegistration(pinned) : revision === this.activeRegistrationsRevision) &&
       !this.isForcedPlaintext(target) && pin === this.getPinnedStrategy(target) && policy === this.strategyPinPolicy
     try {
       const discovery: AttachmentDiscovery = { incomplete: false, snapshots: new Map(), verification: new Map() }
       const selectionAgrees = () => current() &&
         [...discovery.snapshots].every(([plugin, probe]) => {
-          const cached = this.capabilityCache.get(plugin.descriptor.id, target.peer)
+          const id = plugin.descriptor.id
+          const cached = this.registrations.get(id)?.capabilities.get(id, target.peer)
           return !cached || cached.supported === probe.supported
         }) && [...discovery.verification].every(([probe, verified]) =>
           verified !== undefined && verified === probe.hasVerifiedRecipient?.())
@@ -639,21 +657,34 @@ export class E2EEManager {
   }
 
   private async resolveStrategy(target: ConversationTarget, discovery?: AttachmentDiscovery): Promise<{ plugin: E2EEPlugin; options?: OutboundEncryptionOptions } | null> {
-    if (this.isForcedPlaintext(target)) return null
-    const pin = this.getPinnedStrategy(target)
-    if (pin) {
-      const pinned = this.plugins.get(pin)
-      if (pinned) return { plugin: pinned }
-      this.logger.warn(`Pinned strategy unavailable, falling back: ${pin}`)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (this.isForcedPlaintext(target)) return null
+      const pin = this.getPinnedStrategy(target)
+      if (pin) {
+        const pinned = this.plugins.get(pin)
+        if (pinned) return { plugin: pinned }
+        this.logger.warn(`Pinned strategy unavailable, falling back: ${pin}`)
+      }
+      const revision = this.activeRegistrationsRevision
+      try {
+        const selected = await this.resolveAutomaticStrategy(target, discovery)
+        // Advisory discovery reports an obsolete snapshot as unresolved instead of retrying it.
+        if (discovery || revision === this.activeRegistrationsRevision) return selected
+      } catch (error) {
+        if (discovery || revision === this.activeRegistrationsRevision) throw error
+      }
     }
+    throw new E2EEPluginError('transient', STRATEGY_UNAVAILABLE, 'Encryption plugins are changing; try again')
+  }
 
-    const mutual = await this.mutuallySupported(target, discovery)
+  private async resolveAutomaticStrategy(target: ConversationTarget, discovery?: AttachmentDiscovery): Promise<{ plugin: E2EEPlugin; options?: OutboundEncryptionOptions } | null> {
+    const mutual = (await this.mutuallySupported(target, discovery)).filter((entry) => this.isActiveRegistration(entry))
     if (mutual.length === 0) {
       this.logger.warn(`no mutual E2EE support for ${targetLabel(target)}`)
       return null
     }
     if (this.strategyPinPolicy) {
-      const preferred = await this.strategyPinPolicy(target, mutual, async (plugin, peer) => {
+      const preferred = await this.strategyPinPolicy(target, mutual.map(({ plugin }) => plugin), async (plugin, peer) => {
         const snapshot = discovery?.snapshots.get(plugin)
         if (snapshot && target.kind === 'direct' && target.peer === peer) {
           const verified = snapshot.hasVerifiedRecipient?.()
@@ -664,39 +695,50 @@ export class E2EEManager {
         return identities?.some(({ trust, usedForEncryption }) => trust === 'verified' && usedForEncryption)
       })
       const id = typeof preferred === 'object' && preferred ? preferred.id : preferred
-      const eligible = id && mutual.find((plugin) => plugin.descriptor.id === id && this.plugins.get(id) === plugin)
-      if (eligible) return { plugin: eligible, options: typeof preferred === 'object' && preferred ? preferred : undefined }
+      const eligible = id && mutual.find((entry) => entry.plugin.descriptor.id === id && this.isActiveRegistration(entry))
+      if (eligible) return { plugin: eligible.plugin, options: typeof preferred === 'object' && preferred ? preferred : undefined }
     }
-    mutual.sort((a, b) => b.descriptor.securityLevel - a.descriptor.securityLevel)
-    const plugin = mutual.find((candidate) => this.plugins.get(candidate.descriptor.id) === candidate)
-    return plugin ? { plugin } : null
+    mutual.sort((a, b) => b.plugin.descriptor.securityLevel - a.plugin.descriptor.securityLevel)
+    const chosen = mutual.find((entry) => this.isActiveRegistration(entry))
+    return chosen ? { plugin: chosen.plugin } : null
   }
 
-  /** Probe every plugin against the target and return the ones that fit. */
-  private async mutuallySupported(target: ConversationTarget, discovery?: AttachmentDiscovery): Promise<E2EEPlugin[]> {
+  private isActiveRegistration(entry: PluginRegistration): boolean {
+    // The plugin object can be registered again after teardown. Only the original entry owns its results.
+    return !entry.teardown && this.registrations.get(entry.plugin.descriptor.id) === entry
+  }
+
+  /** Probe every active registration against the target and return the ones that fit. */
+  private async mutuallySupported(target: ConversationTarget, discovery?: AttachmentDiscovery): Promise<PluginRegistration[]> {
     const peers = targetPeers(target)
-    const out: E2EEPlugin[] = []
-    for (const plugin of this.plugins.values()) {
+    const out: PluginRegistration[] = []
+    const active = Array.from(this.plugins.keys(), (id) => this.registrations.get(id))
+    for (const entry of active) {
+      if (!entry || !this.isActiveRegistration(entry)) continue
+      const { plugin } = entry
       if (target.kind === 'muc' && !plugin.descriptor.features.groupChat) continue
       if (discovery && target.kind === 'direct' && plugin.probeAttachmentPeer) {
         try {
           const snapshot = await plugin.probeAttachmentPeer(target.peer)
+          if (!this.isActiveRegistration(entry)) continue
           discovery.snapshots.set(plugin, snapshot)
           if (snapshot.incomplete) discovery.incomplete = true
-          if (snapshot.supported) out.push(plugin)
+          if (snapshot.supported) out.push(entry)
         } catch {
           discovery.incomplete = true
         }
         continue
       }
-      if (await this.peersAllSupport(plugin, peers, discovery)) out.push(plugin)
+      if (await this.peersAllSupport(entry, peers, discovery)) out.push(entry)
     }
     return out
   }
 
-  private async peersAllSupport(plugin: E2EEPlugin, peers: BareJID[], discovery?: { incomplete: boolean }): Promise<boolean> {
+  private async peersAllSupport(entry: PluginRegistration, peers: BareJID[], discovery?: { incomplete: boolean }): Promise<boolean> {
+    const { plugin, capabilities } = entry
+    const id = plugin.descriptor.id
     for (const peer of peers) {
-      const cached = this.capabilityCache.get(plugin.descriptor.id, peer)
+      const cached = capabilities.get(id, peer)
       if (cached) {
         if (!cached.supported) return false
         continue
@@ -704,7 +746,8 @@ export class E2EEManager {
       try {
         const session = this.capabilitySession
         const support = await plugin.probePeer(peer)
-        if (!discovery && session === this.capabilitySession) this.capabilityCache.put(plugin.descriptor.id, peer, support)
+        if (!this.isActiveRegistration(entry)) return false
+        if (!discovery && session === this.capabilitySession) capabilities.put(id, peer, support)
         if (!support.supported) return false
       } catch (err) {
         if (discovery) discovery.incomplete = true
@@ -726,7 +769,7 @@ export class E2EEManager {
   notifyReconnected(info: E2EEReconnectInfo): void {
     if (!info.resumed) {
       this.capabilitySession++
-      this.capabilityCache.clear()
+      for (const { capabilities } of this.registrations.values()) capabilities.clear()
     }
     this.logger.info(`E2EE plugins kept across a reconnect (${info.resumed ? 'session resumed' : 'new session'})`)
     for (const [id, plugin] of this.plugins) {
@@ -740,8 +783,8 @@ export class E2EEManager {
 
   /** Forget any cached probe result for a peer (use on PEP change notices). */
   invalidateCapability(peer: BareJID, protocolId?: string): void {
-    if (protocolId) this.capabilityCache.invalidate(protocolId, peer)
-    else this.capabilityCache.invalidatePeer(peer)
+    if (protocolId) this.registrations.get(protocolId)?.capabilities.invalidate(protocolId, peer)
+    else for (const { capabilities } of this.registrations.values()) capabilities.invalidatePeer(peer)
     for (const pending of this.pendingAttachmentChecks) {
       if (pending.peer === peer) pending.invalidated = true
     }
@@ -817,6 +860,7 @@ export class E2EEManager {
    * End-to-end outbound helper: pick a strategy, open a conversation, encrypt.
    * Returns `null` if no plugin is available — the caller decides whether to
    * fall back to plaintext (requires explicit user opt-in per architecture).
+   * A transient `strategy-unavailable` error is not permission to fall back.
    *
    * The handle is opened and closed internally; plugins that need persistent
    * state should cache it themselves, keyed by `target`.
@@ -1026,12 +1070,18 @@ export class E2EEManager {
     return groups
   }
 
-  /** The encryption state of a conversation. Group chats report `unsupported` until a plugin lists identities for them. */
+  /**
+   * The encryption state of a conversation. Group chats report `unsupported` until a plugin lists identities for them.
+   * Rejects with a transient `strategy-unavailable` error if the active registrations do not stabilize.
+   */
   async getConversationSecurity(target: ConversationTarget): Promise<ConversationSecurity> {
     if (this.isForcedPlaintext(target)) return { kind: 'plaintextForced' }
     if (target.kind !== 'direct') return { kind: 'unsupported' }
     const peer = target.peer
-    const chosen = await this.selectStrategy(target).catch(() => null)
+    const chosen = await this.selectStrategy(target).catch((error: unknown) => {
+      if (isE2EEPluginError(error) && error.code === STRATEGY_UNAVAILABLE) throw error
+      return null
+    })
     if (chosen) return this.securityFor(chosen, peer)
     // No protocol is mutually supported. A plugin may still know keys it cannot use.
     for (const plugin of this.sortedPlugins()) {
@@ -1184,7 +1234,6 @@ export class E2EEManager {
     const results = await Promise.allSettled([...this.registrations.keys()].map(id => this.unregister(id)))
     this.pins.clear()
     this.capabilitySession++
-    this.capabilityCache.clear()
     this.securityContextListeners.clear()
     this.conversationSecurityListeners.clear()
     this.forcedPlaintextConversations.clear()

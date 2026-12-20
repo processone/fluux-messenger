@@ -53,6 +53,11 @@ describe('encryptionSendErrorKey', () => {
     expect(encryptionSendErrorKey(new E2EEPluginError(kind, code, 'Send blocked'))).toBe(key)
   })
 
+  it('P3: describes registration churn as temporary encryption unavailability', () => {
+    expect(encryptionSendErrorKey(new E2EEPluginError('transient', 'strategy-unavailable', 'Encryption plugins are changing')))
+      .toBe('contacts.encryption.unavailableNowTitle')
+  })
+
   it('maps any other plugin error to the generic encryption-failed message', () => {
     expect(encryptionSendErrorKey(new E2EEPluginError('transient', 'peer-key-missing', 'probe')))
       .toBe('chat.encryption.sendBlockedGeneric')

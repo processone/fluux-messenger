@@ -23,6 +23,7 @@ import { ConnectionStepSlot } from './ConnectionStep'
 import { UpdateStatus } from './UpdateStatus'
 import { Archive, ArchiveRestore, ArrowLeft, Ban, CalendarDays, Clock, Copy, Hash, Bookmark, Loader2, Lock, Pencil, Pin, PinOff, Search, Shield, ShieldAlert, ShieldCheck, ShieldOff, ShieldX, Trash2, User, UserPlus } from 'lucide-react'
 import { waitsOnlyForTrustData, type ConversationEncryptionState } from '@/hooks/useConversationEncryptionState'
+import { encryptionUnavailableCopy } from '@/e2ee/encryptionSendError'
 import { useWebUnlockDialogStore } from '@/stores/webUnlockDialogStore'
 import { usePinAction } from '@/hooks/usePinnedConversations'
 import { HeaderOverflowKebab, type OverflowEntry } from './header/HeaderOverflowKebab'
@@ -425,15 +426,15 @@ function EncryptionIcon({
 
   // These states block sends. The warning opens Security for a retry or a key decision.
   if (state.kind === 'unsupported' || state.kind === 'listUnavailable') {
-    const listUnavailable = state.kind === 'listUnavailable'
+    const unavailable = state.kind === 'listUnavailable' ? encryptionUnavailableCopy(state.reason) : null
     const pending = state.kind === 'unsupported' && waitsOnlyForTrustData(state)
-    const label = t(listUnavailable ? 'contacts.encryption.listErrorTitle'
+    const label = t(unavailable ? unavailable.title
       : pending ? 'contacts.encryption.trustPendingTitle' : 'contacts.encryption.needsDecisionTitle')
     const tooltip = (
       <div>
         <div>{label}</div>
         <div className="text-xs mt-0.5 opacity-75">
-          {t(listUnavailable ? 'contacts.encryption.listErrorDescription'
+          {t(unavailable ? unavailable.description ?? 'contacts.encryption.tryAgain'
             : pending ? 'contacts.encryption.trustPendingDescription' : 'contacts.encryption.needsDecisionDescription')}
         </div>
       </div>

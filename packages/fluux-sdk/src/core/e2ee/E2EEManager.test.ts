@@ -4,6 +4,7 @@ import { E2EEPluginError } from './errors'
 import { DummyPlaintextPlugin } from './DummyPlaintextPlugin'
 import { InMemoryStorageBackend } from './PluginStorage'
 import type {
+  AttachmentPeerProbe,
   BareJID,
   ConversationHandle,
   ConversationTarget,
@@ -482,6 +483,181 @@ describe('E2EEManager — strategy selection', () => {
     }
   })
 
+  describe('P3 — capability ownership across registrations', () => {
+    const target = { kind: 'direct', peer: 'robin@example.com' } as const
+    function deferred<T>() {
+      let resolve!: (value: T) => void
+      const promise = new Promise<T>((settle) => { resolve = settle })
+      return { promise, resolve }
+    }
+
+    it.each([false, true])('replaces cached support=%s without evicting another protocol', async (initialSupport) => {
+      const mgr = makeManager()
+      const original = new FakePlugin(weakDescriptor, 'urn:test:openpgp', {
+        support: () => ({ supported: initialSupport, ttl: 60 }),
+      })
+      const replacement = new FakePlugin(weakDescriptor, 'urn:test:openpgp', {
+        support: () => ({ supported: !initialSupport, ttl: 60 }),
+      })
+      const other = new FakePlugin(strongDescriptor, 'urn:test:other', {
+        support: () => ({ supported: false, ttl: 60 }),
+      })
+      await Promise.all([mgr.register(original), mgr.register(other)])
+      expect(await mgr.selectStrategy(target)).toBe(initialSupport ? original : null)
+
+      await mgr.unregister(weakDescriptor.id)
+      await mgr.register(replacement)
+
+      expect(await mgr.getConversationSecurity(target)).toMatchObject(initialSupport
+        ? { kind: 'unsupported' }
+        : { kind: 'encrypted', protocolId: weakDescriptor.id })
+      const outbound = await mgr.encryptOutbound(target, new TextEncoder().encode('See you tomorrow'))
+      expect(outbound?.plugin ?? null).toBe(initialSupport ? null : replacement)
+      expect(replacement.probed).toEqual([target.peer])
+      expect(other.probed).toEqual([target.peer])
+    })
+
+    it.each([false, true])('ignores a retired probe after replacement (same instance: %s)', async (reuseInstance) => {
+      const mgr = makeManager()
+      const original = new FakePlugin(weakDescriptor, 'urn:test:openpgp')
+      const replacement = reuseInstance ? original : new FakePlugin(weakDescriptor, 'urn:test:openpgp')
+      let started!: () => void
+      const probeStarted = new Promise<void>((resolve) => { started = resolve })
+      let answerStale!: (support: PeerSupport) => void
+      vi.spyOn(original, 'probePeer').mockImplementationOnce(() => {
+        const answer = new Promise<PeerSupport>((resolve) => { answerStale = resolve })
+        started()
+        return answer
+      })
+      await mgr.register(original)
+      const firstSelection = mgr.selectStrategy(target)
+      await probeStarted
+
+      await mgr.unregister(weakDescriptor.id)
+      await mgr.register(replacement)
+      expect(await mgr.selectStrategy(target)).toBe(replacement)
+      answerStale({ supported: false, ttl: 60 })
+      expect(await firstSelection).toBe(replacement)
+      expect(await mgr.selectStrategy(target)).toBe(replacement)
+      expect(replacement.probed).toEqual([target.peer])
+    })
+
+    it.each(['strategy', 'status', 'outbound'] as const)('reselects the current registration for an in-flight %s', async (operation) => {
+      const mgr = makeManager()
+      const original = new FakePlugin(weakDescriptor, 'urn:test:openpgp')
+      const replacement = new FakePlugin(weakDescriptor, 'urn:test:openpgp')
+      const policyStarted = deferred<void>()
+      const oldPreference = deferred<string>()
+      const policy = vi.fn(async () => weakDescriptor.id).mockImplementationOnce(() => {
+        policyStarted.resolve()
+        return oldPreference.promise
+      })
+      mgr.setStrategyPinPolicy(policy)
+      await mgr.register(original)
+      const result = operation === 'strategy' ? mgr.selectStrategy(target)
+        : operation === 'status' ? mgr.getConversationSecurity(target)
+        : mgr.encryptOutbound(target, new TextEncoder().encode('See you tomorrow'))
+      await policyStarted.promise
+      await mgr.unregister(weakDescriptor.id)
+      await mgr.register(replacement)
+      oldPreference.resolve(weakDescriptor.id)
+
+      const resolved = await result
+      if (operation === 'status') expect(resolved).toMatchObject({ kind: 'encrypted', protocolId: weakDescriptor.id })
+      else if (operation === 'outbound') expect(resolved).toMatchObject({ plugin: replacement })
+      else expect(resolved).toBe(replacement)
+      expect(policy).toHaveBeenLastCalledWith(target, [replacement], expect.any(Function))
+      expect(replacement.probed).toEqual([target.peer])
+    })
+
+    it.each(['strategy', 'status', 'outbound'] as const)('reports temporary unavailability for %s after one registration retry', async (operation) => {
+      const mgr = makeManager()
+      const plugin = new FakePlugin(weakDescriptor, 'urn:test:openpgp')
+      const openConversation = vi.spyOn(plugin, 'openConversation')
+      await mgr.register(plugin)
+      const policy = vi.fn(async () => weakDescriptor.id)
+      const changeRegistrations = async () => {
+        const temporary = new FakePlugin(strongDescriptor, 'urn:test:auxiliary')
+        await mgr.register(temporary)
+        await mgr.unregister(strongDescriptor.id)
+        return weakDescriptor.id
+      }
+      policy.mockImplementationOnce(changeRegistrations).mockImplementationOnce(changeRegistrations)
+      mgr.setStrategyPinPolicy(policy)
+
+      const result = operation === 'strategy' ? mgr.selectStrategy(target)
+        : operation === 'status' ? mgr.getConversationSecurity(target)
+        : mgr.encryptOutbound(target, new TextEncoder().encode('See you tomorrow'))
+      await expect(result).rejects.toMatchObject({ kind: 'transient', code: 'strategy-unavailable' })
+      expect(policy).toHaveBeenCalledTimes(2)
+      expect(openConversation).not.toHaveBeenCalled()
+      expect(await mgr.selectStrategy(target)).toBe(plugin)
+    })
+
+    it.each(['snapshot', 'fallback'] as const)('reports unresolved when an automatic attachment %s retires', async (probe) => {
+      const mgr = makeManager()
+      const plugin: E2EEPlugin = new FakePlugin(weakDescriptor, 'urn:test:openpgp')
+      const started = deferred<void>()
+      const answer = deferred<AttachmentPeerProbe>()
+      if (probe === 'snapshot') {
+        plugin.probeAttachmentPeer = () => { started.resolve(); return answer.promise }
+      } else {
+        plugin.probePeer = async () => {
+          started.resolve()
+          return { supported: (await answer.promise).supported, ttl: 60 }
+        }
+      }
+      await mgr.register(plugin)
+      const advisory = mgr.checkAttachmentEligibility(target)
+      await started.promise
+      await mgr.unregister(weakDescriptor.id)
+      answer.resolve({ supported: false, incomplete: true, check: async () => ({ status: 'unresolved' }) })
+      expect(await advisory).toEqual({ status: 'unresolved' })
+    })
+
+    it('does not return a pinned attachment result from an earlier registration of the same object', async () => {
+      const mgr = makeManager()
+      const plugin: E2EEPlugin = new FakePlugin(weakDescriptor, 'urn:test:openpgp')
+      const started = deferred<void>()
+      const answer = deferred<AttachmentPeerProbe>()
+      plugin.probeAttachmentPeer = () => { started.resolve(); return answer.promise }
+      await mgr.register(plugin)
+      mgr.setPinnedStrategy(target, weakDescriptor.id)
+      const advisory = mgr.checkAttachmentEligibility(target)
+      await started.promise
+      await mgr.unregister(weakDescriptor.id)
+      await mgr.register(plugin)
+      const oldCheck = vi.fn(async () => ({ status: 'supported' as const }))
+      answer.resolve({ supported: true, check: oldCheck })
+      expect(await advisory).toEqual({ status: 'unresolved' })
+      expect(oldCheck).not.toHaveBeenCalled()
+    })
+
+    it('re-probes at the configured TTL boundary with getter-backed options', async () => {
+      let now = 1_000_000
+      const ttl = 60
+      class CacheSettings {
+        get now() { return () => now }
+        get maxTtlSeconds() { return ttl }
+      }
+      const mgr = new E2EEManager({
+        storage: new InMemoryStorageBackend(), xmpp: makeXmpp(), account: { jid: 'me@example.com' },
+        capabilityCache: new CacheSettings(),
+      })
+      let supported = true
+      const plugin = new FakePlugin(weakDescriptor, 'urn:test:openpgp', {
+        support: () => ({ supported, ttl: ttl * 2 }),
+      })
+      await mgr.register(plugin)
+      expect(await mgr.selectStrategy(target)).toBe(plugin)
+      supported = false
+      now += ttl * 1000 - 1
+      expect(await mgr.selectStrategy(target)).toBe(plugin)
+      now += 1
+      expect(await mgr.selectStrategy(target)).toBeNull()
+    })
+  })
+
   it('re-probes after invalidateCapability', async () => {
     const mgr = makeManager()
     const plugin = new FakePlugin(strongDescriptor, 'urn:test:strong')
@@ -494,19 +670,25 @@ describe('E2EEManager — strategy selection', () => {
     expect(plugin.probed.length).toBe(2)
   })
 
-  it('notifyPeerKeysChanged invalidates cache AND calls plugin hook', async () => {
+  it('P3: a PEP notification invalidates only the addressed peer and protocol and calls its hook', async () => {
     const mgr = makeManager()
-    const plugin = new FakePlugin(strongDescriptor, 'urn:test:strong')
+    const plugin: E2EEPlugin & FakePlugin = new FakePlugin(strongDescriptor, 'urn:test:strong')
+    const other = new FakePlugin(weakDescriptor, 'urn:test:weak')
     const onChanged = vi.fn()
-    ;(plugin as E2EEPlugin).onPeerKeysChanged = onChanged
-    await mgr.register(plugin)
+    plugin.onPeerKeysChanged = onChanged
+    await Promise.all([mgr.register(plugin), mgr.register(other)])
+    const bob = { kind: 'direct', peer: 'bob@example.com' } as const
+    const carol = { kind: 'direct', peer: 'carol@example.com' } as const
 
-    await mgr.selectStrategy({ kind: 'direct', peer: 'bob@example.com' })
-    mgr.notifyPeerKeysChanged('bob@example.com', strongDescriptor.id)
-    await mgr.selectStrategy({ kind: 'direct', peer: 'bob@example.com' })
+    await mgr.selectStrategy(bob)
+    await mgr.selectStrategy(carol)
+    mgr.notifyPeerKeysChanged(bob.peer, strongDescriptor.id)
+    await mgr.selectStrategy(bob)
+    await mgr.selectStrategy(carol)
 
-    expect(plugin.probed.length).toBe(2) // cache was dropped
-    expect(onChanged).toHaveBeenCalledWith('bob@example.com')
+    expect(plugin.probed).toEqual([bob.peer, carol.peer, bob.peer])
+    expect(other.probed).toEqual([bob.peer, carol.peer])
+    expect(onChanged).toHaveBeenCalledWith(bob.peer)
   })
 
   it('notifyPeerKeysChanged with no protocolId notifies every plugin', async () => {

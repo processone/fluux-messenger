@@ -3,6 +3,7 @@ import { Loader2, Shield, ShieldAlert, ShieldCheck, ShieldOff, ShieldX } from 'l
 import type { IdentityTrustDecision, PeerIdentity, PeerIdentityGroup } from '@fluux/sdk'
 import { waitsOnlyForTrustData, type ConversationEncryptionState } from '@/hooks/useConversationEncryptionState'
 import { trustVisual } from '@/e2ee/trustVisual'
+import { encryptionUnavailableCopy } from '@/e2ee/encryptionSendError'
 import { OMEMO_ID } from '@/e2ee/omemoProtocolPreference'
 
 export interface SecurityTabProps {
@@ -69,7 +70,7 @@ export function SecurityTab({
 
         {state.kind === 'listUnavailable' && (
           <>
-            <ListError retry={state.retry} />
+            <ListError reason={state.reason} retry={state.retry} />
             {state.groups && <IdentityGroups groups={state.groups} onDecide={onDecide} />}
           </>
         )}
@@ -183,15 +184,15 @@ function unsupportedExplanation(
   return { title: t('contacts.encryption.needsDecisionTitle'), description: t('contacts.encryption.needsDecisionDescription') }
 }
 
-/** The keys could not be read; nothing is wrong with the conversation's encryption itself. */
-function ListError({ retry }: { retry: () => void }) {
+function ListError({ retry, reason }: { retry: () => void; reason?: 'strategy-unavailable' }) {
   const { t } = useTranslation()
+  const copy = encryptionUnavailableCopy(reason)
   return (
     <>
       <ExplanationPanel
         icon={<ShieldAlert className={`size-5 ${trustVisual('keyChanged').colorClass} flex-shrink-0`} />}
-        title={t('contacts.encryption.listErrorTitle')}
-        description={t('contacts.encryption.listErrorDescription')}
+        title={t(copy.title)}
+        description={copy.description ? t(copy.description) : undefined}
         tone="warning"
       />
       <button
