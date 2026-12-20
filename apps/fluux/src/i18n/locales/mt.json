@@ -860,7 +860,9 @@
             },
             "couldNotDecryptKeyUnavailable": "Ikkriptat b'ċavetta li dan l-apparat ma għandux",
             "couldNotDecryptSignature": "Dan il-messaġġ ma ntweriex għax ma setax ikun fdat il-firma tiegħu",
-            "couldNotDecryptUnreadable": "Dan il-messaġġ ma setax jinqara"
+            "couldNotDecryptUnreadable": "Dan il-messaġġ ma setax jinqara",
+            "deviceNotIncluded": "L-apparat mhux inkluż",
+            "deviceNotIncludedHelp": "Aqra l-messaġġ fuq apparat li diġà jista’ jiftħu, jew itlob lill-mittent jivverifika dan l-apparat u jerġa’ jibgħat il-messaġġ b’kriptaġġ ġdid."
         },
         "verifyPeer": {
             "omemoTitle": "Ivverifika l-apparat OMEMO ta’ {{name}}",

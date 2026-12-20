@@ -852,7 +852,9 @@
             },
             "couldNotDecryptKeyUnavailable": "使用本设备没有的密钥加密",
             "couldNotDecryptSignature": "此消息未显示，因为无法信任它的签名",
-            "couldNotDecryptUnreadable": "无法读取此消息"
+            "couldNotDecryptUnreadable": "无法读取此消息",
+            "deviceNotIncluded": "此设备未被包含",
+            "deviceNotIncludedHelp": "请在已能打开这条消息的设备上阅读，或请发送者验证此设备后，重新加密并发送这条消息。"
         },
         "verifyPeer": {
             "omemoTitle": "验证 {{name}} 的 OMEMO 设备",

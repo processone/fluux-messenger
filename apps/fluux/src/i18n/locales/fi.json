@@ -852,7 +852,9 @@
             },
             "couldNotDecryptKeyUnavailable": "Salattu avaimella, jota tällä laitteella ei ole",
             "couldNotDecryptSignature": "Viestiä ei näytetty, koska sen allekirjoitukseen ei voitu luottaa",
-            "couldNotDecryptUnreadable": "Viestiä ei voitu lukea"
+            "couldNotDecryptUnreadable": "Viestiä ei voitu lukea",
+            "deviceNotIncluded": "Laite ei ollut mukana",
+            "deviceNotIncludedHelp": "Lue viesti laitteella, joka voi jo avata sen, tai pyydä lähettäjää vahvistamaan tämä laite sekä salaamaan ja lähettämään viesti uudelleen."
         },
         "verifyPeer": {
             "omemoTitle": "Vahvista käyttäjän {{name}} OMEMO-laite",

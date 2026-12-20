@@ -11,6 +11,8 @@
  */
 
 import type { XMLElementData } from '../types/stanza'
+import type { DecryptFailureReason } from '../types/message-base'
+export type { DecryptFailureReason } from '../types/message-base'
 
 /** Bare JID (`local@domain`, no resource). */
 export type BareJID = string
@@ -129,27 +131,6 @@ export interface EncryptedPayload {
   fallbackBody?: string
 }
 
-/** Per-message security context surfaced in the UI. */
-/**
- * Why a message could not be shown, bucketed for display.
- *
- * Deliberately coarse: the user needs to know whether this is about a key they
- * do not have, a message that failed authentication, or a message that could
- * not be parsed. The precise `E2EEPluginError.code` goes to the diagnostic log
- * instead of the bubble.
- *
- * See #1059, where one fixed "encrypted to a key not available on this device"
- * string was rendered for every rejection and sent triage down the wrong path
- * for three rounds by asserting a cause it had not established.
- */
-export type DecryptFailureReason =
-  /** No session key for us. The only case that is really about a missing key. */
-  | 'key-unavailable'
-  /** Decrypted, but the signature was absent or did not hold up. */
-  | 'signature-invalid'
-  /** Malformed, reflected, stale envelope, or a session needing repair. */
-  | 'unreadable'
-
 export interface SecurityContext {
   protocolId: string
   /**
@@ -205,20 +186,22 @@ export interface SecurityContext {
  *                       repaired. The host triggers {@link E2EEPlugin.repairSession}
  *                       and surfaces a could-not-decrypt placeholder rather than
  *                       stashing for a plain retry (a retry alone won't fix it).
+ * - `not-addressed`   — an OMEMO 2 content envelope omitted this device. No
+ *                       plaintext, deferred retry, or session repair.
  * - `unverifiable`    — plaintext was recovered but the sender's identity could
  *                       not be authenticated. {@link DecryptResult.securityContext}
  *                       carries the (untrusted/rejected) trust; the host shows
  *                       the content with the reduced trust state.
  */
-export type DecryptStatus = 'ok' | 'control-message' | 'broken-session' | 'unverifiable'
+export type DecryptStatus = 'ok' | 'control-message' | 'broken-session' | 'not-addressed' | 'unverifiable'
 
 export interface DecryptResult {
   /**
    * Recovered plaintext bytes. Optional because ratcheting protocols emit
    * control / key-transport messages that advance session state but carry no
    * user-visible body — see {@link DecryptStatus} `control-message`. When
-   * `status` is `ok` (or omitted) this MUST be present; for `control-message`
-   * and `broken-session` it is absent.
+   * `status` is `ok` (or omitted) this MUST be present; for `control-message`,
+   * `broken-session` and `not-addressed` it is absent.
    */
   plaintext?: Uint8Array
   /**

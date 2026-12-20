@@ -339,10 +339,7 @@ export async function decryptStanzaInPlace(
   // the diagnostic log can record it verbatim.
   let failureCode: string | undefined
   let prerequisiteWaiting = false
-  // Set when the failure is a structurally malformed payload (not valid
-  // OpenPGP): it will never decrypt regardless of keys, so it is terminal —
-  // do NOT stash for retry. Distinct from a signature rejection.
-  let terminalFailure = false
+  let terminalFailure: 'malformed' | 'not-addressed' | undefined
   // Set when a ratcheting plugin reports `broken-session`: the session is
   // desynced and a plain retry cannot help. We trigger E2EEManager.repairSession
   // and, like a terminal failure, do NOT stash for deferred retry.
@@ -386,7 +383,13 @@ export async function decryptStanzaInPlace(
         : await manager.decryptInbound(selected, target, context)
     if (result) {
       const status = result.status ?? 'ok'
-      if (status === 'broken-session') {
+      if (status === 'not-addressed') {
+        terminalFailure = 'not-addressed'
+        failureReason = 'OMEMO 2 envelope omitted the local device'
+        // No extensions were authenticated. Keep the metadata used for routing and deduplication.
+        stanza.children = stanza.children.filter((child) => typeof child !== 'string' && !child.is('body') &&
+          !ALLOWED_PAYLOAD_CHILDREN.some(([name, ns]) => child.is(name, ns)))
+      } else if (status === 'broken-session') {
         // Ratchet desync — the message cannot be opened until the session is
         // rebuilt. Trigger repair (fire-and-forget; a plain retry can't fix a
         // desync) and fall through to the failure path below for the
@@ -428,15 +431,11 @@ export async function decryptStanzaInPlace(
         notes: [failureReason],
       }
     } else if (isE2EEPluginError(err) && err.kind === 'permanent' && err.code === 'malformed-data') {
-      // Ciphertext is not valid OpenPGP — terminal, never retried.
-      terminalFailure = true
+      terminalFailure = 'malformed'
     }
   }
 
-  // Always strip the encrypted element — either we replace the body with
-  // plaintext (success) or we fall through to whatever fallback <body> the
-  // sender included per XEP-0373. Leaving the encrypted element in place
-  // would cause re-entry to claim it again and loop.
+  // Leaving an encrypted element in place would let the caller claim it again on re-entry.
   for (const child of encryptedChildren) {
     const index = stanza.children.indexOf(child)
     if (index >= 0) stanza.children.splice(index, 1)
@@ -455,7 +454,7 @@ export async function decryptStanzaInPlace(
             : isRejection
               ? 'rejected: invalid signature'
               : terminalFailure
-                ? 'permanent: malformed payload — not retried'
+                ? `permanent: ${terminalFailure} — not retried`
                 : sessionNeedsRepair
                   ? 'broken session — repair triggered, not retried'
                   : 'retryable'
@@ -476,9 +475,7 @@ export async function decryptStanzaInPlace(
       // a placeholder body would surface a forged reaction as a ghost text
       // message. The warn above records the drop in the E2EE events log.
     } else {
-      // Decrypt failure. A structurally malformed payload is terminal and a
-      // broken session won't heal on a plain retry — never stash either (it
-      // would re-fail every reconnect; repair drives the broken-session fix).
+      // Neither terminal failures nor broken sessions can benefit from a plain retry.
       // Everything else (key locked, plugin missing, etc.) is retryable: stash
       // for deferred retry.
       const noRetry = terminalFailure || sessionNeedsRepair
@@ -499,10 +496,11 @@ export async function decryptStanzaInPlace(
       securityContext = {
         protocolId: claim.plugin.descriptor.id,
         trust: 'untrusted',
-        failureReason: decryptFailureReasonFor(failureCode),
+        failureReason: terminalFailure === 'not-addressed' && entityKind === 'chat'
+          ? 'not-addressed' : decryptFailureReasonFor(failureCode),
         notes: [
           terminalFailure
-            ? 'Could not decrypt (malformed)'
+            ? `Could not decrypt (${terminalFailure})`
             : sessionNeedsRepair
               ? 'Could not decrypt (session needs repair)'
               : 'Could not decrypt',

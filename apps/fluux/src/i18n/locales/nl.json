@@ -852,7 +852,9 @@
             },
             "couldNotDecryptKeyUnavailable": "Versleuteld met een sleutel die dit apparaat niet heeft",
             "couldNotDecryptSignature": "Dit bericht is niet weergegeven omdat de handtekening niet vertrouwd kon worden",
-            "couldNotDecryptUnreadable": "Dit bericht kon niet gelezen worden"
+            "couldNotDecryptUnreadable": "Dit bericht kon niet gelezen worden",
+            "deviceNotIncluded": "Apparaat niet opgenomen",
+            "deviceNotIncludedHelp": "Lees het bericht op een apparaat dat het al kan openen, of vraag de afzender dit apparaat te verifiëren en het bericht opnieuw te versleutelen en te versturen."
         },
         "verifyPeer": {
             "omemoTitle": "Verifieer het OMEMO-apparaat van {{name}}",

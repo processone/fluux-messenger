@@ -32,7 +32,7 @@ import { PluginStorageOmemoStore } from './store'
 import { addDeviceToOwnList, fetchDeviceList, subscribeDeviceList, bundleSource, publishBundle, legacyBundleNode, type BundleLookup } from './pep'
 import { applyVersionedLists, candidateDevices, canSend, canonicalOwner, decisionFingerprint, DeviceTrustStore, hasStoredTrust, holdOtherDevices, identities, keyFingerprint, observeKey, type OmemoPeerIdentity, type OwnerTrust } from './deviceTrust'
 import { buildEnvelope, parseEnvelope } from './sce'
-import { buildEncrypted, parseEncrypted } from './encryptedElement'
+import { assertOmissionEnvelope, buildEncrypted, parseEncrypted } from './encryptedElement'
 import { elementToData, dataToElement, parseXml } from './stanzaData'
 import { NS_DEVICES, NS_OMEMO, NS_LEGACY_OMEMO, NS_LEGACY_DEVICELIST, bundlesNode } from './namespaces'
 import { isNodeAbsent, removeOwnDevices } from './deviceLists'
@@ -868,6 +868,20 @@ export class OmemoPlugin implements E2EEPlugin {
       if (version === 'legacy' && !msg.payload && (err.code === 'not-addressed' || err.code === 'session-broken')) {
         return {
           status: 'control-message',
+          senderDevice: { jid: senderJid, deviceId: String(msg.sid) },
+          securityContext: { protocolId: this.descriptor.id, trust: 'untrusted' },
+        }
+      }
+      if (version === 'omemo2' && err.code === 'not-addressed') {
+        // A copy from this installation excludes its own sending device by design.
+        if (senderJid === own && msg.sid === acc.publishableDeviceId()) throw this.malformed('same-device outgoing reflection')
+        try {
+          assertOmissionEnvelope(element, msg)
+        } catch {
+          throw this.malformed('unreadable <encrypted> element')
+        }
+        return {
+          status: msg.payload ? 'not-addressed' : 'control-message',
           senderDevice: { jid: senderJid, deviceId: String(msg.sid) },
           securityContext: { protocolId: this.descriptor.id, trust: 'untrusted' },
         }

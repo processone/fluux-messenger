@@ -11,6 +11,13 @@ import type { ReplyInfo, MessageReference } from './chat'
 import type { XMPPStanzaError } from '../../utils/xmppError'
 import type { MessageRowRef } from './messageRow'
 
+/** Why encrypted content is unavailable in the message or its preview. */
+export type DecryptFailureReason =
+  | 'key-unavailable' // No usable local key.
+  | 'signature-invalid' // Authentication was absent or failed.
+  | 'not-addressed' // The OMEMO 2 envelope omitted this device.
+  | 'unreadable' // No more specific cause was established for display.
+
 /**
  * A single option within a poll.
  * @category Poll
@@ -197,7 +204,7 @@ export interface BaseMessage {
   /** Settled content availability, independent of signature trust. Missing on legacy ciphertext means waiting. Active work is never persisted. */
   contentAvailability?:
     | { state: 'waiting' | 'ready' | 'verification' }
-    | { state: 'failed'; reason: 'key-unavailable' | 'signature-invalid' | 'unreadable' }
+    | { state: 'failed'; reason: DecryptFailureReason }
   /**
    * Set when an incoming message used an end-to-end encryption protocol this
    * client has no plugin for (e.g. OMEMO when only OpenPGP is wired). Unlike
@@ -234,15 +241,9 @@ export interface MessageSecurityContext {
   notes?: string[]
   /**
    * Set only when the message could not be shown: why, bucketed for display.
-   * Mirrors `DecryptFailureReason` from the e2ee module — inlined here for the
-   * same import-cycle reason as `trust` above.
-   *
-   * `key-unavailable` — no session key for us; the only case really about a
-   * missing key. `signature-invalid` — decrypted, but the signature was absent
-   * or did not hold up. `unreadable` — malformed, reflected, stale envelope, or
-   * a session needing repair.
+   * `not-addressed` means the OMEMO 2 envelope did not include this device.
    */
-  failureReason?: 'key-unavailable' | 'signature-invalid' | 'unreadable'
+  failureReason?: DecryptFailureReason
   /**
    * Fingerprint of the key that signed this message, when the protocol exposes
    * one (OpenPGP). Lets the UI confirm the verified lock against the ACTUAL

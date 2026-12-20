@@ -857,7 +857,9 @@
             },
             "couldNotDecryptKeyUnavailable": "Cifrado com uma chave que este dispositivo não tem",
             "couldNotDecryptSignature": "Esta mensagem não foi mostrada porque não foi possível confiar na sua assinatura",
-            "couldNotDecryptUnreadable": "Não foi possível ler esta mensagem"
+            "couldNotDecryptUnreadable": "Não foi possível ler esta mensagem",
+            "deviceNotIncluded": "Dispositivo não incluído",
+            "deviceNotIncludedHelp": "Leia a mensagem num dispositivo que já a pode abrir ou peça ao remetente para verificar este dispositivo e reenviar a mensagem com uma nova encriptação."
         },
         "verifyPeer": {
             "omemoTitle": "Verificar o dispositivo OMEMO de {{name}}",

@@ -6,6 +6,8 @@ import { bytesField, varintField } from '../primitives/protobuf'
 // No external protobuf dependency — field numbers and wire types below are an exact interop contract
 // with Conversations/python-omemo and must not be changed casually.
 
+export const OMEMO2_MAC_LENGTH = 16
+
 const WIRE_VARINT = 0
 const WIRE_LENGTH_DELIMITED = 2
 
@@ -146,4 +148,18 @@ export function decodeKeyExchange(b: Uint8Array): OmemoKeyExchange {
     else skipField(r, wireType)
   }
   return out
+}
+
+/** Check the wire shape of a wrapped key without a recipient's session or authentication. */
+export function assertOmemo2KeyStructure(data: Uint8Array, keyExchange: boolean): void {
+  const exchange = keyExchange ? decodeKeyExchange(data) : undefined
+  if (exchange && (exchange.ik.length !== 32 || exchange.ek.length !== 32)) {
+    throw new Error('invalid OMEMO key exchange')
+  }
+  const auth = decodeAuthMessage(exchange?.message ?? data)
+  const message = decodeOmemoMessage(auth.message)
+  if (auth.mac.length !== OMEMO2_MAC_LENGTH || message.dhPub.length !== 32 ||
+      !message.ciphertext?.length || message.ciphertext.length % 16 !== 0) {
+    throw new Error('invalid OMEMO wrapped key')
+  }
 }

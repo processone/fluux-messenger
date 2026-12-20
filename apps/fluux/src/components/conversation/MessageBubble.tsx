@@ -24,7 +24,7 @@ import { MessageBody } from './MessageBody'
 import { showsLargeEmoji } from './largeEmoji'
 import { renderQuotePreview } from '@/utils/messageStyles'
 import { deriveCopyBody } from '@/utils/copyMessageBody'
-import { wordMessagePreview } from '@/utils/messagePreviewText'
+import { decryptFailureKey, isOmittedDevice, wordMessagePreview } from '@/utils/messagePreviewText'
 import { isSpamModerated } from '@/utils/spamModeration'
 import { EncryptedPlaceholder } from './EncryptedPlaceholder'
 import { UnsupportedEncryptionNotice } from './UnsupportedEncryptionNotice'
@@ -248,6 +248,7 @@ function arePropsEqual(prev: MessageBubbleProps, next: MessageBubbleProps): bool
   if (prev.message.deliveryError !== next.message.deliveryError) return false
   // Forward captures the row, so a change in whether it can be read must replace the action.
   if (isReadableSource(prev.message) !== isReadableSource(next.message)) return false
+  if (isOmittedDevice(prev.message) !== isOmittedDevice(next.message)) return false
 
   // Reactions - compare stringified since object reference will differ
   const prevReactions = JSON.stringify(prev.message.reactions ?? {})
@@ -908,7 +909,12 @@ export const MessageBubble = memo(function MessageBubble({
               sender's plaintext fallback never reaches the UI. encryptedPayload:
               an E2EE stanza we couldn't decrypt. unsupportedEncryption: a
               protocol this installation cannot handle (for example, legacy OMEMO). */}
-          {message.encryptedPayload ? (
+          {!message.isRetracted && isOmittedDevice(message) ? (
+            <div className="text-fluux-muted">
+              <div className="font-medium">{t(decryptFailureKey('not-addressed'))}</div>
+              <div>{t('chat.encryption.deviceNotIncludedHelp')}</div>
+            </div>
+          ) : message.encryptedPayload ? (
             <EncryptedPlaceholder reason={message.securityContext?.failureReason} protocolId={message.securityContext?.protocolId} />
           ) : message.unsupportedEncryption ? (
             <UnsupportedEncryptionNotice method={message.unsupportedEncryption.name} />

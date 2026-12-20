@@ -856,7 +856,9 @@
             },
             "couldNotDecryptKeyUnavailable": "Xifrat amb una clau que aquest dispositiu no té",
             "couldNotDecryptSignature": "Aquest missatge no s'ha mostrat perquè no s'ha pogut confiar en la seva signatura",
-            "couldNotDecryptUnreadable": "No s'ha pogut llegir aquest missatge"
+            "couldNotDecryptUnreadable": "No s'ha pogut llegir aquest missatge",
+            "deviceNotIncluded": "Dispositiu no inclòs",
+            "deviceNotIncludedHelp": "Llegiu el missatge en un dispositiu que ja el pugui obrir, o demaneu al remitent que verifiqui aquest dispositiu i torni a enviar el missatge amb un xifratge nou."
         },
         "verifyPeer": {
             "omemoTitle": "Verifica el dispositiu OMEMO de {{name}}",

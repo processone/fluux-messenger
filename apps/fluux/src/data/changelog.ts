@@ -21,6 +21,7 @@ export const changelog: ChangelogEntry[] = [
       items: [
         'Find the app version and help links in Settings → About, or open About directly from the account menu. With Advanced mode on, use Settings → Advanced to show or hide the console on desktop and wide layouts',
         'Find experimental OMEMO in Settings → Encryption → OMEMO on supported desktops. OMEMO stays off unless you turn it on',
+        'In OMEMO 2 desktop chats, Fluux explains when a message was not encrypted for this device and how to ask for a fresh encrypted copy',
       ],
     }],
   },

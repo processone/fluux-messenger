@@ -852,7 +852,9 @@
             },
             "couldNotDecryptKeyUnavailable": "Kryptert med en nøkkel denne enheten ikke har",
             "couldNotDecryptSignature": "Meldingen ble ikke vist fordi signaturen ikke kunne stoles på",
-            "couldNotDecryptUnreadable": "Meldingen kunne ikke leses"
+            "couldNotDecryptUnreadable": "Meldingen kunne ikke leses",
+            "deviceNotIncluded": "Enheten ble ikke inkludert",
+            "deviceNotIncludedHelp": "Les meldingen på en enhet som allerede kan åpne den, eller be avsenderen bekrefte denne enheten og sende meldingen på nytt med ny kryptering."
         },
         "verifyPeer": {
             "omemoTitle": "Bekreft OMEMO-enheten til {{name}}",
