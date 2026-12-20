@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Try experimental OMEMO 2 and legacy OMEMO in one-to-one chats on supported desktops. It is off by default. To turn it on, use Settings → Encryption → OMEMO in Advanced mode. Legacy OMEMO carries text only.
+
 ### Changed
 
 - Native XMPP accounts now remember the server’s public key instead of its certificate. A valid certificate renewal with the same key no longer prompts; a different key stops sign-in for review. The same trust applies to iPhone notification previews.

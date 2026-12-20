@@ -16,7 +16,7 @@ export type DeviceListProtocol = 'omemo2' | 'legacy'
 /** One entry of a device list as another client published it. */
 export interface OwnDevice {
   id: number
-  /** The name its owner gave it, when it published one. */
+  /** A published name; OMEMO 2 names require verification against the device bundle. */
   label?: string
   /**
    * Its identity key as the plugin shows it: the 32-byte Curve25519 form in hex, for both protocols, from the
@@ -128,55 +128,62 @@ function fromBase64(text: string): Uint8Array | null {
   }
 }
 
+interface DeviceIdentity {
+  fingerprint: string
+  verifyLabel?: (label: string, signature: Uint8Array) => boolean
+}
+
 /**
- * The identity key a bundle publishes, as the hex of its 32-byte Curve25519 form: the fingerprint the plugin
- * itself shows. A legacy key is already that, behind a type byte (0x05). An OMEMO 2 `ik` is the Ed25519 key and
- * is converted the way the plugin converts it. `null` when the key is missing or unreadable.
+ * The common fingerprint uses Curve25519. OMEMO 2 label signatures instead use the original Ed25519 key
+ * from the same bundle, not the converted fingerprint or an identity saved for an earlier key.
  */
-async function identityFingerprint(bundle: XMLElementData, protocol: DeviceListProtocol): Promise<string | null> {
+async function readIdentity(bundle: XMLElementData, protocol: DeviceListProtocol): Promise<DeviceIdentity | null> {
   const ns = protocol === 'omemo2' ? NS_OMEMO : NS_LEGACY_OMEMO
   if (!isElement(bundle, {}, 'bundle', ns)) return null
   const scope = scopeOf(bundle, {})
   const key = elementChildren(bundle).find((c) => isElement(c, scope, protocol === 'omemo2' ? 'ik' : 'identityKey', ns))
   const text = key?.children.filter((c): c is string => typeof c === 'string').join('')
-  let bytes = text ? fromBase64(text) : null
-  if (!bytes) return null
+  const identity = text ? fromBase64(text) : null
+  if (!identity) return null
+  const asHex = (bytes: Uint8Array) => [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('')
+  if (protocol === 'legacy') {
+    const bytes = identity.length === 33 && identity[0] === 0x05 ? identity.slice(1) : identity
+    return bytes.length === 32 ? { fingerprint: asHex(bytes) } : null
+  }
+  if (identity.length !== 32) return null
   try {
-    if (protocol === 'legacy') {
-      if (bytes.length === 33 && bytes[0] === 0x05) bytes = bytes.slice(1)
-    } else if (bytes.length === 32) {
-      // Loaded here, not at the top, so reading only a legacy list never loads the crypto package.
-      bytes = (await import('@fluux/omemo')).fingerprint(bytes)
+    const { fingerprint, verifyDeviceLabel } = await import('@fluux/omemo')
+    return {
+      fingerprint: asHex(fingerprint(identity)),
+      verifyLabel: (label, signature) => verifyDeviceLabel(identity, label, signature),
     }
   } catch {
     return null
   }
-  return bytes.length === 32 ? [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('') : null
 }
 
-/** Fingerprints by device id; a missing or unreadable bundle leaves its device out of the map. */
-async function readFingerprints(
+async function readDeviceIdentities(
   pep: OwnPepAccess,
   jid: string,
   protocol: DeviceListProtocol,
   ids: number[],
-): Promise<Map<number, string>> {
-  const found = new Map<number, string>()
+): Promise<Map<number, DeviceIdentity>> {
+  const found = new Map<number, DeviceIdentity>()
   if (ids.length === 0) return found
   if (protocol === 'omemo2') {
     // One shared node holds every device's bundle, as the item whose id is the device id.
     const items = await pep.query(jid, NS_BUNDLES).catch(() => [] as PEPItem[])
     for (const item of items) {
       const id = parseId(item.id)
-      const print = id !== null && ids.includes(id) ? await identityFingerprint(item.payload, protocol) : null
-      if (id !== null && print) found.set(id, print)
+      const identity = id !== null && ids.includes(id) ? await readIdentity(item.payload, protocol) : null
+      if (id !== null && identity) found.set(id, identity)
     }
   } else {
     await Promise.all(
       ids.map(async (id) => {
         const item = await readItem(pep, jid, `${NS_LEGACY_BUNDLES_PREFIX}${id}`, 1).catch(() => null)
-        const print = item ? await identityFingerprint(item.payload, protocol) : null
-        if (print) found.set(id, print)
+        const identity = item ? await readIdentity(item.payload, protocol) : null
+        if (identity) found.set(id, identity)
       }),
     )
   }
@@ -192,13 +199,22 @@ async function readList(
   try {
     const current = await readCurrent(pep, jid, protocol)
     const entries = current ? deviceEntries(current.payload, protocol) : []
+    const identities = withFingerprints
+      ? await readDeviceIdentities(pep, jid, protocol, entries.flatMap(({ id }) => id === null ? [] : [id]))
+      : undefined
     const devices: OwnDevice[] = []
     for (const { el, id } of entries) {
-      if (id !== null) devices.push(el.attrs.label ? { id, label: el.attrs.label } : { id })
+      if (id === null) continue
+      const identity = identities?.get(id)
+      const device: OwnDevice = { id, ...(identity && { fingerprint: identity.fingerprint }) }
+      const { label, labelsig } = el.attrs
+      if (label) {
+        const signature = protocol === 'omemo2' && labelsig ? fromBase64(labelsig) : null
+        if (protocol === 'legacy' || (signature && identity?.verifyLabel?.(label, signature))) device.label = label
+      }
+      devices.push(device)
     }
-    if (!withFingerprints) return { ok: true, devices }
-    const prints = await readFingerprints(pep, jid, protocol, devices.map((d) => d.id))
-    return { ok: true, devices: devices.map((d) => (prints.has(d.id) ? { ...d, fingerprint: prints.get(d.id) } : d)) }
+    return { ok: true, devices }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err : new Error(String(err)) }
   }
@@ -206,7 +222,7 @@ async function readList(
 
 /**
  * Reads the account's OMEMO 2 and legacy device lists. A failure on one list leaves the other readable.
- * `withFingerprints: false` reads the lists only, with no bundle requests, for a caller that just needs the ids.
+ * `withFingerprints: false` reads only the lists, so it cannot return verified OMEMO 2 names.
  */
 export async function readOwnDeviceLists(
   pep: OwnPepAccess,
@@ -237,13 +253,13 @@ export async function removeOwnDevices(
 ): Promise<RemoveResult> {
   const wanted = new Set(ids)
   // Read the list after the key lookup so the edit starts from any changes made during that lookup.
-  const prints = confirmed && await readFingerprints(pep, accountJid, protocol, [...wanted])
+  const identities = confirmed && await readDeviceIdentities(pep, accountJid, protocol, [...wanted])
   const current = await readCurrent(pep, accountJid, protocol)
   const entries = current ? deviceEntries(current.payload, protocol) : []
   const present = new Set(entries.flatMap(({ id }) => id !== null && wanted.has(id) ? [id] : []))
-  if (confirmed && prints) {
+  if (confirmed && identities) {
     for (const id of present) {
-      const currentFingerprint = prints.get(id)
+      const currentFingerprint = identities.get(id)?.fingerprint
       if (confirmed.fingerprint && currentFingerprint === confirmed.fingerprint) continue
       if (!confirmed.otherVersion && !confirmed.fingerprint && !currentFingerprint) continue
       if (confirmed.otherVersion && confirmed.fingerprint && currentFingerprint) present.delete(id)
