@@ -17,8 +17,8 @@ details.
 ### OMEMO (experimental on desktop)
 
 OMEMO 2 (`urn:xmpp:omemo:2`) and legacy OMEMO text messaging are experimental, opt-in methods for one-to-one
-chats. It is off by default and appears under Settings → Encryption → OMEMO
-in Advanced mode. The desktop plugin keeps its keys in the sealed store. Fluux
+chats. OMEMO is off by default and appears under Settings → Encryption → OMEMO.
+The desktop plugin keeps its keys in the sealed store. Fluux
 leaves OMEMO off in Flatpak on Btrfs because the sandbox hides the mount records
 needed to protect the original key. Web and iOS can manage the account's device
 lists but do not register an OMEMO plugin.

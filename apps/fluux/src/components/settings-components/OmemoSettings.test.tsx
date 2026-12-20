@@ -8,7 +8,7 @@ import { NS_LEGACY_DEVICELIST } from '../../../../../packages/omemo-plugin/src/n
 import { fetchDeviceList, legacyBundleNode } from '../../../../../packages/omemo-plugin/src/pep'
 import { useE2EEPluginRegistration } from '@/hooks/useE2EEPluginRegistration'
 import { useToastStore } from '@/stores/toastStore'
-import { useAdvancedModeStore } from '@/stores/advancedModeStore'
+import { resetPlatformDetection, setPlatformForTesting } from '@/platform'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { prepareAccountEncryption } from '@/e2ee/sealedAccountIdentity'
 import { setStorageScopeJid } from '../../../../../packages/fluux-sdk/src/utils/storageScope'
@@ -24,7 +24,6 @@ let manager: E2EEManager | typeof defaultManager = defaultManager
 const client = { getJid: () => `${owner}/laptop`, get e2ee() { return manager }, subscribe: () => () => {} }
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke }))
-vi.mock('@/platform', () => ({ platform: () => ({ shell: 'desktop' }) }))
 vi.mock('./OmemoDevicesSection', () => ({ OmemoDevicesSection: () => null }))
 vi.mock('@fluux/sdk', async (original) => ({
   ...await original<typeof import('@fluux/sdk')>(),
@@ -36,6 +35,7 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string, opts
 beforeEach(async () => {
   owner = account
   manager = defaultManager
+  setPlatformForTesting({ shell: 'desktop', os: 'macos' })
   invoke.mockReset().mockImplementation(async (command, args) => command === 'e2ee_store_account_key' ? args.account : 'available')
   setStorageScopeJid(account)
   await prepareAccountEncryption(account)
@@ -43,16 +43,21 @@ beforeEach(async () => {
   withdrawIdentity.mockReset()
   unregister.mockReset()
   useToastStore.setState({ toasts: [] })
-  useAdvancedModeStore.setState({ advancedMode: true })
   useEncryptionSettingsStore.getState().setOmemoEnabled(false)
 })
 
-afterEach(() => setStorageScopeJid(null))
+afterEach(() => {
+  setStorageScopeJid(null)
+  resetPlatformDetection()
+})
 
-it('keeps the experimental switch in Advanced mode (FLM-1201 part 3)', () => {
-  useAdvancedModeStore.setState({ advancedMode: false })
+it.each([
+  { shell: 'web', os: 'macos' },
+  { shell: 'mobile', os: 'ios' },
+] as const)('leaves OMEMO opt-in unavailable on $shell (desktop visibility only)', host => {
+  setPlatformForTesting(host)
   render(<OmemoSettings />)
-  expect(screen.queryByRole('switch', { name: `${label}.label` })).toBeNull()
+  expect(screen.queryByRole('switch', { name: `${label}.label` })).not.toBeInTheDocument()
 })
 
 it('explains why Flatpak on Btrfs cannot opt in and leaves the switch disabled (FLM-1201 part 3)', async () => {

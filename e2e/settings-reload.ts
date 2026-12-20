@@ -51,3 +51,33 @@ test('a reload on an Encryption method screen reopens that screen', async ({ pag
   expect(await page.evaluate(() => location.hash)).toBe('#/settings/encryption/omemo')
   await expect(page.getByRole('heading', { name: en.settings.encryption.omemoName, level: 2 })).toBeVisible()
 })
+
+test('standard Encryption settings offer OMEMO without enabling it', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('i18nextLng', 'en'))
+  await bootDemo(page, '/demo.html?tutorial=false')
+  // Attach IPC after demo startup so the test exercises the desktop Settings UI, not native startup.
+  await page.evaluate(() => {
+    const demo = window as unknown as {
+      __setPlatformForTesting(host: { shell: 'desktop'; os: 'linux' }): void
+      __TAURI_INTERNALS__: { invoke(command: string): Promise<unknown> }
+    }
+    demo.__setPlatformForTesting({ shell: 'desktop', os: 'linux' })
+    demo.__TAURI_INTERNALS__ = { invoke: async command => {
+      if (command === 'e2ee_omemo_availability') return 'available'
+      if (command.startsWith('e2ee_')) throw new Error(`Unexpected native command: ${command}`)
+      return null
+    } }
+  })
+
+  await page.getByRole('button', { name: en.sidebar.settings, exact: true }).click()
+  await page.getByRole('button', { name: en.settings.categories.advanced, exact: true }).click()
+  const advanced = page.getByRole('switch', { name: en.login.advancedMode, exact: true })
+  await expect(advanced).toHaveAttribute('aria-checked', 'false')
+  await page.getByRole('button', { name: en.settings.categories.encryption, exact: true }).click()
+  await page.getByRole('button', { name: /^OMEMO/ }).click()
+  const optIn = page.getByRole('switch', { name: en.settings.encryption.omemo.label, exact: true })
+  await expect(optIn).toBeVisible()
+  await expect(optIn).toBeEnabled()
+  await expect(optIn).toHaveAttribute('aria-checked', 'false')
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('fluux-e2ee-omemo-enabled')))).toEqual([])
+})
