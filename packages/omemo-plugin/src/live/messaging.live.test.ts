@@ -102,8 +102,10 @@ describe.runIf(ws)('direct OMEMO delivery through ejabberd', () => {
     const fileCopies = attached.id ? await observe(attached.id, file) : []
     for (const [index, copy] of fileCopies.entries()) {
       const own = index === peers.length
-      if (own) expect(copy.events).toBeLessThanOrEqual(1)
-      else expect(copy.events).toBe(1)
+      if (own) {
+        expect(copy.events).toBeLessThanOrEqual(1)
+        expect(copy.notAddressedWithoutAttachment).toBe(copy.events)
+      } else expect(copy.events).toBe(1)
       expect(copy).toMatchObject({ delivered: own ? 0 : 1, attachment: own ? 0 : 1 })
       expect(copy.wire).toHaveLength(1)
       expect(copy.wire[0]).toMatchObject({
@@ -115,10 +117,10 @@ describe.runIf(ws)('direct OMEMO delivery through ejabberd', () => {
       handoffs: sent.outgoing.length,
       envelopes: sent.outgoing.flatMap(({ format }) => format),
       devicesPerEnvelope: sent.outgoing.map(({ recipients }) => ({ modern: recipients.omemo2.length, legacy: recipients.legacy.length })),
-      copies: copies.map(({ wire, events, delivered, attachment }, index) => ({
+      copies: copies.map(({ wire, events, delivered, attachment, notAddressedWithoutAttachment }, index) => ({
         role: index === peers.length ? 'sender sibling' : 'contact device',
         wireCount: wire.length, sentCarbons: wire.filter(({ carbon }) => carbon === 'sent').length,
-        events, delivered, attachment,
+        events, delivered, attachment, notAddressedWithoutAttachment,
       })),
     })
     evidence.push({ scenario: scenario.name, peerImplementation: 'Fluux SDK (simulated capability profiles)',

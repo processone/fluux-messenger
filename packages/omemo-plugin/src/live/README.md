@@ -65,8 +65,12 @@ The [desktop interoperability report](../../../../docs/OMEMO_INTEROP.md#live-com
 
 Run the [pinned Python checks](../../../omemo/src/interop/README.md) separately, with Python 3.11+ and `OMEMO`, `twomemo[xml]` and `oldmemo[xml]` pinned to 2.1.0:
 
+Set `PYTHON` to an available Python 3.11 or newer if `python3` on your PATH is older.
+
 ```bash
-python3.12 -m venv "$LAB/python-ref"
+PYTHON=${PYTHON:-python3}
+"$PYTHON" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else "Python 3.11 or newer is required")' &&
+  "$PYTHON" -m venv "$LAB/python-ref"
 REF_PYTHON="$LAB/python-ref/bin/python"
 "$REF_PYTHON" -m pip install 'OMEMO==2.1.0' 'twomemo[xml]==2.1.0' 'oldmemo[xml]==2.1.0'
 OMEMO_INTEROP_PYTHON="$REF_PYTHON" packages/omemo/src/interop/venv/run.sh

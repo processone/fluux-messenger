@@ -30,7 +30,7 @@ export interface PeerRequests {
   connect: { input: undefined; output: { jid: string; device: number } }
   send: { input: Content & { to: string }; output: { id?: string; code?: string; outgoing: Wire[] } }
   wait: { input: { id: string; body: string }; output: { received: true } }
-  observe: { input: Content & { id: string }; output: { wire: Wire[]; events: number; delivered: number; outgoing: number; attachment: number } }
+  observe: { input: Content & { id: string }; output: { wire: Wire[]; events: number; delivered: number; outgoing: number; attachment: number; notAddressedWithoutAttachment: number } }
   disconnect: { input: undefined; output: undefined }
 }
 
@@ -164,6 +164,8 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
       wire: received.filter(({ stanza }) => (stanza.getChild('origin-id', NS_STANZA_ID)?.attrs.id ?? stanza.attrs.id) === content.id)
         .map(({ stanza, carbon }) => summarize(stanza, carbon, content)),
       events: events.length,
+      notAddressedWithoutAttachment: events.filter((message) => message.attachment === undefined &&
+        message.contentAvailability?.state === 'failed' && message.contentAvailability.reason === 'not-addressed').length,
       delivered: matching.length,
       outgoing: matching.filter((message) => message.isOutgoing).length,
       attachment: matching.filter(({ attachment }) => content.attachment !== undefined &&
