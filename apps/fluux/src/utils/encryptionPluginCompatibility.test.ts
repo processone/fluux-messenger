@@ -517,6 +517,7 @@ describe('stored messages awaiting trust', () => {
     // Seed a deferred-cache fixture for a claimed transport whose first decrypt did not finish.
     await cache.saveMessage('chat', {
       type: 'chat', id: 'deferred-key-transport', conversationId: aliceJid, from: aliceJid,
+      originId: undefined, stanzaId: undefined,
       timestamp: new Date(), isOutgoing: false, body: '[Encrypted message: could not decrypt]',
       encryptedPayload: wire.toString(), contentAvailability: { state: 'waiting' },
     })
