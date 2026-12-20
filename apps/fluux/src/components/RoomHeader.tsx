@@ -6,7 +6,7 @@
  * - Room management (owners/admins): settings, subject, avatar, members
  * - Occupant panel toggle
  */
-import { useState } from 'react'
+import { useState, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { NotifyLevel, Room, RoomReadMarkers } from '@fluux/sdk'
 import { getUniqueOccupantCount, useSavedCountInConversation } from '@fluux/sdk'
@@ -51,6 +51,7 @@ export interface RoomHeaderProps {
   onBack?: () => void
   showOccupants: boolean
   onToggleOccupants: () => void
+  membersToggleRef?: RefObject<HTMLButtonElement | null>
   setRoomNotifyLevel: (roomJid: string, level: NotifyLevel, persistent?: boolean) => Promise<void>
   setRoomAvatar: (roomJid: string, imageData: Uint8Array, mimeType: string) => Promise<void>
   clearRoomAvatar: (roomJid: string) => Promise<void>
@@ -72,6 +73,7 @@ export function RoomHeader({
   onBack,
   showOccupants,
   onToggleOccupants,
+  membersToggleRef,
   setRoomNotifyLevel,
   setRoomAvatar,
   clearRoomAvatar,
@@ -239,8 +241,10 @@ export function RoomHeader({
         <Tooltip content={showOccupants ? t('rooms.hideMembers') : t('rooms.showMembers')} position="bottom">
           <button
             type="button"
+            ref={membersToggleRef}
+            data-room-members-toggle
             onClick={onToggleOccupants}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors tap-target
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors tap-target lg:[--room-members-dock:1]
                        ${showOccupants ? 'lg:px-1.5 lg:@[16rem]:px-3' : ''}
                        ${showOccupants
                          ? 'bg-fluux-brand/20 text-fluux-brand-on-tint'

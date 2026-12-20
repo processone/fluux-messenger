@@ -9,7 +9,7 @@ import { ReactionMentions } from './ReactionMentions'
 import { EasterEggMentions } from './EasterEggMentions'
 import { EasterEggAnimation } from '../easter-eggs/EasterEggAnimation'
 import { JumpToDateDialog } from './JumpToDateDialog'
-import { focusConversationActions, isDatePillVisible, observeDatePillsCoveredByFind } from './datePillFocus'
+import { focusConversationActions, isConversationStopVisible, observeDatePillsCoveredByFind } from './datePillFocus'
 
 interface ConversationThreadProps {
   /** `layout` from useConversationThread. */
@@ -55,7 +55,7 @@ export function ConversationThread({
     const focusedModal = document.activeElement?.closest('[data-modal="true"]')
     if (focusedModal && !focusedModal.querySelector('#jump-to-date')) return
     if (jumped) root.querySelector<HTMLElement>('[data-date-focus-target]')?.focus({ preventScroll: true })
-    else if (opener?.matches('[data-date-pill]') && root.contains(opener) && isDatePillVisible(opener)) opener.focus({ preventScroll: true })
+    else if (opener?.matches('[data-date-pill]') && root.contains(opener) && isConversationStopVisible(opener)) opener.focus({ preventScroll: true })
     else focusConversationActions(root)
   }, [id])
 
