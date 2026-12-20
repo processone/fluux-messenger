@@ -942,6 +942,7 @@
             "accessibility": "Méid an téacs, leithead léitheoireachta, gluaiseacht agus trédhearcacht.",
             "language": "Teanga na comhéadaine agus formáidí réigiúnacha.",
             "notifications": "Roghnaigh conas agus cathain a chuireann Fluux in iúl duit.",
+            "about": "Leagan, eolas faoin leagan tiomsaithe agus naisc chabhrach.",
             "encryption": "Eochracha criptithe ó cheann ceann do do chomhráite.",
             "privacy": "Cartlannú teachtaireachtaí ar an bhfreastalaí agus íoslódáil uathoibríoch meán.",
             "blocked": "Daoine nach féidir leo teachtaireacht a sheoladh chugat ná do stádas a fheiceáil.",
@@ -1461,7 +1462,7 @@
         },
         "advanced": {
             "toolLocations": "Cá bhfuil na huirlisí seo?",
-            "consoleLocation": "Nuair atá an mód seo cumasaithe, oscail an consól ón bpailéad orduithe.",
+            "consoleSettingsLocation": "Cumasaigh an mód ardleibhéil agus roghnaigh Taispeáin an consól anseo nó úsáid an pailéad orduithe.",
             "serverLocation": "Tá an réimse don fhreastalaí saincheaptha ar an scáileán sínithe isteach.",
             "minimumLocation": "Taispeántar an leibhéal nasctha íosta ar an scáileán síniú isteach agus, tar éis síniú isteach, faoi Ceangal i bPróifíl › Cuntas.",
             "title": "Ardleibhéal",

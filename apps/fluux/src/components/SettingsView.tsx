@@ -1,7 +1,10 @@
+import { useEffect, useRef } from 'react'
+import { useLocation } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { detectRenderLoop } from '@/utils/renderLoopDetector'
 import { useWindowDrag } from '@/hooks'
 import { useRouteSync } from '@/hooks/useRouteSync'
+import { hasOpenKeyboardOverlay } from '@/hooks/useCloseOnEscape'
 import {
   ProfileSettings,
   AppearanceSettings,
@@ -9,6 +12,7 @@ import {
   LanguageSettings,
   NotificationsSettings,
   UpdatesSettings,
+  AboutSettings,
   BlockedUsersSettings,
   StorageSettings,
   EncryptionSettings,
@@ -44,6 +48,15 @@ export function SettingsView({ onBack, onSubPageBack, showOverview = false }: Se
   // profile when the URL names a category this platform doesn't offer (e.g. a
   // deep link to the Tauri-only `mcp` or `storage` panels in the web build).
   const activeCategory = resolveSettingsCategory(settingsCategory)
+  const { key: routeKey } = useLocation()
+  const aboutHeadingRef = useRef<HTMLHeadingElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (activeCategory !== 'about') return
+    // The Settings pane keeps its scroll container when the route changes.
+    if (contentRef.current) contentRef.current.scrollTop = 0
+    if (!hasOpenKeyboardOverlay()) aboutHeadingRef.current?.focus({ preventScroll: true })
+  }, [activeCategory, routeKey])
 
   // Get the active category's config for icon and label
   const activeCategoryConfig = SETTINGS_CATEGORIES.find(cat => cat.id === activeCategory)
@@ -69,6 +82,8 @@ export function SettingsView({ onBack, onSubPageBack, showOverview = false }: Se
         return <LanguageSettings />
       case 'notifications':
         return <NotificationsSettings />
+      case 'about':
+        return <AboutSettings />
       case 'privacy':
         return <PrivacySettings />
       case 'updates':
@@ -118,7 +133,11 @@ export function SettingsView({ onBack, onSubPageBack, showOverview = false }: Se
         )}
         {CategoryIcon && <CategoryIcon className="size-5 shrink-0 text-fluux-muted me-2" />}
         <div className="pane-header-text min-w-0 py-2 md:py-0">
-          <h2 className="type-view-title text-fluux-text truncate !leading-tight">{headerLabel}</h2>
+          <h2
+            ref={activeCategory === 'about' ? aboutHeadingRef : undefined}
+            tabIndex={activeCategory === 'about' ? -1 : undefined}
+            className="type-view-title text-fluux-text truncate !leading-tight no-focus-ring"
+          >{headerLabel}</h2>
           {categoryDescription && (
             <p className="text-xs text-fluux-muted break-words md:truncate">{categoryDescription}</p>
           )}
@@ -127,7 +146,7 @@ export function SettingsView({ onBack, onSubPageBack, showOverview = false }: Se
 
       {/* Content. Profile uses an edge-to-edge hero that handles its own padding
           and width; every other category fills one shared reading column. */}
-      <div className="flex-1 overflow-y-auto">
+      <div ref={contentRef} className="flex-1 overflow-y-auto">
         {activeCategory === 'profile' ? (
           <div className="py-6">{renderContent()}</div>
         ) : (

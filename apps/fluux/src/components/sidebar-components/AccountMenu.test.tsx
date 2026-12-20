@@ -85,8 +85,6 @@ vi.mock('@/hooks', () => ({
   }),
 }))
 
-vi.mock('../AboutModal', () => ({ AboutModal: () => <div>about-modal</div> }))
-vi.mock('../ChangelogModal', () => ({ ChangelogModal: () => <div>changelog-modal</div> }))
 vi.mock('../Avatar', () => ({ Avatar: () => null }))
 vi.mock('../Tooltip', () => ({
   Tooltip: ({ children, content }: { children: React.ReactNode; content: string }) => <div data-tooltip={content}>{children}</div>,
@@ -94,11 +92,12 @@ vi.mock('../Tooltip', () => ({
 
 const row = () => screen.getByTestId('account-row')
 
-/** The main page: one help row, presence, status message, then the account actions. */
+/** The main page: help and About, presence, status message, then the account actions. */
 function expectAccountMenuOrder(menu: HTMLElement) {
   const { getByRole } = within(menu)
   expect(Array.from(menu.querySelectorAll('button, a[href], input'))).toEqual([
     getByRole('menuitem', { name: 'menu.helpAndInfo' }),
+    getByRole('menuitem', { name: 'menu.about' }),
     getByRole('menuitemradio', { name: 'presence.online' }),
     getByRole('menuitemradio', { name: 'presence.away' }),
     getByRole('menuitemradio', { name: 'presence.dnd' }),
@@ -122,7 +121,6 @@ function expectHelpItemsOrder(
     ...(onPhone && !narrowDesktop ? [] : [getByRole('menuitem', { name: 'menu.keyboardShortcuts' })]),
     getByRole('menuitem', { name: 'menu.reportIssue' }),
     ...((!onPhone || narrowDesktop) && advanced ? [getByRole('menuitem', { name: 'menu.showConsole' })] : []),
-    getByRole('menuitem', { name: 'menu.about' }),
   ])
 }
 
@@ -141,12 +139,12 @@ beforeEach(() => {
   setPresence.mockClear()
   cancelReconnect.mockClear()
   useAdvancedModeStore.setState({ advancedMode: false })
-  useModalStore.getState().close('presenceMenu')
+  useModalStore.getState().closeAll()
 })
 
 describe('AccountMenu row and menu', () => {
   it('is one button with name and status and a spoken label, and no separate three-dot button', () => {
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     expect(screen.getAllByRole('button')).toHaveLength(1)
     expect(row()).toHaveAccessibleName('Mickaël, presence.online')
     expect(row()).toHaveAttribute('aria-haspopup', 'menu')
@@ -157,14 +155,14 @@ describe('AccountMenu row and menu', () => {
 
   it('shows the status message in place of the presence label', () => {
     statusMessage = 'In a meeting'
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     expect(row().textContent).toContain('In a meeting')
     expect(row()).toHaveAccessibleName('Mickaël, In a meeting')
   })
 
   it('opens one menu with a single help row first and the profile beside log out', () => {
     statusMessage = 'In a meeting'
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     fireEvent.click(row())
     expectAccountMenuOrder(screen.getByRole('menu'))
     expect(helpRow()).toHaveAttribute('aria-haspopup', 'menu')
@@ -174,7 +172,7 @@ describe('AccountMenu row and menu', () => {
 
   it.each([false, true])('opens the help flyout with its items in order, console only with advanced mode (advanced %s)', (advanced) => {
     useAdvancedModeStore.getState().setAdvancedMode(advanced)
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     fireEvent.click(row())
     openHelp()
     expect(helpRow()).toHaveAttribute('aria-expanded', 'true')
@@ -182,7 +180,7 @@ describe('AccountMenu row and menu', () => {
   })
 
   it('opens the help flyout when the pointer reaches the row and closes it when the pointer moves to another row', () => {
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     fireEvent.click(row())
     fireEvent.mouseEnter(helpRow())
     expect(helpFlyout()).toBeInTheDocument()
@@ -191,7 +189,7 @@ describe('AccountMenu row and menu', () => {
   })
 
   it.each(['Enter', ' ', 'ArrowRight'])('opens the help flyout from the keyboard with %j and focuses its first item', async (key) => {
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     fireEvent.click(row())
     helpRow().focus()
     fireEvent.keyDown(helpRow(), { key })
@@ -202,7 +200,7 @@ describe('AccountMenu row and menu', () => {
   })
 
   it('swaps the opening and closing arrows in a right-to-left script', () => {
-    render(<div dir="rtl" style={{ direction: 'rtl' }}><AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} /></div>)
+    render(<div dir="rtl" style={{ direction: 'rtl' }}><AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} /></div>)
     fireEvent.click(row())
     helpRow().focus()
     fireEvent.keyDown(helpRow(), { key: 'ArrowRight' })
@@ -218,7 +216,7 @@ describe('AccountMenu row and menu', () => {
   })
 
   it('hands focus back to the help row when pointer movement dismisses a flyout that owns it', () => {
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     fireEvent.click(row())
     fireEvent.keyDown(helpRow(), { key: 'Enter' })
     expect(helpFlyout().contains(document.activeElement)).toBe(true)
@@ -228,10 +226,10 @@ describe('AccountMenu row and menu', () => {
   })
 
   it('walks the flyout with the arrow keys, closes it with ArrowLeft and keeps the menu open', () => {
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     fireEvent.click(row())
     fireEvent.keyDown(helpRow(), { key: 'ArrowRight' })
-    const [first, , , last] = within(helpFlyout()).getAllByRole('menuitem')
+    const [first, , last] = within(helpFlyout()).getAllByRole('menuitem')
     fireEvent.keyDown(first, { key: 'ArrowUp' })
     expect(document.activeElement).toBe(last)
     fireEvent.keyDown(last, { key: 'Home' })
@@ -243,7 +241,7 @@ describe('AccountMenu row and menu', () => {
   })
 
   it('closes only the flyout on the first Escape and the menu on the second', () => {
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     row().focus()
     fireEvent.click(row())
     openHelp()
@@ -279,7 +277,7 @@ describe('AccountMenu row and menu', () => {
       window.innerWidth = innerWidth
       stubMenuBox(left, width)
       useAdvancedModeStore.getState().setAdvancedMode(true)
-      render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+      render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
       fireEvent.click(row())
       fireEvent.mouseEnter(helpRow())
       expect(screen.getAllByRole('menu')).toHaveLength(1)
@@ -296,7 +294,7 @@ describe('AccountMenu row and menu', () => {
     it('keeps the flyout when the same 384 px panels do fit side by side', () => {
       window.innerWidth = 1280
       stubMenuBox(65, 384)
-      render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+      render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
       fireEvent.click(row())
       fireEvent.click(helpRow())
       expect(screen.getAllByRole('menu')).toHaveLength(2)
@@ -305,7 +303,7 @@ describe('AccountMenu row and menu', () => {
     it('goes back from the help page with Escape or the closing arrow, keeping the menu open', () => {
       window.innerWidth = 360
       stubMenuBox(0, 256)
-      render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+      render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
       row().focus()
       fireEvent.click(row())
       fireEvent.keyDown(helpRow(), { key: 'Enter' })
@@ -323,7 +321,7 @@ describe('AccountMenu row and menu', () => {
     it('uses the right-to-left closing arrow on the Back page too', () => {
       window.innerWidth = 360
       stubMenuBox(0, 256)
-      render(<div dir="rtl" style={{ direction: 'rtl' }}><AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} /></div>)
+      render(<div dir="rtl" style={{ direction: 'rtl' }}><AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} /></div>)
       fireEvent.click(row())
       fireEvent.keyDown(helpRow(), { key: 'ArrowLeft' })
       const back = within(helpFlyout()).getByRole('menuitem', { name: 'common.back' })
@@ -337,7 +335,7 @@ describe('AccountMenu row and menu', () => {
     it('hands focus to the replacement list when a resize swaps the flyout and the page', () => {
       window.innerWidth = 1280
       const spy = stubMenuBox(65, 256)
-      render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+      render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
       fireEvent.click(row())
       fireEvent.keyDown(helpRow(), { key: 'Enter' })
       const item = within(helpFlyout()).getByRole('menuitem', { name: 'menu.whatsNew' })
@@ -358,7 +356,7 @@ describe('AccountMenu row and menu', () => {
   })
 
   it.each(['Enter', ' ', 'ArrowRight'])('focuses the flyout when %j reaches a row whose flyout hover already opened', (key) => {
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     fireEvent.click(row())
     helpRow().focus()
     fireEvent.mouseEnter(helpRow())
@@ -372,7 +370,7 @@ describe('AccountMenu row and menu', () => {
 
   // Review: an activation delivered as a click alone, as assistive technology sends it.
   it.each([false, true])('focuses the flyout on a click with no pointer behind it (hover first %s)', (hoverFirst) => {
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     fireEvent.click(row())
     helpRow().focus()
     if (hoverFirst) fireEvent.mouseEnter(helpRow())
@@ -381,7 +379,7 @@ describe('AccountMenu row and menu', () => {
   })
 
   it('leaves focus on the row for a pointer click', () => {
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     fireEvent.click(row())
     helpRow().focus()
     fireEvent.click(helpRow(), { detail: 1 })
@@ -391,7 +389,7 @@ describe('AccountMenu row and menu', () => {
 
   it('runs a help item from the flyout and closes the whole menu', () => {
     useAdvancedModeStore.getState().setAdvancedMode(true)
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     fireEvent.click(row())
     openHelp()
     fireEvent.click(within(helpFlyout()).getByRole('menuitem', { name: 'menu.showConsole' }))
@@ -400,7 +398,7 @@ describe('AccountMenu row and menu', () => {
   })
 
   it('marks Report an issue as an outside link', () => {
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     fireEvent.click(row())
     openHelp()
     const link = within(helpFlyout()).getByRole('menuitem', { name: 'menu.reportIssue' })
@@ -408,24 +406,25 @@ describe('AccountMenu row and menu', () => {
     expect(link.querySelector('svg.lucide-external-link')).not.toBeNull()
   })
 
-  it('loads the What\'s New window when it is chosen from the menu', async () => {
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
-    expect(screen.queryByText('changelog-modal')).not.toBeInTheDocument()
+  it('hands What\'s New to the dialog host and leaves the account row as opener', () => {
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     fireEvent.click(row())
     openHelp()
     fireEvent.click(within(helpFlyout()).getByRole('menuitem', { name: 'menu.whatsNew' }))
-    expect(await screen.findByText('changelog-modal')).toBeInTheDocument()
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    expect(row()).toHaveFocus()
+    expect(useModalStore.getState().changelog).toBe(true)
   })
 
   it('opens when the Alt+Y shortcut opens the presence menu', () => {
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     act(() => useModalStore.getState().toggle('presenceMenu'))
     expect(screen.getByRole('menu')).toBeInTheDocument()
     expect(row()).toHaveAttribute('aria-expanded', 'true')
   })
 
   it('moves focus into the menu on the current presence, walks it with the arrow keys, and Escape returns focus to the row', async () => {
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     row().focus()
     fireEvent.click(row())
     await act(async () => { await new Promise((r) => requestAnimationFrame(() => r(null))) })
@@ -436,6 +435,9 @@ describe('AccountMenu row and menu', () => {
     fireEvent.keyDown(away, { key: 'ArrowUp' })
     expect(document.activeElement).toBe(online)
     fireEvent.keyDown(online, { key: 'ArrowUp' })
+    const about = screen.getByRole('menuitem', { name: 'menu.about' })
+    expect(about).toHaveFocus()
+    fireEvent.keyDown(about, { key: 'ArrowUp' })
     expect(document.activeElement).toBe(helpRow())
     fireEvent.keyDown(helpRow(), { key: 'End' })
     const logOut = screen.getByRole('menuitem', { name: 'menu.logOut' })
@@ -451,7 +453,7 @@ describe('AccountMenu row and menu', () => {
 
   it('sets presence from a menu item, keeping the status message, then closes', () => {
     statusMessage = 'Busy'
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     fireEvent.click(row())
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'presence.away' }))
     expect(setPresence).toHaveBeenCalledWith('away', 'Busy')
@@ -459,7 +461,7 @@ describe('AccountMenu row and menu', () => {
   })
 
   it('saves a trimmed status message', () => {
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     fireEvent.click(row())
     fireEvent.change(screen.getByLabelText('presence.statusMessage'), { target: { value: '  Lunch ' } })
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
@@ -468,7 +470,7 @@ describe('AccountMenu row and menu', () => {
 
   it('opens the profile from the menu', () => {
     const onOpenProfile = vi.fn()
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={onOpenProfile} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={onOpenProfile} onOpenAbout={vi.fn()} />)
     fireEvent.click(row())
     fireEvent.click(screen.getByRole('menuitem', { name: 'sidebar.viewProfile' }))
     expect(onOpenProfile).toHaveBeenCalledTimes(1)
@@ -477,7 +479,7 @@ describe('AccountMenu row and menu', () => {
 
   it('logs out only after confirming', () => {
     const onLogout = vi.fn()
-    render(<AccountMenu onLogout={onLogout} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={onLogout} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     fireEvent.click(row())
     fireEvent.click(screen.getByRole('menuitem', { name: 'menu.logOut' }))
     expect(onLogout).not.toHaveBeenCalled()
@@ -489,7 +491,7 @@ describe('AccountMenu row and menu', () => {
     mobile = true
     statusMessage = 'In a meeting'
     useAdvancedModeStore.getState().setAdvancedMode(true)
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     fireEvent.click(row())
     const sheet = () => within(screen.getByRole('dialog'))
     expectAccountMenuOrder(sheet().getByRole('menu'))
@@ -503,11 +505,11 @@ describe('AccountMenu row and menu', () => {
 
   it('reopens the phone sheet on its main page after closing from the help page', () => {
     mobile = true
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     fireEvent.click(row())
     fireEvent.click(helpRow())
-    fireEvent.click(screen.getByRole('menuitem', { name: 'menu.about' }))
-    expect(screen.getByText('about-modal')).toBeInTheDocument()
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     fireEvent.click(row())
     expect(within(screen.getByRole('dialog')).getByRole('menuitem', { name: 'menu.helpAndInfo' })).toBeInTheDocument()
   })
@@ -516,14 +518,14 @@ describe('AccountMenu row and menu', () => {
 describe('AccountMenu disclosure and phone sheet keys', () => {
   it('discloses the full name and status in the row tooltip', () => {
     statusMessage = 'A very long status message that the row truncates'
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     expect(row().parentElement).toHaveAttribute('data-tooltip', 'Mickaël · A very long status message that the row truncates')
   })
 
   it.each([true, false])('wraps Tab at both ends of the real phone sheet once (online: %s)', async (online) => {
     mobile = true
     store.state = { ...store.state, status: online ? 'online' : 'reconnecting' }
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     fireEvent.click(row())
     await act(async () => { await new Promise((r) => requestAnimationFrame(() => r(null))) })
     const sheet = screen.getByRole('dialog')
@@ -544,7 +546,7 @@ describe('AccountMenu disclosure follows the displayed status', () => {
 
   it('carries the retry countdown into tooltip and spoken name', () => {
     store.setState({ status: 'reconnecting', reconnectTargetTime: Date.now() + DEGRADED_STATUS_GRACE_MS + 5000, reconnectAttempt: 2 })
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     act(() => vi.advanceTimersByTime(DEGRADED_STATUS_GRACE_MS))
     expect(tip()?.getAttribute('data-tooltip')).toContain('status.reconnectingIn')
     expect(row().getAttribute('aria-label')).toContain('"attempt":2')
@@ -557,14 +559,14 @@ describe('AccountMenu disclosure follows the displayed status', () => {
   ])('says %s in tooltip and spoken name', (status, text) => {
     statusMessage = 'Custom'
     store.setState({ status })
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     expect(tip()).toHaveAttribute('data-tooltip', `Mickaël · ${text}`)
     expect(row()).toHaveAccessibleName(`Mickaël, ${text}`)
   })
 
   it('says the persistent sign-in alert in tooltip and spoken name', () => {
     alerts = [{ type: 'auth-error', title: 'Sign-in expired', message: 'm' }]
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     expect(tip()).toHaveAttribute('data-tooltip', 'Mickaël · Sign-in expired')
     expect(row()).toHaveAccessibleName('Mickaël, Sign-in expired')
   })
@@ -572,14 +574,14 @@ describe('AccountMenu disclosure follows the displayed status', () => {
 
 describe('AccountMenu console gating', () => {
   it('hides the console toggle when advanced mode is off and shows it when on', () => {
-    const { unmount } = render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    const { unmount } = render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     fireEvent.click(row())
     openHelp()
     expect(screen.queryByText('menu.showConsole')).not.toBeInTheDocument()
     unmount()
     act(() => useModalStore.getState().close('presenceMenu'))
     useAdvancedModeStore.getState().setAdvancedMode(true)
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     fireEvent.click(row())
     openHelp()
     expect(screen.getByText('menu.showConsole')).toBeInTheDocument()
@@ -588,7 +590,7 @@ describe('AccountMenu console gating', () => {
   it('closes the console when advanced mode is turned off while it is open', () => {
     consoleIsOpen = true
     useAdvancedModeStore.getState().setAdvancedMode(true)
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     expect(toggleConsoleSpy).not.toHaveBeenCalled()
     act(() => useAdvancedModeStore.getState().setAdvancedMode(false))
     expect(toggleConsoleSpy).toHaveBeenCalledTimes(1)
@@ -603,7 +605,7 @@ describe('AccountMenu Escape', () => {
     const windowKeydown = vi.fn()
     const Page = ({ help }: { help: boolean }) => (
       <>
-        <AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />
+        <AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />
         {help && <EscapeModal onClose={closeHelp} />}
       </>
     )
@@ -631,7 +633,7 @@ describe('AccountMenu connection states', () => {
 
   it('keeps the presence line during the grace window, then shows the reconnect line', () => {
     store.setState({ status: 'reconnecting' })
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     act(() => vi.advanceTimersByTime(DEGRADED_STATUS_GRACE_MS - 500))
     expect(row().textContent).toContain('presence.online')
     expect(row().querySelector('.animate-spin')).toBeNull()
@@ -642,7 +644,7 @@ describe('AccountMenu connection states', () => {
 
   it('never flashes when the connection recovers within the grace window', () => {
     store.setState({ status: 'reconnecting' })
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     act(() => vi.advanceTimersByTime(DEGRADED_STATUS_GRACE_MS - 500))
     act(() => store.setState({ status: 'online' }))
     act(() => vi.advanceTimersByTime(10_000))
@@ -651,7 +653,7 @@ describe('AccountMenu connection states', () => {
   })
 
   it('gives every flapping drop a full fresh grace window', () => {
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     act(() => store.setState({ status: 'reconnecting' }))
     act(() => vi.advanceTimersByTime(DEGRADED_STATUS_GRACE_MS - 200))
     act(() => store.setState({ status: 'online' }))
@@ -664,7 +666,7 @@ describe('AccountMenu connection states', () => {
 
   it('surfaces a stalled post-wake verification while status stays online', () => {
     store.setState({ isVerifying: true })
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     expect(row().querySelector('.animate-spin')).toBeNull()
     act(() => vi.advanceTimersByTime(DEGRADED_STATUS_GRACE_MS))
     expect(row().textContent).toContain('status.verifying')
@@ -675,13 +677,13 @@ describe('AccountMenu connection states', () => {
     ['disconnected', 'status.disconnected'],
   ])('shows terminal state %s at once', (status, text) => {
     store.setState({ status })
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     expect(row().textContent).toContain(text)
   })
 
   it('ticks the retry countdown each second and saturates at zero', () => {
     store.setState({ status: 'reconnecting', reconnectTargetTime: Date.now() + DEGRADED_STATUS_GRACE_MS + 5000, reconnectAttempt: 2 })
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     act(() => vi.advanceTimersByTime(DEGRADED_STATUS_GRACE_MS))
     expect(row().textContent).toContain('"seconds":5')
     expect(row().textContent).toContain('"attempt":2')
@@ -693,7 +695,7 @@ describe('AccountMenu connection states', () => {
 
   it('offers Cancel reconnection beside the row, and keeps log out reachable with presence disabled', () => {
     store.setState({ status: 'reconnecting' })
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
     expect(screen.queryByRole('button', { name: 'status.cancelReconnection' })).toBeNull()
     act(() => vi.advanceTimersByTime(DEGRADED_STATUS_GRACE_MS))
     fireEvent.click(screen.getByRole('button', { name: 'status.cancelReconnection' }))
@@ -707,7 +709,7 @@ describe('AccountMenu connection states', () => {
     let commits = 0
     render(
       <Profiler id="row" onRender={() => commits++}>
-        <AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />
+        <AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />
       </Profiler>,
     )
     const baseline = commits

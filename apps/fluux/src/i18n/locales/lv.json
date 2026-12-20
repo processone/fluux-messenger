@@ -939,6 +939,7 @@
             "accessibility": "Teksta izmērs, lasīšanas platums, kustība un caurspīdīgums.",
             "language": "Saskarnes valoda un reģionālie formāti.",
             "notifications": "Izvēlieties, kā un kad Fluux jūs brīdina.",
+            "about": "Versija, būvējuma informācija un palīdzības saites.",
             "encryption": "Jūsu sarunu pilnīgas šifrēšanas atslēgas.",
             "privacy": "Ziņojumu arhivēšana serverī un automātiska multivides lejupielāde.",
             "blocked": "Cilvēki, kuri nevar jums rakstīt vai redzēt jūsu statusu.",
@@ -1458,7 +1459,7 @@
         },
         "advanced": {
             "toolLocations": "Kur atrast šos rīkus",
-            "consoleLocation": "Pēc šī režīma ieslēgšanas atveriet konsoli no komandu paletes.",
+            "consoleSettingsLocation": "Ieslēdziet papildu režīmu un šeit izvēlieties rādīt konsoli vai izmantojiet komandu paleti.",
             "serverLocation": "Pielāgotā servera lauks parādās pieteikšanās ekrānā.",
             "minimumLocation": "Minimālais savienojuma līmenis ir redzams pieteikšanās ekrānā, bet pēc pieteikšanās — sadaļā Savienojums sadaļā Profils › Konts.",
             "title": "Papildu",

@@ -49,11 +49,11 @@ describe('getGroupedVisibleCategories', () => {
     expect(privacy.items.map((c) => c.id)).toEqual(['encryption', 'privacy', 'blocked'])
   })
 
-  it('orders the general group appearance, accessibility, language, notifications', () => {
+  it('puts About last in General (FLM-1973)', () => {
     const general = getGroupedVisibleCategories().find((g) => g.group === 'general')!
     expect(general.labelKey).toBe('settings.groups.general')
     expect(general.items.map((c) => c.id)).toEqual([
-      'appearance', 'accessibility', 'language', 'notifications',
+      'appearance', 'accessibility', 'language', 'notifications', 'about',
     ])
   })
 

@@ -936,6 +936,7 @@
             "accessibility": "文字大小、阅读宽度、动效和透明度。",
             "language": "界面语言和区域格式。",
             "notifications": "选择 Fluux 何时以及如何提醒您。",
+            "about": "版本、构建信息和帮助链接。",
             "encryption": "用于您的对话的端到端加密密钥。",
             "privacy": "服务器消息存档和媒体自动下载。",
             "blocked": "无法给您发消息或查看您状态的人。",
@@ -1455,7 +1456,7 @@
         },
         "advanced": {
             "toolLocations": "在哪里找到这些工具",
-            "consoleLocation": "启用此模式后，可从命令面板打开控制台。",
+            "consoleSettingsLocation": "启用高级模式后，在此选择“显示控制台”，或使用命令面板。",
             "serverLocation": "自定义服务器字段会显示在登录界面。",
             "minimumLocation": "最低连接级别显示在登录界面上；登录后显示在“个人资料 › 账号”的“连接”下。",
             "title": "高级",

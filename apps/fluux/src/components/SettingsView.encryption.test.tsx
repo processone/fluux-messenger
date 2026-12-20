@@ -4,6 +4,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
 import { SettingsView } from './SettingsView'
 
 let mockSubPage: string | null = null
@@ -28,20 +29,20 @@ beforeEach(() => {
 
 describe('SettingsView Encryption sub-pages', () => {
   it('shows the overview without a back control when no sub-page is named', () => {
-    render(<SettingsView />)
+    render(<SettingsView />, { wrapper: MemoryRouter })
     expect(screen.getByText('encryption:null')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'common.back' })).toBeNull()
   })
 
   it('shows the overview for an unknown sub-page', () => {
     mockSubPage = 'nope'
-    render(<SettingsView />)
+    render(<SettingsView />, { wrapper: MemoryRouter })
     expect(screen.getByText('encryption:null')).toBeTruthy()
   })
 
   it('titles a method screen and goes back to the overview', () => {
     mockSubPage = 'omemo'
-    render(<SettingsView />)
+    render(<SettingsView />, { wrapper: MemoryRouter })
     expect(screen.getByText('encryption:omemo')).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'settings.encryption.omemoName' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'common.back' }))

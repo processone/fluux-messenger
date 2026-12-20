@@ -42,12 +42,12 @@ describe('AdvancedSettings', () => {
     const help = screen.getByRole('button', { name: 'settings.advanced.toolLocations' })
     expect(help).toHaveAttribute('aria-expanded', 'false')
     fireEvent.click(help)
-    expect(screen.getByText('settings.advanced.consoleLocation')).toBeVisible()
+    expect(screen.getByText('settings.advanced.consoleSettingsLocation')).toBeVisible()
     expect(screen.getByText('settings.advanced.serverLocation')).toBeVisible()
     expect(screen.getByText('settings.advanced.minimumLocation')).toBeVisible()
     expect(screen.getByRole('switch', { name: 'login.advancedMode' })).toBeVisible()
     fireEvent.click(help)
-    expect(screen.getByText('settings.advanced.consoleLocation')).not.toBeVisible()
+    expect(screen.getByText('settings.advanced.consoleSettingsLocation')).not.toBeVisible()
   })
 
   // FLM-1128: only a build that lists a level shows the selector, so only it has a location to point to;

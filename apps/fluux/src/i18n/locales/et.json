@@ -938,6 +938,7 @@
             "accessibility": "Teksti suurus, lugemislaius, liikumine ja läbipaistvus.",
             "language": "Liidese keel ja piirkondlikud vormingud.",
             "notifications": "Vali, kuidas ja millal Fluux sind teavitab.",
+            "about": "Versioon, järgu teave ja abilingid.",
             "encryption": "Sinu vestluste otspunktkrüpteerimise võtmed.",
             "privacy": "Sõnumite arhiveerimine serveris ja meedia automaatne allalaadimine.",
             "blocked": "Inimesed, kes ei saa sulle kirjutada ega sinu olekut näha.",
@@ -1457,7 +1458,7 @@
         },
         "advanced": {
             "toolLocations": "Kust need tööriistad leida?",
-            "consoleLocation": "Pärast selle režiimi lubamist ava konsool käsupaletist.",
+            "consoleSettingsLocation": "Luba täpsem režiim ja vali siin konsooli kuvamine või kasuta käsupaletti.",
             "serverLocation": "Kohandatud serveri väli ilmub sisselogimiskuvale.",
             "minimumLocation": "Minimaalne ühenduse tase kuvatakse sisselogimisekraanil ning pärast sisselogimist jaotises Ühendus alajaotuses Profiil › Konto.",
             "title": "Täpsem",
