@@ -177,9 +177,11 @@ export function describeEncryptionPluginContract(name: string, setup: () => Cont
       const fixture = setup()
       const { net, start } = session(fixture)
       const bob = await start(bobJid)
-      const isolatedNetwork = newMockNetwork()
-      // Seed only Bob's publications, before Alice can publish synced trust.
-      isolatedNetwork.nodes = structuredClone(net.nodes)
+      // Neither restart can recover Alice's decision from synced trust.
+      const peerPublications = structuredClone(net.nodes)
+      const isolatedSession = () => session(fixture, {
+        ...newMockNetwork(), nodes: structuredClone(peerPublications),
+      })
       const alice = await start(aliceJid)
       const { plugin, host, id } = alice
       if (fixture.selfSealing) {
@@ -232,12 +234,12 @@ export function describeEncryptionPluginContract(name: string, setup: () => Cont
 
       await host.shutdown()
       hosts.delete(host)
-      const restored = await start(aliceJid, alice.storage)
+      const restored = await isolatedSession().start(aliceJid, alice.storage)
       expect(restored.identity.fingerprint).toBe(alice.identity.fingerprint)
       if (row) {
         const saved = await peerIdentity(restored.host, id)
         expect(saved).toMatchObject({ id: row.id, fingerprint: row.fingerprint, trust: 'verified' })
-        const fresh = await session(fixture, isolatedNetwork).start(aliceJid)
+        const fresh = await isolatedSession().start(aliceJid)
         const isolated = await peerIdentity(fresh.host, id)
         expect(isolated).toMatchObject({ id: row.id, fingerprint: row.fingerprint, trust: row.trust })
         observe('storage-isolation', {
