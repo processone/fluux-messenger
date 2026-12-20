@@ -17,7 +17,7 @@ async function deliverReplyToUnavailableOccupant(page: Page, nick: string) {
       roomJid,
       message: {
         id, type: 'groupchat', roomJid, nick: 'Bob', from: `${roomJid}/Bob`,
-        stanzaId: undefined, originId: undefined, isOutgoing: false, timestamp: new Date(), body,
+        stanzaId: undefined, originId: undefined, occupantId: undefined, isOutgoing: false, timestamp: new Date(), body,
         replyTo: { id: 'alice-plan', to: `${roomJid}/${nick}`, fallbackBody },
       },
       isLiveArrival: true,
