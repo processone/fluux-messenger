@@ -40,7 +40,7 @@ export interface EncryptionProblem {
  *                     `waiting` and `pending` count them as for `encrypted`;
  *                     `listError` marks keys that could not be read, with a way
  *                     to ask again. `groups` lists the keys known meanwhile.
- * - `listUnavailable` — sending waits for a new read; show saved decisions with a retry.
+ * - `listUnavailable` — sending waits for a new read; `reason` distinguishes changing registrations from unreadable keys.
  * - `rejected`      — keys exist but none can receive messages; `reasons`
  *                     carries one entry per problem so the UI can explain.
  *                     `distrusted` marks a contact whose usable keys the user
@@ -84,7 +84,7 @@ export type ConversationEncryptionState =
       pending?: number
       listError?: { retry: () => void }
     }
-  | { kind: 'listUnavailable'; groups?: PeerIdentityGroup[]; retry: () => void }
+  | { kind: 'listUnavailable'; reason?: 'strategy-unavailable'; groups?: PeerIdentityGroup[]; retry: () => void }
   | { kind: 'rejected'; reasons: EncryptionProblem[]; groups?: PeerIdentityGroup[]; distrusted?: true }
   | { kind: 'keyLocked'; fingerprint?: string; groups?: PeerIdentityGroup[]; listError?: { retry: () => void } }
 
@@ -263,7 +263,7 @@ export function useConversationEncryptionState(
       (error: unknown) => {
         if (cancelled) return
         const state: ConversationEncryptionState = isE2EEPluginError(error) && error.code === 'strategy-unavailable'
-          ? { kind: 'listUnavailable', retry }
+          ? { kind: 'listUnavailable', reason: error.code, retry }
           : { kind: 'unsupported', listError: { retry } }
         setAnswer({ peer: peerJid, state })
       },

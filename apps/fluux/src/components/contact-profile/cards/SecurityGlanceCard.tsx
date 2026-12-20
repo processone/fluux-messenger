@@ -3,6 +3,7 @@ import {
   ChevronRight, Loader2, Lock, LockOpen, ShieldAlert, ShieldCheck, ShieldX,
 } from 'lucide-react'
 import { waitsOnlyForTrustData, type ConversationEncryptionState } from '@/hooks/useConversationEncryptionState'
+import { encryptionUnavailableCopy } from '@/e2ee/encryptionSendError'
 
 interface SecurityGlanceCardProps {
   state: ConversationEncryptionState
@@ -37,7 +38,7 @@ export function getGlance(
         ? { icon: ShieldAlert, label: t('contacts.encryption.trustPendingTitle'), tone: 'warning' }
         : { icon: ShieldAlert, label: t('contacts.encryption.needsDecisionTitle'), tone: 'warning' }
     case 'listUnavailable':
-      return { icon: ShieldAlert, label: t('contacts.encryption.listErrorTitle'), tone: 'warning' }
+      return { icon: ShieldAlert, label: t(encryptionUnavailableCopy(state.reason).title), tone: 'warning' }
     case 'rejected':
       return { icon: ShieldX, label: t(state.distrusted ? 'contacts.encryption.distrustedTitle' : 'contacts.encryption.rejectedTitle'), tone: 'danger' }
     case 'blocked':

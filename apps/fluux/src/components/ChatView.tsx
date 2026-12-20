@@ -43,7 +43,7 @@ import { auroraSenderColor } from '@/utils/senderColor'
 import type { MessageListHandle } from './conversation/messageListBoundary'
 import { donateIOSConversation } from '@/platform/ios/shareSuggestions'
 import { trackSend } from '@/utils/pendingSends'
-import { encryptionSendErrorKey, encryptionSendErrorMessage } from '@/e2ee/encryptionSendError'
+import { encryptionSendErrorKey, encryptionSendErrorMessage, encryptionUnavailableCopy } from '@/e2ee/encryptionSendError'
 
 interface ChatViewProps {
   onRegisterDraftResume?: RegisterDraftResume
@@ -1089,8 +1089,9 @@ export const MessageInput = memo(function MessageInput({
       const omemoGroup = 'groups' in encryptionState && encryptionState.groups?.some(
         (group) => group.inUse && group.protocolId === OMEMO_ID,
       )
+      const unavailable = encryptionUnavailableCopy(encryptionState.kind === 'listUnavailable' ? encryptionState.reason : undefined)
       const toast = sendBlock !== 'list-unavailable' && omemoGroup ? 'chat.encryption.omemoNoTrustedDevices' : {
-        'list-unavailable': 'contacts.encryption.listErrorDescription',
+        'list-unavailable': unavailable.description ?? unavailable.title,
         'distrusted': 'chat.encryption.sendBlockedKeysDistrusted',
         'trust-pending': 'chat.encryption.sendBlockedTrustPending',
         'awaiting-decision': 'chat.encryption.sendBlockedKeyChanged',

@@ -120,6 +120,7 @@ describe('useConversationEncryptionState', () => {
     const { result } = renderHook(() => useConversationEncryptionState(PEER, 'chat'))
     await waitFor(() => expect(result.current.kind).toBe('listUnavailable'))
     const unavailable = result.current
+    expect(unavailable).toMatchObject({ kind: 'listUnavailable', reason: 'strategy-unavailable' })
     expect(encryptionSendBlock(unavailable)).toBe('list-unavailable')
     if (unavailable.kind !== 'listUnavailable') throw new Error('Expected the retry state')
     act(unavailable.retry)
