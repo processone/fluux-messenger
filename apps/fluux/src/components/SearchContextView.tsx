@@ -24,6 +24,7 @@ import {
   createMessageLookup,
   getBareJid,
   getLocalPart,
+  getResource,
   getMyReactions,
   roomScope,
   sameLogicalMessage,
@@ -499,7 +500,8 @@ export const SearchContextMessageList = memo(function SearchContextMessageList({
           if (originalMsg?.isOutgoing) return ownNickname || getLocalPart(originalMsg.from)
           if (isRoom && originalMsg?.type === 'groupchat') return (originalMsg as RoomMessage).nick
           if (originalMsg) return contactsByJid.get(getBareJid(originalMsg.from))?.name || getLocalPart(originalMsg.from)
-          return fallbackId ? getLocalPart(fallbackId) : t('contacts.unknown')
+          if (!fallbackId) return t('contacts.unknown')
+          return (isRoom ? getResource(fallbackId) : undefined) || getLocalPart(fallbackId)
         },
         (originalMsg, fallbackId, dark) => {
           if (originalMsg?.isOutgoing) return 'var(--fluux-text-self)'

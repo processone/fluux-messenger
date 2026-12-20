@@ -724,12 +724,12 @@ export const MessageBubble = memo(function MessageBubble({
         className="rtl-mirror size-3.5 flex-shrink-0 mt-0.5"
         style={{ color: replyContext.senderColor }}
       />
-      <div className="text-sm text-fluux-muted min-w-0 max-w-full flex-1">
+      <div className="text-sm text-fluux-muted min-w-0 max-w-full flex-1 [overflow-wrap:anywhere]">
         <span
           className="font-medium"
           style={{ color: replyContext.senderColor }}
         ><NickText nick={replyContext.senderName} /></span>
-        <div className="reply-quote-preview min-w-0 max-w-full [overflow-wrap:anywhere] opacity-75 max-h-16 overflow-hidden">{renderQuotePreview(replyContext.body)}</div>
+        <div className="reply-quote-preview min-w-0 max-w-full opacity-75 max-h-16 overflow-hidden">{renderQuotePreview(replyContext.body)}</div>
       </div>
     </button>
   )
