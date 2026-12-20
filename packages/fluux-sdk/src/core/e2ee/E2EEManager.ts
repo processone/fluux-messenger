@@ -127,11 +127,12 @@ interface PluginRegistration {
 export class E2EEManager {
   private readonly plugins = new Map<string, E2EEPlugin>()
   private readonly registrations = new Map<string, PluginRegistration>()
+  private activeRegistrationsRevision = 0
   private shutdownPromise?: Promise<void>
   private readonly pins = new Map<string, PinnedStrategy>()
   private plaintextGuard?: (peer: BareJID) => Promise<void>
   private strategyPinPolicy: StrategyPolicy | null = null
-  private readonly capabilityCacheOptions?: CapabilityCacheOptions
+  private readonly capabilityCacheOptions: CapabilityCacheOptions
   // Advanced on every new session: a probe started before it must not
   // refill the capability cache the new session just emptied.
   private capabilitySession = 0
@@ -170,7 +171,10 @@ export class E2EEManager {
     this.xmpp = options.xmpp
     this.account = options.account
     this.logger = options.logger ?? silentLogger
-    this.capabilityCacheOptions = options.capabilityCache && { ...options.capabilityCache }
+    this.capabilityCacheOptions = {
+      now: options.capabilityCache?.now,
+      maxTtlSeconds: options.capabilityCache?.maxTtlSeconds,
+    }
     this.expectedPlugins = options.expectedPlugins ? new Set(options.expectedPlugins) : null
     if (options.storageByPlugin) {
       for (const [id, backend] of options.storageByPlugin) this.storageByPlugin.set(id, backend)
@@ -278,6 +282,7 @@ export class E2EEManager {
       throw new E2EEPluginError('transient', 'registration-cancelled', `E2EE plugin registration cancelled: ${id}`)
     }
     this.plugins.set(id, plugin)
+    this.activeRegistrationsRevision++
     this.logger.info(`E2EE plugin registered: ${id}`)
     this.drainPendingPeerKeyChanges(id, plugin)
     this.notifyPluginChange(id, 'registered')
@@ -319,6 +324,7 @@ export class E2EEManager {
   private teardownRegistration(id: string, entry: PluginRegistration): Promise<void> {
     if (entry.teardown) return entry.teardown
     const wasActive = this.plugins.delete(id)
+    if (wasActive) this.activeRegistrationsRevision++
     entry.capabilities.clear()
     entry.teardown = entry.initialized.catch(() => {
       // A failed init can still have acquired resources owned by shutdown.
@@ -610,9 +616,12 @@ export class E2EEManager {
     const pin = this.getPinnedStrategy(target)
     const policy = this.strategyPinPolicy
     const session = this.capabilitySession
+    const revision = this.activeRegistrationsRevision
+    const pinned = pin && this.plugins.has(pin) ? this.registrations.get(pin) : undefined
     const pending = { peer: target.peer, invalidated: false }
-    if (!pin || !this.plugins.has(pin)) this.pendingAttachmentChecks.add(pending)
+    if (!pinned) this.pendingAttachmentChecks.add(pending)
     const current = () => !this.shutdownPromise && !pending.invalidated && session === this.capabilitySession &&
+      (pinned ? this.isActiveRegistration(pinned) : revision === this.activeRegistrationsRevision) &&
       !this.isForcedPlaintext(target) && pin === this.getPinnedStrategy(target) && policy === this.strategyPinPolicy
     try {
       const discovery: AttachmentDiscovery = { incomplete: false, snapshots: new Map(), verification: new Map() }
@@ -643,14 +652,26 @@ export class E2EEManager {
   }
 
   private async resolveStrategy(target: ConversationTarget, discovery?: AttachmentDiscovery): Promise<{ plugin: E2EEPlugin; options?: OutboundEncryptionOptions } | null> {
-    if (this.isForcedPlaintext(target)) return null
-    const pin = this.getPinnedStrategy(target)
-    if (pin) {
-      const pinned = this.plugins.get(pin)
-      if (pinned) return { plugin: pinned }
-      this.logger.warn(`Pinned strategy unavailable, falling back: ${pin}`)
+    while (!this.isForcedPlaintext(target)) {
+      const pin = this.getPinnedStrategy(target)
+      if (pin) {
+        const pinned = this.plugins.get(pin)
+        if (pinned) return { plugin: pinned }
+        this.logger.warn(`Pinned strategy unavailable, falling back: ${pin}`)
+      }
+      const revision = this.activeRegistrationsRevision
+      try {
+        const selected = await this.resolveAutomaticStrategy(target, discovery)
+        // Advisory discovery reports an obsolete snapshot as unresolved instead of retrying it.
+        if (discovery || revision === this.activeRegistrationsRevision) return selected
+      } catch (error) {
+        if (discovery || revision === this.activeRegistrationsRevision) throw error
+      }
     }
+    return null
+  }
 
+  private async resolveAutomaticStrategy(target: ConversationTarget, discovery?: AttachmentDiscovery): Promise<{ plugin: E2EEPlugin; options?: OutboundEncryptionOptions } | null> {
     const mutual = (await this.mutuallySupported(target, discovery)).filter((entry) => this.isActiveRegistration(entry))
     if (mutual.length === 0) {
       this.logger.warn(`no mutual E2EE support for ${targetLabel(target)}`)
@@ -685,9 +706,10 @@ export class E2EEManager {
   private async mutuallySupported(target: ConversationTarget, discovery?: AttachmentDiscovery): Promise<PluginRegistration[]> {
     const peers = targetPeers(target)
     const out: PluginRegistration[] = []
-    for (const [id, plugin] of this.plugins) {
-      const entry = this.registrations.get(id)
-      if (!entry) continue
+    const active = Array.from(this.plugins.keys(), (id) => this.registrations.get(id))
+    for (const entry of active) {
+      if (!entry || !this.isActiveRegistration(entry)) continue
+      const { plugin } = entry
       if (target.kind === 'muc' && !plugin.descriptor.features.groupChat) continue
       if (discovery && target.kind === 'direct' && plugin.probeAttachmentPeer) {
         try {
