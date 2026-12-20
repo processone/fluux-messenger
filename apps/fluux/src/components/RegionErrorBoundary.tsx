@@ -22,6 +22,7 @@ interface RegionErrorBoundaryProps {
   variant?: RegionErrorVariant
   /** Leaves the region; offered on narrow layouts, where it fills the screen. Unused by `message`. */
   onBack?: () => void
+  fallback?: ReactNode
   children: ReactNode
 }
 
@@ -65,6 +66,7 @@ export class RegionErrorBoundary extends Component<RegionErrorBoundaryProps, Reg
     const { error } = this.state
     if (!error) return this.props.children
     if (isRenderLoopError(error)) throw error
+    if (this.props.fallback !== undefined) return this.props.fallback
     return (
       <RegionErrorFallback
         variant={this.props.variant ?? 'pane'}

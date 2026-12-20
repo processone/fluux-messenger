@@ -14,6 +14,16 @@ export interface ChangelogEntry {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: '0.20.0',
+    date: 'Unreleased',
+    sections: [{
+      type: 'changed',
+      items: [
+        'Find the app version and help links in Settings → About, or open About directly from the account menu. With Advanced mode on, use Settings → Advanced to show or hide the console on desktop and wide layouts',
+      ],
+    }],
+  },
+  {
     version: '0.19.1',
     date: '2026-12-17',
     sections: [{

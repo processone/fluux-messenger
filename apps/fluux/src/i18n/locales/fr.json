@@ -939,6 +939,7 @@
             "accessibility": "Taille du texte, largeur de lecture, animations et transparence.",
             "language": "Langue de l'interface et formats régionaux.",
             "notifications": "Choisissez comment et quand Fluux vous avertit.",
+            "about": "Version, informations de compilation et liens d’aide.",
             "encryption": "Clés de chiffrement de bout en bout pour vos conversations.",
             "privacy": "Archivage des messages sur le serveur et téléchargement automatique des médias.",
             "blocked": "Les personnes qui ne peuvent ni vous écrire ni voir votre statut.",
@@ -974,7 +975,7 @@
         },
         "advanced": {
             "toolLocations": "Où trouver ces outils ?",
-            "consoleLocation": "Une fois ce mode activé, ouvrez la console depuis la palette de commandes.",
+            "consoleSettingsLocation": "Activez le mode avancé, puis choisissez Afficher la console ici ou utilisez la palette de commandes.",
             "serverLocation": "Le champ du serveur personnalisé apparaît sur l’écran de connexion.",
             "minimumLocation": "Le niveau de connexion minimal apparaît sur l’écran de connexion puis, une fois connecté, sous Connexion dans Profil › Compte.",
             "title": "Avancé",

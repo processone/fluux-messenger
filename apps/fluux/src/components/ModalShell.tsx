@@ -6,6 +6,7 @@ import { ModalOverlay } from './ModalOverlay'
 interface ModalShellProps {
   title: React.ReactNode
   dialogLabel?: string
+  closeInTabOrder?: boolean
   align?: 'center' | 'top'
   onClose: () => void
   /** Cancel in-flight work before the dismiss animation starts. */
@@ -34,6 +35,7 @@ interface ModalShellProps {
 export function ModalShell({
   title,
   dialogLabel,
+  closeInTabOrder = false,
   align,
   onClose,
   onDismissRequest,
@@ -59,11 +61,11 @@ export function ModalShell({
                 onClick={close}
                 disabled={!dismissable}
                 aria-label={t('common.close')}
-                // Escape closes the modal, so the X is a pointer-only affordance:
+                // Unless the caller opts in, Escape is the keyboard dismissal and the X is
                 // kept out of the tab order (and thus the focus trap's initial
                 // target) so opening a modal never lands focus here — which would
                 // otherwise draw the focus ring and pop this tooltip unprompted.
-                tabIndex={-1}
+                tabIndex={closeInTabOrder ? undefined : -1}
                 className="p-1 text-fluux-muted hover:text-fluux-text rounded hover:bg-fluux-hover tap-target"
               >
                 <X className="size-4" />

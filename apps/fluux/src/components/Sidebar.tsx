@@ -230,6 +230,10 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
   // The open slide-over list holds focus: Tab cycles through the rail and the list, and Escape
   // closes it. Capture phase, so the layout's own Escape handling never also acts.
   const onSlideChange = slideOver?.onChange
+  const openSettingsCategory = (category: SettingsCategory) => {
+    if (category === 'about' && slideShown) onSlideChange?.(false)
+    navigateToSettings(category)
+  }
   useEffect(() => {
     if (!slideModal) return
     const aside = sidebarRef.current
@@ -464,7 +468,7 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
               ) : sidebarView === 'settings' ? (
                 <SettingsSidebar
                   activeCategory={(settingsCategory as SettingsCategory) || DEFAULT_SETTINGS_CATEGORY}
-                  onCategoryChange={(category) => navigateToSettings(category)}
+                  onCategoryChange={openSettingsCategory}
                 />
               ) : null}
               </RegionErrorBoundary>
@@ -478,6 +482,7 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
           <AccountMenu
             zoneRef={accountRef}
             onOpenProfile={() => navigateToSettings('profile')}
+            onOpenAbout={() => openSettingsCategory('about')}
             onLogout={(shouldCleanLocalData) =>
               performLogout({ disconnect, push: client.push, jid, shouldCleanLocalData }).catch(error => {
                 if (error instanceof AndroidPushInvalidationError) {

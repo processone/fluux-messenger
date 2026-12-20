@@ -936,6 +936,7 @@
             "accessibility": "Tekstin koko, lukuleveys, liike ja läpinäkyvyys.",
             "language": "Käyttöliittymän kieli ja alueelliset muodot.",
             "notifications": "Valitse, miten ja milloin Fluux ilmoittaa sinulle.",
+            "about": "Versio, koontitiedot ja ohjelinkit.",
             "encryption": "Keskustelujesi päästä päähän -salauksen avaimet.",
             "privacy": "Viestien arkistointi palvelimelle ja median automaattinen lataus.",
             "blocked": "Henkilöt, jotka eivät voi lähettää sinulle viestejä tai nähdä tilaasi.",
@@ -1455,7 +1456,7 @@
         },
         "advanced": {
             "toolLocations": "Mistä nämä työkalut löytyvät?",
-            "consoleLocation": "Kun tämä tila on käytössä, avaa konsoli komentopaletista.",
+            "consoleSettingsLocation": "Ota edistynyt tila käyttöön ja valitse tässä Näytä konsoli tai käytä komentopalettia.",
             "serverLocation": "Mukautetun palvelimen kenttä näkyy kirjautumisnäkymässä.",
             "minimumLocation": "Pienin yhteystaso näkyy kirjautumisnäytössä ja kirjautumisen jälkeen kohdassa Yhteys kohdassa Profiili › Tili.",
             "title": "Lisäasetukset",

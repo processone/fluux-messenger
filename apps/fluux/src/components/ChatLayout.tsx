@@ -10,6 +10,7 @@ import { ChatView } from './ChatView'
 import { ChatHeader } from './ChatHeader'
 import { RoomView } from './RoomView'
 import { ConfirmDialog } from './ConfirmDialog'
+import { ChangelogModal } from './ChangelogModal'
 import { canResumeDraftRequest, type DraftResumeTarget, type RegisterDraftResume } from '@/hooks/useDraftResumeTarget'
 import { MemberList } from './MemberList'
 
@@ -225,11 +226,13 @@ function ModalHost({
   onAddContact: () => void
   onStartConversation: (jid: string) => void
 }) {
+  const showChangelog = useModalStore((s) => s.changelog)
   const showShortcutHelp = useModalStore((s) => s.shortcutHelp)
   const showCommandPalette = useModalStore((s) => s.commandPalette)
   const modalClose = useModalStore((s) => s.close)
   return (
     <>
+      {showChangelog && <ChangelogModal onClose={() => modalClose('changelog')} />}
       {showShortcutHelp && (
         <ShortcutHelp shortcuts={shortcuts} onClose={() => modalClose('shortcutHelp')} />
       )}
@@ -443,8 +446,8 @@ function ChatLayoutContent() {
     account: accountRef,
   }
 
-  // Enable Tab cycling between focus zones
-  useFocusZones(focusZoneRefs)
+  // Settings has its own controls in the normal tab order, not chat focus zones.
+  useFocusZones(focusZoneRefs, sidebarView !== 'settings')
 
   // Ref for find-on-page handle in the active ChatView/RoomView
   const findOnPageRef = useRef<import('@/hooks/useFindOnPage').FindOnPageHandle | null>(null)
@@ -1438,7 +1441,7 @@ function ChatLayoutContent() {
         <XmppConsole />
       </Suspense>
 
-      {/* Command palette + shortcut-help overlay. ModalHost owns their open-state
+      {/* ModalHost owns open-state
           subscription, so a toggle re-renders only the host, not the sidebar column. */}
       <ModalHost
         shortcuts={shortcuts}

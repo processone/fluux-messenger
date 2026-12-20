@@ -942,6 +942,7 @@
             "accessibility": "Velikost besedila, širina branja, gibanje in prosojnost.",
             "language": "Jezik vmesnika in regionalne oblike.",
             "notifications": "Izberite, kako in kdaj vas Fluux obvesti.",
+            "about": "Različica, podatki o gradnji in povezave do pomoči.",
             "encryption": "Ključi za šifriranje od konca do konca za vaše pogovore.",
             "privacy": "Arhiviranje sporočil na strežniku in samodejni prenos predstavnosti.",
             "blocked": "Osebe, ki vam ne morejo pisati ali videti vašega stanja.",
@@ -1461,7 +1462,7 @@
         },
         "advanced": {
             "toolLocations": "Kje najdete ta orodja",
-            "consoleLocation": "Ko omogočite ta način, odprite konzolo v paleti ukazov.",
+            "consoleSettingsLocation": "Vklopite napredni način in tukaj izberite prikaz konzole ali uporabite paleto ukazov.",
             "serverLocation": "Polje za strežnik po meri se prikaže na prijavnem zaslonu.",
             "minimumLocation": "Najnižja raven povezave je prikazana na zaslonu za prijavo, po prijavi pa v razdelku Povezava v Profil › Račun.",
             "title": "Napredno",

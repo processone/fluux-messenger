@@ -936,6 +936,7 @@
             "accessibility": "Tekstgrootte, leesbreedte, beweging en transparantie.",
             "language": "Taal van de interface en regionale notaties.",
             "notifications": "Kies hoe en wanneer Fluux je waarschuwt.",
+            "about": "Versie, buildinformatie en helplinks.",
             "encryption": "End-to-end-versleutelingssleutels voor je gesprekken.",
             "privacy": "Berichtarchivering op de server en automatisch downloaden van media.",
             "blocked": "Mensen die je geen berichten kunnen sturen en je status niet zien.",
@@ -1455,7 +1456,7 @@
         },
         "advanced": {
             "toolLocations": "Waar vind je deze hulpmiddelen?",
-            "consoleLocation": "Open na het inschakelen van deze modus de console via het opdrachtenpalet.",
+            "consoleSettingsLocation": "Schakel de geavanceerde modus in en kies hier Console tonen of gebruik het opdrachtenpalet.",
             "serverLocation": "Het veld voor een eigen server verschijnt op het aanmeldscherm.",
             "minimumLocation": "Het minimale verbindingsniveau staat op het aanmeldscherm en, na het aanmelden, onder Verbinding in Profiel › Account.",
             "title": "Geavanceerd",
