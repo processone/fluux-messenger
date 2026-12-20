@@ -9,7 +9,7 @@ import { flushSync } from 'react-dom'
 import { shallow } from 'zustand/shallow'
 import { useTranslation } from 'react-i18next'
 import { detectRenderLoop } from '@/utils/renderLoopDetector'
-import { findMentionRanges, getRoomModerationId, archiveReference, senderReference, useRoomActive, usePolls, useRoomModeration, useRoomManagement, useRoomEntity, useContactIdentities, getBareJid, generateConsistentColorHexSync, createMessageLookup, useReferencedMessage, useRoomMessageSnapshots, resolveRoomMessageSnapshot, isMessageFromIgnoredUser, isReplyToIgnoredUser, filterIgnoredReactions, canKick, canBan, getAvailableAffiliations, getAvailableRoles, getMyReactions, WhisperCounterpartGoneError, getStorageScopeJid, editableForward, type RoomMessage, type QuotedMessage, type Room, type RoomOccupant, type MentionReference, type ChatStateNotification, type ContactIdentity, type FileAttachment, type RoomAffiliation, type RoomRole, type PollData } from '@fluux/sdk'
+import { findMentionRanges, getRoomModerationId, archiveReference, senderReference, useRoomActive, usePolls, useRoomModeration, useRoomManagement, useRoomEntity, useContactIdentities, getBareJid, getResource, generateConsistentColorHexSync, createMessageLookup, useReferencedMessage, useRoomMessageSnapshots, resolveRoomMessageSnapshot, isMessageFromIgnoredUser, isReplyToIgnoredUser, filterIgnoredReactions, canKick, canBan, getAvailableAffiliations, getAvailableRoles, getMyReactions, WhisperCounterpartGoneError, getStorageScopeJid, editableForward, type RoomMessage, type QuotedMessage, type Room, type RoomOccupant, type MentionReference, type ChatStateNotification, type ContactIdentity, type FileAttachment, type RoomAffiliation, type RoomRole, type PollData } from '@fluux/sdk'
 import { useConnectionStore, useIgnoreStore, useRoomStore } from '@fluux/sdk/react'
 import { ignoreStore, roomSelectors, roomStore, type IgnoredUser } from '@fluux/sdk/stores'
 import { useMentionAutocomplete, useMessageHoverState, useConversationDraft, useTimeFormat, useContextMenu, useWhisperCounterpartPresent, useRoomOccupantCountBelow, occupantsCoverRoom } from '@/hooks'
@@ -81,6 +81,11 @@ function getHatColors(hat: { uri: string; hue?: number }) {
     backgroundColor: bgColor,
     color: textColor,
   }
+}
+
+function getRoomReplyNick(to: string | undefined): string | undefined {
+  // Preserve the address as a fallback for replies that do not name an occupant.
+  return to ? getResource(to) ?? to : undefined
 }
 
 const noPeerMarkerSubscription = () => () => {}
@@ -1047,8 +1052,7 @@ const RoomTimeline = memo(function RoomTimeline({
       // Reply-target nick from the XEP-0461 `to` JID (room@server/nick). The reply BODY
       // is resolved reactively in the row via useReferencedMessage; only the preview
       // avatar is resolved here so it can be passed down as a memo-safe primitive.
-      // replyNick may be undefined (no `to`); resolveReplyAvatar handles that safely.
-      const replyNick = msg.replyTo.to ? msg.replyTo.to.split('/').pop() : undefined
+      const replyNick = getRoomReplyNick(msg.replyTo.to)
       const replyOccupantId = messagesById.get(msg.replyTo.id)?.occupantId
       const ra = resolveReplyAvatar(
         replyNick,
@@ -1458,13 +1462,12 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
     replyTarget,
     (originalMsg, fallbackId) => {
       if (originalMsg) return originalMsg.nick
-      // For rooms, fallbackId is the full JID like room@server/nick - extract nick
-      return fallbackId?.split('/').pop() || t('contacts.unknown')
+      return getRoomReplyNick(fallbackId) || t('contacts.unknown')
     },
     (originalMsg, fallbackId, dark) => {
       // Own messages: use the dedicated AA-safe self color
       if (originalMsg?.isOutgoing) return 'var(--fluux-text-self)'
-      const nick = originalMsg?.nick || (fallbackId ? fallbackId.split('/').pop() : undefined)
+      const nick = originalMsg?.nick || getRoomReplyNick(fallbackId)
       if (!nick) return 'var(--fluux-brand)'
       // Same contact-color preference as the main senderColor above, so the
       // quote never disagrees with the sender's main-message color.
