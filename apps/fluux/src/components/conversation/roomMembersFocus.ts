@@ -1,4 +1,6 @@
+import { occupantsCoverRoom } from '@/hooks/usePaneMode'
+
 export function isDockedMembersToggle(toggle: HTMLElement | null | undefined): toggle is HTMLElement {
-  // Read the same CSS breakpoint as the dock without depending on a resize render.
-  return !!toggle && getComputedStyle(toggle).getPropertyValue('--room-members-dock') === '1'
+  // Compact landscape can still cover the room past the CSS dock breakpoint.
+  return !!toggle && getComputedStyle(toggle).getPropertyValue('--room-members-dock') === '1' && !occupantsCoverRoom()
 }

@@ -79,3 +79,18 @@ test('docked Close panel is reachable both ways and restores focus after closing
     await expect(show).toBeFocused()
   })
 })
+
+// A wide touch window can still use the full-screen Members pane when large text triggers compact landscape.
+test.describe('wide compact landscape', () => {
+  test.use({ viewport: { width: 1024, height: 480 }, hasTouch: true, isMobile: true })
+
+  test('Tab keeps the original room route when Members would cover the room', async ({ page }) => {
+    const { actions, timeline } = await openRoom(page)
+    // Supply the rendered size a system text setting can produce without requiring a signed device build.
+    await page.evaluate(() => { document.documentElement.style.fontSize = '27px' })
+    await expect(page.locator('html')).toHaveAttribute('data-panes', 'slide')
+    await tabTo(page, actions)
+    await page.keyboard.press('Tab')
+    await expect(timeline, 'Tab from Room actions still goes directly to the timeline').toBeFocused()
+  })
+})

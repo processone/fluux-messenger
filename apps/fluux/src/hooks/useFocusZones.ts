@@ -154,7 +154,7 @@ export function useFocusZones(refs: FocusZoneRefs, enabled: boolean = true) {
         ? [...conversation.querySelectorAll<HTMLElement>('[data-header-overflow-trigger], [data-date-pill]')].filter(isConversationStopVisible)
         : []
       const membersToggle = conversation?.querySelector<HTMLElement>('[data-room-members-toggle]')
-      const membersStops = isDockedMembersToggle(membersToggle) && isConversationStopVisible(membersToggle)
+      const membersStops = isDockedMembersToggle(membersToggle)
         ? [membersToggle, conversation?.querySelector<HTMLElement>('[data-room-members-close]')].filter(isConversationStopVisible)
         : []
       if (conversationStops.length || membersStops.length) {
