@@ -52,7 +52,6 @@ test('a reload on an Encryption method screen reopens that screen', async ({ pag
   await expect(page.getByRole('heading', { name: en.settings.encryption.omemoName, level: 2 })).toBeVisible()
 })
 
-// The request makes desktop OMEMO a standard setting without opting the account in.
 test('standard Encryption settings offer OMEMO without enabling it', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('i18nextLng', 'en'))
   await bootDemo(page, '/demo.html?tutorial=false')
