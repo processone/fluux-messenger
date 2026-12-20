@@ -473,7 +473,7 @@ export type ConversationSecurity =
       isNew?: true
     }
 
-/** A verification flow a plugin supports. */
+/** A plugin-driven interactive verification method, not a host-side fingerprint comparison. */
 export interface VerificationMethod {
   id: string
   displayName: string
@@ -482,8 +482,9 @@ export interface VerificationMethod {
 }
 
 /**
- * In-progress verification. Plugins drive the protocol; the host renders
- * prompts via a `VerificationUIAdapter` (out of scope for this slice).
+ * In-progress interactive verification. The plugin owns the protocol exchange;
+ * the host can cancel it or await its outcome. This does not model a manual
+ * fingerprint comparison or its trust decision.
  */
 export interface VerificationFlow {
   method: VerificationMethod
@@ -674,8 +675,11 @@ export interface AttachmentPeerProbe {
 }
 
 /**
- * The E2EE plugin trait. All methods are async to accommodate both pure-TS
- * plugins and ones bridged over Tauri/WASM boundaries.
+ * The E2EE plugin contract. Promise-returning operations can cross storage,
+ * network, or native boundaries. Hooks with non-Promise return types run
+ * synchronously (e.g. inbound stanza claiming and verification discovery).
+ * Optional hooks may be omitted when unsupported; follow the documented host
+ * fallback for each hook. Required hooks can still report capability absence.
  */
 export interface E2EEPlugin {
   readonly descriptor: E2EEProtocolDescriptor
@@ -799,8 +803,20 @@ export interface E2EEPlugin {
    */
   configure?(options: PluginConfiguration): Promise<void>
 
-  /** List verification methods this protocol supports (may be empty). */
+  /**
+   * List only the interactive flows this plugin implements and can start.
+   * Synchronous, without network or storage reads. Return `[]` if none are
+   * implemented. Host-driven comparison through the identity hooks below
+   * is separate, even when the plugin supplies the fingerprints.
+   */
   getVerificationMethods(): VerificationMethod[]
+  /**
+   * Start an advertised method for this peer. Discovery is protocol-wide;
+   * starting an implemented method may still fail for an unavailable peer.
+   * An unadvertised method ID rejects with permanent `verification-method-unsupported`
+   * and must not change trust. Both verification methods remain required for
+   * SDK source compatibility; implementing a flow is not required.
+   */
   startVerification(peer: BareJID, method: VerificationMethod): Promise<VerificationFlow>
   getPeerTrust(peer: BareJID): Promise<TrustState>
   getDeviceTrust(peer: BareJID, deviceId: string): Promise<TrustState>
@@ -822,7 +838,10 @@ export interface E2EEPlugin {
   /** Prefer this over {@link listPeerIdentities} when saved rows can outlive a failed read. */
   readPeerIdentities?(peer: BareJID): Promise<PeerIdentityListing>
 
-  /** Optional: the account's own fingerprint for out-of-band comparison; `null` when there is none yet. */
+  /**
+   * Optional: the account's own fingerprint for host-side comparison; `null`
+   * if unavailable. The value may be immediate or resolved asynchronously.
+   */
   getOwnFingerprint?(): string | null | Promise<string | null>
 
   /** Optional: true while the account's own key exists but cannot be used now (e.g. a web passphrase not entered). */
