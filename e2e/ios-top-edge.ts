@@ -92,8 +92,9 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(frost).toHaveCSS('opacity', '0')
       const box = await frost.boundingBox()
       expect(box).toMatchObject({ y: 0, height: INSET })
-      // The form fits a tall phone; a shorter window gives it something to scroll.
       await page.setViewportSize({ width: 440, height: 620 })
+      // The phone browser applies the visual viewport resize after setViewportSize can return.
+      await expect.poll(() => surface.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0)
       await surface.evaluate(el => { el.scrollTop = 200 })
       await expect(frost).toHaveCSS('opacity', '1')
       expect(await frost.boundingBox()).toMatchObject({ y: 0, height: INSET })
