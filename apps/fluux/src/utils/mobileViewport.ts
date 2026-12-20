@@ -1,14 +1,13 @@
-import { platform } from '@/platform'
+import { isMobileDevice } from '@/platform'
 
-/** Keep the native mobile shell inside the area left visible by the keyboard.
- * WKWebView can pan its layout viewport to reveal a focused input even when
- * the document has overflow:hidden. The status-bar inset must move with the
- * visible viewport, rather than scrolling out of view with the document.
+/** Phone browsers can keep the layout viewport taller than the area above the keyboard.
+ * Safari and WKWebView can also pan that viewport despite overflow:hidden;
+ * using the visible height without its top offset would still clip the app.
  */
 export function installMobileViewport(): () => void {
   const viewport = window.visualViewport
   const root = document.getElementById('root')
-  if (platform().shell !== 'mobile' || !viewport || !root) return () => {}
+  if (!isMobileDevice() || !viewport || !root) return () => {}
 
   const previous = {
     position: root.style.position,

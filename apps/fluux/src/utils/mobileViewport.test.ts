@@ -25,7 +25,10 @@ describe('native mobile viewport', () => {
     vi.unstubAllGlobals()
   })
 
-  it('keeps the app inside the visible area when keyboard focus pans and shrinks it', () => {
+  // Native bottom-edge compatibility: both shells keep the tracker the browser fix builds on.
+  it.each(['ios', 'android'] as const)('keeps native %s inside the visible area while the keyboard pans it', (os) => {
+    restorePlatform()
+    restorePlatform = setPlatformForTesting({ shell: 'mobile', os })
     dispose = installMobileViewport()
     expect(root.style.position).toBe('fixed')
     expect(root.style.height).toBe('874px')
