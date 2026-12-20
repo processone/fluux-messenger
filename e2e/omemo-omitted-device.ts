@@ -25,6 +25,7 @@ test('explains OMEMO 2 omission in the chat and its preview after reload', async
       isLiveArrival: true,
       message: {
         id, type: 'chat', conversationId: conversation, from: conversation, timestamp: new Date(), isOutgoing: false,
+        originId: undefined, stanzaId: undefined,
         body: '[Encrypted message: could not decrypt]', contentAvailability: { state: 'failed', reason: 'not-addressed' },
         securityContext: { protocolId: 'omemo:2', trust: 'untrusted' },
       },
