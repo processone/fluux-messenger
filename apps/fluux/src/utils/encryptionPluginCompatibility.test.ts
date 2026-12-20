@@ -428,11 +428,13 @@ describe('stored messages awaiting trust', () => {
     const outerText = 'This fallback is not the encrypted message.'
 
     const eventRows: Message[] = []
+    const invitations: unknown[] = []
     const messages = [omitted, addressed].map((data, i) => xml('message', {
       from: `${aliceJid}/laptop`, to: `${bobJid}/desktop`, type: 'chat', id: `monday-${i}`,
     }, xml('body', {}, outerText), dataToElement(data), ...(i === 0 ? [
       xml('x', { xmlns: 'jabber:x:oob' }, xml('url', {}, 'https://example.test/untrusted.pdf')),
       xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: 'monday-1' }),
+      xml('x', { xmlns: 'jabber:x:conference', jid: 'planning@conference.example.test' }),
     ] : [])))
     let collect: (() => void) | undefined
     const deps: ModuleDependencies = {
@@ -440,6 +442,7 @@ describe('stored messages awaiting trust', () => {
       getE2EEManager: () => desktop.host, emit: () => {},
       emitSDK: (event, payload) => {
         if (event === 'chat:message') eventRows.push((payload as { message: Message }).message)
+        if (event === 'events:room-invitation') invitations.push(payload)
       },
       sendStanza: async () => {},
       registerMAMCollector: (queryid, collector) => {
@@ -476,6 +479,7 @@ describe('stored messages awaiting trust', () => {
     })
     expect(unavailable.body).not.toContain(outerText)
     expect(unavailable.attachment).toBeUndefined()
+    expect(invitations).toEqual([])
     expect(unavailable.encryptedPayload).toBeUndefined()
     expect(repair).not.toHaveBeenCalled()
     expect(rows.find(row => row.id === 'monday-1')).toMatchObject({ body: addressedText, contentAvailability: { state: 'ready' } })
@@ -485,6 +489,37 @@ describe('stored messages awaiting trust', () => {
     const reopened = (await cache.getMessages('chat', aliceJid)).find(row => row.id === unavailable.id)
     expect(reopened).toMatchObject({ contentAvailability: { state: 'failed', reason: 'not-addressed' } })
     expect(await cache.getMessagesWithEncryptedPayload()).toEqual([])
+  })
+
+  it('removes a deferred OMEMO 2 empty transport instead of retrying it again (FLM-2007)', async () => {
+    const net = newMockNetwork()
+    const sender = await ready(aliceJid, net, [new OmemoPlugin()])
+    const originalPlugin = new OmemoPlugin()
+    await ready(bobJid, net, [originalPlugin])
+    await send(sender.host, toBob, 'The sender already knows this installation.')
+    const originalDeviceId = (await originalPlugin.ensureIdentity()).devices![0].deviceId
+    const account = await OmemoAccount.create(new PluginStorageOmemoStore(createPluginStorage(sender.storage, 'e2ee/omemo:2')),
+      n => crypto.getRandomValues(new Uint8Array(n)))
+    const transport = await account.encrypt([{ jid: bobJid, deviceIds: [Number(originalDeviceId)] }], new Uint8Array())
+    const desktop = await ready(bobJid, net, [new OmemoPlugin()])
+    const wire = xml('message', { from: `${aliceJid}/laptop`, to: bobJid, type: 'chat', id: 'deferred-key-transport' },
+      buildEncrypted(transport))
+    // Before plugin registration the unopened, bodiless stanza can be stored as waiting.
+    await cache.saveMessage('chat', {
+      type: 'chat', id: 'deferred-key-transport', conversationId: aliceJid, from: aliceJid,
+      timestamp: new Date(), isOutgoing: false, body: '[Encrypted message: could not decrypt]',
+      encryptedPayload: wire.toString(), contentAvailability: { state: 'waiting' },
+    })
+    expect(await cache.getMessagesWithEncryptedPayload()).toHaveLength(1)
+    const decrypt = vi.spyOn(desktop.host, 'decryptArchive')
+    const repair = vi.spyOn(desktop.host, 'repairSession')
+    const engine = retryEngine(desktop.host)
+    await engine.retryPending()
+    expect(await cache.getMessages('chat', aliceJid)).toEqual([])
+    expect(await cache.getMessagesWithEncryptedPayload()).toEqual([])
+    await engine.retryPending()
+    expect(decrypt).toHaveBeenCalledTimes(1)
+    expect(repair).not.toHaveBeenCalled()
   })
 
   it('does not make the first delayed message an outbound key through migration', async () => {

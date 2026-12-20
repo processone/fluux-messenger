@@ -785,9 +785,8 @@ export class OmemoPlugin implements E2EEPlugin {
   }
 
   /**
-   * Failures that are NOT a broken session — an unreadable stanza, a message not addressed to
-   * this device, an invalid SCE envelope or mismatched affixes. They are terminal for that
-   * message but must never trigger session repair, which would overwrite a working session.
+   * Malformed wire data or SCE affixes are terminal without implying either
+   * device omission or a broken session. Never repair on this evidence.
    */
   private malformed(why: string): E2EEPluginError {
     return new E2EEPluginError('permanent', 'malformed-data', `OMEMO: ${why}`)

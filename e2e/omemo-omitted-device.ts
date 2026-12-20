@@ -40,6 +40,7 @@ test('explains OMEMO 2 omission in the chat and its preview after reload', async
     await expect(bubble.getByText(heading, { exact: true })).toBeVisible()
     await expect(bubble.getByText(help, { exact: true })).toBeVisible()
     await expect(bubble.getByText('[Encrypted message: could not decrypt]', { exact: true })).toHaveCount(0)
+    await expect(bubble.getByRole('button', { name: /retry|click to unlock|enable it in the settings/i })).toHaveCount(0)
     await expect(conversationRow.getByText(heading, { exact: true })).toBeVisible()
   }
   await expectNotice()
@@ -49,17 +50,19 @@ test('explains OMEMO 2 omission in the chat and its preview after reload', async
       .find(row => row.id === id)?.contentAvailability
   }, { conversation, id })).toEqual({ state: 'failed', reason: 'not-addressed' })
 
-  const secondConversation = page.locator('[data-conv-id="ava@fluux.chat"]')
-  await secondConversation.click()
-  await expect(page.getByRole('heading', { name: 'Ava Martinez' })).toBeVisible()
+  const secondJid = 'ava@fluux.chat'
+  await page.locator(`[data-conv-id="${secondJid}"]`).click()
+  const secondChat = page.getByRole('heading', { name: 'Ava Martinez' })
+  await expect(secondChat).toBeVisible()
+  // The saved view is written after render; wait for it so this reload does not reopen Emma automatically.
+  await expect.poll(() => page.evaluate(() => Object.keys(sessionStorage)
+    .filter(key => key.startsWith('xmpp-view-state'))
+    .map(key => JSON.parse(sessionStorage.getItem(key)!) as { sidebarView: string; activeConversationId?: string })
+    .find(view => view.sidebarView === 'messages')?.activeConversationId)).toBe(secondJid)
   await reloadDemo(page)
   await page.evaluate(() => (window as unknown as { __demoClient: DemoClient }).__demoClient.stopAnimation())
-  const restored = await page.evaluate(async ({ conversation, id }) => {
-    const demo = window as unknown as { __chatStore: typeof chatStore }
-    return (await demo.__chatStore.getState().loadMessagesFromCache(conversation))
-      .find(row => row.id === id)?.contentAvailability
-  }, { conversation, id })
-  expect(restored).toEqual({ state: 'failed', reason: 'not-addressed' })
+  await expect(secondChat).toBeVisible()
+  await expect(bubble).toHaveCount(0)
   await conversationRow.click()
   await expectNotice()
 })

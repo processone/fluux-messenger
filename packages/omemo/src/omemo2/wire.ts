@@ -150,16 +150,22 @@ export function decodeKeyExchange(b: Uint8Array): OmemoKeyExchange {
   return out
 }
 
+export function omemo2KeyMaterialLength(hasPayload: boolean): number {
+  return hasPayload ? 48 : 32
+}
+
 /** Check the wire shape of a wrapped key without a recipient's session or authentication. */
-export function assertOmemo2KeyStructure(data: Uint8Array, keyExchange: boolean): void {
+export function assertOmemo2KeyStructure(data: Uint8Array, keyExchange: boolean, hasPayload: boolean): void {
   const exchange = keyExchange ? decodeKeyExchange(data) : undefined
   if (exchange && (exchange.ik.length !== 32 || exchange.ek.length !== 32)) {
     throw new Error('invalid OMEMO key exchange')
   }
   const auth = decodeAuthMessage(exchange?.message ?? data)
   const message = decodeOmemoMessage(auth.message)
+  // Both key material lengths are block-aligned, so PKCS#7 adds one full block.
+  const wrappedLength = omemo2KeyMaterialLength(hasPayload) + 16
   if (auth.mac.length !== OMEMO2_MAC_LENGTH || message.dhPub.length !== 32 ||
-      !message.ciphertext?.length || message.ciphertext.length % 16 !== 0) {
+      message.ciphertext?.length !== wrappedLength) {
     throw new Error('invalid OMEMO wrapped key')
   }
 }

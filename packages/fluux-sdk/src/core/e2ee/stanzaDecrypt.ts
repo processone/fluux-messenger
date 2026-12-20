@@ -14,7 +14,8 @@ import { createBadgeMessageKey } from '../../diagnostics/badgeIdentity'
  * - strip the encrypted child so the stanza doesn't get re-claimed on a
  *   second pass,
  * - replace the hint `<body>` with the plaintext on success,
- * - keep the sender-supplied hint (or synthesize a placeholder) on failure,
+ * - keep the sender hint only while decryption is retryable, and show a local
+ *   placeholder for unavailable content, with a distinct reason for device omission,
  * - stash the resulting security context on the stanza so downstream
  *   parsers can attach it to the emitted {@link Message}.
  */
@@ -32,7 +33,10 @@ import type { DecryptFailureReason, InboundDecryptContext, InboundSource, XMLEle
 import { getBareJid, getDomain } from '../jid'
 import { logInfo } from '../logger'
 import {
+  NS_DELAY,
   NS_EME,
+  NS_HINTS,
+  NS_STANZA_ID,
   NS_REFERENCE,
   NS_FORWARD,
   NS_OOB,
@@ -191,7 +195,7 @@ const CONTENT_AVAILABILITY_STASH = '__contentAvailability'
 export interface DecryptInPlaceResult {
   attempted: boolean
   legacyBodyOnly?: true
-  legacyControl?: true
+  chatControl?: 'legacy' | 'omemo2-transport'
   contentAvailability?: BaseMessage['contentAvailability']
   securityContext?: SecurityContext
   /**
@@ -348,6 +352,7 @@ export async function decryptStanzaInPlace(
   // content, so there is nothing to verify later and nothing to stash or archive.
   let consumedControl = false
   let legacyBodyOnly = false
+  let chatControl: DecryptInPlaceResult['chatControl']
 
   try {
     const messageId = stanza.attrs.id
@@ -386,9 +391,12 @@ export async function decryptStanzaInPlace(
       if (status === 'not-addressed') {
         terminalFailure = 'not-addressed'
         failureReason = 'OMEMO 2 envelope omitted the local device'
-        // No extensions were authenticated. Keep the metadata used for routing and deduplication.
-        stanza.children = stanza.children.filter((child) => typeof child !== 'string' && !child.is('body') &&
-          !ALLOWED_PAYLOAD_CHILDREN.some(([name, ns]) => child.is(name, ns)))
+        // No extensions were authenticated. Keep only transport metadata so an outer
+        // invitation or other feature child cannot take precedence over the notice.
+        stanza.children = stanza.children.filter((child) => typeof child !== 'string' && (
+          child.is('delay', NS_DELAY) || child.is('origin-id', NS_STANZA_ID) || child.is('stanza-id', NS_STANZA_ID) ||
+          child.is('no-store', NS_HINTS) || child.is('no-permanent-store', NS_HINTS)
+        ))
       } else if (status === 'broken-session') {
         // Ratchet desync — the message cannot be opened until the session is
         // rebuilt. Trigger repair (fire-and-forget; a plain retry can't fix a
@@ -411,6 +419,12 @@ export async function decryptStanzaInPlace(
           // the plugin's trusted context: consume the stanza here, before dispatch.
           stanza.children = []
           consumedControl = true
+          if (entityKind === 'chat') {
+            if (legacyBodyOnly) chatControl = 'legacy'
+            else if (isEncryptedEnvelope(wireElement, OMEMO2_NAMESPACE) && !wireElement.getChild('payload')) {
+              chatControl = 'omemo2-transport'
+            }
+          }
         }
         securityContext = result.securityContext
         if (result.authoredAt) authoredAt = result.authoredAt
@@ -580,7 +594,7 @@ export async function decryptStanzaInPlace(
     contentAvailability,
     ...(securityContext && { securityContext }),
     ...(legacyBodyOnly && { legacyBodyOnly: true as const }),
-    ...(legacyBodyOnly && consumedControl && { legacyControl: true as const }),
+    ...(chatControl && { chatControl }),
     ...(authoredAt && { authoredAt }),
     ...((failureReason !== null && !terminalFailure && !sessionNeedsRepair && securityContext?.trust !== 'rejected' || needsDeferredVerification) && {
       encryptedPayloadXml: originalStanzaXml,

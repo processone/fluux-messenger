@@ -134,7 +134,7 @@ export function assertOmissionEnvelope(el: Element, msg: OmemoMessage): void {
         throw new Error('invalid or duplicate OMEMO recipient key')
       }
       ids.add(Number(rid))
-      assertOmemo2KeyStructure(b64decode(key.text()), kex === 'true' || kex === '1')
+      assertOmemo2KeyStructure(b64decode(key.text()), kex === 'true' || kex === '1', !!msg.payload)
     }
   }
 }

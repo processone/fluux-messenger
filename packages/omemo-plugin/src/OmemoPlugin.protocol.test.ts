@@ -171,6 +171,16 @@ describe('failure classification', () => {
     const empty = await added.p.decrypt(handle, payload(buildEncrypted(transport)))
     expect(empty.status).toBe('control-message')
     expect(empty.plaintext).toBeUndefined()
+    // XEP-0384 §5.5.2 wraps different quantities of key material for content and transport.
+    const transportWithPayload = buildEncrypted(transport)
+    transportWithPayload.append(dataToElement(enc.stanzaElement).getChild('payload')!)
+    const contentWithoutPayload = dataToElement(enc.stanzaElement)
+    contentWithoutPayload.children = contentWithoutPayload.children.filter(child =>
+      typeof child === 'string' || child.name !== 'payload')
+    for (const inconsistent of [transportWithPayload, contentWithoutPayload]) {
+      await expect(added.p.decrypt(handle, payload(inconsistent)))
+        .rejects.toMatchObject({ kind: 'permanent', code: 'malformed-data' })
+    }
 
     const reflected = await alice.p.openConversation({ kind: 'direct', peer: 'bob@x' })
     await expect(alice.p.decrypt(reflected, claim(alice.p, enc), { isSelfOutgoing: true }))
