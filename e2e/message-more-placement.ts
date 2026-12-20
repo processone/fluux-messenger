@@ -46,7 +46,7 @@ for (const virtualized of [true, false]) for (const latest of [true, false]) {
       await finalRow.evaluate(row => {
         const scroller = row.closest<HTMLElement>('[data-message-list]')!
         scroller.scrollTop = scroller.scrollHeight
-      })
+      }, undefined, { timeout: 5_000 })
     }
     // Initial virtualizer estimates can report the live edge before the final row mounts.
     await expect(finalRow).toBeInViewport({ ratio: 1 })
