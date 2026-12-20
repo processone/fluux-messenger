@@ -40,8 +40,16 @@ for (const virtualized of [true, false]) for (const latest of [true, false]) {
       location.hash = `#/rooms/${encodeURIComponent(ROOM)}`
     }, ROOM)
     const list = page.locator('[data-message-list]')
+    const finalRow = list.locator('[data-message-id="menu-compose-latest"][data-message-body]')
+    if (!virtualized) {
+      // Room entry can restore a reading position. Start the placement check at the live edge once the seeded tail exists.
+      await finalRow.evaluate(row => {
+        const scroller = row.closest<HTMLElement>('[data-message-list]')!
+        scroller.scrollTop = scroller.scrollHeight
+      }, undefined, { timeout: 5_000 })
+    }
     // Initial virtualizer estimates can report the live edge before the final row mounts.
-    await expect(page.locator('[data-message-id="menu-compose-latest"][data-message-body]')).toBeInViewport({ ratio: 1 })
+    await expect(finalRow).toBeInViewport({ ratio: 1 })
     await stableFrames(page, 'menu-compose-latest')
     await expect.poll(() => list.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(1)
     await expect(list.locator('[data-virtualizer-spacer]')).toHaveCount(virtualized ? 1 : 0)
