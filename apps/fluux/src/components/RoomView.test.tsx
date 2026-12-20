@@ -132,54 +132,6 @@ const mockClearFirstNewMessageId = vi.fn()
 const mockClearAnimation = vi.fn()
 const mockFetchOlderHistory = vi.fn()
 
-// Inline implementations of pure functions needed by ignored-user filtering tests.
-// We avoid `importOriginal` because it loads the entire SDK barrel, including
-// zustand stores with persist middleware that cause OOM in jsdom.
-function _isMessageFromIgnoredUser(
-  ignoredUsers: { identifier: string; jid?: string }[],
-  msg: { occupantId?: string; nick: string },
-  nickToJidCache?: Map<string, string>,
-): boolean {
-  if (ignoredUsers.length === 0) return false
-  const ignoredIds = new Set(ignoredUsers.map(u => u.identifier))
-  const ignoredJids = new Set(ignoredUsers.map(u => u.jid).filter(Boolean))
-  if (msg.occupantId && ignoredIds.has(msg.occupantId)) return true
-  if (nickToJidCache) {
-    const jid = nickToJidCache.get(msg.nick)
-    if (jid && (ignoredIds.has(jid) || ignoredJids.has(jid))) return true
-  }
-  if (ignoredIds.has(msg.nick)) return true
-  return false
-}
-
-function _isReplyToIgnoredUser(
-  ignoredUsers: { identifier: string; jid?: string }[],
-  replyTo: { to?: string } | undefined,
-  nickToJidCache?: Map<string, string>,
-): boolean {
-  if (!replyTo?.to || ignoredUsers.length === 0) return false
-  const nick = replyTo.to.includes('/') ? replyTo.to.split('/').pop()! : ''
-  if (!nick) return false
-  return _isMessageFromIgnoredUser(ignoredUsers, { nick }, nickToJidCache)
-}
-
-function _filterIgnoredReactions(
-  reactions: Record<string, string[]> | undefined,
-  ignoredUsers: { identifier: string; jid?: string }[],
-  nickToJidCache?: Map<string, string>,
-): Record<string, string[]> | undefined {
-  if (!reactions || ignoredUsers.length === 0) return reactions
-  let changed = false
-  const result: Record<string, string[]> = {}
-  for (const [emoji, reactors] of Object.entries(reactions)) {
-    const kept = reactors.filter(nick => !_isMessageFromIgnoredUser(ignoredUsers, { nick }, nickToJidCache))
-    if (kept.length !== reactors.length) changed = true
-    if (kept.length > 0) result[emoji] = kept
-  }
-  if (!changed) return reactions
-  return Object.keys(result).length > 0 ? result : undefined
-}
-
 // Mock SDK hooks and pure functions
 vi.mock('@fluux/sdk', async (importOriginal) => ({
   // The list resolves row handles through the SDK's own lookup; keep the real one.
@@ -324,9 +276,9 @@ vi.mock('@fluux/sdk', async (importOriginal) => ({
     })
     return map
   },
-  isMessageFromIgnoredUser: _isMessageFromIgnoredUser,
-  isReplyToIgnoredUser: _isReplyToIgnoredUser,
-  filterIgnoredReactions: _filterIgnoredReactions,
+  isMessageFromIgnoredUser: (await importOriginal<typeof import('@fluux/sdk')>()).isMessageFromIgnoredUser,
+  isReplyToIgnoredUser: (await importOriginal<typeof import('@fluux/sdk')>()).isReplyToIgnoredUser,
+  filterIgnoredReactions: (await importOriginal<typeof import('@fluux/sdk')>()).filterIgnoredReactions,
   canKick: () => false,
   canBan: () => false,
   canModerate: () => false,
@@ -592,6 +544,7 @@ vi.mock('lucide-react', () => ({
   Forward: () => <span data-testid="icon-forward">Forward</span>,
   MoreHorizontal: () => <span data-testid="icon-more">More</span>,
   Reply: () => <span data-testid="icon-reply">Reply</span>,
+  CornerUpRight: () => <span aria-hidden="true" />,
   Copy: () => <span data-testid="icon-copy">Copy</span>,
   X: () => <span data-testid="icon-x">X</span>,
   ChevronRight: () => <span data-testid="icon-chevron-right">ChevronRight</span>,
@@ -1671,6 +1624,30 @@ describe('RoomView', () => {
 
       expect(screen.queryByText('Alice message')).not.toBeInTheDocument()
       expect(screen.getByText('Bob message')).toBeInTheDocument()
+    })
+
+    it('hides a reply quoting an ignored nickname containing a slash', () => {
+      const nick = 'Alice/Work'
+      const quoted = createRoomMessage({ id: 'alice-plan', nick, from: `${ROOM_JID}/${nick}`, body: 'I can take the morning shift.' })
+      const reply = createRoomMessage({
+        id: 'bob-reply',
+        nick: 'Bob',
+        from: `${ROOM_JID}/Bob`,
+        body: 'Thanks, that covers the morning.',
+        replyTo: { id: quoted.id, to: quoted.from, fallbackBody: quoted.body },
+      })
+      const unrelated = createRoomMessage({ id: 'bob-reminder', nick: 'Bob', from: reply.from, body: 'The office closes at six.' })
+      mockActiveMessages = [quoted, reply, unrelated]
+
+      const { container, rerender } = render(<RoomView />)
+      const replyRow = () => container.querySelector(`[data-message-row-id="${reply.id}"]`)
+      expect(replyRow()).toHaveTextContent(reply.body)
+
+      mockIgnoredUsers = { [ROOM_JID]: [{ identifier: nick, displayName: nick }] }
+      rerender(<RoomView />)
+
+      expect(replyRow()).not.toBeInTheDocument()
+      expect(container.querySelector(`[data-message-row-id="${unrelated.id}"]`)).toHaveTextContent(unrelated.body)
     })
 
     it('should filter out messages from user ignored by JID via nickToJidCache', () => {
