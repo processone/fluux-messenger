@@ -69,6 +69,7 @@ export function ConversationThread({
         ref={mainContentRef as RefObject<HTMLDivElement>}
         tabIndex={0}
         data-date-focus-target
+        data-conversation-messages
         // `composer-active` hides the per-message hover toolbars while typing via CSS (index.css),
         // instead of threading `isComposing` into every row's `hideToolbar` prop, which re-rendered
         // (and relayouted) the whole non-virtualized list on each typing burst.
