@@ -905,6 +905,26 @@ describe('usePlatformState', () => {
       expect(mockClientHandleKeepaliveTick).toHaveBeenCalledWith(true, 30_000)
     })
 
+    it('resumes maintenance once on a display-active keepalive when the native wake is missed (FLM-2002)', async () => {
+      mockConnectionStatus.current = 'online'
+      renderHook(() => usePlatformState())
+      await waitForListener('system-will-sleep')
+      await act(async () => {
+        tauriListeners.get('system-will-sleep')!({ payload: undefined })
+        await vi.advanceTimersByTimeAsync(5_000)
+      })
+      expect(mockPauseOmemoMaintenance).toHaveBeenCalledTimes(1)
+      await fireKeepalive({ displayActive: false, sleptMs: 30_000 })
+      expect(mockResumeOmemoMaintenance).not.toHaveBeenCalled()
+      expect(mockClientHandleKeepaliveTick).not.toHaveBeenCalled()
+      await fireKeepalive({ displayActive: true, sleptMs: 30_000 })
+      expect(mockResumeOmemoMaintenance).toHaveBeenCalledTimes(1)
+      await fireKeepalive({ displayActive: true, sleptMs: 30_000 })
+      expect(mockResumeOmemoMaintenance).toHaveBeenCalledTimes(1)
+      expect(mockClientHandleKeepaliveTick.mock.calls).toEqual([[true, 30_000], [true, 30_000]])
+      expect(mockClientNotifySystemState.mock.calls.filter(([state]) => state === 'awake')).toHaveLength(0)
+    })
+
     it('does not call handleKeepaliveTick when displayActive is false', async () => {
       mockConnectionStatus.current = 'online'
       renderHook(() => usePlatformState())

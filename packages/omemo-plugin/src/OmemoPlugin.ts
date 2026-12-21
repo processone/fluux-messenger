@@ -100,6 +100,7 @@ export class OmemoPlugin implements E2EEPlugin {
   private publicationPaused = false
   private maintenanceTimer?: ReturnType<typeof setTimeout>
   private maintenanceRun?: Promise<void>
+  private registrationRecovery?: () => void
   private retryDelay = 1_000
   private readonly rng: (n: number) => Uint8Array = (n) => crypto.getRandomValues(new Uint8Array(n))
   private readonly now: () => number
@@ -855,7 +856,13 @@ export class OmemoPlugin implements E2EEPlugin {
         const { bundle, revision } = await acc.bundleForPublication(version)
         check()
         await publishBundle(this.ctx.xmpp, id, bundle, version)
-        await acc.confirmBundlePublication(version, bundle.spkId, revision, this.now(), check)
+        const promoted = await acc.confirmBundlePublication(version, bundle.spkId, revision, this.now(), check)
+        if (promoted && this.registrationRecovery) {
+          check()
+          const resumeRegistration = this.registrationRecovery
+          this.registrationRecovery = undefined
+          resumeRegistration()
+        }
       }
       if (register) {
         check()
@@ -870,12 +877,18 @@ export class OmemoPlugin implements E2EEPlugin {
     clearTimeout(this.maintenanceTimer)
     this.maintenanceTimer = undefined
     this.maintenanceRun = undefined
+    this.registrationRecovery = undefined
     this.retryDelay = 1_000
   }
 
   /** Before registration is ready, retire confirmed keys but only publish a candidate that may already be visible. */
   resumeSignedPreKeyMaintenance(onRegistrationRecovery?: () => void): Promise<void> {
     if (!this.options.rotationGuard || !this.lifecycle || this.withdrawing) return Promise.resolve()
+    this.registrationRecovery = onRegistrationRecovery
+    return this.maintainSignedPreKeys(!onRegistrationRecovery)
+  }
+
+  private maintainSignedPreKeys(allowRotation: boolean): Promise<void> {
     if (this.maintenanceRun) return this.maintenanceRun
     this.publicationPaused = false
     clearTimeout(this.maintenanceTimer)
@@ -884,13 +897,12 @@ export class OmemoPlugin implements E2EEPlugin {
     const reschedule = (delay: number) => {
       if (epoch !== this.publicationEpoch) return
       // Browser timers wrap past 2^31 ms, which is shorter than one rotation period.
-      this.maintenanceTimer = setTimeout(() => { void this.resumeSignedPreKeyMaintenance(onRegistrationRecovery) },
+      this.maintenanceTimer = setTimeout(() => { void this.maintainSignedPreKeys(allowRotation) },
         Math.min(0x7fff_ffff, Math.max(0, delay)))
     }
     const run = this.enqueuePublication(async () => {
       check()
       const acc = await this.ensureAccount()
-      const allowRotation = !onRegistrationRecovery
       const { pending } = await acc.maintainSignedPreKeys(check, allowRotation)
       if (allowRotation || pending) await this.publishBundles(acc, ['omemo2'], check, false, pending)
       const next = await acc.maintainSignedPreKeys(check, allowRotation)
@@ -898,7 +910,6 @@ export class OmemoPlugin implements E2EEPlugin {
       this.retryDelay = 1_000
       if (next.pending || (allowRotation && acc.isBundleDirty('omemo2'))) reschedule(0)
       else if (next.dueAt !== null) reschedule(next.dueAt - this.now())
-      return pending && !next.pending
     }).catch((error: unknown) => {
       if (epoch !== this.publicationEpoch) return
       // An offline or changed account must be explicitly resumed by its host.
@@ -906,9 +917,8 @@ export class OmemoPlugin implements E2EEPlugin {
       this.ctx.logger.warn('OMEMO: signed prekey maintenance will retry', error)
       reschedule(this.retryDelay)
       this.retryDelay = Math.min(60_000, this.retryDelay * 2)
-    }).then((recovered) => {
+    }).finally(() => {
       if (this.maintenanceRun === run) this.maintenanceRun = undefined
-      if (recovered && epoch === this.publicationEpoch) onRegistrationRecovery?.()
     })
     this.maintenanceRun = run
     return run

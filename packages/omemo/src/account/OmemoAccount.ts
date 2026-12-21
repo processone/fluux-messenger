@@ -301,13 +301,13 @@ export class OmemoAccount {
     })
   }
 
-  confirmBundlePublication(protocol: OmemoProtocol, id: number, revision: number, confirmedAt: number, check: () => void): Promise<void> {
+  confirmBundlePublication(protocol: OmemoProtocol, id: number, revision: number, confirmedAt: number, check: () => void): Promise<boolean> {
     return this.serialize(async () => {
       const rotation = protocol === 'omemo2' ? this.store.signedPreKeyRotation : undefined
       const state = await rotation?.load()
       check()
       if (rotation && state) {
-        if ((state.pending ?? state.active).id !== id) return
+        if ((state.pending ?? state.active).id !== id) return false
         if (state.pending) {
           await rotation.save({ active: state.pending, confirmedAt,
             previous: { key: state.active, expiresAt: confirmedAt + SIGNED_PREKEY_PERIOD_MS } })
@@ -316,6 +316,7 @@ export class OmemoAccount {
         }
       }
       this.markBundlePublished(revision, protocol)
+      return !!state?.pending
     })
   }
 
