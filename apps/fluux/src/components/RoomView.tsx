@@ -66,6 +66,30 @@ import { trackSend } from '@/utils/pendingSends'
 
 const roomMentionIdentities = new Map<string, Map<string, RoomNickIdentity>>()
 
+// Keep one result per timeline for reference equality only. Always resolve current colors
+// before comparing them, including the fallback order for case variants of a nickname.
+function createMentionSelector() {
+  let previous: {
+    key: string
+    mentionColors: ReadonlyMap<string, string>
+    knownNicks: ReadonlySet<string>
+  } | undefined
+  return function selectMentions(
+    key: string,
+    room: Room,
+    contacts: ReadonlyMap<string, ContactIdentity>,
+    isDarkMode: boolean,
+    identities: ReadonlyMap<string, RoomNickIdentity>,
+  ) {
+    const last = previous?.key === key ? previous : undefined
+    const mentionColors = resolveRoomMentionColors(room, contacts, isDarkMode, identities, last?.mentionColors)
+    if (last && last.mentionColors === mentionColors) return last
+    const knownNicks = stableNickSet(mentionColors, last?.knownNicks)
+    previous = { key, mentionColors, knownNicks }
+    return previous
+  }
+}
+
 // Generate hat colors from URI using XEP-0392 consistent color
 function getHatColors(hat: { uri: string; hue?: number }) {
   if (hat.hue !== undefined) {
@@ -937,22 +961,17 @@ const RoomTimeline = memo(function RoomTimeline({
   // Only a reply row reads it, so a window without one never pays for indexing every held message.
   const messagesById = useMemo(() => createLazyMessageLookup(messages), [messages])
 
-  const [previousMentionColors, setPreviousMentionColors] = useState<ReadonlyMap<string, string>>()
+  const [selectMentions] = useState(createMentionSelector)
   const identityKey = JSON.stringify([getStorageScopeJid(), room.jid])
-  const mentionColors = useMemo(() => {
+  const { mentionColors, knownNicks } = useMemo(() => {
     let identities = roomMentionIdentities.get(identityKey)
     if (!identities) {
       identities = new Map()
       roomMentionIdentities.set(identityKey, identities)
     }
     rememberRoomNickIdentities(room, identityMessages, identities)
-    const colors = resolveRoomMentionColors(room, contactsByJid, isDarkMode ?? true, identities, previousMentionColors)
-    return colors
-  }, [identityKey, room, identityMessages, contactsByJid, isDarkMode, previousMentionColors])
-  if (mentionColors !== previousMentionColors) setPreviousMentionColors(mentionColors)
-  const [previousKnownNicks, setPreviousKnownNicks] = useState<ReadonlySet<string>>(new Set())
-  const knownNicks = stableNickSet(mentionColors, previousKnownNicks)
-  if (knownNicks !== previousKnownNicks) setPreviousKnownNicks(knownNicks)
+    return selectMentions(identityKey, room, contactsByJid, isDarkMode ?? true, identities)
+  }, [identityKey, room, identityMessages, contactsByJid, isDarkMode, selectMentions])
 
   // The current user's own occupant record (stable ref across presence churn unless
   // our own role/affiliation changes). Used per-row to compute moderation permission.

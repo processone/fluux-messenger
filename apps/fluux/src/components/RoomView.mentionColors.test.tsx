@@ -5,7 +5,9 @@ import type { Room, RoomMessage, RoomOccupant } from '@fluux/sdk'
 import { auroraSenderColor } from '@/utils/senderColor'
 import { renderStyledMessage } from '@/utils/messageStyles'
 import { RoomMessageList } from './RoomView'
+import { rememberRoomNickIdentities, resolveRoomMentionColors } from './conversation/roomSenderResolution'
 
+vi.mock('./conversation/roomSenderResolution', { spy: true })
 vi.mock('@/utils/messageStyles', { spy: true })
 vi.mock('@/utils/featureFlags', () => ({ isFeatureEnabled: () => false }))
 
@@ -56,6 +58,35 @@ const expectColor = (container: HTMLElement, color: string) => {
 }
 
 describe('room mention colors across memo boundaries', () => {
+  it('derives identities and colors once per input change and skips typing updates', () => {
+    const r = room()
+    const messages = [message(r)]
+    const joined = { ...r, occupants: new Map([['Bob', occupant('Bob', 'oid-bob')]]) }
+    const contacts = new Map()
+    const expectPasses = (count: number) => {
+      expect(rememberRoomNickIdentities).toHaveBeenCalledTimes(count)
+      expect(resolveRoomMentionColors).toHaveBeenCalledTimes(count)
+    }
+    vi.mocked(rememberRoomNickIdentities).mockClear()
+    vi.mocked(resolveRoomMentionColors).mockClear()
+    const view = render(<RoomMessageList {...props} room={r} messages={messages} isDarkMode />)
+    expectPasses(1)
+    view.rerender(<RoomMessageList {...props} room={r} messages={messages} typingUsers={['Alice']} isDarkMode />)
+    expectPasses(1)
+    view.rerender(<RoomMessageList {...props} room={joined} messages={messages} isDarkMode />)
+    expectPasses(2)
+    expectColor(view.container, auroraSenderColor('oid-bob', true))
+    view.rerender(<RoomMessageList {...props} room={joined} messages={messages} isDarkMode={false} />)
+    expectPasses(3)
+    expectColor(view.container, auroraSenderColor('oid-bob', false))
+    vi.mocked(renderStyledMessage).mockClear()
+    view.rerender(<RoomMessageList {...props} room={joined} messages={messages} isDarkMode={false} contactsByJid={contacts} />)
+    expectPasses(4)
+    view.rerender(<RoomMessageList {...props} room={joined} messages={[...messages]} isDarkMode={false} contactsByJid={contacts} />)
+    expectPasses(5)
+    expect(renderStyledMessage).not.toHaveBeenCalled()
+  })
+
   it('does not render a plain message again when a new nickname appears', () => {
     const r = room()
     const messages = [message(r, { body: 'Just a message' }), message(r, { id: 'prefix', body: 'bob: hello' })]
