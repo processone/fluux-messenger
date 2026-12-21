@@ -206,6 +206,8 @@ On supported desktops, Fluux can send and receive [OMEMO 2](https://xmpp.org/ext
 
 A device on both lists receives OMEMO 2; legacy-only devices receive the legacy envelope in the same stanza. Legacy OMEMO carries text only. If a contact device needs legacy OMEMO, Fluux blocks actions that would require sending unsupported encrypted content. An own legacy-only device does not block those actions for a contact who can receive OMEMO 2. Fluux does not send unsupported protected content in cleartext. See [OMEMO interoperability](OMEMO_INTEROP.md) for what the checks cover.
 
+When you opt in to desktop OMEMO, An OMEMO 2 signed prekey is due for replacement 28 elapsed days after the server confirms it. Fluux replaces it while connected, or checks for an overdue replacement when you reconnect. The previous private key stays available for 28 days after the server confirms its replacement. This does not change your device fingerprint, verification decisions or established sessions. A delayed first message that still needs a retired key may be unreadable. Legacy OMEMO keys are not rotated.
+
 If a contact device and one of your other devices share a legacy device ID, Fluux blocks the send. The legacy format cannot distinguish the two recipients.
 
 Reading legacy OMEMO history does not advance the live encryption session. If the same authenticated ciphertext arrives under a different message ID, Fluux keeps the original chat row while it is still in memory or the local cache.

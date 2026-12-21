@@ -2,6 +2,8 @@ export interface IdentityRecord {
   edSeed: Uint8Array // 32-byte Ed25519 seed (private)
   edPub: Uint8Array // 32-byte Ed25519 public
   deviceId: number
+  /** Distinguishes a new rotation-capable identity from a migrated one before rotation state exists. */
+  trackInitialSignedPreKey?: true
 }
 export interface SignedPreKeyRecord {
   id: number
@@ -9,6 +11,20 @@ export interface SignedPreKeyRecord {
   pub: Uint8Array // X25519 public
   signature: Uint8Array // Ed25519 signature over pub
 }
+export interface SignedPreKeyRotationState {
+  active: SignedPreKeyRecord
+  confirmedAt: number | null
+  pending?: SignedPreKeyRecord
+  previous?: { key: SignedPreKeyRecord; expiresAt: number }
+}
+
+export interface SignedPreKeyRotationStore {
+  load(): Promise<SignedPreKeyRotationState | null>
+  /** Atomically replaces the whole record, including key material and timestamps. */
+  save(state: SignedPreKeyRotationState): Promise<void>
+  removeOriginal(check: () => void): Promise<void>
+}
+
 export interface PreKeyRecord {
   id: number
   priv: Uint8Array
@@ -32,6 +48,7 @@ export interface OmemoStore {
 
   loadSignedPreKey(id: number): Promise<SignedPreKeyRecord | null>
   saveSignedPreKey(id: number, r: SignedPreKeyRecord): Promise<void>
+  signedPreKeyRotation?: SignedPreKeyRotationStore
 
   loadPreKey(id: number): Promise<PreKeyRecord | null>
   savePreKey(id: number, r: PreKeyRecord): Promise<void>

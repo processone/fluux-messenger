@@ -1,4 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { createHash } from 'node:crypto'
+import { once } from 'node:events'
+import { connect as connectSocket, createServer, type Socket } from 'node:net'
 import { parentPort, workerData } from 'node:worker_threads'
 import { XMPPClient, chatStore, setLogSink, type FileAttachment, type Message } from '@fluux/sdk/core'
 import { OmemoAccount } from '@fluux/omemo'
@@ -22,25 +25,41 @@ export interface PeerOptions {
   reuseDeviceId?: number
   opportunistic?: boolean
   manualArchive?: boolean
+  rotationClock?: number
+  rejectInitialRotationPublish?: boolean
 }
 
 type Identity = { jid: string; device: number; fingerprint: string }
 type TrustRow = Pick<pluginExports.OmemoPeerIdentity, 'deviceId' | 'fingerprint' | 'trust' | 'usedForEncryption' | 'inactiveSince' | 'notUsedReason' | 'version'>
 type Sample = { id: string; body: string }
 type Content = { body: string; attachment?: FileAttachment }
+type PublishFault = 'reject' | 'lose-ack' | 'hold-ack' | null
+interface RotationSnapshot {
+  active?: number
+  pending?: number
+  previous?: number
+  confirmedAt?: number | null
+  expiresAt?: number
+  originalSlot: boolean
+  awaitingAcknowledgement: boolean
+  registrationReady: boolean
+  sessionWrites: number
+  preKeys: number[]
+  attempts: { node: string; item: string; signed: number }[]
+}
 type Wire = {
   carbon: 'sent' | 'received' | null
   format: Protocol[]
-  recipients: Record<Protocol, { device: number; jid?: string }[]>
+  recipients: Record<Protocol, { device: number; jid?: string; keyExchange?: boolean }[]>
   hasClearContent: boolean
   hasClearAttachment: boolean
 }
 
 export interface PeerRequests {
   connect: { input: undefined; output: Identity }
-  send: { input: Content & { to: string }; output: { id?: string; code?: string; outgoing: Wire[] } }
+  send: { input: Content & { to: string; inspectExchange?: boolean }; output: { id?: string; code?: string; outgoing: Wire[] } }
   wait: { input: { id: string; body: string }; output: { received: true } }
-  observe: { input: Content & { id: string }; output: { wire: Wire[]; events: number; delivered: number; outgoing: number; attachment: number; notAddressedWithoutAttachment: number } }
+  observe: { input: Content & { id: string }; output: { wire: Wire[]; events: number; exposed: number; delivered: number; outgoing: number; attachment: number; notAddressedWithoutAttachment: number } }
   sentCursor: { input: undefined; output: number }
   sentSince: { input: { from: number; to: string; allow: string }; output: number }
   focus: { input: string; output: void }
@@ -53,6 +72,13 @@ export interface PeerRequests {
   fault: { input: { peer: string; version: Protocol } | null; output: void }
   publication: { input: number[]; output: Record<Protocol, { listed: number[]; bundles: boolean[] }> }
   mask: { input: number; output: void }
+  bundle: { input: { owner: string; device: number; version: Protocol }; output: { item: string; signed: number; signedDigest: string; preKeys: number[] } }
+  rotationFault: { input: PublishFault; output: void }
+  rotationSnapshot: { input: undefined; output: RotationSnapshot }
+  rotateAt: { input: number; output: void }
+  reconnectAt: { input: number; output: { sameManager: boolean; observedDisconnect: boolean } }
+  holdFirst: { input: Content & { to: string; device: number; select?: number[] }; output: { id: string; exchange: string; wire: Wire } }
+  releaseFirst: { input: string; output: void }
   disable: { input: undefined; output: void }
   enable: { input: boolean; output: Identity }
   disconnect: { input: undefined; output: undefined }
@@ -65,6 +91,19 @@ setLogSink(() => undefined)
 
 const manualQuery = new AsyncLocalStorage<Set<string>>()
 let failedList: PeerRequests['fault']['input'] = null
+let publishFault: PublishFault = options.rejectInitialRotationPublish ? 'reject' : null
+let registrationReady = false
+let registrationFailure: unknown
+let sessionWrites = 0
+let releaseAcknowledgement: (() => void) | undefined
+let awaitingAcknowledgement = false
+const attempts: RotationSnapshot['attempts'] = []
+const modernBundles = `${protocols.omemo2}:bundles`
+const held = new Map<string, Element>()
+const holding = new AsyncLocalStorage<{ to: string; select?: number[]; stanza?: Element }>()
+let rotationClock = options.rotationClock
+let pluginStorage: PluginContext['storage'] | undefined
+
 class LiveClient extends XMPPClient {
   protected override async sendIQ(iq: Element, timeoutMs?: number): Promise<Element> {
     // Fail exactly the selected list read at the SDK transport boundary; the plugin still
@@ -80,12 +119,97 @@ class LiveClient extends XMPPClient {
       if (!ids && options.manualArchive) throw new Error('Fixture automatic archive disconnected')
       if (query.attrs.queryid) ids?.add(query.attrs.queryid)
     }
-    return super.sendIQ(iq, timeoutMs)
+    const pubsub = iq.getChild('pubsub', NS_PUBSUB)
+    const publish = pubsub?.getChild('publish')
+    const node = publish?.attrs.node
+    const item = publish?.getChild('item')
+    if (rotationClock !== undefined && node && item) {
+      attempts.push({ node, item: item.attrs.id,
+        signed: Number(item.getChild('bundle')?.getChild('spk')?.attrs.id ?? 0) })
+      if (node === modernBundles) {
+        const fault = publishFault
+        if (fault === 'reject') throw new Error('Fixture rejected publish before forwarding')
+        if (fault === 'lose-ack') {
+          await super.sendIQ(iq, timeoutMs)
+          throw new Error('Fixture lost the committed publish acknowledgement')
+        }
+        if (fault === 'hold-ack') {
+          const gate = new Promise<void>((resolve) => { releaseAcknowledgement = resolve })
+          const reply = await super.sendIQ(iq, timeoutMs)
+          awaitingAcknowledgement = true
+          try { await gate; return reply } finally { awaitingAcknowledgement = false }
+        }
+      }
+    }
+    const reply = await super.sendIQ(iq, timeoutMs)
+    const hold = holding.getStore()
+    if (hold?.select !== undefined && iq.attrs.to === hold.to && pubsub?.getChild('items')?.attrs.node === modernBundles) {
+      // Give each sender a disjoint, valid subset of the genuine published
+      // pool, so distinct first exchanges cannot pick the same one-time key.
+      const available = new Set(hold.select)
+      for (const entry of reply.getChild('pubsub', NS_PUBSUB)?.getChild('items')?.getChildren('item') ?? []) {
+        const preKeys = entry.getChild('bundle')?.getChild('prekeys')
+        if (preKeys) preKeys.children = preKeys.children.filter((child) => typeof child === 'string' ||
+          child.name !== 'pk' || available.has(Number(child.attrs.id)))
+      }
+    }
+    return reply
+  }
+
+  protected override async sendStanza(stanza: Element, beforeWrite?: () => void): Promise<void> {
+    const hold = holding.getStore()
+    if (hold && stanza.is('message') && stanza.attrs.to === hold.to && stanza.getChild('encrypted', protocols.omemo2)) {
+      beforeWrite?.()
+      hold.stanza = parse(stanza.toString())
+      return
+    }
+    await super.sendStanza(stanza, beforeWrite)
+  }
+
+  async readBundle({ owner, device, version }: PeerRequests['bundle']['input']) {
+    const legacy = version === 'legacy'
+    const itemId = legacy ? 'current' : String(device)
+    const node = legacy ? `${protocols.legacy}.bundles:${device}` : modernBundles
+    const reply = await this.sendIQ(xml('iq', { type: 'get', to: owner }, xml('pubsub', { xmlns: NS_PUBSUB },
+      xml('items', { node }, xml('item', { id: itemId })))))
+    const item = reply.getChild('pubsub', NS_PUBSUB)?.getChild('items')?.getChild('item')
+    const bundle = item?.getChild('bundle')
+    if (!bundle || item?.attrs.id !== itemId) throw new Error('Wrong PEP bundle item')
+    const signed = bundle.getChild(legacy ? 'signedPreKeyPublic' : 'spk')
+    if (!signed?.text()) throw new Error('PEP bundle has no signed public key')
+    return { item: itemId, signed: Number(legacy ? signed.attrs.signedPreKeyId : signed.attrs.id),
+      signedDigest: createHash('sha256').update(Buffer.from(signed.text(), 'base64')).digest('hex'),
+      preKeys: (bundle.getChild('prekeys')?.getChildren(legacy ? 'preKeyPublic' : 'pk') ?? [])
+        .map(({ attrs }) => Number(legacy ? attrs.preKeyId : attrs.id)).sort((a, b) => a - b) }
   }
 
   async barrier(): Promise<void> {
     await this.sendIQ(xml('iq', { type: 'get' }, xml('ping', { xmlns: NS_PING })), 5_000)
   }
+}
+
+let transportConnections = 0
+const transport = new Set<Socket>()
+const server = rotationClock === undefined ? undefined : createServer((incoming) => {
+  const upstream = connectSocket(Number(new URL(options.ws).port), '127.0.0.1')
+  transport.add(incoming)
+  ++transportConnections
+  incoming.on('error', () => upstream.destroy())
+  upstream.on('error', () => incoming.destroy())
+  incoming.once('close', () => { transport.delete(incoming); upstream.destroy() })
+  upstream.once('close', () => incoming.destroy())
+  incoming.pipe(upstream).pipe(incoming)
+})
+
+async function endpoint() {
+  if (!server) return options.ws
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('No disposable transport listener')
+  const url = new URL(options.ws)
+  url.port = String(address.port)
+  return url.href
 }
 
 const client = new LiveClient()
@@ -114,22 +238,41 @@ async function enable(both: boolean): Promise<Identity> {
         if (!identity) throw new Error('No replacement identity created')
         await replacement.saveIdentity({ ...identity, deviceId: replacementId })
       }
+      pluginStorage = ctx.storage
       await super.init(ctx)
     }
   }
-  const next = new LivePlugin()
+  const next = new LivePlugin(rotationClock === undefined ? undefined : {
+    now: () => rotationClock!, rotationGuard: () => {
+      if (!client.isConnected()) throw new Error('Fixture connection is not online')
+    },
+  })
   protocolId = next.descriptor.id
   if (!client.e2ee) throw new Error('No SDK encryption manager after connect')
   await client.e2ee.register(next)
   plugin = next
   reuseDeviceId = undefined
   client.e2ee.setSendPolicy(options.opportunistic ? 'opportunistic' : 'strict')
-  const identity = await next.ensureIdentity()
-  const device = Number(identity.devices?.[0]?.deviceId)
-  if (!Number.isSafeInteger(device) || device <= 0) throw new Error('No published device ID')
-  if (both) await client.barrier()
-  else await mask(device)
-  return { jid, device, fingerprint: identity.fingerprint }
+  async function register(): Promise<Identity> {
+    const identity = await next.ensureIdentity()
+    const device = Number(identity.devices?.[0]?.deviceId)
+    if (!Number.isSafeInteger(device) || device <= 0) throw new Error('No published device ID')
+    if (both) await client.barrier()
+    else await mask(device)
+    registrationReady = true
+    return { jid, device, fingerprint: identity.fingerprint }
+  }
+  try { return await register() } catch (error) {
+    if (!options.rejectInitialRotationPublish || !(error instanceof Error) ||
+      error.message !== 'Fixture rejected publish before forwarding') throw error
+    const device = await next.getLocalDeviceId()
+    const fingerprint = await next.getOwnFingerprint()
+    if (!device || !fingerprint) throw new Error('No local identity after rejected registration', { cause: error })
+    void next.resumeSignedPreKeyMaintenance(() => {
+      void register().catch((error: unknown) => { registrationFailure = error })
+    })
+    return { jid, device, fingerprint }
+  }
 }
 
 async function mask(device: number): Promise<void> {
@@ -177,7 +320,7 @@ const unwatch = [
   }, { kinds: ['application-stanza-out'] }),
 ]
 
-function summarize(stanza: Element, carbon: Wire['carbon'], content: Content): Wire {
+function summarize(stanza: Element, carbon: Wire['carbon'], content: Content, inspectExchange = false): Wire {
   const format: Protocol[] = []
   const recipients: Wire['recipients'] = { omemo2: [], legacy: [] }
   for (const child of stanza.getChildren('encrypted')) {
@@ -188,7 +331,8 @@ function summarize(stanza: Element, carbon: Wire['carbon'], content: Content): W
     const keyGroups = version === 'legacy' ? (header ? [header] : []) : header?.getChildren('keys') ?? []
     for (const group of keyGroups) {
       for (const key of group.getChildren('key')) {
-        recipients[version].push({ device: Number(key.attrs.rid), ...(group.attrs.jid && { jid: group.attrs.jid }) })
+        recipients[version].push({ device: Number(key.attrs.rid), ...(group.attrs.jid && { jid: group.attrs.jid }),
+          ...(inspectExchange && { keyExchange: key.attrs.kex === 'true' }) })
       }
     }
   }
@@ -231,9 +375,15 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
   async connect() {
     if (options.directory) {
       const { PeerStorage } = await import(new URL('./peerStorage.ts', import.meta.url).href) as typeof import('./peerStorage')
-      client.setE2EEStorageBackend(new PeerStorage(options.directory))
+      class ObservedStorage extends PeerStorage {
+        override async put(key: string, value: Uint8Array): Promise<void> {
+          await super.put(key, value)
+          if (key.includes('\0session/')) sessionWrites++
+        }
+      }
+      client.setE2EEStorageBackend(new ObservedStorage(options.directory))
     }
-    await client.connect({ jid: `${jid}/${options.resource}`, password: `pw-${options.user}-1`, server: options.ws, skipDiscovery: true })
+    await client.connect({ jid: `${jid}/${options.resource}`, password: `pw-${options.user}-1`, server: await endpoint(), skipDiscovery: true })
     return enable(false)
   },
   async send(content) {
@@ -246,7 +396,7 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
       const { name, code: errorCode } = error as { name?: string; code?: string }
       code = errorCode ?? name ?? 'unknown-error'
     }
-    return { id, code, outgoing: outgoing.slice(start).map((stanza) => summarize(stanza, null, content)) }
+    return { id, code, outgoing: outgoing.slice(start).map((stanza) => summarize(stanza, null, content, content.inspectExchange)) }
   },
   wait: waitForMessage,
   async observe(content) {
@@ -258,6 +408,9 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
       wire: received.filter(({ stanza }) => wireId(stanza) === content.id)
         .map(({ stanza, carbon }) => summarize(stanza, carbon, content)),
       events: events.length,
+      exposed: events.filter((message) => message.body === content.body).length +
+        [...chatStore.getState().messages.values()].flat().filter((message) =>
+          (message.originId ?? message.id) === content.id && message.body === content.body).length,
       notAddressedWithoutAttachment: events.filter((message) => message.attachment === undefined &&
         message.contentAvailability?.state === 'failed' && message.contentAvailability.reason === 'not-addressed').length,
       delivered: matching.length,
@@ -323,6 +476,74 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
     }
   },
   mask,
+  async bundle(input) { return client.readBundle(input) },
+  async rotationFault(fault) {
+    publishFault = fault
+    releaseAcknowledgement?.()
+    releaseAcknowledgement = undefined
+  },
+  async rotationSnapshot() {
+    if (registrationFailure) throw registrationFailure
+    if (!pluginStorage) throw new Error('Fixture plugin storage is unavailable')
+    const raw = await pluginStorage.get('omemo2/signed-prekeys')
+    const state = raw && JSON.parse(new TextDecoder().decode(raw)) as import('@fluux/omemo').SignedPreKeyRotationState
+    return { active: state ? state.active.id : undefined, pending: state ? state.pending?.id : undefined,
+      confirmedAt: state ? state.confirmedAt : undefined, previous: state ? state.previous?.key.id : undefined,
+      expiresAt: state ? state.previous?.expiresAt : undefined, attempts,
+      originalSlot: !!(await pluginStorage.get('spk/1')), awaitingAcknowledgement, registrationReady, sessionWrites,
+      preKeys: (await pluginStorage.list('pk/')).map((key) => Number(key.slice(3))).filter((id) => id < 0x1_0000_0000).sort((a, b) => a - b) }
+  },
+  async rotateAt(time) {
+    if (rotationClock === undefined) throw new Error('Fixture clock was not enabled')
+    rotationClock = time
+    await activePlugin().resumeSignedPreKeyMaintenance()
+  },
+  async reconnectAt(time) {
+    if (rotationClock === undefined || !transport.size || !client.e2ee) throw new Error('No rotation transport to reconnect')
+    const manager = client.e2ee
+    const previousConnections = transportConnections
+    const statuses: string[] = []
+    let observedDisconnect = false
+    const reconnected = await new Promise<PeerRequests['reconnectAt']['output']>((resolve, reject) => {
+      const stop = client.subscribe('connection:status', ({ status }) => {
+        statuses.push(status)
+        if (status !== 'online') {
+          observedDisconnect = true
+          activePlugin().pauseSignedPreKeyMaintenance()
+        } else if (observedDisconnect && transportConnections > previousConnections) {
+          clearTimeout(timeout)
+          stop()
+          if (manager !== client.e2ee) reject(new Error('Reconnect replaced the SDK manager'))
+          else void activePlugin().resumeSignedPreKeyMaintenance().then(() => resolve({ sameManager: true, observedDisconnect }), reject)
+        }
+      })
+      const timeout = setTimeout(() => {
+        stop()
+        reject(new Error(`Real transport did not reconnect (connections: ${transportConnections}; statuses: ${statuses.join(', ')})`))
+      }, 20_000)
+      rotationClock = time
+      for (const socket of transport) socket.resetAndDestroy()
+    })
+    await client.barrier()
+    return reconnected
+  },
+  async holdFirst({ to, body, device, select }) {
+    const capture: NonNullable<ReturnType<typeof holding.getStore>> = { to, select }
+    const id = await holding.run(capture, () => client.messages.sendMessage(to, body))
+    const stanza = capture.stanza
+    const key = stanza?.getChild('encrypted', protocols.omemo2)?.getChild('header')?.getChildren('keys')
+      .find((group) => group.attrs.jid === to)?.getChildren('key').find((entry) => Number(entry.attrs.rid) === device)
+    if (!id || !stanza || !key || key.attrs.kex !== 'true') throw new Error('Expected a held first exchange to the specified device')
+    held.set(id, stanza)
+    return { id, exchange: key.text(), wire: summarize(stanza, null, { body }) }
+  },
+  async releaseFirst(id) {
+    const stanza = held.get(id)
+    if (!stanza) throw new Error('The peer did not hold this message')
+    held.delete(id)
+    await client.sendRawXml(stanza.toString())
+    await client.barrier()
+  },
   async disable() {
     const current = activePlugin()
     await current.withdrawIdentity()
@@ -332,8 +553,14 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
   },
   enable,
   async disconnect() {
+    plugin?.pauseSignedPreKeyMaintenance()
+    releaseAcknowledgement?.()
     unwatch.forEach((stop) => stop())
-    try { await client.disconnect({ invalidateFastToken: true }) } finally { client.destroy() }
+    try { await client.disconnect({ invalidateFastToken: true }) } finally {
+      client.destroy()
+      for (const socket of transport) socket.destroy()
+      if (server?.listening) await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
   },
 }
 

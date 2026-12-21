@@ -1,5 +1,5 @@
 import type { PluginStorage } from '@fluux/sdk'
-import type { OmemoStore, IdentityRecord, SignedPreKeyRecord, PreKeyRecord, SessionRecord, TrustRecord } from '@fluux/omemo'
+import type { OmemoStore, IdentityRecord, SignedPreKeyRecord, SignedPreKeyRotationState, SignedPreKeyRotationStore, PreKeyRecord, SessionRecord, TrustRecord } from '@fluux/omemo'
 import { b64encode, b64decode } from '@fluux/omemo'
 
 const enc = new TextEncoder()
@@ -21,6 +21,7 @@ const fromBytes = <T>(b: Uint8Array): T =>
   JSON.parse(dec.decode(b), (_k, v) => (isEncodedBytes(v) ? b64decode(v.__u8) : v)) as T
 
 const spkKey = (id: number) => `spk/${id}`
+const rotationKey = 'omemo2/signed-prekeys'
 const pkKey = (id: number) => `pk/${id}`
 const sessKey = (peer: string, deviceId: number) => `session/${peer}/${deviceId}`
 const trustKey = (peer: string, deviceId: number) => `trust/${peer}/${deviceId}`
@@ -61,6 +62,16 @@ export class PluginStorageOmemoStore implements OmemoStore {
 
   saveSignedPreKey(id: number, r: SignedPreKeyRecord): Promise<void> {
     return this.saveRecord(spkKey(id), r)
+  }
+
+  readonly signedPreKeyRotation: SignedPreKeyRotationStore = {
+    load: () => this.loadRecord<SignedPreKeyRotationState>(rotationKey),
+    save: (state) => this.saveRecord(rotationKey, state),
+    removeOriginal: async (check) => {
+      if (!(await this.storage.get(spkKey(1)))) return
+      check()
+      await this.storage.delete(spkKey(1))
+    },
   }
 
   loadPreKey(id: number): Promise<PreKeyRecord | null> {

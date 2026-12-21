@@ -45,7 +45,10 @@ exec /usr/bin/env -i PATH=/usr/bin:/bin HOME="$root/home" TMPDIR="$root/tmp/" RO
     Pairs = [{<<"sender">>, B} || B <- [<<"modern">>, <<"legacy">>, <<"dual">>, <<"mixed">>]] ++
       [{<<Prefix/binary, Format/binary, "a">>, <<Prefix/binary, Format/binary, "b">>} ||
         Prefix <- [<<"offline">>, <<"archive">>, <<"restart">>, <<"trust">>, <<"withdraw">>, <<"list">>],
-        Format <- [<<"m">>, <<"l">>]],
+        Format <- [<<"m">>, <<"l">>]] ++
+      [{<<"rotationtarget">>, B} || B <- [<<"rotationstable">>, <<"rotationdelayed">>, <<"rotationexpired">>,
+        <<"rotationarchive">>, <<"rotationfresh">>, <<"rotationlegacy">>]] ++
+      [{<<"publishreceiver">>, <<"publishsender">>}, {<<"retryreceiver">>, <<"retryobserver">>}],
     UsersToRegister = lists:usort(Users ++ lists:flatmap(fun({A, B}) -> [A, B] end, Pairs)),
     lists:foreach(fun(U) -> ok = ejabberd_auth:try_register(U, Host, <<"pw-", U/binary, "-1">>) end, UsersToRegister),
     lists:foreach(fun({A, B}) ->

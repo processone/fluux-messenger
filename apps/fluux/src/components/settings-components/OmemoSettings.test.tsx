@@ -16,10 +16,15 @@ import { OmemoSettings } from './OmemoSettings'
 
 const account = 'camille@example.org'
 const label = 'settings.encryption.omemo'
-const withdrawIdentity = vi.fn()
+const installed = new OmemoPlugin()
+const withdrawIdentity = vi.spyOn(installed, 'withdrawIdentity')
 const unregister = vi.fn()
 let owner = account
-const defaultManager = { getAccountJid: () => account, getPlugin: () => ({ withdrawIdentity }), unregister }
+const defaultManager = {
+  getAccountJid: () => account,
+  getPlugin: (id: string) => id === installed.descriptor.id ? installed : null,
+  unregister,
+}
 let manager: E2EEManager | typeof defaultManager = defaultManager
 const client = { getJid: () => `${owner}/laptop`, get e2ee() { return manager }, subscribe: () => () => {} }
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
@@ -40,7 +45,7 @@ beforeEach(async () => {
   setStorageScopeJid(account)
   await prepareAccountEncryption(account)
   invoke.mockClear()
-  withdrawIdentity.mockReset()
+  withdrawIdentity.mockReset().mockResolvedValue(undefined)
   unregister.mockReset()
   useToastStore.setState({ toasts: [] })
   useEncryptionSettingsStore.getState().setOmemoEnabled(false)

@@ -4,7 +4,7 @@
 // session break may trigger repair) and SCE affix scoping. Each case drives two or more
 // real plugin instances over the shared in-memory PEP network, with the host's actual
 // payload shape (a `<body>` that carries no xmlns of its own).
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { xml } from '@xmpp/client'
 import { serializePayloadEnvelope, parsePayloadEnvelope } from '@fluux/sdk'
 import type { ConversationHandle, EncryptedPayload } from '@fluux/sdk'
@@ -16,7 +16,7 @@ import { fetchBundle, fetchDeviceList, publishDeviceList, publishBundle } from '
 import { buildEnvelope } from './sce'
 import { parseXml } from './stanzaData'
 import { setVerified } from './verifiedDevices'
-import { bundlesNode } from './namespaces'
+import { bundlesNode, NS_LEGACY_BUNDLES_PREFIX } from './namespaces'
 import { buildEncrypted } from './encryptedElement'
 import { dataToElement, elementToData } from './stanzaData'
 
@@ -515,6 +515,194 @@ describe('bundle publication', () => {
     await bob.p.decrypt(handle, claim(bob.p, await send(alice, 'bob@x', 'two')), {})
     const after = (await fetchBundle(alice.c.ctx.xmpp, 'bob@x', bob.deviceId))!
     expect(before.preKeys.filter((p) => !after.preKeys.some((q) => q.id === p.id))).toHaveLength(1)
+  })
+
+  it('does not publish an unsaved replacement or promote it after publication is paused (FLM-2002)', async () => {
+    const alice = await ready('alice@x')
+    const bob = createMockPluginContext('bob@x', alice.c.net)
+    const start = Date.UTC(2026, 9, 1, 12)
+    let now = start
+    const plugin = new OmemoPlugin({ rotationGuard: () => undefined, now: () => now })
+    await plugin.init(bob.ctx)
+    const identity = await plugin.ensureIdentity()
+    const device = Number(identity.devices?.[0]?.deviceId)
+    const readBundle = () => fetchBundle(alice.c.ctx.xmpp, 'bob@x', device)
+    const store = new PluginStorageOmemoStore(bob.ctx.storage)
+    const put = bob.ctx.storage.put.bind(bob.ctx.storage)
+    const publish = bob.ctx.xmpp.publishPEP.bind(bob.ctx.xmpp)
+    const original = await readBundle()
+    let counted = 0
+    try {
+      bob.ctx.xmpp.publishPEP = async (...args) => { counted++; return publish(...args) }
+      bob.ctx.storage.put = async (key, value) => {
+        if (key === 'omemo2/signed-prekeys') throw new Error('signed prekey record could not be committed')
+        return put(key, value)
+      }
+      now += 28 * 24 * 60 * 60 * 1000
+      await plugin.resumeSignedPreKeyMaintenance()
+      expect(counted).toBe(0)
+      expect(await readBundle()).toEqual(original)
+
+      bob.ctx.storage.put = put
+      bob.ctx.xmpp.publishPEP = async (...args) => {
+        const state = await store.signedPreKeyRotation.load()
+        expect(state?.pending?.id).toBeGreaterThan(original!.spkId)
+        await publish(...args)
+        plugin.pauseSignedPreKeyMaintenance()
+      }
+      await plugin.resumeSignedPreKeyMaintenance()
+      const visible = await readBundle()
+      const pending = await store.signedPreKeyRotation.load()
+      expect(visible?.spkId).toBeGreaterThan(original!.spkId)
+      expect(pending?.pending?.id).toBe(visible?.spkId)
+      expect(pending?.active.id).toBe(original?.spkId)
+      expect(pending?.confirmedAt).toBe(start)
+      expect(pending?.previous).toBeUndefined()
+    } finally {
+      await plugin.shutdown()
+      await alice.p.shutdown()
+    }
+  })
+
+  it.each(['pending recovery', 'registration'])('retires a key confirmed by %s even if legacy registration fails (FLM-2002)', async (confirmationPath) => {
+    const host = createMockPluginContext('camille@example.org')
+    const plugin = new OmemoPlugin({ rotationGuard: () => undefined, now: () => Date.now() })
+    const readState = () => new PluginStorageOmemoStore(host.ctx.storage).signedPreKeyRotation.load()
+    const start = Date.UTC(2026, 9, 1, 12)
+    const period = 28 * 24 * 60 * 60 * 1000
+    vi.useFakeTimers()
+    vi.setSystemTime(start)
+    try {
+      await plugin.init(host.ctx)
+      await plugin.ensureIdentity()
+      const initial = await readState()
+      expect(initial?.confirmedAt).toBe(start)
+      const writes: string[] = []
+      const publish = host.ctx.xmpp.publishPEP.bind(host.ctx.xmpp)
+      let rejectModern = true
+      host.ctx.xmpp.publishPEP = async (node, ...args) => {
+        writes.push(node)
+        if (node === bundlesNode() && rejectModern) throw new Error('PEP bundle rejected')
+        if (node.startsWith(NS_LEGACY_BUNDLES_PREFIX)) throw new Error('Legacy bundle rejected')
+        await publish(node, ...args)
+      }
+      vi.setSystemTime(start + period)
+      await plugin.resumeSignedPreKeyMaintenance()
+      plugin.pauseSignedPreKeyMaintenance()
+      const pending = await readState()
+      expect(pending?.pending?.id).toBeGreaterThan(initial!.active.id)
+      rejectModern = false
+      let failedRegistration: Promise<unknown> | undefined
+      const finishRegistration = () => {
+        failedRegistration = plugin.ensureIdentity().catch((error: unknown) => error)
+      }
+      if (confirmationPath === 'registration') finishRegistration()
+      else await plugin.resumeSignedPreKeyMaintenance(finishRegistration)
+      expect(await failedRegistration).toEqual(new Error('Legacy bundle rejected'))
+      const confirmed = await readState()
+      expect(confirmed?.active.id).toBe(pending?.pending?.id)
+      expect(confirmed?.previous).toMatchObject({ key: { id: initial?.active.id }, expiresAt: start + 2 * period })
+      expect(writes.filter((node) => node === bundlesNode())).toHaveLength(2)
+      // A host resumes after failed registration, even when no pending ID remains.
+      if (confirmationPath === 'registration') await plugin.resumeSignedPreKeyMaintenance(finishRegistration)
+      await vi.advanceTimersByTimeAsync(period - 1)
+      expect((await readState())?.previous?.key.id).toBe(initial?.active.id)
+      await vi.advanceTimersByTimeAsync(1)
+      expect((await readState())?.previous).toBeUndefined()
+      expect((await readState())?.pending).toBeUndefined()
+      expect(writes.filter((node) => node === bundlesNode())).toHaveLength(2)
+    } finally {
+      await plugin.shutdown()
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['rejection', 'acknowledgement'])('continues registration once after a live refill, then handles legacy %s (FLM-2002)', async (legacy) => {
+    const alice = await ready('alice@example.org')
+    const host = createMockPluginContext('camille@example.org', alice.c.net)
+    const plugin = new OmemoPlugin({ rotationGuard: () => undefined, now: () => Date.now() })
+    const readState = () => new PluginStorageOmemoStore(host.ctx.storage).signedPreKeyRotation.load()
+    const start = Date.UTC(2026, 9, 1, 12)
+    const period = 28 * 24 * 60 * 60 * 1000
+    let enteredLegacy = () => {}
+    const legacyWrite = new Promise<void>((resolve) => { enteredLegacy = resolve })
+    let releaseLegacy = () => {}
+    const heldLegacy = new Promise<void>((resolve) => { releaseLegacy = resolve })
+    vi.useFakeTimers()
+    vi.setSystemTime(start)
+    try {
+      await plugin.init(host.ctx)
+      const identity = await plugin.ensureIdentity()
+      const device = Number(identity.devices?.[0]?.deviceId)
+      const readBundle = () => fetchBundle(alice.c.ctx.xmpp, 'camille@example.org', device)
+      const original = await readBundle()
+      const publish = host.ctx.xmpp.publishPEP.bind(host.ctx.xmpp)
+      let fault: 'lose-ack' | 'reject' | null = 'lose-ack'
+      const writes: string[] = []
+      host.ctx.xmpp.publishPEP = async (node, ...args) => {
+        writes.push(node)
+        if (node.startsWith(NS_LEGACY_BUNDLES_PREFIX)) {
+          if (legacy === 'rejection') throw new Error('Legacy bundle rejected')
+          enteredLegacy()
+          await heldLegacy
+        }
+        if (node === bundlesNode() && fault === 'reject') throw new Error('PEP bundle rejected')
+        await publish(node, ...args)
+        if (node === bundlesNode() && fault === 'lose-ack') throw new Error('PEP acknowledgement lost')
+      }
+      vi.setSystemTime(start + period)
+      await plugin.resumeSignedPreKeyMaintenance()
+      const candidate = await readBundle()
+      expect(candidate?.spkId).toBeGreaterThan(original!.spkId)
+      expect((await readState())?.pending?.id).toBe(candidate?.spkId)
+      expect((await readState())?.confirmedAt).toBe(start)
+      fault = 'reject'
+      const continuations: Promise<unknown>[] = []
+      await plugin.resumeSignedPreKeyMaintenance(() => {
+        continuations.push(plugin.ensureIdentity().then(async () => {
+          await plugin.resumeSignedPreKeyMaintenance()
+          return 'ready'
+        }).catch((error: unknown) => error))
+      })
+      expect(continuations).toHaveLength(0)
+      expect((await readState())?.pending?.id).toBe(candidate?.spkId)
+
+      fault = null
+      const message = 'The reading group meets at the library.'
+      const incoming = await send(alice, 'camille@example.org', message)
+      const handle = await plugin.openConversation({ kind: 'direct', peer: 'alice@example.org' })
+      const delivered = await plugin.decrypt(handle, claim(plugin, incoming), {})
+      expect(parsePayloadEnvelope(textOf(delivered.plaintext))?.[0].text()).toBe(message)
+      expect(continuations).toHaveLength(1)
+      expect(await readState()).toMatchObject({ active: { id: candidate?.spkId }, confirmedAt: start + period,
+        previous: { key: { id: original?.spkId }, expiresAt: start + 2 * period } })
+      expect((await readState())?.pending).toBeUndefined()
+      expect((await readBundle())?.preKeys.filter((key) => !candidate?.preKeys.some(({ id }) => id === key.id))).toHaveLength(1)
+      if (legacy === 'rejection') {
+        expect(await continuations[0]).toEqual(new Error('Legacy bundle rejected'))
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(writes.filter((node) => node === bundlesNode())).toHaveLength(3)
+      } else {
+        await legacyWrite
+        expect(writes.filter((node) => node.startsWith(NS_LEGACY_BUNDLES_PREFIX))).toHaveLength(1)
+        // Queue the recovery timer behind registration before allowing registration to finish.
+        await vi.advanceTimersByTimeAsync(2_000)
+        releaseLegacy()
+        expect(await continuations[0]).toBe('ready')
+        await vi.advanceTimersByTimeAsync(period - 2_001)
+        expect((await readBundle())?.spkId).toBe(candidate?.spkId)
+        await vi.advanceTimersByTimeAsync(1)
+        expect((await readBundle())?.spkId).toBeGreaterThan(candidate!.spkId)
+        expect((await readState())?.previous?.key.id).toBe(candidate?.spkId)
+        expect(writes.filter((node) => node === bundlesNode())).toHaveLength(4)
+      }
+      expect(continuations).toHaveLength(1)
+    } finally {
+      releaseLegacy()
+      await plugin.shutdown()
+      await alice.p.shutdown()
+      vi.useRealTimers()
+    }
   })
 
   it('never runs two bundle publications at once', async () => {
