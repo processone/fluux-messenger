@@ -205,10 +205,11 @@ test('leaves composing keys to the input method in both desktop reaction pickers
 
 // FLM-2027: the emoji grid, not the held conversation, owns wheel input over the picker.
 for (const entry of ['toolbar', 'right-click'] as const) {
-  for (const target of ['emoji grid', 'top of the emoji grid', 'conversation'] as const) {
-    if (target === 'top of the emoji grid' && entry === 'right-click') continue
+  const edge = entry === 'toolbar' ? 'top of the emoji grid' : 'clipped end of the emoji grid'
+  for (const target of ['emoji grid', edge, 'conversation'] as const) {
     test(`${entry}: wheel over the ${target} stays on that surface`, async ({ page }) => {
-      await page.setViewportSize({ width: 1000, height: 700 })
+      const short = target === 'clipped end of the emoji grid'
+      await page.setViewportSize({ width: 1000, height: short ? 390 : 700 })
       await page.addInitScript(() => localStorage.setItem('i18nextLng', 'en'))
       await bootDemo(page, '/demo.html?tutorial=false&scene=showcase')
       await page.evaluate(() => (window as unknown as { __demoClient: { stopAnimation(): void } }).__demoClient.stopAnimation())
@@ -227,7 +228,17 @@ for (const entry of ['toolbar', 'right-click'] as const) {
       const host = picker(page)
       const grid = host.locator('.scroll')
       const list = page.locator('[data-message-list]')
+      const menu = page.getByRole('menu', { name: 'More options' })
+      const clippedBottom = () => grid.evaluate(el => {
+        const scrollbox = (el.getRootNode() as ShadowRoot).host.closest('[role="menu"]')!
+        return el.getBoundingClientRect().bottom - scrollbox.getBoundingClientRect().bottom
+      })
       await expect(grid).toBeVisible()
+      if (short) {
+        // Start at the end of the catalog, with its bottom still clipped by the outer menu.
+        await grid.evaluate(el => { el.scrollTop = el.scrollHeight })
+        await expect.poll(clippedBottom).toBeGreaterThan(1)
+      }
       const point = await grid.evaluate((element, target) => {
         const root = element.getRootNode() as ShadowRoot
         const surface = target === 'conversation' ? document.querySelector('[data-message-list]')! : element
@@ -264,6 +275,13 @@ for (const entry of ['toolbar', 'right-click'] as const) {
         }))
         await page.mouse.wheel(0, -160)
         expect(await settledWheel.evaluate(wheel => wheel.received)).toBe(true)
+        await expect(host).toBeVisible()
+        expect(await list.evaluate(el => el.scrollTop)).toBe(before)
+      } else if (short) {
+        const menuBefore = await menu.evaluate(el => el.scrollTop)
+        await page.mouse.wheel(0, 160)
+        await expect.poll(() => menu.evaluate(el => el.scrollTop)).toBeGreaterThan(menuBefore)
+        await expect.poll(clippedBottom).toBeLessThanOrEqual(1)
         await expect(host).toBeVisible()
         expect(await list.evaluate(el => el.scrollTop)).toBe(before)
       } else {
