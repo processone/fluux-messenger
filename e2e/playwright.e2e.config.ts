@@ -155,25 +155,6 @@ const ENGINES = [
 const excludeChromiumScrollReading = process.env.FLUUX_E2E_EXCLUDE_CHROMIUM_SCROLL_READING === '1'
 const excludeWebkitScrollReading = process.env.FLUUX_E2E_EXCLUDE_WEBKIT_SCROLL_READING === '1'
 
-const suiteProjects = SUITES.flatMap(suite =>
-  ENGINES.map(engine => ({
-    name: `${suite.name}-${engine.name}`,
-    testMatch: typeof suite.testMatch === 'string' ? suite.testMatch : [...suite.testMatch],
-    use: { ...engine.use },
-  })),
-)
-
-// Playwright shards by test count in project order. Pair the long Members layout
-// matrix with lighter WebKit projects without changing Chromium or project IDs.
-if (excludeWebkitScrollReading) {
-  const members = suiteProjects.findIndex(project => project.name === 'members-header-webkit')
-  const drop = suiteProjects.findIndex(project => project.name === 'file-drop-conversation-webkit')
-  if (members < 0 || drop < 0) throw new Error('Missing WebKit project for shard balancing')
-  const membersProject = suiteProjects[members]
-  suiteProjects[members] = suiteProjects[drop]
-  suiteProjects[drop] = membersProject
-}
-
 export default defineConfig({
   testDir: '.',
   // Playwright runs this after starting or reusing the preview and before launching workers.
@@ -257,7 +238,13 @@ export default defineConfig({
       testMatch: ['scroll-native-pan.ts', 'scroll-native-pan-estimates.ts'],
       use: { ...devices['Desktop Chrome'], launchOptions: { args: ['--enable-blink-features=MiddleClickAutoscroll'] } },
     },
-    ...suiteProjects,
+    ...SUITES.flatMap(suite =>
+      ENGINES.map(engine => ({
+        name: `${suite.name}-${engine.name}`,
+        testMatch: typeof suite.testMatch === 'string' ? suite.testMatch : [...suite.testMatch],
+        use: { ...engine.use },
+      })),
+    ),
     // Chromium only, deliberately. The anomaly smoke test reads a JavaScript global
     // and is engine-independent, so a second engine would double its cost for no
     // signal. The suites above run on both because they measure layout, which is
