@@ -5,6 +5,13 @@ All notable changes to Fluux Messenger are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.2] - 2026-12-21
+
+### Fixed
+
+- On mobile web, the on-screen keyboard no longer covers conversation controls or unread messages, and long drafts scroll inside the message box.
+- Emoji reaction pickers stay open while you scroll, so you can reach the last rows.
+
 ## [0.19.1] - 2026-12-17
 
 ### Added
@@ -1079,6 +1086,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - First commit: Initial XMPP web client with React SDK
 
+[0.19.2]: https://github.com/processone/fluux-messenger/compare/v0.19.1...v0.19.2
 [0.19.1]: https://github.com/processone/fluux-messenger/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/processone/fluux-messenger/compare/v0.18.3...v0.19.0
 [0.18.3]: https://github.com/processone/fluux-messenger/compare/v0.18.2...v0.18.3
