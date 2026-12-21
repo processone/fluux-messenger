@@ -8,14 +8,15 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const root = fileURLToPath(new URL('../', import.meta.url))
 const changelogFile = 'apps/fluux/src/data/changelog.ts'
 
-for (const { version, date, tag = false } of [
+for (const { version, date, tag = false, branch } of [
   { version: '0.18.0', date: 'Unreleased' },
   { version: '0.18.0-beta.1', date: 'Unreleased' },
   { version: '0.18.0', date: 'Unreleased', tag: true },
   { version: '0.18.0-beta.1', date: 'Unreleased', tag: true },
   { version: '0.18.0', date: ' Unreleased ' },
-  { version: '0.18.0', date: '2026-09-15' },
-  { version: '0.18.0-beta.1', date: '2026-09-15' },
+  { version: '0.18.0', date: '2026-09-15', branch: 'main' },
+  { version: '0.18.0-beta.1', date: '2026-09-15', branch: 'maintenance/0.18' },
+  { version: '0.18.0-beta.1', date: '2026-09-15', branch: 'maintenance/0.18', tag: true },
 ]) {
   const isDraft = date.trim() === 'Unreleased'
   test(`release preparation ${isDraft ? 'rejects' : 'preserves'} ${date} for ${version}${tag ? ' with --tag' : ''}`, async (t) => {
@@ -70,19 +71,34 @@ for (const { version, date, tag = false } of [
       import childProcess from 'node:child_process'
       import { appendFileSync } from 'node:fs'
       import { syncBuiltinESMExports } from 'node:module'
+      const spawn = childProcess.spawnSync
+      const unexpected = (command) => {
+        appendFileSync(new URL('./unexpected-launch', import.meta.url), command + '\\n')
+        throw new Error('Unexpected command: ' + command)
+      }
       childProcess.execSync = (command) => {
-        appendFileSync(new URL('./toolchain-calls', import.meta.url), command)
+        appendFileSync(new URL('./toolchain-calls', import.meta.url), command + '\\n')
         if (command === 'git tag --list "v*"') return 'v0.17.3\\nv0.17.4\\n'
-        if (!['npm install --package-lock-only', 'cargo check'].includes(command)) {
-          throw new Error('Unexpected command: ' + command)
+        if (['npm install --package-lock-only', 'cargo check'].includes(command)) return ''
+        if (${tag} && command === 'git tag -a v0.18.0-beta.1 -m "Release v0.18.0-beta.1"') return ''
+        return unexpected(command)
+      }
+      childProcess.spawnSync = (program, args, options) => {
+        if (program === 'git' && args?.length === 2 && args[0] === 'branch' && args[1] === '--show-current') {
+          return spawn(program, args, options)
         }
-        return ''
+        return unexpected(JSON.stringify([program, args]))
       }
       syncBuiltinESMExports()
     `)
     mkdirSync(join(fixture, 'scripts'))
     for (const script of ['prepare-release.js', 'update-channel-contract.mjs']) {
       copyFileSync(join(root, `scripts/${script}`), join(fixture, `scripts/${script}`))
+    }
+
+    if (branch) {
+      const git = spawnSync('git', ['init', '-b', branch], { cwd: fixture, encoding: 'utf8' })
+      assert.equal(git.status, 0, git.error?.message || git.stderr)
     }
 
     const run = () => spawnSync(process.execPath, [
@@ -106,6 +122,24 @@ for (const { version, date, tag = false } of [
     }
     assert.equal(result.status, 0, result.stderr || result.stdout)
     assert.equal(result.stderr, '')
+    const nextSteps = result.stdout.split('Next steps:')[1]
+    // Requested maintenance guidance: main runs the workflow; the full selected tag supplies the build.
+    if (branch === 'main') {
+      assert.match(nextSteps, /Push: git push origin main && git push origin v0\.18\.0\b/)
+      assert.doesNotMatch(nextSteps, /gh workflow run/)
+    } else {
+      if (tag) {
+        assert.match(result.stdout, /Created tag: v0\.18\.0-beta\.1\b/)
+        assert.doesNotMatch(result.stdout, /To push: git push origin/)
+        assert.match(nextSteps, /verify the local tag points to the reviewed commit on main before pushing it\./)
+      } else {
+        assert.match(nextSteps, /Merge through review, then follow docs\/RELEASE\.md to tag the reviewed commit on main\./)
+      }
+      assert.match(nextSteps, /If v0\.18\.0-beta\.1 already exists on GitHub as an eligible protected tag/)
+      assert.match(nextSteps, /gh workflow run release\.yml --repo processone\/fluux-messenger --ref main -f tag=v0\.18\.0-beta\.1\b/)
+      assert.match(nextSteps, /main supplies the workflow; v0\.18\.0-beta\.1 supplies the build source\./)
+      assert.doesNotMatch(nextSteps, /git (?:tag -a|push origin main)/)
+    }
     // Approved channel plan: release preparation preserves full Desktop identity.
     assert.equal(JSON.parse(read('apps/fluux/desktop-release.json')).version, version)
 
@@ -150,6 +184,7 @@ for (const { version, date, tag = false } of [
     const repeated = run()
     assert.equal(repeated.status, 0, repeated.stderr || repeated.stdout)
     assert.equal(repeated.stderr, '')
+    assert.equal(existsSync(join(fixture, 'unexpected-launch')), false)
     const rerun = await import(`${pathToFileURL(join(fixture, changelogFile)).href}?rerun`)
     assert.deepEqual(rerun.changelog, firstChangelog)
     assert.equal(read('CHANGELOG.md'), firstMarkdown)
