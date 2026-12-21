@@ -10,7 +10,7 @@ sequoia-openpgp = { version = "=2.6.0", default-features = false, features = ["c
 anyhow = "=1.0.105"
 ring = "=0.17.14"
 base64 = "=0.23.1"
-quick-xml = "=0.42.0"
+quick-xml = "=0.43.0"
 idna = "=1.1.0"
 icu_normalizer = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
 tls-trust-policy = { path = "../tls-trust-policy", features = ["certificate-pin", "rustls-offer"] }
