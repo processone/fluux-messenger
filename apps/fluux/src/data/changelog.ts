@@ -26,6 +26,17 @@ export const changelog: ChangelogEntry[] = [
     }],
   },
   {
+    version: '0.19.2',
+    date: '2026-12-21',
+    sections: [{
+      type: 'fixed',
+      items: [
+        'On mobile web, the on-screen keyboard no longer covers conversation controls or unread messages, and long drafts scroll inside the message box.',
+        'Emoji reaction pickers stay open while you scroll, so you can reach the last rows.',
+      ],
+    }],
+  },
+  {
     version: '0.19.1',
     date: '2026-12-17',
     sections: [{
