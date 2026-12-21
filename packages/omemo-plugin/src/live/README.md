@@ -91,9 +91,11 @@ subscriptions and use the same fixture password pattern.
 
 The suite injects a rejection before forwarding an IQ and simulates a dropped
 acknowledgement after ejabberd commits another IQ. An independent peer reads the
-same item. The suite also checks retry without traffic, refill during a pending
-acknowledgement, worker restart with the same profile, three independent old-key
-starts, and unchanged legacy publication on the rotation build. It records
+same item. The suite also checks retry without traffic after a rejected restart
+publication, refill during a pending acknowledgement, an interrupted loopback
+connection with the same SDK manager, and a worker restart with the same profile.
+Three independent old-key starts cover live delivery, MAM and expiry. The test
+compares the legacy `current` item's signed public key before and after rotation. It records
 sanitized IDs and outcomes in `omemo-rotation-observations.json` when
 `OMEMO_LIVE_EVIDENCE` is set. It uses the SDK and plugin against real PEP and MAM
 with disposable file storage; it does not exercise the native sealed store or

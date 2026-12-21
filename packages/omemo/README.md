@@ -35,9 +35,12 @@ library: legacy session peer keys have a reserved prefix, and legacy prekey stor
 
 To support OMEMO 2 signed-prekey rotation, a host can provide the optional
 `OmemoStore.signedPreKeyRotation` adapter and atomically replace its state record.
-The host schedules `maintainSignedPreKeys`, serializes publication, and calls
-`confirmBundlePublication` with the signed ID and revision from the acknowledged
-`bundleForPublication` snapshot. Reading a rotated account does not require the
+Set `trackInitialSignedPreKey` when creating an opted-in account, and call
+`prepareInitialSignedPreKey` before its first publication. For a migrated account
+whose original key date is unknown, call `confirmSignedPreKeyRegistration`
+after the first successful post-upgrade registration. The host schedules
+`maintainSignedPreKeys`, serializes publication, and calls `confirmBundlePublication`
+with the signed ID and revision from the acknowledged `bundleForPublication` snapshot. Reading a rotated account does not require the
 host to schedule new rotations. Do not remove the storage adapter while a
 published key may still be read from it. Legacy key storage is unchanged.
 

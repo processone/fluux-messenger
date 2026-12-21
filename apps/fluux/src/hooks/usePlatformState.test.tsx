@@ -18,6 +18,8 @@ const {
   mockClientNudgeReconnect,
   mockClientVerifyConnectionHealth,
   mockClientHandleKeepaliveTick,
+  mockPauseOmemoMaintenance,
+  mockResumeOmemoMaintenance,
   mockGetReconnectIntent,
   mockConnectionStatus,
   tauriListeners,
@@ -91,6 +93,8 @@ const {
     mockClientNudgeReconnect: vi.fn(),
     mockClientVerifyConnectionHealth: vi.fn().mockResolvedValue(undefined),
     mockClientHandleKeepaliveTick: vi.fn(),
+    mockPauseOmemoMaintenance: vi.fn(),
+    mockResumeOmemoMaintenance: vi.fn(),
     mockGetReconnectIntent: vi.fn(() => 'active' as 'active' | 'logged-out'),
     mockConnectionStatus: { current: 'online' },
     tauriListeners: listeners,
@@ -132,6 +136,7 @@ vi.mock('@fluux/sdk/react', () => ({
 
 vi.mock('@fluux/sdk', () => {
   const client = {
+    e2ee: {},
     notifySystemState: mockClientNotifySystemState,
     roomReadMarkers: { refreshForegroundConsent: mockRefreshRoomConsent, suspendViewing: mockSuspendRoomViewing },
     setClientState: mockClientSetClientState,
@@ -162,6 +167,11 @@ vi.mock('@fluux/sdk', () => {
     },
   }
 })
+
+vi.mock('@/e2ee/registerOmemo', () => ({
+  pauseOmemoMaintenance: mockPauseOmemoMaintenance,
+  resumeOmemoMaintenance: mockResumeOmemoMaintenance,
+}))
 
 vi.mock('@/utils/reconnectIntent', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/utils/reconnectIntent')>(),
@@ -674,10 +684,31 @@ describe('usePlatformState', () => {
     })
   })
 
-  describe('Effect 2 OS-wake demotion (reload-only)', () => {
+  describe('Effect 2 native display wake', () => {
     beforeEach(() => {
       installTauriIpc()
       clearReloadMarker()
+    })
+
+    it.each(['system-did-wake', 'system-did-wake-deferred'])('resumes maintenance after a short sleep on %s without reconnecting (FLM-2002)', async (event) => {
+      renderHook(() => usePlatformState())
+      await waitForListener('system-will-sleep')
+      await waitForListener(event)
+      await act(async () => {
+        tauriListeners.get('system-will-sleep')!({ payload: undefined })
+        await vi.advanceTimersByTimeAsync(5_000)
+      })
+      expect(mockPauseOmemoMaintenance).toHaveBeenCalledTimes(1)
+      expect(mockResumeOmemoMaintenance).not.toHaveBeenCalled()
+      await act(async () => {
+        if (event === 'system-did-wake') {
+          tauriListeners.get(event)!({ payload: { displayActive: false } })
+          expect(mockResumeOmemoMaintenance).not.toHaveBeenCalled()
+        }
+        tauriListeners.get(event)!({ payload: event === 'system-did-wake' ? { displayActive: true } : 5 })
+      })
+      expect(mockResumeOmemoMaintenance).toHaveBeenCalledTimes(1)
+      expect(mockClientNotifySystemState.mock.calls.filter(([state]) => state === 'awake')).toHaveLength(0)
     })
 
     it('does NOT call notifySystemState("awake") on system-did-wake (reconnect is keepalive-driven)', async () => {

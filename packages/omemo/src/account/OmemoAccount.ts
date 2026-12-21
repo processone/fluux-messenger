@@ -279,6 +279,10 @@ export class OmemoAccount {
     await rotation.removeOriginal(check)
   }
 
+  async hasPendingSignedPreKey(): Promise<boolean> {
+    return !!(await this.store.signedPreKeyRotation?.load())?.pending
+  }
+
   maintainSignedPreKeys(check: () => void): Promise<{ pending: boolean; dueAt: number | null }> {
     return this.serialize(async () => {
       const rotation = this.store.signedPreKeyRotation

@@ -137,6 +137,50 @@ it('checks an overdue signed prekey at ready reconnect with the same registered 
   }
 })
 
+it('replays a ready reconnect after the prior registration write drains (FLM-2002)', async () => {
+  const { client, manager, ctx, restore, emit } = setup({ shell: 'desktop', os: 'macos' })
+  const connectionStatus = connectionStore.getState().status
+  const preference = buildScopedStorageKey('fluux-e2ee-omemo-enabled', account)
+  const publish = ctx.xmpp.publishPEP.bind(ctx.xmpp)
+  let release = () => {}
+  let received = () => {}
+  const held = new Promise<void>((resolve) => { release = resolve })
+  const firstWrite = new Promise<void>((resolve) => { received = resolve })
+  let attempts = 0
+  ctx.xmpp.publishPEP = async (...args) => {
+    await publish(...args)
+    if (args[0] === NS_BUNDLES && ++attempts === 1) {
+      received()
+      await held
+    }
+  }
+  setStorageScopeJid(account)
+  try {
+    await prepareAccountEncryption(account)
+    useEncryptionSettingsStore.getState().setOmemoEnabled(true)
+    connectionStore.getState().setStatus('online')
+    const hook = renderHook(() => useE2EEPluginRegistration(client, async () => {}))
+    try {
+      await firstWrite
+      connectionStore.getState().setStatus('reconnecting')
+      emit('connection:status', { status: 'reconnecting' })
+      connectionStore.getState().setStatus('online')
+      emit('connection:status', { status: 'online' })
+      expect(useEncryptionSettingsStore.getState().omemoRegistered).toBe(false)
+      release()
+      await waitFor(() => expect(useEncryptionSettingsStore.getState().omemoRegistered).toBe(true))
+      expect(attempts).toBe(2)
+      expect(await ctx.xmpp.queryPEP(account, NS_BUNDLES)).toHaveLength(1)
+    } finally { release(); hook.unmount() }
+  } finally {
+    await manager.unregister(OMEMO_ID)
+    connectionStore.getState().setStatus(connectionStatus)
+    localStorage.removeItem(preference)
+    setStorageScopeJid(null)
+    restore()
+  }
+})
+
 it('blocks plaintext before OMEMO starts or when sealed reads fail, but preserves an explicit override (FLM-1201 part 3)', async () => {
   const { client, manager, restore } = setup({ shell: 'desktop', os: 'macos' })
   const overrideKey = buildScopedStorageKey('fluux-e2ee-plaintext-overrides', account)

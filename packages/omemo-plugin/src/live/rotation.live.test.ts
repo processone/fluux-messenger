@@ -48,18 +48,19 @@ describe.runIf(ws)('desktop signed prekey rotation over ejabberd', () => {
   async function setup() {
     const root = await mkdtemp(join(process.env.OMEMO_LIVE_STATE ?? tmpdir(), 'omemo-rotation-'))
     const fixture = liveMessagingFixture(ws!)
-    return { root, fixture, connect: (user: string, rotationClock?: number, formats: Protocol[] = ['omemo2']) =>
-      fixture.connect(user, 'desktop', formats, { stateRoot: root, opportunistic: true, manualArchive: true, rotationClock }) }
+    return { root, fixture, connect: (user: string, rotationClock?: number, formats: Protocol[] = ['omemo2'], rejectInitialRotationPublish = false) =>
+      fixture.connect(user, 'desktop', formats, { stateRoot: root, opportunistic: true, manualArchive: true,
+        rotationClock, rejectInitialRotationPublish }) }
   }
 
   async function protectedSend(from: LivePeer, to: LivePeer, body: string, version: Protocol = 'omemo2') {
-    const result = await from.send({ to: to.jid, body })
+    const result = await from.send({ to: to.jid, body, inspectExchange: true })
     expect(result.code).toBeUndefined()
     expect(result.id).toBeTruthy()
     expect(result.outgoing).toHaveLength(1)
     expect(result.outgoing[0]).toMatchObject({ format: [version], hasClearContent: false })
     expect(result.outgoing[0].recipients[version]).toContainEqual(expect.objectContaining({ device: to.device }))
-    return { id: result.id!, body }
+    return { id: result.id!, body, wire: result.outgoing[0] }
   }
 
   async function exactlyOnce(peer: LivePeer, sample: { id: string; body: string }) {
@@ -93,7 +94,8 @@ describe.runIf(ws)('desktop signed prekey rotation over ejabberd', () => {
     await target.rotationFault('lose-ack')
     await target.rotateAt(due + 1)
     const visible = await bundle(peer, target)
-    expect(visible).toEqual({ ...before, signed: rejected.pending })
+    expect(visible).toMatchObject({ item: before.item, preKeys: before.preKeys, signed: rejected.pending })
+    expect(visible.signedDigest).not.toBe(before.signedDigest)
     expect(await target.rotationSnapshot()).toMatchObject({ active: before.signed, pending: visible.signed, confirmedAt: start })
     expect((await target.rotationSnapshot()).expiresAt).toBeUndefined()
 
@@ -117,7 +119,7 @@ describe.runIf(ws)('desktop signed prekey rotation over ejabberd', () => {
       await retry
       await exactlyOnce(target, first)
       const final = await bundle(peer, target)
-      expect(final).toEqual({ item: visible.item, signed: visible.signed, preKeys: during.preKeys })
+      expect(final).toEqual({ ...visible, preKeys: during.preKeys })
       expect(final.preKeys).toHaveLength(100)
       expect(final.preKeys).not.toContain(consumed)
       const state = await target.rotationSnapshot()
@@ -160,7 +162,8 @@ describe.runIf(ws)('desktop signed prekey rotation over ejabberd', () => {
     // Go overdue by several intervals before the restart; one replacement is sufficient.
     const overdue = due + 3 * period
     await target.rotationFault('lose-ack')
-    await target.rotateAt(overdue)
+    const reconnect = await target.reconnectAt(overdue)
+    expect(reconnect).toEqual({ sameManager: true, observedDisconnect: true })
     const pending = await target.rotationSnapshot()
     expect(pending).toMatchObject({ active: staged.pending, confirmedAt: due })
     expect(pending.pending).toBeGreaterThan(staged.pending!)
@@ -169,18 +172,24 @@ describe.runIf(ws)('desktop signed prekey rotation over ejabberd', () => {
     await target.logout()
 
     const confirmedAt = overdue + day
-    const restarted = await connect('retryreceiver', confirmedAt)
+    const restarted = await connect('retryreceiver', confirmedAt, ['omemo2'], true)
+    const rejected = await restarted.rotationSnapshot()
+    expect(rejected).toMatchObject({ active: pending.active, pending: pending.pending, registrationReady: false })
+    expect(rejected.expiresAt).toBeUndefined()
+    await restarted.rotationFault(null)
+    await expect.poll(async () => (await restarted.rotationSnapshot()).registrationReady, { timeout: 8_000 }).toBe(true)
     const recovered = await restarted.rotationSnapshot()
     expect(restarted.device).toBe(target.device)
     expect(restarted.fingerprint).toBe(target.fingerprint)
     expect(recovered).toMatchObject({ active: pending.pending, previous: pending.active,
       confirmedAt, expiresAt: confirmedAt + period })
-    expect(recovered.attempts.filter(({ node }) => node === modern)).toEqual([
-      { node: modern, item: original.item, signed: pending.pending },
-    ])
+    const attempts = recovered.attempts.filter(({ node }) => node === modern)
+    expect(attempts.length).toBeGreaterThanOrEqual(3)
+    expect(attempts).toEqual(attempts.map(() => ({ node: modern, item: original.item, signed: pending.pending })))
     expect(await bundle(observer, restarted)).toMatchObject({ item: original.item, signed: pending.pending })
     return { original: original.signed, idleRetry: staged.pending, recovered: recovered.active,
-      retained: recovered.previous, expiresAt: recovered.expiresAt, sameDeviceAndFingerprint: true }
+      retained: recovered.previous, expiresAt: recovered.expiresAt, sameDeviceAndFingerprint: true,
+      reconnect, rejectedRestartPublicationStayedPending: true, restartAttempts: attempts.length }
   })
 
   // FLM-2002: use actual first-message keys, not a cached session, across
@@ -239,6 +248,7 @@ describe.runIf(ws)('desktop signed prekey rotation over ejabberd', () => {
 
     await delayed.releaseFirst(held.id)
     await exactlyOnce(resumed, held)
+    expect((await resumed.rotationSnapshot()).sessionWrites).toBeGreaterThan(persisted.sessionWrites)
     await send(resumed, delayed, 'Thanks, I will use that entrance.')
     const fresh = await connect('rotationfresh')
     const freshFirst = await fresh.holdFirst({ to: target.jid, device: target.device, body: 'The library has confirmed our reservation.' })
@@ -259,17 +269,26 @@ describe.runIf(ws)('desktop signed prekey rotation over ejabberd', () => {
     expect(refused.wire).toHaveLength(1)
     expect(refused.wire[0]).toMatchObject({ format: ['omemo2'], hasClearContent: false })
     expect(refused.delivered).toBe(0)
+    expect(refused.exposed).toBe(0)
     expect(await resumed.rotationSnapshot()).toEqual(pruned)
     expect(await resumed.sentSince({ from: cursor, to: expired.jid, allow: '' })).toBe(0)
     expect(await resumed.previousTrust({ jid: expired.jid, deviceId: String(expired.device), fingerprint: expired.fingerprint })).toEqual(beforeTrust)
-    await send(stable, resumed, 'We can keep our regular timeslot.')
-    await send(resumed, stable, 'I will keep the reservation.')
+    const [stableCursor, resumedCursor] = await Promise.all([stable.sentCursor(), resumed.sentCursor()])
+    const ongoing = await protectedSend(stable, resumed, 'We can keep our regular timeslot.')
+    await exactlyOnce(resumed, ongoing)
+    const reply = await protectedSend(resumed, stable, 'I will keep the reservation.')
+    await exactlyOnce(stable, reply)
+    expect(ongoing.wire.recipients.omemo2).toContainEqual(expect.objectContaining({ device: resumed.device, keyExchange: false }))
+    expect(reply.wire.recipients.omemo2).toContainEqual(expect.objectContaining({ device: stable.device, keyExchange: false }))
+    expect(await stable.sentSince({ from: stableCursor, to: resumed.jid, allow: ongoing.id })).toBe(0)
+    expect(await resumed.sentSince({ from: resumedCursor, to: stable.jid, allow: reply.id })).toBe(0)
     await send(resumed, legacy, 'The legacy copy is still available.', 'legacy')
     expect(await bundle(legacy, resumed, 'legacy')).toEqual(legacyBefore)
     return { oldSigned: original.signed, replacement: newBundle.signed, heldOneTime: held.pkId,
       expiredOneTime: later.pkId, archiveOneTime: archived.pkId, archive: read, freshSigned: freshId,
       oldMessageDeliveries: 1, expiredMessageDeliveries: refused.delivered, expiresAt: persisted.expiresAt,
-      legacySigned: legacyBefore.signed, legacyPool: legacyBefore.preKeys.length,
-      preservedDeviceFingerprintTrustAndProtectedFollowUp: true }
+      legacySigned: legacyBefore.signed, legacySignedDigest: legacyBefore.signedDigest, legacyPool: legacyBefore.preKeys.length,
+      archiveSessionWrites: 0, expiredSessionWrites: 0, expiredBodyExposures: refused.exposed,
+      preservedDeviceFingerprintTrustAndProtectedFollowUp: true, freshExchangesOrRepairsInEstablishedSession: 0 }
   })
 })

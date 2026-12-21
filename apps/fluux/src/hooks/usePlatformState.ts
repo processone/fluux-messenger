@@ -540,9 +540,13 @@ export function usePlatformState() {
     let unlistenSleep: UnlistenFn | undefined
 
     void import('@tauri-apps/api/event').then(({ listen }) => {
-      // Immediate wake notification — DEMOTED to rendering-only. The native
-      // keepalive tick is the reconnect authority now; OS wake only triggers
-      // the WRY webview reload when the sleep span is long enough.
+      const finishDisplayWake = (source: string) => {
+        const sleepDuration = sleepStartRef.current ? Date.now() - sleepStartRef.current : undefined
+        sleepStartRef.current = null
+        if (!maybeReloadOnLongWake(sleepDuration, source)) resumeOmemoMaintenance(client)
+      }
+      // Native keepalive still owns reconnect; these events only restore
+      // display-active work or reload a stalled webview.
       void listen<SystemWakePayload | undefined>('system-did-wake', (event) => {
         if (cancelled) return
         // DarkWake filter: when macOS wakes for background sync and the
@@ -555,23 +559,18 @@ export function usePlatformState() {
           return
         }
         if (!shouldHandleWake('system-did-wake')) return
-        const sleepDuration = sleepStartRef.current ? Date.now() - sleepStartRef.current : undefined
-        sleepStartRef.current = null
-        maybeReloadOnLongWake(sleepDuration, 'system-did-wake')
+        finishDisplayWake('system-did-wake')
       }).then(fn => {
         if (cancelled) { fn() } else { unlistenWake = fn }
       })
 
-      // Deferred wake notification — DEMOTED to rendering-only (same rationale).
       // App was in background during wake; Tauri delivers it with a delay
       // measured in seconds.
       void listen<number>('system-did-wake-deferred', (event) => {
         if (cancelled) return
         const delaySecs = event.payload || 0
         if (!shouldHandleWake('system-did-wake-deferred')) return
-        const sleepDuration = sleepStartRef.current ? Date.now() - sleepStartRef.current : undefined
-        sleepStartRef.current = null
-        maybeReloadOnLongWake(sleepDuration, `system-did-wake-deferred +${delaySecs}s`)
+        finishDisplayWake(`system-did-wake-deferred +${delaySecs}s`)
       }).then(fn => {
         if (cancelled) { fn() } else { unlistenWakeDeferred = fn }
       })

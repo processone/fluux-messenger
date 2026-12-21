@@ -10,8 +10,10 @@ import { knownSealedAccountIdentity } from './sealedAccountIdentity'
 export { OMEMO_ID } from './omemoProtocolPreference'
 
 type Manager = NonNullable<XMPPClient['e2ee']>
-const pending = new WeakMap<Manager, Promise<void>>()
+type RegistrationAttempt = { operation: Promise<void>; interrupted: boolean; readyAgain: boolean }
+const pending = new WeakMap<Manager, RegistrationAttempt>()
 const published = new WeakSet<Manager>()
+const withdrawing = new WeakSet<Manager>()
 const erasing = new Set<string>()
 const settings = useEncryptionSettingsStore.getState
 
@@ -33,15 +35,31 @@ function installedOmemo(manager: Manager): OmemoPlugin | undefined {
 }
 
 export function pauseOmemoMaintenance(manager: Manager): void {
+  const attempt = pending.get(manager)
+  if (attempt) {
+    attempt.interrupted = true
+    attempt.readyAgain = false
+  }
   installedOmemo(manager)?.pauseSignedPreKeyMaintenance()
+}
+
+function readyForMaintenance(client: XMPPClient, manager: Manager): boolean {
+  return platform().shell === 'desktop' && connectionStore.getState().status === 'online' &&
+    belongsToSession(client, manager) && settings().omemoEnabled && !withdrawing.has(manager) &&
+    !publicationPaused(manager.getAccountJid())
 }
 
 export function resumeOmemoMaintenance(client: XMPPClient): void {
   const manager = client.e2ee
-  if (!manager || !published.has(manager) || platform().shell !== 'desktop' ||
-    connectionStore.getState().status !== 'online' || !belongsToSession(client, manager) ||
-    !settings().omemoEnabled || publicationPaused(manager.getAccountJid())) return
-  void installedOmemo(manager)?.resumeSignedPreKeyMaintenance()
+  if (!manager || !readyForMaintenance(client, manager)) return
+  const attempt = pending.get(manager)
+  if (attempt) {
+    if (attempt.interrupted) attempt.readyAgain = true
+    return
+  }
+  void installedOmemo(manager)?.resumeSignedPreKeyMaintenance(published.has(manager) ? undefined : () => {
+    if (readyForMaintenance(client, manager)) void registerOmemo(client)
+  })
 }
 
 function belongsToSession(client: XMPPClient, manager: Manager): boolean {
@@ -84,19 +102,23 @@ export function registerOmemo(client: XMPPClient): Promise<void> {
     return Promise.resolve()
   }
   const account = manager.getAccountJid()
-  if (publicationPaused(account)) return Promise.resolve()
+  if (publicationPaused(account) || withdrawing.has(manager)) return Promise.resolve()
   if (published.has(manager)) {
     resumeOmemoMaintenance(client)
     return Promise.resolve()
   }
   const existing = pending.get(manager)
-  if (existing) return existing
+  if (existing) {
+    if (existing.interrupted && readyForMaintenance(client, manager)) existing.readyAgain = true
+    return existing.operation
+  }
+  const attempt: RegistrationAttempt = { operation: Promise.resolve(), interrupted: false, readyAgain: false }
   const checkAccount = accountGuard(client, manager)
   const checkPublication = () => {
     checkAccount()
     if (publicationPaused(account)) throw new Error('OMEMO account erasure is in progress')
   }
-  const operation = (async () => {
+  attempt.operation = (async () => {
     try {
       const plugin = await getOrRegisterOmemo(client, manager, checkPublication)
       checkPublication()
@@ -104,15 +126,19 @@ export function registerOmemo(client: XMPPClient): Promise<void> {
       checkPublication()
       published.add(manager)
       settings().setOmemoRegistration(true)
-      resumeOmemoMaintenance(client)
     } catch (error) {
-      if (publicationPaused(account) || !belongsToSession(client, manager)) return
+      if (publicationPaused(account) || withdrawing.has(manager) || !belongsToSession(client, manager) ||
+        (attempt.readyAgain && readyForMaintenance(client, manager))) return
       const failure = error instanceof E2EEPluginError ? error : { kind: 'transient' as const, code: 'omemo-publication-failed' }
       settings().setOmemoRegistration(false, { kind: failure.kind, code: failure.code })
     }
-  })().finally(() => pending.delete(manager))
-  pending.set(manager, operation)
-  return operation
+  })().finally(() => {
+    pending.delete(manager)
+    if (attempt.readyAgain && !published.has(manager) && readyForMaintenance(client, manager)) return registerOmemo(client)
+    resumeOmemoMaintenance(client)
+  })
+  pending.set(manager, attempt)
+  return attempt.operation
 }
 
 export async function turnOffOmemo(client: XMPPClient): Promise<void> {
@@ -121,17 +147,19 @@ export async function turnOffOmemo(client: XMPPClient): Promise<void> {
     throw new E2EEPluginError('transient', 'omemo-offline', 'Connect to withdraw this OMEMO device')
   }
   const checkAccount = accountGuard(client, manager)
-  await pending.get(manager)
-  checkAccount()
-  const plugin = await getOrRegisterOmemo(client, manager, checkAccount)
+  withdrawing.add(manager)
+  pauseOmemoMaintenance(manager)
   try {
+    await pending.get(manager)?.operation
+    checkAccount()
+    const plugin = await getOrRegisterOmemo(client, manager, checkAccount)
     await plugin.withdrawIdentity(checkAccount)
-  } catch (error) {
+    checkAccount()
+    await unregisterOmemoForAccount(manager)
+  } finally {
+    withdrawing.delete(manager)
     resumeOmemoMaintenance(client)
-    throw error
   }
-  checkAccount()
-  await unregisterOmemoForAccount(manager)
 }
 
 export async function unregisterOmemoForAccount(manager: Manager): Promise<void> {

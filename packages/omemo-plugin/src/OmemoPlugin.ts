@@ -869,8 +869,8 @@ export class OmemoPlugin implements E2EEPlugin {
     this.retryDelay = 1_000
   }
 
-  /** Called by an opted-in host after registration, on ready reconnect, and on wake. */
-  resumeSignedPreKeyMaintenance(): Promise<void> {
+  /** Before registration is ready, only recover a candidate that may already be visible. */
+  resumeSignedPreKeyMaintenance(onRegistrationRecovery?: () => void): Promise<void> {
     if (!this.options.rotationGuard || !this.lifecycle || this.withdrawing) return Promise.resolve()
     if (this.maintenanceRun) return this.maintenanceRun
     this.publicationPaused = false
@@ -880,12 +880,19 @@ export class OmemoPlugin implements E2EEPlugin {
     const reschedule = (delay: number) => {
       if (epoch !== this.publicationEpoch) return
       // Browser timers wrap past 2^31 ms, which is shorter than one rotation period.
-      this.maintenanceTimer = setTimeout(() => { void this.resumeSignedPreKeyMaintenance() },
+      this.maintenanceTimer = setTimeout(() => { void this.resumeSignedPreKeyMaintenance(onRegistrationRecovery) },
         Math.min(0x7fff_ffff, Math.max(0, delay)))
     }
     const run = this.enqueuePublication(async () => {
       check()
       const acc = await this.ensureAccount()
+      if (onRegistrationRecovery) {
+        if (!(await acc.hasPendingSignedPreKey())) return false
+        await this.publishBundles(acc, ['omemo2'], check, false, true)
+        check()
+        this.retryDelay = 1_000
+        return true
+      }
       const { pending } = await acc.maintainSignedPreKeys(check)
       await this.publishBundles(acc, ['omemo2'], check, false, pending)
       const next = await acc.maintainSignedPreKeys(check)
@@ -900,8 +907,9 @@ export class OmemoPlugin implements E2EEPlugin {
       this.ctx.logger.warn('OMEMO: signed prekey maintenance will retry', error)
       reschedule(this.retryDelay)
       this.retryDelay = Math.min(60_000, this.retryDelay * 2)
-    }).finally(() => {
+    }).then((recovered) => {
       if (this.maintenanceRun === run) this.maintenanceRun = undefined
+      if (recovered && epoch === this.publicationEpoch) onRegistrationRecovery?.()
     })
     this.maintenanceRun = run
     return run
