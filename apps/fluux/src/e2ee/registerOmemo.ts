@@ -13,6 +13,7 @@ type Manager = NonNullable<XMPPClient['e2ee']>
 type RegistrationAttempt = { operation: Promise<void>; interrupted: boolean; readyAgain: boolean }
 const pending = new WeakMap<Manager, RegistrationAttempt>()
 const published = new WeakSet<Manager>()
+const sleeping = new WeakSet<XMPPClient>()
 const withdrawing = new WeakSet<Manager>()
 const erasing = new Set<string>()
 const settings = useEncryptionSettingsStore.getState
@@ -43,10 +44,24 @@ export function pauseOmemoMaintenance(manager: Manager): void {
   installedOmemo(manager)?.pauseSignedPreKeyMaintenance()
 }
 
+export function pauseOmemoForSleep(client: XMPPClient): void {
+  sleeping.add(client)
+  if (client.e2ee) pauseOmemoMaintenance(client.e2ee)
+}
+
+export function endOmemoSleep(client: XMPPClient): void {
+  sleeping.delete(client)
+}
+
 function readyForMaintenance(client: XMPPClient, manager: Manager): boolean {
-  return platform().shell === 'desktop' && connectionStore.getState().status === 'online' &&
+  return platform().shell === 'desktop' && connectionStore.getState().status === 'online' && !sleeping.has(client) &&
     belongsToSession(client, manager) && settings().omemoEnabled && !withdrawing.has(manager) &&
     !publicationPaused(manager.getAccountJid())
+}
+
+export function registerOmemoWhenReady(client: XMPPClient): void {
+  const manager = client.e2ee
+  if (manager && readyForMaintenance(client, manager)) void registerOmemo(client)
 }
 
 export function resumeOmemoMaintenance(client: XMPPClient): void {
@@ -88,7 +103,7 @@ async function getOrRegisterOmemo(client: XMPPClient, manager: Manager, checkAcc
   client.setE2EEStorageBackend(new TauriKeychainStorageBackend(manager.getAccountJid(), 'omemo'), OMEMO_ID)
   const plugin = new OmemoPlugin({ rotationGuard: () => {
     accountGuard(client, manager)()
-    if (!settings().omemoEnabled || publicationPaused(manager.getAccountJid())) {
+    if (sleeping.has(client) || !settings().omemoEnabled || publicationPaused(manager.getAccountJid())) {
       throw new E2EEPluginError('transient', 'omemo-publication-paused', 'OMEMO publication is paused for this account')
     }
   } })
@@ -102,7 +117,7 @@ export function registerOmemo(client: XMPPClient): Promise<void> {
     return Promise.resolve()
   }
   const account = manager.getAccountJid()
-  if (publicationPaused(account) || withdrawing.has(manager)) return Promise.resolve()
+  if (sleeping.has(client) || publicationPaused(account) || withdrawing.has(manager)) return Promise.resolve()
   if (published.has(manager)) {
     resumeOmemoMaintenance(client)
     return Promise.resolve()
@@ -116,7 +131,7 @@ export function registerOmemo(client: XMPPClient): Promise<void> {
   const checkAccount = accountGuard(client, manager)
   const checkPublication = () => {
     checkAccount()
-    if (publicationPaused(account)) throw new Error('OMEMO account erasure is in progress')
+    if (sleeping.has(client) || publicationPaused(account)) throw new Error('OMEMO publication is paused')
   }
   attempt.operation = (async () => {
     try {
@@ -127,7 +142,7 @@ export function registerOmemo(client: XMPPClient): Promise<void> {
       published.add(manager)
       settings().setOmemoRegistration(true)
     } catch (error) {
-      if (publicationPaused(account) || withdrawing.has(manager) || !belongsToSession(client, manager) ||
+      if (sleeping.has(client) || publicationPaused(account) || withdrawing.has(manager) || !belongsToSession(client, manager) ||
         (attempt.readyAgain && readyForMaintenance(client, manager))) return
       const failure = error instanceof E2EEPluginError ? error : { kind: 'transient' as const, code: 'omemo-publication-failed' }
       settings().setOmemoRegistration(false, { kind: failure.kind, code: failure.code })

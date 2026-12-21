@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildScopedStorageKey, connectionStore, E2EEManager, InMemoryStorageBackend } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
-import { NS_BUNDLES } from '@fluux/omemo-plugin'
+import { NS_BUNDLES, type OmemoPlugin } from '@fluux/omemo-plugin'
 import { setPlatformForTesting } from '@/platform'
 import { renderHook, waitFor } from '@testing-library/react'
 import { useE2EEPluginRegistration } from '@/hooks/useE2EEPluginRegistration'
@@ -12,7 +12,7 @@ import { configureAccountEncryption } from './registerPlugins'
 import { setStorageScopeJid } from '../../../../packages/fluux-sdk/src/utils/storageScope'
 import { prepareAccountEncryption } from './sealedAccountIdentity'
 import { assertPlaintextWithoutE2EE } from './omemoSendPolicy'
-import { OMEMO_ID, registerOmemo, turnOffOmemo } from './registerOmemo'
+import { endOmemoSleep, OMEMO_ID, pauseOmemoForSleep, registerOmemo, resumeOmemoMaintenance, turnOffOmemo } from './registerOmemo'
 
 vi.unmock('@fluux/sdk')
 
@@ -137,7 +137,7 @@ it('checks an overdue signed prekey at ready reconnect with the same registered 
   }
 })
 
-it('replays a ready reconnect after the prior registration write drains (FLM-2002)', async () => {
+it.each(['reconnect', 'wake'])('replays a ready %s after the prior registration write drains (FLM-2002)', async (ready) => {
   const { client, manager, ctx, restore, emit } = setup({ shell: 'desktop', os: 'macos' })
   const connectionStatus = connectionStore.getState().status
   const preference = buildScopedStorageKey('fluux-e2ee-omemo-enabled', account)
@@ -162,12 +162,28 @@ it('replays a ready reconnect after the prior registration write drains (FLM-200
     const hook = renderHook(() => useE2EEPluginRegistration(client, async () => {}))
     try {
       await firstWrite
-      connectionStore.getState().setStatus('reconnecting')
-      emit('connection:status', { status: 'reconnecting' })
-      connectionStore.getState().setStatus('online')
-      emit('connection:status', { status: 'online' })
-      expect(useEncryptionSettingsStore.getState().omemoRegistered).toBe(false)
-      release()
+      if (ready === 'wake') {
+        const drained = registerOmemo(client)
+        const plugin = manager.getPlugin(OMEMO_ID) as OmemoPlugin
+        const resume = vi.spyOn(plugin, 'resumeSignedPreKeyMaintenance')
+        pauseOmemoForSleep(client)
+        resumeOmemoMaintenance(client)
+        release()
+        await drained
+        resumeOmemoMaintenance(client)
+        expect(resume).not.toHaveBeenCalled()
+        expect(attempts).toBe(1)
+        expect(useEncryptionSettingsStore.getState().omemoRegistered).toBe(false)
+        endOmemoSleep(client)
+        await registerOmemo(client)
+      } else {
+        connectionStore.getState().setStatus('reconnecting')
+        emit('connection:status', { status: 'reconnecting' })
+        connectionStore.getState().setStatus('online')
+        emit('connection:status', { status: 'online' })
+        expect(useEncryptionSettingsStore.getState().omemoRegistered).toBe(false)
+        release()
+      }
       await waitFor(() => expect(useEncryptionSettingsStore.getState().omemoRegistered).toBe(true))
       expect(attempts).toBe(2)
       expect(await ctx.xmpp.queryPEP(account, NS_BUNDLES)).toHaveLength(1)

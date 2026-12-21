@@ -3,7 +3,7 @@ import type { UnlistenFn } from '@tauri-apps/api/event'
 import { useXMPP, useSystemState, usePresence, consoleStore } from '@fluux/sdk'
 import { useConnectionStore } from '@fluux/sdk/react'
 import { platform } from '@/platform'
-import { pauseOmemoMaintenance, resumeOmemoMaintenance } from '@/e2ee/registerOmemo'
+import { endOmemoSleep, pauseOmemoForSleep, registerOmemoWhenReady } from '@/e2ee/registerOmemo'
 import type { ReconnectIntent } from '../utils/reconnectIntent'
 import { getReconnectIntent, logoutPreparation } from '@/utils/reconnectIntent'
 import { startWakeGracePeriod, startSyncGracePeriod } from '../utils/renderLoopDetector'
@@ -394,9 +394,9 @@ export function usePlatformState() {
   )
 
   /**
-   * Unified 'awake' wake handler shared by the Tauri native wake events
-   * and the JS heartbeat fallback. Kept separate from the visibility
-   * handler because visibility uses the lighter 'visible' nudge semantic.
+   * The JS heartbeat fallback signals 'awake' for verification. Native
+   * display wake leaves verification to keepalive, and visibility uses
+   * the lighter 'visible' nudge.
    */
   const handleWakeFromSleep = useCallback(
     (durationMs: number | undefined, source: string): void => {
@@ -407,7 +407,9 @@ export function usePlatformState() {
       console.log(`[PlatformState] ${message}`)
       logEvent(message)
       if (maybeReloadOnLongWake(durationMs, source)) return
-      void client.notifySystemState('awake', durationMs).then(() => resumeOmemoMaintenance(client)).catch((err) => {
+      sleepStartRef.current = null
+      endOmemoSleep(client)
+      void client.notifySystemState('awake', durationMs).then(() => registerOmemoWhenReady(client)).catch((err) => {
         console.error('[PlatformState] Error handling wake:', err)
       })
       lastActivityRef.current = Date.now()
@@ -541,9 +543,14 @@ export function usePlatformState() {
 
     void import('@tauri-apps/api/event').then(({ listen }) => {
       const finishDisplayWake = (source: string) => {
-        const sleepDuration = sleepStartRef.current ? Date.now() - sleepStartRef.current : undefined
+        const sleptAt = sleepStartRef.current
+        const accepted = shouldHandleWake(source)
+        // The reload cooldown also covers stale events from the previous webview, not a new sleep.
+        if (!accepted && sleptAt === null) return
         sleepStartRef.current = null
-        if (!maybeReloadOnLongWake(sleepDuration, source)) resumeOmemoMaintenance(client)
+        if (accepted && maybeReloadOnLongWake(sleptAt === null ? undefined : Date.now() - sleptAt, source)) return
+        endOmemoSleep(client)
+        registerOmemoWhenReady(client)
       }
       // Native keepalive still owns reconnect; these events only restore
       // display-active work or reload a stalled webview.
@@ -558,7 +565,6 @@ export function usePlatformState() {
           logEvent('Ignored wake (display asleep / DarkWake)')
           return
         }
-        if (!shouldHandleWake('system-did-wake')) return
         finishDisplayWake('system-did-wake')
       }).then(fn => {
         if (cancelled) { fn() } else { unlistenWake = fn }
@@ -569,7 +575,6 @@ export function usePlatformState() {
       void listen<number>('system-did-wake-deferred', (event) => {
         if (cancelled) return
         const delaySecs = event.payload || 0
-        if (!shouldHandleWake('system-did-wake-deferred')) return
         finishDisplayWake(`system-did-wake-deferred +${delaySecs}s`)
       }).then(fn => {
         if (cancelled) { fn() } else { unlistenWakeDeferred = fn }
@@ -581,7 +586,7 @@ export function usePlatformState() {
         sleepStartRef.current = Date.now()
         console.log('[PlatformState] Tauri system-will-sleep event received')
         logEvent('System going to sleep')
-        if (client.e2ee) pauseOmemoMaintenance(client.e2ee)
+        pauseOmemoForSleep(client)
         client.notifySystemState('sleeping').catch(() => {})
       }).then(fn => {
         if (cancelled) { fn() } else { unlistenSleep = fn }

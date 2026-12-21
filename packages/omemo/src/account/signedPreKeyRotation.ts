@@ -6,7 +6,7 @@ export async function maintainSignedPreKeys(
   store: SignedPreKeyRotationStore,
   state: SignedPreKeyRotationState,
   now: number,
-  generate: (id: number) => SignedPreKeyRecord,
+  generate: ((id: number) => SignedPreKeyRecord) | undefined,
   check: () => void,
 ): Promise<{ pending: boolean; dueAt: number | null }> {
   // The imported key can exist in two records after a crash. Remove the old
@@ -16,7 +16,7 @@ export async function maintainSignedPreKeys(
   const dueAt = state.confirmedAt + SIGNED_PREKEY_PERIOD_MS
   const previous = state.previous && now < state.previous.expiresAt ? state.previous : undefined
   let pending = state.pending
-  if (!pending && !previous && now >= dueAt) {
+  if (generate && !pending && !previous && now >= dueAt) {
     // Never wrap a key ID into a slot a delayed exchange might still name.
     if (state.active.id >= 0x7fff_ffff) throw new Error('OMEMO signed prekey IDs exhausted')
     pending = generate(state.active.id + 1)
@@ -25,5 +25,5 @@ export async function maintainSignedPreKeys(
     check()
     await store.save({ ...state, previous, pending })
   }
-  return { pending: !!pending, dueAt: previous?.expiresAt ?? dueAt }
+  return { pending: !!pending, dueAt: previous?.expiresAt ?? (generate ? dueAt : null) }
 }

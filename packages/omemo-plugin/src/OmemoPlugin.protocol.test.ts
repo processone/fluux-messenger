@@ -4,7 +4,7 @@
 // session break may trigger repair) and SCE affix scoping. Each case drives two or more
 // real plugin instances over the shared in-memory PEP network, with the host's actual
 // payload shape (a `<body>` that carries no xmlns of its own).
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { xml } from '@xmpp/client'
 import { serializePayloadEnvelope, parsePayloadEnvelope } from '@fluux/sdk'
 import type { ConversationHandle, EncryptedPayload } from '@fluux/sdk'
@@ -16,7 +16,7 @@ import { fetchBundle, fetchDeviceList, publishDeviceList, publishBundle } from '
 import { buildEnvelope } from './sce'
 import { parseXml } from './stanzaData'
 import { setVerified } from './verifiedDevices'
-import { bundlesNode } from './namespaces'
+import { bundlesNode, NS_LEGACY_BUNDLES_PREFIX } from './namespaces'
 import { buildEncrypted } from './encryptedElement'
 import { dataToElement, elementToData } from './stanzaData'
 
@@ -561,6 +561,59 @@ describe('bundle publication', () => {
     } finally {
       await plugin.shutdown()
       await alice.p.shutdown()
+    }
+  })
+
+  it.each(['pending recovery', 'registration'])('retires a key confirmed by %s even if legacy registration fails (FLM-2002)', async (confirmationPath) => {
+    const host = createMockPluginContext('camille@example.org')
+    const plugin = new OmemoPlugin({ rotationGuard: () => undefined, now: () => Date.now() })
+    const readState = () => new PluginStorageOmemoStore(host.ctx.storage).signedPreKeyRotation.load()
+    const start = Date.UTC(2026, 9, 1, 12)
+    const period = 28 * 24 * 60 * 60 * 1000
+    vi.useFakeTimers()
+    vi.setSystemTime(start)
+    try {
+      await plugin.init(host.ctx)
+      await plugin.ensureIdentity()
+      const initial = await readState()
+      expect(initial?.confirmedAt).toBe(start)
+      const writes: string[] = []
+      const publish = host.ctx.xmpp.publishPEP.bind(host.ctx.xmpp)
+      let rejectModern = true
+      host.ctx.xmpp.publishPEP = async (node, ...args) => {
+        writes.push(node)
+        if (node === bundlesNode() && rejectModern) throw new Error('PEP bundle rejected')
+        if (node.startsWith(NS_LEGACY_BUNDLES_PREFIX)) throw new Error('Legacy bundle rejected')
+        await publish(node, ...args)
+      }
+      vi.setSystemTime(start + period)
+      await plugin.resumeSignedPreKeyMaintenance()
+      plugin.pauseSignedPreKeyMaintenance()
+      const pending = await readState()
+      expect(pending?.pending?.id).toBeGreaterThan(initial!.active.id)
+      rejectModern = false
+      let failedRegistration: Promise<unknown> | undefined
+      const finishRegistration = () => {
+        failedRegistration = plugin.ensureIdentity().catch((error: unknown) => error)
+      }
+      if (confirmationPath === 'registration') finishRegistration()
+      else await plugin.resumeSignedPreKeyMaintenance(finishRegistration)
+      expect(await failedRegistration).toEqual(new Error('Legacy bundle rejected'))
+      const confirmed = await readState()
+      expect(confirmed?.active.id).toBe(pending?.pending?.id)
+      expect(confirmed?.previous).toMatchObject({ key: { id: initial?.active.id }, expiresAt: start + 2 * period })
+      expect(writes.filter((node) => node === bundlesNode())).toHaveLength(2)
+      // A host resumes after failed registration, even when no pending ID remains.
+      if (confirmationPath === 'registration') await plugin.resumeSignedPreKeyMaintenance(finishRegistration)
+      await vi.advanceTimersByTimeAsync(period - 1)
+      expect((await readState())?.previous?.key.id).toBe(initial?.active.id)
+      await vi.advanceTimersByTimeAsync(1)
+      expect((await readState())?.previous).toBeUndefined()
+      expect((await readState())?.pending).toBeUndefined()
+      expect(writes.filter((node) => node === bundlesNode())).toHaveLength(2)
+    } finally {
+      await plugin.shutdown()
+      vi.useRealTimers()
     }
   })
 

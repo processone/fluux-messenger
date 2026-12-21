@@ -135,9 +135,9 @@ interface ReceiveOptions {
 export class OmemoAccount {
   /** Tail of the operation queue: session read/modify/write sequences run one at a time. */
   private queue: Promise<unknown> = Promise.resolve()
-  private readonly bundles = {
-    omemo2: { current: 0, published: 0 },
-    legacy: { current: 0, published: 0 },
+  private readonly bundles: Record<OmemoProtocol, { current: number; published: number | null }> = {
+    omemo2: { current: 0, published: null },
+    legacy: { current: 0, published: null },
   }
 
   private constructor(
@@ -203,7 +203,15 @@ export class OmemoAccount {
   /** True while this protocol's published bundle is out of date. */
   isBundleDirty(protocol: OmemoProtocol = 'omemo2'): boolean {
     const { current, published } = this.bundles[protocol]
-    return current !== published
+    return current !== (published ?? 0)
+  }
+
+  hasAcknowledgedBundle(protocol: OmemoProtocol): boolean {
+    return this.bundles[protocol].published !== null && !this.isBundleDirty(protocol)
+  }
+
+  forgetBundleAcknowledgement(protocol: OmemoProtocol): void {
+    this.bundles[protocol].published = null
   }
 
   /** The bundle revision to hand back to {@link markBundlePublished} once a publish of it succeeded. */
@@ -214,7 +222,7 @@ export class OmemoAccount {
   /** Records that this protocol's bundle as of `revision` reached the server. */
   markBundlePublished(revision: number, protocol: OmemoProtocol = 'omemo2'): void {
     const state = this.bundles[protocol]
-    state.published = Math.max(state.published, revision)
+    state.published = Math.max(state.published ?? 0, revision)
   }
 
   private async preKeyIds(protocol: OmemoProtocol): Promise<number[]> {
@@ -283,13 +291,13 @@ export class OmemoAccount {
     return !!(await this.store.signedPreKeyRotation?.load())?.pending
   }
 
-  maintainSignedPreKeys(check: () => void): Promise<{ pending: boolean; dueAt: number | null }> {
+  maintainSignedPreKeys(check: () => void, allowRotation = true): Promise<{ pending: boolean; dueAt: number | null }> {
     return this.serialize(async () => {
       const rotation = this.store.signedPreKeyRotation
       const state = await rotation?.load()
       if (!rotation || !state) return { pending: false, dueAt: null }
       return maintainSignedPreKeys(rotation, state, this.now(),
-        (id) => generateSignedPreKey(this.rng, 0, this.id.edSeed, id), check)
+        allowRotation ? (id) => generateSignedPreKey(this.rng, 0, this.id.edSeed, id) : undefined, check)
     })
   }
 

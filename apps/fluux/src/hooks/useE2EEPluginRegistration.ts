@@ -2,7 +2,7 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { getBareJid, getStorageScopeJid, type E2EEManager } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
 import { registerE2EEPlugins } from '@/e2ee/registerPlugins'
-import { pauseOmemoMaintenance, registerOmemo } from '@/e2ee/registerOmemo'
+import { endOmemoSleep, pauseOmemoMaintenance, registerOmemo } from '@/e2ee/registerOmemo'
 import { knownSealedAccountIdentity, onSealedAccountIdentityResolved, prepareAccountEncryption } from '@/e2ee/sealedAccountIdentity'
 import { platform } from '@/platform'
 import { isOpenpgpEnabled, refreshOmemoEnabled, useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
@@ -37,8 +37,10 @@ export function useE2EEPluginRegistration(
       else void prepareAccountEncryption(account)
     }
     const unsubscribe = client.subscribe('connection:status', ({ status }) => {
-      if (status === 'online') prepareOrRegister()
-      else pauseOmemoMaintenance(manager)
+      if (status === 'online') {
+        endOmemoSleep(client)
+        prepareOrRegister()
+      } else pauseOmemoMaintenance(manager)
     })
     const stopWatchingOptIn = useEncryptionSettingsStore.subscribe((state, previous) => {
       if (!state.omemoEnabled && previous.omemoEnabled) pauseOmemoMaintenance(manager)

@@ -168,6 +168,7 @@ export class OmemoPlugin implements E2EEPlugin {
     this.pauseSignedPreKeyMaintenance()
     try {
       await this.publishQueue
+      this.account?.forgetBundleAcknowledgement('omemo2')
       const identity = await new PluginStorageOmemoStore(this.ctx.storage).loadIdentity()
       if (!identity) return
       const { xmpp, account } = this.ctx
@@ -848,11 +849,14 @@ export class OmemoPlugin implements E2EEPlugin {
       if (!register && !pending && !acc.isBundleDirty(version)) continue
       check()
       if (register) await acc.replenishPreKeys(version)
-      const { bundle, revision } = await acc.bundleForPublication(version)
       const id = acc.publishableDeviceId()
-      check()
-      await publishBundle(this.ctx.xmpp, id, bundle, version)
-      await acc.confirmBundlePublication(version, bundle.spkId, revision, this.now(), check)
+      if (!register || version !== 'omemo2' || !this.options.rotationGuard ||
+        (await acc.hasPendingSignedPreKey()) || !acc.hasAcknowledgedBundle(version)) {
+        const { bundle, revision } = await acc.bundleForPublication(version)
+        check()
+        await publishBundle(this.ctx.xmpp, id, bundle, version)
+        await acc.confirmBundlePublication(version, bundle.spkId, revision, this.now(), check)
+      }
       if (register) {
         check()
         await addDeviceToOwnList(this.ctx.xmpp, this.ctx.account.jid, id, check, version)
@@ -869,7 +873,7 @@ export class OmemoPlugin implements E2EEPlugin {
     this.retryDelay = 1_000
   }
 
-  /** Before registration is ready, only recover a candidate that may already be visible. */
+  /** Before registration is ready, retire confirmed keys but only publish a candidate that may already be visible. */
   resumeSignedPreKeyMaintenance(onRegistrationRecovery?: () => void): Promise<void> {
     if (!this.options.rotationGuard || !this.lifecycle || this.withdrawing) return Promise.resolve()
     if (this.maintenanceRun) return this.maintenanceRun
@@ -886,20 +890,15 @@ export class OmemoPlugin implements E2EEPlugin {
     const run = this.enqueuePublication(async () => {
       check()
       const acc = await this.ensureAccount()
-      if (onRegistrationRecovery) {
-        if (!(await acc.hasPendingSignedPreKey())) return false
-        await this.publishBundles(acc, ['omemo2'], check, false, true)
-        check()
-        this.retryDelay = 1_000
-        return true
-      }
-      const { pending } = await acc.maintainSignedPreKeys(check)
-      await this.publishBundles(acc, ['omemo2'], check, false, pending)
-      const next = await acc.maintainSignedPreKeys(check)
+      const allowRotation = !onRegistrationRecovery
+      const { pending } = await acc.maintainSignedPreKeys(check, allowRotation)
+      if (allowRotation || pending) await this.publishBundles(acc, ['omemo2'], check, false, pending)
+      const next = await acc.maintainSignedPreKeys(check, allowRotation)
       check()
       this.retryDelay = 1_000
-      if (next.pending || acc.isBundleDirty('omemo2')) reschedule(0)
+      if (next.pending || (allowRotation && acc.isBundleDirty('omemo2'))) reschedule(0)
       else if (next.dueAt !== null) reschedule(next.dueAt - this.now())
+      return pending && !next.pending
     }).catch((error: unknown) => {
       if (epoch !== this.publicationEpoch) return
       // An offline or changed account must be explicitly resumed by its host.

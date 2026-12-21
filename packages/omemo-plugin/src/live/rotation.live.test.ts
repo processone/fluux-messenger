@@ -184,7 +184,7 @@ describe.runIf(ws)('desktop signed prekey rotation over ejabberd', () => {
     expect(recovered).toMatchObject({ active: pending.pending, previous: pending.active,
       confirmedAt, expiresAt: confirmedAt + period })
     const attempts = recovered.attempts.filter(({ node }) => node === modern)
-    expect(attempts.length).toBeGreaterThanOrEqual(3)
+    expect(attempts).toHaveLength(2)
     expect(attempts).toEqual(attempts.map(() => ({ node: modern, item: original.item, signed: pending.pending })))
     expect(await bundle(observer, restarted)).toMatchObject({ item: original.item, signed: pending.pending })
     return { original: original.signed, idleRetry: staged.pending, recovered: recovered.active,
@@ -243,7 +243,10 @@ describe.runIf(ws)('desktop signed prekey rotation over ejabberd', () => {
     expect(persisted.preKeys).toEqual(expect.arrayContaining([held.pkId, later.pkId, archived.pkId]))
     const read = await resumed.archive({ peer: archivePeer.jid, expected: [archived] })
     expect(read).toEqual({ readable: [1], wire: [1], earlierWire: [] })
-    expect(await resumed.rotationSnapshot()).toEqual(persisted)
+    const afterArchive = await resumed.rotationSnapshot()
+    const archiveSessionWrites = afterArchive.sessionWrites - persisted.sessionWrites
+    expect(archiveSessionWrites).toBe(0)
+    expect(afterArchive).toEqual(persisted)
     expect(await bundle(stable, resumed)).toEqual(newBundle)
 
     await delayed.releaseFirst(held.id)
@@ -270,7 +273,10 @@ describe.runIf(ws)('desktop signed prekey rotation over ejabberd', () => {
     expect(refused.wire[0]).toMatchObject({ format: ['omemo2'], hasClearContent: false })
     expect(refused.delivered).toBe(0)
     expect(refused.exposed).toBe(0)
-    expect(await resumed.rotationSnapshot()).toEqual(pruned)
+    const afterExpiry = await resumed.rotationSnapshot()
+    const expiredSessionWrites = afterExpiry.sessionWrites - pruned.sessionWrites
+    expect(expiredSessionWrites).toBe(0)
+    expect(afterExpiry).toEqual(pruned)
     expect(await resumed.sentSince({ from: cursor, to: expired.jid, allow: '' })).toBe(0)
     expect(await resumed.previousTrust({ jid: expired.jid, deviceId: String(expired.device), fingerprint: expired.fingerprint })).toEqual(beforeTrust)
     const [stableCursor, resumedCursor] = await Promise.all([stable.sentCursor(), resumed.sentCursor()])
@@ -288,7 +294,7 @@ describe.runIf(ws)('desktop signed prekey rotation over ejabberd', () => {
       expiredOneTime: later.pkId, archiveOneTime: archived.pkId, archive: read, freshSigned: freshId,
       oldMessageDeliveries: 1, expiredMessageDeliveries: refused.delivered, expiresAt: persisted.expiresAt,
       legacySigned: legacyBefore.signed, legacySignedDigest: legacyBefore.signedDigest, legacyPool: legacyBefore.preKeys.length,
-      archiveSessionWrites: 0, expiredSessionWrites: 0, expiredBodyExposures: refused.exposed,
+      archiveSessionWrites, expiredSessionWrites, expiredBodyExposures: refused.exposed,
       preservedDeviceFingerprintTrustAndProtectedFollowUp: true, freshExchangesOrRepairsInEstablishedSession: 0 }
   })
 })

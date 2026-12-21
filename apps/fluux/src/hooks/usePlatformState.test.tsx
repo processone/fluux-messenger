@@ -169,8 +169,9 @@ vi.mock('@fluux/sdk', () => {
 })
 
 vi.mock('@/e2ee/registerOmemo', () => ({
-  pauseOmemoMaintenance: mockPauseOmemoMaintenance,
-  resumeOmemoMaintenance: mockResumeOmemoMaintenance,
+  pauseOmemoForSleep: mockPauseOmemoMaintenance,
+  endOmemoSleep: vi.fn(),
+  registerOmemoWhenReady: mockResumeOmemoMaintenance,
 }))
 
 vi.mock('@/utils/reconnectIntent', async (importOriginal) => ({
@@ -690,24 +691,27 @@ describe('usePlatformState', () => {
       clearReloadMarker()
     })
 
-    it.each(['system-did-wake', 'system-did-wake-deferred'])('resumes maintenance after a short sleep on %s without reconnecting (FLM-2002)', async (event) => {
+    it.each(['system-did-wake', 'system-did-wake-deferred'])('resumes maintenance after a second short sleep during reload cooldown on %s (FLM-2002)', async (event) => {
       renderHook(() => usePlatformState())
       await waitForListener('system-will-sleep')
       await waitForListener(event)
-      await act(async () => {
-        tauriListeners.get('system-will-sleep')!({ payload: undefined })
-        await vi.advanceTimersByTimeAsync(5_000)
-      })
-      expect(mockPauseOmemoMaintenance).toHaveBeenCalledTimes(1)
-      expect(mockResumeOmemoMaintenance).not.toHaveBeenCalled()
-      await act(async () => {
-        if (event === 'system-did-wake') {
-          tauriListeners.get(event)!({ payload: { displayActive: false } })
-          expect(mockResumeOmemoMaintenance).not.toHaveBeenCalled()
-        }
-        tauriListeners.get(event)!({ payload: event === 'system-did-wake' ? { displayActive: true } : 5 })
-      })
-      expect(mockResumeOmemoMaintenance).toHaveBeenCalledTimes(1)
+      for (let cycle = 1; cycle <= 2; cycle++) {
+        if (cycle === 2) writeReloadMarker(Date.now())
+        await act(async () => {
+          tauriListeners.get('system-will-sleep')!({ payload: undefined })
+          await vi.advanceTimersByTimeAsync(5_000)
+        })
+        expect(mockPauseOmemoMaintenance).toHaveBeenCalledTimes(cycle)
+        expect(mockResumeOmemoMaintenance).toHaveBeenCalledTimes(cycle - 1)
+        await act(async () => {
+          if (event === 'system-did-wake') {
+            tauriListeners.get(event)!({ payload: { displayActive: false } })
+            expect(mockResumeOmemoMaintenance).toHaveBeenCalledTimes(cycle - 1)
+          }
+          tauriListeners.get(event)!({ payload: event === 'system-did-wake' ? { displayActive: true } : 5 })
+        })
+        expect(mockResumeOmemoMaintenance).toHaveBeenCalledTimes(cycle)
+      }
       expect(mockClientNotifySystemState.mock.calls.filter(([state]) => state === 'awake')).toHaveLength(0)
     })
 
