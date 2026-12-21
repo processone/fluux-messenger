@@ -258,7 +258,9 @@ export class Roster extends BaseModule {
 
     // Check if this is a room bare JID presence (room avatar update)
     // Room presence comes from bare JID without resource and is a known room
-    const isRoomPresence = !resource && this.deps.stores?.room.getRoom(bareFrom) !== undefined
+    const roomPresence = !resource ? this.deps.stores?.room.getRoom(bareFrom) : undefined
+    if (roomPresence?.avatarDiscoveryHashes !== undefined) return
+    const isRoomPresence = roomPresence !== undefined
 
     // XEP-0153: VCard-based Avatars (Legacy)
     const xUpdate = stanza.getChild('x', NS_VCARD_UPDATE)
@@ -270,8 +272,7 @@ export class Roster extends BaseModule {
         // Room avatar update from room bare JID
         if (photo) {
           // Only trigger fetch if hash changed
-          const room = this.deps.stores?.room.getRoom(bareFrom)
-          if (room?.avatarHash === photo && room?.avatar) {
+          if (roomPresence.avatarHash === photo && roomPresence.avatar) {
             // Same hash and already have avatar - skip
           } else {
             roomAvatarVersion!.apply(() => this.deps.emitSDK('room:updated', {

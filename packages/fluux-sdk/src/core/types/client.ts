@@ -100,8 +100,8 @@ export interface InternalClientEvents {
   /** Contact presence has empty XEP-0153 photo - may use XEP-0084 instead */
   contactMissingXep0153Avatar: (jid: string) => void
   /** Successfully joined a MUC room */
-  mucJoined: (roomJid: string, nickname: string, avatarHash?: string) => void
-  roomAvatarDiscovered: (roomJid: string, avatarHash: string) => void
+  mucJoined: (roomJid: string, nickname: string, avatarHashes?: readonly string[]) => void
+  roomAvatarDiscovered: (roomJid: string, avatarHashes: readonly string[]) => void
   /** Room avatar updated */
   roomAvatarUpdate: (roomJid: string, photoHash: string) => void
   /** MUC occupant avatar hash received (XEP-0398) */
