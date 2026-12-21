@@ -7,7 +7,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { XMPPClient } from '../XMPPClient'
 import { roomStore } from '../../stores/roomStore'
-import { cacheAvatar, clearAllAvatarData, clearAllAvatars, getAvatarHash } from '../../utils/avatarCache'
+import { cacheAvatar, clearAllAvatarData, clearAllAvatars, getAvatarHash, refreshAllBlobUrls } from '../../utils/avatarCache'
 import { NS_DATA_FORMS, NS_DISCO_INFO, NS_MAM, NS_MUC, NS_MUC_USER, NS_VCARD_TEMP, NS_VCARD_UPDATE } from '../namespaces'
 import { RequestTimeoutError } from '../errors'
 import { StateSnapshot } from './stateSnapshot'
@@ -304,7 +304,10 @@ describe('XEP-0486 room avatar discovery', () => {
     await displayedImage(initial)
     await client.rooms.leaveRoom(ROOM)
     await clearAllAvatars()
-    if (mode === 'join') roomStore.getState().updateRoom(ROOM, { avatar: undefined })
+    if (mode === 'join') {
+      await refreshAllBlobUrls()
+      roomStore.getState().updateRoom(ROOM, { avatar: undefined })
+    }
     advertised = undefined
     photos = [photo(replacement)]
     await client.rooms.joinRoom(ROOM, 'Alex')
@@ -315,7 +318,8 @@ describe('XEP-0486 room avatar discovery', () => {
       await client.profile.refreshAllAvatarBlobUrls()
       await fetch.mock.results[0]?.value
     }
-    const blob = resolveObjectURL(room()?.avatar ?? '')
+    const shown = room()?.avatar
+    const blob = resolveObjectURL(shown ?? '')
     expect(blob?.type).toBe('image/png')
     expect(Buffer.from(await blob!.arrayBuffer())).toEqual(replacement.bytes)
     const mapped = await getAvatarHash(ROOM)
@@ -324,7 +328,7 @@ describe('XEP-0486 room avatar discovery', () => {
     expect(vCardTargets).toEqual([ROOM, ROOM])
     advertised = []
     await prepareRefresh()()
-    expect(resolveObjectURL(room()?.avatar ?? '')).toBe(blob)
+    expect(room()?.avatar).toBe(shown)
     expect(await getAvatarHash(ROOM)).toBe(mapped)
   })
 
