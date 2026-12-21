@@ -1,3 +1,5 @@
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import type { PeerOptions, PeerRequests, Protocol } from './messagingPeer'
 
@@ -55,30 +57,74 @@ class PeerWorker {
   }
 }
 
-export interface LivePeer {
-  jid: string
-  device: number
-  send: (input: PeerRequests['send']['input']) => Promise<PeerRequests['send']['output']>
-  wait: (input: PeerRequests['wait']['input']) => Promise<PeerRequests['wait']['output']>
-  observe: (input: PeerRequests['observe']['input']) => Promise<PeerRequests['observe']['output']>
+type PeerCommands = {
+  [K in Exclude<keyof PeerRequests, 'connect' | 'disconnect'>]:
+    (...input: PeerRequests[K]['input'] extends undefined ? [] : [PeerRequests[K]['input']]) => Promise<PeerRequests[K]['output']>
 }
 
+export type LivePeer = PeerRequests['connect']['output'] & PeerCommands & { logout: () => Promise<void> }
+
 export function liveMessagingFixture(ws: string) {
-  const workers: PeerWorker[] = []
+  const workers = new Set<PeerWorker>()
+  const installations = new Map<string, { directory: string; peer?: PeerWorker }>()
+  let root: string | undefined
+
+  async function closePeer(worker: PeerWorker) {
+    if (!workers.delete(worker)) return
+    try { await worker.close() } finally {
+      for (const installation of installations.values()) {
+        if (installation.peer === worker) installation.peer = undefined
+      }
+    }
+  }
+
   return {
-    async connect(user: string, resource: string, formats: Protocol[]): Promise<LivePeer> {
-      const worker = new PeerWorker({ ws, user, resource, formats })
-      workers.push(worker)
+    async connect(user: string, resource: string, formats: Protocol[], options: {
+      stateRoot?: string; reuseDeviceId?: number; opportunistic?: boolean
+    } = {}): Promise<LivePeer> {
+      const key = `${user}/${resource}`
+      let installation = installations.get(key)
+      if (options.stateRoot && !installation) {
+        root ??= await mkdtemp(join(options.stateRoot, 'omemo-installations-'))
+        const directory = join(root, String(installations.size))
+        await mkdir(directory, { mode: 0o700 })
+        installation = { directory }
+        installations.set(key, installation)
+      }
+      if (installation?.peer) throw new Error('Log out before reopening an installation')
+      const worker = new PeerWorker({ ws, user, resource, formats, directory: installation?.directory,
+        reuseDeviceId: options.reuseDeviceId, opportunistic: options.opportunistic })
+      workers.add(worker)
+      if (installation) installation.peer = worker
       const identity = await worker.request('connect', undefined)
       return {
         ...identity,
         send: (input) => worker.request('send', input),
-        wait: (id) => worker.request('wait', id),
+        wait: (input) => worker.request('wait', input),
         observe: (input) => worker.request('observe', input),
+        focus: (input) => worker.request('focus', input),
+        archive: (input) => worker.request('archive', input),
+        timeline: (input) => worker.request('timeline', input),
+        trust: (input) => worker.request('trust', input),
+        decide: (input) => worker.request('decide', input),
+        previousTrust: (input) => worker.request('previousTrust', input),
+        publishBoth: () => worker.request('publishBoth', undefined),
+        fault: (input) => worker.request('fault', input),
+        ownLists: () => worker.request('ownLists', undefined),
+        disable: () => worker.request('disable', undefined),
+        enable: () => worker.request('enable', undefined),
+        logout: () => closePeer(worker),
       }
     },
+    async eraseLoggedOutInstallation(user: string, resource: string): Promise<void> {
+      const installation = installations.get(`${user}/${resource}`)
+      if (!installation || installation.peer) throw new Error('Only a logged-out disposable installation can be erased')
+      await rm(installation.directory, { recursive: true })
+      await mkdir(installation.directory, { mode: 0o700 })
+    },
     async close(): Promise<void> {
-      const results = await Promise.allSettled(workers.splice(0).map((worker) => worker.close()))
+      const results = await Promise.allSettled([...workers].map(closePeer))
+      if (root) await rm(root, { recursive: true, force: true })
       for (const result of results) if (result.status === 'rejected') throw result.reason
     },
   }

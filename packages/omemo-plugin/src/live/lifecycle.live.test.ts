@@ -1,0 +1,251 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, describe, expect, it } from 'vitest'
+import { liveMessagingFixture, loopbackWebSocket, type LivePeer } from './messagingFixture'
+import type { Protocol } from './messagingPeer'
+
+const ws = loopbackWebSocket(process.env.OMEMO_LIVE_WS)
+const phrases = [
+  'The reading group meets at the library.',
+  'The north entrance is open until six.',
+  'I reserved the table by the window.',
+  'Please bring the new reading list.',
+  'I will bring a copy of the agenda.',
+]
+
+describe.runIf(ws)('session 06: OMEMO lifecycle through ejabberd', () => {
+  const observations: unknown[] = []
+  afterAll(async () => {
+    const directory = process.env.OMEMO_LIVE_EVIDENCE
+    if (!directory) return
+    await mkdir(directory, { recursive: true })
+    await writeFile(join(directory, 'omemo-lifecycle-observations.json'), JSON.stringify(observations, null, 2))
+  })
+
+  describe.each<Protocol>(['omemo2', 'legacy'])('%s', (protocol) => {
+    function scenario(name: string, prefix: string, run: (lab: Awaited<ReturnType<typeof start>>) => Promise<object>) {
+      it(name, async () => {
+        const lab = await start(prefix)
+        try {
+          observations.push({ scenario: name, protocol, ...await run(lab) })
+        } finally {
+          try { await lab.fixture.close() } finally { await rm(lab.root, { recursive: true, force: true }) }
+        }
+      }, 120_000)
+    }
+
+    async function start(prefix: string) {
+      const root = await mkdtemp(join(process.env.OMEMO_LIVE_STATE ?? tmpdir(), 'omemo-lifecycle-'))
+      const fixture = liveMessagingFixture(ws!)
+      const pair = `${prefix}${protocol === 'omemo2' ? 'm' : 'l'}`
+      const owner = `${pair}b`
+      const connect = (resource = 'desktop', reuseDeviceId?: number) =>
+        fixture.connect(owner, resource, [protocol], { stateRoot: root, reuseDeviceId })
+      try {
+        const sender = await fixture.connect(`${pair}a`, 'sender', [protocol], { stateRoot: root, opportunistic: true })
+        return {
+          fixture, root, sender, connect, owner,
+          async send(index: number, ...intended: LivePeer[]) {
+            const body = phrases[index]
+            const result = await sender.send({ to: `${owner}@localhost`, body })
+            expect(result.code).toBeUndefined()
+            expect(typeof result.id).toBe('string')
+            expect(result.outgoing).toHaveLength(1)
+            const [wire] = result.outgoing
+            expect(wire).toMatchObject({ format: [protocol], hasClearContent: false, hasClearAttachment: false })
+            expect(wire.recipients[protocol].map(({ device }) => device).sort())
+              .toEqual(intended.map(({ device }) => device).sort())
+            return { id: result.id!, body }
+          },
+        }
+      } catch (error) {
+        try { await fixture.close() } finally { await rm(root, { recursive: true, force: true }) }
+        throw error
+      }
+    }
+
+    async function exactlyOnce(peer: LivePeer, message: { id: string; body: string }) {
+      await peer.wait(message)
+      const observed = await peer.observe(message)
+      expect(observed).toMatchObject({ events: 1, delivered: 1 })
+      expect(observed.wire).toHaveLength(1)
+    }
+
+    function summarizeTrust(list: Awaited<ReturnType<LivePeer['trust']>>, fingerprint: string) {
+      const row = list.identities.find((identity) => identity.fingerprint === fingerprint)
+      return row && { trust: row.trust, used: row.usedForEncryption, reason: row.notUsedReason,
+        inactive: row.inactiveSince !== undefined }
+    }
+
+    scenario('offline-catch-up', 'offline', async ({ connect, send, sender }) => {
+      const before = await connect()
+      await before.logout()
+      const first = await send(0, before)
+      const second = await send(1, before)
+      const after = await connect()
+      expect(after.device).toBe(before.device)
+      const query = { peer: sender.jid, expected: [first, second] }
+      await after.focus(sender.jid)
+      const archived = await after.archive(query)
+      expect(archived).toEqual([1, 2])
+      for (const entry of query.expected) expect((await after.observe(entry)).delivered).toBe(0)
+      const next = await send(2, after)
+      await exactlyOnce(after, next)
+      const timeline = await after.timeline({ ...query, expected: [...query.expected, next] })
+      expect(timeline).toEqual([1, 2, 3])
+      return { archived, timeline, offlineLiveCopies: 0, subsequentLiveCopies: 1 }
+    })
+
+    scenario('archive-first', 'archive', async ({ connect, send, sender }) => {
+      const initial = await connect()
+      await initial.logout()
+      const earlier = await send(0, initial)
+      const recipient = await connect()
+      await recipient.focus(sender.jid)
+      const archiveFirst = await recipient.archive({ peer: sender.jid, expected: [earlier] })
+      expect(archiveFirst).toEqual([1])
+      const live = await send(1, recipient)
+      await exactlyOnce(recipient, live)
+      const query = { peer: sender.jid, expected: [earlier, live] }
+      await recipient.archive(query)
+      const timeline = await recipient.timeline(query)
+      expect(timeline).toEqual([1, 2])
+      return { archiveFirst, timeline, replayAddedCopies: 0 }
+    })
+
+    scenario('persistent-restart', 'restart', async ({ connect, fixture, owner, send, sender }) => {
+      const original = await connect()
+      const sibling = await connect('sibling')
+      const warmup = await send(0, original, sibling)
+      await Promise.all([exactlyOnce(original, warmup), exactlyOnce(sibling, warmup)])
+      const before = await original.trust(sender.jid)
+      expect(summarizeTrust(before, sender.fingerprint)?.used).toBe(true)
+      await original.decide({ peer: sender.jid, fingerprint: sender.fingerprint, decision: 'verified' })
+      await original.logout()
+      const unread = await send(1, original, sibling)
+      await exactlyOnce(sibling, unread)
+      const restarted = await connect()
+      expect(restarted.device).toBe(original.device)
+      expect(restarted.fingerprint === original.fingerprint).toBe(true)
+      expect(summarizeTrust(await restarted.trust(sender.jid), sender.fingerprint)?.trust).toBe('verified')
+      await restarted.focus(sender.jid)
+      const result = await restarted.archive({ peer: sender.jid, expected: [warmup, unread] })
+      expect(result.filter(Boolean)).toContain(2)
+      const next = await send(2, restarted, sibling)
+      await Promise.all([exactlyOnce(restarted, next), exactlyOnce(sibling, next)])
+      const timeline = await restarted.timeline({ peer: sender.jid, expected: [warmup, unread, next] })
+      expect(timeline.filter((order) => order >= 2)).toEqual([2, 3])
+      await restarted.disable()
+      await restarted.logout()
+      await fixture.eraseLoggedOutInstallation(owner, 'desktop')
+      const erased = await connect()
+      expect(erased.fingerprint === original.fingerprint).toBe(false)
+      expect(summarizeTrust(await erased.trust(sender.jid), sender.fingerprint)?.trust).not.toBe('verified')
+      await exactlyOnce(sibling, await send(3, erased, sibling))
+      return { workerReopened: true, identityAndVerificationRetained: true,
+        previouslyReadArchiveReadable: timeline.includes(1), unreadThenLive: [2, 3], explicitErasureChangedIdentity: true,
+        siblingRetainedDelivery: true }
+    })
+
+    scenario('trust-lifecycle', 'trust', async ({ connect, send, sender }) => {
+      const original = await connect()
+      await exactlyOnce(original, await send(0, original))
+      const decide = (peer: LivePeer, decision: 'verified' | 'untrusted') =>
+        sender.decide({ peer: peer.jid, fingerprint: peer.fingerprint, decision })
+      const state = async (peer: LivePeer) => summarizeTrust(await sender.trust(peer.jid), peer.fingerprint)
+      await decide(original, 'verified')
+      const added = await connect('second')
+      expect(await state(added)).toMatchObject({ reason: 'awaiting-decision', used: false })
+      const onlyOriginal = await send(1, original)
+      await exactlyOnce(original, onlyOriginal)
+      expect((await added.observe(onlyOriginal)).delivered).toBe(0)
+      await decide(added, 'verified')
+      await original.disable()
+      await original.logout()
+      const replacement = await connect('replacement', original.device)
+      expect(replacement.device).toBe(original.device)
+      expect(replacement.fingerprint === original.fingerprint).toBe(false)
+      expect(await state(replacement)).toMatchObject({ reason: 'awaiting-decision', used: false })
+      expect(await sender.previousTrust({ jid: original.jid, deviceId: String(original.device), fingerprint: original.fingerprint })).toBe('verified')
+      const onlyAdded = await send(2, added)
+      await exactlyOnce(added, onlyAdded)
+      expect((await replacement.observe(onlyAdded)).delivered).toBe(0)
+      await decide(replacement, 'untrusted')
+      await replacement.disable()
+      expect(await state(replacement)).toMatchObject({ trust: 'untrusted', inactive: true, used: false })
+      const returned = await replacement.enable()
+      expect(returned.fingerprint === replacement.fingerprint).toBe(true)
+      expect(await state(replacement)).toMatchObject({ trust: 'untrusted', reason: 'distrusted', inactive: false, used: false })
+      const refused = await send(3, added)
+      await exactlyOnce(added, refused)
+      expect((await replacement.observe(refused)).delivered).toBe(0)
+      await added.disable()
+      const blocked = await sender.send({ to: replacement.jid, body: phrases[4] })
+      expect(blocked.code).toBeDefined()
+      expect(blocked.id).toBeUndefined()
+      expect(blocked.outgoing).toEqual([])
+      return { addition: 'held', replacement: 'held at the same device number', previousDecision: 'verified',
+        refusal: 'retained after departure and return', trustedSiblingCopies: 1, plaintextRetries: 0 }
+    })
+
+    scenario('withdraw-reenable', 'withdraw', async ({ connect, send, sender }) => {
+      const target = await connect()
+      const sibling = await connect('sibling')
+      await target.focus(sender.jid)
+      const first = await send(0, target, sibling)
+      await Promise.all([exactlyOnce(target, first), exactlyOnce(sibling, first)])
+      await sender.decide({ peer: target.jid, fingerprint: target.fingerprint, decision: 'verified' })
+      await sender.decide({ peer: sibling.jid, fingerprint: sibling.fingerprint, decision: 'verified' })
+      await target.publishBoth()
+      const other = protocol === 'omemo2' ? 'legacy' : 'omemo2'
+      const before = await sibling.ownLists()
+      expect(before[protocol].sort()).toEqual([target.device, sibling.device].sort())
+      expect(before[other]).toEqual([target.device])
+      await target.disable()
+      const withdrawn = await sibling.ownLists()
+      expect(withdrawn[protocol]).toEqual([sibling.device])
+      expect(withdrawn[other]).toEqual([])
+      expect(summarizeTrust(await sender.trust(target.jid), target.fingerprint)).toMatchObject({
+        trust: 'verified', inactive: true, used: false,
+      })
+      expect(await target.timeline({ peer: sender.jid, expected: [first] })).toEqual([1])
+      const onlySibling = await send(1, sibling)
+      await exactlyOnce(sibling, onlySibling)
+      const returned = await target.enable()
+      expect(returned.device).toBe(target.device)
+      expect(returned.fingerprint === target.fingerprint).toBe(true)
+      expect(summarizeTrust(await sender.trust(target.jid), target.fingerprint)).toMatchObject({
+        trust: 'verified', inactive: false, used: true,
+      })
+      const listedAgain = await sibling.ownLists()
+      expect(listedAgain[protocol].sort()).toEqual([target.device, sibling.device].sort())
+      expect(listedAgain[other]).toEqual([])
+      const after = await send(2, target, sibling)
+      await Promise.all([exactlyOnce(target, after), exactlyOnce(sibling, after)])
+      expect((await target.observe(onlySibling)).delivered).toBe(0)
+      return { listedBefore: 2, listedWhileWithdrawn: 1, listedAfter: 2, readableHistoryWhileDisabled: 1,
+        sameIdentityAndDecision: true, siblingContinued: true }
+    })
+
+    scenario('list-recovery', 'list', async ({ connect, send, sender }) => {
+      const recipient = await connect()
+      await exactlyOnce(recipient, await send(0, recipient))
+      await sender.decide({ peer: recipient.jid, fingerprint: recipient.fingerprint, decision: 'verified' })
+      await sender.fault({ peer: recipient.jid, version: protocol })
+      const failedList = await sender.trust(recipient.jid)
+      expect(failedList.listUnavailable).toBe(true)
+      expect(summarizeTrust(failedList, recipient.fingerprint)).toMatchObject({ trust: 'verified', inactive: false, used: false })
+      const blocked = await sender.send({ to: recipient.jid, body: phrases[1] })
+      expect(blocked.code).toBeDefined()
+      expect(blocked.id).toBeUndefined()
+      expect(blocked.outgoing).toEqual([])
+      await sender.fault(null)
+      const recovered = await sender.trust(recipient.jid)
+      expect(recovered.listUnavailable).toBe(false)
+      expect(summarizeTrust(recovered, recipient.fingerprint)).toMatchObject({ trust: 'verified', inactive: false, used: true })
+      await exactlyOnce(recipient, await send(2, recipient))
+      return { unavailable: true, decision: 'verified before and after recovery', protectedCopiesAfterRecovery: 1, plaintextRetries: 0 }
+    })
+  })
+})

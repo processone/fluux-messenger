@@ -34,7 +34,9 @@ const trustKey = (peer: string, deviceId: number) => `trust/${peer}/${deviceId}`
  * JSON codec that base64-encodes `Uint8Array` values.
  */
 export class PluginStorageOmemoStore implements OmemoStore {
-  constructor(private readonly storage: PluginStorage) {}
+  private readonly storage: PluginStorage
+
+  constructor(storage: PluginStorage) { this.storage = storage }
 
   private async loadRecord<T>(key: string): Promise<T | null> {
     const bytes = await this.storage.get(key)
