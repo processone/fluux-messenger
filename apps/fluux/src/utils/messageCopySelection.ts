@@ -7,9 +7,27 @@ export function boundaryOnlyEndBubble(range: Range): Element | null {
   const bubble = endElement?.closest('[data-message-body]')
   if (!bubble) return null
 
-  // Avatar initials and hover controls are outside the selectable message column.
-  const prefix = bubble.ownerDocument.createRange()
-  prefix.setStart(bubble.querySelector('[data-msg-column]') ?? bubble, 0)
+  const doc = bubble.ownerDocument
+  const prefix = doc.createRange()
+  prefix.setStart(bubble, 0)
   prefix.setEnd(endContainer, endOffset)
-  return prefix.toString().length === 0 ? bubble : null
+
+  // Range.toString() also reads unselectable text, such as avatar initials and reply quotes.
+  const text = doc.createTreeWalker(bubble, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (prefix.comparePoint(node, 0) > 0) return NodeFilter.FILTER_REJECT
+      if (node instanceof Element) {
+        const style = getComputedStyle(node)
+        return style.display === 'none' || style.userSelect === 'none' || style.getPropertyValue('-webkit-user-select') === 'none'
+          ? NodeFilter.FILTER_REJECT
+          : NodeFilter.FILTER_SKIP
+      }
+      if (!(node instanceof Text) || node.length === 0 || prefix.comparePoint(node, 1) !== 0 || !node.parentElement) {
+        return NodeFilter.FILTER_SKIP
+      }
+      const { visibility } = getComputedStyle(node.parentElement)
+      return visibility === 'hidden' || visibility === 'collapse' ? NodeFilter.FILTER_SKIP : NodeFilter.FILTER_ACCEPT
+    },
+  })
+  return text.nextNode() ? null : bubble
 }

@@ -17,6 +17,7 @@ function copyAcrossRows({
   store = messages.slice(0, 1),
   endAtTextStart,
   writer = 'both',
+  continuation,
 }: {
   virtualized: boolean
   enabled: boolean
@@ -24,22 +25,33 @@ function copyAcrossRows({
   store?: CopyMessageMeta[]
   endAtTextStart?: string
   writer?: 'sender-grouped' | 'dated' | 'both'
+  continuation?: 'reply' | 'hovered'
 }) {
   const { container, getByText } = render(<>
-    {rendered.map(({ id, from, date, time, body }) => (
-      <div key={`${id}:${date}`}>
-        <div data-date-separator={date} />
-        <div data-message-id={id} data-message-from="emma@fluux.chat">
-          <div data-message-id={id} data-message-from={from} data-message-date={date} data-message-time={time} data-message-body={body}>
-            <div data-msg-avatar-column className="select-none">{from[0].toUpperCase()}</div>
-            <div data-msg-column>
-              <div data-msg-sender><span>{from}</span><span>{time}</span></div>
-              <div>{body}</div>
+    {rendered.map(({ id, from, date, time, body }, index) => {
+      const rowContinuation = index === 1 ? continuation : undefined
+      return (
+        <div key={`${id}:${date}`}>
+          <div data-date-separator={date} />
+          <div data-message-id={id} data-message-from="emma@fluux.chat">
+            <div data-message-id={id} data-message-from={from} data-message-date={date} data-message-time={time} data-message-body={body}>
+              <div data-msg-avatar-column>
+                {rowContinuation === 'hovered' ? <span>{time}</span> : !rowContinuation && (
+                  <div style={{ userSelect: 'none' }}><span>{from[0].toUpperCase()}</span></div>
+                )}
+              </div>
+              <div data-msg-column>
+                {!rowContinuation && <div data-msg-sender><span>{from}</span><span>{time}</span></div>}
+                {rowContinuation === 'reply' && (
+                  <button type="button" style={{ userSelect: 'none' }}><span>{rendered[0].body}</span></button>
+                )}
+                <div data-message-text>{body}</div>
+              </div>
             </div>
           </div>
         </div>
-      </div>
-    ))}
+      )
+    })}
   </>)
   if (virtualized) for (const separator of container.querySelectorAll('[data-date-separator]')) separator.remove()
 
@@ -55,8 +67,9 @@ function copyAcrossRows({
     useMessageCopy(containerRef, enabled && writer !== 'dated')
   })
 
-  const firstText = getByText(rendered[0].body).firstChild!
-  const lastText = getByText(rendered[1].body).firstChild!
+  const bodies = container.querySelectorAll('[data-message-text]')
+  const firstText = bodies[0].firstChild!
+  const lastText = bodies[1].firstChild!
   const selection = window.getSelection()!
   const range = document.createRange()
   range.setStart(firstText, 0)
@@ -133,4 +146,21 @@ it('formats two selected messages but omits the untouched third row from the sto
 
 it('keeps the transcript when offset zero in the second body still selects its sender and time', () => {
   expect(copyAcrossRows({ virtualized: true, enabled: true, store: messages, endAtTextStart: messages[1].body })).toEqual(expectedCopy)
+})
+
+// A continuation has no sender header. Its quote is not selectable, but its visible gutter time is.
+it('leaves copy to the browser when the end row only adds a non-selectable reply quote', () => {
+  const answer = { ...reply, from: reactionMessage.from, date: reactionMessage.date, time: '23:57' }
+  const rendered = [reactionMessage, answer]
+  expect(copyAcrossRows({
+    virtualized: true, enabled: true, rendered, store: rendered, continuation: 'reply', endAtTextStart: answer.body,
+  })).toEqual({ handled: false, text: undefined })
+})
+
+it('keeps the transcript when the continuation contributes a selectable gutter time', () => {
+  const continuation = { ...messages[1], date: messages[0].date, time: '23:57' }
+  const rendered = [messages[0], continuation]
+  expect(copyAcrossRows({
+    virtualized: true, enabled: true, rendered, store: rendered, continuation: 'hovered', endAtTextStart: continuation.body,
+  })).toEqual({ handled: true, text: expect.stringContaining(continuation.body) })
 })
