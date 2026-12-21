@@ -63,7 +63,7 @@ if (!port) throw new Error('The live messaging peer must run in its own worker')
 const options = workerData as PeerOptions
 setLogSink(() => undefined)
 
-const manualQuery = new AsyncLocalStorage<boolean>()
+const manualQuery = new AsyncLocalStorage<Set<string>>()
 let failedList: PeerRequests['fault']['input'] = null
 class LiveClient extends XMPPClient {
   protected override async sendIQ(iq: Element, timeoutMs?: number): Promise<Element> {
@@ -74,8 +74,11 @@ class LiveClient extends XMPPClient {
       throw new Error('Fixture list request unavailable')
     }
     // The withdrawal case deliberately reserves an unread entry for its explicit archive query.
-    if (options.manualArchive && !manualQuery.getStore() && iq.getChild('query', NS_MAM)) {
-      throw new Error('Fixture automatic archive disconnected')
+    const query = iq.getChild('query', NS_MAM)
+    if (query) {
+      const ids = manualQuery.getStore()
+      if (!ids && options.manualArchive) throw new Error('Fixture automatic archive disconnected')
+      if (query.attrs.queryid) ids?.add(query.attrs.queryid)
     }
     return super.sendIQ(iq, timeoutMs)
   }
@@ -138,7 +141,7 @@ async function mask(device: number): Promise<void> {
   await client.barrier()
 }
 
-const archiveIds: Array<string | undefined> = []
+const archiveCopies: Array<{ queryId: string | undefined; origin: string | undefined }> = []
 const wireId = (stanza: Element) => stanza.getChild('origin-id', NS_STANZA_ID)?.attrs.id ?? stanza.attrs.id
 const messages: Message[] = []
 const received: Array<{ stanza: Element; carbon: Wire['carbon'] }> = []
@@ -155,8 +158,9 @@ const unwatch = [
     if (!incoming.is('message')) return
     // Chat replaces the encrypted elements in the incoming stanza when it decrypts.
     const stanza = parse(incoming.toString())
-    const archived = stanza.getChild('result', NS_MAM)?.getChild('forwarded', NS_FORWARD)?.getChild('message')
-    if (archived) { archiveIds.push(wireId(archived)); return }
+    const result = stanza.getChild('result', NS_MAM)
+    const archived = result?.getChild('forwarded', NS_FORWARD)?.getChild('message')
+    if (archived) { archiveCopies.push({ queryId: result?.attrs.queryid, origin: wireId(archived) }); return }
     for (const kind of ['sent', 'received'] as const) {
       const inner = stanza.getChild(kind, NS_CARBONS)?.getChild('forwarded', NS_FORWARD)?.getChild('message')
       if (inner) {
@@ -271,11 +275,14 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
   },
   async focus(peer) { chatStore.getState().setActiveConversation(peer) },
   async archive({ peer, expected }) {
-    const cursor = archiveIds.length
-    const { messages: archived } = await manualQuery.run(true, () => client.messages.queryMAM({ with: peer }))
-    const ordinals = (ids: typeof archiveIds) => ids.map((id) => expected.findIndex((sample) => sample.id === id) + 1)
+    const cursor = archiveCopies.length
+    const queryIds = new Set<string>()
+    const { messages: archived } = await manualQuery.run(queryIds, () => client.messages.queryMAM({ with: peer }))
+    const ordinals = (copies: typeof archiveCopies) => copies.map(({ origin }) => expected.findIndex((sample) => sample.id === origin) + 1)
+    // Automatic MAM can overlap the requested replay; only this call's pages prove it happened.
     return { readable: matchingOrdinals(archived, expected),
-      wire: ordinals(archiveIds.slice(cursor)), earlierWire: ordinals(archiveIds.slice(0, cursor)) }
+      wire: ordinals(archiveCopies.slice(cursor).filter(({ queryId }) => queryId !== undefined && queryIds.has(queryId))),
+      earlierWire: ordinals(archiveCopies.slice(0, cursor)) }
   },
   async timeline({ peer, expected }) {
     await client.barrier()
