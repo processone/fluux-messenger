@@ -373,7 +373,7 @@ async function outgoingIds(page: Page) {
 for (const { code, kind, message, file } of [
   {
     code: 'omemo-legacy-text-only', kind: 'permanent', file: 'meeting-notes.txt',
-    message: 'Message not sent. One of the recipient’s devices can only receive text with legacy OMEMO.',
+    message: 'Message not sent. Legacy OMEMO does not support this type of message.',
   },
   {
     code: 'omemo-legacy-device-id-collision', kind: 'transient',

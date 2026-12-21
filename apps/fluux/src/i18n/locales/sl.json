@@ -804,7 +804,7 @@
             "omemoDeviceListUnavailable": "Sporočilo ni bilo poslano. Seznama naprav OMEMO ni bilo mogoče prebrati.",
             "omemoDeviceListChanged": "Sporočilo ni bilo poslano. Seznam OMEMO ali zaupanje se je spremenilo. Poskusite znova.",
             "omemoNotReady": "Ni poslano. Zaščita OMEMO ni pripravljena. Preverite nastavitve šifriranja in poskusite znova.",
-            "omemoLegacyTextOnly": "Sporočilo ni bilo poslano. Ena od prejemnikovih naprav lahko prek starejše različice OMEMO prejema samo besedilo.",
+            "omemoLegacyTextOnly": "Sporočilo ni bilo poslano. Starejša različica OMEMO ne podpira te vrste sporočil.",
             "omemoLegacyDeviceIdCollision": "Sporočilo ni bilo poslano. Dve napravi imata v starejši različici OMEMO isti identifikator, zato je bila dostava blokirana.",
             "sendBlockedGeneric": "Sporočilo ni bilo poslano. Šifriranje ni uspelo.",
             "sendBlockedKeysDistrusted": "Sporočilo ni bilo poslano. Ne zaupate nobenemu ključu tega stika. Pred pošiljanjem zaupajte enemu od njih.",

@@ -802,7 +802,7 @@
             "omemoDeviceListUnavailable": "Žinutė neišsiųsta. Nepavyko perskaityti OMEMO įrenginių sąrašo.",
             "omemoDeviceListChanged": "Žinutė neišsiųsta. OMEMO sąrašas arba pasitikėjimas pasikeitė. Bandykite dar kartą.",
             "omemoNotReady": "Neišsiųsta. OMEMO apsauga neparuošta. Patikrinkite šifravimo nustatymus ir bandykite dar kartą.",
-            "omemoLegacyTextOnly": "Pranešimas neišsiųstas. Vienas iš gavėjo įrenginių naudojant senesnę OMEMO versiją gali gauti tik tekstą.",
+            "omemoLegacyTextOnly": "Žinutė neišsiųsta. Senesnė OMEMO versija nepalaiko šio tipo žinučių.",
             "omemoLegacyDeviceIdCollision": "Pranešimas neišsiųstas. Du įrenginiai senesnėje OMEMO versijoje turi tą patį identifikatorių, todėl pristatymas užblokuotas.",
             "sendBlockedGeneric": "Pranešimas neišsiųstas. Šifravimas nepavyko.",
             "sendBlockedKeysDistrusted": "Pranešimas neišsiųstas. Nepasitikite nė vienu šio kontakto raktu. Prieš siųsdami pasitikėkite vienu iš jų.",

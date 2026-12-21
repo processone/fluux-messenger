@@ -798,7 +798,7 @@
             "omemoDeviceListUnavailable": "Skilaboðin voru ekki send. Ekki tókst að lesa OMEMO-tækjalistann.",
             "omemoDeviceListChanged": "Skilaboðin voru ekki send. OMEMO-listinn eða traustið breyttist. Reyndu aftur.",
             "omemoNotReady": "Ekki sent. OMEMO-vörnin er ekki tilbúin. Athugaðu dulkóðunarstillingarnar og reyndu aftur.",
-            "omemoLegacyTextOnly": "Skilaboðin voru ekki send. Eitt af tækjum viðtakandans getur aðeins tekið við texta með eldri útgáfu OMEMO.",
+            "omemoLegacyTextOnly": "Skilaboðin voru ekki send. Eldri útgáfa OMEMO styður ekki þessa tegund skilaboða.",
             "omemoLegacyDeviceIdCollision": "Skilaboðin voru ekki send. Tvö tæki nota sama auðkenni í eldri útgáfu OMEMO og því var lokað fyrir afhendingu.",
             "sendBlockedGeneric": "Skilaboð ekki send. Dulkóðun mistókst.",
             "sendBlockedKeysDistrusted": "Skilaboð ekki send. Þú treystir engum lykli þessa tengiliðs. Treystu einum þeirra áður en þú sendir.",

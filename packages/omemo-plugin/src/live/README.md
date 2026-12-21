@@ -49,14 +49,14 @@ Wait for the launcher to exit and verify `lsof -nP -iTCP:45281 -sTCP:LISTEN` fin
 
 ## What the messaging fixture proves
 
-| Contact’s advertised devices | Contact text envelope | Sender’s legacy sibling | Attachment metadata |
+| Contact’s advertised devices | Contact text and file envelopes | Sender’s legacy sibling | Attachment metadata |
 | --- | --- | --- | --- |
-| Modern only | OMEMO 2 | One protected sent carbon for text | Delivered to the contact only |
-| Legacy only | Legacy | One protected sent carbon for text | Blocked before stanza hand-off |
-| Dual capable | OMEMO 2 | One protected sent carbon for text | Delivered to the contact only |
-| Mixed | OMEMO 2 and legacy in one stanza | One protected sent carbon for text | Blocked before stanza hand-off |
+| Modern only | OMEMO 2 | One protected sent carbon per message | Original metadata on OMEMO 2 |
+| Legacy only | Legacy | One protected sent carbon per message | URI only |
+| Dual capable | OMEMO 2 | One protected sent carbon per message | Original metadata on OMEMO 2 |
+| Mixed | OMEMO 2 and legacy in one stanza | One protected sent carbon per message | Original metadata on OMEMO 2, URI only on legacy |
 
-Every device uses a separate SDK worker with its own in-memory installation. The public plugin publishes genuine keys through PEP. The fixture removes selected device-list entries to simulate older or modern-only clients; all devices still run Fluux’s code. The tests compare the envelope recipients against the participating installations and count both server copies and SDK delivery events. A subsequent protected message bounds observations and confirms text still works after the attachment attempt. The fixture does not upload or download files.
+Every device uses a separate SDK worker with its own in-memory installation. The public plugin publishes genuine keys through PEP. The fixture removes selected device-list entries to simulate older or modern-only clients; all devices still run Fluux’s code. The tests compare the envelope recipients against the participating installations and count both server copies and SDK delivery events. A subsequent protected message bounds observations and confirms text still works after the attachment attempt. Captioned files use one stanza for modern contacts and two for legacy or mixed contacts. The fixture checks the recovered URL, key and IV on each device without uploading or downloading files.
 
 [`messagingFixture.ts`](messagingFixture.ts) owns peer startup, message observation and cleanup. `connect(user, resource, formats)` starts a new installation. `send`, `wait` and `observe` operate over the live SDK connection. The delivery matrix uses ephemeral installations. A lifecycle peer can instead reopen the same private scratch directory after its worker exits.
 

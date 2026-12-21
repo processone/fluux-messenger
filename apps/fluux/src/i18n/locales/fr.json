@@ -827,7 +827,7 @@
             "omemoDeviceListUnavailable": "Message non envoyé. Impossible de lire la liste des appareils OMEMO.",
             "omemoDeviceListChanged": "Message non envoyé. La liste OMEMO ou la confiance a changé. Réessayez.",
             "omemoNotReady": "Envoi bloqué. La protection OMEMO n’est pas prête. Vérifiez les réglages de chiffrement, puis réessayez.",
-            "omemoLegacyTextOnly": "Message non envoyé. L’un des appareils du destinataire ne peut recevoir que du texte avec l’ancienne version d’OMEMO.",
+            "omemoLegacyTextOnly": "Message non envoyé. L’ancienne version d’OMEMO ne prend pas en charge ce type de message.",
             "omemoLegacyDeviceIdCollision": "Message non envoyé. Deux appareils ont le même identifiant dans l’ancienne version d’OMEMO. La livraison a donc été bloquée.",
             "sendBlockedGeneric": "Message non envoyé. Le chiffrement a échoué.",
             "sendBlockedKeysDistrusted": "Message non envoyé. Vous ne faites confiance à aucune clé de ce contact. Faites confiance à l'une d'elles avant d'envoyer.",

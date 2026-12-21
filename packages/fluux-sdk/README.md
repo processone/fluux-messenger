@@ -119,6 +119,8 @@ still need a signature check continue to use deferred decryption.
 
 ### Checking direct-chat attachment support before upload
 
+For an encrypted file with a caption, `sendMessage` returns the file ID. If the contact needs legacy OMEMO, the SDK emits two outgoing messages with distinct IDs. A failed caption can be retried independently. Low-level callers of `encryptOutbound` can opt in by passing `{ attachmentCaption }` as the third argument and must send any returned `payload.separateCaption` as a separate encrypted stanza after the file.
+
 Call `await manager.checkAttachmentEligibility({ kind: 'direct', peer })` on
 the active account's `E2EEManager`. It follows the same protocol selection as
 `encryptOutbound`, including host preference and explicit overrides. It does
@@ -128,7 +130,7 @@ OMEMO session, publish verification data, or accept a recipient identity.
 | Result | What it means |
 | --- | --- |
 | `supported` | The selected encrypted routes support attachment content. Continue applying normal upload protection and send checks. |
-| `unsupported` | A selected route cannot carry the attachment. For `omemo-legacy-text-only`, a contact needs legacy OMEMO; a sender's own legacy-only sibling does not block the upload. |
+| `unsupported` | A selected route cannot carry the attachment. |
 | `unresolved` | The SDK could not establish attachment support. Examples include unreadable discovery, a known unavailable signing key, no eligible recipients, a replaced account, or a plugin without the optional check. The result can include the plugin's error code. Do not retry unencrypted. |
 | `not-encrypted` | No encrypted strategy was selected, or the user explicitly forced plaintext. This is not permission to upload or send in cleartext; apply the normal plaintext policy. |
 

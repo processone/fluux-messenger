@@ -37,6 +37,7 @@ import { elementToData, dataToElement, parseXml } from './stanzaData'
 import { NS_DEVICES, NS_OMEMO, NS_LEGACY_OMEMO, NS_LEGACY_DEVICELIST, bundlesNode } from './namespaces'
 import { isNodeAbsent, removeOwnDevices } from './deviceLists'
 import { surface } from './trust'
+import { legacyBody, legacyContent, splitLegacyMedia } from './legacyMedia'
 import { buildLegacyEncrypted, legacyReplayKey, parseLegacyEncrypted } from './legacyWire'
 
 const VERSIONS = ['omemo2', 'legacy'] as const
@@ -57,6 +58,13 @@ const hex = (u: Uint8Array): string => [...u].map((b) => b.toString(16).padStart
 function toSecurityTrust(t: TrustState): SecurityContext['trust'] {
   return t === 'unknown' ? 'untrusted' : t
 }
+
+interface OutboundRoute {
+  version: OmemoProtocol
+  recipients: Array<{ jid: string; deviceIds: number[] }>
+}
+
+type Wrapped = { version: OmemoProtocol; message: OmemoMessage }
 
 interface CurrentDevices {
   state: OwnerTrust
@@ -259,6 +267,9 @@ export class OmemoPlugin implements E2EEPlugin {
     if (existing) return existing
     const watch = { revision: 0, subscriptions: VERSIONS.map((version) => subscribeDeviceList(this.ctx.xmpp, owner, (ids) => {
       if (this.watched.get(owner) !== watch) return
+      // An open conversation must not join the read this notification just invalidated.
+      // Even a duplicate list can interrupt a pending security check.
+      const interrupted = this.reads.delete(owner)
       this.invalidateWatchedRoutes(owner)
       const at = Date.now()
       let changed = false
@@ -267,7 +278,7 @@ export class OmemoPlugin implements E2EEPlugin {
         changed = !sameList(previous, ids)
         applyVersionedLists(state, { [version]: ids }, at)
       }).then(() => {
-        if (changed && this.watched.get(owner) === watch) this.ctx.reportPeerIdentitiesChanged?.(owner)
+        if ((changed || interrupted) && this.watched.get(owner) === watch) this.ctx.reportPeerIdentitiesChanged?.(owner)
       }).catch((err) => {
         this.ctx.logger.warn('OMEMO: could not save a device list notification', err)
       })
@@ -637,23 +648,17 @@ export class OmemoPlugin implements E2EEPlugin {
     const acc = await this.loadRoutingAccount()
     this.activeLifecycle(lifecycle)
     const { current, lists } = await this.outboundLists(peer)
-    let modern = false
-    let legacy = false
+    let eligible = false
     let verified = false
-    // Non-text content skips legacy copies to our own siblings. Only the contact's legacy routes block it.
     for (const version of VERSIONS) {
       for await (const { fp } of this.recipientCandidates(acc, peer, current, version)) {
-        if (version === 'legacy') legacy = true
-        else {
-          modern = true
-          verified ||= current.state.keys[fp]?.decision === 'verified'
-        }
+        eligible = true
+        verified ||= current.state.keys[fp]?.decision === 'verified'
       }
     }
     const checkCurrent = () => { for (const list of lists.values()) list.checkCurrent() }
     checkCurrent()
-    if (legacy) return { status: 'unsupported', code: 'omemo-legacy-text-only' }
-    if (!modern) return { status: 'unresolved', code: this.noRecipients(current.state).code }
+    if (!eligible) return { status: 'unresolved', code: this.noRecipients(current.state).code }
     if (options?.requireVerifiedRecipient && !verified) return { status: 'unresolved', code: 'omemo-device-list-changed' }
     retainRouteCheck?.(checkCurrent)
     return { status: 'supported' }
@@ -664,7 +669,7 @@ export class OmemoPlugin implements E2EEPlugin {
     const peer = this.peerOf(handle)
     const { own, current, lists } = await this.outboundLists(peer)
     const children = parsePayloadEnvelope(new TextDecoder().decode(plaintext)) ?? []
-    const routes: Array<{ version: OmemoProtocol; recipients: Array<{ jid: string; deviceIds: number[] }>; text: string }> = []
+    const routes: OutboundRoute[] = []
     for (const version of VERSIONS) {
       const recipients = []
       for (const [jid, list] of lists) {
@@ -672,30 +677,40 @@ export class OmemoPlugin implements E2EEPlugin {
         if (deviceIds.length) recipients.push({ jid, deviceIds })
       }
       if (!recipients.length) continue
-      let text: string
       if (version === 'legacy') {
-        const body = children[0]
-        if (children.length !== 1 || body.name !== 'body' || body.children.some((part) => typeof part !== 'string')) {
-          if (!recipients.some(({ jid }) => jid === peer)) continue
-          throw new E2EEPluginError('permanent', 'omemo-legacy-text-only', 'Legacy OMEMO supports message text only')
-        }
+        if (!recipients.some(({ jid }) => jid === peer) && legacyBody(children) === undefined) continue
         const ids = recipients.flatMap(({ deviceIds }) => deviceIds)
         if (new Set(ids).size !== ids.length) {
           throw new E2EEPluginError('transient', 'omemo-legacy-device-id-collision', 'Legacy OMEMO cannot distinguish recipients with the same device ID')
         }
-        text = body.children.join('')
-      } else {
-        text = buildEnvelope(children, { to: peer, from: own, timeIso: new Date().toISOString() }, this.rng).toString()
       }
-      routes.push({ version, recipients, text })
+      routes.push({ version, recipients })
     }
     if (!routes.some(({ recipients }) => recipients.some(({ jid }) => jid === peer))) throw this.noRecipients(current.state)
-    const outbound: Array<{ version: OmemoProtocol; message: OmemoMessage }> = []
-    for (const { version, recipients, text } of routes) {
-      const message = await acc.encrypt(recipients, new TextEncoder().encode(text), {
-        protocol: version, authorize: this.authorizeSend(lists),
-      })
-      outbound.push({ version, message })
+
+    // One pair of stanzas for all routes avoids duplicate captions and omitted-device notices on mixed accounts.
+    const legacy = routes.some(route => route.version === 'legacy')
+    const split = legacy && options?.attachmentCaption ? splitLegacyMedia(children, options.attachmentCaption) : undefined
+    const wrap = async (parts: typeof children): Promise<Wrapped[]> => {
+      const content = legacy ? legacyBody(parts) : undefined
+      if (legacy && content === undefined) {
+        throw new E2EEPluginError('permanent', 'omemo-legacy-text-only', 'Unsupported protected content for legacy OMEMO')
+      }
+      const result: Wrapped[] = []
+      for (const { version, recipients } of routes) {
+        const text = version === 'legacy' ? content! :
+          buildEnvelope(parts, { to: peer, from: own, timeIso: new Date().toISOString() }, this.rng).toString()
+        const message = await acc.encrypt(recipients, new TextEncoder().encode(text), {
+          protocol: version, authorize: this.authorizeSend(lists),
+        })
+        result.push({ version, message })
+      }
+      return result
+    }
+    const outbound = await wrap(split?.file ?? children)
+    const caption = split && await wrap(split.caption)
+    if (caption) {
+      for (const { message } of caption) await this.filterWrappedKeys(message, lists)
     }
     for (const { message } of outbound) await this.filterWrappedKeys(message, lists)
     const allKeys = outbound.flatMap(({ message }) => message.keys)
@@ -706,13 +721,28 @@ export class OmemoPlugin implements E2EEPlugin {
     })) {
       throw new E2EEPluginError('transient', 'omemo-device-list-changed', 'No verified OMEMO recipient remains for this send')
     }
+    if (caption) {
+      for (const [index, { message }] of outbound.entries()) {
+        const keys = caption[index].message.keys
+        if (keys.length !== message.keys.length || keys.some(({ jid, rid }, i) =>
+          message.keys[i].jid !== jid || message.keys[i].rid !== rid)) {
+          throw new E2EEPluginError('transient', 'omemo-device-list-changed', 'Attachment and caption recipients differ')
+        }
+      }
+    }
+    const payload = this.outboundPayload(peer, outbound)
+    if (caption) payload.separateCaption = this.outboundPayload(peer, caption)
+    for (const list of lists.values()) list.checkCurrent()
+    for (const { message } of outbound) this.recordHandoff(message, lists)
+    return payload
+  }
+
+  private outboundPayload(peer: string, outbound: Wrapped[]): EncryptedPayload {
     // Put the contact's preferred envelope first; sibling-only copies still travel in the same stanza.
     const envelopes = outbound.filter(({ message }) => message.keys.length).sort((a, b) =>
       Number(b.message.keys.some((key) => key.jid === peer)) - Number(a.message.keys.some((key) => key.jid === peer)))
     const [stanzaElement, ...additionalStanzaElements] = envelopes.map(({ message, version }) =>
       elementToData(version === 'legacy' ? buildLegacyEncrypted(message) : buildEncrypted(message)))
-    for (const list of lists.values()) list.checkCurrent()
-    for (const { message } of envelopes) this.recordHandoff(message, lists)
     return {
       protocolId: this.descriptor.id,
       stanzaElement,
@@ -1028,7 +1058,7 @@ export class OmemoPlugin implements E2EEPlugin {
       } catch {
         throw this.malformed('invalid legacy OMEMO text')
       }
-      const plaintext = new TextEncoder().encode(serializePayloadEnvelope([dataToElement({ name: 'body', attrs: {}, children: [text] })]))
+      const plaintext = new TextEncoder().encode(serializePayloadEnvelope(legacyContent(text)))
       const senderFingerprint = keyFingerprint(senderIdentityKey)
       return { status: 'ok', plaintext, senderDevice, securityContext: {
         ...securityContext, authenticatedDevice: { ...senderDevice, fingerprint: senderFingerprint },

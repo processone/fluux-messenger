@@ -798,7 +798,7 @@
             "omemoDeviceListUnavailable": "Meldingen ble ikke sendt. Kunne ikke lese listen over OMEMO-enheter.",
             "omemoDeviceListChanged": "Meldingen ble ikke sendt. OMEMO-listen eller tilliten er endret. Prøv igjen.",
             "omemoNotReady": "Ikke sendt. OMEMO-beskyttelsen er ikke klar. Sjekk krypteringsinnstillingene og prøv igjen.",
-            "omemoLegacyTextOnly": "Meldingen ble ikke sendt. En av mottakerens enheter kan bare motta tekst med den eldre versjonen av OMEMO.",
+            "omemoLegacyTextOnly": "Meldingen ble ikke sendt. Eldre OMEMO støtter ikke denne meldingstypen.",
             "omemoLegacyDeviceIdCollision": "Meldingen ble ikke sendt. To enheter har samme ID i den eldre versjonen av OMEMO, så leveringen ble blokkert.",
             "sendBlockedGeneric": "Meldingen ble ikke sendt. Kryptering mislyktes.",
             "sendBlockedKeysDistrusted": "Meldingen ble ikke sendt. Du stoler ikke på noen av nøklene til denne kontakten. Stol på én av dem før du sender.",

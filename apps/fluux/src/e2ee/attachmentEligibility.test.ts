@@ -1,5 +1,4 @@
 // @vitest-environment node
-// Intent: OMEMO roadmap session 02. Use the app's send preference with both real plugins.
 import { E2EEManager, InMemoryStorageBackend, serializePayloadEnvelope } from '@fluux/sdk'
 import { NS_FLUUX_VERIFICATION_SETS, xml } from '@fluux/sdk/xmpp'
 import { OmemoPlugin } from '@fluux/omemo-plugin'
@@ -44,7 +43,7 @@ it('checks verified OpenPGP rather than a legacy OMEMO route unless explicitly o
     await expect.soft(sender.manager.checkAttachmentEligibility(target)).resolves.toEqual({ status: 'unresolved' })
     sender.manager.setPinnedStrategy(target, OMEMO_ID)
     await expect(sender.manager.checkAttachmentEligibility(target)).resolves.toEqual({
-      status: 'unsupported', code: 'omemo-legacy-text-only',
+      status: 'supported',
     })
     sender.manager.setPinnedStrategy(target, null)
     metadata.mockRestore()
@@ -79,7 +78,7 @@ it('checks verified OpenPGP rather than a legacy OMEMO route unless explicitly o
       return probeOmemo(jid)
     })
     await expect.soft(sender.manager.checkAttachmentEligibility(target)).resolves.toEqual({
-      status: 'unsupported', code: 'omemo-legacy-text-only',
+      status: 'supported',
     })
     expect(await sender.manager.selectStrategy(target)).toBe(sender.omemo)
     await sender.pgp.setIdentityTrust(target.peer, identity.id, 'verified')
@@ -90,7 +89,7 @@ it('checks verified OpenPGP rather than a legacy OMEMO route unless explicitly o
 
     sender.manager.setPinnedStrategy(target, OMEMO_ID)
     await expect(sender.manager.checkAttachmentEligibility(target)).resolves.toEqual({
-      status: 'unsupported', code: 'omemo-legacy-text-only',
+      status: 'supported',
     })
     sender.manager.setForcedPlaintext(target, true)
     await expect(sender.manager.checkAttachmentEligibility(target)).resolves.toEqual({
