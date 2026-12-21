@@ -89,6 +89,9 @@ describe.runIf(ws)('desktop signed prekey rotation over ejabberd', () => {
     expect(rejected.pending).toBeGreaterThan(0)
     expect(rejected.pending).not.toBe(before.signed)
     expect(rejected.expiresAt).toBeUndefined()
+    // The pre-deadline timer can stage the key in its final read and leave the write to its next pass.
+    await expect.poll(async () => (await target.rotationSnapshot()).attempts.slice(cursor))
+      .toContainEqual({ node: modern, item: before.item, signed: rejected.pending })
     expect(await bundle(peer, target)).toEqual(before)
 
     await target.rotationFault('lose-ack')
