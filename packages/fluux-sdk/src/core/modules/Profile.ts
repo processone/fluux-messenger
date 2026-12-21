@@ -8,7 +8,7 @@ import { PepNode, type PepCodec, type PepGetOptions, type PublishOptions } from 
 import { getBareJid, getLocalPart, getDomain, getResource } from '../jid'
 import type { ProfileDetails } from '../types/roster'
 import type { SDKEvents } from '../types'
-import type { RoomOccupant } from '../types/room'
+import type { Room, RoomOccupant } from '../types/room'
 import { generateUUID } from '../../utils/uuid'
 import {
   getCachedAvatar,
@@ -824,9 +824,9 @@ export class Profile extends BaseModule {
   }
 
   private roomAvatarRestoreVersion(
-    snapshot: ReturnType<AvatarStateOwner['snapshot']>, jid: string, hash: string,
+    snapshot: ReturnType<AvatarStateOwner['snapshot']>, jid: string, hash: string, room: Room | undefined,
   ): AvatarVersion | undefined {
-    const hashes = this.deps.stores?.room.getRoom(jid)?.avatarDiscoveryHashes
+    const hashes = room?.avatarDiscoveryHashes
     return hashes === undefined ? snapshot(jid, hash) : hashes.includes(hash) ? snapshot(jid) : undefined
   }
 
@@ -1147,7 +1147,8 @@ export class Profile extends BaseModule {
   }
 
   async restoreRoomAvatarFromCache(roomJid: string, avatarHash: string): Promise<boolean> {
-    const version = this.roomAvatarRestoreVersion(this.avatarState.snapshot(), getBareJid(roomJid), avatarHash)
+    const jid = getBareJid(roomJid)
+    const version = this.roomAvatarRestoreVersion(this.avatarState.snapshot(), jid, avatarHash, this.deps.stores?.room.getRoom(jid))
     if (!version) return false
     try {
       const cachedUrl = await getCachedAvatar(avatarHash)
@@ -1164,7 +1165,8 @@ export class Profile extends BaseModule {
     const snapshot = this.avatarState.snapshot()
     try {
       const hash = await getAvatarHash(roomJid)
-      if (hash && this.roomAvatarRestoreVersion(snapshot, getBareJid(roomJid), hash)?.current()) {
+      const jid = getBareJid(roomJid)
+      if (hash && this.roomAvatarRestoreVersion(snapshot, jid, hash, this.deps.stores?.room.getRoom(jid))?.current()) {
         return this.restoreRoomAvatarFromCache(roomJid, hash)
       }
     } catch (error) {
@@ -1215,7 +1217,7 @@ export class Profile extends BaseModule {
         // Only restore if the room exists in store
         const room = this.deps.stores?.room.getRoom(mapping.jid)
         if (room && !room.avatarHash) {
-          const version = this.roomAvatarRestoreVersion(snapshot, mapping.jid, mapping.hash)
+          const version = this.roomAvatarRestoreVersion(snapshot, mapping.jid, mapping.hash, room)
           if (!version) continue
           const cachedUrl = await getCachedAvatar(mapping.hash)
           if (cachedUrl) {
@@ -1286,7 +1288,7 @@ export class Profile extends BaseModule {
         } else if (mapping.type === 'room') {
           const room = this.deps.stores?.room.getRoom(mapping.jid)
           if (room) {
-            const version = this.roomAvatarRestoreVersion(snapshot, mapping.jid, mapping.hash)
+            const version = this.roomAvatarRestoreVersion(snapshot, mapping.jid, mapping.hash, room)
             if (!version?.positive()) continue
             version.apply(() => this.deps.emitSDK('room:updated', {
               roomJid: mapping.jid,
