@@ -747,7 +747,7 @@ export class Profile extends BaseModule {
   async loadJoinedRoomAvatar(roomJid: string, advertised?: readonly string[]): Promise<void> {
     if (advertised) await this.applyRoomAvatarDiscovery(roomJid, advertised)
     const room = this.deps.stores?.room.getRoom(roomJid)
-    if (!room?.joined || room.avatarDiscovery?.hashes || room.avatar || room.avatarFromPresence) return
+    if (!room || room.avatarDiscovery?.hashes || room.avatar || room.avatarFromPresence) return
     const hash = room.avatarHash && /^[0-9a-f]{40}$/i.test(room.avatarHash) ? room.avatarHash : undefined
     if (hash) await this.fetchRoomAvatar(roomJid, hash)
     else await this.fetchRoomAvatar(roomJid)
