@@ -15,16 +15,43 @@ function copyAcrossRows({
   enabled,
   rendered = messages,
   store = messages.slice(0, 1),
-}: { virtualized: boolean; enabled: boolean; rendered?: CopyMessageMeta[]; store?: CopyMessageMeta[] }) {
+  endAtTextStart,
+  writer = 'both',
+  continuation,
+}: {
+  virtualized: boolean
+  enabled: boolean
+  rendered?: CopyMessageMeta[]
+  store?: CopyMessageMeta[]
+  endAtTextStart?: string
+  writer?: 'sender-grouped' | 'dated' | 'both'
+  continuation?: 'reply' | 'hovered'
+}) {
   const { container, getByText } = render(<>
-    {rendered.map(({ id, from, date, time, body }) => (
-      <div key={`${id}:${date}`}>
-        <div data-date-separator={date} />
-        <div data-message-id={id} data-message-from="emma@fluux.chat">
-          <div data-message-id={id} data-message-from={from} data-message-date={date} data-message-time={time} data-message-body={body}>{body}</div>
+    {rendered.map(({ id, from, date, time, body }, index) => {
+      const rowContinuation = index === 1 ? continuation : undefined
+      return (
+        <div key={`${id}:${date}`}>
+          <div data-date-separator={date} />
+          <div data-message-id={id} data-message-from="emma@fluux.chat">
+            <div data-message-id={id} data-message-from={from} data-message-date={date} data-message-time={time} data-message-body={body}>
+              <div data-msg-avatar-column>
+                {rowContinuation ? (
+                  <span style={{ opacity: rowContinuation === 'hovered' ? 1 : 0 }}>{time}</span>
+                ) : <div style={{ userSelect: 'none' }}><span>{from[0].toUpperCase()}</span></div>}
+              </div>
+              <div data-msg-column>
+                {!rowContinuation && <div data-msg-sender><span>{from}</span><span>{time}</span></div>}
+                {rowContinuation === 'reply' && (
+                  <button type="button" style={{ userSelect: 'none' }}><span>{rendered[0].body}</span></button>
+                )}
+                <div data-message-text>{body}</div>
+              </div>
+            </div>
+          </div>
         </div>
-      </div>
-    ))}
+      )
+    })}
   </>)
   if (virtualized) for (const separator of container.querySelectorAll('[data-date-separator]')) separator.remove()
 
@@ -32,20 +59,25 @@ function copyAcrossRows({
   renderHook(() => {
     useMessageCopyFormatter({
       containerRef,
-      enabled,
+      enabled: enabled && writer !== 'sender-grouped',
       locale: 'de',
       messages: virtualized ? store : undefined,
       formatForCopy: virtualized ? (message: CopyMessageMeta) => message : undefined,
     })
-    useMessageCopy(containerRef, enabled)
+    useMessageCopy(containerRef, enabled && writer !== 'dated')
   })
 
-  const firstText = getByText(messages[0].body).firstChild!
-  const lastText = getByText(messages[1].body).firstChild!
+  const bodies = container.querySelectorAll('[data-message-text]')
+  const firstText = bodies[0].firstChild!
+  const lastText = bodies[1].firstChild!
   const selection = window.getSelection()!
   const range = document.createRange()
   range.setStart(firstText, 0)
-  range.setEnd(lastText, messages[1].body.length)
+  if (endAtTextStart) {
+    range.setEnd(getByText(endAtTextStart).firstChild!, 0)
+  } else {
+    range.setEnd(lastText, rendered[1].body.length)
+  }
   selection.removeAllRanges()
   selection.addRange(range)
 
@@ -86,4 +118,49 @@ it('does not pull an unselected message into a transcript when a virtualized end
 
 it('leaves text selection in a static preview to the browser', () => {
   expect(copyAcrossRows({ virtualized: false, enabled: false })).toEqual({ handled: false, text: undefined })
+})
+
+// FLM-2028: WebKit can end a drag before the next sender’s first character.
+const reactionMessage = {
+  ...messages[0],
+  body: 'The reaction picker stops scrolling before it reaches the last emoji.',
+}
+const reply = { ...messages[1], from: 'you', body: 'I will take a look.' }
+
+it.each([
+  ['sender-grouped', false],
+  ['dated', false],
+  ['dated', true],
+] as const)('leaves the offset-zero copy to the browser (%s writer, virtualized=%s)', (writer, virtualized) => {
+  const rendered = [reactionMessage, reply]
+  expect(copyAcrossRows({
+    virtualized, enabled: true, rendered, store: rendered, writer, endAtTextStart: reply.from,
+  })).toEqual({ handled: false, text: undefined })
+})
+
+it('formats two selected messages but omits the untouched third row from the store span', () => {
+  const untouched = { ...reply, id: 'm3' }
+  const rendered = [...messages, untouched]
+  expect(copyAcrossRows({ virtualized: true, enabled: true, rendered, store: rendered, endAtTextStart: untouched.from })).toEqual(expectedCopy)
+})
+
+it('keeps the transcript when offset zero in the second body still selects its sender and time', () => {
+  expect(copyAcrossRows({ virtualized: true, enabled: true, store: messages, endAtTextStart: messages[1].body })).toEqual(expectedCopy)
+})
+
+// A continuation has no sender header. Only its revealed gutter time counts, not its reply quote.
+it('leaves copy to the browser for a continuation with a hidden time and non-selectable quote', () => {
+  const answer = { ...reply, from: reactionMessage.from, date: reactionMessage.date, time: '23:57' }
+  const rendered = [reactionMessage, answer]
+  expect(copyAcrossRows({
+    virtualized: true, enabled: true, rendered, store: rendered, continuation: 'reply', endAtTextStart: answer.body,
+  })).toEqual({ handled: false, text: undefined })
+})
+
+it('keeps the transcript when the continuation contributes a selectable gutter time', () => {
+  const continuation = { ...messages[1], date: messages[0].date, time: '23:57' }
+  const rendered = [messages[0], continuation]
+  expect(copyAcrossRows({
+    virtualized: true, enabled: true, rendered, store: rendered, continuation: 'hovered', endAtTextStart: continuation.body,
+  })).toEqual({ handled: true, text: expect.stringContaining(continuation.body) })
 })
