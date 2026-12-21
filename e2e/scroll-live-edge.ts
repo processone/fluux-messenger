@@ -2853,7 +2853,8 @@ test.describe('Incoming reaction under a stationary pointer', () => {
           // Resolve from the list so the same row is acquired by mouse or keyboard focus.
           const priorRow = list.locator(`.message-row[data-message-id="${priorId}"]`)
           if (mode === 'focus-transfer') {
-            await page.keyboard.press('Shift')
+            // Enter keyboard traversal before targeting a specific row's controls.
+            await page.keyboard.press('Shift+Tab')
             await priorRow.getByRole('button', { name: 'More reactions', exact: true }).focus()
           } else {
             await priorRow.locator('[data-message-body]').first().hover()

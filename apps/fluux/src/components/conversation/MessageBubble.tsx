@@ -16,7 +16,7 @@ import { Avatar } from '../Avatar'
 import { NickText, NickSentence } from '../NickText'
 import { AvatarLightbox } from '../AvatarLightbox'
 import { MessageToolbar, type MessageToolbarProps } from './MessageToolbar'
-import { RoomToolbarsPending } from './RoomToolbarGate'
+import { RoomToolbarMode } from './RoomToolbarGate'
 import { useForwardMessage } from './forwardMessageContext'
 import { ForwardedCopyCard } from './ForwardedCopyCard'
 import { RoomMessageLinkPreview } from './RoomMessageLinkPreview'
@@ -68,17 +68,17 @@ function replyQuoteCardStyle(senderColor: string): ReplyQuoteCardStyle {
   }
 }
 
-// The absolute toolbar contributes nothing to row measurement. Defer only its
-// initial mount so the virtualizer can position the list first. Keep the update
-// local to this boundary and mount even idle controls for keyboard navigation.
-function DeferredMessageToolbar(props: MessageToolbarProps) {
-  const pending = useContext(RoomToolbarsPending)
-  // Chats and rows virtualized in later keep the normal React deferral.
-  const [mountedDuringEntry] = useState(pending)
-  const deferred = useDeferredValue(!mountedDuringEntry, false)
-  const ready = mountedDuringEntry ? !pending : deferred
-  if (!ready && props.isHovered === false && !props.isSelected && !props.interactionHeld
-    && !props.showReactionPicker && !props.showMoreMenu) return null
+// Keep controls mounted after first use. Removing them on mouseleave would
+// also remove a focused action, its open panel or a captured pointer.
+function DeferredMessageToolbar({ idleAction, ...props }: MessageToolbarProps & { idleAction: ReactNode }) {
+  const mode = useContext(RoomToolbarMode)
+  const deferred = useDeferredValue(mode === 'deferred', false)
+  const active = props.isHovered !== false || props.isSelected || props.interactionHeld
+    || props.showReactionPicker || props.showMoreMenu
+  const [activated, setActivated] = useState(false)
+  if (mode === 'on-demand' && active && !activated) setActivated(true)
+  if (mode === 'on-demand' && !activated && !active) return idleAction
+  if (mode === 'deferred' && !deferred && !active) return null
   return <MessageToolbar {...props} />
 }
 
@@ -800,6 +800,23 @@ export const MessageBubble = memo(function MessageBubble({
       {/* Floating hover toolbar - hidden when user is composing or message is retracted */}
       {!message.isRetracted && (
         <DeferredMessageToolbar
+          // The marker lets a press pin the row before hover intent fires.
+          // Virtual cursor activation can open actions without a Tab event.
+          idleAction={hasMessageActions && (
+            <button
+              type="button"
+              data-message-actions-trigger
+              tabIndex={-1}
+              className="sr-only pointer-events-none opacity-0"
+              aria-haspopup="dialog"
+              aria-label={`${t('chat.moreOptions')} — ${senderName}`}
+              onClick={event => {
+                event.currentTarget.focus({ preventScroll: true })
+                setActionAnchor(bubbleRef.current?.querySelector<HTMLElement>('[data-msg-chrome]') ?? null)
+                setShowActionSheet(true)
+              }}
+            />
+          )}
           onReaction={handleReaction}
           onReply={onReply}
           onEdit={onEdit}

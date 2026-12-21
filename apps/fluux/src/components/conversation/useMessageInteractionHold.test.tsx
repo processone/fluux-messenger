@@ -52,6 +52,24 @@ describe('deliberate message interaction', () => {
     expect(begin).not.toHaveBeenCalled()
     expect(result.current.context.heldMessageId).toBeNull()
   })
+  it('holds a press before hover and preserves it when the toolbar replaces its trigger', () => {
+    const toolbar = row.querySelector('[data-message-toolbar]')!
+    const trigger = document.createElement('button')
+    trigger.dataset.messageActionsTrigger = ''
+    toolbar.replaceWith(trigger)
+    const { result, rerender } = setup()
+    fireEvent.keyDown(document, { key: 'Shift' })
+    trigger.focus()
+    expect(result.current.context.heldMessageId).toBeNull()
+    pressRow()
+    expect(result.current.context.heldMessageId).toBe(row.dataset.messageRowId)
+    trigger.replaceWith(toolbar)
+    rerender({ conversationId: 'emma@fluux.chat' })
+    expect(result.current.context.heldMessageId).toBe(row.dataset.messageRowId)
+    toolbar.remove()
+    rerender({ conversationId: 'emma@fluux.chat' })
+    expect(result.current.context.heldMessageId).toBeNull()
+  })
   it('holds on primary press before click activation, not on passive movement', () => {
     const { begin, result } = setup()
     hoverIntoRow()

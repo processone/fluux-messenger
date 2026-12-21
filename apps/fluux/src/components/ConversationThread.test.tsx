@@ -372,9 +372,15 @@ describe.each(KINDS)('conversation thread: $name view', (kind) => {
     expect(zone()).not.toHaveClass('composer-active')
   })
 
-  it('shows the toolbar of the row whose reaction picker is open and hides the others', () => {
+  function mountWithToolbars() {
     vi.useFakeTimers()
-    kind.mount()
+    const view = kind.mount()
+    fireEvent.keyDown(document, { key: 'Tab' })
+    return view
+  }
+
+  it('shows the toolbar of the row whose reaction picker is open and hides the others', () => {
+    mountWithToolbars()
     fireEvent.mouseEnter(rowOf('m3').querySelector('[data-message-id]') as HTMLElement)
     act(() => { vi.advanceTimersByTime(250) })
     expect(toolbarOf('m3')).toHaveClass('opacity-100')
@@ -384,14 +390,6 @@ describe.each(KINDS)('conversation thread: $name view', (kind) => {
   })
 
   describe('reply and edit', () => {
-    function mountWithToolbars() {
-      vi.useFakeTimers()
-      const view = kind.mount()
-      act(() => { vi.advanceTimersToNextFrame() })
-      act(() => { vi.advanceTimersToNextFrame() })
-      return view
-    }
-
     it('stages a reply from a row and cancels it', () => {
       mountWithToolbars()
       fireEvent.click(toolButton(rowOf('m1'), 'reply'))

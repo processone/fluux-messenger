@@ -752,6 +752,8 @@ for (const kind of ['chat', 'room'] as const) {
       test(`${kind}: Find ${direction}s a separator after fixed-scroll reflow in the ${virtualized ? 'virtual' : 'plain'} list`, async ({ page }) => {
         await page.setViewportSize({ width: 390, height: 844 })
         await setup(page, kind, virtualized)
+        // Enter keyboard traversal before positioning the row for the focus hold.
+        if (!virtualized) await page.keyboard.press('Tab')
         await page.keyboard.press('ControlOrMeta+f')
         // Larger Find text leaves part of the preceding message visible, so that
         // message's reflow moves the separator rather than an offscreen anchor.
@@ -794,7 +796,6 @@ for (const kind of ['chat', 'room'] as const) {
         }).toBeLessThan(1)
         if (!virtualized) {
           // An existing toolbar focus hold keeps this row's top, not a later reading anchor.
-          await page.keyboard.press('Shift')
           await row.getByRole('button', { name: 'More options', exact: true }).evaluate(element => (element as HTMLElement).focus({ preventScroll: true }))
           await expect(list(page)).toHaveAttribute('data-message-interaction', rowId)
           await settle(page)

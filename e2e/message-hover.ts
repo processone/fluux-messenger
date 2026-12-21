@@ -107,6 +107,24 @@ for (const content of ['long', 'file'] as const) {
   }
 }
 
+test('room: idle actions work without hover and survive a trapped Tab', async ({ page }) => {
+  const { row, list } = await setupInteraction(page, 'room')
+  const trigger = row.getByRole('button', { name: /^More options — .+/ })
+  await expect(trigger).toHaveAttribute('aria-haspopup', 'dialog')
+  await expect(list.locator('[data-message-toolbar]')).toHaveCount(0)
+  // A virtual cursor can activate a button without first moving the pointer.
+  await trigger.evaluate(button => (button as HTMLButtonElement).click())
+  const dialog = page.getByRole('dialog', { name: 'More options' })
+  await expect(dialog.getByRole('button', { name: 'Reply', exact: true })).toBeVisible()
+  await page.keyboard.press('Tab')
+  await expect(dialog.locator(':focus')).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  await expect(trigger).toBeFocused()
+  await expect(list.locator('[data-message-toolbar]')).toHaveCount(0)
+  await page.keyboard.press('Shift+Tab')
+  await expect(row.locator('[data-message-toolbar] button').first()).toBeAttached()
+})
+
 test(`chat: a touch tap cannot latch row hover`, async ({ browser }) => {
   const context = await browser.newContext({ baseURL: test.info().project.use.baseURL, hasTouch: true, viewport: { width: 390, height: 844 } })
   const page = await context.newPage()
