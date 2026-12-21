@@ -118,7 +118,7 @@ export function MessageContextMenu({
 
   const menuBody = view === 'emoji' ? (
     <Suspense fallback={null}>
-      <EmojiPicker closeOnEscape={false} dynamicWidth onSelect={react} onClose={() => setView('actions')} />
+      <EmojiPicker closeOnEscape={false} dynamicWidth isolateWheel onSelect={react} onClose={() => setView('actions')} />
     </Suspense>
   ) : view === 'links' ? (
     <div className="max-w-xs">

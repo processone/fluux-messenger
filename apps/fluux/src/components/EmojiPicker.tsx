@@ -18,6 +18,8 @@ interface EmojiPickerProps {
   maxHeight?: number
   /** The enclosing menu can own Escape to return to its parent view. */
   closeOnEscape?: boolean
+  /** Keep picker wheel input from taking over the conversation scroll position. */
+  isolateWheel?: boolean
 }
 
 function resolveTheme(mode: ThemeMode): 'light' | 'dark' {
@@ -27,7 +29,7 @@ function resolveTheme(mode: ThemeMode): 'light' | 'dark' {
   return mode
 }
 
-export function EmojiPicker({ onSelect, onClose, dynamicWidth = false, maxHeight, closeOnEscape = true }: EmojiPickerProps) {
+export function EmojiPicker({ onSelect, onClose, dynamicWidth = false, maxHeight, closeOnEscape = true, isolateWheel = false }: EmojiPickerProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   useFloatingLayerBounds(containerRef, !dynamicWidth)
   const { i18n } = useTranslation()
@@ -76,6 +78,13 @@ export function EmojiPicker({ onSelect, onClose, dynamicWidth = false, maxHeight
       element.style.minHeight = '0'
       element.style.maxHeight = `${maxHeight}px`
     }
+    if (isolateWheel) {
+      // Stop the wheel before native list listeners or React portal bubbling can end
+      // the message interaction. Its default action still scrolls the shadow grid.
+      element.addEventListener('wheel', event => event.stopPropagation(), { passive: true })
+      // Default scrolling can still chain to the conversation at an emoji-mart grid edge.
+      picker.injectStyles('.scroll { overscroll-behavior-y: contain; }')
+    }
     container.appendChild(element)
     void loadLocalizedEmojiSearch(locale).then(onSearch => {
       // A late pack must not affect a replacement picker after a language switch.
@@ -83,7 +92,7 @@ export function EmojiPicker({ onSelect, onClose, dynamicWidth = false, maxHeight
     })
 
     return () => element.remove()
-  }, [theme, locale, hasHover, dynamicWidth, maxHeight])
+  }, [theme, locale, hasHover, dynamicWidth, maxHeight, isolateWheel])
 
   // Escape closes the picker when it is the overlay on top. Shortcut help opened over
   // the picker closes first and the picker stays (see useCloseOnEscape).
