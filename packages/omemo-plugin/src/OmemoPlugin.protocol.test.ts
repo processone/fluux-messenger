@@ -617,13 +617,17 @@ describe('bundle publication', () => {
     }
   })
 
-  it('continues registration once when a live refill confirms during recovery backoff (FLM-2002)', async () => {
+  it.each(['rejection', 'acknowledgement'])('continues registration once after a live refill, then handles legacy %s (FLM-2002)', async (legacy) => {
     const alice = await ready('alice@example.org')
     const host = createMockPluginContext('camille@example.org', alice.c.net)
     const plugin = new OmemoPlugin({ rotationGuard: () => undefined, now: () => Date.now() })
     const readState = () => new PluginStorageOmemoStore(host.ctx.storage).signedPreKeyRotation.load()
     const start = Date.UTC(2026, 9, 1, 12)
     const period = 28 * 24 * 60 * 60 * 1000
+    let enteredLegacy = () => {}
+    const legacyWrite = new Promise<void>((resolve) => { enteredLegacy = resolve })
+    let releaseLegacy = () => {}
+    const heldLegacy = new Promise<void>((resolve) => { releaseLegacy = resolve })
     vi.useFakeTimers()
     vi.setSystemTime(start)
     try {
@@ -637,7 +641,11 @@ describe('bundle publication', () => {
       const writes: string[] = []
       host.ctx.xmpp.publishPEP = async (node, ...args) => {
         writes.push(node)
-        if (node.startsWith(NS_LEGACY_BUNDLES_PREFIX)) throw new Error('Legacy bundle rejected')
+        if (node.startsWith(NS_LEGACY_BUNDLES_PREFIX)) {
+          if (legacy === 'rejection') throw new Error('Legacy bundle rejected')
+          enteredLegacy()
+          await heldLegacy
+        }
         if (node === bundlesNode() && fault === 'reject') throw new Error('PEP bundle rejected')
         await publish(node, ...args)
         if (node === bundlesNode() && fault === 'lose-ack') throw new Error('PEP acknowledgement lost')
@@ -651,7 +659,10 @@ describe('bundle publication', () => {
       fault = 'reject'
       const continuations: Promise<unknown>[] = []
       await plugin.resumeSignedPreKeyMaintenance(() => {
-        continuations.push(plugin.ensureIdentity().catch((error: unknown) => error))
+        continuations.push(plugin.ensureIdentity().then(async () => {
+          await plugin.resumeSignedPreKeyMaintenance()
+          return 'ready'
+        }).catch((error: unknown) => error))
       })
       expect(continuations).toHaveLength(0)
       expect((await readState())?.pending?.id).toBe(candidate?.spkId)
@@ -663,15 +674,31 @@ describe('bundle publication', () => {
       const delivered = await plugin.decrypt(handle, claim(plugin, incoming), {})
       expect(parsePayloadEnvelope(textOf(delivered.plaintext))?.[0].text()).toBe(message)
       expect(continuations).toHaveLength(1)
-      expect(await continuations[0]).toEqual(new Error('Legacy bundle rejected'))
       expect(await readState()).toMatchObject({ active: { id: candidate?.spkId }, confirmedAt: start + period,
         previous: { key: { id: original?.spkId }, expiresAt: start + 2 * period } })
       expect((await readState())?.pending).toBeUndefined()
       expect((await readBundle())?.preKeys.filter((key) => !candidate?.preKeys.some(({ id }) => id === key.id))).toHaveLength(1)
-      await vi.advanceTimersByTimeAsync(60_000)
+      if (legacy === 'rejection') {
+        expect(await continuations[0]).toEqual(new Error('Legacy bundle rejected'))
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(writes.filter((node) => node === bundlesNode())).toHaveLength(3)
+      } else {
+        await legacyWrite
+        expect(writes.filter((node) => node.startsWith(NS_LEGACY_BUNDLES_PREFIX))).toHaveLength(1)
+        // Queue the recovery timer behind registration before allowing registration to finish.
+        await vi.advanceTimersByTimeAsync(2_000)
+        releaseLegacy()
+        expect(await continuations[0]).toBe('ready')
+        await vi.advanceTimersByTimeAsync(period - 2_001)
+        expect((await readBundle())?.spkId).toBe(candidate?.spkId)
+        await vi.advanceTimersByTimeAsync(1)
+        expect((await readBundle())?.spkId).toBeGreaterThan(candidate!.spkId)
+        expect((await readState())?.previous?.key.id).toBe(candidate?.spkId)
+        expect(writes.filter((node) => node === bundlesNode())).toHaveLength(4)
+      }
       expect(continuations).toHaveLength(1)
-      expect(writes.filter((node) => node === bundlesNode())).toHaveLength(3)
     } finally {
+      releaseLegacy()
       await plugin.shutdown()
       await alice.p.shutdown()
       vi.useRealTimers()

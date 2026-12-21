@@ -49,8 +49,8 @@ export function pauseOmemoForSleep(client: XMPPClient): void {
   if (client.e2ee) pauseOmemoMaintenance(client.e2ee)
 }
 
-export function endOmemoSleep(client: XMPPClient): void {
-  sleeping.delete(client)
+export function endOmemoSleep(client: XMPPClient): boolean {
+  return sleeping.delete(client)
 }
 
 function readyForMaintenance(client: XMPPClient, manager: Manager): boolean {

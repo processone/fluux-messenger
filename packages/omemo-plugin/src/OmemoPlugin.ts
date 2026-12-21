@@ -101,6 +101,7 @@ export class OmemoPlugin implements E2EEPlugin {
   private maintenanceTimer?: ReturnType<typeof setTimeout>
   private maintenanceRun?: Promise<void>
   private registrationRecovery?: () => void
+  private allowRotation = false
   private retryDelay = 1_000
   private readonly rng: (n: number) => Uint8Array = (n) => crypto.getRandomValues(new Uint8Array(n))
   private readonly now: () => number
@@ -878,6 +879,7 @@ export class OmemoPlugin implements E2EEPlugin {
     this.maintenanceTimer = undefined
     this.maintenanceRun = undefined
     this.registrationRecovery = undefined
+    this.allowRotation = false
     this.retryDelay = 1_000
   }
 
@@ -885,11 +887,13 @@ export class OmemoPlugin implements E2EEPlugin {
   resumeSignedPreKeyMaintenance(onRegistrationRecovery?: () => void): Promise<void> {
     if (!this.options.rotationGuard || !this.lifecycle || this.withdrawing) return Promise.resolve()
     this.registrationRecovery = onRegistrationRecovery
-    return this.maintainSignedPreKeys(!onRegistrationRecovery)
+    this.allowRotation = !onRegistrationRecovery
+    return this.maintainSignedPreKeys()
   }
 
-  private maintainSignedPreKeys(allowRotation: boolean): Promise<void> {
+  private maintainSignedPreKeys(): Promise<void> {
     if (this.maintenanceRun) return this.maintenanceRun
+    const allowRotation = this.allowRotation
     this.publicationPaused = false
     clearTimeout(this.maintenanceTimer)
     const epoch = this.publicationEpoch
@@ -897,7 +901,7 @@ export class OmemoPlugin implements E2EEPlugin {
     const reschedule = (delay: number) => {
       if (epoch !== this.publicationEpoch) return
       // Browser timers wrap past 2^31 ms, which is shorter than one rotation period.
-      this.maintenanceTimer = setTimeout(() => { void this.maintainSignedPreKeys(allowRotation) },
+      this.maintenanceTimer = setTimeout(() => { void this.maintainSignedPreKeys() },
         Math.min(0x7fff_ffff, Math.max(0, delay)))
     }
     const run = this.enqueuePublication(async () => {
@@ -918,7 +922,9 @@ export class OmemoPlugin implements E2EEPlugin {
       reschedule(this.retryDelay)
       this.retryDelay = Math.min(60_000, this.retryDelay * 2)
     }).finally(() => {
-      if (this.maintenanceRun === run) this.maintenanceRun = undefined
+      if (this.maintenanceRun !== run) return
+      this.maintenanceRun = undefined
+      if (epoch === this.publicationEpoch && allowRotation !== this.allowRotation) return this.maintainSignedPreKeys()
     })
     this.maintenanceRun = run
     return run

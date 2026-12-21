@@ -778,9 +778,8 @@ export function usePlatformState() {
         // Logout blocks ticks even if credentials survived cleanup. Cancellation
         // only blocks startup, so a later explicit sign-in can recover here.
         if (!shouldRunKeepaliveReconnect(payload, getReconnectIntent())) return
-        if (payload.displayActive === true && sleepStartRef.current !== null) {
-          sleepStartRef.current = null
-          endOmemoSleep(client)
+        // The delayed native wake still needs the original sleep duration to decide whether to reload.
+        if (payload.displayActive === true && endOmemoSleep(client)) {
           registerOmemoWhenReady(client)
         }
         // A sleep-gap tick is a wake signal: honor the post-reload cooldown
