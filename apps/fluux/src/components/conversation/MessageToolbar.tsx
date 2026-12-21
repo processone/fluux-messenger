@@ -313,6 +313,7 @@ export const MessageToolbar = memo(function MessageToolbar({
           <div data-message-panel="reactions" className={`absolute end-0 z-30 ${(heldPickerBounds?.dropUp ?? pickerDropUpRef.current) ? 'bottom-full mb-1' : 'top-full mt-1'}`}>
             <Suspense fallback={null}>
               <EmojiPicker
+                wheelBoundary="grid"
                 maxHeight={heldPickerBounds?.maxHeight}
                 onSelect={(emoji) => handleReaction(emoji)}
                 onClose={() => {

@@ -118,7 +118,7 @@ export function MessageContextMenu({
 
   const menuBody = view === 'emoji' ? (
     <Suspense fallback={null}>
-      <EmojiPicker closeOnEscape={false} dynamicWidth onSelect={react} onClose={() => setView('actions')} />
+      <EmojiPicker closeOnEscape={false} dynamicWidth wheelBoundary="menu" onSelect={react} onClose={() => setView('actions')} />
     </Suspense>
   ) : view === 'links' ? (
     <div className="max-w-xs">
@@ -211,8 +211,9 @@ export function MessageContextMenu({
       }}
       // Keeps the conversation's keyboard navigation out of the menu (same marker as other overlays).
       data-modal="true"
-      // A long menu or link chooser scrolls inside a short window.
-      className="fixed z-50 min-w-[220px] py-1 rounded-lg fluux-popover outline-none max-h-[calc(100dvh-1rem)] overflow-y-auto"
+      // The grid can chain into this scrollbox to reveal clipped rows, but never past it.
+      // The global overflow-y-auto rule enables unrestricted scroll chaining.
+      className={`fixed z-50 min-w-[220px] py-1 rounded-lg fluux-popover outline-none max-h-[calc(100dvh-1rem)] ${view === 'emoji' ? '[overflow-y:auto] overscroll-y-contain' : 'overflow-y-auto'}`}
       style={{ left: menu.position.x, top: menu.position.y }}
     >
       {menuBody}
