@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { bootDemo } from './harness/demoBoot'
 import { setupInteraction, TARGET, waitForActions } from './harness/messageInteraction'
+import { activateChat } from './harness/scrollHarness'
 
 const eyes = '👀'
 const editor = (page: Page) => page.locator('textarea.message-input')
@@ -201,6 +202,97 @@ test('leaves composing keys to the input method in both desktop reaction pickers
   await search(page).press('Escape')
   await expect(menu).toBeHidden()
 })
+
+// FLM-2027: the emoji grid, not the held conversation, owns wheel input over the picker.
+for (const entry of ['toolbar', 'right-click'] as const) {
+  const edge = entry === 'toolbar' ? 'top of the emoji grid' : 'clipped end of the emoji grid'
+  for (const target of ['emoji grid', edge, 'conversation'] as const) {
+    test(`${entry}: wheel over the ${target} stays on that surface`, async ({ page }) => {
+      const short = target === 'clipped end of the emoji grid'
+      await page.setViewportSize({ width: 1000, height: short ? 390 : 700 })
+      await page.addInitScript(() => localStorage.setItem('i18nextLng', 'en'))
+      await bootDemo(page, '/demo.html?tutorial=false&scene=showcase')
+      await page.evaluate(() => (window as unknown as { __demoClient: { stopAnimation(): void } }).__demoClient.stopAnimation())
+      await activateChat(page, 'emma@fluux.chat')
+      const message = page.locator('[data-message-body="That looks gorgeous. Sending it to the printer right now"]')
+      const text = message.locator('[data-msg-text]')
+      const more = { name: 'More reactions', exact: true } as const
+      if (entry === 'toolbar') {
+        await text.hover()
+        await message.getByRole('button', more).click()
+      } else {
+        await text.click({ button: 'right' })
+        await page.getByRole('menu', { name: 'More options' }).getByRole('button', more).click()
+      }
+
+      const host = picker(page)
+      const grid = host.locator('.scroll')
+      const list = page.locator('[data-message-list]')
+      const menu = page.getByRole('menu', { name: 'More options' })
+      const clippedBottom = () => grid.evaluate(el => {
+        const scrollbox = (el.getRootNode() as ShadowRoot).host.closest('[role="menu"]')!
+        return el.getBoundingClientRect().bottom - scrollbox.getBoundingClientRect().bottom
+      })
+      await expect(grid).toBeVisible()
+      if (short) {
+        // Start at the end of the catalog, with its bottom still clipped by the outer menu.
+        await grid.evaluate(el => { el.scrollTop = el.scrollHeight })
+        await expect.poll(clippedBottom).toBeGreaterThan(1)
+      }
+      const point = await grid.evaluate((element, target) => {
+        const root = element.getRootNode() as ShadowRoot
+        const surface = target === 'conversation' ? document.querySelector('[data-message-list]')! : element
+        const rect = surface.getBoundingClientRect()
+        for (const row of [0.5, 0.35, 0.65]) for (const column of [0.5, 0.2, 0.8]) {
+          const x = Math.round(rect.left + rect.width * column)
+          const y = Math.round(rect.top + rect.height * row)
+          const hit = document.elementFromPoint(x, y)
+          if (target === 'conversation' ? hit !== root.host && surface.contains(hit) && !hit?.closest('[data-message-panel]')
+            : hit === root.host && element.contains(root.elementFromPoint(x, y))) return { x, y }
+        }
+        throw new Error(`No visible wheel target in the ${target}`)
+      }, target)
+      await page.mouse.move(point.x, point.y)
+      await expect(host).toBeVisible()
+      const before = await list.evaluate(el => el.scrollTop)
+      if (target === 'emoji grid') {
+        const gridBefore = await grid.evaluate(el => el.scrollTop)
+        expect(await grid.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(gridBefore)
+        await page.mouse.wheel(0, 240)
+        await expect.poll(() => page.evaluate((top) => {
+          const grid = document.querySelector('em-emoji-picker')?.shadowRoot?.querySelector('.scroll')
+          return !grid ? 'dismissed' : grid.scrollTop > top ? 'scrolled' : 'unchanged'
+        }, gridBefore), { message: 'A wheel inside the grid must scroll it without dismissing the picker' }).toBe('scrolled')
+        await expect(host).toBeVisible()
+        expect(await list.evaluate(el => el.scrollTop)).toBe(before)
+      } else if (target === 'top of the emoji grid') {
+        expect(before).toBeGreaterThan(0)
+        expect(await grid.evaluate(el => el.scrollTop)).toBe(0)
+        const settledWheel = await page.evaluateHandle(() => ({
+          received: new Promise<boolean>(resolve => document.addEventListener('wheel', (event) => {
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve(event.isTrusted)))
+          }, { capture: true, once: true, passive: true })),
+        }))
+        await page.mouse.wheel(0, -160)
+        expect(await settledWheel.evaluate(wheel => wheel.received)).toBe(true)
+        await expect(host).toBeVisible()
+        expect(await list.evaluate(el => el.scrollTop)).toBe(before)
+      } else if (short) {
+        const menuBefore = await menu.evaluate(el => el.scrollTop)
+        await page.mouse.wheel(0, 160)
+        await expect.poll(() => menu.evaluate(el => el.scrollTop)).toBeGreaterThan(menuBefore)
+        await expect.poll(clippedBottom).toBeLessThanOrEqual(1)
+        await expect(host).toBeVisible()
+        expect(await list.evaluate(el => el.scrollTop)).toBe(before)
+      } else {
+        expect(before).toBeGreaterThan(0)
+        await page.mouse.wheel(0, -160)
+        await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeLessThan(before)
+        await expect(host).toHaveCount(0)
+      }
+    })
+  }
+}
 
 test.describe('touch reactions', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 700 } })
