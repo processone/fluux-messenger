@@ -687,10 +687,15 @@ export class Profile extends BaseModule {
   async fetchRoomAvatar(roomJid: string, knownHash?: string): Promise<void> {
     const bareJid = getBareJid(roomJid)
     const discovery = this.deps.stores?.room.getRoom(bareJid)?.avatarDiscovery
-    const hashes = discovery?.hashes ?? (discovery?.verifiedHash ? [discovery.verifiedHash] : undefined)
-    if (hashes) {
-      if (hashes.length) await this.fetchDiscoveredRoomAvatar(bareJid, hashes)
+    if (discovery?.hashes) {
+      if (discovery.hashes.length) await this.fetchDiscoveredRoomAvatar(bareJid, discovery.hashes)
       return
+    }
+    if (discovery?.verifiedHash && (!knownHash || knownHash === discovery.verifiedHash)) {
+      const version = this.avatarState.capture(bareJid)
+      if (await this.restoreRoomAvatarFromCache(bareJid, discovery.verifiedHash) || !version.current()) return
+      // The old verified hash can name cached bytes, not a new legacy vCard photo.
+      knownHash = undefined
     }
     const version = this.avatarState.capture(bareJid, knownHash)
     if (knownHash) {
@@ -729,7 +734,7 @@ export class Profile extends BaseModule {
         await saveAvatarHash(bareJid, hash, 'room', version)
         await this.clearAvatarNegatives(version)
         version.apply(() => this.deps.emitSDK('room:updated', {
-          roomJid: bareJid, updates: { avatar: blobUrl, avatarHash: hash },
+          roomJid: bareJid, updates: { avatar: blobUrl, avatarHash: hash, ...(discovery && { avatarDiscovery: undefined }) },
         }))
       } else {
         await markNoAvatar(bareJid, 'room', 'definitive', version)

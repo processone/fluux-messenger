@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { XMPPClient } from '../XMPPClient'
 import { roomStore } from '../../stores/roomStore'
 import { cacheAvatar, clearAllAvatarData, clearAllAvatars, getAvatarHash } from '../../utils/avatarCache'
-import { NS_DATA_FORMS, NS_DISCO_INFO, NS_MUC, NS_MUC_USER, NS_VCARD_TEMP, NS_VCARD_UPDATE } from '../namespaces'
+import { NS_DATA_FORMS, NS_DISCO_INFO, NS_MAM, NS_MUC, NS_MUC_USER, NS_VCARD_TEMP, NS_VCARD_UPDATE } from '../namespaces'
 import { RequestTimeoutError } from '../errors'
 import { StateSnapshot } from './stateSnapshot'
 import { sessionStorageAdapter } from '../../utils/sessionStorageAdapter'
@@ -38,6 +38,7 @@ describe('XEP-0486 room avatar discovery', () => {
   let vCardTargets: string[]
   let firstVCard: Promise<Element> | undefined
   let outgoing: Element[]
+  let supportsMAM: boolean
 
   beforeEach(() => {
     vi.stubGlobal('indexedDB', database)
@@ -51,6 +52,7 @@ describe('XEP-0486 room avatar discovery', () => {
     vCardTargets = []
     firstVCard = undefined
     outgoing = []
+    supportsMAM = false
     client = new class extends XMPPClient {
       constructor() {
         super({ debug: false })
@@ -59,6 +61,10 @@ describe('XEP-0486 room avatar discovery', () => {
       protected override async sendStanza(stanza: Element) { outgoing.push(stanza) }
       override async sendIQ(iq: Element) {
         if (iq.getChild('query', NS_DISCO_INFO)) return discoReplies.shift()?.() ?? disco(advertised)
+        if (iq.getChild('query', NS_MAM)) {
+          outgoing.push(iq)
+          return xml('iq', { type: 'result', from: ROOM }, xml('fin', { xmlns: NS_MAM, complete: 'true' }))
+        }
         if (iq.getChild('vCard', NS_VCARD_TEMP)) {
           vCardTargets.push(iq.attrs.to)
           if (vCardTargets.length === 1 && firstVCard) return firstVCard
@@ -80,6 +86,7 @@ describe('XEP-0486 room avatar discovery', () => {
   function disco(hashes: string[] | undefined, formType = 'hidden') {
     return xml('iq', { type: 'result', from: ROOM },
       xml('query', { xmlns: NS_DISCO_INFO }, xml('identity', { category: 'conference', type: 'text', name: 'Release planning' }),
+        ...(supportsMAM ? [xml('feature', { var: NS_MAM })] : []),
         ...(hashes ? [xml('x', { xmlns: NS_DATA_FORMS, type: 'result' },
           xml('field', { var: 'FORM_TYPE', type: formType }, xml('value', {}, 'http://jabber.org/protocol/muc#roominfo')),
           ...(hashes.length ? [xml('field', { var: 'muc#roominfo_avatarhash', type: 'text-multi' },
@@ -115,12 +122,16 @@ describe('XEP-0486 room avatar discovery', () => {
   }
 
   it('joins once and keeps a verified avatar across repeated discovery and own status', async () => {
+    supportsMAM = true
     const lookup = vi.spyOn(client.profile, 'applyRoomAvatarDiscovery')
     await client.rooms.joinRoom(ROOM, 'Alex')
     expect(vCardTargets).toEqual([])
     client.rooms.handle(ownPresence())
     await lookup.mock.results[0]?.value
     await displayedImage(initial)
+    await vi.waitFor(() => {
+      expect(outgoing.filter(stanza => stanza.getChild('query', NS_MAM)).map(stanza => stanza.attrs.to)).toEqual([ROOM])
+    })
     expect(vCardTargets).toEqual([ROOM])
 
     await Promise.all(lookup.mock.results.map(result => result.value))
@@ -283,6 +294,38 @@ describe('XEP-0486 room avatar discovery', () => {
       expect(await getAvatarHash(ROOM)).toBeNull()
     }
     expect(vCardTargets).toEqual([ROOM])
+  })
+
+  it.each(['join', 'recovery'] as const)('uses the legacy vCard after a retained discovery cache miss on %s', async mode => {
+    await client.rooms.joinRoom(ROOM, 'Alex')
+    const load = vi.spyOn(client.profile, 'loadJoinedRoomAvatar')
+    client.rooms.handle(ownPresence())
+    await load.mock.results[0]?.value
+    await displayedImage(initial)
+    await client.rooms.leaveRoom(ROOM)
+    await clearAllAvatars()
+    if (mode === 'join') roomStore.getState().updateRoom(ROOM, { avatar: undefined })
+    advertised = undefined
+    photos = [photo(replacement)]
+    await client.rooms.joinRoom(ROOM, 'Alex')
+    client.rooms.handle(ownPresence())
+    await load.mock.results[1]?.value
+    if (mode === 'recovery') {
+      const fetch = vi.spyOn(client.profile, 'fetchRoomAvatar')
+      await client.profile.refreshAllAvatarBlobUrls()
+      await fetch.mock.results[0]?.value
+    }
+    const blob = resolveObjectURL(room()?.avatar ?? '')
+    expect(blob?.type).toBe('image/png')
+    expect(Buffer.from(await blob!.arrayBuffer())).toEqual(replacement.bytes)
+    const mapped = await getAvatarHash(ROOM)
+    expect(mapped).toBe(room()?.avatarHash)
+    expect(mapped).not.toBe(initial.hash)
+    expect(vCardTargets).toEqual([ROOM, ROOM])
+    advertised = []
+    await prepareRefresh()()
+    expect(resolveObjectURL(room()?.avatar ?? '')).toBe(blob)
+    expect(await getAvatarHash(ROOM)).toBe(mapped)
   })
 
   it('discards a displayed legacy mismatch when the same hash is advertised by discovery', async () => {

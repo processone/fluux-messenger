@@ -937,6 +937,7 @@ export class XMPPClient {
         // Fetch sidebar preview immediately for MAM-enabled rooms
         // For non-MAM rooms, history is requested via <history maxstanzas="50"/> on join
         // Skip on SM resumption — server already replayed all undelivered stanzas
+        const room = this.stores?.room.getRoom(roomJid)
         if (room?.supportsMAM && !room.isQuickChat && !this.sessionLifecycle.isSmResumed()) {
           this.#internal.mam.fetchPreviewForRoom(roomJid).catch(() => {})
         }
