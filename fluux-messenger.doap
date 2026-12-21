@@ -596,6 +596,15 @@
       </xmpp:SupportedXep>
     </implements>
 
+    <!-- XEP-0486: MUC Avatars -->
+    <implements>
+      <xmpp:SupportedXep>
+        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0486.html"/>
+        <xmpp:status>partial</xmpp:status>
+        <xmpp:note>Uses room discovery and configuration changes to load verified cached or vCard images for joined rooms</xmpp:note>
+      </xmpp:SupportedXep>
+    </implements>
+
     <!-- XEP-0373: OpenPGP for XMPP (OX) -->
     <implements>
       <xmpp:SupportedXep>
