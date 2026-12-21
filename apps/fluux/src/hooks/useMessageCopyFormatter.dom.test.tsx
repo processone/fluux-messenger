@@ -36,9 +36,9 @@ function copyAcrossRows({
           <div data-message-id={id} data-message-from="emma@fluux.chat">
             <div data-message-id={id} data-message-from={from} data-message-date={date} data-message-time={time} data-message-body={body}>
               <div data-msg-avatar-column>
-                {rowContinuation === 'hovered' ? <span>{time}</span> : !rowContinuation && (
-                  <div style={{ userSelect: 'none' }}><span>{from[0].toUpperCase()}</span></div>
-                )}
+                {rowContinuation ? (
+                  <span style={{ opacity: rowContinuation === 'hovered' ? 1 : 0 }}>{time}</span>
+                ) : <div style={{ userSelect: 'none' }}><span>{from[0].toUpperCase()}</span></div>}
               </div>
               <div data-msg-column>
                 {!rowContinuation && <div data-msg-sender><span>{from}</span><span>{time}</span></div>}
@@ -148,8 +148,8 @@ it('keeps the transcript when offset zero in the second body still selects its s
   expect(copyAcrossRows({ virtualized: true, enabled: true, store: messages, endAtTextStart: messages[1].body })).toEqual(expectedCopy)
 })
 
-// A continuation has no sender header. Its quote is not selectable, but its visible gutter time is.
-it('leaves copy to the browser when the end row only adds a non-selectable reply quote', () => {
+// A continuation has no sender header. Only its revealed gutter time counts, not its reply quote.
+it('leaves copy to the browser for a continuation with a hidden time and non-selectable quote', () => {
   const answer = { ...reply, from: reactionMessage.from, date: reactionMessage.date, time: '23:57' }
   const rendered = [reactionMessage, answer]
   expect(copyAcrossRows({

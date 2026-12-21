@@ -12,15 +12,17 @@ export function boundaryOnlyEndBubble(range: Range): Element | null {
   prefix.setStart(bubble, 0)
   prefix.setEnd(endContainer, endOffset)
 
-  // Range.toString() also reads unselectable text, such as avatar initials and reply quotes.
+  // Range.toString() includes text the drag cannot highlight, including transparent gutter times.
   const text = doc.createTreeWalker(bubble, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
       if (prefix.comparePoint(node, 0) > 0) return NodeFilter.FILTER_REJECT
       if (node instanceof Element) {
         const style = getComputedStyle(node)
-        return style.display === 'none' || style.userSelect === 'none' || style.getPropertyValue('-webkit-user-select') === 'none'
-          ? NodeFilter.FILTER_REJECT
-          : NodeFilter.FILTER_SKIP
+        if (style.display === 'none' || style.opacity === '0' ||
+            style.userSelect === 'none' || style.getPropertyValue('-webkit-user-select') === 'none') {
+          return NodeFilter.FILTER_REJECT
+        }
+        return NodeFilter.FILTER_SKIP
       }
       if (!(node instanceof Text) || node.length === 0 || prefix.comparePoint(node, 1) !== 0 || !node.parentElement) {
         return NodeFilter.FILTER_SKIP
