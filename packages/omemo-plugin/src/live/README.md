@@ -67,11 +67,11 @@ Every device uses a separate SDK worker with its own in-memory installation. The
 | Scenario | Observable behavior |
 | --- | --- |
 | Offline catch-up | After logout, two protected messages are fetched through MAM in send order; the next live message is present once. |
-| Archive first | Query MAM before the next live message, then replay the archive range. The active SDK timeline keeps one readable copy of each message in order. |
+| Archive first | Query MAM before the next live message. Confirm the earlier entry arrives again over MAM and the active timeline keeps its order and counts across replay. |
 | Persistent restart | A new worker preserves the local identity, a verified fingerprint and the session needed for a previously unread archive message. A separate local erase resets that installation, not its sibling. |
 | Trust lifecycle | A new key and a changed key under the same device number wait for a decision. Refusal survives departure and return. A verified sibling keeps receiving; without it the blocked send never reaches the transport. |
-| Withdrawal and re-enable | The selected installation disappears from both PEP lists without removing its sibling or clearing readable history from its SDK timeline. Re-enabling retains that installation's identity and the sender's previous verification. |
-| List recovery | One selected list IQ fails at the SDK transport boundary. The saved verification remains, the blocked send emits no stanza, and the next send after restoring the real PEP read stays protected. |
+| Withdrawal and re-enable | The selected installation's entries and bundles are withdrawn from both PEP formats while the sibling keeps both. Re-enabling retains identity and trust. The fixture defers automatic MAM for that peer so an explicit query proves it can still decrypt a previously unread entry. |
+| List recovery | One selected list IQ fails at the SDK transport boundary. The saved verification remains, the next send after restoring the real PEP read stays protected, and the transport sees no retry of the blocked send through recovery. |
 
 A restart terminates the previous Node worker and starts another with fresh SDK stores. Only the test OMEMO store persists; previously read messages are not rehydrated from a desktop message cache. Explicit erasure is a separate fixture operation after logout, not a check of the desktop confirmation dialog or the OS key store. Put `OMEMO_LIVE_STATE` in a disposable directory (it defaults to Node's temporary directory). The fixture removes each private installation after the scenario. Keep neither that state nor the MAM server database as evidence.
 

@@ -12,6 +12,7 @@ const phrases = [
   'I reserved the table by the window.',
   'Please bring the new reading list.',
   'I will bring a copy of the agenda.',
+  'The library has confirmed our reservation.',
 ]
 
 describe.runIf(ws)('session 06: OMEMO lifecycle through ejabberd', () => {
@@ -40,8 +41,8 @@ describe.runIf(ws)('session 06: OMEMO lifecycle through ejabberd', () => {
       const fixture = liveMessagingFixture(ws!)
       const pair = `${prefix}${protocol === 'omemo2' ? 'm' : 'l'}`
       const owner = `${pair}b`
-      const connect = (resource = 'desktop', reuseDeviceId?: number) =>
-        fixture.connect(owner, resource, [protocol], { stateRoot: root, reuseDeviceId })
+      const connect = (resource = 'desktop', reuseDeviceId?: number, manualArchive = false) =>
+        fixture.connect(owner, resource, [protocol], { stateRoot: root, reuseDeviceId, manualArchive })
       try {
         const sender = await fixture.connect(`${pair}a`, 'sender', [protocol], { stateRoot: root, opportunistic: true })
         return {
@@ -87,14 +88,18 @@ describe.runIf(ws)('session 06: OMEMO lifecycle through ejabberd', () => {
       expect(after.device).toBe(before.device)
       const query = { peer: sender.jid, expected: [first, second] }
       await after.focus(sender.jid)
-      const archived = await after.archive(query)
+      const { readable: archived } = await after.archive(query)
       expect(archived).toEqual([1, 2])
-      for (const entry of query.expected) expect((await after.observe(entry)).delivered).toBe(0)
       const next = await send(2, after)
       await exactlyOnce(after, next)
       const timeline = await after.timeline({ ...query, expected: [...query.expected, next] })
       expect(timeline).toEqual([1, 2, 3])
-      return { archived, timeline, offlineLiveCopies: 0, subsequentLiveCopies: 1 }
+      const offlineLive = await Promise.all(query.expected.map(async (entry) => {
+        const { wire, events } = await after.observe(entry)
+        return { wireCopies: wire.length, events }
+      }))
+      expect(offlineLive).toEqual([{ wireCopies: 0, events: 0 }, { wireCopies: 0, events: 0 }])
+      return { archived, timeline, offlineLive, subsequentLiveCopies: 1 }
     })
 
     scenario('archive-first', 'archive', async ({ connect, send, sender }) => {
@@ -103,15 +108,18 @@ describe.runIf(ws)('session 06: OMEMO lifecycle through ejabberd', () => {
       const earlier = await send(0, initial)
       const recipient = await connect()
       await recipient.focus(sender.jid)
-      const archiveFirst = await recipient.archive({ peer: sender.jid, expected: [earlier] })
+      const { readable: archiveFirst } = await recipient.archive({ peer: sender.jid, expected: [earlier] })
       expect(archiveFirst).toEqual([1])
       const live = await send(1, recipient)
       await exactlyOnce(recipient, live)
       const query = { peer: sender.jid, expected: [earlier, live] }
-      await recipient.archive(query)
-      const timeline = await recipient.timeline(query)
-      expect(timeline).toEqual([1, 2])
-      return { archiveFirst, timeline, replayAddedCopies: 0 }
+      const beforeReplay = await recipient.timeline(query)
+      expect(beforeReplay).toEqual([1, 2])
+      const { wire: replayWire } = await recipient.archive(query)
+      expect(replayWire.filter((ordinal) => ordinal === 1)).toEqual([1])
+      const afterReplay = await recipient.timeline(query)
+      expect(afterReplay).toEqual([1, 2])
+      return { archiveFirst, beforeReplay, replayWire, afterReplay }
     })
 
     scenario('persistent-restart', 'restart', async ({ connect, fixture, owner, send, sender }) => {
@@ -130,7 +138,7 @@ describe.runIf(ws)('session 06: OMEMO lifecycle through ejabberd', () => {
       expect(restarted.fingerprint === original.fingerprint).toBe(true)
       expect(summarizeTrust(await restarted.trust(sender.jid), sender.fingerprint)?.trust).toBe('verified')
       await restarted.focus(sender.jid)
-      const result = await restarted.archive({ peer: sender.jid, expected: [warmup, unread] })
+      const { readable: result } = await restarted.archive({ peer: sender.jid, expected: [warmup, unread] })
       expect(result.filter(Boolean)).toContain(2)
       const next = await send(2, restarted, sibling)
       await Promise.all([exactlyOnce(restarted, next), exactlyOnce(sibling, next)])
@@ -174,58 +182,82 @@ describe.runIf(ws)('session 06: OMEMO lifecycle through ejabberd', () => {
       await decide(replacement, 'untrusted')
       await replacement.disable()
       expect(await state(replacement)).toMatchObject({ trust: 'untrusted', inactive: true, used: false })
-      const returned = await replacement.enable()
+      const returned = await replacement.enable(false)
       expect(returned.fingerprint === replacement.fingerprint).toBe(true)
       expect(await state(replacement)).toMatchObject({ trust: 'untrusted', reason: 'distrusted', inactive: false, used: false })
       const refused = await send(3, added)
       await exactlyOnce(added, refused)
       expect((await replacement.observe(refused)).delivered).toBe(0)
       await added.disable()
+      const from = await sender.sentCursor()
       const blocked = await sender.send({ to: replacement.jid, body: phrases[4] })
       expect(blocked.code).toBeDefined()
       expect(blocked.id).toBeUndefined()
       expect(blocked.outgoing).toEqual([])
+      await added.enable(false)
+      const next = await send(5, added)
+      await exactlyOnce(added, next)
+      const unexpectedHandoffs = await sender.sentSince({ from, to: replacement.jid, allow: next.id })
+      expect(unexpectedHandoffs).toBe(0)
       return { addition: 'held', replacement: 'held at the same device number', previousDecision: 'verified',
-        refusal: 'retained after departure and return', trustedSiblingCopies: 1, plaintextRetries: 0 }
+        refusal: 'retained after departure and return', trustedSiblingCopies: 1, unexpectedHandoffs }
     })
 
     scenario('withdraw-reenable', 'withdraw', async ({ connect, send, sender }) => {
-      const target = await connect()
+      const original = await connect()
       const sibling = await connect('sibling')
-      await target.focus(sender.jid)
-      const first = await send(0, target, sibling)
-      await Promise.all([exactlyOnce(target, first), exactlyOnce(sibling, first)])
-      await sender.decide({ peer: target.jid, fingerprint: target.fingerprint, decision: 'verified' })
+      await original.focus(sender.jid)
+      const first = await send(0, original, sibling)
+      await Promise.all([exactlyOnce(original, first), exactlyOnce(sibling, first)])
+      expect(await original.timeline({ peer: sender.jid, expected: [first] })).toEqual([1])
+      await original.decide({ peer: sender.jid, fingerprint: sender.fingerprint, decision: 'verified' })
+      await sender.decide({ peer: original.jid, fingerprint: original.fingerprint, decision: 'verified' })
       await sender.decide({ peer: sibling.jid, fingerprint: sibling.fingerprint, decision: 'verified' })
+      await original.logout()
+      const unread = await send(1, original, sibling)
+      await exactlyOnce(sibling, unread)
+      const target = await connect('desktop', undefined, true)
+      await target.focus(sender.jid)
+      const resident = await send(2, target, sibling)
+      await Promise.all([exactlyOnce(target, resident), exactlyOnce(sibling, resident)])
+      expect(await target.observe(unread)).toMatchObject({ wire: [], events: 0 })
+
       await target.publishBoth()
-      const other = protocol === 'omemo2' ? 'legacy' : 'omemo2'
-      const before = await sibling.ownLists()
-      expect(before[protocol].sort()).toEqual([target.device, sibling.device].sort())
-      expect(before[other]).toEqual([target.device])
+      await sibling.publishBoth()
+      const devices = [target.device, sibling.device]
+      const bothPresent = { listed: [...devices].sort(), bundles: [true, true] }
+      const onlySibling = { listed: [sibling.device], bundles: [false, true] }
+      expect(await sibling.publication(devices)).toEqual({ omemo2: bothPresent, legacy: bothPresent })
       await target.disable()
-      const withdrawn = await sibling.ownLists()
-      expect(withdrawn[protocol]).toEqual([sibling.device])
-      expect(withdrawn[other]).toEqual([])
+      expect(await sibling.publication(devices)).toEqual({ omemo2: onlySibling, legacy: onlySibling })
       expect(summarizeTrust(await sender.trust(target.jid), target.fingerprint)).toMatchObject({
         trust: 'verified', inactive: true, used: false,
       })
-      expect(await target.timeline({ peer: sender.jid, expected: [first] })).toEqual([1])
-      const onlySibling = await send(1, sibling)
-      await exactlyOnce(sibling, onlySibling)
-      const returned = await target.enable()
+      expect(await target.timeline({ peer: sender.jid, expected: [resident] })).toEqual([1])
+      await sibling.mask(sibling.device)
+      const during = await send(3, sibling)
+      await exactlyOnce(sibling, during)
+
+      await sibling.publishBoth()
+      const returned = await target.enable(true)
       expect(returned.device).toBe(target.device)
       expect(returned.fingerprint === target.fingerprint).toBe(true)
+      expect(await sibling.publication(devices)).toEqual({ omemo2: bothPresent, legacy: bothPresent })
+      expect(await target.previousTrust({ jid: sender.jid, deviceId: String(sender.device), fingerprint: sender.fingerprint })).toBe('verified')
+      const { readable, earlierWire, wire } = await target.archive({ peer: sender.jid, expected: [unread, resident, during] })
+      expect(earlierWire).not.toContain(1)
+      expect(wire.filter((ordinal) => ordinal === 1)).toEqual([1])
+      expect(readable.filter(Boolean)).toContain(1)
       expect(summarizeTrust(await sender.trust(target.jid), target.fingerprint)).toMatchObject({
         trust: 'verified', inactive: false, used: true,
       })
-      const listedAgain = await sibling.ownLists()
-      expect(listedAgain[protocol].sort()).toEqual([target.device, sibling.device].sort())
-      expect(listedAgain[other]).toEqual([])
-      const after = await send(2, target, sibling)
+      await target.mask(target.device)
+      await sibling.mask(sibling.device)
+      const after = await send(4, target, sibling)
       await Promise.all([exactlyOnce(target, after), exactlyOnce(sibling, after)])
-      expect((await target.observe(onlySibling)).delivered).toBe(0)
-      return { listedBefore: 2, listedWhileWithdrawn: 1, listedAfter: 2, readableHistoryWhileDisabled: 1,
-        sameIdentityAndDecision: true, siblingContinued: true }
+      expect((await target.observe(during)).delivered).toBe(0)
+      return { publishedDevicesAndBundlesPerProtocol: [2, 1, 2], noEarlierArchiveCopy: true, readableHistoryWhileDisabled: 1,
+        previouslyUnreadArchiveDecrypted: true, localAndPeerVerificationRetained: true, siblingContinued: true }
     })
 
     scenario('list-recovery', 'list', async ({ connect, send, sender }) => {
@@ -236,6 +268,7 @@ describe.runIf(ws)('session 06: OMEMO lifecycle through ejabberd', () => {
       const failedList = await sender.trust(recipient.jid)
       expect(failedList.listUnavailable).toBe(true)
       expect(summarizeTrust(failedList, recipient.fingerprint)).toMatchObject({ trust: 'verified', inactive: false, used: false })
+      const from = await sender.sentCursor()
       const blocked = await sender.send({ to: recipient.jid, body: phrases[1] })
       expect(blocked.code).toBeDefined()
       expect(blocked.id).toBeUndefined()
@@ -244,8 +277,11 @@ describe.runIf(ws)('session 06: OMEMO lifecycle through ejabberd', () => {
       const recovered = await sender.trust(recipient.jid)
       expect(recovered.listUnavailable).toBe(false)
       expect(summarizeTrust(recovered, recipient.fingerprint)).toMatchObject({ trust: 'verified', inactive: false, used: true })
-      await exactlyOnce(recipient, await send(2, recipient))
-      return { unavailable: true, decision: 'verified before and after recovery', protectedCopiesAfterRecovery: 1, plaintextRetries: 0 }
+      const next = await send(2, recipient)
+      await exactlyOnce(recipient, next)
+      const unexpectedHandoffs = await sender.sentSince({ from, to: recipient.jid, allow: next.id })
+      expect(unexpectedHandoffs).toBe(0)
+      return { unavailable: true, decision: 'verified before and after recovery', protectedCopiesAfterRecovery: 1, unexpectedHandoffs }
     })
   })
 })

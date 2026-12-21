@@ -1,9 +1,10 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { parentPort, workerData } from 'node:worker_threads'
 import { XMPPClient, chatStore, setLogSink, type FileAttachment, type Message } from '@fluux/sdk/core'
 import { OmemoAccount } from '@fluux/omemo'
 import { subscribeDiagnostics, type IdentityTrustDecision, type PluginContext } from '@fluux/sdk'
 import { parse } from 'ltx'
-import { NS_CARBONS, NS_FILE_METADATA, NS_FALLBACK, NS_FORWARD, NS_OOB, NS_PING, NS_STANZA_ID, xml, type Element } from '@fluux/sdk/xmpp'
+import { NS_CARBONS, NS_FILE_METADATA, NS_FALLBACK, NS_FORWARD, NS_MAM, NS_OOB, NS_PING, NS_PUBSUB, NS_STANZA_ID, xml, type Element } from '@fluux/sdk/xmpp'
 import type * as pluginExports from '../index'
 import type * as deviceExports from '../devices'
 
@@ -20,6 +21,7 @@ export interface PeerOptions {
   directory?: string
   reuseDeviceId?: number
   opportunistic?: boolean
+  manualArchive?: boolean
 }
 
 type Identity = { jid: string; device: number; fingerprint: string }
@@ -39,17 +41,20 @@ export interface PeerRequests {
   send: { input: Content & { to: string }; output: { id?: string; code?: string; outgoing: Wire[] } }
   wait: { input: { id: string; body: string }; output: { received: true } }
   observe: { input: Content & { id: string }; output: { wire: Wire[]; events: number; delivered: number; outgoing: number; attachment: number; notAddressedWithoutAttachment: number } }
+  sentCursor: { input: undefined; output: number }
+  sentSince: { input: { from: number; to: string; allow: string }; output: number }
   focus: { input: string; output: void }
-  archive: { input: { peer: string; expected: Sample[] }; output: number[] }
+  archive: { input: { peer: string; expected: Sample[] }; output: { readable: number[]; wire: number[]; earlierWire: number[] } }
   timeline: { input: { peer: string; expected: Sample[] }; output: number[] }
   trust: { input: string; output: { identities: TrustRow[]; listUnavailable: boolean } }
   decide: { input: { peer: string; fingerprint: string; decision: IdentityTrustDecision }; output: void }
   previousTrust: { input: { jid: string; deviceId: string; fingerprint: string }; output: Awaited<ReturnType<pluginExports.OmemoPlugin['getStoredDeviceTrust']>> }
   publishBoth: { input: undefined; output: void }
   fault: { input: { peer: string; version: Protocol } | null; output: void }
-  ownLists: { input: undefined; output: Record<Protocol, number[]> }
+  publication: { input: number[]; output: Record<Protocol, { listed: number[]; bundles: boolean[] }> }
+  mask: { input: number; output: void }
   disable: { input: undefined; output: void }
-  enable: { input: undefined; output: Identity }
+  enable: { input: boolean; output: Identity }
   disconnect: { input: undefined; output: undefined }
 }
 
@@ -58,14 +63,19 @@ if (!port) throw new Error('The live messaging peer must run in its own worker')
 const options = workerData as PeerOptions
 setLogSink(() => undefined)
 
+const manualQuery = new AsyncLocalStorage<boolean>()
 let failedList: PeerRequests['fault']['input'] = null
 class LiveClient extends XMPPClient {
   protected override async sendIQ(iq: Element, timeoutMs?: number): Promise<Element> {
     // Fail exactly the selected list read at the SDK transport boundary; the plugin still
     // processes real PEP replies for the other list and for all reads after recovery.
     if (failedList && iq.attrs.to === failedList.peer && iq.attrs.type === 'get' &&
-      iq.getChild('pubsub', 'http://jabber.org/protocol/pubsub')?.getChild('items')?.attrs.node === listNodes[failedList.version]) {
+      iq.getChild('pubsub', NS_PUBSUB)?.getChild('items')?.attrs.node === listNodes[failedList.version]) {
       throw new Error('Fixture list request unavailable')
+    }
+    // The withdrawal case deliberately reserves an unread entry for its explicit archive query.
+    if (options.manualArchive && !manualQuery.getStore() && iq.getChild('query', NS_MAM)) {
+      throw new Error('Fixture automatic archive disconnected')
     }
     return super.sendIQ(iq, timeoutMs)
   }
@@ -86,9 +96,8 @@ function activePlugin(): pluginExports.OmemoPlugin {
   return plugin
 }
 
-async function enable(): Promise<Identity> {
+async function enable(both: boolean): Promise<Identity> {
   const { OmemoPlugin } = await import(new URL('../../dist/index.js', import.meta.url).href) as typeof pluginExports
-  const { pepAccessFor, removeOwnDevices } = await import(new URL('../../dist/devices.js', import.meta.url).href) as typeof deviceExports
   const replacementId = reuseDeviceId
   class LivePlugin extends OmemoPlugin {
     override async init(ctx: PluginContext): Promise<void> {
@@ -115,13 +124,22 @@ async function enable(): Promise<Identity> {
   const identity = await next.ensureIdentity()
   const device = Number(identity.devices?.[0]?.deviceId)
   if (!Number.isSafeInteger(device) || device <= 0) throw new Error('No published device ID')
+  if (both) await client.barrier()
+  else await mask(device)
+  return { jid, device, fingerprint: identity.fingerprint }
+}
+
+async function mask(device: number): Promise<void> {
+  const { pepAccessFor, removeOwnDevices } = await import(new URL('../../dist/devices.js', import.meta.url).href) as typeof deviceExports
   for (const version of versions.filter((candidate) => !options.formats.includes(candidate))) {
     const result = await removeOwnDevices(pepAccessFor(client), jid, version, [device])
     if (result.removed[0] !== device) throw new Error('The capability mask did not remove the device from PEP')
   }
   await client.barrier()
-  return { jid, device, fingerprint: identity.fingerprint }
 }
+
+const archiveIds: Array<string | undefined> = []
+const wireId = (stanza: Element) => stanza.getChild('origin-id', NS_STANZA_ID)?.attrs.id ?? stanza.attrs.id
 const messages: Message[] = []
 const received: Array<{ stanza: Element; carbon: Wire['carbon'] }> = []
 const outgoing: Element[] = []
@@ -137,6 +155,8 @@ const unwatch = [
     if (!incoming.is('message')) return
     // Chat replaces the encrypted elements in the incoming stanza when it decrypts.
     const stanza = parse(incoming.toString())
+    const archived = stanza.getChild('result', NS_MAM)?.getChild('forwarded', NS_FORWARD)?.getChild('message')
+    if (archived) { archiveIds.push(wireId(archived)); return }
     for (const kind of ['sent', 'received'] as const) {
       const inner = stanza.getChild(kind, NS_CARBONS)?.getChild('forwarded', NS_FORWARD)?.getChild('message')
       if (inner) {
@@ -210,7 +230,7 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
       client.setE2EEStorageBackend(new PeerStorage(options.directory))
     }
     await client.connect({ jid: `${jid}/${options.resource}`, password: `pw-${options.user}-1`, server: options.ws, skipDiscovery: true })
-    return enable()
+    return enable(false)
   },
   async send(content) {
     const start = outgoing.length
@@ -231,7 +251,7 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
     const events = messages.filter((message) => (message.originId ?? message.id) === content.id)
     const matching = events.filter((message) => deliveredContent(message, content.body))
     return {
-      wire: received.filter(({ stanza }) => (stanza.getChild('origin-id', NS_STANZA_ID)?.attrs.id ?? stanza.attrs.id) === content.id)
+      wire: received.filter(({ stanza }) => wireId(stanza) === content.id)
         .map(({ stanza, carbon }) => summarize(stanza, carbon, content)),
       events: events.length,
       notAddressedWithoutAttachment: events.filter((message) => message.attachment === undefined &&
@@ -243,10 +263,19 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
         attachment.mediaType === content.attachment.mediaType && attachment.size === content.attachment.size).length,
     }
   },
+  async sentCursor() { return outgoing.length },
+  async sentSince({ from, to, allow }) {
+    await client.barrier()
+    return outgoing.slice(from).filter((stanza) => stanza.attrs.to === to && wireId(stanza) !== allow &&
+      (stanza.getChild('body') || stanza.getChild('encrypted'))).length
+  },
   async focus(peer) { chatStore.getState().setActiveConversation(peer) },
   async archive({ peer, expected }) {
-    const { messages: archived } = await client.messages.queryMAM({ with: peer })
-    return matchingOrdinals(archived, expected)
+    const cursor = archiveIds.length
+    const { messages: archived } = await manualQuery.run(true, () => client.messages.queryMAM({ with: peer }))
+    const ordinals = (ids: typeof archiveIds) => ids.map((id) => expected.findIndex((sample) => sample.id === id) + 1)
+    return { readable: matchingOrdinals(archived, expected),
+      wire: ordinals(archiveIds.slice(cursor)), earlierWire: ordinals(archiveIds.slice(0, cursor)) }
   },
   async timeline({ peer, expected }) {
     await client.barrier()
@@ -266,12 +295,27 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
   async previousTrust(device) { return activePlugin().getStoredDeviceTrust(device) },
   async publishBoth() { await activePlugin().ensureIdentity(); await client.barrier() },
   async fault(input) { failedList = input },
-  async ownLists() {
+  async publication(devices) {
     const { readOwnDeviceLists, pepAccessFor } = await import(new URL('../../dist/devices.js', import.meta.url).href) as typeof deviceExports
-    const { omemo2, legacy } = await readOwnDeviceLists(pepAccessFor(client), jid, { withFingerprints: false })
+    const pep = pepAccessFor(client)
+    const { omemo2, legacy } = await readOwnDeviceLists(pep, jid, { withFingerprints: false })
     if (!omemo2.ok || !legacy.ok) throw new Error('Could not read both own lists')
-    return { omemo2: omemo2.devices.map(({ id }) => id), legacy: legacy.devices.map(({ id }) => id) }
+    const modernBundles = await pep.query(jid, `${protocols.omemo2}:bundles`)
+    const legacyBundles = await Promise.all(devices.map(async (device) => {
+      try {
+        return (await pep.query(jid, `${protocols.legacy}.bundles:${device}`)).some(({ id }) => id === 'current')
+      } catch (error) {
+        if (error instanceof Error && (error as Error & { condition?: string }).condition === 'item-not-found') return false
+        throw error
+      }
+    }))
+    return {
+      omemo2: { listed: omemo2.devices.map(({ id }) => id).sort(),
+        bundles: devices.map((device) => modernBundles.some(({ id }) => id === String(device))) },
+      legacy: { listed: legacy.devices.map(({ id }) => id).sort(), bundles: legacyBundles },
+    }
   },
+  mask,
   async disable() {
     const current = activePlugin()
     await current.withdrawIdentity()

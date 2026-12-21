@@ -80,7 +80,7 @@ export function liveMessagingFixture(ws: string) {
 
   return {
     async connect(user: string, resource: string, formats: Protocol[], options: {
-      stateRoot?: string; reuseDeviceId?: number; opportunistic?: boolean
+      stateRoot?: string; reuseDeviceId?: number; opportunistic?: boolean; manualArchive?: boolean
     } = {}): Promise<LivePeer> {
       const key = `${user}/${resource}`
       let installation = installations.get(key)
@@ -93,7 +93,7 @@ export function liveMessagingFixture(ws: string) {
       }
       if (installation?.peer) throw new Error('Log out before reopening an installation')
       const worker = new PeerWorker({ ws, user, resource, formats, directory: installation?.directory,
-        reuseDeviceId: options.reuseDeviceId, opportunistic: options.opportunistic })
+        reuseDeviceId: options.reuseDeviceId, opportunistic: options.opportunistic, manualArchive: options.manualArchive })
       workers.add(worker)
       if (installation) installation.peer = worker
       const identity = await worker.request('connect', undefined)
@@ -102,6 +102,8 @@ export function liveMessagingFixture(ws: string) {
         send: (input) => worker.request('send', input),
         wait: (input) => worker.request('wait', input),
         observe: (input) => worker.request('observe', input),
+        sentCursor: () => worker.request('sentCursor', undefined),
+        sentSince: (input) => worker.request('sentSince', input),
         focus: (input) => worker.request('focus', input),
         archive: (input) => worker.request('archive', input),
         timeline: (input) => worker.request('timeline', input),
@@ -110,9 +112,10 @@ export function liveMessagingFixture(ws: string) {
         previousTrust: (input) => worker.request('previousTrust', input),
         publishBoth: () => worker.request('publishBoth', undefined),
         fault: (input) => worker.request('fault', input),
-        ownLists: () => worker.request('ownLists', undefined),
+        publication: (input) => worker.request('publication', input),
+        mask: (input) => worker.request('mask', input),
         disable: () => worker.request('disable', undefined),
-        enable: () => worker.request('enable', undefined),
+        enable: (input) => worker.request('enable', input),
         logout: () => closePeer(worker),
       }
     },
