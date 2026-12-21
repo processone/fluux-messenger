@@ -748,10 +748,12 @@ export class Profile extends BaseModule {
     if (!room?.joined) return
     const previous = room.avatarDiscoveryHashes
     if (!advertised.length) {
-      if (!previous?.length) return
+      const retainedDiscoveryAvatar = room.retainedDiscoveryAvatarHash !== undefined &&
+        room.retainedDiscoveryAvatarHash === room.avatarHash
+      if (!previous?.length && !retainedDiscoveryAvatar) return
       const version = this.avatarState.capture(roomJid, null)
       version.apply(() => this.deps.emitSDK('room:updated', {
-        roomJid, updates: { avatarDiscoveryHashes: [], avatar: undefined, avatarHash: undefined },
+        roomJid, updates: { avatarDiscoveryHashes: [], retainedDiscoveryAvatarHash: undefined, avatar: undefined, avatarHash: undefined },
       }))
       await deleteAvatarHash(roomJid, version)
       return
@@ -763,6 +765,7 @@ export class Profile extends BaseModule {
     if (previous?.join(',') !== hashes.join(',')) {
       this.deps.emitSDK('room:updated', { roomJid, updates: {
         avatarDiscoveryHashes: hashes,
+        retainedDiscoveryAvatarHash: undefined,
         ...(discardLegacyMismatch && { avatar: undefined, avatarHash: undefined }),
       } })
     }

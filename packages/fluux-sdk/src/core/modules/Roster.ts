@@ -271,22 +271,20 @@ export class Roster extends BaseModule {
       if (isRoomPresence) {
         // Room avatar update from room bare JID
         if (photo) {
-          // Only trigger fetch if hash changed
-          if (roomPresence.avatarHash === photo && roomPresence.avatar) {
-            // Same hash and already have avatar - skip
-          } else {
+          const alreadyDisplayed = roomPresence.avatarHash === photo && roomPresence.avatar
+          if (!alreadyDisplayed || roomPresence.retainedDiscoveryAvatarHash !== undefined) {
             roomAvatarVersion!.apply(() => this.deps.emitSDK('room:updated', {
               roomJid: bareFrom,
-              updates: { avatarFromPresence: true, avatarHash: photo },
+              updates: { avatarFromPresence: true, avatarHash: photo, retainedDiscoveryAvatarHash: undefined },
             }))
-            this.deps.emit('roomAvatarUpdate', bareFrom, photo)
           }
+          if (!alreadyDisplayed) this.deps.emit('roomAvatarUpdate', bareFrom, photo)
         } else {
           void deleteAvatarHash(bareFrom, roomAvatarVersion!)
           // Empty photo - avatar was removed
           roomAvatarVersion!.apply(() => this.deps.emitSDK('room:updated', {
             roomJid: bareFrom,
-            updates: { avatarFromPresence: true, avatar: undefined, avatarHash: undefined },
+            updates: { avatarFromPresence: true, avatar: undefined, avatarHash: undefined, retainedDiscoveryAvatarHash: undefined },
           }))
         }
       } else if (photo) {
@@ -304,7 +302,7 @@ export class Roster extends BaseModule {
       // Clear any cached avatar to avoid stale/corrupted cache entries
       roomAvatarVersion!.apply(() => this.deps.emitSDK('room:updated', {
         roomJid: bareFrom,
-        updates: { avatarFromPresence: true, avatar: undefined, avatarHash: undefined },
+        updates: { avatarFromPresence: true, avatar: undefined, avatarHash: undefined, retainedDiscoveryAvatarHash: undefined },
       }))
     }
 

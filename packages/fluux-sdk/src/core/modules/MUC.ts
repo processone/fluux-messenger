@@ -1092,12 +1092,10 @@ export class MUC extends BaseModule {
     }
     const previousDiscovery = existingRoom?.avatarDiscoveryHashes
     if (previousDiscovery !== undefined) {
-      // Let the join completion retire a prior discovery image only on confirmed withdrawal.
-      if (!(previousDiscovery.length && roomFeatures?.avatarHashes?.length === 0)) {
-        void clearNoAvatar(roomJid, this.avatarState.capture(roomJid, null))
-        updates.avatarDiscoveryHashes = undefined
-        updates.avatarFromPresence = undefined
-      }
+      void clearNoAvatar(roomJid, this.avatarState.capture(roomJid, null))
+      updates.avatarDiscoveryHashes = undefined
+      updates.avatarFromPresence = undefined
+      updates.retainedDiscoveryAvatarHash = previousDiscovery.length ? existingRoom?.avatarHash : undefined
     }
     this.deps.emitSDK('room:updated', { roomJid, updates })
 

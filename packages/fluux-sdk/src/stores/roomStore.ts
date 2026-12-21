@@ -779,6 +779,7 @@ function roomTimelineConfig(): timeline.TimelineConfig<RoomMessage> {
 const ROOM_ENTITY_FIELDS = Object.keys({
   jid: true, name: true, nickname: true, joined: true, isJoining: true,
   subject: true, avatar: true, avatarHash: true, avatarFromPresence: true, avatarDiscoveryHashes: true,
+  retainedDiscoveryAvatarHash: true,
   isBookmarked: true, autojoin: true, password: true, bookmarkNick: true, bookmarkExtensions: true, isQuickChat: true,
   supportsMAM: true, supportsReactions: true, supportsHats: true,
   supportsModeration: true, isIrcGateway: true, isNonAnonymous: true,
@@ -1601,6 +1602,7 @@ export const roomStore = createStore<RoomState>()(
         avatarHash: room.avatarHash,
         avatarFromPresence: room.avatarFromPresence,
         avatarDiscoveryHashes: room.avatarDiscoveryHashes,
+        retainedDiscoveryAvatarHash: room.retainedDiscoveryAvatarHash,
         isBookmarked: room.isBookmarked,
         autojoin: room.autojoin,
         password: room.password,

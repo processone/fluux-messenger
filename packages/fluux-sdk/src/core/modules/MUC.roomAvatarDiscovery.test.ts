@@ -250,6 +250,37 @@ describe('XEP-0486 room avatar discovery', () => {
     expect(joinFrames(outgoing)).toEqual([`${ROOM}/Alex`, `${ROOM}/Alex`])
   })
 
+  it.each([
+    { source: 'the prior discovery', legacy: false },
+    { source: 'fresh legacy presence', legacy: true },
+  ])('after a rejoin timeout clears the picture only if its source is still discovery ($source)', async ({ legacy }) => {
+    await client.rooms.joinRoom(ROOM, 'Alex')
+    const apply = vi.spyOn(client.profile, 'applyRoomAvatarDiscovery')
+    client.rooms.handle(ownPresence())
+    await apply.mock.results[0]?.value
+    await displayedImage(initial)
+    await client.rooms.leaveRoom(ROOM)
+
+    let answerRetry!: (reply: Element) => void
+    const retry = new Promise<Element>(resolve => { answerRetry = resolve })
+    discoReplies.push(() => Promise.reject(new RequestTimeoutError(10_000)), () => retry)
+    await client.rooms.joinRoom(ROOM, 'Alex')
+    client.rooms.handle(ownPresence())
+    await displayedImage(initial)
+
+    if (legacy) client.contacts.handle(legacyPresence(initial.hash))
+    answerRetry(disco([]))
+    await vi.waitFor(() => expect(apply).toHaveBeenCalledTimes(2))
+    await apply.mock.results[1]?.value
+    if (legacy) {
+      await displayedImage(initial)
+    } else {
+      expect(room()?.avatar).toBeUndefined()
+      expect(await getAvatarHash(ROOM)).toBeNull()
+    }
+    expect(vCardTargets).toEqual([ROOM])
+  })
+
   it('discards a displayed legacy mismatch when the same hash is advertised by discovery', async () => {
     roomStore.getState().setRoomJoined(ROOM, true)
     photos = [photo(replacement)]

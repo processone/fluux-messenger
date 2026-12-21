@@ -223,6 +223,8 @@ export interface RoomEntity {
   avatarFromPresence?: boolean
   /** The current XEP-0486 advertisement; empty after a confirmed withdrawal. */
   avatarDiscoveryHashes?: readonly string[]
+  /** Hash retained from discovery across a fresh join, without blocking legacy presence. */
+  retainedDiscoveryAvatarHash?: string
 
   // XEP-0402 bookmark fields
   /** Whether this room is saved as a bookmark */
