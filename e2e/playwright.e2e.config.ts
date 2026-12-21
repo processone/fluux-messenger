@@ -113,6 +113,7 @@ const SUITES = [
   { name: 'presence-burst', testMatch: 'presence-burst.ts' },
   { name: 'connection-step', testMatch: 'connection-step.ts' },
   { name: 'connection-security', testMatch: 'connection-security.ts' },
+  { name: 'xmpp-middleware', testMatch: 'xmpp-middleware.ts' },
   { name: 'hinge-layout', testMatch: 'hinge-layout.ts' },
   { name: 'landscape-panes', testMatch: 'landscape-panes.ts' },
   { name: 'harness-activate-chat', testMatch: 'harness-activate-chat.ts' },
