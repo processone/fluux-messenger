@@ -625,6 +625,8 @@ jobs:
       # --shard divides each selected group test by test (fullyParallel in the config).
       - name: Run browser invariants (${{ matrix.group || matrix.browser }} ${{ matrix.shard }}/${{ matrix.shards }})
         env:
+          # A CLI reporter override drops the HTML reporter's configured output folder.
+          PLAYWRIGHT_HTML_OUTPUT_DIR: ${{ github.workspace }}/e2e/playwright-report
           PLAYWRIGHT_PROJECT: ${{ endsWith(matrix.group, '-scroll-reading') && format('scroll-reading-{0}', matrix.browser) || format('*-{0}', matrix.browser) }}
           FLUUX_E2E_EXCLUDE_CHROMIUM_SCROLL_READING: ${{ matrix.group == 'chromium-rest' && '1' || '' }}
           FLUUX_E2E_EXCLUDE_WEBKIT_SCROLL_READING: ${{ matrix.group == 'webkit-rest' && '1' || '' }}
@@ -636,6 +638,7 @@ jobs:
         with:
           name: playwright-scroll-report-${{ matrix.group || matrix.browser }}-${{ matrix.shard }}
           path: e2e/playwright-report/
+          if-no-files-found: error
           retention-days: 7
 
   rust:
