@@ -80,7 +80,8 @@ export function liveMessagingFixture(ws: string) {
 
   return {
     async connect(user: string, resource: string, formats: Protocol[], options: {
-      stateRoot?: string; reuseDeviceId?: number; opportunistic?: boolean; manualArchive?: boolean
+      stateRoot?: string; reuseDeviceId?: number; opportunistic?: boolean; manualArchive?: boolean; rotationClock?: number
+      rejectInitialRotationPublish?: boolean
     } = {}): Promise<LivePeer> {
       const key = `${user}/${resource}`
       let installation = installations.get(key)
@@ -93,7 +94,8 @@ export function liveMessagingFixture(ws: string) {
       }
       if (installation?.peer) throw new Error('Log out before reopening an installation')
       const worker = new PeerWorker({ ws, user, resource, formats, directory: installation?.directory,
-        reuseDeviceId: options.reuseDeviceId, opportunistic: options.opportunistic, manualArchive: options.manualArchive })
+        reuseDeviceId: options.reuseDeviceId, opportunistic: options.opportunistic, manualArchive: options.manualArchive,
+        rotationClock: options.rotationClock, rejectInitialRotationPublish: options.rejectInitialRotationPublish })
       workers.add(worker)
       if (installation) installation.peer = worker
       const identity = await worker.request('connect', undefined)
@@ -114,6 +116,13 @@ export function liveMessagingFixture(ws: string) {
         fault: (input) => worker.request('fault', input),
         publication: (input) => worker.request('publication', input),
         mask: (input) => worker.request('mask', input),
+        bundle: (input) => worker.request('bundle', input),
+        rotationFault: (input) => worker.request('rotationFault', input),
+        rotationSnapshot: () => worker.request('rotationSnapshot', undefined),
+        rotateAt: (input) => worker.request('rotateAt', input),
+        reconnectAt: (input) => worker.request('reconnectAt', input),
+        holdFirst: (input) => worker.request('holdFirst', input),
+        releaseFirst: (input) => worker.request('releaseFirst', input),
         disable: () => worker.request('disable', undefined),
         enable: (input) => worker.request('enable', input),
         logout: () => closePeer(worker),

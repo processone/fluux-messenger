@@ -79,6 +79,28 @@ A restart terminates the previous Node worker and starts another with fresh SDK 
 
 ## Independent implementations
 
+### Signed-prekey rotation
+
+[`rotation.live.test.ts`](rotation.live.test.ts) shares the lifecycle messaging
+fixture and advances a test clock without changing the host clock. For a
+non-native server, register `rotationtarget` paired with `rotationstable`,
+`rotationdelayed`, `rotationexpired`, `rotationarchive`, `rotationfresh`, and
+`rotationlegacy`; also register the pairs `publishreceiver` / `publishsender`
+and `retryreceiver` / `retryobserver`. Give each pair reciprocal `both` roster
+subscriptions and use the same fixture password pattern.
+
+The suite injects a rejection before forwarding an IQ and simulates a dropped
+acknowledgement after ejabberd commits another IQ. An independent peer reads the
+same item. The suite also checks retry without traffic after a rejected restart
+publication, refill during a pending acknowledgement, an interrupted loopback
+connection with the same SDK manager, and a worker restart with the same profile.
+Three independent old-key starts cover live delivery, MAM and expiry. The test
+compares the legacy `current` item's signed public key before and after rotation. It records
+sanitized IDs and outcomes in `omemo-rotation-observations.json` when
+`OMEMO_LIVE_EVIDENCE` is set. It uses the SDK and plugin against real PEP and MAM
+with disposable file storage; it does not exercise the native sealed store or
+qualify legacy signed-prekey rotation.
+
 The [desktop interoperability report](../../../../docs/OMEMO_INTEROP.md#live-compatibility-results) records earlier real-server exchanges with Python reference peers, Gajim and Dino. Those are versioned external-client observations, not results from these simulated capability profiles.
 
 Run the [pinned Python checks](../../../omemo/src/interop/README.md) separately, with Python 3.11+ and `OMEMO`, `twomemo[xml]` and `oldmemo[xml]` pinned to 2.1.0:

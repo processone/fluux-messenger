@@ -871,6 +871,20 @@ account erasure or wire `e2ee_store_erase_account` to ordinary logout. Invoke
 erasure only after the user confirms erasing that account's local E2EE data.
 A failed erasure may be retried explicitly.
 
+The opted-in desktop registrar also enables OMEMO 2 signed-prekey maintenance.
+The 28-day schedule starts at confirmed publication, or at the first successful
+post-upgrade registration for a pre-existing key of unknown age. Bundle refills
+do not reset it. The sealed `omemo2/signed-prekeys` record holds the active key,
+any pending replacement, and the previous key with its recorded expiry. A
+replacement is durable before publication on the existing device bundle item.
+After a rejection or an uncertain result, retry the same ID with the current
+pool. Only its acknowledged publication commits promotion and the 28-day grace
+period in one write. Maintenance does not write device lists, run from archive
+reads, or change legacy keys. To suspend new rotations, keep the rotation-aware
+reader and publication path: an unacknowledged candidate might already be on the
+server, and an older build that only reads the original slot cannot safely read
+such profiles.
+
 ### Server backup status and backup identity
 
 XEP-0373 §5 gives a backup no id, hash or signature, and it is encrypted, so Fluux keeps its own
