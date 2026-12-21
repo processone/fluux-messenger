@@ -3,6 +3,7 @@ import type { UnlistenFn } from '@tauri-apps/api/event'
 import { useXMPP, useSystemState, usePresence, consoleStore } from '@fluux/sdk'
 import { useConnectionStore } from '@fluux/sdk/react'
 import { platform } from '@/platform'
+import { pauseOmemoMaintenance, resumeOmemoMaintenance } from '@/e2ee/registerOmemo'
 import type { ReconnectIntent } from '../utils/reconnectIntent'
 import { getReconnectIntent, logoutPreparation } from '@/utils/reconnectIntent'
 import { startWakeGracePeriod, startSyncGracePeriod } from '../utils/renderLoopDetector'
@@ -406,7 +407,7 @@ export function usePlatformState() {
       console.log(`[PlatformState] ${message}`)
       logEvent(message)
       if (maybeReloadOnLongWake(durationMs, source)) return
-      client.notifySystemState('awake', durationMs).catch((err) => {
+      void client.notifySystemState('awake', durationMs).then(() => resumeOmemoMaintenance(client)).catch((err) => {
         console.error('[PlatformState] Error handling wake:', err)
       })
       lastActivityRef.current = Date.now()
@@ -581,6 +582,7 @@ export function usePlatformState() {
         sleepStartRef.current = Date.now()
         console.log('[PlatformState] Tauri system-will-sleep event received')
         logEvent('System going to sleep')
+        if (client.e2ee) pauseOmemoMaintenance(client.e2ee)
         client.notifySystemState('sleeping').catch(() => {})
       }).then(fn => {
         if (cancelled) { fn() } else { unlistenSleep = fn }

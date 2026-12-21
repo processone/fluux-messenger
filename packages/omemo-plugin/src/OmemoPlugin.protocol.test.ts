@@ -517,6 +517,53 @@ describe('bundle publication', () => {
     expect(before.preKeys.filter((p) => !after.preKeys.some((q) => q.id === p.id))).toHaveLength(1)
   })
 
+  it('does not publish an unsaved replacement or promote it after publication is paused (FLM-2002)', async () => {
+    const alice = await ready('alice@x')
+    const bob = createMockPluginContext('bob@x', alice.c.net)
+    const start = Date.UTC(2026, 9, 1, 12)
+    let now = start
+    const plugin = new OmemoPlugin({ rotationGuard: () => undefined, now: () => now })
+    await plugin.init(bob.ctx)
+    const identity = await plugin.ensureIdentity()
+    const device = Number(identity.devices?.[0]?.deviceId)
+    const readBundle = () => fetchBundle(alice.c.ctx.xmpp, 'bob@x', device)
+    const store = new PluginStorageOmemoStore(bob.ctx.storage)
+    const put = bob.ctx.storage.put.bind(bob.ctx.storage)
+    const publish = bob.ctx.xmpp.publishPEP.bind(bob.ctx.xmpp)
+    const original = await readBundle()
+    let counted = 0
+    try {
+      bob.ctx.xmpp.publishPEP = async (...args) => { counted++; return publish(...args) }
+      bob.ctx.storage.put = async (key, value) => {
+        if (key === 'omemo2/signed-prekeys') throw new Error('signed prekey record could not be committed')
+        return put(key, value)
+      }
+      now += 28 * 24 * 60 * 60 * 1000
+      await plugin.resumeSignedPreKeyMaintenance()
+      expect(counted).toBe(0)
+      expect(await readBundle()).toEqual(original)
+
+      bob.ctx.storage.put = put
+      bob.ctx.xmpp.publishPEP = async (...args) => {
+        const state = await store.signedPreKeyRotation.load()
+        expect(state?.pending?.id).toBeGreaterThan(original!.spkId)
+        await publish(...args)
+        plugin.pauseSignedPreKeyMaintenance()
+      }
+      await plugin.resumeSignedPreKeyMaintenance()
+      const visible = await readBundle()
+      const pending = await store.signedPreKeyRotation.load()
+      expect(visible?.spkId).toBeGreaterThan(original!.spkId)
+      expect(pending?.pending?.id).toBe(visible?.spkId)
+      expect(pending?.active.id).toBe(original?.spkId)
+      expect(pending?.confirmedAt).toBe(start)
+      expect(pending?.previous).toBeUndefined()
+    } finally {
+      await plugin.shutdown()
+      await alice.p.shutdown()
+    }
+  })
+
   it('never runs two bundle publications at once', async () => {
     const alice = await ready('alice@x')
     const bob = await ready('bob@x', alice.c.net)

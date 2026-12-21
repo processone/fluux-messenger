@@ -7,7 +7,7 @@ import { Toggle } from '@/components/ui/Toggle'
 import { resolveOmemoSendPolicy } from '@/e2ee/omemoSendPolicy'
 import { getOmemoAvailability, type OmemoAvailability } from '@/e2ee/omemoAvailability'
 import { eraseSealedAccount } from '@/e2ee/TauriKeychainStorageBackend'
-import { pauseOmemoPublicationForErasure, registerOmemo, turnOffOmemo, unregisterOmemoForAccount } from '@/e2ee/registerOmemo'
+import { pauseOmemoPublicationForErasure, registerOmemo, resumeOmemoMaintenance, turnOffOmemo, unregisterOmemoForAccount } from '@/e2ee/registerOmemo'
 import { platform } from '@/platform'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { useToastStore } from '@/stores/toastStore'
@@ -66,7 +66,7 @@ export function OmemoSettings() {
     setBusy(true)
     let releasePublication: (() => void) | undefined
     try {
-      releasePublication = pauseOmemoPublicationForErasure(confirmAccount)
+      releasePublication = pauseOmemoPublicationForErasure(confirmAccount, manager)
       const checkAccount = () => {
         if (client.e2ee !== manager || getBareJid(client.getJid() ?? '') !== confirmAccount) throw new Error('Account changed')
       }
@@ -90,6 +90,7 @@ export function OmemoSettings() {
       addToast('error', t(`${key}.eraseFailed`))
     } finally {
       releasePublication?.()
+      resumeOmemoMaintenance(client)
       setBusy(false)
     }
   }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { buildScopedStorageKey, E2EEManager, InMemoryStorageBackend } from '@fluux/sdk'
+import { buildScopedStorageKey, connectionStore, E2EEManager, InMemoryStorageBackend } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
 import { NS_BUNDLES } from '@fluux/omemo-plugin'
 import { setPlatformForTesting } from '@/platform'
@@ -13,6 +13,8 @@ import { setStorageScopeJid } from '../../../../packages/fluux-sdk/src/utils/sto
 import { prepareAccountEncryption } from './sealedAccountIdentity'
 import { assertPlaintextWithoutE2EE } from './omemoSendPolicy'
 import { OMEMO_ID, registerOmemo, turnOffOmemo } from './registerOmemo'
+
+vi.unmock('@fluux/sdk')
 
 const native = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => native)
@@ -35,9 +37,15 @@ function setup(host: Parameters<typeof setPlatformForTesting>[0], availability =
       default: throw new Error(`Unexpected native command: ${command}`)
     }
   })
-  const view = { e2ee: manager, subscribe: () => () => {}, getJid: () => `${owner}/Fluux`, setE2EEStorageBackend: manager.setStorage.bind(manager) }
+  const events = new EventTarget()
+  const view = { e2ee: manager, subscribe: (name: string, handler: (args: unknown) => void) => {
+    const listen = (event: Event) => handler((event as CustomEvent).detail)
+    events.addEventListener(name, listen)
+    return () => events.removeEventListener(name, listen)
+  }, getJid: () => `${owner}/Fluux`, setE2EEStorageBackend: manager.setStorage.bind(manager) }
   useEncryptionSettingsStore.setState({ omemoEnabled: true })
-  return { client: view as unknown as XMPPClient, manager, ctx, records, restore }
+  return { client: view as unknown as XMPPClient, manager, ctx, records, restore,
+    emit: (name: string, detail: unknown) => events.dispatchEvent(new CustomEvent(name, { detail })) }
 }
 
 afterEach(() => {
@@ -83,6 +91,50 @@ describe('Desktop OMEMO opt-in (FLM-1201 part 3)', () => {
       expect(useEncryptionSettingsStore.getState().omemoRegistrationError?.code ?? null).toBe(error)
     } finally { restore() }
   })
+})
+
+it('checks an overdue signed prekey at ready reconnect with the same registered manager (FLM-2002)', async () => {
+  const { client, manager, ctx, restore, emit } = setup({ shell: 'desktop', os: 'macos' })
+  const connectionStatus = connectionStore.getState().status
+  let now = Date.UTC(2026, 9, 1, 12)
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+  const preference = buildScopedStorageKey('fluux-e2ee-omemo-enabled', account)
+  setStorageScopeJid(account)
+  try {
+    await prepareAccountEncryption(account)
+    useEncryptionSettingsStore.getState().setOmemoEnabled(true)
+    connectionStore.getState().setStatus('online')
+    await registerOmemo(client)
+    const plugin = manager.getPlugin(OMEMO_ID)
+    const [original] = await ctx.xmpp.queryPEP(account, NS_BUNDLES)
+    const hook = renderHook(() => useE2EEPluginRegistration(client, async () => {}))
+    try {
+      connectionStore.getState().setStatus('reconnecting')
+      emit('connection:status', { status: 'reconnecting' })
+      now += 28 * 24 * 60 * 60 * 1000
+      expect(await ctx.xmpp.queryPEP(account, NS_BUNDLES)).toEqual([original])
+      connectionStore.getState().setStatus('online')
+      emit('connection:status', { status: 'online' })
+      await waitFor(async () => {
+        const [replacement] = await ctx.xmpp.queryPEP(account, NS_BUNDLES)
+        expect(replacement.id).toBe(original.id)
+        const signedId = (bundle: typeof original) => {
+          const spk = bundle.payload.children.find((child) => typeof child !== 'string' && child.name === 'spk')
+          return typeof spk === 'object' ? spk.attrs.id : undefined
+        }
+        expect(Number(signedId(replacement))).toBeGreaterThan(Number(signedId(original)))
+      })
+      expect(manager.getPlugin(OMEMO_ID)).toBe(plugin)
+      expect(useEncryptionSettingsStore.getState().omemoRegistered).toBe(true)
+    } finally { hook.unmount() }
+  } finally {
+    await manager.unregister(OMEMO_ID)
+    clock.mockRestore()
+    connectionStore.getState().setStatus(connectionStatus)
+    localStorage.removeItem(preference)
+    setStorageScopeJid(null)
+    restore()
+  }
 })
 
 it('blocks plaintext before OMEMO starts or when sealed reads fail, but preserves an explicit override (FLM-1201 part 3)', async () => {

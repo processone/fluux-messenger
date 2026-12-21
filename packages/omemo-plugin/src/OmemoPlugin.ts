@@ -96,7 +96,17 @@ export class OmemoPlugin implements E2EEPlugin {
   /** Tail of the bundle publication queue: publications never overlap or finish out of order. */
   private publishQueue: Promise<unknown> = Promise.resolve()
   private withdrawing = false
+  private publicationEpoch = 0
+  private publicationPaused = false
+  private maintenanceTimer?: ReturnType<typeof setTimeout>
+  private maintenanceRun?: Promise<void>
+  private retryDelay = 1_000
   private readonly rng: (n: number) => Uint8Array = (n) => crypto.getRandomValues(new Uint8Array(n))
+  private readonly now: () => number
+
+  constructor(private readonly options: { rotationGuard?: () => void; now?: () => number } = {}) {
+    this.now = options.now ?? Date.now
+  }
 
   async init(ctx: PluginContext): Promise<void> {
     this.ctx = ctx
@@ -107,6 +117,8 @@ export class OmemoPlugin implements E2EEPlugin {
 
   async shutdown(): Promise<void> {
     this.lifecycle = undefined
+    this.pauseSignedPreKeyMaintenance()
+    await this.publishQueue
     for (const watch of this.watched.values()) for (const subscription of watch.subscriptions) subscription.unsubscribe()
     this.watched.clear()
     this.reads.clear()
@@ -120,7 +132,9 @@ export class OmemoPlugin implements E2EEPlugin {
     if (this.account) return this.account
     if (!this.accountInit) {
       const store = new PluginStorageOmemoStore(this.ctx.storage)
-      this.accountInit = OmemoAccount.create(store, this.rng).then(
+      this.accountInit = OmemoAccount.create(store, this.rng, {
+        now: this.now, trackInitialSignedPreKey: !!this.options.rotationGuard,
+      }).then(
         (acc) => (this.account = acc),
         (err) => {
           this.accountInit = null // a failed initialization may be retried
@@ -132,9 +146,16 @@ export class OmemoPlugin implements E2EEPlugin {
   }
 
   async ensureIdentity(beforePublish?: () => void): Promise<IdentityInfo> {
+    const check = this.publicationGuard(beforePublish, true)
+    check()
     const acc = await this.ensureAccount()
     const myDeviceId = acc.publishableDeviceId()
-    await this.publishBundleNow(acc, true, beforePublish)
+    await this.enqueuePublication(async () => {
+      check()
+      if (this.options.rotationGuard) await acc.prepareInitialSignedPreKey(check)
+      await this.publishBundles(acc, VERSIONS, check, true)
+      if (this.options.rotationGuard) await acc.confirmSignedPreKeyRegistration(this.now(), check)
+    })
     return {
       fingerprint: hex(acc.identityFingerprint()),
       devices: [{ jid: this.ctx.account.jid, deviceId: String(myDeviceId) }],
@@ -144,6 +165,7 @@ export class OmemoPlugin implements E2EEPlugin {
   /** Withdraw only this installation's PEP entries. The retained keys still decrypt archives. */
   async withdrawIdentity(beforePublish?: () => void): Promise<void> {
     this.withdrawing = true
+    this.pauseSignedPreKeyMaintenance()
     try {
       await this.publishQueue
       const identity = await new PluginStorageOmemoStore(this.ctx.storage).loadIdentity()
@@ -801,38 +823,95 @@ export class OmemoPlugin implements E2EEPlugin {
     return new E2EEPluginError('permanent', 'malformed-data', `OMEMO: ${why}`)
   }
 
-  /**
-   * Publishes the current bundle, one publication at a time, so a slow older publish can never
-   * land after a newer one. The account is marked published only after the server accepted the
-   * revision that was read, so a failed publish leaves it dirty for the next attempt.
-   */
-  private publishBundleNow(acc: OmemoAccount, force: boolean, beforePublish?: () => void): Promise<void> {
-    const run = this.publishQueue.then(async () => {
-      for (const version of VERSIONS) {
-        if (this.withdrawing) return
-        if (!force && !acc.isBundleDirty(version)) continue
-        if (force) await acc.replenishPreKeys(version)
-        const revision = acc.bundleRevision(version)
-        const bundle = await acc.publishableBundleAsync(version)
-        if (this.withdrawing) return
-        beforePublish?.()
-        const id = acc.publishableDeviceId()
-        await publishBundle(this.ctx.xmpp, id, bundle, version)
-        acc.markBundlePublished(revision, version)
-        if (force && !this.withdrawing) await addDeviceToOwnList(this.ctx.xmpp, this.ctx.account.jid, id, () => {
-          if (this.withdrawing) throw new E2EEPluginError('transient', 'omemo-withdrawing', 'OMEMO withdrawal is in progress')
-          beforePublish?.()
-        }, version)
+  private publicationGuard(beforePublish?: () => void, registering = false): () => void {
+    const lifecycle = this.activeLifecycle()
+    const epoch = this.publicationEpoch
+    return () => {
+      this.activeLifecycle(lifecycle)
+      if (this.withdrawing || epoch !== this.publicationEpoch || (!registering && this.publicationPaused)) {
+        throw new E2EEPluginError('transient', 'omemo-publication-paused', 'OMEMO publication was paused')
       }
-    })
+      this.options.rotationGuard?.()
+      beforePublish?.()
+    }
+  }
+
+  private enqueuePublication<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.publishQueue.then(fn)
     this.publishQueue = run.catch(() => undefined)
+    return run
+  }
+
+  private async publishBundles(acc: OmemoAccount, versions: readonly OmemoProtocol[], check: () => void,
+    register = false, pending = false): Promise<void> {
+    for (const version of versions) {
+      if (!register && !pending && !acc.isBundleDirty(version)) continue
+      check()
+      if (register) await acc.replenishPreKeys(version)
+      const { bundle, revision } = await acc.bundleForPublication(version)
+      const id = acc.publishableDeviceId()
+      check()
+      await publishBundle(this.ctx.xmpp, id, bundle, version)
+      await acc.confirmBundlePublication(version, bundle.spkId, revision, this.now(), check)
+      if (register) {
+        check()
+        await addDeviceToOwnList(this.ctx.xmpp, this.ctx.account.jid, id, check, version)
+      }
+    }
+  }
+
+  pauseSignedPreKeyMaintenance(): void {
+    if (this.options.rotationGuard) this.publicationPaused = true
+    ++this.publicationEpoch
+    clearTimeout(this.maintenanceTimer)
+    this.maintenanceTimer = undefined
+    this.maintenanceRun = undefined
+    this.retryDelay = 1_000
+  }
+
+  /** Called by an opted-in host after registration, on ready reconnect, and on wake. */
+  resumeSignedPreKeyMaintenance(): Promise<void> {
+    if (!this.options.rotationGuard || !this.lifecycle || this.withdrawing) return Promise.resolve()
+    if (this.maintenanceRun) return this.maintenanceRun
+    this.publicationPaused = false
+    clearTimeout(this.maintenanceTimer)
+    const epoch = this.publicationEpoch
+    const check = this.publicationGuard()
+    const reschedule = (delay: number) => {
+      if (epoch !== this.publicationEpoch) return
+      // Browser timers wrap past 2^31 ms, which is shorter than one rotation period.
+      this.maintenanceTimer = setTimeout(() => { void this.resumeSignedPreKeyMaintenance() },
+        Math.min(0x7fff_ffff, Math.max(0, delay)))
+    }
+    const run = this.enqueuePublication(async () => {
+      check()
+      const acc = await this.ensureAccount()
+      const { pending } = await acc.maintainSignedPreKeys(check)
+      await this.publishBundles(acc, ['omemo2'], check, false, pending)
+      const next = await acc.maintainSignedPreKeys(check)
+      check()
+      this.retryDelay = 1_000
+      if (next.pending || acc.isBundleDirty('omemo2')) reschedule(0)
+      else if (next.dueAt !== null) reschedule(next.dueAt - this.now())
+    }).catch((error: unknown) => {
+      if (epoch !== this.publicationEpoch) return
+      // An offline or changed account must be explicitly resumed by its host.
+      try { check() } catch { return }
+      this.ctx.logger.warn('OMEMO: signed prekey maintenance will retry', error)
+      reschedule(this.retryDelay)
+      this.retryDelay = Math.min(60_000, this.retryDelay * 2)
+    }).finally(() => {
+      if (this.maintenanceRun === run) this.maintenanceRun = undefined
+    })
+    this.maintenanceRun = run
     return run
   }
 
   private async republishBundleIfDirty(acc: OmemoAccount): Promise<void> {
     if (!VERSIONS.some((version) => acc.isBundleDirty(version))) return
     try {
-      await this.publishBundleNow(acc, false)
+      const check = this.publicationGuard()
+      await this.enqueuePublication(() => this.publishBundles(acc, VERSIONS, check))
     } catch (err) {
       this.ctx.logger.warn('OMEMO: could not republish bundle after prekey use', err)
     }

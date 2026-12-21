@@ -1,5 +1,6 @@
 import type { Rng } from '../primitives/bytes'
-import type { OmemoStore, SessionRecord } from '../store/types'
+import type { IdentityRecord, OmemoStore, SessionRecord, SignedPreKeyRecord, SignedPreKeyRotationStore } from '../store/types'
+import { maintainSignedPreKeys, SIGNED_PREKEY_PERIOD_MS } from './signedPreKeyRotation'
 import { createIdentity, fingerprint, randomDeviceId, sameIdentity } from '../identity/identity'
 import { generateSignedPreKey, generatePreKeys } from '../prekeys/prekeys'
 import { x3dhInitiator, x3dhResponder } from '../x3dh/x3dh'
@@ -69,6 +70,8 @@ export const CROSSED_START_WINDOW_MS = 60 * 60 * 1000
 export interface OmemoAccountOptions {
   /** Millisecond clock; defaults to `Date.now`. */
   now?: () => number
+  /** Distinguish new keys from keys with an unknown publication date on restart. */
+  trackInitialSignedPreKey?: boolean
 }
 
 /** Session record = [u32 metaLen][meta JSON][ratchet blob]. */
@@ -140,7 +143,7 @@ export class OmemoAccount {
   private constructor(
     private store: OmemoStore,
     private rng: Rng,
-    private id: { edSeed: Uint8Array; edPub: Uint8Array; deviceId: number },
+    private id: IdentityRecord,
     private now: () => number = Date.now,
   ) {}
 
@@ -163,6 +166,7 @@ export class OmemoAccount {
     // whose signed prekey or prekeys were never stored.
     const deviceId = randomDeviceId(rng)
     const identity = createIdentity(rng, deviceId)
+    if (opts?.trackInitialSignedPreKey && store.signedPreKeyRotation) identity.trackInitialSignedPreKey = true
     await store.saveSignedPreKey(SPK_ID, generateSignedPreKey(rng, 0, identity.edSeed, SPK_ID))
     for (const pk of generatePreKeys(rng, PREKEY_START, PREKEY_COUNT)) await store.savePreKey(pk.id, pk)
     await store.saveIdentity(identity)
@@ -178,7 +182,8 @@ export class OmemoAccount {
   /** Restores missing key material after interrupted setup, without changing the identity. */
   private async completeKeyMaterial(protocol: OmemoProtocol = 'omemo2'): Promise<void> {
     const storedId = SPK_ID + keyOffset(protocol)
-    if (!(await this.store.loadSignedPreKey(storedId))) {
+    const rotation = protocol === 'omemo2' && await this.store.signedPreKeyRotation?.load()
+    if (!rotation && !(await this.store.loadSignedPreKey(storedId))) {
       await this.store.saveSignedPreKey(storedId, generateSignedPreKey(this.rng, 0, this.id.edSeed, SPK_ID))
       this.bundles[protocol].current++
     }
@@ -239,18 +244,80 @@ export class OmemoAccount {
     return this.serialize(() => this.topUpPreKeys(protocol))
   }
 
-  publishableBundleAsync(protocol: OmemoProtocol = 'omemo2'): Promise<Bundle> {
-    if (protocol !== 'legacy') return this.readBundle(protocol)
+  async publishableBundleAsync(protocol: OmemoProtocol = 'omemo2'): Promise<Bundle> {
+    return (await this.bundleForPublication(protocol)).bundle
+  }
+
+  bundleForPublication(protocol: OmemoProtocol): Promise<{ bundle: Bundle; revision: number }> {
     return this.serialize(async () => {
-      await this.completeKeyMaterial(protocol)
-      return this.readBundle(protocol)
+      if (protocol === 'legacy') await this.completeKeyMaterial(protocol)
+      return { bundle: await this.readBundle(protocol), revision: this.bundleRevision(protocol) }
     })
+  }
+
+  prepareInitialSignedPreKey(check: () => void): Promise<void> {
+    return this.serialize(async () => {
+      const rotation = this.store.signedPreKeyRotation
+      if (!this.id.trackInitialSignedPreKey || !rotation || await rotation.load()) return
+      await this.importSignedPreKey(rotation, null, check)
+    })
+  }
+
+  confirmSignedPreKeyRegistration(confirmedAt: number, check: () => void): Promise<void> {
+    return this.serialize(async () => {
+      const rotation = this.store.signedPreKeyRotation
+      if (!rotation || await rotation.load()) return
+      await this.importSignedPreKey(rotation, confirmedAt, check)
+    })
+  }
+
+  private async importSignedPreKey(rotation: SignedPreKeyRotationStore, confirmedAt: number | null, check: () => void): Promise<void> {
+    const active = await this.store.loadSignedPreKey(SPK_ID)
+    if (!active) throw new Error('original OMEMO signed prekey missing')
+    check()
+    await rotation.save({ active, confirmedAt })
+    await rotation.removeOriginal(check)
+  }
+
+  maintainSignedPreKeys(check: () => void): Promise<{ pending: boolean; dueAt: number | null }> {
+    return this.serialize(async () => {
+      const rotation = this.store.signedPreKeyRotation
+      const state = await rotation?.load()
+      if (!rotation || !state) return { pending: false, dueAt: null }
+      return maintainSignedPreKeys(rotation, state, this.now(),
+        (id) => generateSignedPreKey(this.rng, 0, this.id.edSeed, id), check)
+    })
+  }
+
+  confirmBundlePublication(protocol: OmemoProtocol, id: number, revision: number, confirmedAt: number, check: () => void): Promise<void> {
+    return this.serialize(async () => {
+      const rotation = protocol === 'omemo2' ? this.store.signedPreKeyRotation : undefined
+      const state = await rotation?.load()
+      check()
+      if (rotation && state) {
+        if ((state.pending ?? state.active).id !== id) return
+        if (state.pending) {
+          await rotation.save({ active: state.pending, confirmedAt,
+            previous: { key: state.active, expiresAt: confirmedAt + SIGNED_PREKEY_PERIOD_MS } })
+        } else if (state.confirmedAt === null) {
+          await rotation.save({ ...state, confirmedAt })
+        }
+      }
+      this.markBundlePublished(revision, protocol)
+    })
+  }
+
+  private async signedPreKey(id: number, protocol: OmemoProtocol = 'omemo2'): Promise<SignedPreKeyRecord | null> {
+    const state = protocol === 'omemo2' && await this.store.signedPreKeyRotation?.load()
+    if (!state) return this.store.loadSignedPreKey(id + keyOffset(protocol))
+    return [state.active, state.pending, state.previous?.key].find((key) => key?.id === id) ?? null
   }
 
   private async readBundle(protocol: OmemoProtocol): Promise<Bundle> {
     const legacy = protocol === 'legacy'
     const offset = keyOffset(protocol)
-    const spk = await this.store.loadSignedPreKey(SPK_ID + offset)
+    const state = !legacy && await this.store.signedPreKeyRotation?.load()
+    const spk = state ? state.pending ?? state.active : await this.store.loadSignedPreKey(SPK_ID + offset)
     if (!spk) throw new Error('signed prekey missing')
     const preKeys: Bundle['preKeys'] = []
     for (const id of await this.preKeyIds(protocol)) {
@@ -728,7 +795,7 @@ export class OmemoAccount {
     } else if (kex) {
       // Authenticate BEFORE any persistent mutation: all reads below are safe pre-auth;
       // no write happens until the HMAC and the payload have both verified.
-      const spk = await this.store.loadSignedPreKey(kex.spkId + offset)
+      const spk = await this.signedPreKey(kex.spkId, protocol)
       // We never publish any signed prekey but the ones we hold, so an unknown id is
       // unreadable input, not a desynchronised session.
       if (!spk) throw new OmemoError('malformed', 'key exchange names an unknown signed prekey')

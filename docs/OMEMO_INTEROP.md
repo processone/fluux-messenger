@@ -25,6 +25,34 @@ The Linux runs used unsigned Fluux 0.19.1 with the production TLS configuration.
 
 The native Settings check separately showed the signed OMEMO 2 fixture name only with a valid signature; the two invalid variants retained the device ID and fingerprint.
 
+## Separate legacy signed-prekey qualification
+
+The compatibility results above do not test signed-prekey rotation. Production
+Fluux rotates OMEMO 2 signed prekeys only. The
+[archived legacy specification](https://xmpp.org/extensions/attic/xep-0384-0.3.0.html)
+does not prescribe rotation or retention intervals.
+
+To qualify a separate, test-only legacy rotation candidate, reuse the disposable
+server and client procedure below. Run the existing protected legacy exchange as
+a baseline. Then force each required peer onto `eu.siacs.conversations.axolotl`
+and inspect the same device's `current` item on its legacy bundle node. Use the
+versioned matrix as the starting point: Python Oldmemo 2.1.0, Gajim 2.4.3-1, and
+Dino 0.5.1-1build2. Record the exact versions actually run, the wire namespace,
+and the observed key IDs; do not infer a result for a client or version.
+
+| Required per peer | What to observe |
+| --- | --- |
+| Established session | Send protected messages before and after the replacement without resetting the session. |
+| Fresh start | Start without a stored session after publishing the replacement. Verify the first encrypted exchange uses the new signed prekey on the same legacy item. |
+| Delayed first message | Capture a first exchange using the old signed key and an unused one-time prekey. Restart the recipient with the same profile, deliver the held message during the candidate's overlap, and verify protected delivery and follow-up. |
+
+For every case, keep the same device ID, fingerprint and trust decision, the
+independent 100-key pool behavior, and no plaintext fallback. Record Monal and
+Conversations as untested unless they actually run. Any missing or failed result
+for a required peer keeps legacy rotation off. Passing all required cases
+supports a separate legacy policy decision; it does not enable legacy rotation
+or establish a production interval.
+
 ## Live client check
 
 Use a disposable local ejabberd instance with PEP and MAM enabled, offline delivery disabled, and reciprocal roster subscriptions. Use fresh accounts and separate profiles for Fluux, the contact, and a second device on each account. Preserve the profiles only for steps that check restart behavior. Do not use shared accounts or a production server.

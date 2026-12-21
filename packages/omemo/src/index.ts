@@ -7,6 +7,8 @@ export type {
   OmemoStore,
   IdentityRecord,
   SignedPreKeyRecord,
+  SignedPreKeyRotationState,
+  SignedPreKeyRotationStore,
   PreKeyRecord,
   SessionRecord,
   TrustRecord,
