@@ -15,6 +15,8 @@ import type { ViewportMetrics } from '@/utils/viewportMetrics'
 
 /** Everything the list renders, and the loaders it calls to extend it. */
 export interface ConversationTimeline<T extends BaseMessage> {
+  /** Account-scoped identity for reusing room estimator geometry across mounts. */
+  calibrationKey?: string
   /** Messages to display. */
   messages: T[]
   /** SDK message-event progress; remains unchanged during local read/scroll work. */

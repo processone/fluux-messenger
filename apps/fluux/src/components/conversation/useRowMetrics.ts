@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { useRemeasureOnWidthChange } from './messageWidthContext'
 import {
   CAPPED_PREDICTION_PREFIX_CHARS, predictMessageTextHeight, type FontSpec,
@@ -126,6 +126,43 @@ function fontSpecFrom(el: HTMLElement): FontSpec {
  */
 export const MAX_CALIBRATIONS_PER_GEOMETRY = 3
 
+interface CalibrationKey {
+  key: string
+  layout: string
+}
+
+interface Calibration {
+  layout: string
+  viewport: number
+  pixelRatio: number
+  scroller: number
+  column: number
+  metrics: RowEstimatorContext
+}
+
+// Only scalar geometry and font properties survive unmount. Never retain rows or their DOM.
+const MAX_CALIBRATED_ROOMS = 8
+const calibrations = new Map<string, Calibration>()
+
+function readCalibration(room?: CalibrationKey) {
+  if (!room || typeof window === 'undefined') return
+  const seed = calibrations.get(room.key)
+  if (seed?.layout === room.layout && seed.viewport === window.innerWidth &&
+    seed.pixelRatio === window.devicePixelRatio) return seed
+}
+
+function saveCalibration(room: CalibrationKey, metrics: RowEstimatorContext, scroller: number, column: number) {
+  calibrations.delete(room.key)
+  calibrations.set(room.key, {
+    layout: room.layout, viewport: window.innerWidth, pixelRatio: window.devicePixelRatio,
+    scroller, column, metrics,
+  })
+  if (calibrations.size > MAX_CALIBRATED_ROOMS) {
+    const oldest = calibrations.keys().next().value
+    if (oldest !== undefined) calibrations.delete(oldest)
+  }
+}
+
 export interface RowMetrics {
   /** The latest sample; estimates read it without requiring hook state updates. */
   metricsRef: React.RefObject<RowEstimatorContext>
@@ -146,17 +183,19 @@ export interface RowMetrics {
  * Returns the metrics ref, the scroller width at the latest valid content-width sample, and the
  * sampler called by mounted-row measurement and the width signal. A change to the real content
  * width calls onRealWidthChange independently of any estimator geometry change.
- * Before the first positive-width text sample, metrics retain the fallback. The first successful sample
+ * A warm seed is provisional until the first positive-width text sample. The first successful sample
  * and subsequent metric changes notify onCalibrated after updating the ref; identical samples do not,
  * and neither do chrome-only changes past MAX_CALIBRATIONS_PER_GEOMETRY. `first` marks the first
  * calibration of the mount.
  */
 export function useRowMetrics(
   scrollRef: React.RefObject<HTMLElement | null>,
-  onCalibrated?: (first: boolean) => void,
+  onCalibrated?: (first: boolean, matchedSeed?: boolean) => void,
   onRealWidthChange?: (realWidthPx: number) => void,
+  room?: CalibrationKey,
 ): RowMetrics {
-  const ctxRef = useRef<RowEstimatorContext>(ROW_METRICS_FALLBACK)
+  const [seed] = useState(() => readCalibration(room))
+  const ctxRef = useRef<RowEstimatorContext>(seed?.metrics ?? ROW_METRICS_FALLBACK)
   const realWidthPxRef = useRef<number | undefined>(undefined)
   const sampledScrollerWidthRef = useRef<number | undefined>(undefined)
   const calibrationsRef = useRef(0)
@@ -193,8 +232,15 @@ export function useRowMetrics(
         ? measuredBox
         : Math.floor(fontSpec.lineHeightPx)
 
-    // Chrome deltas: outer row height minus predicted text height for header and continuation rows.
-    const chrome: RowChrome = { ...ctxRef.current.chrome }
+    const previous = ctxRef.current
+    const first = calibrationsRef.current === 0
+    const validSeed = first && seed && seed === readCalibration(room) &&
+      seed.column === realWidthPx && seed.scroller === sampledScrollerWidthRef.current
+    const sameGeometry = (!first || validSeed) &&
+      previous.contentWidthPx === contentWidthPx && previous.lineBoxPx === lineBoxPx &&
+      Object.entries(fontSpec).every(([key, value]) => previous.fontSpec[key as keyof FontSpec] === value)
+    // Never carry unobserved shapes across a layout mismatch on re-entry.
+    const chrome: RowChrome = { ...(first && !sameGeometry ? FALLBACK_CHROME : previous.chrome) }
 
     const measureChromeFor = (shape: 'header' | 'cont'): number | null => {
       const rowEl = pickChromeSampleEl(root, shape)
@@ -219,14 +265,10 @@ export function useRowMetrics(
     const footEl = root.querySelector<HTMLElement>('[data-row-kind="footer"]')
     if (footEl) chrome.footer = Math.round(footEl.getBoundingClientRect().height)
 
-    const previous = ctxRef.current
-    const first = previous === ROW_METRICS_FALLBACK
-    const sameGeometry = !first &&
-      previous.contentWidthPx === contentWidthPx && previous.lineBoxPx === lineBoxPx &&
-      Object.entries(fontSpec).every(([key, value]) => previous.fontSpec[key as keyof FontSpec] === value)
-    if (sameGeometry &&
-      Object.entries(chrome).every(([key, value]) => previous.chrome[key as keyof RowChrome] === value)) return
-    ctxRef.current = { fontSpec, contentWidthPx, lineBoxPx, chrome }
+    const unchanged = sameGeometry &&
+      Object.entries(chrome).every(([key, value]) => previous.chrome[key as keyof RowChrome] === value)
+    if (unchanged && !first) return
+    if (!unchanged) ctxRef.current = { fontSpec, contentWidthPx, lineBoxPx, chrome }
     calibrationsRef.current = sameGeometry ? calibrationsRef.current + 1 : 1
     estimateDebugLog('sample', {
       fontSizePx: fontSpec.fontSizePx,
@@ -236,8 +278,13 @@ export function useRowMetrics(
       chrome,
     })
     if (calibrationsRef.current > MAX_CALIBRATIONS_PER_GEOMETRY) return
-    onCalibratedRef.current?.(first)
-  }, [scrollRef])
+    if (room && realWidthPx && sampledScrollerWidthRef.current) {
+      saveCalibration(room, ctxRef.current, sampledScrollerWidthRef.current, realWidthPx)
+    }
+    // A matching seed still needs the unread landing check, but no estimate refresh.
+    if (unchanged) onCalibratedRef.current?.(true, true)
+    else onCalibratedRef.current?.(first)
+  }, [scrollRef, room, seed])
 
   useRemeasureOnWidthChange(sample)
 

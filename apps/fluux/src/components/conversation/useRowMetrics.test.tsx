@@ -311,3 +311,81 @@ describe('useRowMetrics', () => {
     unmount()
   })
 })
+
+describe('warm room calibration', () => {
+  function fixture() {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    const root = document.body.appendChild(document.createElement('div'))
+    let width = 487
+    Object.defineProperty(root, 'clientWidth', { get: () => width + 60 })
+    const { text } = appendHeaderRow(root, { width: () => width, height: () => 76 })
+    const mount = (key?: string, layout = 'normal') => {
+      const notify = vi.fn()
+      const measured = vi.fn()
+      const hook = renderHook(() => useRowMetrics({ current: root }, notify, measured,
+        key ? { key, layout } : undefined))
+      return { ...hook, notify, measured, metrics: hook.result.current.metricsRef }
+    }
+    return { mount, text, resize: () => { width -= 10 } }
+  }
+
+  it('uses the last calibration but still reports the first live sample for unread positioning', () => {
+    const { mount } = fixture()
+    const first = mount('warm')
+    first.result.current.sample()
+    first.unmount()
+    const next = mount('warm')
+    expect(next.metrics.current).toEqual(first.metrics.current)
+    next.result.current.sample()
+    next.result.current.sample()
+    expect(next.notify.mock.calls).toEqual([[true, true]])
+    expect(next.measured).toHaveBeenCalledWith(487)
+    expect(next.result.current.sampledScrollerWidthRef.current).toBe(547)
+    expect(mount().metrics.current).toBe(ROW_METRICS_FALLBACK)
+    expect(mount('warm', 'compact').metrics.current).toBe(ROW_METRICS_FALLBACK)
+    expect(mount('other-account').metrics.current).toBe(ROW_METRICS_FALLBACK)
+  })
+
+  it.each(['width', 'font'])('recalibrates on a live %s mismatch', change => {
+    const { mount, resize, text } = fixture()
+    const first = mount(change)
+    first.result.current.sample()
+    first.unmount()
+    const next = mount(change)
+    expect(next.metrics.current).toEqual(first.metrics.current)
+    if (change === 'width') resize()
+    else text.style.fontSize = '20px'
+    next.result.current.sample()
+    expect(next.notify.mock.calls).toEqual([[true]])
+    expect(next.metrics.current).not.toEqual(first.metrics.current)
+    expect(mount(change).metrics.current).toEqual(next.metrics.current)
+  })
+
+  it('rejects a stale viewport and never seeds from an unmeasurable row', () => {
+    const { mount, text } = fixture()
+    const first = mount('viewport')
+    text.dataset.msgWhisper = ''
+    first.result.current.sample()
+    expect(mount('viewport').metrics.current).toBe(ROW_METRICS_FALLBACK)
+    delete text.dataset.msgWhisper
+    first.result.current.sample()
+    expect(mount('viewport').metrics.current.contentWidthPx).toBe(487)
+    vi.stubGlobal('innerWidth', window.innerWidth - 80)
+    try {
+      expect(mount('viewport').metrics.current).toBe(ROW_METRICS_FALLBACK)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('evicts the least recently sampled room beyond eight entries', () => {
+    const { mount } = fixture()
+    for (const id of [0, 1, 2, 3, 4, 5, 6, 7, 0, 8]) {
+      const hook = mount('bounded-' + id)
+      hook.result.current.sample()
+      hook.unmount()
+    }
+    expect(mount('bounded-0').metrics.current.contentWidthPx).toBe(487)
+    expect(mount('bounded-1').metrics.current).toBe(ROW_METRICS_FALLBACK)
+  })
+})

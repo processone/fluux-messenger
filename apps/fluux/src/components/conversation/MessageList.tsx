@@ -180,6 +180,7 @@ export function MessageList<T extends BaseMessage>({
 }: MessageListProps<T>) {
   const {
     messages,
+    calibrationKey,
     ingressVersion: messageIngressVersion,
     interiorPlacementVersion = 0,
   } = timeline
@@ -351,9 +352,13 @@ export function MessageList<T extends BaseMessage>({
   // changed tag wipes them with the stale heights, and their settled heights are recorded again.
   // Font scale changes invalidate row-height assumptions.
   const scalePct = useSettingsStore((s) => s.fontSize)
+  const readingWidth = useSettingsStore(s => s.readingWidthEnabled ? s.readingWidth : 0)
+  const calibration = useMemo(() => virtualized && calibrationKey
+    ? { key: calibrationKey, layout: [scalePct, densityMode, readingWidth].join('/') }
+    : undefined, [virtualized, calibrationKey, scalePct, densityMode, readingWidth])
   const metricsCallbacksRef = useRef({ refresh: (_first: boolean) => {}, reassert: () => {} })
-  const { metricsRef: rowMetricsRef, sampledScrollerWidthRef, sample: sampleRowMetrics } = useRowMetrics(scrollContainerRef, first => {
-    metricsCallbacksRef.current.refresh(first)
+  const { metricsRef: rowMetricsRef, sampledScrollerWidthRef, sample: sampleRowMetrics } = useRowMetrics(scrollContainerRef, (first, matchedSeed) => {
+    if (!matchedSeed) metricsCallbacksRef.current.refresh(first)
     if (first) metricsCallbacksRef.current.reassert()
   }, realWidthPx => {
     if (!virtualized) return
@@ -365,7 +370,7 @@ export function MessageList<T extends BaseMessage>({
     for (const [key, height] of collectSettledRowHeights(scroller, items, scale)) {
       recordMeasuredHeight(cid, key, height)
     }
-  })
+  }, calibration)
 
   // --------------------------------------------------------------------------
   // PERSISTENT HEIGHT CACHE (virtualized path only)

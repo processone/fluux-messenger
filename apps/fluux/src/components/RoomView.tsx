@@ -1148,6 +1148,7 @@ const RoomTimeline = memo(function RoomTimeline({
     <MessageList
       conversationId={room.jid}
       timeline={{
+        calibrationKey: identityKey,
         messages,
         ingressVersion: messageIngressVersion,
         interiorPlacementVersion,
