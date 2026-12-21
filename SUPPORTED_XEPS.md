@@ -105,6 +105,7 @@ This document lists the XMPP Extension Protocols (XEPs) and related RFCs support
 | [XEP-0398](https://xmpp.org/extensions/xep-0398.html) | User Avatar to vCard-Based Avatars Conversion | ✅ Implemented | MUC occupant avatars via vCard conversion                                                     |
 | [XEP-0402](https://xmpp.org/extensions/xep-0402.html) | PEP Native Bookmarks        | ✅ Implemented | Room bookmarks with autojoin, custom extension for the room notification level: Mentions only, All messages or Off ([spec](docs/XEP-ROOM_NOTIFICATIONS.md))                               |
 | [XEP-0421](https://xmpp.org/extensions/xep-0421.html) | Anonymous Unique Occupant Identifiers | ✅ Implemented | Stable occupant identifiers for anonymous MUC rooms                                             |
+| [XEP-0486](https://xmpp.org/extensions/xep-0486.html) | MUC Avatars | 🟡 Partial | Discovers and verifies avatars for joined rooms; no room avatar publishing |
 
 ## End-to-End Encryption
 

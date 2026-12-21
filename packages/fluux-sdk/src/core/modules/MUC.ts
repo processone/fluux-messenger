@@ -123,6 +123,7 @@ interface PendingJoin {
   timeoutId: ReturnType<typeof setTimeout>
   retryCount: number
   nickname: string
+  avatarHash?: string
   options?: { maxHistory?: number; password?: string; isQuickChat?: boolean }
 }
 
@@ -263,6 +264,7 @@ export const MUC_CLAIMS: readonly StanzaClaim[] = [
     { kind: 'presence', child: { name: 'x', ns: NS_MUC_USER } },
     { kind: 'presence', type: 'error' },
     { kind: 'message', child: { name: 'x', ns: NS_DATA_FORMS } },
+    { kind: 'message', type: 'groupchat', child: { name: 'x', ns: NS_MUC_USER } },
     { kind: 'message', type: 'error' },
   ]
 
@@ -270,6 +272,7 @@ export class MUC extends BaseModule {
   private readonly voice: MUCVoice
   /** Track pending room joins for timeout handling */
   private pendingJoins = new Map<string, PendingJoin>()
+  private joinedRoomDiscovery = new Map<string, symbol>()
 
   /** Queue claims are separate from joins that have actually started. */
   private queuedJoins = new Map<string, symbol>()
@@ -366,7 +369,15 @@ export class MUC extends BaseModule {
   readonly claims = MUC_CLAIMS
 
   handle(stanza: Element): boolean | void {
-    if (stanza.is('message')) return this.voice.handle(stanza)
+    if (stanza.is('message')) {
+      const from = stanza.attrs.from
+      if (stanza.attrs.type === 'groupchat' && from && !getResource(from) &&
+          this.deps.stores?.room.getRoom(from)?.joined &&
+          stanza.getChild('x', NS_MUC_USER)?.getChildren('status').some(status => status.attrs.code === '104')) {
+        void this.queryRoomFeatures(from)
+      }
+      return this.voice.handle(stanza)
+    }
     if (stanza.is('presence')) {
       const mucUser = stanza.getChild('x', NS_MUC_USER)
       if (mucUser) {
@@ -559,7 +570,8 @@ export class MUC extends BaseModule {
       // The password this join actually got in with — read before clearPendingJoin
       // drops the pending entry. Only recorded on success, so a wrong password is
       // never persisted (and never re-sent on the next join).
-      const acceptedPassword = this.pendingJoins.get(roomJid)?.options?.password
+      const pendingJoin = this.pendingJoins.get(roomJid)
+      const acceptedPassword = pendingJoin?.options?.password
 
       // Clear the join timeout - we successfully joined
       this.clearPendingJoin(roomJid)
@@ -578,7 +590,8 @@ export class MUC extends BaseModule {
 
       logInfo(`Room joined: ${roomJid} (${affiliation}/${role}, ${pendingCount + 1} occupants)`)
 
-      this.deps.emit('mucJoined', roomJid, nick)
+      if (pendingJoin?.avatarHash) this.deps.emit('mucJoined', roomJid, nick, pendingJoin.avatarHash)
+      else this.deps.emit('mucJoined', roomJid, nick)
 
       // Remember a working room password (skip quick chats - they're transient) so
       // later sessions can rejoin unattended: keep it in the store for this session
@@ -836,6 +849,7 @@ export class MUC extends BaseModule {
       clearTimeout(pending.timeoutId)
     }
     this.pendingJoins.clear()
+    this.joinedRoomDiscovery.clear()
     for (const roomJid of this.queuedJoins.keys()) {
       this.deps.emitSDK('room:updated', { roomJid, updates: { isJoining: false } })
     }
@@ -915,7 +929,7 @@ export class MUC extends BaseModule {
    * Start a join timeout for a room.
    * If no self-presence is received within the timeout, will retry or give up.
    */
-  private startJoinTimeout(roomJid: string, nickname: string, options?: { maxHistory?: number; password?: string; isQuickChat?: boolean }): void {
+  private startJoinTimeout(roomJid: string, nickname: string, options?: PendingJoin['options'], avatarHash?: string): void {
     // Get current retry count BEFORE clearing (to preserve count across retries)
     const existingPending = this.pendingJoins.get(roomJid)
     const retryCount = existingPending ? existingPending.retryCount + 1 : 0
@@ -932,6 +946,7 @@ export class MUC extends BaseModule {
       retryCount,
       nickname,
       options,
+      avatarHash,
     })
   }
 
@@ -991,6 +1006,7 @@ export class MUC extends BaseModule {
       return
     }
 
+    this.joinedRoomDiscovery.delete(roomJid)
     // Starting the actual join transfers ownership out of any scheduling queue.
     this.queuedJoins.delete(roomJid)
     // Register (or reuse, on retry) the awaitable outcome for joinResult().
@@ -1109,7 +1125,7 @@ export class MUC extends BaseModule {
     // Start timeout - if no self-presence received within timeout, will retry or give up.
     // Remember the RESOLVED password so a retry re-sends it and the success path
     // knows which password actually got us in.
-    this.startJoinTimeout(roomJid, nickname, { ...options, password })
+    this.startJoinTimeout(roomJid, nickname, { ...options, password }, roomFeatures?.avatarHash)
   }
 
   /**
@@ -1132,6 +1148,7 @@ export class MUC extends BaseModule {
     const room = this.deps.stores?.room.getRoom(roomJid)
     if (!room) return
 
+    this.joinedRoomDiscovery.delete(roomJid)
     // Clear any pending queue claim or join timeout.
     this.queuedJoins.delete(roomJid)
     this.clearPendingJoin(roomJid)
@@ -1463,6 +1480,7 @@ export class MUC extends BaseModule {
    * Query room features via disco#info (XEP-0030).
    *
    * Discovers capabilities of a MUC room, including MAM support.
+   * An advertised avatar is applied only once the room is joined.
    * When MAM is supported, the room archives messages which can be
    * retrieved via XEP-0313 queries.
    *
@@ -1484,6 +1502,9 @@ export class MUC extends BaseModule {
    * - Has a 10-second timeout to prevent hanging if remote server doesn't respond
    */
   async queryRoomFeatures(roomJid: string): Promise<RoomFeatures | null> {
+    const room = this.deps.stores?.room.getRoom(roomJid)
+    const discovery = room?.joined && !room.isJoining ? Symbol() : undefined
+    if (discovery) this.joinedRoomDiscovery.set(roomJid, discovery)
     try {
       const iq = xml(
         'iq',
@@ -1528,7 +1549,17 @@ export class MUC extends BaseModule {
 
       logInfo(`Room features: ${roomJid} MAM=${supportsMAM} reactions=${supportsReactions} hats=${supportsHats} nonAnon=${isNonAnonymous} private=${isPrivate} moderation=${supportsModeration} irc=${isIrcGateway}`)
 
-      return { supportsMAM, supportsReactions, supportsHats, isNonAnonymous, isPrivate, isIrcGateway, supportsModeration, name }
+      const roomInfo = query.getChildren('x', NS_DATA_FORMS).find(form =>
+        form.attrs.type === 'result' && form.getChildren('field').some(field =>
+          field.attrs.var === 'FORM_TYPE' && field.getChildText('value') === 'http://jabber.org/protocol/muc#roominfo'))
+      const avatarHash = roomInfo?.getChildren('field').find(field => field.attrs.var === 'muc#roominfo_avatarhash')
+        ?.getChildren('value').map(value => value.getText().trim().toLowerCase()).find(hash => /^[0-9a-f]{40}$/.test(hash))
+      if (avatarHash && discovery && this.joinedRoomDiscovery.get(roomJid) === discovery) {
+        const current = this.deps.stores?.room.getRoom(roomJid)
+        if (current?.joined && !current.isJoining) this.deps.emit('roomAvatarDiscovered', roomJid, avatarHash)
+      }
+
+      return { supportsMAM, supportsReactions, supportsHats, isNonAnonymous, isPrivate, isIrcGateway, supportsModeration, name, ...(avatarHash && { avatarHash }) }
     } catch (err) {
       // Room disco#info not available - that's fine, room may not exist yet
       // or may not support disco queries, or the query timed out
@@ -1540,6 +1571,8 @@ export class MUC extends BaseModule {
       // 2. Some rooms may explicitly have MAM disabled even if the service supports it
       // 3. Wrongly assuming MAM support causes UI issues (load more button when there's no MAM)
       return null
+    } finally {
+      if (discovery && this.joinedRoomDiscovery.get(roomJid) === discovery) this.joinedRoomDiscovery.delete(roomJid)
     }
   }
 

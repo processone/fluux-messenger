@@ -930,9 +930,11 @@ export class XMPPClient {
     // Only set up event listeners once
     if (!this.modulesInitialized) {
       // Listen for MUC join events to fetch room avatars and preview
-      this.onInternal('mucJoined', (roomJid) => {
+      this.onInternal('mucJoined', (roomJid, _nick, avatarHash) => {
         const room = this.stores?.room.getRoom(roomJid)
-        if (room && !room.avatar && !room.avatarFromPresence) {
+        if (avatarHash) {
+          this.profile.fetchDiscoveredRoomAvatar(roomJid, avatarHash).catch(() => {})
+        } else if (room && !room.avatar && !room.avatarFromPresence) {
           // A restored 40-hex content hash lets the fetch save the picture under
           // that hash; otherwise the hashless path keys it by a generated ID.
           const restoredHash = room.avatarHash && /^[0-9a-f]{40}$/i.test(room.avatarHash) ? room.avatarHash : undefined
@@ -950,6 +952,10 @@ export class XMPPClient {
         if (room?.supportsMAM && !room.isQuickChat && !this.sessionLifecycle.isSmResumed()) {
           this.#internal.mam.fetchPreviewForRoom(roomJid).catch(() => {})
         }
+      })
+
+      this.onInternal('roomAvatarDiscovered', (roomJid, hash) => {
+        this.profile.fetchDiscoveredRoomAvatar(roomJid, hash).catch(() => {})
       })
 
       // Listen for room avatar updates from presence

@@ -400,7 +400,7 @@ export interface Room extends RoomEntity, RoomMetadata, RoomRuntime {}
 /**
  * Room capabilities discovered via disco#info (XEP-0030/XEP-0045 §6.4).
  *
- * Returned by a pre-join room inspection (no side effects) and reused when
+ * Returned by a pre-join room inspection and reused when
  * joining to avoid a second disco query.
  *
  * @category MUC
@@ -422,6 +422,8 @@ export interface RoomFeatures {
   /** Room supports XEP-0425 moderated message retraction, advertised as
    *  `urn:xmpp:message-moderate:1` on the room's own disco#info. */
   supportsModeration: boolean
+  /** Preferred image hash advertised in the XEP-0486 room information form. */
+  avatarHash?: string
   /** Display name from the conference identity, if advertised */
   name?: string
 }

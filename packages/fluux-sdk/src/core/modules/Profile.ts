@@ -217,6 +217,7 @@ export class Profile extends BaseModule {
   private readonly avatarDataNode: PepNode<string>
   private readonly avatarMetadataNode: PepNode<AvatarMetadata | null>
   private readonly profileDetailsCache = new Map<string, CachedProfileDetails>()
+  private readonly discoveredRoomAvatars = new Map<string, { version: AvatarVersion; pending: Promise<void> }>()
   private profileCacheAccount: string | null = null
 
   constructor(deps: ModuleDependencies) {
@@ -288,6 +289,7 @@ export class Profile extends BaseModule {
     hash: string,
     kind: AvatarEntityType,
     version: AvatarVersion,
+    verifyPhoto = false,
   ): Promise<string | null> {
     const lookup = await beginUnansweredLookup(version.jid, hash, version)
     if (!version.current() || !lookup.allowed()) return null
@@ -309,14 +311,20 @@ export class Profile extends BaseModule {
       const vcard = (await lookup.read(() => this.deps.sendIQ(iq, AVATAR_LOOKUP_TIMEOUT_MS), iq.attrs.to)).getChild('vCard', NS_VCARD_TEMP)
       await lookup.answered()
       if (!version.current()) return null
-      const photo = vcard?.getChild('PHOTO')
-      const binval = photo?.getChildText('BINVAL')
-      if (binval) {
-        const avatar = await cacheAvatar(hash, binval.replace(/\s/g, ''), photo?.getChildText('TYPE') || 'image/png')
+      const photos = vcard?.getChildren('PHOTO') ?? []
+      for (const photo of verifyPhoto ? photos : photos.slice(0, 1)) {
+        const binval = photo.getChildText('BINVAL')?.replace(/\s/g, '')
+        if (!binval) continue
+        if (verifyPhoto) {
+          // Legacy cache writes can display unverified bytes via a data URL.
+          const bytes = decodeBase64(binval)
+          if (!bytes || bytesToHex(sha1(bytes)) !== hash) continue
+        }
+        const avatar = await cacheAvatar(hash, binval, photo.getChildText('TYPE') || 'image/png')
         if (!version.positive()) return null
         return version.current() ? avatar : null
       }
-      await markNoAvatar(version.jid, kind, 'definitive', version, hash)
+      await markNoAvatar(version.jid, kind, verifyPhoto ? 'transient' : 'definitive', version, hash)
       if (vcard && kind === 'contact' && version.jid === jid && version.current()) {
         await this.updateAvatar(jid, null, null, version.absence())
       }
@@ -683,21 +691,44 @@ export class Profile extends BaseModule {
    * @param knownHash - Optional hash from XEP-0153 presence (used for cache key)
    */
   async fetchRoomAvatar(roomJid: string, knownHash?: string): Promise<void> {
+    const version = this.avatarState.capture(getBareJid(roomJid), knownHash)
+    return this.fetchRoomAvatarVersion(version, knownHash, false)
+  }
+
+  /** @internal Fetch only an image whose bytes match the advertised XEP-0486 hash. */
+  async fetchDiscoveredRoomAvatar(roomJid: string, hash: string): Promise<void> {
     const bareJid = getBareJid(roomJid)
-    const version = this.avatarState.capture(bareJid, knownHash)
+    const version = this.avatarState.capture(bareJid, hash)
+    const existing = this.discoveredRoomAvatars.get(bareJid)
+    if (existing?.version.current() && existing.version.hash === hash) return existing.pending
+
+    const pending = this.fetchRoomAvatarVersion(version, hash, true)
+    this.discoveredRoomAvatars.set(bareJid, { version, pending })
+    try {
+      await pending
+    } finally {
+      if (this.discoveredRoomAvatars.get(bareJid)?.pending === pending) this.discoveredRoomAvatars.delete(bareJid)
+    }
+  }
+
+  private async fetchRoomAvatarVersion(version: AvatarVersion, knownHash: string | undefined, verifyPhoto: boolean): Promise<void> {
+    const bareJid = version.jid
     if (knownHash) {
       await this.clearVCardNegativeCache(bareJid, undefined, knownHash)
       if (!version.current()) return
       const cachedUrl = await getCachedAvatar(knownHash)
       if (!version.current()) return
       if (cachedUrl) {
+        const room = this.deps.stores?.room.getRoom(bareJid)
+        if (verifyPhoto && room?.avatar === cachedUrl && room.avatarHash === knownHash) return
         if (!version.positive()) return
+        if (verifyPhoto) await saveAvatarHash(bareJid, knownHash, 'room', version)
         version.apply(() => this.deps.emitSDK('room:updated', {
           roomJid: bareJid, updates: { avatar: cachedUrl, avatarHash: knownHash },
         }))
         return
       }
-      const blobUrl = await this.lookUpAnnouncedAvatar(bareJid, knownHash, 'room', version)
+      const blobUrl = await this.lookUpAnnouncedAvatar(bareJid, knownHash, 'room', version, verifyPhoto)
       if (!blobUrl || !version.positive()) return
       await saveAvatarHash(bareJid, knownHash, 'room', version)
       version.apply(() => this.deps.emitSDK('room:updated', {
