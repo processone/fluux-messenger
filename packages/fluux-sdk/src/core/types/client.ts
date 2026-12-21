@@ -102,8 +102,8 @@ export interface InternalClientEvents {
   /** Successfully joined a MUC room */
   mucJoined: (roomJid: string, nickname: string, avatarHashes?: readonly string[]) => void
   roomAvatarDiscovered: (roomJid: string, avatarHashes: readonly string[]) => void
-  /** Room avatar updated */
-  roomAvatarUpdate: (roomJid: string, photoHash: string) => void
+  roomAvatarJoining: (roomJid: string) => void
+  roomAvatarUpdate: (roomJid: string, photoHash: string | null) => void
   /** MUC occupant avatar hash received (XEP-0398) */
   occupantAvatarUpdate: (roomJid: string, nick: string, hash: string, realJid?: string, occupantId?: string, invalidationJid?: string) => void
   /** Roster (contact list) fully loaded from server */

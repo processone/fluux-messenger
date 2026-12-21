@@ -686,8 +686,9 @@ export class Profile extends BaseModule {
    */
   async fetchRoomAvatar(roomJid: string, knownHash?: string): Promise<void> {
     const bareJid = getBareJid(roomJid)
-    const hashes = this.deps.stores?.room.getRoom(bareJid)?.avatarDiscoveryHashes
-    if (hashes !== undefined) {
+    const discovery = this.deps.stores?.room.getRoom(bareJid)?.avatarDiscovery
+    const hashes = discovery?.hashes ?? (discovery?.verifiedHash ? [discovery.verifiedHash] : undefined)
+    if (hashes) {
       if (hashes.length) await this.fetchDiscoveredRoomAvatar(bareJid, hashes)
       return
     }
@@ -742,30 +743,74 @@ export class Profile extends BaseModule {
     }
   }
 
+  /** @internal Resolve the room avatar on join, with a legacy vCard fallback. */
+  async loadJoinedRoomAvatar(roomJid: string, advertised?: readonly string[]): Promise<void> {
+    if (advertised) await this.applyRoomAvatarDiscovery(roomJid, advertised)
+    const room = this.deps.stores?.room.getRoom(roomJid)
+    if (!room?.joined || room.avatarDiscovery?.hashes || room.avatar || room.avatarFromPresence) return
+    const hash = room.avatarHash && /^[0-9a-f]{40}$/i.test(room.avatarHash) ? room.avatarHash : undefined
+    if (hash) await this.fetchRoomAvatar(roomJid, hash)
+    else await this.fetchRoomAvatar(roomJid)
+  }
+
+  /** @internal A fresh join resets authority, not the source of the retained image. */
+  resetRoomAvatarMembership(roomJid: string): void {
+    const room = this.deps.stores?.room.getRoom(roomJid)
+    if (!room || room.avatarDiscovery?.hashes === undefined) return
+    this.resetRoomAvatarLookup(room)
+    const verifiedHash = room.avatarDiscovery.verifiedHash
+    this.deps.emitSDK('room:updated', { roomJid, updates: {
+      avatarDiscovery: verifiedHash ? { verifiedHash } : undefined,
+      avatarFromPresence: undefined,
+    } })
+  }
+
+  private resetRoomAvatarLookup(room: Room): void {
+    this.avatarState.invalidate(room.jid)
+    void clearNoAvatar(room.jid, this.avatarState.capture(room.jid, room.avatarHash ?? null))
+  }
+
+  /** @internal Apply the legacy signal unless discovery owns this membership. */
+  async applyRoomAvatarPresence(roomJid: string, hash: string | null): Promise<void> {
+    const room = this.deps.stores?.room.getRoom(roomJid)
+    if (!room || room.avatarDiscovery?.hashes !== undefined) return
+    const version = this.avatarState.capture(roomJid, hash)
+    const alreadyDisplayed = hash !== null && room.avatarHash === hash && !!room.avatar
+    if (!alreadyDisplayed || room.avatarDiscovery) {
+      version.apply(() => this.deps.emitSDK('room:updated', { roomJid, updates: {
+        avatarFromPresence: true, avatarHash: hash ?? undefined, avatarDiscovery: undefined,
+        ...(hash === null && { avatar: undefined }),
+      } }))
+    }
+    if (hash === null) await deleteAvatarHash(roomJid, version)
+    else if (!alreadyDisplayed) await this.fetchRoomAvatar(roomJid, hash)
+  }
+
   /** @internal Apply usable discovery metadata only after a room join or refresh. */
   async applyRoomAvatarDiscovery(roomJid: string, advertised: readonly string[]): Promise<void> {
     const room = this.deps.stores?.room.getRoom(roomJid)
     if (!room?.joined) return
-    const previous = room.avatarDiscoveryHashes
+    const discovery = room.avatarDiscovery
     if (!advertised.length) {
-      const retainedDiscoveryAvatar = room.retainedDiscoveryAvatarHash !== undefined &&
-        room.retainedDiscoveryAvatarHash === room.avatarHash
-      if (!previous?.length && !retainedDiscoveryAvatar) return
-      const version = this.avatarState.capture(roomJid, null)
-      version.apply(() => this.deps.emitSDK('room:updated', {
-        roomJid, updates: { avatarDiscoveryHashes: [], retainedDiscoveryAvatarHash: undefined, avatar: undefined, avatarHash: undefined },
-      }))
-      await deleteAvatarHash(roomJid, version)
+      if (discovery?.verifiedHash && discovery.verifiedHash === room.avatarHash) {
+        const version = this.avatarState.capture(roomJid, null)
+        version.apply(() => this.deps.emitSDK('room:updated', { roomJid, updates: {
+          avatarDiscovery: { hashes: [] }, avatar: undefined, avatarHash: undefined,
+        } }))
+        await deleteAvatarHash(roomJid, version)
+      } else if (discovery?.hashes?.length) {
+        this.resetRoomAvatarLookup(room)
+        this.deps.emitSDK('room:updated', { roomJid, updates: { avatarDiscovery: undefined } })
+      }
       return
     }
     const hashes = [...advertised].sort()
     // Only the legacy mismatch path displays a data URL under the announced hash.
-    const discardLegacyMismatch = previous === undefined && room.avatar?.startsWith('data:') === true &&
+    const discardLegacyMismatch = discovery?.hashes === undefined && room.avatar?.startsWith('data:') === true &&
       room.avatarHash !== undefined && hashes.includes(room.avatarHash) && this.avatarState.capture(roomJid).hash === room.avatarHash
-    if (previous?.join(',') !== hashes.join(',')) {
+    if (discovery?.hashes?.join(',') !== hashes.join(',')) {
       this.deps.emitSDK('room:updated', { roomJid, updates: {
-        avatarDiscoveryHashes: hashes,
-        retainedDiscoveryAvatarHash: undefined,
+        avatarDiscovery: { ...discovery, hashes },
         ...(discardLegacyMismatch && { avatar: undefined, avatarHash: undefined }),
       } })
     }
@@ -794,10 +839,12 @@ export class Profile extends BaseModule {
     const publish = async ({ hash, url }: { hash: string; url: string }) => {
       const room = this.deps.stores?.room.getRoom(jid)
       const alreadyDisplayed = room?.avatarHash === hash && room.avatar === url
-      if (alreadyDisplayed && await getAvatarHash(jid) === hash) return
+      if (alreadyDisplayed && room.avatarDiscovery?.verifiedHash === hash && await getAvatarHash(jid) === hash) return
       if (!version.positive()) return
       await saveAvatarHash(jid, hash, 'room', version)
-      if (!alreadyDisplayed) version.apply(() => this.deps.emitSDK('room:updated', { roomJid: jid, updates: { avatar: url, avatarHash: hash } }))
+      version.apply(() => this.deps.emitSDK('room:updated', { roomJid: jid, updates: {
+        avatar: url, avatarHash: hash, avatarDiscovery: { ...room?.avatarDiscovery, verifiedHash: hash },
+      } }))
     }
     const displayed = this.deps.stores?.room.getRoom(jid)?.avatarHash
     const candidates = displayed && hashes.includes(displayed) ? [displayed, ...hashes.filter(hash => hash !== displayed)] : hashes
@@ -829,8 +876,10 @@ export class Profile extends BaseModule {
   private roomAvatarRestoreVersion(
     snapshot: ReturnType<AvatarStateOwner['snapshot']>, jid: string, hash: string, room: Room | undefined,
   ): AvatarVersion | undefined {
-    const hashes = room?.avatarDiscoveryHashes
-    return hashes === undefined ? snapshot(jid, hash) : hashes.includes(hash) ? snapshot(jid) : undefined
+    const discovery = room?.avatarDiscovery
+    if (discovery?.verifiedHash === hash) return snapshot(jid)
+    if (discovery?.hashes === undefined) return snapshot(jid, hash)
+    if (discovery.hashes.includes(hash) || room?.avatarHash === hash) return snapshot(jid)
   }
 
   getContactAvatarRemovalVersion(jid: string): number {
@@ -1387,7 +1436,8 @@ export class Profile extends BaseModule {
       const fresh = room.avatarHash ? freshUrls.get(room.avatarHash) : undefined
       // Snapshot guards: a refresh that began before a newer session or
       // announcement must not overwrite what that one put in the store.
-      const version = snapshot(jid, room.avatarDiscoveryHashes === undefined ? room.avatarHash : undefined)
+      const version = room.avatarHash ? this.roomAvatarRestoreVersion(snapshot, jid, room.avatarHash, room) : snapshot(jid)
+      if (!version) continue
       if (fresh) {
         if (!version.positive()) continue
         version.apply(() => this.deps.emitSDK('room:updated', { roomJid: jid, updates: { avatar: fresh, avatarHash: room.avatarHash } }))

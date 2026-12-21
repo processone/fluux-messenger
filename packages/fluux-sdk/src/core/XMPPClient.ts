@@ -931,18 +931,7 @@ export class XMPPClient {
     if (!this.modulesInitialized) {
       // Listen for MUC join events to fetch room avatars and preview
       this.onInternal('mucJoined', (roomJid, _nick, avatarHashes) => {
-        if (avatarHashes) this.profile.applyRoomAvatarDiscovery(roomJid, avatarHashes).catch(() => {})
-        const room = this.stores?.room.getRoom(roomJid)
-        if (room && room.avatarDiscoveryHashes === undefined && !room.avatar && !room.avatarFromPresence) {
-          // A restored 40-hex content hash lets the fetch save the picture under
-          // that hash; otherwise the hashless path keys it by a generated ID.
-          const restoredHash = room.avatarHash && /^[0-9a-f]{40}$/i.test(room.avatarHash) ? room.avatarHash : undefined
-          if (restoredHash) {
-            this.profile.fetchRoomAvatar(roomJid, restoredHash).catch(() => {})
-          } else {
-            this.profile.fetchRoomAvatar(roomJid).catch(() => {})
-          }
-        }
+        this.profile.loadJoinedRoomAvatar(roomJid, avatarHashes).catch(() => {})
         // Restore cached avatars for occupants whose presence lacked vcard-temp:x:update
         this.profile.restoreOccupantAvatarsFromCache(roomJid).catch(() => {})
         // Fetch sidebar preview immediately for MAM-enabled rooms
@@ -957,9 +946,9 @@ export class XMPPClient {
         this.profile.applyRoomAvatarDiscovery(roomJid, hashes).catch(() => {})
       })
 
-      // Listen for room avatar updates from presence
+      this.onInternal('roomAvatarJoining', roomJid => this.profile.resetRoomAvatarMembership(roomJid))
       this.onInternal('roomAvatarUpdate', (roomJid, photoHash) => {
-        this.profile.fetchRoomAvatar(roomJid, photoHash).catch(() => {})
+        this.profile.applyRoomAvatarPresence(roomJid, photoHash).catch(() => {})
       })
 
       // Listen for MUC occupant avatar updates (XEP-0398)

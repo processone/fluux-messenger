@@ -1,4 +1,3 @@
-import { deleteAvatarHash } from '../../utils/avatarCache'
 import { xml, Element } from '@xmpp/client'
 import { BaseModule, type ModuleDependencies } from './BaseModule'
 import { getBareJid, getLocalPart, getResource } from '../jid'
@@ -256,54 +255,15 @@ export class Roster extends BaseModule {
     const ownResource = ownJid ? getResource(ownJid) : null
     const isSelfPresence = ownBareJid && bareFrom === ownBareJid && resource && resource !== ownResource
 
-    // Check if this is a room bare JID presence (room avatar update)
-    // Room presence comes from bare JID without resource and is a known room
-    const roomPresence = !resource ? this.deps.stores?.room.getRoom(bareFrom) : undefined
-    if (roomPresence?.avatarDiscoveryHashes !== undefined) return
-    const isRoomPresence = roomPresence !== undefined
-
-    // XEP-0153: VCard-based Avatars (Legacy)
     const xUpdate = stanza.getChild('x', NS_VCARD_UPDATE)
     const photo = xUpdate?.getChildText('photo')
-
-    const roomAvatarVersion = isRoomPresence ? this.avatarState.capture(bareFrom, photo || null) : undefined
-    if (xUpdate) {
-      if (isRoomPresence) {
-        // Room avatar update from room bare JID
-        if (photo) {
-          const alreadyDisplayed = roomPresence.avatarHash === photo && roomPresence.avatar
-          if (!alreadyDisplayed || roomPresence.retainedDiscoveryAvatarHash !== undefined) {
-            roomAvatarVersion!.apply(() => this.deps.emitSDK('room:updated', {
-              roomJid: bareFrom,
-              updates: { avatarFromPresence: true, avatarHash: photo, retainedDiscoveryAvatarHash: undefined },
-            }))
-          }
-          if (!alreadyDisplayed) this.deps.emit('roomAvatarUpdate', bareFrom, photo)
-        } else {
-          void deleteAvatarHash(bareFrom, roomAvatarVersion!)
-          // Empty photo - avatar was removed
-          roomAvatarVersion!.apply(() => this.deps.emitSDK('room:updated', {
-            roomJid: bareFrom,
-            updates: { avatarFromPresence: true, avatar: undefined, avatarHash: undefined, retainedDiscoveryAvatarHash: undefined },
-          }))
-        }
-      } else if (photo) {
+    if (!resource && this.deps.stores?.room.getRoom(bareFrom)) {
+      this.deps.emit('roomAvatarUpdate', bareFrom, photo || null)
+    } else if (xUpdate) {
+      if (photo) {
         if (isSelfPresence) this.deps.emit('avatarMetadataUpdate', bareFrom, photo, true)
         else this.deps.emit('avatarMetadataUpdate', bareFrom, photo)
-      } else if (!isSelfPresence) {
-        // Contact has empty <photo/> in XEP-0153 - they may use XEP-0084 instead
-        // Clients like Conversations publish avatars via XEP-0084 (PEP) only.
-        // Emit event to trigger XEP-0084 metadata fetch as fallback.
-        this.deps.emit('contactMissingXep0153Avatar', bareFrom)
-      }
-    } else if (isRoomPresence) {
-      void deleteAvatarHash(bareFrom, roomAvatarVersion!)
-      // Room presence WITHOUT vcard-temp:x:update means room doesn't advertise avatar
-      // Clear any cached avatar to avoid stale/corrupted cache entries
-      roomAvatarVersion!.apply(() => this.deps.emitSDK('room:updated', {
-        roomJid: bareFrom,
-        updates: { avatarFromPresence: true, avatar: undefined, avatarHash: undefined, retainedDiscoveryAvatarHash: undefined },
-      }))
+      } else if (!isSelfPresence) this.deps.emit('contactMissingXep0153Avatar', bareFrom)
     }
 
     // XEP-0319: Last Interaction Time

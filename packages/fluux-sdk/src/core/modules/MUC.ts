@@ -1,6 +1,5 @@
 import { attachmentElements } from './attachmentElements'
 import { captureOccupantAvatar } from '../../utils/avatarState'
-import { clearNoAvatar } from '../../utils/avatarCache'
 import { xml, Element, type Client } from '@xmpp/client'
 import { BaseModule, type ModuleDependencies } from './BaseModule'
 import { MUCVoice } from './MUCVoice'
@@ -1090,15 +1089,7 @@ export class MUC extends BaseModule {
     if (!existingRoom || (roomFeatures?.name && existingRoom.name === getLocalPart(roomJid))) {
       updates.name = roomName
     }
-    const previousDiscovery = existingRoom?.avatarDiscoveryHashes
-    if (previousDiscovery !== undefined) {
-      const retainedHash = existingRoom?.avatarHash
-      this.avatarState.invalidate(roomJid)
-      void clearNoAvatar(roomJid, this.avatarState.capture(roomJid, retainedHash ?? null))
-      updates.avatarDiscoveryHashes = undefined
-      updates.avatarFromPresence = undefined
-      updates.retainedDiscoveryAvatarHash = previousDiscovery.length ? retainedHash : undefined
-    }
+    this.deps.emit('roomAvatarJoining', roomJid)
     this.deps.emitSDK('room:updated', { roomJid, updates })
 
     const xChildren: (Element | undefined)[] = []

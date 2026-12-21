@@ -1992,14 +1992,15 @@ describe('XMPPClient', () => {
       expect(fetchRoomAvatarSpy).toHaveBeenCalledWith('room@conference.example.com', restored)
     })
 
-    it('should wire roomAvatarUpdate to profile.fetchRoomAvatar with hash', async () => {
-      const fetchRoomAvatarSpy = vi.spyOn(xmppClient.profile, 'fetchRoomAvatar').mockResolvedValue()
+    it('forwards a known room’s legacy presence hash to the room avatar lookup', () => {
+      const room = createMockRoom('room@conference.example.com', { joined: true })
+      const hash = '480453212d5e1637a89bf7a40a419e0d16c23972'
+      mockStores.room.getRoom.mockReturnValue(room)
+      const fetchRoomAvatar = vi.spyOn(xmppClient.profile, 'fetchRoomAvatar').mockResolvedValue()
 
-      // Emit roomAvatarUpdate
-      ;(xmppClient as any).emit('roomAvatarUpdate', 'room@conference.example.com', 'newhash123')
+      ;(xmppClient as any).emit('roomAvatarUpdate', room.jid, hash)
 
-      // Should pass the hash to fetchRoomAvatar for cache lookup
-      expect(fetchRoomAvatarSpy).toHaveBeenCalledWith('room@conference.example.com', 'newhash123')
+      expect(fetchRoomAvatar).toHaveBeenCalledWith(room.jid, hash)
     })
 
     it('should NOT call fetchRoomAvatar on mucJoined if room already has avatar from presence', async () => {

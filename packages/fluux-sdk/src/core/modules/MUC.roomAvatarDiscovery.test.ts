@@ -300,6 +300,30 @@ describe('XEP-0486 room avatar discovery', () => {
     expect(vCardTargets).toEqual([ROOM, ROOM])
   })
 
+  it.each([false, true])('preserves a legacy image when discovery never adopts a replacement (rejoin: %s)', async (rejoin) => {
+    roomStore.getState().setRoomJoined(ROOM, true)
+    const legacy = vi.spyOn(client.profile, 'fetchRoomAvatar')
+    client.contacts.handle(legacyPresence(initial.hash))
+    await legacy.mock.results[0]?.value
+    await displayedImage(initial)
+
+    const rediscover = prepareRefresh()
+    advertised = [replacement.hash]
+    photos = [photo(initial)]
+    await rediscover()
+    await displayedImage(initial)
+    advertised = []
+    if (rejoin) {
+      await client.rooms.leaveRoom(ROOM)
+      await client.rooms.joinRoom(ROOM, 'Alex')
+      const apply = vi.mocked(client.profile.applyRoomAvatarDiscovery)
+      client.rooms.handle(ownPresence())
+      await apply.mock.results[1]?.value
+    } else await rediscover()
+    await displayedImage(initial)
+    expect(vCardTargets).toEqual([ROOM, ROOM])
+  })
+
   it('saves the mapping when discovery adopts an already displayed shared cache image', async () => {
     roomStore.getState().setRoomJoined(ROOM, true)
     await cacheAvatar(initial.hash, initial.bytes.toString('base64'), 'image/png')

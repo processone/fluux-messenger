@@ -70,8 +70,7 @@ interface SerializedRoom {
   joined: boolean
   subject?: string
   avatarHash?: string
-  avatarDiscoveryHashes?: readonly string[]
-  retainedDiscoveryAvatarHash?: string
+  avatarDiscovery?: Room['avatarDiscovery']
   occupants: [string, RoomOccupant][]
   selfOccupant?: RoomOccupant
   unreadCount: number
@@ -215,8 +214,8 @@ function serializeRoom(r: Room, window: RoomMessage[]): SerializedRoom {
     joined: r.joined,
     subject: r.subject,
     avatarHash: r.avatarHash,
-    avatarDiscoveryHashes: r.joined ? r.avatarDiscoveryHashes : undefined,
-    retainedDiscoveryAvatarHash: r.retainedDiscoveryAvatarHash,
+    avatarDiscovery: r.joined ? r.avatarDiscovery : r.avatarDiscovery?.verifiedHash
+      ? { verifiedHash: r.avatarDiscovery.verifiedHash } : undefined,
     occupants: Array.from(r.occupants.entries()),
     selfOccupant: r.selfOccupant,
     unreadCount: r.unreadCount,
@@ -242,14 +241,14 @@ function serializeRoom(r: Room, window: RoomMessage[]): SerializedRoom {
 }
 
 function deserializeRoom(r: SerializedRoom): Room {
-  const hashes = r.avatarDiscoveryHashes
+  const hashes = r.avatarDiscovery?.hashes
+  const verified = r.avatarDiscovery?.verifiedHash
+  const isHash = (hash: unknown): hash is string => typeof hash === 'string' && /^[0-9a-f]{40}$/.test(hash)
+  const advertised = r.joined && Array.isArray(hashes) && hashes.every(isHash) ? hashes : undefined
+  const verifiedHash = isHash(verified) && verified === r.avatarHash ? verified : undefined
   return {
     ...r,
-    avatarDiscoveryHashes: r.joined && Array.isArray(hashes) && hashes.every(hash =>
-      typeof hash === 'string' && /^[0-9a-f]{40}$/.test(hash)) ? hashes : undefined,
-    retainedDiscoveryAvatarHash: typeof r.retainedDiscoveryAvatarHash === 'string' &&
-      /^[0-9a-f]{40}$/.test(r.retainedDiscoveryAvatarHash) && r.retainedDiscoveryAvatarHash === r.avatarHash
-      ? r.retainedDiscoveryAvatarHash : undefined,
+    avatarDiscovery: advertised || verifiedHash ? { hashes: advertised, verifiedHash } : undefined,
     occupants: new Map(r.occupants),
     typingUsers: new Set<string>(),
     messages: (r.messages || []).map(deserializeRoomMessage),
