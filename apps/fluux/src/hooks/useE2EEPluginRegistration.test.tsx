@@ -8,19 +8,22 @@ import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { useE2EEPluginRegistration } from './useE2EEPluginRegistration'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
-vi.mock('@fluux/openpgp-plugin', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@fluux/openpgp-plugin')>()),
-  SequoiaPgpPlugin: class {},
-}))
+vi.mock('@fluux/openpgp-plugin', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@fluux/openpgp-plugin')>()
+  return {
+    ...original,
+    SequoiaPgpPlugin: class { readonly descriptor = original.OPENPGP_DESCRIPTOR },
+  }
+})
 
 function makeManager() {
-  let plugin: unknown = null
+  const plugins = new Map<string, unknown>()
   const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }
   return {
     getAccountJid: () => 'me@example.com',
-    getPlugin: () => plugin,
+    getPlugin: (id: string) => plugins.get(id) ?? null,
     getDiagnosticLogger: () => logger,
-    register: vi.fn(async (value: unknown) => { plugin = value }),
+    register: vi.fn(async (value: { descriptor: { id: string } }) => { plugins.set(value.descriptor.id, value) }),
     setForcedPlaintext: vi.fn(),
   } as unknown as E2EEManager
 }
