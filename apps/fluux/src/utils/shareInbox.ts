@@ -64,13 +64,15 @@ interface ShareDelivery {
 }
 
 /** Import and preview never call this: delivery requires an explicit Send. */
-export async function deliverShare(text: string, file: File | undefined, delivery: ShareDelivery): Promise<void> {
+export async function deliverShare(text: string, file: File | undefined, delivery: ShareDelivery): Promise<boolean> {
   delivery.check()
   const attachment = file ? await delivery.upload(file) : undefined
-  if (file && !attachment) throw new Error('Upload failed')
+  // The uploader owns feedback on failure and cancellation. Do not mask it with a send error.
+  if (file && !attachment) return false
   delivery.check()
   await delivery.send(text.trim() || attachment?.url || '', attachment ?? undefined)
   // A cleanup failure must not re-enable Send and duplicate an accepted message.
   delivery.sent()
   await delivery.remove()
+  return true
 }

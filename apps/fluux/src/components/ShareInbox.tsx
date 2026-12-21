@@ -75,11 +75,11 @@ function SharedItemDialog({ item, api, onRemoved }: {
   const selectTarget = (destination: typeof target) => {
     suggestionHandled.current = true
     setSuggested(false)
+    setSendError(null)
     setTarget(destination)
   }
   const { sendMessage } = useChatActions()
-  const upload = useFileUpload()
-  const uploadCancelled = useRef(false)
+  const upload = useFileUpload(target?.jid ?? null)
   // A large photo is prepared from the import in place; only the representation chosen is loaded.
   const { pendingAttachment, stageShared, choosePhoto, clear } = usePendingAttachment(upload.maxFileSize)
   const file = pendingAttachment?.file
@@ -103,10 +103,6 @@ function SharedItemDialog({ item, api, onRemoved }: {
     setBusy(true)
     void remove().catch(() => setError(true)).finally(() => { busyRef.current = false; setBusy(false) })
   }
-  const cancelUpload = () => {
-    uploadCancelled.current = true
-    upload.cancelUpload()
-  }
   const send = async (body: string) => {
     if (!target || busyRef.current || sent) return false
     if (encryption.kind === 'keyLocked') { unlock(); return false }
@@ -114,10 +110,9 @@ function SharedItemDialog({ item, api, onRemoved }: {
     busyRef.current = true
     setBusy(true)
     setError(false)
-    uploadCancelled.current = false
     const snapshot = current.current
     try {
-      await trackSend(deliverShare(body, file, {
+      return await trackSend(deliverShare(body, file, {
         check: () => {
           const live = current.current
           if (getStorageScopeJid() !== account.current.scope || live.jid !== account.current.jid || !live.isConnected || live.target !== snapshot.target ||
@@ -144,11 +139,8 @@ function SharedItemDialog({ item, api, onRemoved }: {
         },
         remove,
       }))
-      return true
     } catch (error) {
-      const encryptionError = encryptionSendErrorKey(error)
-      setSendError(encryptionError)
-      setError(!uploadCancelled.current)
+      setSendError(encryptionSendErrorKey(error) ?? 'contacts.error')
       return false
     }
     finally { busyRef.current = false; setBusy(false) }
@@ -168,7 +160,7 @@ function SharedItemDialog({ item, api, onRemoved }: {
       </div>}
       {!target && <p className="whitespace-pre-wrap break-words max-h-32 overflow-y-auto">{item.text}</p>}
       {!target && item.name && <p className="break-words">{item.name}</p>}
-      {error && <p role="alert" className="text-fluux-red text-sm">{t(sendError ?? 'contacts.error')}</p>}
+      {(error || sendError) && <p role="alert" className="text-fluux-red text-sm">{t(sendError ?? 'contacts.error')}</p>}
       {!loaded && error && <button type="button" onClick={() => void load()}>{t('chat.retry')}</button>}
       {target && !sent && <MessageComposer
         placeholder={t('chat.messageTo', { name: target.name })}
@@ -177,7 +169,7 @@ function SharedItemDialog({ item, api, onRemoved }: {
         onChoosePhoto={mode => { choosePhoto(mode).catch(() => setError(true)) }}
         pendingAttachment={pendingAttachment}
         isUploadSupported={upload.isSupported}
-        uploadState={{ isUploading: upload.isUploading, progress: upload.progress, file: upload.file, error: upload.error, clearError: upload.clearError, cancel: cancelUpload }}
+        uploadState={{ isUploading: upload.isUploading, progress: upload.progress, file: upload.file, error: upload.error, clearError: upload.clearError, cancel: upload.cancelUpload }}
         encryptionState={encryption} onEncryptionClick={encryption.kind === 'keyLocked' ? unlock : undefined}
         disabled={(!loaded && !pendingAttachment?.photo) || busy || !isConnected || sent}
         sendDisabled={blocked || (!!file && !upload.isSupported)}

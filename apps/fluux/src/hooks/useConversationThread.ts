@@ -67,7 +67,7 @@ export function useConversationThread<M extends ThreadMessage>(source: Conversat
   } = source
 
   const isConnected = useConnectionStore((s) => s.status) === 'online'
-  const { uploadFile, cancelUpload, isUploading, progress, file: uploadingFile, isSupported, error: uploadError, clearError: clearUploadError, maxFileSize } = useFileUpload()
+  const { uploadFile, cancelUpload, isUploading, progress, file: uploadingFile, isSupported, error: uploadError, clearError: clearUploadError, maxFileSize } = useFileUpload(id ?? null)
   const { processMessageForLinkPreview } = useLinkPreview()
   const { resolvedMode } = useMode()
 

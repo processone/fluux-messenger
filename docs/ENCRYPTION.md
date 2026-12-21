@@ -115,7 +115,9 @@ Treat the backup code like the recovery phrase of a cryptocurrency wallet: write
 
 ## Media and file sharing
 
-In OpenPGP and OMEMO 2 direct chats, attachments are protected along with your messages. A contact device that needs legacy OMEMO cannot receive attachments. Fluux follows the approach described in [XEP-0454](https://xmpp.org/extensions/xep-0454.html), used with OpenPGP and experimental OMEMO 2 in direct chats:
+In OpenPGP and OMEMO 2 direct chats, attachments are protected along with your messages. If the selected delivery routes include a contact device that needs legacy OMEMO, the desktop app stops before requesting an upload slot and keeps the file and draft. You can remove the file and send the text separately. Fluux checks again when sending the message: if recipients change after an upload, the message may not send and the uploaded ciphertext may remain on the server under its retention policy.
+
+Fluux follows the approach described in [XEP-0454](https://xmpp.org/extensions/xep-0454.html), used with OpenPGP and experimental OMEMO 2 in direct chats:
 
 1. **Your device encrypts the file.** Before the file leaves your machine, Fluux encrypts its bytes with a fresh AES-256-GCM key. A new key is generated for every file you send, and keys are never reused.
 2. **Only ciphertext is uploaded.** The upload server (the XMPP HTTP File Upload service) receives only the encrypted bytes. The filename, size, and type sent to the upload service are also stripped: the server sees `application/octet-stream` with a random name.

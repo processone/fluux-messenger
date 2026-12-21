@@ -1215,7 +1215,10 @@ export function MessageComposer({
             <Tooltip content={t('chat.removeAttachment')} position="top">
               <button
                 type="button"
-                onClick={onRemovePendingAttachment}
+                onClick={() => {
+                  onRemovePendingAttachment?.()
+                  uploadState?.clearError()
+                }}
                 className="p-1 text-fluux-muted hover:text-fluux-error transition-colors flex-shrink-0"
                 aria-label={t('chat.removeAttachment')}
               >
@@ -1238,7 +1241,7 @@ export function MessageComposer({
       {/* Upload error banner */}
       {uploadState?.error && (
         <div className="bg-fluux-red/10 px-3 py-2 flex items-center gap-2 border-b border-fluux-border">
-          <p className="text-xs text-fluux-error flex-1">{uploadState.error}</p>
+          <p role="alert" className="text-xs text-fluux-error flex-1 min-w-0 break-words">{uploadState.error}</p>
           <button
             type="button"
             onClick={uploadState.clearError}

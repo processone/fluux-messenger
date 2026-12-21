@@ -159,6 +159,7 @@ export class E2EEManager {
   private peerKeysChangedCallback: ((peer: BareJID) => void) | null = null
   private keyUnlockedCallback: (() => void) | null = null
   private readonly conversationSecurityListeners = new Set<(peer: BareJID | null) => void>()
+  private readonly attachmentEligibilityListeners = new Set<(peer: BareJID | null) => void>()
   // PEP key-change notifications can race plugin registration: the server
   // bursts headline pushes immediately on stream open, but plugins finish
   // their async init (IndexedDB hydration, key unwrap) seconds later. We
@@ -264,6 +265,9 @@ export class E2EEManager {
       reportLocalKeyStateChanged: () => {
         if (!entry.teardown) this.dispatchConversationSecurityChanged(null)
       },
+      invalidateAttachmentEligibility: (peer) => {
+        if (!entry.teardown) this.dispatchAttachmentEligibilityInvalidated(peer)
+      },
     }
     const entry: PluginRegistration = {
       plugin,
@@ -337,6 +341,7 @@ export class E2EEManager {
         this.notifyPluginChange(id, 'unregistered')
       }
     })
+    if (wasActive) this.dispatchAttachmentEligibilityInvalidated(null)
     return entry.teardown
   }
 
@@ -497,7 +502,9 @@ export class E2EEManager {
   }
 
   setSendPolicy(policy: E2EESendPolicy): void {
+    if (this.sendPolicy === policy) return
     this.sendPolicy = policy
+    this.dispatchAttachmentEligibilityInvalidated(null)
   }
 
   /**
@@ -580,6 +587,7 @@ export class E2EEManager {
   /** Add an account policy for cases where an unavailable key store cannot answer trust queries. */
   setPlaintextGuard(guard: (peer: BareJID) => Promise<void>): void {
     this.plaintextGuard = guard
+    this.dispatchAttachmentEligibilityInvalidated(null)
   }
 
   /**
@@ -613,9 +621,13 @@ export class E2EEManager {
   /**
    * Advisory check for attachments in a direct chat. Never encrypts or opens a
    * conversation. Discovery may read the network. A result neither authorizes
-   * plaintext nor replaces send-time policy and encryption checks.
+   * plaintext nor replaces send-time policy and encryption checks. A plugin
+   * can provide a synchronous guard against changes to the routes it read.
    */
-  async checkAttachmentEligibility(target: Extract<ConversationTarget, { kind: 'direct' }>): Promise<AttachmentEligibility> {
+  async checkAttachmentEligibility(
+    target: Extract<ConversationTarget, { kind: 'direct' }>,
+    retainRouteCheck?: (checkCurrent: () => void) => void,
+  ): Promise<AttachmentEligibility> {
     if (this.shutdownPromise) return { status: 'unresolved' }
     if (this.isForcedPlaintext(target)) return { status: 'not-encrypted', reason: 'forced-plaintext' }
     const pin = this.getPinnedStrategy(target)
@@ -645,7 +657,7 @@ export class E2EEManager {
       const { plugin, options } = selected
       const snapshot = discovery.snapshots.get(plugin) ?? await plugin.probeAttachmentPeer?.(target.peer)
       if (!selectionAgrees()) return { status: 'unresolved' }
-      const result = await (snapshot ? snapshot.check(options) : plugin.checkAttachmentEligibility?.(target.peer, options))
+      const result = await (snapshot ? snapshot.check(options) : plugin.checkAttachmentEligibility?.(target.peer, options, retainRouteCheck))
       return selectionAgrees() && this.plugins.get(plugin.descriptor.id) === plugin && result &&
         (!discovery.incomplete || result.status === 'unresolved') ? result : { status: 'unresolved' }
     } catch (error) {
@@ -770,6 +782,7 @@ export class E2EEManager {
     if (!info.resumed) {
       this.capabilitySession++
       for (const { capabilities } of this.registrations.values()) capabilities.clear()
+      this.dispatchAttachmentEligibilityInvalidated(null)
     }
     this.logger.info(`E2EE plugins kept across a reconnect (${info.resumed ? 'session resumed' : 'new session'})`)
     for (const [id, plugin] of this.plugins) {
@@ -788,6 +801,7 @@ export class E2EEManager {
     for (const pending of this.pendingAttachmentChecks) {
       if (pending.peer === peer) pending.invalidated = true
     }
+    this.dispatchAttachmentEligibilityInvalidated(peer)
   }
 
   /**
@@ -1210,7 +1224,24 @@ export class E2EEManager {
     }
   }
 
+  /** Observe stale advisory decisions even before a UI security refresh can read the new state. */
+  onAttachmentEligibilityInvalidated(cb: (peer: BareJID | null) => void): () => void {
+    this.attachmentEligibilityListeners.add(cb)
+    return () => { this.attachmentEligibilityListeners.delete(cb) }
+  }
+
+  private dispatchAttachmentEligibilityInvalidated(peer: BareJID | null): void {
+    for (const listener of this.attachmentEligibilityListeners) {
+      try {
+        listener(peer)
+      } catch (err) {
+        this.logger.warn('E2EEManager: attachment eligibility listener threw', err)
+      }
+    }
+  }
+
   private dispatchConversationSecurityChanged(peer: BareJID | null): void {
+    this.dispatchAttachmentEligibilityInvalidated(peer)
     for (const listener of this.conversationSecurityListeners) {
       try {
         listener(peer)
@@ -1236,6 +1267,8 @@ export class E2EEManager {
     this.capabilitySession++
     this.securityContextListeners.clear()
     this.conversationSecurityListeners.clear()
+    this.dispatchAttachmentEligibilityInvalidated(null)
+    this.attachmentEligibilityListeners.clear()
     this.forcedPlaintextConversations.clear()
     const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
     if (errors.length) throw new AggregateError(errors, 'E2EE plugin shutdown failed')

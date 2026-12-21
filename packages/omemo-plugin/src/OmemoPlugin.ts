@@ -234,7 +234,7 @@ export class OmemoPlugin implements E2EEPlugin {
     if (existing) return existing
     const watch = { revision: 0, subscriptions: VERSIONS.map((version) => subscribeDeviceList(this.ctx.xmpp, owner, (ids) => {
       if (this.watched.get(owner) !== watch) return
-      ++watch.revision
+      this.invalidateWatchedRoutes(owner)
       const at = Date.now()
       let changed = false
       void this.trust.update(owner, (state) => {
@@ -249,6 +249,12 @@ export class OmemoPlugin implements E2EEPlugin {
     }, version)) }
     this.watched.set(owner, watch)
     return watch
+  }
+
+  private invalidateWatchedRoutes(owner: string): void {
+    const watch = this.watched.get(owner)
+    if (watch) ++watch.revision
+    this.ctx.invalidateAttachmentEligibility?.(owner === canonicalOwner(this.ctx.account.jid) ? null : owner)
   }
 
   private async refresh(owner: string): Promise<CurrentDevices> {
@@ -442,8 +448,7 @@ export class OmemoPlugin implements E2EEPlugin {
       if (discovered && !decisionFingerprint(state, id)) observeKey(state, deviceId, discovered, 'bundle')
       const fp = decisionFingerprint(state, id)
       if (!fp) return
-      const watch = this.watched.get(owner)
-      if (watch) ++watch.revision
+      this.invalidateWatchedRoutes(owner)
       state.keys[fp] = { decision, by: 'user' }
       if (decision === 'verified') holdOtherDevices(state)
     })
@@ -479,9 +484,8 @@ export class OmemoPlugin implements E2EEPlugin {
     }
     const owner = canonicalOwner(this.ctx.account.jid)
     await this.trust.update(owner, (state) => {
-      const watch = this.watched.get(owner)
-      if (watch) ++watch.revision
       if (decision === 'tofu' && state.keys[fingerprint]?.decision !== 'untrusted') return
+      this.invalidateWatchedRoutes(owner)
       state.keys[fingerprint] = { decision, by: 'user' }
       if (legacy) (state.ownLegacyRows ??= {})[fingerprint] = legacy
     }, true)
@@ -598,7 +602,11 @@ export class OmemoPlugin implements E2EEPlugin {
     return { own, current, lists }
   }
 
-  async checkAttachmentEligibility(jid: BareJID, options?: OutboundEncryptionOptions): Promise<EncryptedAttachmentEligibility> {
+  async checkAttachmentEligibility(
+    jid: BareJID,
+    options?: OutboundEncryptionOptions,
+    retainRouteCheck?: (checkCurrent: () => void) => void,
+  ): Promise<EncryptedAttachmentEligibility> {
     const lifecycle = this.activeLifecycle()
     const peer = canonicalOwner(jid)
     const acc = await this.loadRoutingAccount()
@@ -617,10 +625,12 @@ export class OmemoPlugin implements E2EEPlugin {
         }
       }
     }
-    for (const list of lists.values()) list.checkCurrent()
+    const checkCurrent = () => { for (const list of lists.values()) list.checkCurrent() }
+    checkCurrent()
     if (legacy) return { status: 'unsupported', code: 'omemo-legacy-text-only' }
     if (!modern) return { status: 'unresolved', code: this.noRecipients(current.state).code }
     if (options?.requireVerifiedRecipient && !verified) return { status: 'unresolved', code: 'omemo-device-list-changed' }
+    retainRouteCheck?.(checkCurrent)
     return { status: 'supported' }
   }
 
@@ -778,8 +788,7 @@ export class OmemoPlugin implements E2EEPlugin {
         const preferred = record.devices[sid]?.version
         observeKey(record, sid, fp, previous && preferred && preferred !== version ? 'archive' : source)
         if (!preferred && source === 'live') record.devices[sid].version = version
-        const watch = this.watched.get(senderJid)
-        if (watch && source === 'live' && previous !== record.devices[sid]?.fingerprint) ++watch.revision
+        if (source === 'live' && previous !== record.devices[sid]?.fingerprint) this.invalidateWatchedRoutes(senderJid)
       })
     return { protocolId: this.descriptor.id, trust: toSecurityTrust(surface(state.keys[fp])) }
   }
