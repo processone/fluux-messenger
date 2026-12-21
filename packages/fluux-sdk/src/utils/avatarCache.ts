@@ -208,11 +208,18 @@ async function isStored(hash: string): Promise<boolean> {
   }
 }
 
-async function matchesAvatarKey(hash: string, bytes: ArrayBuffer): Promise<boolean> {
-  if (isLocalAvatarKey(hash)) return true
+async function contentAvatarHash(bytes: ArrayBuffer): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-1', bytes)
-  const actualHash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
-  return actualHash === hash.toLowerCase()
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
+async function matchesAvatarKey(hash: string, bytes: ArrayBuffer): Promise<boolean> {
+  return isLocalAvatarKey(hash) || await contentAvatarHash(bytes) === hash.toLowerCase()
+}
+
+function decodeAvatarBytes(base64: string): ArrayBuffer {
+  const binary = atob(base64)
+  return Uint8Array.from(binary, byte => byte.charCodeAt(0)).buffer
 }
 
 async function restoreCachedAvatar(db: IDBDatabase, avatar: CachedAvatar): Promise<string | null> {
@@ -283,18 +290,28 @@ export async function cacheAvatar(
   base64: string,
   mimeType: string
 ): Promise<string> {
-  // Convert base64 to blob
-  const binaryString = atob(base64)
-  const bytes = new Uint8Array(binaryString.length)
-  for (let i = 0; i < binaryString.length; i++) {
-    bytes[i] = binaryString.charCodeAt(i)
-  }
-  const blob = new Blob([bytes], { type: mimeType })
+  const bytes = decodeAvatarBytes(base64)
+  if (!await matchesAvatarKey(hash, bytes)) return `data:${mimeType};base64,${base64}`
+  return storeVerifiedAvatar(hash, bytes, mimeType)
+}
 
-  if (!await matchesAvatarKey(hash, bytes.buffer)) {
-    return `data:${mimeType};base64,${base64}`
+/** No display URL is produced for bytes that do not match an advertised content hash. */
+export async function cacheMatchedAvatar(
+  hashes: readonly string[], base64: string, mimeType: string,
+): Promise<{ hash: string; url: string } | null> {
+  let bytes: ArrayBuffer
+  try {
+    bytes = decodeAvatarBytes(base64)
+  } catch {
+    return null
   }
+  if (!bytes.byteLength) return null
+  const hash = await contentAvatarHash(bytes)
+  if (!hashes.includes(hash)) return null
+  return { hash, url: await storeVerifiedAvatar(hash, bytes, mimeType) }
+}
 
+async function storeVerifiedAvatar(hash: string, bytes: ArrayBuffer, mimeType: string): Promise<string> {
   if (blobUrlPool.has(hash) && !isLocalAvatarKey(hash) && await isStored(hash)) {
     // A SHA-1 key names its bytes and they just matched it, so an entry that is already
     // stored and pooled is this very image: rewriting it would only churn a write and
@@ -309,6 +326,7 @@ export async function cacheAvatar(
     blobUrlPool.delete(hash)
   }
 
+  const blob = new Blob([bytes], { type: mimeType })
   try {
     const db = await getDB()
     await new Promise<void>((resolve, reject) => {

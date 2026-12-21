@@ -219,8 +219,14 @@ export interface RoomEntity {
   avatar?: string
   /** Avatar hash for cache lookup */
   avatarHash?: string
-  /** True when avatar info came from room presence (authoritative source) */
+  /** Legacy avatar information received via room presence, in the absence of discovery. */
   avatarFromPresence?: boolean
+  avatarDiscovery?: {
+    /** Current membership's advertised candidates; empty after a confirmed withdrawal. */
+    hashes?: readonly string[]
+    /** Displayed content adopted by discovery, independent of the current advertisement. */
+    verifiedHash?: string
+  }
 
   // XEP-0402 bookmark fields
   /** Whether this room is saved as a bookmark */
@@ -400,7 +406,7 @@ export interface Room extends RoomEntity, RoomMetadata, RoomRuntime {}
 /**
  * Room capabilities discovered via disco#info (XEP-0030/XEP-0045 §6.4).
  *
- * Returned by a pre-join room inspection (no side effects) and reused when
+ * Returned by a pre-join room inspection and reused when
  * joining to avoid a second disco query.
  *
  * @category MUC
@@ -422,6 +428,8 @@ export interface RoomFeatures {
   /** Room supports XEP-0425 moderated message retraction, advertised as
    *  `urn:xmpp:message-moderate:1` on the room's own disco#info. */
   supportsModeration: boolean
+  /** XEP-0486 hashes; undefined for absent or invalid room info, empty when a valid form omits the field. */
+  avatarHashes?: readonly string[]
   /** Display name from the conference identity, if advertised */
   name?: string
 }
