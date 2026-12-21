@@ -197,7 +197,7 @@ describe('adaptive room reconciliation', () => {
     const reads = vi.spyOn(IDBIndex.prototype, 'getAll')
     for (let visit = 0; visit < 2; visit++) {
       expect((await reconcile('room', rows))[99].isRetracted).toBe(true)
-      expect(reads).not.toHaveBeenCalledWith(ROOM, expect.anything())
+      expect(reads.mock.contexts.some(index => index instanceof IDBIndex && index.name === 'roomJid')).toBe(false)
       expect(probes.mock.calls.filter(([key]) => key === ROOM)).toEqual([[ROOM, 201]])
     }
   })
@@ -211,16 +211,18 @@ describe('adaptive room reconciliation', () => {
     return history
   }
 
-  it.each([100, 150])('reads one bounded range of %i archive entries and checks secondary keys', async span => {
+  it.each([100, 150])('reads one bounded range of %i archive entries and batches secondary checks', async span => {
     const history = await seedLargeRoom()
     const rows = [history[history.length - span], ...history.slice(-99)]
     const reads = vi.spyOn(IDBIndex.prototype, 'getAll')
     const probes = vi.spyOn(IDBIndex.prototype, 'getAllKeys')
     const result = await reconcile('room', rows)
     expect(result.map(r => r.id)).toEqual(rows.map(r => r.id))
-    expect(reads).toHaveBeenCalledExactlyOnceWith(expect.any(IDBKeyRange), 150)
+    expect(reads).toHaveBeenCalledWith(expect.any(IDBKeyRange), 150)
+    expect(reads).toHaveBeenCalledWith(ROOM, 17)
+    expect(reads).toHaveBeenCalledTimes(2)
     expect(probes).toHaveBeenCalledWith(expect.any(IDBKeyRange), 151)
-    expect(probes.mock.calls.filter(([, count]) => count === 2)).toHaveLength(100)
+    expect(probes).toHaveBeenCalledTimes(1)
     vi.restoreAllMocks()
 
     await save('room', [
@@ -245,7 +247,8 @@ describe('adaptive room reconciliation', () => {
         const original = pick(i)
         if (i === 1) await tx.store.delete(original.cacheKey)
         await tx.store.put({
-          ...original, ...tombstone, cacheKey: 'legacy-' + i, stanzaId: undefined, timestamp: 1,
+          ...original, ...tombstone, cacheKey: 'legacy-' + i, stanzaId: undefined, timestamp: 1, uncoveredRoom: ROOM,
+          ids: ['different-client-id'],
           occupantId: undefined, identityKeys: original.identityKeys.slice(1),
         })
       }
@@ -290,9 +293,61 @@ describe('adaptive room reconciliation', () => {
     }
   })
 
+  async function addUnarchived(count: number) {
+    await save('room', Array.from({ length: count }, (_, i) => ({
+      ...message('room', 500 + i), stanzaId: undefined,
+    })))
+  }
+
+  it('uses the complete set at the limit and resumes secondary checks on overflow', async () => {
+    const rows = (await seedLargeRoom()).slice(-100)
+    await addUnarchived(16)
+    const keys = vi.spyOn(IDBIndex.prototype, 'getAllKeys')
+    await reconcile('room', rows)
+    expect(keys).toHaveBeenCalledTimes(1)
+    await addUnarchived(17)
+    keys.mockClear()
+    await reconcile('room', rows)
+    expect(keys.mock.calls.filter(([, count]) => count === 2)).toHaveLength(100)
+  })
+
+  it('tracks archive assignment, revocation, reactions and deletion without exposing the marker', async () => {
+    const row = { ...message('room', 1) as StoredRoomMessage, stanzaId: undefined }
+    await save('room', [row])
+    const db = await openDB('fluux-message-cache')
+    const count = () => db.countFromIndex('room-messages-canonical', 'uncoveredRoom', ROOM)
+    try {
+      expect(await count()).toBe(1)
+      expect(await cache.getMessage('room', ROOM, row.id)).not.toHaveProperty('uncoveredRoom')
+      await cache.updateMessage('room', ROOM, row.id, { stanzaId: 'assigned' })
+      expect(await count()).toBe(0)
+      await cache.updateMessage('room', ROOM, row.id, { stanzaId: undefined })
+      expect(await count()).toBe(1)
+      expect(await cache.updateMessageReactions('room', ROOM, row.id, 'bob', ['👍'])).toBe(true)
+      expect(await count()).toBe(1)
+      await cache.deleteConversationMessages('room', ROOM)
+      expect(await count()).toBe(0)
+    } finally { db.close() }
+  })
+
+  it('retries from a fresh snapshot when the sparse read aborts', async () => {
+    const rows = (await seedLargeRoom()).slice(-100)
+    await save('room', [{ ...rows[2], body: '', isRetracted: true }])
+    const original = IDBIndex.prototype.getAll
+    const reads = vi.spyOn(IDBIndex.prototype, 'getAll').mockImplementation(function (this: IDBIndex, ...args) {
+      const request = original.apply(this, args)
+      if (this.name === 'uncoveredRoom') this.objectStore.transaction.abort()
+      return request
+    })
+    expect((await reconcile('room', rows))[2].isRetracted).toBe(true)
+    expect(reads).toHaveBeenCalledWith(ROOM, 17)
+    expect(reads.mock.calls.filter(([key]) => typeof key === 'string' && key !== ROOM)).toHaveLength(200)
+  })
+
   it('restarts with exact lookups if the second batch aborts, including earlier edits', async () => {
     const rows = (await seedLargeRoom()).slice(-100)
     await save('room', [rows[1], rows[95]].map(row => ({ ...row, body: '', isRetracted: true })))
+    await addUnarchived(17)
     let secondary = 0
     const original = IDBIndex.prototype.getAllKeys
     vi.spyOn(IDBIndex.prototype, 'getAllKeys').mockImplementation(function (this: IDBIndex, ...args) {
@@ -303,7 +358,7 @@ describe('adaptive room reconciliation', () => {
     const reads = vi.spyOn(IDBIndex.prototype, 'getAll')
     const result = await reconcile('room', rows)
     expect(secondary).toBeGreaterThanOrEqual(65)
-    expect(reads.mock.calls.filter(([key]) => typeof key === 'string')).toHaveLength(200)
+    expect(reads.mock.calls.filter(([key]) => typeof key === 'string' && key !== ROOM)).toHaveLength(200)
     expect(result[1].isRetracted).toBe(true)
     expect(result[95].isRetracted).toBe(true)
   })

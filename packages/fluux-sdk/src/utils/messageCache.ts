@@ -127,7 +127,8 @@ const DB_NAME = 'fluux-message-cache'
 // resolves without reading the conversation's history.
 // v11: no bare `timestamp` index on either message store. The compound
 // conv_timestamp / room_timestamp indexes serve every time-ordered read.
-const DB_VERSION = 11
+// v12: sparse room index for rows not reachable by their own archive ID.
+const DB_VERSION = 12
 const ARCHIVE_SIGNALS_STORE = 'archive-signals'
 // The canonical chat store (v5+). Keyed by the conversation-qualified canonical key.
 const MESSAGES_STORE = 'messages-canonical'
@@ -176,6 +177,8 @@ export interface StoredRoomMessage
   receivedAt?: number
   /** Cache key used as the primary key in IndexedDB. */
   cacheKey: string
+  /** Storage-only key for rows outside the scope of archive-ID reads. */
+  uncoveredRoom?: string
   /** Every room-scoped identity tier this row is known under (see {@link identityKeys}). */
   identityKeys: string[]
   /** Every client-generated `id` this row has absorbed (a merged row may carry more than one). */
@@ -221,6 +224,7 @@ interface MessageCacheSchema extends DBSchema {
     value: StoredRoomMessage
     indexes: {
       roomJid: string
+      uncoveredRoom: string
       // multiEntry over identityKeys[] — the finder resolves every identity tier here.
       identityKeys: string
       // multiEntry over ids[] — a merged row is findable by EVERY absorbed client id.
@@ -389,13 +393,19 @@ function getDB(scopeJid: string | null = getStorageScopeJid(), clearingLogout = 
         drain.room = db.objectStoreNames.contains(LEGACY_ROOM_MESSAGES_STORE as never)
       }
 
+      // Create and populate the index atomically so a reader can never skip
+      // secondary lookups on the strength of a partially populated index.
+      if (oldVersion < 12) {
+        transaction.objectStore(ROOM_MESSAGES_STORE).createIndex('uncoveredRoom', 'uncoveredRoom')
+      }
+
       // idb does NOT await this callback, and rethrowing would be an unhandled
       // rejection. Fire the migration and, on ANY failure, explicitly abort the
       // version-change transaction (which rejects openDB). The transaction stays
       // alive meanwhile via the migration's chained requests, and openDB resolves
       // only after it commits. Do not deleteObjectStore here (illegal from the
       // async continuation) — the migration clear()s the legacy stores instead.
-      migrateStoresToCanonical(transaction, scopeJid, drain, migration?.report).catch((err) => {
+      migrateStoresToCanonical(transaction, scopeJid, drain, oldVersion, migration?.report).catch((err) => {
         // Log before aborting: this streaming rewrite of the whole archive is the
         // riskiest path in the upgrade, and the abort otherwise swallows the cause
         // silently. Then: aborting rejects openDB (getDB's caller handles that) AND
@@ -518,10 +528,25 @@ function serializeRoomMessage(message: RoomMessage): StoredRoomMessage {
   }
 }
 
+// Only skip secondary reads when every possible match is accounted for. A
+// populated stanzaId alone does not guarantee its alias exists in an older row.
+function indexedRoomRow(row: StoredRoomMessage): StoredRoomMessage {
+  if (row.stanzaId && row.identityKeys.includes(tierKey(roomScope(row.roomJid), 'stanzaId', row.stanzaId))) {
+    if (!('uncoveredRoom' in row)) return row
+    const { uncoveredRoom: _index, ...covered } = row
+    return covered
+  }
+  return row.uncoveredRoom === row.roomJid ? row : { ...row, uncoveredRoom: row.roomJid }
+}
+
 /**
  * Convert a stored room message back to RoomMessage format (number -> Date).
  */
 function deserializeRoomMessage(stored: StoredRoomMessage): RoomMessage {
+  if ('uncoveredRoom' in stored) {
+    const { uncoveredRoom: _index, ...message } = stored
+    stored = message
+  }
   return {
     ...withoutLegacyRoomAuthority(stored),
     stanzaId: stored.stanzaId,
@@ -927,7 +952,7 @@ async function upsertStoredRoomRow(
   if (collision && collision.cacheKey !== excludeKey && !matches.some(row => row.cacheKey === collision.cacheKey)) {
     const fallbackKey = (row: StoredRoomMessage) => canonicalKey(roomScope(row.roomJid), { ...row, stanzaId: undefined, originId: undefined })
     if (getRoomModerationId(merged) && !getRoomModerationId(collision)) {
-      await store.put({ ...withoutLegacyRoomAuthority(collision), cacheKey: fallbackKey(collision) })
+      await store.put(indexedRoomRow({ ...withoutLegacyRoomAuthority(collision), cacheKey: fallbackKey(collision) }))
     } else if (fallbackKey(merged) !== collision.cacheKey) {
       merged = { ...merged, cacheKey: fallbackKey(merged) }
     } else {
@@ -948,7 +973,7 @@ async function upsertStoredRoomRow(
   // indistinguishable — there is no evidence to separate them, and inventing one
   // would need durable data the pre-XEP-0421 archive does not have.
   const written = enforceRetraction(withoutLegacyRoomAuthority(merged), roomScopeOf(merged, scopeJid))
-  await store.put(written)
+  await store.put(indexedRoomRow(written))
   return written
 }
 
@@ -987,9 +1012,9 @@ const MIGRATION_BATCH_SIZE = 256
  * observed. The two stores are drained SEQUENTIALLY on purpose: they share one
  * transaction, and two concurrent cursor walks over it would interleave.
  *
- * A batched pass over both canonical stores then repairs rows in place: it
- * backfills correction aliases and scrubs everything a retracted row still
- * retains (body, attachment, earlier versions, previews, polls, ciphertext). It writes only a row that changes, so repeating it is a no-op.
+ * The sparse index needs only room rows. Earlier schemas also need both
+ * stores checked for missing correction aliases and retained content on
+ * retractions. Only changed rows are written.
  *
  * Migrating cannot lose a row, and merges only rows the ladder already treated as
  * one message: the legacy chat store was keyed by `id`, so it held at most one row
@@ -1001,6 +1026,7 @@ async function migrateStoresToCanonical(
   transaction: MigrationTransaction,
   scopeJid: string | null,
   drain: { chat: boolean; room: boolean },
+  oldVersion: number,
   report?: (processed: number, total: number) => void
 ): Promise<void> {
   if (drain.room) {
@@ -1025,7 +1051,9 @@ async function migrateStoresToCanonical(
     }
     await legacy.clear()
   }
-  const stores = [MESSAGES_STORE, ROOM_MESSAGES_STORE] as const
+  const stores = oldVersion >= 11
+    ? [ROOM_MESSAGES_STORE] as const
+    : [MESSAGES_STORE, ROOM_MESSAGES_STORE] as const
   // Count after canonicalization: legacy rows may have merged by identity.
   const total = report ? (await Promise.all(stores.map(name =>
     (transaction.objectStore(name) as CanonicalMigrationStore).count()
@@ -1036,21 +1064,33 @@ async function migrateStoresToCanonical(
     const store = transaction.objectStore(name) as CanonicalMigrationStore
     let rows = await store.getAll(undefined, MIGRATION_BATCH_SIZE)
     while (rows.length) {
-      for (const row of rows) {
-        if (migrationFaultForTesting) throw new Error('migration fault (test)')
-        const scope = name === MESSAGES_STORE ? CHAT_SCOPE : roomScope((row as StoredRoomMessage).roomJid)
-        const aliases = correctionReferenceKeys(scope, row)
-        const missingAliases = aliases.some(key => !row.identityKeys.includes(key))
-        // Body scrubbing must not alter any other field or touch unflagged rows;
-        // the independent correction-alias backfill may still repair identityKeys.
-        const retainedContent = retainsRetractedContent(row)
-        if (missingAliases || retainedContent) {
-          await store.put({
-            ...(retainedContent ? scrubRetractedContent(row) : row),
-            ...(missingAliases ? { identityKeys: unionSorted(row.identityKeys, aliases) } : {}),
-          })
+      if (oldVersion >= 11) {
+        // v11 already has the alias and retraction repairs. Queue independent
+        // rewrites together, bounded by the current page of primary keys.
+        const changes: StoredRoomMessage[] = []
+        for (const row of rows) {
+          if (migrationFaultForTesting) throw new Error('migration fault (test)')
+          const indexed = indexedRoomRow(row as StoredRoomMessage)
+          if (indexed !== row) changes.push(indexed)
         }
-        report?.(++processed, total)
+        await Promise.all(changes.map(async row => store.put(row)))
+        processed += rows.length
+        report?.(processed, total)
+      } else {
+        for (const row of rows) {
+          if (migrationFaultForTesting) throw new Error('migration fault (test)')
+          const scope = name === MESSAGES_STORE ? CHAT_SCOPE : roomScope((row as StoredRoomMessage).roomJid)
+          const aliases = correctionReferenceKeys(scope, row)
+          const missingAliases = aliases.some(key => !row.identityKeys.includes(key))
+          // Body scrubbing must not alter any other field or touch unflagged rows;
+          // the independent correction-alias backfill may still repair identityKeys.
+          const retainedContent = retainsRetractedContent(row)
+          let repaired = retainedContent ? scrubRetractedContent(row) : row
+          if (missingAliases) repaired = { ...repaired, identityKeys: unionSorted(row.identityKeys, aliases) }
+          if (name === ROOM_MESSAGES_STORE) repaired = indexedRoomRow(repaired as StoredRoomMessage)
+          if (repaired !== row) await store.put(repaired)
+          report?.(++processed, total)
+        }
       }
       rows = await store.getAll(IDBKeyRange.lowerBound(rows[rows.length - 1].cacheKey, true), MIGRATION_BATCH_SIZE)
     }
@@ -1281,7 +1321,7 @@ function stableStringify(v: unknown): string {
  */
 type CanonicalRow = Pick<
   StoredRoomMessage,
-  | 'cacheKey' | 'identityKeys' | 'ids' | 'timestamp' | 'from' | 'id' | 'body'
+  | 'cacheKey' | 'uncoveredRoom' | 'identityKeys' | 'ids' | 'timestamp' | 'from' | 'id' | 'body'
   | 'stanzaId' | 'localRowRef' | 'originId' | 'occupantId' | 'reactions' | 'reactionTimestamps' | 'isEdited' | 'correctionTimestamp' | 'correctionTimestampSource' | 'correctionRevision' | 'correctionStanzaIds' | 'correctionAlternatives'
   | 'isRetracted' | 'retractedAt' | 'retractionMaskOnly' | 'isModerated' | 'moderatedBy' | 'moderationReason'
   | 'isMention' | 'pollClosed' | 'pollClosedAt' | 'deliveryError'
@@ -1300,7 +1340,7 @@ function contentProjection(m: CanonicalRow): unknown {
   const {
     stanzaId: _s, localRowRef: _lr, originId: _o, occupantId: _oi, timestamp: _t, reactions: _r, reactionTimestamps: _rts,
     receivedAt: _ra2, isDelayed: _d, joinHistoryOrder: _history,
-    identityKeys: _ik, ids: _ids, correctionStanzaIds: _cs, correctionRevision: _cr, correctionAlternatives: _ca,
+    uncoveredRoom: _index, identityKeys: _ik, ids: _ids, correctionStanzaIds: _cs, correctionRevision: _cr, correctionAlternatives: _ca,
     isRetracted: _rt, retractedAt: _ra, retractionMaskOnly: _mask, isModerated: _m, moderatedBy: _mb, moderationReason: _mr,
     pollClosed: _pc, pollClosedAt: _pca, deliveryError: _de, cacheKey: _ck, ...content
   } = m
@@ -1639,6 +1679,7 @@ const largeRoomsByDB = new WeakMap<IDBPDatabase<MessageCacheSchema>, Map<string,
 const MAX_LARGE_ROOM_HINTS = 128
 const MAX_ROOM_SNAPSHOT_ROWS = 200
 const MAX_ARCHIVE_RANGE = 150
+const MAX_UNCOVERED_ROWS = 16
 
 type RoomReadStore = IDBPObjectStore<MessageCacheSchema, [typeof ROOM_MESSAGES_STORE], typeof ROOM_MESSAGES_STORE, 'readonly'>
 
@@ -1677,17 +1718,28 @@ async function archiveRangeIndex(
     return exact
   }
 
-  // A multiEntry range can return a row under several aliases. Reproduce the
-  // primary-key order of each exact lookup, including duplicate archive IDs.
+  // roomStanzaIdsMergeable rejects different archive IDs. The only other
+  // possible matches are rows missing their own indexed stanza ID. Read those
+  // in the same snapshot, or keep the per-key checks on overflow.
+  const [archived, uncovered] = await Promise.all([
+    exact.getAll(range, MAX_ARCHIVE_RANGE),
+    store.index('uncoveredRoom').getAll(jid, MAX_UNCOVERED_ROWS + 1),
+  ])
+  // The two reads can overlap. Restore the primary-key ordering of exact
+  // multiEntry lookups, including rows with absorbed aliases.
   const byPrimary = new Map<string, StoredRoomMessage>()
-  for (const row of await exact.getAll(range, MAX_ARCHIVE_RANGE)) byPrimary.set(row.cacheKey, row)
+  const complete = uncovered.length <= MAX_UNCOVERED_ROWS
+  for (const row of archived) byPrimary.set(row.cacheKey, row)
+  if (complete) {
+    for (const row of uncovered) byPrimary.set(row.cacheKey, row)
+  }
   const buckets = identityBuckets(byPrimary.values())
   for (const matches of buckets.values()) {
     if (matches.length > 1) matches.sort((a, b) => indexedDB.cmp(a.cacheKey, b.cacheKey))
   }
   return {
     async getAll(key) {
-      if (range.includes(key)) return buckets.get(key) ?? []
+      if (complete || range.includes(key)) return buckets.get(key) ?? []
       // An older copy outside the range can carry an edit or retraction.
       // Only a unique primary key already read in this transaction is reusable.
       const ids = await exact.getAllKeys(key, 2)
@@ -2901,7 +2953,7 @@ async function roomApplyCorrection(
       row.identityKeys = unionSorted(existing.identityKeys, row.identityKeys)
       const written = enforceRetraction(row, roomScopeOf(row, scopeJid))
       try {
-        await store.put(written)
+        await store.put(indexedRoomRow(written))
         await completion
         write.completed(written)
       } catch (error) {
@@ -3542,7 +3594,12 @@ async function insertFreshRoomBatch(
   ])
   if (hits.some(key => key !== undefined)) return false
 
-  await Promise.all(rows.map(async row => store.put(enforceRetraction(row, roomScopeOf(row, scopeJid)))))
+  // Capture synchronous put failures as rejections so Promise.all also
+  // observes the aborts of requests already queued in this transaction.
+  await Promise.all(rows.map(async row => {
+    const written = enforceRetraction(row, roomScopeOf(row, scopeJid))
+    return store.put(indexedRoomRow(written))
+  }))
   return true
 }
 
@@ -4055,7 +4112,7 @@ async function roomUpdateMessageWithResult(
       const row = serialized
       row.ids = existing.ids
       written = enforceRetraction(row, roomScopeOf(row, scopeJid))
-      await store.put(written)
+      await store.put(indexedRoomRow(written))
     } else {
       // An identity field changed. Union the existing row's accumulated aliases in
       // (do NOT delete-then-upsert — a deleted row cannot be rediscovered, and
@@ -4149,7 +4206,8 @@ async function roomUpdateMessageReactions(
       reactions: Object.keys(newReactions).length > 0 ? newReactions : undefined,
     }
 
-    await store.put(enforceRetraction(withoutLegacyRoomAuthority(updated), roomScopeOf(updated, scopeJid)))
+    const written = enforceRetraction(withoutLegacyRoomAuthority(updated), roomScopeOf(updated, scopeJid))
+    await store.put(indexedRoomRow(written))
     await tx.done
     return true
   } catch (error) {
