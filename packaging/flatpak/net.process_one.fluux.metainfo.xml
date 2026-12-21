@@ -96,6 +96,11 @@
   </content_rating>
 
   <releases>
+    <release version="0.19.2" date="2026-12-21">
+      <description>
+        <p>See release notes for details.</p>
+      </description>
+    </release>
     <release version="0.19.1" date="2026-12-17">
       <description>
         <p>See release notes for details.</p>
