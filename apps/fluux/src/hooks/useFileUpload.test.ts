@@ -12,7 +12,7 @@ let account = 'sasha@example.org'
 const mockClient = { server: { requestUploadSlot: mockRequestUploadSlot }, e2ee: {
   getAccountJid: () => account, selectStrategy: vi.fn(), assertPlaintextPermitted: vi.fn(),
   checkAttachmentEligibility: vi.fn<import('@fluux/sdk').E2EEManager['checkAttachmentEligibility']>(),
-  onConversationSecurityChanged: vi.fn((_listener: (peer: string | null) => void) => () => {}),
+  onAttachmentEligibilityInvalidated: vi.fn((_listener: (peer: string | null) => void) => () => {}),
   isForcedPlaintext: vi.fn(() => false),
 } }
 let mockHttpUploadService: { jid: string; maxFileSize?: number } | null = null
@@ -119,7 +119,7 @@ describe('useFileUpload', () => {
     mockClient.e2ee.selectStrategy.mockReset().mockResolvedValue(null)
     mockClient.e2ee.assertPlaintextPermitted.mockReset().mockResolvedValue(undefined)
     mockClient.e2ee.checkAttachmentEligibility.mockReset().mockResolvedValue({ status: 'not-encrypted', reason: 'no-strategy' })
-    mockClient.e2ee.onConversationSecurityChanged.mockReset().mockImplementation(() => () => {})
+    mockClient.e2ee.onAttachmentEligibilityInvalidated.mockReset().mockImplementation(() => () => {})
     mockClient.e2ee.isForcedPlaintext.mockReset().mockReturnValue(false)
     mockHttpUploadService = {
       jid: 'upload.example.com',
@@ -213,7 +213,6 @@ describe('useFileUpload', () => {
       expect(result.current.isUploading).toBe(false)
     })
 
-    // Session 03: a selected legacy recipient route must stop the file and thumbnail before upload.
     it('shows the legacy explanation before creating a preview or contacting the upload service', async () => {
       const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
       setStorageScopeJid(account)
@@ -245,7 +244,6 @@ describe('useFileUpload', () => {
       arrayBuffer: async () => agendaBytes.buffer,
     })
 
-    // Session 03: an incomplete or failed lookup must not allow plaintext or a protected orphan.
     it.each(['unresolved', 'failed'] as const)('does not request a slot if attachment discovery is %s', async lookup => {
       const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
       setStorageScopeJid(account)
@@ -268,7 +266,6 @@ describe('useFileUpload', () => {
       }
     })
 
-    // Session 03: eligibility belongs to the account that started the send.
     it('discards a supported result that arrives after switching accounts', async () => {
       const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
       const previous = account
@@ -286,7 +283,7 @@ describe('useFileUpload', () => {
           finish({ status: 'supported' })
           expect(await upload).toBeNull()
         })
-        expect(result.current.error).toBe('chat.encryption.omemoNotReady')
+        expect(result.current.error).toBeNull()
         expect(mockRequestUploadSlot).not.toHaveBeenCalled()
         expect(nativeUpload).not.toHaveBeenCalled()
       } finally {
@@ -296,7 +293,29 @@ describe('useFileUpload', () => {
       }
     })
 
-    // Session 03: the selected route governs the upload, even if the composer did not hint encryption.
+    it('shows a deferred refusal only for the recipient named when Send was pressed', async () => {
+      const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+      setStorageScopeJid(account)
+      let finish!: (value: { status: 'unsupported'; code: string }) => void
+      mockClient.e2ee.checkAttachmentEligibility.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+      try {
+        const { result, rerender } = renderHook((peer: string) => useFileUpload(peer), { initialProps: directRecipient })
+        let pending!: ReturnType<typeof result.current.uploadFile>
+        act(() => { pending = result.current.uploadFile(agenda(), { directRecipient, encrypt: true }) })
+        rerender('jordan@example.org')
+        await act(async () => {
+          finish({ status: 'unsupported', code: 'omemo-legacy-text-only' })
+          expect(await pending).toBeNull()
+        })
+        expect(result.current.error).toBeNull()
+        rerender(directRecipient)
+        expect(result.current.error).toBe('chat.encryption.omemoLegacyTextOnly')
+      } finally {
+        setStorageScopeJid(null)
+        restore()
+      }
+    })
+
     it.each(['protected', 'explicit plaintext'] as const)('uses the %s route without changing the user’s choice', async route => {
       const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
       setStorageScopeJid(account)
@@ -311,7 +330,10 @@ describe('useFileUpload', () => {
         if (command === 'upload_file') flag = atob(options.headers['x-encrypt'])
         return { key: btoa('k'.repeat(32)), iv: btoa('i'.repeat(12)) }
       })
-      listenUpload.mockResolvedValue(() => {})
+      listenUpload.mockImplementationOnce(async () => {
+        if (forced) mockClient.e2ee.onAttachmentEligibilityInvalidated.mock.calls[0][0](directRecipient)
+        return () => {}
+      })
       mockRequestUploadSlot.mockResolvedValue({ putUrl: 'https://upload.example.org/put/1', getUrl: 'https://upload.example.org/get/1', headers: {} })
       try {
         const { result } = renderHook(useFileUpload)
@@ -327,7 +349,6 @@ describe('useFileUpload', () => {
       }
     })
 
-    // Session 03: if recipients change while the first PUT is in progress, do not request a thumbnail slot.
     it('stops the thumbnail after a device notification during the main transfer', async () => {
       const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
       setStorageScopeJid(account)
@@ -338,7 +359,7 @@ describe('useFileUpload', () => {
       mockRequestUploadSlot.mockResolvedValue({ putUrl: 'https://upload.example.org/put/1', getUrl: 'https://upload.example.org/get/1', headers: {} })
       listenUpload.mockResolvedValue(() => {})
       nativeUpload.mockImplementationOnce(async () => {
-        mockClient.e2ee.onConversationSecurityChanged.mock.calls[0][0](directRecipient)
+        mockClient.e2ee.onAttachmentEligibilityInvalidated.mock.calls[0][0](directRecipient)
         return { key: btoa('k'.repeat(32)), iv: btoa('i'.repeat(12)) }
       })
       try {

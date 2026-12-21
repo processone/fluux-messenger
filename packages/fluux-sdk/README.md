@@ -138,8 +138,11 @@ selection. OpenPGP does not persist holds from the advisory snapshot; normal
 sends still refresh and persist them. OMEMO may refresh observed device metadata and read existing session
 records without using them to encrypt. A usable bundle is only a candidate:
 creating a session, wrapping keys, and verifying the final recipient set still
-happen at send time. Discard the result if the client switches accounts, and
-keep the normal checks immediately before transfer and again when sending.
+happen at send time. Discard the result if the client switches accounts. Use
+`onAttachmentEligibilityInvalidated` to discard the approval if the peer's
+routes or the connection change before a slot or transfer. An explicit
+plaintext choice remains valid only while that same account's override stays
+active. Keep the normal checks immediately before transfer and again when sending.
 
 ## Architecture
 

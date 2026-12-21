@@ -629,6 +629,9 @@ export interface PluginContext {
    */
   reportPeerIdentitiesChanged?(peer: BareJID): void
 
+  /** Invalidate an approved upload as soon as a route changes, before asynchronous state writes. Null covers every peer. */
+  invalidateAttachmentEligibility?(peer: BareJID | null): void
+
   /** Tell the host that the account's own key became usable or locked, which changes every conversation. */
   reportLocalKeyStateChanged?(): void
 }

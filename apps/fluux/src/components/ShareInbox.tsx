@@ -75,10 +75,11 @@ function SharedItemDialog({ item, api, onRemoved }: {
   const selectTarget = (destination: typeof target) => {
     suggestionHandled.current = true
     setSuggested(false)
+    setSendError(null)
     setTarget(destination)
   }
   const { sendMessage } = useChatActions()
-  const upload = useFileUpload()
+  const upload = useFileUpload(target?.jid ?? null)
   // A large photo is prepared from the import in place; only the representation chosen is loaded.
   const { pendingAttachment, stageShared, choosePhoto, clear } = usePendingAttachment(upload.maxFileSize)
   const file = pendingAttachment?.file
@@ -139,9 +140,7 @@ function SharedItemDialog({ item, api, onRemoved }: {
         remove,
       }))
     } catch (error) {
-      const encryptionError = encryptionSendErrorKey(error)
-      setSendError(encryptionError)
-      setError(true)
+      setSendError(encryptionSendErrorKey(error) ?? 'contacts.error')
       return false
     }
     finally { busyRef.current = false; setBusy(false) }
@@ -161,7 +160,7 @@ function SharedItemDialog({ item, api, onRemoved }: {
       </div>}
       {!target && <p className="whitespace-pre-wrap break-words max-h-32 overflow-y-auto">{item.text}</p>}
       {!target && item.name && <p className="break-words">{item.name}</p>}
-      {error && <p role="alert" className="text-fluux-red text-sm">{t(sendError ?? 'contacts.error')}</p>}
+      {(error || sendError) && <p role="alert" className="text-fluux-red text-sm">{t(sendError ?? 'contacts.error')}</p>}
       {!loaded && error && <button type="button" onClick={() => void load()}>{t('chat.retry')}</button>}
       {target && !sent && <MessageComposer
         placeholder={t('chat.messageTo', { name: target.name })}

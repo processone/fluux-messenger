@@ -10,7 +10,6 @@ describe('shared-item delivery', () => {
   function delivery() {
     return { check: vi.fn(), upload: vi.fn().mockResolvedValue(attachment), send: vi.fn().mockResolvedValue('message'), sent: vi.fn(), remove: vi.fn().mockResolvedValue(undefined) }
   }
-  // Session 03: a failed upload stays in the composer; rejected delivery is a send error.
   it('lets the uploader report refusal and retains the import without attempting delivery', async () => {
     const d = delivery()
     d.upload.mockResolvedValueOnce(null)

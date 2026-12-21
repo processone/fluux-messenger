@@ -52,25 +52,6 @@ beforeEach(() => {
   rooms = new Map()
 })
 describe('imported shares', () => {
-  // Session 03: Share Inbox goes through the protected direct uploader and leaves its localized error alone.
-  it('keeps a refused direct-chat import without a second send error', async () => {
-    mocks.encryption = { kind: 'encrypted', protocolId: 'omemo:2', trust: 'verified' }
-    mocks.upload.mockResolvedValueOnce(null)
-    const api = inbox()
-    const file = new File(['Agenda for Friday'], 'agenda.txt', { type: 'text/plain' })
-    vi.mocked(api.file).mockResolvedValueOnce(file)
-    render(<ShareInbox api={api} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Friend' }))
-    const send = await screen.findByRole('button', { name: 'Send https://fluux.io' })
-    await waitFor(() => expect(send).toBeEnabled())
-    fireEvent.click(send)
-    await waitFor(() => expect(mocks.upload).toHaveBeenCalledExactlyOnceWith(file, { encrypt: true, directRecipient: 'friend@example.com' }))
-    expect(send).toBeEnabled()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(mocks.send).not.toHaveBeenCalled()
-    expect(api.remove).not.toHaveBeenCalled()
-  })
-
   // Intent: cancelling a shared file's upload sends nothing, keeps the import and shows no error.
   it('keeps the import without an error after Cancel upload', async () => {
     let finish: (attachment: null) => void

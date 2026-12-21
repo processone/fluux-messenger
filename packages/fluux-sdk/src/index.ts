@@ -128,7 +128,7 @@ export { useSearch } from './hooks/useSearch'
 export type { SearchResult, SearchResultContext, SearchFilterType, InPrefixSuggestion } from './hooks/useSearch'
 export { rebuildSearchIndex, clearSearchIndex, prepareSearchLogout, parseSearchQuery } from './utils/searchIndex'
 export type { RebuildProgress, ParsedQuery } from './utils/searchIndex'
-export { buildScopedStorageKey, getStorageScopeJid } from './utils/storageScope'
+export { buildScopedStorageKey, captureStorageScope, getStorageScopeJid } from './utils/storageScope'
 export { getRoomModerationId, roomStanzaIdsMergeable } from './utils/roomStanzaId'
 
 // The SDK's diagnostic channel: one subscription carrying every seam the SDK

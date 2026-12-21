@@ -4,8 +4,9 @@ import {
   useXMPP,
   encryptFile,
   E2EEPluginError,
-  getStorageScopeJid,
+  captureStorageScope,
   isE2EEPluginError,
+  type E2EEManager,
   type FileAttachment,
   type FileEncryption,
   type ThumbnailInfo,
@@ -43,6 +44,7 @@ interface UploadState {
   isUploading: boolean
   progress: number  // 0-100
   error: string | null
+  errorScope?: { peer: string; storage: ReturnType<typeof captureStorageScope>; manager?: E2EEManager | null }
   /** The file being uploaded, while `isUploading`. */
   file?: File
 }
@@ -151,7 +153,7 @@ async function uploadBlobViaSlot(
  * Hook for uploading files via XEP-0363 HTTP File Upload.
  * Returns upload state and functions for file upload.
  */
-export function useFileUpload() {
+export function useFileUpload(visiblePeer?: string | null) {
   const { t } = useTranslation()
   // Get client from context for methods (avoiding useConnection's 12+ subscriptions)
   const { client } = useXMPP()
@@ -172,6 +174,7 @@ export function useFileUpload() {
   })
 
   const running = useRef(new Set<AbortController>())
+  const latestUpload = useRef(0)
 
   /** Stop the running upload; its `uploadFile` call resolves null without an error. */
   const cancelUpload = useCallback(() => {
@@ -180,7 +183,7 @@ export function useFileUpload() {
 
   // `setState` from useState is stable, so no deps are needed here.
   const clearError = useCallback(() => {
-    setState(s => ({ ...s, error: null }))
+    setState(s => ({ ...s, error: null, errorScope: undefined }))
   }, [])
 
   /**
@@ -200,21 +203,25 @@ export function useFileUpload() {
    * optional encryption metadata, or null on failure.
    */
   const uploadFile = useCallback(async (file: File, options?: FileUploadOptions): Promise<FileAttachment | null> => {
+    const uploadId = ++latestUpload.current
+    const publish = (next: React.SetStateAction<UploadState>) => {
+      if (uploadId === latestUpload.current) setState(next)
+    }
     const requestSlot: RequestSlot = options?.suggestedRetentionSeconds === undefined ? requestUploadSlot
       : (filename, size, contentType) => client.server.requestUploadSlot(filename, size, contentType, { suggestedRetentionSeconds: options.suggestedRetentionSeconds })
     if (!httpUploadService) {
-      setState(s => ({ ...s, error: t('upload.notSupported') }))
+      publish({ isUploading: false, progress: 0, error: t('upload.notSupported') })
       return null
     }
 
     // Check file size
     if (httpUploadService.maxFileSize && file.size > httpUploadService.maxFileSize) {
       const maxMB = Math.round(httpUploadService.maxFileSize / 1024 / 1024)
-      setState(s => ({ ...s, error: t('upload.fileTooLarge', { max: maxMB }) }))
+      publish({ isUploading: false, progress: 0, error: t('upload.fileTooLarge', { max: maxMB }) })
       return null
     }
 
-    setState({ isUploading: true, progress: 0, error: null, file })
+    publish({ isUploading: true, progress: 0, error: null, file })
     const controller = new AbortController()
     const { signal } = controller
     running.current.add(controller)
@@ -222,13 +229,14 @@ export function useFileUpload() {
     const manager = client.e2ee
     const direct = options?.directRecipient && platform().shell === 'desktop'
       ? { kind: 'direct' as const, peer: options.directRecipient } : null
-    const account = direct ? getStorageScopeJid() : null
+    const storage = captureStorageScope()
+    const account = storage.jid
     let securityRevision = 0
-    const unsubscribe = direct && manager?.onConversationSecurityChanged((peer) => {
-      if (peer === null || peer === direct.peer) securityRevision++
+    const unsubscribe = direct && manager?.onAttachmentEligibilityInvalidated((peer) => {
+      if (peer === null || peer.toLowerCase() === direct.peer.toLowerCase()) securityRevision++
     })
     const checkAccount = () => {
-      if (client.e2ee !== manager || getStorageScopeJid() !== account || (manager && manager.getAccountJid() !== account)) {
+      if (client.e2ee !== manager || !storage.isCurrent() || (manager && manager.getAccountJid() !== account)) {
         throw new E2EEPluginError('transient', 'omemo-not-ready', 'The upload account changed')
       }
     }
@@ -248,6 +256,7 @@ export function useFileUpload() {
 
     const transfer = async () => {
       let shouldEncrypt = options?.encrypt === true
+      let explicitPlaintext = false
       let eligibilityRevision = securityRevision
       if (direct) {
         checkAccount()
@@ -263,7 +272,8 @@ export function useFileUpload() {
           })
           checkAccount()
           throwIfCancelled(signal)
-          if (eligibilityRevision !== securityRevision) throw changed()
+          explicitPlaintext = eligibility.status === 'not-encrypted' && eligibility.reason === 'forced-plaintext'
+          if (!explicitPlaintext && eligibilityRevision !== securityRevision) throw changed()
           switch (eligibility.status) {
             case 'unsupported':
               throw new E2EEPluginError('permanent', eligibility.code, 'The selected route cannot deliver an attachment')
@@ -290,10 +300,10 @@ export function useFileUpload() {
       const beforeTransfer = direct ? async () => {
         const checkEligibility = () => {
           checkAccount()
-          if (eligibilityRevision !== securityRevision) throw changed()
+          if (explicitPlaintext ? !manager?.isForcedPlaintext(direct) : eligibilityRevision !== securityRevision) throw changed()
         }
         checkEligibility()
-        if (shouldEncrypt) return checkEligibility
+        if (shouldEncrypt || explicitPlaintext) return checkEligibility
         const optedIn = omemoEnabledForAccount(account)
         const forced = manager?.isForcedPlaintext(direct)
         if ((manager || optedIn) && await readProtection(direct)) throw changed()
@@ -350,7 +360,7 @@ export function useFileUpload() {
         file.size,
         thumbnailSize,
         overall => {
-          if (!signal.aborted) setState(s => ({ ...s, progress: overall }))
+          if (!signal.aborted) publish(s => ({ ...s, progress: overall }))
         },
       )
 
@@ -407,7 +417,7 @@ export function useFileUpload() {
         await untilCancelled(transfer(), signal)
 
       options?.onRetentionApplied?.(appliedRetentionSeconds)
-      setState({ isUploading: false, progress: 100, error: null })
+      publish({ isUploading: false, progress: 100, error: null })
 
       // `url` is always the plain HTTPS URL of the (cipher)text on the
       // upload server. Encryption params ride in `encryption`. Chat.ts
@@ -431,7 +441,9 @@ export function useFileUpload() {
       let message: string | null = encryptionError ? t(encryptionError) : err instanceof Error ? err.message : t('upload.failed')
       if (err instanceof UploadTimeoutError) message = t('upload.timedOut')
       if (err instanceof UploadCancelledError) message = null
-      setState({ isUploading: false, progress: 0, error: message })
+      publish({ isUploading: false, progress: 0, error: message,
+        errorScope: direct ? { peer: direct.peer, storage, manager } : undefined,
+      })
       return null
     } finally {
       if (unsubscribe) unsubscribe()
@@ -439,8 +451,12 @@ export function useFileUpload() {
     }
   }, [httpUploadService, t, requestUploadSlot, client])
 
+  const { errorScope, ...visibleState } = state
+  const matchesErrorScope = !errorScope || (errorScope.storage.isCurrent() && errorScope.manager === client.e2ee &&
+    (visiblePeer === undefined || errorScope.peer === visiblePeer))
   return {
-    ...state,
+    ...visibleState,
+    error: matchesErrorScope ? state.error : null,
     uploadFile,
     cancelUpload,
     clearError,
