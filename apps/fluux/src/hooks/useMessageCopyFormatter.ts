@@ -24,6 +24,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { buildCopyText, type CopyMessageMeta } from '@/utils/buildCopyText'
+import { boundaryOnlyEndBubble } from '@/utils/messageCopySelection'
 
 interface UseMessageCopyFormatterOptions<T extends { id: string }> {
   /** Callback ref setter - returns the element when set */
@@ -57,13 +58,13 @@ function uniqueMessageIndex(messages: readonly { id: string }[], id: string): nu
 }
 
 /** Collect copy metadata from the mounted bubbles the selection intersects (DOM path). */
-function collectDomSelection(container: HTMLElement, range: Range): CopyMessageMeta[] {
+function collectDomSelection(container: HTMLElement, range: Range, untouchedEnd: Element | null): CopyMessageMeta[] {
   // The list wrapper also carries the sender and id, but only the bubble has copy text.
   const elements = container.querySelectorAll<HTMLElement>('[data-message-body]')
   const meta: CopyMessageMeta[] = []
 
   elements.forEach((el) => {
-    if (!range.intersectsNode(el)) return
+    if (el === untouchedEnd || !range.intersectsNode(el)) return
     const { messageId = '', messageFrom = '', messageTime = '', messageBody = '', messageDate = '' } = el.dataset
     meta.push({ id: messageId, from: messageFrom, time: messageTime, body: messageBody, date: messageDate })
   })
@@ -123,6 +124,8 @@ export function useMessageCopyFormatter<T extends { id: string } = { id: string 
         e.clipboardData?.setData('text/plain', text)
       }
 
+      const untouchedEnd = boundaryOnlyEndBubble(range)
+
       // The store gives the ordered span, but a client ID shared by multiple rows
       // cannot identify an endpoint. Only the DOM can tell those rows apart.
       const msgs = messagesRef.current
@@ -136,13 +139,15 @@ export function useMessageCopyFormatter<T extends { id: string } = { id: string 
           if (i0 !== -1 && i1 !== -1) {
             const lo = Math.min(i0, i1)
             const hi = Math.max(i0, i1)
-            setClipboard(buildCopyText(msgs.slice(lo, hi + 1).map(format), { locale }))
+            const selected = msgs.slice(lo, hi + 1)
+            const selectedRows = untouchedEnd ? selected.filter((message) => message.id !== endId) : selected
+            setClipboard(buildCopyText(selectedRows.map(format), { locale }))
             return
           }
         }
       }
 
-      setClipboard(buildCopyText(collectDomSelection(container, range), { locale }))
+      setClipboard(buildCopyText(collectDomSelection(container, range, untouchedEnd), { locale }))
     }
 
     container.addEventListener('copy', handleCopy)

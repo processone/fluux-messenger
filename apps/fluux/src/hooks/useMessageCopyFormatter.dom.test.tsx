@@ -15,13 +15,28 @@ function copyAcrossRows({
   enabled,
   rendered = messages,
   store = messages.slice(0, 1),
-}: { virtualized: boolean; enabled: boolean; rendered?: CopyMessageMeta[]; store?: CopyMessageMeta[] }) {
+  endAtTextStart,
+  writer = 'both',
+}: {
+  virtualized: boolean
+  enabled: boolean
+  rendered?: CopyMessageMeta[]
+  store?: CopyMessageMeta[]
+  endAtTextStart?: string
+  writer?: 'sender-grouped' | 'dated' | 'both'
+}) {
   const { container, getByText } = render(<>
     {rendered.map(({ id, from, date, time, body }) => (
       <div key={`${id}:${date}`}>
         <div data-date-separator={date} />
         <div data-message-id={id} data-message-from="emma@fluux.chat">
-          <div data-message-id={id} data-message-from={from} data-message-date={date} data-message-time={time} data-message-body={body}>{body}</div>
+          <div data-message-id={id} data-message-from={from} data-message-date={date} data-message-time={time} data-message-body={body}>
+            <div data-msg-avatar-column className="select-none">{from[0].toUpperCase()}</div>
+            <div data-msg-column>
+              <div data-msg-sender><span>{from}</span><span>{time}</span></div>
+              <div>{body}</div>
+            </div>
+          </div>
         </div>
       </div>
     ))}
@@ -32,20 +47,24 @@ function copyAcrossRows({
   renderHook(() => {
     useMessageCopyFormatter({
       containerRef,
-      enabled,
+      enabled: enabled && writer !== 'sender-grouped',
       locale: 'de',
       messages: virtualized ? store : undefined,
       formatForCopy: virtualized ? (message: CopyMessageMeta) => message : undefined,
     })
-    useMessageCopy(containerRef, enabled)
+    useMessageCopy(containerRef, enabled && writer !== 'dated')
   })
 
-  const firstText = getByText(messages[0].body).firstChild!
-  const lastText = getByText(messages[1].body).firstChild!
+  const firstText = getByText(rendered[0].body).firstChild!
+  const lastText = getByText(rendered[1].body).firstChild!
   const selection = window.getSelection()!
   const range = document.createRange()
   range.setStart(firstText, 0)
-  range.setEnd(lastText, messages[1].body.length)
+  if (endAtTextStart) {
+    range.setEnd(getByText(endAtTextStart).firstChild!, 0)
+  } else {
+    range.setEnd(lastText, rendered[1].body.length)
+  }
   selection.removeAllRanges()
   selection.addRange(range)
 
@@ -86,4 +105,32 @@ it('does not pull an unselected message into a transcript when a virtualized end
 
 it('leaves text selection in a static preview to the browser', () => {
   expect(copyAcrossRows({ virtualized: false, enabled: false })).toEqual({ handled: false, text: undefined })
+})
+
+// FLM-2028: WebKit can end a drag before the next sender’s first character.
+const reactionMessage = {
+  ...messages[0],
+  body: 'The reaction picker stops scrolling before it reaches the last emoji.',
+}
+const reply = { ...messages[1], from: 'you', body: 'I will take a look.' }
+
+it.each([
+  ['sender-grouped', false],
+  ['dated', false],
+  ['dated', true],
+] as const)('leaves the offset-zero copy to the browser (%s writer, virtualized=%s)', (writer, virtualized) => {
+  const rendered = [reactionMessage, reply]
+  expect(copyAcrossRows({
+    virtualized, enabled: true, rendered, store: rendered, writer, endAtTextStart: reply.from,
+  })).toEqual({ handled: false, text: undefined })
+})
+
+it('formats two selected messages but omits the untouched third row from the store span', () => {
+  const untouched = { ...reply, id: 'm3' }
+  const rendered = [...messages, untouched]
+  expect(copyAcrossRows({ virtualized: true, enabled: true, rendered, store: rendered, endAtTextStart: untouched.from })).toEqual(expectedCopy)
+})
+
+it('keeps the transcript when offset zero in the second body still selects its sender and time', () => {
+  expect(copyAcrossRows({ virtualized: true, enabled: true, store: messages, endAtTextStart: messages[1].body })).toEqual(expectedCopy)
 })
