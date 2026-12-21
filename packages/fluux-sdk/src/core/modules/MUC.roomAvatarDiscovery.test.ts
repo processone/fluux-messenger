@@ -229,6 +229,27 @@ describe('XEP-0486 room avatar discovery', () => {
     expect(joinFrames(outgoing)).toEqual([`${ROOM}/Alex`])
   })
 
+  it('clears a previously discovered avatar and its mapping when a fresh join confirms withdrawal', async () => {
+    await client.rooms.joinRoom(ROOM, 'Alex')
+    const apply = vi.spyOn(client.profile, 'applyRoomAvatarDiscovery')
+    client.rooms.handle(ownPresence())
+    await apply.mock.results[0]?.value
+    await displayedImage(initial)
+    await client.rooms.leaveRoom(ROOM)
+
+    advertised = []
+    photos = []
+    await client.rooms.joinRoom(ROOM, 'Alex')
+    client.rooms.handle(ownPresence())
+    await apply.mock.results[1]?.value
+    expect(room()?.joined).toBe(true)
+    expect(room()?.avatar).toBeUndefined()
+    expect(room()?.avatarHash).toBeUndefined()
+    expect(await getAvatarHash(ROOM)).toBeNull()
+    expect(vCardTargets).toEqual([ROOM])
+    expect(joinFrames(outgoing)).toEqual([`${ROOM}/Alex`, `${ROOM}/Alex`])
+  })
+
   it('discards a displayed legacy mismatch when the same hash is advertised by discovery', async () => {
     roomStore.getState().setRoomJoined(ROOM, true)
     photos = [photo(replacement)]

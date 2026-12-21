@@ -1043,12 +1043,7 @@ export class MUC extends BaseModule {
     // FLM-269: discovery is part of joining, not an idle bookmarked-room state.
     // Publish the intent before its first await, including for a newly opened room.
     if (existingRoom) {
-      const previousDiscovery = existingRoom.avatarDiscoveryHashes !== undefined
-      if (previousDiscovery) void clearNoAvatar(roomJid, this.avatarState.capture(roomJid, null))
-      this.deps.emitSDK('room:updated', { roomJid, updates: {
-        isJoining: true,
-        ...(previousDiscovery && { avatarDiscoveryHashes: undefined, avatarFromPresence: undefined }),
-      } })
+      this.deps.emitSDK('room:updated', { roomJid, updates: { isJoining: true } })
     } else {
       this.deps.emitSDK('room:added', { room: {
         jid: roomJid, name: getLocalPart(roomJid), nickname,
@@ -1094,6 +1089,15 @@ export class MUC extends BaseModule {
     }
     if (!existingRoom || (roomFeatures?.name && existingRoom.name === getLocalPart(roomJid))) {
       updates.name = roomName
+    }
+    const previousDiscovery = existingRoom?.avatarDiscoveryHashes
+    if (previousDiscovery !== undefined) {
+      // Let the join completion retire a prior discovery image only on confirmed withdrawal.
+      if (!(previousDiscovery.length && roomFeatures?.avatarHashes?.length === 0)) {
+        void clearNoAvatar(roomJid, this.avatarState.capture(roomJid, null))
+        updates.avatarDiscoveryHashes = undefined
+        updates.avatarFromPresence = undefined
+      }
     }
     this.deps.emitSDK('room:updated', { roomJid, updates })
 
