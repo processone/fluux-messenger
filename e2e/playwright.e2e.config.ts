@@ -283,8 +283,8 @@ export default defineConfig({
       ? isolatedPort === null ? 'npm run dev' : `npm run dev -w @xmpp/fluux -- --host 127.0.0.1 --port ${isolatedPort} --strictPort`
       : prebuiltDemo ? previewCommand : `npm run build:e2e && ${previewCommand}`,
     url: BASE_URL,
-    // CI always starts a fresh server; locally reuse a running one if present.
-    reuseExistingServer: !process.env.CI,
+    // Standalone runs must not skip the build or use an unrelated dev server.
+    reuseExistingServer: prebuiltDemo && !process.env.CI,
     // The build runs inside this budget (~10s locally, more on a cold CI runner), so it
     // is roomier than the dev server's would need to be.
     timeout: useDevServer ? 120_000 : 240_000,
