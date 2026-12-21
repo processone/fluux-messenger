@@ -237,7 +237,7 @@ export function useFileUpload(visiblePeer?: string | null) {
     })
     const checkAccount = () => {
       if (client.e2ee !== manager || !storage.isCurrent() || (manager && manager.getAccountJid() !== account)) {
-        throw new E2EEPluginError('transient', 'omemo-not-ready', 'The upload account changed')
+        throw new E2EEPluginError('transient', 'strategy-unavailable', 'The upload account changed')
       }
     }
     const readProtection = async (target: NonNullable<typeof direct>) => {
@@ -252,12 +252,13 @@ export function useFileUpload(visiblePeer?: string | null) {
       return selected !== null
     }
 
-    const changed = () => new E2EEPluginError('transient', 'omemo-not-ready', 'Upload protection changed')
+    const changed = () => new E2EEPluginError('transient', 'strategy-unavailable', 'Upload protection changed')
 
     const transfer = async () => {
       let shouldEncrypt = options?.encrypt === true
       let explicitPlaintext = false
       let eligibilityRevision = securityRevision
+      let checkRoutes: (() => void) | undefined
       if (direct) {
         checkAccount()
         // Clear bytes need the account's persisted policy even if the manager is not ready.
@@ -266,7 +267,7 @@ export function useFileUpload(visiblePeer?: string | null) {
         throwIfCancelled(signal)
         eligibilityRevision = securityRevision
         if (manager) {
-          const eligibility = await manager.checkAttachmentEligibility(direct).catch((error: unknown) => {
+          const eligibility = await manager.checkAttachmentEligibility(direct, check => { checkRoutes = check }).catch((error: unknown) => {
             if (isE2EEPluginError(error)) throw error
             throw new E2EEPluginError('transient', 'strategy-unavailable', 'Attachment eligibility is unavailable', error)
           })
@@ -301,6 +302,7 @@ export function useFileUpload(visiblePeer?: string | null) {
         const checkEligibility = () => {
           checkAccount()
           if (explicitPlaintext ? !manager?.isForcedPlaintext(direct) : eligibilityRevision !== securityRevision) throw changed()
+          checkRoutes?.()
         }
         checkEligibility()
         if (shouldEncrypt || explicitPlaintext) return checkEligibility

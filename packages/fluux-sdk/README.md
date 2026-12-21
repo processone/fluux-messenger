@@ -140,9 +140,11 @@ records without using them to encrypt. A usable bundle is only a candidate:
 creating a session, wrapping keys, and verifying the final recipient set still
 happen at send time. Discard the result if the client switches accounts. Use
 `onAttachmentEligibilityInvalidated` to discard the approval if the peer's
-routes or the connection change before a slot or transfer. An explicit
-plaintext choice remains valid only while that same account's override stays
-active. Keep the normal checks immediately before transfer and again when sending.
+routes or the connection change before a slot or transfer. Also invoke any
+synchronous route guard supplied to the check's optional second argument
+before each handoff; it can reject a snapshot invalidated by a later plugin
+refresh without a notification. An explicit plaintext choice remains valid
+only while that same account's override stays active. Keep the normal checks immediately before transfer and again when sending.
 
 ## Architecture
 

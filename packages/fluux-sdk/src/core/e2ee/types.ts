@@ -701,7 +701,11 @@ export interface E2EEPlugin {
   probeAttachmentPeer?(peer: BareJID): Promise<AttachmentPeerProbe>
 
   /** Discover attachment support without encrypting, changing sessions or accepting identities. */
-  checkAttachmentEligibility?(peer: BareJID, options?: OutboundEncryptionOptions): Promise<EncryptedAttachmentEligibility>
+  checkAttachmentEligibility?(
+    peer: BareJID,
+    options?: OutboundEncryptionOptions,
+    retainRouteCheck?: (checkCurrent: () => void) => void,
+  ): Promise<EncryptedAttachmentEligibility>
 
   /** Open a conversation, returning an opaque handle for subsequent calls. */
   openConversation(target: ConversationTarget): Promise<ConversationHandle>

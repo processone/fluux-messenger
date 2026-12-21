@@ -621,9 +621,13 @@ export class E2EEManager {
   /**
    * Advisory check for attachments in a direct chat. Never encrypts or opens a
    * conversation. Discovery may read the network. A result neither authorizes
-   * plaintext nor replaces send-time policy and encryption checks.
+   * plaintext nor replaces send-time policy and encryption checks. A plugin
+   * can provide a synchronous guard against changes to the routes it read.
    */
-  async checkAttachmentEligibility(target: Extract<ConversationTarget, { kind: 'direct' }>): Promise<AttachmentEligibility> {
+  async checkAttachmentEligibility(
+    target: Extract<ConversationTarget, { kind: 'direct' }>,
+    retainRouteCheck?: (checkCurrent: () => void) => void,
+  ): Promise<AttachmentEligibility> {
     if (this.shutdownPromise) return { status: 'unresolved' }
     if (this.isForcedPlaintext(target)) return { status: 'not-encrypted', reason: 'forced-plaintext' }
     const pin = this.getPinnedStrategy(target)
@@ -653,7 +657,7 @@ export class E2EEManager {
       const { plugin, options } = selected
       const snapshot = discovery.snapshots.get(plugin) ?? await plugin.probeAttachmentPeer?.(target.peer)
       if (!selectionAgrees()) return { status: 'unresolved' }
-      const result = await (snapshot ? snapshot.check(options) : plugin.checkAttachmentEligibility?.(target.peer, options))
+      const result = await (snapshot ? snapshot.check(options) : plugin.checkAttachmentEligibility?.(target.peer, options, retainRouteCheck))
       return selectionAgrees() && this.plugins.get(plugin.descriptor.id) === plugin && result &&
         (!discovery.incomplete || result.status === 'unresolved') ? result : { status: 'unresolved' }
     } catch (error) {

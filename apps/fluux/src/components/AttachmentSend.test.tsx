@@ -4,8 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { E2EEManager, InMemoryStorageBackend } from '@fluux/sdk'
 import { OmemoPlugin } from '@fluux/omemo-plugin'
 import { setStorageScopeJid } from '../../../../packages/fluux-sdk/src/utils/storageScope'
-import { publishDeviceList } from '../../../../packages/omemo-plugin/src/pep'
-import { createMockPluginContext, type MockNetwork } from '../../../../packages/omemo-plugin/src/testing/MockPluginContext'
+import { deviceListToXml, publishDeviceList } from '../../../../packages/omemo-plugin/src/pep'
+import { createMockPluginContext, seedPeer, type MockNetwork } from '../../../../packages/omemo-plugin/src/testing/MockPluginContext'
+import { devicesNode } from '../../../../packages/omemo-plugin/src/namespaces'
+import { elementToData } from '../../../../packages/omemo-plugin/src/stanzaData'
 import { setPlatformForTesting } from '@/platform'
 import { useFileUpload } from '@/hooks/useFileUpload'
 import en from '@/i18n/locales/en.json'
@@ -142,7 +144,7 @@ describe('Session 03 attachment delivery', () => {
     expect(screen.getByText('agenda.txt')).toBeVisible()
   })
 
-  it.each(['new stream', 'PEP list change'] as const)('does not start the PUT after a %s invalidates the slot decision', async change => {
+  it.each(['new stream', 'PEP list change', 'device-list refresh without a notification'] as const)('does not start the PUT after a %s invalidates the slot decision', async change => {
     const { sender, recipient } = await routes('modern')
     let release!: () => void
     const holdTrustWrite = new Promise<void>(resolve => { release = resolve })
@@ -154,9 +156,12 @@ describe('Session 03 attachment delivery', () => {
     })
     mock.slot.mockImplementationOnce(async () => {
       if (change === 'new stream') sender.manager.notifyReconnected({ resumed: false })
-      else {
+      else if (change === 'PEP list change') {
         writingChangedList = true
         await publishDeviceList(recipient.xmpp, [])
+      } else {
+        seedPeer(sender.net, bob, devicesNode(), elementToData(deviceListToXml([])))
+        await sender.manager.listPeerIdentities(bob)
       }
       return { putUrl: 'https://upload.example.org/put/1', getUrl: 'https://upload.example.org/get/1', headers: {} }
     })
@@ -165,9 +170,19 @@ describe('Session 03 attachment delivery', () => {
       await act(async () => {
         expect(await result.current.uploadFile(agenda(), { directRecipient: bob, encrypt: true })).toBeNull()
       })
-      expect(result.current.error).toBe('chat.encryption.omemoNotReady')
+      expect(result.current.error).toBe(change === 'device-list refresh without a notification'
+        ? 'chat.encryption.omemoDeviceListChanged'
+        : 'contacts.encryption.unavailableNowTitle')
       expect(mock.slot).toHaveBeenCalledOnce()
       expect(mock.invoke).not.toHaveBeenCalled()
+      if (change === 'device-list refresh without a notification') {
+        seedPeer(sender.net, bob, devicesNode(), elementToData(deviceListToXml([recipient.id])))
+        await act(async () => {
+          expect(await result.current.uploadFile(agenda(), { directRecipient: bob, encrypt: true })).toMatchObject({ name: 'agenda.txt' })
+        })
+        expect(mock.slot).toHaveBeenCalledTimes(2)
+        expect(mock.invoke).toHaveBeenCalledOnce()
+      }
     } finally {
       release()
       write.mockRestore()

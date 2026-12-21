@@ -602,7 +602,11 @@ export class OmemoPlugin implements E2EEPlugin {
     return { own, current, lists }
   }
 
-  async checkAttachmentEligibility(jid: BareJID, options?: OutboundEncryptionOptions): Promise<EncryptedAttachmentEligibility> {
+  async checkAttachmentEligibility(
+    jid: BareJID,
+    options?: OutboundEncryptionOptions,
+    retainRouteCheck?: (checkCurrent: () => void) => void,
+  ): Promise<EncryptedAttachmentEligibility> {
     const lifecycle = this.activeLifecycle()
     const peer = canonicalOwner(jid)
     const acc = await this.loadRoutingAccount()
@@ -621,10 +625,12 @@ export class OmemoPlugin implements E2EEPlugin {
         }
       }
     }
-    for (const list of lists.values()) list.checkCurrent()
+    const checkCurrent = () => { for (const list of lists.values()) list.checkCurrent() }
+    checkCurrent()
     if (legacy) return { status: 'unsupported', code: 'omemo-legacy-text-only' }
     if (!modern) return { status: 'unresolved', code: this.noRecipients(current.state).code }
     if (options?.requireVerifiedRecipient && !verified) return { status: 'unresolved', code: 'omemo-device-list-changed' }
+    retainRouteCheck?.(checkCurrent)
     return { status: 'supported' }
   }
 

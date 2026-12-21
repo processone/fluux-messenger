@@ -277,7 +277,7 @@ describe('useFileUpload', () => {
         const { result } = renderHook(useFileUpload)
         await act(async () => {
           const upload = result.current.uploadFile(agenda(), { directRecipient, encrypt: true })
-          expect(mockClient.e2ee.checkAttachmentEligibility).toHaveBeenCalledWith({ kind: 'direct', peer: directRecipient })
+          expect(mockClient.e2ee.checkAttachmentEligibility).toHaveBeenCalledWith({ kind: 'direct', peer: directRecipient }, expect.any(Function))
           account = 'jordan@example.org'
           setStorageScopeJid(account)
           finish({ status: 'supported' })
@@ -367,7 +367,7 @@ describe('useFileUpload', () => {
         await act(async () => {
           expect(await result.current.uploadFile(file, { directRecipient, encrypt: true })).toBeNull()
         })
-        expect(result.current.error).toBe('chat.encryption.omemoNotReady')
+        expect(result.current.error).toBe('contacts.encryption.unavailableNowTitle')
         expect(mockRequestUploadSlot).toHaveBeenCalledOnce()
         expect(nativeUpload).toHaveBeenCalledOnce()
       } finally {
@@ -432,7 +432,7 @@ describe('useFileUpload', () => {
         await act(async () => {
           expect(await result.current.uploadFile(file, { directRecipient: 'camille@example.org' })).toBeNull()
         })
-        expect(result.current.error).toBe('chat.encryption.omemoNotReady')
+        expect(result.current.error).toBe('contacts.encryption.unavailableNowTitle')
         expect(mockRequestUploadSlot).toHaveBeenCalledOnce()
         expect(listenUpload).toHaveBeenCalledOnce()
         expect(nativeUpload).not.toHaveBeenCalled()
