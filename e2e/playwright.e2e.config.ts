@@ -158,8 +158,8 @@ const excludeWebkitScrollReading = process.env.FLUUX_E2E_EXCLUDE_WEBKIT_SCROLL_R
 
 export default defineConfig({
   testDir: '.',
-  // Playwright runs this after starting or reusing the preview and before launching workers.
-  globalSetup: prebuiltDemo ? './harness/verifyLocalDemo.ts' : undefined,
+  // A reused production preview can pass the launch check without exercising development middleware.
+  globalSetup: useDevServer ? undefined : './harness/verifyLocalDemo.ts',
 
   // No globalSetup warm-up, and no more load-time optimisation aimed at the first-attempt
   // webkit stall. Two attempts were made and both failed: a warm-up that loaded the demo

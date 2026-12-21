@@ -279,12 +279,13 @@ npm run test:run -w @fluux/sdk -- --maxWorkers=1
 `npm run test:e2e -- --project="xmpp-middleware-*"` starts a loopback XMPP
 server and signs in through the real web app. It exercises legacy resource
 binding and checks that a server ping gets a matching IQ result without any
-unhandled page errors or detached middleware diagnostics. The development server
-and the bundled E2E build complete the two detached xmpp.js 0.14.0 middleware
-calls; production builds and installed dependencies are not rewritten. Remove the development transform when
-the published dependency returns the incoming middleware chain and waits for
-downstream resource-binding work. Rerun the loopback test without the transform
-before retiring it.
+unhandled page errors or detached middleware diagnostics. The bundled run
+verifies the served files against the development build before launching browsers.
+The development server and the bundled E2E build complete the two detached
+xmpp.js 0.14.0 middleware calls. Production builds and installed dependencies
+are not rewritten. Remove the development transform when the published dependency
+returns the incoming chain and waits for downstream resource-binding work. Rerun
+the loopback test without the transform before retiring it.
 
 `npm run test:e2e -- --project=pwa-startup-chromium` checks the built app's root
 page in a fresh Chromium context. The app must activate its own worker, then

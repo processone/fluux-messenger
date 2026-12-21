@@ -15,9 +15,11 @@ const completions = [
 ]
 
 export function xmppMiddlewareCompletion() {
-  return {
+  let development = false
+  const optimizer = {
     name: 'xmpp-middleware-completion',
     transform(source, id) {
+      if (!development) return
       const path = id.replaceAll('\\', '/')
       const completion = completions.find(({ dependency }) => path.endsWith(`/node_modules/@xmpp/${dependency}/index.js`))
       if (!completion) return
@@ -29,4 +31,14 @@ export function xmppMiddlewareCompletion() {
       return source.replace(before, after)
     },
   } satisfies Plugin
+
+  const build = {
+    ...optimizer,
+    configResolved() {
+      // Vite may load NODE_ENV=development from a mode's dotenv file after evaluating the config.
+      development = process.env.NODE_ENV === 'development'
+    },
+  } satisfies Plugin
+
+  return { build, optimizer }
 }

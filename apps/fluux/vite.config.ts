@@ -53,8 +53,7 @@ const appVersion = getVersion()
  * config in a function and reindenting 150 lines of unrelated code.
  */
 const isE2EBuild = process.env.FLUUX_E2E_BUILD === '1'
-// Match koa-compose's development dispatch, including bundled E2E builds in Vite's production mode.
-const checkMiddlewareCompletion = process.env.NODE_ENV === 'development'
+const xmppCompletion = xmppMiddlewareCompletion()
 
 export default defineConfig(({ mode }) => ({
   base: './',
@@ -66,7 +65,7 @@ export default defineConfig(({ mode }) => ({
     },
   },
   plugins: [
-    checkMiddlewareCompletion && xmppMiddlewareCompletion(),
+    xmppCompletion.build,
     react(),
     babel({
       plugins: [['babel-plugin-react-compiler', reactCompilerOptions]],
@@ -179,7 +178,7 @@ export default defineConfig(({ mode }) => ({
   optimizeDeps: {
     exclude: ['@fluux/sdk', '@fluux/openpgp-plugin', '@fluux/omemo-plugin'], // Don't pre-bundle local SDK so changes are picked up
     rolldownOptions: {
-      plugins: checkMiddlewareCompletion ? [xmppMiddlewareCompletion()] : [],
+      plugins: [xmppCompletion.optimizer],
     },
   },
   build: {
