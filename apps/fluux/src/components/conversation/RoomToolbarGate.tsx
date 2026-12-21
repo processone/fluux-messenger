@@ -1,28 +1,25 @@
 import { createContext, useLayoutEffect, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 
-export const RoomToolbarsPending = createContext(false)
+export const RoomToolbarMode = createContext<'deferred' | 'on-demand' | 'keyboard'>('deferred')
 
-// One schedule for the first populated list in each room. React can finish
-// deferred work before the browser has painted the positioned message rows.
 export function RoomToolbarGate({ children, hasMessages }: { children: ReactNode, hasMessages: boolean }) {
-  const [pending, setPending] = useState(true)
+  const [keyboard, setKeyboard] = useState(false)
 
   useLayoutEffect(() => {
-    if (!pending || !hasMessages) return
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => setPending(false))
-    })
+    if (keyboard || !hasMessages) return
     // The browser chooses the next focus target immediately after keydown.
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Tab') flushSync(() => setPending(false))
+      if (event.key !== 'Tab') return
+      // A trapped Tab must leave the dialog's return-focus target mounted.
+      if (event.target instanceof Element && event.target.closest('[aria-modal="true"]')) return
+      flushSync(() => setKeyboard(true))
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => {
-      cancelAnimationFrame(frame)
       window.removeEventListener('keydown', onKeyDown, true)
     }
-  }, [pending, hasMessages])
+  }, [keyboard, hasMessages])
 
-  return <RoomToolbarsPending.Provider value={pending}>{children}</RoomToolbarsPending.Provider>
+  return <RoomToolbarMode.Provider value={keyboard ? 'keyboard' : 'on-demand'}>{children}</RoomToolbarMode.Provider>
 }

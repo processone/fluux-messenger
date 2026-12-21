@@ -502,21 +502,47 @@ describe('MessageBubble', () => {
       const frame = () => act(() => { vi.advanceTimersToNextFrame() })
       const controls = () => document.querySelectorAll('[data-message-toolbar]')
 
-      it('waits for populated rows and a paint opportunity, restarting on room change', () => {
+      it('keeps idle toolbars lightweight after paint and resets keyboard mode on room change', () => {
         const view = render(entry('one', false))
         frame()
         frame()
         view.rerender(entry('one'))
         expect(controls()).toHaveLength(2)
         frame()
+        frame()
+        expect(controls()).toHaveLength(2)
+        fireEvent.keyDown(document, { key: 'Tab' })
+        expect(controls()).toHaveLength(3)
         view.rerender(entry('two'))
         frame()
         expect(controls()).toHaveLength(2)
         frame()
-        expect(controls()).toHaveLength(3)
+        expect(controls()).toHaveLength(2)
       })
 
-      it('keeps a touch started before paint through the idle toolbar mount', () => {
+      it('offers the message actions dialog without hover or a Tab key event', () => {
+        const props = createDefaultProps({ isHovered: false, message: createTestMessage({ type: 'groupchat' }) })
+        render(<RoomToolbarGate hasMessages><MessageBubble {...props} /></RoomToolbarGate>)
+        const trigger = screen.getByRole('button', { name: 'chat.moreOptions — Alice' })
+        expect(trigger).toHaveAttribute('aria-haspopup', 'dialog')
+        expect(trigger).toHaveAttribute('data-message-actions-trigger')
+        fireEvent.click(trigger)
+        const dialog = screen.getByRole('dialog', { name: 'chat.moreOptions' })
+        fireEvent.click(within(dialog).getByText('chat.reply'))
+        expect(props.onReply).toHaveBeenCalledOnce()
+      })
+
+      it('retains the same controls after hover leaves the row', () => {
+        const props = createDefaultProps({ isHovered: false })
+        const row = (hover: boolean) => <RoomToolbarGate hasMessages><MessageBubble {...props} isHovered={hover} /></RoomToolbarGate>
+        const view = render(row(false))
+        view.rerender(row(true))
+        const action = screen.getByRole('button', { name: 'chat.reply' })
+        view.rerender(row(false))
+        expect(screen.getByRole('button', { name: 'chat.reply' })).toBe(action)
+      })
+
+      it('keeps a touch started before paint without mounting the hover toolbar', () => {
         const props = createDefaultProps({ isHovered: false, message: createTestMessage({ type: 'groupchat' }) })
         render(<RoomToolbarGate hasMessages><MessageBubble {...props} /></RoomToolbarGate>)
         expect(controls()).toHaveLength(0)
@@ -524,7 +550,7 @@ describe('MessageBubble', () => {
         fireEvent.touchStart(target)
         frame()
         frame()
-        expect(controls()).toHaveLength(1)
+        expect(controls()).toHaveLength(0)
         act(() => { vi.advanceTimersByTime(500) })
         fireEvent.touchEnd(target)
         expect(screen.getByRole('dialog', { name: 'chat.moreOptions' })).toBeInTheDocument()
@@ -541,6 +567,7 @@ describe('MessageBubble', () => {
         )
         frame()
         expect(controls()).toHaveLength(0)
+        expect(view.container.querySelector('[data-message-actions-trigger]')).toBeNull()
       })
 
       it.each([false, true])('exposes idle buttons before native Tab navigation (shift=%s)', shiftKey => {

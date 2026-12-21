@@ -34,6 +34,10 @@ interface InteractionPorts {
   menuChanged?: (open: boolean) => void
 }
 
+// A press can precede hover intent. The idle trigger can start a hold but
+// is not a toolbar control for focus or pointer capture.
+const actionSurface = '[data-message-toolbar], [data-message-actions-trigger]'
+
 /** Passive hover never acquires a positioning hold. */
 export function useMessageInteractionHold({
   scrollRef, conversationId, enabled, begin, release, menuChanged, activateQuickReaction,
@@ -100,7 +104,7 @@ export function useMessageInteractionHold({
 
   const start = useCallback((row: HTMLElement, refresh = false, control?: HTMLElement) => {
     const id = readMessageRowId(row)
-    if (!id || !row.querySelector('[data-message-toolbar]') ||
+    if (!id || !row.querySelector(actionSurface) ||
       !scrollRef.current || findMessageRowElement(scrollRef.current, id) !== row) return
     clearLeave()
     if (menu.current && menu.current.row !== row) return
@@ -374,7 +378,7 @@ export function useMessageInteractionHold({
     const target = held.current
     if (target && (!target.row.isConnected || !scrollRef.current?.contains(target.row) ||
       findMessageRowElement(scrollRef.current, target.id) !== target.row ||
-      !target.row.querySelector('[data-message-toolbar]'))) {
+      !target.row.querySelector(actionSurface))) {
       cancel()
       ports.current.release(true)
     }

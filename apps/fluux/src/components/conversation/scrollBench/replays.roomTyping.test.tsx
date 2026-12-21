@@ -33,12 +33,14 @@ it('clears the pressed room action and its original tail on a names-only typing 
   layout.install()
   try {
     const view = render(<RoomMessageList {...props} typingUsers={['Emma']} />)
+    fireEvent.keyDown(document, { key: 'Tab' })
     layout.settle()
     const list = layout.scroller!
     const band = view.container.querySelector('[data-typing-band]')!
     const row = list.querySelector<HTMLElement>(`[data-message-id="${actionMessage.id}"]`)!
     const tail = list.querySelector(`[data-message-id="${tailMessage.id}"]`)!
-    const control = within(row).getByRole('button', { name: /more options|chat\.moreOptions/i })
+    const control = within(row.querySelector<HTMLElement>('[data-message-toolbar]')!)
+      .getByRole('button', { name: /more options|chat\.moreOptions/i })
     let bandHeight = 46
     vi.spyOn(band, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, layout.clientHeight, layout.width, bandHeight))
     vi.spyOn(control, 'getBoundingClientRect').mockImplementation(() =>

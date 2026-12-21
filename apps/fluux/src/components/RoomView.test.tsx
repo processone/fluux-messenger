@@ -896,6 +896,7 @@ describe('RoomView', () => {
     mockActiveMessages = [createRoomMessage({ id: 'public-target', body: 'Public review question' })]
     render(<RoomView showOccupants />)
     const row = screen.getByText('Public review question').closest('[data-message-id]') as HTMLElement
+    fireEvent.keyDown(document, { key: 'Tab' })
     expect(await within(row).findByTestId('icon-reply')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Whisper to Alice' }))
     const editor = screen.getByTestId('message-input')
@@ -919,6 +920,7 @@ describe('RoomView', () => {
     mockActiveMessages = [createRoomMessage({ id: 'edit-target', body: 'Original review note', isOutgoing: true })]
     render(<RoomView />)
     const row = screen.getByText('Original review note').closest('[data-message-id]') as HTMLElement
+    fireEvent.keyDown(document, { key: 'Tab' })
     fireEvent.click((await within(row).findByTestId('icon-edit')).closest('button')!)
     const editor = screen.getByTestId('message-input')
     fireEvent.change(editor, { target: { value: 'Unfinished correction' } })
@@ -933,6 +935,7 @@ describe('RoomView', () => {
     mockActiveMessages = [createRoomMessage({ id: 'cached-target', body: 'Cached review question' })]
     render(<RoomView />)
     const row = screen.getByText('Cached review question').closest('[data-message-id]') as HTMLElement
+    fireEvent.keyDown(document, { key: 'Tab' })
     await waitFor(() => expect(row.querySelector('[data-message-toolbar]')).toBeInTheDocument())
     expect(within(row).queryByTestId('icon-reply')).toBeNull()
     expect(screen.queryByTestId('message-input')).not.toBeInTheDocument()
@@ -1132,7 +1135,7 @@ describe('RoomView', () => {
       expect(row.querySelector('[data-message-toolbar]')).toBeNull()
       expect(row.querySelector('.max-h-\\[500px\\]')).toBeInTheDocument()
       expect(row.querySelector('.pointer-events-none[style]')).toBeInTheDocument()
-      await waitFor(() => expect(row.querySelector('[data-message-toolbar]')).toHaveClass('opacity-0'))
+      expect(row.querySelector('[data-message-actions-trigger]')).toBeInTheDocument()
     } finally {
       height.mockRestore()
     }
