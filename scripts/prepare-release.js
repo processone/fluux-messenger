@@ -531,15 +531,16 @@ if (version === baseVersion) {
   console.log('     If leaving the Beta-first rollout, clear its override:')
   console.log('     gh variable delete DESKTOP_UPDATE_BETA_FIRST_TAG --repo processone/fluux-messenger')
 }
-if (!shouldTag) {
-  console.log(`  ${step++}. Create tag: git tag -a v${version} -m "Release v${version}"`)
-}
 const currentBranch = spawnSync('git', ['branch', '--show-current'], { cwd: ROOT, encoding: 'utf-8' }).stdout?.trim()
 if (currentBranch && currentBranch !== 'main') {
-  console.log(`  ${step}. To manually run Release once v${version} exists as an eligible protected tag:`)
+  console.log(`  ${step++}. Merge through review, then follow docs/RELEASE.md to tag the reviewed commit on main.`)
+  console.log(`  ${step}. If v${version} already exists on GitHub as an eligible protected tag, you can manually run Release:`)
   console.log(`     gh workflow run release.yml --repo processone/fluux-messenger --ref main -f tag=v${version}`)
   console.log(`     main supplies the workflow; v${version} supplies the build source.`)
 } else {
+  if (!shouldTag) {
+    console.log(`  ${step++}. Create tag: git tag -a v${version} -m "Release v${version}"`)
+  }
   console.log(`  ${step}. Push: git push origin main && git push origin v${version}`)
 }
 console.log('')
