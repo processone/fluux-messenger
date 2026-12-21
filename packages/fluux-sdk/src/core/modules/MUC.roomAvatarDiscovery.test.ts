@@ -267,6 +267,10 @@ describe('XEP-0486 room avatar discovery', () => {
     await client.rooms.joinRoom(ROOM, 'Alex')
     client.rooms.handle(ownPresence())
     await displayedImage(initial)
+    const beforeResume = room()?.avatar
+    await client.profile.refreshAllAvatarBlobUrls()
+    expect(room()?.avatar).not.toBe(beforeResume)
+    await displayedImage(initial)
 
     if (legacy) client.contacts.handle(legacyPresence(initial.hash))
     answerRetry(disco([]))

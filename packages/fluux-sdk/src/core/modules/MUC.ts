@@ -1092,10 +1092,12 @@ export class MUC extends BaseModule {
     }
     const previousDiscovery = existingRoom?.avatarDiscoveryHashes
     if (previousDiscovery !== undefined) {
-      void clearNoAvatar(roomJid, this.avatarState.capture(roomJid, null))
+      const retainedHash = existingRoom?.avatarHash
+      this.avatarState.invalidate(roomJid)
+      void clearNoAvatar(roomJid, this.avatarState.capture(roomJid, retainedHash ?? null))
       updates.avatarDiscoveryHashes = undefined
       updates.avatarFromPresence = undefined
-      updates.retainedDiscoveryAvatarHash = previousDiscovery.length ? existingRoom?.avatarHash : undefined
+      updates.retainedDiscoveryAvatarHash = previousDiscovery.length ? retainedHash : undefined
     }
     this.deps.emitSDK('room:updated', { roomJid, updates })
 
