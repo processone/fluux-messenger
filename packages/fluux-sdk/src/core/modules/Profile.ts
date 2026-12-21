@@ -757,19 +757,28 @@ export class Profile extends BaseModule {
       return
     }
     const hashes = [...advertised].sort()
+    // Only the legacy mismatch path displays a data URL under the announced hash.
+    const discardLegacyMismatch = previous === undefined && room.avatar?.startsWith('data:') === true &&
+      room.avatarHash !== undefined && hashes.includes(room.avatarHash) && this.avatarState.capture(roomJid).hash === room.avatarHash
     if (previous?.join(',') !== hashes.join(',')) {
-      this.deps.emitSDK('room:updated', { roomJid, updates: { avatarDiscoveryHashes: hashes } })
+      this.deps.emitSDK('room:updated', { roomJid, updates: {
+        avatarDiscoveryHashes: hashes,
+        ...(discardLegacyMismatch && { avatar: undefined, avatarHash: undefined }),
+      } })
     }
-    await this.fetchDiscoveredRoomAvatar(roomJid, hashes)
+    await this.fetchDiscoveredRoomAvatar(roomJid, hashes, discardLegacyMismatch)
   }
 
-  private async fetchDiscoveredRoomAvatar(jid: string, hashes: readonly string[]): Promise<void> {
+  private async fetchDiscoveredRoomAvatar(jid: string, hashes: readonly string[], discardLegacyMismatch = false): Promise<void> {
     // The discovery set owns its own version, even if a legacy read is pending for the same hash.
     const key = `disco:${hashes.join(',')}`
     const version = this.avatarState.capture(jid, key)
     const existing = this.discoveredRoomAvatars.get(jid)
     if (existing?.version.current()) return existing.pending
-    const pending = this.resolveDiscoveredRoomAvatar(jid, hashes, key, version)
+    const pending = (async () => {
+      if (discardLegacyMismatch) await deleteAvatarHash(jid, version)
+      if (version.current()) await this.resolveDiscoveredRoomAvatar(jid, hashes, key, version)
+    })()
     this.discoveredRoomAvatars.set(jid, { version, pending })
     try {
       await pending
@@ -781,10 +790,11 @@ export class Profile extends BaseModule {
   private async resolveDiscoveredRoomAvatar(jid: string, hashes: readonly string[], key: string, version: AvatarVersion): Promise<void> {
     const publish = async ({ hash, url }: { hash: string; url: string }) => {
       const room = this.deps.stores?.room.getRoom(jid)
-      if (room?.avatarHash === hash && room.avatar === url) return
+      const alreadyDisplayed = room?.avatarHash === hash && room.avatar === url
+      if (alreadyDisplayed && await getAvatarHash(jid) === hash) return
       if (!version.positive()) return
       await saveAvatarHash(jid, hash, 'room', version)
-      version.apply(() => this.deps.emitSDK('room:updated', { roomJid: jid, updates: { avatar: url, avatarHash: hash } }))
+      if (!alreadyDisplayed) version.apply(() => this.deps.emitSDK('room:updated', { roomJid: jid, updates: { avatar: url, avatarHash: hash } }))
     }
     const displayed = this.deps.stores?.room.getRoom(jid)?.avatarHash
     const candidates = displayed && hashes.includes(displayed) ? [displayed, ...hashes.filter(hash => hash !== displayed)] : hashes

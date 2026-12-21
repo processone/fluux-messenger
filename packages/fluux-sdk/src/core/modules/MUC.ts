@@ -1,5 +1,6 @@
 import { attachmentElements } from './attachmentElements'
 import { captureOccupantAvatar } from '../../utils/avatarState'
+import { clearNoAvatar } from '../../utils/avatarCache'
 import { xml, Element, type Client } from '@xmpp/client'
 import { BaseModule, type ModuleDependencies } from './BaseModule'
 import { MUCVoice } from './MUCVoice'
@@ -271,7 +272,8 @@ export const MUC_CLAIMS: readonly StanzaClaim[] = [
 function readRoomAvatarHashes(query: Element): readonly string[] | undefined {
   const forms = query.getChildren('x', NS_DATA_FORMS).filter(form => {
     const types = form.getChildren('field').filter(field => field.attrs.var === 'FORM_TYPE')
-    return form.attrs.type === 'result' && types.length === 1 && types[0].getChildren('value').length === 1 &&
+    return form.attrs.type === 'result' && types.length === 1 && types[0].attrs.type === 'hidden' &&
+      types[0].getChildren('value').length === 1 &&
       types[0].getChildText('value') === 'http://jabber.org/protocol/muc#roominfo'
   })
   if (forms.length !== 1) return
@@ -1041,7 +1043,12 @@ export class MUC extends BaseModule {
     // FLM-269: discovery is part of joining, not an idle bookmarked-room state.
     // Publish the intent before its first await, including for a newly opened room.
     if (existingRoom) {
-      this.deps.emitSDK('room:updated', { roomJid, updates: { isJoining: true } })
+      const previousDiscovery = existingRoom.avatarDiscoveryHashes !== undefined
+      if (previousDiscovery) void clearNoAvatar(roomJid, this.avatarState.capture(roomJid, null))
+      this.deps.emitSDK('room:updated', { roomJid, updates: {
+        isJoining: true,
+        ...(previousDiscovery && { avatarDiscoveryHashes: undefined, avatarFromPresence: undefined }),
+      } })
     } else {
       this.deps.emitSDK('room:added', { room: {
         jid: roomJid, name: getLocalPart(roomJid), nickname,

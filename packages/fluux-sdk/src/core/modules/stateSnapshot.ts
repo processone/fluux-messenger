@@ -70,6 +70,7 @@ interface SerializedRoom {
   joined: boolean
   subject?: string
   avatarHash?: string
+  avatarDiscoveryHashes?: readonly string[]
   occupants: [string, RoomOccupant][]
   selfOccupant?: RoomOccupant
   unreadCount: number
@@ -213,6 +214,7 @@ function serializeRoom(r: Room, window: RoomMessage[]): SerializedRoom {
     joined: r.joined,
     subject: r.subject,
     avatarHash: r.avatarHash,
+    avatarDiscoveryHashes: r.joined ? r.avatarDiscoveryHashes : undefined,
     occupants: Array.from(r.occupants.entries()),
     selfOccupant: r.selfOccupant,
     unreadCount: r.unreadCount,
@@ -238,8 +240,11 @@ function serializeRoom(r: Room, window: RoomMessage[]): SerializedRoom {
 }
 
 function deserializeRoom(r: SerializedRoom): Room {
+  const hashes = r.avatarDiscoveryHashes
   return {
     ...r,
+    avatarDiscoveryHashes: r.joined && Array.isArray(hashes) && hashes.every(hash =>
+      typeof hash === 'string' && /^[0-9a-f]{40}$/.test(hash)) ? hashes : undefined,
     occupants: new Map(r.occupants),
     typingUsers: new Set<string>(),
     messages: (r.messages || []).map(deserializeRoomMessage),
