@@ -803,7 +803,7 @@
             "omemoDeviceListUnavailable": "Správa nebola odoslaná. Zoznam zariadení OMEMO sa nepodarilo načítať.",
             "omemoDeviceListChanged": "Správa nebola odoslaná. Zoznam OMEMO alebo dôvera sa zmenili. Skúste znova.",
             "omemoNotReady": "Neodoslané. Ochrana OMEMO nie je pripravená. Skontrolujte nastavenia šifrovania a skúste to znova.",
-            "omemoLegacyTextOnly": "Správa nebola odoslaná. Jedno zo zariadení príjemcu môže cez staršiu verziu OMEMO prijímať iba text.",
+            "omemoLegacyTextOnly": "Správa nebola odoslaná. Staršia verzia OMEMO nepodporuje tento typ správy.",
             "omemoLegacyDeviceIdCollision": "Správa nebola odoslaná. Dve zariadenia majú v staršej verzii OMEMO rovnaký identifikátor, preto bolo doručenie zablokované.",
             "sendBlockedGeneric": "Správa nebola odoslaná. Šifrovanie zlyhalo.",
             "sendBlockedKeysDistrusted": "Správa nebola odoslaná. Nedôverujete žiadnemu kľúču tohto kontaktu. Pred odoslaním jednému z nich dôverujte.",

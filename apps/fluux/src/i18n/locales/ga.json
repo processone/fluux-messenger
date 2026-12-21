@@ -804,7 +804,7 @@
             "omemoDeviceListUnavailable": "Níor seoladh an teachtaireacht. Níorbh fhéidir liosta na ngléasanna OMEMO a léamh.",
             "omemoDeviceListChanged": "Níor seoladh an teachtaireacht. D’athraigh liosta OMEMO nó an iontaoibh. Bain triail eile as.",
             "omemoNotReady": "Níor seoladh é. Níl cosaint OMEMO réidh. Seiceáil na socruithe criptithe agus bain triail eile as.",
-            "omemoLegacyTextOnly": "Níor seoladh an teachtaireacht. Ní féidir le ceann de ghléasanna an fhaighteora ach téacs a fháil leis an seanleagan de OMEMO.",
+            "omemoLegacyTextOnly": "Níor seoladh an teachtaireacht. Ní thacaíonn seanleagan OMEMO leis an gcineál seo teachtaireachta.",
             "omemoLegacyDeviceIdCollision": "Níor seoladh an teachtaireacht. Tá an t-aitheantas céanna ag dhá ghléas sa seanleagan de OMEMO, mar sin cuireadh bac ar an seachadadh.",
             "sendBlockedGeneric": "Níor seoladh an teachtaireacht. Theip ar an gcriptiú.",
             "sendBlockedKeysDistrusted": "Níor seoladh an teachtaireacht. Níl iontaoibh agat as aon cheann d'eochracha an teagmhálaí seo. Bíodh iontaoibh agat as ceann acu sula seolann tú.",

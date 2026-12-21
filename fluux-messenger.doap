@@ -628,7 +628,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0454.html"/>
         <xmpp:status>partial</xmpp:status>
-        <xmpp:note>aesgcm:// URIs (AES-256 key and IV in the URL fragment) for encrypted file attachments, carried inside the OpenPGP E2EE envelope</xmpp:note>
+        <xmpp:note>aesgcm:// URIs (AES-256 key and IV in the URL fragment) for encrypted file attachments, carried in OpenPGP, OMEMO 2 or a standalone legacy OMEMO message</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
 
@@ -656,7 +656,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0384.html"/>
         <xmpp:status>partial</xmpp:status>
-        <xmpp:note>Experimental OMEMO 2 and text-only legacy OMEMO for one-to-one desktop chats. Off by default; opt in from Settings → Encryption → OMEMO. No room, web, or mobile encryption.</xmpp:note>
+        <xmpp:note>Experimental OMEMO 2 and legacy OMEMO for one-to-one desktop chats. Off by default; opt in from Settings → Encryption → OMEMO. No room, web, or mobile encryption.</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
 

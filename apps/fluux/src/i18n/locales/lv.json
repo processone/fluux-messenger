@@ -801,7 +801,7 @@
             "omemoDeviceListUnavailable": "Ziņa nav nosūtīta. Neizdevās nolasīt OMEMO ierīču sarakstu.",
             "omemoDeviceListChanged": "Ziņa nav nosūtīta. OMEMO saraksts vai uzticamība mainījās. Mēģiniet vēlreiz.",
             "omemoNotReady": "Nav nosūtīts. OMEMO aizsardzība nav gatava. Pārbaudiet šifrēšanas iestatījumus un mēģiniet vēlreiz.",
-            "omemoLegacyTextOnly": "Ziņojums netika nosūtīts. Viena no adresāta ierīcēm ar vecāko OMEMO versiju var saņemt tikai tekstu.",
+            "omemoLegacyTextOnly": "Ziņojums netika nosūtīts. Vecākā OMEMO versija neatbalsta šo ziņojuma veidu.",
             "omemoLegacyDeviceIdCollision": "Ziņojums netika nosūtīts. Divām ierīcēm vecākajā OMEMO versijā ir viens un tas pats identifikators, tāpēc piegāde tika bloķēta.",
             "sendBlockedGeneric": "Ziņojums nav nosūtīts. Šifrēšana neizdevās.",
             "sendBlockedKeysDistrusted": "Ziņojums nav nosūtīts. Jūs neuzticaties nevienai šī kontakta atslēgai. Pirms sūtīšanas uzticieties vienai no tām.",

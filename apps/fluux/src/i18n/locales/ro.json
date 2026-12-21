@@ -802,7 +802,7 @@
             "omemoDeviceListUnavailable": "Mesajul nu a fost trimis. Lista dispozitivelor OMEMO nu a putut fi citită.",
             "omemoDeviceListChanged": "Mesajul nu a fost trimis. Lista OMEMO sau încrederea s-a schimbat. Încearcă din nou.",
             "omemoNotReady": "Nu s-a trimis. Protecția OMEMO nu este gata. Verifică setările de criptare și încearcă din nou.",
-            "omemoLegacyTextOnly": "Mesajul nu a fost trimis. Unul dintre dispozitivele destinatarului poate primi doar text prin versiunea mai veche de OMEMO.",
+            "omemoLegacyTextOnly": "Mesajul nu a fost trimis. Versiunea veche de OMEMO nu acceptă acest tip de mesaj.",
             "omemoLegacyDeviceIdCollision": "Mesajul nu a fost trimis. Două dispozitive au același identificator în versiunea mai veche de OMEMO, așa că livrarea a fost blocată.",
             "sendBlockedGeneric": "Mesaj netrimis. Criptarea a eșuat.",
             "sendBlockedKeysDistrusted": "Mesaj netrimis. Nu ai încredere în nicio cheie a acestui contact. Acordă încredere uneia dintre ele înainte de a trimite.",

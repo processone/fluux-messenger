@@ -127,6 +127,8 @@ export interface EncryptedPayload {
   stanzaElement: XMLElementData
   /** Alternate envelopes for other recipients of the same outgoing stanza. */
   additionalStanzaElements?: XMLElementData[]
+  /** When attachmentCaption was supplied, send this encrypted caption in its own stanza after the file. */
+  separateCaption?: Omit<EncryptedPayload, 'separateCaption'>
   /** Optional user-visible body for clients that cannot decrypt. */
   fallbackBody?: string
 }
@@ -637,6 +639,8 @@ export interface PluginContext {
 }
 
 export interface OutboundEncryptionOptions {
+  /** The sender can deliver a separate encrypted caption if the selected routes require one. */
+  attachmentCaption?: string
   /** Require a currently verified recipient on the peer's account in the resulting ciphertext. */
   requireVerifiedRecipient?: boolean
 }

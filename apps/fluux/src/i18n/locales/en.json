@@ -824,7 +824,7 @@
             "omemoDeviceListUnavailable": "Message not sent. Fluux couldn't read the OMEMO device list.",
             "omemoDeviceListChanged": "Message not sent. The OMEMO device list or trust changed. Try again.",
             "omemoNotReady": "Not sent. OMEMO protection is not ready. Check Encryption settings and try again.",
-            "omemoLegacyTextOnly": "Message not sent. One of the recipient’s devices can only receive text with legacy OMEMO.",
+            "omemoLegacyTextOnly": "Message not sent. Legacy OMEMO does not support this type of message.",
             "omemoLegacyDeviceIdCollision": "Message not sent. Two devices share a legacy OMEMO ID, so delivery was blocked.",
             "sendBlockedGeneric": "Message not sent. Encryption failed.",
             "sendBlockedKeysDistrusted": "Message not sent. You don't trust any of this contact's keys. Trust one of them before sending.",

@@ -8,10 +8,10 @@ const ws = loopbackWebSocket(process.env.OMEMO_LIVE_WS)
 const modern: Protocol = 'omemo2'
 const legacy: Protocol = 'legacy'
 const matrix = [
-  { name: 'modern', advertised: [[modern]], routes: [modern], acceptsAttachment: true },
-  { name: 'legacy', advertised: [[legacy]], routes: [legacy], acceptsAttachment: false },
-  { name: 'dual', advertised: [[modern, legacy]], routes: [modern], acceptsAttachment: true },
-  { name: 'mixed', advertised: [[modern], [legacy]], routes: [modern, legacy], acceptsAttachment: false },
+  { name: 'modern', advertised: [[modern]], routes: [modern] },
+  { name: 'legacy', advertised: [[legacy]], routes: [legacy] },
+  { name: 'dual', advertised: [[modern, legacy]], routes: [modern] },
+  { name: 'mixed', advertised: [[modern], [legacy]], routes: [modern, legacy] },
 ]
 
 describe.runIf(ws)('direct OMEMO delivery through ejabberd', () => {
@@ -33,7 +33,6 @@ describe.runIf(ws)('direct OMEMO delivery through ejabberd', () => {
     writeFileSync(join(directory, 'omemo-messaging-observations.json'), JSON.stringify(evidence, null, 2))
   }, 40_000)
 
-  // Session 05: wire routes and SDK delivery must agree for each recipient, including a sent carbon.
   it.each(matrix)('$name: protected text, sibling copy and attachment handling', async (scenario) => {
     const peers: LivePeer[] = []
     for (const [index, formats] of scenario.advertised.entries()) {
@@ -58,21 +57,38 @@ describe.runIf(ws)('direct OMEMO delivery through ejabberd', () => {
     expect(primary.id).toBeDefined()
     await Promise.all(targets.map((peer) => peer.wait({ id: primary.id!, ...text })))
 
-    const file = { to, body: 'Here is the agenda.', attachment: {
-      url: 'https://upload.example.invalid/reading-group/agenda.pdf',
+    const file = { to, body: '', attachment: {
+      url: 'https://upload.example.invalid/reading-group/random.bin',
       name: 'agenda.pdf', size: 14336, mediaType: 'application/pdf',
+      encryption: { cipher: 'aes-256-gcm' as const, key: crypto.getRandomValues(new Uint8Array(32)), iv: crypto.getRandomValues(new Uint8Array(12)) },
     } }
     const attached = await sender.send(file)
-    if (scenario.acceptsAttachment) {
-      expect(attached.code).toBeUndefined()
-      expect(attached.id).toBeDefined()
-      expect(attached.outgoing).toEqual([{
-        carbon: null, format: [modern], hasClearContent: false, hasClearAttachment: false,
-        recipients: { omemo2: modernRecipients.map(({ device, jid }) => ({ device, jid })), legacy: [] },
-      }])
-      await Promise.all(peers.map((peer) => peer.wait({ id: attached.id!, ...file })))
+    expect(attached.code).toBeUndefined()
+    expect(attached.id).toBeDefined()
+    expect(attached.outgoing).toEqual(primary.outgoing)
+    await Promise.all(targets.map((peer) => peer.wait({ id: attached.id!, ...file })))
+
+    const caption = 'Here is the agenda for Friday.'
+    const captioned = await sender.send({ ...file, body: caption })
+    expect(captioned.code).toBeUndefined()
+    expect(captioned.id).toBeDefined()
+    const split = scenario.routes.some(version => version === legacy)
+    if (split) {
+      expect(captioned.captionId).toBeDefined()
+      expect(captioned.captionId).not.toBe(captioned.id)
+      expect(captioned.outgoing).toEqual([...primary.outgoing, ...primary.outgoing])
+      for (const target of targets) {
+        await target.wait({ id: captioned.id!, body: '' })
+        await target.wait({ id: captioned.captionId!, body: caption })
+        const media = await target.observe({ id: captioned.id!, ...file })
+        const text = await target.observe({ id: captioned.captionId!, body: caption })
+        expect(media).toMatchObject({ events: 1, delivered: 1, attachment: 1 })
+        expect(text).toMatchObject({ events: 1, delivered: 1 })
+      }
     } else {
-      expect(attached).toEqual({ code: 'omemo-legacy-text-only', id: undefined, outgoing: [] })
+      expect(captioned.outgoing).toHaveLength(1)
+      expect(captioned.captionId).toBeUndefined()
+      await Promise.all(peers.map(peer => peer.wait({ id: captioned.id!, body: caption })))
     }
 
     // A later message on each stream bounds the observations without sleeping to look for duplicates.
@@ -99,18 +115,13 @@ describe.runIf(ws)('direct OMEMO delivery through ejabberd', () => {
         if (own) expect(result.wire[0].carbon).toBe('sent')
       }
     }
-    const fileCopies = attached.id ? await observe(attached.id, file) : []
+    const fileCopies = await observe(attached.id!, file)
     for (const [index, copy] of fileCopies.entries()) {
       const own = index === peers.length
-      if (own) {
-        expect(copy.events).toBeLessThanOrEqual(1)
-        expect(copy.notAddressedWithoutAttachment).toBe(copy.events)
-      } else expect(copy.events).toBe(1)
-      expect(copy).toMatchObject({ delivered: own ? 0 : 1, attachment: own ? 0 : 1 })
+      expect(copy).toMatchObject({ events: 1, delivered: 1, attachment: 1, outgoing: own ? 1 : 0 })
       expect(copy.wire).toHaveLength(1)
       expect(copy.wire[0]).toMatchObject({
-        format: [modern], recipients: attached.outgoing[0].recipients, hasClearContent: false, hasClearAttachment: false,
-        ...(own && { carbon: 'sent' }),
+        ...attached.outgoing[0], ...(own && { carbon: 'sent' }),
       })
     }
     const counts = (sent: typeof primary, copies: typeof observed) => ({

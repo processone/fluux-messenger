@@ -1,6 +1,6 @@
 # OMEMO interoperability
 
-Fluux has experimental, opt-in OMEMO 2 and text-only legacy OMEMO for one-to-one chats on supported desktops. Protocol support does not guarantee compatibility with every version of another client. See [Encryption](ENCRYPTION.md#omemo-device-trust) for Fluux’s trust and device-removal rules.
+Fluux has experimental, opt-in OMEMO 2 and legacy OMEMO for one-to-one chats on supported desktops. Protocol support does not guarantee compatibility with every version of another client. See [Encryption](ENCRYPTION.md#omemo-device-trust) for Fluux’s trust and device-removal rules.
 
 The [Python reference harness](../packages/omemo/src/interop/README.md) checks interoperability with python-omemo at the library and plugin layers. Its in-memory PEP cases do not verify a desktop client on a live XMPP server.
 

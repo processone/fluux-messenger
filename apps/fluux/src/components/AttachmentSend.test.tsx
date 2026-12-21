@@ -50,7 +50,7 @@ vi.mock('./ContactSelector', () => ({
   </>,
 }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({
-  t: (key: string) => key === 'chat.encryption.omemoLegacyTextOnly' ? en.chat.encryption.omemoLegacyTextOnly : key,
+  t: (key: string) => key === 'chat.encryption.omemoNoTrustedDevices' ? en.chat.encryption.omemoNoTrustedDevices : key,
 }) }))
 
 async function device(jid: string, network?: MockNetwork) {
@@ -61,7 +61,7 @@ async function device(jid: string, network?: MockNetwork) {
   const plugin = new OmemoPlugin()
   await manager.register(plugin)
   const identity = await plugin.ensureIdentity()
-  return { manager, storage, net, xmpp: ctx.xmpp, id: Number(identity?.devices?.[0]?.deviceId) }
+  return { plugin, manager, storage, net, xmpp: ctx.xmpp, id: Number(identity?.devices?.[0]?.deviceId) }
 }
 
 async function routes(scenario: 'legacy-only' | 'mixed' | 'modern') {
@@ -107,7 +107,7 @@ afterEach(async () => {
 
 async function expectKeptWithoutUpload() {
   expect(await screen.findAllByRole('alert')).toHaveLength(1)
-  expect(screen.getByRole('alert')).toHaveTextContent(en.chat.encryption.omemoLegacyTextOnly)
+  expect(screen.getByRole('alert')).toHaveTextContent(en.chat.encryption.omemoNoTrustedDevices)
   await waitFor(() => expect(screen.getByRole('combobox', { name: 'chat.messageTo' })).toHaveValue(meeting))
   expect(screen.getByText('agenda.txt')).toBeVisible()
   expect(mock.slot).not.toHaveBeenCalled()
@@ -115,9 +115,27 @@ async function expectKeptWithoutUpload() {
   expect(mock.send).not.toHaveBeenCalled()
 }
 
-describe('Session 03 attachment delivery', () => {
-  it.each(['legacy-only', 'mixed'] as const)('rejects %s contact routes in the direct composer before any transport', async scenario => {
+async function untrustedRecipient() {
+  const { sender } = await routes('modern')
+  const [identity] = await sender.plugin.listPeerIdentities(bob)
+  await sender.plugin.setIdentityTrust(bob, identity.id, 'untrusted')
+}
+
+describe('Encrypted attachment delivery', () => {
+  it.each(['legacy-only', 'mixed'] as const)('uploads once and sends the file and caption for %s contact routes', async scenario => {
     await routes(scenario)
+    render(<DirectComposer />)
+    fireEvent.click(screen.getByRole('button', { name: 'chat.send' }))
+    await waitFor(() => expect(mock.send).toHaveBeenCalledExactlyOnceWith(bob, meeting, expect.objectContaining({
+      attachment: expect.objectContaining({ name: 'agenda.txt' }),
+    })))
+    expect(mock.slot).toHaveBeenCalledOnce()
+    expect(mock.invoke).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('keeps the file and caption when the contact has no trusted device', async () => {
+    await untrustedRecipient()
     render(<DirectComposer />)
     fireEvent.click(screen.getByRole('button', { name: 'chat.send' }))
     await expectKeptWithoutUpload()
@@ -129,7 +147,7 @@ describe('Session 03 attachment delivery', () => {
   })
 
   it('keeps the import and shows one explanation only for the recipient who cannot receive it', async () => {
-    await routes('legacy-only')
+    await untrustedRecipient()
     const item = { id: 'agenda', name: 'agenda.txt', text: meeting, mime: 'text/plain', size: bytes.length }
     const api = { list: async () => [item], file: async () => agenda(), remove: vi.fn() }
     render(<ShareInbox api={api} />)

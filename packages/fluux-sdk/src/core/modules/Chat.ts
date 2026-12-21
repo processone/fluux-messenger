@@ -41,7 +41,7 @@ import {
   NS_DELAY,
 } from '../namespaces'
 import { dataToElement } from '../e2ee/stanzaAdapter'
-import type { E2EEManager } from '../e2ee'
+import type { E2EEManager, EncryptedPayload } from '../e2ee'
 import { E2EEEncryptionRequiredError } from '../e2ee'
 import { WhisperCounterpartGoneError } from '../errors'
 import {
@@ -87,7 +87,7 @@ import { isDelayStampedByOwnServer, parseMessageContent, parseForwardedCopy, for
 import { checkForMention } from '../mentionDetection'
 import { parsePollElement, parsePollClosedElement } from '../poll'
 import { logWarn } from '../logger'
-import { parseXMPPError, formatXMPPError } from '../../utils/xmppError'
+import { parseXMPPError, formatXMPPError, UNCONFIRMED_DELIVERY_ERROR } from '../../utils/xmppError'
 import { archiveReference, senderReference } from '../../utils/messageIdentity'
 import type { MAM } from './MAM'
 import type { CorrectionReceipts } from './CorrectionReceipts'
@@ -163,6 +163,7 @@ import type { StanzaClaim } from '../stanzaRouting'
  * link previews, easter eggs) override them.
  */
 interface E2EEOutboundOptions {
+  caption?: { text: string; followup?: Element[] }
   /** Carry a `<body>` (the plaintextBody arg) inside the encrypted envelope. Default true. */
   encryptBody?: boolean
   /**
@@ -173,6 +174,32 @@ interface E2EEOutboundOptions {
   outerBody?: 'fallback' | 'remove'
   /** Hint appended after the encrypted element on success. Default 'store'; 'none' appends nothing. */
   storeHint?: 'store' | 'no-store' | 'none'
+}
+
+function appendEncryptedPayload(children: Element[], payload: EncryptedPayload, options?: E2EEOutboundOptions): void {
+  const bodyIdx = children.findIndex(child => child.name === 'body')
+  if ((options?.outerBody ?? 'fallback') === 'remove') {
+    if (bodyIdx >= 0) children.splice(bodyIdx, 1)
+  } else {
+    const fallbackBody = payload.fallbackBody ?? '[encrypted message]'
+    if (bodyIdx >= 0) {
+      children[bodyIdx] = xml('body', {}, fallbackBody)
+    } else {
+      children.unshift(xml('body', {}, fallbackBody))
+    }
+  }
+  children.push(dataToElement(payload.stanzaElement),
+    ...(payload.additionalStanzaElements ?? []).map(dataToElement))
+  children.push(
+    xml('encryption', {
+      xmlns: NS_EME,
+      namespace: payload.stanzaElement.attrs.xmlns ?? payload.protocolId,
+    }),
+  )
+  const storeHint = options?.storeHint ?? 'store'
+  if (storeHint !== 'none') {
+    children.push(xml(storeHint, { xmlns: NS_HINTS }))
+  }
 }
 
 /** Stanza shapes this module may handle. Exported so the routing test
@@ -806,6 +833,7 @@ export class Chat extends BaseModule {
       const result = await manager.encryptOutbound(
         { kind: 'direct', peer: recipient },
         new TextEncoder().encode(plaintext),
+        options?.caption ? { attachmentCaption: options.caption.text } : undefined,
       )
       if (result) {
         // Commit: remove the now-encrypted children from the stanza root,
@@ -835,33 +863,14 @@ export class Chat extends BaseModule {
             }
           }
         }
-        const bodyIdx = children.findIndex(
-          (c): c is Element =>
-            typeof c !== 'string' && (c as { name?: string }).name === 'body',
-        )
-        if ((options?.outerBody ?? 'fallback') === 'remove') {
-          if (bodyIdx >= 0) children.splice(bodyIdx, 1)
-        } else {
-          const fallbackBody = result.payload.fallbackBody ?? '[encrypted message]'
-          if (bodyIdx >= 0) {
-            children[bodyIdx] = xml('body', {}, fallbackBody)
-          } else {
-            children.unshift(xml('body', {}, fallbackBody))
+        if (result.payload.separateCaption) {
+          if (!options?.caption || result.payload.separateCaption.protocolId !== result.payload.protocolId) {
+            throw new E2EEEncryptionRequiredError({ kind: 'direct', peer: recipient })
           }
+          options.caption.followup = []
+          appendEncryptedPayload(options.caption.followup, result.payload.separateCaption)
         }
-        children.push(dataToElement(result.payload.stanzaElement),
-          ...(result.payload.additionalStanzaElements ?? []).map(dataToElement))
-        children.push(
-          xml('encryption', {
-            xmlns: NS_EME,
-            namespace:
-              result.payload.stanzaElement.attrs.xmlns ?? result.payload.protocolId,
-          }),
-        )
-        const storeHint = options?.storeHint ?? 'store'
-        if (storeHint !== 'none') {
-          children.push(xml(storeHint, { xmlns: NS_HINTS }))
-        }
+        appendEncryptedPayload(children, result.payload, options)
         return {
           protocolId: result.plugin.descriptor.id,
           trust: 'verified',
@@ -1075,7 +1084,6 @@ export class Chat extends BaseModule {
       if (!references.some(existing => existing.type === 'data' && existing.uri === ref.uri)) references.push(ref)
     }
     const type = this.conversationKind(to)
-    const id = generateUUID()
     const recipient = type === 'chat' ? getBareJid(to) : to
 
     let fullBody = body
@@ -1158,14 +1166,15 @@ export class Chat extends BaseModule {
       if (validCopyFallback) children.push(forwardFallbackElement(fullBody, fallbackEnd, validCopyFallback, NS_FORWARD))
     }
 
-    // XEP-0359: Include origin-id for echo deduplication
-    children.push(createOriginIdElement(id))
-
     // E2EE hook: for 1:1 recipients, attempt to encrypt and rewrite the
     // outgoing children. MUC encryption is a later phase. Pass the
     // allowlist so XEP-0066 OOB + XEP-0446 file-metadata move inside the
     // encrypted `<payload/>` when E2EE is active (XEP-0420 §9-aligned
     // policy).
+    const caption: E2EEOutboundOptions['caption'] = type === 'chat' && attachment?.encryption &&
+      body && body !== attachment.url && !forwarded && !references.length
+      ? { text: fullBody.slice(0, oobFallbackStart - 1) } : undefined
+    const session = caption && this.captureQuery()
     const outgoingSecurityContext =
       type === 'chat'
         ? await this.applyE2EEToOutboundChat(
@@ -1173,6 +1182,7 @@ export class Chat extends BaseModule {
             fullBody,
             children,
             Chat.E2EE_PROTECTED_CHILD_KEYS,
+            { caption },
           )
         : undefined
 
@@ -1202,8 +1212,15 @@ export class Chat extends BaseModule {
       throw new E2EEEncryptionRequiredError({ kind: 'direct', peer: recipient })
     }
 
+    const followup = caption?.followup
+    // A receiver or sent carbon can timestamp both stanzas in the same millisecond.
+    // Direct-chat timelines break that tie by ID, including on cache reload.
+    const [id, captionId] = followup ? [generateUUID(), generateUUID()].sort() : [generateUUID()]
+    children.push(createOriginIdElement(id))
+    if (followup && !session?.isCurrent()) throw new DOMException('Attachment send cancelled', 'AbortError')
     const message = xml('message', { to: recipient, type, id }, ...children)
     await this.deps.sendStanza(message)
+    if (followup && !session?.isAccountCurrent()) return id
 
     if (type === 'chat') {
       // SDK events only - bindings call store methods
@@ -1217,7 +1234,7 @@ export class Chat extends BaseModule {
         from: this.deps.getCurrentJid()!,
         // Store user's original text (empty if they only sent a file with no caption)
         // The URL in fullBody is fallback for non-OOB clients, not the user's message
-        body: body === attachment?.url ? '' : body,
+        body: followup || body === attachment?.url ? '' : body,
         timestamp: new Date(),
         isOutgoing: true,
         ...(references.length && { references }),
@@ -1227,6 +1244,22 @@ export class Chat extends BaseModule {
         ...(outgoingSecurityContext && { securityContext: outgoingSecurityContext }),
       }
       this.deps.emitSDK('chat:message', { message, isLiveArrival: true })
+      if (followup && session?.isAccountCurrent()) {
+        const captionMessage: Message = {
+          type: 'chat', id: captionId, originId: captionId, stanzaId: undefined, conversationId: to, from: message.from,
+          body, isOutgoing: true, securityContext: outgoingSecurityContext,
+          // Equal timestamps let the random message IDs decide display order.
+          timestamp: new Date(Math.max(Date.now(), message.timestamp.getTime() + 1)),
+        }
+        try {
+          if (!session.isCurrent()) throw new DOMException('Caption send cancelled', 'AbortError')
+          await this.deps.sendStanza(xml('message', { to: recipient, type, id: captionId }, createOriginIdElement(captionId), ...followup))
+        } catch {
+          // The file already left. Retrying the whole draft would send the file twice.
+          captionMessage.deliveryError = UNCONFIRMED_DELIVERY_ERROR
+        }
+        if (session.isAccountCurrent()) this.deps.emitSDK('chat:message', { message: captionMessage, isLiveArrival: true })
+      }
     }
 
     return id
@@ -1294,7 +1327,7 @@ export class Chat extends BaseModule {
     attachment?: FileAttachment,
     storedReferences?: MessageReference[],
     storedForwarded?: ForwardedCopy,
-    /** The row first went out encrypted: a retry never sends its file unencrypted. */
+    /** The row first went out encrypted: a retry must preserve its protection. */
     wasEncrypted?: boolean,
   ): Promise<void> {
     // Before the first await: the caller has just cleared the error, so this record now stands for it.
@@ -1399,7 +1432,7 @@ export class Chat extends BaseModule {
     if (storedForwarded?.fromEncrypted && !resendSecurityContext) {
       throw new E2EEEncryptionRequiredError({ kind: 'direct', peer: recipient })
     }
-    if ((attachment?.encryption || (attachment && wasEncrypted)) && !resendSecurityContext) {
+    if ((attachment?.encryption || wasEncrypted) && !resendSecurityContext) {
       throw new E2EEEncryptionRequiredError({ kind: 'direct', peer: recipient })
     }
 

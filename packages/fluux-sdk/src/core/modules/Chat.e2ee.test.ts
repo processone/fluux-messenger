@@ -10,6 +10,8 @@ import { createPresenceReader } from '../presenceReader'
 import { xml } from '@xmpp/client'
 import type { Element } from '@xmpp/client'
 import { Chat } from './Chat'
+import * as uuid from '../../utils/uuid'
+import { sortMessagesByTimestamp } from '../../stores/shared/messageArrayUtils'
 import { createMockStores } from '../test-utils'
 import { connectionStore } from '../../stores/connectionStore'
 import { MAM } from './MAM'
@@ -199,6 +201,107 @@ describe('Chat E2EE wiring', () => {
   })
 
   describe('outbound encryption', () => {
+    it.each([false, true])('orders same-millisecond file and caption on receipt (sent carbon: %s)', async isOutgoing => {
+      const plugin = manager.getPlugin('dummy-plaintext')!
+      const encrypt = plugin.encrypt.bind(plugin)
+      vi.spyOn(plugin, 'encrypt').mockImplementation(async (handle, plaintext) => ({
+        ...await encrypt(handle, plaintext),
+        separateCaption: await encrypt(handle, new TextEncoder().encode('protected caption')),
+      }))
+      const ids = vi.spyOn(uuid, 'generateUUID')
+        .mockReturnValueOnce('ffffffff-ffff-4fff-8fff-ffffffffffff')
+        .mockReturnValueOnce('00000000-0000-4000-8000-000000000000')
+      try {
+        const fileId = await chat.sendMessage('bob@example.com', 'caption', { attachment: {
+          url: 'https://files.example.org/doc.bin', encryption: {
+            cipher: 'aes-256-gcm', key: new Uint8Array(32), iv: new Uint8Array(12),
+          },
+        } })
+        expect(captured).toHaveLength(2)
+        const jid = isOutgoing ? 'me@example.com' : 'bob@example.com'
+        const rx = makeDeps({ jid, manager: await makeManagerWithDummyPlugin(jid), captureStanza: () => {} })
+        const receiver = new Chat(rx.deps, new MAM(rx.deps))
+        vi.useFakeTimers({ toFake: ['Date'] })
+        for (const stanza of captured) {
+          expect(stanza.getChild('origin-id')?.attrs.id).toBe(stanza.attrs.id)
+          stanza.attrs.from = 'me@example.com/desktop'
+          receiver.handle(isOutgoing ? xml('message', { from: jid, to: jid + '/phone', type: 'chat' },
+            xml('sent', { xmlns: 'urn:xmpp:carbons:2' }, xml('forwarded', { xmlns: 'urn:xmpp:forward:0' }, stanza)),
+          ) : stanza)
+        }
+        await receiver.whenLiveDecryptsSettled()
+        const rows = (rx.sdkEmitted as { event: string; payload: { message: import('../types').Message } }[])
+          .filter(row => row.event === 'chat:message').map(row => row.payload.message)
+        expect(rows).toHaveLength(2)
+        expect(rows[0].timestamp).toEqual(rows[1].timestamp)
+        expect(sortMessagesByTimestamp(rows, 'chat')).toMatchObject([
+          { id: fileId, isOutgoing }, { id: captured[1].attrs.id, isOutgoing },
+        ])
+      } finally {
+        vi.useRealTimers()
+        ids.mockRestore()
+      }
+    })
+
+    it.each(['success', 'file fails', 'caption fails', 'account changes'])('sends an encrypted caption under its own ID: %s', async scenario => {
+      const plugin = manager.getPlugin('dummy-plaintext')!
+      const encrypt = plugin.encrypt.bind(plugin)
+      vi.spyOn(plugin, 'encrypt').mockImplementation(async (handle, plaintext, options) => {
+        const file = await encrypt(handle, plaintext)
+        if (!options?.attachmentCaption) return file
+        return { ...file, separateCaption: await encrypt(handle, new TextEncoder().encode('protected caption')) }
+      })
+      const built = makeDeps({ jid: 'me@example.com', manager, captureStanza: stanza => {
+        if (scenario === 'file fails' || (scenario === 'caption fails' && captured.length)) throw new Error('offline')
+        captured.push(stanza)
+        if (scenario === 'account changes') built.deps.getCurrentJid = () => 'other@example.com'
+      } })
+      const sender = new Chat(built.deps, new MAM(built.deps))
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const sending = sender.sendMessage('bob@example.com', 'caption', { attachment: {
+        url: 'https://files.example.org/doc.bin', encryption: {
+          cipher: 'aes-256-gcm', key: new Uint8Array(32), iv: new Uint8Array(12),
+        },
+      } }).finally(() => vi.useRealTimers())
+      if (scenario === 'file fails') {
+        await expect(sending).rejects.toThrow('offline')
+        expect(captured).toHaveLength(0)
+        expect(built.sdkEmitted).toHaveLength(0)
+        return
+      }
+      const id = await sending
+      const rows = (built.sdkEmitted as { event: string; payload: { message: import('../types').Message } }[])
+        .filter(row => row.event === 'chat:message').map(row => row.payload.message)
+      if (scenario === 'account changes') {
+        expect(captured).toHaveLength(1)
+        expect(rows).toHaveLength(0)
+        return
+      }
+      const fail = scenario === 'caption fails'
+      expect(rows).toHaveLength(2)
+      expect(rows[0]).toMatchObject({ id, body: '', attachment: { url: 'https://files.example.org/doc.bin' } })
+      expect(rows[1]).toMatchObject({ body: 'caption', securityContext: { protocolId: plugin.descriptor.id } })
+      expect(rows[1].timestamp.getTime()).toBeGreaterThan(rows[0].timestamp.getTime())
+      expect(rows[1].attachment).toBeUndefined()
+      expect(rows[1].id).not.toBe(id)
+      expect(Boolean(rows[1].deliveryError)).toBe(fail)
+      expect(captured).toHaveLength(fail ? 1 : 2)
+      if (!fail) {
+        expect(captured[1].attrs.id).toBe(rows[1].id)
+        expect(captured[1].getChild('origin-id')?.attrs.id).toBe(rows[1].id)
+        expect(captured[1].getChild('encryption')).toBeDefined()
+        expect(captured[1].getChild('store')).toBeDefined()
+        expect(captured[1].getChild('body')?.text()).toBe('[dummy-plaintext payload]')
+      }
+    })
+
+    it('never retries a protected caption as plaintext', async () => {
+      manager.setForcedPlaintext({ kind: 'direct', peer: 'bob@example.com' }, true)
+      await expect(chat.resendMessage('bob@example.com', 'caption', 'caption-id', undefined, undefined, undefined, true))
+        .rejects.toBeInstanceOf(E2EEEncryptionRequiredError)
+      expect(captured).toHaveLength(0)
+    })
+
     it('replaces <body> with fallback and appends the plugin element, EME, and store hint', async () => {
       await chat.sendMessage('bob@example.com', 'Hello, Bob!')
 

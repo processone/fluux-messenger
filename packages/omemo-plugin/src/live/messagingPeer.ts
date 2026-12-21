@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { connect as connectSocket, createServer, type Socket } from 'node:net'
+import { isDeepStrictEqual } from 'node:util'
 import { parentPort, workerData } from 'node:worker_threads'
 import { XMPPClient, chatStore, setLogSink, type FileAttachment, type Message } from '@fluux/sdk/core'
 import { OmemoAccount } from '@fluux/omemo'
@@ -57,7 +58,7 @@ type Wire = {
 
 export interface PeerRequests {
   connect: { input: undefined; output: Identity }
-  send: { input: Content & { to: string; inspectExchange?: boolean }; output: { id?: string; code?: string; outgoing: Wire[] } }
+  send: { input: Content & { to: string; inspectExchange?: boolean }; output: { id?: string; captionId?: string; code?: string; outgoing: Wire[] } }
   wait: { input: { id: string; body: string }; output: { received: true } }
   observe: { input: Content & { id: string }; output: { wire: Wire[]; events: number; exposed: number; delivered: number; outgoing: number; attachment: number; notAddressedWithoutAttachment: number } }
   sentCursor: { input: undefined; output: number }
@@ -337,7 +338,8 @@ function summarize(stanza: Element, carbon: Wire['carbon'], content: Content, in
     }
   }
   const wireText = stanza.toString()
-  const clear = [content.body, content.attachment?.url, content.attachment?.name]
+  const clear = [content.body, content.attachment?.url, content.attachment?.name, 'aesgcm://',
+    content.attachment?.encryption && Buffer.from(content.attachment.encryption.key).toString('hex')]
   const hasClearAttachment = stanza.children.some((element) => typeof element !== 'string' && (
     element.is('x', NS_OOB) || element.is('file', NS_FILE_METADATA) ||
     (element.is('fallback', NS_FALLBACK) && element.attrs.for === NS_OOB)
@@ -396,7 +398,8 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
       const { name, code: errorCode } = error as { name?: string; code?: string }
       code = errorCode ?? name ?? 'unknown-error'
     }
-    return { id, code, outgoing: outgoing.slice(start).map((stanza) => summarize(stanza, null, content, content.inspectExchange)) }
+    const sent = outgoing.slice(start)
+    return { id, code, captionId: sent[1]?.attrs.id, outgoing: sent.map(stanza => summarize(stanza, null, content, content.inspectExchange)) }
   },
   wait: waitForMessage,
   async observe(content) {
@@ -416,8 +419,10 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
       delivered: matching.length,
       outgoing: matching.filter((message) => message.isOutgoing).length,
       attachment: matching.filter(({ attachment }) => content.attachment !== undefined &&
-        attachment?.url === content.attachment.url && attachment.name === content.attachment.name &&
-        attachment.mediaType === content.attachment.mediaType && attachment.size === content.attachment.size).length,
+        attachment?.url === content.attachment.url && isDeepStrictEqual(attachment.encryption, content.attachment.encryption) &&
+        (options.formats.includes('omemo2')
+          ? attachment.name === content.attachment.name && attachment.mediaType === content.attachment.mediaType && attachment.size === content.attachment.size
+          : attachment.name === 'random.bin' && attachment.size === undefined)).length,
     }
   },
   async sentCursor() { return outgoing.length },

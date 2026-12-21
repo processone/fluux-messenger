@@ -798,7 +798,7 @@
             "omemoDeviceListUnavailable": "Az üzenet nem ment el. Az OMEMO-eszközlista nem olvasható.",
             "omemoDeviceListChanged": "Az üzenet nem ment el. Az OMEMO-lista vagy a bizalom megváltozott. Próbálja újra.",
             "omemoNotReady": "Nem sikerült elküldeni. Az OMEMO-védelem még nem áll készen. Ellenőrizd a titkosítási beállításokat, és próbáld újra.",
-            "omemoLegacyTextOnly": "Az üzenet nem lett elküldve. A címzett egyik eszköze az OMEMO régebbi verziójával csak szöveget tud fogadni.",
+            "omemoLegacyTextOnly": "Az üzenet nem lett elküldve. A régi OMEMO nem támogatja ezt az üzenettípust.",
             "omemoLegacyDeviceIdCollision": "Az üzenet nem lett elküldve. Két eszköz azonos azonosítót használ az OMEMO régebbi verziójában, ezért a kézbesítés le lett tiltva.",
             "sendBlockedGeneric": "Az üzenet nem lett elküldve. A titkosítás sikertelen volt.",
             "sendBlockedKeysDistrusted": "Az üzenet nem lett elküldve. A partner egyik kulcsában sem bízik meg. Küldés előtt bízzon meg az egyikben.",

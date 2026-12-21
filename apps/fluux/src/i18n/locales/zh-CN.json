@@ -798,7 +798,7 @@
             "omemoDeviceListUnavailable": "消息未发送。无法读取 OMEMO 设备列表。",
             "omemoDeviceListChanged": "消息未发送。OMEMO 设备列表或信任状态已更改。请重试。",
             "omemoNotReady": "未发送。OMEMO 保护尚未就绪。请检查加密设置，然后重试。",
-            "omemoLegacyTextOnly": "消息未发送。收件人的一台设备通过旧版 OMEMO 只能接收文本。",
+            "omemoLegacyTextOnly": "消息未发送。旧版 OMEMO 不支持此类消息。",
             "omemoLegacyDeviceIdCollision": "消息未发送。两台设备使用相同的旧版 OMEMO 设备 ID，因此消息无法送达。",
             "sendBlockedGeneric": "消息未发送。加密失败。",
             "sendBlockedKeysDistrusted": "消息未发送。你不信任此联系人的任何密钥。发送前请信任其中一个。",

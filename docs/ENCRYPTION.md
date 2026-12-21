@@ -115,16 +115,16 @@ Treat the backup code like the recovery phrase of a cryptocurrency wallet: write
 
 ## Media and file sharing
 
-In OpenPGP and OMEMO 2 direct chats, attachments are protected along with your messages. If the selected delivery routes include a contact device that needs legacy OMEMO, the desktop app stops before requesting an upload slot and keeps the file and draft. You can remove the file and send the text separately. Fluux checks again when sending the message: if recipients change after an upload, the message may not send and the uploaded ciphertext may remain on the server under its retention policy.
+Fluux checks attachment support before requesting an upload slot and keeps your draft if the selected devices cannot receive the file. It checks recipients again at send time. If they change after upload, the message may fail and the encrypted file may remain on the server until it expires.
 
-Fluux follows the approach described in [XEP-0454](https://xmpp.org/extensions/xep-0454.html), used with OpenPGP and experimental OMEMO 2 in direct chats:
+In OpenPGP and OMEMO direct chats, attachments are protected along with your messages. Fluux follows the approach described in [XEP-0454](https://xmpp.org/extensions/xep-0454.html), used with OpenPGP and experimental OMEMO 2 in direct chats:
 
 1. **Your device encrypts the file.** Before the file leaves your machine, Fluux encrypts its bytes with a fresh AES-256-GCM key. A new key is generated for every file you send, and keys are never reused.
-2. **Only ciphertext is uploaded.** The upload server (the XMPP HTTP File Upload service) receives only the encrypted bytes. The filename, size, and type sent to the upload service are also stripped: the server sees `application/octet-stream` with a random name.
-3. **The key travels inside the encrypted message.** The URL where the ciphertext is stored, the AES key, the IV, and the original filename/size/type all ride inside the encrypted message envelope for the selected method, OpenPGP or OMEMO 2. The XMPP server sees only the blob; it cannot reconstruct the URL or the key.
+2. **Only ciphertext is uploaded.** The upload server (the XMPP HTTP File Upload service) receives only the encrypted bytes. The server sees the encrypted size, a random filename and `application/octet-stream`.
+3. **The key travels inside the encrypted message.** All eligible devices receive the same file URL, AES key and IV inside their encrypted messages. OpenPGP and OMEMO 2 also carry the original filename, size and type. Legacy OMEMO carries only the `aesgcm://` URI, so a recipient may see a random filename ending in `.bin`.
 4. **The recipient's device decrypts the file.** When your contact opens the message, their client fetches the ciphertext, decrypts it locally with the key from the envelope, and shows the file.
 
-Thumbnails for images and videos are encrypted with their own separate key so a preview cannot leak the contents of the protected file.
+For OpenPGP and OMEMO 2, thumbnails for images and videos are encrypted with their own separate key so a preview cannot leak the contents of the protected file.
 
 **Caveat on link previews.** The ciphertext URL is still visible to your upload server (since it hosts the file), and to any proxy or monitoring tool between your client and that server. The *contents* are not. Anyone who grabs the URL by itself gets only ciphertext bytes they cannot decrypt without the AES key.
 
@@ -204,7 +204,7 @@ If you had published a backup, restore it: open Settings → Encryption → Open
 **Will this work with OMEMO?**
 On supported desktops, Fluux can send and receive [OMEMO 2](https://xmpp.org/extensions/xep-0384.html) and legacy OMEMO in one-to-one chats. To try it, turn it on under **Settings → Encryption → OMEMO**. It is experimental and off by default. It does not enable OMEMO on web or mobile or in rooms. Flatpak cannot enable it with Btrfs app storage because the sandbox hides the mount records needed to protect the original key.
 
-A device on both lists receives OMEMO 2; legacy-only devices receive the legacy envelope in the same stanza. Legacy OMEMO carries text only. If a contact device needs legacy OMEMO, Fluux blocks actions that would require sending unsupported encrypted content. An own legacy-only device does not block those actions for a contact who can receive OMEMO 2. Fluux does not send unsupported protected content in cleartext. See [OMEMO interoperability](OMEMO_INTEROP.md) for what the checks cover.
+A device on both lists receives OMEMO 2; legacy-only devices receive the legacy envelope in the same stanza. Fluux uploads each encrypted file once. If a contact device needs legacy OMEMO, Fluux automatically sends the file first and its caption in a second encrypted message. Both messages reach the same devices, including OMEMO 2 devices. If the second send fails, retry the caption on its own. Your own legacy-only devices receive standalone files but skip copies of unsupported content. Fluux does not send unsupported protected content in cleartext. See [OMEMO interoperability](OMEMO_INTEROP.md) for what the checks cover.
 
 When you opt in to desktop OMEMO, An OMEMO 2 signed prekey is due for replacement 28 elapsed days after the server confirms it. Fluux replaces it while connected, or checks for an overdue replacement when you reconnect. The previous private key stays available for 28 days after the server confirms its replacement. This does not change your device fingerprint, verification decisions or established sessions. A delayed first message that still needs a retired key may be unreadable. Legacy OMEMO keys are not rotated.
 

@@ -802,7 +802,7 @@
             "omemoDeviceListUnavailable": "Mensaje no enviado. No se pudo leer la lista de dispositivos OMEMO.",
             "omemoDeviceListChanged": "Mensaje no enviado. Cambió la lista OMEMO o la confianza. Inténtalo de nuevo.",
             "omemoNotReady": "No se ha enviado. La protección OMEMO no está lista. Revisa la configuración de cifrado e inténtalo de nuevo.",
-            "omemoLegacyTextOnly": "No se envió el mensaje. Uno de los dispositivos del destinatario solo puede recibir texto con la versión anterior de OMEMO.",
+            "omemoLegacyTextOnly": "Mensaje no enviado. La versión antigua de OMEMO no admite este tipo de mensaje.",
             "omemoLegacyDeviceIdCollision": "No se envió el mensaje. Entrega bloqueada: dos dispositivos tienen el mismo ID en la versión anterior de OMEMO.",
             "sendBlockedGeneric": "Mensaje no enviado. El cifrado ha fallado.",
             "sendBlockedKeysDistrusted": "Mensaje no enviado. No confías en ninguna clave de este contacto. Confía en una de ellas antes de enviar.",

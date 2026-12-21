@@ -882,13 +882,16 @@ export class E2EEManager {
   async encryptOutbound(
     target: ConversationTarget,
     plaintext: Uint8Array,
+    attachment?: Pick<OutboundEncryptionOptions, 'attachmentCaption'>,
   ): Promise<{ plugin: E2EEPlugin; payload: EncryptedPayload } | null> {
     const selected = await this.resolveStrategy(target)
     if (!selected) return null
     const { plugin, options } = selected
     const handle = await plugin.openConversation(target)
     try {
-      const payload = await (options ? plugin.encrypt(handle, plaintext, options) : plugin.encrypt(handle, plaintext))
+      const encryptionOptions = attachment?.attachmentCaption
+        ? { ...options, attachmentCaption: attachment.attachmentCaption } : options
+      const payload = await (encryptionOptions ? plugin.encrypt(handle, plaintext, encryptionOptions) : plugin.encrypt(handle, plaintext))
       return { plugin, payload }
     } catch (err) {
       const code = isE2EEPluginError(err) ? ` (${err.code}/${err.kind})` : ''

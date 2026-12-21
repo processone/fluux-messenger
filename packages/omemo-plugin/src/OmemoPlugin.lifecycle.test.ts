@@ -302,6 +302,38 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     observations['refusal-and-hold'] = { provisionalRecipients, rows }
   })
 
+  it('refreshes an open conversation without joining a device read invalidated by a PEP update', async () => {
+    const alice = await ready(aliceJid)
+    const bob = referencePublisher(alice.net)
+    await bob.bundle(laptop)
+    await bob.bundle(phone)
+    await bob.list([laptop])
+    await alice.plugin.listPeerIdentities(bobJid)
+
+    let resume!: () => void
+    const blocked = new Promise<void>(resolve => { resume = resolve })
+    const query = alice.ctx.xmpp.queryPEP
+    alice.ctx.xmpp.queryPEP = async (...args) => {
+      const result = await query(...args)
+      if (args[0] === bobJid && args[1] === NS_DEVICES) await blocked
+      return result
+    }
+    const stale = alice.plugin.readPeerIdentities(bobJid)
+    alice.ctx.xmpp.queryPEP = query
+    const changed = new Promise<void>(resolve => {
+      alice.manager.onConversationSecurityChanged(peer => { if (peer === bobJid) resolve() })
+    })
+    await bob.list([laptop, phone])
+    await changed
+    const current = alice.plugin.readPeerIdentities(bobJid)
+    resume()
+    expect((await stale).listUnavailable).toBe(true)
+    const listing = await current
+    expect(listing.listUnavailable).toBeFalsy()
+    expect(listing.identities.map(row => row.deviceId)).toEqual(expect.arrayContaining([laptop, phone]))
+    await expect(alice.manager.getConversationSecurity(target())).resolves.toMatchObject({ kind: 'encrypted' })
+  })
+
   it('fails closed on a PEP list error and on confirmed departure, without trusting a stale reply', async () => {
     const alice = await ready(aliceJid)
     const bob = referencePublisher(alice.net)
