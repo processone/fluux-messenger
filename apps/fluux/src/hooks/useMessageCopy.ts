@@ -1,4 +1,5 @@
 import { useEffect, type RefObject } from 'react'
+import { boundaryOnlyEndBubble } from '@/utils/messageCopySelection'
 
 interface MessageData {
   id: string
@@ -35,13 +36,12 @@ export function useMessageCopy(containerRef: RefObject<HTMLElement | null>, enab
       const range = selection.getRangeAt(0)
       if (!container.contains(range.commonAncestorContainer)) return
 
-      // Find all message elements that intersect with selection
+      const untouchedEnd = boundaryOnlyEndBubble(range)
       const messageElements = container.querySelectorAll('[data-message-id]')
       const selectedMessages: MessageData[] = []
 
       for (const element of messageElements) {
-        // Check if this message element intersects with the selection
-        if (selection.containsNode(element, true)) {
+        if (element !== untouchedEnd && selection.containsNode(element, true)) {
           const id = element.getAttribute('data-message-id') || ''
           const from = element.getAttribute('data-message-from') || ''
           const body = element.getAttribute('data-message-body') || ''
