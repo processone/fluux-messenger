@@ -482,9 +482,12 @@ For GitHub-distributed installations with the native updater enabled:
 # Basic usage
 npm run release:prepare 0.9.0
 
-# Also create the git tag
+# Also create a local git tag at the current commit
 npm run release:prepare 0.9.0 --tag
 ```
+
+Before pushing a local tag created with `--tag`, verify that it points to the
+reviewed release commit on `main`.
 
 ## Troubleshooting
 

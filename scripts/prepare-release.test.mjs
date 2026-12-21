@@ -16,6 +16,7 @@ for (const { version, date, tag = false, branch } of [
   { version: '0.18.0', date: ' Unreleased ' },
   { version: '0.18.0', date: '2026-09-15', branch: 'main' },
   { version: '0.18.0-beta.1', date: '2026-09-15', branch: 'maintenance/0.18' },
+  { version: '0.18.0-beta.1', date: '2026-09-15', branch: 'maintenance/0.18', tag: true },
 ]) {
   const isDraft = date.trim() === 'Unreleased'
   test(`release preparation ${isDraft ? 'rejects' : 'preserves'} ${date} for ${version}${tag ? ' with --tag' : ''}`, async (t) => {
@@ -79,6 +80,7 @@ for (const { version, date, tag = false, branch } of [
         appendFileSync(new URL('./toolchain-calls', import.meta.url), command + '\\n')
         if (command === 'git tag --list "v*"') return 'v0.17.3\\nv0.17.4\\n'
         if (['npm install --package-lock-only', 'cargo check'].includes(command)) return ''
+        if (${tag} && command === 'git tag -a v0.18.0-beta.1 -m "Release v0.18.0-beta.1"') return ''
         return unexpected(command)
       }
       childProcess.spawnSync = (program, args, options) => {
@@ -126,7 +128,13 @@ for (const { version, date, tag = false, branch } of [
       assert.match(nextSteps, /Push: git push origin main && git push origin v0\.18\.0\b/)
       assert.doesNotMatch(nextSteps, /gh workflow run/)
     } else {
-      assert.match(nextSteps, /Merge through review, then follow docs\/RELEASE\.md to tag the reviewed commit on main\./)
+      if (tag) {
+        assert.match(result.stdout, /Created tag: v0\.18\.0-beta\.1\b/)
+        assert.doesNotMatch(result.stdout, /To push: git push origin/)
+        assert.match(nextSteps, /verify the local tag points to the reviewed commit on main before pushing it\./)
+      } else {
+        assert.match(nextSteps, /Merge through review, then follow docs\/RELEASE\.md to tag the reviewed commit on main\./)
+      }
       assert.match(nextSteps, /If v0\.18\.0-beta\.1 already exists on GitHub as an eligible protected tag/)
       assert.match(nextSteps, /gh workflow run release\.yml --repo processone\/fluux-messenger --ref main -f tag=v0\.18\.0-beta\.1\b/)
       assert.match(nextSteps, /main supplies the workflow; v0\.18\.0-beta\.1 supplies the build source\./)

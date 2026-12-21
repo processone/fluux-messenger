@@ -507,13 +507,16 @@ if (currentEntry) {
   console.log(`  Skipped (version ${baseVersion} not in changelog.ts)`)
 }
 
+const currentBranch = spawnSync('git', ['branch', '--show-current'], { cwd: ROOT, encoding: 'utf-8' }).stdout?.trim()
+const offMain = Boolean(currentBranch && currentBranch !== 'main')
+
 // 8. Create git tag if requested
 if (shouldTag) {
   console.log('\nCreating git tag...')
   try {
     execSync(`git tag -a v${version} -m "Release v${version}"`, { cwd: ROOT, stdio: 'inherit' })
     console.log(`  Created tag: v${version}`)
-    if (version !== baseVersion) console.log(`\n  To push: git push origin v${version}`)
+    if (!offMain && version !== baseVersion) console.log(`\n  To push: git push origin v${version}`)
   } catch (e) {
     console.error(`  Error creating tag: ${e.message}`)
   }
@@ -531,9 +534,11 @@ if (version === baseVersion) {
   console.log('     If leaving the Beta-first rollout, clear its override:')
   console.log('     gh variable delete DESKTOP_UPDATE_BETA_FIRST_TAG --repo processone/fluux-messenger')
 }
-const currentBranch = spawnSync('git', ['branch', '--show-current'], { cwd: ROOT, encoding: 'utf-8' }).stdout?.trim()
-if (currentBranch && currentBranch !== 'main') {
-  console.log(`  ${step++}. Merge through review, then follow docs/RELEASE.md to tag the reviewed commit on main.`)
+if (offMain) {
+  const tagStep = shouldTag
+    ? 'verify the local tag points to the reviewed commit on main before pushing it'
+    : 'tag the reviewed commit on main'
+  console.log(`  ${step++}. Merge through review, then follow docs/RELEASE.md to ${tagStep}.`)
   console.log(`  ${step}. If v${version} already exists on GitHub as an eligible protected tag, you can manually run Release:`)
   console.log(`     gh workflow run release.yml --repo processone/fluux-messenger --ref main -f tag=v${version}`)
   console.log(`     main supplies the workflow; v${version} supplies the build source.`)
