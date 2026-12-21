@@ -18,7 +18,7 @@ import { releaseIdentity } from './update-channel-contract.mjs'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
-import { execSync } from 'child_process'
+import { execSync, spawnSync } from 'child_process'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..')
@@ -534,5 +534,12 @@ if (version === baseVersion) {
 if (!shouldTag) {
   console.log(`  ${step++}. Create tag: git tag -a v${version} -m "Release v${version}"`)
 }
-console.log(`  ${step}. Push: git push origin main && git push origin v${version}`)
+const currentBranch = spawnSync('git', ['branch', '--show-current'], { cwd: ROOT, encoding: 'utf-8' }).stdout?.trim()
+if (currentBranch && currentBranch !== 'main') {
+  console.log(`  ${step}. To manually run Release once v${version} exists as an eligible protected tag:`)
+  console.log(`     gh workflow run release.yml --repo processone/fluux-messenger --ref main -f tag=v${version}`)
+  console.log(`     main supplies the workflow; v${version} supplies the build source.`)
+} else {
+  console.log(`  ${step}. Push: git push origin main && git push origin v${version}`)
+}
 console.log('')

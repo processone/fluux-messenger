@@ -395,11 +395,18 @@ git push origin refs/tags/v0.9.0
 
 The tag push triggers GitHub Actions. If you need to run the reviewed workflow
 for an existing eligible protected tag, dispatch **Release** from protected
-`main` and enter the tag explicitly. Normal dispatch uses
-`resume_metadata: false`; metadata-only continuation is not a new release. The
-selected tag still supplies the build commit, not the dispatch branch. Beta 1
-is already published. Do not use a normal dispatch or the historical retained
-archive recovery; follow [the metadata-only continuation](#published-beta-1-metadata-only-continuation).
+`main` and enter the tag explicitly. With GitHub CLI, replace `vX.Y.Z` with the
+existing eligible protected tag, including for a maintenance release:
+
+```bash
+gh workflow run release.yml --repo processone/fluux-messenger --ref main -f tag=vX.Y.Z
+```
+
+`main` supplies the reviewed workflow; the selected tag supplies the build
+commit. Normal dispatch uses `resume_metadata: false`; metadata-only continuation
+is not a new release. Beta 1 is already published. Do not use a normal dispatch
+or the historical retained archive recovery; follow
+[the metadata-only continuation](#published-beta-1-metadata-only-continuation).
 Stable `v0.19.1` is already published. Do not dispatch it again or reuse its
 [historical retained-only recovery](#one-time-publisher-only-recovery-of-stable-0191).
 
