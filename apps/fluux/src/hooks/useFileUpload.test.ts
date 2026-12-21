@@ -11,7 +11,9 @@ const mockRequestUploadSlot = vi.fn()
 let account = 'sasha@example.org'
 const mockClient = { server: { requestUploadSlot: mockRequestUploadSlot }, e2ee: {
   getAccountJid: () => account, selectStrategy: vi.fn(), assertPlaintextPermitted: vi.fn(),
-  onConversationSecurityChanged: () => () => {}, isForcedPlaintext: () => false,
+  checkAttachmentEligibility: vi.fn<import('@fluux/sdk').E2EEManager['checkAttachmentEligibility']>(),
+  onConversationSecurityChanged: vi.fn((_listener: (peer: string | null) => void) => () => {}),
+  isForcedPlaintext: vi.fn(() => false),
 } }
 let mockHttpUploadService: { jid: string; maxFileSize?: number } | null = null
 
@@ -111,6 +113,14 @@ vi.stubGlobal('XMLHttpRequest', function(this: {
 describe('useFileUpload', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockRequestUploadSlot.mockReset()
+    nativeUpload.mockReset()
+    listenUpload.mockReset()
+    mockClient.e2ee.selectStrategy.mockReset().mockResolvedValue(null)
+    mockClient.e2ee.assertPlaintextPermitted.mockReset().mockResolvedValue(undefined)
+    mockClient.e2ee.checkAttachmentEligibility.mockReset().mockResolvedValue({ status: 'not-encrypted', reason: 'no-strategy' })
+    mockClient.e2ee.onConversationSecurityChanged.mockReset().mockImplementation(() => () => {})
+    mockClient.e2ee.isForcedPlaintext.mockReset().mockReturnValue(false)
     mockHttpUploadService = {
       jid: 'upload.example.com',
       maxFileSize: 52428800, // 50 MB
@@ -203,6 +213,148 @@ describe('useFileUpload', () => {
       expect(result.current.isUploading).toBe(false)
     })
 
+    // Session 03: a selected legacy recipient route must stop the file and thumbnail before upload.
+    it('shows the legacy explanation before creating a preview or contacting the upload service', async () => {
+      const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+      setStorageScopeJid(account)
+      mockClient.e2ee.checkAttachmentEligibility.mockResolvedValueOnce({ status: 'unsupported', code: 'omemo-legacy-text-only' })
+      mockIsImageFile.mockReturnValue(true)
+      mockRequestUploadSlot.mockResolvedValue({ putUrl: 'https://upload.example.org/put/1', getUrl: 'https://upload.example.org/get/1', headers: {} })
+      nativeUpload.mockResolvedValue({ key: btoa('k'.repeat(32)), iv: btoa('i'.repeat(12)) })
+      listenUpload.mockResolvedValue(() => {})
+      const { result } = renderHook(useFileUpload)
+      const bytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><path d="M0 0h16v16H0z"/></svg>')
+      const file = Object.assign(new File([bytes], 'meeting-whiteboard.svg', { type: 'image/svg+xml' }), { arrayBuffer: async () => bytes.buffer })
+      try {
+        await act(async () => {
+          await result.current.uploadFile(file, { encrypt: true, directRecipient: 'camille@example.org' })
+        })
+        expect.soft(mockRequestUploadSlot).not.toHaveBeenCalled()
+        expect.soft(nativeUpload).not.toHaveBeenCalled()
+        expect.soft(mockGenerateThumbnail).not.toHaveBeenCalled()
+        expect(result.current.error).toBe('chat.encryption.omemoLegacyTextOnly')
+      } finally {
+        setStorageScopeJid(null)
+        restore()
+      }
+    })
+
+    const directRecipient = 'camille@example.org'
+    const agendaBytes = new TextEncoder().encode('Agenda for Friday')
+    const agenda = () => Object.assign(new File([agendaBytes], 'agenda.txt', { type: 'text/plain' }), {
+      arrayBuffer: async () => agendaBytes.buffer,
+    })
+
+    // Session 03: an incomplete or failed lookup must not allow plaintext or a protected orphan.
+    it.each(['unresolved', 'failed'] as const)('does not request a slot if attachment discovery is %s', async lookup => {
+      const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+      setStorageScopeJid(account)
+      if (lookup === 'unresolved') {
+        mockClient.e2ee.checkAttachmentEligibility.mockResolvedValueOnce({ status: 'unresolved' })
+      } else {
+        mockClient.e2ee.checkAttachmentEligibility.mockRejectedValueOnce(new Error('Recipient list request failed'))
+      }
+      try {
+        const { result } = renderHook(useFileUpload)
+        await act(async () => {
+          expect(await result.current.uploadFile(agenda(), { directRecipient, encrypt: true })).toBeNull()
+        })
+        expect(result.current.error).toBe('contacts.encryption.unavailableNowTitle')
+        expect(mockRequestUploadSlot).not.toHaveBeenCalled()
+        expect(nativeUpload).not.toHaveBeenCalled()
+      } finally {
+        setStorageScopeJid(null)
+        restore()
+      }
+    })
+
+    // Session 03: eligibility belongs to the account that started the send.
+    it('discards a supported result that arrives after switching accounts', async () => {
+      const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+      const previous = account
+      setStorageScopeJid(account)
+      let finish!: (value: { status: 'supported' }) => void
+      const discovery = new Promise<{ status: 'supported' }>(resolve => { finish = resolve })
+      mockClient.e2ee.checkAttachmentEligibility.mockReturnValueOnce(discovery)
+      try {
+        const { result } = renderHook(useFileUpload)
+        await act(async () => {
+          const upload = result.current.uploadFile(agenda(), { directRecipient, encrypt: true })
+          expect(mockClient.e2ee.checkAttachmentEligibility).toHaveBeenCalledWith({ kind: 'direct', peer: directRecipient })
+          account = 'jordan@example.org'
+          setStorageScopeJid(account)
+          finish({ status: 'supported' })
+          expect(await upload).toBeNull()
+        })
+        expect(result.current.error).toBe('chat.encryption.omemoNotReady')
+        expect(mockRequestUploadSlot).not.toHaveBeenCalled()
+        expect(nativeUpload).not.toHaveBeenCalled()
+      } finally {
+        account = previous
+        setStorageScopeJid(null)
+        restore()
+      }
+    })
+
+    // Session 03: the selected route governs the upload, even if the composer did not hint encryption.
+    it.each(['protected', 'explicit plaintext'] as const)('uses the %s route without changing the user’s choice', async route => {
+      const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+      setStorageScopeJid(account)
+      const forced = route === 'explicit plaintext'
+      mockClient.e2ee.isForcedPlaintext.mockReturnValue(forced)
+      mockClient.e2ee.checkAttachmentEligibility.mockResolvedValueOnce(forced
+        ? { status: 'not-encrypted', reason: 'forced-plaintext' }
+        : { status: 'supported' })
+      let flag: string | null = null
+      nativeUpload.mockImplementation(async (command, args, options) => {
+        if (command === 'e2ee_store_account_key') return args.account
+        if (command === 'upload_file') flag = atob(options.headers['x-encrypt'])
+        return { key: btoa('k'.repeat(32)), iv: btoa('i'.repeat(12)) }
+      })
+      listenUpload.mockResolvedValue(() => {})
+      mockRequestUploadSlot.mockResolvedValue({ putUrl: 'https://upload.example.org/put/1', getUrl: 'https://upload.example.org/get/1', headers: {} })
+      try {
+        const { result } = renderHook(useFileUpload)
+        await act(async () => {
+          const attachment = await result.current.uploadFile(agenda(), { directRecipient })
+          expect(attachment).toMatchObject({ name: 'agenda.txt' })
+          expect(attachment?.encryption?.cipher).toBe(forced ? undefined : 'aes-256-gcm')
+        })
+        expect(flag).toBe(forced ? '0' : '1')
+      } finally {
+        setStorageScopeJid(null)
+        restore()
+      }
+    })
+
+    // Session 03: if recipients change while the first PUT is in progress, do not request a thumbnail slot.
+    it('stops the thumbnail after a device notification during the main transfer', async () => {
+      const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+      setStorageScopeJid(account)
+      const file = agenda()
+      mockIsImageFile.mockReturnValue(true)
+      mockGenerateThumbnail.mockResolvedValue({ blob: file, mediaType: 'image/jpeg', width: 16, height: 16 })
+      mockClient.e2ee.checkAttachmentEligibility.mockResolvedValueOnce({ status: 'supported' })
+      mockRequestUploadSlot.mockResolvedValue({ putUrl: 'https://upload.example.org/put/1', getUrl: 'https://upload.example.org/get/1', headers: {} })
+      listenUpload.mockResolvedValue(() => {})
+      nativeUpload.mockImplementationOnce(async () => {
+        mockClient.e2ee.onConversationSecurityChanged.mock.calls[0][0](directRecipient)
+        return { key: btoa('k'.repeat(32)), iv: btoa('i'.repeat(12)) }
+      })
+      try {
+        const { result } = renderHook(useFileUpload)
+        await act(async () => {
+          expect(await result.current.uploadFile(file, { directRecipient, encrypt: true })).toBeNull()
+        })
+        expect(result.current.error).toBe('chat.encryption.omemoNotReady')
+        expect(mockRequestUploadSlot).toHaveBeenCalledOnce()
+        expect(nativeUpload).toHaveBeenCalledOnce()
+      } finally {
+        setStorageScopeJid(null)
+        restore()
+      }
+    })
+
     it('does not request a clear slot after an equivalent sign-in while OMEMO protection is unresolved (FLM-1201 part 3)', async () => {
       const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
       setStorageScopeJid(account)
@@ -288,6 +440,7 @@ describe('useFileUpload', () => {
         return {}
       })
       listenUpload.mockResolvedValue(() => {})
+      mockClient.e2ee.checkAttachmentEligibility.mockResolvedValueOnce({ status: 'supported' })
       mockRequestUploadSlot.mockResolvedValue({ putUrl: 'https://upload.example.org/put/1', getUrl: 'https://upload.example.org/get/1', headers: {} })
       try {
         await prepareAccountEncryption(account)

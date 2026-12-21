@@ -5,6 +5,7 @@ import {
   encryptFile,
   E2EEPluginError,
   getStorageScopeJid,
+  isE2EEPluginError,
   type FileAttachment,
   type FileEncryption,
   type ThumbnailInfo,
@@ -243,25 +244,62 @@ export function useFileUpload() {
       return selected !== null
     }
 
+    const changed = () => new E2EEPluginError('transient', 'omemo-not-ready', 'Upload protection changed')
+
     const transfer = async () => {
-      if (direct) checkAccount()
-      const shouldEncrypt = options?.encrypt === true ||
-        (!!direct && await resolveOmemoSendPolicy(account) && await readProtection(direct))
-      if (direct) checkAccount()
-      // Slot negotiation and preparing file bytes both yield. If protection changes
-      // before a PUT, discard a clear upload rather than releasing its bytes.
-      const beforeTransfer = direct ? async () => {
+      let shouldEncrypt = options?.encrypt === true
+      let eligibilityRevision = securityRevision
+      if (direct) {
         checkAccount()
-        if (shouldEncrypt) return checkAccount
-        const optedIn = omemoEnabledForAccount(account)
-        const revision = securityRevision
-        const forced = manager?.isForcedPlaintext(direct)
-        const changed = () => new E2EEPluginError('transient', 'omemo-not-ready', 'Upload protection changed')
-        if (optedIn && await readProtection(direct)) throw changed()
-        return () => {
+        // Clear bytes need the account's persisted policy even if the manager is not ready.
+        if (!shouldEncrypt) await resolveOmemoSendPolicy(account)
+        checkAccount()
+        throwIfCancelled(signal)
+        eligibilityRevision = securityRevision
+        if (manager) {
+          const eligibility = await manager.checkAttachmentEligibility(direct).catch((error: unknown) => {
+            if (isE2EEPluginError(error)) throw error
+            throw new E2EEPluginError('transient', 'strategy-unavailable', 'Attachment eligibility is unavailable', error)
+          })
           checkAccount()
-          if (optedIn !== omemoEnabledForAccount(account) ||
-            revision !== securityRevision || forced !== manager?.isForcedPlaintext(direct)) throw changed()
+          throwIfCancelled(signal)
+          if (eligibilityRevision !== securityRevision) throw changed()
+          switch (eligibility.status) {
+            case 'unsupported':
+              throw new E2EEPluginError('permanent', eligibility.code, 'The selected route cannot deliver an attachment')
+            case 'unresolved':
+              throw new E2EEPluginError('transient', eligibility.code ?? 'strategy-unavailable', 'Attachment eligibility is unavailable')
+            case 'not-encrypted':
+              if (shouldEncrypt) throw changed()
+              await manager.assertPlaintextPermitted(direct)
+              break
+            case 'supported':
+              shouldEncrypt = true
+              break
+          }
+        } else {
+          if (shouldEncrypt) throw changed()
+          if (account) assertPlaintextWithoutE2EE(account, direct.peer)
+        }
+        checkAccount()
+        throwIfCancelled(signal)
+      }
+
+      // A stale preflight must not start another slot or PUT. The final send
+      // still checks the live routes if a transfer has already finished.
+      const beforeTransfer = direct ? async () => {
+        const checkEligibility = () => {
+          checkAccount()
+          if (eligibilityRevision !== securityRevision) throw changed()
+        }
+        checkEligibility()
+        if (shouldEncrypt) return checkEligibility
+        const optedIn = omemoEnabledForAccount(account)
+        const forced = manager?.isForcedPlaintext(direct)
+        if ((manager || optedIn) && await readProtection(direct)) throw changed()
+        return () => {
+          checkEligibility()
+          if (optedIn !== omemoEnabledForAccount(account) || forced !== manager?.isForcedPlaintext(direct)) throw changed()
         }
       } : undefined
       let thumbnailResult: ThumbnailResult | null = null

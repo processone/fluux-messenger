@@ -10,15 +10,18 @@ describe('shared-item delivery', () => {
   function delivery() {
     return { check: vi.fn(), upload: vi.fn().mockResolvedValue(attachment), send: vi.fn().mockResolvedValue('message'), sent: vi.fn(), remove: vi.fn().mockResolvedValue(undefined) }
   }
-  it('keeps the imported item on upload or send failure', async () => {
+  // Session 03: a failed upload stays in the composer; rejected delivery is a send error.
+  it('lets the uploader report refusal and retains the import without attempting delivery', async () => {
     const d = delivery()
-    d.upload.mockResolvedValue(null)
-    await expect(deliverShare('', file, d)).rejects.toThrow()
+    d.upload.mockResolvedValueOnce(null)
+    await expect(deliverShare('', file, d)).resolves.toBe(false)
     expect(d.send).not.toHaveBeenCalled()
     expect(d.remove).not.toHaveBeenCalled()
-    d.upload.mockResolvedValue(attachment)
-    d.send.mockRejectedValue(new Error('offline'))
-    await expect(deliverShare('', file, d)).rejects.toThrow()
+  })
+  it('keeps the imported item when the send rejects', async () => {
+    const d = delivery()
+    d.send.mockRejectedValueOnce(new Error('offline'))
+    await expect(deliverShare('', file, d)).rejects.toThrow('offline')
     expect(d.sent).not.toHaveBeenCalled()
     expect(d.remove).not.toHaveBeenCalled()
   })
