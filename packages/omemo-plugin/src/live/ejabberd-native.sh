@@ -42,12 +42,16 @@ exec /usr/bin/env -i PATH=/usr/bin:/bin HOME="$root/home" TMPDIR="$root/tmp/" RO
     {ok, _} = application:ensure_all_started(ejabberd),
     Host = <<"localhost">>,
     Users = [<<"alice">>, <<"bob">>, <<"carol">>, <<"dave">>, <<"sender">>, <<"modern">>, <<"legacy">>, <<"dual">>, <<"mixed">>],
-    lists:foreach(fun(U) -> ok = ejabberd_auth:try_register(U, Host, <<"pw-", U/binary, "-1">>) end, Users),
-    lists:foreach(fun(B) ->
-      A = <<"sender">>,
+    Pairs = [{<<"sender">>, B} || B <- [<<"modern">>, <<"legacy">>, <<"dual">>, <<"mixed">>]] ++
+      [{<<Prefix/binary, Format/binary, "a">>, <<Prefix/binary, Format/binary, "b">>} ||
+        Prefix <- [<<"offline">>, <<"archive">>, <<"restart">>, <<"trust">>, <<"withdraw">>, <<"list">>],
+        Format <- [<<"m">>, <<"l">>]],
+    UsersToRegister = lists:usort(Users ++ lists:flatmap(fun({A, B}) -> [A, B] end, Pairs)),
+    lists:foreach(fun(U) -> ok = ejabberd_auth:try_register(U, Host, <<"pw-", U/binary, "-1">>) end, UsersToRegister),
+    lists:foreach(fun({A, B}) ->
       ok = mod_admin_extra:add_rosteritem(A, Host, B, Host, B, [<<"OMEMO live">>], <<"both">>),
       ok = mod_admin_extra:add_rosteritem(B, Host, A, Host, A, [<<"OMEMO live">>], <<"both">>)
-    end, [<<"modern">>, <<"legacy">>, <<"dual">>, <<"mixed">>]),
+    end, Pairs),
     ok = file:write_file("ready", os:getpid()),
     Wait = fun Loop() -> case filelib:is_regular("stop.request") of true -> ok; false -> timer:sleep(100), Loop() end end,
     Wait(), ok = application:stop(ejabberd), file:delete("ready"), init:stop().' >logs/console.log 2>&1
