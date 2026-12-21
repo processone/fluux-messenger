@@ -22,8 +22,9 @@ staff, and communities solving cold start.
 2. **Standards where they exist, ejabberd module where they don't.** The XEP suite for this
    flow already exists: XEP-0401 (Easy User Onboarding), XEP-0445 (Pre-Authenticated In-Band
    Registration), XEP-0379 (Pre-Authenticated Roster Subscription), XEP-0077 (In-Band
-   Registration). ejabberd does not ship XEP-0401 token issuance today — that gap is filled
-   server-side with an ejabberd module (first-class option for this project).
+   Registration). ejabberd ships XEP-0401 token issuance through
+   `mod_invites` since 26.01. See the [conversation links roadmap](2026-12-21-universal-conversation-links-roadmap.md)
+   for the shared signup flow and the distinction between basic invitations and team provisioning.
 3. **The server provisions, the client just syncs.** Auto-join rooms and pre-populated
    contacts are written by the server into the new account (PEP native bookmarks XEP-0402,
    roster pushes) at redemption time. The client needs zero bootstrap-payload logic — it
@@ -90,13 +91,12 @@ subscription) are a natural **phase 2** — same URI scheme, no admin involvemen
   invite token) justifies it; otherwise links to a "what is XMPP" explainer.
 - AdminView: Invitations section (generate / list / revoke).
 
-### Server (ejabberd module)
+### Server (ejabberd)
 
-- Token issuance/validation module exposing the ad-hoc commands above, hooking
-  `mod_register` for redemption-time validation, and provisioning bookmarks/roster on
-  success. Candidate for upstreaming once stable.
+- Reuse `mod_invites` and `mod_register` for issuance, validation and registration.
+  Assess additional provisioning for team bookmarks and roster entries on redemption.
 
-## Security notes
+## Proposed security requirements
 
 - Tokens: single-use by default, expiring, revocable, rate-limited at generation and
   redemption; stored hashed server-side.
