@@ -22,7 +22,7 @@ import type {
   PageInfo,
 } from '../core/types'
 import type { ReadStateGeneration } from '../core/types/readStateGeneration'
-import { isNoLocalStore, resolveCorrectionUpdates, correctionContent, sameCorrection, type StoredRoomMessage } from '../core/types/message-internal'
+import { isNoLocalStore, refusesCleartextEdit, resolveCorrectionUpdates, correctionContent, sameCorrection, type StoredRoomMessage } from '../core/types/message-internal'
 import { setTypingTimeout, clearTypingTimeout } from './typingTimeout'
 import {
   findMessageById,
@@ -1290,7 +1290,7 @@ export interface RoomState {
     retractionReference?: string,
     resolvedRetractionTarget?: RoomMessage,
     correctionActor?: MessageActor,
-    onCorrectionMissing?: () => void,
+    onCorrectionMissing?: (reason?: 'refused') => void,
     onCorrectionResolved?: (message: StoredRoomMessage, isCurrent: () => boolean) => void
   ) => void
   clearMessageStanzaId: (roomJid: string, stanzaId: string) => void
@@ -2847,7 +2847,10 @@ export const roomStore = createStore<RoomState>()(
         if (!isCurrent() || !onCorrectionMissing) return
         const current = get().messages.get(roomJid) ?? []
         const resolution = resolveMessageReference(current, messageId, 'archive-first')
-        if (resolution?.candidates.some(({ message }) => roomMessageAuthor(message, correctionActor))) {
+        const target = resolution?.candidates.find(({ message }) => roomMessageAuthor(message, correctionActor))?.message
+        if (target && refusesCleartextEdit(target, pendingUpdates, scope.jid)) {
+          onCorrectionMissing('refused')
+        } else if (target) {
           const patch = { ...pendingUpdates, liveCorrection: false }
           shareInboundRecovery(correctionPayload, patch)
           get().updateMessage(roomJid, messageId, patch, undefined, undefined, correctionActor)
@@ -2855,6 +2858,11 @@ export const roomStore = createStore<RoomState>()(
       }
       void messageCache.applyCorrection('room', roomJid, targetId, pendingUpdates, correctionActor, scope.jid)
         .then(message => {
+          if (message === 'refused') {
+            if (isCurrent()) onCorrectionMissing?.('refused')
+            recoverWrite?.()
+            return
+          }
           if (message) {
             noteSavedCopyChanged()
             if (isCurrent()) set(current => {

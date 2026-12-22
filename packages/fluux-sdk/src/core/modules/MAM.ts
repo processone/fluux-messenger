@@ -106,7 +106,7 @@ import type {
   HistoryPagingSearchOptions,
   ArchivingPreferences,
 } from '../types'
-import { parseMessageContent, parseForwardedCopy, parseOgpFastening, applyRetraction, applyCorrection, parseStanzaId, parseArchiveStanzaId, parseOriginId, hasRenderableContent, parseReactionsSignal, parseRetractionSignal, parseCorrectionSignal, isMessageSignal } from './messagingUtils'
+import { parseMessageContent, parseForwardedCopy, parseOgpFastening, applyRetraction, applyCorrection, parseStanzaId, parseArchiveStanzaId, parseOriginId, hasRenderableContent, parseReactionsSignal, parseRetractionSignal, parseCorrectionSignal, isMessageSignal, readMessageSecurityContext } from './messagingUtils'
 import { getDomain } from '../jid'
 import { logInfo, logError as logErr } from '../logger'
 import {
@@ -123,7 +123,6 @@ import {
   stanzaHasEMEHint,
   stanzaHasE2EEClaim,
 } from '../e2ee/stanzaDecrypt'
-import type { MessageSecurityContext } from '../types'
 import { reactionUpdate } from '../../utils/reactions'
 import { isRenderableStoredMessage } from '../../utils/messageRenderability'
 import { getCorrectionStanzaIds, correctionContent, resolveCorrectionUpdates, withCorrectionStanzaId, sameCorrection, withCorrectionPredecessor, type StoredMessage, type StoredRoomMessage, type CorrectionRevision } from '../types/message-internal'
@@ -3484,7 +3483,7 @@ export class MAM extends BaseModule {
         archiveTimestamp,
       })
       session.assertCurrent()
-      const securityContext = this.archiveSecurityContext(messageEl)
+      const securityContext = readMessageSecurityContext(messageEl)
       if (archiveId && chat?.rememberArchiveSignal && securityContext &&
           securityContext.trust !== 'rejected' && !readStashedEncryptedPayload(messageEl)) {
         const signal = this.archiveSignal(messageEl, peer, archiveId, archiveTimestamp)
@@ -3515,7 +3514,7 @@ export class MAM extends BaseModule {
     if (reaction) effect = { type: 'reactions', targetId: reaction.targetId, emojis: reaction.emojis }
     else if (retraction) effect = { type: 'retract', targetId: retraction.targetId }
     else if (correction) effect = { type: 'update', targetId: correction.targetId,
-      updates: { ...this.correctionUpdates(undefined, correction), securityContext: this.archiveSecurityContext(messageEl) }, authorOnly: true }
+      updates: this.correctionUpdates(undefined, correction), authorOnly: true }
     else if (fastening) {
       const linkPreview = parseOgpFastening(fastening.applyToEl)
       if (linkPreview) effect = { type: 'update', targetId: fastening.targetId, updates: { linkPreview }, authorOnly: false }
@@ -3524,7 +3523,7 @@ export class MAM extends BaseModule {
     return {
       conversationId, archiveId, from: getBareJid(messageEl.attrs.from), id: messageEl.attrs.id ?? '',
       stanza: messageEl.toString(), timestamp: timestamp?.getTime() ?? Date.now(),
-      securityContext: this.archiveSecurityContext(messageEl),
+      securityContext: readMessageSecurityContext(messageEl),
       authoredAt: readStashedAuthoredAt(messageEl)?.getTime(), effect,
     }
   }
@@ -3555,25 +3554,6 @@ export class MAM extends BaseModule {
     }
     const visible = this.filterLegacyChatReplays([position])
     if (visible && !(await visible).length) return position
-  }
-
-  /**
-   * Extract a {@link MessageSecurityContext} from a decrypted archive
-   * message, or `undefined` if the entry was cleartext. Mirrors the shape
-   * narrowing done in Chat so downstream consumers don't depend on the
-   * e2ee module's SecurityContext type.
-   */
-  private archiveSecurityContext(messageEl: Element): MessageSecurityContext | undefined {
-    const stash = readStashedSecurityContext(messageEl)
-    if (!stash) return undefined
-    return {
-      protocolId: stash.protocolId,
-      trust: stash.trust,
-      ...(stash.notes && { notes: stash.notes }),
-      ...(stash.fingerprint && { fingerprint: stash.fingerprint }),
-      ...(stash.authenticatedDevice && { authenticatedDevice: stash.authenticatedDevice }),
-      ...(stash.legacyReplayKey && { legacyReplayKey: stash.legacyReplayKey }),
-    }
   }
 
   /**
@@ -3639,7 +3619,7 @@ export class MAM extends BaseModule {
     // For message ID: prefer message id attr, then generate stable ID from content
     const messageId = messageEl.attrs.id || generateStableMessageId(from, parsed.timestamp, body || '')
 
-    const securityContext = this.archiveSecurityContext(messageEl)
+    const securityContext = readMessageSecurityContext(messageEl)
 
     const message: Message = {
       type: 'chat',
@@ -3835,7 +3815,7 @@ export class MAM extends BaseModule {
     // XEP-0421: Anonymous Unique Occupant Identifiers
     const occupantId = messageEl.getChild('occupant-id', NS_OCCUPANT_ID)?.attrs.id
 
-    const roomSecurityContext = this.archiveSecurityContext(messageEl)
+    const roomSecurityContext = readMessageSecurityContext(messageEl)
 
     const message: RoomMessage = {
       type: 'groupchat',

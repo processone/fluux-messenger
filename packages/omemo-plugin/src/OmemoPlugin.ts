@@ -37,7 +37,7 @@ import { elementToData, dataToElement, parseXml } from './stanzaData'
 import { NS_DEVICES, NS_OMEMO, NS_LEGACY_OMEMO, NS_LEGACY_DEVICELIST, bundlesNode } from './namespaces'
 import { isNodeAbsent, removeOwnDevices } from './deviceLists'
 import { surface } from './trust'
-import { legacyBody, legacyContent, splitLegacyMedia } from './legacyMedia'
+import { isCorrectionMarker, legacyBody, legacyContent, splitLegacyMedia, withoutCorrectionMarker } from './legacyMedia'
 import { buildLegacyEncrypted, legacyReplayKey, parseLegacyEncrypted } from './legacyWire'
 
 const VERSIONS = ['omemo2', 'legacy'] as const
@@ -669,6 +669,7 @@ export class OmemoPlugin implements E2EEPlugin {
     const peer = this.peerOf(handle)
     const { own, current, lists } = await this.outboundLists(peer)
     const children = parsePayloadEnvelope(new TextDecoder().decode(plaintext)) ?? []
+    const corrected = children.some(isCorrectionMarker)
     const routes: OutboundRoute[] = []
     for (const version of VERSIONS) {
       const recipients = []
@@ -678,7 +679,7 @@ export class OmemoPlugin implements E2EEPlugin {
       }
       if (!recipients.length) continue
       if (version === 'legacy') {
-        if (!recipients.some(({ jid }) => jid === peer) && legacyBody(children) === undefined) continue
+        if (!recipients.some(({ jid }) => jid === peer) && legacyBody(withoutCorrectionMarker(children)) === undefined) continue
         const ids = recipients.flatMap(({ deviceIds }) => deviceIds)
         if (new Set(ids).size !== ids.length) {
           throw new E2EEPluginError('transient', 'omemo-legacy-device-id-collision', 'Legacy OMEMO cannot distinguish recipients with the same device ID')
@@ -692,7 +693,7 @@ export class OmemoPlugin implements E2EEPlugin {
     const legacy = routes.some(route => route.version === 'legacy')
     const split = legacy && options?.attachmentCaption ? splitLegacyMedia(children, options.attachmentCaption) : undefined
     const wrap = async (parts: typeof children): Promise<Wrapped[]> => {
-      const content = legacy ? legacyBody(parts) : undefined
+      const content = legacy ? legacyBody(withoutCorrectionMarker(parts)) : undefined
       if (legacy && content === undefined) {
         throw new E2EEPluginError('permanent', 'omemo-legacy-text-only', 'Unsupported protected content for legacy OMEMO')
       }
@@ -732,6 +733,7 @@ export class OmemoPlugin implements E2EEPlugin {
     }
     const payload = this.outboundPayload(peer, outbound)
     if (caption) payload.separateCaption = this.outboundPayload(peer, caption)
+    if (corrected && outbound.some(({ version, message }) => version === 'legacy' && message.keys.length)) payload.needsOuterCorrection = true
     for (const list of lists.values()) list.checkCurrent()
     for (const { message } of outbound) this.recordHandoff(message, lists)
     return payload

@@ -8,7 +8,7 @@ import { createStore } from 'zustand/vanilla'
 import { persist, subscribeWithSelector } from 'zustand/middleware'
 import type { Message, ChatMessageTarget, Conversation, ConversationEntity, ConversationMetadata, HistoryQueryState, PageInfo } from '../core/types'
 import type { ReadStateGeneration } from '../core/types/readStateGeneration'
-import { isNoLocalStore, isRetractionMaskOnly, resolveCorrectionUpdates, correctionContent, sameCorrection, type StoredMessage } from '../core/types/message-internal'
+import { isNoLocalStore, refusesCleartextEdit, isRetractionMaskOnly, resolveCorrectionUpdates, correctionContent, sameCorrection, type StoredMessage } from '../core/types/message-internal'
 import { setTypingTimeout, clearTypingTimeout, clearAllTypingTimeouts } from './typingTimeout'
 import {
   CHAT_SCOPE,
@@ -1058,7 +1058,7 @@ interface ChatState {
     updates: Partial<StoredMessage>,
     retractionReference?: string,
     correctionActor?: MessageActor,
-    onCorrectionMissing?: () => void,
+    onCorrectionMissing?: (reason?: 'refused') => void,
     onCorrectionResolved?: (message: StoredMessage, isCurrent: () => boolean) => void
   ) => void
   /**
@@ -3329,7 +3329,10 @@ export const chatStore = createStore<ChatState>()(
             if (!isCurrent() || !onCorrectionMissing) return
             const current = get().messages.get(conversationId) ?? []
             const resolution = resolveMessageReference(current, messageId, 'archive-first')
-            if (resolution?.candidates.some(({ message }) => chatMessageAuthor(message, correctionActor))) {
+            const target = resolution?.candidates.find(({ message }) => chatMessageAuthor(message, correctionActor))?.message
+            if (target && refusesCleartextEdit(target, pendingUpdates, scope.jid)) {
+              onCorrectionMissing('refused')
+            } else if (target) {
               const patch = { ...pendingUpdates, liveCorrection: false }
               shareInboundRecovery(correctionPayload, patch)
               get().updateMessage(conversationId, selectedTarget, patch, undefined, correctionActor)
@@ -3337,6 +3340,11 @@ export const chatStore = createStore<ChatState>()(
           }
           void messageCache.applyCorrection('chat', conversationId, targetId, pendingUpdates, correctionActor, scope.jid, typeof selectedTarget === 'string' ? undefined : selectedTarget)
             .then(async message => {
+              if (message === 'refused') {
+                if (isCurrent()) onCorrectionMissing?.('refused')
+                recoverWrite?.()
+                return
+              }
               if (message) {
                 recoverWrite?.()
                 noteSavedCopyChanged()

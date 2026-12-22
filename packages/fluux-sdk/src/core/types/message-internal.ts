@@ -333,6 +333,25 @@ function matchesContentSource(held: CorrectionUpdates, source: ContentSource, ac
     (held.correctionRevision ? sameRevisionIds(held.correctionRevision.ids, source.revisionIds) : source.revisionIds.length === 0)
 }
 
+/**
+ * Whether an edit arrived in cleartext for a message whose text was decrypted,
+ * whatever the protocol.
+ *
+ * Only encryption authenticates the author: a server can forge a cleartext
+ * XEP-0308 correction, so its text never replaces decrypted text. An edit still
+ * waiting for its own decryption is not cleartext; it shows no lock until then.
+ */
+export function isCleartextEditOfEncrypted(held: CorrectionUpdates, updates: CorrectionUpdates): boolean {
+  return !!held.securityContext && !!updates.isEdited && !updates.securityContext && !updates.encryptedPayload
+}
+
+/** An edit brings its own security context, but the row stays the legacy delivery its replay key names. */
+function keepReplayKey<T extends CorrectionUpdates>(held: CorrectionUpdates, updates: T): T {
+  const legacyReplayKey = held.securityContext?.legacyReplayKey
+  if (!legacyReplayKey || !updates.securityContext || updates.securityContext.legacyReplayKey) return updates
+  return { ...updates, securityContext: { ...updates.securityContext, legacyReplayKey } }
+}
+
 function resolveCorrectionUpdate<T extends CorrectionUpdates>(
   current: CorrectionUpdates | undefined,
   updates: T,
@@ -351,7 +370,7 @@ function resolveCorrectionUpdate<T extends CorrectionUpdates>(
     if (held.isRetracted || !matchesContentSource(held, contentRecovery, accountScope)) return undefined
     return { ...recovered, ...mergeCorrectionMetadata(held, updates) } as T
   }
-  updates = recovered as T
+  updates = keepReplayKey(held, recovered as T)
   if (!updates.isEdited) {
     if (updates.correctionRevision && !sameCorrection(held, updates)) {
       const { correctionRevision: _revision, correctionTimestamp: _time, correctionTimestampSource: _source, ...metadata } = updates
@@ -371,7 +390,7 @@ function resolveCorrectionUpdate<T extends CorrectionUpdates>(
   }
   if (same) {
     return {
-      ...(held.encryptedPayload && !updates.encryptedPayload ? updates : {}),
+      ...(held.encryptedPayload && !updates.encryptedPayload && !isCleartextEditOfEncrypted(held, updates) ? updates : {}),
       ...mergeCorrectionMetadata(held, updates),
       ...((updates.correctionTimestampSource === 'authored' || (!held.correctionTimestampSource && updates.correctionTimestampSource === 'delay')) && {
         correctionTimestamp: updates.correctionTimestamp,
@@ -379,6 +398,7 @@ function resolveCorrectionUpdate<T extends CorrectionUpdates>(
       }),
     }
   }
+  if (isCleartextEditOfEncrypted(held, updates)) return undefined
   const incoming = followsHeld ? {
     ...updates,
     correctionRevision: held.correctionRevision ? withCorrectionPredecessor(revision, held.correctionRevision) : revision,
@@ -420,4 +440,9 @@ export function resolveCorrectionUpdates<T extends CorrectionUpdates>(
     index = 0
   }
   return { ...patch, correctionAlternatives: pending.length ? pending.map(correctionContent) : undefined }
+}
+
+/** Whether an edit would replace decrypted text with cleartext; {@link resolveCorrectionUpdates} drops it. */
+export function refusesCleartextEdit(current: CorrectionUpdates, updates: CorrectionUpdates, accountScope?: string | null): boolean {
+  return isCleartextEditOfEncrypted(current, updates) && !resolveCorrectionUpdates(current, updates, accountScope)
 }

@@ -179,7 +179,7 @@ export interface ChatEvents {
     // Partial<StoredMessage>, not Partial<Message>: a correction update carries
     // internal impl-state (correctionStanzaIds) alongside the public fields.
     correctionActor?: MessageActor
-    onCorrectionMissing?: () => void
+    onCorrectionMissing?: (reason?: 'refused') => void
     onCorrectionResolved?: (message: StoredMessage, isCurrent: () => boolean) => void
     updates: Partial<StoredMessage>
   }
@@ -474,7 +474,7 @@ export interface RoomEvents {
     roomJid: string
     messageId: string
     correctionActor?: MessageActor
-    onCorrectionMissing?: () => void
+    onCorrectionMissing?: (reason?: 'refused') => void
     onCorrectionResolved?: (message: StoredRoomMessage, isCurrent: () => boolean) => void
     updates: Partial<StoredRoomMessage>
   }
