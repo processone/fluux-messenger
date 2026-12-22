@@ -82,21 +82,29 @@ async fn run<R: Runtime, T: Send + 'static>(
 ) -> Result<T, String> {
     tokio::task::spawn_blocking(move || {
         #[cfg(test)]
-        {
+        let store = {
             use anyhow::Context as _;
-            let store = app
-                .try_state::<Store>()
-                .context("No disposable sealed store configured")?;
-            operation(&store)
-        }
+            app.try_state::<Store>()
+                .context("No disposable sealed store configured")?
+                .inner()
+                .clone()
+        };
         #[cfg(not(test))]
-        {
-            operation(&Store::system(
-                app.path().app_data_dir()?,
-                #[cfg(target_os = "linux")]
-                app.state::<super::StorageModes>().inner().clone(),
-            ))
-        }
+        let store = Store::system(app.path().app_data_dir()?);
+        #[cfg(any(target_os = "linux", test))]
+        let store = {
+            use super::storage_mode::CHANGED_EVENT;
+            use tauri::Emitter as _;
+            let modes = app.state::<super::StorageModes>().inner().clone();
+            Store {
+                // The event only invalidates the Settings view; it carries no account or mode.
+                storage_modes: modes.with_notifier(move || {
+                    let _ = app.emit(CHANGED_EVENT, ());
+                }),
+                ..store
+            }
+        };
+        operation(&store)
     })
     .await
     .map_err(|error| format!("Sealed store task failed: {error}"))?

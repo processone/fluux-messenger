@@ -27,8 +27,9 @@ const defaultManager = {
 }
 let manager: E2EEManager | typeof defaultManager = defaultManager
 const client = { getJid: () => `${owner}/laptop`, get e2ee() { return manager }, subscribe: () => () => {} }
-const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
+const { invoke, listen } = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke }))
+vi.mock('@tauri-apps/api/event', () => ({ listen }))
 vi.mock('./OmemoDevicesSection', () => ({ OmemoDevicesSection: () => null }))
 vi.mock('@fluux/sdk', async (original) => ({
   ...await original<typeof import('@fluux/sdk')>(),
@@ -40,6 +41,7 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string, opts
 beforeEach(async () => {
   owner = account
   manager = defaultManager
+  listen.mockReset().mockResolvedValue(() => {})
   setPlatformForTesting({ shell: 'desktop', os: 'macos' })
   invoke.mockReset().mockImplementation(async (command, args) => command === 'e2ee_store_account_key' ? args.account : 'available')
   setStorageScopeJid(account)
@@ -125,6 +127,40 @@ it('does not show the previous account storage mode when its response arrives la
   expect(screen.queryByText(`${storageLabel}.os-keyring`)).not.toBeInTheDocument()
 })
 
+// The saved review choice keeps a mounted Settings view current for the same account.
+it('refreshes confirmed storage for the active account and rejects older refresh results', async () => {
+  setPlatformForTesting({ shell: 'desktop', os: 'linux' })
+  useEncryptionSettingsStore.getState().setOmemoEnabled(true)
+  const stop = vi.fn()
+  let notify!: () => void
+  listen.mockImplementation(async (_event, handler) => {
+    notify = handler
+    return stop
+  })
+  let response: string | Promise<string> = 'os-keyring'
+  invoke.mockImplementation(async (command, args) => {
+    if (command === 'e2ee_omemo_availability') return 'available'
+    if (command === storageStatusCommand && args.account === account) return response
+    throw new Error('Unexpected native command')
+  })
+  const { unmount } = render(<OmemoSettings />)
+  expect(await screen.findByText(`${storageLabel}.os-keyring`)).toBeVisible()
+  expect(listen).toHaveBeenCalledWith('e2ee-store-linux-status-changed', expect.any(Function))
+  response = 'unknown'
+  await act(async () => notify())
+  expect(await screen.findByText(`${storageLabel}.unknown`)).toBeVisible()
+  let finishOld!: (result: string) => void
+  response = new Promise<string>(resolve => { finishOld = resolve })
+  await act(async () => notify())
+  response = 'os-keyring'
+  await act(async () => notify())
+  expect(await screen.findByText(`${storageLabel}.os-keyring`)).toBeVisible()
+  await act(async () => finishOld('unknown'))
+  expect(screen.getByText(`${storageLabel}.os-keyring`)).toBeVisible()
+  unmount()
+  expect(stop).toHaveBeenCalledOnce()
+})
+
 it.each([
   { os: 'linux', enabled: false, availability: 'available' },
   { os: 'linux', enabled: true, availability: 'flatpak-btrfs' },
@@ -138,6 +174,7 @@ it.each([
   render(<OmemoSettings />)
   await screen.findByText(availability === 'available' ? `${label}.description` : `${label}.availability.${availability}`)
   expect(invoke.mock.calls).toEqual([['e2ee_omemo_availability']])
+  expect(listen).not.toHaveBeenCalled()
   expect(screen.queryByText(`${storageLabel}.title`)).not.toBeInTheDocument()
 })
 

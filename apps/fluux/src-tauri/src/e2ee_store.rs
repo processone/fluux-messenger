@@ -37,9 +37,10 @@ struct Snapshot<T = Records> {
     tag: String,
 }
 
+#[cfg_attr(test, derive(Clone))]
 struct Store {
     root: PathBuf,
-    secrets: Box<dyn SecretStore + Send + Sync>,
+    secrets: std::sync::Arc<dyn SecretStore + Send + Sync>,
     // A provider that fails to answer may still hold the authoritative key.
     // Only positive absence allows fallback after an unsuccessful lookup.
     no_provider: Option<fn() -> bool>,
@@ -71,21 +72,30 @@ impl Account {
 
 impl Store {
     #[cfg(not(test))]
-    fn system(profile: PathBuf, #[cfg(target_os = "linux")] storage_modes: StorageModes) -> Self {
+    fn system(profile: PathBuf) -> Self {
         Self {
             root: profile.join("e2ee-store-v1"),
-            secrets: Box::new(SystemSecrets),
+            secrets: std::sync::Arc::new(SystemSecrets),
             #[cfg(target_os = "linux")]
             no_provider: Some(no_linux_secret_service),
             #[cfg(not(target_os = "linux"))]
             no_provider: None,
             #[cfg(target_os = "linux")]
-            storage_modes,
+            storage_modes: StorageModes::default(),
         }
     }
 
     fn account(&self, jid: &str) -> Result<Account> {
         let jid = canonical_account(jid)?;
+        let opened = self.open_account(&jid);
+        #[cfg(any(target_os = "linux", test))]
+        if opened.is_err() {
+            self.storage_modes.forget(&jid);
+        }
+        opened
+    }
+
+    fn open_account(&self, jid: &str) -> Result<Account> {
         let (root, profile) = scoped_profile(&self.root)?;
         let mut hash = HashAlgorithm::SHA256.context()?.for_digest();
         hash.update(profile.as_bytes());
@@ -108,7 +118,7 @@ impl Store {
             stem,
             secret: format!("e2ee-store-v1:{id}"),
             #[cfg(any(target_os = "linux", test))]
-            jid,
+            jid: jid.to_owned(),
             _lock: lock,
         })
     }

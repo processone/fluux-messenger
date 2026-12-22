@@ -79,7 +79,7 @@ impl Fixture {
     fn store(&self, no_provider: Option<fn() -> bool>) -> Store {
         Store {
             root: self.root.join("app-data"),
-            secrets: Box::new(self.secrets.clone()),
+            secrets: Arc::new(self.secrets.clone()),
             no_provider,
             storage_modes: StorageModes::default(),
         }
@@ -104,63 +104,43 @@ fn assert_tampered<T>(result: Result<T>) {
 // storage operations, without creating files or asking the credential provider.
 #[test]
 fn linux_storage_status_reports_only_confirmed_account_backing() {
-    use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
-
-    fn check(fixture: &Fixture, store: &Store, checks: impl FnOnce(&dyn Fn(&str, &str))) {
-        let app = mock_builder()
-            .manage(store.storage_modes.clone())
-            .invoke_handler(tauri::generate_handler![commands::e2ee_store_linux_status])
-            .build(mock_context(noop_assets()))
-            .unwrap();
-        let view = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
-            .build()
-            .unwrap();
-        checks(&|account, expected| {
-            let calls = fixture.secrets.0.lock().unwrap().calls;
-            let response = get_ipc_response(
-                &view,
-                tauri::webview::InvokeRequest {
-                    cmd: "e2ee_store_linux_status".into(),
-                    callback: tauri::ipc::CallbackFn(0),
-                    error: tauri::ipc::CallbackFn(1),
-                    url: if cfg!(windows) {
-                        "http://tauri.localhost"
-                    } else {
-                        "tauri://localhost"
-                    }
-                    .parse()
-                    .unwrap(),
-                    body: tauri::ipc::InvokeBody::Json(json!({ "account": account })),
-                    headers: Default::default(),
-                    invoke_key: INVOKE_KEY.into(),
-                },
-            )
-            .unwrap()
-            .deserialize::<String>()
-            .unwrap();
-            assert_eq!(response, expected);
-            let additional_provider_calls = fixture.secrets.0.lock().unwrap().calls - calls;
-            assert_eq!(additional_provider_calls, 0);
-            println!("{account}: {response}, {additional_provider_calls} provider calls from status");
-        });
-    }
+    let get = json!({"account": ALICE, "namespace": NS, "key": REFUSAL});
+    let put = json!({"account": ALICE, "namespace": NS, "key": REFUSAL, "valueB64": B64.encode(DECISION)});
+    let observed = |fixture: &Fixture, invoke: &Invoke, account: &str, expected: &str| {
+        let calls = fixture.secrets.0.lock().unwrap().calls;
+        let response = invoke("e2ee_store_linux_status", json!({"account": account})).unwrap();
+        assert_eq!(response, expected);
+        let additional_provider_calls = fixture.secrets.0.lock().unwrap().calls - calls;
+        assert_eq!(additional_provider_calls, 0);
+        println!("{account}: {response}, {additional_provider_calls} provider calls from status");
+    };
 
     let fixture = Fixture::new();
     let store = fixture.store(None);
-    check(&fixture, &store, |status| {
+    with_desktop_ipc(store.clone(), |invoke, changes| {
+        use std::sync::atomic::Ordering::Relaxed;
+        let status = |account, expected| observed(&fixture, invoke, account, expected);
         status(ALICE, "unknown");
         assert!(!store.root.exists());
-        store.put(ALICE, NS, REFUSAL.into(), DECISION).unwrap();
+        assert_eq!(changes.load(Relaxed), 0);
+        invoke("e2ee_store_put", put.clone()).unwrap();
         status("Ａlice@EXAMPLE.ORG。", "os-keyring");
+        assert_eq!(changes.load(Relaxed), 1);
+        assert_eq!(invoke("e2ee_store_get", get.clone()).unwrap(), B64.encode(DECISION));
+        assert_eq!(changes.load(Relaxed), 1);
         status("robin@example.org", "unknown");
         fixture.secrets.0.lock().unwrap().read = Some("provider unavailable");
-        assert!(store.get(ALICE, NS, REFUSAL).is_err());
+        assert!(invoke("e2ee_store_get", get.clone()).is_err());
         status(ALICE, "unknown");
+        assert_eq!(changes.load(Relaxed), 2);
         fixture.secrets.0.lock().unwrap().read = None;
-        assert!(store.get(ALICE, NS, REFUSAL).unwrap().is_some());
+        assert_eq!(invoke("e2ee_store_get", get.clone()).unwrap(), B64.encode(DECISION));
         status(ALICE, "os-keyring");
-        store.erase_account(ALICE, true).unwrap();
+        assert_eq!(changes.load(Relaxed), 3);
+        invoke("e2ee_store_erase_account", json!({"account": ALICE, "confirmed": true})).unwrap();
         status(ALICE, "unknown");
+        assert_eq!(changes.load(Relaxed), 4);
+        println!("ordinary IPC emitted a status change on initialization, failed load, recovery and erase; unchanged reads emitted none");
     });
 
     #[cfg(unix)]
@@ -169,18 +149,44 @@ fn linux_storage_status_reports_only_confirmed_account_backing() {
         let fixture = Fixture::new();
         let store = fixture.store(Some(|| true));
         fixture.secrets.0.lock().unwrap().read = Some("no provider");
-        check(&fixture, &store, |status| {
+        with_desktop_ipc(store.clone(), |invoke, _changes| {
+            let status = |account, expected| observed(&fixture, invoke, account, expected);
             status(ALICE, "unknown");
             assert!(!store.root.exists());
-            store.put(ALICE, NS, REFUSAL.into(), DECISION).unwrap();
+            invoke("e2ee_store_put", put).unwrap();
             status(ALICE, "local-file");
             status("robin@example.org", "unknown");
             let fallback = store.account(ALICE).unwrap().fallback();
             fs::set_permissions(fallback, fs::Permissions::from_mode(0o644)).unwrap();
-            assert!(store.get(ALICE, NS, REFUSAL).unwrap().is_some());
+            assert_eq!(invoke("e2ee_store_get", get).unwrap(), B64.encode(DECISION));
             status(ALICE, "unknown");
         });
     }
+}
+
+// OMEMO roadmap session 04: failure before the store loads still retires its confirmation.
+#[test]
+fn linux_storage_status_forgets_mode_when_account_cannot_open() {
+    let fixture = Fixture::new();
+    let store = fixture.store(None);
+    with_desktop_ipc(store.clone(), |invoke, changes| {
+        use std::sync::atomic::Ordering::Relaxed;
+        let status = |account| invoke("e2ee_store_linux_status", json!({"account": account})).unwrap();
+        let other = "robin@example.org";
+        for account in [ALICE, other] {
+            invoke("e2ee_store_put", json!({"account": account, "namespace": NS, "key": REFUSAL, "valueB64": B64.encode(DECISION)})).unwrap();
+            assert_eq!(status(account), "os-keyring");
+        }
+        let lock = store.account(ALICE).unwrap().stem.with_extension("lock");
+        fs::remove_file(&lock).unwrap();
+        fs::create_dir(&lock).unwrap();
+        let error = invoke("e2ee_store_get", json!({"account": ALICE, "namespace": NS, "key": REFUSAL})).unwrap_err();
+        assert_eq!(error, "Open sealed store lock");
+        assert_eq!(status("Ａlice@EXAMPLE.ORG。"), "unknown");
+        assert_eq!(status(other), "os-keyring");
+        assert_eq!(changes.load(Relaxed), 3);
+        println!("an ordinary read that could not open the account lock cleared only its account and emitted a status change");
+    });
 }
 
 // FLM-1201 part 1: tampering must not turn a stored refusal into an absent decision.
@@ -479,48 +485,59 @@ fn failed_commit_leaves_the_previous_snapshot_intact() {
     );
 }
 
+type Invoke = dyn Fn(&str, Value) -> Result<Value, Value>;
+type InvokeActions<'a> = dyn Fn(&Invoke) + 'a;
+
+fn with_desktop_ipc(store: Store, actions: impl FnOnce(&Invoke, &std::sync::atomic::AtomicUsize)) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
+    use tauri::Listener as _;
+    let app = mock_builder()
+        .manage(store)
+        .manage(StorageModes::default())
+        .invoke_handler(tauri::generate_handler![
+            commands::e2ee_store_get,
+            commands::e2ee_store_put,
+            commands::e2ee_store_list,
+            commands::e2ee_store_delete,
+            commands::e2ee_store_erase_account,
+            commands::e2ee_store_linux_status,
+        ])
+        .build(mock_context(noop_assets()))
+        .unwrap();
+    let view = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let changes = Arc::new(AtomicUsize::new(0));
+    let observed = changes.clone();
+    app.listen(storage_mode::CHANGED_EVENT, move |event| {
+        assert_eq!(event.payload(), "null");
+        observed.fetch_add(1, Ordering::Relaxed);
+    });
+    actions(&move |cmd, body| {
+        get_ipc_response(
+            &view,
+            tauri::webview::InvokeRequest {
+                cmd: cmd.into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" }
+                    .parse()
+                    .unwrap(),
+                body: tauri::ipc::InvokeBody::Json(body),
+                headers: Default::default(),
+                invoke_key: INVOKE_KEY.into(),
+            },
+        )
+        .map(|body| body.deserialize().unwrap())
+    }, &changes);
+}
+
 // FLM-1201 part 1: isolated command routing, byte round-trip and explicit account erasure.
 #[test]
 fn desktop_ipc_reopens_and_erases_only_the_confirmed_account() {
-    use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
     let fixture = Fixture::new();
-    let with_webview = |actions: &dyn Fn(&dyn Fn(&str, Value) -> Result<Value, Value>)| {
-        let app = mock_builder()
-            .manage(fixture.store(None))
-            .invoke_handler(tauri::generate_handler![
-                commands::e2ee_store_get,
-                commands::e2ee_store_put,
-                commands::e2ee_store_list,
-                commands::e2ee_store_delete,
-                commands::e2ee_store_erase_account,
-            ])
-            .build(mock_context(noop_assets()))
-            .unwrap();
-        let view = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
-            .build()
-            .unwrap();
-        actions(&|cmd, body| {
-            get_ipc_response(
-                &view,
-                tauri::webview::InvokeRequest {
-                    cmd: cmd.into(),
-                    callback: tauri::ipc::CallbackFn(0),
-                    error: tauri::ipc::CallbackFn(1),
-                    url: if cfg!(windows) {
-                        "http://tauri.localhost"
-                    } else {
-                        "tauri://localhost"
-                    }
-                    .parse()
-                    .unwrap(),
-                    body: tauri::ipc::InvokeBody::Json(body),
-                    headers: Default::default(),
-                    invoke_key: INVOKE_KEY.into(),
-                },
-            )
-            .map(|body| body.deserialize().unwrap())
-        });
-    };
+    let with_webview = |actions: &InvokeActions| with_desktop_ipc(fixture.store(None), |invoke, _| actions(invoke));
     let alice = "alice+desktop@example.org";
     let other = "alice_desktop@example.org";
     let equivalent_alice = "Ａlice+Ｄesktop@EXAMPLE.ORG。";

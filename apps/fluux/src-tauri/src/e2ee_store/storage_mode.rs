@@ -4,7 +4,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-#[derive(Clone, Copy, serde::Serialize)]
+pub(super) const CHANGED_EVENT: &str = "e2ee-store-linux-status-changed";
+
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum StorageMode {
     OsKeyring,
@@ -15,20 +17,26 @@ pub enum StorageMode {
 /// Record only backing observed during normal store access. A status read must
 /// not start Secret Service, open the keyring, or initialize a missing profile.
 #[derive(Clone, Default)]
-pub struct StorageModes(Arc<Mutex<BTreeMap<String, StorageMode>>>);
+pub struct StorageModes {
+    confirmed: Arc<Mutex<BTreeMap<String, StorageMode>>>,
+    notify_change: Option<Arc<dyn Fn() + Send + Sync>>,
+}
 
 impl StorageModes {
+    pub(super) fn with_notifier(mut self, notify: impl Fn() + Send + Sync + 'static) -> Self {
+        self.notify_change = Some(Arc::new(notify));
+        self
+    }
+
     pub(super) fn status(&self, jid: &str) -> StorageMode {
         canonical_account(jid)
             .ok()
-            .and_then(|jid| self.0.lock().ok()?.get(&jid).copied())
+            .and_then(|jid| self.confirmed.lock().ok()?.get(&jid).copied())
             .unwrap_or(StorageMode::Unknown)
     }
 
     pub(super) fn forget(&self, jid: &str) {
-        if let Ok(mut modes) = self.0.lock() {
-            modes.remove(jid);
-        }
+        self.update(jid, None);
     }
 
     pub(super) fn confirm(&self, account: &Account, used_fallback: bool) {
@@ -41,8 +49,28 @@ impl StorageModes {
         } else {
             StorageMode::OsKeyring
         };
-        if let Ok(mut modes) = self.0.lock() {
-            modes.insert(account.jid.clone(), mode);
+        self.update(&account.jid, Some(mode));
+    }
+
+    fn update(&self, jid: &str, mode: Option<StorageMode>) {
+        let changed = self.confirmed.lock().is_ok_and(|mut confirmed| {
+            if confirmed.get(jid).copied() == mode {
+                return false;
+            }
+            match mode {
+                Some(mode) => {
+                    confirmed.insert(jid.to_owned(), mode);
+                }
+                None => {
+                    confirmed.remove(jid);
+                }
+            }
+            true
+        });
+        if changed {
+            if let Some(notify) = &self.notify_change {
+                notify();
+            }
         }
     }
 }
