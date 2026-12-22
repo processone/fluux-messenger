@@ -257,22 +257,21 @@ This ensures that late-joining clients still benefit from creator verification w
 
 ## 6. Result Query (IQ)
 
-Clients that join a room late or need to verify results can query the poll creator for the current tally via an IQ stanza.
+Clients that join a room late or need to verify results can query the poll creator for the current tally via an IQ stanza. Fluux answers for polls retained in the active Poll instance’s in-memory map, keyed by `message-id`. Reconnecting does not itself clear that map. Fluux does not send these queries; it uses room messages and reactions for its own tally display.
 
 ### 6.1 Query
 
 ```xml
 <iq type="get" to="creator@example.com/resource" id="poll-q1">
   <poll-results xmlns="urn:fluux:poll:0"
-    message-id="poll-msg-1"
-    room="room@conference.example.com"/>
+    message-id="poll-msg-1"/>
 </iq>
 ```
 
 | Attribute    | Type   | Required | Description                              |
 |--------------|--------|----------|------------------------------------------|
 | `message-id` | string | Yes      | The poll message ID to query.            |
-| `room`       | string | Yes      | The room JID where the poll was created. |
+| `room`       | string | No       | Optional room JID. Fluux does not use it to look up the poll. |
 
 ### 6.2 Response
 
@@ -294,7 +293,7 @@ Clients that join a room late or need to verify results can query the poll creat
 
 ### 6.3 Error Response
 
-If the creator's client does not recognize the poll (e.g., it was created in a previous session):
+If the creator’s active Poll instance has no entry for the requested ID, it returns `item-not-found`:
 
 ```xml
 <iq type="error" to="requester@example.com/resource" id="poll-q1">
@@ -531,7 +530,7 @@ The protocol uses the namespace `urn:fluux:poll:0`. The `:0` suffix indicates th
         <xs:element name="tally" type="tns:tallyType" minOccurs="0" maxOccurs="unbounded"/>
       </xs:sequence>
       <xs:attribute name="message-id" type="xs:string" use="required"/>
-      <xs:attribute name="room" type="xs:string"/>
+      <xs:attribute name="room" type="xs:string" use="optional"/>
       <xs:attribute name="closed" type="xs:boolean"/>
     </xs:complexType>
   </xs:element>
