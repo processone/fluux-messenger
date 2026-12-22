@@ -21,7 +21,7 @@ import type { Message } from '../core/types/chat'
 import type { RoomMessage } from '../core/types/room'
 import { MAM_CACHE_LOAD_LIMIT } from './mamCatchUpUtils'
 import { mergeJoinHistoryOrder } from './roomJoinHistoryOrder'
-import { isNoLocalStore, captureContentSource, resolveCorrectionUpdates, compareCorrectionRevisions, canReplaceCorrection, sameCorrection, mergeCorrectionMetadata, correctionContent, type CorrectionUpdates, type MessageImplState } from '../core/types/message-internal'
+import { isNoLocalStore, isCleartextEditOfEncrypted, refusesCleartextEdit, captureContentSource, resolveCorrectionUpdates, compareCorrectionRevisions, canReplaceCorrection, sameCorrection, mergeCorrectionMetadata, correctionContent, type CorrectionUpdates, type MessageImplState } from '../core/types/message-internal'
 import { captureStorageScope, getStorageScopeJid } from './storageScope'
 import { notifyChatIdentityChange } from './chatIdentityObserver'
 import { emitMessageCacheUpdate } from './messageCacheUpdates'
@@ -1325,7 +1325,7 @@ type CanonicalRow = Pick<
   | 'stanzaId' | 'localRowRef' | 'originId' | 'occupantId' | 'reactions' | 'reactionTimestamps' | 'isEdited' | 'correctionTimestamp' | 'correctionTimestampSource' | 'correctionRevision' | 'correctionStanzaIds' | 'correctionAlternatives'
   | 'isRetracted' | 'retractedAt' | 'retractionMaskOnly' | 'isModerated' | 'moderatedBy' | 'moderationReason'
   | 'isMention' | 'pollClosed' | 'pollClosedAt' | 'deliveryError'
-  | 'encryptedPayload' | 'contentAvailability' | 'unsupportedEncryption'
+  | 'securityContext' | 'encryptedPayload' | 'contentAvailability' | 'unsupportedEncryption'
   | 'receivedAt' | 'isDelayed' | 'isOutgoing' | 'joinHistoryOrder'
 >
 
@@ -1348,12 +1348,14 @@ function contentProjection(m: CanonicalRow): unknown {
 }
 
 function contentOwner<T extends CanonicalRow>(a: T, b: T): T {
+  if (isCleartextEditOfEncrypted(a, b)) return a
+  if (isCleartextEditOfEncrypted(b, a)) return b
   const correctionOrder = compareCorrectionRevisions(a, b)
   if (!canReplaceCorrection(b, a, correctionOrder)) return b
   if (correctionOrder > 0) return a
   const same = sameCorrection(a, b)
-  const ra: number[] = [a.isEdited ? 1 : 0, decryptionRank(a), same && a.correctionTimestampSource === 'authored' ? 1 : 0, a.body ? 1 : 0]
-  const rb: number[] = [b.isEdited ? 1 : 0, decryptionRank(b), same && b.correctionTimestampSource === 'authored' ? 1 : 0, b.body ? 1 : 0]
+  const ra: number[] = [a.isEdited ? 1 : 0, decryptionRank(a), a.securityContext ? 1 : 0, same && a.correctionTimestampSource === 'authored' ? 1 : 0, a.body ? 1 : 0]
+  const rb: number[] = [b.isEdited ? 1 : 0, decryptionRank(b), b.securityContext ? 1 : 0, same && b.correctionTimestampSource === 'authored' ? 1 : 0, b.body ? 1 : 0]
   for (let i = 0; i < ra.length; i++) if (ra[i] !== rb[i]) return ra[i] > rb[i] ? a : b
   return stableStringify(contentProjection(a)) <= stableStringify(contentProjection(b)) ? a : b
 }
@@ -2885,11 +2887,18 @@ export async function getCorrectionReferences(
   }
 }
 
+/**
+ * Apply a correction to the cached row its author owns.
+ *
+ * @returns the written row; `'refused'` for a cleartext edit of a decrypted row;
+ *   `null` when the row or a newer revision leaves nothing to write; `undefined`
+ *   when no row matches.
+ */
 async function chatApplyCorrection(
   conversationId: string, targetId: string, updates: Partial<Message> & MessageImplState, actor: MessageActor,
   scopeJid: string | null = getStorageScopeJid(),
   selected?: Pick<Message, 'id' | 'stanzaId' | 'originId'>,
-): Promise<(Message & MessageImplState) | null | undefined> {
+): Promise<(Message & MessageImplState) | 'refused' | null | undefined> {
   if (!isIndexedDBAvailable()) return undefined
   const db = await getDB(scopeJid)
   const tx = db.transaction([MESSAGES_STORE, ARCHIVE_SIGNALS_STORE], 'readwrite')
@@ -2900,8 +2909,9 @@ async function chatApplyCorrection(
   const existing = selected
     ? await findChatRowById(store, selected.id, conversationId, actor.actorJid, selected)
     : resolution?.candidates.find(row => chatMessageAuthor(row, actor))
-  let result: (Message & MessageImplState) | null | undefined = existing || resolution?.authoritative ? null : undefined
-  if (existing) {
+  let result: (Message & MessageImplState) | 'refused' | null | undefined = existing || resolution?.authoritative ? null : undefined
+  if (existing && refusesCleartextEdit(existing, updates, scopeJid)) result = 'refused'
+  else if (existing) {
     const write = correctionWrite(db, `${MESSAGES_STORE}:${existing.cacheKey}`, updates)
     const applicable = applicableCorrectionUpdates(existing, { ...updates, ...write.metadata, originalBody: existing.originalBody ?? existing.body }, scopeJid)
     if (applicable) {
@@ -2926,14 +2936,14 @@ async function chatApplyCorrection(
     }
   }
   await completion
-  if (result) emitMessageCacheUpdate({ kind: 'chat', conversationId, account: scopeJid, target: result })
+  if (result && result !== 'refused') emitMessageCacheUpdate({ kind: 'chat', conversationId, account: scopeJid, target: result })
   return result
 }
 
 async function roomApplyCorrection(
   roomJid: string, targetId: string, updates: Partial<RoomMessage> & MessageImplState, actor: MessageActor,
   scopeJid: string | null = getStorageScopeJid(),
-): Promise<(RoomMessage & MessageImplState) | null | undefined> {
+): Promise<(RoomMessage & MessageImplState) | 'refused' | null | undefined> {
   if (!isIndexedDBAvailable()) return undefined
   const db = await getDB(scopeJid)
   const tx = db.transaction(ROOM_MESSAGES_STORE, 'readwrite')
@@ -2942,8 +2952,9 @@ async function roomApplyCorrection(
   const store = tx.store
   const resolution = await findRoomRowsByReference(store, roomJid, targetId)
   const existing = resolution?.candidates.find(row => roomMessageAuthor(row, actor))
-  let result: (RoomMessage & MessageImplState) | null | undefined = existing || resolution?.authoritative ? null : undefined
-  if (existing) {
+  let result: (RoomMessage & MessageImplState) | 'refused' | null | undefined = existing || resolution?.authoritative ? null : undefined
+  if (existing && refusesCleartextEdit(existing, updates, scopeJid)) result = 'refused'
+  else if (existing) {
     const write = correctionWrite(db, `${ROOM_MESSAGES_STORE}:${existing.cacheKey}`, updates)
     const applicable = applicableCorrectionUpdates(existing, { ...updates, ...write.metadata, originalBody: existing.originalBody ?? existing.body }, scopeJid)
     if (applicable) {
@@ -2964,7 +2975,7 @@ async function roomApplyCorrection(
     }
   }
   await completion
-  if (result) emitMessageCacheUpdate({ kind: 'room', conversationId: roomJid, account: scopeJid, target: result })
+  if (result && result !== 'refused') emitMessageCacheUpdate({ kind: 'room', conversationId: roomJid, account: scopeJid, target: result })
   return result
 }
 

@@ -51,7 +51,6 @@ import {
   readStashedAuthoredAt,
   readStashedEncryptedPayload,
   readStashedContentAvailability,
-  readStashedSecurityContext,
   readStashedUnsupportedEncryption,
   recordUnclaimedEME,
   stanzaHasE2EEClaim,
@@ -82,8 +81,8 @@ import type {
   PollClosedData,
 } from '../types'
 import type { JoinHistoryOrder } from '../types/roomHistoryOrder'
-import { getCorrectionStanzaIds, withCorrectionStanzaId, type StoredMessage, type StoredRoomMessage } from '../types/message-internal'
-import { isDelayStampedByOwnServer, parseMessageContent, parseForwardedCopy, forwardedCopyElement, parseMessageReferences, parseOgpFastening, applyRetraction, applyCorrection, createOriginIdElement, parseArchiveStanzaId, parseStanzaId, hasRenderableContent, parseReactionsSignal, parseRetractionSignal, parseCorrectionSignal, correctionMarks } from './messagingUtils'
+import { getCorrectionStanzaIds, refusesCleartextEdit, withCorrectionStanzaId, type StoredMessage, type StoredRoomMessage } from '../types/message-internal'
+import { isDelayStampedByOwnServer, parseMessageContent, parseForwardedCopy, forwardedCopyElement, parseMessageReferences, parseOgpFastening, applyRetraction, applyCorrection, createOriginIdElement, parseArchiveStanzaId, parseStanzaId, hasRenderableContent, parseReactionsSignal, parseRetractionSignal, parseCorrectionSignal, correctionMarks, readMessageSecurityContext } from './messagingUtils'
 import { checkForMention } from '../mentionDetection'
 import { parsePollElement, parsePollClosedElement } from '../poll'
 import { logWarn } from '../logger'
@@ -716,26 +715,6 @@ export class Chat extends BaseModule {
   }
 
   /**
-   * Read back the security context stashed on a stanza by
-   * {@link decryptStanzaInPlace}. Returns `undefined` for stanzas that were
-   * never claimed by a plugin (cleartext messages). The shape matches
-   * {@link MessageSecurityContext} exactly; we narrow it here so downstream
-   * consumers don't need to import from the e2ee module.
-   */
-  private readMessageSecurityContext(stanza: Element): MessageSecurityContext | undefined {
-    const stash = readStashedSecurityContext(stanza)
-    if (!stash) return undefined
-    return {
-      protocolId: stash.protocolId,
-      trust: stash.trust,
-      ...(stash.notes && { notes: stash.notes }),
-      ...(stash.fingerprint && { fingerprint: stash.fingerprint }),
-      ...(stash.authenticatedDevice && { authenticatedDevice: stash.authenticatedDevice }),
-      ...(stash.legacyReplayKey && { legacyReplayKey: stash.legacyReplayKey }),
-    }
-  }
-
-  /**
    * Wrap an outbound 1:1 chat stanza with E2EE if a plugin can encrypt to
    * `recipient`. Mutates `children` in place: the existing `<body>` (if any)
    * is replaced with the plugin-supplied fallback string, and the encrypted
@@ -870,6 +849,8 @@ export class Chat extends BaseModule {
           options.caption.followup = []
           appendEncryptedPayload(options.caption.followup, result.payload.separateCaption)
         }
+        const correction = protectedChildren.find(child => child.is('replace', NS_CORRECTION))
+        if (correction && result.payload.needsOuterCorrection) children.push(correction)
         appendEncryptedPayload(children, result.payload, options)
         return {
           protocolId: result.plugin.descriptor.id,
@@ -994,8 +975,7 @@ export class Chat extends BaseModule {
    * to the XMPP server. This set is only for extensions that ride alongside
    * a message body. Standalone signal stanzas are encrypted by their own
    * send methods via their own key sets (E2EE_REACTION_KEYS,
-   * E2EE_RETRACT_KEYS, E2EE_FASTEN_KEYS, E2EE_EASTER_EGG_KEYS) and LMC is
-   * handled inline in sendCorrection. Chat states (XEP-0085) remain
+   * E2EE_RETRACT_KEYS, E2EE_FASTEN_KEYS, E2EE_EASTER_EGG_KEYS). Chat states (XEP-0085) remain
    * plaintext by explicit product decision (see docs/ENCRYPTION.md).
    */
   private static readonly E2EE_PROTECTED_CHILD_KEYS: ReadonlySet<string> =
@@ -1010,6 +990,12 @@ export class Chat extends BaseModule {
       // A standalone forwarded copy holds the forwarded text, so it rides in the payload too.
       `forwarded|${NS_FORWARD}`,
     ])
+
+  /** An edit carries what a message does, plus the XEP-0308 marker naming the message it replaces. */
+  private static readonly E2EE_CORRECTION_KEYS: ReadonlySet<string> = new Set([
+    ...Chat.E2EE_PROTECTED_CHILD_KEYS,
+    `replace|${NS_CORRECTION}`,
+  ])
 
   /** XEP-0444 reactions ride inside the envelope; the reacted-to id rides with them. */
   private static readonly E2EE_REACTION_KEYS: ReadonlySet<string> = new Set([
@@ -1654,9 +1640,9 @@ export class Chat extends BaseModule {
       ? this.deps.stores?.room.getMessage(to, originalMessageId)
       : this.deps.stores?.chat.getMessage(to, target)
     // An edit opened on a row that has since left the resident window still carries the row it
-    // was opened on; read the forward's requirement from it when the store has no row.
+    // was opened on; read the encryption requirement from it when the store has no row.
     const editedRow = original ?? (type === 'chat' && typeof target !== 'string'
-      ? target as Partial<Pick<Message, 'forwarded' | 'securityContext' | 'body' | 'references'>> : undefined)
+      ? target as Partial<Pick<Message, 'forwarded' | 'securityContext' | 'encryptedPayload' | 'unsupportedEncryption' | 'body' | 'references'>> : undefined)
     const referenceId = isWhisper
       ? whisper.referenceId
       : senderReference({ originId: original?.originId, id: originalMessageId })
@@ -1744,24 +1730,23 @@ export class Chat extends BaseModule {
       children.push(xml('x', { xmlns: NS_MUC_USER }), xml('no-store', { xmlns: NS_HINTS }))
     }
 
-    // Encrypt the corrected body for 1:1 chats. Without this an edit on
-    // an encrypted conversation would push the plaintext correction to
-    // the server. E2EE peers handle <replace> natively. MUC encryption
-    // is a later phase.
+    // Encrypt the corrected body and the <replace> marker for 1:1 chats: outside the
+    // payload, a server could point the marker at another message. MUC encryption is
+    // a later phase.
     const correctionSecurityContext = type === 'chat'
       ? await this.applyE2EEToOutboundChat(
           recipient,
           bodyText,
           children,
-          Chat.E2EE_PROTECTED_CHILD_KEYS,
+          Chat.E2EE_CORRECTION_KEYS,
         )
       : undefined
-    // The comment of an encrypted-source forward sits beside its quote: an edit stays encrypted too.
-    // A copy restored from a carbon or archive has lost the flag but was decrypted: it counts as protected too.
-    if (type === 'chat' && editedRow?.forwarded && (editedRow.forwarded.fromEncrypted || editedRow.securityContext) && !correctionSecurityContext) {
-      throw new E2EEEncryptionRequiredError({ kind: 'direct', peer: recipient })
-    }
-    if ((attachment?.encryption || (attachment && type === 'chat' && editedRow?.securityContext)) && !correctionSecurityContext) {
+    // An edit of an encrypted message stays encrypted: in cleartext it would disclose the text to the
+    // server, and the recipient could not tell it from a forgery. The comment of an encrypted-source
+    // forward sits beside its quote, so it counts as encrypted too.
+    const editsEncrypted = type === 'chat' && !!editedRow &&
+      (isEncryptedSource(editedRow) || !!editedRow.forwarded?.fromEncrypted)
+    if ((attachment?.encryption || editsEncrypted) && !correctionSecurityContext) {
       throw new E2EEEncryptionRequiredError({ kind: 'direct', peer: recipient })
     }
 
@@ -2395,6 +2380,22 @@ export class Chat extends BaseModule {
     return original.from === from
   }
 
+  /**
+   * Make a refused edit an ordinary message. A standalone correction takes the id
+   * of the message it names, which would merge it into the encrypted original.
+   */
+  private detachRefusedEdit(stanza: Element): false {
+    stanza.children = stanza.children.filter(child => typeof child === 'string' || !child.is('replace', NS_CORRECTION))
+    return false
+  }
+
+  /**
+   * Apply an incoming XEP-0308 correction.
+   *
+   * @returns false when the stanza corrects nothing here and the caller should
+   *   treat it as a new message. That includes a cleartext edit of an encrypted
+   *   message: it stays visible, but beside the encrypted text and without a lock.
+   */
   private handleIncomingCorrection(stanza: Element, originalId: string, from: string, bareFrom: string, bareTo: string | undefined, body: string, type: string, isSentCarbon: boolean, delayEl?: Element, onMissing?: () => void): boolean {
     const myBareJid = getBareJid(this.deps.getCurrentJid() ?? '')
     const isOutgoing = isSentCarbon || bareFrom === myBareJid
@@ -2412,8 +2413,10 @@ export class Chat extends BaseModule {
     const scope = captureStorageScope()
     const jid = this.deps.getCurrentJid()
     const manager = this.deps.getE2EEManager?.()
-    const onCorrectionMissing = onMissing ? () => {
-      if (scope.isCurrent() && jid === this.deps.getCurrentJid() && manager === this.deps.getE2EEManager?.()) onMissing()
+    const onCorrectionMissing = onMissing ? (reason?: 'refused') => {
+      if (!scope.isCurrent() || jid !== this.deps.getCurrentJid() || manager !== this.deps.getE2EEManager?.()) return
+      if (reason === 'refused') this.detachRefusedEdit(stanza)
+      onMissing()
     } : undefined
     if (type === 'groupchat') {
       const candidate = this.deps.stores.room.getMessage(conversationId, originalId)
@@ -2421,6 +2424,7 @@ export class Chat extends BaseModule {
       const original = candidate && this.isSameMucAuthor(candidate, from, senderOccupantId) ? candidate : undefined
       if (!original && !onMissing) return false
       const updates = this.correctionUpdates(stanza, body, original, delayEl, correctionStanzaId, correctionExpectedBy, true)
+      if (original && updates && refusesCleartextEdit(original, updates, scope.jid)) return this.detachRefusedEdit(stanza)
       if (updates) {
         shareInboundRecovery(stanza, updates)
         this.deps.emitSDK('room:message-updated', {
@@ -2434,6 +2438,7 @@ export class Chat extends BaseModule {
       const original = candidate?.from === bareFrom ? candidate : undefined
       if (!original && !onMissing) return false
       const updates = this.correctionUpdates(stanza, body, original, delayEl, correctionStanzaId, correctionExpectedBy)
+      if (original && updates && refusesCleartextEdit(original, updates, scope.jid)) return this.detachRefusedEdit(stanza)
       if (updates) {
         shareInboundRecovery(stanza, updates)
         this.deps.emitSDK('chat:message-updated', {
@@ -2613,7 +2618,7 @@ export class Chat extends BaseModule {
     // Use stable ID for messages without ID (e.g., from IRC bridges) to enable deduplication
     const messageId = replaceTargetId || stanza.attrs.id || generateStableMessageId(bareFrom, parsed.timestamp, body)
 
-    const securityContext = this.readMessageSecurityContext(stanza)
+    const securityContext = readMessageSecurityContext(stanza)
     const encryptedPayload = readStashedEncryptedPayload(stanza)
     const unsupportedEncryption = readStashedUnsupportedEncryption(stanza)
 
@@ -2715,7 +2720,7 @@ export class Chat extends BaseModule {
     // XEP-0421: Anonymous Unique Occupant Identifiers
     const occupantId = stanza.getChild('occupant-id', NS_OCCUPANT_ID)?.attrs.id
 
-    const securityContext = this.readMessageSecurityContext(stanza)
+    const securityContext = readMessageSecurityContext(stanza)
     const encryptedPayload = readStashedEncryptedPayload(stanza)
     const unsupportedEncryption = readStashedUnsupportedEncryption(stanza)
 

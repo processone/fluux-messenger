@@ -129,6 +129,12 @@ export interface EncryptedPayload {
   additionalStanzaElements?: XMLElementData[]
   /** When attachmentCaption was supplied, send this encrypted caption in its own stanza after the file. */
   separateCaption?: Omit<EncryptedPayload, 'separateCaption'>
+  /**
+   * An envelope here carries text only, so its readers find which message an edit
+   * replaces only in a XEP-0308 `<replace/>` outside the encryption. The host then
+   * sends that marker both inside and outside the payload.
+   */
+  needsOuterCorrection?: true
   /** Optional user-visible body for clients that cannot decrypt. */
   fallbackBody?: string
 }

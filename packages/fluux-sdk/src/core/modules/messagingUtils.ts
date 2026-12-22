@@ -12,7 +12,7 @@
 import type { MessageImplState } from '../types/message-internal'
 import { Element, xml } from '@xmpp/client'
 import { getBareJid, getDomain } from '../jid'
-import { readStashedEncryptedPayload, readStashedContentAvailability } from '../e2ee/stanzaDecrypt'
+import { readStashedEncryptedPayload, readStashedContentAvailability, readStashedSecurityContext } from '../e2ee/stanzaDecrypt'
 import {
   NS_DELAY,
   NS_REFERENCE,
@@ -31,7 +31,7 @@ import {
   NS_RETRACT,
   NS_CORRECTION,
 } from '../namespaces'
-import type { Message, ForwardedCopy, MessageReference, DataReference, FileAttachment, FileEncryption, ThumbnailInfo, LinkPreview, ReplyInfo } from '../types'
+import type { Message, MessageSecurityContext, ForwardedCopy, MessageReference, DataReference, FileAttachment, FileEncryption, ThumbnailInfo, LinkPreview, ReplyInfo } from '../types'
 import { processFallback, rebaseFallbackOffset } from '../../utils/fallbackUtils'
 import { CHAT_FALLBACK_TARGETS, ROOM_FALLBACK_TARGETS } from '../../utils/fallbackRegistry'
 import { isAesgcmUri, parse as parseAesgcmUri } from './AesgcmUri'
@@ -804,6 +804,23 @@ export function correctionMarks(parsed: ParsedMessageContent): MessageImplState 
 }
 
 /**
+ * The security context {@link decryptStanzaInPlace} stashed on a stanza, in the
+ * shape a stored message carries. Undefined for a cleartext stanza.
+ */
+export function readMessageSecurityContext(stanza: Element): MessageSecurityContext | undefined {
+  const stash = readStashedSecurityContext(stanza)
+  if (!stash) return undefined
+  return {
+    protocolId: stash.protocolId,
+    trust: stash.trust,
+    ...(stash.notes && { notes: stash.notes }),
+    ...(stash.fingerprint && { fingerprint: stash.fingerprint }),
+    ...(stash.authenticatedDevice && { authenticatedDevice: stash.authenticatedDevice }),
+    ...(stash.legacyReplayKey && { legacyReplayKey: stash.legacyReplayKey }),
+  }
+}
+
+/**
  * Result of applying a correction to a message.
  */
 export interface CorrectionResult extends MessageImplState {
@@ -828,6 +845,11 @@ export interface CorrectionResult extends MessageImplState {
    */
   encryptedPayload?: string
   contentAvailability?: Message['contentAvailability']
+  /**
+   * How the CORRECTION itself was protected. Always stamped, `undefined` included:
+   * the new text must never inherit the trust shown for the text it replaces.
+   */
+  securityContext: MessageSecurityContext | undefined
 }
 
 /**
@@ -870,6 +892,7 @@ export function applyCorrection(
     // encryptedPayload — see CorrectionResult.encryptedPayload.
     encryptedPayload: readStashedEncryptedPayload(messageEl),
     contentAvailability: readStashedContentAvailability(messageEl),
+    securityContext: readMessageSecurityContext(messageEl),
   }
 }
 

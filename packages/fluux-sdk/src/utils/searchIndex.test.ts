@@ -117,6 +117,12 @@ async function readIndexState(scope = 'test@example.com') {
 // Tests
 // =============================================================================
 
+/** The row a correction wrote; fails when it was refused or matched nothing. */
+function written(result: StoredMessage | 'refused' | null | undefined): StoredMessage {
+  if (!result || result === 'refused') throw new Error(`Correction not written: ${result}`)
+  return result
+}
+
 describe('searchIndex', () => {
   beforeEach(() => {
     _resetStorageScopeForTesting()
@@ -1152,17 +1158,17 @@ describe('searchIndex', () => {
 
       await messageCache.saveMessages('chat', [first, second])
       await indexMessages([first, second])
-      const corrected = await messageCache.applyCorrection('chat', first.conversationId, first.stanzaId, {
+      const corrected = written(await messageCache.applyCorrection('chat', first.conversationId, first.stanzaId, {
         body: 'corrected first', isEdited: true,
-      }, { actorJid: first.from })
+      }, { actorJid: first.from }))
       expect(corrected).toBeTruthy()
-      await updateMessage(corrected!)
+      await updateMessage(corrected)
 
       expect(await search('original')).toEqual([])
       expect(await search('corrected')).toHaveLength(1)
       expect(await search('untouched')).toHaveLength(1)
       expect(await indexedIds()).toHaveLength(2)
-      const [copy] = await messageCache.findMessageCopies('chat', first.conversationId, corrected!)
+      const [copy] = await messageCache.findMessageCopies('chat', first.conversationId, corrected)
       await removeMessage(copy.message, undefined, copy)
       expect(await search('first')).toEqual([])
       expect(await search('untouched')).toHaveLength(1)
@@ -1180,13 +1186,13 @@ describe('searchIndex', () => {
       await indexMessage(original)
       expect(await indexedIds()).toHaveLength(1)
       expect(await search('obsolete')).toEqual([expect.objectContaining({ [tier]: undefined })])
-      const corrected = await messageCache.applyCorrection('chat', original.conversationId, original.id, {
+      const corrected = written(await messageCache.applyCorrection('chat', original.conversationId, original.id, {
         body: 'replacement content', isEdited: true,
-      }, { actorJid: original.from })
-      await updateMessage(corrected!)
+      }, { actorJid: original.from }))
+      await updateMessage(corrected)
       expect(await search('obsolete')).toEqual([])
       expect(await search('replacement')).toHaveLength(1)
-      await removeMessage(corrected!)
+      await removeMessage(corrected)
       expect(await indexedIds()).toEqual([])
     })
 
@@ -1332,12 +1338,12 @@ describe('searchIndex', () => {
       await messageCache.saveMessage('chat', original)
       await indexMessage(original)
       await messageCache.saveMessage('chat', { ...original, id: 'a', ...(tier === 'promotedOrigin' ? { stanzaId: 'archive' } : {}) })
-      const corrected = await messageCache.applyCorrection('chat', original.conversationId, 'a', {
+      const corrected = written(await messageCache.applyCorrection('chat', original.conversationId, 'a', {
         body: 'corrected text', isEdited: true,
-      }, { actorJid: original.from })
-      expect(corrected?.id).toBe('a')
+      }, { actorJid: original.from }))
+      expect(corrected.id).toBe('a')
 
-      await updateMessage(corrected!)
+      await updateMessage(corrected)
 
       expect(await search('original')).toEqual([])
       expect(await search('corrected')).toEqual([expect.objectContaining({ messageId: 'a' })])

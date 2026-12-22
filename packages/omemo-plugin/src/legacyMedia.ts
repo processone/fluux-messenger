@@ -3,6 +3,14 @@ import { xml, type Element } from '@xmpp/client'
 
 const OOB = 'jabber:x:oob'
 
+export const isCorrectionMarker = (child: Element): boolean => child.is('replace', 'urn:xmpp:message-correct:0')
+
+/**
+ * The children the legacy text must represent. An edit's marker is not one of them: legacy
+ * clients read it beside the envelope, which `needsOuterCorrection` asks the SDK to provide.
+ */
+export const withoutCorrectionMarker = (children: Element[]): Element[] => children.filter(child => !isCorrectionMarker(child))
+
 function uploadUrl(uri: string): string | undefined {
   if (!/^aesgcm:\/\/[^/\\?#\s]+(?:[/?][^\\#\s]*)?#[\da-fA-F]{88}$/.test(uri)) return
   try {

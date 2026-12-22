@@ -44,7 +44,8 @@ const T2 = '2026-09-01T10:02:00.000Z'
 const FAST = '2026-09-01T10:05:00.000Z'
 type Kind = 'chat' | 'room'
 type Row = StoredMessage | StoredRoomMessage
-type Edit = { encrypted?: boolean; oobUrl?: string; to?: string; id: string; body: string; at?: string; authoredAt?: string; from?: string; occupantId?: string; locked?: boolean; stanzaIdBy?: string; omitStanzaId?: boolean; archiveId?: string; targetId?: string; omitOriginId?: boolean; stanzaId?: string; extraStanzaIds?: Array<{ id: string; by: string }> }
+/** `encrypted` leaves the decryption to the plugin; `decrypted` arrives with it already done. */
+type Edit = { encrypted?: boolean; decrypted?: boolean; oobUrl?: string; to?: string; id: string; body: string; at?: string; authoredAt?: string; from?: string; occupantId?: string; locked?: boolean; stanzaIdBy?: string; omitStanzaId?: boolean; archiveId?: string; targetId?: string; omitOriginId?: boolean; stanzaId?: string; extraStanzaIds?: Array<{ id: string; by: string }> }
 const writes: Promise<unknown>[] = []
 let unbind: () => void
 
@@ -62,6 +63,12 @@ function confirmedOriginal(kind: Kind, fields: Partial<Row>): Row {
   return message.type === 'groupchat'
     ? { ...message }
     : message
+}
+
+/** The row a correction wrote; fails when it was refused or matched nothing. */
+function written(result: Row | 'refused' | null | undefined): Row {
+  if (!result || result === 'refused') throw new Error(`Correction not written: ${result}`)
+  return result
 }
 
 function seed(kind: Kind, rows: Row[]) {
@@ -155,6 +162,7 @@ function harness(kind: Kind, own = false, originalFields: Partial<Row> = {}) {
       ...(kind === 'room' ? [xml('occupant-id', { xmlns: 'urn:xmpp:occupant-id:0', id: entry.occupantId ?? 'peer-occupant' })] : []),
       ...(entry.at ? [xml('delay', { xmlns: 'urn:xmpp:delay', stamp: entry.at })] : []))
     if (entry.authoredAt) Object.assign(message, { __authoredAt: new Date(entry.authoredAt) })
+    if (entry.decrypted) Object.assign(message, { __securityContext: { protocolId: 'dummy-plaintext', trust: 'verified' } })
     if (entry.locked) Object.assign(message, { __encryptedPayload: xml('message', { from: entry.from ?? base.from },
       xml('body', {}, entry.body), xml('plain', { xmlns: 'urn:fluux:e2ee-dummy:0' }, 'cmVjb3ZlcmVk')).toString() })
     return message
@@ -811,7 +819,7 @@ describe.each(['chat-cache', 'chat-resident', 'room-resident'] as const)('%s rec
     }
     const retry = engine.retryPending()
     await decrypt.started.promise; decrypt.release.resolve(); await written.promise
-    await h.archive([{ id: 'c2', body: 'newest searchable revision', at: T2 }])
+    await h.archive([{ id: 'c2', body: 'newest searchable revision', at: T2, decrypted: true }])
     releaseWrite.resolve(); await retry; await drain()
     expect((await reload(kind)).body).toBe('newest searchable revision')
     expect(preview(kind)?.body).toBe('newest searchable revision')
@@ -1098,7 +1106,7 @@ describe.each<Kind>(['chat', 'room'])('%s durable corrections', kind => {
     expect(row.encryptedPayload).toBeUndefined()
     await h.archive([{ id: 'locked', body: 'locked', at: T2, locked: true }], true)
     expect((await reload(kind)).body).toBe('recovered')
-    await h.archive([{ id: 'later', body: 'later device', at: '2026-09-01T10:03:00.000Z', authoredAt: T2 }])
+    await h.archive([{ id: 'later', body: 'later device', at: '2026-09-01T10:03:00.000Z', authoredAt: T2, decrypted: true }])
     expect((await reload(kind)).body).toBe('later device')
   })
 })
@@ -2087,10 +2095,10 @@ describe.each<Kind>(['chat', 'room'])('%s delayed durable search completion', ki
       }
       return checkRetractions(messages, scope)
     })
-    const firstUpdate = searchIndex.updateMessage(first!)
+    const firstUpdate = searchIndex.updateMessage(written(first))
     await firstInsert.promise
     const second = await apply('c2', 'second searchable revision')
-    const secondUpdate = searchIndex.updateMessage(second!)
+    const secondUpdate = searchIndex.updateMessage(written(second))
     try {
       await Promise.race([secondInsert.promise, new Promise(resolve => setTimeout(resolve, 50))])
       releaseFirst.resolve()
@@ -2944,7 +2952,7 @@ describe.each<Kind>(['chat', 'room'])('%s search insertion after identity enrich
         ? await cache.applyCorrection('chat', PEER, base.id, updates, { actorJid: base.from })
         : await cache.applyCorrection('room', ROOM, base.id, updates, { actorJid: base.from, actorOccupantId: 'peer-occupant' })
       expect(current).toBeTruthy()
-      correction = searchIndex.updateMessage(current!)
+      correction = searchIndex.updateMessage(written(current))
       await Promise.race([correction, new Promise(resolve => setTimeout(resolve, 50))])
     } finally {
       release.resolve()
@@ -3030,7 +3038,7 @@ it('resolves an absorbed chat client ID to its current canonical cached edit', a
   const corrected = await cache.applyCorrection('chat', PEER, base.id, {
     body: '', isEdited: true, correctionRevision: { ids: ['stanza:c1'], supersedes: [], archiveTimestamp: Date.parse(T1) },
   }, { actorJid: base.from })
-  expect(corrected?.id).toBe('a-canonical')
+  expect(written(corrected).id).toBe('a-canonical')
   await searchIndex.indexMessage(base)
   expect(await searchIndex.search('original')).toEqual([])
   const db = await openDB('fluux-search-index')
@@ -3079,7 +3087,7 @@ describe.each<Kind>(['chat', 'room'])('%s legacy encrypted correction preservati
     expect(recovered.correctionRevision).toBeUndefined()
     await save(kind, base)
     expect((await reload(kind)).body).toBe(recovered.body)
-    await h.archive([{ id: 'c2', body: 'newer known correction', at: T2, authoredAt: T1 }])
+    await h.archive([{ id: 'c2', body: 'newer known correction', at: T2, authoredAt: T1, decrypted: true }])
     expect(await reload(kind)).toMatchObject({ body: 'newer known correction', correctionTimestamp: Date.parse(T1), correctionRevision: { archiveTimestamp: Date.parse(T2) }, correctionStanzaIds: ['sid-c2', 'sid-legacy'] })
   })
 
@@ -3139,7 +3147,7 @@ describe.each<Kind>(['chat', 'room'])('%s correction handoff after recovered sou
     expect(durable.encryptedPayload).toBeUndefined()
     expect(durable.correctionRevision?.archiveTimestamp).toBeUndefined()
     await h.archive([{ id: 'c1', body: durable.body, at: T1 }])
-    await h.archive([{ id: 'c2', body: 'current second correction', at: T2, authoredAt: T1 }])
+    await h.archive([{ id: 'c2', body: 'current second correction', at: T2, authoredAt: T1, decrypted: true }])
     expect(resident(kind)).toBeUndefined()
     expect(preview(kind)).toMatchObject({ id: c1.id, stanzaId: c1.stanzaId, timestamp: c1.timestamp, body: 'current second correction', correctionTimestamp: Date.parse(T1) })
     if (kind === 'room') expect(roomStore.getState().rooms.get(ROOM)?.lastMessage).toEqual(preview(kind))
@@ -4424,7 +4432,7 @@ describe.each<Kind>(['chat', 'room'])('%s archive copy preserves live receipt or
       if (encrypted) await tasks.mock.results.at(-1)!.value
       await drain()
       expect((await reload(kind)).body).toBe(c1.body)
-      await h.live({ id: 'later-c2', body: 'second live revision' })
+      await h.live({ id: 'later-c2', body: 'second live revision', decrypted: encrypted })
       expect((await reload(kind)).body).toBe('second live revision')
       release.resolve(); await work; await drain()
       expect((await reload(kind)).body).toBe('second live revision')
@@ -4472,13 +4480,13 @@ describe('correction receipts across live and archive copies', () => {
       try {
         if (first === 'archive') await deliver({ ...c1, encrypted })
         else await h.archive([{ ...c1, encrypted, at: T1 }])
-        await deliver({ id: 'second-receipt', body: 'current content', to: c1.to })
+        await deliver({ id: 'second-receipt', body: 'current content', to: c1.to, decrypted: encrypted })
         expect((await reload(kind)).body).toBe('current content')
         await deliver({ ...c1, encrypted })
         expect((await reload(kind)).body).toBe('current content')
         release.resolve(); await work; await drain()
         expect((await reload(kind)).body).toBe('current content')
-        await deliver({ id: 'third-receipt', body: 'latest content', to: c1.to })
+        await deliver({ id: 'third-receipt', body: 'latest content', to: c1.to, decrypted: encrypted })
         await h.archivePages([{ edits: [{ ...c1, at: T1 },
           { id: 'second-receipt', body: 'current content', to: c1.to, at: T1 },
           { id: 'third-receipt', body: 'latest content', to: c1.to, at: T1 }] }], true)

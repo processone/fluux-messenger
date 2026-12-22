@@ -122,18 +122,52 @@ describe('legacy OMEMO one-to-one messaging', () => {
     await ready(aliceJid, alice.network)
     const bob = await ready(bobJid, alice.network)
     await list(alice, 'omemo2', [alice.id])
-    const correction = xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: 'm1' })
+    const retraction = xml('retract', { xmlns: 'urn:xmpp:message-retract:1', id: 'm1' })
     const message = 'I left the tickets at the front desk.'
-    const plaintext = new TextEncoder().encode(serializePayloadEnvelope([xml('body', {}, message), correction]))
+    const plaintext = new TextEncoder().encode(serializePayloadEnvelope([xml('body', {}, message), retraction]))
     const sent = await alice.plugin.encrypt(await alice.plugin.openConversation(direct(bobJid)), plaintext)
     expect(sent.stanzaElement.attrs.xmlns).toBe(NS_OMEMO)
     expect(sent.additionalStanzaElements).toBeUndefined()
     const received = await bob.plugin.decrypt(await bob.plugin.openConversation(direct(aliceJid)), requireClaim(bob.plugin, sent.stanzaElement))
     expect(body(received.plaintext)).toBe(message)
-    expect(parsePayloadEnvelope(new TextDecoder().decode(received.plaintext))?.[1]?.toString()).toBe(correction.toString())
+    expect(parsePayloadEnvelope(new TextDecoder().decode(received.plaintext))?.[1]?.toString()).toBe(retraction.toString())
     await list(bob, 'omemo2', [])
     await expect(alice.plugin.encrypt(await alice.plugin.openConversation(direct(bobJid)), plaintext))
       .rejects.toMatchObject({ code: 'omemo-legacy-text-only' })
+  })
+
+  it.each([
+    { bobReads: ['omemo2'], siblingReads: ['omemo2'], legacyEnvelope: false },
+    { bobReads: ['omemo2'], siblingReads: [], legacyEnvelope: true },
+    { bobReads: [], siblingReads: [], legacyEnvelope: true },
+  ] as const)('protects the correction marker for OMEMO 2 and still delivers the edit to legacy devices (%#)',
+    async ({ bobReads, siblingReads, legacyEnvelope }) => {
+      const alice = await ready(aliceJid)
+      const sibling = await ready(aliceJid, alice.network)
+      const bob = await ready(bobJid, alice.network)
+      await list(alice, 'omemo2', siblingReads.length ? [alice.id, sibling.id] : [alice.id])
+      if (!bobReads.length) await list(bob, 'omemo2', [])
+      const correction = xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: 'm1' })
+      const message = 'I left the tickets at reception.'
+      const plaintext = new TextEncoder().encode(serializePayloadEnvelope([xml('body', {}, message), correction]))
+      const sent = await alice.plugin.encrypt(await alice.plugin.openConversation(direct(bobJid)), plaintext)
+      expect(sent.needsOuterCorrection).toBe(legacyEnvelope || undefined)
+      const envelopes = [sent.stanzaElement, ...sent.additionalStanzaElements ?? []]
+      for (const [receiver, peer, isSelfOutgoing] of [[bob, aliceJid, false], [sibling, bobJid, true]] as const) {
+        const addressed = await receiver.plugin.selectInboundEnvelope(envelopes)
+        const inbound = await receiver.plugin.decrypt(await receiver.plugin.openConversation(direct(peer)),
+          requireClaim(receiver.plugin, addressed), { isSelfOutgoing })
+        const [text, marker] = parsePayloadEnvelope(new TextDecoder().decode(inbound.plaintext)) ?? []
+        expect(text.text()).toBe(message)
+        expect(marker?.toString()).toBe(addressed.attrs.xmlns === NS_OMEMO ? correction.toString() : undefined)
+      }
+    })
+
+  it('does not ask for an outer correction marker on an ordinary message', async () => {
+    const alice = await ready(aliceJid)
+    const bob = await ready(bobJid, alice.network)
+    await list(bob, 'omemo2', [])
+    expect((await send(alice, bobJid, 'hello')).needsOuterCorrection).toBeUndefined()
   })
 
   it('delivers once to each selected version, including a legacy sibling carbon and consumed archive replay', async () => {

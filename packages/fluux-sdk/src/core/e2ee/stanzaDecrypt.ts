@@ -151,8 +151,12 @@ export function hasStashedLegacyEnvelope(payload: string): boolean {
   }
 }
 
-/** Legacy OMEMO authenticates text, not extensions capable of changing existing messages. */
+/**
+ * Legacy OMEMO authenticates text, not extensions capable of changing existing messages.
+ * Once a stanza is decrypted its extensions come from the payload, so they stay.
+ */
 export function dropUnauthenticatedLegacyExtensions(stanza: Element, selectedLegacy = false): void {
+  if ((stanza as unknown as { [DECRYPTED_MARKER]?: boolean })[DECRYPTED_MARKER]) return
   // A deferred wrapper may expose the encrypted child without the live stanza methods.
   const encrypted = (ns: string) => stanza.children.some((child) => typeof child !== 'string' && isEncryptedEnvelope(child, ns))
   if (!encrypted(LEGACY_OMEMO_NAMESPACE)) return

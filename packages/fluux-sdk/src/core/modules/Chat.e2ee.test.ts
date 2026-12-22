@@ -23,6 +23,7 @@ import {
   InMemoryStorageBackend,
   type XMPPPrimitives,
 } from '../e2ee'
+import { parse as parsePayloadEnvelope } from '../e2ee/payloadEnvelope'
 import { DummyPlaintextPlugin } from '../e2ee/DummyPlaintextPlugin'
 import type {
   BareJID,
@@ -1508,6 +1509,9 @@ describe('Chat E2EE wiring', () => {
   })
 
   describe('outbound encryption — sendCorrection', () => {
+    const sealedChildren = (sent: Element) => (parsePayloadEnvelope(
+      Buffer.from(sent.getChild('plain', 'urn:fluux:e2ee-dummy:0')!.text(), 'base64').toString()) ?? []) as Element[]
+
     it('encrypts the corrected body for 1:1 chats', async () => {
       await chat.sendCorrection('bob@example.com', 'orig-id', 'fixed text')
 
@@ -1519,7 +1523,8 @@ describe('Chat E2EE wiring', () => {
       expect(body?.text()).toBe('[dummy-plaintext payload]')
       expect(sent.getChild('plain', 'urn:fluux:e2ee-dummy:0')).toBeDefined()
       expect(sent.getChild('encryption', 'urn:xmpp:eme:0')).toBeDefined()
-      expect(sent.getChild('replace', 'urn:xmpp:message-correct:0')).toBeDefined()
+      expect(sent.getChild('replace', 'urn:xmpp:message-correct:0')).toBeUndefined()
+      expect(sealedChildren(sent).find(child => child.is('replace', 'urn:xmpp:message-correct:0'))?.attrs.id).toBe('orig-id')
 
       // No XEP-0428 fallback is attached to a correction (neither the old
       // "[Corrected] " prefix nor a <fallback for="NS_CORRECTION">), so the
@@ -1529,6 +1534,20 @@ describe('Chat E2EE wiring', () => {
           typeof c !== 'string' && c.name === 'fallback' && c.attrs?.xmlns === 'urn:xmpp:fallback:0',
       )
       expect(fallbacks).toHaveLength(0)
+    })
+
+    it('repeats the correction marker outside when an envelope can only carry text', async () => {
+      const encrypt = manager.encryptOutbound.bind(manager)
+      vi.spyOn(manager, 'encryptOutbound').mockImplementation(async (...args) => {
+        const result = await encrypt(...args)
+        return result && { ...result, payload: { ...result.payload, needsOuterCorrection: true as const } }
+      })
+      await chat.sendCorrection('bob@example.com', 'orig-id', 'fixed text')
+
+      const sent = captured[0]
+      expect(sent.getChildren('replace', 'urn:xmpp:message-correct:0').map(el => el.attrs.id)).toEqual(['orig-id'])
+      expect(sealedChildren(sent).find(child => child.is('replace', 'urn:xmpp:message-correct:0'))?.attrs.id).toBe('orig-id')
+      expect(sent.getChild('body')?.text()).toBe('[dummy-plaintext payload]')
     })
 
     it('strict mode throws when correcting to an E2EE-unreachable peer', async () => {
@@ -1609,7 +1628,8 @@ describe('Chat E2EE wiring', () => {
       expect(captured).toHaveLength(1)
       const sent = captured[0]
 
-      expect(sent.getChild('replace', 'urn:xmpp:message-correct:0')).toBeDefined()
+      expect(sent.getChild('replace', 'urn:xmpp:message-correct:0')).toBeUndefined()
+      expect(sealedChildren(sent).find(child => child.is('replace', 'urn:xmpp:message-correct:0'))?.attrs.id).toBe('orig-id')
       expect(sent.getChild('plain', 'urn:fluux:e2ee-dummy:0')).toBeDefined()
 
       const fallbacks = sent.children.filter(
