@@ -47,7 +47,9 @@ message body. The attribute selects the animation; the app's
 sends. Receiving the element triggers a direct-chat or room animation event
 when `animation` is nonempty. Clients that do not implement it have no text
 fallback to display. In direct chats the marker can travel inside the selected
-end-to-end encryption envelope, rather than alongside it in cleartext.
+end-to-end encryption envelope, rather than alongside it in cleartext. The
+[iOS OpenPGP notification parser](../apps/fluux/src-tauri/nse-openpgp/src/xml.rs)
+classifies the decrypted marker as metadata and does not show a message preview.
 
 ### Forwarded room links
 
@@ -83,7 +85,7 @@ and [client bindings](../packages/fluux-sdk/src/core/XMPPClient.ts) deliver even
 | `urn:xmpp:fluux:pinned-conversations:0` | Read and publish `current`, the ordered `<pinned>` shortcut list. | `urn:xmpp:fluux:pinned-conversations:0+notify` | [Pinned conversations](XEP-PINNED_CONVERSATIONS.md); [PinnedConversations](../packages/fluux-sdk/src/core/modules/PinnedConversations.ts). |
 | `urn:xmpp:fluux:saved-messages:0` | Read and publish one `<saved>` item containing a forwarded copy or `<sealed>` payload per saved message with an opaque ID. Retract to remove. | `urn:xmpp:fluux:saved-messages:0+notify` | [Saved messages](XEP-SAVED_MESSAGES.md); [SavedMessages](../packages/fluux-sdk/src/core/modules/SavedMessages.ts). |
 | `urn:xmpp:fluux:verifications:1` | Read and publish `current`, a `<verifications-data>` payload containing the account's sealed cross-device OpenPGP trust records. | `urn:xmpp:fluux:verifications:1+notify` | [Verification sync](SAS_VERIFICATION.md#cross-device-sync-optional); [verificationSync](../packages/openpgp-plugin/src/verificationSync.ts). |
-| `urn:xmpp:fluux:verifications:0` | Read-only migration from the earlier one-key-per-contact format in `<verifications-data>`. Fluux reads it only while the `:1` node is absent and it has not previously confirmed that node. | `urn:xmpp:fluux:verifications:0+notify` | [Migration rules](SAS_VERIFICATION.md#cross-device-sync-optional); [verificationSync](../packages/openpgp-plugin/src/verificationSync.ts). |
+| `urn:xmpp:fluux:verifications:0` | Read-only migration from the earlier one-key-per-contact format in `<verifications-data>`. Fluux reads it only when the `:1` node is missing or empty and it has not previously adopted that node. | `urn:xmpp:fluux:verifications:0+notify` | [Legacy payload and migration](SAS_VERIFICATION.md#legacy-verification-payload); [verificationSync](../packages/openpgp-plugin/src/verificationSync.ts). |
 | `urn:fluux:room-preferences:0:<digest>` | Read and publish one `<setting>` item with the room's explicit On or Off choice for sharing read positions. This never stores a message position. | Explicit bare-account subscription; no room-derived `+notify` feature. An event triggers a fresh read, never consent by itself. | [Room preference wire format](ROOM_READ_MARKERS.md#private-account-storage); [RoomReadPreference](../packages/fluux-sdk/src/core/modules/RoomReadPreference.ts) and [SharedRoomReadMarkers](../packages/fluux-sdk/src/core/modules/SharedRoomReadMarkers.ts). |
 
 ## Server and third-party contracts
@@ -97,7 +99,7 @@ or form fields, not XML namespaces.
 | ejabberd Business Edition Web Push, `p1:push:webpush` and `p1:push` | Web-only. Discovers `<services>` and reads each service's `vapid` and `appid` attributes in `p1:push:webpush`. Registers with `<push>` and unregisters with `<disable>` in `p1:push`; both identify the application and use notification type `webpush` with ID `endpoint#p256dh#auth`. See [WebPush](../packages/fluux-sdk/src/core/modules/WebPush.ts). |
 | iOS APNs gateway, `register-push-apns`, `unregister-push-apns`, `unregister-push` | These XEP-0050 command nodes register and remove an installation with the gateway. The node returned by registration is an opaque gateway destination for XEP-0357, not a PEP node on the user's account. See [gateway contract](PUSH_GATEWAY_UNREGISTER.md), [native notification payload](PUSH_PAYLOAD.md), and [Push](../packages/fluux-sdk/src/core/modules/Push.ts). |
 | Prosody MUC form field, `{http://prosody.im/protocol/muc}roomconfig_allowmemberinvites` | A data-form field name, not a stanza namespace. To allow occupants to invite others to a Quick Chat, Fluux submits the exact field advertised by the room service, including this Prosody variant. If discovery fails or the field is absent, it omits the setting. See [MUC](../packages/fluux-sdk/src/core/modules/MUC.ts). |
-| Open Graph link previews, XHTML `<meta>` inside XEP-0422 `<apply-to>` | Fluux sends and reads the convention shared by Prosody `mod_ogp`, Movim and Gajim. The fastening `id` targets the original message. Its direct children use `http://www.w3.org/1999/xhtml` and `property`/`content` attributes: `og:url`, `og:title`, `og:description`, `og:image`, and `og:site_name`. New stanzas do not wrap them in `<external>`; the reader still accepts the wrapper from older Fluux builds. Fluux sends a `no-store` hint and uses the selected encryption envelope in direct chats. See [writer](../packages/fluux-sdk/src/core/modules/Chat.ts) and [parser](../packages/fluux-sdk/src/core/modules/messagingUtils.ts). |
+| Open Graph link previews, XHTML `<meta>` inside XEP-0422 `<apply-to>` | Fluux sends and reads the convention shared by Prosody `mod_ogp`, Movim and Gajim. The fastening `id` targets the original message. Its direct children use `http://www.w3.org/1999/xhtml` and `property`/`content` attributes: `og:url`, `og:title`, `og:description`, `og:image`, and `og:site_name`. New stanzas do not wrap them in `<external>`; the SDK still accepts the wrapper from older Fluux builds. The [iOS OpenPGP notification parser](../apps/fluux/src-tauri/nse-openpgp/src/xml.rs) recognizes only direct `<meta>` children and treats them as metadata, not message previews. Fluux sends a `no-store` hint and uses the selected encryption envelope in direct chats. See [writer](../packages/fluux-sdk/src/core/modules/Chat.ts) and [parser](../packages/fluux-sdk/src/core/modules/messagingUtils.ts). |
 | Hats management, `urn:xmpp:hats:commands` | XEP-0317 hat payloads use `urn:xmpp:hats:0`. The management commands use XEP-0050 on the room JID with form type `urn:xmpp:hats:commands` and command nodes with that prefix plus `:list`, `:create`, `:destroy`, `:list-assigned`, `:assign` or `:unassign`. Fluux handles one-step and two-step replies. See [MUC](../packages/fluux-sdk/src/core/modules/MUC.ts). |
 | Legacy OMEMO, `eu.siacs.conversations.axolotl` | Fluux reads and publishes the historical XEP-0384 0.3 device list at `eu.siacs.conversations.axolotl.devicelist` and per-device bundles at `eu.siacs.conversations.axolotl.bundles:<device-id>`. OMEMO 2 instead uses its standard shared `urn:xmpp:omemo:2:devices` and `urn:xmpp:omemo:2:bundles` nodes. See [OMEMO interoperability](OMEMO_INTEROP.md) and [plugin namespaces](../packages/omemo-plugin/src/namespaces.ts). |
 
@@ -106,6 +108,19 @@ Other standard nodes include avatar data and metadata (XEP-0084), nickname
 and backup (XEP-0373). In particular, account-wide XEP-0490 sync on
 `urn:xmpp:mds:displayed:0` is separate from the private per-room choice above
 and does not authorize emitting XEP-0333 markers to a room.
+
+### Legacy displayed synchronization payload
+
+Before Fluux 0.17.1, the standard `urn:xmpp:mds:displayed:0` node stored a bare
+`<displayed xmlns="urn:xmpp:chat-markers:0" id="…"/>` under the conversation's
+bare JID item ID. This is a legacy Fluux use of a standard node, not an XEP-0490
+payload. The [IQ reader](../packages/fluux-sdk/src/core/modules/Mds.ts) and
+[PEP notification handler](../packages/fluux-sdk/src/core/modules/PubSub.ts)
+still accept both shapes. For a legacy item still current on the node, the
+[read-sync code](../packages/fluux-sdk/src/core/mdsSideEffects.ts) can republish
+the same position in the standard XEP-0490 `<displayed>` wrapper with an XEP-0359
+`<stanza-id id="…" by="…"/>` once it confirms the referenced timeline row and
+knows which archive issued the ID. The rewrite does not advance the position.
 
 ## Internal and test identifiers
 

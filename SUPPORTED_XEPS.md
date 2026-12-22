@@ -89,7 +89,7 @@ This document lists the XMPP Extension Protocols (XEPs) and related RFCs support
 | XEP                                                   | Name                                          | Status        | Notes                                                                                                                |
 |-------------------------------------------------------|-----------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------------|
 | [XEP-0060](https://xmpp.org/extensions/xep-0060.html) | Publish-Subscribe                             | 🟡 Partial     | PubSub event handling for avatars, nicknames, bookmarks, and settings                                                |
-| [XEP-0163](https://xmpp.org/extensions/xep-0163.html) | Personal Eventing Protocol                    | ✅ Implemented | PEP notifications for avatars (XEP-0084), nicknames (XEP-0172), bookmarks (XEP-0402), appearance settings (XEP-0223), read markers (XEP-0490) |
+| [XEP-0163](https://xmpp.org/extensions/xep-0163.html) | Personal Eventing Protocol                    | ✅ Implemented | PEP notifications for avatars (XEP-0084), nicknames (XEP-0172), bookmarks (XEP-0402), and read markers (XEP-0490) |
 | [XEP-0223](https://xmpp.org/extensions/xep-0223.html) | Persistent Storage of Private Data via PubSub | ✅ Implemented | Private PEP storage for appearance settings, conversation list sync, pinned conversation shortcuts, and per-room ignored users                      |
 
 ## Multi-User Chat (MUC)

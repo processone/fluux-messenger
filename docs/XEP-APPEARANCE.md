@@ -120,8 +120,8 @@ Early versions of the protocol used a `<theme>` child element instead of `<mode>
 
 ## 6. Privacy
 
-- The PEP node uses `access_model=whitelist`, ensuring only the owner can read or write their settings.
-- No sensitive data is stored, only a theme preference string.
+- Fluux requests `access_model=whitelist` for private account storage. The server enforces access; the payload is not end-to-end encrypted.
+- The snapshot can contain the appearance mode, theme ID, font scale and accent preset.
 
 ---
 

@@ -74,9 +74,11 @@ a message position. For example, an explicit Off is:
 
 Fluux creates the node with `persist_items=true`, `access_model=whitelist`,
 `publish_model=publishers`, `max_items=1`, `send_last_published_item=never`,
-and `deliver_payloads=true`. It checks the node configuration and confirms the
-account is its sole affiliate (the owner) before trusting a read or writing a
-choice. A missing item is distinct from an unavailable or malformed response;
+and `deliver_payloads=true`. Those are creation defaults. For an existing node,
+Fluux requires persistent items, whitelist access, the `publishers` model, and
+exactly one affiliation: the account as owner. It accepts a positive safe
+integer or `max` for the item limit, and does not compare the two notification
+defaults on read-back. A missing item is distinct from an unavailable or malformed response;
 neither permits sharing. Different room nodes cannot evict one another's
 choices. Refused new-node creation leaves earlier choices intact.
 
