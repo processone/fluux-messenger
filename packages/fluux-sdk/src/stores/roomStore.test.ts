@@ -2757,6 +2757,39 @@ describe('roomStore', () => {
       expect(messageCache.getMessages).not.toHaveBeenCalled()
     })
 
+    it('publishes the row reference in the first destination snapshot and clears it on a plain switch', async () => {
+      const source = 'source@conference.example.com'
+      const destination = 'destination@conference.example.com'
+      const target = { id: 'shared', stanzaId: 'archive', occupantId: 'author' }
+      for (const jid of [source, destination]) roomStore.getState().addRoom(createRoom(jid))
+      roomStore.getState().setActiveRoom(source)
+      vi.mocked(messageCache.getMessages).mockResolvedValue([])
+      const changes: unknown[] = []
+      const unsubscribe = roomStore.subscribe((state, previous) => {
+        if (state.activeRoomJid !== previous.activeRoomJid || state.targetMessageId !== previous.targetMessageId) {
+          changes.push([state.activeRoomJid, state.targetMessageId])
+        }
+      })
+      try {
+        await roomStore.getState().activateRoom(destination, target)
+        await roomStore.getState().activateRoom(destination, 'another')
+        await roomStore.getState().activateRoom(source)
+      } finally {
+        unsubscribe()
+      }
+      expect(changes).toEqual([[destination, target], [destination, 'another'], [source, null]])
+    })
+
+    it('drops a pending jump on account reset', async () => {
+      const jid = 'room@conference.example.com'
+      roomStore.getState().addRoom(createRoom(jid))
+      vi.mocked(messageCache.getMessages).mockResolvedValue([])
+      const opening = roomStore.getState().activateRoom(jid, 'cancelled')
+      roomStore.getState().reset()
+      await opening
+      expect(roomStore.getState()).toMatchObject({ activeRoomJid: null, targetMessageId: null })
+    })
+
     it('should drop a stale activation that resolves after a newer one', async () => {
       roomStore.getState().addRoom(createRoom('slow@conference.example.com'))
       roomStore.getState().addRoom(createRoom('fast@conference.example.com'))
@@ -2768,12 +2801,13 @@ describe('roomStore', () => {
           : Promise.resolve([])
       )
 
-      const stale = roomStore.getState().activateRoom('slow@conference.example.com')
-      const fresh = roomStore.getState().activateRoom('fast@conference.example.com')
+      const stale = roomStore.getState().activateRoom('slow@conference.example.com', 'stale')
+      const fresh = roomStore.getState().activateRoom('fast@conference.example.com', 'winner')
       await fresh
       resolveSlow([])
       await stale
 
+      expect(roomStore.getState().targetMessageId).toBe('winner')
       expect(roomStore.getState().activeRoomJid).toBe('fast@conference.example.com')
     })
 

@@ -77,11 +77,8 @@ export function useReactionNotifications(): void {
 
       if (decision.kind === 'toast') {
         useToastStore.getState().addToast('info', label, 6000, () => {
-          // Navigate by message reference: navigateToConversation/navigateToRoom set the
-          // target's `targetMessageId` before activating, so the message list loads the
-          // history slice around it (getMessagesAround) and scrolls — even when the reacted
-          // message is far outside the loaded window. A DOM-query jump would silently no-op
-          // there (#923).
+          // A message reference lets the destination load a history slice even
+          // when the reacted message is outside the mounted window.
           if (m.isRoom) {
             presentation.current.navigateToRoom(m.conversationId, m.messageId)
           } else {

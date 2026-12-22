@@ -73,11 +73,11 @@ export function measuredAsync<T>(name: string, fn: () => Promise<T>): Promise<T>
 }
 
 /** Report how long opening a conversation or room waited. A `null` id closes and is not timed. */
-export function timedActivation(
+export function timedActivation<Args extends unknown[]>(
   name: string,
-  activate: (id: string | null) => Promise<void>,
-): (id: string | null) => Promise<void> {
-  return (id) => (id ? measuredAsync(name, () => activate(id)) : activate(id))
+  activate: (id: string | null, ...args: Args) => Promise<void>,
+): (id: string | null, ...args: Args) => Promise<void> {
+  return (id, ...args) => (id ? measuredAsync(name, () => activate(id, ...args)) : activate(id, ...args))
 }
 
 /** Turn store timing on. Off by default, and safe to call repeatedly. */
