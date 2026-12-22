@@ -20,7 +20,7 @@ import { useDraftResumeTarget, type RegisterDraftResume } from '@/hooks/useDraft
 import { Loader2 } from 'lucide-react'
 import { MessageBubble, MessageList as MessageListComponent, shouldShowAvatar, groupHeaderIndex, buildReplyContext } from './conversation'
 import type { FindOnPageHandle } from '@/hooks/useFindOnPage'
-import { useConversationEncryptionState, encryptionSendBlock, type ConversationEncryptionState } from '@/hooks/useConversationEncryptionState'
+import { useConversationEncryptionState, encryptionSendBlock, hasDowngradedKey, type ConversationEncryptionState } from '@/hooks/useConversationEncryptionState'
 import { HeldKeysBanner } from './HeldKeysBanner'
 import { EncryptionProtocolNotice } from './EncryptionProtocolNotice'
 import { OMEMO_ID } from '@/e2ee/omemoProtocolPreference'
@@ -1090,13 +1090,14 @@ export const MessageInput = memo(function MessageInput({
         (group) => group.inUse && group.protocolId === OMEMO_ID,
       )
       const unavailable = encryptionUnavailableCopy(encryptionState.kind === 'listUnavailable' ? encryptionState.reason : undefined)
-      const toast = sendBlock !== 'list-unavailable' && omemoGroup ? 'chat.encryption.omemoNoTrustedDevices' : {
+      const toast = hasDowngradedKey(encryptionState) ? 'chat.encryption.omemoDowngraded'
+        : sendBlock !== 'list-unavailable' && omemoGroup ? 'chat.encryption.omemoNoTrustedDevices' : {
         'list-unavailable': unavailable.description ?? unavailable.title,
         'distrusted': 'chat.encryption.sendBlockedKeysDistrusted',
         'trust-pending': 'chat.encryption.sendBlockedTrustPending',
         'awaiting-decision': 'chat.encryption.sendBlockedKeyChanged',
       }[sendBlock]
-      useToastStore.getState().addToast('error', t(toast))
+      useToastStore.getState().addToast('error', encryptionSendErrorMessage(toast, t(toast)))
       return false
     }
 

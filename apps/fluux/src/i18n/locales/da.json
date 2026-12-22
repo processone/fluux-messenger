@@ -263,10 +263,12 @@
                 "distrusted": "du stoler ikke på den",
                 "no-key": "kontakten udgiver den ikke længere",
                 "invalid-key": "ugyldigt certifikat",
+                "protocol-downgrade": "enheden tilbyder ikke længere OMEMO 2, kun den ældre og mindre sikre version",
                 "over-limit": "for mange enheder, denne springes over",
                 "trust-pending": "venter på dine tillidsbeslutninger fra en tidligere version eller fra dine andre enheder"
             },
             "trustButton": "Stol på denne nøgle",
+            "acceptDowngradeButton": "Tillad den ældre OMEMO-version",
             "distrustButton": "Stol ikke på denne nøgle"
         },
         "actionsMenu": "Flere handlinger",
@@ -799,6 +801,7 @@
             "omemoDeviceListChanged": "Beskeden blev ikke sendt. OMEMO-listen eller tilliden er ændret. Prøv igen.",
             "omemoNotReady": "Ikke sendt. OMEMO-beskyttelsen er ikke klar. Tjek krypteringsindstillingerne, og prøv igen.",
             "omemoLegacyTextOnly": "Beskeden blev ikke sendt. Ældre OMEMO understøtter ikke denne type besked.",
+            "omemoDowngraded": "Beskeden blev ikke sendt. Kontaktens enhed tilbyder ikke længere OMEMO 2, kun den ældre og mindre sikre version. Gennemgå nøglerne, før du sender.",
             "omemoLegacyDeviceIdCollision": "Beskeden blev ikke sendt. To enheder har samme id i den ældre version af OMEMO, så leveringen blev blokeret.",
             "sendBlockedGeneric": "Beskeden blev ikke sendt. Kryptering mislykkedes.",
             "sendBlockedKeysDistrusted": "Beskeden blev ikke sendt. Du stoler ikke på nogen af denne kontakts nøgler. Stol på en af dem, før du sender.",
@@ -806,6 +809,7 @@
             "heldKeys": {
                 "partial": "{{name}} har tilføjet en ny nøgle, efter du bekræftede kontakten. Den modtager ingen beskeder, før du stoler på den eller bekræfter den.",
                 "all": "{{name}} har tilføjet en ny nøgle, efter du bekræftede kontakten. Den modtager ingen beskeder, før du stoler på den eller bekræfter den. Indtil da kan du ikke sende beskeder.",
+                "downgraded": "{{name}}: En enhed tilbyder ikke længere OMEMO 2, kun den ældre og mindre sikre version. Den modtager ingen beskeder, før du tillader den version.",
                 "distrusted": "Du stoler ikke på nogen af nøglerne til {{name}}. Du kan ikke sende beskeder, før du stoler på en af dem.",
                 "pendingPartial": "Nogle af nøglerne fra {{name}} modtager ingen beskeder, før denne enhed har dine tillidsbeslutninger fra en tidligere version eller fra dine andre enheder. Det forsøges igen automatisk.",
                 "pendingAll": "Nøglerne fra {{name}} modtager ingen beskeder, før denne enhed har dine tillidsbeslutninger fra en tidligere version eller fra dine andre enheder. Indtil da kan du ikke sende beskeder. Det forsøges igen automatisk.",

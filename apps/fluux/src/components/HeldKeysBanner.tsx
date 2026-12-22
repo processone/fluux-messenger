@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle, ShieldCheck } from 'lucide-react'
-import { waitsOnlyForTrustData, type ConversationEncryptionState } from '@/hooks/useConversationEncryptionState'
+import { hasDowngradedKey, waitsOnlyForTrustData, type ConversationEncryptionState } from '@/hooks/useConversationEncryptionState'
 
 interface HeldKeysBannerProps {
   /** The conversation's encryption state. */
@@ -11,11 +11,13 @@ interface HeldKeysBannerProps {
   onReview?: () => void
 }
 
-type Notice = 'partial' | 'all' | 'pendingPartial' | 'pendingAll' | 'distrusted'
+type Notice = 'downgraded' | 'partial' | 'all' | 'pendingPartial' | 'pendingAll' | 'distrusted'
 
 /**
  * Why some or all of a contact's keys receive no messages.
  *
+ * - `downgraded`: a key is only offered the older version of a protocol whose newer
+ *   version it is known to support, so it waits for the person to allow that.
  * - `partial`: the contact is verified and announced a new key; it waits for
  *   a decision while the other keys keep receiving messages.
  * - `all`: every key the contact announces waits for a decision, so nothing
@@ -28,6 +30,7 @@ type Notice = 'partial' | 'all' | 'pendingPartial' | 'pendingAll' | 'distrusted'
  *   nothing can be sent.
  */
 export function heldKeysNotice(state: ConversationEncryptionState): Notice | null {
+  if (hasDowngradedKey(state)) return 'downgraded'
   if (state.kind === 'encrypted' && (state.waiting ?? 0) > 0) return waitsOnlyForTrustData(state) ? 'pendingPartial' : 'partial'
   if (state.kind === 'unsupported' && state.needsDecision) return waitsOnlyForTrustData(state) ? 'pendingAll' : 'all'
   if (state.kind === 'rejected' && state.distrusted) return 'distrusted'

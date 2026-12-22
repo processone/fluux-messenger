@@ -46,6 +46,8 @@ export function encryptionSendErrorKey(err: unknown): string | null {
         return 'chat.encryption.omemoDeviceListUnavailable'
       case 'omemo-device-list-changed':
         return 'chat.encryption.omemoDeviceListChanged'
+      case 'omemo-protocol-downgrade':
+        return 'chat.encryption.omemoDowngraded'
       case 'omemo-legacy-text-only':
         return 'chat.encryption.omemoLegacyTextOnly'
       case 'omemo-legacy-device-id-collision':
@@ -57,10 +59,12 @@ export function encryptionSendErrorKey(err: unknown): string | null {
   return null
 }
 
+const LONG_SEND_ERRORS = new Set([
+  'chat.encryption.omemoDowngraded', 'chat.encryption.omemoLegacyTextOnly', 'chat.encryption.omemoLegacyDeviceIdCollision',
+])
+
 export function encryptionSendErrorMessage(key: string, text: string) {
-  return key === 'chat.encryption.omemoLegacyTextOnly' || key === 'chat.encryption.omemoLegacyDeviceIdCollision'
-    ? { text, wrap: true as const }
-    : text
+  return LONG_SEND_ERRORS.has(key) ? { text, wrap: true as const } : text
 }
 
 /** True when every key of the contact waits for the user's decision, so Review keys can unblock the send. */

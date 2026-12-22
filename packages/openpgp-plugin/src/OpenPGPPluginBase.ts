@@ -4100,7 +4100,8 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
         `${this.pluginName()}: the trust data of an earlier version was just moved, and it already holds a decision about this key. Review the key again before you decide.`,
       )
     }
-    if (!identity.allowedDecisions.includes(decision)) {
+    // OpenPGP has no weaker version to accept.
+    if (decision === 'accept-downgrade' || !identity.allowedDecisions.includes(decision)) {
       throw new Error(`${this.pluginName()}: decision ${decision} is not allowed for this identity`)
     }
     const announced = this.getPeerFingerprints(peer).some(

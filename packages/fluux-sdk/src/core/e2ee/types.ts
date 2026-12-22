@@ -406,6 +406,9 @@ export interface PeerIdentity {
  * - `no-key`: the peer no longer publishes it.
  * - `invalid-key`: its key failed validation.
  * - `over-limit`: the peer has more identities than are encrypted to.
+ * - `protocol-downgrade`: it is known to support a stronger version of the protocol than the one
+ *   offered for it now. The server controls that offer, so it receives nothing until the stronger
+ *   version is back or the user accepts the weaker one.
  */
 export type IdentityNotUsedReason =
   | 'awaiting-decision'
@@ -414,14 +417,17 @@ export type IdentityNotUsedReason =
   | 'no-key'
   | 'invalid-key'
   | 'over-limit'
+  | 'protocol-downgrade'
 
 /**
  * An explicit trust decision for one identity.
  * `verified` pins the fingerprint after an out-of-band comparison; `tofu`
  * accepts the identity without verifying (it approves a waiting identity and
- * is how a verification is removed); `untrusted` refuses it.
+ * is how a verification is removed); `untrusted` refuses it. `accept-downgrade`
+ * leaves the trust as it is and accepts the weaker version of a
+ * `protocol-downgrade` identity.
  */
-export type IdentityTrustDecision = 'verified' | 'tofu' | 'untrusted'
+export type IdentityTrustDecision = 'verified' | 'tofu' | 'untrusted' | 'accept-downgrade'
 
 /** A listing can keep saved decisions even when its current device list is unavailable. */
 export interface PeerIdentityListing<T extends PeerIdentity = PeerIdentity> {
@@ -451,8 +457,8 @@ export interface PeerIdentityGroup extends PeerIdentityListing {
  *   `fingerprint` is set when exactly one key is used.
  *
  * `waiting` counts the identities that receive nothing until something
- * changes: the user's decision (`awaiting-decision`) or trust data still being
- * prepared (`trust-pending`). `pending` counts the latter among them.
+ * changes: the user's decision (`awaiting-decision`, `protocol-downgrade`) or trust
+ * data still being prepared (`trust-pending`). `pending` counts the latter among them.
  */
 export type ConversationSecurity =
   | { kind: 'plaintextForced' }

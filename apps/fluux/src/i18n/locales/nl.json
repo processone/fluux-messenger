@@ -263,10 +263,12 @@
                 "distrusted": "u vertrouwt hem niet",
                 "no-key": "het contact publiceert hem niet meer",
                 "invalid-key": "ongeldig certificaat",
+                "protocol-downgrade": "het apparaat biedt OMEMO 2 niet meer aan, alleen de oudere, minder veilige versie",
                 "over-limit": "te veel apparaten, dit wordt overgeslagen",
                 "trust-pending": "wacht op je vertrouwensbeslissingen uit een eerdere versie of van je andere apparaten"
             },
             "trustButton": "Deze sleutel vertrouwen",
+            "acceptDowngradeButton": "Oudere OMEMO-versie toestaan",
             "distrustButton": "Deze sleutel niet vertrouwen"
         },
         "actionsMenu": "Meer acties",
@@ -799,6 +801,7 @@
             "omemoDeviceListChanged": "Bericht niet verzonden. De OMEMO-lijst of het vertrouwen is gewijzigd. Probeer het opnieuw.",
             "omemoNotReady": "Niet verzonden. OMEMO-bescherming is nog niet klaar. Controleer de versleutelingsinstellingen en probeer het opnieuw.",
             "omemoLegacyTextOnly": "Bericht niet verzonden. De oudere versie van OMEMO ondersteunt dit type bericht niet.",
+            "omemoDowngraded": "Bericht niet verzonden. Het apparaat van dit contact biedt OMEMO 2 niet meer aan, alleen de oudere, minder veilige versie. Controleer de sleutels voordat u verzendt.",
             "omemoLegacyDeviceIdCollision": "Bericht niet verzonden. Twee apparaten hebben dezelfde ID in de oudere versie van OMEMO, waardoor de bezorging is geblokkeerd.",
             "sendBlockedGeneric": "Bericht niet verzonden. Versleuteling mislukt.",
             "sendBlockedKeysDistrusted": "Bericht niet verzonden. Je vertrouwt geen enkele sleutel van dit contact. Vertrouw er een voordat je verzendt.",
@@ -806,6 +809,7 @@
             "heldKeys": {
                 "partial": "{{name}} heeft een nieuwe sleutel toegevoegd nadat je dit contact hebt geverifieerd. Die ontvangt geen berichten totdat je hem vertrouwt of verifieert.",
                 "all": "{{name}} heeft een nieuwe sleutel toegevoegd nadat je dit contact hebt geverifieerd. Die ontvangt geen berichten totdat je hem vertrouwt of verifieert. Tot die tijd kun je geen berichten verzenden.",
+                "downgraded": "{{name}}: een apparaat biedt OMEMO 2 niet meer aan, alleen de oudere, minder veilige versie. Het ontvangt geen berichten totdat je die versie toestaat.",
                 "distrusted": "Je vertrouwt geen enkele sleutel van {{name}}. Je kunt geen berichten verzenden totdat je er een vertrouwt.",
                 "pendingPartial": "Sommige sleutels van {{name}} ontvangen geen berichten totdat dit apparaat je vertrouwensbeslissingen uit een eerdere versie of van je andere apparaten heeft. Dit wordt automatisch opnieuw geprobeerd.",
                 "pendingAll": "De sleutels van {{name}} ontvangen geen berichten totdat dit apparaat je vertrouwensbeslissingen uit een eerdere versie of van je andere apparaten heeft. Tot die tijd kun je geen berichten verzenden. Dit wordt automatisch opnieuw geprobeerd.",

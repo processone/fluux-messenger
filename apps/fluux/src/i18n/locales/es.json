@@ -265,10 +265,12 @@
                 "distrusted": "no confías en ella",
                 "no-key": "el contacto ya no la publica",
                 "invalid-key": "certificado no válido",
+                "protocol-downgrade": "el dispositivo ya no ofrece OMEMO 2, solo la versión anterior, menos segura",
                 "over-limit": "demasiados dispositivos, este se omite",
                 "trust-pending": "esperando tus decisiones de confianza de una versión anterior o de tus otros dispositivos"
             },
             "trustButton": "Confiar en esta clave",
+            "acceptDowngradeButton": "Permitir la versión anterior de OMEMO",
             "distrustButton": "No confiar en esta clave"
         },
         "actionsMenu": "Más acciones",
@@ -803,6 +805,7 @@
             "omemoDeviceListChanged": "Mensaje no enviado. Cambió la lista OMEMO o la confianza. Inténtalo de nuevo.",
             "omemoNotReady": "No se ha enviado. La protección OMEMO no está lista. Revisa la configuración de cifrado e inténtalo de nuevo.",
             "omemoLegacyTextOnly": "Mensaje no enviado. La versión antigua de OMEMO no admite este tipo de mensaje.",
+            "omemoDowngraded": "No se envió el mensaje. El dispositivo de este contacto ya no ofrece OMEMO 2, solo la versión anterior, menos segura. Revisa sus claves antes de enviar.",
             "omemoLegacyDeviceIdCollision": "No se envió el mensaje. Entrega bloqueada: dos dispositivos tienen el mismo ID en la versión anterior de OMEMO.",
             "sendBlockedGeneric": "Mensaje no enviado. El cifrado ha fallado.",
             "sendBlockedKeysDistrusted": "Mensaje no enviado. No confías en ninguna clave de este contacto. Confía en una de ellas antes de enviar.",
@@ -810,6 +813,7 @@
             "heldKeys": {
                 "partial": "{{name}} añadió una clave nueva después de que lo verificaras. No recibe mensajes hasta que confíes en ella o la verifiques.",
                 "all": "{{name}} añadió una clave nueva después de que lo verificaras. No recibe mensajes hasta que confíes en ella o la verifiques. Hasta entonces no puedes enviar mensajes.",
+                "downgraded": "{{name}}: un dispositivo ya no ofrece OMEMO 2, solo la versión anterior, menos segura. No recibe mensajes hasta que permitas esa versión.",
                 "distrusted": "No confías en ninguna clave de {{name}}. No puedes enviar mensajes hasta que confíes en una de ellas.",
                 "pendingPartial": "Algunas claves de {{name}} no reciben mensajes hasta que este dispositivo tenga tus decisiones de confianza de una versión anterior o de tus otros dispositivos. Se vuelve a intentar automáticamente.",
                 "pendingAll": "Las claves de {{name}} no reciben mensajes hasta que este dispositivo tenga tus decisiones de confianza de una versión anterior o de tus otros dispositivos. Hasta entonces no puedes enviar mensajes. Se vuelve a intentar automáticamente.",

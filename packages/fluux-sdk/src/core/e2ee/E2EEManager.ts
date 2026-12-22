@@ -1134,7 +1134,8 @@ export class E2EEManager {
     // decision: it may receive messages once that is done, so nothing falls back.
     const pending = identities.filter((i) => !i.usedForEncryption && i.notUsedReason === 'trust-pending').length
     const waiting =
-      identities.filter((i) => !i.usedForEncryption && i.notUsedReason === 'awaiting-decision').length + pending
+      identities.filter((i) => !i.usedForEncryption &&
+        (i.notUsedReason === 'awaiting-decision' || i.notUsedReason === 'protocol-downgrade')).length + pending
     if (used.length === 0) {
       if (waiting > 0) return { kind: 'needsDecision', protocolId, displayName, waiting, pending }
       return { kind: 'unusable', protocolId, displayName, problems: problemsOf(identities) }

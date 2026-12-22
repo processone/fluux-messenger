@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook, act, waitFor } from '@testing-library/react'
 import type { ConversationSecurity, PeerIdentity, PeerIdentityGroup } from '@fluux/sdk'
-import { encryptionSendBlock, useConversationEncryptionState } from './useConversationEncryptionState'
+import { encryptionSendBlock, hasDowngradedKey, useConversationEncryptionState } from './useConversationEncryptionState'
 
 vi.mock('@fluux/sdk', async (importOriginal) => ({
   ...((await importOriginal()) as Record<string, unknown>),
@@ -191,6 +191,17 @@ describe('useConversationEncryptionState', () => {
     const held = identity('1', { trust: 'unknown', usedForEncryption: false, notUsedReason: 'awaiting-decision', allowedDecisions: ['verified', 'tofu', 'untrusted'] })
     const state = await stateFor({ kind: 'needsDecision', protocolId: 'openpgp', displayName: 'OpenPGP', waiting: 1, pending: 0 }, [held])
     expect(encryptionSendBlock(state)).toBe('awaiting-decision')
+  })
+
+  it('blocks sending while the only key is offered a weaker version, and says so unless the keys could not be read', async () => {
+    const downgraded = identity('1', { trust: 'verified', usedForEncryption: false, notUsedReason: 'protocol-downgrade', allowedDecisions: ['accept-downgrade', 'untrusted'] })
+    const state = await stateFor({ kind: 'needsDecision', protocolId: 'openpgp', displayName: 'OpenPGP', waiting: 1, pending: 0 }, [downgraded])
+    expect(encryptionSendBlock(state)).toBe('awaiting-decision')
+    expect(hasDowngradedKey(state)).toBe(true)
+    expect(hasDowngradedKey(await stateFor(encrypted({ waiting: 1 }), [identity('2'), downgraded]))).toBe(true)
+    expect(hasDowngradedKey({ kind: 'listUnavailable', groups: [group([downgraded])], retry: () => {} })).toBe(false)
+    expect(hasDowngradedKey({ kind: 'encrypted', protocolId: 'x', displayName: 'X', trust: 'tofu', groups: [{ ...group([downgraded]), inUse: false }] })).toBe(false)
+    expect(hasDowngradedKey(await stateFor(encrypted()))).toBe(false)
   })
 
   // FLM-311: a key can wait for the protocol to finish preparing its trust

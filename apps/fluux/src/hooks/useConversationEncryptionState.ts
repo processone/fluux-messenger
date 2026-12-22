@@ -96,6 +96,13 @@ export function waitsOnlyForTrustData(state: { waiting?: number; pending?: numbe
   return (state.pending ?? 0) > 0 && state.pending === state.waiting
 }
 
+/** Whether a key of the method in use receives nothing because it is only offered a weaker version of the protocol. */
+export function hasDowngradedKey(state: ConversationEncryptionState): boolean {
+  // Keys that could not be read this time may be offered the newer version again.
+  return state.kind !== 'listUnavailable' && 'groups' in state && !!state.groups?.some((group) =>
+    group.inUse && group.identities.some((identity) => identity.notUsedReason === 'protocol-downgrade'))
+}
+
 /**
  * Why nothing can be sent to this contact now, if so: every key waits for the
  * user's decision, every key waits for the protocol to finish preparing its

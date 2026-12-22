@@ -265,10 +265,12 @@
                 "distrusted": "no hi confieu",
                 "no-key": "el contacte ja no el publica",
                 "invalid-key": "certificat no vàlid",
+                "protocol-downgrade": "el dispositiu ja no ofereix OMEMO 2, només la versió antiga, menys segura",
                 "over-limit": "massa dispositius, aquest s'omet",
                 "trust-pending": "esperant les vostres decisions de confiança d'una versió anterior o dels vostres altres dispositius"
             },
             "trustButton": "Confia en aquesta clau",
+            "acceptDowngradeButton": "Permet la versió antiga d’OMEMO",
             "distrustButton": "No confiïs en aquesta clau"
         },
         "actionsMenu": "Més accions",
@@ -803,6 +805,7 @@
             "omemoDeviceListChanged": "El missatge no s’ha enviat. La llista OMEMO o la confiança han canviat. Torna-ho a provar.",
             "omemoNotReady": "No s’ha enviat. La protecció OMEMO no està a punt. Comproveu la configuració del xifratge i torneu-ho a provar.",
             "omemoLegacyTextOnly": "Missatge no enviat. L’OMEMO antic no admet aquest tipus de missatge.",
+            "omemoDowngraded": "No s’ha enviat el missatge. El dispositiu d’aquest contacte ja no ofereix OMEMO 2, només la versió antiga, menys segura. Reviseu les seves claus abans d’enviar.",
             "omemoLegacyDeviceIdCollision": "No s’ha enviat el missatge. Dos dispositius comparteixen un identificador de l’OMEMO antic i s’ha blocat el lliurament.",
             "sendBlockedGeneric": "Missatge no enviat. El xifratge ha fallat.",
             "sendBlockedKeysDistrusted": "Missatge no enviat. No confieu en cap clau d'aquest contacte. Confieu en una d'elles abans d'enviar.",
@@ -810,6 +813,7 @@
             "heldKeys": {
                 "partial": "{{name}} ha afegit una clau nova després que el verifiquéssiu. No rep missatges fins que hi confieu o la verifiqueu.",
                 "all": "{{name}} ha afegit una clau nova després que el verifiquéssiu. No rep missatges fins que hi confieu o la verifiqueu. Fins aleshores no podeu enviar missatges.",
+                "downgraded": "{{name}}: un dispositiu ja no ofereix OMEMO 2, només la versió antiga, menys segura. No rep missatges fins que permeteu aquesta versió.",
                 "distrusted": "No confieu en cap clau de {{name}}. No podeu enviar missatges fins que confieu en una d'elles.",
                 "pendingPartial": "Algunes claus de {{name}} no reben missatges fins que aquest dispositiu no tingui les vostres decisions de confiança d'una versió anterior o dels vostres altres dispositius. Es torna a provar automàticament.",
                 "pendingAll": "Les claus de {{name}} no reben missatges fins que aquest dispositiu no tingui les vostres decisions de confiança d'una versió anterior o dels vostres altres dispositius. Fins aleshores no podeu enviar missatges. Es torna a provar automàticament.",

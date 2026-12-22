@@ -30,7 +30,7 @@ import { OmemoAccount, OmemoError, fingerprint } from '@fluux/omemo'
 import type { OmemoMessage, OmemoProtocol } from '@fluux/omemo'
 import { PluginStorageOmemoStore } from './store'
 import { addDeviceToOwnList, fetchDeviceList, subscribeDeviceList, bundleSource, publishBundle, legacyBundleNode, type BundleLookup } from './pep'
-import { applyVersionedLists, candidateDevices, canSend, canonicalOwner, decisionFingerprint, DeviceTrustStore, hasStoredTrust, hasTextOnlyDevice, holdOtherDevices, identities, keyFingerprint, observeKey, usesOmemo2, type OmemoPeerIdentity, type OwnerTrust } from './deviceTrust'
+import { acceptDowngrade, applyVersionedLists, candidateDevices, canSend, canonicalOwner, decisionFingerprint, DeviceTrustStore, hasStoredTrust, hasTextOnlyDevice, holdOtherDevices, identities, isHeldByDowngrade, keyFingerprint, observeKey, usesOmemo2, type OmemoPeerIdentity, type OwnerTrust } from './deviceTrust'
 import { buildEnvelope, parseEnvelope } from './sce'
 import { assertOmissionEnvelope, buildEncrypted, parseEncrypted } from './encryptedElement'
 import { elementToData, dataToElement, parseXml } from './stanzaData'
@@ -553,6 +553,12 @@ export class OmemoPlugin implements E2EEPlugin {
 
   async setIdentityTrust(peer: BareJID, id: string, decision: IdentityTrustDecision): Promise<void> {
     const owner = canonicalOwner(peer)
+    if (decision === 'accept-downgrade') {
+      await this.trust.update(owner, (state) => {
+        if (acceptDowngrade(state, id)) this.invalidateWatchedRoutes(owner)
+      })
+      return
+    }
     const stored = await this.trust.read(owner)
     const deviceId = /^\d+$/.test(id) ? Number(id) : NaN
     const discover = !decisionFingerprint(stored, id) && Number.isInteger(deviceId) && deviceId <= 0x7fff_ffff
@@ -624,7 +630,7 @@ export class OmemoPlugin implements E2EEPlugin {
     const { state, ready } = current
     if ('unavailable' in current) return 'untrusted'
     const live = state.ids.map((id) => state.keys[state.devices[id]?.fingerprint ?? '']?.decision)
-    if (live.includes('held') || live.includes('untrusted')) return 'untrusted'
+    if (live.includes('held') || live.includes('untrusted') || state.ids.some((id) => isHeldByDowngrade(state, id))) return 'untrusted'
     if (live.includes('verified')) return 'verified'
     if (live.includes('tofu') || [...ready].some(([id, fp]) => canSend(state, id, fp))) return 'tofu'
     // History prevents opportunistic downgrade but does not make the current peer verified.
@@ -709,6 +715,7 @@ export class OmemoPlugin implements E2EEPlugin {
   private noRecipients(state: OwnerTrust): E2EEPluginError {
     const active = state.ids.map((id) => state.keys[state.devices[id]?.fingerprint ?? '']?.decision)
     const code = active.length === 0 ? 'omemo-no-active-devices'
+      : state.ids.some((id) => isHeldByDowngrade(state, id)) ? 'omemo-protocol-downgrade'
       : active.every((d) => d === 'held' || d === 'untrusted') ? 'omemo-no-trusted-devices'
       : 'omemo-no-reachable-devices'
     return new E2EEPluginError('transient', code, `OMEMO: no usable OMEMO devices (${code})`)
@@ -978,6 +985,8 @@ export class OmemoPlugin implements E2EEPlugin {
         const preferred = record.devices[sid]?.version
         observeKey(record, sid, fp, previous && preferred && preferred !== version ? 'archive' : source)
         if (!preferred && source === 'live') record.devices[sid].version = version
+        // An authenticated message proves the support that a withheld list would hide.
+        if (version === 'omemo2') record.devices[sid].omemo2 = true
         if (source === 'live' && previous !== record.devices[sid]?.fingerprint) this.invalidateWatchedRoutes(senderJid)
       })
     return { protocolId: this.descriptor.id, trust: toSecurityTrust(surface(state.keys[fp])) }

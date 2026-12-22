@@ -264,10 +264,12 @@
                 "distrusted": "jūs tai neuzticaties",
                 "no-key": "kontaktpersona to vairs nepublicē",
                 "invalid-key": "nederīgs sertifikāts",
+                "protocol-downgrade": "ierīce vairs nepiedāvā OMEMO 2, tikai vecāku un mazāk drošu versiju",
                 "over-limit": "pārāk daudz ierīču, šī tiek izlaista",
                 "trust-pending": "gaida jūsu uzticēšanās lēmumus no iepriekšējās versijas vai no jūsu citām ierīcēm"
             },
             "trustButton": "Uzticēties šai atslēgai",
+            "acceptDowngradeButton": "Atļaut vecāko OMEMO versiju",
             "distrustButton": "Neuzticēties šai atslēgai"
         },
         "actionsMenu": "Vairāk darbību",
@@ -802,6 +804,7 @@
             "omemoDeviceListChanged": "Ziņa nav nosūtīta. OMEMO saraksts vai uzticamība mainījās. Mēģiniet vēlreiz.",
             "omemoNotReady": "Nav nosūtīts. OMEMO aizsardzība nav gatava. Pārbaudiet šifrēšanas iestatījumus un mēģiniet vēlreiz.",
             "omemoLegacyTextOnly": "Ziņojums netika nosūtīts. Vecākā OMEMO versija neatbalsta šo ziņojuma veidu.",
+            "omemoDowngraded": "Ziņojums netika nosūtīts. Šīs kontaktpersonas ierīce vairs nepiedāvā OMEMO 2, tikai vecāku un mazāk drošu versiju. Pirms sūtīšanas pārskatiet atslēgas.",
             "omemoLegacyDeviceIdCollision": "Ziņojums netika nosūtīts. Divām ierīcēm vecākajā OMEMO versijā ir viens un tas pats identifikators, tāpēc piegāde tika bloķēta.",
             "sendBlockedGeneric": "Ziņojums nav nosūtīts. Šifrēšana neizdevās.",
             "sendBlockedKeysDistrusted": "Ziņojums nav nosūtīts. Jūs neuzticaties nevienai šī kontakta atslēgai. Pirms sūtīšanas uzticieties vienai no tām.",
@@ -809,6 +812,7 @@
             "heldKeys": {
                 "partial": "{{name}} pievienoja jaunu atslēgu pēc tam, kad jūs verificējāt šo kontaktu. Tā nesaņem ziņas, līdz jūs tai uzticaties vai to verificējat.",
                 "all": "{{name}} pievienoja jaunu atslēgu pēc tam, kad jūs verificējāt šo kontaktu. Tā nesaņem ziņas, līdz jūs tai uzticaties vai to verificējat. Līdz tam jūs nevarat sūtīt ziņas.",
+                "downgraded": "{{name}}: kāda ierīce vairs nepiedāvā OMEMO 2, tikai vecāku un mazāk drošu versiju. Tā nesaņem ziņas, līdz jūs atļaujat šo versiju.",
                 "distrusted": "Jūs neuzticaties nevienai {{name}} atslēgai. Jūs nevarat sūtīt ziņas, līdz uzticaties vienai no tām.",
                 "pendingPartial": "Dažas {{name}} atslēgas nesaņem ziņas, līdz šī ierīce saņem jūsu uzticēšanās lēmumus no iepriekšējās versijas vai no jūsu citām ierīcēm. Mēģinājums tiek automātiski atkārtots.",
                 "pendingAll": "{{name}} atslēgas nesaņem ziņas, līdz šī ierīce saņem jūsu uzticēšanās lēmumus no iepriekšējās versijas vai no jūsu citām ierīcēm. Līdz tam jūs nevarat sūtīt ziņas. Mēģinājums tiek automātiski atkārtots.",

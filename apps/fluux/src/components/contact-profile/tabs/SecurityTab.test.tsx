@@ -41,6 +41,22 @@ describe('SecurityTab key list', () => {
     expect(rows[1].textContent).toContain('contacts.encryption.receivesNoMessages: contacts.encryption.notUsedReason.awaiting-decision')
   })
 
+  it('says why a device that stopped offering OMEMO 2 receives nothing, and lets the user accept that', () => {
+    const onDecide = vi.fn()
+    const device = identity({ id: '7', trust: 'verified', version: 'legacy', usedForEncryption: false, notUsedReason: 'protocol-downgrade',
+      allowedDecisions: ['accept-downgrade', 'tofu', 'untrusted'] })
+    renderTab({ kind: 'unsupported', needsDecision: true, waiting: 1, groups: [{
+      protocolId: 'omemo:2', displayName: 'OMEMO', inUse: true, identities: [device],
+    }] }, onDecide)
+    const row = within(screen.getByTestId('identity-row'))
+    expect(row.getByText('contacts.encryption.receivesNoMessages: contacts.encryption.notUsedReason.protocol-downgrade')).toBeInTheDocument()
+    expect(row.getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'contacts.encryption.acceptDowngradeButton', 'settings.encryption.omemoDevices.dontTrust',
+    ])
+    fireEvent.click(row.getByRole('button', { name: 'contacts.encryption.acceptDowngradeButton' }))
+    expect(onDecide).toHaveBeenCalledWith('omemo:2', device, 'accept-downgrade')
+  })
+
   // A key waiting for trust data of an earlier version or of the account's other
   // devices is labelled with that wait, not as one waiting for a decision; its
   // decisions stay offered.

@@ -163,7 +163,7 @@ On Linux and Windows the secret key falls back to a file with restricted permiss
 - Message content stored at your contact's server.
 - **Reactions, edits, retractions, link previews, and fun animations** in one-to-one chats. These ride inside the same encrypted envelope as the message body, so the server cannot see which emoji you reacted with, what you edited a message to say, which message you deleted, or which links you shared a preview of.
 - **Edits of decrypted messages** must be encrypted too. An unencrypted edit could have been forged by a server, so it never replaces the decrypted text: one that arrives live appears as a separate, unencrypted message, and one found in the archive is ignored. Fluux likewise refuses to send an unencrypted edit of an encrypted message.
-- **Reactions to and retractions of encrypted messages** must be encrypted too, by a device you have not refused or left untrusted. Fluux ignores the others, because a server could have forged them. If the signature of an encrypted one cannot be checked yet, it waits as a placeholder and is applied once its author is confirmed. Legacy OMEMO is the exception: it can only encrypt text, so apps that use it send reactions and retractions unencrypted. Fluux accepts those from a person who has a legacy OMEMO device you accept, which means that a server can still forge a reaction or retraction in that person's name. A device that Fluux has seen using OMEMO 2 never counts as one, whatever the server lists later.
+- **Reactions to and retractions of encrypted messages** must be encrypted too, by a device you have not refused or left untrusted. Fluux ignores the others, because a server could have forged them. If the signature of an encrypted one cannot be checked yet, it waits as a placeholder and is applied once its author is confirmed. Legacy OMEMO is the exception: it can only encrypt text, so apps that use it send reactions and retractions unencrypted. Fluux accepts those from a person who has a legacy OMEMO device you accept, which means that a server can still forge a reaction or retraction in that person's name. A device that Fluux has seen using OMEMO 2 counts as one only if you allow the older version for it (see [below](#devices-that-stop-offering-omemo-2)).
 - **Which message an edit replaces**, with OpenPGP and OMEMO 2. Legacy OMEMO can only encrypt text: when a device on either side uses it, Fluux also names the edited message outside the encryption so that device can apply the edit. The new text stays encrypted. On an encrypted message Fluux ignores a name found outside the encryption: an edit sent only that way, as Fluux 0.19.2 and earlier do, appears as a separate message. An edit that cannot be decrypted yet, or whose signature cannot be checked yet, also waits as a separate message and is applied once its author is confirmed. An edit from an OMEMO device you have not trusted, or have refused, also appears as a separate message. It stays separate if you trust that device later, because Fluux cannot decrypt the same OMEMO message twice.
 
 **Not protected**
@@ -311,3 +311,20 @@ after a device leaves or you accept and use a replacement key. Erasing all
 local OMEMO data requires choosing **Erase local OMEMO data** for the account
 and confirming the warning in Settings. You may then lose access to unread
 messages. A normal logout does not erase OMEMO keys.
+
+### Devices that stop offering OMEMO 2
+
+A server controls the device lists, so it could hide the OMEMO 2 list to make Fluux use the weaker legacy
+version. Fluux remembers each device and key it has seen with OMEMO 2, from a device list or from a
+message that device encrypted. If the device is later listed for legacy OMEMO only, Fluux sends it
+nothing, even if you verified it. Your other devices and the contact's other devices still receive
+messages. If no device is left, the message is not sent.
+
+This can also happen for an ordinary reason, for example if the contact went back to an older app. Ask
+them through a channel you already trust, then choose **Allow the older OMEMO version** on the device in
+their **Security details**, or in **Settings → Encryption → OMEMO** for one of your own devices. This does
+not change whether you trust the key. It applies to that key only, and ends when the device offers OMEMO 2
+again. Fluux then uses OMEMO 2 without asking.
+
+Fluux still reads legacy messages from such a device. It cannot detect a device whose OMEMO 2 support was
+hidden from the start.

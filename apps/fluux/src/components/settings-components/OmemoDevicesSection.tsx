@@ -20,6 +20,14 @@ import { useToastStore } from '@/stores/toastStore'
 
 const PROTOCOLS: readonly DeviceListProtocol[] = ['omemo2', 'legacy']
 
+/** The decisions offered for an own device, with the label of each button. */
+const DECISION_LABELS = {
+  'accept-downgrade': 'contacts.encryption.acceptDowngradeButton',
+  tofu: 'settings.encryption.omemoDevices.trust',
+  untrusted: 'settings.encryption.omemoDevices.dontTrust',
+} as const
+type OwnDeviceDecision = keyof typeof DECISION_LABELS
+
 type LoadState = { kind: 'loading' } | { kind: 'loaded'; lists: OwnDeviceLists; identities: OmemoPeerIdentity[]; legacyIdentities: OmemoPeerIdentity[]; localId: number | null } | { kind: 'failed' }
 type OwnDeviceRow = OwnDevice & { identity?: OmemoPeerIdentity }
 type Removal = { protocol: DeviceListProtocol; device: OwnDeviceRow; account: string; refuse: boolean }
@@ -125,11 +133,11 @@ export function OmemoDevicesSection({ onTurnOff }: { onTurnOff?: () => void } = 
 
   const deviceName = (d: OwnDevice) => d.label || t('settings.encryption.omemoDevices.unnamed')
 
-  const decide = async (protocol: DeviceListProtocol, identity: OmemoPeerIdentity, decision: 'tofu' | 'untrusted') => {
+  const decide = async (protocol: DeviceListProtocol, identity: OmemoPeerIdentity, decision: OwnDeviceDecision) => {
     if (!plugin || !online || deciding || removing || identity.isThisDevice || !identity.allowedDecisions.includes(decision)) return
     setDeciding(true)
     try {
-      if (protocol === 'legacy' && identity.id === identity.fingerprint) {
+      if (decision !== 'accept-downgrade' && protocol === 'legacy' && identity.id === identity.fingerprint) {
         await plugin.setOwnFingerprintDecision(identity.fingerprint, decision, {
           deviceId: identity.deviceId, label: identity.label, inactiveSince: identity.inactiveSince,
         })
@@ -207,6 +215,11 @@ export function OmemoDevicesSection({ onTurnOff }: { onTurnOff?: () => void } = 
                 {device.identity && !device.identity.isThisDevice && (
                   <p className="mt-1 text-xs text-fluux-muted">{t(`contacts.encryption.keyTrust.${device.identity.trust}`)}</p>
                 )}
+                {device.identity?.notUsedReason === 'protocol-downgrade' && (
+                  <p className="mt-1 text-xs text-fluux-error">
+                    {`${t('contacts.encryption.receivesNoMessages')}: ${t('contacts.encryption.notUsedReason.protocol-downgrade')}`}
+                  </p>
+                )}
               </div>
               <div className="flex flex-wrap justify-end gap-2 text-sm">
                 {device.identity?.isThisDevice ? (
@@ -215,11 +228,11 @@ export function OmemoDevicesSection({ onTurnOff }: { onTurnOff?: () => void } = 
                   </button>
                 ) : (
                   <>
-                    {device.identity && (['tofu', 'untrusted'] as const).filter((decision) =>
+                    {device.identity && (Object.keys(DECISION_LABELS) as OwnDeviceDecision[]).filter((decision) =>
                       device.identity?.allowedDecisions.includes(decision)).map((decision) => (
                       <button key={decision} type="button" className="underline" disabled={deciding || removing}
                         onClick={() => device.identity && void decide(protocol, device.identity, decision)}>
-                        {t(`settings.encryption.omemoDevices.${decision === 'tofu' ? 'trust' : 'dontTrust'}`)}
+                        {t(DECISION_LABELS[decision])}
                       </button>
                     ))}
                     {read.ok && safeToUnlist && device.identity?.inactiveSince === undefined && (

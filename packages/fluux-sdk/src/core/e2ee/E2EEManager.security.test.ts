@@ -111,6 +111,14 @@ describe('E2EEManager.getConversationSecurity', () => {
     expect(await manager.getConversationSecurity(target)).toMatchObject({ trust: 'tofu', used: 1, verified: 0, partlyVerified: true })
   })
 
+  it('counts a key that is only offered a weaker version of the protocol as waiting for the user', async () => {
+    const { manager, plugin } = await setup()
+    plugin.identities = [identity('1', { trust: 'verified', usedForEncryption: false, notUsedReason: 'protocol-downgrade' })]
+    expect(await manager.getConversationSecurity(target)).toMatchObject({ kind: 'needsDecision', waiting: 1, pending: 0 })
+    plugin.identities.push(identity('2'))
+    expect(await manager.getConversationSecurity(target)).toMatchObject({ kind: 'encrypted', used: 1, waiting: 1 })
+  })
+
   it('a recent key replacing a verified one reads partly verified, not new', async () => {
     const { manager, plugin } = await setup()
     plugin.identities = [

@@ -263,10 +263,12 @@
                 "distrusted": "ne vjerujete mu",
                 "no-key": "kontakt ga više ne objavljuje",
                 "invalid-key": "nevažeći certifikat",
+                "protocol-downgrade": "uređaj više ne nudi OMEMO 2, nego samo stariju i manje sigurnu verziju",
                 "over-limit": "previše uređaja, ovaj se preskače",
                 "trust-pending": "čeka vaše odluke o povjerenju iz starije verzije ili s vaših drugih uređaja"
             },
             "trustButton": "Vjeruj ovom ključu",
+            "acceptDowngradeButton": "Dopusti stariju verziju OMEMO-a",
             "distrustButton": "Ne vjeruj ovom ključu"
         },
         "actionsMenu": "Više radnji",
@@ -801,6 +803,7 @@
             "omemoDeviceListChanged": "Poruka nije poslana. Popis ili povjerenje se promijenilo. Pokušajte ponovno.",
             "omemoNotReady": "Nije poslano. Zaštita OMEMO nije spremna. Provjerite postavke šifriranja i pokušajte ponovno.",
             "omemoLegacyTextOnly": "Poruka nije poslana. Starija verzija OMEMO-a ne podržava ovu vrstu poruke.",
+            "omemoDowngraded": "Poruka nije poslana. Uređaj ovog kontakta više ne nudi OMEMO 2, nego samo stariju i manje sigurnu verziju. Pregledajte ključeve prije slanja.",
             "omemoLegacyDeviceIdCollision": "Poruka nije poslana. Dva uređaja imaju isti identifikator u starijoj verziji OMEMO-a, pa je isporuka blokirana.",
             "sendBlockedGeneric": "Poruka nije poslana. Šifriranje nije uspjelo.",
             "sendBlockedKeysDistrusted": "Poruka nije poslana. Ne vjerujete nijednom ključu ovog kontakta. Prije slanja vjerujte jednom od njih.",
@@ -808,6 +811,7 @@
             "heldKeys": {
                 "partial": "Kontakt {{name}} dodao je novi ključ nakon što ste ga provjerili. Ključ ne prima poruke dok mu ne vjerujete ili ga ne provjerite.",
                 "all": "Kontakt {{name}} dodao je novi ključ nakon što ste ga provjerili. Ključ ne prima poruke dok mu ne vjerujete ili ga ne provjerite. Do tada ne možete slati poruke.",
+                "downgraded": "{{name}}: jedan uređaj više ne nudi OMEMO 2, nego samo stariju i manje sigurnu verziju. Ne prima poruke dok ne dopustite tu verziju.",
                 "distrusted": "Ne vjerujete nijednom ključu kontakta {{name}}. Ne možete slati poruke dok ne vjerujete jednom od njih.",
                 "pendingPartial": "Neki ključevi kontakta {{name}} ne primaju poruke dok ovaj uređaj ne dobije vaše odluke o povjerenju iz starije verzije ili s vaših drugih uređaja. Pokušaj se automatski ponavlja.",
                 "pendingAll": "Ključevi kontakta {{name}} ne primaju poruke dok ovaj uređaj ne dobije vaše odluke o povjerenju iz starije verzije ili s vaših drugih uređaja. Do tada ne možete slati poruke. Pokušaj se automatski ponavlja.",

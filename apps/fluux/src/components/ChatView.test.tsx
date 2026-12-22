@@ -18,7 +18,7 @@ import { useToastStore } from '@/stores/toastStore'
 import type { ConversationEncryptionState } from '@/hooks/useConversationEncryptionState'
 import { ChatView } from './ChatView'
 import { messageRowId } from './conversation/messageRowIdentity'
-import { E2EEPluginError, type Message, type Contact, type Conversation, type FileAttachment } from '@fluux/sdk'
+import { E2EEPluginError, type Message, type Contact, type Conversation, type FileAttachment, type PeerIdentityGroup } from '@fluux/sdk'
 import type { MessageListProps } from './conversation/MessageList'
 
 // Observe the real list boundary without replacing its rendering or row identity.
@@ -1232,6 +1232,10 @@ describe('ChatView', () => {
       window.HTMLElement.prototype.scrollTo = vi.fn()
     })
 
+    const downgradedGroup = { protocolId: 'omemo:2', displayName: 'OMEMO', inUse: true, identities: [{
+      id: '1', fingerprint: 'FP', trust: 'verified', usedForEncryption: false, notUsedReason: 'protocol-downgrade', allowedDecisions: ['accept-downgrade', 'untrusted'],
+    }] } satisfies PeerIdentityGroup
+
     // FLM-311: keys that wait for the trust data of an earlier version are
     // refused with their own reason, not as a changed key.
     it.each([
@@ -1240,6 +1244,11 @@ describe('ChatView', () => {
         'every key waits for the trust data of an earlier version',
         { kind: 'unsupported', needsDecision: true, waiting: 1, pending: 1 } as const,
         'chat.encryption.sendBlockedTrustPending',
+      ],
+      [
+        'the only device stopped offering OMEMO 2',
+        { kind: 'unsupported', needsDecision: true, waiting: 1, groups: [downgradedGroup] } as const,
+        'chat.encryption.omemoDowngraded',
       ],
       [
         'every key was refused',
@@ -1277,6 +1286,17 @@ describe('ChatView', () => {
       mockActiveConversation = { id: 'alice@example.com', name: 'Alice Smith', type: 'chat', unreadCount: 0 }
       mockContacts = [createContact()]
       useContactSecurityRequestStore.setState({ jid: null })
+    })
+
+    it.each([
+      { kind: 'encrypted', protocolId: 'omemo:2', displayName: 'OMEMO', trust: 'tofu', waiting: 1 } as const,
+      { kind: 'unsupported', needsDecision: true, waiting: 1 } as const,
+    ])('explains a device that stopped offering OMEMO 2 instead of a new key ($kind)', state => {
+      mockEncryptionState = { ...state, groups: [{ protocolId: 'omemo:2', displayName: 'OMEMO', inUse: true, identities: [
+        { id: '1', fingerprint: 'FP', trust: 'verified', usedForEncryption: false, notUsedReason: 'protocol-downgrade', allowedDecisions: ['accept-downgrade'] },
+      ] }] }
+      render(<ChatView onShowProfile={vi.fn()} />)
+      expect(screen.getByRole('alert')).toHaveTextContent('chat.encryption.heldKeys.downgraded')
     })
 
     it('explains a verified contact\'s new key and opens their Security details to review it', () => {

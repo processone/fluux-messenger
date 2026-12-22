@@ -264,10 +264,12 @@
                 "distrusted": "nedôverujete mu",
                 "no-key": "kontakt ho už nezverejňuje",
                 "invalid-key": "neplatný certifikát",
+                "protocol-downgrade": "zariadenie už neponúka OMEMO 2, iba staršiu a menej bezpečnú verziu",
                 "over-limit": "príliš veľa zariadení, toto sa preskočí",
                 "trust-pending": "čaká na vaše rozhodnutia o dôvere zo staršej verzie alebo z vašich ďalších zariadení"
             },
             "trustButton": "Dôverovať tomuto kľúču",
+            "acceptDowngradeButton": "Povoliť staršiu verziu OMEMO",
             "distrustButton": "Nedôverovať tomuto kľúču"
         },
         "actionsMenu": "Ďalšie akcie",
@@ -804,6 +806,7 @@
             "omemoDeviceListChanged": "Správa nebola odoslaná. Zoznam OMEMO alebo dôvera sa zmenili. Skúste znova.",
             "omemoNotReady": "Neodoslané. Ochrana OMEMO nie je pripravená. Skontrolujte nastavenia šifrovania a skúste to znova.",
             "omemoLegacyTextOnly": "Správa nebola odoslaná. Staršia verzia OMEMO nepodporuje tento typ správy.",
+            "omemoDowngraded": "Správa nebola odoslaná. Zariadenie tohto kontaktu už neponúka OMEMO 2, iba staršiu a menej bezpečnú verziu. Pred odoslaním skontrolujte jeho kľúče.",
             "omemoLegacyDeviceIdCollision": "Správa nebola odoslaná. Dve zariadenia majú v staršej verzii OMEMO rovnaký identifikátor, preto bolo doručenie zablokované.",
             "sendBlockedGeneric": "Správa nebola odoslaná. Šifrovanie zlyhalo.",
             "sendBlockedKeysDistrusted": "Správa nebola odoslaná. Nedôverujete žiadnemu kľúču tohto kontaktu. Pred odoslaním jednému z nich dôverujte.",
@@ -811,6 +814,7 @@
             "heldKeys": {
                 "partial": "Kontakt {{name}} pridal nový kľúč potom, ako ste ho overili. Kľúč nedostáva správy, kým mu nebudete dôverovať alebo ho neoveríte.",
                 "all": "Kontakt {{name}} pridal nový kľúč potom, ako ste ho overili. Kľúč nedostáva správy, kým mu nebudete dôverovať alebo ho neoveríte. Dovtedy nemôžete odosielať správy.",
+                "downgraded": "{{name}}: jedno zariadenie už neponúka OMEMO 2, iba staršiu a menej bezpečnú verziu. Nedostáva správy, kým túto verziu nepovolíte.",
                 "distrusted": "Nedôverujete žiadnemu kľúču kontaktu {{name}}. Nemôžete odosielať správy, kým jednému z nich nebudete dôverovať.",
                 "pendingPartial": "Niektoré kľúče kontaktu {{name}} nedostávajú správy, kým toto zariadenie nezíska vaše rozhodnutia o dôvere zo staršej verzie alebo z vašich ďalších zariadení. Pokus sa automaticky opakuje.",
                 "pendingAll": "Kľúče kontaktu {{name}} nedostávajú správy, kým toto zariadenie nezíska vaše rozhodnutia o dôvere zo staršej verzie alebo z vašich ďalších zariadení. Dovtedy nemôžete odosielať správy. Pokus sa automaticky opakuje.",

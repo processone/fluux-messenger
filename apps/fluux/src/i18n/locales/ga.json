@@ -263,10 +263,12 @@
                 "distrusted": "níl muinín agat as",
                 "no-key": "níl an teagmhálaí á fhoilsiú a thuilleadh",
                 "invalid-key": "teastas neamhbhailí",
+                "protocol-downgrade": "ní thairgeann an gléas OMEMO 2 a thuilleadh, ach an seanleagan atá níos lú slán",
                 "over-limit": "an iomarca feistí, scipeáiltear an ceann seo",
                 "trust-pending": "ag fanacht ar do chinntí muiníne ó leagan níos luaithe nó ó do ghléasanna eile"
             },
             "trustButton": "Iontaoibh a bheith agat as an eochair seo",
+            "acceptDowngradeButton": "Ceadaigh an seanleagan de OMEMO",
             "distrustButton": "Gan iontaoibh a bheith agat as an eochair seo"
         },
         "actionsMenu": "Tuilleadh gníomhartha",
@@ -805,6 +807,7 @@
             "omemoDeviceListChanged": "Níor seoladh an teachtaireacht. D’athraigh liosta OMEMO nó an iontaoibh. Bain triail eile as.",
             "omemoNotReady": "Níor seoladh é. Níl cosaint OMEMO réidh. Seiceáil na socruithe criptithe agus bain triail eile as.",
             "omemoLegacyTextOnly": "Níor seoladh an teachtaireacht. Ní thacaíonn seanleagan OMEMO leis an gcineál seo teachtaireachta.",
+            "omemoDowngraded": "Níor seoladh an teachtaireacht. Ní thairgeann gléas an teagmhálaí seo OMEMO 2 a thuilleadh, ach an seanleagan atá níos lú slán. Seiceáil na heochracha sula seolann tú.",
             "omemoLegacyDeviceIdCollision": "Níor seoladh an teachtaireacht. Tá an t-aitheantas céanna ag dhá ghléas sa seanleagan de OMEMO, mar sin cuireadh bac ar an seachadadh.",
             "sendBlockedGeneric": "Níor seoladh an teachtaireacht. Theip ar an gcriptiú.",
             "sendBlockedKeysDistrusted": "Níor seoladh an teachtaireacht. Níl iontaoibh agat as aon cheann d'eochracha an teagmhálaí seo. Bíodh iontaoibh agat as ceann acu sula seolann tú.",
@@ -812,6 +815,7 @@
             "heldKeys": {
                 "partial": "Chuir {{name}} eochair nua leis tar éis duit an teagmhálaí a fhíorú. Ní fhaigheann sí aon teachtaireacht go dtí go mbíonn iontaoibh agat aisti nó go bhfíoraíonn tú í.",
                 "all": "Chuir {{name}} eochair nua leis tar éis duit an teagmhálaí a fhíorú. Ní fhaigheann sí aon teachtaireacht go dtí go mbíonn iontaoibh agat aisti nó go bhfíoraíonn tú í. Ní féidir leat teachtaireachtaí a sheoladh go dtí sin.",
+                "downgraded": "{{name}}: ní thairgeann gléas amháin OMEMO 2 a thuilleadh, ach an seanleagan atá níos lú slán. Ní fhaigheann sé aon teachtaireacht go dtí go gceadaíonn tú an leagan sin.",
                 "distrusted": "Níl iontaoibh agat as aon cheann d'eochracha {{name}}. Ní féidir leat teachtaireachtaí a sheoladh go dtí go mbíonn iontaoibh agat as ceann acu.",
                 "pendingPartial": "Ní fhaigheann cuid d'eochracha {{name}} aon teachtaireacht go dtí go mbíonn do chinntí muiníne ó leagan níos luaithe nó ó do ghléasanna eile ag an ngléas seo. Déantar iarracht arís go huathoibríoch.",
                 "pendingAll": "Ní fhaigheann eochracha {{name}} aon teachtaireacht go dtí go mbíonn do chinntí muiníne ó leagan níos luaithe nó ó do ghléasanna eile ag an ngléas seo. Ní féidir leat teachtaireachtaí a sheoladh go dtí sin. Déantar iarracht arís go huathoibríoch.",

@@ -178,7 +178,7 @@ export class DemoOpenPGPPlugin implements E2EEPlugin {
   }
 
   async setIdentityTrust(peer: string, _id: string, decision: IdentityTrustDecision) {
-    if (peer !== 'ava@fluux.chat') return
+    if (peer !== 'ava@fluux.chat' || decision === 'accept-downgrade') return
     this.avaDecisions = Object.freeze({ [DEMO_AVA_FINGERPRINT]: decision })
     for (const listener of [...this.trustListeners]) listener([peer])
     this.ctx?.reportPeerIdentitiesChanged?.(peer)

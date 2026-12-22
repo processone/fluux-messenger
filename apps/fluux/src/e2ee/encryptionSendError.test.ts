@@ -48,6 +48,7 @@ describe('encryptionSendErrorKey', () => {
 
   it.each([
     ['permanent', 'omemo-legacy-text-only', 'chat.encryption.omemoLegacyTextOnly'],
+    ['transient', 'omemo-protocol-downgrade', 'chat.encryption.omemoDowngraded'],
     ['transient', 'omemo-legacy-device-id-collision', 'chat.encryption.omemoLegacyDeviceIdCollision'],
   ] as const)('maps a %s %s error to its dedicated translation', (kind, code, key) => {
     expect(encryptionSendErrorKey(new E2EEPluginError(kind, code, 'Send blocked'))).toBe(key)

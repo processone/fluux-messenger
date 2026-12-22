@@ -349,7 +349,9 @@ function DecisionButton({
   const neutral = 'bg-fluux-bg hover:bg-fluux-hover text-fluux-text border border-fluux-border'
   const danger = 'bg-fluux-red/10 hover:bg-fluux-red/20 text-fluux-error border border-fluux-red'
   const config =
-    decision === 'verified'
+    decision === 'accept-downgrade'
+      ? { icon: <ShieldAlert className="size-4" />, label: t('contacts.encryption.acceptDowngradeButton'), style: danger }
+      : decision === 'verified'
       ? { icon: <ShieldCheck className="size-4" />, label: t(omemo ? 'settings.encryption.omemoDevices.trust' : 'contacts.encryption.verifyButton'), style: neutral }
       : decision === 'untrusted'
         ? { icon: <ShieldX className="size-4" />, label: t(omemo ? 'settings.encryption.omemoDevices.dontTrust' : 'contacts.encryption.distrustButton'), style: danger }

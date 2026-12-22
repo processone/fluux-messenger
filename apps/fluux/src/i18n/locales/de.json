@@ -266,10 +266,12 @@
                 "distrusted": "Sie vertrauen ihm nicht",
                 "no-key": "der Kontakt veröffentlicht ihn nicht mehr",
                 "invalid-key": "ungültiges Zertifikat",
+                "protocol-downgrade": "das Gerät bietet OMEMO 2 nicht mehr an, nur noch die ältere, weniger sichere Version",
                 "over-limit": "zu viele Geräte, dieses wird übersprungen",
                 "trust-pending": "wartet auf deine Vertrauensentscheidungen aus einer früheren Version oder von deinen anderen Geräten"
             },
             "trustButton": "Diesem Schlüssel vertrauen",
+            "acceptDowngradeButton": "Ältere OMEMO-Version zulassen",
             "distrustButton": "Diesem Schlüssel nicht vertrauen"
         },
         "actionsMenu": "Weitere Aktionen",
@@ -802,6 +804,7 @@
             "omemoDeviceListChanged": "Nicht gesendet. Die OMEMO-Liste oder das Vertrauen hat sich geändert. Erneut versuchen.",
             "omemoNotReady": "Nicht gesendet. Der OMEMO-Schutz ist noch nicht bereit. Prüfe die Verschlüsselungseinstellungen und versuche es erneut.",
             "omemoLegacyTextOnly": "Nachricht nicht gesendet. Ältere OMEMO-Versionen unterstützen diesen Nachrichtentyp nicht.",
+            "omemoDowngraded": "Nachricht nicht gesendet. Das Gerät dieses Kontakts bietet OMEMO 2 nicht mehr an, nur noch die ältere, weniger sichere Version. Prüfen Sie die Schlüssel vor dem Senden.",
             "omemoLegacyDeviceIdCollision": "Nachricht nicht gesendet. Zwei Geräte haben in der älteren OMEMO-Version dieselbe ID. Deshalb wurde die Zustellung blockiert.",
             "sendBlockedGeneric": "Nachricht nicht gesendet. Verschlüsselung fehlgeschlagen.",
             "sendBlockedKeysDistrusted": "Nachricht nicht gesendet. Du vertraust keinem Schlüssel dieses Kontakts. Vertraue einem davon vor dem Senden.",
@@ -809,6 +812,7 @@
             "heldKeys": {
                 "partial": "{{name}} hat einen neuen Schlüssel hinzugefügt, nachdem du den Kontakt verifiziert hast. Er erhält keine Nachrichten, bis du ihm vertraust oder ihn verifizierst.",
                 "all": "{{name}} hat einen neuen Schlüssel hinzugefügt, nachdem du den Kontakt verifiziert hast. Er erhält keine Nachrichten, bis du ihm vertraust oder ihn verifizierst. Bis dahin kannst du keine Nachrichten senden.",
+                "downgraded": "{{name}}: Ein Gerät bietet OMEMO 2 nicht mehr an, nur noch die ältere, weniger sichere Version. Es erhält keine Nachrichten, bis du diese Version zulässt.",
                 "distrusted": "Du vertraust keinem Schlüssel von {{name}}. Du kannst keine Nachrichten senden, bis du einem davon vertraust.",
                 "pendingPartial": "Einige Schlüssel von {{name}} erhalten keine Nachrichten, bis dieses Gerät deine Vertrauensentscheidungen aus einer früheren Version oder von deinen anderen Geräten hat. Das wird automatisch erneut versucht.",
                 "pendingAll": "Die Schlüssel von {{name}} erhalten keine Nachrichten, bis dieses Gerät deine Vertrauensentscheidungen aus einer früheren Version oder von deinen anderen Geräten hat. Bis dahin kannst du keine Nachrichten senden. Das wird automatisch erneut versucht.",

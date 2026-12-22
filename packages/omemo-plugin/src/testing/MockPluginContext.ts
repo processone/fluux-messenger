@@ -12,6 +12,7 @@ import type {
   SecurityContextUpdate,
   XMLElementData,
 } from '@fluux/sdk'
+import { bundlesNode, devicesNode } from '../namespaces'
 
 /** The `PEPPublishOptions` shape, derived from the host primitive (not re-exported by the SDK). */
 type PublishOptions = Parameters<PluginContext['xmpp']['publishPEP']>[2]
@@ -135,6 +136,15 @@ export function createMockPluginContext(
   }
 
   return { ctx, net, updates, publishes }
+}
+
+/** Make this device behave like an app without OMEMO 2: it neither publishes nor reads that version's nodes. */
+export function withoutOmemo2(ctx: PluginContext): PluginContext {
+  const { publishPEP, queryPEP } = ctx.xmpp
+  const unsupported = (node: string) => node === devicesNode() || node === bundlesNode()
+  ctx.xmpp.publishPEP = async (node, ...rest) => { if (!unsupported(node)) await publishPEP(node, ...rest) }
+  ctx.xmpp.queryPEP = async (peer, node, ...rest) => unsupported(node) ? [] : queryPEP(peer, node, ...rest)
+  return ctx
 }
 
 /**
