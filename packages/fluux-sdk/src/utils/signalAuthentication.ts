@@ -46,7 +46,7 @@ function holdsOnlyLegacyEnvelopes(payload: string): boolean {
 
 /** What shows whether a copy of a message accepts signals that nothing authenticates. */
 export type RetractedRow = Pick<Message, 'securityContext' | 'encryptedPayload' | 'unsupportedEncryption'>
-  & Partial<Content> & Pick<MessageImplState, 'retractionUnproven'>
+  & Partial<Content & Pick<Message, 'from'>> & Pick<MessageImplState, 'retractionUnproven'>
 
 /**
  * The mark for a retraction that was accepted on this copy of a message. Ids do not tie an encrypted
@@ -55,7 +55,10 @@ export type RetractedRow = Pick<Message, 'securityContext' | 'encryptedPayload' 
  * content are no proof: a server can add them. An erased row that does not say gets no mark.
  */
 export function retractedRowAuthentication(row: RetractedRow): Pick<SignalActor, 'unauthenticated'> {
-  if (row.securityContext) return {}
+  if (row.securityContext) {
+    const acceptsCleartext = row.from && row.securityContext.cleartextSignalsFrom?.includes(row.from.toLowerCase())
+    return acceptsCleartext ? { unauthenticated: true } : {}
+  }
   if (row.encryptedPayload && !holdsOnlyLegacyEnvelopes(row.encryptedPayload)) return {}
   const readable = row.body || row.attachment || row.forwarded || row.linkPreview || row.poll || row.pollClosed
   return readable || row.encryptedPayload || row.unsupportedEncryption || row.retractionUnproven ? { unauthenticated: true } : {}

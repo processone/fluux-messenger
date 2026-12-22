@@ -296,6 +296,25 @@ describe('a forged cleartext message that shares the id of an encrypted one', ()
     expectIntact((await genuine())!)
   })
 
+  it.each([true, false])('is not taken for an encrypted one that refuses cleartext signals when it accepts them itself (loaded: %s)', async loaded => {
+    await hold({ securityContext: verified('omemo:2') }, loaded)
+    chatStore.getState().addMessage(twin({ body: 'relabelled', stanzaId: undefined, securityContext: { ...verified('omemo:2'), cleartextSignalsFrom: [PEER] } }))
+    await settle()
+    await receive(cleartext('retraction'), 'live')
+    expectIntact((await stored()).find(row => row.stanzaId === 'arch-1')!)
+  })
+
+  it.each([
+    ['a contact', PEER, {}],
+    ['us', OWN, { isOutgoing: true, from: OWN }],
+  ])('leaves a deleted message from %s deleted when it is delivered again', async (_who, _jid, sender) => {
+    const row = original({ ...sender, securityContext: { ...verified('omemo:2'), cleartextSignalsFrom: [PEER] } })
+    await cache.saveMessages('chat', [row])
+    await cache.saveMessages('chat', [{ ...row, isRetracted: true, retractedAt: new Date() }])
+    await cache.saveMessages('chat', [row])
+    expect((await stored())[0]).toMatchObject({ isRetracted: true, body: '' })
+  })
+
   it('does not redirect its retraction to the encrypted one whose archive id it took as its own id', async () => {
     await hold({ securityContext: verified('openpgp') })
     chatStore.getState().addMessage(twin({ id: 'arch-1' }))
