@@ -1475,8 +1475,9 @@ function roomMergeRows(a: StoredRoomMessage, b: StoredRoomMessage): StoredRoomMe
  * send a cleartext message that repeats the ids of an encrypted one, and change that copy at will.
  */
 function withAcceptedSignals(copy: StoredMessage, kept: StoredMessage): StoredMessage {
-  // The archive delivers a decrypted message again as ciphertext, which proves nothing against what the message accepted.
-  if (copy.securityContext && !kept.securityContext) return copy
+  // The archive delivers a decrypted message again as ciphertext, which proves nothing against what the message
+  // accepted. Ids do not prove that it is the same message, so this holds only while the merge shows this copy.
+  if (copy.securityContext && !kept.securityContext && contentOwner(copy, kept) === copy) return copy
   const refuses = (actorJid: string) => refusesUnauthenticatedSignal(kept, { actorJid, ...rowSignalAuthentication(copy, actorJid) })
   const refusedReactors = Object.values(copy.reactions ?? {}).flat().concat(Object.keys(copy.reactionTimestamps ?? {})).filter(refuses)
   const retractionRefused = copy.isRetracted && refuses(copy.from)

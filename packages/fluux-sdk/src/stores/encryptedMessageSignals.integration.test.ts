@@ -23,6 +23,7 @@ import {
 
 const DUMMY = 'urn:fluux:e2ee-dummy:0'
 const LEGACY = 'eu.siacs.conversations.axolotl'
+const locked = '<message><encrypted xmlns="urn:xmpp:omemo:2"/></message>'
 const signals = {
   reaction: () => xml('reactions', { xmlns: 'urn:xmpp:reactions:0', id: 'enc-1' }, xml('reaction', {}, '👍')),
   retraction: () => xml('retract', { xmlns: 'urn:xmpp:message-retract:1', id: 'enc-1' }),
@@ -410,10 +411,41 @@ describe('a forged cleartext message that shares the id of an encrypted one', ()
   it.each(['cache', 'archive page'])('keeps a cleartext reaction when the same message is delivered again unread (%s)', async route => {
     const context = { ...verified('omemo:2'), cleartextSignalsFrom: [PEER] }
     await cache.saveMessages('chat', [original({ securityContext: context, reactions: { '👍': [PEER] } })])
-    const again = original({ body: '', encryptedPayload: '<message><encrypted xmlns="urn:xmpp:omemo:2"/></message>', contentAvailability: { state: 'waiting' } })
+    const again = original({ body: '', encryptedPayload: locked, contentAvailability: { state: 'waiting' } })
     if (route === 'cache') await cache.saveMessages('chat', [again])
     else expect((await cache.reconcileHistoryMessages('chat', [again], () => []))[0]).toMatchObject({ reactions: { '👍': [PEER] } })
     expect((await stored())[0]).toMatchObject({ body: 'genuine', reactions: { '👍': [PEER] } })
+  })
+
+  it('keeps a cleartext retraction when the same message is delivered again unread', async () => {
+    const context = { ...verified('omemo:2'), cleartextSignalsFrom: [PEER] }
+    await cache.saveMessages('chat', [original({ securityContext: context, isRetracted: true, retractedAt: new Date() })])
+    _clearRetractedIdentitiesForTesting()
+    await cache.saveMessages('chat', [original({ body: '', encryptedPayload: locked, contentAvailability: { state: 'waiting' } })])
+    expect((await stored())[0].isRetracted).toBe(true)
+  })
+
+  describe.each(Object.keys(signals) as Signal[])('from a relabelled copy whose author may send it in cleartext (%s)', signal => {
+    const accepted = signal === 'reaction' ? { reactions: { '👍': [PEER] } } : { isRetracted: true, retractedAt: new Date() }
+    const copy = (extra: Partial<Message>) =>
+      original({ body: 'relabelled', securityContext: { ...verified('omemo:2'), cleartextSignalsFrom: [PEER] }, ...accepted, ...extra })
+
+    it.each([false, true].flatMap(edited => ['arch-1', undefined].flatMap(stanzaId => (['locked first', 'copy first', 'archive page'] as const)
+      .map(route => ({ edited, stanzaId, route })))))('does not reach a message that was still unread ($route, edited $edited, archive id $stanzaId)', async ({ edited, stanzaId, route }) => {
+      const edit = edited ? { isEdited: true, originalBody: 'before' } : {}
+      const unread = original({ body: '', encryptedPayload: locked, contentAvailability: { state: 'waiting' }, ...edit })
+      if (route === 'archive page') {
+        await cache.saveMessages('chat', [copy({ stanzaId })])
+        const [row] = await cache.reconcileHistoryMessages('chat', [unread], () => [])
+        // The signal may stay with the readable copy, never with the ciphertext.
+        if (row.encryptedPayload || edited) expectIntact(row, '')
+      } else {
+        for (const row of route === 'locked first' ? [unread, copy({ stanzaId })] : [copy({ stanzaId }), unread]) await cache.saveMessages('chat', [row])
+      }
+      _clearRetractedIdentitiesForTesting()
+      await cache.saveMessages('chat', [original({ securityContext: verified('omemo:2'), ...edit })])
+      expectIntact((await stored())[0])
+    })
   })
 
   it('does not pass on a reaction it already carries', async () => {
