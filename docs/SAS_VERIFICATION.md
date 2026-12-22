@@ -182,10 +182,13 @@ it checks: it is sealed once the check passes.
 
 ## Cross-device sync (optional)
 
-`packages/openpgp-plugin/src/verificationSync.ts` publishes every contact's
-verified keys to a private PEP node `urn:xmpp:fluux:verifications:1`
-(whitelist), signed and encrypted to the account's own key. The decrypted payload
-is a set per contact:
+[Verification sync](../packages/openpgp-plugin/src/verificationSync.ts) publishes
+verified and held keys to the account's private PEP node
+`urn:xmpp:fluux:verifications:1` (whitelist). The item ID is `current`; its
+`<verifications-data>` element uses the node name as its namespace and contains
+one `<data>` child with the base64-encoded armored OpenPGP message. The message
+is signed and encrypted to the account's own key. The decrypted payload is a
+set per contact:
 
 ```json
 {
@@ -236,13 +239,32 @@ A key you trusted or refused without verifying keeps that decision on the
 device where you made it, so a held key stays held on each device until you
 decide there.
 
+### Legacy verification payload
+
 Earlier versions published one fingerprint per contact to
-`urn:xmpp:fluux:verifications:0`. A device reads that node only while the `:1`
-node does not exist yet, and never writes it. Once the device has read or
-written the `:1` node, it records that in its sealed trust records and never
-reads `:0` again, even when `:1` later goes missing: it publishes its own
-verified keys to `:1` instead, as an empty list when it has none. A third-party client can verify locally without
-either node.
+`urn:xmpp:fluux:verifications:0`. The XML wrapper is the same, with the legacy
+namespace, but the decrypted JSON looks like this:
+
+```json
+{
+  "v": 2,
+  "version": 7,
+  "verifications": { "bob@example.com": "<fingerprint>" }
+}
+```
+
+Both `v: 1` and `v: 2` carry a `verifications` map from contact JID to a single
+fingerprint string, with no `verified` or `held` maps. The reader treats `v: 1`
+as version zero and uses the finite numeric `version` from `v: 2` when present,
+otherwise zero. It reads a usable fingerprint as a one-entry set and requires
+a signature from the account's own key, as for the current format.
+
+Fluux never writes the legacy node. A device can read it after the current
+`:1` read reports `item-not-found` or no items, but not after a refused or
+unreadable result. Once the device has read or written the `:1` node, it records
+that in its sealed trust records and never reads `:0` again. If `:1` later goes
+missing, it publishes its own verified keys to `:1` instead, as an empty list
+when it has none. A third-party client can verify locally without either node.
 
 ## Implementing in another client
 
