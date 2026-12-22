@@ -264,6 +264,11 @@ export interface InboundDecryptContext {
   /** A delayed live stanza or stream replay is not evidence of the sender's current key. */
   historicalDelivery?: boolean
   /**
+   * The sender is not us and has no permission to see our presence. A plugin must not answer such
+   * a message on its own initiative: the reply would show that we are online.
+   */
+  presenceHidden?: boolean
+  /**
    * `true` when this stanza was replayed from the XEP-0313 MAM archive.
    * Plugins should relax time-based anti-replay checks (e.g. signcrypt
    * timestamp skew) for archived messages — they are authentically old.

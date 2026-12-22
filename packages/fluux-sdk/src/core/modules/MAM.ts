@@ -113,6 +113,7 @@ import {
   decryptStanzaInPlace,
   dropUnauthenticatedLegacyExtensions,
   deriveConversationContext,
+  isPresenceHiddenFrom,
   readStashedAuthoredAt,
   readStashedEncryptedPayload,
   readStashedContentAvailability,
@@ -3480,6 +3481,7 @@ export class MAM extends BaseModule {
       await decryptStanzaInPlace(messageEl, manager, peer, 'archive', {
         entityKind,
         isSelfOutgoing,
+        presenceHidden: isPresenceHiddenFrom({ peer, isSelfOutgoing }, ownBareJid, this.deps.stores?.roster),
         archiveTimestamp,
       })
       session.assertCurrent()

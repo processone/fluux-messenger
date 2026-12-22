@@ -30,6 +30,7 @@ import { parse as parsePayloadEnvelope } from './payloadEnvelope'
 import type { E2EEManager, SecurityContext } from './index'
 import { isE2EEPluginError } from './errors'
 import type { DecryptFailureReason, InboundDecryptContext, InboundSource, XMLElementData } from './types'
+import type { StoreBindings } from '../types'
 import { getBareJid, getDomain } from '../jid'
 import { logInfo } from '../logger'
 import {
@@ -282,7 +283,7 @@ export async function decryptStanzaInPlace(
   manager: E2EEManager,
   senderPeer: string,
   source: InboundSource = 'live',
-  options?: { isSelfOutgoing?: boolean; historicalDelivery?: boolean; archiveTimestamp?: Date; entityKind?: 'chat' | 'room'; onDecryptStart?: () => void },
+  options?: { isSelfOutgoing?: boolean; historicalDelivery?: boolean; presenceHidden?: boolean; archiveTimestamp?: Date; entityKind?: 'chat' | 'room'; onDecryptStart?: () => void },
 ): Promise<DecryptInPlaceResult> {
   // Observe the existing claim/decrypt path without calling plugins again or
   // adding another asynchronous layer around their result.
@@ -378,14 +379,16 @@ export async function decryptStanzaInPlace(
     const messageId = stanza.attrs.id
     const isSelfOutgoing = options?.isSelfOutgoing === true
     const historicalDelivery = options?.historicalDelivery === true
+    const presenceHidden = options?.presenceHidden === true
     const fromArchive = source === 'archive' && options?.archiveTimestamp != null
     const fromRetry = source === 'archive' && options?.archiveTimestamp == null
     const context: InboundDecryptContext | undefined =
-      messageId || isSelfOutgoing || historicalDelivery || fromArchive || fromRetry
+      messageId || isSelfOutgoing || historicalDelivery || presenceHidden || fromArchive || fromRetry
         ? {
             ...(messageId && { messageId }),
             ...(isSelfOutgoing && { isSelfOutgoing: true as const }),
             ...(historicalDelivery && { historicalDelivery: true as const }),
+            ...(presenceHidden && { presenceHidden: true as const }),
             ...(fromArchive && {
               fromArchive: true as const,
               archiveTimestamp: options!.archiveTimestamp!,
@@ -427,7 +430,11 @@ export async function decryptStanzaInPlace(
         // placeholder + untrusted security context. Not stashed for retry.
         sessionNeedsRepair = true
         failureReason = result.securityContext?.notes?.[0] ?? 'broken session'
-        void manager.repairSession(target, result.senderDevice, claim.plugin.descriptor.id).catch(() => {})
+        // The repair is a message to the sender, so it must not reveal our presence. Our next
+        // message to them starts a new session instead.
+        if (!options?.presenceHidden) {
+          void manager.repairSession(target, result.senderDevice, claim.plugin.descriptor.id).catch(() => {})
+        }
       } else {
         // `ok` and `unverifiable` carry plaintext; `control-message` carries
         // none (a key-transport / ratchet-advance message). When plaintext is
@@ -493,7 +500,7 @@ export async function decryptStanzaInPlace(
               : terminalFailure
                 ? `permanent: ${terminalFailure} — not retried`
                 : sessionNeedsRepair
-                  ? 'broken session — repair triggered, not retried'
+                  ? `broken session — ${options?.presenceHidden ? 'not repaired, sender may not see our presence' : 'repair triggered'}, not retried`
                   : 'retryable'
         }): [${failureCode ?? 'no-code'}] ${failureReason}`,
       )
@@ -675,6 +682,21 @@ export function deriveConversationContext(
     peer: isSelfOutgoing ? bareTo : bareFrom,
     isSelfOutgoing,
   }
+}
+
+/**
+ * Whether an automatic answer to this message would show our presence to someone who may not see
+ * it. Every inbound path must ask before anything is sent without the user. The sender chooses the
+ * stanza type, so claiming to be a room exempts nobody, and without a roster nobody is allowed.
+ */
+export function isPresenceHiddenFrom(
+  { peer, isSelfOutgoing }: { peer: string; isSelfOutgoing: boolean },
+  ownBareJid: string,
+  roster: Pick<StoreBindings['roster'], 'getContact'> | undefined,
+): boolean {
+  if (isSelfOutgoing || peer === ownBareJid) return false
+  const subscription = roster?.getContact(peer)?.subscription
+  return subscription !== 'from' && subscription !== 'both'
 }
 
 // ---------------------------------------------------------------------------

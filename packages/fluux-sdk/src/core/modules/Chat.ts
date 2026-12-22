@@ -48,6 +48,7 @@ import {
   decryptStanzaInPlace,
   dropUnauthenticatedLegacyExtensions,
   deriveConversationContext,
+  isPresenceHiddenFrom,
   readStashedAuthoredAt,
   readStashedEncryptedPayload,
   readStashedContentAvailability,
@@ -698,11 +699,12 @@ export class Chat extends BaseModule {
     const endUpdate = delayed && peer
       ? this.deps.stores?.connection?.beginUpdate?.(room ? [`room:${peer}`, 'rooms'] : [`chat:${peer}`, 'messages'])
       : undefined
+    const presenceHidden = isPresenceHiddenFrom({ peer, isSelfOutgoing }, ownBareJid, this.deps.stores?.roster)
     const finish = this.correctionReceipts.begin(stanza)
     const recover = holdInboundRecovery(stanza)
     try {
       await decryptStanzaInPlace(stanza, manager, peer, 'live', {
-        isSelfOutgoing, historicalDelivery: !!delayed, entityKind: this.badgeEntityKind(stanza),
+        isSelfOutgoing, historicalDelivery: !!delayed, presenceHidden, entityKind: this.badgeEntityKind(stanza),
       })
       if (!scope.isCurrent() || jid !== this.deps.getCurrentJid() || manager !== this.deps.getE2EEManager?.()) return
       this.handleMessageInternal(stanza, context)

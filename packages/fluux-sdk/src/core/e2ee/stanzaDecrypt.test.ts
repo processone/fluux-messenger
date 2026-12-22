@@ -1256,6 +1256,18 @@ describe('stanzaDecrypt — broken-session status', () => {
     expect(plugin.repairCalls).toEqual([{ peer: 'peer@example.com', device: { jid: 'peer@example.com', deviceId: 'dev' } }])
   })
 
+  it('does not repair the session for a sender who may not see our presence', async () => {
+    const plugin = new BrokenSessionPlugin()
+    const manager = await makeManager(plugin)
+    const stanza = buildStanza()
+    const result = await decryptStanzaInPlace(stanza, manager, 'peer@example.com', 'live', { presenceHidden: true })
+    await new Promise((r) => setTimeout(r, 0))
+
+    expect(plugin.repairCalls).toEqual([])
+    expect(stanza.getChild('body')?.text()).toBe(COULD_NOT_DECRYPT_BODY)
+    expect(result.encryptedPayloadXml).toBeUndefined()
+  })
+
   it('does not stash a broken-session message for deferred retry', async () => {
     const manager = await makeManager(new BrokenSessionPlugin())
     const stanza = buildStanza()
