@@ -18,8 +18,8 @@ export interface MessageImplState {
   reactionTimestamps?: Record<string, number>
   /** Compatibility masking can hide replayed text but cannot authorize Saved redaction. */
   retractionMaskOnly?: true
-  /** The erased content of this chat row had arrived unencrypted: its retraction does not cover an encrypted message. */
-  erasedCleartext?: true
+  /** Nothing proved who retracted this chat row: its retraction does not cover an encrypted message. */
+  retractionUnproven?: true
   /**
    * Local persistence opt-out. When true, the message is kept in the in-memory
    * store only — not written to the local IndexedDB cache or the search index.

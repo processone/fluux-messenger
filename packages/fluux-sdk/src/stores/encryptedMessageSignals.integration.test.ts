@@ -282,6 +282,35 @@ describe('a forged cleartext message that shares the id of an encrypted one', ()
     expectIntact((await genuine())!)
   })
 
+  const legacyEnvelope = '<message xmlns="jabber:client"><encrypted xmlns="eu.siacs.conversations.axolotl"><header sid="1"/></encrypted></message>'
+  it.each([
+    ['a legacy OMEMO envelope', { body: '', encryptedPayload: legacyEnvelope, contentAvailability: { state: 'waiting' } }],
+    ['an unsupported encryption marker', { body: '', unsupportedEncryption: { namespace: 'urn:example:unknown', name: 'Unknown' } }],
+    ['a content state alone', { contentAvailability: { state: 'waiting' } }],
+  ] as [string, Partial<Message>][])('is not taken for an encrypted one because it carries %s', async (_marker, marker) => {
+    await hold({ securityContext: verified('openpgp') }, false)
+    chatStore.getState().addMessage(twin({ stanzaId: undefined, ...marker }))
+    await receive(cleartext('retraction'), 'live')
+    expectIntact((await genuine())!)
+    await cache.saveMessages('chat', [original({ securityContext: verified('openpgp') })])
+    expectIntact((await genuine())!)
+  })
+
+  it('does not redirect its retraction to the encrypted one whose archive id it took as its own id', async () => {
+    await hold({ securityContext: verified('openpgp') })
+    chatStore.getState().addMessage(twin({ id: 'arch-1' }))
+    await settle()
+    expect(resident()).toHaveLength(2)
+    const update = vi.spyOn(chatStore.getState(), 'updateMessage')
+    await receive(message(PEER, xml('retract', { xmlns: 'urn:xmpp:message-retract:1', id: 'arch-1' })), 'live')
+    // The binding may apply this later, against other rows: it carries who was checked and how.
+    expect(update).toHaveBeenCalledWith(PEER, expect.objectContaining({ id: 'arch-1', from: PEER, unauthenticated: true }),
+      expect.objectContaining({ isRetracted: true }))
+    update.mockRestore()
+    expectIntact(resident().find(row => row.securityContext)!)
+    expectIntact((await genuine())!)
+  })
+
   it('does not take the encrypted one with it when both are held', async () => {
     await hold({ securityContext: verified('openpgp') })
     chatStore.getState().addMessage(twin())

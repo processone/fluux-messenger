@@ -93,7 +93,7 @@ import { archiveReference, chatMessageAuthor, senderReference } from '../../util
 import { signalAuthentication } from '../../utils/signalAuthentication'
 import type { MAM } from './MAM'
 import type { CorrectionReceipts } from './CorrectionReceipts'
-import { hasInboundRecovery, holdInboundRecovery, shareInboundRecovery } from './inboundRecovery'
+import { holdInboundRecovery, shareInboundRecovery } from './inboundRecovery'
 import type { StanzaClaim } from '../stanzaRouting'
 
 /**
@@ -2528,11 +2528,11 @@ export class Chat extends BaseModule {
       const retractionData = applyRetraction(!!original && chatMessageAuthor(original, actor))
       if (retractionData && original) {
         shareInboundRecovery(stanza, retractionData)
-        // The row may leave memory while the binding waits behind earlier arrivals.
-        const target = hasInboundRecovery(stanza)
-          ? { id: original.id, stanzaId: original.stanzaId, originId: original.originId, ...actor, from: original.from }
-          : undefined
-        this.deps.emitSDK('chat:message-updated', { conversationId, messageId: originalId, updates: retractionData, ...(target && { target }) })
+        // Several rows can carry `originalId`: name the one checked above. It may also
+        // leave memory while the binding waits behind earlier arrivals.
+        const { id, stanzaId, originId, ownArchiveId, ownArchiveBy } = original
+        const target = { id, stanzaId, originId, ownArchiveId, ownArchiveBy, from: original.from, ...(actor.unauthenticated && { unauthenticated: true }) }
+        this.deps.emitSDK('chat:message-updated', { conversationId, messageId: originalId, updates: retractionData, target })
       } else if (!original) {
         const pending = { conversationId, targetId: originalId, ...actor }
         shareInboundRecovery(stanza, pending)

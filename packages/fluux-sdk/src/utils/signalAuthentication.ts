@@ -28,21 +28,6 @@ export function signalAuthentication(
 
 type Content = Pick<Message, 'body' | 'attachment' | 'forwarded' | 'linkPreview' | 'poll' | 'pollClosed'>
 
-/** What shows whether a copy of a message arrived encrypted. */
-export type RetractedRow = Pick<Message, 'securityContext' | 'encryptedPayload' | 'contentAvailability' | 'unsupportedEncryption'>
-  & Partial<Content> & Pick<MessageImplState, 'erasedCleartext'>
-
-/**
- * The mark for a retraction that was accepted on this copy of a message. Ids do not tie an encrypted
- * message to a cleartext one that repeats them, so a retraction accepted on a cleartext copy proves
- * nothing about the encrypted one. An erased row that does not say which it was gets no mark.
- */
-export function retractedRowAuthentication(row: RetractedRow): Pick<SignalActor, 'unauthenticated'> {
-  if (row.securityContext || row.encryptedPayload || row.contentAvailability || row.unsupportedEncryption) return {}
-  const readable = row.body || row.attachment || row.forwarded || row.linkPreview || row.poll || row.pollClosed
-  return readable || row.erasedCleartext ? { unauthenticated: true } : {}
-}
-
 /** ltx resolves namespace prefixes through these; the published types omit them. */
 type ResolvedElement = Element & { getName(): string; getNS(): string | undefined }
 
@@ -57,6 +42,23 @@ function holdsOnlyLegacyEnvelopes(payload: string): boolean {
   } catch {
     return false
   }
+}
+
+/** What shows whether a copy of a message accepts signals that nothing authenticates. */
+export type RetractedRow = Pick<Message, 'securityContext' | 'encryptedPayload' | 'unsupportedEncryption'>
+  & Partial<Content> & Pick<MessageImplState, 'retractionUnproven'>
+
+/**
+ * The mark for a retraction that was accepted on this copy of a message. Ids do not tie an encrypted
+ * message to another copy that repeats them, so a retraction proves nothing about the encrypted one
+ * when this copy would have taken it from anyone. Encryption markers that hold no authenticated
+ * content are no proof: a server can add them. An erased row that does not say gets no mark.
+ */
+export function retractedRowAuthentication(row: RetractedRow): Pick<SignalActor, 'unauthenticated'> {
+  if (row.securityContext) return {}
+  if (row.encryptedPayload && !holdsOnlyLegacyEnvelopes(row.encryptedPayload)) return {}
+  const readable = row.body || row.attachment || row.forwarded || row.linkPreview || row.poll || row.pollClosed
+  return readable || row.encryptedPayload || row.unsupportedEncryption || row.retractionUnproven ? { unauthenticated: true } : {}
 }
 
 /**

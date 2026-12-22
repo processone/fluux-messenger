@@ -2549,7 +2549,7 @@ describe('the v7 upgrade scrubs bodies left on earlier tombstones', () => {
         const expected = store === ROOM_STORE && (row.isRetracted || row.isEdited) ? { ...row, correctionArchiveId: row.stanzaId } : row
         if (name === 'tombstone' || name === 'moderated') {
           // The scrub clears content fields by assigning undefined, which equals absent.
-          expect(stored, `${store} ${name}`).toEqual({ ...expected, body: '', ...(store === CHAT_STORE && { erasedCleartext: true }) })
+          expect(stored, `${store} ${name}`).toEqual({ ...expected, body: '', ...(store === CHAT_STORE && { retractionUnproven: true }) })
         } else {
           expect(stored, `${store} ${name}`).toStrictEqual(expected)
         }

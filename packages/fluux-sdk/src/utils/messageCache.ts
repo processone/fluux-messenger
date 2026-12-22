@@ -604,7 +604,7 @@ function scrubRetractedContent<T extends Message | StoredMessage | StoredRoomMes
     pollClosed: undefined,
     encryptedPayload: undefined,
     unsupportedEncryption: undefined,
-    ...(row.type === 'chat' && retractedRowAuthentication(row).unauthenticated && { erasedCleartext: true as const }),
+    ...(row.type === 'chat' && retractedRowAuthentication(row).unauthenticated && { retractionUnproven: true as const }),
   }
 }
 
