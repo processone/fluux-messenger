@@ -596,9 +596,11 @@ export async function decryptStanzaInPlace(
     securityContext?.trust === 'untrusted' && !securityContext.authenticatedDevice
   if (needsDeferredVerification) {
     stashPayload(stanza, originalStanzaXml)
-    // Anyone can encrypt to our key, so until the signature is checked the payload does not say who
-    // wrote it. An edit names no target meanwhile: it is a separate message, and the retry that
-    // follows the check applies it.
+  }
+  // An edit replaces text the user may have trusted, so it needs an author the user trusts. Without
+  // one it names no target and is a separate message. An unchecked signature is retried, and the
+  // retry applies the edit; an untrusted device has nothing to retry, so its edit stays separate.
+  if (failureReason === null && !consumedControl && (securityContext?.trust === 'untrusted' || securityContext?.trust === 'rejected')) {
     stanza.children = stanza.children.filter(child => typeof child === 'string' || !isCorrectionMarker(child as Element))
   }
 

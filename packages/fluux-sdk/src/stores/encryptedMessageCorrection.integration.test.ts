@@ -33,6 +33,7 @@ import { _clearAllTransientForTesting } from './shared/transientUnread'
 
 const OWN = 'alice@example.org'
 const PEER = 'bob@example.org'
+const authenticatedDevice = { jid: PEER, deviceId: '7', fingerprint: 'ab'.repeat(32) }
 const verified = (protocolId: string): MessageSecurityContext => ({ protocolId, trust: 'verified' })
 
 const original = (extra: Partial<Message> = {}): Message => ({
@@ -88,7 +89,7 @@ function harness(manager: E2EEManager | null = null) {
   return { chat: new Chat(deps, mam), mam, sent, serve: (entries: typeof archive) => { archive = entries } }
 }
 
-async function managerWithPlugin(trust: MessageSecurityContext['trust'] = 'verified') {
+async function managerWithPlugin(trust: MessageSecurityContext['trust'] = 'verified', extra: Partial<MessageSecurityContext> = {}) {
   const manager = new E2EEManager({
     storage: new InMemoryStorageBackend(),
     account: { jid: OWN },
@@ -101,7 +102,7 @@ async function managerWithPlugin(trust: MessageSecurityContext['trust'] = 'verif
   const decrypt = plugin.decrypt.bind(plugin)
   vi.spyOn(plugin, 'decrypt').mockImplementation(async (...args) => {
     const result = await decrypt(...args)
-    return { ...result, securityContext: { ...result.securityContext, trust } }
+    return { ...result, securityContext: { ...result.securityContext, trust, ...extra } }
   })
   await manager.register(plugin)
   return manager
@@ -342,10 +343,10 @@ describe('an encrypted message with a correction marker added outside its payloa
 describe('an encrypted edit received while its key is locked', () => {
   const intact = { body: 'genuine', securityContext: verified('dummy-plaintext') }
 
-  async function receiveLocked(route: string, message: Element, { cachedOnly = false } = {}) {
+  async function receiveLocked(route: string, message: Element, { cachedOnly = false, manager: given }: { cachedOnly?: boolean; manager?: E2EEManager } = {}) {
     await cache.saveMessages('chat', [original(intact)])
     if (!cachedOnly) await chatStore.getState().loadMessagesFromCache(PEER)
-    const manager = await managerWithPlugin()
+    const manager = given ?? await managerWithPlugin()
     const locks = (['decryptInbound', 'decryptArchive'] as const).map(method => vi.spyOn(manager, method).mockRejectedValue(new Error('key locked')))
     const { chat, mam, serve } = harness(manager)
     if (route === 'live') {
@@ -389,6 +390,16 @@ describe('an encrypted edit received while its key is locked', () => {
     const rows = await stored()
     expect(rows.find(row => row.id === 'enc-1')).toMatchObject(intact)
     expect(rows.find(row => row.id === 'edit-1')).toMatchObject({ body: 'orphan text', securityContext: verified('dummy-plaintext') })
+  })
+
+  it('becomes a message of its own when it turns out to come from an untrusted device', async () => {
+    const { unlock } = await receiveLocked('live', encryptedEdit(), { manager: await managerWithPlugin('untrusted', { authenticatedDevice }) })
+    await unlock()
+    const rows = await stored()
+    expect(rows.find(row => row.id === 'enc-1')).toMatchObject(intact)
+    const separate = rows.find(row => row.id === 'edit-1')
+    expect(separate).toMatchObject({ body: 'corrected', securityContext: { trust: 'untrusted' } })
+    expect(separate?.encryptedPayload).toBeUndefined()
   })
 
   it('does not open the message to a cleartext edit meanwhile', async () => {
@@ -439,6 +450,50 @@ describe('an encrypted edit whose signature cannot be checked yet', () => {
     expect(rows.map(row => row.id)).toEqual(['enc-1'])
     expect(rows[0]).toMatchObject({ body: 'corrected', isEdited: true, securityContext: verified('dummy-plaintext') })
   })
+})
+
+// The device proved which key it holds, so nothing is left to check: only the user's decision is missing.
+describe('an encrypted edit from a device the user has not trusted', () => {
+  const intact = { body: 'genuine', securityContext: verified('dummy-plaintext') }
+
+  async function receiveFrom(trust: MessageSecurityContext['trust'], route: string) {
+    await cache.saveMessages('chat', [original(intact)])
+    await chatStore.getState().loadMessagesFromCache(PEER)
+    const { chat, mam, serve } = harness(await managerWithPlugin(trust, { authenticatedDevice }))
+    if (route === 'live') {
+      chat.handle(encryptedEdit())
+      await chat.whenLiveDecryptsSettled()
+    } else {
+      serve([{ id: 'arch-2', message: encryptedEdit() }])
+      await mam.queryArchive({ with: PEER, before: '' })
+    }
+    await settle()
+  }
+
+  it.each(['live', 'archive'])('is readable as a separate message and waits for nothing (%s)', async route => {
+    await receiveFrom('untrusted', route)
+    for (const rows of [resident() as StoredMessage[], await stored()]) {
+      const target = rows.find(row => row.id === 'enc-1')
+      expect(target).toMatchObject(intact)
+      expect(target?.isEdited).toBeFalsy()
+      const separate = rows.find(row => row.id === 'edit-1')
+      expect(separate).toMatchObject({ body: 'corrected', securityContext: { trust: 'untrusted', authenticatedDevice } })
+      expect(separate?.encryptedPayload).toBeUndefined()
+    }
+  })
+
+  it.each(['live', 'archive'])('leaves the message alone when its device is rejected (%s)', async route => {
+    await receiveFrom('rejected', route)
+    expect((await stored()).find(row => row.id === 'enc-1')).toMatchObject(intact)
+  })
+
+  it.each((['tofu', 'verified'] as const).flatMap(trust => ['live', 'archive'].map(route => ({ trust, route }))))(
+    'is applied when the device is trusted ($trust, $route)', async ({ trust, route }) => {
+      await receiveFrom(trust, route)
+      const rows = await stored()
+      expect(rows.map(row => row.id)).toEqual(['enc-1'])
+      expect(rows[0]).toMatchObject({ body: 'corrected', isEdited: true, securityContext: { trust, authenticatedDevice } })
+    })
 })
 
 describe('an edit whose correction marker is encrypted', () => {
