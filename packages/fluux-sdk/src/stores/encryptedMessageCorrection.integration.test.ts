@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { xml, type Element } from '@xmpp/client'
+import { parse as ltxParse } from 'ltx'
 import { chatStore } from './chatStore'
 import { createStoreBindings, type StoreRefs } from '../bindings/storeBindings'
 import type { SDKEventSource } from '../core/types/eventSource'
@@ -473,6 +474,35 @@ describe('an edit whose correction marker is encrypted', () => {
   })
 })
 
+describe('an element added outside the payload under a namespace prefix', () => {
+  // Parsed from text: the prefix is how the element arrives, and `getChild` resolves it.
+  const withOuter = (outer: string, declared = '') => ltxParse(`<message xmlns='jabber:client' ${declared} from='${PEER}/web' to='${OWN}' type='chat' id='other-1'>` +
+    `${outer}<plain xmlns='urn:fluux:e2ee-dummy:0'>${Buffer.from(serializePayloadEnvelope([xml('body', {}, 'another genuine text')])).toString('base64')}</plain></message>`) as unknown as Element
+
+  it.each([
+    ['marker', "<c:replace xmlns:c='urn:xmpp:message-correct:0' id='enc-1'/>", ''],
+    ['marker declared on the message', "<c:replace id='enc-1'/>", "xmlns:c='urn:xmpp:message-correct:0'"],
+    ['body', "<j:body xmlns:j='jabber:client'>forged</j:body>", ''],
+  ].flatMap(([name, outer, declared]) => ['live', 'archive'].map(route => ({ name, outer, declared, route }))))(
+    'changes no decrypted text ($name, $route)', async ({ outer, declared, route }) => {
+      const intact = { body: 'genuine', securityContext: verified('dummy-plaintext') }
+      await cache.saveMessages('chat', [original(intact)])
+      await chatStore.getState().loadMessagesFromCache(PEER)
+      const { chat, mam, serve } = harness(await managerWithPlugin())
+      if (route === 'live') {
+        chat.handle(withOuter(outer, declared))
+        await chat.whenLiveDecryptsSettled()
+      } else {
+        serve([{ id: 'arch-2', message: withOuter(outer, declared) }])
+        await mam.queryArchive({ with: PEER, before: '' })
+      }
+      await settle()
+      const rows = await stored()
+      expect(rows.find(row => row.id === 'enc-1')).toMatchObject(intact)
+      expect(rows.find(row => row.id === 'other-1')).toMatchObject({ body: 'another genuine text', securityContext: verified('dummy-plaintext') })
+    })
+})
+
 describe('sending an edit of an encrypted message', () => {
   const mine = original({ from: OWN, isOutgoing: true, securityContext: verified('openpgp') })
 
@@ -484,5 +514,12 @@ describe('sending an edit of an encrypted message', () => {
     await settle()
     expect(sent).toHaveLength(0)
     expect((await stored())[0]).toMatchObject({ body: 'genuine', securityContext: verified('openpgp') })
+  })
+
+  it('is not misled by a cleartext message from the contact under the same id', async () => {
+    await cache.saveMessages('chat', [original({ body: 'decoy', stanzaId: 'arch-0', timestamp: new Date('2026-12-20T09:00:00Z') }), mine])
+    const { chat, sent } = harness()
+    await expect(chat.sendCorrection(PEER, mine.id, 'now public')).rejects.toBeInstanceOf(E2EEEncryptionRequiredError)
+    expect(sent).toHaveLength(0)
   })
 })

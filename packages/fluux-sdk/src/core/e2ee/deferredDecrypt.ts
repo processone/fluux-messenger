@@ -664,7 +664,7 @@ export class DeferredDecryptEngine {
     const resident = resolveMessageReference(stores.chat.getConversationMessages(conversationId), targetId, 'archive-first')
       ?.candidates.find(({ message }) => chatMessageAuthor(message, actor))?.message
     if (resident) return resident
-    const cached = await stores.chat.resolveReactionTarget?.(conversationId, targetId)
+    const cached = await stores.chat.resolveReactionTarget?.(conversationId, targetId, actor.actorJid)
     return cached && chatMessageAuthor(cached, actor) ? cached : undefined
   }
 

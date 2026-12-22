@@ -120,7 +120,17 @@ const ALLOWED_PAYLOAD_CHILDREN = [
   ...['active', 'composing', 'paused', 'inactive', 'gone'].map((state) => [state, NS_CHATSTATES] as const),
 ] as const
 
-const isCorrectionMarker = (el: Element): boolean => el.name === 'replace' && el.attrs?.xmlns === NS_CORRECTION
+/**
+ * An element's name and namespace as the feature parsers resolve them. `<c:replace xmlns:c="…"/>`
+ * and `<replace xmlns="…"/>` are the same element to `getChild`, so a check on the raw tag name or
+ * `xmlns` attribute would let an intermediary spell its way past it.
+ */
+type ResolvedElement = Element & { getName?(): string; getNS?(): string | undefined }
+const localName = (el: ResolvedElement): string => el.getName?.() ?? el.name.slice(el.name.indexOf(':') + 1)
+const namespaceOf = (el: ResolvedElement): string | undefined => el.getNS?.() ?? el.attrs?.xmlns
+const isElement = (el: Element, name: string, ns: string): boolean => localName(el) === name && namespaceOf(el) === ns
+
+const isCorrectionMarker = (el: Element): boolean => isElement(el, 'replace', NS_CORRECTION)
 
 /**
  * A forwarded copy holds text the forwarder chose, and a correction marker names the message the
@@ -132,9 +142,9 @@ function dropUnauthenticatedOuterChildren(stanza: Element): void {
   stanza.children = stanza.children.filter((child) => {
     if (typeof child === 'string') return true
     const el = child as Element
-    return !((el.name === 'forwarded' && el.attrs?.xmlns === NS_FORWARD)
+    return !(isElement(el, 'forwarded', NS_FORWARD)
       || isCorrectionMarker(el)
-      || (el.name === 'fallback' && el.attrs?.xmlns === NS_FALLBACK && el.attrs?.for === NS_FORWARD))
+      || (isElement(el, 'fallback', NS_FALLBACK) && el.attrs?.for === NS_FORWARD))
   })
 }
 
@@ -142,7 +152,7 @@ const LEGACY_OMEMO_NAMESPACE = 'eu.siacs.conversations.axolotl'
 const OMEMO2_NAMESPACE = 'urn:xmpp:omemo:2'
 
 const isEncryptedEnvelope = (child: Element, ns: string) =>
-  child.is?.('encrypted', ns) ?? (child.name === 'encrypted' && child.attrs.xmlns === ns)
+  isElement(child, 'encrypted', ns)
 
 export function hasStashedLegacyEnvelope(payload: string): boolean {
   try {
@@ -172,9 +182,8 @@ export function dropUnauthenticatedLegacyExtensions(stanza: Element, selectedLeg
 }
 
 function isAllowedPayloadChild(child: Element): boolean {
-  if (child.name === 'body') return true
-  const xmlns = child.attrs?.xmlns as string | undefined
-  return ALLOWED_PAYLOAD_CHILDREN.some(([name, ns]) => child.name === name && xmlns === ns)
+  if (localName(child) === 'body') return true
+  return ALLOWED_PAYLOAD_CHILDREN.some(([name, ns]) => isElement(child, name, ns))
 }
 
 /**
@@ -185,9 +194,10 @@ function isAllowedPayloadChild(child: Element): boolean {
  * feature in place.
  */
 function supersedeKey(child: Element): string {
-  if (child.name === 'body') return 'body'
-  const key = `${child.name}\0${child.attrs?.xmlns ?? ''}`
-  return child.name === 'fallback' ? `${key}\0${child.attrs?.for ?? ''}` : key
+  const name = localName(child)
+  if (name === 'body') return 'body'
+  const key = `${name}\0${namespaceOf(child) ?? ''}`
+  return name === 'fallback' ? `${key}\0${child.attrs?.for ?? ''}` : key
 }
 
 const DECRYPTED_MARKER = '__e2eeDecrypted'

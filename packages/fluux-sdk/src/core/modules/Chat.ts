@@ -1745,7 +1745,7 @@ export class Chat extends BaseModule {
     // server, and the recipient could not tell it from a forgery. The comment of an encrypted-source
     // forward sits beside its quote, so it counts as encrypted too.
     const sourceRow = editedRow ?? (type === 'chat' && !correctionSecurityContext
-      ? await this.deps.stores?.chat.resolveReactionTarget?.(recipient, originalMessageId) : undefined)
+      ? await this.deps.stores?.chat.resolveReactionTarget?.(recipient, originalMessageId, getBareJid(jid ?? '')) : undefined)
     const editsEncrypted = type === 'chat' && !!sourceRow &&
       (isEncryptedSource(sourceRow) || !!sourceRow.forwarded?.fromEncrypted)
     if ((attachment?.encryption || editsEncrypted) && !correctionSecurityContext) {
