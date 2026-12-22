@@ -14,6 +14,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render } from '@testing-library/react'
 import type { BaseMessage } from '@fluux/sdk'
+import { RoomHeightSnapshot } from './RoomHeightSnapshot'
 import { FlatMessageList as MessageList } from './MessageList.flat-test-utils'
 import type { MessageVirtualizer } from './messageVirtualizer'
 import { appliedWrite } from './scrollWriteTestDoubles'
@@ -153,6 +154,64 @@ describe('MessageList height cache width tag', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     localStorage.clear()
+  })
+
+  const room = (jid: string) => (
+    <>
+      <span data-current-room>{jid}</span>
+      <RoomHeightSnapshot jid={jid}>
+        <MessageList key={jid} messages={MESSAGES} conversationId={jid} renderMessage={renderMessage} />
+      </RoomHeightSnapshot>
+    </>
+  )
+
+  it('captures outgoing rows once before sibling mutations and retains the unmount fallback', () => {
+    const view = render(room(CONVERSATION))
+    adapter.sampleEstimateMetrics!()
+    const first = view.container.querySelector<HTMLElement>('[data-index]')!
+    const observed: string[] = []
+    vi.spyOn(first, 'getBoundingClientRect').mockImplementation(() => {
+      observed.push(view.container.querySelector('[data-current-room]')!.textContent!)
+      return new DOMRect(0, 0, columnPx, 71.5)
+    })
+    view.rerender(room(CONVERSATION))
+    expect(observed).toEqual([])
+    view.rerender(room('next'))
+    expect(observed).toEqual([CONVERSATION])
+    expect(getCachedHeight(CONVERSATION, adapter.items[0].key, useSettingsStore.getState().fontSize)).toBe(71.5)
+    adapter.sampleEstimateMetrics!()
+    const next = view.container.querySelector<HTMLElement>('[data-index]')!
+    const read = vi.spyOn(next, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, columnPx, 50))
+    view.unmount()
+    expect(read).toHaveBeenCalledOnce()
+  })
+
+  it('refreshes settled heights after pagehide when the reader returns and then changes rooms', () => {
+    const view = render(room(CONVERSATION))
+    adapter.sampleEstimateMetrics!()
+    const key = adapter.items[0].key
+    const scale = useSettingsStore.getState().fontSize
+    const row = view.container.querySelector<HTMLElement>('[data-index]')!
+    const read = vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, columnPx, 57))
+    window.dispatchEvent(new Event('pagehide'))
+    expect(getCachedHeight(CONVERSATION, key, scale)).toBe(57)
+    read.mockReturnValue(new DOMRect(0, 0, columnPx, 83.5))
+    view.rerender(room('next'))
+    expect(getCachedHeight(CONVERSATION, key, scale)).toBe(83.5)
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  it('retries in layout cleanup when the outgoing pane had no valid width before mutation', () => {
+    mockSettledRowHeight(73)
+    const view = render(room(CONVERSATION))
+    adapter.sampleEstimateMetrics!()
+    const key = adapter.items[0].key
+    const scroller = view.container.querySelector<HTMLElement>('[data-message-list]')!
+    const widths = vi.fn().mockReturnValueOnce(0).mockReturnValue(columnPx + 104)
+    setClientWidth(scroller, widths)
+    view.rerender(room('next'))
+    expect(widths).toHaveBeenCalledTimes(2)
+    expect(getCachedHeight(CONVERSATION, key, useSettingsStore.getState().fontSize)).toBe(73)
   })
 
   // Regression from compiling MessageList: a render-phase state update must not

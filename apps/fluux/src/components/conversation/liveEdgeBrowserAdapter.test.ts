@@ -421,6 +421,37 @@ describe('LiveEdgeBrowserAdapter repaint debt', () => {
     return executor
   }
 
+  it('pins an empty room spacer without repainting until a later write', () => {
+    const scope = pinScope()
+    const { scroller } = scope.viewport
+    scroller.setAttribute('data-room-live-edge', '')
+    scroller.innerHTML = '<div data-virtualizer-spacer></div>'
+    const executor = arrive(scope, 'switch')
+    expect(scope.viewport.scrollTop).toBe(1400)
+    expect(scope.recordProgrammaticWrite).toHaveBeenCalledWith('room-a')
+    expect(scope.viewport.repaints).toBe(0)
+    scope.viewport.setScrollTop(0)
+    executor.positionFrame(request(), lease())
+    expect(scope.viewport.repaints).toBe(1)
+  })
+
+  it('keeps repaints for populated rooms, other triggers and explicit overrides', () => {
+    const scope = pinScope()
+    const { scroller } = scope.viewport
+    scroller.setAttribute('data-room-live-edge', '')
+    scroller.innerHTML = '<div data-virtualizer-spacer><div data-index="1"></div></div>'
+    arrive(scope, 'switch')
+    expect(scope.viewport.repaints).toBe(1)
+    scroller.firstElementChild!.replaceChildren()
+    arrive(scope)
+    expect(scope.viewport.repaints).toBe(2)
+    const { virtualizer } = virtualizerHarness(scope.viewport.setScrollTop)
+    scope.viewport.setScrollTop(0)
+    harness({ scroller, virtualizer, options: { readRepaintMode: () => 'always' } })
+      .create({ trigger: 'switch' }).positionFrame(request(), lease())
+    expect(scope.viewport.repaints).toBe(3)
+  })
+
   it('coalesces a burst of content-arrival pins into one trailing repaint', () => {
     const scope = pinScope()
     // An isolated first arrival still paints promptly.

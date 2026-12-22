@@ -192,7 +192,7 @@ export class LiveEdgeBrowserAdapter {
      * Returns whether a released iOS fling holds the write until it ends; the list keeps moving with
      * the fling meanwhile.
      */
-    const writeVirtualizedPin = (owner: ScrollWriteOwner): boolean => {
+    const writeVirtualizedPin = (owner: ScrollWriteOwner, first = false): boolean => {
       const scroller = options.getScroller()
       const virtualizer = options.getVirtualizer()
       if (!scroller || !virtualizer || virtualizer.itemCount === 0) return false
@@ -203,7 +203,12 @@ export class LiveEdgeBrowserAdapter {
       run.addMs('scroll', now() - started)
       const moved = scroller.scrollTop !== before
       wroteAny ||= moved
-      repaintCoalesced(moved)
+      // The first switch pin can land on an empty spacer. Its rows mount in
+      // the nested commit, so there are no old row pixels to invalidate yet.
+      const emptyRoomPin = first && moved && ports.trigger === 'switch' && repaintMode === 'on-write'
+        && scroller.hasAttribute('data-room-live-edge')
+        && scroller.querySelector(':scope > [data-virtualizer-spacer]:empty')
+      if (!emptyRoomPin) repaintCoalesced(moved)
       return write.outcome().status === 'queued'
     }
 
@@ -276,7 +281,7 @@ export class LiveEdgeBrowserAdapter {
             burst.note(now())
           }
           flushTailLayout()
-          const held = writeVirtualizedPin(lease.owner)
+          const held = writeVirtualizedPin(lease.owner, true)
           lastHeight = scroller.scrollHeight
           ports.rememberBottomIntent()
           options.log?.('PIN start', {
