@@ -264,9 +264,9 @@ export function createStoreBindings(
     stores.room.setTyping(roomJid, nick, isTyping)
   })
 
-  on('chat:reactions', ({ conversationId, messageId, target, reactorJid, emojis, timestamp }) => {
+  on('chat:reactions', ({ conversationId, messageId, target, reactorJid, emojis, timestamp, unauthenticated }) => {
     const stores = getStores()
-    stores.chat.updateReactions(conversationId, target ?? messageId, reactorJid, emojis, timestamp?.getTime())
+    stores.chat.updateReactions(conversationId, target ?? messageId, reactorJid, emojis, timestamp?.getTime(), unauthenticated)
   })
 
   on('chat:message-updated', ({ conversationId, messageId, target, updates, correctionActor, onCorrectionMissing, onCorrectionResolved }) => {
@@ -277,10 +277,9 @@ export function createStoreBindings(
   })
 
   on('chat:retraction-pending', event => {
-    const { conversationId, targetId, actorJid } = event
-    const stores = getStores()
-    if (hasInboundRecovery(event)) stores.chat.recordPendingRetraction(conversationId, targetId, actorJid, event)
-    else stores.chat.recordPendingRetraction(conversationId, targetId, actorJid)
+    const { conversationId, targetId, actorJid, unauthenticated } = event
+    getStores().chat.recordPendingRetraction(conversationId, targetId, actorJid,
+      hasInboundRecovery(event) ? event : undefined, unauthenticated)
   })
 
   on('room:retraction-pending', event => {

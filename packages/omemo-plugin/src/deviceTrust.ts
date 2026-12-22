@@ -11,6 +11,8 @@ export const keyFingerprint = (ik: Uint8Array): string => [...fingerprint(ik)].m
 interface Device {
   fingerprint?: string
   version?: OmemoProtocol
+  /** Listed for or used with OMEMO 2 at least once. Never cleared: a server can withhold that list. */
+  omemo2?: true
   firstFingerprint?: string
   previousFingerprints?: string[]
   inactiveSince?: number
@@ -55,6 +57,26 @@ export function canSend(state: OwnerTrust, id: number, fp: string): boolean {
   if (!state.ids.includes(id) || !device || device.needsBundle || device.legacyRefusal || device.fingerprint !== fp) return false
   const record = state.keys[fp]
   return record ? allowsEncryption(record) : !device.holdFirstKey && !hasVerification(state)
+}
+
+/** Whether this key was seen with OMEMO 2, under any device id: a server can list a legacy bundle under a new one. */
+export function usesOmemo2(state: OwnerTrust, fp: string): boolean {
+  return Object.values(state.devices).some((d) => d.omemo2 && (d.fingerprint === fp || d.previousFingerprints?.includes(fp)))
+}
+
+/**
+ * Whether this owner lists a device that reads legacy OMEMO only, unless its key is refused or still
+ * waits for a decision. A key not fetched yet counts when we would accept it on sight. The lists come
+ * from the server, so a device or key ever seen with OMEMO 2 does not count.
+ */
+export function hasTextOnlyDevice(state: OwnerTrust, ownDevice?: number): boolean {
+  return state.ids.some((id) => {
+    const device = state.devices[id]
+    if (id === ownDevice || device?.version !== 'legacy' || device.omemo2 || device.legacyRefusal) return false
+    if (device.fingerprint && usesOmemo2(state, device.fingerprint)) return false
+    const record = device.fingerprint ? state.keys[device.fingerprint] : undefined
+    return record ? allowsEncryption(record) : !device.holdFirstKey && !hasVerification(state)
+  })
 }
 
 export function observeKey(state: OwnerTrust, id: number, fp: string, source: 'bundle' | 'live' | 'archive'): void {
@@ -112,6 +134,8 @@ export function applyVersionedLists(state: OwnerTrust, lists: Partial<Record<Ome
     const device = state.devices[id]
     const version = modernIds.has(id) ? 'omemo2' : 'legacy'
     if ((device.version ?? 'omemo2') !== version && device.fingerprint) device.needsBundle = true
+    // A device recorded before versions were kept was an OMEMO 2 one.
+    if (version === 'omemo2' || device.version === 'omemo2' || (!device.version && device.fingerprint)) device.omemo2 = true
     device.version = version
   }
 }

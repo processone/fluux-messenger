@@ -3166,7 +3166,7 @@ describe('chatStore', () => {
 
       // Conversation-scoped: the chat cache resolves the reference through the
       // shared ladder, which repeats across conversations without that scope.
-      expect(messageCache.updateMessageReactions).toHaveBeenCalledWith('chat', 'alice@example.com', msg.id, 'bob@example.com', ['👍'], undefined, expect.any(Number))
+      expect(messageCache.updateMessageReactions).toHaveBeenCalledWith('chat', 'alice@example.com', msg.id, 'bob@example.com', ['👍'], undefined, expect.any(Number), undefined)
       // No resident array to update — the reaction lands in the cache only,
       // to be picked up next time the conversation is activated.
       expect(chatStore.getState().messages.get('alice@example.com')).toBeUndefined()

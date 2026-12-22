@@ -30,7 +30,7 @@ import { OmemoAccount, OmemoError, fingerprint } from '@fluux/omemo'
 import type { OmemoMessage, OmemoProtocol } from '@fluux/omemo'
 import { PluginStorageOmemoStore } from './store'
 import { addDeviceToOwnList, fetchDeviceList, subscribeDeviceList, bundleSource, publishBundle, legacyBundleNode, type BundleLookup } from './pep'
-import { applyVersionedLists, candidateDevices, canSend, canonicalOwner, decisionFingerprint, DeviceTrustStore, hasStoredTrust, holdOtherDevices, identities, keyFingerprint, observeKey, type OmemoPeerIdentity, type OwnerTrust } from './deviceTrust'
+import { applyVersionedLists, candidateDevices, canSend, canonicalOwner, decisionFingerprint, DeviceTrustStore, hasStoredTrust, hasTextOnlyDevice, holdOtherDevices, identities, keyFingerprint, observeKey, usesOmemo2, type OmemoPeerIdentity, type OwnerTrust } from './deviceTrust'
 import { buildEnvelope, parseEnvelope } from './sce'
 import { assertOmissionEnvelope, buildEncrypted, parseEncrypted } from './encryptedElement'
 import { elementToData, dataToElement, parseXml } from './stanzaData'
@@ -848,11 +848,28 @@ export class OmemoPlugin implements E2EEPlugin {
       }
     }
     const payload = this.outboundPayload(peer, outbound)
+    Object.assign(payload, await this.textOnlyParticipants(peer))
     if (caption) payload.separateCaption = this.outboundPayload(peer, caption)
     if (corrected && outbound.some(({ version, message }) => version === 'legacy' && message.keys.length)) payload.needsOuterCorrection = true
     for (const list of lists.values()) list.checkCurrent()
     for (const { message } of outbound) this.recordHandoff(message, lists)
     return payload
+  }
+
+  /**
+   * The participants who can only react and retract in cleartext, read from our own trust records:
+   * a legacy envelope in the stanza proves nothing, since a server can add one.
+   */
+  private async textOnlyParticipants(peer: string, legacySender?: { jid: string; fingerprint: string }): Promise<Pick<SecurityContext, 'cleartextSignalsFrom'>> {
+    const jids: string[] = []
+    const own = canonicalOwner(this.ctx.account.jid)
+    const ownDevice = (await this.ensureAccount()).publishableDeviceId()
+    for (const jid of new Set([own, peer])) {
+      const state = await this.trust.read(jid)
+      const sentLegacy = legacySender?.jid === jid && !usesOmemo2(state, legacySender.fingerprint)
+      if (sentLegacy || hasTextOnlyDevice(state, jid === own ? ownDevice : undefined)) jids.push(jid)
+    }
+    return jids.length ? { cleartextSignalsFrom: jids } : {}
   }
 
   private outboundPayload(peer: string, outbound: Wrapped[]): EncryptedPayload {
@@ -1205,6 +1222,7 @@ export class OmemoPlugin implements E2EEPlugin {
       return { status: 'ok', plaintext, senderDevice, securityContext: {
         ...securityContext, authenticatedDevice: { ...senderDevice, fingerprint: senderFingerprint },
         legacyReplayKey: await legacyReplayKey(msg, acc.publishableDeviceId(), senderFingerprint),
+        ...await this.textOnlyParticipants(conversationPeer, { jid: senderJid, fingerprint: senderFingerprint }),
       } }
     }
 
@@ -1235,6 +1253,7 @@ export class OmemoPlugin implements E2EEPlugin {
       securityContext: {
         ...securityContext,
         authenticatedDevice: { ...senderDevice, fingerprint: hex(fingerprint(senderIdentityKey)) },
+        ...await this.textOnlyParticipants(conversationPeer),
       },
       ...(authoredAt ? { authoredAt } : {}),
     }

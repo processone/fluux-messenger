@@ -55,6 +55,7 @@ import * as timeline from './shared/messageTimeline'
 import { isPreviewableMessage, findLastPreviewableMessage, shouldReplaceLastMessage, isResolvedSamePreview } from './shared/lastMessageUtils'
 import { derivePreviewAfterMerge } from './shared/previewState'
 import { draftConversationMaps, rebuildCompatEntry, type ConversationMapsDraft } from './shared/conversationMaps'
+import { refusesUnauthenticatedSignal } from '../utils/signalAuthentication'
 import { addPendingRetraction, applyPendingRetractions, removePendingRetraction, type PendingRetraction } from './shared/pendingRetractions'
 import { persistPendingRetractionTombstones, redactSavedChatTarget, resolveRetainedChatRetraction, retractChatMessageInStorage, retractUnresidentChatTarget } from './shared/retractionStorage'
 import { pointerRowRef, rowRefOfPointer } from './shared/readPointer'
@@ -1051,7 +1052,7 @@ interface ChatState {
   mergeServerConversations: (convs: Array<{ id: string; name: string; type: 'chat' | 'groupchat'; archived: boolean }>, readback?: true) => void
   setTyping: (conversationId: string, jid: string, isTyping: boolean) => void
   clearAllTyping: () => void
-  updateReactions: (conversationId: string, messageId: ChatMessageTarget, reactorJid: string, emojis: string[], timestamp?: number) => void
+  updateReactions: (conversationId: string, messageId: ChatMessageTarget, reactorJid: string, emojis: string[], timestamp?: number, unauthenticated?: true) => void
   updateMessage: (
     conversationId: string,
     messageId: ChatMessageTarget,
@@ -1117,7 +1118,7 @@ interface ChatState {
    *
    * @param actorJid - Bare JID the retraction came from.
    */
-  recordPendingRetraction: (conversationId: string, targetId: string, actorJid: string, arrival?: object) => void
+  recordPendingRetraction: (conversationId: string, targetId: string, actorJid: string, arrival?: object, unauthenticated?: true) => void
   getMessage: (conversationId: string, messageId: ChatMessageTarget) => Message | undefined
   /**
    * Epoch ms of the conversation's persisted last-known message (the entity
@@ -3197,11 +3198,12 @@ export const chatStore = createStore<ChatState>()(
         set({ typingStates: new Map() })
       },
 
-      updateReactions: (conversationId, target, reactorJid, emojis, timestamp = Date.now()) => {
-        if (deferBehindChatArrivals(conversationId, () => get().updateReactions(conversationId, target, reactorJid, emojis, timestamp))) return
+      updateReactions: (conversationId, target, reactorJid, emojis, timestamp = Date.now(), unauthenticated) => {
+        if (deferBehindChatArrivals(conversationId, () => get().updateReactions(conversationId, target, reactorJid, emojis, timestamp, unauthenticated))) return
         const messageId = typeof target === 'string' ? target : canonicalReference(target)
         const isCurrent = captureChatCacheRead(conversationId)
         const residentTarget = get().getMessage(conversationId, target)
+        if (residentTarget && refusesUnauthenticatedSignal(residentTarget, { actorJid: reactorJid, unauthenticated })) return
         const persistReactions = (persist: () => Promise<unknown>) => {
           void handoffMessageUpdate('chat', conversationId, isCurrent, {
             persist,
@@ -3234,7 +3236,7 @@ export const chatStore = createStore<ChatState>()(
             // durable cache so the correct state loads when the conversation
             // is reactivated, instead of silently dropping the reaction.
             logInfo(`Reaction for message ${messageId} not in memory — updating in cache`)
-            persistReactions(() => messageCache.updateMessageReactions('chat', conversationId, messageId, reactorJid, emojis, typeof target === 'string' ? undefined : target, timestamp))
+            persistReactions(() => messageCache.updateMessageReactions('chat', conversationId, messageId, reactorJid, emojis, typeof target === 'string' ? undefined : target, timestamp, unauthenticated))
             return state
           }
 
@@ -3246,7 +3248,7 @@ export const chatStore = createStore<ChatState>()(
             // sliding window evicted it). Update the durable cache so the
             // reaction survives instead of being silently dropped.
             logInfo(`Reaction for message ${messageId} not in resident window — updating in cache`)
-            persistReactions(() => messageCache.updateMessageReactions('chat', conversationId, messageId, reactorJid, emojis, typeof target === 'string' ? undefined : target, timestamp))
+            persistReactions(() => messageCache.updateMessageReactions('chat', conversationId, messageId, reactorJid, emojis, typeof target === 'string' ? undefined : target, timestamp, unauthenticated))
             return state
           }
 
@@ -3255,7 +3257,7 @@ export const chatStore = createStore<ChatState>()(
 
           // Update in IndexedDB asynchronously
           persistReactions(() => messageCache.updateMessageReactions(
-            'chat', conversationId, messageId, reactorJid, emojis, message, timestamp
+            'chat', conversationId, messageId, reactorJid, emojis, message, timestamp, unauthenticated
           ))
 
           const updatedConvMessages = [...convMessages]
@@ -3295,6 +3297,8 @@ export const chatStore = createStore<ChatState>()(
         const messageId = typeof selectedTarget === 'string' ? selectedTarget : canonicalReference(selectedTarget)
         const retractionAuthor = updates.isRetracted && typeof selectedTarget !== 'string' && 'from' in selectedTarget
           ? selectedTarget.from : undefined
+        const retractionRefused = (row: Message) => typeof retractionAuthor === 'string' && (row.from !== retractionAuthor ||
+          refusesUnauthenticatedSignal(row, { actorJid: retractionAuthor, ...(typeof selectedTarget !== 'string' && 'unauthenticated' in selectedTarget && { unauthenticated: true }) }))
         let recountNeeded = false
         const correctionPayload = updates
         const contentRecovery = updates.contentRecovery
@@ -3398,7 +3402,7 @@ export const chatStore = createStore<ChatState>()(
                 : undefined
             )
             if (target && correctionActor && !chatMessageAuthor(target, correctionActor)) return state
-            if (target && retractionAuthor && target.from !== retractionAuthor) return state
+            if (target && retractionRefused(target)) return state
             if (!target) {
               if (correctionActor && resolveMessageReference(convMessages, messageId, 'archive-first')?.authoritative) return state
               if (correctionActor) {
@@ -3412,7 +3416,7 @@ export const chatStore = createStore<ChatState>()(
                     if (isCurrent.discarded()) recoverDeferred?.()
                     return
                   }
-                  if (retractionAuthor && target.from !== retractionAuthor) {
+                  if (retractionRefused(target)) {
                     recoverDeferred?.()
                     return
                   }
@@ -3711,10 +3715,10 @@ export const chatStore = createStore<ChatState>()(
         })
       },
 
-      recordPendingRetraction: (conversationId, targetId, actorJid, arrival) => {
+      recordPendingRetraction: (conversationId, targetId, actorJid, arrival, unauthenticated) => {
         const recover = arrival && holdInboundRecovery(arrival)
         const storageScopeAtStart = getStorageScopeJid()
-        const record: PendingRetraction = { targetId, actorJid, retractedAt: Date.now() }
+        const record: PendingRetraction = { targetId, actorJid, retractedAt: Date.now(), ...(unauthenticated && { unauthenticated }) }
         const resident = get().messages.get(conversationId)
         const resolution = resident
           ? resolveMessageReference(resident, targetId, 'archive-first')

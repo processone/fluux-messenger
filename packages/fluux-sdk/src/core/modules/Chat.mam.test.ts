@@ -2490,6 +2490,7 @@ describe('XMPPClient MAM', () => {
         conversationId: 'alice@example.com',
         messageId: 'old-msg-1',
         reactorJid: 'bob@example.com',
+        unauthenticated: true,
         emojis: ['🎉'],
         timestamp: new Date('2024-01-15T12:00:00Z'),
       })
@@ -2723,6 +2724,7 @@ describe('XMPPClient MAM', () => {
         conversationId: 'alice@example.com',
         targetId: 'old-msg-3',
         actorJid: 'alice@example.com',
+        unauthenticated: true,
       })
     })
 

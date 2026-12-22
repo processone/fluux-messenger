@@ -17,6 +17,7 @@
  * @module Stores/Shared/RetractionStorage
  */
 
+import { retractedRowAuthentication } from '../../utils/signalAuthentication'
 import { moderationMetadata, roomRetractionAuthorized } from '../../utils/moderation'
 import type { Message } from '../../core/types/chat'
 import type { RoomMessage } from '../../core/types/room'
@@ -49,7 +50,8 @@ function removeRetractedSearchCopy(...args: Parameters<typeof searchIndex.remove
 /** Redact the Saved item for the already selected chat target, not the raw retraction ID. */
 export function redactSavedChatTarget(target: Message, storageScope: string | null): void {
   if (getStorageScopeJid() !== storageScope) return
-  redactSavedCopy(buildSavedMessage({ ...target, isRetracted: true }, storageScope ?? connectionStore.getState().jid ?? ''))
+  redactSavedCopy(buildSavedMessage({ ...target, isRetracted: true }, storageScope ?? connectionStore.getState().jid ?? ''),
+    retractedRowAuthentication(target).unauthenticated)
 }
 
 /** A pending record can be retired only after its author-verified replacement survives reload. */
@@ -90,7 +92,7 @@ export async function retractChatMessageInStorage(
   const resolution = targetReference === null ? undefined : await messageCache.findRetractionTargets(
     'chat', conversationId, targetReference, storageScope,
   )
-  const actor = { actorJid: message.from }
+  const actor = { actorJid: message.from, ...retractedRowAuthentication(message) }
   const archive = chatArchivePair(message)
   const seeds = [message, ...(resolution?.candidates ?? [])].filter((candidate) =>
     chatMessageAuthor(candidate, actor) && (!archive || !chatArchivePair(candidate) || !chatArchiveConflict(message, candidate))

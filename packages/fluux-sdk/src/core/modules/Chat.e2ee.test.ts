@@ -183,6 +183,15 @@ async function makeManagerWithDummyPlugin(selfJid: string): Promise<E2EEManager>
   return manager
 }
 
+/** Decrypt as if the sender's signature had been checked; the test plugin alone cannot prove an author. */
+function verifySignatures(manager: E2EEManager): void {
+  const decrypt = manager.decryptInbound.bind(manager)
+  vi.spyOn(manager, 'decryptInbound').mockImplementation(async (...args) => {
+    const result = await decrypt(...args)
+    return result && { ...result, securityContext: { ...result.securityContext, trust: 'verified' } }
+  })
+}
+
 describe('Chat E2EE wiring', () => {
   let captured: Element[]
   let manager: E2EEManager
@@ -1781,6 +1790,7 @@ describe('Chat E2EE wiring', () => {
     })
 
     it('round-trips an encrypted reaction back to a chat:reactions event', async () => {
+      verifySignatures(manager)
       // Send encrypted, then replay the captured stanza as if Bob sent it.
       await chat.sendReaction('bob@example.com', 'orig-id', ['👍'])
       const outgoing = captured[0]
@@ -1932,6 +1942,7 @@ describe('Chat E2EE wiring', () => {
     })
 
     it('round-trips an encrypted retraction back to a chat:message-updated event', async () => {
+      verifySignatures(manager)
       await chat.sendRetraction('bob@example.com', 'orig-id')
       const outgoing = captured[0]
 

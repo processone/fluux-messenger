@@ -166,7 +166,7 @@ function originalWasRetracted(entry: SavedMessage, known?: ReadonlySet<string>):
       const aliases: string[] = []
       if (entry.stanzaId && entry.stanzaIdBy) aliases.push(verifiedChatArchiveAlias(entry.stanzaId, entry.stanzaIdBy))
       if (entry.originId) aliases.push(tierKey(CHAT_SCOPE, 'originId', entry.originId))
-      return retractedAtForIdentity({ ...scope, kind: 'chat' }, aliases, record => matchesSavedDeletion(entry, {
+      return retractedAtForIdentity({ ...scope, kind: 'chat' }, aliases, record => !(entry.encrypted && record.unauthenticated) && matchesSavedDeletion(entry, {
         type: 'chat', conversationJid: entry.conversationJid, from: record.actorJid,
         stanzaId: record.ownArchive?.id, stanzaIdBy: record.ownArchive?.by, originId: record.originId,
       })) !== undefined
@@ -203,10 +203,12 @@ export function noteSavedCopyChanged(): void {
 /**
  * The original of a saved message was retracted or moderated (validated and
  * stored by the durable retraction path): drop the saved text and republish.
+ * An `unauthenticated` retraction leaves the copy of an encrypted message alone.
  */
-export function redactSavedCopy(probe: SavedIdentity): void {
+export function redactSavedCopy(probe: SavedIdentity, unauthenticated?: true): void {
   noteSavedCopyChanged()
-  const hit = Object.values(savedStore.getState().entries).find(entry => matchesSavedDeletion(entry, probe))
+  const hit = Object.values(savedStore.getState().entries).find(entry =>
+    !(entry.encrypted && unauthenticated) && matchesSavedDeletion(entry, probe))
   if (hit) savedStore.getState().markDeleted(hit.id)
 }
 

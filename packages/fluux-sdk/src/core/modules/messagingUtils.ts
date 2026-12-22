@@ -10,6 +10,7 @@
  */
 
 import type { MessageImplState } from '../types/message-internal'
+import type { SecurityContext } from '../e2ee/types'
 import { Element, xml } from '@xmpp/client'
 import { getBareJid, getDomain } from '../jid'
 import { readStashedEncryptedPayload, readStashedContentAvailability, readStashedSecurityContext } from '../e2ee/stanzaDecrypt'
@@ -809,14 +810,19 @@ export function correctionMarks(parsed: ParsedMessageContent): MessageImplState 
  */
 export function readMessageSecurityContext(stanza: Element): MessageSecurityContext | undefined {
   const stash = readStashedSecurityContext(stanza)
-  if (!stash) return undefined
+  return stash ? toMessageSecurityContext(stash) : undefined
+}
+
+/** The part of a plugin's security context that a message with readable content keeps. */
+export function toMessageSecurityContext(context: SecurityContext): MessageSecurityContext {
   return {
-    protocolId: stash.protocolId,
-    trust: stash.trust,
-    ...(stash.notes && { notes: stash.notes }),
-    ...(stash.fingerprint && { fingerprint: stash.fingerprint }),
-    ...(stash.authenticatedDevice && { authenticatedDevice: stash.authenticatedDevice }),
-    ...(stash.legacyReplayKey && { legacyReplayKey: stash.legacyReplayKey }),
+    protocolId: context.protocolId,
+    trust: context.trust,
+    ...(context.notes && { notes: context.notes }),
+    ...(context.fingerprint && { fingerprint: context.fingerprint }),
+    ...(context.authenticatedDevice && { authenticatedDevice: context.authenticatedDevice }),
+    ...(context.legacyReplayKey && { legacyReplayKey: context.legacyReplayKey }),
+    ...(context.cleartextSignalsFrom && { cleartextSignalsFrom: context.cleartextSignalsFrom }),
   }
 }
 

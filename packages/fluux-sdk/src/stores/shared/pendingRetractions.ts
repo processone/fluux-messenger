@@ -60,7 +60,8 @@ export interface PendingRetractionResult<T> {
 }
 
 /**
- * Add a record, newest last. Idempotent per target and actor, and capped so
+ * Add a record, newest last. Idempotent per target, actor and authentication (an
+ * unauthenticated record must not stand in for an authenticated one), and capped so
  * retractions targeting messages we never load cannot grow the list without
  * bound.
  */
@@ -72,7 +73,8 @@ export function addPendingRetraction(
     (record) =>
       record.targetId === entry.targetId &&
       record.actorJid === entry.actorJid &&
-      record.actorOccupantId === entry.actorOccupantId
+      record.actorOccupantId === entry.actorOccupantId &&
+      record.unauthenticated === entry.unauthenticated
   )
   if (duplicateIndex !== -1) {
     if (list[duplicateIndex].retractedAt <= entry.retractedAt && !entry.moderation) return list
@@ -91,7 +93,8 @@ export function removePendingRetraction(
   const remaining = list.filter((record) =>
     record.targetId !== entry.targetId ||
     record.actorJid !== entry.actorJid ||
-    record.actorOccupantId !== entry.actorOccupantId
+    record.actorOccupantId !== entry.actorOccupantId ||
+    record.unauthenticated !== entry.unauthenticated
   )
   return remaining.length === list.length ? list : remaining
 }

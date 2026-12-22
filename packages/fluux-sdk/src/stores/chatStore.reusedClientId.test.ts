@@ -185,7 +185,7 @@ describe('resident mutators addressing one of two twins', () => {
     expect(resident().map(m => [m.stanzaId, Object.keys(m.reactions ?? {})])).toEqual([['s1', []], ['s2', ['👍']]])
     expect(messageCache.updateMessageReactions).toHaveBeenCalledWith(
       'chat', A, 's2', 'bob@example.test', ['👍'],
-      expect.objectContaining({ id: 'X', stanzaId: 's2' }), expect.any(Number),
+      expect.objectContaining({ id: 'X', stanzaId: 's2' }), expect.any(Number), undefined,
     )
   })
 

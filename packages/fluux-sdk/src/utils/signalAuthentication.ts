@@ -1,0 +1,75 @@
+import { parse } from 'ltx'
+import type { Element } from '@xmpp/client'
+import type { Message } from '../core/types/chat'
+import type { MessageSecurityContext } from '../core/types/message-base'
+import type { MessageImplState } from '../core/types/message-internal'
+
+const LEGACY_OMEMO_NAMESPACE = 'eu.siacs.conversations.axolotl'
+
+/** What decides whether a reaction or retraction may change a message. */
+export interface SignalTarget {
+  securityContext?: Pick<MessageSecurityContext, 'cleartextSignalsFrom'>
+  encryptedPayload?: string
+}
+
+/** Who a reaction or retraction claims to come from. */
+export interface SignalActor {
+  actorJid: string
+  /** Encryption did not prove the author: a server can forge the signal in anyone's name. */
+  unauthenticated?: true
+}
+
+/** The mark for a signal received with this security context, to spread into the record that carries it. */
+export function signalAuthentication(
+  context: Pick<MessageSecurityContext, 'trust'> | null | undefined,
+): Pick<SignalActor, 'unauthenticated'> {
+  return !context || context.trust === 'untrusted' || context.trust === 'rejected' ? { unauthenticated: true } : {}
+}
+
+type Content = Pick<Message, 'body' | 'attachment' | 'forwarded' | 'linkPreview' | 'poll' | 'pollClosed'>
+
+/** What shows whether a copy of a message arrived encrypted. */
+export type RetractedRow = Pick<Message, 'securityContext' | 'encryptedPayload' | 'contentAvailability' | 'unsupportedEncryption'>
+  & Partial<Content> & Pick<MessageImplState, 'erasedCleartext'>
+
+/**
+ * The mark for a retraction that was accepted on this copy of a message. Ids do not tie an encrypted
+ * message to a cleartext one that repeats them, so a retraction accepted on a cleartext copy proves
+ * nothing about the encrypted one. An erased row that does not say which it was gets no mark.
+ */
+export function retractedRowAuthentication(row: RetractedRow): Pick<SignalActor, 'unauthenticated'> {
+  if (row.securityContext || row.encryptedPayload || row.contentAvailability || row.unsupportedEncryption) return {}
+  const readable = row.body || row.attachment || row.forwarded || row.linkPreview || row.poll || row.pollClosed
+  return readable || row.erasedCleartext ? { unauthenticated: true } : {}
+}
+
+/** ltx resolves namespace prefixes through these; the published types omit them. */
+type ResolvedElement = Element & { getName(): string; getNS(): string | undefined }
+
+/** Whether legacy OMEMO is the only encryption of a stanza stashed for a later decrypt. */
+function holdsOnlyLegacyEnvelopes(payload: string): boolean {
+  if (!payload.includes(LEGACY_OMEMO_NAMESPACE)) return false
+  try {
+    const root = parse(payload) as unknown as ResolvedElement
+    const elements = root.getName() === 'message' ? root.children.filter(child => typeof child !== 'string') as ResolvedElement[] : [root]
+    const envelopes = elements.filter(element => ['encrypted', 'openpgp'].includes(element.getName()))
+    return envelopes.length > 0 && envelopes.every(element => element.getNS() === LEGACY_OMEMO_NAMESPACE)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Whether a reaction or retraction must leave an encrypted message alone because
+ * nothing proves who sent it.
+ *
+ * Legacy OMEMO encrypts text only, so its users can only react and retract in
+ * cleartext. Refusing those would silently lose them, so an author known to have
+ * such a device keeps the weaker guarantee.
+ */
+export function refusesUnauthenticatedSignal(target: SignalTarget, actor: SignalActor): boolean {
+  if (!actor.unauthenticated) return false
+  if (target.encryptedPayload && holdsOnlyLegacyEnvelopes(target.encryptedPayload)) return false
+  if (target.securityContext) return !target.securityContext.cleartextSignalsFrom?.includes(actor.actorJid.toLowerCase())
+  return !!target.encryptedPayload
+}

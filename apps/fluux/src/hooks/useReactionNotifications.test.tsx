@@ -127,6 +127,23 @@ describe('useReactionNotifications — chat reaction resolution', () => {
     expect(mockNavigateToConversation).toHaveBeenCalledWith('peer@example.com', 'm1')
   })
 
+  it.each([
+    { name: 'stays silent when the message is encrypted', securityContext: { protocolId: 'openpgp', trust: 'verified' }, toasts: 0 },
+    { name: 'notifies when the reactor has a device that encrypts text only',
+      securityContext: { protocolId: 'omemo:2', trust: 'verified', cleartextSignalsFrom: ['peer@example.com'] }, toasts: 1 },
+    { name: 'notifies when the message is not encrypted', securityContext: undefined, toasts: 1 },
+  ])('for an unauthenticated reaction, $name', async ({ securityContext, toasts }) => {
+    chatState.activeConversationId = 'other@example.com'
+    mockGetCachedMessage.mockResolvedValue({ id: 'm1', isOutgoing: true, body: 'my earlier message', securityContext })
+
+    renderHook(() => useReactionNotifications())
+    await chatHandler()({
+      conversationId: 'peer@example.com', messageId: 'm1', reactorJid: 'peer@example.com', emojis: ['🎉'], isLive: true, unauthenticated: true,
+    })
+
+    expect(mockAddToast).toHaveBeenCalledTimes(toasts)
+  })
+
   it('tries stanzaId lookup when the client-id cache read misses', async () => {
     chatState.activeConversationId = 'other@example.com'
     mockGetCachedMessageByStanzaId.mockResolvedValue({ id: 'm1', isOutgoing: true, body: 'via stanza id' })

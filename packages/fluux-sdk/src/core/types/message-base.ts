@@ -255,6 +255,11 @@ export interface MessageSecurityContext {
   authenticatedDevice?: { jid: string; deviceId: string; fingerprint: string }
   /** Local delivery identity, set only after authenticating the legacy ciphertext. */
   legacyReplayKey?: string
+  /**
+   * Bare JIDs, in lower case, of the participants who have a device that encrypts text only.
+   * Their reactions and retractions arrive in cleartext, so an unauthenticated one is still accepted.
+   */
+  cleartextSignalsFrom?: string[]
 }
 
 /**

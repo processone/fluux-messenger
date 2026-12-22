@@ -1709,6 +1709,7 @@ describe('XMPPClient Message', () => {
         conversationId: 'contact@example.com',
         messageId: 'target-msg-1',
         reactorJid: 'contact@example.com',
+        unauthenticated: true,
         emojis: ['👍'],
       })
       // Should NOT emit a chat:message event
@@ -1742,6 +1743,7 @@ describe('XMPPClient Message', () => {
         conversationId: 'contact@example.com',
         messageId: 'target-msg-delayed',
         reactorJid: 'contact@example.com',
+        unauthenticated: true,
         emojis: ['🎉'],
         timestamp: new Date('2024-01-15T10:30:00.000Z'),
       })
@@ -1790,6 +1792,7 @@ describe('XMPPClient Message', () => {
         conversationId: 'contact@example.com',
         messageId: 'target-msg-2',
         reactorJid: 'contact@example.com',
+        unauthenticated: true,
         emojis: ['👍'],
       })
       // Should NOT create a message — body is entirely fallback for reactions
@@ -4125,6 +4128,7 @@ describe('XMPPClient Message', () => {
         conversationId: 'contact@example.com',
         targetId: 'target-msg-id',
         actorJid: 'contact@example.com',
+        unauthenticated: true,
       })
     })
 

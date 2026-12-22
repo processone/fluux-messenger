@@ -52,6 +52,7 @@ import {
   readStashedAuthoredAt,
   readStashedEncryptedPayload,
   readStashedContentAvailability,
+  readStashedSecurityContext,
   readStashedUnsupportedEncryption,
   recordUnclaimedEME,
   stanzaHasE2EEClaim,
@@ -88,7 +89,8 @@ import { checkForMention } from '../mentionDetection'
 import { parsePollElement, parsePollClosedElement } from '../poll'
 import { logWarn } from '../logger'
 import { parseXMPPError, formatXMPPError, UNCONFIRMED_DELIVERY_ERROR } from '../../utils/xmppError'
-import { archiveReference, senderReference } from '../../utils/messageIdentity'
+import { archiveReference, chatMessageAuthor, senderReference } from '../../utils/messageIdentity'
+import { signalAuthentication } from '../../utils/signalAuthentication'
 import type { MAM } from './MAM'
 import type { CorrectionReceipts } from './CorrectionReceipts'
 import { hasInboundRecovery, holdInboundRecovery, shareInboundRecovery } from './inboundRecovery'
@@ -857,6 +859,7 @@ export class Chat extends BaseModule {
         return {
           protocolId: result.plugin.descriptor.id,
           trust: 'verified',
+          ...(result.payload.cleartextSignalsFrom && { cleartextSignalsFrom: result.payload.cleartextSignalsFrom }),
         }
       }
       // No plugin matched — delegate the policy decision to the manager so
@@ -2346,7 +2349,8 @@ export class Chat extends BaseModule {
         this.deps.emitSDK('room:reactions', { roomJid: conversationId, messageId, reactorNick: roomNick, emojis, isLive, ...(timestamp && { timestamp }) })
       }
     } else {
-      this.deps.emitSDK('chat:reactions', { conversationId, messageId, reactorJid: bareFrom, emojis, isLive, ...(timestamp && { timestamp }) })
+      this.deps.emitSDK('chat:reactions', { conversationId, messageId, reactorJid: bareFrom, emojis, isLive,
+        ...signalAuthentication(readStashedSecurityContext(stanza)), ...(timestamp && { timestamp }) })
     }
   }
 
@@ -2492,8 +2496,8 @@ export class Chat extends BaseModule {
    * arriving for a backgrounded conversation — or for a message older than the
    * loaded window — cannot resolve here. That is not a reason to drop it: the
    * store records it and replays it the moment the target loads. A target that
-   * IS loaded but was written by someone else is an unauthorized retraction and
-   * is dropped outright.
+   * IS loaded but was written by someone else, or is encrypted while nothing proves
+   * who retracted it, makes the retraction unauthorized and it is dropped outright.
    */
   private handleIncomingRetraction(stanza: Element, originalId: string, from: string, bareFrom: string, bareTo: string | undefined, type: string, isSentCarbon: boolean, senderOccupantId?: string): void {
     const myBareJid = getBareJid(this.deps.getCurrentJid() ?? '')
@@ -2520,16 +2524,17 @@ export class Chat extends BaseModule {
       }
     } else {
       const original = this.deps.stores?.chat.getMessage(conversationId, originalId)
-      const retractionData = applyRetraction(!!original && original.from === bareFrom)
+      const actor = { actorJid: bareFrom, ...signalAuthentication(readStashedSecurityContext(stanza)) }
+      const retractionData = applyRetraction(!!original && chatMessageAuthor(original, actor))
       if (retractionData && original) {
         shareInboundRecovery(stanza, retractionData)
         // The row may leave memory while the binding waits behind earlier arrivals.
         const target = hasInboundRecovery(stanza)
-          ? { id: original.id, stanzaId: original.stanzaId, originId: original.originId, from: original.from }
+          ? { id: original.id, stanzaId: original.stanzaId, originId: original.originId, ...actor, from: original.from }
           : undefined
         this.deps.emitSDK('chat:message-updated', { conversationId, messageId: originalId, updates: retractionData, ...(target && { target }) })
       } else if (!original) {
-        const pending = { conversationId, targetId: originalId, actorJid: bareFrom }
+        const pending = { conversationId, targetId: originalId, ...actor }
         shareInboundRecovery(stanza, pending)
         this.deps.emitSDK('chat:retraction-pending', pending)
       }

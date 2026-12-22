@@ -147,6 +147,7 @@ import {
   type MessageActor,
   type ResolutionPolicy,
 } from '../../utils/messageIdentity'
+import { refusesUnauthenticatedSignal, signalAuthentication } from '../../utils/signalAuthentication'
 
 
 /** The `start` and `end` fields of a search that asks for a time span. */
@@ -222,10 +223,10 @@ const CHAT_READ_ANCHOR_RETRY_MS = 5_000
  * Internal type for collected modifications during MAM query
  */
 interface MAMModifications {
-  retractions: { targetId: string; from: string; occupantId?: string; moderation?: ModerationMetadata; retractedAt?: Date }[]
+  retractions: { targetId: string; from: string; unauthenticated?: true; occupantId?: string; moderation?: ModerationMetadata; retractedAt?: Date }[]
   corrections: { targetId: string; from: string; occupantId?: string; body: string; messageEl: Element; correctionStanzaId?: string; revisionStanzaId?: string; delayEl?: Element; authoredAt?: Date; archivePredecessor?: CorrectionRevision }[]
   fastenings: { targetId: string; applyToEl: Element }[]
-  reactions: { targetId: string; from: string; emojis: string[]; timestamp?: Date; conversationId?: string; target?: Message }[]
+  reactions: { targetId: string; from: string; unauthenticated?: true; emojis: string[]; timestamp?: Date; conversationId?: string; target?: Message }[]
 }
 
 /**
@@ -234,10 +235,10 @@ interface MAMModifications {
  * a resident or cached copy instead.
  */
 interface UnresolvedModifications {
-  retractions: { targetId: string; from: string; occupantId?: string; moderation?: ModerationMetadata; retractedAt?: Date }[]
+  retractions: { targetId: string; from: string; unauthenticated?: true; occupantId?: string; moderation?: ModerationMetadata; retractedAt?: Date }[]
   corrections: { targetId: string; from: string; occupantId?: string; body: string; messageEl: Element; correctionStanzaId?: string; revisionStanzaId?: string; delayEl?: Element; authoredAt?: Date; archivePredecessor?: CorrectionRevision }[]
   fastenings: { targetId: string; applyToEl: Element }[]
-  reactions: { targetId: string; from: string; emojis: string[]; timestamp?: Date; conversationId?: string; target?: Message }[]
+  reactions: { targetId: string; from: string; unauthenticated?: true; emojis: string[]; timestamp?: Date; conversationId?: string; target?: Message }[]
 }
 
 
@@ -2994,6 +2995,7 @@ export class MAM extends BaseModule {
       modifications.retractions.push({
         targetId: retraction.targetId,
         from: normalizeFrom(from),
+        ...signalAuthentication(readStashedSecurityContext(messageEl)),
         occupantId: messageEl.getChild('occupant-id', NS_OCCUPANT_ID)?.attrs.id,
       })
       return true
@@ -3044,6 +3046,7 @@ export class MAM extends BaseModule {
             ? getBareJid(messageEl.attrs.to ?? '') : getBareJid(from),
         } : {}),
         from: normalizeFrom(from),
+        ...signalAuthentication(readStashedSecurityContext(messageEl)),
         emojis: reactions.emojis,
         ...(timestamp && { timestamp }),
       })
@@ -3177,7 +3180,7 @@ export class MAM extends BaseModule {
         unresolved.retractions.push(retraction)
         continue
       }
-      const actor: MessageActor = { actorJid: retraction.from, actorOccupantId: retraction.occupantId }
+      const actor: MessageActor = { actorJid: retraction.from, actorOccupantId: retraction.occupantId, unauthenticated: retraction.unauthenticated }
       // Retractions accept explicit XEP-0359 identity claims, with authorship gating the destructive match.
       const target = this.resolveModificationTarget(messages, retraction.targetId, 'archive-first', (m) => isAuthor(m, actor))
       if (target) {
@@ -3216,8 +3219,10 @@ export class MAM extends BaseModule {
       const target = canonical
         ? messages.find(message => message.type === 'chat' && !chatArchiveConflict(message, canonical) && sameChatMessage(message, canonical))
         : this.resolveModificationTarget(messages, reaction.targetId, 'client-id-first')
+      const named = canonical ?? (target?.type === 'chat' ? target : undefined)
+      if (named && refusesUnauthenticatedSignal(named, { actorJid: reaction.from, unauthenticated: reaction.unauthenticated })) continue
       if (reaction.conversationId) {
-        unresolved.reactions.push({ ...reaction, ...(canonical ? { target: canonical } : target?.type === 'chat' ? { target } : {}) })
+        unresolved.reactions.push({ ...reaction, ...(named && { target: named }) })
       }
       if (target) {
         // Normalize reactor identifier (e.g., extract nick from full MUC JID)
@@ -3308,6 +3313,7 @@ export class MAM extends BaseModule {
         conversationId,
         targetId: retraction.targetId,
         actorJid: retraction.from,
+        ...(retraction.unauthenticated && { unauthenticated: true }),
       })
     }
 
@@ -3334,6 +3340,7 @@ export class MAM extends BaseModule {
         ...(reaction.target && { target: reaction.target }),
         reactorJid: reaction.from,
         emojis: reaction.emojis,
+        ...(reaction.unauthenticated && { unauthenticated: true }),
         isLive: false,
         ...(reaction.timestamp && { timestamp: reaction.timestamp }),
       })
