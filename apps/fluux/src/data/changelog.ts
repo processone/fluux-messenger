@@ -43,7 +43,7 @@ export const changelog: ChangelogEntry[] = [
     sections: [{
       type: 'fixed',
       items: [
-        'On mobile web, sign-in fits above the on-screen keyboard. The keyboard no longer covers conversation controls or unread messages, and long drafts scroll inside the message box.',
+        'On mobile web, you can scroll the sign-in form to reach Connect while the keyboard is open. The keyboard no longer covers conversation controls or unread messages, and long drafts scroll inside the message box.',
         'Emoji reaction pickers stay open while you scroll, so you can reach the last rows.',
       ],
     }],
