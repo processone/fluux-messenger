@@ -3,6 +3,9 @@ use super::{AccessScope, Backend, Secrets, StoreError};
 use crate::credentials::SecretStore;
 use std::{
     collections::BTreeMap,
+    fs::File,
+    io::Seek,
+    os::unix::fs::MetadataExt,
     sync::{Mutex, OnceLock},
     time::Duration,
 };
@@ -10,6 +13,7 @@ use std::{
 pub struct LabStore {
     items: Mutex<BTreeMap<String, String>>,
     delay: Duration,
+    backing: Option<File>,
 }
 impl Default for LabStore {
     fn default() -> Self {
@@ -18,13 +22,42 @@ impl Default for LabStore {
             .and_then(|value| value.parse::<u64>().ok())
             .unwrap_or(0)
             .min(10_000);
+        // The OMEMO restart fixture alone passes a private, already unlinked
+        // file across launches. Never open a named credential file or Keychain.
+        let mut items = BTreeMap::new();
+        let mut backing = None;
+        if std::env::var_os("FLUUX_STARTUP_LAB_RESTART").is_some() {
+            let mut file = File::options()
+                .read(true)
+                .write(true)
+                .open("/dev/fd/3")
+                .expect("missing disposable lab descriptor");
+            let meta = file.metadata().expect("lab descriptor metadata");
+            assert!(meta.is_file() && meta.nlink() == 0 && meta.mode() & 0o077 == 0);
+            if meta.len() != 0 {
+                file.rewind().expect("rewind lab descriptor");
+                items = serde_json::from_reader(&file).expect("invalid disposable lab state");
+            }
+            backing = Some(file);
+        }
         Self {
-            items: Mutex::default(),
+            items: Mutex::new(items),
             delay: Duration::from_millis(milliseconds),
+            backing,
         }
     }
 }
 impl LabStore {
+    fn save(&self, items: &BTreeMap<String, String>) -> Result<(), String> {
+        if let Some(mut file) = self.backing.as_ref() {
+            file.rewind().map_err(|e| e.to_string())?;
+            serde_json::to_writer(&mut file, items).map_err(|e| e.to_string())?;
+            let end = file.stream_position().map_err(|e| e.to_string())?;
+            file.set_len(end).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
     fn access(&self) -> AccessScope {
         let scope = AccessScope::begin();
         std::thread::sleep(self.delay);
@@ -38,16 +71,15 @@ impl SecretStore for LabStore {
     }
     fn set(&self, account: &str, secret: &str) -> Result<(), String> {
         let _access = self.access();
-        self.items
-            .lock()
-            .unwrap()
-            .insert(account.to_owned(), secret.to_owned());
-        Ok(())
+        let mut items = self.items.lock().unwrap();
+        items.insert(account.to_owned(), secret.to_owned());
+        self.save(&items)
     }
     fn delete(&self, account: &str) -> Result<(), String> {
         let _access = self.access();
-        self.items.lock().unwrap().remove(account);
-        Ok(())
+        let mut items = self.items.lock().unwrap();
+        items.remove(account);
+        self.save(&items)
     }
 }
 impl Backend for LabStore {
@@ -84,6 +116,7 @@ mod tests {
         let store = LabStore {
             items: Mutex::default(),
             delay: Duration::ZERO,
+            backing: None,
         };
         let key = super::super::ACCOUNT;
         assert_eq!(store.get(key).unwrap(), None);

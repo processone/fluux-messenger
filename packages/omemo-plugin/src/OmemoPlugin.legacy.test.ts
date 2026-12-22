@@ -339,6 +339,36 @@ describe('legacy OMEMO one-to-one messaging', () => {
     expect(await alice.plugin.readPeerIdentities(bobJid)).toEqual({ listUnavailable: true, identities: [departed] })
   })
 
+  it('does not reactivate an inactive legacy device from a stale addition when confirmation fails', async () => {
+    const alice = await ready(aliceJid)
+    const bob = await ready(bobJid, alice.network)
+    await list(bob, 'omemo2', [])
+    const [active] = await alice.plugin.listPeerIdentities(bobJid)
+    await alice.plugin.setIdentityTrust(bobJid, active.id, 'verified')
+    const [addition] = await alice.ctx.xmpp.queryPEP(bobJid, NS_LEGACY_DEVICELIST)
+    await list(bob, 'legacy', [])
+    const [inactive] = await alice.plugin.listPeerIdentities(bobJid)
+    expect(inactive.inactiveSince).toBeDefined()
+
+    const query = alice.ctx.xmpp.queryPEP
+    alice.ctx.xmpp.queryPEP = (owner, node, count, options) => {
+      if (owner === bobJid && node === NS_LEGACY_DEVICELIST) throw new Error('unavailable')
+      return query(owner, node, count, options)
+    }
+    const notified = new Promise<void>(resolve => {
+      alice.ctx.reportPeerIdentitiesChanged = peer => { if (peer === bobJid) resolve() }
+    })
+    const callbacks = alice.network.subs.get(`${bobJid} ${NS_LEGACY_DEVICELIST}`)!
+    for (const deliver of callbacks) deliver(addition)
+    await notified
+    expect(await alice.plugin.readPeerIdentities(bobJid)).toMatchObject({
+      listUnavailable: true, identities: [inactive],
+    })
+    await expect(send(alice, bobJid, 'Still absent')).rejects.toMatchObject({ code: 'omemo-device-list-unavailable' })
+    alice.ctx.xmpp.queryPEP = query
+    await expect(send(alice, bobJid, 'Confirmed absent')).rejects.toMatchObject({ code: 'omemo-no-active-devices' })
+  })
+
   it('retains a refusal when a key moves lists and marks it Inactive only after its last departure', async () => {
     const alice = await ready(aliceJid)
     const bob = await ready(bobJid, alice.network)

@@ -214,6 +214,38 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     observations['device-returns'] = { first, withoutBundle, inactive, returning, sameKeyRecipients, rotated, approved: await alice.plugin.listPeerIdentities(bobJid) }
   })
 
+  it.each(['verified', 'tofu', 'untrusted'] as const)('holds or refuses a superseded %s key after confirmed departure', async decision => {
+    const alice = await ready(aliceJid)
+    const bob = referencePublisher(alice.net)
+    await bob.list([laptop])
+    for (const key of [laptop, phone]) {
+      await bob.bundle(laptop, key)
+      const [row] = await alice.plugin.listPeerIdentities(bobJid)
+      expect(row.fingerprint).toBe(fixture.fingerprints[key])
+      await alice.plugin.setIdentityTrust(bobJid, row.id, key === laptop ? decision : 'verified')
+      if (key !== laptop || decision !== 'untrusted') {
+        expect(recipients(await send(alice, 'Approved session'))).toEqual([{ jid: bobJid, rid: laptop }])
+      }
+    }
+    await bob.list([])
+    const [departed] = await alice.plugin.listPeerIdentities(bobJid)
+    expect(departed.inactiveSince).toBeDefined()
+    await bob.bundle(laptop)
+    await bob.list([laptop])
+    const [returned] = await alice.plugin.listPeerIdentities(bobJid)
+    expect(returned).toMatchObject({
+      fingerprint: fixture.fingerprints[laptop], usedForEncryption: false,
+      trust: decision === 'untrusted' ? 'untrusted' : 'unknown',
+      notUsedReason: decision === 'untrusted' ? 'distrusted' : 'awaiting-decision',
+    })
+    expect(returned.inactiveSince).toBeUndefined()
+    const reopened = await alice.restart()
+    expect(await reopened.getPeerTrust(bobJid)).toBe('untrusted')
+    await expect(send(alice, 'Still held')).rejects.toMatchObject({ code: 'omemo-no-trusted-devices' })
+    await reopened.setIdentityTrust(bobJid, returned.id, 'verified')
+    expect(recipients(await send(alice, 'Approved again'))).toEqual([{ jid: bobJid, rid: laptop }])
+  })
+
   it('blocks the retired outbound key after a live exchange even while bundles are unavailable', async () => {
     const alice = await ready(aliceJid)
     const bob = referencePublisher(alice.net)
@@ -302,7 +334,145 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     observations['refusal-and-hold'] = { provisionalRecipients, rows }
   })
 
-  it('refreshes an open conversation without joining a device read invalidated by a PEP update', async () => {
+  it('keeps the approved replacement when stale list events replay an apparent departure', async () => {
+    const alice = await ready(aliceJid)
+    const bob = referencePublisher(alice.net)
+    await bob.list([laptop])
+    for (const key of [laptop, phone]) {
+      await bob.bundle(laptop, key)
+      const [row] = await alice.plugin.listPeerIdentities(bobJid)
+      await alice.plugin.setIdentityTrust(bobJid, row.id, 'verified')
+      await send(alice, 'Establish a session')
+    }
+
+    // Only the old bundle returns. The server never withdraws the device.
+    await bob.bundle(laptop)
+    const callbacks = alice.net.subs.get(`${bobJid} ${NS_DEVICES}`)!
+    const [listed] = await alice.ctx.xmpp.queryPEP(bobJid, NS_DEVICES)
+    const empty = { id: 'current', payload: elementToData(xml('devices', { xmlns: NS_OMEMO })) }
+    expect(callbacks).toHaveLength(1)
+    const query = vi.spyOn(alice.ctx.xmpp, 'queryPEP')
+    callbacks[0]({ ...empty, delayed: true })
+    await Promise.resolve()
+    expect(query).not.toHaveBeenCalled()
+    query.mockRestore()
+    for (const event of [listed, empty, listed, empty]) {
+      callbacks[0](event)
+      const [current] = await alice.plugin.listPeerIdentities(bobJid)
+      expect(current).toMatchObject({
+        deviceId: laptop, fingerprint: fixture.fingerprints[phone], trust: 'verified', usedForEncryption: true,
+      })
+      expect(current.inactiveSince).toBeUndefined()
+    }
+    const reopened = await alice.restart()
+    expect((await reopened.listPeerIdentities(bobJid))[0].fingerprint).toBe(fixture.fingerprints[phone])
+    expect(recipients(await send(alice, 'Replacement only'))).toEqual([{ jid: bobJid, rid: laptop }])
+  })
+
+  it('discards an older notification read that completes after a newer confirmation', async () => {
+    const alice = await ready(aliceJid)
+    const bob = referencePublisher(alice.net)
+    await bob.bundle(laptop)
+    await bob.list([laptop])
+    await alice.plugin.listPeerIdentities(bobJid)
+    const stored = new DeviceTrustStore(createPluginStorage(alice.storage, 'e2ee/omemo:2'))
+    const query = alice.ctx.xmpp.queryPEP
+    let release!: () => void
+    const blocked = new Promise<void>(resolve => { release = resolve })
+    let start!: () => void
+    const started = new Promise<void>(resolve => { start = resolve })
+    alice.ctx.xmpp.queryPEP = async (...args) => {
+      const result = await query(...args)
+      if (args[0] === bobJid && args[1] === NS_DEVICES) {
+        start()
+        await blocked
+      }
+      return result
+    }
+    await bob.list([])
+    await started
+    alice.ctx.xmpp.queryPEP = query
+    await bob.bundle(phone)
+    const confirmed = new Promise<void>(resolve => {
+      alice.manager.onConversationSecurityChanged(peer => { if (peer === bobJid) resolve() })
+    })
+    await bob.list([laptop, phone])
+    await confirmed
+    release()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const snapshot = await stored.read(bobJid)
+    expect(snapshot.ids).toEqual([laptop, phone])
+    expect(snapshot.devices[laptop].inactiveSince).toBeUndefined()
+    expect(snapshot.devices[laptop].needsBundle).toBeUndefined()
+  })
+
+  it.each([bobJid, aliceJid])('discards pre-disconnect routes when %s misses a withdrawal', async owner => {
+    const alice = await ready(aliceJid)
+    const bob = referencePublisher(alice.net)
+    await bob.bundle(laptop)
+    await bob.list([laptop])
+    const publisher = referencePublisher(alice.net, owner)
+    await publisher.bundle(phone)
+    await publisher.list(owner === bobJid ? [laptop, phone] : [phone])
+    const survivor = (await alice.plugin.listPeerIdentities(bobJid)).find(row => row.deviceId === laptop)!
+    await alice.plugin.setIdentityTrust(bobJid, survivor.id, 'verified')
+    const rows = await alice.plugin.listPeerIdentities(owner)
+    const withdrawn = rows.find(row => row.deviceId === phone)!
+    await alice.plugin.setIdentityTrust(owner, withdrawn.id, 'verified')
+    expect(recipients(await send(alice, 'Before disconnect'))).toContainEqual({ jid: owner, rid: phone })
+
+    let validate!: () => void
+    await alice.plugin.checkAttachmentEligibility(bobJid, undefined, check => { validate = check })
+    const query = alice.ctx.xmpp.queryPEP
+    function holdReply(node: string) {
+      let release!: () => void
+      const blocked = new Promise<void>(resolve => { release = resolve })
+      let captured!: () => void
+      const started = new Promise<void>(resolve => { captured = resolve })
+      alice.ctx.xmpp.queryPEP = async (...args) => {
+        const result = await query(...args)
+        if (args[0] === owner && args[1] === node) {
+          captured()
+          await blocked
+        }
+        return result
+      }
+      return { started, release }
+    }
+    const handle = await alice.plugin.openConversation(target())
+    const before = holdReply(NS_DEVICES)
+    const pending = alice.plugin.encrypt(handle, body('Interrupted'))
+    await before.started
+    alice.plugin.pauseSignedPreKeyMaintenance()
+    await expect(alice.plugin.encrypt(handle, body('Offline'))).rejects.toMatchObject({ code: 'omemo-device-list-unavailable' })
+    // Change the server's list without delivering a PEP notification.
+    await referencePublisher({ nodes: alice.net.nodes, subs: new Map() }, owner)
+      .list(owner === bobJid ? [laptop] : [])
+    await alice.plugin.resumeSignedPreKeyMaintenance()
+    const after = holdReply(NS_LEGACY_DEVICELIST)
+    const wrapping = vi.spyOn(OmemoAccount.prototype, 'encrypt')
+    try {
+      const first = send(alice, 'After reconnect')
+      await after.started
+      before.release()
+      await expect(pending).rejects.toMatchObject({ code: 'omemo-device-list-changed' })
+      expect(validate).toThrow()
+      expect(wrapping).not.toHaveBeenCalled()
+      after.release()
+      expect(recipients(await first)).toEqual([{ jid: bobJid, rid: laptop }])
+      expect(wrapping).toHaveBeenCalledTimes(1)
+    } finally {
+      before.release()
+      after.release()
+      alice.ctx.xmpp.queryPEP = query
+      wrapping.mockRestore()
+    }
+    expect(await alice.plugin.listPeerIdentities(owner)).toContainEqual(expect.objectContaining({
+      deviceId: phone, trust: 'verified', inactiveSince: expect.any(Number), usedForEncryption: false,
+    }))
+  })
+
+  it.each(['change', 'duplicates'])('refreshes an interrupted conversation read after a PEP update (%s)', async kind => {
     const alice = await ready(aliceJid)
     const bob = referencePublisher(alice.net)
     await bob.bundle(laptop)
@@ -323,14 +493,16 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     const changed = new Promise<void>(resolve => {
       alice.manager.onConversationSecurityChanged(peer => { if (peer === bobJid) resolve() })
     })
-    await bob.list([laptop, phone])
+    const ids = kind === 'change' ? [laptop, phone] : [laptop]
+    if (kind === 'duplicates') await Promise.all([bob.list(ids), bob.list(ids)])
+    else await bob.list(ids)
     await changed
     const current = alice.plugin.readPeerIdentities(bobJid)
     resume()
     expect((await stale).listUnavailable).toBe(true)
     const listing = await current
     expect(listing.listUnavailable).toBeFalsy()
-    expect(listing.identities.map(row => row.deviceId)).toEqual(expect.arrayContaining([laptop, phone]))
+    expect(listing.identities.map(row => row.deviceId)).toEqual(ids)
     await expect(alice.manager.getConversationSecurity(target())).resolves.toMatchObject({ kind: 'encrypted' })
   })
 
@@ -379,11 +551,17 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     }
     const reading = alice.plugin.listPeerIdentities(bobJid)
     await inFlight
+    // Only the already-started query is stale. The notification must
+    // confirm the departure with a separate read before that reply lands.
+    alice.ctx.xmpp.queryPEP = query
+    const confirmed = new Promise<void>(resolve => {
+      alice.manager.onConversationSecurityChanged(peer => { if (peer === bobJid) resolve() })
+    })
     await bob.list([])
+    await confirmed
     finish()
     const [afterStale] = await reading
     expect(afterStale.inactiveSince).toEqual(expect.any(Number))
-    alice.ctx.xmpp.queryPEP = query
     const departureError = await send(alice, 'No fallback after departure').catch((err) => err)
     expect(departureError).toMatchObject({ name: 'E2EEPluginError', code: 'omemo-no-active-devices' })
     await expect(alice.manager.assertPlaintextPermitted(target())).rejects.toThrow()

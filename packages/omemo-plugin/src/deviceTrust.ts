@@ -69,6 +69,12 @@ export function observeKey(state: OwnerTrust, id: number, fp: string, source: 'b
     if (device.fingerprint && changed) {
       device.previousFingerprints = [...new Set([...(device.previousFingerprints ?? []), device.fingerprint])]
     }
+    // A confirmed departure permits a retired key to be listed again, but
+    // its earlier approval must not reactivate a superseded session. Keep
+    // explicit refusals and leave ordinary same-key reconnects unchanged.
+    if (changed && retired && state.keys[fp]?.decision !== 'untrusted') {
+      state.keys[fp] = { decision: 'held', by: 'policy' }
+    }
     device.fingerprint = fp
   }
   if (source === 'bundle' && device.fingerprint === fp) delete device.needsBundle

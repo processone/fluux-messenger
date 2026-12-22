@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 umask 077
-usage() { echo 'Usage: bash ejabberd-native.sh run ABSOLUTE_NEW_STATE_DIR PORT ABSOLUTE_BOTTLE_DIR | stop ABSOLUTE_STATE_DIR' >&2; exit 2; }
+usage() { echo 'Usage: bash ejabberd-native.sh run ABSOLUTE_NEW_STATE_DIR PORT ABSOLUTE_BOTTLE_DIR [conversations] | stop ABSOLUTE_STATE_DIR' >&2; exit 2; }
 [[ $# -ge 2 && $2 = /* ]] || usage
 root=$2
 case "$1" in
@@ -9,7 +9,7 @@ case "$1" in
     [[ $# = 2 && -f "$root/.omemo-live-fixture" ]] || usage
     : > "$root/stop.request"
     exit ;;
-  run) [[ $# = 4 && $4 = /* ]] || usage ;;
+  run) [[ ( $# = 4 || ( $# = 5 && $5 = conversations ) ) && $4 = /* ]] || usage ;;
   *) usage ;;
 esac
 config=$(cd "$(dirname "$0")" && pwd)/ejabberd.live.yml
@@ -19,6 +19,9 @@ bottles=$4
 [[ "$(uname -s)-$(uname -m)" = Darwin-arm64 ]] || { echo 'Requires arm64 macOS' >&2; exit 1; }
 otp=${EJABBERD_LIVE_OTP:-"$HOME/.local/otp/29.1.3"}
 bindir=$otp/erts-17.1.2/bin
+if [[ ! -x "$bindir/erlexec" && -x "$otp/erts-17.0.5/bin/erlexec" ]]; then
+  bindir=$otp/erts-17.0.5/bin
+fi
 ssl=/opt/homebrew/opt/openssl@4
 libyaml=/opt/homebrew/opt/libyaml
 for path in "$bindir/erlexec" "$ssl/lib/libssl.4.dylib" "$libyaml/lib/libyaml-0.2.dylib" \
@@ -26,12 +29,47 @@ for path in "$bindir/erlexec" "$ssl/lib/libssl.4.dylib" "$libyaml/lib/libyaml-0.
   [[ -r "$path" ]] || { echo "Missing fixture runtime: $path" >&2; exit 1; }
 done
 if lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then echo 'The live port is in use' >&2; exit 1; fi
+if [[ ${5:-} = conversations ]]; then
+  for listener in 45282 45283; do
+    if [[ "$port" = "$listener" ]] || lsof -nP -iTCP:"$listener" -sTCP:LISTEN >/dev/null 2>&1; then
+      echo "Conversations requires free port $listener" >&2
+      exit 1
+    fi
+  done
+fi
 mkdir "$root"
 cd "$root"
 : > .omemo-live-fixture
 mkdir home tmp spool logs
 ln -s "$bottles" bundle
 sed "s/port: 45281/port: $port/" "$config" > ejabberd.yml
+if [[ ${5:-} = conversations ]]; then
+  "$ssl/bin/openssl" req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+    -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout key.pem -out cert.pem
+  cat key.pem cert.pem > server.pem
+  cat > listener.yml <<'EOF'
+  - port: 45282
+    ip: "127.0.0.1"
+    module: ejabberd_c2s
+    starttls_required: true
+  - port: 45283
+    ip: "127.0.0.1"
+    module: ejabberd_http
+    tls: true
+    request_handlers:
+      "/upload": mod_http_upload
+EOF
+  cp "$(dirname "$config")/conversations-mam.erl" observer.erl
+  sed -e '/^listen:/r listener.yml' -e 's/mod_stream_mgmt: {}/mod_stream_mgmt: {resume_timeout: 1}/' ejabberd.yml > android.yml
+  cat >> android.yml <<'EOF'
+  mod_http_upload:
+    put_url: "https://localhost:45283/upload"
+    docroot: "@HOME@/upload"
+    max_size: 1048576
+certfiles: [server.pem]
+EOF
+  mv android.yml ejabberd.yml
+fi
 # Run a private Mnesia node without Erlang distribution or EPMD. Relative ERL_LIBS
 # avoids passing a path with spaces to the bottle's unused PAM shell helper.
 exec /usr/bin/env -i PATH=/usr/bin:/bin HOME="$root/home" TMPDIR="$root/tmp/" ROOTDIR="$otp" BINDIR="$bindir" EMU=beam PROGNAME=erl \
@@ -55,6 +93,10 @@ exec /usr/bin/env -i PATH=/usr/bin:/bin HOME="$root/home" TMPDIR="$root/tmp/" RO
       ok = mod_admin_extra:add_rosteritem(A, Host, B, Host, B, [<<"OMEMO live">>], <<"both">>),
       ok = mod_admin_extra:add_rosteritem(B, Host, A, Host, A, [<<"OMEMO live">>], <<"both">>)
     end, Pairs),
+    case filelib:is_regular("observer.erl") of
+      true -> {ok, ok} = file:script("observer.erl");
+      false -> ok
+    end,
     ok = file:write_file("ready", os:getpid()),
     Wait = fun Loop() -> case filelib:is_regular("stop.request") of true -> ok; false -> timer:sleep(100), Loop() end end,
     Wait(), ok = application:stop(ejabberd), file:delete("ready"), init:stop().' >logs/console.log 2>&1
