@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { format } from 'date-fns'
 import { X, Trash2, Send, ChevronDown, ChevronUp, Search, Download, Server, ArrowDownToLine, Copy } from 'lucide-react'
 import { useConsole, useXMPP, type XmppPacket } from '@fluux/sdk'
-import { copyToClipboard } from '@/utils/clipboard'
+import { tryCopyToClipboard } from '@/utils/clipboard'
+import { useToastStore } from '@/stores/toastStore'
 import { readRecountDeferrals } from '@/utils/recountDeferralTally'
 import { useConnectionStore } from '@fluux/sdk/react'
 import { formatStanzaPreview, formatStanzaXml } from '@/utils/stanzaPreviewFormatter'
@@ -55,11 +56,12 @@ interface ConsoleEntryProps {
   isSelected: boolean
   expanded: boolean
   copyStanzaLabel: string
+  onCopy: (xml: string) => Promise<void>
   onToggle: (entryId: string) => void
   onSelect: (entryId: string) => void
 }
 
-const ConsoleEntry = React.memo(function ConsoleEntry({ entry, isSelected, expanded, copyStanzaLabel, onToggle, onSelect }: ConsoleEntryProps) {
+const ConsoleEntry = React.memo(function ConsoleEntry({ entry, isSelected, expanded, copyStanzaLabel, onCopy, onToggle, onSelect }: ConsoleEntryProps) {
   const isEvent = entry.type === 'event'
   const isIncoming = entry.type === 'incoming'
 
@@ -172,7 +174,7 @@ const ConsoleEntry = React.memo(function ConsoleEntry({ entry, isSelected, expan
           type="button"
           aria-label={copyStanzaLabel}
           className="focus-ring-inset rounded p-2 text-fluux-muted hover:bg-fluux-bg/50 hover:text-fluux-text"
-          onClick={() => { void copyToClipboard(entry.content) }}
+          onClick={() => { void onCopy(entry.content) }}
         >
           <Copy aria-hidden="true" className="size-4" />
         </button>
@@ -271,9 +273,15 @@ export function XmppConsole() {
     virtualizer.measure()
   }, [expandedEntries, virtualizer])
 
-  // Keyboard navigation for log entries
+  const handleCopyStanza = useCallback(async (xml: string) => {
+    if (!await tryCopyToClipboard(xml)) {
+      useToastStore.getState().addToast('error', t('errorBoundary.copyFailed'))
+    }
+  }, [t])
+
   const handleLogKeyDown = (e: React.KeyboardEvent) => {
-    if (e.defaultPrevented || filteredEntries.length === 0) return
+    // Native row actions keep their own activation and must not move log selection.
+    if (e.defaultPrevented || e.target instanceof HTMLButtonElement || filteredEntries.length === 0) return
 
     const currentIndex = selectedEntryId
       ? filteredEntries.findIndex((entry) => entry.id === selectedEntryId)
@@ -302,8 +310,6 @@ export function XmppConsole() {
         break
       case 'Enter':
       case ' ':
-        // A focused row action owns its native button activation.
-        if (e.target !== e.currentTarget) break
         e.preventDefault()
         if (selectedEntryId) {
           const entry = filteredEntries.find((e) => e.id === selectedEntryId)
@@ -695,6 +701,7 @@ export function XmppConsole() {
                         isSelected={entry.id === selectedEntryId}
                         expanded={expandedEntries.has(entry.id)}
                         copyStanzaLabel={copyStanzaLabel}
+                        onCopy={handleCopyStanza}
                         onToggle={toggleEntryExpanded}
                         onSelect={setSelectedEntryId}
                       />
@@ -706,7 +713,7 @@ export function XmppConsole() {
           )}
         </div>
 
-        {/* Floating "Go to Live" button */}
+        {/* Leave the trailing copy buttons outside the floating control's hit area. */}
         {!autoScroll && filteredEntries.length > 0 && (
           <button
             type="button"
@@ -717,7 +724,7 @@ export function XmppConsole() {
                 virtualizer.scrollToIndex(filteredEntries.length - 1, { align: 'end', behavior: 'smooth' })
               }
             }}
-            className="absolute bottom-4 end-4 flex items-center gap-2 px-3 py-2 bg-fluux-brand text-fluux-text-on-accent text-sm font-medium rounded-full shadow-lg hover:bg-fluux-brand/90 transition-colors"
+            className="absolute bottom-4 end-14 flex items-center gap-2 px-3 py-2 bg-fluux-brand text-fluux-text-on-accent text-sm font-medium rounded-full shadow-lg hover:bg-fluux-brand/90 transition-colors"
           >
             <ArrowDownToLine className="size-4" />
             {t('console.goToLive')}
