@@ -91,12 +91,25 @@ async fn run<R: Runtime, T: Send + 'static>(
         }
         #[cfg(not(test))]
         {
-            operation(&Store::system(app.path().app_data_dir()?))
+            operation(&Store::system(
+                app.path().app_data_dir()?,
+                #[cfg(target_os = "linux")]
+                app.state::<super::StorageModes>().inner().clone(),
+            ))
         }
     })
     .await
     .map_err(|error| format!("Sealed store task failed: {error}"))?
     .map_err(|error| error.to_string())
+}
+
+#[cfg(any(target_os = "linux", test))]
+#[tauri::command]
+pub fn e2ee_store_linux_status(
+    account: String,
+    modes: tauri::State<'_, super::StorageModes>,
+) -> super::storage_mode::StorageMode {
+    modes.status(&account)
 }
 
 #[tauri::command]

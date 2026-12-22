@@ -11,6 +11,7 @@ const DECISION: &[u8] = br#"{"state":"untrusted","identityKey":{"__u8":"fJLho8u+
 #[derive(Default)]
 struct Memory {
     values: BTreeMap<String, String>,
+    calls: usize,
     read: Option<&'static str>,
     write: Option<&'static str>,
     erase: Option<&'static str>,
@@ -21,7 +22,8 @@ struct TestSecrets(Arc<Mutex<Memory>>);
 
 impl SecretStore for TestSecrets {
     fn get(&self, account: &str) -> Result<Option<String>, String> {
-        let state = self.0.lock().unwrap();
+        let mut state = self.0.lock().unwrap();
+        state.calls += 1;
         match state.read {
             Some(error) => Err(error.into()),
             None => Ok(state.values.get(account).cloned()),
@@ -30,6 +32,7 @@ impl SecretStore for TestSecrets {
 
     fn set(&self, account: &str, secret: &str) -> Result<(), String> {
         let mut state = self.0.lock().unwrap();
+        state.calls += 1;
         if let Some(error) = state.write {
             return Err(error.into());
         }
@@ -39,6 +42,7 @@ impl SecretStore for TestSecrets {
 
     fn delete(&self, account: &str) -> Result<(), String> {
         let mut state = self.0.lock().unwrap();
+        state.calls += 1;
         if let Some(error) = state.erase {
             return Err(error.into());
         }
@@ -77,6 +81,7 @@ impl Fixture {
             root: self.root.join("app-data"),
             secrets: Box::new(self.secrets.clone()),
             no_provider,
+            storage_modes: StorageModes::default(),
         }
     }
 }
@@ -93,6 +98,89 @@ fn assert_tampered<T>(result: Result<T>) {
         .expect("tampering must not be reported as absence");
     assert!(error.to_string().starts_with(TAMPERED), "{error}");
     println!("altered or missing snapshot read: {error}");
+}
+
+// OMEMO roadmap session 04: Settings sees only backing confirmed by ordinary
+// storage operations, without creating files or asking the credential provider.
+#[test]
+fn linux_storage_status_reports_only_confirmed_account_backing() {
+    use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
+
+    fn check(fixture: &Fixture, store: &Store, checks: impl FnOnce(&dyn Fn(&str, &str))) {
+        let app = mock_builder()
+            .manage(store.storage_modes.clone())
+            .invoke_handler(tauri::generate_handler![commands::e2ee_store_linux_status])
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let view = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        checks(&|account, expected| {
+            let calls = fixture.secrets.0.lock().unwrap().calls;
+            let response = get_ipc_response(
+                &view,
+                tauri::webview::InvokeRequest {
+                    cmd: "e2ee_store_linux_status".into(),
+                    callback: tauri::ipc::CallbackFn(0),
+                    error: tauri::ipc::CallbackFn(1),
+                    url: if cfg!(windows) {
+                        "http://tauri.localhost"
+                    } else {
+                        "tauri://localhost"
+                    }
+                    .parse()
+                    .unwrap(),
+                    body: tauri::ipc::InvokeBody::Json(json!({ "account": account })),
+                    headers: Default::default(),
+                    invoke_key: INVOKE_KEY.into(),
+                },
+            )
+            .unwrap()
+            .deserialize::<String>()
+            .unwrap();
+            assert_eq!(response, expected);
+            let additional_provider_calls = fixture.secrets.0.lock().unwrap().calls - calls;
+            assert_eq!(additional_provider_calls, 0);
+            println!("{account}: {response}, {additional_provider_calls} provider calls from status");
+        });
+    }
+
+    let fixture = Fixture::new();
+    let store = fixture.store(None);
+    check(&fixture, &store, |status| {
+        status(ALICE, "unknown");
+        assert!(!store.root.exists());
+        store.put(ALICE, NS, REFUSAL.into(), DECISION).unwrap();
+        status("Ａlice@EXAMPLE.ORG。", "os-keyring");
+        status("robin@example.org", "unknown");
+        fixture.secrets.0.lock().unwrap().read = Some("provider unavailable");
+        assert!(store.get(ALICE, NS, REFUSAL).is_err());
+        status(ALICE, "unknown");
+        fixture.secrets.0.lock().unwrap().read = None;
+        assert!(store.get(ALICE, NS, REFUSAL).unwrap().is_some());
+        status(ALICE, "os-keyring");
+        store.erase_account(ALICE, true).unwrap();
+        status(ALICE, "unknown");
+    });
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let fixture = Fixture::new();
+        let store = fixture.store(Some(|| true));
+        fixture.secrets.0.lock().unwrap().read = Some("no provider");
+        check(&fixture, &store, |status| {
+            status(ALICE, "unknown");
+            assert!(!store.root.exists());
+            store.put(ALICE, NS, REFUSAL.into(), DECISION).unwrap();
+            status(ALICE, "local-file");
+            status("robin@example.org", "unknown");
+            let fallback = store.account(ALICE).unwrap().fallback();
+            fs::set_permissions(fallback, fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(store.get(ALICE, NS, REFUSAL).unwrap().is_some());
+            status(ALICE, "unknown");
+        });
+    }
 }
 
 // FLM-1201 part 1: tampering must not turn a stored refusal into an absent decision.

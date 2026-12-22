@@ -1204,6 +1204,13 @@
                     "omemo-withdraw-bundle": "Impossible de retirer le trousseau de cet appareil. Réessayez de désactiver OMEMO."
                 },
                 "eraseTitle": "Effacer les données OMEMO de ce compte ?",
+                "storage": {
+                    "title": "Stockage de la clé",
+                    "os-keyring": "Trousseau du système",
+                    "local-file": "Fichier local",
+                    "unknown": "Inconnu",
+                    "localFileExplanation": "La clé est stockée dans un fichier protégé par les permissions de Linux, et non dans le trousseau du système."
+                },
                 "eraseAction": "Effacer les données OMEMO locales",
                 "eraseWarning": "Cette action efface définitivement les clés, sessions et décisions de confiance OMEMO de ce compte sur cet appareil. Vous pourriez perdre l’accès à des messages non lus.",
                 "erased": "Les données OMEMO locales de ce compte ont été effacées.",

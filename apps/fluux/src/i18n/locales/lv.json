@@ -1171,6 +1171,13 @@
                     "omemo-withdraw-bundle": "Neizdevās atsaukt ierīces atslēgu komplektu. Mēģiniet vēlreiz izslēgt OMEMO."
                 },
                 "eraseTitle": "Dzēst šī konta OMEMO datus?",
+                "storage": {
+                    "title": "Atslēgas glabāšana",
+                    "os-keyring": "Sistēmas atslēgu saišķis",
+                    "local-file": "Lokāls fails",
+                    "unknown": "Nezināma",
+                    "localFileExplanation": "Atslēga glabājas failā, ko aizsargā Linux failu piekļuves atļaujas, nevis sistēmas atslēgu saišķis."
+                },
                 "eraseAction": "Dzēst lokālos OMEMO datus",
                 "eraseWarning": "Šī konta OMEMO atslēgas, sesijas un uzticēšanās lēmumi ierīcē tiks neatgriezeniski dzēsti. Varat zaudēt piekļuvi nelasītām ziņām.",
                 "erased": "Šī konta lokālie OMEMO dati ir dzēsti.",

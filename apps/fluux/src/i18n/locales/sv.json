@@ -1168,6 +1168,13 @@
                     "omemo-withdraw-bundle": "Det gick inte att dra tillbaka nyckelpaketet. Försök stänga av OMEMO igen."
                 },
                 "eraseTitle": "Radera kontots OMEMO-data?",
+                "storage": {
+                    "title": "Lagring av nyckel",
+                    "os-keyring": "Systemets nyckelring",
+                    "local-file": "Lokal fil",
+                    "unknown": "Okänt",
+                    "localFileExplanation": "Nyckeln lagras i en fil som skyddas av Linux-filbehörigheter, inte i systemets nyckelring."
+                },
                 "eraseAction": "Radera lokala OMEMO-data",
                 "eraseWarning": "Kontots OMEMO-nycklar, sessioner och tillitsbeslut raderas permanent från enheten. Du kan förlora åtkomsten till olästa meddelanden.",
                 "erased": "Kontots lokala OMEMO-data raderades.",

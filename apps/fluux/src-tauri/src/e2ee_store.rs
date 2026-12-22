@@ -15,6 +15,12 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub mod commands;
+#[cfg(any(target_os = "linux", test))]
+mod storage_mode;
+#[cfg(target_os = "linux")]
+pub use storage_mode::StorageModes;
+#[cfg(all(test, not(target_os = "linux")))]
+use storage_mode::StorageModes;
 
 const VERSION: u8 = 1;
 const UNRECOGNIZED_PROFILE: &str = "e2ee-store-unrecognized-profile";
@@ -37,11 +43,15 @@ struct Store {
     // A provider that fails to answer may still hold the authoritative key.
     // Only positive absence allows fallback after an unsuccessful lookup.
     no_provider: Option<fn() -> bool>,
+    #[cfg(any(target_os = "linux", test))]
+    storage_modes: StorageModes,
 }
 
 struct Account {
     stem: PathBuf,
     secret: String,
+    #[cfg(any(target_os = "linux", test))]
+    jid: String,
     _lock: File,
 }
 
@@ -61,7 +71,7 @@ impl Account {
 
 impl Store {
     #[cfg(not(test))]
-    fn system(profile: PathBuf) -> Self {
+    fn system(profile: PathBuf, #[cfg(target_os = "linux")] storage_modes: StorageModes) -> Self {
         Self {
             root: profile.join("e2ee-store-v1"),
             secrets: Box::new(SystemSecrets),
@@ -69,6 +79,8 @@ impl Store {
             no_provider: Some(no_linux_secret_service),
             #[cfg(not(target_os = "linux"))]
             no_provider: None,
+            #[cfg(target_os = "linux")]
+            storage_modes,
         }
     }
 
@@ -95,17 +107,30 @@ impl Store {
         Ok(Account {
             stem,
             secret: format!("e2ee-store-v1:{id}"),
+            #[cfg(any(target_os = "linux", test))]
+            jid,
             _lock: lock,
         })
     }
 
     fn load(&self, account: &Account, create: bool) -> Result<Option<(Aes256Gcm, Records)>> {
+        let loaded = self.load_snapshot(account, create);
+        #[cfg(any(target_os = "linux", test))]
+        if !matches!(&loaded, Ok(Some(_))) {
+            self.storage_modes.forget(&account.jid);
+        }
+        loaded
+    }
+
+    fn load_snapshot(&self, account: &Account, create: bool) -> Result<Option<(Aes256Gcm, Records)>> {
         let snapshot = read_optional(&account.snapshot())?;
         let fallback = if self.no_provider.is_some() {
             read_optional(&account.fallback())?
         } else {
             None
         };
+        #[cfg(any(target_os = "linux", test))]
+        let had_fallback = fallback.is_some();
         let (encoded, create_fallback) = match (self.secrets.get(&account.secret), fallback) {
             (Ok(Some(_)), Some(_)) => bail!("{TAMPERED}: conflicting master-key backings"),
             (Ok(Some(key)), None) => (Some(key.into_bytes()), false),
@@ -147,6 +172,8 @@ impl Store {
                 if initializing {
                     finish_init(account)?;
                 }
+                #[cfg(any(target_os = "linux", test))]
+                self.storage_modes.confirm(account, had_fallback);
                 Ok(Some((cipher, snapshot.records)))
             }
             (None, None) if create => {
@@ -174,6 +201,8 @@ impl Store {
                         .map_err(|error| self.key_read_error(account, error))?;
                 }
                 finish_init(account)?;
+                #[cfg(any(target_os = "linux", test))]
+                self.storage_modes.confirm(account, create_fallback);
                 Ok(Some((cipher, records)))
             }
             (None, None) => Ok(None),
@@ -255,6 +284,8 @@ impl Store {
             bail!("e2ee-store-erase-not-confirmed");
         }
         let account = self.account(jid)?;
+        #[cfg(any(target_os = "linux", test))]
+        self.storage_modes.forget(&account.jid);
         // Keep evidence of the initialized account if key removal fails. A
         // retry can finish an interrupted erase without needing to decrypt it.
         if let Err(error) = self.secrets.delete(&account.secret) {

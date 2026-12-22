@@ -1168,6 +1168,13 @@
                     "omemo-withdraw-bundle": "Kon de OMEMO-sleutelbundel niet intrekken. Probeer OMEMO opnieuw uit te schakelen."
                 },
                 "eraseTitle": "OMEMO-gegevens van dit account wissen?",
+                "storage": {
+                    "title": "Sleutelopslag",
+                    "os-keyring": "Systeemsleutelbos",
+                    "local-file": "Lokaal bestand",
+                    "unknown": "Onbekend",
+                    "localFileExplanation": "De sleutel staat in een bestand dat wordt beschermd door Linux-bestandsrechten, niet in de systeemsleutelbos."
+                },
                 "eraseAction": "Lokale OMEMO-gegevens wissen",
                 "eraseWarning": "Hiermee verwijder je de OMEMO-sleutels, sessies en vertrouwensbeslissingen van dit account definitief van dit apparaat. Ongelezen berichten zijn mogelijk niet meer toegankelijk.",
                 "erased": "De lokale OMEMO-gegevens van dit account zijn gewist.",

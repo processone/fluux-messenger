@@ -1176,6 +1176,13 @@
                     "omemo-withdraw-bundle": "Il-pakkett taċ-ċwievet tal-apparat ma setax jiġi rtirat. Erġa’ pprova itfi OMEMO."
                 },
                 "eraseTitle": "Tħassar id-data OMEMO ta’ dan il-kont?",
+                "storage": {
+                    "title": "Ħażna taċ-ċavetta",
+                    "os-keyring": "Ħolqa taċ-ċwievet tas-sistema",
+                    "local-file": "Fajl lokali",
+                    "unknown": "Mhux magħruf",
+                    "localFileExplanation": "Iċ-ċavetta tinħażen f’fajl protett mill-permessi tal-fajls ta’ Linux, mhux fiċ-ċwievet tas-sistema."
+                },
                 "eraseAction": "Ħassar id-data lokali OMEMO",
                 "eraseWarning": "Iċ-ċwievet, is-sessjonijiet u d-deċiżjonijiet dwar il-fiduċja OMEMO ta’ dan il-kont se jitħassru għal dejjem minn dan l-apparat. Tista’ titlef l-aċċess għall-messaġġi mhux moqrija.",
                 "erased": "Id-data lokali OMEMO ta’ dan il-kont tħassret.",

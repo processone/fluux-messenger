@@ -1168,6 +1168,13 @@
                     "omemo-withdraw-bundle": "Nem sikerült visszavonni a kulcscsomagot. Próbálja újra kikapcsolni az OMEMO-t."
                 },
                 "eraseTitle": "Törli a fiók OMEMO-adatait?",
+                "storage": {
+                    "title": "Kulcstárolás",
+                    "os-keyring": "Rendszerkulcstartó",
+                    "local-file": "Helyi fájl",
+                    "unknown": "Ismeretlen",
+                    "localFileExplanation": "A kulcsot nem a rendszerkulcstartó, hanem egy Linux-fájlengedélyekkel védett fájl tárolja."
+                },
                 "eraseAction": "Helyi OMEMO-adatok törlése",
                 "eraseWarning": "A fiók OMEMO-kulcsai, munkamenetei és bizalmi döntései végleg törlődnek erről az eszközről. Az olvasatlan üzenetek elérhetetlenné válhatnak.",
                 "erased": "A fiók helyi OMEMO-adatai törlődtek.",

@@ -6,12 +6,37 @@ import { SettingsSection } from '@/components/ui/SettingsSection'
 import { Toggle } from '@/components/ui/Toggle'
 import { resolveOmemoSendPolicy } from '@/e2ee/omemoSendPolicy'
 import { getOmemoAvailability, type OmemoAvailability } from '@/e2ee/omemoAvailability'
-import { eraseSealedAccount } from '@/e2ee/TauriKeychainStorageBackend'
+import { eraseSealedAccount, getLinuxOmemoStorageMode, type LinuxOmemoStorageMode } from '@/e2ee/TauriKeychainStorageBackend'
 import { pauseOmemoPublicationForErasure, registerOmemo, resumeOmemoMaintenance, turnOffOmemo, unregisterOmemoForAccount } from '@/e2ee/registerOmemo'
 import { platform } from '@/platform'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { useToastStore } from '@/stores/toastStore'
 import { OmemoDevicesSection } from './OmemoDevicesSection'
+
+function OmemoStorageStatus({ account }: { account: string }) {
+  const { t } = useTranslation()
+  const [mode, setMode] = useState<LinuxOmemoStorageMode | null>(null)
+  const key = 'settings.encryption.omemo.storage'
+
+  useEffect(() => {
+    let cancelled = false
+    void getLinuxOmemoStorageMode(account).then(result => {
+      if (!cancelled) setMode(result)
+    })
+    return () => { cancelled = true }
+  }, [account])
+
+  if (!mode) return null
+  return (
+    <div className="mt-3 space-y-1 text-sm text-fluux-muted" role="status">
+      <dl className="flex flex-wrap gap-x-2">
+        <dt className="font-medium text-fluux-text">{t(`${key}.title`)}</dt>
+        <dd>{t(`${key}.${mode}`)}</dd>
+      </dl>
+      {mode === 'local-file' && <p>{t(`${key}.localFileExplanation`)}</p>}
+    </div>
+  )
+}
 
 export function OmemoSettings() {
   const { t } = useTranslation()
@@ -24,7 +49,8 @@ export function OmemoSettings() {
   const [availability, setAvailability] = useState<OmemoAvailability | null>(null)
   const [busy, setBusy] = useState(false)
   const [confirmAccount, setConfirmAccount] = useState<string | null>(null)
-  const desktop = platform().shell === 'desktop'
+  const { shell, os } = platform()
+  const desktop = shell === 'desktop'
   const account = jid ? getBareJid(jid) : null
   const online = status === 'online' && !!account
   const key = 'settings.encryption.omemo'
@@ -115,6 +141,9 @@ export function OmemoSettings() {
                 {t('settings.encryption.omemoDevices.retry')}
               </button>
             </div>
+          )}
+          {os === 'linux' && availability === 'available' && account && enabled && !busy && (
+            <OmemoStorageStatus key={JSON.stringify([account, registered, failure?.code])} account={account} />
           )}
           {availability === 'available' && account && (
             <button type="button" className="mt-3 text-sm text-fluux-error underline disabled:opacity-50" disabled={busy || !online}

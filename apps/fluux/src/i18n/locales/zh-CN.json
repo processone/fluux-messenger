@@ -1168,6 +1168,13 @@
                     "omemo-withdraw-bundle": "无法撤回此设备的 OMEMO 密钥包。请重试关闭 OMEMO。"
                 },
                 "eraseTitle": "要清除此账号的 OMEMO 数据吗？",
+                "storage": {
+                    "title": "密钥存储",
+                    "os-keyring": "系统密钥环",
+                    "local-file": "本地文件",
+                    "unknown": "未知",
+                    "localFileExplanation": "密钥保存在由 Linux 文件权限保护的文件中，而不是系统密钥环中。"
+                },
                 "eraseAction": "清除本地 OMEMO 数据",
                 "eraseWarning": "此操作会永久删除此设备上该账号的 OMEMO 密钥、会话和信任决定。你可能无法再读取未读消息。",
                 "erased": "已清除此账号的本地 OMEMO 数据。",

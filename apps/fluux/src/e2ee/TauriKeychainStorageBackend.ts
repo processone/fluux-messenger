@@ -40,6 +40,19 @@ export async function eraseSealedAccount(account: string, checkSession: () => vo
   }
 }
 
+export type LinuxOmemoStorageMode = 'os-keyring' | 'local-file' | 'unknown'
+
+export async function getLinuxOmemoStorageMode(account: string): Promise<LinuxOmemoStorageMode> {
+  try {
+    const { invoke } = await import('@tauri-apps/api/core')
+    const mode = await invoke<unknown>('e2ee_store_linux_status', { account })
+    if (mode === 'os-keyring' || mode === 'local-file') return mode
+  } catch {
+    // A missing status command must not change native OMEMO availability.
+  }
+  return 'unknown'
+}
+
 /** A desktop-only backend. The SDK still owns plugin key names within this namespace. */
 export class TauriKeychainStorageBackend implements StorageBackend {
   // Capture before the asynchronous native normalization, so a late lookup cannot outlive erasure.

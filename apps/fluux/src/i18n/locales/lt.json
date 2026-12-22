@@ -1172,6 +1172,13 @@
                     "omemo-withdraw-bundle": "Nepavyko atšaukti įrenginio raktų rinkinio. Bandykite išjungti OMEMO dar kartą."
                 },
                 "eraseTitle": "Ištrinti šios paskyros OMEMO duomenis?",
+                "storage": {
+                    "title": "Rakto saugojimas",
+                    "os-keyring": "Sistemos raktinė",
+                    "local-file": "Vietinis failas",
+                    "unknown": "Nežinoma",
+                    "localFileExplanation": "Raktas saugomas faile, kurį saugo „Linux“ failų prieigos teisės, o ne sistemos raktinė."
+                },
                 "eraseAction": "Ištrinti vietinius OMEMO duomenis",
                 "eraseWarning": "Šiame įrenginyje visam laikui bus ištrinti šios paskyros OMEMO raktai, seansai ir pasitikėjimo sprendimai. Galite nebegalėti perskaityti neskaitytų žinučių.",
                 "erased": "Šios paskyros vietiniai OMEMO duomenys ištrinti.",

@@ -1172,6 +1172,13 @@
                     "omemo-withdraw-bundle": "No se pudo retirar el paquete OMEMO. Intenta desactivar OMEMO de nuevo."
                 },
                 "eraseTitle": "¿Borrar los datos OMEMO de esta cuenta?",
+                "storage": {
+                    "title": "Almacenamiento de la clave",
+                    "os-keyring": "Depósito de claves del sistema",
+                    "local-file": "Archivo local",
+                    "unknown": "Desconocido",
+                    "localFileExplanation": "La clave se guarda en un archivo protegido por los permisos de Linux, no en el depósito de claves del sistema."
+                },
                 "eraseAction": "Borrar datos OMEMO locales",
                 "eraseWarning": "Se borrarán de forma permanente las claves, las sesiones y las decisiones de confianza OMEMO de esta cuenta en este dispositivo. Podrías perder acceso a mensajes no leídos.",
                 "erased": "Se borraron los datos OMEMO locales de esta cuenta.",

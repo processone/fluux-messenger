@@ -1173,6 +1173,13 @@
                     "omemo-withdraw-bundle": "Balík kľúčov tohto zariadenia sa nepodarilo stiahnuť. Skúste OMEMO znova vypnúť."
                 },
                 "eraseTitle": "Vymazať údaje OMEMO tohto účtu?",
+                "storage": {
+                    "title": "Uloženie kľúča",
+                    "os-keyring": "Systémová kľúčenka",
+                    "local-file": "Lokálny súbor",
+                    "unknown": "Neznáme",
+                    "localFileExplanation": "Kľúč je uložený v súbore chránenom prístupovými právami Linuxu, nie v systémovej kľúčenke."
+                },
                 "eraseAction": "Vymazať miestne údaje OMEMO",
                 "eraseWarning": "Kľúče, relácie a rozhodnutia o dôvere budú v tomto zariadení nenávratne vymazané. Môžete stratiť prístup k neprečítaným správam.",
                 "erased": "Miestne údaje OMEMO tohto účtu boli vymazané.",

@@ -1,4 +1,4 @@
-import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { buildScopedStorageKey, E2EEManager, InMemoryStorageBackend } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
@@ -73,6 +73,72 @@ it('explains why Flatpak on Btrfs cannot opt in and leaves the switch disabled (
   expect(toggle.disabled).toBe(true)
   expect(toggle.getAttribute('aria-describedby')).toBe(reason.id)
   expect(toggle.getAttribute('aria-checked')).toBe('false')
+})
+
+// OMEMO roadmap session 04: the status is read-only and follows the opted-in Linux account.
+const storageStatusCommand = 'e2ee_store_linux_status'
+const storageLabel = `${label}.storage`
+
+it.each([
+  ['os-keyring', 'os-keyring'],
+  ['local-file', 'local-file'],
+  ['unknown', 'unknown'],
+  ['api-error', 'unknown'],
+])('shows %s storage as %s on Linux', async (response, expected) => {
+  setPlatformForTesting({ shell: 'desktop', os: 'linux' })
+  useEncryptionSettingsStore.getState().setOmemoEnabled(true)
+  invoke.mockImplementation(async (command) => {
+    if (command === 'e2ee_omemo_availability') return 'available'
+    if (command === storageStatusCommand && response !== 'api-error') return response
+    throw new Error('Unknown command')
+  })
+  render(<OmemoSettings />)
+  await waitFor(() => expect(invoke.mock.calls).toEqual([
+    ['e2ee_omemo_availability'], [storageStatusCommand, { account }],
+  ]))
+  expect(await screen.findByText(`${storageLabel}.${expected}`)).toBeVisible()
+  if (expected === 'local-file') {
+    expect(screen.getByText(`${storageLabel}.localFileExplanation`)).toBeVisible()
+  } else {
+    expect(screen.queryByText(`${storageLabel}.localFileExplanation`)).not.toBeInTheDocument()
+  }
+  expect(screen.getByRole('switch', { name: `${label}.label` })).toBeEnabled()
+})
+
+it('does not show the previous account storage mode when its response arrives late', async () => {
+  setPlatformForTesting({ shell: 'desktop', os: 'linux' })
+  useEncryptionSettingsStore.getState().setOmemoEnabled(true)
+  let finishPrevious!: (mode: string) => void
+  const previous = new Promise<string>(resolve => { finishPrevious = resolve })
+  invoke.mockImplementation(async (command, args) => {
+    if (command === 'e2ee_omemo_availability') return 'available'
+    if (command === storageStatusCommand) return args.account === account ? previous : 'local-file'
+    throw new Error('Unknown command')
+  })
+  const { rerender } = render(<OmemoSettings />)
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith(storageStatusCommand, { account }))
+  owner = 'robin@example.org'
+  rerender(<OmemoSettings />)
+  expect(await screen.findByText(`${storageLabel}.local-file`)).toBeVisible()
+  await act(async () => finishPrevious('os-keyring'))
+  expect(screen.getByText(`${storageLabel}.local-file`)).toBeVisible()
+  expect(screen.queryByText(`${storageLabel}.os-keyring`)).not.toBeInTheDocument()
+})
+
+it.each([
+  { os: 'linux', enabled: false, availability: 'available' },
+  { os: 'linux', enabled: true, availability: 'flatpak-btrfs' },
+  { os: 'linux', enabled: true, availability: 'flatpak-filesystem-unknown' },
+  { os: 'macos', enabled: true, availability: 'available' },
+  { os: 'windows', enabled: true, availability: 'available' },
+] as const)('does not request storage mode on $os with enabled=$enabled and availability=$availability', async ({ os, enabled, availability }) => {
+  setPlatformForTesting({ shell: 'desktop', os })
+  useEncryptionSettingsStore.getState().setOmemoEnabled(enabled)
+  invoke.mockResolvedValue(availability)
+  render(<OmemoSettings />)
+  await screen.findByText(availability === 'available' ? `${label}.description` : `${label}.availability.${availability}`)
+  expect(invoke.mock.calls).toEqual([['e2ee_omemo_availability']])
+  expect(screen.queryByText(`${storageLabel}.title`)).not.toBeInTheDocument()
 })
 
 it('erases only the confirmed account and warns first (FLM-1201 part 3)', async () => {
