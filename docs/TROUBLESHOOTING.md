@@ -101,3 +101,39 @@ You can also set the `RUST_LOG` environment variable to override the log filter:
 ```bash
 RUST_LOG=debug fluux-messenger
 ```
+
+## Linux Graphics Acceleration
+
+On Linux, Fluux turns accelerated compositing off in WebKitGTK, so the interface is painted on the CPU. This avoids a crash on some Wayland systems, `Error 71 (Protocol error) dispatching to Wayland display`, which can stop the window from opening ([tauri-apps/tauri#10702](https://github.com/tauri-apps/tauri/issues/10702)).
+
+If the interface is slow on a computer with a working GPU driver, you can try acceleration for one launch. Quit Fluux completely first, including from the tray: while it is running, a second launch only brings its window forward and ignores the variable.
+
+```bash
+FLUUX_GPU=1 fluux-messenger --verbose
+```
+
+With the Flatpak:
+
+```bash
+flatpak run --env=FLUUX_GPU=1 net.process_one.fluux --verbose
+```
+
+This is experimental:
+
+- It has not been measured on a real GPU, so it may not help.
+- It can bring the Wayland crash back. WebKitGTK 2.54.2 fixed one cause, seen with NVIDIA drivers, but a newer version does not guarantee that your system is unaffected.
+- Without a hardware OpenGL driver, for example in many virtual machines, it makes scrolling much slower.
+
+To go back, quit Fluux and start it without the variable. Nothing is saved.
+
+| `FLUUX_GPU` | Effect |
+|-------------|--------|
+| Not set | Fluux sets `WEBKIT_DISABLE_DMABUF_RENDERER=1`, replacing any value you set. Acceleration is off. |
+| `1` | Fluux sets no WebKitGTK variable, and WebKitGTK uses acceleration if it can. |
+| `0` | Fluux also sets `WEBKIT_DISABLE_COMPOSITING_MODE=1`. This can help with a grey window or `EGL_BAD_PARAMETER` errors on WebKitGTK older than 2.44; later versions already paint on the CPU by default. |
+
+Any other value counts as not set. The older `FLUUX_DISABLE_GPU` still works like `FLUUX_GPU=0`, whatever its value, and wins if both are set.
+
+With `FLUUX_GPU=1`, WebKitGTK variables you exported yourself still apply. If `WEBKIT_DISABLE_DMABUF_RENDERER` or `WEBKIT_DISABLE_COMPOSITING_MODE` is set to anything but `0`, acceleration stays off.
+
+`--verbose` prints the choice at startup under `WebKitGTK GPU settings`. "Requested" means that Fluux did not turn acceleration off; WebKitGTK can still refuse it. The variables are also in the `[Environment]` log line. If you report a result, say whether scrolling improved and attach [diagnostics](#save-diagnostics-for-a-bug-report).

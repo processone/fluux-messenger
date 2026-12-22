@@ -26,26 +26,16 @@ mod native_storage;
 #[cfg(any(target_os = "macos", test))]
 mod startup_recovery;
 
-// Linux: Apply WebKitGTK GPU workaround env vars BEFORE main() runs.
+#[cfg(any(target_os = "linux", test))]
+mod linux_graphics;
+
+// Linux: choose the WebKitGTK rendering variables BEFORE main() runs.
 // This uses ctor to run a static constructor before any other code,
 // ensuring the env vars are set before WebKitGTK initializes.
-//
-// WEBKIT_DISABLE_DMABUF_RENDERER is always set to work around a Wayland crash:
-// "Error 71 (Protocol error) dispatching to Wayland display."
-// See: https://github.com/tauri-apps/tauri/issues/10702
-//
-// WEBKIT_DISABLE_COMPOSITING_MODE is additionally set when FLUUX_DISABLE_GPU
-// is defined, for NVIDIA EGL display issues (grey screen / EGL_BAD_PARAMETER).
 #[cfg(target_os = "linux")]
 #[ctor::ctor(unsafe)]
 fn set_linux_webkit_env() {
-    // Work around WebKitGTK dmabuf renderer crash on Wayland
-    std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
-
-    // Full GPU disable on request (for NVIDIA EGL issues)
-    if std::env::var("FLUUX_DISABLE_GPU").is_ok() {
-        std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
-    }
+    linux_graphics::apply();
 
     // Keep the loopback hop to the local XMPP bridge off any system-wide proxy.
     // Must run before WebKitGTK/libsoup initializes its proxy resolver.
@@ -1345,20 +1335,10 @@ fn print_startup_diagnostics() {
 
     #[cfg(target_os = "linux")]
     {
-        let compositing_disabled = std::env::var("WEBKIT_DISABLE_COMPOSITING_MODE")
-            .map(|v| v == "1")
-            .unwrap_or(false);
-
         eprintln!("WebKitGTK GPU settings:");
-        eprintln!("  WEBKIT_DISABLE_DMABUF_RENDERER: always enabled (Wayland crash workaround)");
-        eprintln!(
-            "  WEBKIT_DISABLE_COMPOSITING_MODE: {}",
-            if compositing_disabled {
-                "enabled (FLUUX_DISABLE_GPU set)"
-            } else {
-                "disabled (set FLUUX_DISABLE_GPU to enable)"
-            }
-        );
+        for line in linux_graphics::describe_current() {
+            eprintln!("  {line}");
+        }
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -1479,9 +1459,9 @@ fn main() {
         eprintln!();
         eprintln!("Environment variables:");
         eprintln!("  RUST_LOG              Override log filter (e.g. RUST_LOG=debug)");
-        eprintln!(
-            "  FLUUX_DISABLE_GPU     Disable compositing mode (Linux, for NVIDIA EGL issues)"
-        );
+        eprintln!("  FLUUX_GPU=1           Try accelerated compositing (Linux, off by default:");
+        eprintln!("                        it can crash on Wayland or be slower without a GPU)");
+        eprintln!("  FLUUX_GPU=0           Force CPU painting (Linux)");
         std::process::exit(0);
     }
 

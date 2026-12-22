@@ -269,6 +269,7 @@ fn linux_session_and_graphics() -> (Option<String>, Vec<(String, String)>) {
         "WEBKIT_DISABLE_DMABUF_RENDERER",
         "WEBKIT_DISABLE_COMPOSITING_MODE",
         "LIBGL_ALWAYS_SOFTWARE",
+        "FLUUX_GPU",
         "FLUUX_DISABLE_GPU",
     ]
     .iter()
