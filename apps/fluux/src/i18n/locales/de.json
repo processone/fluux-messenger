@@ -1171,6 +1171,13 @@
                     "omemo-withdraw-bundle": "Das Schlüsselpaket konnte nicht zurückgezogen werden. Versuche erneut, OMEMO zu deaktivieren."
                 },
                 "eraseTitle": "OMEMO-Daten dieses Kontos löschen?",
+                "storage": {
+                    "title": "Schlüsselspeicher",
+                    "os-keyring": "Schlüsselbund des Systems",
+                    "local-file": "Lokale Datei",
+                    "unknown": "Unbekannt",
+                    "localFileExplanation": "Der Schlüssel liegt in einer Datei, die durch Linux-Dateiberechtigungen geschützt ist, nicht im Schlüsselbund des Systems."
+                },
                 "eraseAction": "Lokale OMEMO-Daten löschen",
                 "eraseWarning": "Die lokalen OMEMO-Schlüssel, Sitzungen und Vertrauensentscheidungen für dieses Konto werden unwiderruflich gelöscht. Ungelesene Nachrichten sind danach möglicherweise nicht mehr lesbar.",
                 "erased": "Die lokalen OMEMO-Daten dieses Kontos wurden gelöscht.",

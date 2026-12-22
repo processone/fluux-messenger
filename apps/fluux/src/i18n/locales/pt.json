@@ -1173,6 +1173,13 @@
                     "omemo-withdraw-bundle": "Não foi possível retirar o pacote de chaves OMEMO. Tente desativar o OMEMO novamente."
                 },
                 "eraseTitle": "Apagar os dados OMEMO desta conta?",
+                "storage": {
+                    "title": "Armazenamento da chave",
+                    "os-keyring": "Chaveiro do sistema",
+                    "local-file": "Arquivo local",
+                    "unknown": "Desconhecido",
+                    "localFileExplanation": "A chave fica num arquivo protegido pelas permissões do Linux, e não no chaveiro do sistema."
+                },
                 "eraseAction": "Apagar dados OMEMO locais",
                 "eraseWarning": "Isso apaga definitivamente as chaves, sessões e decisões de confiança OMEMO desta conta neste dispositivo. Você pode perder o acesso a mensagens não lidas.",
                 "erased": "Os dados OMEMO locais desta conta foram apagados.",

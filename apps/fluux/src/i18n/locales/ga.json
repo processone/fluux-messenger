@@ -1174,6 +1174,13 @@
                     "omemo-withdraw-bundle": "Níorbh fhéidir beart eochracha an ghléis a tharraingt siar. Bain triail eile as OMEMO a mhúchadh."
                 },
                 "eraseTitle": "An scriosfar sonraí OMEMO an chuntais seo?",
+                "storage": {
+                    "title": "Stóráil na heochrach",
+                    "os-keyring": "Fáinne eochracha an chórais",
+                    "local-file": "Comhad áitiúil",
+                    "unknown": "Anaithnid",
+                    "localFileExplanation": "Stóráiltear an eochair i gcomhad atá cosanta ag ceadanna comhaid Linux, seachas i bhfáinne eochracha an chórais."
+                },
                 "eraseAction": "Scrios sonraí áitiúla OMEMO",
                 "eraseWarning": "Scriosfar go buan na heochracha, na seisiúin agus na cinntí iontaoibhe OMEMO don chuntas seo ar an ngléas. Seans go gcaillfidh tú rochtain ar theachtaireachtaí neamhléite.",
                 "erased": "Scriosadh sonraí áitiúla OMEMO an chuntais seo.",

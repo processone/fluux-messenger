@@ -1021,6 +1021,13 @@
                     "omemo-withdraw-bundle": "Couldn't withdraw this device's OMEMO bundle. Try turning off OMEMO again."
                 },
                 "eraseTitle": "Erase this account's OMEMO data?",
+                "storage": {
+                    "title": "Key storage",
+                    "os-keyring": "OS keyring",
+                    "local-file": "Local file",
+                    "unknown": "Unknown",
+                    "localFileExplanation": "The key is stored in a file protected by Linux file permissions, not by the OS keyring."
+                },
                 "eraseAction": "Erase local OMEMO data",
                 "eraseWarning": "This permanently removes the OMEMO keys, sessions and trust decisions stored for this account on this device. You may lose access to unread messages.",
                 "erased": "This account's local OMEMO data was erased.",

@@ -1170,6 +1170,13 @@
                     "omemo-withdraw-bundle": "Seadme võtmepaketti ei õnnestunud tagasi võtta. Proovi OMEMO uuesti välja lülitada."
                 },
                 "eraseTitle": "Kas kustutada selle konto OMEMO andmed?",
+                "storage": {
+                    "title": "Võtme talletamine",
+                    "os-keyring": "Süsteemi võtmerõngas",
+                    "local-file": "Kohalik fail",
+                    "unknown": "Teadmata",
+                    "localFileExplanation": "Võti on talletatud Linuxi failiõigustega kaitstud faili, mitte süsteemi võtmerõngasse."
+                },
                 "eraseAction": "Kustuta kohalikud OMEMO andmed",
                 "eraseWarning": "Selle konto OMEMO-võtmed, seansid ja usaldusotsused kustutatakse sellest seadmest jäädavalt. Lugemata sõnumid võivad muutuda kättesaamatuks.",
                 "erased": "Selle konto kohalikud OMEMO andmed kustutati.",

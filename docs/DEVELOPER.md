@@ -877,6 +877,19 @@ adapter. The probe does not open the sealed store. Flatpak stays blocked if
 its app data is on Btrfs or its filesystem cannot be identified; the
 sandbox hides the mount records needed to protect the original key.
 
+On Linux, Settings → Encryption → OMEMO separately calls
+`e2ee_store_linux_status` for the opted-in account. It reads only an in-memory
+result. Ordinary sealed-store operations confirm the backing after successful
+initialization or after authenticating the snapshot. A local file also needs
+to be a regular file with mode 0600. The status command does not touch the
+filesystem, contact Secret Service, or unlock anything. It cannot infer file
+mode merely because a provider is missing. A failed account open, a failed or
+empty load, or an erasure clears the last confirmation. Settings subscribes to
+`e2ee-store-linux-status-changed` before reading the result. The event carries
+no account or mode; it tells the view to reread the status of its active account.
+A confirmed mode describes backing, not a live provider health or unlock check.
+The command doesn't change eligibility.
+
 For an opted-in account, install the adapter under `omemo:2`; do not replace
 the OpenPGP storage backend. Turning OMEMO off withdraws that device's PEP
 entries rather than deleting local keys. Do not use `e2ee_store_delete` for

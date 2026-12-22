@@ -1172,6 +1172,13 @@
                     "omemo-withdraw-bundle": "No s’ha pogut retirar el paquet de claus. Torna a provar de desactivar OMEMO."
                 },
                 "eraseTitle": "Vols esborrar les dades d’OMEMO d’aquest compte?",
+                "storage": {
+                    "title": "Emmagatzematge de la clau",
+                    "os-keyring": "Anell de claus del sistema",
+                    "local-file": "Fitxer local",
+                    "unknown": "Desconegut",
+                    "localFileExplanation": "La clau es desa en un fitxer protegit pels permisos de Linux, no a l’anell de claus del sistema."
+                },
                 "eraseAction": "Esborra les dades locals d’OMEMO",
                 "eraseWarning": "Això esborra definitivament les claus, les sessions i les decisions de confiança d’aquest compte en aquest dispositiu. Podries perdre accés a missatges no llegits.",
                 "erased": "S’han esborrat les dades locals d’OMEMO d’aquest compte.",
