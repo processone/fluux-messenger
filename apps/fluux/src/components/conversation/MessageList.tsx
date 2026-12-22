@@ -52,6 +52,7 @@ import { refreshDatePillsCoveredByFind } from './datePillFocus'
 import { JumpToLastReadPill } from './JumpToLastReadPill'
 import { getTopVisibleDate } from './getTopVisibleDate'
 import { useTanstackMessageVirtualizer } from './tanstackMessageVirtualizer'
+import { RoomHeightSnapshotContext } from './RoomHeightSnapshot'
 import { VirtualizerSpacer } from './VirtualizerSpacer'
 import {
   setActiveMessageListController,
@@ -535,41 +536,28 @@ export function MessageList<T extends BaseMessage>({
   )
 
   const initialRangeRef = useRef<(() => void) | null>(null)
+  const isolateInitialRange = !!calibrationKey && !targetMessageId && !firstNewMessageRow && windowAtLiveEdge !== false
   const virtualizer = useTanstackMessageVirtualizer({
     items: virtualItems, indexById, scrollRef: scrollContainerRef, estimateSize,
     sampleEstimateMetrics: sampleRowMetrics, initialMeasurements, onMeasured,
-    initialRangeRef: calibrationKey && !targetMessageId && !firstNewMessageRow && windowAtLiveEdge !== false
-      ? initialRangeRef : undefined,
+    initialRangeRef: isolateInitialRange ? initialRangeRef : undefined,
   })
   const activeVirtualizer = virtualized ? virtualizer : undefined
 
-  // Settled-height snapshot on unmount (conversation switch). @tanstack measures each row via a
-  // ResizeObserver and onMeasured writes that height to the persistent cache. On WebKit the SETTLED
-  // measurement is delivered late — often after the row has been windowed out or the list unmounted —
-  // so the cache keeps the row's TRANSIENT (pre-settle) height. On the next entry the seed is that
-  // transient value, the visible rows reflow to their real height right after the first paint, and the
-  // bottom-pin re-asserts: a one-time content jump (visible on WebKit, smooth on Chromium). Reading
-  // each mounted row's fractional height here — when it is fully settled in the DOM — overrides the
-  // transient with the settled value, so the NEXT seed matches the render and there is no reflow.
-  //
-  // useLayoutEffect (not useEffect) so the cleanup runs during the unmount commit while the rows are
-  // still attached (a passive cleanup runs after the DOM is removed → the height would read 0). Reads
-  // only, once per switch (~window+overscan rows). Keyed via data-index → virtualItems[i].key, so it
-  // covers every mounted row kind (messages, date separators, footer), matching the seed's key space.
-  //
-  // The same snapshot also runs on pagehide: a reload never runs unmount cleanups, so without it
-  // the ACTIVE conversation — the one visibly blinking after the reload — would never persist.
-  // persistHeightSnapshot mirrors the settled window to localStorage for the next session's seed.
+  // WebKit can deliver settled heights after rows unmount. Snapshot before
+  // a room switch mutates layout, or during layout cleanup while the old
+  // rows are still attached. Reloads only get the pagehide path.
+  const registerRoomSnapshot = use(RoomHeightSnapshotContext)
   useLayoutEffect(() => {
     if (!virtualized) return
     const scroller = scrollContainerRef.current
     const snapshotSettledRows = () => {
-      if (!scroller) return
+      if (!scroller) return false
       const { conversationId: cid, scalePct: scale, virtualItems: items } = onMeasuredParamsRef.current
       // Back can collapse the pane before the rows unmount. Compare the list width from the
       // cache's last valid sample: the text row used for that sample need not still be mounted.
       const width = scroller.clientWidth
-      if (!width || width !== sampledScrollerWidthRef.current) return
+      if (!width || width !== sampledScrollerWidthRef.current) return false
       const settled = collectSettledRowHeights(scroller, items, scale)
       for (const [key, height] of settled) {
         recordMeasuredHeight(cid, key, height)
@@ -577,16 +565,23 @@ export function MessageList<T extends BaseMessage>({
       // Persist under the conversation's validity tag; without one (sample never landed —
       // pathological), skip persisting rather than stamping heights with a made-up width.
       const bucket = getConversationWidthBucket(cid)
-      if (bucket !== undefined) {
-        persistHeightSnapshot(cid, settled, bucket)
-      }
+      if (bucket === undefined || !settled.size) return false
+      persistHeightSnapshot(cid, settled, bucket)
+      return true
     }
+    let captured = false
+    const unregister = registerRoomSnapshot?.(jid => {
+      if (jid === onMeasuredParamsRef.current.conversationId && scroller?.isConnected) {
+        captured = snapshotSettledRows()
+      }
+    })
     window.addEventListener('pagehide', snapshotSettledRows)
     return () => {
       window.removeEventListener('pagehide', snapshotSettledRows)
-      snapshotSettledRows()
+      unregister?.()
+      if (!captured) snapshotSettledRows()
     }
-  }, [virtualized, sampledScrollerWidthRef])
+  }, [virtualized, sampledScrollerWidthRef, registerRoomSnapshot])
 
   // Read the live virtualizer window from a stable callback so changes to the
   // rows do not restart the date listener. A separator at the top hides the pill.
@@ -1008,6 +1003,7 @@ export function MessageList<T extends BaseMessage>({
         className="flex-1 overflow-y-auto overflow-x-hidden px-4 pt-4 pb-0 overscroll-contain"
         style={{ overflowAnchor: 'auto' }}
         data-message-list
+        data-room-live-edge={virtualized && isolateInitialRange && !openingReadAnchor && !unreadCount ? '' : undefined}
         data-message-interaction={interaction.heldMessageId ?? undefined}
       >
         {hasContent && <div aria-hidden="true" data-scroll-fade="top" className="message-scroll-fade-top" />}
