@@ -17,10 +17,15 @@ export const changelog: ChangelogEntry[] = [
     version: '0.20.0',
     date: 'Unreleased',
     sections: [{
+      type: 'added',
+      items: [
+        'Try experimental OMEMO 2 and legacy OMEMO in one-to-one chats on supported desktops. It is off by default. To turn it on, go to Settings → Encryption → OMEMO. You can send encrypted files to eligible devices, including legacy-only devices and a mix of OMEMO 2 and legacy devices. If a contact device needs legacy OMEMO, Fluux sends the file first and any caption as a separate encrypted message.',
+      ],
+    }, {
       type: 'changed',
       items: [
         'Find the app version and help links in Settings → About, or open About directly from the account menu. With Advanced mode on, use Settings → Advanced to show or hide the console on desktop and wide layouts',
-        'Find experimental OMEMO in Settings → Encryption → OMEMO on supported desktops. OMEMO stays off unless you turn it on',
+        'Native XMPP accounts now remember the server’s public key instead of its certificate. A valid certificate renewal with the same key no longer prompts; a different key stops sign-in for review. The same trust applies to iPhone notification previews.',
         'In OMEMO 2 desktop chats, Fluux explains when a message was not encrypted for this device and how to ask for a fresh encrypted copy',
       ],
     }, {

@@ -78,6 +78,7 @@ server/
 .superpowers/
 .agents/
 AGENTS.md
+!/AGENTS.md
 CLAUDE.md
 
 # Gas Town (added by gt)
