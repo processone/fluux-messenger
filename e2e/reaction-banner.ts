@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import type { DemoClient } from '@fluux/sdk/demo'
-import fr from '../apps/fluux/src/i18n/locales/fr.json'
+import fr from '../apps/fluux/src/i18n/locales/fr.json' with { type: 'json' }
 import { arrive, jidFor, keepJson, setupInteraction, TARGET, type ConversationKind } from './harness/messageInteraction'
 
 type DemoWindow = typeof window & {
