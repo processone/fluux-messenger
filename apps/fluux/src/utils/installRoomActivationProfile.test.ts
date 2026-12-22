@@ -1,26 +1,47 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { installRoomActivationProfile } from './installRoomActivationProfile'
 
-afterEach(() => {
+function unload() {
   window.__roomActivationProfile?.stop()
   delete window.__roomActivationProfile
+}
+
+afterEach(() => {
+  unload()
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
+  vi.restoreAllMocks()
+  sessionStorage.clear()
+  localStorage.clear()
 })
 
-it('only starts once on explicit opt-in, independently of slow logs', () => {
-  const getItem = vi.fn().mockReturnValue(null)
-  vi.stubGlobal('sessionStorage', { getItem })
+it('starts once by default in development and supports a per-tab opt-out', () => {
+  installRoomActivationProfile()
+  const profile = window.__roomActivationProfile
+  expect(profile?.snapshot()).toMatchObject({ completed: 0, visibleMs: { samples: 0 } })
+  installRoomActivationProfile()
+  expect(window.__roomActivationProfile).toBe(profile)
+  unload()
+  sessionStorage.setItem('fluux.roomActivationProfile', '0')
   installRoomActivationProfile()
   expect(window.__roomActivationProfile).toBeUndefined()
-  getItem.mockReturnValue('1')
+})
+
+it('keeps production opt-in and in memory only', () => {
+  vi.stubEnv('DEV', false)
+  installRoomActivationProfile()
+  expect(window.__roomActivationProfile).toBeUndefined()
+  sessionStorage.setItem('fluux.roomActivationProfile', '1')
   installRoomActivationProfile()
   const profile = window.__roomActivationProfile
   expect(profile?.snapshot()).toMatchObject({ completed: 0 })
-  installRoomActivationProfile()
-  expect(window.__roomActivationProfile).toBe(profile)
+  expect(profile?.history).toBeUndefined()
+  unload()
+  expect(localStorage.length).toBe(0)
 })
 
 it('leaves startup alone if session storage is denied', () => {
+  vi.stubEnv('DEV', false)
   vi.stubGlobal('sessionStorage', { getItem() { throw new Error('denied') } })
   installRoomActivationProfile()
   expect(window.__roomActivationProfile).toBeUndefined()

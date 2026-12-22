@@ -15,28 +15,29 @@ interface Open {
   renderMs?: number
   observer?: IntersectionObserver
   deadline: number
-  log: Log
+  log?: Log
+  visible?: (activation: number, ms: number) => void
 }
 
 let current: Open | undefined
 
-function stop() {
+export function stopRoomTiming() {
   if (!current) return
   clearTimeout(current.deadline)
   current.observer?.disconnect()
-  document.removeEventListener('visibilitychange', stop)
+  document.removeEventListener('visibilitychange', stopRoomTiming)
   current = undefined
 }
 
 // Only the activation's own reads count. Background catch-up can read the same
 // room concurrently, and a superseded activation can still finish its read.
-export function trackRoomStage(event: Stage, jid: string | null, log: Log) {
+export function trackRoomStage(event: Stage, jid: string | null, log?: Log, visible?: Open['visible']) {
   const { stage, activation } = event
   if (stage === 'start' || stage === 'cancel') {
-    stop()
+    stopRoomTiming()
     if (stage === 'cancel' || !jid || document.hidden || typeof IntersectionObserver === 'undefined') return
-    current = { activation, jid, start: performance.now(), cacheMs: 0, log, deadline: window.setTimeout(stop, 15000) }
-    document.addEventListener('visibilitychange', stop)
+    current = { activation, jid, start: performance.now(), cacheMs: 0, log, visible, deadline: window.setTimeout(stopRoomTiming, 15000) }
+    document.addEventListener('visibilitychange', stopRoomTiming)
     return
   }
   if (!current || activation !== current.activation) return
@@ -47,7 +48,7 @@ export function trackRoomStage(event: Stage, jid: string | null, log: Log) {
   }
   if (stage === 'activate') {
     // A cold open could spend the next seconds waiting for the archive.
-    if (!jid || jid !== current.jid) return stop()
+    if (!jid || jid !== current.jid) return stopRoomTiming()
     current.released = performance.now()
   }
 }
@@ -75,9 +76,10 @@ export function roomListCommitted(jid: string, list: HTMLElement | null) {
       e.intersectionRect.height > 0 && list.contains(e.target) &&
       e.target.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) !== false)
     if (!visible) return
-    stop()
+    stopRoomTiming()
     const duration = visible.time - open.start
-    if (duration < SLOW_STAGE_MIN_MS) return
+    open.visible?.(open.activation, duration)
+    if (!open.log || duration < SLOW_STAGE_MIN_MS) return
     const waits = Object.entries({
       cache: open.cacheMs,
       otherActivation: Math.max(0, released - open.start - open.cacheMs),
