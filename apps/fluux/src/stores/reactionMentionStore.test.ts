@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { reactionMentionStore } from './reactionMentionStore'
 
-const m = (over = {}) => ({ id: 'c1:msg1', conversationId: 'c1', messageId: 'msg1', reactorName: 'Marie', emoji: '❤️', preview: 'hi', ...over })
+const m = (over = {}) => ({ id: 'c1:msg1', conversationId: 'c1', messageId: 'msg1', reactorId: 'marie@fluux.chat', reactorName: 'Marie', emoji: '❤️', preview: 'hi', ...over })
 
 describe('reactionMentionStore', () => {
   beforeEach(() => reactionMentionStore.getState().clearConversation('c1'))

@@ -894,7 +894,7 @@ describe.each(KINDS)('conversation thread: $name view', (kind) => {
 
   describe('mentions above the composer', () => {
     it('jumps to the reacted message from its pill', () => {
-      reactionMentionStore.getState().addMention({ id: 'r1', conversationId: firstId, messageId: 'm1', reactorName: 'Alice', emoji: '👍', preview: 'hi' })
+      reactionMentionStore.getState().addMention({ id: 'r1', conversationId: firstId, messageId: 'm1', reactorId: 'alice@fluux.chat', reactorName: 'Alice', emoji: '👍', preview: 'hi' })
       kind.mount()
       const pill = screen.getByRole('button', { name: 'See' })
       fireEvent.click(pill)
@@ -902,7 +902,7 @@ describe.each(KINDS)('conversation thread: $name view', (kind) => {
     })
 
     it('forgets this conversation\'s reaction pills when it is left', () => {
-      reactionMentionStore.getState().addMention({ id: 'r1', conversationId: firstId, messageId: 'm1', reactorName: 'Alice', emoji: '👍', preview: 'hi' })
+      reactionMentionStore.getState().addMention({ id: 'r1', conversationId: firstId, messageId: 'm1', reactorId: 'alice@fluux.chat', reactorName: 'Alice', emoji: '👍', preview: 'hi' })
       const { unmount } = kind.mount()
       expect(reactionMentionStore.getState().mentions.has(firstId)).toBe(true)
       unmount()

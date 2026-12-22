@@ -31,6 +31,7 @@ export function useReactionNotifications(): void {
       m: {
         conversationId: string
         messageId: string
+        reactorId: string
         reactorName: string
         emoji: string
         preview: string
@@ -60,6 +61,7 @@ export function useReactionNotifications(): void {
           id: `${m.conversationId}:${m.messageId}`,
           conversationId: m.conversationId,
           messageId: m.messageId,
+          reactorId: m.reactorId,
           reactorName: m.reactorName,
           emoji: m.emoji,
           preview: m.preview,
@@ -74,7 +76,8 @@ export function useReactionNotifications(): void {
 
       // Skip own reactions
       const myJid = getBareJid(connectionStore.getState().jid ?? '')
-      if (getBareJid(reactorJid) === myJid) return
+      const reactorId = getBareJid(reactorJid)
+      if (reactorId === myJid) return
 
       // Only notify for our own outgoing messages. The resident array holds only
       // the active conversation's messages (deactivation evicts the rest), and even
@@ -98,6 +101,10 @@ export function useReactionNotifications(): void {
       // navigation/scroll machinery (targetMessageId → getIndexForMessageId /
       // data-message-id) resolves only the client id, so normalize to it here.
       const canonicalMessageId = message.id
+      if (emojis.length === 0) {
+        useReactionMentionStore.getState().dismissMention(conversationId, `${conversationId}:${canonicalMessageId}`, reactorId)
+        return
+      }
 
       // "Last message" only applies while the conversation is active and the message
       // is resident; a cache-recovered message is either non-active (→ toast) or
@@ -118,6 +125,7 @@ export function useReactionNotifications(): void {
       dispatchDecision(decision, {
         conversationId,
         messageId: canonicalMessageId,
+        reactorId,
         reactorName,
         emoji: emojis[0] ?? '',
         preview: reactionPreviewText(message, t),
@@ -151,6 +159,10 @@ export function useReactionNotifications(): void {
       // MUC reactions reference the server stanza-id; navigation needs the client id
       // (same normalization as the 1:1 path above).
       const canonicalMessageId = message.id
+      if (emojis.length === 0) {
+        useReactionMentionStore.getState().dismissMention(roomJid, `${roomJid}:${canonicalMessageId}`, reactorNick)
+        return
+      }
 
       const isActive = state.activeRoomJid === roomJid
       const isLastMessage = roomMessages.length > 0 ? roomMessages[roomMessages.length - 1].id === canonicalMessageId : false
@@ -167,6 +179,7 @@ export function useReactionNotifications(): void {
       dispatchDecision(decision, {
         conversationId: roomJid,
         messageId: canonicalMessageId,
+        reactorId: reactorNick,
         reactorName: reactorNick,
         emoji: emojis[0] ?? '',
         preview: reactionPreviewText(message, t),
