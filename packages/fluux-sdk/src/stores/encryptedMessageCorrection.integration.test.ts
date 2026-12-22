@@ -516,8 +516,11 @@ describe('sending an edit of an encrypted message', () => {
     expect((await stored())[0]).toMatchObject({ body: 'genuine', securityContext: verified('openpgp') })
   })
 
-  it('is not misled by a cleartext message from the contact under the same id', async () => {
-    await cache.saveMessages('chat', [original({ body: 'decoy', stanzaId: 'arch-0', timestamp: new Date('2026-12-20T09:00:00Z') }), mine])
+  // A message sent from this device stores its full JID, one from the archive the bare JID.
+  it.each([OWN, `${OWN}/desktop`].flatMap(from => ['resident', 'evicted'].map(placement => ({ from, placement }))))(
+    'is not misled by a cleartext message from the contact under the same id ($from, $placement)', async ({ from, placement }) => {
+    await cache.saveMessages('chat', [original({ body: 'decoy', stanzaId: 'arch-0', timestamp: new Date('2026-12-20T09:00:00Z') }), { ...mine, from }])
+    if (placement === 'resident') await chatStore.getState().loadMessagesFromCache(PEER)
     const { chat, sent } = harness()
     await expect(chat.sendCorrection(PEER, mine.id, 'now public')).rejects.toBeInstanceOf(E2EEEncryptionRequiredError)
     expect(sent).toHaveLength(0)

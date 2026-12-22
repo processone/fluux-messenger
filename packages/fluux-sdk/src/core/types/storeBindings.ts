@@ -172,8 +172,8 @@ export interface ChatBindings {
   getMessage: (conversationId: string, messageId: ChatMessageTarget) => Message | undefined
   triggerAnimation: (conversationId: string, animation: string, senderName?: string) => void
 
-  /** Resolve a message's wire reference against the canonical cache, not a partial resident window. Both sides can use one id: `from` selects the author. */
-  resolveReactionTarget?: (conversationId: string, targetId: string, from?: string) => Promise<Message | null>
+  /** Resolve a message's wire reference against the canonical cache, not a partial resident window. One id can name several messages: `accepts` picks among them. */
+  resolveReactionTarget?: (conversationId: string, targetId: string, accepts?: (message: Message) => boolean) => Promise<Message | null>
   /** Non-renderable archive entries; independent of read/coverage state. See docs/MAM_CATCHUP.md. */
   getArchiveSignal?: (conversationId: string, archiveId: string, from: string) => Promise<ArchiveSignal | undefined>
   rememberArchiveSignal?: (signal: ArchiveSignal, scopeJid?: string | null) => Promise<void>
