@@ -1625,6 +1625,7 @@
         "serverInformation": "Informácie o serveri",
         "close": "Zavrieť konzolu",
         "filter": "Filtrovať...",
+        "copyStanza": "Skopírovať stanzu",
         "sendStanza": "Odoslať stanzu ({{modifier}}+Enter)",
         "enterStanza": "Zadajte XML stanzu na odoslanie... ({{modifier}}+Enter na odoslanie)",
         "connectToSend": "Pripojte sa na odosielanie stanz",

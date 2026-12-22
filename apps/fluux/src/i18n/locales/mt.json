@@ -1628,6 +1628,7 @@
         "serverInformation": "Informazzjoni tas-Server",
         "close": "Agħlaq console",
         "filter": "Iffiltra...",
+        "copyStanza": "Ikkopja l-istanza",
         "sendStanza": "Ibgħat stanza ({{modifier}}+Enter)",
         "enterStanza": "Daħħal XML stanza biex tibgħat... ({{modifier}}+Enter biex tibgħat)",
         "connectToSend": "Ikkonnettja biex tibgħat stanzas",

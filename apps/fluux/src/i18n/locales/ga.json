@@ -1626,6 +1626,7 @@
         "serverInformation": "Faisnéis an Fhreastalaí",
         "close": "Dún consól",
         "filter": "Scagaire...",
+        "copyStanza": "Cóipeáil an stanza",
         "sendStanza": "Seol stanza ({{modifier}}+Enter)",
         "enterStanza": "Cuir isteach stanza XML le seoladh... ({{modifier}}+Enter le seoladh)",
         "connectToSend": "Ceangail le stanzaí a sheoladh",

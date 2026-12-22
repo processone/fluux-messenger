@@ -1,8 +1,9 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import { format } from 'date-fns'
-import { X, Trash2, Send, ChevronDown, ChevronUp, Search, Download, Server, ArrowDownToLine } from 'lucide-react'
+import { X, Trash2, Send, ChevronDown, ChevronUp, Search, Download, Server, ArrowDownToLine, Copy } from 'lucide-react'
 import { useConsole, useXMPP, type XmppPacket } from '@fluux/sdk'
+import { copyToClipboard } from '@/utils/clipboard'
 import { readRecountDeferrals } from '@/utils/recountDeferralTally'
 import { useConnectionStore } from '@fluux/sdk/react'
 import { formatStanzaPreview, formatStanzaXml } from '@/utils/stanzaPreviewFormatter'
@@ -53,11 +54,12 @@ interface ConsoleEntryProps {
   entry: XmppPacket
   isSelected: boolean
   expanded: boolean
+  copyStanzaLabel: string
   onToggle: (entryId: string) => void
   onSelect: (entryId: string) => void
 }
 
-const ConsoleEntry = React.memo(function ConsoleEntry({ entry, isSelected, expanded, onToggle, onSelect }: ConsoleEntryProps) {
+const ConsoleEntry = React.memo(function ConsoleEntry({ entry, isSelected, expanded, copyStanzaLabel, onToggle, onSelect }: ConsoleEntryProps) {
   const isEvent = entry.type === 'event'
   const isIncoming = entry.type === 'incoming'
 
@@ -110,7 +112,7 @@ const ConsoleEntry = React.memo(function ConsoleEntry({ entry, isSelected, expan
   }
 
   return (
-    <div className={`${selectedClass} border-s-4 ${borderColor}`}>
+    <div className={`grid grid-cols-[minmax(0,1fr)_auto] items-center ${selectedClass} border-s-4 ${borderColor}`}>
       <div
         role="button"
         tabIndex={0}
@@ -165,8 +167,18 @@ const ConsoleEntry = React.memo(function ConsoleEntry({ entry, isSelected, expan
           <ChevronDown className="size-4 text-fluux-muted flex-shrink-0" />
         )}
       </div>
+      <Tooltip content={copyStanzaLabel} position="left" className="me-2 flex">
+        <button
+          type="button"
+          aria-label={copyStanzaLabel}
+          className="focus-ring-inset rounded p-2 text-fluux-muted hover:bg-fluux-bg/50 hover:text-fluux-text"
+          onClick={() => { void copyToClipboard(entry.content) }}
+        >
+          <Copy aria-hidden="true" className="size-4" />
+        </button>
+      </Tooltip>
       {expanded && (
-        <pre className="px-3 pb-2 text-xs font-mono text-fluux-text bg-fluux-bg/50 overflow-x-auto whitespace-pre">
+        <pre className="col-span-2 px-3 pb-2 text-xs font-mono text-fluux-text bg-fluux-bg/50 overflow-x-auto whitespace-pre">
           {formatStanzaXml(entry.content)}
         </pre>
       )}
@@ -290,6 +302,8 @@ export function XmppConsole() {
         break
       case 'Enter':
       case ' ':
+        // A focused row action owns its native button activation.
+        if (e.target !== e.currentTarget) break
         e.preventDefault()
         if (selectedEntryId) {
           const entry = filteredEntries.find((e) => e.id === selectedEntryId)
@@ -494,6 +508,7 @@ export function XmppConsole() {
   if (!isOpen) return null
 
   const isConnected = status === 'online'
+  const copyStanzaLabel = t('console.copyStanza')
 
   return (
     <div
@@ -679,6 +694,7 @@ export function XmppConsole() {
                         entry={entry}
                         isSelected={entry.id === selectedEntryId}
                         expanded={expandedEntries.has(entry.id)}
+                        copyStanzaLabel={copyStanzaLabel}
                         onToggle={toggleEntryExpanded}
                         onSelect={setSelectedEntryId}
                       />

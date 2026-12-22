@@ -1624,6 +1624,7 @@
         "serverInformation": "Інформація про сервер",
         "close": "Закрити консоль",
         "filter": "Фільтр...",
+        "copyStanza": "Копіювати станзу",
         "sendStanza": "Надіслати станзу (Ctrl+Enter)",
         "enterStanza": "Введіть XML станзу для відправки... (Ctrl+Enter для відправки)",
         "connectToSend": "Підключіться, щоб надсилати станзи",

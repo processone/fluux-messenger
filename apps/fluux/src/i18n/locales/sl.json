@@ -1626,6 +1626,7 @@
         "serverInformation": "Informacije o strežniku",
         "close": "Zapri konzolo",
         "filter": "Filtriraj...",
+        "copyStanza": "Kopiraj stanzo",
         "sendStanza": "Pošlji stanzo ({{modifier}}+Enter)",
         "enterStanza": "Vnesite XML stanzo za pošiljanje... ({{modifier}}+Enter za pošiljanje)",
         "connectToSend": "Povežite se za pošiljanje stanz",

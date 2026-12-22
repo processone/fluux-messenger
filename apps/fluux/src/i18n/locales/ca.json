@@ -1624,6 +1624,7 @@
         "serverInformation": "Informació del servidor",
         "close": "Tanca la consola",
         "filter": "Filtra...",
+        "copyStanza": "Copia la stanza",
         "sendStanza": "Envia stanza ({{modifier}}+Enter)",
         "enterStanza": "Introdueix l'stanza XML per enviar... ({{modifier}}+Enter per enviar)",
         "connectToSend": "Connecta't per enviar stanzas",

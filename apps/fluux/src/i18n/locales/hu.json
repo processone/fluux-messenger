@@ -1620,6 +1620,7 @@
         "serverInformation": "Szerver információ",
         "close": "Konzol bezárása",
         "filter": "Szűrés...",
+        "copyStanza": "Stanza másolása",
         "sendStanza": "Stanza küldése ({{modifier}}+Enter)",
         "enterStanza": "Írjon be egy XML stanzát a küldéshez... ({{modifier}}+Enter a küldéshez)",
         "connectToSend": "Csatlakozzon a stanzák küldéséhez",

@@ -1631,6 +1631,7 @@
         "serverInformation": "معلومات الخادم",
         "close": "إغلاق وحدة التحكم",
         "filter": "تصفية...",
+        "copyStanza": "نسخ المقطع",
         "sendStanza": "إرسال مقطع ({{modifier}}+Enter)",
         "enterStanza": "أدخل مقطع XML للإرسال... ({{modifier}}+Enter للإرسال)",
         "connectToSend": "اتصل لإرسال المقاطع",

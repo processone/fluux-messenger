@@ -1624,6 +1624,7 @@
         "serverInformation": "Serverio informacija",
         "close": "Uždaryti konsolę",
         "filter": "Filtruoti...",
+        "copyStanza": "Kopijuoti stanzą",
         "sendStanza": "Siųsti stanzą ({{modifier}}+Enter)",
         "enterStanza": "Įveskite XML stanzą siųsti... ({{modifier}}+Enter siųsti)",
         "connectToSend": "Prisijunkite siųsti stanzas",

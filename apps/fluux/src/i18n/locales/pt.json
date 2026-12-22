@@ -1625,6 +1625,7 @@
         "serverInformation": "Informação do servidor",
         "close": "Fechar consola",
         "filter": "Filtrar...",
+        "copyStanza": "Copiar stanza",
         "sendStanza": "Enviar stanza ({{modifier}}+Enter)",
         "enterStanza": "Introduza a stanza XML para enviar... ({{modifier}}+Enter para enviar)",
         "connectToSend": "Ligue-se para enviar stanzas",
