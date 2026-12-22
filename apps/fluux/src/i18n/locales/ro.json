@@ -1631,6 +1631,7 @@
         "serverInformation": "Informații server",
         "close": "Închide consola",
         "filter": "Filtrează...",
+        "copyStanza": "Copiază stanza",
         "sendStanza": "Trimite stanza ({{modifier}}+Enter)",
         "enterStanza": "Introdu stanza XML de trimis... ({{modifier}}+Enter pentru trimitere)",
         "connectToSend": "Conectează-te pentru a trimite stanze",

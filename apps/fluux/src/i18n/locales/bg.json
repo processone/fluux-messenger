@@ -1627,6 +1627,7 @@
         "serverInformation": "Информация за сървъра",
         "close": "Затвори конзола",
         "filter": "Филтрирай...",
+        "copyStanza": "Копирай станзата",
         "sendStanza": "Изпрати станза ({{modifier}}+Enter)",
         "enterStanza": "Въведете XML станза за изпращане... ({{modifier}}+Enter за изпращане)",
         "connectToSend": "Свържете се за изпращане на станзи",

@@ -1630,6 +1630,7 @@
         "serverInformation": "Servera informācija",
         "close": "Aizvērt konsoli",
         "filter": "Filtrēt...",
+        "copyStanza": "Kopēt stanzu",
         "sendStanza": "Nosūtīt stanzu ({{modifier}}+Enter)",
         "enterStanza": "Ievadiet XML stanzu nosūtīšanai... ({{modifier}}+Enter, lai nosūtītu)",
         "connectToSend": "Savienojieties, lai sūtītu stanzas",

@@ -1633,6 +1633,7 @@
         "serverInformation": "Informacje o serwerze",
         "close": "Zamknij konsolę",
         "filter": "Filtruj...",
+        "copyStanza": "Kopiuj stanzę",
         "sendStanza": "Wyślij stanzę ({{modifier}}+Enter)",
         "enterStanza": "Wpisz stanzę XML do wysłania... ({{modifier}}+Enter aby wysłać)",
         "connectToSend": "Połącz się, aby wysyłać stanzy",

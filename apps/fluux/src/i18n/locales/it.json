@@ -1632,6 +1632,7 @@
         "serverInformation": "Informazioni server",
         "close": "Chiudi console",
         "filter": "Filtra...",
+        "copyStanza": "Copia stanza",
         "sendStanza": "Invia stanza ({{modifier}}+Invio)",
         "enterStanza": "Inserisci stanza XML da inviare... ({{modifier}}+Invio per inviare)",
         "connectToSend": "Connettiti per inviare stanze",

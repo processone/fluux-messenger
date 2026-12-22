@@ -1631,6 +1631,7 @@
         "serverInformation": "Информация о сервере",
         "close": "Закрыть консоль",
         "filter": "Фильтр...",
+        "copyStanza": "Копировать stanza",
         "sendStanza": "Отправить stanza (Ctrl+Enter)",
         "enterStanza": "Введите XML stanza для отправки... (Ctrl+Enter для отправки)",
         "connectToSend": "Подключитесь, чтобы отправлять stanza",

@@ -1627,6 +1627,7 @@
         "serverInformation": "Serverinformation",
         "close": "Luk konsol",
         "filter": "Filtrer...",
+        "copyStanza": "Kopiér stanza",
         "sendStanza": "Send stanza ({{modifier}}+Enter)",
         "enterStanza": "Indtast XML-stanza at sende... ({{modifier}}+Enter for at sende)",
         "connectToSend": "Opret forbindelse for at sende stanzaer",

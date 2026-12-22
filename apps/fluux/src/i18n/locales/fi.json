@@ -1627,6 +1627,7 @@
         "serverInformation": "Palvelimen tiedot",
         "close": "Sulje konsoli",
         "filter": "Suodata...",
+        "copyStanza": "Kopioi stanza",
         "sendStanza": "Lähetä stanza ({{modifier}}+Enter)",
         "enterStanza": "Syötä lähetettävä XML-stanza... ({{modifier}}+Enter lähettää)",
         "connectToSend": "Yhdistä lähettääksesi stanzoja",

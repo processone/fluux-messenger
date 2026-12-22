@@ -1627,6 +1627,7 @@
         "serverInformation": "服务器信息",
         "close": "关闭控制台",
         "filter": "筛选…",
+        "copyStanza": "复制节",
         "sendStanza": "发送节（{{modifier}}+Enter）",
         "enterStanza": "请输入要发送的 XML 节…（{{modifier}}+Enter 发送）",
         "connectToSend": "连接即可发送节",
