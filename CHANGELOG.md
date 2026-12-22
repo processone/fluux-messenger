@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Try experimental OMEMO 2 and legacy OMEMO in one-to-one chats on supported desktops. It is off by default. To turn it on, go to Settings → Encryption → OMEMO. Legacy OMEMO carries text only.
+- Try experimental OMEMO 2 and legacy OMEMO in one-to-one chats on supported desktops. It is off by default. To turn it on, go to Settings → Encryption → OMEMO. You can send encrypted files to eligible devices, including legacy-only devices and a mix of OMEMO 2 and legacy devices. If a contact device needs legacy OMEMO, Fluux sends the file first and any caption as a separate encrypted message.
 
 ### Changed
 
