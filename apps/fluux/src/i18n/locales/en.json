@@ -824,6 +824,11 @@
             "omemoDeviceListUnavailable": "Message not sent. Fluux couldn't read the OMEMO device list.",
             "omemoDeviceListChanged": "Message not sent. The OMEMO device list or trust changed. Try again.",
             "omemoNotReady": "Not sent. OMEMO protection is not ready. Check Encryption settings and try again.",
+            "omemoPlaintext": {
+                "title": "Send without encryption?",
+                "message": "This conversation has messages encrypted with OMEMO, which Fluux doesn't support on this device. Your message will be sent unencrypted.",
+                "send": "Send unencrypted"
+            },
             "omemoLegacyTextOnly": "Message not sent. Legacy OMEMO does not support this type of message.",
             "omemoLegacyDeviceIdCollision": "Message not sent. Two devices share a legacy OMEMO ID, so delivery was blocked.",
             "sendBlockedGeneric": "Message not sent. Encryption failed.",

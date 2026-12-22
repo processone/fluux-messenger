@@ -802,6 +802,11 @@
             "omemoDeviceListUnavailable": "El missatge no s’ha enviat. No s’ha pogut llegir la llista de dispositius OMEMO.",
             "omemoDeviceListChanged": "El missatge no s’ha enviat. La llista OMEMO o la confiança han canviat. Torna-ho a provar.",
             "omemoNotReady": "No s’ha enviat. La protecció OMEMO no està a punt. Comproveu la configuració del xifratge i torneu-ho a provar.",
+            "omemoPlaintext": {
+                "title": "Voleu enviar-lo sense xifrar?",
+                "message": "Aquesta conversa conté missatges xifrats amb OMEMO, que Fluux no admet en aquest dispositiu. El vostre missatge s’enviarà sense xifrar.",
+                "send": "Envia sense xifrar"
+            },
             "omemoLegacyTextOnly": "Missatge no enviat. L’OMEMO antic no admet aquest tipus de missatge.",
             "omemoLegacyDeviceIdCollision": "No s’ha enviat el missatge. Dos dispositius comparteixen un identificador de l’OMEMO antic i s’ha blocat el lliurament.",
             "sendBlockedGeneric": "Missatge no enviat. El xifratge ha fallat.",

@@ -806,6 +806,11 @@
             "omemoDeviceListUnavailable": "Il-messaġġ ma ntbagħatx. Il-lista tal-apparati OMEMO ma setgħetx tinqara.",
             "omemoDeviceListChanged": "Il-messaġġ ma ntbagħatx. Il-lista OMEMO jew il-fiduċja nbidlet. Erġa’ pprova.",
             "omemoNotReady": "Ma ntbagħatx. Il-protezzjoni OMEMO għadha mhix lesta. Iċċekkja s-settings tal-kriptaġġ u erġa’ pprova.",
+            "omemoPlaintext": {
+                "title": "Tibgħat mingħajr kriptaġġ?",
+                "message": "Din il-konversazzjoni fiha messaġġi kkriptati b’OMEMO, li Fluux ma jappoġġjax fuq dan l-apparat. Il-messaġġ tiegħek se jintbagħat mhux ikkriptat.",
+                "send": "Ibgħat mhux ikkriptat"
+            },
             "omemoLegacyTextOnly": "Il-messaġġ ma ntbagħatx. Il-verżjoni l-qadima ta’ OMEMO ma tappoġġjax dan it-tip ta’ messaġġ.",
             "omemoLegacyDeviceIdCollision": "Il-messaġġ ma ntbagħatx. Il-kunsinna ġiet imblukkata: żewġ apparati għandhom l-istess ID fil-verżjoni l-qadima ta’ OMEMO.",
             "sendBlockedGeneric": "Il-messaġġ ma ntbagħatx. L-encryption falla.",

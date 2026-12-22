@@ -90,7 +90,7 @@ let mockEncryptionState: ConversationEncryptionState | { kind: string; protocolI
 // Mock SDK hooks
 vi.mock('@fluux/sdk', async (importOriginal) => ({
   // FLM-256: draft recovery keys by stable store identity, not per-render action wrappers.
-  chatStore: { subscribe: () => () => {}, getState: () => ({ activeConversationId: mockActiveConversation?.id ?? null }) },
+  chatStore: { subscribe: () => () => {}, getState: () => ({ activeConversationId: mockActiveConversation?.id ?? null, conversations: new Map(), messages: new Map() }) },
   // The list resolves row handles through the SDK's own lookup; keep the real one.
   E2EEPluginError: (await importOriginal<typeof import('@fluux/sdk')>()).E2EEPluginError,
   E2EEEncryptionRequiredError: (await importOriginal<typeof import('@fluux/sdk')>()).E2EEEncryptionRequiredError,

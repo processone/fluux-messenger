@@ -804,6 +804,11 @@
             "omemoDeviceListUnavailable": "Níor seoladh an teachtaireacht. Níorbh fhéidir liosta na ngléasanna OMEMO a léamh.",
             "omemoDeviceListChanged": "Níor seoladh an teachtaireacht. D’athraigh liosta OMEMO nó an iontaoibh. Bain triail eile as.",
             "omemoNotReady": "Níor seoladh é. Níl cosaint OMEMO réidh. Seiceáil na socruithe criptithe agus bain triail eile as.",
+            "omemoPlaintext": {
+                "title": "Seol gan chriptiú?",
+                "message": "Tá teachtaireachtaí sa chomhrá seo atá criptithe le OMEMO, modh nach dtacaíonn Fluux leis ar an ngléas seo. Seolfar do theachtaireacht gan chriptiú.",
+                "send": "Seol gan chriptiú"
+            },
             "omemoLegacyTextOnly": "Níor seoladh an teachtaireacht. Ní thacaíonn seanleagan OMEMO leis an gcineál seo teachtaireachta.",
             "omemoLegacyDeviceIdCollision": "Níor seoladh an teachtaireacht. Tá an t-aitheantas céanna ag dhá ghléas sa seanleagan de OMEMO, mar sin cuireadh bac ar an seachadadh.",
             "sendBlockedGeneric": "Níor seoladh an teachtaireacht. Theip ar an gcriptiú.",

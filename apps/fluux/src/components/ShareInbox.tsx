@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { getStorageScopeJid, roomStore, rosterStore, useChatActions, useConnectionStatus } from '@fluux/sdk'
+import { getStorageScopeJid, roomStore, rosterStore, useChatActions, useConnectionStatus, useXMPPContext } from '@fluux/sdk'
 import { useRoomStore, useRosterStore } from '@fluux/sdk/react'
 import { platform } from '@/platform'
 import { encryptionSendErrorKey } from '@/e2ee/encryptionSendError'
@@ -8,6 +8,7 @@ import { useFileUpload } from '@/hooks/useFileUpload'
 import { usePendingAttachment } from '@/hooks/usePendingAttachment'
 import { encryptionSendBlock, useConversationEncryptionState } from '@/hooks/useConversationEncryptionState'
 import { useNavigateToTarget } from '@/hooks/useNavigateToTarget'
+import { useOmemoPlaintextConfirm } from '@/hooks/useOmemoPlaintextConfirm'
 import { useWebUnlockDialogStore } from '@/stores/webUnlockDialogStore'
 import { nativeShareInbox, deliverShare, resolveShareDestination, type ShareInbox as InboxAPI, type SharedItem } from '@/utils/shareInbox'
 import { ModalShell } from './ModalShell'
@@ -86,6 +87,8 @@ function SharedItemDialog({ item, api, onRemoved }: {
   const encryption = useConversationEncryptionState(target?.jid ?? null, target?.type ?? 'chat')
   const current = useRef({ jid, isConnected, encryption, target })
   current.current = { jid, isConnected, encryption, target }
+  const { client } = useXMPPContext()
+  const omemoPlaintext = useOmemoPlaintextConfirm(target?.type === 'chat' ? target.jid : null, client)
   const unlock = useWebUnlockDialogStore(s => s.openWebUnlockDialog)
   const { navigateToConversation, navigateToRoom } = useNavigateToTarget()
   const load = useCallback(async () => {
@@ -112,6 +115,8 @@ function SharedItemDialog({ item, api, onRemoved }: {
     setError(false)
     const snapshot = current.current
     try {
+      const plaintextAllowed = omemoPlaintext.confirm()
+      if (plaintextAllowed !== true && !await plaintextAllowed) return false
       return await trackSend(deliverShare(body, file, {
         check: () => {
           const live = current.current
@@ -145,7 +150,8 @@ function SharedItemDialog({ item, api, onRemoved }: {
     }
     finally { busyRef.current = false; setBusy(false) }
   }
-  return <ModalShell align="top" dialogLabel={t('sharing.title')} title={t('sharing.title')} onClose={cancel} width="max-w-md" panelClassName="max-h-[80dvh] flex flex-col">
+  return <>
+  <ModalShell align="top" dialogLabel={t('sharing.title')} title={t('sharing.title')} onClose={cancel} width="max-w-md" panelClassName="max-h-[80dvh] flex flex-col">
     <div className="p-4 space-y-3 overflow-y-auto min-h-0">
       <p className="text-sm text-fluux-muted">{sent ? t('sharing.sent') : t('sharing.choose')}</p>
       {!target && !sent && <>
@@ -179,4 +185,6 @@ function SharedItemDialog({ item, api, onRemoved }: {
       <button type="button" disabled={busy} className="px-3 py-2 rounded text-fluux-muted hover:bg-fluux-hover" onClick={cancel}>{t('common.cancel')}</button>
     </div>}
   </ModalShell>
+  {omemoPlaintext.dialog}
+  </>
 }

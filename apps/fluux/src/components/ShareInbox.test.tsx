@@ -14,6 +14,7 @@ vi.mock('@fluux/sdk', async (original) => ({
   getStorageScopeJid: () => mocks.account,
   useConnectionStatus: () => ({ jid: mocks.account, isConnected: true }),
   useChatActions: () => ({ sendMessage: mocks.send }),
+  useXMPPContext: () => ({ client: { e2ee: null } }),
   roomStore: { getState: () => ({ rooms }) },
   rosterStore: { getState: () => ({ contacts, accountJid: mocks.account, isLoaded: mocks.rosterLoaded }) },
 }))
