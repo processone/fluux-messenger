@@ -216,6 +216,8 @@ If a contact device and one of your other devices share a legacy device ID, Fluu
 
 Reading OMEMO history does not use up message keys: a message read from the archive can be read again until Fluux has stored it, and a live copy of it stays readable. If the desktop only receives a device's messages through the archive, Fluux moves that session forward from time to time so it does not fall too far behind. If the same authenticated legacy OMEMO ciphertext arrives under a different message ID, Fluux keeps the original chat row while it is still in memory or the local cache.
 
+Fluux sends some OMEMO messages without content on its own: one to confirm a device's key exchange, and one after every 53 messages in a row from a device you have not answered, which renews the encryption keys. They go to your own devices and to a contact's devices that Fluux would encrypt to, never to a refused device or to someone you have not allowed to see when you are online, and only in response to a message received live. The contact's server and devices can tell from them that this device is online.
+
 When both methods are available, Fluux prefers OMEMO unless you verified the contact with OpenPGP and no verified OMEMO device can currently receive the message. The chat notes the change of method. Saved Messages sealing still uses OpenPGP only.
 
 ## Reference

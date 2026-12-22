@@ -84,6 +84,33 @@ function isArchiveCheckpoint(advance: number): boolean {
   return advance >= ARCHIVE_CHECKPOINT_STEP && (advance <= MAX_STORED_SKIPPED_KEYS || advance > MAX_SKIP / 2)
 }
 
+/** XEP-0384: a message with this counter or higher in its sending chain must be answered by a heartbeat. */
+const HEARTBEAT_COUNTER = 53
+
+/**
+ * Whether the sender needs an empty message from us: to stop repeating its key exchange, or to let
+ * its ratchet turn. Anything we send on the current ratchet key does both, so one is enough until
+ * the sender turns to a new key. An answer can be lost, so it is due again every
+ * {@link HEARTBEAT_COUNTER} messages.
+ */
+function isReplyDue(before: RatchetState, after: RatchetState, kex: boolean): boolean {
+  const counter = after.nr - 1
+  if (after.ns === 0 && kex) return true
+  if (counter < HEARTBEAT_COUNTER) return false
+  if (after.ns === 0) return true
+  const sameChain = before.dhRemote && after.dhRemote && bytesEqual(before.dhRemote, after.dhRemote)
+  const previous = sameChain ? before.nr - 1 : -1
+  return Math.floor(counter / HEARTBEAT_COUNTER) > Math.floor(previous / HEARTBEAT_COUNTER)
+}
+
+export interface DecryptedMessage {
+  content: Uint8Array
+  /** The identity key that authenticated this message. */
+  senderIdentityKey: Uint8Array
+  /** The sending device should be answered with an empty message. Never set for an archive read. */
+  replyDue: boolean
+}
+
 export interface OmemoAccountOptions {
   /** Millisecond clock; defaults to `Date.now`. */
   now?: () => number
@@ -638,7 +665,7 @@ export class OmemoAccount {
     sid: number,
     msg: OmemoMessage,
     opts?: ReceiveOptions,
-  ): Promise<{ content: Uint8Array; senderIdentityKey: Uint8Array }> {
+  ): Promise<DecryptedMessage> {
     return this.serialize(() => this.decryptNow(senderJid, sid, msg, opts))
   }
 
@@ -703,7 +730,7 @@ export class OmemoAccount {
     sid: number,
     msg: OmemoMessage,
     opts?: ReceiveOptions,
-  ): Promise<{ content: Uint8Array; senderIdentityKey: Uint8Array }> {
+  ): Promise<DecryptedMessage> {
     const protocol = opts?.protocol ?? 'omemo2'
     const legacy = protocol === 'legacy'
     const ownJid = opts?.ownJid?.toLowerCase()
@@ -758,7 +785,7 @@ export class OmemoAccount {
     protocol: OmemoProtocol,
     opts?: ReceiveOptions,
     crossedAck?: Uint8Array,
-  ): Promise<{ content: Uint8Array; senderIdentityKey: Uint8Array }> {
+  ): Promise<DecryptedMessage> {
     const legacy = protocol === 'legacy'
     const sessionKey = sessionPeer(senderJid, protocol)
     const offset = keyOffset(protocol)
@@ -776,7 +803,7 @@ export class OmemoAccount {
         const meta = { ...existing!.meta, provisional: { ...drain!, ratchet: [...serializeRatchet(result.state)] } }
         await this.store.saveSession(sessionKey, sid, packSession(meta, existing!.ratchet), existing!.key)
       }
-      return { content: result.content, senderIdentityKey: result.senderIdentityKey }
+      return { content: result.content, senderIdentityKey: result.senderIdentityKey, replyDue: false }
     }
     if (kex && drain?.meta.peerEk && bytesEqual(kex.ek, Uint8Array.from(drain.meta.peerEk))) {
       return saveDrain(authenticateDrain())
@@ -860,6 +887,7 @@ export class OmemoAccount {
     }
 
     let opened: ReturnType<OmemoAccount['authenticate']>
+    let before = state
     const outbound = continuesExisting && spare?.drainUntil === undefined ? spare : undefined
     try {
       opened = this.authenticate(state, authMessage, msg, legacy ? concatBytes(senderIdentityKey, ownKey) : ad, senderIdentityKey, protocol)
@@ -883,6 +911,7 @@ export class OmemoAccount {
       alternate.rng = this.rng
       try {
         opened = this.authenticate(alternate, authMessage, msg, concatBytes(senderIdentityKey, ownKey), senderIdentityKey, protocol)
+        before = alternate
         const { provisional: _old, ...inbound } = meta
         // The peer selected our outbound ratchet. Retain the authenticated inbound
         // ratchet only to read in-flight messages: its prekey has already been consumed.
@@ -936,7 +965,12 @@ export class OmemoAccount {
       const next = received ? keepReceivedKey(opened.state, received) : opened.state
       await this.store.saveSession(sessionKey, sid, packSession(meta, serializeRatchet(next)), senderIdentityKey)
     }
-    return { content: opened.content, senderIdentityKey }
+    // While our own legacy start is unanswered, a reply would travel on it instead of this session.
+    const answersHere = !meta.provisional || meta.provisional.drainUntil !== undefined
+    return {
+      content: opened.content, senderIdentityKey,
+      replyDue: persist && answersHere && opened.received !== undefined && isReplyDue(before, opened.state, !!kex),
+    }
   }
 
   private authenticate(

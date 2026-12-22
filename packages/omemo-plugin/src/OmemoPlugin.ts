@@ -34,9 +34,9 @@ import { applyVersionedLists, candidateDevices, canSend, canonicalOwner, decisio
 import { buildEnvelope, parseEnvelope } from './sce'
 import { assertOmissionEnvelope, buildEncrypted, parseEncrypted } from './encryptedElement'
 import { elementToData, dataToElement, parseXml } from './stanzaData'
-import { NS_DEVICES, NS_OMEMO, NS_LEGACY_OMEMO, NS_LEGACY_DEVICELIST, bundlesNode } from './namespaces'
+import { NS_DEVICES, NS_HINTS, NS_OMEMO, NS_LEGACY_OMEMO, NS_LEGACY_DEVICELIST, bundlesNode } from './namespaces'
 import { isNodeAbsent, removeOwnDevices } from './deviceLists'
-import { surface } from './trust'
+import { allowsEncryption, surface } from './trust'
 import { isCorrectionMarker, legacyBody, legacyContent, splitLegacyMedia, withoutCorrectionMarker } from './legacyMedia'
 import { buildLegacyEncrypted, legacyReplayKey, parseLegacyEncrypted } from './legacyWire'
 
@@ -98,6 +98,8 @@ export class OmemoPlugin implements E2EEPlugin {
   private trust!: DeviceTrustStore
   private readonly watched = new Map<string, { subscriptions: E2EESubscription[]; revision: number }>()
   private readonly reads = new Map<string, Promise<CurrentDevices>>()
+  /** Sessions with an empty reply on its way, so a burst of messages gets one. */
+  private readonly replying = new Set<string>()
   private account: OmemoAccount | null = null
   /** In-flight first initialization, shared so concurrent callers never create competing identities. */
   private accountInit: Promise<OmemoAccount> | null = null
@@ -999,8 +1001,9 @@ export class OmemoPlugin implements E2EEPlugin {
     await this.trust.finishMigration(senderJid)
     let content: Uint8Array
     let senderIdentityKey: Uint8Array
+    let replyDue: boolean
     try {
-      ;({ content, senderIdentityKey } = await acc.decryptAuthenticated(senderJid, msg.sid, msg, {
+      ;({ content, senderIdentityKey, replyDue } = await acc.decryptAuthenticated(senderJid, msg.sid, msg, {
         archive,
         ownJid: own,
         protocol: version,
@@ -1015,8 +1018,9 @@ export class OmemoPlugin implements E2EEPlugin {
         }
       }
       if (version === 'omemo2' && err.code === 'not-addressed') {
-        // A copy from this installation excludes its own sending device by design.
-        if (senderJid === own && msg.sid === acc.publishableDeviceId()) throw this.malformed('same-device outgoing reflection')
+        // A copy from this installation excludes its own sending device by design. One without a
+        // payload is an empty message to our other devices, which the server reflects to us.
+        if (msg.payload && senderJid === own && msg.sid === acc.publishableDeviceId()) throw this.malformed('same-device outgoing reflection')
         try {
           assertOmissionEnvelope(element, msg)
         } catch {
@@ -1048,6 +1052,7 @@ export class OmemoPlugin implements E2EEPlugin {
     const historical = archive || context?.historicalDelivery
     const securityContext = await this.resolveInboundSecurity(senderJid, msg.sid, senderIdentityKey, historical ? 'archive' : 'live', version)
     if (!archive) await this.republishBundleIfDirty(acc)
+    if (replyDue && !context?.presenceHidden) void this.sendEmptyReply(acc, senderJid, msg.sid, keyFingerprint(senderIdentityKey), version)
     const senderDevice = { jid: senderJid, deviceId: String(msg.sid) }
 
     // 0-length recovered content = key-transport / empty ratchet advance.
@@ -1123,6 +1128,42 @@ export class OmemoPlugin implements E2EEPlugin {
       this.recordHandoff(msg, lists)
       return true
     }, version)
+  }
+
+  /**
+   * Confirm a key exchange, or let the sender's ratchet turn. The recipient learns that this
+   * device is online, so it goes only to a device that ordinary messages would go to, and the
+   * caller leaves out anyone who may not see our presence. A failure is not reported: the next
+   * message that needs a reply tries again.
+   */
+  private async sendEmptyReply(acc: OmemoAccount, owner: string, id: number, fp: string, version: OmemoProtocol): Promise<void> {
+    const session = `${version}/${owner}/${id}/${fp}`
+    if (this.replying.has(session)) return
+    this.replying.add(session)
+    try {
+      const lifecycle = this.activeLifecycle()
+      const known = (await this.trust.read(owner)).keys[fp]
+      if (known && !allowsEncryption(known)) return
+      const current = await this.refresh(owner)
+      this.activeLifecycle(lifecycle)
+      const lists = new Map([[owner, current]])
+      const authorize = this.authorizeSend(lists)
+      const message = await acc.encrypt([{ jid: owner, deviceIds: [id] }], new Uint8Array(0), {
+        protocol: version,
+        authorize: async (jid, rid, key) => keyFingerprint(key) === fp && authorize(jid, rid, key),
+      })
+      await this.filterWrappedKeys(message, lists)
+      if (!message.keys.length) return
+      this.activeLifecycle(lifecycle)
+      const stanza = this.wrapMessage(owner, elementToData(version === 'legacy' ? buildLegacyEncrypted(message) : buildEncrypted(message)))
+      // Without a body, a server may drop the message for an offline recipient unless told to keep it.
+      stanza.children.push({ name: 'store', attrs: { xmlns: NS_HINTS }, children: [] })
+      await this.ctx.xmpp.sendStanza(stanza)
+    } catch (err) {
+      this.ctx.logger.debug('OMEMO: could not send an empty reply', err)
+    } finally {
+      this.replying.delete(session)
+    }
   }
 
   private wrapMessage(to: string, encrypted: XMLElementData): XMLElementData {

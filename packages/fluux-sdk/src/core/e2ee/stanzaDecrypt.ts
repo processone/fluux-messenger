@@ -282,7 +282,7 @@ export async function decryptStanzaInPlace(
   manager: E2EEManager,
   senderPeer: string,
   source: InboundSource = 'live',
-  options?: { isSelfOutgoing?: boolean; historicalDelivery?: boolean; archiveTimestamp?: Date; entityKind?: 'chat' | 'room'; onDecryptStart?: () => void },
+  options?: { isSelfOutgoing?: boolean; historicalDelivery?: boolean; presenceHidden?: boolean; archiveTimestamp?: Date; entityKind?: 'chat' | 'room'; onDecryptStart?: () => void },
 ): Promise<DecryptInPlaceResult> {
   // Observe the existing claim/decrypt path without calling plugins again or
   // adding another asynchronous layer around their result.
@@ -378,14 +378,16 @@ export async function decryptStanzaInPlace(
     const messageId = stanza.attrs.id
     const isSelfOutgoing = options?.isSelfOutgoing === true
     const historicalDelivery = options?.historicalDelivery === true
+    const presenceHidden = options?.presenceHidden === true
     const fromArchive = source === 'archive' && options?.archiveTimestamp != null
     const fromRetry = source === 'archive' && options?.archiveTimestamp == null
     const context: InboundDecryptContext | undefined =
-      messageId || isSelfOutgoing || historicalDelivery || fromArchive || fromRetry
+      messageId || isSelfOutgoing || historicalDelivery || presenceHidden || fromArchive || fromRetry
         ? {
             ...(messageId && { messageId }),
             ...(isSelfOutgoing && { isSelfOutgoing: true as const }),
             ...(historicalDelivery && { historicalDelivery: true as const }),
+            ...(presenceHidden && { presenceHidden: true as const }),
             ...(fromArchive && {
               fromArchive: true as const,
               archiveTimestamp: options!.archiveTimestamp!,

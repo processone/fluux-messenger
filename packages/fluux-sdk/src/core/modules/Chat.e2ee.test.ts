@@ -605,6 +605,43 @@ describe('Chat E2EE wiring', () => {
       expect(emittedMessages[0].body).toBe('Hello back')
     })
 
+    it.each([
+      { sender: 'a mutual contact', subscription: 'both', presenceHidden: undefined },
+      { sender: 'a contact who sees our presence', subscription: 'from', presenceHidden: undefined },
+      { sender: 'a contact who may not see our presence', subscription: 'to', presenceHidden: true },
+      { sender: 'a contact without a subscription', subscription: 'none', presenceHidden: true },
+      { sender: 'a stranger', presenceHidden: true },
+      { sender: 'a stranger claiming to be a room', type: 'groupchat', presenceHidden: true },
+      { sender: 'an occupant of a joined room', from: 'room@example.com/bob', room: 'room@example.com', presenceHidden: true },
+      { sender: 'our other device, to a stranger', from: 'me@example.com/phone', to: 'bob@example.com', presenceHidden: undefined },
+      { sender: 'our other device, to our own address', from: 'me@example.com/phone', presenceHidden: undefined },
+    ])('tells the plugin whether the sender may see our presence: $sender', async ({
+      from = 'bob@example.com/r', to = 'me@example.com', type = 'chat', subscription, room, presenceHidden,
+    }: { from?: string; to?: string; type?: string; subscription?: string; room?: string; presenceHidden?: boolean }) => {
+      const spy = vi.spyOn(manager, 'decryptInbound')
+      await chat.sendMessage('bob@example.com', 'hello')
+      const encrypted = captured[0].children.filter((c) => typeof c === 'string' || c.name !== 'active')
+      const { deps } = makeDeps({ jid: 'me@example.com', manager, captureStanza: () => {} })
+      const stores = createMockStores()
+      stores.roster.hasContact = vi.fn((jid: string) => !!subscription && jid === 'bob@example.com')
+      stores.roster.getContact = vi.fn((jid: string) =>
+        subscription && jid === 'bob@example.com' ? { jid, subscription } as never : undefined)
+      if (room) stores.room.getRoom = vi.fn((jid: string) => jid === room ? { jid, joined: true } as never : undefined)
+      deps.stores = stores
+      new Chat(deps, new MAM(deps)).handle(xml('message', { from, to, type, id: 'm-presence' }, ...encrypted))
+      await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1))
+      expect(spy.mock.calls[0][2]?.presenceHidden).toBe(presenceHidden)
+    })
+
+    it('hides our presence while there is no roster to ask', async () => {
+      const spy = vi.spyOn(manager, 'decryptInbound')
+      await chat.sendMessage('bob@example.com', 'hello')
+      chat.handle(xml('message', { from: 'bob@example.com/r', to: 'me@example.com', type: 'chat', id: 'm-no-roster' },
+        ...captured[0].children.filter((c) => typeof c === 'string' || c.name !== 'active')))
+      await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1))
+      expect(spy.mock.calls[0][2]?.presenceHidden).toBe(true)
+    })
+
     it('falls through to plaintext processing when no plugin claims the element', async () => {
       const inbound = xml(
         'message',
@@ -1136,7 +1173,8 @@ describe('Chat E2EE wiring', () => {
 
       // Third arg to decryptInbound is the InboundDecryptContext.
       const lastCall = spy.mock.calls[spy.mock.calls.length - 1]
-      expect(lastCall[2]).toEqual({ messageId: 'm-pid' })
+      // This client has no roster, so the sender counts as one who may not see our presence.
+      expect(lastCall[2]).toEqual({ messageId: 'm-pid', presenceHidden: true })
     })
 
     it('emits message:security-updated when the manager reports an upgrade', async () => {
