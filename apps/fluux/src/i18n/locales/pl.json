@@ -1174,6 +1174,13 @@
                     "omemo-withdraw-bundle": "Nie udało się wycofać pakietu kluczy urządzenia. Spróbuj ponownie wyłączyć OMEMO."
                 },
                 "eraseTitle": "Usunąć dane OMEMO tego konta?",
+                "storage": {
+                    "title": "Przechowywanie klucza",
+                    "os-keyring": "Systemowy magazyn kluczy",
+                    "local-file": "Plik lokalny",
+                    "unknown": "Nieznane",
+                    "localFileExplanation": "Klucz jest przechowywany w pliku chronionym uprawnieniami systemu Linux, a nie w systemowym magazynie kluczy."
+                },
                 "eraseAction": "Usuń lokalne dane OMEMO",
                 "eraseWarning": "Klucze, sesje i decyzje o zaufaniu OMEMO tego konta zostaną trwale usunięte z urządzenia. Możesz utracić dostęp do nieprzeczytanych wiadomości.",
                 "erased": "Usunięto lokalne dane OMEMO tego konta.",

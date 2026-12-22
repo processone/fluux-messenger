@@ -1174,6 +1174,13 @@
                     "omemo-withdraw-bundle": "Svežnja ključev naprave ni bilo mogoče umakniti. Znova poskusite izklopiti OMEMO."
                 },
                 "eraseTitle": "Želite izbrisati podatke OMEMO tega računa?",
+                "storage": {
+                    "title": "Shranjevanje ključa",
+                    "os-keyring": "Sistemska zbirka ključev",
+                    "local-file": "Lokalna datoteka",
+                    "unknown": "Neznano",
+                    "localFileExplanation": "Ključ je shranjen v datoteki, ki jo ščitijo dovoljenja za datoteke v Linuxu, in ne v sistemski zbirki ključev."
+                },
                 "eraseAction": "Izbriši krajevne podatke OMEMO",
                 "eraseWarning": "Ključi, seje in odločitve o zaupanju OMEMO tega računa bodo trajno izbrisani iz naprave. Lahko izgubite dostop do neprebranih sporočil.",
                 "erased": "Krajevni podatki OMEMO tega računa so izbrisani.",

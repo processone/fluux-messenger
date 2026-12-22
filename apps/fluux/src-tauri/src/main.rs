@@ -1643,6 +1643,8 @@ fn main() {
         let app = with_updates(app);
         with_communication(app, &identifier)
     };
+    #[cfg(target_os = "linux")]
+    let app = app.manage(e2ee_store::StorageModes::default());
     let app = app
         .manage(window_behavior::WindowBehavior::default())
         .manage(window_behavior::NormalPosition::default())
@@ -1703,6 +1705,8 @@ fn main() {
             e2ee_store::commands::e2ee_store_delete,
             e2ee_store::commands::e2ee_store_list,
             e2ee_store::commands::e2ee_omemo_availability,
+            #[cfg(target_os = "linux")]
+            e2ee_store::commands::e2ee_store_linux_status,
             e2ee_store::commands::e2ee_store_erase_account,
             #[cfg(target_os = "macos")]
             e2ee_store::commands::e2ee_store_retry_keychain_access,

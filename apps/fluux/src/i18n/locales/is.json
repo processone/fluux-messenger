@@ -1168,6 +1168,13 @@
                     "omemo-withdraw-bundle": "Ekki tókst að afturkalla lyklapakka tækisins. Reyndu aftur að slökkva á OMEMO."
                 },
                 "eraseTitle": "Eyða OMEMO-gögnum þessa reiknings?",
+                "storage": {
+                    "title": "Geymsla lykils",
+                    "os-keyring": "Lyklakippa kerfisins",
+                    "local-file": "Staðbundin skrá",
+                    "unknown": "Óþekkt",
+                    "localFileExplanation": "Lykillinn er geymdur í skrá sem er varin með skráarheimildum Linux, ekki í lyklakippu kerfisins."
+                },
                 "eraseAction": "Eyða staðbundnum OMEMO-gögnum",
                 "eraseWarning": "OMEMO-lyklum, lotum og traustsákvörðunum reikningsins verður eytt varanlega af þessu tæki. Þú gætir misst aðgang að ólesnum skilaboðum.",
                 "erased": "Staðbundnum OMEMO-gögnum reikningsins var eytt.",

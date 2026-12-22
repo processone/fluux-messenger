@@ -40,6 +40,52 @@ export async function eraseSealedAccount(account: string, checkSession: () => vo
   }
 }
 
+export type LinuxOmemoStorageMode = 'os-keyring' | 'local-file' | 'unknown'
+
+async function getLinuxOmemoStorageMode(account: string): Promise<LinuxOmemoStorageMode> {
+  try {
+    const { invoke } = await import('@tauri-apps/api/core')
+    const mode = await invoke<unknown>('e2ee_store_linux_status', { account })
+    if (mode === 'os-keyring' || mode === 'local-file') return mode
+  } catch {
+    // A missing status command must not change native OMEMO availability.
+  }
+  return 'unknown'
+}
+
+export function watchLinuxOmemoStorageMode(account: string, onMode: (mode: LinuxOmemoStorageMode) => void): () => void {
+  let active = true
+  let latest = 0
+  let unlisten: (() => void) | undefined
+  const refresh = () => {
+    if (!active) return
+    const request = ++latest
+    void getLinuxOmemoStorageMode(account).then(mode => {
+      if (active && request === latest) onMode(mode)
+    })
+  }
+  void (async () => {
+    try {
+      const { listen } = await import('@tauri-apps/api/event')
+      if (!active) return
+      const stop = await listen('e2ee-store-linux-status-changed', refresh)
+      if (!active) {
+        stop()
+        return
+      }
+      unlisten = stop
+    } catch {
+      // A host without events can still expose the one-time status read.
+    }
+    // Subscribe before reading so a change between setup and the first result is not lost.
+    refresh()
+  })()
+  return () => {
+    active = false
+    unlisten?.()
+  }
+}
+
 /** A desktop-only backend. The SDK still owns plugin key names within this namespace. */
 export class TauriKeychainStorageBackend implements StorageBackend {
   // Capture before the asynchronous native normalization, so a late lookup cannot outlive erasure.

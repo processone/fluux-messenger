@@ -1172,6 +1172,13 @@
                     "omemo-withdraw-bundle": "Pachetul de chei nu a putut fi retras. Încearcă din nou să dezactivezi OMEMO."
                 },
                 "eraseTitle": "Ștergi datele OMEMO ale acestui cont?",
+                "storage": {
+                    "title": "Stocarea cheii",
+                    "os-keyring": "Inelul de chei al sistemului",
+                    "local-file": "Fișier local",
+                    "unknown": "Necunoscută",
+                    "localFileExplanation": "Cheia este stocată într-un fișier protejat de permisiunile Linux, nu în inelul de chei al sistemului."
+                },
                 "eraseAction": "Șterge datele OMEMO locale",
                 "eraseWarning": "Cheile, sesiunile și deciziile de încredere OMEMO pentru acest cont vor fi șterse definitiv de pe dispozitiv. Poți pierde accesul la mesajele necitite.",
                 "erased": "Datele OMEMO locale ale contului au fost șterse.",

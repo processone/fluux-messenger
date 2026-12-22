@@ -1168,6 +1168,13 @@
                     "omemo-withdraw-bundle": "Laitteen OMEMO-avainpakettia ei voitu perua. Yritä poistaa OMEMO uudelleen käytöstä."
                 },
                 "eraseTitle": "Poistetaanko tämän tilin OMEMO-tiedot?",
+                "storage": {
+                    "title": "Avaimen säilytys",
+                    "os-keyring": "Järjestelmän avainnippu",
+                    "local-file": "Paikallinen tiedosto",
+                    "unknown": "Tuntematon",
+                    "localFileExplanation": "Avain tallennetaan Linuxin tiedosto-oikeuksien suojaamaan tiedostoon, ei järjestelmän avainnippuun."
+                },
                 "eraseAction": "Poista paikalliset OMEMO-tiedot",
                 "eraseWarning": "Tämän tilin OMEMO-avaimet, istunnot ja luottamuspäätökset poistetaan laitteelta pysyvästi. Lukemattomat viestit voivat jäädä lukematta.",
                 "erased": "Tämän tilin paikalliset OMEMO-tiedot poistettiin.",

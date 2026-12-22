@@ -1168,6 +1168,13 @@
                     "omemo-withdraw-bundle": "Kunne ikke trekke tilbake nøkkelpakken. Prøv å slå av OMEMO igjen."
                 },
                 "eraseTitle": "Vil du slette OMEMO-dataene for denne kontoen?",
+                "storage": {
+                    "title": "Lagring av nøkkel",
+                    "os-keyring": "Systemets nøkkelring",
+                    "local-file": "Lokal fil",
+                    "unknown": "Ukjent",
+                    "localFileExplanation": "Nøkkelen lagres i en fil beskyttet av Linux-filtillatelser, ikke i systemets nøkkelring."
+                },
                 "eraseAction": "Slett lokale OMEMO-data",
                 "eraseWarning": "Dette sletter OMEMO-nøkler, økter og tillitsvalg for kontoen permanent på denne enheten. Du kan miste tilgang til uleste meldinger.",
                 "erased": "Lokale OMEMO-data for denne kontoen er slettet.",

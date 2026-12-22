@@ -1170,6 +1170,13 @@
                     "omemo-withdraw-bundle": "Nije moguće povući paket ključeva uređaja. Ponovno pokušajte isključiti OMEMO."
                 },
                 "eraseTitle": "Izbrisati OMEMO podatke ovog računa?",
+                "storage": {
+                    "title": "Pohrana ključa",
+                    "os-keyring": "Sistemski privjesak ključeva",
+                    "local-file": "Lokalna datoteka",
+                    "unknown": "Nepoznato",
+                    "localFileExplanation": "Ključ je pohranjen u datoteci koju štite dozvole datoteka u Linuxu, a ne u sistemskom privjesku ključeva."
+                },
                 "eraseAction": "Izbriši lokalne OMEMO podatke",
                 "eraseWarning": "OMEMO ključevi, sesije i odluke o povjerenju ovog računa bit će trajno izbrisani s uređaja. Možda ćete izgubiti pristup nepročitanim porukama.",
                 "erased": "Lokalni OMEMO podaci ovog računa su izbrisani.",
