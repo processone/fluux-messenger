@@ -14,7 +14,12 @@ const LEGACY_ROOT_INFO = new TextEncoder().encode('WhisperRatchet')
 const LEGACY_MSG_INFO = new TextEncoder().encode('WhisperMessageKeys')
 const LEGACY_MAC_LENGTH = 8
 const ZERO32 = new Uint8Array(32)
-const MAX_SKIP = 1000
+/**
+ * How far one message may move a chain. The counter is read before the MAC, so this bounds the
+ * work a forged header can cause (tens of milliseconds). It is wider than the number of keys
+ * kept, so a session left far behind can still catch up.
+ */
+export const MAX_SKIP = 25_000
 export const MAX_STORED_SKIPPED_KEYS = 1000
 export const MAX_RETIRED_CHAINS = 1000
 
@@ -54,10 +59,11 @@ function kdfRoot(rootKey: Uint8Array, dhOut: Uint8Array, protocol?: OmemoProtoco
 
 // Chain step: mk = HMAC(ck, [0x01]) (DIRECT HMAC output, not further expanded);
 // ck' = HMAC(ck, [0x02]).
+function nextChainKey(chainKey: Uint8Array): Uint8Array {
+  return hmacSha256(chainKey, new Uint8Array([0x02]))
+}
 function kdfChain(chainKey: Uint8Array): { chainKey: Uint8Array; messageKey: Uint8Array } {
-  const messageKey = hmacSha256(chainKey, new Uint8Array([0x01]))
-  const nextChain = hmacSha256(chainKey, new Uint8Array([0x02]))
-  return { chainKey: nextChain, messageKey }
+  return { chainKey: nextChainKey(chainKey), messageKey: hmacSha256(chainKey, new Uint8Array([0x01])) }
 }
 
 function deriveMsgKeys(mk: Uint8Array, protocol?: OmemoProtocol): { enc: Uint8Array; auth: Uint8Array; iv: Uint8Array } {
@@ -160,12 +166,20 @@ export function ratchetEncrypt(
   return { state: s, authMessage: sealMessage(step.messageKey, ad, header, plaintext, protocol) }
 }
 
+/** A message key taken from the receiving chain, and how many chain steps reaching it took. */
+export interface ReceivedKey {
+  id: string
+  messageKey: Uint8Array
+  advance: number
+}
+
+/** `received` is absent when the message used a key that was already stored. */
 export function ratchetDecrypt(
   state: RatchetState,
   authMessage: { mac: Uint8Array; message: Uint8Array },
   ad: Uint8Array,
   protocol?: OmemoProtocol,
-): { state: RatchetState; plaintext: Uint8Array } {
+): { state: RatchetState; plaintext: Uint8Array; received?: ReceivedKey } {
   const header = decodeRatchetMessage(authMessage.message, protocol)
   let s: RatchetState = { ...state, skipped: new Map(state.skipped), retiredChains: new Map(state.retiredChains) }
 
@@ -190,6 +204,7 @@ export function ratchetDecrypt(
     throw new OmemoError('malformed', 'message exceeds retired ratchet chain')
   }
 
+  let advance = -s.nr
   const isNewRemote = !s.dhRemote || !bytesEqual(s.dhRemote, header.dhPub)
   if (isNewRemote) {
     s = skipMessageKeys(s, header.pn)
@@ -206,6 +221,7 @@ export function ratchetDecrypt(
         if (protocol === 'legacy') s.skipped.delete(`${chain}:${until - 1}`)
       }
     }
+    advance += s.nr
     s = dhRatchet(s, header.dhPub, protocol)
   }
   s = skipMessageKeys(s, header.n)
@@ -214,7 +230,19 @@ export function ratchetDecrypt(
   const step = kdfChain(s.recvChain!)
   s.recvChain = step.chainKey
   s.nr += 1
-  return { state: s, plaintext: openMessage(step.messageKey, ad, authMessage, protocol) }
+  advance += s.nr
+  return {
+    state: s,
+    plaintext: openMessage(step.messageKey, ad, authMessage, protocol),
+    received: { id: skipId, messageKey: step.messageKey, advance },
+  }
+}
+
+/** The same position, with the message just read still readable like any other skipped one. */
+export function keepReceivedKey(state: RatchetState, received: ReceivedKey): RatchetState {
+  const skipped = new Map(state.skipped).set(received.id, received.messageKey)
+  trimSkipped(skipped)
+  return { ...state, skipped }
 }
 
 function skipMessageKeys(state: RatchetState, until: number): RatchetState {
@@ -222,9 +250,13 @@ function skipMessageKeys(state: RatchetState, until: number): RatchetState {
   if (state.nr + MAX_SKIP < until) throw new Error('too many skipped messages')
   const s = { ...state, skipped: new Map(state.skipped) }
   while (s.nr < until) {
-    const step = kdfChain(s.recvChain!)
-    s.recvChain = step.chainKey
-    s.skipped.set(hexKey(s.dhRemote!, s.nr), step.messageKey)
+    if (until - s.nr > MAX_STORED_SKIPPED_KEYS) {
+      s.recvChain = nextChainKey(s.recvChain!)
+    } else {
+      const step = kdfChain(s.recvChain!)
+      s.recvChain = step.chainKey
+      s.skipped.set(hexKey(s.dhRemote!, s.nr), step.messageKey)
+    }
     s.nr += 1
   }
   return s

@@ -12,7 +12,11 @@ import {
   decodeRatchetMessage,
   serializeRatchet,
   deserializeRatchet,
+  keepReceivedKey,
+  MAX_SKIP,
+  MAX_STORED_SKIPPED_KEYS,
   type RatchetState,
+  type ReceivedKey,
 } from '../ratchet/ratchet'
 import { payloadEncrypt, payloadDecrypt } from '../primitives/aead'
 import { concatBytes, bytesEqual } from '../primitives/bytes'
@@ -66,6 +70,19 @@ interface SessionMeta {
  * the session as usual.
  */
 export const CROSSED_START_WINDOW_MS = 60 * 60 * 1000
+
+/** Saving a session is expensive for a store that rewrites its whole file, so archive reads save rarely. */
+export const ARCHIVE_CHECKPOINT_STEP = 250
+
+/**
+ * Whether an archive read that moved the chain by `advance` steps saves its position.
+ * A longer move than the stored keys can cover would make unread messages unreadable, so it is
+ * left unsaved while older pages may still arrive. Far behind, saving wins: past
+ * {@link MAX_SKIP} nothing from this device could be read again.
+ */
+function isArchiveCheckpoint(advance: number): boolean {
+  return advance >= ARCHIVE_CHECKPOINT_STEP && (advance <= MAX_STORED_SKIPPED_KEYS || advance > MAX_SKIP / 2)
+}
 
 export interface OmemoAccountOptions {
   /** Millisecond clock; defaults to `Date.now`. */
@@ -127,6 +144,10 @@ function sessionPeer(peer: string, protocol?: OmemoProtocol): string {
 }
 
 interface ReceiveOptions {
+  /**
+   * The message comes from an archive and may be read again, or arrive live. Reading it consumes
+   * no key: it only moves the stored position from time to time, keeping the keys it passes.
+   */
   archive?: boolean
   ownJid?: string
   protocol?: OmemoProtocol
@@ -893,7 +914,9 @@ export class OmemoAccount {
       }
       await this.store.saveSession(sessionKey, sid, packSession(kept, existing.ratchet), existing.key)
     }
-    if (persist) {
+    const received = opts?.archive && continuesExisting && !drain && !outbound && opened.received &&
+      isArchiveCheckpoint(opened.received.advance) ? opened.received : undefined
+    if (persist || received) {
       if (meta.provisional?.drainUntil !== undefined && !withinCrossingWindow(this.now(), meta.provisional.drainUntil - CROSSED_START_WINDOW_MS)) {
         meta.provisional = undefined
       }
@@ -910,7 +933,8 @@ export class OmemoAccount {
         }
         await this.bindRemoteIdentity(senderJid, sid, newSession.ik, protocol)
       }
-      await this.store.saveSession(sessionKey, sid, packSession(meta, serializeRatchet(opened.state)), senderIdentityKey)
+      const next = received ? keepReceivedKey(opened.state, received) : opened.state
+      await this.store.saveSession(sessionKey, sid, packSession(meta, serializeRatchet(next)), senderIdentityKey)
     }
     return { content: opened.content, senderIdentityKey }
   }
@@ -922,7 +946,7 @@ export class OmemoAccount {
     ad: Uint8Array,
     senderIdentityKey: Uint8Array,
     protocol: OmemoProtocol,
-  ): { state: RatchetState; content: Uint8Array } {
+  ): { state: RatchetState; content: Uint8Array; received?: ReceivedKey } {
     // ratchetDecrypt performs the HMAC check. If it throws, NO writes have happened.
     let result: ReturnType<typeof ratchetDecrypt>
     try {
@@ -958,7 +982,7 @@ export class OmemoAccount {
       throw new OmemoError('malformed', e instanceof Error ? e.message : 'payload authentication failed')
     }
 
-    return { state: result.state, content }
+    return { state: result.state, content, received: result.received }
   }
 }
 

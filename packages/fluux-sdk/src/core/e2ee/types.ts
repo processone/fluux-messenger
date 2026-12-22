@@ -741,13 +741,13 @@ export interface E2EEPlugin {
 
   /**
    * Optional: decrypt a message pulled from XEP-0313 MAM history without
-   * advancing the live session state.
+   * using up its key.
    *
-   * Ratcheting protocols (OMEMO, MLS) must not consume forward-only key
-   * material on replay — a single ratchet step consumed during archive
-   * catch-up would break decryption of the in-flight live message with
-   * the same counter. Plugins that have such state should implement this
-   * hook to decrypt against archived/session keys only.
+   * Ratcheting protocols (OMEMO, MLS) must keep the message readable: a live
+   * copy may still be in flight, and the host stores a page only after
+   * decrypting it, so an interruption makes it read the page again. A plugin
+   * may move its session forward as long as it keeps the keys it passes, and
+   * should do so before the session falls too far behind to be read.
    *
    * Stateless protocols (e.g. OpenPGP / XEP-0373) have no forward
    * secrecy to protect and may omit this method entirely; the host falls
