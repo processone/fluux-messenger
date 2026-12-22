@@ -930,6 +930,11 @@ async function findRoomRowsByReference(
   return undefined
 }
 
+async function findRoomReactionTarget(store: RoomIdentityStore, roomJid: string, reference: string) {
+  const resolution = await findRoomRowsByReference(store, roomJid, reference)
+  return resolution && canMergeOccupantSet(resolution.candidates) ? resolution.candidates[0] : undefined
+}
+
 /**
  * Core: resolve every existing row sharing any tier with `incoming` (echo,
  * live/MAM, bridge), merge them and `incoming` into one, delete the losers, put
@@ -3145,6 +3150,16 @@ async function writeChatMessageUpdate(
   }
 }
 
+async function chatGetReactionTarget(conversationId: string, reference: string): Promise<Message | null> {
+  if (!isIndexedDBAvailable()) return null
+  const scope = captureStorageScope()
+  const db = await getDB(scope.jid)
+  const resolution = await findChatRowsByReference(db.transaction(MESSAGES_STORE).store, conversationId, reference)
+  scope.assertCurrent()
+  const row = resolution?.candidates[0]
+  return row ? deserializeMessage(row) : null
+}
+
 /**
  * Update reactions for a chat message in IndexedDB.
  * Used as a fallback when the message is not currently loaded in memory
@@ -4155,6 +4170,15 @@ async function roomUpdateMessageWithResult(
   }
 }
 
+async function roomGetReactionTarget(roomJid: string, reference: string): Promise<RoomMessage | null> {
+  if (!isIndexedDBAvailable()) return null
+  const scope = captureStorageScope()
+  const db = await getDB(scope.jid)
+  const row = await findRoomReactionTarget(db.transaction(ROOM_MESSAGES_STORE).store, roomJid, reference)
+  scope.assertCurrent()
+  return row ? deserializeRoomMessage(row) : null
+}
+
 /**
  * Update reactions for a room message in IndexedDB.
  * Used as a fallback when the message is not currently loaded in memory.
@@ -4183,10 +4207,7 @@ async function roomUpdateMessageReactions(
     // by room JID, so getFromIndex('ids', …) could return a DIFFERENT room's
     // message when a client id collides; take every id match and keep the one in
     // this room. (Mirrors roomGetMessageByStanzaId's room-scoping.)
-    const resolution = await findRoomRowsByReference(store, roomJid, messageId)
-    const existing = resolution && canMergeOccupantSet(resolution.candidates)
-      ? resolution.candidates[0]
-      : undefined
+    const existing = await findRoomReactionTarget(store, roomJid, messageId)
     if (!existing) {
       await tx.done
       return false
@@ -4474,6 +4495,7 @@ const archiveOps = {
     saveMessages: chatSaveMessages,
     getMessage: chatGetMessage,
     getMessageByReference: chatGetMessageByReference,
+    getReactionTarget: chatGetReactionTarget,
     getMessageByStanzaId: chatGetMessageByStanzaId,
     readMessages: chatReadMessages,
     getMessagesAround: chatGetMessagesAround,
@@ -4497,6 +4519,7 @@ const archiveOps = {
     saveMessages: roomSaveMessages,
     getMessage: roomGetMessage,
     getMessageByReference: roomGetMessageByReference,
+    getReactionTarget: roomGetReactionTarget,
     getMessageByStanzaId: roomGetMessageByStanzaId,
     readMessages: roomReadMessages,
     getMessagesAround: roomGetMessagesAround,
@@ -4537,6 +4560,8 @@ export const saveMessages = byKind('saveMessages')
 export const getMessage = byKind('getMessage')
 /** Resolve a reference (any identity tier) to one message inside one entity. */
 export const getMessageByReference = byKind('getMessageByReference')
+/** Resolve the cached row a reaction write would target without a resident selection. */
+export const getReactionTarget = byKind('getReactionTarget')
 /** Get a message by server stanza id inside one entity (stanza ids repeat across archives). */
 export const getMessageByStanzaId = byKind('getMessageByStanzaId')
 /** Messages of one entity in chronological order, telling an empty result from an unreadable cache. */

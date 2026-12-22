@@ -1,9 +1,9 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useXMPP } from '@fluux/sdk'
 import { chatStore, roomStore, connectionStore, getBareJid, getLocalPart } from '@fluux/sdk'
 import { findMessageById } from '@fluux/sdk'
-import { getMessage, getMessageByReference, getMessageByStanzaId, type ArchiveKind } from '@fluux/sdk/cache'
+import { getMessage, getMessageByStanzaId, getReactionTarget, type ArchiveKind } from '@fluux/sdk/cache'
 import { useToastStore } from '@/stores/toastStore'
 import { useReactionMentionStore } from '@/stores/reactionMentionStore'
 import { formatReactionNotification, reactionPreviewText } from '@/utils/reactionNotificationText'
@@ -15,7 +15,7 @@ type ApplyBanner = (apply: () => void) => Promise<void>
 async function getCachedReactionTarget(kind: ArchiveKind, thread: string, id: string, withdrawing: boolean) {
   // An existing banner may have been created from any reference the resident window resolved.
   // Keep the older cache lookup for new notices so recognizing more aliases only affects removal.
-  return withdrawing ? getMessageByReference(kind, thread, id)
+  return withdrawing ? getReactionTarget(kind, thread, id)
     : (await getMessage(kind, thread, id)) ?? await getMessageByStanzaId(kind, thread, id)
 }
 
@@ -31,6 +31,10 @@ export function useReactionNotifications(): void {
   const { client } = useXMPP()
   const { t } = useTranslation()
   const { navigateToConversation, navigateToRoom } = useNavigateToTarget()
+  const presentation = useRef({ t, navigateToConversation, navigateToRoom })
+  useEffect(() => {
+    presentation.current = { t, navigateToConversation, navigateToRoom }
+  }, [t, navigateToConversation, navigateToRoom])
 
   useEffect(() => {
     if (!client?.subscribe) return
@@ -39,8 +43,8 @@ export function useReactionNotifications(): void {
     let subscribed = true
     const inBannerOrder = (thread: string, resolve: (applyBanner: ApplyBanner) => Promise<void>) => {
       const previous = pendingBanners.get(thread)
-      // Resolve references concurrently, but do not let an off-window read overtake a later event.
-      // Order by thread because two different references can lead to the same message.
+      // Later banner mutations wait for earlier lookups in the same thread:
+      // two different references may resolve to the same message.
       const update = resolve(async (apply) => {
         if (previous) await previous
         if (subscribed) apply()
@@ -69,7 +73,7 @@ export function useReactionNotifications(): void {
     ) => {
       if (!subscribed || decision.kind === 'none') return
 
-      const label = formatReactionNotification(t, { name: m.reactorName, emoji: m.emoji, preview: m.preview })
+      const label = formatReactionNotification(presentation.current.t, { name: m.reactorName, emoji: m.emoji, preview: m.preview })
 
       if (decision.kind === 'toast') {
         useToastStore.getState().addToast('info', label, 6000, () => {
@@ -79,9 +83,9 @@ export function useReactionNotifications(): void {
           // message is far outside the loaded window. A DOM-query jump would silently no-op
           // there (#923).
           if (m.isRoom) {
-            navigateToRoom(m.conversationId, m.messageId)
+            presentation.current.navigateToRoom(m.conversationId, m.messageId)
           } else {
-            navigateToConversation(m.conversationId, m.messageId)
+            presentation.current.navigateToConversation(m.conversationId, m.messageId)
           }
         })
       } else {
@@ -142,7 +146,7 @@ export function useReactionNotifications(): void {
           reactorId,
           reactorName,
           emoji: emojis[0] ?? '',
-          preview: reactionPreviewText(message, t),
+          preview: reactionPreviewText(message, presentation.current.t),
           isRoom: false,
         }, applyBanner)
       })
@@ -191,7 +195,7 @@ export function useReactionNotifications(): void {
           reactorId: reactorNick,
           reactorName: reactorNick,
           emoji: emojis[0] ?? '',
-          preview: reactionPreviewText(message, t),
+          preview: reactionPreviewText(message, presentation.current.t),
           isRoom: true,
         }, applyBanner)
       })
@@ -202,5 +206,5 @@ export function useReactionNotifications(): void {
       unsubChat()
       unsubRoom()
     }
-  }, [client, t, navigateToConversation, navigateToRoom])
+  }, [client])
 }

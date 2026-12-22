@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import type { DemoClient } from '@fluux/sdk/demo'
+import { createInstance } from 'i18next'
 import fr from '../apps/fluux/src/i18n/locales/fr.json' with { type: 'json' }
 import { arrive, jidFor, keepJson, setupInteraction, TARGET, type ConversationKind } from './harness/messageInteraction'
 
@@ -12,6 +13,12 @@ type DemoWindow = typeof window & {
 
 const proof = process.env.FLUUX_REACTION_BANNER_PROOF
 const preview = 'Oui, ça va'
+const t = await createInstance().init({
+  lng: 'fr',
+  fallbackLng: false,
+  resources: { fr: { translation: fr } },
+  interpolation: { escapeValue: false },
+})
 
 test.use({ video: proof ? { mode: 'on', size: { width: 1280, height: 800 } } : 'off' })
 
@@ -62,12 +69,9 @@ for (const kind of ['chat', 'room'] as const) {
     await expect(list.getByText('Merci pour la confirmation.', { exact: true })).toBeVisible()
     await observeSystemNotifications(page)
 
-    const see = page.getByRole('button', { name: fr.reactions.see, exact: true })
+    const see = page.getByRole('button', { name: t('reactions.see'), exact: true })
     const badge = (emoji: string) => row.locator(`[data-reaction-emoji="${emoji}"]`)
-    const label = (name: string, emoji: string) => {
-      const text = fr.reactions.mention.replaceAll('{{emoji}}', emoji).replaceAll('{{name}}', name).replaceAll('{{preview}}', preview)
-      return page.getByText(text, { exact: true })
-    }
+    const label = (name: string, emoji: string) => page.getByText(t('reactions.mention', { name, emoji, preview }), { exact: true })
     const first = kind === 'chat' ? 'emma@fluux.chat' : 'Adrien'
     const firstName = kind === 'chat' ? 'emma' : first
     const capture = async (stage: string) => {
@@ -114,7 +118,7 @@ for (const kind of ['chat', 'room'] as const) {
 
     await react(page, kind, owner, ['🤞'])
     await expect(see).toBeVisible()
-    await see.locator('..').getByRole('button', { name: fr.common.dismiss, exact: true }).click({ timeout: 5000 })
+    await see.locator('..').getByRole('button', { name: t('common.dismiss'), exact: true }).click({ timeout: 5000 })
     await expect(see).toHaveCount(0)
     await react(page, kind, owner, [])
     await expect(badge('🤞')).toHaveCount(0)
