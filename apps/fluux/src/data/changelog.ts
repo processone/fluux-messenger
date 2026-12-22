@@ -23,6 +23,11 @@ export const changelog: ChangelogEntry[] = [
         'Find experimental OMEMO in Settings → Encryption → OMEMO on supported desktops. OMEMO stays off unless you turn it on',
         'In OMEMO 2 desktop chats, Fluux explains when a message was not encrypted for this device and how to ask for a fresh encrypted copy',
       ],
+    }, {
+      type: 'fixed',
+      items: [
+        'In chats and rooms, the reaction banner disappears when the person shown in it removes their last reaction to the message.',
+      ],
     }],
   },
   {
