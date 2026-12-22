@@ -257,7 +257,7 @@ This ensures that late-joining clients still benefit from creator verification w
 
 ## 6. Result Query (IQ)
 
-Clients that join a room late or need to verify results can query the poll creator for the current tally via an IQ stanza.
+Clients that join a room late or need to verify results can query the poll creator for the current tally via an IQ stanza. Fluux implements the responder for polls it created in the current client session, but does not send these queries; it uses room messages and reactions for its own tally display.
 
 ### 6.1 Query
 

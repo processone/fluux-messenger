@@ -52,12 +52,33 @@ Web Locks support is not required.
 
 ### Private account storage
 
-A versioned private PEP node stores one current read-position choice per canonical
-room. The node suffix is SHA-256 of the room/setting identity; hashing is not
-encryption. The single item contains only the room, setting key and On/Off value,
-never a message position. Reads and writes require the account as sole owner,
-whitelist access and owner-only publishing. Different room nodes cannot evict
-one another's choices. Refused new-node creation leaves earlier choices intact.
+Fluux reads and publishes one item on the account's own PEP service per
+canonical bare room JID. The item ID is the compact JSON array
+`[roomJid,"read-position"]`. The node ID is `urn:fluux:room-preferences:0:`
+followed by the lowercase hexadecimal SHA-256 digest of the UTF-8 bytes of
+that exact item ID. The SDK's [canonicalizer](../packages/fluux-sdk/src/core/modules/RoomReadPreference.ts)
+rejects resources and normalizes the room address before forming the ID.
+Hashing avoids listing literal room addresses in node names; it is not encryption.
+
+For `room@conference.example.com`, the node is
+`urn:fluux:room-preferences:0:51d2f56323d0d225515312d3feefefc5a3616a54cd289a28be933748a0f74296`.
+The item contains only the room, setting key and explicit `on` or `off`, never
+a message position. For example, an explicit Off is:
+
+```xml
+<item id='["room@conference.example.com","read-position"]'>
+  <setting xmlns="urn:fluux:room-preferences:0"
+           room="room@conference.example.com" key="read-position" value="off"/>
+</item>
+```
+
+Fluux creates the node with `persist_items=true`, `access_model=whitelist`,
+`publish_model=publishers`, `max_items=1`, `send_last_published_item=never`,
+and `deliver_payloads=true`. It checks the node configuration and confirms the
+account is its sole affiliate (the owner) before trusting a read or writing a
+choice. A missing item is distinct from an unavailable or malformed response;
+neither permits sharing. Different room nodes cannot evict one another's
+choices. Refused new-node creation leaves earlier choices intact.
 
 Before publishing On, the client confirms a bare-account subscription to that
 private node so explicit notifications can reach its other available resources. Room

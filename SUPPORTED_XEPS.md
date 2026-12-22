@@ -141,46 +141,6 @@ The following XEPs are planned for future implementation:
 
 ## Custom Extensions
 
-Fluux uses custom extensions across several namespaces:
-
-### Bookmark Extensions (`urn:xmpp:fluux:0`)
-
-- **Room notification preferences**: Stored in XEP-0402 bookmark extensions to enable per-room notification settings (mentions only, all messages or off), see [XEP-ROOM_NOTIFICATIONS](docs/XEP-ROOM_NOTIFICATIONS.md)
-- **@all mentions**: Room-wide mention indicator (`urn:fluux:mentions:0`) for notifying all participants
-- **Quick chat marker**: `<quickchat xmlns="urn:xmpp:fluux:0"/>` element included in MUC invitations to indicate the room is a temporary quick chat (non-persistent, auto-destroys when empty)
-
-### Polls (`urn:fluux:poll:0`)
-
-Reaction-based polls for MUC rooms, built on top of XEP-0444 (Message Reactions) and XEP-0428 (Fallback Indication). A `<poll>` element carries the question and options; votes are cast as reactions, and a `<poll-closed>` element finalizes results. See [docs/XEP-POLL_PROTOCOL.md](docs/XEP-POLL_PROTOCOL.md) for the full protocol.
-
-| Element                            | Purpose                                                                |
-|------------------------------------|------------------------------------------------------------------------|
-| `<poll xmlns="urn:fluux:poll:0">`         | Poll definition (question, options, single/multiple choice, hidden results) |
-| `<poll-closed xmlns="urn:fluux:poll:0">`  | Closes a poll and snapshots the final tally                            |
-| `<poll-results xmlns="urn:fluux:poll:0">` | Aggregated vote counts                                                 |
-
-### Private PEP Storage (XEP-0223)
-
-| Namespace                            | Purpose                                                                                                            |
-|--------------------------------------|--------------------------------------------------------------------------------------------------------------------|
-| `urn:xmpp:fluux:appearance:0`        | Theme and appearance settings sync across devices                                                                  |
-| `urn:xmpp:fluux:conversations:0`     | Conversation list sync (active and archived 1:1 conversations) with debounced publishing and merge-on-reconnect    |
-| `urn:xmpp:fluux:ignored-users:0`     | Per-room ignored users list, stored as one PEP item per room                                                       |
-| `urn:xmpp:fluux:pinned-conversations:0` | Pinned conversation shortcuts in the app bar: one private item holding the ordered list, published only after the first read; see [XEP-PINNED_CONVERSATIONS](docs/XEP-PINNED_CONVERSATIONS.md) |
-| `urn:xmpp:fluux:saved-messages:0`     | Saved messages: one private item per message holding a XEP-0297 forwarded copy, synced to every client; sealed to the account's own OpenPGP key while it is on, see [XEP-SAVED_MESSAGES](docs/XEP-SAVED_MESSAGES.md) |
-| `urn:xmpp:fluux:verifications:1`     | Cross-device sync of every verified key of each contact; private PEP node (`accessModel=whitelist`), signed and encrypted to own key |
-| `urn:xmpp:fluux:verifications:0`     | Earlier one-key-per-contact verification node; read once to migrate when the `:1` node is absent, never written    |
-
-### Other
-
-| Namespace                | Purpose                                                           |
-|--------------------------|-------------------------------------------------------------------|
-| `urn:fluux:easter-egg:0` | Easter egg animations triggered by specific message content       |
-
-## ejabberd Business Edition Extensions
-
-Fluux supports the following proprietary extensions from ejabberd Business Edition:
-
-| Extension        | Namespace                     | Status        | Notes                                                                                                                                                                                   |
-|------------------|-------------------------------|---------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Web Push (VAPID) | `p1:push` / `p1:push:webpush` | ✅ Implemented | VAPID service discovery, browser push subscription via W3C Push API, registration with XMPP server. Enables OS-level notifications when the browser tab is closed (web only, not Tauri) |
+See the [custom XMPP extensions and PEP nodes inventory](docs/XMPP_EXTENSIONS.md)
+for Fluux wire identifiers, private PEP storage, and server or legacy contracts.
+The inventory links to the protocol details and the implementations that use them.

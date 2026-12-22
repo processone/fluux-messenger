@@ -182,10 +182,13 @@ it checks: it is sealed once the check passes.
 
 ## Cross-device sync (optional)
 
-`packages/openpgp-plugin/src/verificationSync.ts` publishes every contact's
-verified keys to a private PEP node `urn:xmpp:fluux:verifications:1`
-(whitelist), signed and encrypted to the account's own key. The decrypted payload
-is a set per contact:
+[Verification sync](../packages/openpgp-plugin/src/verificationSync.ts) publishes
+verified and held keys to the account's private PEP node
+`urn:xmpp:fluux:verifications:1` (whitelist). The item ID is `current`; its
+`<verifications-data>` element uses the node name as its namespace and contains
+one `<data>` child with the base64-encoded armored OpenPGP message. The message
+is signed and encrypted to the account's own key. The decrypted payload is a
+set per contact:
 
 ```json
 {
@@ -237,7 +240,8 @@ device where you made it, so a held key stays held on each device until you
 decide there.
 
 Earlier versions published one fingerprint per contact to
-`urn:xmpp:fluux:verifications:0`. A device reads that node only while the `:1`
+`urn:xmpp:fluux:verifications:0`, using the same XML wrapper with the legacy
+namespace. A device reads that node only while the `:1`
 node does not exist yet, and never writes it. Once the device has read or
 written the `:1` node, it records that in its sealed trust records and never
 reads `:0` again, even when `:1` later goes missing: it publishes its own

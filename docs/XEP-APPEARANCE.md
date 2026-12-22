@@ -35,9 +35,13 @@ Container element in the `urn:xmpp:fluux:appearance:0` namespace.
 
 | Element  | Type   | Required | Description                                                        |
 |----------|--------|----------|--------------------------------------------------------------------|
-| `<mode>` | string | Yes      | Appearance mode. Values: `"light"`, `"dark"`, `"system"`.          |
+| `<mode>` | string | Yes      | Appearance mode: `light`, `dark`, or `system`. |
+| `<themeId>` | string | No | ID of the selected theme. |
+| `<fontSize>` | number as text | No | Font scale as a percentage. Fluux applies 75 through 150 on platforms that sync font size. |
+| `<accentPreset>` | JSON as text | No | Serialized [accent preset](../apps/fluux/src/themes/types.ts), not nested XML. |
 
-Additional settings may be added as child elements in future versions.
+Fluux reads the item by IQ rather than advertising a `+notify` capability.
+Each publish replaces the entire item.
 
 ---
 
@@ -50,7 +54,9 @@ Retrieve the current settings:
 ```xml
 <iq type="get" to="user@example.com" id="appearance_12345">
   <pubsub xmlns="http://jabber.org/protocol/pubsub">
-    <items node="urn:xmpp:fluux:appearance:0" max_items="1"/>
+    <items node="urn:xmpp:fluux:appearance:0" max_items="1">
+      <item id="current"/>
+    </items>
   </pubsub>
 </iq>
 ```
