@@ -1,9 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook } from '@testing-library/react'
+import 'fake-indexeddb/auto'
+import type { Message, RoomMessage } from '@fluux/sdk'
+import { findMessageById } from '@fluux/sdk'
+import { reactionMentionStore } from '@/stores/reactionMentionStore'
 import { useReactionNotifications } from './useReactionNotifications'
 
 // --- SDK surface -----------------------------------------------------------
 const mockSubscribe = vi.fn()
+const mockClient = { subscribe: mockSubscribe }
 const chatState = {
   messages: new Map<string, Array<{ id: string; stanzaId?: string; isOutgoing?: boolean; body?: string }>>(),
   activeConversationId: null as string | null,
@@ -27,24 +32,22 @@ const mockGetCachedMessage = vi.fn()
 const mockGetCachedMessageByStanzaId = vi.fn()
 const mockGetCachedRoomMessage = vi.fn()
 const mockGetCachedRoomMessageByStanzaId = vi.fn()
+const mockResolveCachedReactionTarget = vi.fn()
 
 vi.mock('@fluux/sdk', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@fluux/sdk')>()),
-  useXMPP: () => ({ client: { subscribe: mockSubscribe } }),
+  useXMPP: () => ({ client: mockClient }),
   chatStore: { getState: () => chatState },
   roomStore: { getState: () => roomState },
   connectionStore: { getState: () => connectionState },
-  // Mirror the real multi-tier resolution: client id first, then stanza-id.
-  findMessageById: (msgs: Array<{ id: string; stanzaId?: string }>, id: string) =>
-    msgs.find((m) => m.id === id) ?? msgs.find((m) => m.stanzaId === id),
 }))
 
-// Cache reads moved to the @fluux/sdk/cache escape-hatch subpath.
 vi.mock('@fluux/sdk/cache', () => ({
   getMessage: (kind: 'chat' | 'room', ...args: unknown[]) =>
     (kind === 'room' ? mockGetCachedRoomMessage : mockGetCachedMessage)(...args),
   getMessageByStanzaId: (kind: 'chat' | 'room', ...args: unknown[]) =>
     (kind === 'room' ? mockGetCachedRoomMessageByStanzaId : mockGetCachedMessageByStanzaId)(...args),
+  getReactionTarget: (...args: unknown[]) => mockResolveCachedReactionTarget(...args),
 }))
 
 vi.mock('react-i18next', () => ({
@@ -60,15 +63,15 @@ vi.mock('@/stores/toastStore', () => ({
   useToastStore: { getState: () => ({ addToast: mockAddToast }) },
 }))
 
-const mockAddMention = vi.fn()
-vi.mock('@/stores/reactionMentionStore', () => ({
-  useReactionMentionStore: { getState: () => ({ addMention: mockAddMention }) },
-}))
+const mockAddMention = vi.spyOn(reactionMentionStore.getState(), 'addMention')
 
 const mockNavigateToConversation = vi.fn()
 const mockNavigateToRoom = vi.fn()
 vi.mock('./useNavigateToTarget', () => ({
-  useNavigateToTarget: () => ({ navigateToConversation: mockNavigateToConversation, navigateToRoom: mockNavigateToRoom }),
+  useNavigateToTarget: () => ({
+    navigateToConversation: (...args: unknown[]) => mockNavigateToConversation(...args),
+    navigateToRoom: (...args: unknown[]) => mockNavigateToRoom(...args),
+  }),
 }))
 
 /** Grab a subscribed handler by event name. */
@@ -79,6 +82,8 @@ function handlerFor(event: string): (ev: Record<string, unknown>) => Promise<voi
 }
 const chatHandler = () => handlerFor('chat:reactions')
 const roomHandler = () => handlerFor('room:reactions')
+
+beforeEach(() => reactionMentionStore.setState({ mentions: new Map() }))
 
 describe('useReactionNotifications — chat reaction resolution', () => {
   beforeEach(() => {
@@ -124,7 +129,6 @@ describe('useReactionNotifications — chat reaction resolution', () => {
 
   it('tries stanzaId lookup when the client-id cache read misses', async () => {
     chatState.activeConversationId = 'other@example.com'
-    mockGetCachedMessage.mockResolvedValue(null)
     mockGetCachedMessageByStanzaId.mockResolvedValue({ id: 'm1', isOutgoing: true, body: 'via stanza id' })
 
     renderHook(() => useReactionNotifications())
@@ -145,7 +149,6 @@ describe('useReactionNotifications — chat reaction resolution', () => {
     // target machinery (getIndexForMessageId / data-message-id) resolves only the client
     // id, so navigation must use the resolved message's own id, not the raw reference.
     chatState.activeConversationId = 'other@example.com'
-    mockGetCachedMessage.mockResolvedValue(null)
     mockGetCachedMessageByStanzaId.mockResolvedValue({ id: 'm1', isOutgoing: true, body: 'via stanza id' })
 
     renderHook(() => useReactionNotifications())
@@ -337,6 +340,117 @@ describe('useReactionNotifications — room reaction resolution', () => {
     expect(mockGetCachedRoomMessage).not.toHaveBeenCalled()
     expect(mockAddToast).not.toHaveBeenCalled()
   })
+})
+
+describe.each(['chat', 'room'] as const)('review regression: %s reaction banner ownership', (kind) => {
+  const thread = kind === 'chat' ? 'emma@example.test' : 'team@conference.example.test'
+  const reference = '78c64221-9402-4ac7-8adc-0b4d9f69235f'
+  const original = {
+    id: 'planning-message', stanzaId: 'original-archive-entry', originId: undefined,
+    timestamp: new Date('2026-12-10T09:00:00Z'), isOutgoing: true, body: 'Let’s meet after the planning call.',
+    correctionStanzaIds: [reference],
+  }
+  const chatMessage: Message = { ...original, type: 'chat', conversationId: thread, from: 'me@example.com' }
+  const roomMessage: RoomMessage = { ...original, type: 'groupchat', roomJid: thread, from: `${thread}/Me`, nick: 'Me', occupantId: undefined }
+  const banner = () => reactionMentionStore.getState().mentions.get(thread)
+  const react = (messageId: string, emojis: string[]) => kind === 'chat'
+    ? chatHandler()({ conversationId: thread, messageId, reactorJid: thread, emojis, isLive: true })
+    : roomHandler()({ roomJid: thread, messageId, reactorNick: 'Emma', emojis, isLive: true })
+
+  function setResident(resident: boolean) {
+    if (kind === 'chat') {
+      chatState.messages.set(thread, [...(resident ? [chatMessage] : []), { id: 'planning-follow-up' }])
+    } else {
+      const rows = [...(resident ? [roomMessage] : []), { id: 'planning-follow-up', nick: 'Emma' }]
+      roomState.messages.set(thread, rows)
+    }
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockSubscribe.mockReturnValue(vi.fn())
+    connectionState.jid = 'me@example.com'
+    chatState.activeConversationId = thread
+    roomState.activeRoomJid = thread
+    seedRoom(thread, [])
+    roomState.getMessage = vi.fn((jid: string, id: string) => findMessageById(roomState.messages.get(jid) ?? [], id))
+    setResident(true)
+  })
+
+  it('keeps the newer reaction when the earlier withdrawal lookup finishes last', async () => {
+    renderHook(() => useReactionNotifications())
+    await react(original.id, ['👍'])
+    expect(banner()?.map(mention => mention.emoji)).toEqual(['👍'])
+    setResident(false)
+    let release!: (message: Message | RoomMessage) => void
+    const pending = new Promise<Message | RoomMessage>(resolve => { release = resolve })
+    mockResolveCachedReactionTarget.mockReturnValueOnce(pending)
+    const withdrawal = react(reference, [])
+    setResident(true)
+    const replacement = react(original.id, ['🎉'])
+    release(kind === 'chat' ? chatMessage : roomMessage)
+    await Promise.all([withdrawal, replacement])
+    expect(banner()?.map(mention => mention.emoji)).toEqual(['🎉'])
+  })
+
+  it('completes a pending withdrawal after the same client rerenders', async () => {
+    const { rerender } = renderHook(() => useReactionNotifications())
+    await react(original.id, ['👍'])
+    expect(banner()?.map(mention => mention.emoji)).toEqual(['👍'])
+    setResident(false)
+    let release!: (message: Message | RoomMessage) => void
+    const pending = new Promise<Message | RoomMessage>(resolve => { release = resolve })
+    mockResolveCachedReactionTarget.mockReturnValueOnce(pending)
+    const withdrawal = react(reference, [])
+    rerender()
+    release(kind === 'chat' ? chatMessage : roomMessage)
+    await withdrawal
+    expect(banner()).toBeUndefined()
+  })
+
+  it('clears a banner withdrawn by its correction archive id after eviction', async () => {
+    const cache = await vi.importActual<typeof import('@fluux/sdk/cache')>('@fluux/sdk/cache')
+    if (kind === 'chat') {
+      await cache.saveMessage('chat', chatMessage)
+      const collidingClientId = {
+        ...chatMessage, id: reference, stanzaId: 'later-archive-entry', correctionStanzaIds: [],
+        timestamp: new Date('2026-12-10T09:05:00Z'), body: 'I sent the agenda.',
+      }
+      await cache.saveMessage('chat', collidingClientId)
+    } else {
+      await cache.saveMessage('room', roomMessage)
+    }
+    mockResolveCachedReactionTarget.mockImplementationOnce(cache.getReactionTarget)
+    renderHook(() => useReactionNotifications())
+    await react(original.id, ['👍'])
+    expect(banner()?.map(mention => mention.emoji)).toEqual(['👍'])
+    setResident(false)
+    await react(reference, [])
+    expect(banner()).toBeUndefined()
+  })
+
+  if (kind === 'room') {
+    it('clears an evicted room banner by client id without a sender hint', async () => {
+      const cache = await vi.importActual<typeof import('@fluux/sdk/cache')>('@fluux/sdk/cache')
+      await cache.saveMessage('room', roomMessage)
+      mockResolveCachedReactionTarget.mockImplementationOnce(cache.getReactionTarget)
+      renderHook(() => useReactionNotifications())
+      await react(original.id, ['👍'])
+      expect(banner()?.map(mention => mention.emoji)).toEqual(['👍'])
+      setResident(false)
+      await react(original.id, [])
+      expect(banner()).toBeUndefined()
+    })
+
+    it('clears an existing banner after our nickname changes', async () => {
+      renderHook(() => useReactionNotifications())
+      await react(original.id, ['👍'])
+      expect(banner()?.map(mention => mention.emoji)).toEqual(['👍'])
+      roomState.rooms.set(thread, { nickname: 'Planning host', messages: [] })
+      await react(original.id, [])
+      expect(banner()).toBeUndefined()
+    })
+  }
 })
 
 // ---------------------------------------------------------------------------
