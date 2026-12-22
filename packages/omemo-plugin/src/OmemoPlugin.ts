@@ -66,6 +66,15 @@ interface OutboundRoute {
 
 type Wrapped = { version: OmemoProtocol; message: OmemoMessage }
 
+interface DeviceWatch {
+  subscriptions: E2EESubscription[]
+  revision: number
+  /** A foreground list read supersedes any older notification check. */
+  listRead: number
+  /** Coalesced notifications still owe the interrupted caller a refresh. */
+  interrupted: boolean
+}
+
 interface CurrentDevices {
   state: OwnerTrust
   lookup: (version: OmemoProtocol, id: number) => ReturnType<BundleLookup>
@@ -96,7 +105,7 @@ export class OmemoPlugin implements E2EEPlugin {
   private ctx!: PluginContext
   private lifecycle?: symbol
   private trust!: DeviceTrustStore
-  private readonly watched = new Map<string, { subscriptions: E2EESubscription[]; revision: number }>()
+  private readonly watched = new Map<string, DeviceWatch>()
   private readonly reads = new Map<string, Promise<CurrentDevices>>()
   private account: OmemoAccount | null = null
   /** In-flight first initialization, shared so concurrent callers never create competing identities. */
@@ -105,6 +114,7 @@ export class OmemoPlugin implements E2EEPlugin {
   private publishQueue: Promise<unknown> = Promise.resolve()
   private withdrawing = false
   private publicationEpoch = 0
+  private routesPaused = false
   private publicationPaused = false
   private maintenanceTimer?: ReturnType<typeof setTimeout>
   private maintenanceRun?: Promise<void>
@@ -121,6 +131,7 @@ export class OmemoPlugin implements E2EEPlugin {
   async init(ctx: PluginContext): Promise<void> {
     this.ctx = ctx
     this.lifecycle = Symbol()
+    this.routesPaused = false
     this.trust = new DeviceTrustStore(ctx.storage)
     this.watch(canonicalOwner(ctx.account.jid))
   }
@@ -261,28 +272,42 @@ export class OmemoPlugin implements E2EEPlugin {
     return lifecycle
   }
 
-  private watch(owner: string): { subscriptions: E2EESubscription[]; revision: number } {
+  private watch(owner: string): DeviceWatch {
     this.activeLifecycle()
     const existing = this.watched.get(owner)
     if (existing) return existing
-    const watch = { revision: 0, subscriptions: VERSIONS.map((version) => subscribeDeviceList(this.ctx.xmpp, owner, (ids) => {
-      if (this.watched.get(owner) !== watch) return
-      // An open conversation must not join the read this notification just invalidated.
-      // Even a duplicate list can interrupt a pending security check.
-      const interrupted = this.reads.delete(owner)
+    const watch: DeviceWatch = { revision: 0, listRead: 0, interrupted: false, subscriptions: [] }
+    watch.subscriptions = VERSIONS.map(version => subscribeDeviceList(this.ctx.xmpp, owner, () => {
+      if (this.routesPaused || this.watched.get(owner) !== watch) return
+      // PEP list events have no reliable ordering. Invalidate sends immediately,
+      // but never infer a departure or return from a notification payload.
+      if (this.reads.delete(owner)) watch.interrupted = true
       this.invalidateWatchedRoutes(owner)
-      const at = Date.now()
-      let changed = false
-      void this.trust.update(owner, (state) => {
-        const previous = state.lists?.[version] ?? (version === 'omemo2' ? state.ids : [])
-        changed = !sameList(previous, ids)
-        applyVersionedLists(state, { [version]: ids }, at)
-      }).then(() => {
-        if ((changed || interrupted) && this.watched.get(owner) === watch) this.ctx.reportPeerIdentitiesChanged?.(owner)
-      }).catch((err) => {
-        this.ctx.logger.warn('OMEMO: could not save a device list notification', err)
+      const revision = watch.revision
+      const read = ++watch.listRead
+      const current = () => this.watched.get(owner) === watch && watch.revision === revision
+      void Promise.resolve().then(async () => {
+        if (!current()) return
+        let changed = false
+        if (read === watch.listRead) {
+          const lists = await this.fetchLists(owner)
+          if (!current()) return
+          await this.trust.update(owner, state => {
+            if (!current() || read !== watch.listRead) return
+            changed = this.applyLists(state, lists)
+          })
+        }
+        if (current() && (changed || watch.interrupted)) {
+          watch.interrupted = false
+          this.ctx.reportPeerIdentitiesChanged?.(owner)
+        }
+      }).catch(err => {
+        if (!current() || read !== watch.listRead) return
+        watch.interrupted = false
+        this.ctx.logger.warn('OMEMO: could not confirm device list notification', err)
+        this.ctx.reportPeerIdentitiesChanged?.(owner)
       })
-    }, version)) }
+    }, version))
     this.watched.set(owner, watch)
     return watch
   }
@@ -295,6 +320,9 @@ export class OmemoPlugin implements E2EEPlugin {
 
   private async refresh(owner: string): Promise<CurrentDevices> {
     this.activeLifecycle()
+    if (this.routesPaused) {
+      throw new E2EEPluginError('transient', 'omemo-device-list-unavailable', 'OMEMO: device discovery is paused')
+    }
     const existing = this.reads.get(owner)
     if (existing) return existing
     const run = this.readCurrent(owner)
@@ -302,6 +330,22 @@ export class OmemoPlugin implements E2EEPlugin {
     const release = () => { if (this.reads.get(owner) === run) this.reads.delete(owner) }
     void run.then(release, release)
     return run
+  }
+
+  private async fetchLists(owner: string): Promise<Record<OmemoProtocol, number[]>> {
+    try {
+      const [omemo2, legacy] = await Promise.all(VERSIONS.map(version => fetchDeviceList(this.ctx.xmpp, owner, version)))
+      return { omemo2, legacy }
+    } catch (error) {
+      throw new E2EEPluginError('transient', 'omemo-device-list-unavailable', 'OMEMO: device list could not be read', error)
+    }
+  }
+
+  private applyLists(state: OwnerTrust, lists: Record<OmemoProtocol, number[]>): boolean {
+    const changed = VERSIONS.some(version => !sameList(state.lists?.[version] ??
+      (version === 'omemo2' ? state.ids : []), lists[version]))
+    applyVersionedLists(state, lists, Date.now())
+    return changed
   }
 
   private async readCurrent(owner: string): Promise<CurrentDevices> {
@@ -312,22 +356,12 @@ export class OmemoPlugin implements E2EEPlugin {
         throw new E2EEPluginError('transient', 'omemo-device-list-changed', 'OMEMO: device list or trust changed before handoff')
       }
     }
-    const [modern, legacy] = await Promise.allSettled(VERSIONS.map((version) => fetchDeviceList(this.ctx.xmpp, owner, version)))
-    const at = Date.now()
-    const listed = await this.trust.update(owner, (state) => {
+    ++watch.listRead
+    const lists = await this.fetchLists(owner)
+    const listed = await this.trust.update(owner, state => {
       checkCurrent()
-      const lists = {
-        ...(modern.status === 'fulfilled' && { omemo2: modern.value }),
-        ...(legacy.status === 'fulfilled' && { legacy: legacy.value }),
-      }
-      if (VERSIONS.some((version) => lists[version] && !sameList(state.lists?.[version] ??
-        (version === 'omemo2' ? state.ids : []), lists[version]))) revision = ++watch.revision
-      if (Object.keys(lists).length) applyVersionedLists(state, lists, at)
+      if (this.applyLists(state, lists)) revision = ++watch.revision
     })
-    if (modern.status === 'rejected' || legacy.status === 'rejected') {
-      throw new E2EEPluginError('transient', 'omemo-device-list-unavailable', 'OMEMO: device list could not be read',
-        modern.status === 'rejected' ? modern.reason : legacy.status === 'rejected' ? legacy.reason : undefined)
-    }
     const ids = listed.ids
     const lookups = { omemo2: bundleSource(this.ctx.xmpp, owner), legacy: bundleSource(this.ctx.xmpp, owner, 'legacy') }
     const lookup: CurrentDevices['lookup'] = (version, id) => lookups[version](id)
@@ -905,6 +939,17 @@ export class OmemoPlugin implements E2EEPlugin {
   }
 
   pauseSignedPreKeyMaintenance(): void {
+    // The desktop keeps this plugin across transport reconnects. A missed PEP
+    // event cannot invalidate a pre-disconnect read or retained upload route.
+    if (!this.routesPaused) {
+      this.routesPaused = true
+      this.reads.clear()
+      for (const watch of this.watched.values()) {
+        ++watch.revision
+        watch.interrupted = false
+      }
+      if (this.lifecycle) this.ctx.invalidateAttachmentEligibility?.(null)
+    }
     if (this.options.rotationGuard) this.publicationPaused = true
     ++this.publicationEpoch
     clearTimeout(this.maintenanceTimer)
@@ -917,7 +962,14 @@ export class OmemoPlugin implements E2EEPlugin {
 
   /** Before registration is ready, retire confirmed keys but only publish a candidate that may already be visible. */
   resumeSignedPreKeyMaintenance(onRegistrationRecovery?: () => void): Promise<void> {
-    if (!this.options.rotationGuard || !this.lifecycle || this.withdrawing) return Promise.resolve()
+    if (!this.lifecycle || this.withdrawing) return Promise.resolve()
+    if (this.routesPaused) {
+      this.routesPaused = false
+      // Refresh visible security state on demand. Sends independently await
+      // both lists for the contact and this account before choosing recipients.
+      this.ctx.reportLocalKeyStateChanged?.()
+    }
+    if (!this.options.rotationGuard) return Promise.resolve()
     this.registrationRecovery = onRegistrationRecovery
     this.allowRotation = !onRegistrationRecovery
     return this.maintainSignedPreKeys()

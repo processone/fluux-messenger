@@ -253,7 +253,10 @@ for your own other devices. A decision applies on both lists. A device becomes I
 key by blind trust when it is first used, not when it appears in the device list.
 After verification, new keys wait for your decision. A
 known device that changes keys waits too, even if you have never verified it.
-The old key keeps its decision. A key already waiting stays held when the last
+Fluux remembers the old key’s decision while the replacement is active.
+If the device leaves both lists and returns with a superseded key, Fluux
+requires a new decision before encrypting to it. An explicit refusal stays
+in effect. A key already waiting stays held when the last
 verified device leaves.
 
 To verify a contact's OMEMO device, open their **Security details** and choose
@@ -265,14 +268,22 @@ show your own fingerprint for the contact to check, but you can compare
 theirs even when yours is unavailable. OMEMO does not use the OpenPGP short code.
 
 **Don't trust** explicitly refuses a fingerprint. Renumbering the device does
-not lift that refusal. If the same key returns, it has the same decision.
-**Inactive** means a successful read or notification of the owner's device list
-no longer includes that device. The plugin keeps the departure time and shows
+not lift that refusal. An ordinary departure and return with the same
+unchanged key preserves its decision.
+**Inactive** means a successful read of both device lists found the device
+on neither list. Fluux ignores notifications marked as delayed or replayed.
+Other valid list notifications invalidate pending sends and trigger a fresh
+check of both lists before Fluux records a departure or return. The plugin keeps the departure time and shows
 its fingerprint and decision; it does not send anything to the device. A list
 error or a missing key bundle does not mark a device inactive. If a contact
 with stored trust has no eligible device, the plugin blocks an automatic
 plaintext fallback, including when it cannot read the device list. If the list
 cannot be read, Security keeps the saved decisions visible and offers a retry.
+
+On disconnect, the desktop invalidates pending device lookups and attachment
+routes. After reconnect, Fluux reads both OMEMO lists for the contact and its
+own account before encrypting. It can discover withdrawals even if the server
+never replays a notification. Stored fingerprint decisions survive the outage.
 
 The plugin does not age out trust decisions, held keys or sessions. It drops
 only the listing for the oldest undecided inactive devices beyond five per

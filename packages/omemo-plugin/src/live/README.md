@@ -119,3 +119,370 @@ VITEST_INTEROP=1 OMEMO_INTEROP_PYTHON="$REF_PYTHON" \
 ```
 
 These verify functional interoperability, not transport over ejabberd, native app behavior, or independent security assurance.
+
+## Conversations Android exchange
+
+Run this separately from the other live suites. On arm64 macOS, build the
+three packages and stage the two bottles as above. Leave ports 45281, 45282, 45283,
+5580 and 5581 free. Use Python 3.11+, ADB on PATH and the Android SDK emulator
+with the Google APIs Android 14 ARM64 image installed. UI selectors expect
+the default English locale. No existing AVD or running server is required.
+
+```bash
+export ANDROID_HOME="$HOME/Library/Android/sdk"
+# For Homebrew Erlang 29.0.5 instead of the default OTP 29.1.3
+export EJABBERD_LIVE_OTP=/opt/homebrew/opt/erlang@29/lib/erlang
+curl -fLSs https://f-droid.org/repo/eu.siacs.conversations_4218804.apk -o "$LAB/conversations.apk"
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles"
+```
+
+The driver checks the F-Droid 2.21.5+free APK digest, creates a temporary
+AVD and ejabberd database, then forwards Android localhost:5222 to the
+loopback-only STARTTLS listener on port 45282. It compares the certificate
+fingerprint shown by Conversations with the generated certificate before
+accepting it inside that profile. Both processes stop and their temporary
+state is removed when the command exits normally or a test fails.
+
+The test uses the real Conversations UI and a dual-protocol Fluux SDK worker.
+It checks the incoming message bubble and OMEMO indicator on Android, types
+a distinct reply and checks its decrypted SDK event. It then terminates the
+Fluux worker, force-stops Conversations and relaunches the Android app with its existing
+data. The driver checks that the process ID changed and the chat is still
+listed. A fresh worker reopens the same disposable file-backed installation
+and repeats the exchange with new message bodies.
+
+The test checks both device IDs and fingerprints across the restart. Each
+of the four stanzas must use legacy OMEMO, address the expected device and
+omit the cleartext test body. Only the initial Fluux message may carry a
+prekey exchange, and the test requires it on that first message. This
+exercises SDK session persistence with test storage. The native desktop
+keystore and Android OS reboot are outside this test.
+
+### Offline delivery in both directions
+
+The same run then takes each client offline in turn. Only the Conversations
+fixture shortens the stream resumption window to one second. Offline spooling
+is disabled. The [ejabberd observer](conversations-mam.erl) records the
+recipient and encrypted message ID when no resource is connected and when
+a MAM result is sent. The test matches those IDs before accepting delivery.
+The temporary observation file is deleted with the server state.
+
+1. Force-stop Conversations and send from Fluux. Relaunch the app and check
+   that automatic MAM catch-up displays the exact text once.
+2. Terminate the Fluux worker and send from Conversations. Reopen the same
+   installation with automatic MAM disabled. Explicitly query the archive
+   twice. Both queries must return the message on the wire. The first must
+   decrypt it, and each must leave one readable copy in the timeline.
+   No live SDK delivery of this offline message is allowed.
+3. Exchange fresh live messages in both directions without a new prekey
+   exchange. Check the original offline text again in the Android chat
+   and Fluux timeline, and compare the device IDs and fingerprints.
+
+Exactly-once checks count visible Android text and readable SDK messages.
+They do not measure internal decryption calls or inspect the Android database.
+
+### Encrypted attachments
+
+Run the attachment scenario separately using the same build, APK and bottles.
+
+```bash
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --attachments
+```
+
+The driver uses a fresh profile and server for each run. Android forwards
+localhost:45283 to ejabberd's loopback HTTPS upload service. The test process
+trusts the temporary server certificate via `NODE_EXTRA_CA_CERTS`. SDK file
+requests accept only the fixture's HTTPS upload path and reject redirects.
+The service stores up to 1 MiB per file under the disposable server home.
+
+The test sends one file per direction with the recipient online, then repeats
+with each recipient offline. It checks both the file and caption stanza IDs
+against the MAM results for the offline cases.
+
+- Fluux encrypts random binary data with the SDK, requests an XEP-0363 slot,
+  uploads the ciphertext and sends a captioned file. Conversations must
+  display the caption after the file. The driver uses **Save** and compares
+  the saved file's SHA-256 digest with the original.
+- Conversations selects a generated text document through Android's file
+  picker. Its attachment preview has no caption field, so the driver sends
+  the caption as the next encrypted message. Fluux must receive both in
+  order, fetch the ciphertext and decrypt the exact original bytes.
+
+The Fluux side uses the SDK and Node HTTP client. This test does not cover
+desktop UI, image transcoding or thumbnail generation.
+
+### Multi-device interoperability
+
+Use the same APK, SDK builds and server bottles as the text scenario.
+
+```bash
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --multi-device
+```
+
+The sender is a Fluux SDK worker. The contact starts with Conversations
+alone, then connects a separate Fluux SDK worker to the same account.
+Both Fluux installations advertise both OMEMO versions. The sender records
+trust decisions through the plugin API using the fixture fingerprints.
+This exercises stored decisions, not manual fingerprint comparison.
+
+- After the sender verifies the phone, the new desktop key waits for a decision.
+  The phone continues to receive and reply to protected messages.
+- Once verified, the desktop receives OMEMO 2 and the phone receives legacy
+  OMEMO in one stanza. The test checks the exact recipient lists, the
+  decrypted SDK event and the visible Android text. The contact also replies
+  from Fluux. The sender receives the OMEMO 2 message while Conversations
+  displays its synchronized legacy copy.
+- The contact withdraws its desktop identity while keeping XMPP connected.
+  The test reads both PEP lists and bundles, checks that the key is inactive
+  and verifies that the desktop cannot read the next message.
+- The sender restarts from its existing storage. The contact republishes
+  the same desktop identity. The test repeats this cycle for a verified
+  fingerprint and a refused one. Only the verified device resumes delivery.
+
+This scenario changes the contact's Fluux device. The Conversations
+installation stays active throughout the device changes.
+
+### Reconnect after missed device changes
+
+Use the multi-device setup and a fresh plugin build.
+
+```bash
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --reconnect
+```
+
+The sender verifies both the Android phone and the contact's Fluux device
+and sends to both. The test breaks the sender's loopback WebSocket and
+holds reconnect traffic while the contact withdraws the Fluux device.
+It checks both published lists before letting the same SDK manager reconnect.
+The fixture suppresses any replayed contact list events at the plugin boundary.
+
+The first send starts before any manual trust refresh. The fixture withholds
+the legacy list reply and checks that no message body or ciphertext leaves
+the sender. After release, only the phone receives a key. The withdrawn
+fingerprint remains verified and inactive. The sender then refuses it and
+repeats the outage while the contact republishes it. This time the fixture
+holds the OMEMO 2 reply. The returning fingerprint stays refused, the phone
+can reply, and the other installation cannot read the message.
+
+The worker uses the desktop's plugin pause and resume calls. The lifecycle
+tests also hold a pre-disconnect reply across reconnect and check that no
+encryption starts before the fresh reads finish, for both peer and own devices.
+
+### Conversations reinstall and recovery
+
+Use the same build, APK and bottles. This scenario uninstalls Conversations
+only on the temporary emulator provisioned by this run. The driver checks
+the AVD name, a random per-run marker and the APK digest before uninstalling.
+
+```bash
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --replacement
+```
+
+The test exchanges encrypted text, marks the original phone fingerprint
+verified, then uninstalls the APK without keeping app data. It installs the
+same version and logs into the same disposable XMPP account. Fluux must
+observe a different fingerprint and hold it for a decision.
+
+If the original key is still eligible, a probe may target only that device.
+The test then refuses the old fingerprint locally. This is a separate trust
+action from uninstalling the app. With no eligible recipient, a send must
+fail without an outgoing message. The sender reopens its stored identity and
+checks the replacement is still held and another send is blocked. After
+marking that fingerprint verified through the plugin API, the test requires a fresh legacy OMEMO exchange with
+the replacement and an encrypted reply.
+
+This covers a real reinstall. It does not force reuse of the old device
+number, perform manual fingerprint comparison, or restore old message keys.
+
+### Reusing a verified Conversations device ID
+
+```bash
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --reuse
+```
+
+This scenario starts with a bidirectional encrypted exchange on the emulator.
+The Fluux sender verifies the phone's fingerprint. The driver stops Conversations
+and leaves its legacy ID listed. A fresh Fluux SDK installation on the phone's
+account advertises a different public bundle at that ID. Both peers advertise
+only legacy OMEMO for the exchange. This controls the device number without
+changing the Android app or copying its private keys.
+
+Before any explicit trust refresh and again after a sender restart, a send
+must fail without emitting a message. The replacement must be awaiting a
+decision and the original fingerprint must retain its verified status.
+The test explicitly verifies the new fingerprint through the plugin API.
+It then requires a fresh key exchange at the reused ID, a single decrypted
+delivery to the replacement and an encrypted reply.
+
+### Retiring the previous Conversations device
+
+Run the reinstall scenario with the same-account removal checks enabled.
+
+```bash
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --retirement
+```
+
+This scenario includes the reinstall and recovery steps above. It requires
+the previous Android device to remain on the legacy list and to appear in
+the recipient list of the replacement phone’s encrypted reply.
+A second Fluux worker signs into the phone's account. It confirms the old
+device ID and fingerprint, removes that device from the applicable PEP
+lists and records a local refusal. It uses the SDK and plugin operations
+behind Settings. It does not automate the desktop Settings UI.
+
+The test reads both lists again and checks the exact recipients for three
+messages while the clients remain online and again after both restart.
+
+- The other account sends to the current phone via legacy OMEMO and to
+  the account's Fluux installation via OMEMO 2.
+- Fluux sends to the other account and synchronizes a legacy copy to the
+  current phone.
+- Conversations replies using legacy OMEMO. The other account and the
+  account's Fluux installation must each receive a readable copy.
+
+Removing the listing does not erase the old bundle, revoke login access
+or recall earlier messages.
+
+### Removing the previous device through desktop Settings
+
+On macOS, use the same emulator, APK, server bottles and environment as
+above. Build the app and then the isolated Tauri test binary from the
+repository root. Rebuild the binary after changing the frontend or driver.
+
+```sh
+npm run build:app
+bash scripts/native-tests/omemo/build.sh
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --desktop
+```
+
+This variant replaces the same-account SDK worker with a native Fluux
+window. It uses a temporary home, in-memory credentials and the English UI.
+The driver is bundled only into the lab build and coordinates with the test
+over loopback port 45284. It selects the local WebSocket connection in the
+disposable login form and enables OMEMO in Settings → Encryption → OMEMO.
+
+The driver matches the previous phone by device ID and full fingerprint,
+clicks Remove, confirms and waits for Inactive and Not trusted on that row.
+The other account checks the active device IDs independently. The test
+uses the desktop composer and checks the same three recipient sets as
+`--retirement`, first live and again after restarting Conversations while
+the desktop window stays open.
+
+The last two phases of `--desktop` simulate the old phone returning. A temporary
+XMPP connection on the phone’s account republishes the retained public
+Conversations bundle and restores its original legacy device ID. It registers
+no additional OMEMO identity. After testing the original ID, the fixture
+withdraws that ID and publishes the same public bundle under a fresh legacy
+device ID distinct from all participants. It makes no new trust decision.
+
+For each ID the test reopens Settings and requires the
+same fingerprint to be listed again as **Not trusted**, without **Inactive**.
+The other Fluux account independently checks that the returned fingerprint
+is refused before and after the exchange. After renumbering, only the new ID
+and the two current devices may appear on the active list.
+
+Both Fluux senders must exclude both refused IDs from the encrypted recipient
+lists. The current phone must decrypt the incoming message and the desktop’s
+synchronized reply. The test checks Fluux’s refusal decisions. It does
+not assume Conversations shares them or restore the old phone’s private keys.
+
+### Approving a replacement key through the desktop UI
+
+Use the macOS lab build and emulator setup described above.
+
+```sh
+npm run build:app
+bash scripts/native-tests/omemo/build.sh
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --approval
+```
+
+This variant of `--reuse` drives the sender through the isolated Fluux
+window. It verifies the initial Conversations key in the contact profile
+and exchanges messages with the emulator. The initial reference fingerprint
+comes from the disposable server's published bundle. The driver stops
+Conversations and a fresh SDK installation publishes a new key at that ID.
+
+The driver tries to send, checks the warning that sending is blocked, and
+opens **Review keys**. It compares all 64 hexadecimal digits in the row
+and confirmation dialog with the replacement installation's independently
+reported fingerprint. It also checks the device ID and the warning about
+using a trusted second channel. Cancelling must leave the key pending.
+The test checks the server's message count before confirming **Fingerprints
+match, verify** and requires a fresh encrypted exchange with the replacement.
+
+### Replacement approval across a desktop restart
+
+Rebuild the macOS lab as for `--approval`, then run the restart variant.
+
+```sh
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --persistence
+```
+
+This runs the approval scenario, terminates the native process and waits for
+it to exit. The runner launches a new process with the same temporary home.
+The desktop must retain its device ID, show the replacement fingerprint as
+verified and exchange encrypted messages without a new trust decision.
+
+This variant alone keeps the mock keychain available across launches via
+a private, unlinked file descriptor owned by the runner. The app reads
+its normal sealed OMEMO store. The installed macOS Keychain is never used.
+Closing the last descriptor releases the fixture data.
+
+The original Conversations installation reconnects, sends an encrypted
+control message and goes offline. The fixture republishes its original
+public bundle without withdrawing the shared ID. It checks the original
+fingerprint before and after the exchange. Fluux sends one fresh message
+with a single legacy recipient. The replacement must decrypt it exactly
+once. Conversations then retrieves the same stanza through MAM. The test
+requires the Android chat to show the readable control and no plaintext
+from the new message. It also checks the encrypted reply in Fluux.
+
+This covers a return at the same continuously listed ID with an established
+replacement session. It does not test a new device-list entry after removal.
+
+### Withdrawal and republication of a superseded identity
+
+Rebuild the plugin, app and macOS lab before running this variant with the
+same emulator and server setup as above.
+
+```sh
+npm run build -w @fluux/omemo-plugin
+npm run build:app
+bash scripts/native-tests/omemo/build.sh
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --withdrawal
+```
+
+This variant repeats desktop approval and restart through the successful
+exchange with the replacement. It removes the replacement from the legacy
+list after checking its fingerprint, reads both device lists back as empty,
+and attempts a desktop send. The fixture waits for Fluux to report no active
+OMEMO devices before republishing the original bundle and device ID.
+
+The original Conversations installation reconnects. A second send must
+remain blocked. The driver opens **Review keys** and matches the original
+fingerprint on an active row marked **Waiting for your decision**. Across
+both attempts the server must see no new message with a body or encrypted
+payload. The test leaves the returning key unapproved.
+
+### Delayed and out-of-order device lists
+
+Use the same plugin, app and lab build steps as for `--withdrawal`.
+
+```sh
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --notifications
+```
+
+This variant repeats approval and restart, then restores the original
+Conversations public bundle while the shared ID remains listed. A client on
+the disposable phone account sends five synthetic legacy list notifications
+to the desktop through ejabberd. It sends a delayed empty list, then alternates
+the current list and an obsolete empty list twice. These are headline events
+only. Neither published list changes.
+
+The server records delivery of each event and a fresh desktop list request
+after each unmarked event. The approved replacement must decrypt the next
+message exactly once and reply. The original phone must retrieve the same
+stanza from MAM without showing its plaintext. The driver reopens the
+contact’s security details and checks that the replacement fingerprint
+is still verified. The plugin tests additionally control the order of query replies and cover unavailable lists, duplicate
+notifications and retained trust after reopening storage.

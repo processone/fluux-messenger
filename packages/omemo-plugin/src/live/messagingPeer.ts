@@ -60,7 +60,10 @@ export interface PeerRequests {
   connect: { input: undefined; output: Identity }
   send: { input: Content & { to: string; inspectExchange?: boolean }; output: { id?: string; captionId?: string; code?: string; outgoing: Wire[] } }
   wait: { input: { id: string; body: string }; output: { received: true } }
-  observe: { input: Content & { id: string }; output: { wire: Wire[]; events: number; exposed: number; delivered: number; outgoing: number; attachment: number; notAddressedWithoutAttachment: number } }
+  slot: { input: { name: string; size: number }; output: Awaited<ReturnType<XMPPClient['server']['requestUploadSlot']>> }
+  attachment: { input: { peer: string; id: string; captionId: string }; output: FileAttachment | undefined }
+  incomingId: { input: { from: string; body: string }; output: string | undefined }
+  observe: { input: Content & { id: string; inspectExchange?: boolean }; output: { wire: Wire[]; events: number; exposed: number; delivered: number; outgoing: number; attachment: number; notAddressedWithoutAttachment: number } }
   sentCursor: { input: undefined; output: number }
   sentSince: { input: { from: number; to: string; allow: string }; output: number }
   focus: { input: string; output: void }
@@ -71,12 +74,15 @@ export interface PeerRequests {
   previousTrust: { input: { jid: string; deviceId: string; fingerprint: string }; output: Awaited<ReturnType<pluginExports.OmemoPlugin['getStoredDeviceTrust']>> }
   publishBoth: { input: undefined; output: void }
   fault: { input: { peer: string; version: Protocol } | null; output: void }
+  retireLegacy: { input: { deviceId: number; fingerprint: string }; output: void }
   publication: { input: number[]; output: Record<Protocol, { listed: number[]; bundles: boolean[] }> }
   mask: { input: number; output: void }
   bundle: { input: { owner: string; device: number; version: Protocol }; output: { item: string; signed: number; signedDigest: string; preKeys: number[] } }
   rotationFault: { input: PublishFault; output: void }
   rotationSnapshot: { input: undefined; output: RotationSnapshot }
   rotateAt: { input: number; output: void }
+  network: { input: 'pause' | 'resume' | 'release' | 'status' | { peer: string; hold: Protocol }
+    output: { offline: boolean; replies: Protocol[] } }
   reconnectAt: { input: number; output: { sameManager: boolean; observedDisconnect: boolean } }
   holdFirst: { input: Content & { to: string; device: number; select?: number[] }; output: { id: string; exchange: string; wire: Wire } }
   releaseFirst: { input: string; output: void }
@@ -143,6 +149,13 @@ class LiveClient extends XMPPClient {
       }
     }
     const reply = await super.sendIQ(iq, timeoutMs)
+    if (listGate && iq.attrs.to === missedPeer && iq.attrs.type === 'get') {
+      const version = versions.find(v => pubsub?.getChild('items')?.attrs.node === listNodes[v])
+      if (version) {
+        replies.add(version)
+        if (version === listGate.hold) await listGate.wait
+      }
+    }
     const hold = holding.getStore()
     if (hold?.select !== undefined && iq.attrs.to === hold.to && pubsub?.getChild('items')?.attrs.node === modernBundles) {
       // Give each sender a disjoint, valid subset of the genuine published
@@ -189,6 +202,17 @@ class LiveClient extends XMPPClient {
   }
 }
 
+// Hold reconnect traffic until the other installation has confirmed its PEP changes.
+function gate() {
+  let release!: () => void
+  const wait = new Promise<void>(resolve => { release = resolve })
+  return { wait, release }
+}
+let offlineGate: ReturnType<typeof gate> | undefined
+let observedOffline = false
+let missedPeer: string | undefined
+let listGate: (ReturnType<typeof gate> & { hold: Protocol }) | undefined
+const replies = new Set<Protocol>()
 let transportConnections = 0
 const transport = new Set<Socket>()
 const server = rotationClock === undefined ? undefined : createServer((incoming) => {
@@ -199,7 +223,9 @@ const server = rotationClock === undefined ? undefined : createServer((incoming)
   upstream.on('error', () => incoming.destroy())
   incoming.once('close', () => { transport.delete(incoming); upstream.destroy() })
   upstream.once('close', () => incoming.destroy())
-  incoming.pipe(upstream).pipe(incoming)
+  const forward = () => { if (!incoming.destroyed) incoming.pipe(upstream).pipe(incoming) }
+  if (offlineGate) void offlineGate.wait.then(forward)
+  else forward()
 })
 
 async function endpoint() {
@@ -240,7 +266,14 @@ async function enable(both: boolean): Promise<Identity> {
         await replacement.saveIdentity({ ...identity, deviceId: replacementId })
       }
       pluginStorage = ctx.storage
-      await super.init(ctx)
+      // A stream resume can replay queued PEP events. Exercise recovery
+      // without any of those hints, keeping real IQ replies intact.
+      const subscribe = ctx.xmpp.subscribePEP.bind(ctx.xmpp)
+      const xmpp = Object.create(ctx.xmpp) as PluginContext['xmpp']
+      xmpp.subscribePEP = (owner, node, callback) => subscribe(owner, node, item => {
+        if (owner !== missedPeer || !Object.values(listNodes).includes(node)) callback(item)
+      })
+      await super.init({ ...ctx, xmpp })
     }
   }
   const next = new LivePlugin(rotationClock === undefined ? undefined : {
@@ -333,7 +366,7 @@ function summarize(stanza: Element, carbon: Wire['carbon'], content: Content, in
     for (const group of keyGroups) {
       for (const key of group.getChildren('key')) {
         recipients[version].push({ device: Number(key.attrs.rid), ...(group.attrs.jid && { jid: group.attrs.jid }),
-          ...(inspectExchange && { keyExchange: key.attrs.kex === 'true' }) })
+          ...(inspectExchange && { keyExchange: ['true', '1'].includes(version === 'legacy' ? key.attrs.prekey : key.attrs.kex) }) })
       }
     }
   }
@@ -402,6 +435,25 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
     return { id, code, captionId: sent[1]?.attrs.id, outgoing: sent.map(stanza => summarize(stanza, null, content, content.inspectExchange)) }
   },
   wait: waitForMessage,
+  async slot({ name, size }) {
+    await client.server.discoverHttpUploadService()
+    return client.server.requestUploadSlot(name, size, 'application/octet-stream')
+  },
+  async attachment({ peer, id, captionId }) {
+    const timeline = chatStore.getState().messages.get(peer) ?? []
+    const matches = timeline.filter(m => (m.originId ?? m.id) === id)
+    if (matches.length !== 1) throw new Error('Expected one attachment in the SDK timeline')
+    const [file] = matches
+    const caption = timeline[timeline.indexOf(file) + 1]
+    if (!caption || (caption.originId ?? caption.id) !== captionId) {
+      throw new Error('Expected the caption immediately after the attachment')
+    }
+    if (!file.isOutgoing && file.securityContext?.protocolId === protocolId) return file.attachment
+  },
+  async incomingId({ from, body }) {
+    const message = messages.find(m => !m.isOutgoing && m.conversationId === from && deliveredContent(m, body))
+    return message?.originId ?? message?.id
+  },
   async observe(content) {
     await client.barrier()
     await client.messages.whenLiveDecryptsSettled()
@@ -409,7 +461,7 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
     const matching = events.filter((message) => deliveredContent(message, content.body))
     return {
       wire: received.filter(({ stanza }) => wireId(stanza) === content.id)
-        .map(({ stanza, carbon }) => summarize(stanza, carbon, content)),
+        .map(({ stanza, carbon }) => summarize(stanza, carbon, content, content.inspectExchange)),
       events: events.length,
       exposed: events.filter((message) => message.body === content.body).length +
         [...chatStore.getState().messages.values()].flat().filter((message) =>
@@ -460,6 +512,24 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
   async previousTrust(device) { return activePlugin().getStoredDeviceTrust(device) },
   async publishBoth() { await activePlugin().ensureIdentity(); await client.barrier() },
   async fault(input) { failedList = input },
+  async retireLegacy({ deviceId, fingerprint }) {
+    const { readOwnDeviceLists, removeOwnDevices, pepAccessFor } =
+      await import(new URL('../../dist/devices.js', import.meta.url).href) as typeof deviceExports
+    const pep = pepAccessFor(client)
+    const current = activePlugin()
+    const local = await current.getLocalDeviceId()
+    const { legacy } = await readOwnDeviceLists(pep, jid)
+    const device = legacy.ok && legacy.devices.find(entry => entry.id === deviceId)
+    if (!local || local === deviceId || !device || device.fingerprint !== fingerprint) {
+      throw new Error('Expected the previous phone on this account')
+    }
+    // Same confirmed-key removal and optional refusal as OmemoDevicesSection.
+    const results = await Promise.all(versions.map(version =>
+      removeOwnDevices(pep, jid, version, [deviceId], { fingerprint, otherVersion: version !== 'legacy' })))
+    if (!results.some(result => result.removed.includes(deviceId))) throw new Error('Device was not removed')
+    await current.refuseOwnFingerprint(fingerprint, { deviceId, label: device.label, inactiveSince: Date.now() })
+    await client.barrier()
+  },
   async publication(devices) {
     const { readOwnDeviceLists, pepAccessFor } = await import(new URL('../../dist/devices.js', import.meta.url).href) as typeof deviceExports
     const pep = pepAccessFor(client)
@@ -503,6 +573,23 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
     rotationClock = time
     await activePlugin().resumeSignedPreKeyMaintenance()
   },
+  async network(action) {
+    if (action === 'pause') {
+      observedOffline = false
+      offlineGate = gate()
+    } else if (action === 'resume') {
+      offlineGate?.release()
+      offlineGate = undefined
+    } else if (action === 'release') {
+      listGate?.release()
+      listGate = undefined
+    } else if (typeof action === 'object') {
+      missedPeer = action.peer
+      replies.clear()
+      listGate = { ...gate(), hold: action.hold }
+    }
+    return { offline: observedOffline, replies: [...replies].sort() }
+  },
   async reconnectAt(time) {
     if (rotationClock === undefined || !transport.size || !client.e2ee) throw new Error('No rotation transport to reconnect')
     const manager = client.e2ee
@@ -514,6 +601,7 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
         statuses.push(status)
         if (status !== 'online') {
           observedDisconnect = true
+          observedOffline = true
           activePlugin().pauseSignedPreKeyMaintenance()
         } else if (observedDisconnect && transportConnections > previousConnections) {
           clearTimeout(timeout)
@@ -558,6 +646,8 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
   },
   enable,
   async disconnect() {
+    offlineGate?.release()
+    listGate?.release()
     plugin?.pauseSignedPreKeyMaintenance()
     releaseAcknowledgement?.()
     unwatch.forEach((stop) => stop())

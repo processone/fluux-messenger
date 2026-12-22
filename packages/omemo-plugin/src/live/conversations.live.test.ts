@@ -1,0 +1,871 @@
+import { execFile } from 'node:child_process'
+import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto'
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+import { expect, it } from 'vitest'
+import { liveMessagingFixture, loopbackWebSocket, type LivePeer } from './messagingFixture'
+import { desktopWindow } from './desktopWindow'
+import { download, upload } from './conversationsFiles'
+
+const ws = loopbackWebSocket(process.env.OMEMO_LIVE_WS)
+const desktopUI = process.env.OMEMO_ANDROID === 'desktop'
+const retirement = desktopUI || process.env.OMEMO_ANDROID === 'retirement'
+const to = 'legacy@localhost'
+const driver = fileURLToPath(new URL('./conversations.py', import.meta.url))
+
+const drive = (...args: string[]) => promisify(execFile)('python3', [driver, ...args], {
+  timeout: args[0] === 'reinstall' ? 180_000 : 120_000,
+})
+
+const deliveryIds = (stateRoot: string) => async (kind: string, user: string) => {
+  const prefix = kind + ' ' + user + ' '
+  const log = await readFile(join(stateRoot, 'delivery.ids'), 'utf8')
+  return log.split('\n').filter(line => line.startsWith(prefix)).map(line => line.slice(prefix.length))
+}
+
+async function exchange(fluux: LivePeer, first: boolean, options: { archived?: string; replacement?: { previousPhone: number; stateRoot: string } } = {}) {
+  const { archived, replacement } = options
+  const body = 'Fluux' + randomUUID().replaceAll('-', '')
+  const reply = 'Android' + randomUUID().replaceAll('-', '')
+  const sent = await fluux.send({ to, body, inspectExchange: true })
+  expect(sent.code).toBeUndefined()
+  const { identities: all } = await fluux.trust(to)
+  const identities = replacement ? all.filter(row => row.usedForEncryption) : all
+  expect(identities).toHaveLength(1)
+  expect(sent.outgoing).toMatchObject([{
+    format: ['legacy'], hasClearContent: false,
+    recipients: { legacy: [{ device: Number(identities[0].deviceId), keyExchange: first }] },
+  }])
+
+  // The Android driver reads the exact incoming bubble before typing its own nonce.
+  await drive('reply', body, reply, ...(archived ? ['--archived', archived] : []))
+  const incoming = () => fluux.incomingId({ from: to, body: reply })
+  await expect.poll(incoming, { timeout: 15_000 }).toBeTruthy()
+  const id = (await incoming())!
+  const observed = await fluux.observe({ id, body: reply, inspectExchange: true })
+  expect(observed).toMatchObject({
+    events: 1, delivered: 1, outgoing: 0,
+    wire: [{ carbon: null, format: ['legacy'], hasClearContent: false }],
+  })
+  // A reinstalled phone can address its own previous installation while it is
+  // still listed. The sender's local refusal applies only to Fluux's sends.
+  const recipients = observed.wire[0].recipients.legacy
+  expect(recipients).toContainEqual({ device: fluux.device, keyExchange: false })
+  if (replacement && (retirement || recipients.length === 2)) {
+    expect(recipients).toHaveLength(2)
+    expect(replacement.previousPhone).not.toBe(fluux.device)
+    expect(recipients).toContainEqual({ device: replacement.previousPhone, keyExchange: true })
+  } else {
+    expect(recipients).toHaveLength(1)
+  }
+  if (replacement) {
+    await writeFile(join(replacement.stateRoot, 'reply-recipients'), recipients.length === 2 ? 'sender and previous phone' : 'sender only')
+  }
+  return identities[0]
+}
+
+it.runIf(ws && process.env.OMEMO_ANDROID === '1')('resumes OMEMO after restart and MAM catch-up in both directions', async () => {
+  const stateRoot = process.env.OMEMO_LIVE_STATE
+  if (!stateRoot) throw new Error('Missing disposable installation directory')
+  const fixture = liveMessagingFixture(ws!)
+  const connect = (manualArchive = false) => fixture.connect('sender', 'desktop', ['omemo2', 'legacy'], { stateRoot, manualArchive })
+  try {
+    const original = await connect()
+    const android = await exchange(original, true)
+    await original.logout()
+    await drive('restart')
+    const resumed = await connect()
+    expect(resumed.device).toBe(original.device)
+    expect(resumed.fingerprint === original.fingerprint).toBe(true)
+    const peer = await exchange(resumed, false)
+    expect(peer.deviceId).toBe(android.deviceId)
+    expect(peer.fingerprint === android.fingerprint).toBe(true)
+
+    const ids = deliveryIds(stateRoot)
+
+    // Android catches up automatically on launch. Require the server to have seen
+    // the same encrypted ID with no connected recipient and in a MAM result.
+    await drive('stop')
+    const body = 'Offline' + randomUUID().replaceAll('-', '')
+    const sent = await resumed.send({ to, body, inspectExchange: true })
+    expect(sent.id).toBeTruthy()
+    expect(sent.outgoing).toMatchObject([{
+      format: ['legacy'], hasClearContent: false,
+      recipients: { legacy: [{ device: Number(android.deviceId), keyExchange: false }] },
+    }])
+    await expect.poll(() => ids('offline', 'legacy')).toContain(sent.id)
+    await drive('recover', body)
+    expect(await ids('mam', 'legacy')).toContain(sent.id)
+
+    // Fluux uses an explicit MAM query so the test can replay the same page.
+    await resumed.logout()
+    const reply = 'Android' + randomUUID().replaceAll('-', '')
+    await drive('send', reply)
+    await expect.poll(() => ids('offline', 'sender')).toHaveLength(1)
+    const [id] = await ids('offline', 'sender')
+    expect(id).toBeTruthy()
+    const recovered = await connect(true)
+    expect(recovered.device).toBe(original.device)
+    expect(recovered.fingerprint === original.fingerprint).toBe(true)
+    await recovered.focus(to)
+    const archived = { id, body: reply }
+    const query = { peer: to, expected: [archived] }
+    const result = await recovered.archive(query)
+    expect(result.wire.filter(n => n === 1)).toEqual([1])
+    expect(result.readable.filter(n => n === 1)).toEqual([1])
+    expect(await ids('mam', 'sender')).toContain(id)
+    const timeline = async () => (await recovered.timeline(query)).filter(n => n === 1)
+    expect(await timeline()).toEqual([1])
+    const replay = await recovered.archive(query)
+    expect(replay.wire.filter(n => n === 1)).toEqual([1])
+    expect(await timeline()).toEqual([1])
+
+    const finalPeer = await exchange(recovered, false, { archived: body })
+    expect(finalPeer.deviceId).toBe(android.deviceId)
+    expect(finalPeer.fingerprint === android.fingerprint).toBe(true)
+    expect(await timeline()).toEqual([1])
+    expect(await recovered.observe(archived)).toMatchObject({ events: 0, wire: [] })
+  } finally {
+    await fixture.close()
+  }
+}, 500_000)
+
+it.runIf(ws && process.env.OMEMO_ANDROID === 'files')('transfers encrypted files and captions live and via MAM', async () => {
+  const root = process.env.OMEMO_LIVE_STATE
+  if (!root) throw new Error('Missing disposable installation directory')
+  const ids = deliveryIds(root)
+  const fixture = liveMessagingFixture(ws!)
+  const connect = () => fixture.connect('sender', 'desktop', ['omemo2', 'legacy'], { stateRoot: root, manualArchive: true })
+  try {
+    let fluux = await connect()
+    const android = await exchange(fluux, true)
+    // Use different source bytes for every transfer so a cached file cannot pass.
+    for (const mode of ['online', 'offline']) {
+      const offline = mode === 'offline'
+      if (offline) await drive('stop')
+      const { sent, original, body } = await upload(fluux)
+      const protectedStanza = {
+        format: ['legacy'], hasClearContent: false, hasClearAttachment: false,
+        recipients: { legacy: [{ device: Number(android.deviceId), keyExchange: false }] },
+      }
+      expect(sent.outgoing).toMatchObject([protectedStanza, protectedStanza])
+      const pair = [sent.id, sent.captionId]
+      await expect.poll(async () => (await ids(mode, 'legacy')).slice(-2)).toEqual(pair)
+      const digest = createHash('sha256').update(original).digest('hex')
+      await drive('save-file', body, digest, ...(offline ? ['--offline'] : []))
+      if (offline) expect(await ids('mam', 'legacy')).toEqual(expect.arrayContaining(pair))
+
+      if (offline) await fluux.logout()
+      const source = Buffer.from(randomBytes(16384).toString('hex'))
+      const path = join(root, randomBytes(6).toString('hex') + '.txt')
+      await writeFile(path, source)
+      const caption = 'Android' + randomUUID().replaceAll('-', '')
+      const cursor = (await ids(mode, 'sender')).length
+      await drive('send-file', path, caption)
+      const incoming = async () => (await ids(mode, 'sender')).slice(cursor)
+      await expect.poll(incoming, { timeout: 15_000 }).toHaveLength(2)
+      const [id, captionId] = await incoming()
+      const query = { peer: to, expected: [{ id: captionId, body: caption }] }
+      if (offline) {
+        fluux = await connect()
+        await fluux.focus(to)
+        await fluux.archive(query)
+        expect(await ids('mam', 'sender')).toEqual(expect.arrayContaining([id, captionId]))
+      } else {
+        await fluux.wait({ id: captionId, body: caption })
+      }
+      expect((await fluux.timeline(query)).filter(n => n === 1)).toEqual([1])
+      await download(fluux, id, captionId, source)
+    }
+  } finally {
+    await fixture.close()
+  }
+}, 500_000)
+
+const reconnect = process.env.OMEMO_ANDROID === 'reconnect'
+it.runIf(ws && (reconnect || process.env.OMEMO_ANDROID === 'devices'))(reconnect
+  ? 'reconciles missed device changes before the first send after reconnect'
+  : 'routes to Conversations and Fluux as trust and device lists change', async () => {
+  const stateRoot = process.env.OMEMO_LIVE_STATE
+  if (!stateRoot) throw new Error('Missing disposable installation directory')
+  const fixture = liveMessagingFixture(ws!)
+  const connect = (user: string) => fixture.connect(user, 'desktop', ['omemo2', 'legacy'], {
+    stateRoot, manualArchive: true, rotationClock: reconnect && user === 'sender' ? Date.now() : undefined,
+  })
+  try {
+    let sender = await connect('sender')
+    const android = await exchange(sender, true)
+    const phone = Number(android.deviceId)
+    await sender.decide({ peer: to, fingerprint: android.fingerprint, decision: 'verified' })
+    const desktop = await connect('legacy')
+    expect(new Set([phone, desktop.device, sender.device]).size).toBe(3)
+
+    async function checkLists(present: boolean) {
+      const modern = present ? [desktop.device] : []
+      expect(await desktop.publication([phone, desktop.device])).toEqual({
+        omemo2: { listed: modern, bundles: [false, present] },
+        legacy: { listed: [phone, ...modern].sort(), bundles: [true, present] },
+      })
+    }
+
+    async function checkTrust(decision: 'held' | 'verified' | 'untrusted', active = true) {
+      const list = await sender.trust(to)
+      expect(list.listUnavailable).toBe(false)
+      const mobile = list.identities.find(row => row.fingerprint === android.fingerprint)
+      expect(mobile?.trust).toBe('verified')
+      expect(mobile?.usedForEncryption).toBe(true)
+      const row = list.identities.find(identity => identity.fingerprint === desktop.fingerprint)
+      expect(row).toBeDefined()
+      expect(row?.inactiveSince !== undefined).toBe(!active)
+      expect(row?.usedForEncryption).toBe(active && decision === 'verified')
+      if (decision === 'held') expect(row?.notUsedReason).toBe('awaiting-decision')
+      else expect(row?.trust).toBe(decision)
+    }
+
+    async function deliver(mixed: boolean) {
+      const body = 'Mixed' + randomUUID().replaceAll('-', '')
+      const sent = await sender.send({ to, body })
+      expect(sent.code).toBeUndefined()
+      expect(sent.id).toBeTruthy()
+      expect(sent.outgoing).toMatchObject([{
+        format: mixed ? ['omemo2', 'legacy'] : ['legacy'], hasClearContent: false,
+        recipients: { omemo2: mixed ? [{ jid: to, device: desktop.device }] : [], legacy: [{ device: phone }] },
+      }])
+      const sample = { id: sent.id!, body }
+      if (mixed) {
+        await desktop.wait(sample)
+        // The contact replies from Fluux. The phone should receive its legacy sent carbon
+        // while the other account gets the OMEMO 2 copy of the same stanza.
+        const response = 'Desktop' + randomUUID().replaceAll('-', '')
+        const result = await desktop.send({ to: sender.jid, body: response })
+        expect(result.code).toBeUndefined()
+        expect(result.id).toBeTruthy()
+        expect(result.outgoing).toMatchObject([{
+          format: ['omemo2', 'legacy'], hasClearContent: false,
+          recipients: { omemo2: [{ jid: sender.jid, device: sender.device }], legacy: [{ device: phone }] },
+        }])
+        const answer = { id: result.id!, body: response }
+        await sender.wait(answer)
+        expect(await sender.observe(answer)).toMatchObject({ events: 1, delivered: 1, outgoing: 0 })
+        await drive('check-message', response)
+      }
+      const reply = 'Android' + randomUUID().replaceAll('-', '')
+      await drive('reply', body, reply, '--in-chat')
+      const incoming = () => sender.incomingId({ from: to, body: reply })
+      await expect.poll(incoming, { timeout: 15_000 }).toBeTruthy()
+      expect(await sender.observe({ id: (await incoming())!, body: reply })).toMatchObject({
+        delivered: 1, wire: [{ format: ['legacy'], hasClearContent: false }],
+      })
+      const seen = await desktop.observe(sample)
+      expect(seen.wire).toHaveLength(1)
+      if (mixed) expect(seen).toMatchObject({ events: 1, delivered: 1, outgoing: 0 })
+      else expect(seen).toMatchObject({ delivered: 0, exposed: 0 })
+    }
+
+    const decide = (decision: 'verified' | 'untrusted') =>
+      sender.decide({ peer: to, fingerprint: desktop.fingerprint, decision })
+    async function restartSender() {
+      const previous = sender
+      await previous.logout()
+      sender = await connect('sender')
+      expect(sender.device).toBe(previous.device)
+      expect(sender.fingerprint === previous.fingerprint).toBe(true)
+    }
+
+    await checkLists(true)
+    await checkTrust('held')
+    await deliver(false)
+    await decide('verified')
+    await checkTrust('verified')
+    await deliver(true)
+
+    if (reconnect) {
+      async function changeOffline(present: boolean, decision: 'verified' | 'untrusted') {
+        const from = await sender.sentCursor()
+        await sender.network('pause')
+        const online = sender.reconnectAt(Date.now())
+        try {
+          await expect.poll(async () => (await sender.network('status')).offline).toBe(true)
+          if (present) {
+            const returned = await desktop.enable(true)
+            expect(returned.fingerprint === desktop.fingerprint).toBe(true)
+            expect(returned.device).toBe(desktop.device)
+          } else await desktop.disable()
+          await checkLists(present)
+          await sender.network({ peer: to, hold: present ? 'omemo2' : 'legacy' })
+        } finally {
+          await sender.network('resume')
+          expect(await online).toEqual({ sameManager: true, observedDisconnect: true })
+        }
+
+        // Send before any identity inspection could refresh the sender's view.
+        const body = 'Reconnect' + randomUUID().replaceAll('-', '')
+        const pending = sender.send({ to, body })
+        try {
+          await expect.poll(async () => (await sender.network('status')).replies).toEqual(['legacy', 'omemo2'])
+          expect(await sender.sentSince({ from, to, allow: '' })).toBe(0)
+        } finally {
+          await sender.network('release')
+        }
+        const sent = await pending
+        expect(sent.code).toBeUndefined()
+        expect(sent.id).toBeTruthy()
+        expect(sent.outgoing).toMatchObject([{
+          format: ['legacy'], hasClearContent: false,
+          recipients: { omemo2: [], legacy: [{ device: phone }] },
+        }])
+        expect(await sender.sentSince({ from, to, allow: sent.id! })).toBe(0)
+        await drive('check-message', body)
+        await checkTrust(decision, present)
+      }
+      await changeOffline(false, 'verified')
+      await decide('untrusted')
+      await changeOffline(true, 'untrusted')
+      await deliver(false)
+      return
+    }
+
+    for (const decision of ['verified', 'untrusted'] as const) {
+      if (decision === 'untrusted') {
+        await decide(decision)
+        await checkTrust(decision)
+        await deliver(false)
+      }
+      await desktop.disable()
+      await checkLists(false)
+      await checkTrust(decision, false)
+      await deliver(false)
+      await restartSender()
+      const returned = await desktop.enable(true)
+      expect(returned.fingerprint === desktop.fingerprint).toBe(true)
+      expect(returned.device).toBe(desktop.device)
+      await checkLists(true)
+      await checkTrust(decision)
+      await deliver(decision === 'verified')
+    }
+  } finally {
+    await fixture.close()
+  }
+}, 500_000)
+
+// Read the initial phone's public identity before opening the desktop. The
+// replacement fingerprint comes directly from the independent installation.
+async function phoneIdentity(restore?: import('@fluux/sdk').PEPItem) {
+  const { XMPPClient } = await import('@fluux/sdk/core')
+  const { pepAccessFor, readOwnDeviceLists } = await import('../devices')
+  const client = new XMPPClient()
+  try {
+    await client.connect({ jid: to + '/observer', password: 'pw-legacy-1', server: ws!, skipDiscovery: true })
+    const pep = pepAccessFor(client)
+    const { NS_LEGACY_BUNDLES_PREFIX } = await import('../namespaces')
+    const lists = await readOwnDeviceLists(pep, to, { withFingerprints: false })
+    if (!lists.legacy.ok || lists.legacy.devices.length !== 1) throw new Error('Expected one phone')
+    const node = NS_LEGACY_BUNDLES_PREFIX + lists.legacy.devices[0].id
+    if (restore) await pep.publish(node, restore)
+    const bundle = (await pep.query(to, node)).find(item => item.id === 'current')
+    if (!bundle) throw new Error('Missing public phone bundle')
+    const { legacy } = await readOwnDeviceLists(pep, to)
+    if (!legacy.ok || legacy.devices.length !== 1 || !legacy.devices[0].fingerprint) {
+      throw new Error('Expected one published Conversations identity')
+    }
+    return { phone: legacy.devices[0].id, fingerprint: legacy.devices[0].fingerprint, bundle }
+  } finally {
+    try { await client.disconnect({ invalidateFastToken: true }) } finally { client.destroy() }
+  }
+}
+
+// Remove the one published device while the real desktop remains connected.
+// Explicitly wait for the desktop's no-active-devices result before relisting.
+async function withdrawAndReturn(original: Awaited<ReturnType<typeof phoneIdentity>>, replacement: LivePeer,
+  confirmDeparture: () => Promise<void>) {
+  const { XMPPClient } = await import('@fluux/sdk/core')
+  const { pepAccessFor, readOwnDeviceLists, removeOwnDevices } = await import('../devices')
+  const { addOwnDevice } = await import('../deviceLists')
+  const { NS_LEGACY_BUNDLES_PREFIX } = await import('../namespaces')
+  const client = new XMPPClient()
+  try {
+    await client.connect({ jid: to + '/publisher', password: 'pw-legacy-1', server: ws!, skipDiscovery: true })
+    const pep = pepAccessFor(client)
+    const result = await removeOwnDevices(pep, to, 'legacy', [original.phone], {
+      fingerprint: replacement.fingerprint, otherVersion: false,
+    })
+    expect(result.removed).toEqual([original.phone])
+    const lists = await readOwnDeviceLists(pep, to)
+    for (const list of [lists.legacy, lists.omemo2]) {
+      expect(list).toMatchObject({ ok: true, devices: [] })
+    }
+    await confirmDeparture()
+    await pep.publish(NS_LEGACY_BUNDLES_PREFIX + original.phone, original.bundle)
+    await addOwnDevice(pep, to, original.phone, 'legacy')
+  } finally {
+    try { await client.disconnect({ invalidateFastToken: true }) } finally { client.destroy() }
+  }
+}
+
+// Send synthetic headline notifications from the disposable owner. This
+// never publishes a list: the actual PEP nodes stay unchanged throughout.
+async function replayListEvents(root: string, phone: number) {
+  const { XMPPClient } = await import('@fluux/sdk/core')
+  const { xml } = await import('@fluux/sdk/xmpp')
+  const { NS_LEGACY_DEVICELIST, NS_LEGACY_OMEMO } = await import('../namespaces')
+  const ids = deliveryIds(root)
+  class Publisher extends XMPPClient {
+    async notify(listed: boolean, delayed: boolean) {
+      const id = 'list-event-' + randomUUID()
+      const reads = async () => (await ids('list-read', 'sender')).length
+      const before = await reads()
+      const list = xml('list', { xmlns: NS_LEGACY_OMEMO }, ...(listed ? [xml('device', { id: String(phone) })] : []))
+      const event = xml('event', { xmlns: 'http://jabber.org/protocol/pubsub#event' },
+        xml('items', { node: NS_LEGACY_DEVICELIST }, xml('item', { id: 'current' }, list)))
+      const delay = xml('delay', { xmlns: 'urn:xmpp:delay', stamp: '2020-01-01T00:00:00Z' })
+      await this.sendStanza(xml('message', { type: 'headline', to: 'sender@localhost', id },
+        event, ...(delayed ? [delay] : [])))
+      await expect.poll(() => ids('list-event', 'sender'), { timeout: 10_000 }).toContain(id)
+      if (!delayed) await expect.poll(reads, { timeout: 10_000 }).toBeGreaterThan(before)
+    }
+  }
+  const client = new Publisher()
+  try {
+    await client.connect({ jid: to + '/events', password: 'pw-legacy-1', server: ws!, skipDiscovery: true })
+    await client.notify(false, true)
+    await client.notify(true, false)
+    await client.notify(false, false)
+    await client.notify(true, false)
+    await client.notify(false, false)
+  } finally {
+    try { await client.disconnect({ invalidateFastToken: true }) } finally { client.destroy() }
+  }
+}
+
+const notifications = process.env.OMEMO_ANDROID === 'notifications'
+const withdrawal = process.env.OMEMO_ANDROID === 'withdrawal'
+const persistent = notifications || withdrawal || process.env.OMEMO_ANDROID === 'persistence'
+it.runIf(ws && (persistent || process.env.OMEMO_ANDROID === 'approval'))(notifications
+  ? 'keeps the approved replacement through delayed and out-of-order device lists'
+  : withdrawal ? 'holds the original Conversations identity after confirmed departure and republication'
+  : persistent ? 'retains desktop replacement approval after process restart and original bundle return'
+  : 'requires desktop approval of a replacement key at the same Conversations ID', async () => {
+  const stateRoot = process.env.OMEMO_LIVE_STATE
+  if (!stateRoot) throw new Error('Missing disposable installation directory')
+  const original = await phoneIdentity()
+  const fixture = liveMessagingFixture(ws!)
+  const ui = await desktopWindow(stateRoot, { kind: 'approve', persistent, phone: original.phone, fingerprint: original.fingerprint })
+  try {
+    const device = await ui.wait('registered')
+    const body = 'Fluux' + randomUUID().replaceAll('-', '')
+    const reply = 'Android' + randomUUID().replaceAll('-', '')
+    ui.proceed({ body })
+    await ui.wait('original')
+    await drive('reply', body, reply)
+    ui.proceed({ reply })
+    await ui.wait('verified')
+    await drive('stop')
+    const replacement = await fixture.connect('legacy', 'replacement', ['legacy'], {
+      stateRoot, reuseDeviceId: original.phone, manualArchive: true,
+    })
+    expect(replacement.device).toBe(original.phone)
+    expect(replacement.fingerprint === original.fingerprint).toBe(false)
+    const sentToPhone = () => deliveryIds(stateRoot)('content', 'legacy')
+    const before = await sentToPhone()
+    expect(before.length).toBeGreaterThan(0)
+    ui.proceed({ fingerprint: replacement.fingerprint, blocked: 'Pending' + randomUUID() })
+    await ui.wait('pending')
+    expect(await sentToPhone()).toEqual(before)
+
+    const control = 'Android' + randomUUID().replaceAll('-', '')
+    const exchangeApproved = async (count: number, phase: 'initial' | 'restart' | 'return') => {
+      const approved = 'Approved' + randomUUID()
+      ui.proceed({ body: approved, fingerprint: replacement.fingerprint })
+      await ui.wait('sent')
+      const incoming = () => replacement.incomingId({ from: 'sender@localhost', body: approved })
+      await expect.poll(incoming, { timeout: 15_000 }).toBeTruthy()
+      const id = (await incoming())!
+      expect(await replacement.observe({ id, body: approved, inspectExchange: true })).toMatchObject({
+        delivered: 1, events: 1, wire: [{
+          format: ['legacy'], hasClearContent: false,
+          recipients: { legacy: [{ device: original.phone, ...(phase === 'initial' && { keyExchange: true }) }] },
+        }],
+      })
+      expect(await sentToPhone()).toHaveLength(count + 1)
+      if (phase === 'return') {
+        // The SDK replacement has automatic catch-up disabled. Only the
+        // returning Android client requests this new message from MAM.
+        const archive = () => deliveryIds(stateRoot)('mam', 'legacy')
+        expect(await archive()).not.toContain(id)
+        await drive('recover', control)
+        await expect.poll(archive, { timeout: 15_000 }).toContain(id)
+        await drive('check-unreadable', control, approved)
+      }
+      const response = 'Replacement' + randomUUID()
+      const result = await replacement.send({ to: 'sender@localhost', body: response })
+      expect(result.outgoing).toMatchObject([{
+        format: ['omemo2'], hasClearContent: false,
+        recipients: { omemo2: [{ jid: 'sender@localhost', device }] },
+      }])
+      ui.proceed({ reply: response, checkVerified: notifications && phase === 'return' })
+      await ui.wait('done')
+    }
+    await exchangeApproved(before.length, 'initial')
+    if (!persistent) return
+
+    await ui.restart()
+    expect(await ui.wait('registered')).toBe(device)
+    await exchangeApproved((await sentToPhone()).length, 'restart')
+
+    if (withdrawal) {
+      const cursor = await sentToPhone()
+      await withdrawAndReturn(original, replacement, async () => {
+        ui.proceed({ withdrawn: true, blocked: 'Departed' + randomUUID() })
+        await ui.wait('departed')
+        expect(await sentToPhone()).toEqual(cursor)
+      })
+      const returned = await phoneIdentity()
+      expect(returned.phone).toBe(original.phone)
+      expect(returned.fingerprint === original.fingerprint).toBe(true)
+      await drive('recover', body)
+      ui.proceed({ blocked: 'Returned' + randomUUID() })
+      await ui.wait('held')
+      expect((await phoneIdentity()).fingerprint === original.fingerprint).toBe(true)
+      expect(await sentToPhone()).toEqual(cursor)
+      return
+    }
+
+    // Put the original installation back online without withdrawing the ID.
+    // Even when PEP advertises its old bundle, only the approved session may read the next send.
+    await drive('recover', body)
+    // Establish a readable control in the same chat, then force Android
+    // to retrieve the challenge via MAM so delivery is independently observable.
+    await drive('send', control)
+    await drive('stop')
+    const restored = await phoneIdentity(original.bundle)
+    expect(restored.phone).toBe(original.phone)
+    expect(restored.fingerprint === original.fingerprint).toBe(true)
+    if (notifications) await replayListEvents(stateRoot, original.phone)
+    await exchangeApproved((await sentToPhone()).length, 'return')
+    expect((await phoneIdentity()).fingerprint === original.fingerprint).toBe(true)
+  } finally {
+    try { await ui.close() } finally { await fixture.close() }
+  }
+}, 450_000)
+
+it.runIf(ws && process.env.OMEMO_ANDROID === 'reuse')('holds a new fingerprint at a verified Conversations ID until approval', async () => {
+  const stateRoot = process.env.OMEMO_LIVE_STATE
+  if (!stateRoot) throw new Error('Missing disposable installation directory')
+  const fixture = liveMessagingFixture(ws!)
+  const connect = () => fixture.connect('sender', 'desktop', ['legacy'], { stateRoot, manualArchive: true })
+  try {
+    let sender = await connect()
+    const original = await exchange(sender, true)
+    const device = Number(original.deviceId)
+    const verify = (fingerprint: string) => sender.decide({ peer: to, fingerprint, decision: 'verified' })
+    const originalTrust = () => sender.previousTrust({ jid: to, deviceId: String(device), fingerprint: original.fingerprint })
+    await verify(original.fingerprint)
+    expect(await originalTrust()).toBe('verified')
+    await drive('stop')
+
+    // Keep the legacy ID listed. A fresh installation replaces only its public bundle.
+    const replacement = await fixture.connect('legacy', 'replacement', ['legacy'], {
+      stateRoot, reuseDeviceId: device, manualArchive: true,
+    })
+    expect(replacement.device).toBe(device)
+    expect(replacement.fingerprint === original.fingerprint).toBe(false)
+    const current = async () => {
+      const list = await sender.trust(to)
+      expect(list.listUnavailable).toBe(false)
+      const active = list.identities.filter(row => row.inactiveSince === undefined)
+      expect(active).toHaveLength(1)
+      expect(Number(active[0].deviceId)).toBe(device)
+      expect(active[0].fingerprint === replacement.fingerprint).toBe(true)
+      return active[0]
+    }
+
+    for (const restart of [false, true]) {
+      if (restart) {
+        const previous = sender
+        await previous.logout()
+        sender = await connect()
+        expect(sender.fingerprint === previous.fingerprint).toBe(true)
+      }
+      // Exercise the send path before any explicit trust refresh or approval.
+      const from = await sender.sentCursor()
+      const blocked = await sender.send({ to, body: 'Pending' + randomUUID() })
+      expect(blocked.code).toBeDefined()
+      expect(blocked.id).toBeUndefined()
+      expect(blocked.outgoing).toEqual([])
+      expect(await sender.sentSince({ from, to, allow: '' })).toBe(0)
+      expect(await current()).toMatchObject({ notUsedReason: 'awaiting-decision', usedForEncryption: false })
+      expect(await originalTrust()).toBe('verified')
+    }
+
+    await verify(replacement.fingerprint)
+    expect(await current()).toMatchObject({ trust: 'verified', usedForEncryption: true })
+    const body = 'Approved' + randomUUID()
+    const sent = await sender.send({ to, body, inspectExchange: true })
+    expect(sent.code).toBeUndefined()
+    expect(sent.outgoing).toMatchObject([{
+      format: ['legacy'], hasClearContent: false,
+      recipients: { legacy: [{ device, keyExchange: true }] },
+    }])
+    const sample = { id: sent.id!, body }
+    await replacement.wait(sample)
+    expect(await replacement.observe(sample)).toMatchObject({ delivered: 1, events: 1 })
+    const reply = 'Replacement' + randomUUID()
+    const response = await replacement.send({ to: sender.jid, body: reply })
+    expect(response.outgoing).toMatchObject([{
+      format: ['legacy'], hasClearContent: false, recipients: { legacy: [{ device: sender.device }] },
+    }])
+    await sender.wait({ id: response.id!, body: reply })
+  } finally {
+    await fixture.close()
+  }
+}, 180_000)
+
+it.runIf(ws && (retirement || process.env.OMEMO_ANDROID === 'replacement'))(desktopUI
+  ? 'removes the previous Conversations device through native Fluux Settings'
+  : retirement ? 'removes a stale Conversations device from its own account'
+  : 'holds a reinstalled Conversations identity until verified', async () => {
+  const stateRoot = process.env.OMEMO_LIVE_STATE
+  if (!stateRoot) throw new Error('Missing disposable installation directory')
+  const fixture = liveMessagingFixture(ws!)
+  const connect = () => fixture.connect('sender', 'desktop', ['omemo2', 'legacy'], { stateRoot, manualArchive: true })
+  try {
+    let sender = await connect()
+    const original = await exchange(sender, true)
+    const decide = (fingerprint: string, decision: 'verified' | 'untrusted') =>
+      sender.decide({ peer: to, fingerprint, decision })
+    const originalTrust = () => sender.previousTrust({
+      jid: to, fingerprint: original.fingerprint, deviceId: String(original.deviceId),
+    })
+    await decide(original.fingerprint, 'verified')
+    expect(await originalTrust()).toBe('verified')
+    await drive('reinstall')
+
+    const replacement = async () => {
+      const list = await sender.trust(to)
+      if (list.listUnavailable) return
+      return list.identities.find(row => row.fingerprint !== original.fingerprint && row.inactiveSince === undefined)
+    }
+    await expect.poll(async () => (await replacement())?.notUsedReason, { timeout: 20_000 }).toBe('awaiting-decision')
+    const next = (await replacement())!
+    expect(next.usedForEncryption).toBe(false)
+    expect(await originalTrust()).toBe('verified')
+
+    // Uninstalling an app does not necessarily withdraw its key from PEP.
+    // If still eligible, only the previous device may receive this message.
+    const old = (await sender.trust(to)).identities.find(row => row.fingerprint === original.fingerprint)
+    const probe = () => sender.send({ to, body: 'Pending' + randomUUID().replaceAll('-', '') })
+    if (old?.usedForEncryption) {
+      expect(next.deviceId).not.toBe(original.deviceId)
+      expect((await probe()).outgoing).toMatchObject([{
+        format: ['legacy'], hasClearContent: false,
+        recipients: { legacy: [{ device: Number(original.deviceId) }] },
+      }])
+      await decide(original.fingerprint, 'untrusted')
+    }
+    async function expectBlocked() {
+      const blocked = await probe()
+      expect(blocked.code).toBeDefined()
+      expect(blocked.id).toBeUndefined()
+      expect(blocked.outgoing).toEqual([])
+    }
+    await expectBlocked()
+
+    const previous = sender
+    await previous.logout()
+    sender = await connect()
+    expect(sender.fingerprint === previous.fingerprint).toBe(true)
+    const pending = await replacement()
+    expect(pending?.fingerprint === next.fingerprint).toBe(true)
+    expect(pending?.notUsedReason).toBe('awaiting-decision')
+    expect(pending?.usedForEncryption).toBe(false)
+    await expectBlocked()
+    await decide(next.fingerprint, 'verified')
+    const recovered = await exchange(sender, true, {
+      replacement: { previousPhone: Number(original.deviceId), stateRoot },
+    })
+    expect(recovered.fingerprint === next.fingerprint).toBe(true)
+    expect(recovered.deviceId).toBe(next.deviceId)
+    expect(recovered.trust).toBe('verified')
+    expect(await originalTrust()).toBe(old?.usedForEncryption ? 'untrusted' : 'verified')
+    if (desktopUI) {
+      await retireThroughSettings(sender, stateRoot, Number(original.deviceId), original.fingerprint, Number(recovered.deviceId))
+    } else if (retirement) {
+      const account = () => fixture.connect('legacy', 'manager', ['omemo2', 'legacy'], { stateRoot, manualArchive: true })
+      await retirePhone(sender, account, Number(original.deviceId), original.fingerprint, Number(recovered.deviceId))
+    }
+  } finally {
+    await fixture.close()
+  }
+}, 500_000)
+
+async function retirePhone(sender: LivePeer, connect: () => Promise<LivePeer>, stale: number, fingerprint: string, phone: number) {
+  let desktop = await connect()
+  expect(desktop.jid).toBe(to)
+  expect(new Set([stale, phone, desktop.device, sender.device]).size).toBe(4)
+  const lists = async (before: boolean) => {
+    const expected = before ? [desktop.device, phone, stale] : [desktop.device, phone]
+    const published = await desktop.publication([phone, desktop.device])
+    expect(published.omemo2.listed).toEqual([desktop.device])
+    expect(published.legacy.listed).toEqual(expected.sort())
+    expect(published.legacy.bundles).toEqual([true, true])
+  }
+  await lists(true)
+  await sender.decide({ peer: to, fingerprint: desktop.fingerprint, decision: 'verified' })
+  await desktop.retireLegacy({ deviceId: stale, fingerprint })
+
+  for (const restart of [false, true]) {
+    if (restart) {
+      const previous = desktop
+      await previous.logout()
+      await drive('restart')
+      desktop = await connect()
+      expect(desktop.device).toBe(previous.device)
+      expect(desktop.fingerprint === previous.fingerprint).toBe(true)
+    }
+    await lists(false)
+    expect(await desktop.previousTrust({ jid: to, deviceId: String(stale), fingerprint })).toBe('untrusted')
+
+    await checkSurvivors(sender, desktop.device, phone, restart, {
+      respond: async ({ id, body }, response) => {
+        await desktop.wait({ id, body })
+        const sent = await desktop.send({ to: sender.jid, body: response })
+        await sender.wait({ id: sent.id!, body: response })
+        return sent.outgoing
+      },
+      carbon: async sample => {
+        await desktop.wait(sample)
+        expect(await desktop.observe(sample)).toMatchObject({ delivered: 1, outgoing: 1 })
+      },
+    })
+    await lists(false)
+  }
+}
+
+async function retireThroughSettings(sender: LivePeer, root: string, stale: number, fingerprint: string, phone: number) {
+  const ui = await desktopWindow(root, { kind: 'remove', stale, fingerprint })
+  try {
+    const device = await ui.wait('registered')
+    expect(new Set([stale, phone, device, sender.device]).size).toBe(4)
+    const active = async () => {
+      const list = await sender.trust(to)
+      if (list.listUnavailable) throw new Error('Device lists unavailable')
+      return list.identities.filter(row => row.inactiveSince === undefined)
+    }
+    const ids = async () => (await active()).map(row => Number(row.deviceId)).sort()
+    await expect.poll(ids).toEqual([stale, phone, device].sort())
+    const desktop = (await active()).find(row => Number(row.deviceId) === device)!
+    await sender.decide({ peer: to, fingerprint: desktop.fingerprint, decision: 'verified' })
+    ui.proceed()
+    await ui.wait('removed')
+    const respond = async ({ body }: { body: string }, response: string) => {
+      ui.proceed({ body, response })
+      await ui.wait('sent')
+      const incoming = () => sender.incomingId({ from: to, body: response })
+      await expect.poll(incoming, { timeout: 15_000 }).toBeTruthy()
+      const observed = await sender.observe({ id: (await incoming())!, body: response })
+      expect(observed.delivered).toBe(1)
+      return observed.wire
+    }
+    for (const restart of [false, true]) {
+      if (restart) await drive('restart')
+      await expect.poll(ids).toEqual([phone, device].sort())
+      await checkSurvivors(sender, device, phone, restart, {
+        respond,
+        carbon: async ({ body }) => {
+          ui.proceed({ reply: body })
+          await ui.wait('synced')
+        },
+      })
+      expect(await ids()).toEqual([phone, device].sort())
+    }
+
+    const taken = new Set([stale, phone, device, sender.device])
+    let renumbered = randomInt(1, 0x80000000)
+    while (taken.has(renumbered)) renumbered = randomInt(1, 0x80000000)
+    for (const returnedId of [stale, renumbered]) {
+      await republishPhone(stale, returnedId, fingerprint)
+      const assertRefused = async () => {
+        await expect.poll(ids).toEqual([returnedId, phone, device].sort())
+        const returned = (await active()).find(row => Number(row.deviceId) === returnedId)!
+        expect(returned.fingerprint === fingerprint).toBe(true)
+        expect(returned.trust).toBe('untrusted')
+        expect(returned.usedForEncryption).toBe(false)
+      }
+      await assertRefused()
+      ui.proceed({ returnedId })
+      await ui.wait('refused')
+      await checkFluuxMessages(sender, device, phone, false, respond)
+      await assertRefused()
+    }
+  } finally {
+    await ui.close()
+  }
+}
+
+// Publish the original public bundle and list entry without registering a fourth OMEMO device.
+async function republishPhone(stale: number, returnedId: number, fingerprint: string) {
+  const { XMPPClient } = await import('@fluux/sdk/core')
+  const { pepAccessFor, readOwnDeviceLists } = await import('../devices')
+  const { addOwnDevice, removeOwnDevices } = await import('../deviceLists')
+  const { NS_LEGACY_BUNDLES_PREFIX } = await import('../namespaces')
+  const client = new XMPPClient()
+  try {
+    await client.connect({ jid: to + '/relist', password: 'pw-legacy-1', server: ws!, skipDiscovery: true })
+    const pep = pepAccessFor(client)
+    const node = NS_LEGACY_BUNDLES_PREFIX + stale
+    const bundle = (await pep.query(to, node)).find(item => item.id === 'current')
+    if (!bundle) throw new Error('Missing previous Conversations bundle')
+    if (returnedId !== stale) {
+      const result = await removeOwnDevices(pep, to, 'legacy', [stale], { fingerprint, otherVersion: false })
+      expect(result.removed).toEqual([stale])
+    }
+    await pep.publish(NS_LEGACY_BUNDLES_PREFIX + returnedId, bundle)
+    await addOwnDevice(pep, to, returnedId, 'legacy')
+    const { legacy } = await readOwnDeviceLists(pep, to)
+    expect(legacy.ok && legacy.devices.some(d => d.id === returnedId && d.fingerprint === fingerprint)).toBe(true)
+  } finally {
+    try { await client.disconnect({ invalidateFastToken: true }) } finally { client.destroy() }
+  }
+}
+
+type Respond = (sample: { id: string; body: string }, response: string) => Promise<Awaited<ReturnType<LivePeer['send']>>['outgoing']>
+
+async function checkFluuxMessages(sender: LivePeer, device: number, phone: number, restart: boolean, respond: Respond) {
+  // One protected message to both surviving installations.
+  const body = 'Contact' + randomUUID().replaceAll('-', '')
+  const contact = await sender.send({ to, body })
+  expect(contact.outgoing).toMatchObject([{
+    format: ['omemo2', 'legacy'], hasClearContent: false,
+    recipients: { omemo2: [{ jid: to, device }], legacy: [{ device: phone }] },
+  }])
+  expect(contact.id).toBeTruthy()
+  await drive('check-message', body, ...(restart ? ['--open'] : []))
+  // Inspect the desktop's own legacy copy as well as the remote OMEMO 2 copy.
+  const response = 'Desktop' + randomUUID().replaceAll('-', '')
+  expect(await respond({ id: contact.id!, body }, response)).toMatchObject([{
+    format: ['omemo2', 'legacy'], hasClearContent: false,
+    recipients: { omemo2: [{ jid: sender.jid, device: sender.device }], legacy: [{ device: phone }] },
+  }])
+  await drive('check-message', response)
+}
+
+async function checkSurvivors(sender: LivePeer, device: number, phone: number, restart: boolean, desktop: {
+  respond: Respond
+  carbon(sample: { id: string; body: string }): Promise<void>
+}) {
+  await checkFluuxMessages(sender, device, phone, restart, desktop.respond)
+  // Conversations uses one legacy recipient per target, including its own desktop.
+  const reply = 'Android' + randomUUID().replaceAll('-', '')
+  await drive('send', reply)
+  const incoming = () => sender.incomingId({ from: to, body: reply })
+  await expect.poll(incoming, { timeout: 15_000 }).toBeTruthy()
+  const sample = { id: (await incoming())!, body: reply }
+  const observed = await sender.observe(sample)
+  expect(observed).toMatchObject({
+    delivered: 1, wire: [{ format: ['legacy'], hasClearContent: false }],
+  })
+  expect(observed.wire[0].recipients.legacy.map(key => key.device).sort()).toEqual([sender.device, device].sort())
+  await desktop.carbon(sample)
+}
