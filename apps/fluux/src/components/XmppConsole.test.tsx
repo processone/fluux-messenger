@@ -44,6 +44,24 @@ it('copies a complete packet when the console falls back to a one-line preview',
   await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(xml))
 })
 
+it('reaches Copy stanza from log selection and returns to the same packet with Shift+Tab', async () => {
+  const { setOpen, addPacket } = consoleStore.getState()
+  setOpen(true)
+  addPacket('incoming', '<message from="emma@fluux.chat/phone"><body>Design office hours</body></message>')
+  const { container } = render(<XmppConsole />)
+  const packet = await screen.findByRole('button', { name: /emma/ })
+  const copy = screen.getByRole('button', { name: 'console.copyStanza' })
+  const log = container.querySelector<HTMLElement>('.xmpp-console-log')!
+
+  log.focus()
+  fireEvent.keyDown(log, { key: 'ArrowDown' })
+  expect(fireEvent.keyDown(log, { key: 'Tab' })).toBe(false)
+  expect(copy).toHaveFocus()
+  fireEvent.keyDown(copy, { key: 'Tab', shiftKey: true })
+  expect(packet).toHaveFocus()
+  expect(fireEvent.keyDown(packet, { key: 'Tab', shiftKey: true })).toBe(true)
+})
+
 it('keeps log navigation from handling keys on a focused Copy stanza button', async () => {
   const { setOpen, addPacket } = consoleStore.getState()
   setOpen(true)

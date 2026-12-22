@@ -172,6 +172,7 @@ const ConsoleEntry = React.memo(function ConsoleEntry({ entry, isSelected, expan
       <Tooltip content={copyStanzaLabel} position="left" className="me-2 flex">
         <button
           type="button"
+          data-copy-stanza
           aria-label={copyStanzaLabel}
           className="focus-ring-inset rounded p-2 text-fluux-muted hover:bg-fluux-bg/50 hover:text-fluux-text"
           onClick={() => { void onCopy(entry.content) }}
@@ -280,8 +281,24 @@ export function XmppConsole() {
   }, [t])
 
   const handleLogKeyDown = (e: React.KeyboardEvent) => {
+    const target = e.target
+    if (e.defaultPrevented || !(target instanceof HTMLElement) || filteredEntries.length === 0) return
+
+    if (e.key === 'Tab' && !e.nativeEvent.isComposing && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      // Claim only movement between a packet and its copy action, leaving the app's focus cycle at either end.
+      const onCopy = target.hasAttribute('data-copy-stanza')
+      if (e.shiftKey !== onCopy) return
+      const row = target.closest('[data-entry-id]') ?? (target === e.currentTarget && selectedEntryId
+        ? Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[data-entry-id]')).find(row => row.dataset.entryId === selectedEntryId)
+        : null)
+      const next = row?.querySelector<HTMLElement>(onCopy ? '.xmpp-console-entry' : '[data-copy-stanza]')
+      next?.focus()
+      if (next && document.activeElement === next) e.preventDefault()
+      return
+    }
+
     // Native row actions keep their own activation and must not move log selection.
-    if (e.defaultPrevented || e.target instanceof HTMLButtonElement || filteredEntries.length === 0) return
+    if (target instanceof HTMLButtonElement) return
 
     const currentIndex = selectedEntryId
       ? filteredEntries.findIndex((entry) => entry.id === selectedEntryId)
