@@ -763,21 +763,10 @@ describe('MAM E2EE wiring', () => {
   })
 
   describe('deferred-decrypt of encrypted corrections (XEP-0308)', () => {
-    // Regression guard for the production bug (lost encrypted correction):
-    //
-    // A correction whose <replace> rides in CLEARTEXT but whose new body is
-    // encrypted arrives via MAM before the OpenPGP plugin is registered (or
-    // while the key is locked). decrypt is deferred, so collectModification
-    // captures the sender's hint body and applyModifications stamps it onto
-    // the target. Historically the correction stanza's stashed ciphertext was
-    // dropped, so retryPendingDecrypts — which only re-decrypts a stored
-    // message's OWN encryptedPayload — had nothing to recover: the corrected
-    // bubble stayed frozen on "[OpenPGP-encrypted message]" forever.
-    //
-    // The fix: the applied correction must carry the CORRECTION stanza's
-    // encryptedPayload onto the target (overwriting the original's), so the
-    // deferred retry decrypts the corrected text — not the stale original.
-    it("propagates the correction's encrypted payload onto the target so retry recovers the corrected text", async () => {
+    // An outer <replace> is unauthenticated, so an edit that cannot be decrypted yet names no
+    // target. It waits as a row of its own holding its ciphertext, which the deferred retry
+    // decrypts, and the message it claims to edit keeps its own content.
+    it('keeps an undecryptable correction and its target as separate messages, each with its own ciphertext', async () => {
       // Decrypt is unavailable at archive time (key locked / plugin late).
       vi.spyOn(manager, 'decryptArchive').mockRejectedValue(new Error('key locked'))
 
@@ -818,25 +807,15 @@ describe('MAM E2EE wiring', () => {
       )
       const result = await resultPromise
 
-      // The correction is consumed (not its own message); only the target remains.
-      expect(result.messages).toHaveLength(1)
-      const target = result.messages[0]
-      expect(target.id).toBe('orig-1')
-      // Correction was applied: hint body + edited marker.
-      expect(target.isEdited).toBe(true)
-      expect(target.body).toBe('[OpenPGP-encrypted message]')
-      // The retained ciphertext must be the CORRECTION's, so the deferred
-      // retry decrypts the corrected text — never the stale original.
-      expect(target.encryptedPayload).toBeDefined()
-      expect(target.encryptedPayload).toContain(CORRECTED_CT)
-      expect(target.encryptedPayload).not.toContain(ORIGINAL_CT)
+      expect(result.messages.map(message => message.id)).toEqual(['orig-1', 'corr-1'])
+      const [target, edit] = result.messages
+      expect(target.isEdited).toBeFalsy()
+      expect(target.encryptedPayload).toContain(ORIGINAL_CT)
+      expect(target.encryptedPayload).not.toContain(CORRECTED_CT)
+      expect(edit.encryptedPayload).toContain(CORRECTED_CT)
     })
 
-    it('carries the correction payload on the emitted 1:1 update when the target is not in the page', async () => {
-      // The exact production scenario: the corrected message was synced in an
-      // earlier page (or lives only in the durable cache), so the correction
-      // resolves to nothing in this batch and rides out on the
-      // emitUnresolvedChatModifications update instead of applyModifications.
+    it('does not update a 1:1 target outside the page from an undecryptable correction', async () => {
       vi.spyOn(manager, 'decryptArchive').mockRejectedValue(new Error('key locked'))
       const ORPHAN_CT = Buffer.from('the corrected secret').toString('base64')
 
@@ -857,21 +836,14 @@ describe('MAM E2EE wiring', () => {
       harness.resolveNextIQ(
         xml('iq', {}, xml('fin', { xmlns: 'urn:xmpp:mam:2', complete: 'true' })),
       )
-      await resultPromise
+      const result = await resultPromise
 
-      const update = harness.emitted.find(
-        (e) => e.event === 'chat:message-updated' && e.payload.messageId === 'cached-orig-1',
-      )
-      expect(update).toBeDefined()
-      const updates = update!.payload.updates as Record<string, unknown>
-      expect(updates.isEdited).toBe(true)
-      expect(updates.encryptedPayload).toContain(ORPHAN_CT)
+      expect(harness.emitted.filter(e => e.event === 'chat:message-updated')).toEqual([])
+      expect(result.messages).toHaveLength(1)
+      expect(result.messages[0].encryptedPayload).toContain(ORPHAN_CT)
     })
 
-    it('carries the correction payload on the emitted MUC update when the target is not in the page', async () => {
-      // Room counterpart, unresolved path: the correction's target was synced
-      // in an earlier page, so applyModifications can't find it and the fix
-      // must ride out on the emitUnresolvedRoomModifications update instead.
+    it('does not update a MUC target outside the page from an undecryptable correction', async () => {
       vi.spyOn(manager, 'decryptArchive').mockRejectedValue(new Error('key locked'))
       const ROOM = 'room@conference.example.com'
       const ROOM_CT = Buffer.from('room corrected secret').toString('base64')
@@ -894,15 +866,11 @@ describe('MAM E2EE wiring', () => {
       harness.resolveNextIQ(
         xml('iq', {}, xml('fin', { xmlns: 'urn:xmpp:mam:2', complete: 'true' })),
       )
-      await resultPromise
+      const result = await resultPromise
 
-      const update = harness.emitted.find(
-        (e) => e.event === 'room:message-updated' && e.payload.messageId === 'room-orig-1',
-      )
-      expect(update).toBeDefined()
-      const updates = update!.payload.updates as Record<string, unknown>
-      expect(updates.isEdited).toBe(true)
-      expect(updates.encryptedPayload).toContain(ROOM_CT)
+      expect(harness.emitted.filter(e => e.event === 'room:message-updated')).toEqual([])
+      expect(result.messages).toHaveLength(1)
+      expect(result.messages[0].encryptedPayload).toContain(ROOM_CT)
     })
 
     it('routes an unresolved MUC retraction with its actor', async () => {

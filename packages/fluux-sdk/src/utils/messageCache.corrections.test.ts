@@ -49,6 +49,10 @@ type Edit = { encrypted?: boolean; decrypted?: boolean; oobUrl?: string; to?: st
 const writes: Promise<unknown>[] = []
 let unbind: () => void
 
+/** An encrypted edit as it travels: the text and the marker naming the edited message are both inside the payload. */
+const sealedEdit = (body: string, targetId: string) => xml('plain', { xmlns: 'urn:fluux:e2ee-dummy:0' }, Buffer.from(serializePayload([
+  xml('body', {}, body), xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: targetId })])).toString('base64'))
+
 function original(kind: Kind, own = false): Row {
   const common = { id: 'original', stanzaId: 'archive-original', body: 'original text', timestamp: new Date(T0), isOutgoing: own }
   if (kind === 'chat') return { originId: undefined, ...common, type: 'chat', conversationId: PEER, from: own ? SELF : PEER }
@@ -153,9 +157,9 @@ function harness(kind: Kind, own = false, originalFields: Partial<Row> = {}) {
   const stanza = (entry: Edit) => {
     const message = xml('message', { id: entry.id, from: entry.from ?? base.from, to: entry.to ?? SELF, type: base.type },
       xml('body', {}, entry.encrypted ? 'encrypted fallback' : entry.body),
-      ...(entry.encrypted ? [xml('plain', { xmlns: 'urn:fluux:e2ee-dummy:0' }, Buffer.from(entry.body).toString('base64'))] : []),
+      ...(entry.encrypted ? [sealedEdit(entry.body, entry.targetId ?? base.id)] : []),
       ...(entry.oobUrl ? [xml('x', { xmlns: 'jabber:x:oob' }, xml('url', {}, entry.oobUrl))] : []),
-      xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: entry.targetId ?? base.id }),
+      ...(entry.encrypted ? [] : [xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: entry.targetId ?? base.id })]),
       ...(entry.omitOriginId ? [] : [xml('origin-id', { xmlns: 'urn:xmpp:sid:0', id: entry.id })]),
       ...(entry.omitStanzaId ? [] : [xml('stanza-id', { xmlns: 'urn:xmpp:sid:0', by: entry.stanzaIdBy ?? archiveBy, id: entry.stanzaId ?? `sid-${entry.id}` })]),
       ...(entry.extraStanzaIds ?? []).map(attrs => xml('stanza-id', { xmlns: 'urn:xmpp:sid:0', ...attrs })),
@@ -289,12 +293,20 @@ function deferred() {
   return { promise, resolve }
 }
 
+/** The dummy plugin leaves every signature unchecked, and an edit applies only once its author is verified. */
+function verifiedPlugin() {
+  const plugin = new DummyPlaintextPlugin()
+  const decrypt = plugin.decrypt.bind(plugin)
+  plugin.decrypt = async (...args) => ({ ...await decrypt(...args), securityContext: { protocolId: 'dummy-plaintext', trust: 'verified' } })
+  return plugin
+}
+
 async function blockedDecrypt(body = 'stale recovered text') {
   const manager = new E2EEManager({ storage: new InMemoryStorageBackend(), account: { jid: SELF }, xmpp: {
     sendStanza: async () => {}, queryDisco: async () => ({ features: [], identities: [] }),
     publishPEP: async () => {}, retractPEP: async () => {}, deletePEP: async () => {}, queryPEP: async () => [], subscribePEP: () => ({ unsubscribe() {} }),
   } })
-  await manager.register(new DummyPlaintextPlugin())
+  await manager.register(verifiedPlugin())
   const started = deferred()
   const release = deferred()
   vi.spyOn(manager, 'decryptArchive').mockImplementation(async () => {
@@ -1095,7 +1107,7 @@ describe.each<Kind>(['chat', 'room'])('%s durable corrections', kind => {
       sendStanza: async () => {}, queryDisco: async () => ({ features: [], identities: [] }),
       publishPEP: async () => {}, retractPEP: async () => {}, deletePEP: async () => {}, queryPEP: async () => [], subscribePEP: () => ({ unsubscribe() {} }),
     } })
-    await manager.register(new DummyPlaintextPlugin())
+    await manager.register(verifiedPlugin())
     vi.spyOn(manager, 'decryptArchive').mockResolvedValue({ plaintext: new TextEncoder().encode('recovered'), senderDevice: { jid: PEER, deviceId: 'test' }, securityContext: { protocolId: 'dummy-plaintext', trust: 'verified' }, authoredAt: new Date(FAST) })
     if (kind === 'chat') seed(kind, [])
     else await reload(kind)
@@ -1705,7 +1717,7 @@ describe.each<Kind>(['chat', 'room'])('%s resident correction handoffs', kind =>
         sendStanza: async () => {}, queryDisco: async () => ({ features: [], identities: [] }),
         publishPEP: async () => {}, retractPEP: async () => {}, deletePEP: async () => {}, queryPEP: async () => [], subscribePEP: () => ({ unsubscribe() {} }),
       } })
-      await manager.register(new DummyPlaintextPlugin())
+      await manager.register(verifiedPlugin())
       const encrypt = manager.encryptOutbound.bind(manager)
       vi.spyOn(manager, 'encryptOutbound').mockImplementation(async (...args) => { started.resolve(); await release.promise; return encrypt(...args) })
       h.deps.getE2EEManager = () => manager
@@ -3203,10 +3215,10 @@ describe('live encrypted receive session ownership', () => {
       started.resolve(); await release.promise
       return { ...await decrypt(...args), securityContext: { protocolId: 'dummy-plaintext', trust: 'verified' as const }, authoredAt: new Date(FAST) }
     })
-    const { payload } = (await manager.encryptOutbound({ kind: 'direct', peer: PEER }, new TextEncoder().encode('private decrypted correction')))!
+    const { payload } = (await manager.encryptOutbound({ kind: 'direct', peer: PEER }, new TextEncoder().encode(serializePayload([
+      xml('body', {}, 'private decrypted correction'), xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: base.id })]))))!
     const stanza = xml('message', { id: 'c1', from: base.from, to: own ? PEER : SELF, type: 'chat' },
       xml('body', {}, payload.fallbackBody!), dataToElement(payload.stanzaElement),
-      xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: base.id }),
       xml('stanza-id', { xmlns: 'urn:xmpp:sid:0', by: SELF, id: 'sid-c1' }))
     const input = shape === 'live' ? stanza : xml('message', { from: SELF },
       xml(shape, { xmlns: 'urn:xmpp:carbons:2' }, xml('forwarded', { xmlns: 'urn:xmpp:forward:0' },
@@ -3278,8 +3290,7 @@ describe('live encrypted receive session ownership', () => {
       seed('room', cachedOnly ? [] : [base])
       const stanza = xml('message', { id: 'c1', from: base.from, type: 'groupchat' },
         xml('body', {}, 'encrypted fallback'),
-        xml('plain', { xmlns: 'urn:fluux:e2ee-dummy:0' }, Buffer.from('private room correction').toString('base64')),
-        xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: base.id }),
+        sealedEdit('private room correction', base.id),
         xml('occupant-id', { xmlns: 'urn:xmpp:occupant-id:0', id: 'peer-occupant' }))
       const task = vi.spyOn(h.chat as unknown as { decryptAndReprocess: (...args: unknown[]) => Promise<void> }, 'decryptAndReprocess')
       h.chat.handle(stanza); await started.promise
@@ -3441,9 +3452,9 @@ describe('encrypted receive through transport recovery', () => {
       })
       const incoming = () => xml('message', { id: 'incoming', from: own ? SELF : PEER, to: own ? PEER : SELF, type: 'chat' },
         xml('body', {}, 'encrypted fallback'),
-        xml('plain', { xmlns: 'urn:fluux:e2ee-dummy:0' }, Buffer.from('recovered received content').toString('base64')),
-        xml('stanza-id', { xmlns: 'urn:xmpp:sid:0', by: SELF, id: 'incoming-archive' }),
-        ...(correction ? [xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: base.id })] : []))
+        correction ? sealedEdit('recovered received content', base.id)
+          : xml('plain', { xmlns: 'urn:fluux:e2ee-dummy:0' }, Buffer.from('recovered received content').toString('base64')),
+        xml('stanza-id', { xmlns: 'urn:xmpp:sid:0', by: SELF, id: 'incoming-archive' }))
       const envelope = () => {
         const stanza = incoming()
         return shape === 'live' ? stanza : xml('message', { from: SELF },
@@ -3629,9 +3640,8 @@ describe('receive order survives deferred correction completion', () => {
       const stanza = (id: string, body: string, encrypted: boolean, delayed = '') => {
         const message = xml('message', { id, from: own ? SELF : PEER, to: own ? PEER : SELF, type: 'chat' },
           xml('body', {}, encrypted ? 'encrypted fallback' : body),
-          ...(encrypted ? [xml('plain', { xmlns: 'urn:fluux:e2ee-dummy:0' }, Buffer.from(body).toString('base64'))] : []),
-          xml('stanza-id', { xmlns: 'urn:xmpp:sid:0', by: SELF, id: `archive-${id}` }),
-          xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: base.id }))
+          encrypted ? sealedEdit(body, base.id) : xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: base.id }),
+          xml('stanza-id', { xmlns: 'urn:xmpp:sid:0', by: SELF, id: `archive-${id}` }))
         const delay = xml('delay', { xmlns: 'urn:xmpp:delay', stamp: id === 'c1' ? T1 : T2 })
         if (shape === 'live') { if (delayed) message.children.push(delay); return message }
         return xml('message', { from: SELF }, ...(delayed === 'outer' ? [delay] : []),
@@ -3823,8 +3833,7 @@ it('keeps a local outgoing correction ahead of an earlier encrypted sent carbon'
   const task = vi.spyOn(h.chat as unknown as { decryptAndReprocess: (...args: unknown[]) => Promise<void> }, 'decryptAndReprocess')
   h.chat.handle(xml('message', { from: SELF }, xml('sent', { xmlns: 'urn:xmpp:carbons:2' },
     xml('forwarded', { xmlns: 'urn:xmpp:forward:0' }, xml('message', { id: 'c1', from: SELF, to: PEER, type: 'chat' },
-      xml('body', {}, 'encrypted fallback'), xml('plain', { xmlns: 'urn:fluux:e2ee-dummy:0' }, Buffer.from('older private correction').toString('base64')),
-      xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: base.id }))))))
+      xml('body', {}, 'encrypted fallback'), sealedEdit('older private correction', base.id))))))
   await started.promise
   await h.outgoing('newer local correction')
   release.resolve(); await task.mock.results[0].value; await drain()
@@ -3935,9 +3944,8 @@ describe.each(['live', 'received', 'sent'] as const)('%s pending correction iden
       const stanza = (id: string, body: string, archive: string | undefined, encrypted: boolean) => {
         const message = xml('message', { id, from: own ? SELF : PEER, to: own ? PEER : SELF, type: 'chat' },
           xml('body', {}, encrypted ? 'encrypted fallback' : body),
-          ...(encrypted ? [xml('plain', { xmlns: 'urn:fluux:e2ee-dummy:0' }, Buffer.from(body).toString('base64'))] : []),
-          ...(archive ? [xml('stanza-id', { xmlns: 'urn:xmpp:sid:0', by: SELF, id: archive })] : []),
-          xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: base.id }))
+          encrypted ? sealedEdit(body, base.id) : xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: base.id }),
+          ...(archive ? [xml('stanza-id', { xmlns: 'urn:xmpp:sid:0', by: SELF, id: archive })] : []))
         return shape === 'live' ? message : xml('message', { from: SELF }, xml(shape, { xmlns: 'urn:xmpp:carbons:2' },
           xml('forwarded', { xmlns: 'urn:xmpp:forward:0' }, message)))
       }
@@ -3986,8 +3994,7 @@ it('keeps pending weak correction identities scoped to the sender and conversati
   })
   const tasks = vi.spyOn(h.chat as unknown as { decryptAndReprocess: (...args: unknown[]) => Promise<void> }, 'decryptAndReprocess')
   h.chat.handle(xml('message', { id: 'shared', from: otherPeer, to: SELF, type: 'chat' },
-    xml('body', {}, 'encrypted fallback'), xml('plain', { xmlns: 'urn:fluux:e2ee-dummy:0' }, Buffer.from('other sender content').toString('base64')),
-    xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: base.id })))
+    xml('body', {}, 'encrypted fallback'), sealedEdit('other sender content', base.id)))
   await started.promise
   try {
     await h.live({ id: 'middle', body: 'middle revision', omitOriginId: true, omitStanzaId: true })
@@ -4269,9 +4276,11 @@ describe('buffered MAM completion ownership', () => {
       h.deps.registerMAMCollector = (_id, fn) => { collector = fn; return () => {} }
       h.deps.sendIQ = async iq => {
         const qid = iq.getChild('query', 'urn:xmpp:mam:2')!.attrs.queryid
-        const message = h.stanza({ id: 'private-preview', body: 'private buffered content', encrypted: path !== 'room-preview' })
+        const message = h.stanza({ id: 'private-preview', body: 'private buffered content' })
         const replace = message.getChild('replace', 'urn:xmpp:message-correct:0')
         message.children = message.children.filter(child => child !== replace)
+        if (path !== 'room-preview') message.children.push(
+          xml('plain', { xmlns: 'urn:fluux:e2ee-dummy:0' }, Buffer.from('private buffered content').toString('base64')))
         collector(xml('message', {}, xml('result', { xmlns: 'urn:xmpp:mam:2', queryid: qid, id: 'private-preview' },
           xml('forwarded', { xmlns: 'urn:xmpp:forward:0' }, xml('delay', { xmlns: 'urn:xmpp:delay', stamp: T1 }), message))))
         if (path === 'room-preview') { started.resolve(); await release.promise }

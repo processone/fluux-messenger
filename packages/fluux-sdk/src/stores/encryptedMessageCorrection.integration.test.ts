@@ -17,6 +17,7 @@ import { createPresenceReader } from '../core/presenceReader'
 import { E2EEEncryptionRequiredError, E2EEManager, InMemoryStorageBackend, type XMPPPrimitives } from '../core/e2ee'
 import { serialize as serializePayloadEnvelope } from '../core/e2ee/payloadEnvelope'
 import { DummyPlaintextPlugin } from '../core/e2ee/DummyPlaintextPlugin'
+import { DeferredDecryptEngine } from '../core/e2ee/deferredDecrypt'
 import { createDefaultStoreBindings } from '../core/defaultStoreBindings'
 import { roomStore } from './roomStore'
 import { connectionStore } from './connectionStore'
@@ -40,8 +41,8 @@ const original = (extra: Partial<Message> = {}): Message => ({
 const cleartextEdit = (body = 'forged') => xml('message', { from: `${PEER}/web`, to: OWN, type: 'chat', id: 'edit-1' },
   xml('body', {}, body), xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: 'enc-1' }))
 const encryptedEdit = (body = 'corrected') => xml('message', { from: `${PEER}/web`, to: OWN, type: 'chat', id: 'edit-1' },
-  xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: 'enc-1' }),
-  xml('plain', { xmlns: 'urn:fluux:e2ee-dummy:0' }, Buffer.from(body).toString('base64')))
+  xml('plain', { xmlns: 'urn:fluux:e2ee-dummy:0' }, Buffer.from(serializePayloadEnvelope([
+    xml('body', {}, body), xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: 'enc-1' })])).toString('base64')))
 
 const resident = () => chatStore.getState().messages.get(PEER) ?? []
 const stored = () => cache.getMessages('chat', PEER, {}) as Promise<StoredMessage[]>
@@ -227,7 +228,7 @@ describe('edits of encrypted messages', () => {
   it.each(['live', 'archive'])('applies an encrypted edit received %s and shows the trust of the edit', async route => {
     await cache.saveMessages('chat', [original({ securityContext: verified('dummy-plaintext') })])
     await chatStore.getState().loadMessagesFromCache(PEER)
-    const { chat, mam, serve } = harness(await managerWithPlugin('untrusted'))
+    const { chat, mam, serve } = harness(await managerWithPlugin('tofu'))
     if (route === 'live') {
       chat.handle(encryptedEdit())
       await chat.whenLiveDecryptsSettled()
@@ -236,7 +237,7 @@ describe('edits of encrypted messages', () => {
       await mam.queryArchive({ with: PEER, before: '' })
     }
     await settle()
-    const corrected = { body: 'corrected', isEdited: true, securityContext: { protocolId: 'dummy-plaintext', trust: 'untrusted' } }
+    const corrected = { body: 'corrected', isEdited: true, securityContext: { protocolId: 'dummy-plaintext', trust: 'tofu' } }
     expect(resident()).toHaveLength(1)
     expect(resident()[0]).toMatchObject(corrected)
     expect((await stored())[0]).toMatchObject(corrected)
@@ -302,6 +303,143 @@ describe('a genuine legacy OMEMO message with a correction marker added outside 
   })
 })
 
+describe('an encrypted message with a correction marker added outside its payload', () => {
+  const redirected = () => xml('message', { from: `${PEER}/web`, to: OWN, type: 'chat', id: 'other-1' },
+    xml('body', {}, 'readable by the server'), xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: 'enc-1' }),
+    xml('plain', { xmlns: 'urn:fluux:e2ee-dummy:0' }, Buffer.from('another genuine text').toString('base64')),
+    xml('encryption', { xmlns: 'urn:xmpp:eme:0', namespace: 'urn:fluux:e2ee-dummy:0' }))
+  const lockedManager = async () => {
+    const manager = await managerWithPlugin()
+    for (const method of ['decryptInbound', 'decryptArchive'] as const) vi.spyOn(manager, method).mockRejectedValue(new Error('key locked'))
+    return manager
+  }
+  const managers = { decrypted: managerWithPlugin, 'not decryptable yet': lockedManager, 'without any encryption support loaded': async () => null }
+
+  it.each(Object.keys(managers).flatMap(state => ['live', 'archive'].map(route => ({ state: state as keyof typeof managers, route }))))(
+    'stays a separate message ($state, $route)', async ({ state, route }) => {
+      const intact = { body: 'genuine', securityContext: verified('dummy-plaintext') }
+      await cache.saveMessages('chat', [original(intact)])
+      await chatStore.getState().loadMessagesFromCache(PEER)
+      const { chat, mam, serve } = harness(await managers[state]())
+      if (route === 'live') {
+        chat.handle(redirected())
+        await chat.whenLiveDecryptsSettled()
+      } else {
+        serve([{ id: 'arch-2', message: redirected() }])
+        await mam.queryArchive({ with: PEER, before: '' })
+      }
+      await settle()
+      const rows = await stored()
+      expect(rows.find(row => row.id === 'enc-1')).toMatchObject(intact)
+      expect(rows.find(row => row.id === 'enc-1')?.isEdited).toBeFalsy()
+      const separate = rows.find(row => row.id === 'other-1')
+      if (state === 'decrypted') expect(separate).toMatchObject({ body: 'another genuine text' })
+      else expect(separate?.encryptedPayload).toBeTruthy()
+    })
+})
+
+describe('an encrypted edit received while its key is locked', () => {
+  const intact = { body: 'genuine', securityContext: verified('dummy-plaintext') }
+
+  async function receiveLocked(route: string, message: Element, { cachedOnly = false } = {}) {
+    await cache.saveMessages('chat', [original(intact)])
+    if (!cachedOnly) await chatStore.getState().loadMessagesFromCache(PEER)
+    const manager = await managerWithPlugin()
+    const locks = (['decryptInbound', 'decryptArchive'] as const).map(method => vi.spyOn(manager, method).mockRejectedValue(new Error('key locked')))
+    const { chat, mam, serve } = harness(manager)
+    if (route === 'live') {
+      chat.handle(message)
+      await chat.whenLiveDecryptsSettled()
+    } else {
+      serve([{ id: 'arch-2', message }])
+      await mam.queryArchive({ with: PEER, before: '' })
+    }
+    await settle()
+    const unlock = async () => {
+      locks.forEach(lock => lock.mockRestore())
+      const stores = createDefaultStoreBindings()
+      const engine = new DeferredDecryptEngine({ getManager: () => manager, getStores: () => stores, getOwnBareJid: () => OWN, cache, updateSearchIndex: async () => {} })
+      await engine.retryPending()
+      await settle()
+    }
+    return { chat, unlock }
+  }
+
+  it.each(['live', 'archive'].flatMap(route => [false, true].map(cachedOnly => ({ route, cachedOnly }))))(
+    'waits as its own message, then edits its target once readable ($route, target only in the cache: $cachedOnly)', async ({ route, cachedOnly }) => {
+      const { unlock } = await receiveLocked(route, encryptedEdit(), { cachedOnly })
+      expect((await stored()).find(row => row.id === 'enc-1')).toMatchObject(intact)
+      expect((await stored()).find(row => row.id === 'edit-1')?.encryptedPayload).toBeTruthy()
+
+      await unlock()
+
+      const rows = await stored()
+      expect(rows.map(row => row.id)).toEqual(['enc-1'])
+      expect(rows[0]).toMatchObject({ body: 'corrected', isEdited: true, originalBody: 'genuine', securityContext: verified('dummy-plaintext') })
+      expect(resident().map(row => row.id)).not.toContain('edit-1')
+    })
+
+  it('becomes a message of its own when its target is unknown', async () => {
+    const edit = xml('message', { from: `${PEER}/web`, to: OWN, type: 'chat', id: 'edit-1' },
+      xml('plain', { xmlns: 'urn:fluux:e2ee-dummy:0' }, Buffer.from(serializePayloadEnvelope([
+        xml('body', {}, 'orphan text'), xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: 'never-seen' })])).toString('base64')))
+    const { unlock } = await receiveLocked('live', edit)
+    await unlock()
+    const rows = await stored()
+    expect(rows.find(row => row.id === 'enc-1')).toMatchObject(intact)
+    expect(rows.find(row => row.id === 'edit-1')).toMatchObject({ body: 'orphan text', securityContext: verified('dummy-plaintext') })
+  })
+
+  it('does not open the message to a cleartext edit meanwhile', async () => {
+    const outer = encryptedEdit()
+    outer.children.push(xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: 'enc-1' }))
+    const { chat } = await receiveLocked('live', outer)
+    const forged = cleartextEdit()
+    forged.attrs.id = 'forged-1'
+    chat.handle(forged)
+    await settle()
+    expect((await stored()).find(row => row.id === 'enc-1')).toMatchObject(intact)
+  })
+})
+
+// Anyone can encrypt to a public key, so until its signature is checked an edit has no proven author.
+describe('an encrypted edit whose signature cannot be checked yet', () => {
+  const intact = { body: 'genuine', securityContext: verified('dummy-plaintext') }
+
+  it.each(['live', 'archive'])('stays a separate message until its author is verified (%s)', async route => {
+    await cache.saveMessages('chat', [original(intact)])
+    await chatStore.getState().loadMessagesFromCache(PEER)
+    const { chat, mam, serve } = harness(await managerWithPlugin('untrusted'))
+    if (route === 'live') {
+      chat.handle(encryptedEdit())
+      await chat.whenLiveDecryptsSettled()
+    } else {
+      serve([{ id: 'arch-2', message: encryptedEdit() }])
+      await mam.queryArchive({ with: PEER, before: '' })
+    }
+    await settle()
+    const retry = async (manager: E2EEManager) => {
+      const stores = createDefaultStoreBindings()
+      await new DeferredDecryptEngine({ getManager: () => manager, getStores: () => stores, getOwnBareJid: () => OWN, cache, updateSearchIndex: async () => {} })
+        .retryForPeer(PEER)
+      await settle()
+    }
+    const expectSeparate = async () => {
+      const rows = await stored()
+      expect(rows.find(row => row.id === 'enc-1')).toMatchObject(intact)
+      expect(rows.find(row => row.id === 'edit-1')).toMatchObject({ body: 'corrected', securityContext: { trust: 'untrusted' } })
+    }
+    await expectSeparate()
+    await retry(await managerWithPlugin('untrusted'))
+    await expectSeparate()
+
+    await retry(await managerWithPlugin('verified'))
+    const rows = await stored()
+    expect(rows.map(row => row.id)).toEqual(['enc-1'])
+    expect(rows[0]).toMatchObject({ body: 'corrected', isEdited: true, securityContext: verified('dummy-plaintext') })
+  })
+})
+
 describe('an edit whose correction marker is encrypted', () => {
   const REPLACE = 'urn:xmpp:message-correct:0'
   const sealedEdit = (...outer: Element[]) => xml('message', { from: `${PEER}/web`, to: OWN, type: 'chat', id: 'edit-1' }, ...outer,
@@ -338,11 +476,11 @@ describe('an edit whose correction marker is encrypted', () => {
 describe('sending an edit of an encrypted message', () => {
   const mine = original({ from: OWN, isOutgoing: true, securityContext: verified('openpgp') })
 
-  it.each(['resident', 'evicted'])('refuses to send it in cleartext (%s row)', async placement => {
+  it.each([['resident', 'row'], ['evicted', 'row'], ['resident', 'id'], ['evicted', 'id']])('refuses to send it in cleartext (%s, named by its %s)', async (placement, target) => {
     await cache.saveMessages('chat', [mine])
     if (placement === 'resident') await chatStore.getState().loadMessagesFromCache(PEER)
     const { chat, sent } = harness()
-    await expect(chat.sendCorrection(PEER, mine, 'now public')).rejects.toBeInstanceOf(E2EEEncryptionRequiredError)
+    await expect(chat.sendCorrection(PEER, target === 'row' ? mine : mine.id, 'now public')).rejects.toBeInstanceOf(E2EEEncryptionRequiredError)
     await settle()
     expect(sent).toHaveLength(0)
     expect((await stored())[0]).toMatchObject({ body: 'genuine', securityContext: verified('openpgp') })

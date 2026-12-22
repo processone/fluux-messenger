@@ -401,7 +401,6 @@ describe('DeferredDecryptEngine', () => {
   it.each([
     ['reaction', xml('reactions', { xmlns: 'urn:xmpp:reactions:0', id: 'signal-target' }, xml('reaction', {}, '👍'))],
     ['retraction', xml('retract', { xmlns: 'urn:xmpp:message-retract:1', id: 'signal-target' })],
-    ['correction', [xml('body', {}, 'fixed'), xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: 'signal-target' })]],
   ] as const)('keeps an unverified %s pending until its signature is checked', async (_, signal) => {
     vi.spyOn(manager, 'decryptArchive').mockResolvedValue({
       plaintext: new TextEncoder().encode(serializePayloadEnvelope([signal].flat())),
@@ -424,6 +423,35 @@ describe('DeferredDecryptEngine', () => {
     expect(stores.chat.updateReactions).not.toHaveBeenCalled()
     expect(stores.chat.recordPendingRetraction).not.toHaveBeenCalled()
     expect(stores.chat.updateMessage).not.toHaveBeenCalled()
+    expect(stores.chat.removeMessage).not.toHaveBeenCalled()
+    expect(cache.deleteMessage).not.toHaveBeenCalled()
+  })
+
+  it('shows an unverified correction as its own untrusted message, keeping its ciphertext and its target', async () => {
+    vi.spyOn(manager, 'decryptArchive').mockResolvedValue({
+      plaintext: new TextEncoder().encode(serializePayloadEnvelope([
+        xml('body', {}, 'fixed'), xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: 'signal-target' })])),
+      senderDevice: { jid: 'bob@example.com', deviceId: 'test' },
+      securityContext: { protocolId: 'dummy-plaintext', trust: 'untrusted', notes: ['peer key not cached'] },
+    })
+    const target: Message = {
+      type: 'chat', id: 'signal-target', stanzaId: undefined, originId: undefined, conversationId: 'bob@example.com',
+      from: 'bob@example.com', body: 'original', timestamp: new Date(1_700_000_000_000), isOutgoing: false,
+    }
+    const placeholder: Message = {
+      ...target, id: 'signal', body: COULD_NOT_DECRYPT_BODY, timestamp: new Date(1_700_000_001_000),
+      encryptedPayload: DUMMY_PAYLOAD_XML,
+    }
+    stores.chat.getAllStoredMessages.mockReturnValue([{ id: 'bob@example.com', messages: [target, placeholder] }])
+    stores.chat.getConversationMessages.mockReturnValue([target, placeholder])
+
+    await engine.retryPending()
+
+    expect(stores.chat.updateMessage).toHaveBeenCalledTimes(1)
+    const [, updated, updates] = stores.chat.updateMessage.mock.calls[0]
+    expect(updated).toBe(placeholder)
+    expect(updates).toMatchObject({ body: 'fixed', securityContext: { trust: 'untrusted' }, contentAvailability: { state: 'verification' } })
+    expect(updates).not.toHaveProperty('encryptedPayload')
     expect(stores.chat.removeMessage).not.toHaveBeenCalled()
     expect(cache.deleteMessage).not.toHaveBeenCalled()
   })

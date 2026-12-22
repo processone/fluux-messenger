@@ -1744,8 +1744,10 @@ export class Chat extends BaseModule {
     // An edit of an encrypted message stays encrypted: in cleartext it would disclose the text to the
     // server, and the recipient could not tell it from a forgery. The comment of an encrypted-source
     // forward sits beside its quote, so it counts as encrypted too.
-    const editsEncrypted = type === 'chat' && !!editedRow &&
-      (isEncryptedSource(editedRow) || !!editedRow.forwarded?.fromEncrypted)
+    const sourceRow = editedRow ?? (type === 'chat' && !correctionSecurityContext
+      ? await this.deps.stores?.chat.resolveReactionTarget?.(recipient, originalMessageId) : undefined)
+    const editsEncrypted = type === 'chat' && !!sourceRow &&
+      (isEncryptedSource(sourceRow) || !!sourceRow.forwarded?.fromEncrypted)
     if ((attachment?.encryption || editsEncrypted) && !correctionSecurityContext) {
       throw new E2EEEncryptionRequiredError({ kind: 'direct', peer: recipient })
     }

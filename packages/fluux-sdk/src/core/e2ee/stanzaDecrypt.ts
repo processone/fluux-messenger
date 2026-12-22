@@ -120,16 +120,20 @@ const ALLOWED_PAYLOAD_CHILDREN = [
   ...['active', 'composing', 'paused', 'inactive', 'gone'].map((state) => [state, NS_CHATSTATES] as const),
 ] as const
 
+const isCorrectionMarker = (el: Element): boolean => el.name === 'replace' && el.attrs?.xmlns === NS_CORRECTION
+
 /**
- * A forwarded copy holds text the forwarder chose, so on an encrypted message only the copy
- * inside the authenticated payload counts. Anything an intermediary appended outside it is dropped.
+ * A forwarded copy holds text the forwarder chose, and a correction marker names the message the
+ * decrypted text replaces, so on an encrypted message only those inside the authenticated payload
+ * count. Anything an intermediary appended outside it is dropped.
  */
-export function dropOuterForwardedCopy(stanza: Element): void {
+function dropUnauthenticatedOuterChildren(stanza: Element): void {
   // The marker that hides body text for the copy is dropped with it: only the payload may say which text the copy replaces.
   stanza.children = stanza.children.filter((child) => {
     if (typeof child === 'string') return true
     const el = child as Element
     return !((el.name === 'forwarded' && el.attrs?.xmlns === NS_FORWARD)
+      || isCorrectionMarker(el)
       || (el.name === 'fallback' && el.attrs?.xmlns === NS_FALLBACK && el.attrs?.for === NS_FORWARD))
   })
 }
@@ -337,8 +341,8 @@ export async function decryptStanzaInPlace(
   // Legacy extensions were already filtered; a mixed stanza keeps reply metadata
   // until selection determines which envelope carries this device’s key.
   let originalStanzaXml = stanza.toString()
-  // Whatever the outcome, an outer copy is unauthenticated; the payload's own copy is added back on success.
-  dropOuterForwardedCopy(stanza)
+  // Whatever the outcome, these are unauthenticated; the payload's own are added back on success.
+  dropUnauthenticatedOuterChildren(stanza)
 
   let plaintext: string | null = null
   let securityContext: SecurityContext | null = null
@@ -582,6 +586,10 @@ export async function decryptStanzaInPlace(
     securityContext?.trust === 'untrusted' && !securityContext.authenticatedDevice
   if (needsDeferredVerification) {
     stashPayload(stanza, originalStanzaXml)
+    // Anyone can encrypt to our key, so until the signature is checked the payload does not say who
+    // wrote it. An edit names no target meanwhile: it is a separate message, and the retry that
+    // follows the check applies it.
+    stanza.children = stanza.children.filter(child => typeof child === 'string' || !isCorrectionMarker(child as Element))
   }
 
   const contentAvailability: BaseMessage['contentAvailability'] =
@@ -847,6 +855,8 @@ export function recordUnclaimedEME(
       messageKey: createBadgeMessageKey(stanza), accountScope: getStorageScopeJid() ?? '', source: diagnostic.source,
     }), undefined)
   }
+  // The EME hint outlives decryption and is unauthenticated: it cannot reclassify a decrypted stanza.
+  if ((stanza as unknown as { [DECRYPTED_MARKER]?: boolean })[DECRYPTED_MARKER]) return { kind: 'none' }
   const target = findEncryptionTarget(stanza)
   if (!target) return { kind: 'none' }
 
@@ -862,7 +872,7 @@ export function recordUnclaimedEME(
     const name = EME_PROTOCOL_NAMES[target.namespace] ?? target.emeName ?? target.namespace
     const info: EMEIdentity = { namespace: target.namespace, name }
     ;(stanza as unknown as Record<string, EMEIdentity>)[UNSUPPORTED_ENC_STASH] = info
-    dropOuterForwardedCopy(stanza)
+    dropUnauthenticatedOuterChildren(stanza)
     logInfo(`E2EE: message uses unsupported encryption (${name} / ${target.namespace})`)
     report('unsupported')
     return { kind: 'unsupported', info }
@@ -874,7 +884,7 @@ export function recordUnclaimedEME(
   if (!target.child) return { kind: 'none' }
   const payloadXml = stanza.toString()
   stashPayload(stanza, payloadXml)
-  dropOuterForwardedCopy(stanza)
+  dropUnauthenticatedOuterChildren(stanza)
   logInfo(`E2EE: stashed encrypted payload (ns=${target.namespace}) for deferred decrypt`)
   report('unavailable')
   return { kind: 'retry', encryptedPayloadXml: payloadXml }

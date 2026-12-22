@@ -112,7 +112,9 @@ export interface ChatBindings {
   hasConversation: (id: string) => boolean
   setTyping: (conversationId: string, jid: string, isTyping: boolean) => void
   updateReactions: (conversationId: string, messageId: ChatMessageTarget, reactorJid: string, emojis: string[], timestamp?: number) => void
-  updateMessage: (conversationId: string, messageId: ChatMessageTarget, updates: Partial<Message>) => void
+  /** With a `correctionActor`, an edit also reaches a target of that author held only by the durable cache. */
+  updateMessage: (conversationId: string, messageId: ChatMessageTarget, updates: Partial<Message>,
+    retractionReference?: string, correctionActor?: MessageActor) => void
 
   /**
    * Hard-remove a message from the conversation, the search index, and the
@@ -170,7 +172,7 @@ export interface ChatBindings {
   getMessage: (conversationId: string, messageId: ChatMessageTarget) => Message | undefined
   triggerAnimation: (conversationId: string, animation: string, senderName?: string) => void
 
-  /** Resolve a reaction's wire reference against the canonical cache, not a partial resident window. */
+  /** Resolve a message's wire reference against the canonical cache, not a partial resident window. */
   resolveReactionTarget?: (conversationId: string, targetId: string) => Promise<Message | null>
   /** Non-renderable archive entries; independent of read/coverage state. See docs/MAM_CATCHUP.md. */
   getArchiveSignal?: (conversationId: string, archiveId: string, from: string) => Promise<ArchiveSignal | undefined>
