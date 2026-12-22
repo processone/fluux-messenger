@@ -4,7 +4,7 @@ import type { roomStore } from '@fluux/sdk/stores'
 import { bootDemo } from './harness/demoBoot'
 import { activateChat } from './harness/scrollHarness'
 import { arrive, keepJson, stableFrames, waitForActions } from './harness/messageInteraction'
-import { ROOM_JID as ROOM } from '../apps/fluux/src/demo/constants'
+import { ROOM_JID as ROOM, DESIGN_ROOM_JID as SOURCE } from '../apps/fluux/src/demo/constants'
 
 // Room links (docs/URL_SCHEMES.md): copy a link, receive it in another chat, click
 // it inside Fluux and land on the highlighted row. Demo history is the fixture;
@@ -433,3 +433,66 @@ test.describe('touch forwarding', () => {
     await forwardPicture(page, 'after-room-recipient')
   })
 })
+
+type PendingRoomWindow = typeof window & {
+  __demoClient: DemoClient
+  __roomStore: typeof roomStore
+  releaseRoomRead?: () => void
+  exposedToSource?: boolean
+}
+
+for (const entry of ['link', 'reaction notification'] as const) {
+  test(`pending room jump from a ${entry} belongs only to its destination`, async ({ page }) => {
+    await bootDemo(page, `/demo.html?tutorial=false#/rooms/${encodeURIComponent(ROOM)}`)
+    const targetId = entry === 'link' ? 'demo-room-whisper-pub' : 'demo-room-3'
+    const link = await page.evaluate(async ({ room, source, targetId }) => {
+      const { __demoClient: client, __roomStore: store } = window as PendingRoomWindow
+      client.stopAnimation()
+      await store.getState().activateRoom(room)
+      const target = store.getState().messages.get(room)!.find(row => row.id === targetId)!
+      location.hash = `#/rooms/${encodeURIComponent(source)}`
+      return `xmpp:${room}?join;msg=${encodeURIComponent(target.stanzaId ?? '')}`
+    }, { room: ROOM, source: SOURCE, targetId })
+    const thread = page.locator(`[data-conversation-thread="${SOURCE}"]`)
+    await expect(thread.locator('[data-message-list]')).toBeVisible()
+    await page.evaluate(async ({ room, source, targetId, link, entry }) => {
+      const scope = window as PendingRoomWindow
+      const { __demoClient: client, __roomStore: store } = scope
+      // Client IDs can collide across rooms. The outgoing list could satisfy a bare ID.
+      client.emitSDK('room:message', { roomJid: source, message: {
+        type: 'groupchat', id: targetId, stanzaId: 'source-only', originId: undefined, occupantId: undefined,
+        roomJid: source, from: source + '/Adrien', nick: 'Adrien', timestamp: new Date(),
+        body: entry === 'link' ? link : 'Unrelated message', isOutgoing: false,
+      }, isLiveArrival: true, incrementUnread: true })
+      await store.getState().waitForMessageArrivals(source)
+      const load = store.getState().loadMessagesFromCache
+      store.setState({ loadMessagesFromCache: async (jid, options) => {
+        if (jid === room) await new Promise<void>(resolve => { scope.releaseRoomRead = resolve })
+        return load(jid, options)
+      } })
+      store.subscribe(state => {
+        if (state.activeRoomJid === source && state.targetMessageId) scope.exposedToSource = true
+      })
+      if (entry === 'reaction notification') {
+        client.emitSDK('room:reactions', {
+          roomJid: room, messageId: targetId, reactorNick: 'RaceTester', emojis: ['👍'], isLive: true,
+        })
+      }
+    }, { room: ROOM, source: SOURCE, targetId, link, entry })
+    const collision = thread.locator(`[data-message-id="${targetId}"][data-message-body]`)
+    await expect(collision).toBeVisible()
+    if (entry === 'link') await collision.getByRole('link', { name: link, exact: true }).click()
+    else await page.getByRole('button', { name: /RaceTester/ }).click()
+    await page.waitForFunction(() => !!(window as PendingRoomWindow).releaseRoomRead)
+    await stableFrames(page, targetId, 2)
+    await expect.soft(thread.locator('.message-highlight')).toHaveCount(0)
+    expect.soft(await page.evaluate(() => {
+      const scope = window as PendingRoomWindow
+      const active = scope.__roomStore.getState().activeRoomJid
+      scope.releaseRoomRead!()
+      return { active, leaked: !!scope.exposedToSource }
+    })).toEqual({ active: SOURCE, leaked: false })
+    await expect(page.locator(`[data-conversation-thread="${ROOM}"] [data-message-id="${targetId}"].message-highlight`)).toBeInViewport()
+    await expect.poll(() => page.evaluate(() => (window as PendingRoomWindow).__roomStore.getState().targetMessageId)).toBeNull()
+  })
+}

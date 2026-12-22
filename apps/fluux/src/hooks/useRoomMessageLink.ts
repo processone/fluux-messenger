@@ -46,7 +46,7 @@ export function useRoomMessageLink() {
           })
         }
       } else {
-        roomStore.getState().setTargetMessageId(null)
+        if (roomStore.getState().activeRoomJid === target.roomJid) roomStore.getState().setTargetMessageId(null)
         await roomStore.getState().recenterToLatest(target.roomJid)
         if (!current()) return
         pending.current = null
@@ -59,7 +59,7 @@ export function useRoomMessageLink() {
     } catch (error) {
       if (!current()) return
       pending.current = null
-      roomStore.getState().setTargetMessageId(null)
+      if (roomStore.getState().activeRoomJid === target.roomJid) roomStore.getState().setTargetMessageId(null)
       live.current.navigateToRoom(target.roomJid)
       target.onFailure?.('unknown')
       live.current.addToast('error', live.current.t('chat.linkedMessageLoadFailed', 'Could not load this message'))

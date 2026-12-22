@@ -29,22 +29,19 @@ export function useNavigateToTarget() {
   const activateConversation = useChatStore((s) => s.activateConversation)
   const setChatTargetMessageId = useChatStore((s) => s.setTargetMessageId)
   const activateRoom = useRoomStore((s) => s.activateRoom)
-  const setRoomTargetMessageId = useRoomStore((s) => s.setTargetMessageId)
 
   // Use refs to avoid stale closures in async callbacks
   const navigateRef = useRef(navigate)
   const activateConversationRef = useRef(activateConversation)
   const setChatTargetMessageIdRef = useRef(setChatTargetMessageId)
   const activateRoomRef = useRef(activateRoom)
-  const setRoomTargetMessageIdRef = useRef(setRoomTargetMessageId)
 
   useEffect(() => {
     navigateRef.current = navigate
     activateConversationRef.current = activateConversation
     setChatTargetMessageIdRef.current = setChatTargetMessageId
     activateRoomRef.current = activateRoom
-    setRoomTargetMessageIdRef.current = setRoomTargetMessageId
-  }, [navigate, activateConversation, setChatTargetMessageId, activateRoom, setRoomTargetMessageId])
+  }, [navigate, activateConversation, setChatTargetMessageId, activateRoom])
 
   /**
    * Navigate to a 1:1 conversation.
@@ -106,13 +103,9 @@ export function useNavigateToTarget() {
    * On Windows, the notification stays until the read is confirmed.
    */
   const navigateToRoom = (roomJid: string, messageId?: string | MessageRowRef) => {
-    if (messageId) {
-      setRoomTargetMessageIdRef.current(messageId)
-    }
-    // Navigate via URL (this updates sidebarView via useRouteSync)
     void navigateRef.current(`/rooms/${encodeURIComponent(roomJid)}`)
-    // Also set active room in state
-    void activateRoomRef.current(roomJid)
+    if (messageId) void activateRoomRef.current(roomJid, messageId)
+    else void activateRoomRef.current(roomJid)
     void dismissNotification('room', roomJid)
   }
 
