@@ -34,7 +34,7 @@ it('copies a complete packet when the console falls back to a one-line preview',
   await navigator.clipboard.writeText('Previous clipboard text')
 
   render(<XmppConsole />)
-  fireEvent.click(screen.getByRole('button', { name: 'other', exact: true }))
+  fireEvent.click(screen.getByRole('button', { name: 'other' }))
   fireEvent.click(await screen.findByRole('button', { name: 'console.copyStanza' }))
 
   await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(xml))
