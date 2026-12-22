@@ -59,6 +59,7 @@ type Wire = {
 export interface PeerRequests {
   connect: { input: undefined; output: Identity }
   send: { input: Content & { to: string; inspectExchange?: boolean }; output: { id?: string; captionId?: string; code?: string; outgoing: Wire[] } }
+  burst: { input: { to: string; bodies: string[] }; output: { ids: string[]; wireIds: string[]; outgoing: Wire[] } }
   wait: { input: { id: string; body: string }; output: { received: true } }
   slot: { input: { name: string; size: number }; output: Awaited<ReturnType<XMPPClient['server']['requestUploadSlot']>> }
   attachment: { input: { peer: string; id: string; captionId: string }; output: FileAttachment | undefined }
@@ -81,8 +82,8 @@ export interface PeerRequests {
   rotationFault: { input: PublishFault; output: void }
   rotationSnapshot: { input: undefined; output: RotationSnapshot }
   rotateAt: { input: number; output: void }
-  network: { input: 'pause' | 'resume' | 'release' | 'status' | { peer: string; hold: Protocol }
-    output: { offline: boolean; replies: Protocol[] } }
+  network: { input: 'pause' | 'resume' | 'release' | 'status' | { peer: string; hold: Protocol; failures?: number }
+    output: { offline: boolean; replies: Protocol[]; reads: Record<Protocol, number> } }
   reconnectAt: { input: number; output: { sameManager: boolean; observedDisconnect: boolean } }
   holdFirst: { input: Content & { to: string; device: number; select?: number[] }; output: { id: string; exchange: string; wire: Wire } }
   releaseFirst: { input: string; output: void }
@@ -148,13 +149,17 @@ class LiveClient extends XMPPClient {
         }
       }
     }
+    const pendingList = listGate
+    const version = pendingList && iq.attrs.to === missedPeer && iq.attrs.type === 'get'
+      ? versions.find(v => pubsub?.getChild('items')?.attrs.node === listNodes[v]) : undefined
+    if (pendingList && version) {
+      reads[version]++
+      if (version === pendingList.hold && reads[version] <= pendingList.failures) throw new Error('service-unavailable')
+    }
     const reply = await super.sendIQ(iq, timeoutMs)
-    if (listGate && iq.attrs.to === missedPeer && iq.attrs.type === 'get') {
-      const version = versions.find(v => pubsub?.getChild('items')?.attrs.node === listNodes[v])
-      if (version) {
-        replies.add(version)
-        if (version === listGate.hold) await listGate.wait
-      }
+    if (pendingList && pendingList === listGate && version) {
+      replies.add(version)
+      if (version === pendingList.hold) await pendingList.wait
     }
     const hold = holding.getStore()
     if (hold?.select !== undefined && iq.attrs.to === hold.to && pubsub?.getChild('items')?.attrs.node === modernBundles) {
@@ -211,7 +216,8 @@ function gate() {
 let offlineGate: ReturnType<typeof gate> | undefined
 let observedOffline = false
 let missedPeer: string | undefined
-let listGate: (ReturnType<typeof gate> & { hold: Protocol }) | undefined
+const reads = { omemo2: 0, legacy: 0 }
+let listGate: (ReturnType<typeof gate> & { hold: Protocol; failures: number }) | undefined
 const replies = new Set<Protocol>()
 let transportConnections = 0
 const transport = new Set<Socket>()
@@ -354,6 +360,15 @@ const unwatch = [
   }, { kinds: ['application-stanza-out'] }),
 ]
 
+// An automatic key confirmation can race a user send. Keep every body,
+// origin ID and encrypted payload in the observed message sequence.
+function isEmptyReply(stanza: Element): boolean {
+  const encrypted = stanza.getChildren('encrypted')
+  return !stanza.getChild('body') && !stanza.getChild('origin-id', NS_STANZA_ID) &&
+    encrypted.length === 1 && Object.values(protocols).some(ns => encrypted[0].getNS() === ns) &&
+    !!encrypted[0].getChild('header') && !encrypted[0].getChild('payload')
+}
+
 function summarize(stanza: Element, carbon: Wire['carbon'], content: Content, inspectExchange = false): Wire {
   const format: Protocol[] = []
   const recipients: Wire['recipients'] = { omemo2: [], legacy: [] }
@@ -431,8 +446,22 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
       const { name, code: errorCode } = error as { name?: string; code?: string }
       code = errorCode ?? name ?? 'unknown-error'
     }
-    const sent = outgoing.slice(start)
+    const sent = outgoing.slice(start).filter(stanza => !isEmptyReply(stanza))
     return { id, code, captionId: sent[1]?.attrs.id, outgoing: sent.map(stanza => summarize(stanza, null, content, content.inspectExchange)) }
+  },
+  async burst({ to, bodies }) {
+    const start = outgoing.length
+    // Promise.all returns input order. Measure actual transmission separately
+    // from the SDK observer, including any unexpected cleartext fallback.
+    const ids = await Promise.all(bodies.map(body => client.messages.sendMessage(to, body)))
+    await client.barrier()
+    const sent = outgoing.slice(start).filter(stanza => stanza.attrs.to === to && !isEmptyReply(stanza) &&
+      (stanza.getChild('body') || stanza.getChild('encrypted')))
+    return {
+      ids,
+      wireIds: sent.map(wireId),
+      outgoing: sent.map((stanza, i) => summarize(stanza, null, { body: bodies[i] })),
+    }
   },
   wait: waitForMessage,
   async slot({ name, size }) {
@@ -575,20 +604,22 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
   },
   async network(action) {
     if (action === 'pause') {
+      listGate = undefined
       observedOffline = false
       offlineGate = gate()
     } else if (action === 'resume') {
       offlineGate?.release()
       offlineGate = undefined
     } else if (action === 'release') {
+      // Keep counting any extra discovery until the sender finishes.
       listGate?.release()
-      listGate = undefined
     } else if (typeof action === 'object') {
       missedPeer = action.peer
       replies.clear()
-      listGate = { ...gate(), hold: action.hold }
+      reads.omemo2 = reads.legacy = 0
+      listGate = { ...gate(), hold: action.hold, failures: action.failures ?? 0 }
     }
-    return { offline: observedOffline, replies: [...replies].sort() }
+    return { offline: observedOffline, replies: [...replies].sort(), reads }
   },
   async reconnectAt(time) {
     if (rotationClock === undefined || !transport.size || !client.e2ee) throw new Error('No rotation transport to reconnect')

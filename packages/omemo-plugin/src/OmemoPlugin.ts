@@ -41,6 +41,18 @@ import { isCorrectionMarker, legacyBody, legacyContent, splitLegacyMedia, withou
 import { buildLegacyEncrypted, legacyReplayKey, parseLegacyEncrypted } from './legacyWire'
 
 const VERSIONS = ['omemo2', 'legacy'] as const
+const LIST_RETRY_DELAYS_MS = [250, 750] as const
+const TEMPORARY_LIST_ERRORS = new Set([
+  'service-unavailable', 'remote-server-timeout', 'remote-server-not-found',
+  'internal-server-error', 'resource-constraint', 'timeout',
+])
+
+function temporaryListError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  const condition = (error as Error & { condition?: string }).condition
+  return condition ? TEMPORARY_LIST_ERRORS.has(condition) :
+    error.name === 'TimeoutError' || error.name === 'RequestTimeoutError' || TEMPORARY_LIST_ERRORS.has(error.message)
+}
 
 /** Upper bound on devices we encrypt to per recipient JID (defensive against a hostile device list). */
 const DEVICE_CAP = 50
@@ -84,6 +96,23 @@ interface CurrentDevices {
   checkCurrent(): void
 }
 
+interface OutboundDevices {
+  own: string
+  current: CurrentDevices
+  lists: Map<string, CurrentDevices>
+}
+
+// Share only pending work. A completed result is never a cache of recipients.
+function shareRead<T>(reads: Map<string, Promise<T>>, owner: string, start: () => Promise<T>): Promise<T> {
+  const existing = reads.get(owner)
+  if (existing) return existing
+  const run = start()
+  reads.set(owner, run)
+  const release = () => { if (reads.get(owner) === run) reads.delete(owner) }
+  void run.then(release, release)
+  return run
+}
+
 export const OMEMO_PLUGIN_ID = 'omemo:2'
 
 export class OmemoPlugin implements E2EEPlugin {
@@ -109,6 +138,9 @@ export class OmemoPlugin implements E2EEPlugin {
   private readonly reads = new Map<string, Promise<CurrentDevices>>()
   /** Sessions with an empty reply on its way, so a burst of messages gets one. */
   private readonly replying = new Set<string>()
+  private readonly probes = new Map<string, Promise<CurrentDevices>>()
+  private readonly discoveries = new Map<string, Promise<OutboundDevices>>()
+  private readonly sendTails = new Map<string, Promise<void>>()
   private account: OmemoAccount | null = null
   /** In-flight first initialization, shared so concurrent callers never create competing identities. */
   private accountInit: Promise<OmemoAccount> | null = null
@@ -253,7 +285,8 @@ export class OmemoPlugin implements E2EEPlugin {
     const stored = await this.trust.read(owner)
     this.activeLifecycle(lifecycle)
     // Select OMEMO even on a failed or empty read for known keys, so encrypt reports the reason.
-    const current = hasStoredTrust(stored) ? stored : (await this.refresh(owner)).state
+    const current = hasStoredTrust(stored) ? stored : (await shareRead(this.probes, owner,
+      () => this.retryDiscovery(() => this.refresh(owner)))).state
     return { supported: hasStoredTrust(current) || current.ids.length > 0, ttl: 0,
       variant: current.ids.length > 0 && current.ids.every((id) => current.devices[id]?.version === 'legacy')
         ? NS_LEGACY_OMEMO : NS_OMEMO }
@@ -317,7 +350,11 @@ export class OmemoPlugin implements E2EEPlugin {
   private invalidateWatchedRoutes(owner: string): void {
     const watch = this.watched.get(owner)
     if (watch) ++watch.revision
-    this.ctx.invalidateAttachmentEligibility?.(owner === canonicalOwner(this.ctx.account.jid) ? null : owner)
+    this.probes.delete(owner)
+    const own = owner === canonicalOwner(this.ctx.account.jid)
+    if (own) this.discoveries.clear()
+    else this.discoveries.delete(owner)
+    this.ctx.invalidateAttachmentEligibility?.(own ? null : owner)
   }
 
   private async refresh(owner: string): Promise<CurrentDevices> {
@@ -325,21 +362,34 @@ export class OmemoPlugin implements E2EEPlugin {
     if (this.routesPaused) {
       throw new E2EEPluginError('transient', 'omemo-device-list-unavailable', 'OMEMO: device discovery is paused')
     }
-    const existing = this.reads.get(owner)
-    if (existing) return existing
-    const run = this.readCurrent(owner)
-    this.reads.set(owner, run)
-    const release = () => { if (this.reads.get(owner) === run) this.reads.delete(owner) }
-    void run.then(release, release)
-    return run
+    return shareRead(this.reads, owner, () => this.readCurrent(owner))
   }
 
   private async fetchLists(owner: string): Promise<Record<OmemoProtocol, number[]>> {
-    try {
-      const [omemo2, legacy] = await Promise.all(VERSIONS.map(version => fetchDeviceList(this.ctx.xmpp, owner, version)))
-      return { omemo2, legacy }
-    } catch (error) {
-      throw new E2EEPluginError('transient', 'omemo-device-list-unavailable', 'OMEMO: device list could not be read', error)
+    // Drain both queries before retrying. Never combine replies from different attempts.
+    const [modern, legacy] = await Promise.allSettled(VERSIONS.map(version => fetchDeviceList(this.ctx.xmpp, owner, version)))
+    if (modern.status === 'fulfilled' && legacy.status === 'fulfilled') {
+      return { omemo2: modern.value, legacy: legacy.value }
+    }
+    const failures = [modern, legacy].filter(result => result.status === 'rejected')
+    const cause = (failures.find(result => !temporaryListError(result.reason)) ?? failures[0]).reason
+    throw new E2EEPluginError('transient', 'omemo-device-list-unavailable', 'OMEMO: device list could not be read', cause)
+  }
+
+  private async retryDiscovery<T>(read: () => Promise<T>): Promise<T> {
+    const lifecycle = this.activeLifecycle()
+    const epoch = this.publicationEpoch
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await read()
+      } catch (error) {
+        const delay = LIST_RETRY_DELAYS_MS[attempt]
+        if (delay === undefined || epoch !== this.publicationEpoch || !(error instanceof E2EEPluginError) ||
+          error.code !== 'omemo-device-list-unavailable' || !temporaryListError(error.cause)) throw error
+        await new Promise(resolve => setTimeout(resolve, delay))
+        this.activeLifecycle(lifecycle)
+        if (epoch !== this.publicationEpoch) throw error
+      }
     }
   }
 
@@ -664,7 +714,13 @@ export class OmemoPlugin implements E2EEPlugin {
     return new E2EEPluginError('transient', code, `OMEMO: no usable OMEMO devices (${code})`)
   }
 
-  private async outboundLists(peer: string) {
+  // Retry discovery only, before session setup or wrapping. Even an own-list
+  // failure requires rereading the peer, who may have withdrawn a device.
+  private outboundLists(peer: string) {
+    return shareRead(this.discoveries, peer, () => this.retryDiscovery(() => this.readOutboundLists(peer)))
+  }
+
+  private async readOutboundLists(peer: string) {
     const lifecycle = this.activeLifecycle()
     const own = canonicalOwner(this.ctx.account.jid)
     const current = await this.refresh(peer)
@@ -701,9 +757,33 @@ export class OmemoPlugin implements E2EEPlugin {
   }
 
   async encrypt(handle: ConversationHandle, plaintext: Uint8Array, options?: OutboundEncryptionOptions): Promise<EncryptedPayload> {
-    const acc = await this.ensureAccount()
     const peer = this.peerOf(handle)
-    const { own, current, lists } = await this.outboundLists(peer)
+    // Start discovery immediately, including while earlier sends are backing
+    // off. Only session setup and wrapping must wait for this peer's turn.
+    const previous = this.sendTails.get(peer)
+    const lifecycle = this.activeLifecycle()
+    const epoch = this.publicationEpoch
+    const ready = this.ensureAccount().then(async acc => {
+      this.activeLifecycle(lifecycle)
+      if (epoch !== this.publicationEpoch) throw new E2EEPluginError('transient', 'omemo-device-list-changed', 'OMEMO: connection changed')
+      return { acc, devices: await this.outboundLists(peer) }
+    })
+    const run = Promise.allSettled([previous, ready] as const).then(([, result]) => {
+      if (result.status === 'rejected') throw result.reason
+      const { acc, devices } = result.value
+      for (const list of devices.lists.values()) list.checkCurrent()
+      return this.encryptForDevices(acc, peer, devices, plaintext, options)
+    })
+    const tail = run.then(() => undefined, () => undefined)
+    this.sendTails.set(peer, tail)
+    try { return await run } finally {
+      if (this.sendTails.get(peer) === tail) this.sendTails.delete(peer)
+    }
+  }
+
+  private async encryptForDevices(acc: OmemoAccount, peer: string, devices: OutboundDevices,
+    plaintext: Uint8Array, options?: OutboundEncryptionOptions): Promise<EncryptedPayload> {
+    const { own, current, lists } = devices
     const children = parsePayloadEnvelope(new TextDecoder().decode(plaintext)) ?? []
     const corrected = children.some(isCorrectionMarker)
     const routes: OutboundRoute[] = []
@@ -946,6 +1026,9 @@ export class OmemoPlugin implements E2EEPlugin {
     if (!this.routesPaused) {
       this.routesPaused = true
       this.reads.clear()
+      this.probes.clear()
+      this.discoveries.clear()
+      this.sendTails.clear()
       for (const watch of this.watched.values()) {
         ++watch.revision
         watch.interrupted = false

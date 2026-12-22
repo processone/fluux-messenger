@@ -184,9 +184,13 @@ it.runIf(ws && process.env.OMEMO_ANDROID === 'files')('transfers encrypted files
   }
 }, 500_000)
 
-const reconnect = process.env.OMEMO_ANDROID === 'reconnect'
-it.runIf(ws && (reconnect || process.env.OMEMO_ANDROID === 'devices'))(reconnect
-  ? 'reconciles missed device changes before the first send after reconnect'
+const concurrent = process.env.OMEMO_ANDROID === 'concurrent'
+const partialSync = concurrent || process.env.OMEMO_ANDROID === 'partial-sync'
+const reconnect = partialSync || process.env.OMEMO_ANDROID === 'reconnect'
+it.runIf(ws && (reconnect || process.env.OMEMO_ANDROID === 'devices'))(concurrent
+  ? 'shares discovery and delivers concurrent sends in order after recovery'
+  : partialSync ? 'retries partial OMEMO discovery and delivers the pending message once'
+  : reconnect ? 'reconciles missed device changes before the first send after reconnect'
   : 'routes to Conversations and Fluux as trust and device lists change', async () => {
   const stateRoot = process.env.OMEMO_LIVE_STATE
   if (!stateRoot) throw new Error('Missing disposable installation directory')
@@ -282,6 +286,8 @@ it.runIf(ws && (reconnect || process.env.OMEMO_ANDROID === 'devices'))(reconnect
     await deliver(true)
 
     if (reconnect) {
+      const deliveries = deliveryIds(stateRoot)
+      const onlineIds = () => deliveries('online', 'legacy')
       async function changeOffline(present: boolean, decision: 'verified' | 'untrusted') {
         const from = await sender.sentCursor()
         await sender.network('pause')
@@ -294,30 +300,35 @@ it.runIf(ws && (reconnect || process.env.OMEMO_ANDROID === 'devices'))(reconnect
             expect(returned.device).toBe(desktop.device)
           } else await desktop.disable()
           await checkLists(present)
-          await sender.network({ peer: to, hold: present ? 'omemo2' : 'legacy' })
+          await sender.network({ peer: to, hold: present ? 'omemo2' : 'legacy', failures: partialSync ? 2 : 0 })
         } finally {
           await sender.network('resume')
           expect(await online).toEqual({ sameManager: true, observedDisconnect: true })
         }
 
         // Send before any identity inspection could refresh the sender's view.
-        const body = 'Reconnect' + randomUUID().replaceAll('-', '')
-        const pending = sender.send({ to, body })
+        const prefix = 'Burst' + randomBytes(4).toString('hex')
+        const bodies = concurrent ? Array.from({ length: 8 }, (_, i) => prefix + i) : ['Reconnect' + randomUUID()]
+        const start = (await onlineIds()).length
+        const pending = sender.burst({ to, bodies })
         try {
-          await expect.poll(async () => (await sender.network('status')).replies).toEqual(['legacy', 'omemo2'])
+          await expect.poll(async () => (await sender.network('status')).replies, { timeout: 8_000 }).toEqual(['legacy', 'omemo2'])
           expect(await sender.sentSince({ from, to, allow: '' })).toBe(0)
         } finally {
           await sender.network('release')
         }
         const sent = await pending
-        expect(sent.code).toBeUndefined()
-        expect(sent.id).toBeTruthy()
-        expect(sent.outgoing).toMatchObject([{
+        const attempts = partialSync ? 3 : 1
+        expect((await sender.network('status')).reads).toEqual({ omemo2: attempts, legacy: attempts })
+        expect(new Set(sent.ids).size).toBe(bodies.length)
+        expect(sent.wireIds).toEqual(sent.ids)
+        expect(sent.outgoing).toMatchObject(bodies.map(() => ({
           format: ['legacy'], hasClearContent: false,
           recipients: { omemo2: [], legacy: [{ device: phone }] },
-        }])
-        expect(await sender.sentSince({ from, to, allow: sent.id! })).toBe(0)
-        await drive('check-message', body)
+        })))
+        if (concurrent) await drive('check-burst', prefix, String(bodies.length))
+        else await drive('check-message', bodies[0])
+        expect((await onlineIds()).slice(start)).toEqual(sent.ids)
         await checkTrust(decision, present)
       }
       await changeOffline(false, 'verified')

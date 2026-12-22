@@ -44,9 +44,20 @@ def find(tree, name, text=None):
     return None
 
 
-def control(name, text=None):
+def login_screen():
+    tree = screen()
+    # Android can offer to close a busy app on first boot. Give it one
+    # more chance to respond without restarting it or dismissing permissions.
+    wait = find(tree, "android:id/aerr_wait")
+    if wait is not None:
+        tap(wait)
+        return screen()
+    return tree
+
+
+def control(name, text=None, *, during_login=False):
     for _ in range(10):
-        tree = screen()
+        tree = login_screen() if during_login else screen()
         node = find(tree, PACKAGE + ":id/" + name, text)
         if node is not None:
             return node
@@ -69,10 +80,10 @@ def login(cert):
     adb("reverse", "tcp:45283", "tcp:45283")
     adb("reverse", "tcp:5222", "tcp:45282")
     adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.ui.ConversationActivity")
-    tap(control("use_existing"))
+    tap(control("use_existing", during_login=True))
     # A slow first boot can leave the welcome screen visible after the first tap.
     for _ in range(8):
-        tree = screen()
+        tree = login_screen()
         field = find(tree, PACKAGE + ":id/account_jid")
         if field is not None:
             break
@@ -83,14 +94,14 @@ def login(cert):
         raise RuntimeError("Conversations did not open the account form")
     tap(field)
     adb("shell", "input", "text", "legacy@localhost")
-    tap(control("account_password"))
+    tap(control("account_password", during_login=True))
     adb("shell", "input", "text", "pw-legacy-1")
-    tap(control("save_button"))
+    tap(control("save_button", during_login=True))
 
     # Only trust the certificate generated for this disposable server.
     digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text())).digest().hex(":")
     for _ in range(14):
-        tree = screen()
+        tree = login_screen()
         details = find(tree, "android:id/message")
         if details is not None:
             if "SHA-256: " + digest not in details.attrib["text"]:
@@ -100,9 +111,9 @@ def login(cert):
     else:
         controls = [n.get("resource-id") for n in tree.iter("node") if n.get("resource-id")]
         raise RuntimeError("No test certificate prompt, visible controls " + str(controls[:20]))
-    tap(control("cancel_button", "Skip"))
+    tap(control("cancel_button", "Skip", during_login=True))
     for _ in range(10):
-        tree = screen()
+        tree = login_screen()
         if find(tree, PACKAGE + ":id/fab") is not None:
             return
         for name, text in [("android:id/button1", "Next"), ("android:id/button2", "Deny"),
@@ -293,7 +304,7 @@ disk.dataPartition.size=3G
         else:
             raise TimeoutError("Android or ejabberd boot timed out")
         check_device()
-        if scenario in ("persistence", "withdrawal", "notifications", "reconnect"):
+        if scenario in ("persistence", "withdrawal", "notifications", "reconnect", "partial-sync", "concurrent"):
             adb("shell", "settings", "put", "system", "screen_off_timeout", "900000")
         for setting in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
             adb("shell", "settings", "put", "global", setting, "0")
@@ -339,6 +350,8 @@ if __name__ == "__main__":
     live.add_argument("bottles", type=Path)
     scenarios = live.add_mutually_exclusive_group()
     scenarios.add_argument("--attachments", dest="scenario", action="store_const", const="files")
+    scenarios.add_argument("--concurrent", dest="scenario", action="store_const", const="concurrent")
+    scenarios.add_argument("--partial-sync", dest="scenario", action="store_const", const="partial-sync")
     scenarios.add_argument("--reconnect", dest="scenario", action="store_const", const="reconnect")
     scenarios.add_argument("--multi-device", dest="scenario", action="store_const", const="devices")
     scenarios.add_argument("--replacement", dest="scenario", action="store_const", const="replacement")
@@ -358,6 +371,9 @@ if __name__ == "__main__":
     upload = commands.add_parser("send-file")
     upload.add_argument("path", type=Path)
     upload.add_argument("caption")
+    burst = commands.add_parser("check-burst")
+    burst.add_argument("prefix")
+    burst.add_argument("count", type=int)
     check = commands.add_parser("check-message")
     check.add_argument("body")
     check.add_argument("--open", action="store_true")
@@ -380,6 +396,18 @@ if __name__ == "__main__":
         save_file(args.caption, args.digest, args.offline)
     elif args.command == "send-file":
         send_file(args.path, args.caption)
+    elif args.command == "check-burst":
+        check_device()
+        # Conversations can merge adjacent messages into one visible bubble.
+        pattern = re.compile(re.escape(args.prefix) + r"(\d+)")
+        for _ in range(12):
+            seen = [int(index) for node in screen().iter("node")
+                    if node.get("resource-id") == PACKAGE + ":id/message_body"
+                    for index in pattern.findall(node.get("text", ""))]
+            if len(seen) >= args.count:
+                break
+        if seen != list(range(args.count)):
+            raise RuntimeError(f"Unexpected Conversations delivery order or count: {seen}")
     elif args.command == "check-message":
         check_device()
         if args.open:

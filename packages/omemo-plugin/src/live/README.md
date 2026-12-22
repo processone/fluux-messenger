@@ -268,6 +268,53 @@ The worker uses the desktop's plugin pause and resume calls. The lifecycle
 tests also hold a pre-disconnect reply across reconnect and check that no
 encryption starts before the fresh reads finish, for both peer and own devices.
 
+### Partial synchronization failures
+
+Use the reconnect setup with the current plugin build.
+
+```bash
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --partial-sync
+```
+
+The sender starts a single send after each reconnect. The worker simulates
+two service-unavailable errors at the SDK transport boundary for the legacy
+list during withdrawal and the OMEMO 2 list during republication. It counts
+three requests for each list and holds the last real reply from ejabberd.
+No message body or encrypted payload may leave Fluux before release.
+
+After release, the original send must deliver exactly one protected message
+to Conversations. The desktop device stays excluded, first as withdrawn and
+then as refused. Conversations replies using the surviving session.
+
+The plugin tests also exercise failures on the sender’s own lists, alternating
+failures, retry exhaustion, access denial and a disconnect during backoff.
+
+### Concurrent sends during recovery
+
+Use the partial synchronization setup and rebuild the plugin before running.
+
+```bash
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --concurrent
+```
+
+The sender starts eight SDK sends together after each of two reconnects.
+The transport fixture fails the first two requests for the legacy list on
+withdrawal and the OMEMO 2 list on republication. Each burst must issue
+three requests per list in total. The worker holds the last successful reply
+and checks that no message body or encrypted payload leaves early.
+
+The test compares IDs in submission order with the SDK's outgoing stanza
+observer and ejabberd's online delivery log. Each message must have a unique
+ID and only the verified phone as recipient. The Android driver reads the
+numbered messages in display order, including messages that Conversations
+combines into one bubble. It expects each number exactly once.
+
+The plugin tests also submit 32 messages in three waves across the retry
+delays for a contact or own-account outage. They decrypt in handoff order,
+check list and bundle request counts, and exercise refusal during a stalled
+send. A separate 16-message failure case checks that a different contact
+can still receive a message and that the failed sends never replay.
+
 ### Conversations reinstall and recovery
 
 Use the same build, APK and bottles. This scenario uninstalls Conversations
