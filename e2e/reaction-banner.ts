@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test'
 import type { DemoClient } from '@fluux/sdk/demo'
 import { arrive, jidFor, setupInteraction, TARGET, type ConversationKind } from './harness/messageInteraction'
 
-type DemoWindow = Window & {
+type DemoWindow = typeof window & {
   __demoClient: DemoClient
   __i18n: { changeLanguage(language: string): Promise<unknown> }
   __reactionNotificationCalls: string[]
