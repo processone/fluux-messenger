@@ -343,6 +343,12 @@ To minimize app animations, you can also choose **Reduced** under **Settings →
 
 Your Android device controls screen refresh speed and ghosting; these Fluux settings don't change them.
 
+#### Why don’t links show a preview in an OMEMO-encrypted chat?
+
+Fluux skips automatic link previews when you send an OMEMO-encrypted message in a one-to-one chat. Creating a preview would contact the linked website, which could see the requested URL and your IP address even if you didn’t open the link. You can still open the link yourself.
+
+See [Other network requests](docs/PRIVACY.md#other-network-requests) in the privacy policy.
+
 #### How do I turn off notification sounds?
 
 Open **Settings → Notifications** and turn off **Play notification sounds**. The setting is saved on this device and controls both Fluux's own sounds and the sound requested with system notifications; banners can still appear when notification permission is granted. For iOS background alert tones and silence, see [native alert tones](docs/IOS_DEVELOPMENT.md#native-alert-tones-and-snapshot-privacy). See the [Android notification limitations](docs/ANDROID_DEVELOPMENT.md#proxy-generated-configuration-and-limitations) for older Android versions.
