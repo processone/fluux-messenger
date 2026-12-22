@@ -27,11 +27,13 @@ export const changelog: ChangelogEntry[] = [
         'Find the app version and help links in Settings → About, or open About directly from the account menu. With Advanced mode on, use Settings → Advanced to show or hide the console on desktop and wide layouts',
         'Native XMPP accounts now remember the server’s public key instead of its certificate. A valid certificate renewal with the same key no longer prompts; a different key stops sign-in for review. The same trust applies to iPhone notification previews.',
         'In OMEMO 2 desktop chats, Fluux explains when a message was not encrypted for this device and how to ask for a fresh encrypted copy',
+        'The Windows top bar no longer repeats the window title, even when no conversations are pinned. The title still appears in the taskbar and Alt+Tab',
       ],
     }, {
       type: 'fixed',
       items: [
         'In chats and rooms, the reaction banner disappears when the person shown in it removes their last reaction to the message.',
+        'Desktop logs and XMPP console diagnostic events show the WebSocket server without including its URL credentials or private path and query values',
       ],
     }],
   },
@@ -41,7 +43,7 @@ export const changelog: ChangelogEntry[] = [
     sections: [{
       type: 'fixed',
       items: [
-        'On mobile web, the on-screen keyboard no longer covers conversation controls or unread messages, and long drafts scroll inside the message box.',
+        'On mobile web, sign-in fits above the on-screen keyboard. The keyboard no longer covers conversation controls or unread messages, and long drafts scroll inside the message box.',
         'Emoji reaction pickers stay open while you scroll, so you can reach the last rows.',
       ],
     }],
@@ -64,7 +66,6 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'changed',
       items: [
-        'The Windows top bar no longer repeats the window title, even when no conversations are pinned. The title still appears in the taskbar and Alt+Tab',
         'Recently opened rooms are quicker to reopen, and busy rooms stay more responsive as messages and typing indicators arrive',
         'On iPhone in landscape, the conversation list sits beside the chat when there is room and opens over it on smaller screens. A shorter header and single-row message box leave more room to read above the keyboard',
         'File uploads show their progress in the message box and can be cancelled. A stalled upload stops with an error after 60 seconds without progress',
@@ -79,7 +80,6 @@ export const changelog: ChangelogEntry[] = [
         'Room read positions survive presence changes and switching windows. Edits and reactions to encrypted messages stay out of shared read markers',
         'Fluux verifies the server\'s identity proof when you sign in with a password over SCRAM or resume sign-in with a saved token. A missing or invalid proof stops sign-in',
         'Desktop sign-in and reconnect now use the right server after you switch accounts. Cancelling a reconnect takes you back to sign-in with your saved details',
-        'Desktop logs and XMPP console diagnostic events show the WebSocket server without including its URL credentials or private path and query values',
         'Windows can show message notifications and flash the taskbar while Fluux is minimized, without bringing the window forward',
         'Chats keep your archive or unarchive choice after reconnecting',
         'Updating your profile or a room picture preserves details set by other apps. Fluux also clears your profile picture when you remove it on another device',
@@ -89,7 +89,6 @@ export const changelog: ChangelogEntry[] = [
         'Dialogs open with focus on their content and return focus to the control that opened them. In the desktop update dialog, Tab stays inside during the download and when Restart Now appears',
         'File and poll previews, missing-reply notices, copied date headings and contact statuses now follow the app language more consistently',
         'The web app prepares for offline access on the first online visit in Chromium',
-        'On mobile web, sign-in and conversations fit above the on-screen keyboard. Long drafts scroll inside the message box so the header and actions stay visible',
         '**Windows installer warning:** The MSI and NSIS installers are not Authenticode-signed. Windows will show an unsigned-publisher warning. Fluux still verifies Tauri updater signatures for both installers.',
       ],
     }],
