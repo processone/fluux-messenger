@@ -7,6 +7,8 @@ import {
   ratchetDecrypt,
   serializeRatchet,
   deserializeRatchet,
+  MAX_SKIP,
+  MAX_STORED_SKIPPED_KEYS,
 } from './ratchet'
 
 function counterRng() {
@@ -214,7 +216,13 @@ describe('double ratchet (OMEMO 2 message cipher)', () => {
       last = ratchetEncrypt(alice, enc(`skip-${i}`), AD)
       alice = last.state
     }
-    // Delivering the last one forces skipping > MAX_SKIP (1000) → throw.
-    expect(() => ratchetDecrypt(bob, last.authMessage, AD)).toThrow(/too many skipped/)
+    // A gap wider than the stored keys is readable, and keeps no more than their limit.
+    const far = ratchetDecrypt(bob, last.authMessage, AD)
+    expect(dec(far.plaintext)).toBe('skip-1099')
+    expect(far.state.skipped.size).toBe(MAX_STORED_SKIPPED_KEYS)
+
+    // The counter alone decides how far the next message claims to be.
+    last = ratchetEncrypt({ ...alice, ns: far.state.nr + MAX_SKIP + 1 }, enc('too far'), AD)
+    expect(() => ratchetDecrypt(far.state, last.authMessage, AD)).toThrow(/too many skipped/)
   })
 })

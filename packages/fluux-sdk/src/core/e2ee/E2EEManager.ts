@@ -928,8 +928,8 @@ export class E2EEManager {
   /**
    * Archive variant of {@link decryptInbound} — for stanzas retrieved via
    * XEP-0313 MAM. Plugins with forward-secure session state (OMEMO, MLS)
-   * implement {@link E2EEPlugin.decryptArchive} to decrypt against
-   * frozen/session state without advancing the live ratchet; plugins
+   * implement {@link E2EEPlugin.decryptArchive} to decrypt without
+   * using up the message's key; plugins
    * without such state (OpenPGP) simply inherit the live path because the
    * host transparently falls back to {@link E2EEPlugin.decrypt} when
    * `decryptArchive` is not implemented.
