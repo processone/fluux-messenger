@@ -804,6 +804,11 @@
             "omemoDeviceListUnavailable": "Žinutė neišsiųsta. Nepavyko perskaityti OMEMO įrenginių sąrašo.",
             "omemoDeviceListChanged": "Žinutė neišsiųsta. OMEMO sąrašas arba pasitikėjimas pasikeitė. Bandykite dar kartą.",
             "omemoNotReady": "Neišsiųsta. OMEMO apsauga neparuošta. Patikrinkite šifravimo nustatymus ir bandykite dar kartą.",
+            "omemoPlaintext": {
+                "title": "Siųsti be šifravimo?",
+                "message": "Šiame pokalbyje yra pranešimų, užšifruotų naudojant OMEMO, kurio „Fluux“ šiame įrenginyje nepalaiko. Jūsų pranešimas bus išsiųstas nešifruotas.",
+                "send": "Siųsti nešifruotą"
+            },
             "omemoLegacyTextOnly": "Žinutė neišsiųsta. Senesnė OMEMO versija nepalaiko šio tipo žinučių.",
             "omemoDowngraded": "Pranešimas neišsiųstas. Šio kontakto įrenginys nebesiūlo OMEMO 2, tik senesnę ir mažiau saugią versiją. Prieš siųsdami peržiūrėkite raktus.",
             "omemoLegacyDeviceIdCollision": "Pranešimas neišsiųstas. Du įrenginiai senesnėje OMEMO versijoje turi tą patį identifikatorių, todėl pristatymas užblokuotas.",

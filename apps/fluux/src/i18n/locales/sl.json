@@ -806,6 +806,11 @@
             "omemoDeviceListUnavailable": "Sporočilo ni bilo poslano. Seznama naprav OMEMO ni bilo mogoče prebrati.",
             "omemoDeviceListChanged": "Sporočilo ni bilo poslano. Seznam OMEMO ali zaupanje se je spremenilo. Poskusite znova.",
             "omemoNotReady": "Ni poslano. Zaščita OMEMO ni pripravljena. Preverite nastavitve šifriranja in poskusite znova.",
+            "omemoPlaintext": {
+                "title": "Želite poslati brez šifriranja?",
+                "message": "Ta pogovor vsebuje sporočila, šifrirana z OMEMO, ki ga Fluux v tej napravi ne podpira. Vaše sporočilo bo poslano nešifrirano.",
+                "send": "Pošlji nešifrirano"
+            },
             "omemoLegacyTextOnly": "Sporočilo ni bilo poslano. Starejša različica OMEMO ne podpira te vrste sporočil.",
             "omemoDowngraded": "Sporočilo ni bilo poslano. Naprava tega stika ne ponuja več OMEMO 2, temveč le starejšo in manj varno različico. Pred pošiljanjem preglejte ključe.",
             "omemoLegacyDeviceIdCollision": "Sporočilo ni bilo poslano. Dve napravi imata v starejši različici OMEMO isti identifikator, zato je bila dostava blokirana.",

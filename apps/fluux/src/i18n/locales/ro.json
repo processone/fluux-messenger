@@ -804,6 +804,11 @@
             "omemoDeviceListUnavailable": "Mesajul nu a fost trimis. Lista dispozitivelor OMEMO nu a putut fi citită.",
             "omemoDeviceListChanged": "Mesajul nu a fost trimis. Lista OMEMO sau încrederea s-a schimbat. Încearcă din nou.",
             "omemoNotReady": "Nu s-a trimis. Protecția OMEMO nu este gata. Verifică setările de criptare și încearcă din nou.",
+            "omemoPlaintext": {
+                "title": "Trimiți fără criptare?",
+                "message": "Această conversație conține mesaje criptate cu OMEMO, pe care Fluux nu îl acceptă pe acest dispozitiv. Mesajul tău va fi trimis necriptat.",
+                "send": "Trimite necriptat"
+            },
             "omemoLegacyTextOnly": "Mesajul nu a fost trimis. Versiunea veche de OMEMO nu acceptă acest tip de mesaj.",
             "omemoDowngraded": "Mesajul nu a fost trimis. Dispozitivul acestui contact nu mai oferă OMEMO 2, ci doar versiunea mai veche, mai puțin sigură. Verifică-i cheile înainte de a trimite.",
             "omemoLegacyDeviceIdCollision": "Mesajul nu a fost trimis. Două dispozitive au același identificator în versiunea mai veche de OMEMO, așa că livrarea a fost blocată.",

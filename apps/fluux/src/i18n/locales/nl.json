@@ -800,6 +800,11 @@
             "omemoDeviceListUnavailable": "Bericht niet verzonden. Kon de OMEMO-apparatenlijst niet lezen.",
             "omemoDeviceListChanged": "Bericht niet verzonden. De OMEMO-lijst of het vertrouwen is gewijzigd. Probeer het opnieuw.",
             "omemoNotReady": "Niet verzonden. OMEMO-bescherming is nog niet klaar. Controleer de versleutelingsinstellingen en probeer het opnieuw.",
+            "omemoPlaintext": {
+                "title": "Zonder versleuteling verzenden?",
+                "message": "Dit gesprek bevat berichten die zijn versleuteld met OMEMO, wat Fluux op dit apparaat niet ondersteunt. Je bericht wordt onversleuteld verzonden.",
+                "send": "Onversleuteld verzenden"
+            },
             "omemoLegacyTextOnly": "Bericht niet verzonden. De oudere versie van OMEMO ondersteunt dit type bericht niet.",
             "omemoDowngraded": "Bericht niet verzonden. Het apparaat van dit contact biedt OMEMO 2 niet meer aan, alleen de oudere, minder veilige versie. Controleer de sleutels voordat u verzendt.",
             "omemoLegacyDeviceIdCollision": "Bericht niet verzonden. Twee apparaten hebben dezelfde ID in de oudere versie van OMEMO, waardoor de bezorging is geblokkeerd.",

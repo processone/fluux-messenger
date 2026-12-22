@@ -40,6 +40,24 @@ one hour after the winning session received its first reply. A device that loses
 resends a lower-sorting exchange within that hour may have to wait for the window to end before its
 new session takes over.
 
+#### OMEMO on the web (planned, not scheduled)
+
+The web client leaves OMEMO off on purpose. A browser that loses its storage would create and
+publish a new device, and nothing would remove the old one. Until that is solved, OpenPGP is the
+encryption method on the web, and Fluux asks before sending an unencrypted message in a chat that
+contains OMEMO messages it cannot read.
+
+Enabling it requires, in this order:
+
+1. Opt-in per trusted browser, refused unless the browser grants persistent storage.
+2. Withdrawal of the device on a logout that erases local data.
+3. Expiry of web devices that have been inactive for a set period.
+4. Private keys encrypted at rest in the browser.
+
+An encrypted backup of the web device's identity is a possible later addition. See the
+[device identity design](2026-07-16-e2ee-device-identity-design.md#revised-plan-for-the-web-2026-12-22)
+for the reasoning and open questions.
+
 ### MLS (future)
 
 MLS (RFC 9420) is the preferred long-term E2EE direction, especially for group encryption.

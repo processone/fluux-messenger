@@ -803,6 +803,11 @@
             "omemoDeviceListUnavailable": "Nicht gesendet. Die OMEMO-Geräteliste konnte nicht gelesen werden.",
             "omemoDeviceListChanged": "Nicht gesendet. Die OMEMO-Liste oder das Vertrauen hat sich geändert. Erneut versuchen.",
             "omemoNotReady": "Nicht gesendet. Der OMEMO-Schutz ist noch nicht bereit. Prüfe die Verschlüsselungseinstellungen und versuche es erneut.",
+            "omemoPlaintext": {
+                "title": "Unverschlüsselt senden?",
+                "message": "Diese Unterhaltung enthält Nachrichten, die mit OMEMO verschlüsselt sind. Fluux unterstützt OMEMO auf diesem Gerät nicht. Deine Nachricht wird unverschlüsselt gesendet.",
+                "send": "Unverschlüsselt senden"
+            },
             "omemoLegacyTextOnly": "Nachricht nicht gesendet. Ältere OMEMO-Versionen unterstützen diesen Nachrichtentyp nicht.",
             "omemoDowngraded": "Nachricht nicht gesendet. Das Gerät dieses Kontakts bietet OMEMO 2 nicht mehr an, nur noch die ältere, weniger sichere Version. Prüfen Sie die Schlüssel vor dem Senden.",
             "omemoLegacyDeviceIdCollision": "Nachricht nicht gesendet. Zwei Geräte haben in der älteren OMEMO-Version dieselbe ID. Deshalb wurde die Zustellung blockiert.",

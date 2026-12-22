@@ -74,6 +74,7 @@ vi.mock('@fluux/sdk', async (importOriginal) => {
         activationPending: h.chatActivationTarget !== null,
         activationTarget: h.chatActivationTarget,
         triggerAnimation: h.triggerAnimation, setTargetMessageId: h.setTargetMessageId,
+        conversations: new Map(), messages: new Map(),
       }),
       subscribe: () => () => {},
     },

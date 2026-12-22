@@ -800,6 +800,11 @@
             "omemoDeviceListUnavailable": "Skilaboðin voru ekki send. Ekki tókst að lesa OMEMO-tækjalistann.",
             "omemoDeviceListChanged": "Skilaboðin voru ekki send. OMEMO-listinn eða traustið breyttist. Reyndu aftur.",
             "omemoNotReady": "Ekki sent. OMEMO-vörnin er ekki tilbúin. Athugaðu dulkóðunarstillingarnar og reyndu aftur.",
+            "omemoPlaintext": {
+                "title": "Senda án dulkóðunar?",
+                "message": "Í þessu samtali eru skilaboð dulkóðuð með OMEMO, sem Fluux styður ekki á þessu tæki. Skilaboðin þín verða send ódulkóðuð.",
+                "send": "Senda ódulkóðað"
+            },
             "omemoLegacyTextOnly": "Skilaboðin voru ekki send. Eldri útgáfa OMEMO styður ekki þessa tegund skilaboða.",
             "omemoDowngraded": "Skilaboðin voru ekki send. Tæki þessa tengiliðar býður ekki lengur upp á OMEMO 2, aðeins eldri og óöruggari útgáfu. Farðu yfir lyklana áður en þú sendir.",
             "omemoLegacyDeviceIdCollision": "Skilaboðin voru ekki send. Tvö tæki nota sama auðkenni í eldri útgáfu OMEMO og því var lokað fyrir afhendingu.",

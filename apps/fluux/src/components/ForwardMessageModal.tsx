@@ -5,6 +5,7 @@ import { useXMPPContext, useRoster, roomStore, forwardQuoteText, forwardRequires
 import { useChatStore, useRoomStore } from '@fluux/sdk/react'
 import { encryptionSendErrorKey, isKeysAwaitingDecision } from '@/e2ee/encryptionSendError'
 import { formatShortcutKey } from '@/hooks/useKeyboardShortcuts'
+import { useOmemoPlaintextConfirm } from '@/hooks/useOmemoPlaintextConfirm'
 import { useContactSecurityRequestStore } from '@/stores/contactSecurityRequestStore'
 import { trackSend } from '@/utils/pendingSends'
 import { ContactSelector } from './ContactSelector'
@@ -36,6 +37,7 @@ export function ForwardMessageModal({ link, source, attachment, onClose }: Forwa
   // The contact whose keys all wait for a decision: the refusal names them and offers Review keys.
   const [heldPeer, setHeldPeer] = useState<string | null>(null)
   const requestContactSecurity = useContactSecurityRequestStore(s => s.requestContactSecurity)
+  const omemoPlaintext = useOmemoPlaintextConfirm(destination.startsWith('chat:') ? destination.slice(5) : null, client)
   const inFlight = useRef(false)
   const commentRef = useRef<HTMLTextAreaElement>(null)
   const pickerId = useId()
@@ -78,6 +80,8 @@ export function ForwardMessageModal({ link, source, attachment, onClose }: Forwa
     setFailed(null)
     setHeldPeer(null)
     try {
+      const plaintextAllowed = omemoPlaintext.confirm()
+      if (plaintextAllowed !== true && !await plaintextAllowed) return
       const jid = destination.slice(5)
       if (destination.startsWith('room:')) {
         const liveRoom = roomStore.getState().rooms.get(jid)
@@ -99,6 +103,7 @@ export function ForwardMessageModal({ link, source, attachment, onClose }: Forwa
   }
 
   return (
+    <>
     <ModalShell title={t('chat.forwardMessageLink')} dialogLabel={t('chat.forwardMessageLink')}
       dismissable={!sending} onClose={onClose} width="max-w-md" panelClassName="max-h-[90vh] flex flex-col">
       <div className="p-4 space-y-4 overflow-y-auto">
@@ -148,5 +153,7 @@ export function ForwardMessageModal({ link, source, attachment, onClose }: Forwa
         </button>
       </div>
     </ModalShell>
+    {omemoPlaintext.dialog}
+    </>
   )
 }

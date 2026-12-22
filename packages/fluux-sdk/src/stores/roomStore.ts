@@ -521,6 +521,7 @@ export const roomReadTracker = createReadTracker('room', {
       }
       if (patch.becomesActive) {
         next.activeRoomJid = roomJid
+        next.targetMessageId = activationJump(state, roomJid)
         // Opening a room is an interaction: the sidebar orders by it.
         const lastInteractedAt = view.lastMessage?.timestamp ?? existingRoom?.lastInteractedAt
         if (lastInteractedAt !== undefined) {
@@ -713,6 +714,13 @@ const activationSlices = new WeakMap<NonNullable<RoomState['pendingActivation']>
 export function latestRoomActivationSlice(roomJid: string): RoomMessage[] | undefined {
   const activation = roomStore.getState().pendingActivation
   return activation?.roomJid === roomJid ? activationSlices.get(activation) : undefined
+}
+
+// The outgoing list remains mounted during hydration. Publish a jump only in
+// the same snapshot as its destination, including rooms without a read tracker.
+function activationJump(state: RoomState, roomJid: string | null) {
+  const pending = state.pendingActivation
+  return pending?.roomJid === roomJid ? pending.targetMessageId ?? null : null
 }
 
 const roomOpenStageEvent = (event: RoomOpenStageDiagnostic) => event
@@ -1176,7 +1184,7 @@ export interface RoomState {
   /** Requested room during hydration; never part of persisted room data. */
   activationTarget: string | null
   /** Identity lets observers capture operation guards before either hydration read. */
-  pendingActivation: { roomJid: string } | null
+  pendingActivation: { roomJid: string; targetMessageId?: string | MessageRowRef } | null
   // Easter egg animation state (ephemeral)
   activeAnimation: { roomJid: string; animation: string; senderName?: string } | null
   // Message drafts per room (persisted to localStorage separately)
@@ -1361,7 +1369,7 @@ export interface RoomState {
    * If a newer activation starts while the cache read is in flight, the stale one is dropped.
    * Passing `null` deactivates immediately without touching the cache.
    */
-  activateRoom: (roomJid: string | null) => Promise<void>
+  activateRoom: (roomJid: string | null, targetMessageId?: string | MessageRowRef) => Promise<void>
   getActiveRoomJid: () => string | null
   clearFirstNewMessageId: (roomJid: string) => void
   /** Recompute the session-only "New messages" divider from the current read pointer
@@ -3206,7 +3214,7 @@ export const roomStore = createStore<RoomState>()(
   },
 
   setActiveRoom: (roomJid) => {
-  const prevJid = get().activeRoomJid
+    const prevJid = get().activeRoomJid
     // Skip if already the active room (prevents duplicate side effects).
     if (roomJid === prevJid) return
     // Only the active room keeps a resident window; the durable copy stays in IndexedDB and is
@@ -3215,12 +3223,14 @@ export const roomStore = createStore<RoomState>()(
       set((state) => withRoomMessageWindow(state, prevJid, []) ?? state)
     }
     // The tracker marks the room active with the divider it derives, in one write.
-    if (!roomJid || !roomReadTracker.activate(roomJid)) set({ activeRoomJid: roomJid })
+    if (!roomJid || !roomReadTracker.activate(roomJid)) {
+      set({ activeRoomJid: roomJid, targetMessageId: activationJump(get(), roomJid) })
+    }
     // After the active id has moved, so the recount does not see this room as active.
     if (prevJid && prevJid !== roomJid) roomReadTracker.deactivate(prevJid)
   },
 
-  activateRoom: timedActivation('roomOpen:room', async (roomJid) => {
+  activateRoom: timedActivation('roomOpen:room', async (roomJid, targetMessageId?: string | MessageRowRef) => {
     const token = ++activationToken
     const report = isDiagnosticObserved('room-open-stage')
       ? (stage: RoomOpenStageDiagnostic['stage']) => publishDiagnostic('room-open-stage', roomOpenStageEvent, {
@@ -3232,7 +3242,7 @@ export const roomStore = createStore<RoomState>()(
     if (roomJid) {
       // Signal the hydration window so the UI can hold a neutral surface
       // instead of flashing the empty state while the cache read is in flight.
-      const activation = { roomJid }
+      const activation = { roomJid, targetMessageId }
       const isCurrent = captureRoomCacheRead(roomJid)
       set({ activationPending: true, pendingActivation: activation })
       report?.('cache-start')
@@ -3240,7 +3250,7 @@ export const roomStore = createStore<RoomState>()(
       report?.('cache-end')
       // A newer activation started while the cache read was in flight: it owns
       // the pending flag now, so bail without clearing it.
-      if (token !== activationToken) return
+      if (get().pendingActivation !== activation) return
       // XEP-0490: fold any pending remote read position into the read pointer
       // BEFORE setActiveRoom derives the new-message divider (parity with
       // chatStore.activateConversation). Forward-only against the loaded
@@ -3295,7 +3305,7 @@ export const roomStore = createStore<RoomState>()(
           report?.('cache-start')
           await get().loadMessagesAroundFromCache(roomJid, pointerRow)
           report?.('cache-end')
-          if (token !== activationToken) return
+          if (get().pendingActivation !== activation) return
           // Retry against the post-load slice: it may now contain both the
           // local pointer and remote marker needed for archive-index ordering.
           foldOnce('around slice')
@@ -3305,8 +3315,13 @@ export const roomStore = createStore<RoomState>()(
     }
     // Set active and clear pending atomically (same React commit) so the view
     // swaps straight from loading surface to content with no empty-state frame.
-    get().setActiveRoom(roomJid)
-    if (roomJid && token === activationToken) report?.('activate')
+    if (roomJid && roomJid === get().activeRoomJid && targetMessageId) {
+      get().setTargetMessageId(targetMessageId)
+    } else {
+      get().setActiveRoom(roomJid)
+    }
+    if (token !== activationToken) return
+    if (roomJid) report?.('activate')
     set({ activationPending: false, pendingActivation: null })
   }),
 

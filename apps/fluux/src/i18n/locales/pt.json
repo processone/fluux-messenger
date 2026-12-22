@@ -805,6 +805,11 @@
             "omemoDeviceListUnavailable": "Mensagem não enviada. Não foi possível ler a lista de dispositivos OMEMO.",
             "omemoDeviceListChanged": "Mensagem não enviada. A lista OMEMO ou a confiança mudou. Tente novamente.",
             "omemoNotReady": "Não enviado. A proteção OMEMO não está pronta. Verifique as configurações de criptografia e tente novamente.",
+            "omemoPlaintext": {
+                "title": "Enviar sem criptografia?",
+                "message": "Esta conversa contém mensagens encriptadas com OMEMO, que o Fluux não suporta neste dispositivo. A sua mensagem será enviada sem criptografia.",
+                "send": "Enviar sem criptografia"
+            },
             "omemoLegacyTextOnly": "Mensagem não enviada. A versão antiga do OMEMO não suporta este tipo de mensagem.",
             "omemoDowngraded": "A mensagem não foi enviada. O dispositivo deste contacto já não oferece OMEMO 2, apenas a versão anterior, menos segura. Reveja as chaves antes de enviar.",
             "omemoLegacyDeviceIdCollision": "A mensagem não foi enviada. Entrega bloqueada: dois dispositivos têm o mesmo ID na versão anterior do OMEMO.",

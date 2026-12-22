@@ -800,6 +800,11 @@
             "omemoDeviceListUnavailable": "Viestiä ei lähetetty. OMEMO-laiteluetteloa ei voitu lukea.",
             "omemoDeviceListChanged": "Viestiä ei lähetetty. OMEMO-luettelo tai luottamus muuttui. Yritä uudelleen.",
             "omemoNotReady": "Ei lähetetty. OMEMO-suojaus ei ole valmis. Tarkista salausasetukset ja yritä uudelleen.",
+            "omemoPlaintext": {
+                "title": "Lähetetäänkö salaamattomana?",
+                "message": "Tässä keskustelussa on OMEMOlla salattuja viestejä, mutta Fluux ei tue OMEMOa tällä laitteella. Viestisi lähetetään salaamattomana.",
+                "send": "Lähetä salaamattomana"
+            },
             "omemoLegacyTextOnly": "Viestiä ei lähetetty. Vanha OMEMO-versio ei tue tätä viestityyppiä.",
             "omemoDowngraded": "Viestiä ei lähetetty. Tämän yhteystiedon laite ei enää tarjoa OMEMO 2:ta, vain vanhempaa ja heikommin suojattua versiota. Tarkista avaimet ennen lähettämistä.",
             "omemoLegacyDeviceIdCollision": "Viestiä ei lähetetty. Kahdella laitteella on vanhassa OMEMO-versiossa sama tunniste, joten toimitus estettiin.",

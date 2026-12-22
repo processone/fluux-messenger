@@ -800,6 +800,11 @@
             "omemoDeviceListUnavailable": "Beskeden blev ikke sendt. Kunne ikke læse listen over OMEMO-enheder.",
             "omemoDeviceListChanged": "Beskeden blev ikke sendt. OMEMO-listen eller tilliden er ændret. Prøv igen.",
             "omemoNotReady": "Ikke sendt. OMEMO-beskyttelsen er ikke klar. Tjek krypteringsindstillingerne, og prøv igen.",
+            "omemoPlaintext": {
+                "title": "Send uden kryptering?",
+                "message": "Denne samtale indeholder beskeder krypteret med OMEMO, som Fluux ikke understøtter på denne enhed. Din besked sendes ukrypteret.",
+                "send": "Send ukrypteret"
+            },
             "omemoLegacyTextOnly": "Beskeden blev ikke sendt. Ældre OMEMO understøtter ikke denne type besked.",
             "omemoDowngraded": "Beskeden blev ikke sendt. Kontaktens enhed tilbyder ikke længere OMEMO 2, kun den ældre og mindre sikre version. Gennemgå nøglerne, før du sender.",
             "omemoLegacyDeviceIdCollision": "Beskeden blev ikke sendt. To enheder har samme id i den ældre version af OMEMO, så leveringen blev blokeret.",

@@ -105,10 +105,12 @@ describe('room message link navigation', () => {
   ])('settles a %s target with the correct notice and no repeated lookup', async (kind, notice) => {
     const { result } = renderHook(useRoomMessageLink)
     act(() => result.current(link))
+    act(() => roomStore.setState({ activeRoomJid: 'other@conference.example.com', targetMessageId: 'other-jump' }))
     locate.mockResolvedValue({ kind })
     vi.spyOn(roomStore.getState(), 'recenterToLatest').mockResolvedValue(true)
     act(() => roomStore.getState().addRoom({ ...roomStore.getState().rooms.get(link.roomJid)!, joined: true }))
     await waitFor(() => expect(toast).toHaveBeenCalledWith('error', notice))
+    expect(roomStore.getState().targetMessageId).toBe('other-jump')
     act(() => roomStore.setState({ activeRoomJid: link.roomJid }))
     expect(locate).toHaveBeenCalledTimes(1)
     expect(bridge).not.toHaveBeenCalled()

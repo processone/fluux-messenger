@@ -50,7 +50,7 @@ vi.mock('@fluux/sdk', async importOriginal => ({
   // The row as storage holds it when Send is pressed.
   resolveRoomMessageSnapshot: async () => session.stored,
   useXMPPContext: () => ({ client: { messages: { forwardMessage: (...args: Parameters<Chat['forwardMessage']>) => (session.chat as Chat).forwardMessage(...args) } } }),
-  chatStore: { subscribe: () => () => {}, getState: () => ({ conversations: new Map() }) },
+  chatStore: { subscribe: () => () => {}, getState: () => ({ conversations: new Map(), messages: new Map() }) },
   roomStore: { getState: () => ({ rooms: new Map([['ops@conference.fluux.chat', { joined: true }]]) }) },
 }))
 

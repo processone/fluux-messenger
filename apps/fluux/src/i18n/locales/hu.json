@@ -800,6 +800,11 @@
             "omemoDeviceListUnavailable": "Az üzenet nem ment el. Az OMEMO-eszközlista nem olvasható.",
             "omemoDeviceListChanged": "Az üzenet nem ment el. Az OMEMO-lista vagy a bizalom megváltozott. Próbálja újra.",
             "omemoNotReady": "Nem sikerült elküldeni. Az OMEMO-védelem még nem áll készen. Ellenőrizd a titkosítási beállításokat, és próbáld újra.",
+            "omemoPlaintext": {
+                "title": "Elküldöd titkosítás nélkül?",
+                "message": "Ebben a beszélgetésben OMEMO-val titkosított üzenetek vannak, amelyet a Fluux ezen az eszközön nem támogat. Az üzeneted titkosítatlanul lesz elküldve.",
+                "send": "Küldés titkosítatlanul"
+            },
             "omemoLegacyTextOnly": "Az üzenet nem lett elküldve. A régi OMEMO nem támogatja ezt az üzenettípust.",
             "omemoDowngraded": "Az üzenet nem lett elküldve. A partner eszköze már nem kínálja az OMEMO 2-t, csak a régebbi, kevésbé biztonságos verziót. Küldés előtt ellenőrizze a kulcsait.",
             "omemoLegacyDeviceIdCollision": "Az üzenet nem lett elküldve. Két eszköz azonos azonosítót használ az OMEMO régebbi verziójában, ezért a kézbesítés le lett tiltva.",

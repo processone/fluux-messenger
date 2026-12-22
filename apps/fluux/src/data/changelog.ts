@@ -28,6 +28,7 @@ export const changelog: ChangelogEntry[] = [
         'Native XMPP accounts now remember the server’s public key instead of its certificate. A valid certificate renewal with the same key no longer prompts; a different key stops sign-in for review. The same trust applies to iPhone notification previews.',
         'In OMEMO 2 desktop chats, Fluux explains when a message was not encrypted for this device and how to ask for a fresh encrypted copy',
         'The Windows top bar no longer repeats the window title, even when no conversations are pinned. The title still appears in the taskbar and Alt+Tab',
+        'On the web and iPhone, Fluux now asks before sending an unencrypted message in a one-to-one chat that contains OMEMO messages it cannot read',
       ],
     }, {
       type: 'fixed',

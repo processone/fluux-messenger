@@ -806,6 +806,11 @@
             "omemoDeviceListUnavailable": "Zpráva nebyla odeslána. Seznam zařízení OMEMO se nepodařilo načíst.",
             "omemoDeviceListChanged": "Zpráva nebyla odeslána. Seznam OMEMO nebo důvěra se změnily. Zkuste to znovu.",
             "omemoNotReady": "Neodesláno. Ochrana OMEMO není připravena. Zkontrolujte nastavení šifrování a zkuste to znovu.",
+            "omemoPlaintext": {
+                "title": "Odeslat bez šifrování?",
+                "message": "Tato konverzace obsahuje zprávy šifrované pomocí OMEMO, které Fluux na tomto zařízení nepodporuje. Vaše zpráva bude odeslána nešifrovaně.",
+                "send": "Odeslat nešifrovaně"
+            },
             "omemoLegacyTextOnly": "Zpráva nebyla odeslána. Starší verze OMEMO tento typ zprávy nepodporuje.",
             "omemoDowngraded": "Zpráva nebyla odeslána. Zařízení tohoto kontaktu už nenabízí OMEMO 2, jen starší a méně bezpečnou verzi. Před odesláním zkontrolujte jeho klíče.",
             "omemoLegacyDeviceIdCollision": "Zpráva nebyla odeslána. Dvě zařízení mají ve starší verzi OMEMO stejné ID, proto bylo doručení zablokováno.",

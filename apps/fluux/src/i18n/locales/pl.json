@@ -806,6 +806,11 @@
             "omemoDeviceListUnavailable": "Nie wysłano wiadomości. Nie udało się odczytać listy urządzeń OMEMO.",
             "omemoDeviceListChanged": "Nie wysłano wiadomości. Lista OMEMO lub zaufanie się zmieniły. Spróbuj ponownie.",
             "omemoNotReady": "Nie wysłano. Ochrona OMEMO nie jest gotowa. Sprawdź ustawienia szyfrowania i spróbuj ponownie.",
+            "omemoPlaintext": {
+                "title": "Wysłać bez szyfrowania?",
+                "message": "Ta rozmowa zawiera wiadomości zaszyfrowane metodą OMEMO, której Fluux nie obsługuje na tym urządzeniu. Twoja wiadomość zostanie wysłana bez szyfrowania.",
+                "send": "Wyślij bez szyfrowania"
+            },
             "omemoLegacyTextOnly": "Nie wysłano wiadomości. Starsza wersja OMEMO nie obsługuje tego typu wiadomości.",
             "omemoDowngraded": "Wiadomość nie została wysłana. Urządzenie tego kontaktu nie oferuje już OMEMO 2, tylko starszą, mniej bezpieczną wersję. Sprawdź klucze przed wysłaniem.",
             "omemoLegacyDeviceIdCollision": "Wiadomość nie została wysłana. Zablokowano dostarczenie: dwa urządzenia mają ten sam identyfikator w starszej wersji OMEMO.",

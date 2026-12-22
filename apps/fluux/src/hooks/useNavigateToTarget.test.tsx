@@ -152,7 +152,7 @@ describe('useNavigateToTarget', () => {
       expect(mockState.activateRoom).toHaveBeenCalledWith('dev@conference.example.com')
     })
 
-    it('should set targetMessageId in room store when messageId is provided', () => {
+    it('passes the jump to activation without exposing it to the outgoing room', () => {
       const { result } = renderHook(() => useNavigateToTarget(), {
         wrapper: createWrapper('/rooms'),
       })
@@ -161,8 +161,8 @@ describe('useNavigateToTarget', () => {
         result.current.navigateToRoom('general@conference.example.com', 'msg-456')
       })
 
-      expect(mockState.setRoomTargetMessageId).toHaveBeenCalledWith('msg-456')
-      expect(mockState.activateRoom).toHaveBeenCalledWith('general@conference.example.com')
+      expect(mockState.setRoomTargetMessageId).not.toHaveBeenCalled()
+      expect(mockState.activateRoom).toHaveBeenCalledWith('general@conference.example.com', 'msg-456')
     })
 
     it('should not set targetMessageId when messageId is omitted', () => {

@@ -16,6 +16,7 @@ import { VerifyPeerDialog } from './VerifyPeerDialog'
 import { useChatStore, useConnectionStore, useBlockingStore } from '@fluux/sdk/react'
 import { useMessageHoverState, useConversationDraft, useTimeFormat } from '@/hooks'
 import { useConversationThread } from '@/hooks/useConversationThread'
+import { useOmemoPlaintextConfirm } from '@/hooks/useOmemoPlaintextConfirm'
 import { useDraftResumeTarget, type RegisterDraftResume } from '@/hooks/useDraftResumeTarget'
 import { Loader2 } from 'lucide-react'
 import { MessageBubble, MessageList as MessageListComponent, shouldShowAvatar, groupHeaderIndex, buildReplyContext } from './conversation'
@@ -1031,6 +1032,7 @@ export const MessageInput = memo(function MessageInput({
     : null
 
   const sendBlock = encryptionSendBlock(encryptionState)
+  const omemoPlaintext = useOmemoPlaintextConfirm(type === 'chat' ? conversationId : null, encryptionClient)
 
   // Show a banner notice when the reply will be sent in cleartext but the
   // quoted message arrived encrypted — the SDK strips the quote in that case.
@@ -1100,6 +1102,10 @@ export const MessageInput = memo(function MessageInput({
       useToastStore.getState().addToast('error', encryptionSendErrorMessage(toast, t(toast)))
       return false
     }
+
+    // Ask before the upload, so a refusal leaves no unencrypted file on the server.
+    const plaintextAllowed = omemoPlaintext.confirm()
+    if (plaintextAllowed !== true && !await plaintextAllowed) return false
 
     // Unarchive conversation if archived (user is actively chatting)
     // and switch to Messages view to see it in the main list
@@ -1201,6 +1207,7 @@ export const MessageInput = memo(function MessageInput({
         encryptionState={encryptionState}
         onEncryptionClick={onEncryptionClick}
       />
+      {omemoPlaintext.dialog}
     </>
   )
 })

@@ -800,6 +800,11 @@
             "omemoDeviceListUnavailable": "消息未发送。无法读取 OMEMO 设备列表。",
             "omemoDeviceListChanged": "消息未发送。OMEMO 设备列表或信任状态已更改。请重试。",
             "omemoNotReady": "未发送。OMEMO 保护尚未就绪。请检查加密设置，然后重试。",
+            "omemoPlaintext": {
+                "title": "不加密发送？",
+                "message": "此对话中有使用 OMEMO 加密的消息，而 Fluux 在此设备上不支持 OMEMO。您的消息将以未加密的形式发送。",
+                "send": "不加密发送"
+            },
             "omemoLegacyTextOnly": "消息未发送。旧版 OMEMO 不支持此类消息。",
             "omemoDowngraded": "消息未发送。该联系人的设备不再提供 OMEMO 2，仅提供安全性较低的旧版本。发送前请检查其密钥。",
             "omemoLegacyDeviceIdCollision": "消息未发送。两台设备使用相同的旧版 OMEMO 设备 ID，因此消息无法送达。",
