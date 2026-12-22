@@ -276,6 +276,19 @@ npm run test:run -w @fluux/sdk -- --maxWorkers=1
 
 ### Browser invariant suites
 
+`npm run test:e2e -- --project="xmpp-middleware-*"` starts a loopback XMPP
+server and signs in through the real web app. It exercises legacy resource
+binding and checks that a server ping gets a matching IQ result without any
+unhandled page errors or detached middleware diagnostics. Standalone runs start
+an owned server on a free port; set `FLUUX_E2E_PORT` if the default is in use.
+The bundled run verifies the served development files before launching browsers.
+Only explicit local prebuilt runs may reuse a preview, with the same verification.
+The development server and the bundled E2E build complete the two detached
+xmpp.js 0.14.0 middleware calls. Production builds and installed dependencies
+are not rewritten. Remove the development transform when the published dependency
+returns the incoming chain and waits for downstream resource-binding work. Rerun
+the loopback test without the transform before retiring it.
+
 `npm run test:e2e -- --project=pwa-startup-chromium` checks the built app's root
 page in a fresh Chromium context. The app must activate its own worker, then
 open a fresh offline document through that worker. The test is skipped in

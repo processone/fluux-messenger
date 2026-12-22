@@ -113,6 +113,7 @@ const SUITES = [
   { name: 'presence-burst', testMatch: 'presence-burst.ts' },
   { name: 'connection-step', testMatch: 'connection-step.ts' },
   { name: 'connection-security', testMatch: 'connection-security.ts' },
+  { name: 'xmpp-middleware', testMatch: 'xmpp-middleware.ts' },
   { name: 'hinge-layout', testMatch: 'hinge-layout.ts' },
   { name: 'landscape-panes', testMatch: 'landscape-panes.ts' },
   { name: 'harness-activate-chat', testMatch: 'harness-activate-chat.ts' },
@@ -157,8 +158,8 @@ const excludeWebkitScrollReading = process.env.FLUUX_E2E_EXCLUDE_WEBKIT_SCROLL_R
 
 export default defineConfig({
   testDir: '.',
-  // Playwright runs this after starting or reusing the preview and before launching workers.
-  globalSetup: prebuiltDemo ? './harness/verifyLocalDemo.ts' : undefined,
+  // A reused production preview can pass the launch check without exercising development middleware.
+  globalSetup: useDevServer ? undefined : './harness/verifyLocalDemo.ts',
 
   // No globalSetup warm-up, and no more load-time optimisation aimed at the first-attempt
   // webkit stall. Two attempts were made and both failed: a warm-up that loaded the demo
@@ -282,8 +283,8 @@ export default defineConfig({
       ? isolatedPort === null ? 'npm run dev' : `npm run dev -w @xmpp/fluux -- --host 127.0.0.1 --port ${isolatedPort} --strictPort`
       : prebuiltDemo ? previewCommand : `npm run build:e2e && ${previewCommand}`,
     url: BASE_URL,
-    // CI always starts a fresh server; locally reuse a running one if present.
-    reuseExistingServer: !process.env.CI,
+    // Standalone runs must not skip the build or use an unrelated dev server.
+    reuseExistingServer: prebuiltDemo && !process.env.CI,
     // The build runs inside this budget (~10s locally, more on a cold CI runner), so it
     // is roomier than the dev server's would need to be.
     timeout: useDevServer ? 120_000 : 240_000,
