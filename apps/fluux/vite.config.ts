@@ -9,6 +9,7 @@ import { resolve } from 'path'
 import { createRequire } from 'module'
 import { resolveAnomalyGate } from './src/anomaly/gate'
 import { anomalyBuildAudit } from './scripts/anomalyBuildAudit'
+import { xmppMiddlewareCompletion } from './scripts/xmppMiddlewareCompletion'
 
 // Resolve packages via Node's module resolution (walks up parent dirs) instead of
 // a hardcoded ../../node_modules path. The latter assumes apps/fluux sits directly
@@ -52,6 +53,7 @@ const appVersion = getVersion()
  * config in a function and reindenting 150 lines of unrelated code.
  */
 const isE2EBuild = process.env.FLUUX_E2E_BUILD === '1'
+const xmppCompletion = xmppMiddlewareCompletion()
 
 export default defineConfig(({ mode }) => ({
   base: './',
@@ -63,6 +65,7 @@ export default defineConfig(({ mode }) => ({
     },
   },
   plugins: [
+    xmppCompletion.build,
     react(),
     babel({
       plugins: [['babel-plugin-react-compiler', reactCompilerOptions]],
@@ -174,6 +177,9 @@ export default defineConfig(({ mode }) => ({
   },
   optimizeDeps: {
     exclude: ['@fluux/sdk', '@fluux/openpgp-plugin', '@fluux/omemo-plugin'], // Don't pre-bundle local SDK so changes are picked up
+    rolldownOptions: {
+      plugins: [xmppCompletion.optimizer],
+    },
   },
   build: {
     modulePreload: false,
