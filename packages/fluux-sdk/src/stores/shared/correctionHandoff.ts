@@ -3,7 +3,7 @@ import type { SDKEvents } from '../../core/types/sdk-events'
 import { roomStanzaIdsMergeable } from '../../utils/roomStanzaId'
 import { resolveCorrectionUpdates, type StoredMessage, type StoredRoomMessage } from '../../core/types/message-internal'
 import { archiveIdentityConflict, chatArchiveConflict, CHAT_SCOPE, chatMessageAuthor, identityKeys, mergedChatRetractionMask, roomMessageAuthor, roomScope, sameLogicalMessage } from '../../utils/messageIdentity'
-import { reconcileHistoryMessages } from '../../utils/messageCache'
+import { reconcileHistoryMessages, roomCorrectionRefreshUnnecessary } from '../../utils/messageCache'
 import { getStorageScopeJid } from '../../utils/storageScope'
 import { moderationMetadata } from '../../utils/moderation'
 
@@ -100,9 +100,16 @@ export function reconcileCachedCorrections<T extends Row>(resident: T[], cached:
   return messages
 }
 
-export async function refreshCachedCorrections<T extends Row>(cached: T[], isCurrent: () => boolean): Promise<T[]> {
+export async function refreshCachedCorrections<T extends Row>(
+  cached: T[], isCurrent: () => boolean, latestRoomJid?: string,
+): Promise<T[]> {
   if (!cached.length || !isCurrent()) return []
   const scope = getStorageScopeJid()
+  if (latestRoomJid && cached[0].type === 'groupchat') {
+    const clean = await roomCorrectionRefreshUnnecessary(cached as StoredRoomMessage[], latestRoomJid, scope)
+    if (!isCurrent()) return []
+    if (clean) return cached
+  }
   const refreshed = cached[0].type === 'chat'
     ? await reconcileHistoryMessages('chat', cached as StoredMessage[], () => [], scope)
     : await reconcileHistoryMessages('room', cached as StoredRoomMessage[], () => [], scope)

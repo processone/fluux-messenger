@@ -211,6 +211,104 @@ describe('adaptive room reconciliation', () => {
     return history
   }
 
+  it('probes only keys on a warm latest page and falls back for concurrent corrections', async () => {
+    const history = await seedLargeRoom()
+    const rows = history.slice(-100)
+    await save('room', history.slice(0, 9).map(row => ({ ...row, isEdited: true, body: 'old edit' })))
+    const probes = vi.spyOn(IDBIndex.prototype, 'getKey')
+    const bodies = vi.spyOn(IDBIndex.prototype, 'getAll')
+    const refresh = () => refreshCachedCorrections(rows, () => true, ROOM)
+    expect(await refresh()).toBe(rows)
+    expect(probes).toHaveBeenCalledTimes(2)
+    expect(bodies).not.toHaveBeenCalled()
+    await save('room', [
+      { ...rows[2], isEdited: true, body: 'updated', correctionTimestamp: 1800000000000 },
+      { ...rows[3], body: '', isRetracted: true },
+    ])
+    bodies.mockClear()
+    const fresh = await refresh()
+    expect(fresh[2].body).toBe('updated')
+    expect(fresh[3].isRetracted).toBe(true)
+    expect(bodies).toHaveBeenCalledTimes(2)
+    expect(fresh[2]).not.toHaveProperty('correctionArchiveId')
+  })
+
+  it('keeps the first large-room read, other windows and ambiguous pages on normal reconciliation', async () => {
+    const history = Array.from({ length: 240 }, (_, i) => message('room', i) as StoredRoomMessage)
+    await save('room', history)
+    const rows = history.slice(-100)
+    const probes = vi.spyOn(IDBIndex.prototype, 'getKey')
+    await refreshCachedCorrections(rows, () => true, ROOM)
+    await refreshCachedCorrections(rows, () => true)
+    await refreshCachedCorrections(rows.slice(1), () => true, ROOM)
+    for (const patch of [{ stanzaId: undefined }, { roomJid: 'elsewhere' }, { isEdited: true },
+      { correctionStanzaIds: ['alias'] }, { isRetracted: true }]) {
+      await refreshCachedCorrections([{ ...rows[0], ...patch }, ...rows.slice(1)], () => true, ROOM)
+    }
+    expect(probes).not.toHaveBeenCalled()
+    await refreshCachedCorrections(rows, () => true, ROOM)
+    expect(probes).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the sparse index scoped and current through reactions, rekeying and deletion', async () => {
+    const rows = (await seedLargeRoom()).slice(-100)
+    const row = rows[0]
+    const other = 'other@conference.example.test'
+    await save('room', [{ ...row, roomJid: other, from: other + '/sender', isEdited: true }])
+    const db = await openDB('fluux-message-cache')
+    const count = (id: string) => db.countFromIndex('room-messages-canonical', 'roomCorrections', [ROOM, id])
+    try {
+      expect(await db.countFromIndex('room-messages-canonical', 'roomCorrections')).toBe(1)
+      expect(await refreshCachedCorrections(rows, () => true, ROOM)).toBe(rows)
+      await cache.updateMessage('room', ROOM, row.id, { correctionStanzaIds: ['alias'] })
+      await cache.updateMessageReactions('room', ROOM, row.id, ROOM + '/other', ['👍'])
+      expect(await count(row.stanzaId!)).toBe(1)
+      await cache.updateMessage('room', ROOM, row.id, { stanzaId: undefined })
+      expect(await count(row.stanzaId!)).toBe(0)
+      expect(await count('')).toBe(1)
+      await cache.updateMessage('room', ROOM, row.id, { stanzaId: 'new-archive' })
+      expect(await count('')).toBe(0)
+      expect(await count('new-archive')).toBe(1)
+      await cache.deleteMessage('room', ROOM, row.id)
+      expect(await count('new-archive')).toBe(0)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('falls back for an unrelated correction inside a scattered range without applying it', async () => {
+    const history = await seedLargeRoom()
+    const rows = [history[0], ...history.slice(-99)]
+    await save('room', [{ ...history[50], isEdited: true, body: 'unrelated' }])
+    const reads = vi.spyOn(IDBIndex.prototype, 'getAll')
+    expect(await refreshCachedCorrections(rows, () => true, ROOM)).toEqual(rows)
+    expect(reads).toHaveBeenCalled()
+  })
+
+  it('preserves legacy tombstones and retries an aborted probe without publishing stale rows', async () => {
+    const rows = (await seedLargeRoom()).slice(-100)
+    await cache.updateMessage('room', ROOM, rows[5].id, { stanzaId: undefined, isRetracted: true })
+    const db = await openDB('fluux-message-cache')
+    expect(await db.countFromIndex('room-messages-canonical', 'roomCorrections', [ROOM, ''])).toBe(1)
+    db.close()
+    const refresh = () => refreshCachedCorrections(rows, () => true, ROOM)
+    expect((await refresh())[5].isRetracted).toBe(true)
+    const getKey = IDBIndex.prototype.getKey
+    const probes = vi.spyOn(IDBIndex.prototype, 'getKey').mockImplementationOnce(function (this: IDBIndex, key) {
+      const request = getKey.call(this, key)
+      this.objectStore.transaction.abort()
+      return request
+    })
+    expect((await refresh())[5].isRetracted).toBe(true)
+    expect(probes).toHaveBeenCalled()
+    let current = true
+    probes.mockImplementationOnce(function (this: IDBIndex, key) {
+      current = false
+      return getKey.call(this, key)
+    })
+    expect(await refreshCachedCorrections(rows, () => current, ROOM)).toEqual([])
+  })
+
   it.each([100, 150])('reads one bounded range of %i archive entries and batches secondary checks', async span => {
     const history = await seedLargeRoom()
     const rows = [history[history.length - span], ...history.slice(-99)]

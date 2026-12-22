@@ -128,7 +128,8 @@ const DB_NAME = 'fluux-message-cache'
 // v11: no bare `timestamp` index on either message store. The compound
 // conv_timestamp / room_timestamp indexes serve every time-ordered read.
 // v12: sparse room index for rows not reachable by their own archive ID.
-const DB_VERSION = 12
+// v13: sparse room correction and retraction index by archive ID.
+const DB_VERSION = 13
 const ARCHIVE_SIGNALS_STORE = 'archive-signals'
 // The canonical chat store (v5+). Keyed by the conversation-qualified canonical key.
 const MESSAGES_STORE = 'messages-canonical'
@@ -179,6 +180,8 @@ export interface StoredRoomMessage
   cacheKey: string
   /** Storage-only key for rows outside the scope of archive-ID reads. */
   uncoveredRoom?: string
+  /** Storage-only. Empty string marks corrections without an archive ID. */
+  correctionArchiveId?: string
   /** Every room-scoped identity tier this row is known under (see {@link identityKeys}). */
   identityKeys: string[]
   /** Every client-generated `id` this row has absorbed (a merged row may carry more than one). */
@@ -225,6 +228,7 @@ interface MessageCacheSchema extends DBSchema {
     indexes: {
       roomJid: string
       uncoveredRoom: string
+      roomCorrections: [string, string]
       // multiEntry over identityKeys[] — the finder resolves every identity tier here.
       identityKeys: string
       // multiEntry over ids[] — a merged row is findable by EVERY absorbed client id.
@@ -393,10 +397,13 @@ function getDB(scopeJid: string | null = getStorageScopeJid(), clearingLogout = 
         drain.room = db.objectStoreNames.contains(LEGACY_ROOM_MESSAGES_STORE as never)
       }
 
-      // Create and populate the index atomically so a reader can never skip
-      // secondary lookups on the strength of a partially populated index.
+      // Both backfills share the schema transaction. A partial index cannot
+      // safely rule out matching rows.
       if (oldVersion < 12) {
         transaction.objectStore(ROOM_MESSAGES_STORE).createIndex('uncoveredRoom', 'uncoveredRoom')
+      }
+      if (oldVersion < 13) {
+        transaction.objectStore(ROOM_MESSAGES_STORE).createIndex('roomCorrections', ['roomJid', 'correctionArchiveId'])
       }
 
       // idb does NOT await this callback, and rethrowing would be an unhandled
@@ -528,23 +535,32 @@ function serializeRoomMessage(message: RoomMessage): StoredRoomMessage {
   }
 }
 
-// Only skip secondary reads when every possible match is accounted for. A
-// populated stanzaId alone does not guarantee its alias exists in an older row.
+function hasRoomCorrection(row: Pick<RoomMessage, 'isEdited' | 'isRetracted' | 'isModerated'> & MessageImplState) {
+  return row.isEdited || row.isRetracted || row.isModerated || row.correctionStanzaIds?.length ||
+    row.correctionTimestamp != null || row.correctionRevision || row.correctionAlternatives?.length ||
+    row.correctionHandoff || row.liveCorrection
+}
+
 function indexedRoomRow(row: StoredRoomMessage): StoredRoomMessage {
-  if (row.stanzaId && row.identityKeys.includes(tierKey(roomScope(row.roomJid), 'stanzaId', row.stanzaId))) {
-    if (!('uncoveredRoom' in row)) return row
-    const { uncoveredRoom: _index, ...covered } = row
-    return covered
-  }
-  return row.uncoveredRoom === row.roomJid ? row : { ...row, uncoveredRoom: row.roomJid }
+  // A populated stanzaId alone does not guarantee its alias exists in an older row.
+  const covered = row.stanzaId && row.identityKeys.includes(tierKey(roomScope(row.roomJid), 'stanzaId', row.stanzaId))
+  const uncoveredRoom = covered ? undefined : row.roomJid
+  const correctionArchiveId = hasRoomCorrection(row) ? (typeof row.stanzaId === 'string' ? row.stanzaId : '') : undefined
+  if (row.uncoveredRoom === uncoveredRoom && row.correctionArchiveId === correctionArchiveId) return row
+  const indexed = { ...row }
+  if (uncoveredRoom === undefined) delete indexed.uncoveredRoom
+  else indexed.uncoveredRoom = uncoveredRoom
+  if (correctionArchiveId === undefined) delete indexed.correctionArchiveId
+  else indexed.correctionArchiveId = correctionArchiveId
+  return indexed
 }
 
 /**
  * Convert a stored room message back to RoomMessage format (number -> Date).
  */
 function deserializeRoomMessage(stored: StoredRoomMessage): RoomMessage {
-  if ('uncoveredRoom' in stored) {
-    const { uncoveredRoom: _index, ...message } = stored
+  if ('uncoveredRoom' in stored || 'correctionArchiveId' in stored) {
+    const { uncoveredRoom: _index, correctionArchiveId: _correction, ...message } = stored
     stored = message
   }
   return {
@@ -1321,7 +1337,7 @@ function stableStringify(v: unknown): string {
  */
 type CanonicalRow = Pick<
   StoredRoomMessage,
-  | 'cacheKey' | 'uncoveredRoom' | 'identityKeys' | 'ids' | 'timestamp' | 'from' | 'id' | 'body'
+  | 'cacheKey' | 'uncoveredRoom' | 'correctionArchiveId' | 'identityKeys' | 'ids' | 'timestamp' | 'from' | 'id' | 'body'
   | 'stanzaId' | 'localRowRef' | 'originId' | 'occupantId' | 'reactions' | 'reactionTimestamps' | 'isEdited' | 'correctionTimestamp' | 'correctionTimestampSource' | 'correctionRevision' | 'correctionStanzaIds' | 'correctionAlternatives'
   | 'isRetracted' | 'retractedAt' | 'retractionMaskOnly' | 'isModerated' | 'moderatedBy' | 'moderationReason'
   | 'isMention' | 'pollClosed' | 'pollClosedAt' | 'deliveryError'
@@ -1340,7 +1356,8 @@ function contentProjection(m: CanonicalRow): unknown {
   const {
     stanzaId: _s, localRowRef: _lr, originId: _o, occupantId: _oi, timestamp: _t, reactions: _r, reactionTimestamps: _rts,
     receivedAt: _ra2, isDelayed: _d, joinHistoryOrder: _history,
-    uncoveredRoom: _index, identityKeys: _ik, ids: _ids, correctionStanzaIds: _cs, correctionRevision: _cr, correctionAlternatives: _ca,
+    uncoveredRoom: _index, correctionArchiveId: _correction, identityKeys: _ik, ids: _ids,
+    correctionStanzaIds: _cs, correctionRevision: _cr, correctionAlternatives: _ca,
     isRetracted: _rt, retractedAt: _ra, retractionMaskOnly: _mask, isModerated: _m, moderatedBy: _mb, moderationReason: _mr,
     pollClosed: _pc, pollClosedAt: _pca, deliveryError: _de, cacheKey: _ck, ...content
   } = m
@@ -1678,10 +1695,38 @@ function reconcileRoomRetractionRow(page: StoredRoomMessage, held: StoredRoomMes
 // freshness. No message data survives the reconciliation transaction.
 type LargeRoomStrategy = 'probe' | 'exact'
 const largeRoomsByDB = new WeakMap<IDBPDatabase<MessageCacheSchema>, Map<string, LargeRoomStrategy>>()
+
 const MAX_LARGE_ROOM_HINTS = 128
 const MAX_ROOM_SNAPSHOT_ROWS = 200
 const MAX_ARCHIVE_RANGE = 150
 const MAX_UNCOVERED_ROWS = 16
+
+/** Only a fresh negative probe can rule out a correction since the latest-page read. */
+export async function roomCorrectionRefreshUnnecessary(
+  messages: readonly (RoomMessage & MessageImplState)[], roomJid: string, scopeJid: string | null,
+): Promise<boolean> {
+  if (messages.length !== MAM_CACHE_LOAD_LIMIT) return false
+  const ids: string[] = []
+  for (const row of messages) {
+    if (row.type !== 'groupchat' || row.roomJid !== roomJid || hasRoomCorrection(row) ||
+      typeof row.stanzaId !== 'string' || !row.stanzaId.trim()) return false
+    ids.push(row.stanzaId)
+  }
+  try {
+    const db = await getDB(scopeJid)
+    if (!largeRoomsByDB.get(db)?.has(roomJid)) return false
+    // roomStanzaIdsMergeable rejects distinct archive IDs. Scattered IDs can
+    // widen the range, but only cause extra fallbacks. Legacy rows may match any ID.
+    ids.sort()
+    const range = IDBKeyRange.bound([roomJid, ids[0]], [roomJid, ids[ids.length - 1]])
+    const tx = db.transaction(ROOM_MESSAGES_STORE)
+    const probe = async (key: [string, string] | IDBKeyRange) => tx.store.index('roomCorrections').getKey(key)
+    const [legacy, overlap] = await Promise.all([probe([roomJid, '']), probe(range), tx.done])
+    return legacy === undefined && overlap === undefined
+  } catch {
+    return false
+  }
+}
 
 type RoomReadStore = IDBPObjectStore<MessageCacheSchema, [typeof ROOM_MESSAGES_STORE], typeof ROOM_MESSAGES_STORE, 'readonly'>
 
