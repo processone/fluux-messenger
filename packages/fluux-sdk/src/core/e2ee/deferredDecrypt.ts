@@ -658,6 +658,15 @@ export class DeferredDecryptEngine {
     return true
   }
 
+  /** The sender's own message that an edit names, on screen or in the durable cache. */
+  private async findEditTarget(stores: StoreBindings, conversationId: string, targetId: string, senderJid: string): Promise<Message | undefined> {
+    const actor = { actorJid: getBareJid(senderJid) }
+    const resident = resolveMessageReference(stores.chat.getConversationMessages(conversationId), targetId, 'archive-first')
+      ?.candidates.find(({ message }) => chatMessageAuthor(message, actor))?.message
+    if (resident) return resident
+    return await stores.chat.resolveReactionTarget?.(conversationId, targetId, message => chatMessageAuthor(message, actor)) ?? undefined
+  }
+
   /** Apply a recovered signal through the same bindings as live traffic. */
   private applyChatModification(
     conversationId: string,
@@ -684,6 +693,7 @@ export class DeferredDecryptEngine {
         ...modification.updates,
         ...(modification.authorOnly && { originalBody: target.originalBody ?? target.body }),
       })
+      else if (modification.authorOnly) chatBindings.updateMessage(conversationId, modification.targetId, modification.updates, undefined, { actorJid })
     }
     chatBindings.removeMessage(conversationId, placeholder)
   }
@@ -793,7 +803,7 @@ export class DeferredDecryptEngine {
           ? { kind: 'unavailable', contentAvailability: { state: 'waiting' } }
           : { kind: 'pending' }
       }
-      // A reaction, retraction, link preview or correction changes another
+      // A reaction, retraction or link preview changes another
       // message and removes its placeholder, which would also drop the
       // encrypted copy before the signature check. It waits for that check.
       if (unverified && (isMessageSignal(stanza) || stanza.getChild('apply-to', NS_FASTEN))) {
@@ -893,7 +903,10 @@ export class DeferredDecryptEngine {
       // A room retry carries the original row separately from the chat journal.
       // An edit of a different row must not become a new readable message.
       const source = archiveMessage ?? (messageContext === 'room' ? diagnosticMessage : undefined)
-      if (correction?.targetId && source && !source.isEdited) {
+      // With no archive id to journal the edit under, an edit whose target is unknown is shown as
+      // a message of its own, as a live one is: dropping its row would lose the text.
+      if (correction?.targetId && source && !source.isEdited && (messageContext === 'room' || !stores ||
+          source.ownArchiveBy === scope.jid && !!source.ownArchiveId || await this.findEditTarget(stores, peer, correction.targetId, senderJid))) {
         return {
           kind: 'modification', stanza: stanza.toString(), securityContext, authoredAt: outcome.authoredAt,
           modification: { type: 'update', targetId: correction.targetId, authorOnly: true, updates: {

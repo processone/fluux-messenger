@@ -2337,14 +2337,14 @@ async function chatGetMessage(
 async function chatGetMessageByReference(
   conversationId: string,
   reference: string,
+  accepts: (message: Message) => boolean = () => true,
 ): Promise<Message | null> {
   if (!isIndexedDBAvailable()) return null
   const scope = captureStorageScope()
   const db = await getDB(scope.jid)
   const resolution = await findChatRowsByReference(db.transaction(MESSAGES_STORE).store, conversationId, reference, 'client-id-first')
   scope.assertCurrent()
-  const row = resolution?.candidates[0]
-  return row ? deserializeMessage(row) : null
+  return resolution?.candidates.map(deserializeMessage).find(accepts) ?? null
 }
 
 /** An id a forwarded copy carries, kept with what kind of id it is. */

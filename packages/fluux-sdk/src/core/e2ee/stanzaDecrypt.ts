@@ -121,16 +121,30 @@ const ALLOWED_PAYLOAD_CHILDREN = [
 ] as const
 
 /**
- * A forwarded copy holds text the forwarder chose, so on an encrypted message only the copy
- * inside the authenticated payload counts. Anything an intermediary appended outside it is dropped.
+ * An element's name and namespace as the feature parsers resolve them. `<c:replace xmlns:c="…"/>`
+ * and `<replace xmlns="…"/>` are the same element to `getChild`, so a check on the raw tag name or
+ * `xmlns` attribute would let an intermediary spell its way past it.
  */
-export function dropOuterForwardedCopy(stanza: Element): void {
+type ResolvedElement = Element & { getName?(): string; getNS?(): string | undefined }
+const localName = (el: ResolvedElement): string => el.getName?.() ?? el.name.slice(el.name.indexOf(':') + 1)
+const namespaceOf = (el: ResolvedElement): string | undefined => el.getNS?.() ?? el.attrs?.xmlns
+const isElement = (el: Element, name: string, ns: string): boolean => localName(el) === name && namespaceOf(el) === ns
+
+const isCorrectionMarker = (el: Element): boolean => isElement(el, 'replace', NS_CORRECTION)
+
+/**
+ * A forwarded copy holds text the forwarder chose, and a correction marker names the message the
+ * decrypted text replaces, so on an encrypted message only those inside the authenticated payload
+ * count. Anything an intermediary appended outside it is dropped.
+ */
+function dropUnauthenticatedOuterChildren(stanza: Element): void {
   // The marker that hides body text for the copy is dropped with it: only the payload may say which text the copy replaces.
   stanza.children = stanza.children.filter((child) => {
     if (typeof child === 'string') return true
     const el = child as Element
-    return !((el.name === 'forwarded' && el.attrs?.xmlns === NS_FORWARD)
-      || (el.name === 'fallback' && el.attrs?.xmlns === NS_FALLBACK && el.attrs?.for === NS_FORWARD))
+    return !(isElement(el, 'forwarded', NS_FORWARD)
+      || isCorrectionMarker(el)
+      || (isElement(el, 'fallback', NS_FALLBACK) && el.attrs?.for === NS_FORWARD))
   })
 }
 
@@ -138,7 +152,7 @@ const LEGACY_OMEMO_NAMESPACE = 'eu.siacs.conversations.axolotl'
 const OMEMO2_NAMESPACE = 'urn:xmpp:omemo:2'
 
 const isEncryptedEnvelope = (child: Element, ns: string) =>
-  child.is?.('encrypted', ns) ?? (child.name === 'encrypted' && child.attrs.xmlns === ns)
+  isElement(child, 'encrypted', ns)
 
 export function hasStashedLegacyEnvelope(payload: string): boolean {
   try {
@@ -168,9 +182,8 @@ export function dropUnauthenticatedLegacyExtensions(stanza: Element, selectedLeg
 }
 
 function isAllowedPayloadChild(child: Element): boolean {
-  if (child.name === 'body') return true
-  const xmlns = child.attrs?.xmlns as string | undefined
-  return ALLOWED_PAYLOAD_CHILDREN.some(([name, ns]) => child.name === name && xmlns === ns)
+  if (localName(child) === 'body') return true
+  return ALLOWED_PAYLOAD_CHILDREN.some(([name, ns]) => isElement(child, name, ns))
 }
 
 /**
@@ -181,9 +194,10 @@ function isAllowedPayloadChild(child: Element): boolean {
  * feature in place.
  */
 function supersedeKey(child: Element): string {
-  if (child.name === 'body') return 'body'
-  const key = `${child.name}\0${child.attrs?.xmlns ?? ''}`
-  return child.name === 'fallback' ? `${key}\0${child.attrs?.for ?? ''}` : key
+  const name = localName(child)
+  if (name === 'body') return 'body'
+  const key = `${name}\0${namespaceOf(child) ?? ''}`
+  return name === 'fallback' ? `${key}\0${child.attrs?.for ?? ''}` : key
 }
 
 const DECRYPTED_MARKER = '__e2eeDecrypted'
@@ -337,8 +351,8 @@ export async function decryptStanzaInPlace(
   // Legacy extensions were already filtered; a mixed stanza keeps reply metadata
   // until selection determines which envelope carries this device’s key.
   let originalStanzaXml = stanza.toString()
-  // Whatever the outcome, an outer copy is unauthenticated; the payload's own copy is added back on success.
-  dropOuterForwardedCopy(stanza)
+  // Whatever the outcome, these are unauthenticated; the payload's own are added back on success.
+  dropUnauthenticatedOuterChildren(stanza)
 
   let plaintext: string | null = null
   let securityContext: SecurityContext | null = null
@@ -582,6 +596,12 @@ export async function decryptStanzaInPlace(
     securityContext?.trust === 'untrusted' && !securityContext.authenticatedDevice
   if (needsDeferredVerification) {
     stashPayload(stanza, originalStanzaXml)
+  }
+  // An edit replaces text the user may have trusted, so it needs an author the user trusts. Without
+  // one it names no target and is a separate message. An unchecked signature is retried, and the
+  // retry applies the edit; an untrusted device has nothing to retry, so its edit stays separate.
+  if (failureReason === null && !consumedControl && (securityContext?.trust === 'untrusted' || securityContext?.trust === 'rejected')) {
+    stanza.children = stanza.children.filter(child => typeof child === 'string' || !isCorrectionMarker(child as Element))
   }
 
   const contentAvailability: BaseMessage['contentAvailability'] =
@@ -847,6 +867,8 @@ export function recordUnclaimedEME(
       messageKey: createBadgeMessageKey(stanza), accountScope: getStorageScopeJid() ?? '', source: diagnostic.source,
     }), undefined)
   }
+  // The EME hint outlives decryption and is unauthenticated: it cannot reclassify a decrypted stanza.
+  if ((stanza as unknown as { [DECRYPTED_MARKER]?: boolean })[DECRYPTED_MARKER]) return { kind: 'none' }
   const target = findEncryptionTarget(stanza)
   if (!target) return { kind: 'none' }
 
@@ -862,7 +884,7 @@ export function recordUnclaimedEME(
     const name = EME_PROTOCOL_NAMES[target.namespace] ?? target.emeName ?? target.namespace
     const info: EMEIdentity = { namespace: target.namespace, name }
     ;(stanza as unknown as Record<string, EMEIdentity>)[UNSUPPORTED_ENC_STASH] = info
-    dropOuterForwardedCopy(stanza)
+    dropUnauthenticatedOuterChildren(stanza)
     logInfo(`E2EE: message uses unsupported encryption (${name} / ${target.namespace})`)
     report('unsupported')
     return { kind: 'unsupported', info }
@@ -874,7 +896,7 @@ export function recordUnclaimedEME(
   if (!target.child) return { kind: 'none' }
   const payloadXml = stanza.toString()
   stashPayload(stanza, payloadXml)
-  dropOuterForwardedCopy(stanza)
+  dropUnauthenticatedOuterChildren(stanza)
   logInfo(`E2EE: stashed encrypted payload (ns=${target.namespace}) for deferred decrypt`)
   report('unavailable')
   return { kind: 'retry', encryptedPayloadXml: payloadXml }

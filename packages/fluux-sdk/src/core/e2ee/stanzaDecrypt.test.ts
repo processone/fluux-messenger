@@ -1406,10 +1406,31 @@ describe('decryptStanzaInPlace — elements inside the payload envelope', () => 
 
   it('keeps a cleartext element the payload does not carry', async () => {
     const stanza = await decryptWithPayload(
-      () => [xml('body', {}, 'fixed')],
+      () => [xml('body', {}, 'answer')],
+      [xml('reply', { xmlns: 'urn:xmpp:reply:0', id: 'outer' })],
+    )
+
+    expect(stanza.getChild('reply', 'urn:xmpp:reply:0')?.attrs.id).toBe('outer')
+  })
+
+  it('does not let an outer encryption hint reclassify a decrypted stanza', async () => {
+    const stanza = await decryptWithPayload(
+      () => [xml('body', {}, 'fixed'), xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: 'inner' })],
+      [xml('encryption', { xmlns: 'urn:xmpp:eme:0', namespace: 'urn:example:unknown' })],
+    )
+
+    expect(recordUnclaimedEME(stanza, true)).toEqual({ kind: 'none' })
+    expect(readStashedUnsupportedEncryption(stanza)).toBeUndefined()
+    expect(stanza.getChild('replace', 'urn:xmpp:message-correct:0')?.attrs.id).toBe('inner')
+  })
+
+  it('drops a correction marker the payload does not carry', async () => {
+    const stanza = await decryptWithPayload(
+      () => [xml('body', {}, 'genuine')],
       [xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: 'outer' })],
     )
 
-    expect(stanza.getChild('replace', 'urn:xmpp:message-correct:0')?.attrs.id).toBe('outer')
+    expect(stanza.getChild('replace', 'urn:xmpp:message-correct:0')).toBeUndefined()
+    expect(stanza.getChildText('body')).toBe('genuine')
   })
 })
