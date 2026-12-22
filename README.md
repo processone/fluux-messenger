@@ -343,9 +343,9 @@ To minimize app animations, you can also choose **Reduced** under **Settings →
 
 Your Android device controls screen refresh speed and ghosting; these Fluux settings don't change them.
 
-#### Why don’t links show a preview in an OMEMO-encrypted chat?
+#### Why don’t links show a preview in an end-to-end encrypted chat?
 
-Fluux skips automatic link previews when you send an OMEMO-encrypted message in a one-to-one chat. Creating a preview would contact the linked website, which could see the requested URL and your IP address even if you didn’t open the link. You can still open the link yourself.
+Fluux skips automatic link previews when you send an end-to-end encrypted message, whether you use OpenPGP or OMEMO. Creating a preview would contact the linked website, which could see the requested URL and your IP address even if you didn’t open the link. You can still open the link yourself.
 
 See [Other network requests](docs/PRIVACY.md#other-network-requests) in the privacy policy.
 
