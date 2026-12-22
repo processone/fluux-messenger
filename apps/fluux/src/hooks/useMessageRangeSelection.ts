@@ -47,7 +47,6 @@ export function useMessageRangeSelection<T extends { id: string }>({
 }: Options<T>) {
   const { t } = useTranslation()
   const [range, setRange] = useState<CopyRange | null>(null)
-  const [container, setContainer] = useState<HTMLElement | null>(null)
 
   const orderedIds = useMemo(() => messages.map(getMessageId), [messages, getMessageId])
 
@@ -85,11 +84,6 @@ export function useMessageRangeSelection<T extends { id: string }>({
     setRange(null)
   }, [conversationId])
 
-  // Track the container element in state so listeners (re)bind when it mounts.
-  useEffect(() => {
-    if (containerRef.current !== container) setContainer(containerRef.current)
-  }, [containerRef, container])
-
   const selectAll = () => setRange(selectAllRange(orderedIdsRef.current))
   const clearSelection = () => setRange(null)
   const extendTo = (id: string) =>
@@ -120,6 +114,8 @@ export function useMessageRangeSelection<T extends { id: string }>({
   }
 
   useEffect(() => {
+    // MessageList keeps the same scroll element mounted through loading and empty states.
+    const container = containerRef.current
     if (!enabled || !container) return
 
     const isEditable = (el: Element | null) =>
@@ -175,7 +171,7 @@ export function useMessageRangeSelection<T extends { id: string }>({
       window.removeEventListener('keydown', onKeyDown)
       container.removeEventListener('mousedown', onMouseDown)
     }
-  }, [enabled, container])
+  }, [enabled, containerRef])
 
   return {
     copySelectedIds,
