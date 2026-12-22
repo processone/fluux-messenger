@@ -167,6 +167,7 @@ function settleWrite(record: WriteRecord, outcome: ScrollWriteOutcome): ScrollWr
 }
 
 interface Args {
+  initialRangeRef?: React.RefObject<(() => void) | null>
   /** Only the stable `key` per row is needed — the adapter is agnostic to item kind
    *  (date/message/header/footer all window uniformly). The caller renders by kind. */
   items: readonly { key: string }[]
@@ -219,7 +220,7 @@ interface WriteRecord {
 }
 
 export function useTanstackMessageVirtualizer({
-  items, indexById, scrollRef, estimateSize = 64, sampleEstimateMetrics, initialMeasurements, onMeasured,
+  initialRangeRef, items, indexById, scrollRef, estimateSize = 64, sampleEstimateMetrics, initialMeasurements, onMeasured,
 }: Args): MessageVirtualizer {
   const overscan = useEntryOverscan(items.length > 0)
   const [retainedId, setRetainedId] = useState<string | null>(null)
@@ -562,6 +563,10 @@ export function useTanstackMessageVirtualizer({
       && before.startIndex === instance.range?.startIndex && before.endIndex === instance.range.endIndex) return
     const flushGrowth = resizeGrowthPendingRef.current && !committingRef.current && !isMeasuringResizeBatch(instance)
     if (flushGrowth) resizeGrowthPendingRef.current = false
+    if (!sync && !flushGrowth && initialRangeRef?.current) {
+      initialRangeRef.current()
+      return
+    }
     onChange(instance, sync || flushGrowth)
   }
 

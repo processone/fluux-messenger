@@ -9,22 +9,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render } from '@testing-library/react'
 import type { BaseMessage } from '@fluux/sdk'
 import { FlatMessageList as MessageList } from './MessageList.flat-test-utils'
+import { useMessageRangeSelection } from '@/hooks'
+import { MessageList as RoomList } from './MessageList'
 import { estimateRowHeight } from './rowHeightEstimator'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }))
-vi.mock('@/hooks', () => ({
-  useMessageCopyFormatter: vi.fn(),
-  useMessageRangeSelection: vi.fn(() => ({
-    copySelectedIds: new Set<string>(),
-    selectionCount: 0,
-    isSelecting: false,
-    selectAll: vi.fn(),
-    extendTo: vi.fn(),
-    clearSelection: vi.fn(),
-    copySelected: vi.fn(),
-  })),
+vi.mock('@/hooks', async () => ({
+  useMessageCopyFormatter: (await import('@/hooks/useMessageCopyFormatter')).useMessageCopyFormatter,
+  useMessageRangeSelection: vi.fn((await import('@/hooks/useMessageRangeSelection')).useMessageRangeSelection),
 }))
 vi.mock('./rowHeightEstimator', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./rowHeightEstimator')>()
@@ -53,6 +47,33 @@ describe('MessageList row-height estimation cost', () => {
     vi.mocked(estimateRowHeight).mockClear()
   })
   afterEach(() => localStorage.clear())
+
+  it('mounts the first room range without rerunning the list shell and still accepts edits', () => {
+    const width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(800)
+    const height = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(500)
+    try {
+      const messages = makeMessages().map(m => ({ ...m, body: m.id }))
+      const shell = vi.mocked(useMessageRangeSelection)
+      shell.mockClear()
+      const renderMessage = vi.fn((msg: BaseMessage) => <div>{msg.body}</div>)
+      const list = () => (
+        <RoomList conversationId="room@example.com" timeline={{ messages: [...messages], calibrationKey: 'room' }}
+          renderMessage={renderMessage} />
+      )
+      const { container, rerender } = render(list())
+      expect(renderMessage).toHaveBeenCalled()
+      const passes = shell.mock.invocationCallOrder.filter(order => order < renderMessage.mock.invocationCallOrder[0])
+      expect(passes).toHaveLength(1)
+      const index = messages.length - 1
+      expect(container.textContent).toContain(messages[index].body)
+      messages[index] = { ...messages[index], body: 'edited in place' }
+      rerender(list())
+      expect(container.textContent).toContain('edited in place')
+    } finally {
+      width.mockRestore()
+      height.mockRestore()
+    }
+  })
 
   it('estimates each row at most twice on mount and not again on a re-render that changes nothing', () => {
     const messages = makeMessages()

@@ -27,6 +27,8 @@ export function useMessageCopy(containerRef: RefObject<HTMLElement | null>, enab
     if (!container) return
 
     const handleCopy = (e: ClipboardEvent) => {
+      // The dated transcript takes precedence when both copy handlers match.
+      if (e.defaultPrevented) return
       const selection = window.getSelection()
       if (!selection || selection.isCollapsed) return
 

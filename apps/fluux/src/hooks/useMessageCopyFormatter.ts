@@ -22,7 +22,7 @@
  * old full-mount behavior).
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { buildCopyText, type CopyMessageMeta } from '@/utils/buildCopyText'
 import { boundaryOnlyEndBubble } from '@/utils/messageCopySelection'
 
@@ -82,9 +82,6 @@ export function useMessageCopyFormatter<T extends { id: string } = { id: string 
   messages,
   formatForCopy,
 }: UseMessageCopyFormatterOptions<T>): void {
-  // Track container element in state to trigger effect when ref is set
-  const [container, setContainer] = useState<HTMLElement | null>(null)
-
   // Latest-refs so the copy listener reads current data WITHOUT re-binding on every
   // new message (re-subscribing the listener per message would be wasteful churn).
   const messagesRef = useRef(messages)
@@ -92,14 +89,8 @@ export function useMessageCopyFormatter<T extends { id: string } = { id: string 
   const formatForCopyRef = useRef(formatForCopy)
   formatForCopyRef.current = formatForCopy
 
-  // Sync ref to state (check on every render)
   useEffect(() => {
-    if (containerRef.current !== container) {
-      setContainer(containerRef.current)
-    }
-  }, [containerRef, container])
-
-  useEffect(() => {
+    const container = containerRef.current
     if (!container || !enabled) return
 
     const handleCopy = (e: ClipboardEvent) => {
@@ -152,5 +143,5 @@ export function useMessageCopyFormatter<T extends { id: string } = { id: string 
 
     container.addEventListener('copy', handleCopy)
     return () => container.removeEventListener('copy', handleCopy)
-  }, [container, enabled, locale])
+  }, [containerRef, enabled, locale])
 }

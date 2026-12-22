@@ -12,7 +12,7 @@ import { latestJumpVisible } from './fabVisibility'
  * Scroll behavior is handled by useMessageListScroll under
  * docs/2026-07-23-scroll-positioning-contract.md.
  */
-import { memo, use, type RefObject, useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback, useImperativeHandle, type ReactNode } from 'react'
+import { memo, useEffectEvent, use, type RefObject, useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback, useImperativeHandle, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { BaseMessage } from '@fluux/sdk'
 import { useMessageCopyFormatter, useMessageRangeSelection } from '@/hooks'
@@ -162,6 +162,25 @@ const VirtualRow = memo(function VirtualRow<T extends BaseMessage>({
     </div>
   )
 }) as <T extends BaseMessage>(props: VirtualRowProps<T>) => ReactNode
+
+function VirtualWindow({ initialRangeRef, onPopulated, children }: {
+  initialRangeRef: RefObject<(() => void) | null>
+  onPopulated: () => void
+  children: () => ReactNode
+}) {
+  // The range changes inside the same adapter object between layout and the nested render.
+  'use no memo'
+  const [populated, setPopulated] = useState(false)
+  const report = useEffectEvent(onPopulated)
+  useLayoutEffect(() => {
+    initialRangeRef.current = () => setPopulated(true)
+    return () => { initialRangeRef.current = null }
+  }, [initialRangeRef])
+  useLayoutEffect(() => {
+    if (populated) report()
+  }, [populated])
+  return children()
+}
 
 export function MessageList<T extends BaseMessage>({
   conversationId,
@@ -412,9 +431,7 @@ export function MessageList<T extends BaseMessage>({
   // tag (a changed real width wipes the map), so everything present is valid to seed.
   // Build once when virtualization first becomes active in this mount.
   // MessageList remounts on conversation changes; an inactive flag may turn on later.
-  const [measurementSeed, setMeasurementSeed] = useState<{ value?: ReadonlyMap<string, number> } | null>(null)
-  let initialMeasurements = measurementSeed?.value
-  if (virtualized && measurementSeed === null) {
+  const readSeed = () => {
     // One-shot per page load: fill the module cache from the persisted snapshot so the
     // FIRST mount after a reload seeds real heights (the in-memory cache alone dies with
     // the page, which made every conversation re-open on estimates → the reload blink).
@@ -443,10 +460,15 @@ export function MessageList<T extends BaseMessage>({
       candidates: stored.size,
       rows: virtualItems.length,
     })
-    // The adapter consumes the seed on this pass, before React re-renders
-    // with the saved state. Its measurement cache cannot be seeded afterward.
-    initialMeasurements = result.size ? result : undefined
-    setMeasurementSeed({ value: initialMeasurements })
+    return { value: result.size ? result : undefined }
+  }
+  const [measurementSeed, setMeasurementSeed] = useState(() => virtualized ? readSeed() : null)
+  let initialMeasurements = measurementSeed?.value
+  if (virtualized && measurementSeed === null) {
+    // When enabled after mount the adapter needs the seed on this very render.
+    const seed = readSeed()
+    initialMeasurements = seed.value
+    setMeasurementSeed(seed)
   }
 
   // Write-back: record each row's measured height to the persistent cache. A repeated measurement
@@ -512,7 +534,13 @@ export function MessageList<T extends BaseMessage>({
     [virtualized, initialMeasurements, conversationId, scalePct, rowMetricsRef, indexById, virtualItems],
   )
 
-  const virtualizer = useTanstackMessageVirtualizer({ items: virtualItems, indexById, scrollRef: scrollContainerRef, estimateSize, sampleEstimateMetrics: sampleRowMetrics, initialMeasurements, onMeasured })
+  const initialRangeRef = useRef<(() => void) | null>(null)
+  const virtualizer = useTanstackMessageVirtualizer({
+    items: virtualItems, indexById, scrollRef: scrollContainerRef, estimateSize,
+    sampleEstimateMetrics: sampleRowMetrics, initialMeasurements, onMeasured,
+    initialRangeRef: calibrationKey && !targetMessageId && !firstNewMessageRow && windowAtLiveEdge !== false
+      ? initialRangeRef : undefined,
+  })
   const activeVirtualizer = virtualized ? virtualizer : undefined
 
   // Settled-height snapshot on unmount (conversation switch). @tanstack measures each row via a
@@ -950,12 +978,18 @@ export function MessageList<T extends BaseMessage>({
   }
 
   // Committed row offsets can move the unread label or an inline date pill without scrolling.
-  useLayoutEffect(() => {
+  const onRowsCommitted = () => {
     if (!staticMode && hasContent) roomListCommitted(conversationId, scrollContainerRef.current)
     if (virtualized) {
       refreshUnreadOverlapRef.current?.()
       refreshDatePillsCoveredByFind(scrollContainerRef.current)
     }
+  }
+  useLayoutEffect(() => {
+    // The child registers before the adapter measures its scrollport. Only divert
+    // notifications during that first commit, never later measurements or scrolling.
+    initialRangeRef.current = null
+    onRowsCommitted()
   })
 
   return (
@@ -997,21 +1031,28 @@ export function MessageList<T extends BaseMessage>({
             forces a scrollHeight read on mount even though the virtualizer owns resizing. */}
         {hasContent && (virtualized ? (
         /* Virtualized: the wrapper is the spacer; only the visible window mounts. */
-        <VirtualizerSpacer
-          height={virtualizer.getTotalSize()}
-          commitLayout={commitVirtualizerLayout}
+        <VirtualWindow
+          initialRangeRef={initialRangeRef}
+          onPopulated={onRowsCommitted}
         >
-          {virtualizer.getVirtualItems().map((v) => (
-            <VirtualRow
-              key={virtualItems[v.index].key}
-              item={virtualItems[v.index]}
-              index={v.index}
-              start={v.start}
-              measureElement={virtualizer.measureElement}
-              renderItem={virtualItems[v.index].kind === 'message' ? renderMessageItem : renderOtherItem}
-            />
-          ))}
-        </VirtualizerSpacer>
+          {() => (
+            <VirtualizerSpacer
+              height={virtualizer.getTotalSize()}
+              commitLayout={commitVirtualizerLayout}
+            >
+              {virtualizer.getVirtualItems().map((v) => (
+                <VirtualRow
+                  key={virtualItems[v.index].key}
+                  item={virtualItems[v.index]}
+                  index={v.index}
+                  start={v.start}
+                  measureElement={virtualizer.measureElement}
+                  renderItem={virtualItems[v.index].kind === 'message' ? renderMessageItem : renderOtherItem}
+                />
+              ))}
+            </VirtualizerSpacer>
+          )}
+        </VirtualWindow>
         ) : (
         <div ref={contentWrapperRef}>
           {/* History start marker - shown when all server history has been loaded */}
