@@ -909,39 +909,26 @@ test.describe('Virtualization scroll invariants', () => {
       await page.waitForTimeout(200)
     }
 
-    // The view is still at the bottom (load-older prepends above the fold). Scroll UP into deep
-    // history with real wheel events (the virtualizer re-windows on the native scroll event; a raw
-    // scrollTop write doesn't in headless). Stop well short of the top so we don't sit on the
-    // load-more trigger. This leaves a deep OLD message as the bottom-most-visible content anchor.
-    const box = await page.locator('[data-message-list]').first().boundingBox()
-    if (box) await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    // Leave the live edge with real input. WebKit can split wheel deltas into small
+    // increments, so use the loaded window to stage the restore well clear of either edge.
+    await wheelAwayFromBottom(page, AT_BOTTOM_OK_PX)
+    await setScrollTop(page, Math.floor(await getSpacerHeight(page) * 0.3))
+    expect(await waitForTopVisibleSettled(page), 'deep-history rows did not settle on screen').not.toBeNull()
+    await syncEngineGeometry(page)
 
-    // How far the bottom-most visible row sits from the live edge, counted in resident rows. The
-    // scenario needs an anchor the return rehydration will NOT bring back on its own — it reloads
-    // the latest slice — so the anchor has to be deeper than that slice. Being a synthesized
-    // `older-` row does not say that by itself: how deep eight wheel steps land depends on the
-    // machine, and an anchor inside the latest rows leaves nothing for the reload to do.
+    // Measure the actual bottom-visible anchor, not the estimated spacer position.
     const REHYDRATED_SLICE = 100
     const MIN_ANCHOR_DEPTH = 150
-    const depthFromLiveEdge = (id: string) => page.evaluate(([jid, messageId]) => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const resident = ((window as any).__roomStore.getState().messages.get(jid) ?? []) as { id: string }[]
-      const index = resident.findIndex((m) => m.id === messageId)
+    const anchor = await findBottomVisibleMessage(page)
+    expect(anchor, 'must capture a deep-history anchor message').not.toBeNull()
+    const anchorId = anchor!.id
+    const anchorDepth = await page.evaluate(([jid, messageId]) => {
+      const store = (window as unknown as { __roomStore: typeof roomStore }).__roomStore
+      const resident = store.getState().messages.get(jid) ?? []
+      const index = resident.findIndex(m => m.id === messageId)
       return index === -1 ? -1 : resident.length - 1 - index
-    }, [STRESS_ROOM_JID, id] as const)
+    }, [STRESS_ROOM_JID, anchorId] as const)
 
-    // PR #1727 exposed that a fixed number of wheel events can stop inside the
-    // rehydrated slice on WebKit. Wait for the fixture's depth, not an event count.
-    let anchorId = ''
-    const anchorDepth = await wheelUntil(page, -1500, async () => {
-      await syncEngineGeometry(page)
-      const anchor = await findBottomVisibleMessage(page)
-      expect(anchor, 'must capture a deep-history anchor message').not.toBeNull()
-      anchorId = anchor!.id
-      return depthFromLiveEdge(anchorId)
-    }, depth => depth > MIN_ANCHOR_DEPTH, {
-      message: 'wheel input did not reach an anchor beyond the rehydrated slice',
-    })
     // Sanity: a synthesized OLDER message, i.e. genuinely deep history rather than a seed...
     expect(anchorId, `anchor "${anchorId}" should be a deep older message, not the latest slice`).toContain('older-')
     // ...and deep enough that the return rehydration cannot contain it, which is what makes the
@@ -992,7 +979,7 @@ test.describe('Virtualization scroll invariants', () => {
       growth.push({ atMs: Date.now() - startedAt, ...reloaded })
     }
     await testInfo.attach('resident-window-growth', {
-      body: JSON.stringify({ anchorId, evicted, growth }),
+      body: JSON.stringify({ anchorId, anchorDepth, evicted, growth }),
       contentType: 'application/json',
     })
     await page.waitForTimeout(250) // let the reposition settle before reading geometry
