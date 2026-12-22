@@ -202,6 +202,19 @@ describe('OmemoDevicesSection', () => {
     expect(await screen.findByText('settings.encryption.omemoDevices.inactive')).toBeTruthy()
   })
 
+  it('explains an own device that stopped offering OMEMO 2 and lets the user accept that', async () => {
+    useEncryptionSettingsStore.setState({ omemoRegistered: true })
+    readOwnDeviceLists.mockResolvedValue({ omemo2: { ok: true, devices: [] }, legacy: { ok: true, devices: [{ id: 333, label: 'Tablet', fingerprint: FP }] } })
+    plugin.listPeerIdentities.mockResolvedValue([{ id: '333', deviceId: 333, fingerprint: FP, trust: 'verified', version: 'legacy', usedForEncryption: false,
+      notUsedReason: 'protocol-downgrade', allowedDecisions: ['accept-downgrade', 'tofu', 'untrusted'] }])
+    render(<OmemoDevicesSection />)
+    const row = within((await screen.findByText('Tablet')).closest('li')!)
+    expect(row.getByText('contacts.encryption.receivesNoMessages: contacts.encryption.notUsedReason.protocol-downgrade')).toBeTruthy()
+    fireEvent.click(row.getByRole('button', { name: 'contacts.encryption.acceptDowngradeButton' }))
+    await waitFor(() => expect(plugin.setIdentityTrust).toHaveBeenCalledWith('me@example.com', '333', 'accept-downgrade'))
+    expect(plugin.setOwnFingerprintDecision).not.toHaveBeenCalled()
+  })
+
   it('protects the sealed local ID when the trust listing fails (FLM-1201 part 3)', async () => {
     useEncryptionSettingsStore.setState({ omemoRegistered: true })
     plugin.getLocalDeviceId.mockResolvedValue(111)

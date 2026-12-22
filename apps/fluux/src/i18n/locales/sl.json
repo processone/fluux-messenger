@@ -265,10 +265,12 @@
                 "distrusted": "ne zaupate mu",
                 "no-key": "stik ga ne objavlja več",
                 "invalid-key": "neveljavno potrdilo",
+                "protocol-downgrade": "naprava ne ponuja več OMEMO 2, temveč le starejšo in manj varno različico",
                 "over-limit": "preveč naprav, ta je preskočena",
                 "trust-pending": "čaka na vaše odločitve o zaupanju iz starejše različice ali z vaših drugih naprav"
             },
             "trustButton": "Zaupaj temu ključu",
+            "acceptDowngradeButton": "Dovoli starejšo različico OMEMO",
             "distrustButton": "Ne zaupaj temu ključu"
         },
         "actionsMenu": "Več dejanj",
@@ -810,6 +812,7 @@
                 "send": "Pošlji nešifrirano"
             },
             "omemoLegacyTextOnly": "Sporočilo ni bilo poslano. Starejša različica OMEMO ne podpira te vrste sporočil.",
+            "omemoDowngraded": "Sporočilo ni bilo poslano. Naprava tega stika ne ponuja več OMEMO 2, temveč le starejšo in manj varno različico. Pred pošiljanjem preglejte ključe.",
             "omemoLegacyDeviceIdCollision": "Sporočilo ni bilo poslano. Dve napravi imata v starejši različici OMEMO isti identifikator, zato je bila dostava blokirana.",
             "sendBlockedGeneric": "Sporočilo ni bilo poslano. Šifriranje ni uspelo.",
             "sendBlockedKeysDistrusted": "Sporočilo ni bilo poslano. Ne zaupate nobenemu ključu tega stika. Pred pošiljanjem zaupajte enemu od njih.",
@@ -817,6 +820,7 @@
             "heldKeys": {
                 "partial": "Stik {{name}} je dodal nov ključ, potem ko ste ga preverili. Ključ ne prejema sporočil, dokler mu ne zaupate ali ga ne preverite.",
                 "all": "Stik {{name}} je dodal nov ključ, potem ko ste ga preverili. Ključ ne prejema sporočil, dokler mu ne zaupate ali ga ne preverite. Do takrat ne morete pošiljati sporočil.",
+                "downgraded": "{{name}}: ena od naprav ne ponuja več OMEMO 2, temveč le starejšo in manj varno različico. Ne prejema sporočil, dokler te različice ne dovolite.",
                 "distrusted": "Ne zaupate nobenemu ključu stika {{name}}. Sporočil ne morete pošiljati, dokler ne zaupate enemu od njih.",
                 "pendingPartial": "Nekateri ključi stika {{name}} ne prejemajo sporočil, dokler ta naprava ne dobi vaših odločitev o zaupanju iz starejše različice ali z vaših drugih naprav. Poskus se samodejno ponavlja.",
                 "pendingAll": "Ključi stika {{name}} ne prejemajo sporočil, dokler ta naprava ne dobi vaših odločitev o zaupanju iz starejše različice ali z vaših drugih naprav. Do takrat ne morete pošiljati sporočil. Poskus se samodejno ponavlja.",

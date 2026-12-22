@@ -8,7 +8,7 @@ import { OmemoPlugin, OMEMO_PLUGIN_ID } from './OmemoPlugin'
 import type { OwnerTrust } from './deviceTrust'
 import { NS_LEGACY_DEVICELIST, NS_LEGACY_OMEMO, NS_OMEMO } from './namespaces'
 import { publishDeviceList } from './pep'
-import { createMockPluginContext, type MockNetwork } from './testing/MockPluginContext'
+import { createMockPluginContext, withoutOmemo2, type MockNetwork } from './testing/MockPluginContext'
 
 const alice = 'alice@example.org'
 const bob = 'bob@example.org'
@@ -21,8 +21,9 @@ const deviceTrust = async (storage: ReturnType<typeof createPluginStorage>): Pro
   return bytes ? (JSON.parse(new TextDecoder().decode(bytes)) as OwnerTrust).keys : {}
 }
 
-async function device(jid: string, network?: MockNetwork, publish = true) {
+async function device(jid: string, network?: MockNetwork, publish = true, legacyOnly = false) {
   const { ctx, net, publishes } = createMockPluginContext(jid, network)
+  if (legacyOnly) withoutOmemo2(ctx)
   const sendStanza = vi.spyOn(ctx.xmpp, 'sendStanza')
   const storage = new InMemoryStorageBackend()
   const manager = new E2EEManager({ xmpp: ctx.xmpp, account: ctx.account, storage })
@@ -43,8 +44,7 @@ describe('direct attachment eligibility', () => {
     const sender = await device(alice)
     const modern = scenario === 'legacy' ? undefined : await device(bob, sender.net)
     const own = scenario === 'sibling'
-    const legacy = await device(own ? alice : bob, sender.net)
-    await publishDeviceList(legacy.xmpp, own ? [sender.id] : modern ? [modern.id] : [])
+    const legacy = await device(own ? alice : bob, sender.net, true, true)
     const bytes = new TextEncoder().encode('private file')
     const encrypted = await encryptFile(bytes)
     const httpsUrl = 'https://uploads.example.org/123.bin?a=1&b=2'
@@ -160,12 +160,12 @@ describe('direct attachment eligibility', () => {
     await expect(sender.manager.checkAttachmentEligibility(direct)).resolves.toEqual({ status: 'supported' })
   })
 
-  it('cannot use a positive snapshot for final encryption after the contact moves to legacy', async () => {
+  it('cannot use a positive snapshot for final encryption after the contact is only listed for legacy OMEMO', async () => {
     const sender = await device(alice)
     const peer = await device(bob, sender.net)
     await expect(sender.manager.checkAttachmentEligibility(direct)).resolves.toEqual({ status: 'supported' })
     await publishDeviceList(peer.xmpp, [])
-    await expect(sender.manager.encryptOutbound(direct, unencryptedOob)).rejects.toMatchObject({ code: 'omemo-legacy-text-only' })
+    await expect(sender.manager.encryptOutbound(direct, unencryptedOob)).rejects.toMatchObject({ code: 'omemo-protocol-downgrade' })
   })
 
   it('distinguishes an unreadable list from a fresh list with no eligible recipient', async () => {

@@ -5,10 +5,9 @@ import { parsePayloadEnvelope, serializePayloadEnvelope, type XMLElementData } f
 import { xml } from '@xmpp/client'
 import { OmemoPlugin } from './OmemoPlugin'
 import { NS_HINTS, NS_LEGACY_OMEMO, NS_OMEMO } from './namespaces'
-import { publishDeviceList } from './pep'
 import { dataToElement } from './stanzaData'
 import { PluginStorageOmemoStore } from './store'
-import { createMockPluginContext, type MockNetwork } from './testing/MockPluginContext'
+import { createMockPluginContext, withoutOmemo2, type MockNetwork } from './testing/MockPluginContext'
 
 // Sixty real encrypted messages take a while on a busy machine.
 vi.setConfig({ testTimeout: 30_000 })
@@ -20,6 +19,7 @@ const body = (value?: Uint8Array) => parsePayloadEnvelope(new TextDecoder().deco
 
 async function ready(jid: string, version: OmemoProtocol, net?: MockNetwork, takeOver?: string) {
   const { ctx, net: network } = createMockPluginContext(jid, net)
+  if (version === 'legacy') withoutOmemo2(ctx)
   if (takeOver) {
     const store = new PluginStorageOmemoStore(ctx.storage)
     await OmemoAccount.create(store, (size) => crypto.getRandomValues(new Uint8Array(size)))
@@ -30,7 +30,6 @@ async function ready(jid: string, version: OmemoProtocol, net?: MockNetwork, tak
   const plugin = new OmemoPlugin()
   await plugin.init(ctx)
   const id = (await plugin.ensureIdentity()).devices![0].deviceId
-  if (version === 'legacy') await publishDeviceList(ctx.xmpp, [])
   const chat = (peer: string) => plugin.openConversation({ kind: 'direct', peer })
   const send = async (peer: string, value: string) => (await plugin.encrypt(await chat(peer), text(value))).stanzaElement
   const read = async (peer: string, element: XMLElementData, context = {}) =>
@@ -75,7 +74,6 @@ describe.each<OmemoProtocol>(['omemo2', 'legacy'])('empty replies (%s)', (versio
     const phone = await ready(alice, version)
     const desktop = await ready(alice, version, phone.network)
     await ready(bob, version, phone.network)
-    if (version === 'legacy') await publishDeviceList(phone.ctx.xmpp, [])
     const carbon = { isSelfOutgoing: true }
     for (let i = 0; i < 60; i++) {
       expect(body((await desktop.read(bob, await phone.send(bob, `message ${i}`), carbon)).plaintext)).toBe(`message ${i}`)

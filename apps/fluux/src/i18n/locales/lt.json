@@ -263,10 +263,12 @@
                 "distrusted": "jūs juo nepasitikite",
                 "no-key": "adresatas jo nebeskelbia",
                 "invalid-key": "netinkamas sertifikatas",
+                "protocol-downgrade": "įrenginys nebesiūlo OMEMO 2, tik senesnę ir mažiau saugią versiją",
                 "over-limit": "per daug įrenginių, šis praleidžiamas",
                 "trust-pending": "laukiama jūsų pasitikėjimo sprendimų iš ankstesnės versijos ar kitų jūsų įrenginių"
             },
             "trustButton": "Pasitikėti šiuo raktu",
+            "acceptDowngradeButton": "Leisti senesnę OMEMO versiją",
             "distrustButton": "Nepasitikėti šiuo raktu"
         },
         "actionsMenu": "Daugiau veiksmų",
@@ -808,6 +810,7 @@
                 "send": "Siųsti nešifruotą"
             },
             "omemoLegacyTextOnly": "Žinutė neišsiųsta. Senesnė OMEMO versija nepalaiko šio tipo žinučių.",
+            "omemoDowngraded": "Pranešimas neišsiųstas. Šio kontakto įrenginys nebesiūlo OMEMO 2, tik senesnę ir mažiau saugią versiją. Prieš siųsdami peržiūrėkite raktus.",
             "omemoLegacyDeviceIdCollision": "Pranešimas neišsiųstas. Du įrenginiai senesnėje OMEMO versijoje turi tą patį identifikatorių, todėl pristatymas užblokuotas.",
             "sendBlockedGeneric": "Pranešimas neišsiųstas. Šifravimas nepavyko.",
             "sendBlockedKeysDistrusted": "Pranešimas neišsiųstas. Nepasitikite nė vienu šio kontakto raktu. Prieš siųsdami pasitikėkite vienu iš jų.",
@@ -815,6 +818,7 @@
             "heldKeys": {
                 "partial": "{{name}} pridėjo naują raktą po to, kai patvirtinote šį kontaktą. Raktas negauna žinučių, kol juo nepasitikėsite arba jo nepatvirtinsite.",
                 "all": "{{name}} pridėjo naują raktą po to, kai patvirtinote šį kontaktą. Raktas negauna žinučių, kol juo nepasitikėsite arba jo nepatvirtinsite. Iki tol negalite siųsti žinučių.",
+                "downgraded": "{{name}}: vienas įrenginys nebesiūlo OMEMO 2, tik senesnę ir mažiau saugią versiją. Jis negauna žinučių, kol neleisite tos versijos.",
                 "distrusted": "Nepasitikite nė vienu {{name}} raktu. Negalite siųsti žinučių, kol nepasitikėsite vienu iš jų.",
                 "pendingPartial": "Kai kurie {{name}} raktai negauna žinučių, kol šis įrenginys negaus jūsų pasitikėjimo sprendimų iš ankstesnės versijos ar kitų jūsų įrenginių. Bandoma iš naujo automatiškai.",
                 "pendingAll": "{{name}} raktai negauna žinučių, kol šis įrenginys negaus jūsų pasitikėjimo sprendimų iš ankstesnės versijos ar kitų jūsų įrenginių. Iki tol negalite siųsti žinučių. Bandoma iš naujo automatiškai.",

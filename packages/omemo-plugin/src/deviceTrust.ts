@@ -13,6 +13,8 @@ interface Device {
   version?: OmemoProtocol
   /** Listed for or used with OMEMO 2 at least once. Never cleared: a server can withhold that list. */
   omemo2?: true
+  /** The key the user lets receive legacy OMEMO although it supports OMEMO 2. Ends when that is listed again. */
+  legacyAccepted?: string
   firstFingerprint?: string
   previousFingerprints?: string[]
   inactiveSince?: number
@@ -52,11 +54,17 @@ export function hasVerification(state: OwnerTrust): boolean {
   return Object.values(state.keys).some((r) => r.decision === 'verified')
 }
 
+/** Whether our decisions let this device receive messages, whatever version it is listed for. */
+function allowsDevice(state: OwnerTrust, device: Device): boolean {
+  if (device.legacyRefusal) return false
+  const record = device.fingerprint ? state.keys[device.fingerprint] : undefined
+  return record ? allowsEncryption(record) : !device.holdFirstKey && !hasVerification(state)
+}
+
 export function canSend(state: OwnerTrust, id: number, fp: string): boolean {
   const device = state.devices[id]
-  if (!state.ids.includes(id) || !device || device.needsBundle || device.legacyRefusal || device.fingerprint !== fp) return false
-  const record = state.keys[fp]
-  return record ? allowsEncryption(record) : !device.holdFirstKey && !hasVerification(state)
+  if (!state.ids.includes(id) || !device || device.needsBundle || device.fingerprint !== fp) return false
+  return allowsDevice(state, device) && !isDowngraded(state, id)
 }
 
 /** Whether this key was seen with OMEMO 2, under any device id: a server can list a legacy bundle under a new one. */
@@ -65,17 +73,38 @@ export function usesOmemo2(state: OwnerTrust, fp: string): boolean {
 }
 
 /**
+ * Whether a device known to support OMEMO 2 is now listed for legacy OMEMO only. The server can
+ * cause that by withholding a list, so the device receives nothing unless the user accepts it.
+ */
+export function isDowngraded(state: OwnerTrust, id: number): boolean {
+  const device = state.devices[id]
+  if (device?.version !== 'legacy' || (device.legacyAccepted && device.legacyAccepted === device.fingerprint)) return false
+  return !!device.omemo2 || (!!device.fingerprint && usesOmemo2(state, device.fingerprint))
+}
+
+/** Whether a listed device would receive messages if its version were not a downgrade. */
+export function isHeldByDowngrade(state: OwnerTrust, id: number): boolean {
+  return state.ids.includes(id) && isDowngraded(state, id) && allowsDevice(state, state.devices[id])
+}
+
+/** Accept legacy OMEMO for the key behind this handle. It does not change whether the key is trusted. */
+export function acceptDowngrade(state: OwnerTrust, handle: string): boolean {
+  const id = Number(handle.split(':')[0])
+  const fp = decisionFingerprint(state, handle)
+  if (!fp || state.devices[id].fingerprint !== fp || !isHeldByDowngrade(state, id)) return false
+  state.devices[id].legacyAccepted = fp
+  return true
+}
+
+/**
  * Whether this owner lists a device that reads legacy OMEMO only, unless its key is refused or still
  * waits for a decision. A key not fetched yet counts when we would accept it on sight. The lists come
- * from the server, so a device or key ever seen with OMEMO 2 does not count.
+ * from the server, so a device or key ever seen with OMEMO 2 counts only once the user accepted that.
  */
 export function hasTextOnlyDevice(state: OwnerTrust, ownDevice?: number): boolean {
   return state.ids.some((id) => {
     const device = state.devices[id]
-    if (id === ownDevice || device?.version !== 'legacy' || device.omemo2 || device.legacyRefusal) return false
-    if (device.fingerprint && usesOmemo2(state, device.fingerprint)) return false
-    const record = device.fingerprint ? state.keys[device.fingerprint] : undefined
-    return record ? allowsEncryption(record) : !device.holdFirstKey && !hasVerification(state)
+    return id !== ownDevice && device?.version === 'legacy' && allowsDevice(state, device) && !isDowngraded(state, id)
   })
 }
 
@@ -136,6 +165,7 @@ export function applyVersionedLists(state: OwnerTrust, lists: Partial<Record<Ome
     if ((device.version ?? 'omemo2') !== version && device.fingerprint) device.needsBundle = true
     // A device recorded before versions were kept was an OMEMO 2 one.
     if (version === 'omemo2' || device.version === 'omemo2' || (!device.version && device.fingerprint)) device.omemo2 = true
+    if (version === 'omemo2') delete device.legacyAccepted
     device.version = version
   }
 }
@@ -191,6 +221,7 @@ export function identities(state: OwnerTrust, cap: number, ownDevice?: number): 
     const notUsedReason = d.inactiveSince !== undefined || !listed.has(deviceId) ? 'no-key'
       : record?.decision === 'held' ? 'awaiting-decision'
       : trust === 'untrusted' ? 'distrusted'
+      : deviceId !== ownDevice && isHeldByDowngrade(state, deviceId) ? 'protocol-downgrade'
       : !candidates.has(deviceId) && deviceId !== ownDevice ? 'over-limit'
       : !fp || d.needsBundle ? 'no-key' : undefined
     return [{
@@ -200,7 +231,10 @@ export function identities(state: OwnerTrust, cap: number, ownDevice?: number): 
       ...(record ? { decisionSource: record.by } : {}),
       usedForEncryption: !notUsedReason,
       ...(notUsedReason ? { notUsedReason } : {}),
-      allowedDecisions: fp ? (['verified', 'tofu', 'untrusted'] as const).filter((v) => v !== trust) : [],
+      allowedDecisions: fp ? [
+        ...(notUsedReason === 'protocol-downgrade' ? ['accept-downgrade' as const] : []),
+        ...(['verified', 'tofu', 'untrusted'] as const).filter((v) => v !== trust),
+      ] : [],
     }]
   })
 }

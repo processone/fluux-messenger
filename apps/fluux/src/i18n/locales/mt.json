@@ -265,10 +265,12 @@
                 "distrusted": "ma tafdahx",
                 "no-key": "il-kuntatt m'għadux jippubblikah",
                 "invalid-key": "ċertifikat invalidu",
+                "protocol-downgrade": "l-apparat m’għadux joffri OMEMO 2, iżda biss il-verżjoni l-qadima u inqas sigura",
                 "over-limit": "wisq apparati, dan jinqabeż",
                 "trust-pending": "jistenna d-deċiżjonijiet ta' fiduċja tiegħek minn verżjoni preċedenti jew mill-apparati l-oħra tiegħek"
             },
             "trustButton": "Afda din iċ-ċavetta",
+            "acceptDowngradeButton": "Ħalli l-verżjoni l-qadima ta’ OMEMO",
             "distrustButton": "Tafdax din iċ-ċavetta"
         },
         "actionsMenu": "Aktar azzjonijiet",
@@ -812,6 +814,7 @@
                 "send": "Ibgħat mhux ikkriptat"
             },
             "omemoLegacyTextOnly": "Il-messaġġ ma ntbagħatx. Il-verżjoni l-qadima ta’ OMEMO ma tappoġġjax dan it-tip ta’ messaġġ.",
+            "omemoDowngraded": "Il-messaġġ ma ntbagħatx. L-apparat ta’ dan il-kuntatt m’għadux joffri OMEMO 2, iżda biss il-verżjoni l-qadima u inqas sigura. Iċċekkja ċ-ċwievet qabel tibgħat.",
             "omemoLegacyDeviceIdCollision": "Il-messaġġ ma ntbagħatx. Il-kunsinna ġiet imblukkata: żewġ apparati għandhom l-istess ID fil-verżjoni l-qadima ta’ OMEMO.",
             "sendBlockedGeneric": "Il-messaġġ ma ntbagħatx. L-encryption falla.",
             "sendBlockedKeysDistrusted": "Il-messaġġ ma ntbagħatx. Ma tafda l-ebda ċavetta ta' dan il-kuntatt. Afda waħda minnhom qabel ma tibgħat.",
@@ -819,6 +822,7 @@
             "heldKeys": {
                 "partial": "{{name}} żied ċavetta ġdida wara li vverifikajtu. Ma tirċievi l-ebda messaġġ sakemm tafdaha jew tivverifikaha.",
                 "all": "{{name}} żied ċavetta ġdida wara li vverifikajtu. Ma tirċievi l-ebda messaġġ sakemm tafdaha jew tivverifikaha. Sa dakinhar ma tistax tibgħat messaġġi.",
+                "downgraded": "{{name}}: apparat minnhom m’għadux joffri OMEMO 2, iżda biss il-verżjoni l-qadima u inqas sigura. Ma jirċievi l-ebda messaġġ sakemm tħalli dik il-verżjoni.",
                 "distrusted": "Ma tafda l-ebda ċavetta ta' {{name}}. Ma tistax tibgħat messaġġi sakemm tafda waħda minnhom.",
                 "pendingPartial": "Xi wħud miċ-ċwievet ta' {{name}} ma jirċievu l-ebda messaġġ sakemm dan l-apparat ikollu d-deċiżjonijiet ta' fiduċja tiegħek minn verżjoni preċedenti jew mill-apparati l-oħra tiegħek. Jerġa' jiġi ppruvat awtomatikament.",
                 "pendingAll": "Iċ-ċwievet ta' {{name}} ma jirċievu l-ebda messaġġ sakemm dan l-apparat ikollu d-deċiżjonijiet ta' fiduċja tiegħek minn verżjoni preċedenti jew mill-apparati l-oħra tiegħek. Sa dakinhar ma tistax tibgħat messaġġi. Jerġa' jiġi ppruvat awtomatikament.",

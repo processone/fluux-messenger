@@ -263,10 +263,12 @@
                 "distrusted": "Ön nem bízik benne",
                 "no-key": "a partner már nem teszi közzé",
                 "invalid-key": "érvénytelen tanúsítvány",
+                "protocol-downgrade": "az eszköz már nem kínálja az OMEMO 2-t, csak a régebbi, kevésbé biztonságos verziót",
                 "over-limit": "túl sok eszköz, ez ki lesz hagyva",
                 "trust-pending": "a korábbi verzióból vagy a többi eszközéről származó bizalmi döntéseire vár"
             },
             "trustButton": "Megbízás ebben a kulcsban",
+            "acceptDowngradeButton": "Az OMEMO régebbi verziójának engedélyezése",
             "distrustButton": "Nem bízom ebben a kulcsban"
         },
         "actionsMenu": "További műveletek",
@@ -804,6 +806,7 @@
                 "send": "Küldés titkosítatlanul"
             },
             "omemoLegacyTextOnly": "Az üzenet nem lett elküldve. A régi OMEMO nem támogatja ezt az üzenettípust.",
+            "omemoDowngraded": "Az üzenet nem lett elküldve. A partner eszköze már nem kínálja az OMEMO 2-t, csak a régebbi, kevésbé biztonságos verziót. Küldés előtt ellenőrizze a kulcsait.",
             "omemoLegacyDeviceIdCollision": "Az üzenet nem lett elküldve. Két eszköz azonos azonosítót használ az OMEMO régebbi verziójában, ezért a kézbesítés le lett tiltva.",
             "sendBlockedGeneric": "Az üzenet nem lett elküldve. A titkosítás sikertelen volt.",
             "sendBlockedKeysDistrusted": "Az üzenet nem lett elküldve. A partner egyik kulcsában sem bízik meg. Küldés előtt bízzon meg az egyikben.",
@@ -811,6 +814,7 @@
             "heldKeys": {
                 "partial": "{{name}} új kulcsot adott hozzá, miután Ön ellenőrizte. A kulcs nem kap üzeneteket, amíg meg nem bízik benne, vagy nem ellenőrzi.",
                 "all": "{{name}} új kulcsot adott hozzá, miután Ön ellenőrizte. A kulcs nem kap üzeneteket, amíg meg nem bízik benne, vagy nem ellenőrzi. Addig nem küldhet üzenetet.",
+                "downgraded": "{{name}}: az egyik eszköz már nem kínálja az OMEMO 2-t, csak a régebbi, kevésbé biztonságos verziót. Nem kap üzeneteket, amíg Ön nem engedélyezi ezt a verziót.",
                 "distrusted": "Nem bízik meg {{name}} egyik kulcsában sem. Nem küldhet üzenetet, amíg meg nem bízik az egyikben.",
                 "pendingPartial": "{{name}} egyes kulcsai nem kapnak üzeneteket, amíg ez az eszköz meg nem kapja a korábbi verzióból vagy a többi eszközéről származó bizalmi döntéseit. Az alkalmazás automatikusan újra megpróbálja.",
                 "pendingAll": "{{name}} kulcsai nem kapnak üzeneteket, amíg ez az eszköz meg nem kapja a korábbi verzióból vagy a többi eszközéről származó bizalmi döntéseit. Addig nem küldhet üzenetet. Az alkalmazás automatikusan újra megpróbálja.",

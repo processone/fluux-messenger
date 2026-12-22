@@ -265,10 +265,12 @@
                 "distrusted": "nu ai încredere în ea",
                 "no-key": "contactul nu o mai publică",
                 "invalid-key": "certificat invalid",
+                "protocol-downgrade": "dispozitivul nu mai oferă OMEMO 2, ci doar versiunea mai veche, mai puțin sigură",
                 "over-limit": "prea multe dispozitive, acesta este omis",
                 "trust-pending": "așteaptă deciziile tale de încredere dintr-o versiune anterioară sau de pe celelalte dispozitive ale tale"
             },
             "trustButton": "Ai încredere în această cheie",
+            "acceptDowngradeButton": "Permite versiunea mai veche de OMEMO",
             "distrustButton": "Nu avea încredere în această cheie"
         },
         "actionsMenu": "Mai multe acțiuni",
@@ -808,6 +810,7 @@
                 "send": "Trimite necriptat"
             },
             "omemoLegacyTextOnly": "Mesajul nu a fost trimis. Versiunea veche de OMEMO nu acceptă acest tip de mesaj.",
+            "omemoDowngraded": "Mesajul nu a fost trimis. Dispozitivul acestui contact nu mai oferă OMEMO 2, ci doar versiunea mai veche, mai puțin sigură. Verifică-i cheile înainte de a trimite.",
             "omemoLegacyDeviceIdCollision": "Mesajul nu a fost trimis. Două dispozitive au același identificator în versiunea mai veche de OMEMO, așa că livrarea a fost blocată.",
             "sendBlockedGeneric": "Mesaj netrimis. Criptarea a eșuat.",
             "sendBlockedKeysDistrusted": "Mesaj netrimis. Nu ai încredere în nicio cheie a acestui contact. Acordă încredere uneia dintre ele înainte de a trimite.",
@@ -815,6 +818,7 @@
             "heldKeys": {
                 "partial": "Contactul {{name}} a adăugat o cheie nouă după ce l-ai verificat. Nu primește mesaje până nu ai încredere în ea sau o verifici.",
                 "all": "Contactul {{name}} a adăugat o cheie nouă după ce l-ai verificat. Nu primește mesaje până nu ai încredere în ea sau o verifici. Până atunci nu poți trimite mesaje.",
+                "downgraded": "{{name}}: un dispozitiv nu mai oferă OMEMO 2, ci doar versiunea mai veche, mai puțin sigură. Nu primește mesaje până nu permiți această versiune.",
                 "distrusted": "Nu ai încredere în nicio cheie a contactului {{name}}. Nu poți trimite mesaje până nu ai încredere în una dintre ele.",
                 "pendingPartial": "Unele chei ale lui {{name}} nu primesc mesaje până când acest dispozitiv nu are deciziile tale de încredere dintr-o versiune anterioară sau de pe celelalte dispozitive ale tale. Se încearcă din nou automat.",
                 "pendingAll": "Cheile lui {{name}} nu primesc mesaje până când acest dispozitiv nu are deciziile tale de încredere dintr-o versiune anterioară sau de pe celelalte dispozitive ale tale. Până atunci nu poți trimite mesaje. Se încearcă din nou automat.",

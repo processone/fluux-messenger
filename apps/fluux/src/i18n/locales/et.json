@@ -265,10 +265,12 @@
                 "distrusted": "te ei usalda seda",
                 "no-key": "kontakt ei avalda seda enam",
                 "invalid-key": "kehtetu sertifikaat",
+                "protocol-downgrade": "seade ei paku enam OMEMO 2, vaid ainult vanemat ja vähem turvalist versiooni",
                 "over-limit": "liiga palju seadmeid, see jäetakse vahele",
                 "trust-pending": "ootab sinu usaldusotsuseid varasemast versioonist või sinu teistest seadmetest"
             },
             "trustButton": "Usalda seda võtit",
+            "acceptDowngradeButton": "Luba OMEMO vanem versioon",
             "distrustButton": "Ära usalda seda võtit"
         },
         "actionsMenu": "Rohkem toiminguid",
@@ -806,6 +808,7 @@
                 "send": "Saada krüptimata"
             },
             "omemoLegacyTextOnly": "Sõnumit ei saadetud. Vanem OMEMO ei toeta seda tüüpi sõnumeid.",
+            "omemoDowngraded": "Sõnumit ei saadetud. Selle kontakti seade ei paku enam OMEMO 2, vaid ainult vanemat ja vähem turvalist versiooni. Vaadake võtmed enne saatmist üle.",
             "omemoLegacyDeviceIdCollision": "Sõnumit ei saadetud. Kahel seadmel on OMEMO vanemas versioonis sama ID, mistõttu kohaletoimetamine blokeeriti.",
             "sendBlockedGeneric": "Sõnumit ei saadetud. Krüpteerimine ebaõnnestus.",
             "sendBlockedKeysDistrusted": "Sõnumit ei saadetud. Sa ei usalda ühtegi selle kontakti võtit. Usalda enne saatmist üht neist.",
@@ -813,6 +816,7 @@
             "heldKeys": {
                 "partial": "Kontakt {{name}} lisas uue võtme pärast seda, kui sa ta kinnitasid. See ei saa sõnumeid enne, kui seda usaldad või kinnitad.",
                 "all": "Kontakt {{name}} lisas uue võtme pärast seda, kui sa ta kinnitasid. See ei saa sõnumeid enne, kui seda usaldad või kinnitad. Seni ei saa sa sõnumeid saata.",
+                "downgraded": "{{name}}: üks seade ei paku enam OMEMO 2, vaid ainult vanemat ja vähem turvalist versiooni. See ei saa sõnumeid enne, kui selle versiooni lubad.",
                 "distrusted": "Sa ei usalda ühtegi kontakti {{name}} võtit. Sa ei saa sõnumeid saata enne, kui usaldad üht neist.",
                 "pendingPartial": "Mõned kontakti {{name}} võtmed ei saa sõnumeid enne, kui see seade on saanud sinu usaldusotsused varasemast versioonist või sinu teistest seadmetest. Seda proovitakse automaatselt uuesti.",
                 "pendingAll": "Kontakti {{name}} võtmed ei saa sõnumeid enne, kui see seade on saanud sinu usaldusotsused varasemast versioonist või sinu teistest seadmetest. Seni ei saa sa sõnumeid saata. Seda proovitakse automaatselt uuesti.",

@@ -266,10 +266,12 @@
                 "distrusted": "não confia nela",
                 "no-key": "o contacto já não a publica",
                 "invalid-key": "certificado inválido",
+                "protocol-downgrade": "o dispositivo já não oferece OMEMO 2, apenas a versão anterior, menos segura",
                 "over-limit": "demasiados dispositivos, este é ignorado",
                 "trust-pending": "à espera das suas decisões de confiança de uma versão anterior ou dos seus outros dispositivos"
             },
             "trustButton": "Confiar nesta chave",
+            "acceptDowngradeButton": "Permitir a versão anterior do OMEMO",
             "distrustButton": "Não confiar nesta chave"
         },
         "actionsMenu": "Mais ações",
@@ -809,6 +811,7 @@
                 "send": "Enviar sem criptografia"
             },
             "omemoLegacyTextOnly": "Mensagem não enviada. A versão antiga do OMEMO não suporta este tipo de mensagem.",
+            "omemoDowngraded": "A mensagem não foi enviada. O dispositivo deste contacto já não oferece OMEMO 2, apenas a versão anterior, menos segura. Reveja as chaves antes de enviar.",
             "omemoLegacyDeviceIdCollision": "A mensagem não foi enviada. Entrega bloqueada: dois dispositivos têm o mesmo ID na versão anterior do OMEMO.",
             "sendBlockedGeneric": "Mensagem não enviada. A criptografia falhou.",
             "sendBlockedKeysDistrusted": "Mensagem não enviada. Não confia em nenhuma chave deste contacto. Confie numa delas antes de enviar.",
@@ -816,6 +819,7 @@
             "heldKeys": {
                 "partial": "{{name}} adicionou uma nova chave depois de o ter verificado. Não recebe mensagens até confiar nela ou a verificar.",
                 "all": "{{name}} adicionou uma nova chave depois de o ter verificado. Não recebe mensagens até confiar nela ou a verificar. Até lá não pode enviar mensagens.",
+                "downgraded": "{{name}}: um dispositivo já não oferece OMEMO 2, apenas a versão anterior, menos segura. Não recebe mensagens até permitir essa versão.",
                 "distrusted": "Não confia em nenhuma chave de {{name}}. Não pode enviar mensagens até confiar numa delas.",
                 "pendingPartial": "Algumas chaves de {{name}} não recebem mensagens até que este dispositivo tenha as suas decisões de confiança de uma versão anterior ou dos seus outros dispositivos. É tentado de novo automaticamente.",
                 "pendingAll": "As chaves de {{name}} não recebem mensagens até que este dispositivo tenha as suas decisões de confiança de uma versão anterior ou dos seus outros dispositivos. Até lá não pode enviar mensagens. É tentado de novo automaticamente.",

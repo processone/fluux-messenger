@@ -264,10 +264,12 @@
                 "distrusted": "you don't trust it",
                 "no-key": "the contact no longer publishes it",
                 "invalid-key": "invalid certificate",
+                "protocol-downgrade": "the device no longer offers OMEMO 2, only the older, less secure version",
                 "over-limit": "too many devices, this one is skipped",
                 "trust-pending": "waiting for your trust decisions from an earlier version or your other devices"
             },
             "trustButton": "Trust this key",
+            "acceptDowngradeButton": "Allow the older OMEMO version",
             "distrustButton": "Don't trust this key"
         },
         "actionsMenu": "More actions"
@@ -830,6 +832,7 @@
                 "send": "Send unencrypted"
             },
             "omemoLegacyTextOnly": "Message not sent. Legacy OMEMO does not support this type of message.",
+            "omemoDowngraded": "Message not sent. This contact's device no longer offers OMEMO 2, only the older, less secure version. Review their keys before sending.",
             "omemoLegacyDeviceIdCollision": "Message not sent. Two devices share a legacy OMEMO ID, so delivery was blocked.",
             "sendBlockedGeneric": "Message not sent. Encryption failed.",
             "sendBlockedKeysDistrusted": "Message not sent. You don't trust any of this contact's keys. Trust one of them before sending.",
@@ -837,6 +840,7 @@
             "heldKeys": {
                 "partial": "{{name}} added a new key after you verified them. It receives no messages until you trust or verify it.",
                 "all": "{{name}} added a new key after you verified them. It receives no messages until you trust or verify it. You can't send messages until then.",
+                "downgraded": "{{name}}: a device no longer offers OMEMO 2, only the older, less secure version. It receives no messages until you allow that version.",
                 "distrusted": "You don't trust any of {{name}}'s keys. You can't send messages until you trust one of them.",
                 "pendingPartial": "Some of {{name}}'s keys receive no messages until this device has your trust decisions from an earlier version or from your other devices. This is tried again automatically.",
                 "pendingAll": "{{name}}'s keys receive no messages until this device has your trust decisions from an earlier version or from your other devices. You can't send messages until then. This is tried again automatically.",

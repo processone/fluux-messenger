@@ -263,10 +263,12 @@
                 "distrusted": "你不信任它",
                 "no-key": "联系人不再发布它",
                 "invalid-key": "证书无效",
+                "protocol-downgrade": "该设备不再提供 OMEMO 2，仅提供安全性较低的旧版本",
                 "over-limit": "设备过多，已跳过此设备",
                 "trust-pending": "等待你来自旧版本或其他设备的信任决定"
             },
             "trustButton": "信任此密钥",
+            "acceptDowngradeButton": "允许使用旧版 OMEMO",
             "distrustButton": "不信任此密钥"
         },
         "actionsMenu": "更多操作",
@@ -804,6 +806,7 @@
                 "send": "不加密发送"
             },
             "omemoLegacyTextOnly": "消息未发送。旧版 OMEMO 不支持此类消息。",
+            "omemoDowngraded": "消息未发送。该联系人的设备不再提供 OMEMO 2，仅提供安全性较低的旧版本。发送前请检查其密钥。",
             "omemoLegacyDeviceIdCollision": "消息未发送。两台设备使用相同的旧版 OMEMO 设备 ID，因此消息无法送达。",
             "sendBlockedGeneric": "消息未发送。加密失败。",
             "sendBlockedKeysDistrusted": "消息未发送。你不信任此联系人的任何密钥。发送前请信任其中一个。",
@@ -811,6 +814,7 @@
             "heldKeys": {
                 "partial": "{{name}} 在你验证之后添加了新密钥。在你信任或验证它之前，它不会收到任何消息。",
                 "all": "{{name}} 在你验证之后添加了新密钥。在你信任或验证它之前，它不会收到任何消息。在此之前无法发送消息。",
+                "downgraded": "{{name}}：有一台设备不再提供 OMEMO 2，仅提供安全性较低的旧版本。在你允许该版本之前，它不会收到任何消息。",
                 "distrusted": "你不信任 {{name}} 的任何密钥。在你信任其中一个之前，无法发送消息。",
                 "pendingPartial": "在此设备获得你来自旧版本或其他设备的信任决定之前，{{name}} 的部分密钥不会收到任何消息。系统会自动重试。",
                 "pendingAll": "在此设备获得你来自旧版本或其他设备的信任决定之前，{{name}} 的密钥不会收到任何消息。在此之前无法发送消息。系统会自动重试。",
