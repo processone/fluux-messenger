@@ -132,7 +132,7 @@ git checkout -b fix/your-bug-fix
 
 ### 2. Make Your Changes
 
-- Changelog entries in `apps/fluux/src/data/changelog.ts` must describe user-visible changes only.
+- Add or correct user-facing changelog entries in `apps/fluux/src/data/changelog.ts` only. Release preparation generates `CHANGELOG.md` and `RELEASE_NOTES.md` from that source, so do not edit those outputs by hand. See the [release guide](docs/RELEASE.md#overview).
 - Follow existing code style
 - Add tests for new functionality
 - The branch check lists rewritten test expectations, removed protection and growth of files over 2,000 lines in its job summary. The merge card names each listed item with one line of why; the report never blocks a change.
