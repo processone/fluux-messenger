@@ -22,6 +22,7 @@ import { DeferredDecryptEngine } from '../core/e2ee/deferredDecrypt'
 import { E2EEManager, InMemoryStorageBackend } from '../core/e2ee'
 import { DummyPlaintextPlugin } from '../core/e2ee/DummyPlaintextPlugin'
 import { dataToElement } from '../core/e2ee/stanzaAdapter'
+import { restoreArchiveSignalContext } from '../core/e2ee/stanzaDecrypt'
 import { serialize as serializePayload } from '../core/e2ee/payloadEnvelope'
 import * as cache from './messageCache'
 import { _resetStorageScopeForTesting, setStorageScopeJid } from './storageScope'
@@ -52,6 +53,12 @@ let unbind: () => void
 /** An encrypted edit as it travels: the text and the marker naming the edited message are both inside the payload. */
 const sealedEdit = (body: string, targetId: string) => xml('plain', { xmlns: 'urn:fluux:e2ee-dummy:0' }, Buffer.from(serializePayload([
   xml('body', {}, body), xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: targetId })])).toString('base64'))
+
+/** A stanza as it reads once decrypted from a device the user trusts: only that may change an encrypted message. */
+function authenticated(stanza: Element): Element {
+  restoreArchiveSignalContext(stanza, { protocolId: 'dummy-plaintext', trust: 'verified' })
+  return stanza
+}
 
 function original(kind: Kind, own = false): Row {
   const common = { id: 'original', stanzaId: 'archive-original', body: 'original text', timestamp: new Date(T0), isOutgoing: own }
@@ -3695,8 +3702,8 @@ describe('receive order survives deferred correction completion', () => {
         if (path === 'resident' || path === 'cache') expect(current).toMatchObject({ id: base.id, stanzaId: base.stanzaId, timestamp: base.timestamp })
         const emitted = h.events.filter(e => e.event === 'chat:message-updated').map(e => (e.payload as SDKEvents['chat:message-updated']).updates as StoredMessage)
         expect(emitted.filter(u => u.correctionRevision?.ids.includes('stanza:archive-c1')).every(u => !u.correctionRevision?.supersedes.includes('stanza:archive-c2'))).toBe(true)
-        h.chat.handle(xml('message', { from: own ? SELF : PEER, to: own ? PEER : SELF, type: 'chat' },
-          xml('retract', { xmlns: 'urn:xmpp:message-retract:1', id: 'archive-c1' })))
+        h.chat.handle(authenticated(xml('message', { from: own ? SELF : PEER, to: own ? PEER : SELF, type: 'chat' },
+          xml('retract', { xmlns: 'urn:xmpp:message-retract:1', id: 'archive-c1' }))))
         await drain()
         expect((await reload('chat')).isRetracted).toBe(true)
         expect(await searchIndex.search('newer')).toEqual([])
@@ -4767,9 +4774,9 @@ describe.each<Kind>(['chat', 'room'])('%s correction reconciliation lifetime', k
     await started.promise
     if (change === 'old-completion') engine.recoverCorrection(first, () => true, () => { throw new Error('Unexpected stale recovery') })
     if (change === 'newer') await h.live({ id: 'c3', body: 'newest caption', at: FAST })
-    if (change === 'retract') h.chat.handle(xml('message', { from: base.from, to: SELF, type: base.type },
+    if (change === 'retract') h.chat.handle(authenticated(xml('message', { from: base.from, to: SELF, type: base.type },
       xml('retract', { xmlns: 'urn:xmpp:message-retract:1', id: 'sid-c2' }),
-      ...(kind === 'room' ? [xml('occupant-id', { xmlns: 'urn:xmpp:occupant-id:0', id: 'peer-occupant' })] : [])))
+      ...(kind === 'room' ? [xml('occupant-id', { xmlns: 'urn:xmpp:occupant-id:0', id: 'peer-occupant' })] : []))))
     if (change === 'account') setStorageScopeJid('other@example.test')
     release.resolve()
     await engine.retryPending()

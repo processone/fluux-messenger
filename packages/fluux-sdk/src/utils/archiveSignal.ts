@@ -1,10 +1,11 @@
 import type { Message } from '../core/types/chat'
 import type { MessageSecurityContext } from '../core/types/message-base'
 import type { MessageImplState } from '../core/types/message-internal'
+import { signalAuthentication, type SignalActor } from './signalAuthentication'
 
 export type ArchiveAction = 'reaction' | 'correction' | 'retraction' | 'link-preview'
 
-/** Authenticated archive metadata, kept outside the readable message timeline. */
+/** Archive metadata, kept outside the readable message timeline. Only a trusted `securityContext` proves its author. */
 export interface ArchiveSignal {
   conversationId: string
   archiveId: string
@@ -25,6 +26,11 @@ export interface StoredArchiveSignal extends ArchiveSignal {
   /** Zero until a target is present; target write and completion commit together. */
   applied: number
   sequence: number
+}
+
+/** Edits are left out: whether one may replace text depends on the text's own encryption (`refusesCleartextEdit`). */
+export function archiveSignalActor(signal: Pick<ArchiveSignal, 'from' | 'effect' | 'securityContext'>): SignalActor {
+  return { actorJid: signal.from, ...(signal.effect.type !== 'update' && signalAuthentication(signal.securityContext)) }
 }
 
 export function archiveSignalKey(conversationId: string, archiveId: string): string {

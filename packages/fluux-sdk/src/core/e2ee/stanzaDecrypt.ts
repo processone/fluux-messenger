@@ -133,10 +133,14 @@ const isElement = (el: Element, name: string, ns: string): boolean => localName(
 
 const isCorrectionMarker = (el: Element): boolean => isElement(el, 'replace', NS_CORRECTION)
 
+const isReactionOrRetraction = (el: Element): boolean =>
+  isElement(el, 'reactions', NS_REACTIONS) || isElement(el, 'retract', NS_RETRACT)
+
 /**
- * A forwarded copy holds text the forwarder chose, and a correction marker names the message the
- * decrypted text replaces, so on an encrypted message only those inside the authenticated payload
- * count. Anything an intermediary appended outside it is dropped.
+ * A forwarded copy holds text the forwarder chose, a correction marker names the message the
+ * decrypted text replaces, and a reaction or retraction changes another message, so on an encrypted
+ * message only those inside the authenticated payload count. Anything an intermediary appended
+ * outside it is dropped.
  */
 function dropUnauthenticatedOuterChildren(stanza: Element): void {
   // The marker that hides body text for the copy is dropped with it: only the payload may say which text the copy replaces.
@@ -145,6 +149,7 @@ function dropUnauthenticatedOuterChildren(stanza: Element): void {
     const el = child as Element
     return !(isElement(el, 'forwarded', NS_FORWARD)
       || isCorrectionMarker(el)
+      || isReactionOrRetraction(el)
       || (isElement(el, 'fallback', NS_FALLBACK) && el.attrs?.for === NS_FORWARD))
   })
 }
@@ -551,7 +556,21 @@ export async function decryptStanzaInPlace(
         ],
       }
     }
-  } else if (plaintext !== null) {
+  }
+
+  // An authenticated device awaiting a trust decision does not need another
+  // decrypt. In particular, OMEMO has already consumed the live message key.
+  // Untrusted results without that evidence still need signature verification.
+  const needsDeferredVerification = failureReason === null && !consumedControl &&
+    securityContext?.trust === 'untrusted' && !securityContext.authenticatedDevice
+  const payloadChildren = plaintext === null ? null : parsePayloadEnvelope(plaintext)
+  // A reaction or retraction has no text to show while its signature is unchecked, and applying it
+  // would change another message in an unproven name. It stays encrypted until a retry checks it.
+  const signalAwaitsVerification = needsDeferredVerification &&
+    !!payloadChildren?.some(child => typeof child !== 'string' && isReactionOrRetraction(child as Element))
+  if (signalAwaitsVerification) {
+    if (!stanza.getChild('body')) stanza.children.push(xml('body', {}, COULD_NOT_DECRYPT_BODY))
+  } else if (failureReason === null && plaintext !== null) {
     // Plaintext can come in two shapes. New senders ship an XML payload
     // envelope — `<payload xmlns='jabber:client'>…children…</payload>` —
     // that carries `<body/>` alongside stanza extensions (XEP-0066 OOB,
@@ -564,10 +583,9 @@ export async function decryptStanzaInPlace(
     // Legacy senders (including our own code before this change) ship a
     // bare body string as the plaintext. `parsePayloadEnvelope` returns
     // `null` for that shape, and we fall back to replacing just `<body/>`.
-    const envelopeChildren = parsePayloadEnvelope(plaintext)
-    if (envelopeChildren) {
+    if (payloadChildren) {
       const accepted: Array<Element | string> = []
-      for (const child of envelopeChildren) {
+      for (const child of payloadChildren) {
         if (typeof child === 'string' || isAllowedPayloadChild(child as Element)) {
           accepted.push(child)
         } else {
@@ -596,11 +614,6 @@ export async function decryptStanzaInPlace(
     }
   }
 
-  // An authenticated device awaiting a trust decision does not need another
-  // decrypt. In particular, OMEMO has already consumed the live message key.
-  // Untrusted results without that evidence still need signature verification.
-  const needsDeferredVerification = failureReason === null && !consumedControl &&
-    securityContext?.trust === 'untrusted' && !securityContext.authenticatedDevice
   if (needsDeferredVerification) {
     stashPayload(stanza, originalStanzaXml)
   }
@@ -614,7 +627,7 @@ export async function decryptStanzaInPlace(
   const contentAvailability: BaseMessage['contentAvailability'] =
     failureReason !== null || securityContext?.trust === 'rejected'
       ? prerequisiteWaiting ? { state: 'waiting' } : { state: 'failed', reason: securityContext?.failureReason ?? 'unreadable' }
-      : { state: needsDeferredVerification ? 'verification' : 'ready' }
+      : { state: signalAwaitsVerification ? 'waiting' : needsDeferredVerification ? 'verification' : 'ready' }
   marked[CONTENT_AVAILABILITY_STASH] = contentAvailability
   if (securityContext) {
     marked[SECURITY_CONTEXT_STASH] = securityContext
@@ -635,7 +648,7 @@ export async function decryptStanzaInPlace(
     ...((failureReason !== null && !terminalFailure && !sessionNeedsRepair && securityContext?.trust !== 'rejected' || needsDeferredVerification) && {
       encryptedPayloadXml: originalStanzaXml,
     }),
-    ...(needsDeferredVerification && { awaitsVerification: true as const }),
+    ...(needsDeferredVerification && !signalAwaitsVerification && { awaitsVerification: true as const }),
   }
 }
 

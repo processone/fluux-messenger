@@ -46,6 +46,7 @@
  * @module Utils/RetractedIdentities
  */
 
+import { rowSignalAuthentication, type SignalRow, type SignalActor } from './signalAuthentication'
 import { mergeModerationMetadata, type ModerationMetadata } from './moderation'
 import { getStorageScopeJid } from './storageScope'
 import {
@@ -68,7 +69,7 @@ export interface RetractionScope {
   accountScope?: string | null
 }
 
-export interface PendingRetractionIdentity {
+export interface PendingRetractionIdentity extends Pick<SignalActor, 'unauthenticated'> {
   targetId?: string
   moderation?: ModerationMetadata
   actorJid: string
@@ -91,10 +92,11 @@ export interface PendingRetractionIdentity {
  * `aliases` uses the spelling of the cache's `identityKeys`, which
  * `messageIdentity.ts` locks.
  */
-export interface VerifiedRetraction {
+export interface VerifiedRetraction extends Pick<SignalActor, 'unauthenticated'> {
   /**
    * `{kind}\0{entityId}\0{actorJid}\0{actorOccupantId}\0{anchor}`, where `anchor`
-   * starts with the first recorded alias, qualified by account archive identity when known.
+   * starts with the first recorded alias, qualified by account archive identity when known,
+   * and ends with a suffix when the retraction is unauthenticated.
    * Stable across merges.
    */
   key: string
@@ -237,12 +239,13 @@ function hasAuthoritativeAlias(record: VerifiedRetraction): boolean {
  * message.
  */
 function sameActor(
-  left: Pick<PendingRetractionIdentity, 'actorJid' | 'actorOccupantId' | 'stanzaId' | 'originId'>,
-  right: Pick<PendingRetractionIdentity, 'actorJid' | 'actorOccupantId' | 'stanzaId' | 'originId'>
+  left: Pick<PendingRetractionIdentity, 'unauthenticated' | 'actorJid' | 'actorOccupantId' | 'stanzaId' | 'originId'>,
+  right: Pick<PendingRetractionIdentity, 'unauthenticated' | 'actorJid' | 'actorOccupantId' | 'stanzaId' | 'originId'>
 ): boolean {
   return (
     left.actorJid === right.actorJid &&
     left.actorOccupantId === right.actorOccupantId &&
+    left.unauthenticated === right.unauthenticated &&
     !archiveIdentityConflict(left, right)
   )
 }
@@ -799,7 +802,7 @@ export function adoptPendingRetraction(
 export function noteRetractedIdentity(
   scope: RetractionScope,
   aliases: readonly string[],
-  actor: Pick<IdentityFields, 'from' | 'occupantId' | 'stanzaId' | 'originId'> & { ownArchiveId?: string; ownArchiveBy?: string },
+  actor: Pick<IdentityFields, 'from' | 'occupantId' | 'stanzaId' | 'originId'> & SignalRow & { ownArchiveId?: string; ownArchiveBy?: string },
   retractedAt: number,
   moderation?: ModerationMetadata
 ): void {
@@ -818,6 +821,7 @@ export function noteRetractedIdentity(
     ...(actor.stanzaId ? { stanzaId: actor.stanzaId } : {}),
     ...(actor.originId ? { originId: actor.originId } : {}),
     ...(ownArchive ? { ownArchive } : {}),
+    ...(scope.kind === 'chat' && rowSignalAuthentication(actor, actor.from)),
     retractedAt,
     notedAt: Date.now(),
     ...(moderation ? { moderation } : {}),
@@ -825,7 +829,7 @@ export function noteRetractedIdentity(
   const anchor = ownArchive
     ? [uniqueAliases[0], verifiedChatArchiveAlias(ownArchive.id, ownArchive.by), actor.originId ?? ''].join(SEP)
     : uniqueAliases[0]
-  incoming.key = recordKey(scope, incoming, anchor)
+  incoming.key = recordKey(scope, incoming, incoming.unauthenticated ? `${anchor}${SEP}unauthenticated` : anchor)
   upsertRecord(ledger, incoming, matchingRecords(ledger, incoming), true)
   rotateIfNeeded(ledger)
 }

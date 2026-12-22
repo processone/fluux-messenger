@@ -135,6 +135,8 @@ export interface EncryptedPayload {
    * sends that marker both inside and outside the payload.
    */
   needsOuterCorrection?: true
+  /** Becomes {@link SecurityContext.cleartextSignalsFrom} of the message being sent. */
+  cleartextSignalsFrom?: string[]
   /** Optional user-visible body for clients that cannot decrypt. */
   fallbackBody?: string
 }
@@ -174,6 +176,11 @@ export interface SecurityContext {
   authenticatedDevice?: DeviceIdentifier & { fingerprint: string }
   /** Local delivery identity, set only after authenticating the legacy ciphertext. */
   legacyReplayKey?: string
+  /**
+   * Bare JIDs, in lower case, of the participants who have a device that encrypts text only.
+   * Their reactions and retractions arrive in cleartext, so an unauthenticated one is still accepted.
+   */
+  cleartextSignalsFrom?: string[]
   /** On a consumed legacy payload, not proof unless it matches a retained authenticated copy. */
   legacyReplayCandidate?: string
 }

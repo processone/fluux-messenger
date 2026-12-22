@@ -23,7 +23,7 @@ import { xml, Element } from '@xmpp/client'
 import * as ltx from 'ltx'
 import type { E2EEManager } from '.'
 import { decryptStanzaInPlace, isPresenceHiddenFrom, COULD_NOT_DECRYPT_BODY, MESSAGE_REJECTED_BODY } from './stanzaDecrypt'
-import { parseMessageContent, parseForwardedCopy, parseReactionsSignal, parseRetractionSignal, parseCorrectionSignal, applyCorrection, parseOgpFastening, isMessageSignal } from '../modules/messagingUtils'
+import { parseMessageContent, parseForwardedCopy, parseReactionsSignal, parseRetractionSignal, parseCorrectionSignal, applyCorrection, parseOgpFastening, toMessageSecurityContext } from '../modules/messagingUtils'
 import { getBareJid, getDomain } from '../jid'
 import { logDebug, logInfo, logWarn } from '../logger'
 import type { StoreBindings, MessageSecurityContext, FileAttachment, Message, RoomMessage, MessageReference, ForwardedCopy } from '../types'
@@ -32,6 +32,7 @@ import { hasUnresolvedContent } from '../../utils/encryptedSource'
 import { captureStorageScope } from '../../utils/storageScope'
 import type { ArchiveSignal } from '../../utils/archiveSignal'
 import { chatMessageAuthor, isRewrappedLegacyChatCopy, resolveMessageReference } from '../../utils/messageIdentity'
+import { signalAuthentication } from '../../utils/signalAuthentication'
 import { NS_FASTEN, NS_DELAY } from '../namespaces'
 import { chatCacheKey, type CachedChatMessage } from '../../utils/messageCache'
 
@@ -644,7 +645,7 @@ export class DeferredDecryptEngine {
     }
     const selected = { ...placeholder, contentRecovery }
     if (modification && !(archiveId && stores.chat.rememberArchiveSignalForRecovery && modification.modification.type === 'reactions')) {
-      this.applyChatModification(conversationId, selected, modification.modification, stores.chat)
+      this.applyChatModification(conversationId, selected, modification.modification, stores.chat, modification.securityContext)
     } else stores.chat.removeMessage(conversationId, selected)
     if ((modification || (outcome?.kind === 'control' && outcome.transport)) && archiveId && !accountChanged()) {
       stores.chat.discardPurgedRemoteDisplayed?.(conversationId, archiveId)
@@ -673,8 +674,10 @@ export class DeferredDecryptEngine {
     placeholder: Message,
     modification: RetryModification,
     chatBindings: StoreBindings['chat'],
+    securityContext: MessageSecurityContext | undefined,
   ): void {
     const actorJid = getBareJid(placeholder.from)
+    const { unauthenticated } = signalAuthentication(securityContext)
     const targetPresent = !!chatBindings.getMessage(conversationId, modification.targetId)
     const placeholderPresent = !!chatBindings.getMessage(conversationId, placeholder)
     logInfo(
@@ -682,9 +685,9 @@ export class DeferredDecryptEngine {
       `targetPresent=${targetPresent} placeholderPresent=${placeholderPresent}`,
     )
     if (modification.type === 'reactions') {
-      chatBindings.updateReactions(conversationId, modification.targetId, actorJid, modification.emojis)
+      chatBindings.updateReactions(conversationId, modification.targetId, actorJid, modification.emojis, undefined, unauthenticated)
     } else if (modification.type === 'retract') {
-      chatBindings.recordPendingRetraction(conversationId, modification.targetId, actorJid)
+      chatBindings.recordPendingRetraction(conversationId, modification.targetId, actorJid, undefined, unauthenticated)
     } else {
       const resolution = resolveMessageReference(chatBindings.getConversationMessages(conversationId), modification.targetId,
         modification.authorOnly ? 'archive-first' : 'client-id-first')
@@ -804,10 +807,10 @@ export class DeferredDecryptEngine {
           ? { kind: 'unavailable', contentAvailability: { state: 'waiting' } }
           : { kind: 'pending' }
       }
-      // A reaction, retraction or link preview changes another
-      // message and removes its placeholder, which would also drop the
-      // encrypted copy before the signature check. It waits for that check.
-      if (unverified && (isMessageSignal(stanza) || stanza.getChild('apply-to', NS_FASTEN))) {
+      // A link preview changes another message and removes its placeholder,
+      // which would also drop the encrypted copy before the signature check.
+      // It waits for that check, as reactions and retractions do.
+      if (unverified && stanza.getChild('apply-to', NS_FASTEN)) {
         return { kind: 'pending' }
       }
 
@@ -878,14 +881,7 @@ export class DeferredDecryptEngine {
       // Map SecurityContext to MessageSecurityContext
       let securityContext: MessageSecurityContext | undefined
       if (result.securityContext) {
-        securityContext = {
-          protocolId: result.securityContext.protocolId,
-          trust: result.securityContext.trust,
-          ...(result.securityContext.notes && { notes: result.securityContext.notes }),
-          ...(result.securityContext.fingerprint && { fingerprint: result.securityContext.fingerprint }),
-          ...(result.securityContext.authenticatedDevice && { authenticatedDevice: result.securityContext.authenticatedDevice }),
-          ...(result.securityContext.legacyReplayKey && { legacyReplayKey: result.securityContext.legacyReplayKey }),
-        }
+        securityContext = toMessageSecurityContext(result.securityContext)
       }
 
       const outcome: Extract<RetryOutcome, { kind: 'decrypted' }> = {

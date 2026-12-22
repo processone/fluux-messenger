@@ -165,6 +165,8 @@ export interface ChatEvents {
     target?: Exclude<ChatMessageTarget, string>
     reactorJid: string
     emojis: string[]
+    /** Encryption did not prove who reacted; an encrypted message ignores such a reaction (see `refusesUnauthenticatedSignal`). */
+    unauthenticated?: true
     /** true = live delivery or own-echo; false = MAM history replay */
     isLive: boolean
     /** When the reaction was sent (from XEP-0203 delay tag if present) */
@@ -197,6 +199,8 @@ export interface ChatEvents {
     targetId: string
     /** Bare JID the retraction came from; must match the target's author. */
     actorJid: string
+    /** Encryption did not prove who retracted; an encrypted target stays as it is. */
+    unauthenticated?: true
   }
 
   /** XEP-0424: room twin of `chat:retraction-pending`. */

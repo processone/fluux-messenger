@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useXMPP } from '@fluux/sdk'
 import { chatStore, roomStore, connectionStore, getBareJid, getLocalPart } from '@fluux/sdk'
-import { findMessageById } from '@fluux/sdk'
+import { findMessageById, refusesUnauthenticatedSignal } from '@fluux/sdk'
 import { getMessage, getMessageByStanzaId, getReactionTarget, type ArchiveKind } from '@fluux/sdk/cache'
 import { useToastStore } from '@/stores/toastStore'
 import { useReactionMentionStore } from '@/stores/reactionMentionStore'
@@ -102,7 +102,7 @@ export function useReactionNotifications(): void {
       }
     }
 
-    const unsubChat = client.subscribe('chat:reactions', ({ conversationId, messageId, reactorJid, emojis, isLive }) => {
+    const unsubChat = client.subscribe('chat:reactions', ({ conversationId, messageId, reactorJid, emojis, isLive, unauthenticated }) => {
       // Only live reactions notify. Bail before any store/cache work so a MAM or
       // replayed reaction never triggers a durable-cache read we'd discard.
       if (!isLive) return
@@ -116,7 +116,7 @@ export function useReactionNotifications(): void {
         const residentMessages = chatStore.getState().messages.get(conversationId) ?? []
         const message = findMessageById(residentMessages, messageId)
           ?? await getCachedReactionTarget('chat', conversationId, messageId, emojis.length === 0)
-        if (!message) return
+        if (!message || refusesUnauthenticatedSignal(message, { actorJid: reactorId, unauthenticated })) return
 
         const canonicalMessageId = message.id
         if (emojis.length === 0) {

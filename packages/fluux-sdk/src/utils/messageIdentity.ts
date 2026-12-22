@@ -66,6 +66,7 @@
  * @module Utils/MessageIdentity
  */
 
+import { refusesUnauthenticatedSignal, type SignalActor, type SignalTarget } from './signalAuthentication'
 import type { RoomMessage } from '../core/types/room'
 import { getRoomModerationId, roomStanzaIdsMergeable, type RowIdentityFields } from './roomStanzaId'
 import type { ChatMessageTarget } from '../core/types/chat'
@@ -817,7 +818,7 @@ export function sameMessageRow(a: MessageRowRef | undefined, b: MessageRowRef | 
  * unresolved retraction reference (`utils/retractedIdentities.ts`), which carries
  * no target id.
  */
-export interface MessageActor {
+export interface MessageActor extends SignalActor {
   /**
    * Author the modification claims to come from. XEP-0424 (retraction) and
    * XEP-0308 (correction) both let a message be changed only by its own author,
@@ -834,12 +835,13 @@ export interface MessageActor {
 
 /**
  * Authorship gate for a 1:1 message: only a message's own author may retract or
- * correct it.
+ * correct it. For an encrypted message, an unauthenticated claim to be that
+ * author proves nothing (see {@link refusesUnauthenticatedSignal}).
  */
 export const chatMessageAuthor = (
-  message: Pick<IdentityFields, 'from'>,
+  message: Pick<IdentityFields, 'from'> & SignalTarget,
   actor: MessageActor
-): boolean => message.from === actor.actorJid
+): boolean => message.from === actor.actorJid && !refusesUnauthenticatedSignal(message, actor)
 
 /**
  * Authorship gate, room flavour. XEP-0421 occupant-id is the stable, unforgeable

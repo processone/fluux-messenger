@@ -163,6 +163,69 @@ describe('legacy OMEMO one-to-one messaging', () => {
       }
     })
 
+  it.each([
+    { textOnly: 'nobody', expected: undefined },
+    { textOnly: 'contact', expected: [bobJid] },
+    { textOnly: 'own device', expected: [aliceJid] },
+  ])('reports who can only react and retract in cleartext, whoever sent the message ($textOnly)', async ({ textOnly, expected }) => {
+    const alice = await ready(aliceJid)
+    const sibling = await ready(aliceJid, alice.network)
+    const bob = await ready(bobJid, alice.network)
+    if (textOnly === 'contact') await list(bob, 'omemo2', [])
+    if (textOnly === 'own device') {
+      // Another app of ours, known by its legacy bundle alone.
+      const other = await ready('carol@example.org', alice.network)
+      const [bundle] = await alice.ctx.xmpp.queryPEP(other.owner, legacyBundleNode(other.id))
+      await alice.ctx.xmpp.publishPEP(legacyBundleNode(4242), bundle)
+      await list(alice, 'legacy', [alice.id, sibling.id, 4242])
+    }
+    const toBob = await send(alice, bobJid, 'hello')
+    expect(toBob.cleartextSignalsFrom).toEqual(expected)
+    const receive = async (device: Device, peer: string, sent: typeof toBob, isSelfOutgoing = false) => {
+      const envelope = await device.plugin.selectInboundEnvelope([sent.stanzaElement, ...sent.additionalStanzaElements ?? []])
+      return device.plugin.decrypt(await device.plugin.openConversation(direct(peer)), requireClaim(device.plugin, envelope), { isSelfOutgoing })
+    }
+    // Our other device has to reach the same answer from a carbon, once it knows the contact's devices.
+    await send(sibling, bobJid, 'learn the devices')
+    expect((await receive(sibling, bobJid, toBob, true)).securityContext.cleartextSignalsFrom).toEqual(expected)
+    expect((await receive(alice, bobJid, await send(bob, aliceJid, 'hi'))).securityContext.cleartextSignalsFrom).toEqual(expected)
+  }, 30_000)
+
+  it.each(['contact', 'own account'])('does not take a device for text-only once its OMEMO 2 listing is withheld (%s)', async (owner) => {
+    const alice = await ready(aliceJid)
+    const sibling = await ready(aliceJid, alice.network)
+    const bob = await ready(bobJid, alice.network)
+    expect((await send(alice, bobJid, 'hello')).cleartextSignalsFrom).toBeUndefined()
+    // Fluux publishes the same key for legacy OMEMO, so a server can withhold the other list or relabel the device.
+    if (owner === 'contact') await list(bob, 'omemo2', [])
+    else await list(alice, 'omemo2', [alice.id])
+    expect((await send(alice, bobJid, 'hello again')).cleartextSignalsFrom).toBeUndefined()
+    if (owner === 'contact') await list(bob, 'legacy', [])
+    else await list(alice, 'legacy', [alice.id])
+    const relabelled = owner === 'contact' ? bob : sibling
+    const [bundle] = await alice.ctx.xmpp.queryPEP(relabelled.owner, legacyBundleNode(relabelled.id))
+    await relabelled.ctx.xmpp.publishPEP(legacyBundleNode(4242), bundle)
+    await list(relabelled, 'legacy', owner === 'contact' ? [4242] : [alice.id, 4242])
+    expect((await send(alice, bobJid, 'once more')).cleartextSignalsFrom).toBeUndefined()
+  }, 30_000)
+
+  it('does not take its own device for text-only when its OMEMO 2 listing is withheld', async () => {
+    const alice = await ready(aliceJid)
+    await ready(bobJid, alice.network)
+    await list(alice, 'omemo2', [])
+    expect((await send(alice, bobJid, 'hello')).cleartextSignalsFrom).toBeUndefined()
+  }, 30_000)
+
+  it('ignores a legacy device added to the list of a contact whose device is verified', async () => {
+    const alice = await ready(aliceJid)
+    const bob = await ready(bobJid, alice.network)
+    await setVerified(alice.ctx.storage, bobJid, bob.id, bob.identity.fingerprint)
+    const added = await ready(bobJid, alice.network)
+    await list(bob, 'omemo2', [bob.id])
+    expect(await fetchDeviceList(alice.ctx.xmpp, bobJid, 'legacy')).toContain(added.id)
+    expect((await send(alice, bobJid, 'hello')).cleartextSignalsFrom).toBeUndefined()
+  }, 30_000)
+
   it('does not ask for an outer correction marker on an ordinary message', async () => {
     const alice = await ready(aliceJid)
     const bob = await ready(bobJid, alice.network)

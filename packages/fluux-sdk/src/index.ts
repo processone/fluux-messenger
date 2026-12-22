@@ -674,6 +674,7 @@ export type { AttachmentDisplay, AttachmentKind, MessagePreview } from './utils/
 export { forwardedCopyQuoteRange } from './utils/forwardedCopyQuote'
 export { editableForward, forwardFallbackRange, forwardQuoteText, forwardRequiresEncryption, isReadableSource, withoutForwardFallback } from './utils/forwardMessage'
 export { isEncryptedSource } from './utils/encryptedSource'
+export { refusesUnauthenticatedSignal, type SignalActor, type SignalTarget } from './utils/signalAuthentication'
 export { isPreviewableMessage } from './stores/shared/lastMessageUtils'
 
 // Configuration constants

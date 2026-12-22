@@ -413,7 +413,7 @@ describe('DeferredDecryptEngine', () => {
     }
     const placeholder: Message = {
       ...target, id: 'signal', body: COULD_NOT_DECRYPT_BODY, timestamp: new Date(1_700_000_001_000),
-      encryptedPayload: DUMMY_PAYLOAD_XML,
+      encryptedPayload: DUMMY_PAYLOAD_XML, contentAvailability: { state: 'waiting' },
     }
     stores.chat.getAllStoredMessages.mockReturnValue([{ id: 'bob@example.com', messages: [target, placeholder] }])
     stores.chat.getConversationMessages.mockReturnValue([target, placeholder])

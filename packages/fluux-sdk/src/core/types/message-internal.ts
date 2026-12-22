@@ -18,6 +18,8 @@ export interface MessageImplState {
   reactionTimestamps?: Record<string, number>
   /** Compatibility masking can hide replayed text but cannot authorize Saved redaction. */
   retractionMaskOnly?: true
+  /** Nothing proved who retracted this chat row: its retraction does not cover an encrypted message. */
+  retractionUnproven?: true
   /**
    * Local persistence opt-out. When true, the message is kept in the in-memory
    * store only — not written to the local IndexedDB cache or the search index.
@@ -345,11 +347,16 @@ export function isCleartextEditOfEncrypted(held: CorrectionUpdates, updates: Cor
   return !!held.securityContext && !!updates.isEdited && !updates.securityContext && !updates.encryptedPayload
 }
 
-/** An edit brings its own security context, but the row stays the legacy delivery its replay key names. */
-function keepReplayKey<T extends CorrectionUpdates>(held: CorrectionUpdates, updates: T): T {
-  const legacyReplayKey = held.securityContext?.legacyReplayKey
-  if (!legacyReplayKey || !updates.securityContext || updates.securityContext.legacyReplayKey) return updates
-  return { ...updates, securityContext: { ...updates.securityContext, legacyReplayKey } }
+/**
+ * An edit brings its own security context, but the row stays the legacy delivery its replay key
+ * names, and the participants whose devices encrypt text only stay the same people.
+ */
+function keepDeliveryContext<T extends CorrectionUpdates>(held: CorrectionUpdates, updates: T): T {
+  const { legacyReplayKey, cleartextSignalsFrom } = held.securityContext ?? {}
+  if (!updates.securityContext || (!legacyReplayKey && !cleartextSignalsFrom)) return updates
+  return { ...updates, securityContext: {
+    ...(legacyReplayKey && { legacyReplayKey }), ...(cleartextSignalsFrom && { cleartextSignalsFrom }), ...updates.securityContext,
+  } }
 }
 
 function resolveCorrectionUpdate<T extends CorrectionUpdates>(
@@ -370,7 +377,7 @@ function resolveCorrectionUpdate<T extends CorrectionUpdates>(
     if (held.isRetracted || !matchesContentSource(held, contentRecovery, accountScope)) return undefined
     return { ...recovered, ...mergeCorrectionMetadata(held, updates) } as T
   }
-  updates = keepReplayKey(held, recovered as T)
+  updates = keepDeliveryContext(held, recovered as T)
   if (!updates.isEdited) {
     if (updates.correctionRevision && !sameCorrection(held, updates)) {
       const { correctionRevision: _revision, correctionTimestamp: _time, correctionTimestampSource: _source, ...metadata } = updates

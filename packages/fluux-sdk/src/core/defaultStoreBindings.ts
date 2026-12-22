@@ -23,6 +23,8 @@ import { adminStore } from '../stores/adminStore'
 import { blockingStore } from '../stores/blockingStore'
 import { getGapList } from '../stores/shared/mamGap'
 import type { StoreBindings } from './types/client'
+import { refusesUnauthenticatedSignal } from '../utils/signalAuthentication'
+import { archiveSignalActor } from '../utils/archiveSignal'
 import type { Message } from './types/chat'
 import {
   connectionBindingMethodKeys,
@@ -43,7 +45,7 @@ async function syncArchiveReactions(signal: ArchiveSignal): Promise<void> {
   if (!recorded) return
   const message = await getMessageByReference('chat', signal.conversationId, signal.effect.targetId)
   scope.assertCurrent()
-  if (message) {
+  if (message && !refusesUnauthenticatedSignal(message, archiveSignalActor(signal))) {
     const emojis = Object.entries(message.reactions ?? {})
       .filter(([, reactors]) => reactors.includes(signal.from)).map(([emoji]) => emoji)
     chatStore.getState().updateReactions(signal.conversationId, message, signal.from, emojis,

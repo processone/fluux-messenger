@@ -325,7 +325,7 @@ describe.each([chatSurface, roomSurface])('timeline scenarios: $name store', (s)
       // The write names its entity, message, reactor and emojis; a chat also stamps the reaction time.
       const args = [s.name, s.id, 'evicted', reactor, ['👍']]
       expect(messageCache.updateMessageReactions).toHaveBeenCalledWith(
-        ...(s.name === 'chat' ? [...args, undefined, expect.any(Number)] : args) as Parameters<typeof messageCache.updateMessageReactions>)
+        ...(s.name === 'chat' ? [...args, undefined, expect.any(Number), undefined] : args) as Parameters<typeof messageCache.updateMessageReactions>)
       expect(s.window()).toBe(before)
     })
   })

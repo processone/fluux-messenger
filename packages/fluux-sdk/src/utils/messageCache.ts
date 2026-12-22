@@ -92,7 +92,8 @@ import {
   type VerifiedRetraction,
 } from './retractedIdentities'
 import { reactionUpdate, mergeReactionState } from './reactions'
-import { archiveSignalKey, type ArchiveAction, type ArchiveSignal, type StoredArchiveSignal } from './archiveSignal'
+import { refusesUnauthenticatedSignal, rowSignalAuthentication, type SignalRow, type SignalActor, type SignalTarget } from './signalAuthentication'
+import { archiveSignalActor, archiveSignalKey, type ArchiveAction, type ArchiveSignal, type StoredArchiveSignal } from './archiveSignal'
 import * as retractionLedgerStore from './retractionLedgerStore'
 
 import {
@@ -603,6 +604,7 @@ function scrubRetractedContent<T extends Message | StoredMessage | StoredRoomMes
     pollClosed: undefined,
     encryptedPayload: undefined,
     unsupportedEncryption: undefined,
+    ...(row.type === 'chat' && rowSignalAuthentication(row, row.from).unauthenticated && { retractionUnproven: true as const }),
   }
 }
 
@@ -691,7 +693,7 @@ function enforceRetraction(
 }
 
 export function chatRetractionRecordApplies(
-  message: Pick<StoredMessage, 'from' | 'stanzaId'> & ChatRetractionIdentity,
+  message: Pick<StoredMessage, 'from' | 'stanzaId'> & ChatRetractionIdentity & SignalTarget,
   record: PendingRetractionIdentity & Pick<VerifiedRetraction, 'ownArchive'>,
 ): boolean {
   const archive = chatArchivePair(message)
@@ -1176,7 +1178,7 @@ async function findChatRowsForTier(
  * under {@link chatArchiveConflict}, then prefer the account archive pair,
  * stanza ID, origin ID, or the first remaining compatible row, in that order.
  */
-export type ChatRowSelector = string | (Pick<IdentityFields, 'stanzaId'> & ChatRetractionIdentity)
+export type ChatRowSelector = string | (Pick<IdentityFields, 'stanzaId'> & ChatRetractionIdentity & SignalRow)
 
 /**
  * The row carrying client `id`, optionally narrowed to its owner.
@@ -1468,7 +1470,32 @@ function roomMergeRows(a: StoredRoomMessage, b: StoredRoomMessage): StoredRoomMe
 }
 
 /** {@link mergeCanonicalRows} bound to the chat store's conversation-scoped keys. */
-function chatMergeRows(a: StoredMessage, b: StoredMessage): StoredMessage {
+/**
+ * A copy to merge with `kept`, without the reactions and retraction that `kept` refuses. A server can
+ * send a cleartext message that repeats the ids of an encrypted one, and change that copy at will.
+ */
+function withAcceptedSignals(copy: StoredMessage, kept: StoredMessage): StoredMessage {
+  // The archive delivers a decrypted message again as ciphertext, which proves nothing against what the message
+  // accepted. Ids do not prove that it is the same message, so this holds only while the merge shows this copy.
+  if (copy.securityContext && !kept.securityContext && contentOwner(copy, kept) === copy) return copy
+  const refuses = (actorJid: string) => refusesUnauthenticatedSignal(kept, { actorJid, ...rowSignalAuthentication(copy, actorJid) })
+  const refusedReactors = Object.values(copy.reactions ?? {}).flat().concat(Object.keys(copy.reactionTimestamps ?? {})).filter(refuses)
+  const retractionRefused = copy.isRetracted && refuses(copy.from)
+  if (!retractionRefused && !refusedReactors.length) return copy
+  return {
+    ...copy,
+    ...(retractionRefused && { isRetracted: undefined, retractedAt: undefined, retractionMaskOnly: undefined }),
+    ...(refusedReactors.length && {
+      reactions: Object.fromEntries(Object.entries(copy.reactions ?? {})
+        .map(([emoji, reactors]) => [emoji, reactors.filter(jid => !refusedReactors.includes(jid))] as const)
+        .filter(([, reactors]) => reactors.length)),
+      reactionTimestamps: Object.fromEntries(Object.entries(copy.reactionTimestamps ?? {}).filter(([jid]) => !refusedReactors.includes(jid))),
+    }),
+  }
+}
+
+function chatMergeRows(left: StoredMessage, right: StoredMessage): StoredMessage {
+  const a = withAcceptedSignals(left, right), b = withAcceptedSignals(right, left)
   const merged = mergeCanonicalRows(a, b, (row) => ({
     cacheKey: chatCacheKey(row),
     identityKeys: unionSorted(row.identityKeys, [...identityKeys(CHAT_SCOPE, row), ...correctionReferenceKeys(CHAT_SCOPE, row)]),
@@ -1513,7 +1540,10 @@ async function upsertStoredChatRow(
   return { previous: accepted, current }
 }
 
-function reconcileHistoryRow<T extends (StoredMessage | StoredRoomMessage) & CanonicalRow>(page: T, held: T): T {
+function reconcileHistoryRow<T extends (StoredMessage | StoredRoomMessage) & CanonicalRow>(incoming: T, stored: T): T {
+  const chat = incoming.type === 'chat' && stored.type === 'chat'
+  const page = chat ? withAcceptedSignals(incoming, stored) as T : incoming
+  const held = chat ? withAcceptedSignals(stored, incoming) as T : stored
   const owner = contentOwner(page, held)
   const row = {
     ...page,
@@ -1673,7 +1703,7 @@ async function chatReconcileHistoryMessages(
     const resolution = resolveMessageReference(scoped, effect.targetId, authorOnly ? 'archive-first' : 'client-id-first')
     const target = resolvedTargets.has(signal.key)
       ? canonical && scoped.find(row => !chatArchiveConflict(row, canonical) && sameChatMessage(row, canonical))
-      : resolution?.candidates.find(({ message }) => !authorOnly || chatMessageAuthor(message, { actorJid: signal.from }))?.message
+      : resolution?.candidates.find(({ message }) => !authorOnly || chatMessageAuthor(message, archiveSignalActor(signal)))?.message
     if (target) rows[rows.indexOf(target)] = applyArchiveSignalToRow(target, signal, scopeJid)
   }
   return rows.map(deserializeMessage)
@@ -1928,6 +1958,7 @@ async function newerReactionSignals(
   for (const reference of references) {
     for (const candidate of await read(reference)) {
       if (candidate.effect.type === 'reactions' && candidate.from === signal.from &&
+          !refusesUnauthenticatedSignal(target, archiveSignalActor(candidate)) &&
           (candidate.timestamp > signal.timestamp || candidate.timestamp === signal.timestamp && candidate.sequence > signal.sequence)) {
         newer.push(candidate)
       }
@@ -1938,6 +1969,7 @@ async function newerReactionSignals(
 
 function applyArchiveSignalToRow(target: StoredMessage, signal: ArchiveSignal, scopeJid: string | null): StoredMessage {
   const effect = signal.effect
+  if (refusesUnauthenticatedSignal(target, archiveSignalActor(signal))) return target
   let updated = target
   if (effect.type === 'reactions') {
     updated = { ...target, ...reactionUpdate(target, signal.from, effect.emojis, signal.timestamp) }
@@ -1969,17 +2001,20 @@ async function scrubArchiveSignal(
   const authorOnly = effect.type === 'retract' || (effect.type === 'update' && effect.authorOnly)
   const resolution = await findChatRowsByReference(messages, signal.conversationId, effect.targetId,
     authorOnly ? 'archive-first' : 'client-id-first')
-  const target = resolution?.candidates.find(row => !authorOnly || chatMessageAuthor(row, { actorJid: signal.from }))
+  const target = resolution?.candidates.find(row => !authorOnly || chatMessageAuthor(row, archiveSignalActor(signal)))
   let retracted = target && enforceRetraction(target, chatScopeOf(target, scopeJid)).isRetracted
   if (!resolution || (!resolution.authoritative && !target)) {
     const scope: RetractionScope = { kind: 'chat', entityId: signal.conversationId, accountScope: scopeJid }
-    const authorized = (record: PendingRetractionIdentity) => record.actorJid === signal.from && !record.moderation
+    // Until the target shows whether it is encrypted, only an authenticated retraction erases an authenticated signal.
+    const erases = (retraction: SignalActor) => !retraction.unauthenticated || !signal.securityContext
+    const authorized = (record: PendingRetractionIdentity) => record.actorJid === signal.from && !record.moderation && erases(record)
     retracted = pendingRetractionAtForReference(scope, effect.targetId, authorized) !== undefined ||
       retractedAtForIdentity(scope, chatRetractionAliases({ from: signal.from, id: effect.targetId,
         stanzaId: effect.targetId, originId: effect.targetId, correctionStanzaIds: [effect.targetId] }), authorized) !== undefined
     if (!retracted) {
       const siblings = await signals.index('target').getAll([signal.conversationId, effect.targetId])
-      retracted = siblings.some(record => record.effect.type === 'retract' && record.from === signal.from)
+      retracted = siblings.some(record => record.effect.type === 'retract' && record.from === signal.from &&
+        erases(archiveSignalActor(record)))
     }
   }
   if (retracted) await signals.put({ ...signal, stanza: '<message/>',
@@ -2035,9 +2070,14 @@ async function applyPendingArchiveSignals(
     const authorOnly = effect.type === 'retract' || (effect.type === 'update' && effect.authorOnly)
     const resolution = await findChatRowsByReference(messages, conversationId, effect.targetId,
       authorOnly ? 'archive-first' : 'client-id-first')
-    const target = resolution?.candidates.find(row => !authorOnly || chatMessageAuthor(row, { actorJid: signal.from }))
+    const target = resolution?.candidates.find(row => !authorOnly || chatMessageAuthor(row, archiveSignalActor(signal)))
     if (!target) {
       if (resolution?.authoritative) await signals.put({ ...signal, applied: 1 })
+      continue
+    }
+    if (refusesUnauthenticatedSignal(target, archiveSignalActor(signal))) {
+      // Decrypting the target can still show that its author's device encrypts text only.
+      if (!target.encryptedPayload) await signals.put({ ...signal, applied: 1 })
       continue
     }
     let superseded = false
@@ -3122,6 +3162,12 @@ async function writeChatMessageUpdate(
       await reconcileChatIndexChanges([inserted], scopeJid)
       return 'updated'
     }
+    // A shared client id can select an encrypted row for a retraction that was accepted on a cleartext copy.
+    if (updates.isRetracted && typeof selected === 'object' &&
+        refusesUnauthenticatedSignal(existing, { actorJid: existing.from, ...rowSignalAuthentication(selected, existing.from) })) {
+      await tx.done
+      return 'declined'
+    }
     if (guard && !guard.accepts(deserializeMessage(existing))) { await tx.done; return 'declined' }
 
     const applicable = applicableCorrectionUpdates(existing, updates, scopeJid)
@@ -3211,7 +3257,7 @@ async function chatGetReactionTarget(conversationId: string, reference: string):
  * (e.g. a reaction arrives for a conversation that isn't the active one).
  * Looks up by client ID or stanza-id (reactions may reference either).
  *
- * @returns true if the message was found and updated, false otherwise.
+ * @returns true if the message was found and updated, false when it is absent or refuses an unauthenticated reaction.
  */
 async function chatUpdateMessageReactions(
   conversationId: string,
@@ -3220,6 +3266,7 @@ async function chatUpdateMessageReactions(
   emojis: string[],
   selected?: Pick<Message, 'id' | 'stanzaId' | 'originId'>,
   timestamp = Date.now(),
+  unauthenticated?: true,
 ): Promise<boolean> {
   const scopeJid = getStorageScopeJid()
   try {
@@ -3228,7 +3275,7 @@ async function chatUpdateMessageReactions(
     const existing = selected
       ? await findChatRowById(tx.objectStore(MESSAGES_STORE), selected.id, conversationId, undefined, selected)
       : (await findChatRowsByReference(tx.objectStore(MESSAGES_STORE), conversationId, messageId))?.candidates[0]
-    if (!existing) {
+    if (!existing || refusesUnauthenticatedSignal(existing, { actorJid: reactorJid, unauthenticated })) {
       await tx.done
       return false
     }

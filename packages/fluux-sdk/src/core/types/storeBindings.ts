@@ -111,7 +111,8 @@ export interface ChatBindings {
   updateConversationName: (id: string, name: string) => void
   hasConversation: (id: string) => boolean
   setTyping: (conversationId: string, jid: string, isTyping: boolean) => void
-  updateReactions: (conversationId: string, messageId: ChatMessageTarget, reactorJid: string, emojis: string[], timestamp?: number) => void
+  /** An encrypted message refuses an `unauthenticated` reaction unless its reactor's device encrypts text only. */
+  updateReactions: (conversationId: string, messageId: ChatMessageTarget, reactorJid: string, emojis: string[], timestamp?: number, unauthenticated?: true) => void
   /** With a `correctionActor`, an edit also reaches a target of that author held only by the durable cache. */
   updateMessage: (conversationId: string, messageId: ChatMessageTarget, updates: Partial<Message>,
     retractionReference?: string, correctionActor?: MessageActor) => void
@@ -167,8 +168,9 @@ export interface ChatBindings {
    * author can retract it — a mismatched actor is dropped, never tombstoned.
    *
    * @param actorJid - Bare JID the retraction came from.
+   * @param unauthenticated - Encryption did not prove the actor; an encrypted target refuses the retraction.
    */
-  recordPendingRetraction: (conversationId: string, targetId: string, actorJid: string) => void
+  recordPendingRetraction: (conversationId: string, targetId: string, actorJid: string, arrival?: object, unauthenticated?: true) => void
   getMessage: (conversationId: string, messageId: ChatMessageTarget) => Message | undefined
   triggerAnimation: (conversationId: string, animation: string, senderName?: string) => void
 
