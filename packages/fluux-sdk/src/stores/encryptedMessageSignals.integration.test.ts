@@ -397,6 +397,25 @@ describe('a forged cleartext message that shares the id of an encrypted one', ()
     expectIntact((await genuine())!)
   })
 
+  it.each([
+    ['a contact on our message', PEER, OWN], ['us on a message of the contact', OWN, PEER],
+  ])('does not pass on a cleartext reaction it accepted from %s', async (_what, reactor, from) => {
+    const sender = { from, isOutgoing: from === OWN }
+    const context = { ...verified('omemo:2'), cleartextSignalsFrom: [reactor] }
+    await cache.saveMessages('chat', [original({ ...sender, securityContext: verified('omemo:2') })])
+    await cache.saveMessages('chat', [twin({ ...sender, body: 'relabelled', stanzaId: undefined, securityContext: context, reactions: { '👍': [reactor] } })])
+    expectIntact((await stored())[0])
+  })
+
+  it.each(['cache', 'archive page'])('keeps a cleartext reaction when the same message is delivered again unread (%s)', async route => {
+    const context = { ...verified('omemo:2'), cleartextSignalsFrom: [PEER] }
+    await cache.saveMessages('chat', [original({ securityContext: context, reactions: { '👍': [PEER] } })])
+    const again = original({ body: '', encryptedPayload: '<message><encrypted xmlns="urn:xmpp:omemo:2"/></message>', contentAvailability: { state: 'waiting' } })
+    if (route === 'cache') await cache.saveMessages('chat', [again])
+    else expect((await cache.reconcileHistoryMessages('chat', [again], () => []))[0]).toMatchObject({ reactions: { '👍': [PEER] } })
+    expect((await stored())[0]).toMatchObject({ body: 'genuine', reactions: { '👍': [PEER] } })
+  })
+
   it('does not pass on a reaction it already carries', async () => {
     await hold({ securityContext: verified('openpgp') }, false)
     await cache.saveMessages('chat', [twin({ stanzaId: undefined, reactions: { '👍': [PEER] } })])

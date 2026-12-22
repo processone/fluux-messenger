@@ -45,19 +45,19 @@ function holdsOnlyLegacyEnvelopes(payload: string): boolean {
 }
 
 /** What shows whether a copy of a message accepts signals that nothing authenticates. */
-export type RetractedRow = Pick<Message, 'securityContext' | 'encryptedPayload' | 'unsupportedEncryption'>
-  & Partial<Content & Pick<Message, 'from'>> & Pick<MessageImplState, 'retractionUnproven'>
+export type SignalRow = Pick<Message, 'securityContext' | 'encryptedPayload' | 'unsupportedEncryption'>
+  & Partial<Content> & Pick<MessageImplState, 'retractionUnproven'>
 
 /**
- * The mark for a retraction that was accepted on this copy of a message. Ids do not tie an encrypted
- * message to another copy that repeats them, so a retraction proves nothing about the encrypted one
- * when this copy would have taken it from anyone. Encryption markers that hold no authenticated
- * content are no proof: a server can add them. An erased row that does not say gets no mark.
+ * The mark for a reaction or retraction by `actorJid` that was accepted on this copy of a message.
+ * Ids do not tie an encrypted message to another copy that repeats them, so the signal proves nothing
+ * about the encrypted one when this copy would have taken it from anyone. Encryption markers that
+ * hold no authenticated content are no proof: a server can add them. An erased row that does not say
+ * gets no mark.
  */
-export function retractedRowAuthentication(row: RetractedRow): Pick<SignalActor, 'unauthenticated'> {
+export function rowSignalAuthentication(row: SignalRow, actorJid: string): Pick<SignalActor, 'unauthenticated'> {
   if (row.securityContext) {
-    const acceptsCleartext = row.from && row.securityContext.cleartextSignalsFrom?.includes(row.from.toLowerCase())
-    return acceptsCleartext ? { unauthenticated: true } : {}
+    return row.securityContext.cleartextSignalsFrom?.includes(actorJid.toLowerCase()) ? { unauthenticated: true } : {}
   }
   if (row.encryptedPayload && !holdsOnlyLegacyEnvelopes(row.encryptedPayload)) return {}
   const readable = row.body || row.attachment || row.forwarded || row.linkPreview || row.poll || row.pollClosed

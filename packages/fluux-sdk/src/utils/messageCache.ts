@@ -92,7 +92,7 @@ import {
   type VerifiedRetraction,
 } from './retractedIdentities'
 import { reactionUpdate, mergeReactionState } from './reactions'
-import { refusesUnauthenticatedSignal, retractedRowAuthentication, type RetractedRow, type SignalActor, type SignalTarget } from './signalAuthentication'
+import { refusesUnauthenticatedSignal, rowSignalAuthentication, type SignalRow, type SignalActor, type SignalTarget } from './signalAuthentication'
 import { archiveSignalActor, archiveSignalKey, type ArchiveAction, type ArchiveSignal, type StoredArchiveSignal } from './archiveSignal'
 import * as retractionLedgerStore from './retractionLedgerStore'
 
@@ -604,7 +604,7 @@ function scrubRetractedContent<T extends Message | StoredMessage | StoredRoomMes
     pollClosed: undefined,
     encryptedPayload: undefined,
     unsupportedEncryption: undefined,
-    ...(row.type === 'chat' && retractedRowAuthentication(row).unauthenticated && { retractionUnproven: true as const }),
+    ...(row.type === 'chat' && rowSignalAuthentication(row, row.from).unauthenticated && { retractionUnproven: true as const }),
   }
 }
 
@@ -1178,7 +1178,7 @@ async function findChatRowsForTier(
  * under {@link chatArchiveConflict}, then prefer the account archive pair,
  * stanza ID, origin ID, or the first remaining compatible row, in that order.
  */
-export type ChatRowSelector = string | (Pick<IdentityFields, 'stanzaId'> & ChatRetractionIdentity & RetractedRow)
+export type ChatRowSelector = string | (Pick<IdentityFields, 'stanzaId'> & ChatRetractionIdentity & SignalRow)
 
 /**
  * The row carrying client `id`, optionally narrowed to its owner.
@@ -1475,8 +1475,9 @@ function roomMergeRows(a: StoredRoomMessage, b: StoredRoomMessage): StoredRoomMe
  * send a cleartext message that repeats the ids of an encrypted one, and change that copy at will.
  */
 function withAcceptedSignals(copy: StoredMessage, kept: StoredMessage): StoredMessage {
-  const mark = retractedRowAuthentication(copy)
-  const refuses = (actorJid: string) => refusesUnauthenticatedSignal(kept, { actorJid, ...mark })
+  // The archive delivers a decrypted message again as ciphertext, which proves nothing against what the message accepted.
+  if (copy.securityContext && !kept.securityContext) return copy
+  const refuses = (actorJid: string) => refusesUnauthenticatedSignal(kept, { actorJid, ...rowSignalAuthentication(copy, actorJid) })
   const refusedReactors = Object.values(copy.reactions ?? {}).flat().concat(Object.keys(copy.reactionTimestamps ?? {})).filter(refuses)
   const retractionRefused = copy.isRetracted && refuses(copy.from)
   if (!retractionRefused && !refusedReactors.length) return copy
@@ -3162,7 +3163,7 @@ async function writeChatMessageUpdate(
     }
     // A shared client id can select an encrypted row for a retraction that was accepted on a cleartext copy.
     if (updates.isRetracted && typeof selected === 'object' &&
-        refusesUnauthenticatedSignal(existing, { actorJid: existing.from, ...retractedRowAuthentication(selected) })) {
+        refusesUnauthenticatedSignal(existing, { actorJid: existing.from, ...rowSignalAuthentication(selected, existing.from) })) {
       await tx.done
       return 'declined'
     }

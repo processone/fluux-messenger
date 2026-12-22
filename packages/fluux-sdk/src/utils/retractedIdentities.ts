@@ -46,7 +46,7 @@
  * @module Utils/RetractedIdentities
  */
 
-import { retractedRowAuthentication, type RetractedRow, type SignalActor } from './signalAuthentication'
+import { rowSignalAuthentication, type SignalRow, type SignalActor } from './signalAuthentication'
 import { mergeModerationMetadata, type ModerationMetadata } from './moderation'
 import { getStorageScopeJid } from './storageScope'
 import {
@@ -802,7 +802,7 @@ export function adoptPendingRetraction(
 export function noteRetractedIdentity(
   scope: RetractionScope,
   aliases: readonly string[],
-  actor: Pick<IdentityFields, 'from' | 'occupantId' | 'stanzaId' | 'originId'> & RetractedRow & { ownArchiveId?: string; ownArchiveBy?: string },
+  actor: Pick<IdentityFields, 'from' | 'occupantId' | 'stanzaId' | 'originId'> & SignalRow & { ownArchiveId?: string; ownArchiveBy?: string },
   retractedAt: number,
   moderation?: ModerationMetadata
 ): void {
@@ -821,7 +821,7 @@ export function noteRetractedIdentity(
     ...(actor.stanzaId ? { stanzaId: actor.stanzaId } : {}),
     ...(actor.originId ? { originId: actor.originId } : {}),
     ...(ownArchive ? { ownArchive } : {}),
-    ...(scope.kind === 'chat' && retractedRowAuthentication(actor)),
+    ...(scope.kind === 'chat' && rowSignalAuthentication(actor, actor.from)),
     retractedAt,
     notedAt: Date.now(),
     ...(moderation ? { moderation } : {}),
