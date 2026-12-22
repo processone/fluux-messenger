@@ -1627,6 +1627,7 @@
         "serverInformation": "Serverinformasjon",
         "close": "Lukk konsoll",
         "filter": "Filtrer...",
+        "copyStanza": "Kopier stanza",
         "sendStanza": "Send stanza ({{modifier}}+Enter)",
         "enterStanza": "Skriv inn XML-stanza å sende... ({{modifier}}+Enter for å sende)",
         "connectToSend": "Koble til for å sende stanzaer",

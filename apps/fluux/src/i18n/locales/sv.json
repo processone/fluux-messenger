@@ -1627,6 +1627,7 @@
         "serverInformation": "Serverinformation",
         "close": "Stäng konsol",
         "filter": "Filtrera...",
+        "copyStanza": "Kopiera stanza",
         "sendStanza": "Skicka stanza ({{modifier}}+Enter)",
         "enterStanza": "Ange XML-stanza att skicka... ({{modifier}}+Enter för att skicka)",
         "connectToSend": "Anslut för att skicka stanzor",

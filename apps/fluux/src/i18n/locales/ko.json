@@ -1627,6 +1627,7 @@
         "serverInformation": "서버 정보",
         "close": "콘솔 닫기",
         "filter": "필터...",
+        "copyStanza": "스탠자 복사",
         "sendStanza": "스탠자 보내기 ({{modifier}}+Enter)",
         "enterStanza": "보낼 XML 스탠자 입력... ({{modifier}}+Enter로 보내기)",
         "connectToSend": "스탠자를 보내려면 연결하세요",

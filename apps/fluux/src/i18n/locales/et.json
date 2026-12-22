@@ -1629,6 +1629,7 @@
         "serverInformation": "Serveri teave",
         "close": "Sulge konsool",
         "filter": "Filtreeri...",
+        "copyStanza": "Kopeeri stanza",
         "sendStanza": "Saada stanza ({{modifier}}+Enter)",
         "enterStanza": "Sisesta XML stanza saatmiseks... ({{modifier}}+Enter saatmiseks)",
         "connectToSend": "Ühenda stanzade saatmiseks",

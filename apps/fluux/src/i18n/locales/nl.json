@@ -1627,6 +1627,7 @@
         "serverInformation": "Serverinformatie",
         "close": "Console sluiten",
         "filter": "Filteren...",
+        "copyStanza": "Stanza kopiëren",
         "sendStanza": "Stanza verzenden ({{modifier}}+Enter)",
         "enterStanza": "Voer XML-stanza in om te verzenden... ({{modifier}}+Enter om te verzenden)",
         "connectToSend": "Verbind om stanza's te verzenden",

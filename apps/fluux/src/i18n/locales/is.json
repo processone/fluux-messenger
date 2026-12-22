@@ -1627,6 +1627,7 @@
         "serverInformation": "Upplýsingar um þjón",
         "close": "Loka stjórnborði",
         "filter": "Sía...",
+        "copyStanza": "Afrita stanza",
         "sendStanza": "Senda stanza ({{modifier}}+Enter)",
         "enterStanza": "Sláðu inn XML stanza til að senda... ({{modifier}}+Enter til að senda)",
         "connectToSend": "Tengstu til að senda stanzas",

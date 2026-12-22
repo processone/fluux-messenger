@@ -1,8 +1,10 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import { format } from 'date-fns'
-import { X, Trash2, Send, ChevronDown, ChevronUp, Search, Download, Server, ArrowDownToLine } from 'lucide-react'
+import { X, Trash2, Send, ChevronDown, ChevronUp, Search, Download, Server, ArrowDownToLine, Copy } from 'lucide-react'
 import { useConsole, useXMPP, type XmppPacket } from '@fluux/sdk'
+import { tryCopyToClipboard } from '@/utils/clipboard'
+import { useToastStore } from '@/stores/toastStore'
 import { readRecountDeferrals } from '@/utils/recountDeferralTally'
 import { useConnectionStore } from '@fluux/sdk/react'
 import { formatStanzaPreview, formatStanzaXml } from '@/utils/stanzaPreviewFormatter'
@@ -53,11 +55,13 @@ interface ConsoleEntryProps {
   entry: XmppPacket
   isSelected: boolean
   expanded: boolean
+  copyStanzaLabel: string
+  onCopy: (xml: string) => Promise<void>
   onToggle: (entryId: string) => void
   onSelect: (entryId: string) => void
 }
 
-const ConsoleEntry = React.memo(function ConsoleEntry({ entry, isSelected, expanded, onToggle, onSelect }: ConsoleEntryProps) {
+const ConsoleEntry = React.memo(function ConsoleEntry({ entry, isSelected, expanded, copyStanzaLabel, onCopy, onToggle, onSelect }: ConsoleEntryProps) {
   const isEvent = entry.type === 'event'
   const isIncoming = entry.type === 'incoming'
 
@@ -110,7 +114,7 @@ const ConsoleEntry = React.memo(function ConsoleEntry({ entry, isSelected, expan
   }
 
   return (
-    <div className={`${selectedClass} border-s-4 ${borderColor}`}>
+    <div className={`grid grid-cols-[minmax(0,1fr)_auto] items-center ${selectedClass} border-s-4 ${borderColor}`}>
       <div
         role="button"
         tabIndex={0}
@@ -165,8 +169,19 @@ const ConsoleEntry = React.memo(function ConsoleEntry({ entry, isSelected, expan
           <ChevronDown className="size-4 text-fluux-muted flex-shrink-0" />
         )}
       </div>
+      <Tooltip content={copyStanzaLabel} position="left" className="me-2 flex">
+        <button
+          type="button"
+          data-copy-stanza
+          aria-label={copyStanzaLabel}
+          className="focus-ring-inset rounded p-2 text-fluux-muted hover:bg-fluux-bg/50 hover:text-fluux-text"
+          onClick={() => { void onCopy(entry.content) }}
+        >
+          <Copy aria-hidden="true" className="size-4" />
+        </button>
+      </Tooltip>
       {expanded && (
-        <pre className="px-3 pb-2 text-xs font-mono text-fluux-text bg-fluux-bg/50 overflow-x-auto whitespace-pre">
+        <pre className="col-span-2 px-3 pb-2 text-xs font-mono text-fluux-text bg-fluux-bg/50 overflow-x-auto whitespace-pre">
           {formatStanzaXml(entry.content)}
         </pre>
       )}
@@ -259,9 +274,31 @@ export function XmppConsole() {
     virtualizer.measure()
   }, [expandedEntries, virtualizer])
 
-  // Keyboard navigation for log entries
-  const handleLogKeyDown = (e: React.KeyboardEvent) => {
-    if (e.defaultPrevented || filteredEntries.length === 0) return
+  const handleCopyStanza = useCallback(async (xml: string) => {
+    if (!await tryCopyToClipboard(xml)) {
+      useToastStore.getState().addToast('error', t('errorBoundary.copyFailed'))
+    }
+  }, [t])
+
+  const handleLogKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const target = e.target
+    if (e.defaultPrevented || !(target instanceof HTMLElement) || filteredEntries.length === 0) return
+
+    if (e.key === 'Tab' && !e.nativeEvent.isComposing && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      // Claim only movement between a packet and its copy action, leaving the app's focus cycle at either end.
+      const onCopy = target.hasAttribute('data-copy-stanza')
+      if (e.shiftKey !== onCopy) return
+      const row = target.closest('[data-entry-id]') ?? (target === e.currentTarget && selectedEntryId
+        ? Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[data-entry-id]')).find(row => row.dataset.entryId === selectedEntryId)
+        : null)
+      const next = row?.querySelector<HTMLElement>(onCopy ? '.xmpp-console-entry' : '[data-copy-stanza]')
+      next?.focus()
+      if (next && document.activeElement === next) e.preventDefault()
+      return
+    }
+
+    // Native row actions keep their own activation and must not move log selection.
+    if (target instanceof HTMLButtonElement) return
 
     const currentIndex = selectedEntryId
       ? filteredEntries.findIndex((entry) => entry.id === selectedEntryId)
@@ -269,25 +306,20 @@ export function XmppConsole() {
 
     switch (e.key) {
       case 'ArrowDown':
+      case 'ArrowUp': {
         e.preventDefault()
-        if (currentIndex < filteredEntries.length - 1) {
-          const nextEntry = filteredEntries[currentIndex + 1]
+        const nextIndex = e.key === 'ArrowDown'
+          ? currentIndex + 1
+          : (currentIndex === -1 ? filteredEntries.length : currentIndex) - 1
+        const nextEntry = filteredEntries[nextIndex]
+        if (nextEntry) {
           setSelectedEntryId(nextEntry.id)
           setAutoScroll(false)
+          // After moving from a disclosure, Tab must follow selection instead of the old row's focus.
+          if (target !== e.currentTarget) e.currentTarget.focus({ preventScroll: true })
         }
         break
-      case 'ArrowUp':
-        e.preventDefault()
-        if (currentIndex > 0) {
-          const prevEntry = filteredEntries[currentIndex - 1]
-          setSelectedEntryId(prevEntry.id)
-          setAutoScroll(false)
-        } else if (currentIndex === -1 && filteredEntries.length > 0) {
-          // Select last entry if none selected
-          setSelectedEntryId(filteredEntries[filteredEntries.length - 1].id)
-          setAutoScroll(false)
-        }
-        break
+      }
       case 'Enter':
       case ' ':
         e.preventDefault()
@@ -494,6 +526,7 @@ export function XmppConsole() {
   if (!isOpen) return null
 
   const isConnected = status === 'online'
+  const copyStanzaLabel = t('console.copyStanza')
 
   return (
     <div
@@ -679,6 +712,8 @@ export function XmppConsole() {
                         entry={entry}
                         isSelected={entry.id === selectedEntryId}
                         expanded={expandedEntries.has(entry.id)}
+                        copyStanzaLabel={copyStanzaLabel}
+                        onCopy={handleCopyStanza}
                         onToggle={toggleEntryExpanded}
                         onSelect={setSelectedEntryId}
                       />
@@ -690,7 +725,7 @@ export function XmppConsole() {
           )}
         </div>
 
-        {/* Floating "Go to Live" button */}
+        {/* Leave the trailing copy buttons outside the floating control's hit area. */}
         {!autoScroll && filteredEntries.length > 0 && (
           <button
             type="button"
@@ -701,7 +736,7 @@ export function XmppConsole() {
                 virtualizer.scrollToIndex(filteredEntries.length - 1, { align: 'end', behavior: 'smooth' })
               }
             }}
-            className="absolute bottom-4 end-4 flex items-center gap-2 px-3 py-2 bg-fluux-brand text-fluux-text-on-accent text-sm font-medium rounded-full shadow-lg hover:bg-fluux-brand/90 transition-colors"
+            className="absolute bottom-4 end-14 flex items-center gap-2 px-3 py-2 bg-fluux-brand text-fluux-text-on-accent text-sm font-medium rounded-full shadow-lg hover:bg-fluux-brand/90 transition-colors"
           >
             <ArrowDownToLine className="size-4" />
             {t('console.goToLive')}

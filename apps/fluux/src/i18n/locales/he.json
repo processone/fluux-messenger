@@ -1630,6 +1630,7 @@
         "serverInformation": "מידע על השרת",
         "close": "סגור קונסולה",
         "filter": "סינון...",
+        "copyStanza": "העתק stanza",
         "sendStanza": "שלח stanza ({{modifier}}+Enter)",
         "enterStanza": "הזן stanza ב-XML לשליחה... ({{modifier}}+Enter לשליחה)",
         "connectToSend": "התחבר לשליחת stanzas",

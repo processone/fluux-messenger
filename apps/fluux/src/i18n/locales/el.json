@@ -1628,6 +1628,7 @@
         "serverInformation": "Πληροφορίες διακομιστή",
         "close": "Κλείσιμο κονσόλας",
         "filter": "Φιλτράρισμα...",
+        "copyStanza": "Αντιγραφή stanza",
         "sendStanza": "Αποστολή stanza ({{modifier}}+Enter)",
         "enterStanza": "Εισάγετε XML stanza για αποστολή... ({{modifier}}+Enter για αποστολή)",
         "connectToSend": "Συνδεθείτε για αποστολή stanza",

@@ -1630,6 +1630,7 @@
         "serverInformation": "Server-Informationen",
         "close": "Konsole schließen",
         "filter": "Filtern...",
+        "copyStanza": "Stanza kopieren",
         "sendStanza": "Stanza senden ({{modifier}}+Eingabe)",
         "enterStanza": "XML-Stanza zum Senden eingeben... ({{modifier}}+Eingabe zum Senden)",
         "connectToSend": "Verbinden um Stanzas zu senden",
