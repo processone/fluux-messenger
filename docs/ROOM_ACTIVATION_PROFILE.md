@@ -1,32 +1,55 @@
 # Measuring room activation from memory
 
-To sample real room switches, use the app's developer console in a tab where
-you can reload safely. The same switch works in the demo.
+## Development builds
+
+Open rooms normally. Web and Tauri development builds start profiling at
+startup and print `[Room Activation Profile]` in the console every 20 completed
+opens. No console command is needed to start. For an immediate comparison, run
+
+```js
+window.__roomActivationProfile.snapshot()
+console.table(window.__roomActivationProfile.history().map(s => ({
+  build: s.build, opens: s.completed, eligiblePercent: s.candidatePercent,
+  possibleMsPerOpen: s.potentialMs.perOpen, visibleSamples: s.visibleMs.samples,
+  visibleP50: s.visibleMs.p50, visibleP95: s.visibleMs.p95,
+})))
+```
+
+The current build comes first. The profile keeps up to five builds per shell
+and origin, separating the app from the demo. Vite reads the app version and
+short Git commit at startup. Restart the dev server after changing commits.
+Uncommitted edits and hot reloads share the same build key. Use
+`window.__roomActivationProfile.reset()` to clear just the current build.
+
+Counters and up to 512 durations per distribution are saved locally after a
+short delay and on page hide. They span accounts on this device. No account,
+room or message identifiers or content are saved or sent. Use one tab for
+controlled comparisons. Simultaneous local storage writes can race. With
+storage blocked, measurements are available in memory only.
+
+To stop now and opt out for this tab, run
+
+```js
+window.__roomActivationProfile.stop()
+sessionStorage.setItem('fluux.roomActivationProfile', '0')
+```
+
+Remove the flag and reload to restore the build default.
+
+## Production builds
+
+The existing manual profile remains off by default. To enable it in this tab,
+run the following when it is safe to reload.
 
 ```js
 sessionStorage.setItem('fluux.roomActivationProfile', '1')
 location.reload()
 ```
 
-Open rooms normally, including quiet rooms. Read the summary before reloading
-or changing accounts. To measure only subsequent switches, reset after startup.
-
-```js
-window.__roomActivationProfile.snapshot()
-window.__roomActivationProfile.reset()
-```
-
-To stop and disable future collection in this tab, run both commands.
-
-```js
-window.__roomActivationProfile.stop()
-sessionStorage.removeItem('fluux.roomActivationProfile')
-```
-
-Only the opt-in flag survives reload in session storage. The profile keeps
-aggregate counters and a bounded sample of durations in memory. It sends
-nothing and exposes no room, account, message identifiers or content.
-SDK consumers can call `startRoomActivationProfile()` for the same handle.
+Read `window.__roomActivationProfile.snapshot()` before reloading or quitting.
+Production and standalone SDK profiles keep only in-memory eligibility and
+cache timing statistics. They have no automatic reports or build history.
+Use `stop()` on the handle and remove the session storage flag to disable.
 
 ## Reading the summary
 
@@ -48,8 +71,14 @@ SDK consumers can call `startRoomActivationProfile()` for the same handle.
   `potentialMs.total` sums those waits for candidates only. Divide by
   **all** completed opens for `perOpen`. The nearest-rank p50 and p95 use
   the last 512 candidate waits at most. Missing estimates are null.
+- Development-only `visibleMs` measures the time from SDK activation start
+  until the first message bubble intersects the visible viewport. It uses
+  the browser observer timestamp as a frame estimate. Its p50 and p95 cover
+  the latest 512 observations, including fast opens. Check `samples` because
+  hidden, interrupted, empty-at-release and timed-out opens (15 seconds)
+  can contribute to `completed` without a visible frame.
 
-Treat these waits as an upper bound on the part of activation that might be
+Treat the first-page waits as an upper bound on the part of activation that might be
 hidden. They include queueing, reconciliation and store updates. The observer
 still runs the normal path and compares rows synchronously at release.
 Agreement after the fact cannot establish freshness, durable writes or

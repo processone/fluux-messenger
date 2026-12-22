@@ -1,18 +1,29 @@
 import { startRoomActivationProfile } from '@fluux/sdk'
+import { startDevRoomProfile } from './devRoomProfile'
+
+type Profile = ReturnType<typeof startRoomActivationProfile>
+type DevProfile = ReturnType<typeof startDevRoomProfile>
 
 declare global {
   interface Window {
-    __roomActivationProfile?: ReturnType<typeof startRoomActivationProfile>
+    __roomActivationProfile?: Omit<Profile, 'snapshot'> & {
+      snapshot(): ReturnType<Profile['snapshot']> & Partial<Pick<ReturnType<DevProfile['snapshot']>, 'build' | 'visibleMs'>>
+      history?: DevProfile['history']
+    }
   }
 }
 
-/** Explicit per-tab opt-in, independent of slow-moment logging and demo mode. */
-export function installRoomActivationProfile() {
+export function installRoomActivationProfile(source: 'app' | 'demo' = 'app') {
+  if (window.__roomActivationProfile) return
+  let flag: string | null = null
   try {
-    if (sessionStorage.getItem('fluux.roomActivationProfile') === '1') {
-      window.__roomActivationProfile ??= startRoomActivationProfile()
-    }
+    flag = sessionStorage.getItem('fluux.roomActivationProfile')
   } catch {
-    // Storage may be disabled. Profiling must never prevent startup.
+    // Use the build default if storage is unavailable.
+  }
+  if (import.meta.env.DEV) {
+    if (flag !== '0') window.__roomActivationProfile = startDevRoomProfile(source)
+  } else if (flag === '1') {
+    window.__roomActivationProfile = startRoomActivationProfile()
   }
 }

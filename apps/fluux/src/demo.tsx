@@ -103,7 +103,7 @@ if (virtualizeParam === '1' || virtualizeParam === '0') {
 if (params.get('slowMoments') === '1') {
   enableSlowMomentSampling()
 }
-installRoomActivationProfile()
+installRoomActivationProfile('demo')
 startSlowMomentLogs()
 if (__FLUUX_ANOMALY__ && params.get('chatOpenTiming') === '1') installChatOpenTiming()
 
