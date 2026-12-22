@@ -280,7 +280,7 @@ export function XmppConsole() {
     }
   }, [t])
 
-  const handleLogKeyDown = (e: React.KeyboardEvent) => {
+  const handleLogKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const target = e.target
     if (e.defaultPrevented || !(target instanceof HTMLElement) || filteredEntries.length === 0) return
 
