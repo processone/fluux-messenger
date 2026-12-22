@@ -25,7 +25,8 @@ vi.mock('@fluux/sdk', async () => ({
   forwardRequiresEncryption: (await vi.importActual<typeof import('@fluux/sdk')>('@fluux/sdk')).forwardRequiresEncryption,
   useXMPPContext: () => ({ client: { messages: session.chat } }),
   roomStore: { getState: () => ({ rooms: new Map() }) },
-  chatStore: { getState: () => ({ conversations: new Map() }) },
+  getStorageScopeJid: () => 'alice@example.org',
+  chatStore: { getState: () => ({ conversations: new Map(), messages: new Map() }) },
 }))
 vi.mock('@fluux/sdk/react', () => ({
   useChatStore: (selector: (state: unknown) => unknown) => selector({ conversations: new Map() }),

@@ -800,6 +800,11 @@
             "omemoDeviceListUnavailable": "Poruka nije poslana. Nije moguće pročitati popis OMEMO uređaja.",
             "omemoDeviceListChanged": "Poruka nije poslana. Popis ili povjerenje se promijenilo. Pokušajte ponovno.",
             "omemoNotReady": "Nije poslano. Zaštita OMEMO nije spremna. Provjerite postavke šifriranja i pokušajte ponovno.",
+            "omemoPlaintext": {
+                "title": "Poslati bez šifriranja?",
+                "message": "Ovaj razgovor sadrži poruke šifrirane pomoću OMEMO-a, koji Fluux ne podržava na ovom uređaju. Vaša će poruka biti poslana nešifrirana.",
+                "send": "Pošalji nešifrirano"
+            },
             "omemoLegacyTextOnly": "Poruka nije poslana. Starija verzija OMEMO-a ne podržava ovu vrstu poruke.",
             "omemoLegacyDeviceIdCollision": "Poruka nije poslana. Dva uređaja imaju isti identifikator u starijoj verziji OMEMO-a, pa je isporuka blokirana.",
             "sendBlockedGeneric": "Poruka nije poslana. Šifriranje nije uspjelo.",

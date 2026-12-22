@@ -10,7 +10,8 @@ import type { Message, QuotedMessage } from '@fluux/sdk'
 
 const fixture = vi.hoisted(() => ({
   forward: vi.fn(),
-  rooms: new Map(), conversations: new Map(),
+  cached: vi.fn(),
+  rooms: new Map(), conversations: new Map(), messages: new Map(),
 }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 vi.mock('@fluux/sdk', async () => ({
@@ -25,7 +26,8 @@ vi.mock('@fluux/sdk', async () => ({
   // The dialog's whole send; the stanza it becomes is the SDK's (Chat.quote.test.ts, quoteWire.test.tsx).
   useXMPPContext: () => ({ client: { messages: { forwardMessage: fixture.forward } } }),
   roomStore: { getState: () => ({ rooms: fixture.rooms }) },
-  chatStore: { getState: () => ({ conversations: fixture.conversations }) },
+  getStorageScopeJid: () => 'you@fluux.chat',
+  chatStore: { getState: () => ({ conversations: fixture.conversations, messages: fixture.messages, loadMessagesFromCache: fixture.cached }) },
 }))
 vi.mock('@fluux/sdk/react', () => ({
   useChatStore: (selector: (state: unknown) => unknown) => selector({ conversations: fixture.conversations }),
@@ -70,9 +72,26 @@ beforeEach(() => {
   fixture.forward.mockReset().mockResolvedValue('sent-message')
   fixture.rooms = new Map([[roomJid, { jid: roomJid, name: 'Design', joined: true }]])
   fixture.conversations = new Map()
+  fixture.messages = new Map()
+  fixture.cached.mockReset().mockResolvedValue([])
 })
 
 describe('ForwardMessageModal', () => {
+  it('asks before forwarding unencrypted into a closed chat whose cached messages use OMEMO', async () => {
+    fixture.conversations = new Map([[dan.id, dan]])
+    // Only a message that just arrived is in memory; the OMEMO history is in the cache.
+    fixture.messages = new Map([[dan.id, [fromBob('Hi')]]])
+    fixture.cached.mockResolvedValue([{ ...fromBob(''), unsupportedEncryption: { namespace: 'eu.siacs.conversations.axolotl', name: 'OMEMO' } }])
+    render(<ForwardMessageModal source={fromBob('Lunch?')} onClose={vi.fn()} />)
+    choose('dan')
+    send()
+    const accept = await screen.findByRole('button', { name: 'chat.encryption.omemoPlaintext.send' })
+    expect(fixture.cached).toHaveBeenCalledWith(dan.id, expect.objectContaining({ peek: true }))
+    expect(fixture.forward).not.toHaveBeenCalled()
+    fireEvent.click(accept)
+    await waitFor(() => expect(fixture.forward).toHaveBeenCalledOnce())
+  })
+
   it('narrows the picker as you type, picks with Enter and sends one link with the comment', async () => {
     const onClose = vi.fn()
     render(<ForwardMessageModal link={link} source={unreadable} onClose={onClose} />)

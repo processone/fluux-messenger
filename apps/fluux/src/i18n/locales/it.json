@@ -803,6 +803,11 @@
             "omemoDeviceListUnavailable": "Messaggio non inviato. Impossibile leggere l’elenco dei dispositivi OMEMO.",
             "omemoDeviceListChanged": "Messaggio non inviato. L’elenco OMEMO o la fiducia sono cambiati. Riprova.",
             "omemoNotReady": "Invio non riuscito. La protezione OMEMO non è pronta. Controlla le impostazioni di cifratura e riprova.",
+            "omemoPlaintext": {
+                "title": "Inviare senza cifratura?",
+                "message": "Questa conversazione contiene messaggi cifrati con OMEMO, che Fluux non supporta su questo dispositivo. Il tuo messaggio verrà inviato in chiaro.",
+                "send": "Invia in chiaro"
+            },
             "omemoLegacyTextOnly": "Messaggio non inviato. La versione precedente di OMEMO non supporta questo tipo di messaggio.",
             "omemoLegacyDeviceIdCollision": "Messaggio non inviato. Consegna bloccata: due dispositivi hanno lo stesso ID OMEMO legacy.",
             "sendBlockedGeneric": "Messaggio non inviato. Cifratura non riuscita.",

@@ -801,6 +801,11 @@
             "omemoDeviceListUnavailable": "Ziņa nav nosūtīta. Neizdevās nolasīt OMEMO ierīču sarakstu.",
             "omemoDeviceListChanged": "Ziņa nav nosūtīta. OMEMO saraksts vai uzticamība mainījās. Mēģiniet vēlreiz.",
             "omemoNotReady": "Nav nosūtīts. OMEMO aizsardzība nav gatava. Pārbaudiet šifrēšanas iestatījumus un mēģiniet vēlreiz.",
+            "omemoPlaintext": {
+                "title": "Vai sūtīt bez šifrēšanas?",
+                "message": "Šajā sarunā ir ziņojumi, kas šifrēti ar OMEMO, ko Fluux šajā ierīcē neatbalsta. Jūsu ziņojums tiks nosūtīts nešifrēts.",
+                "send": "Sūtīt nešifrētu"
+            },
             "omemoLegacyTextOnly": "Ziņojums netika nosūtīts. Vecākā OMEMO versija neatbalsta šo ziņojuma veidu.",
             "omemoLegacyDeviceIdCollision": "Ziņojums netika nosūtīts. Divām ierīcēm vecākajā OMEMO versijā ir viens un tas pats identifikators, tāpēc piegāde tika bloķēta.",
             "sendBlockedGeneric": "Ziņojums nav nosūtīts. Šifrēšana neizdevās.",

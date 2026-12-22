@@ -800,6 +800,11 @@
             "omemoDeviceListUnavailable": "Sõnumit ei saadetud. OMEMO-seadmete loendit ei õnnestunud lugeda.",
             "omemoDeviceListChanged": "Sõnumit ei saadetud. OMEMO-loend või usaldus muutus. Proovi uuesti.",
             "omemoNotReady": "Saatmata. OMEMO kaitse pole valmis. Kontrolli krüptimisseadeid ja proovi uuesti.",
+            "omemoPlaintext": {
+                "title": "Kas saata krüptimata?",
+                "message": "Selles vestluses on OMEMO-ga krüptitud sõnumeid, kuid Fluux ei toeta OMEMO-t selles seadmes. Sinu sõnum saadetakse krüptimata.",
+                "send": "Saada krüptimata"
+            },
             "omemoLegacyTextOnly": "Sõnumit ei saadetud. Vanem OMEMO ei toeta seda tüüpi sõnumeid.",
             "omemoLegacyDeviceIdCollision": "Sõnumit ei saadetud. Kahel seadmel on OMEMO vanemas versioonis sama ID, mistõttu kohaletoimetamine blokeeriti.",
             "sendBlockedGeneric": "Sõnumit ei saadetud. Krüpteerimine ebaõnnestus.",

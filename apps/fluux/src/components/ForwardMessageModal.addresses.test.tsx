@@ -15,7 +15,7 @@ vi.mock('@fluux/sdk', async (importOriginal) => ({
   useRoster: () => ({ contacts: fixture.contacts }),
   useXMPPContext: () => ({ client: { messages: { forwardMessage: fixture.forward } } }),
   roomStore: { getState: () => ({ rooms: fixture.rooms }) },
-  chatStore: { getState: () => ({ conversations: fixture.conversations }) },
+  chatStore: { getState: () => ({ conversations: fixture.conversations, messages: new Map(), loadMessagesFromCache: async () => [] }) },
 }))
 vi.mock('@fluux/sdk/react', () => ({
   useChatStore: (selector: (state: { conversations: Map<string, Conversation> }) => unknown) => selector({ conversations: fixture.conversations }),

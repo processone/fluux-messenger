@@ -29,6 +29,7 @@ vi.mock('@fluux/sdk', async original => ({
   ...await original<typeof import('@fluux/sdk')>(),
   useXMPP: () => ({ client }),
   useChatActions: () => ({ sendMessage: mock.send }),
+  useXMPPContext: () => ({ client }),
   useConnectionStatus: () => ({ jid: alice, isConnected: true }),
 }))
 vi.mock('@fluux/sdk/react', async original => ({

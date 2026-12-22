@@ -824,6 +824,11 @@
             "omemoDeviceListUnavailable": "메시지를 보내지 못했습니다. OMEMO 기기 목록을 읽을 수 없습니다.",
             "omemoDeviceListChanged": "메시지를 보내지 못했습니다. OMEMO 목록이나 신뢰 상태가 바뀌었습니다. 다시 시도하세요.",
             "omemoNotReady": "보내지 못했습니다. OMEMO 보호가 준비되지 않았습니다. 암호화 설정을 확인한 후 다시 시도하세요.",
+            "omemoPlaintext": {
+                "title": "암호화하지 않고 보낼까요?",
+                "message": "이 대화에는 OMEMO로 암호화된 메시지가 있지만, 이 기기의 Fluux는 OMEMO를 지원하지 않습니다. 메시지가 암호화되지 않은 상태로 전송됩니다.",
+                "send": "암호화 없이 보내기"
+            },
             "omemoLegacyTextOnly": "메시지를 보내지 못했습니다. 이전 버전의 OMEMO에서는 이 유형의 메시지를 지원하지 않습니다.",
             "omemoLegacyDeviceIdCollision": "메시지를 보내지 못했습니다. 두 기기가 이전 버전의 OMEMO에서 같은 ID를 사용해 전달이 차단되었습니다.",
             "sendBlockedGeneric": "메시지가 전송되지 않았습니다. 암호화 실패.",

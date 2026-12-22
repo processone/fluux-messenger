@@ -802,6 +802,11 @@
             "omemoDeviceListUnavailable": "Mensaje no enviado. No se pudo leer la lista de dispositivos OMEMO.",
             "omemoDeviceListChanged": "Mensaje no enviado. Cambió la lista OMEMO o la confianza. Inténtalo de nuevo.",
             "omemoNotReady": "No se ha enviado. La protección OMEMO no está lista. Revisa la configuración de cifrado e inténtalo de nuevo.",
+            "omemoPlaintext": {
+                "title": "¿Enviar sin cifrar?",
+                "message": "Esta conversación contiene mensajes cifrados con OMEMO, que Fluux no admite en este dispositivo. Tu mensaje se enviará sin cifrar.",
+                "send": "Enviar sin cifrar"
+            },
             "omemoLegacyTextOnly": "Mensaje no enviado. La versión antigua de OMEMO no admite este tipo de mensaje.",
             "omemoLegacyDeviceIdCollision": "No se envió el mensaje. Entrega bloqueada: dos dispositivos tienen el mismo ID en la versión anterior de OMEMO.",
             "sendBlockedGeneric": "Mensaje no enviado. El cifrado ha fallado.",
