@@ -1864,7 +1864,7 @@ describe('retraction propagates to the cache and the search index', () => {
 
       const cache = await openDB(`fluux-message-cache:${SCOPE}`)
       try {
-        expect(cache.version).toBe(12)
+        expect(cache.version).toBe(13)
         expect([...cache.objectStoreNames]).not.toContain('retractions')
       } finally { cache.close() }
       const ledger = await openDB(`fluux-retraction-ledger:${SCOPE}`)
@@ -2541,24 +2541,27 @@ describe('the v7 upgrade scrubs bodies left on earlier tombstones', () => {
     await messageCache.getMessages('chat', CHAT)
 
     const db = await openDB(`fluux-message-cache:${SCOPE}`)
-    expect(db.version).toBe(12)
+    expect(db.version).toBe(13)
     db.close()
     for (const [store, group] of [[CHAT_STORE, rows.chat], [ROOM_STORE, rows.room]] as const) {
       for (const [name, row] of Object.entries(group)) {
         const stored = await storedRow(store, row.cacheKey)
+        const expected = store === ROOM_STORE && (row.isRetracted || row.isEdited) ? { ...row, correctionArchiveId: row.stanzaId } : row
         if (name === 'tombstone' || name === 'moderated') {
           // The scrub clears content fields by assigning undefined, which equals absent.
-          expect(stored, `${store} ${name}`).toEqual({ ...row, body: '' })
+          expect(stored, `${store} ${name}`).toEqual({ ...expected, body: '' })
         } else {
-          expect(stored, `${store} ${name}`).toStrictEqual(row)
+          expect(stored, `${store} ${name}`).toStrictEqual(expected)
         }
       }
     }
-    // An already-empty tombstone and a live row are never rewritten.
+    // Even scrubbed room tombstones need an index entry.
     expect(writes.sort()).toEqual([
       `${CHAT_STORE}:chat-gone`,
       `${ROOM_STORE}:room-gone`,
+      `${ROOM_STORE}:room-kept`,
       `${ROOM_STORE}:room-moderated`,
+      `${ROOM_STORE}:room-scrubbed`,
     ])
     await expectNoTraceOf(SECRET)
   })

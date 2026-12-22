@@ -88,6 +88,7 @@ export function createCacheLoaders<M extends Row, S extends { messages: Map<stri
     return withMessageCacheOperation(kind, entityId, async () => {
       if (!isCurrent() || unavailable()) return []
       try {
+        const latestRoom = kind === 'room' && !options.before && !options.after && !options.peek && !options.oldest
         // Wall clock from the read's start: the wait a reader sees when a room opens.
         const rows = await measuredAsync(`cacheLoad:${kind}`, () => messageCache.getMessages(kind, entityId, {
           limit: options.limit ?? 100,
@@ -96,7 +97,7 @@ export function createCacheLoaders<M extends Row, S extends { messages: Map<stri
           // Without `before` the latest rows are wanted, so an old slice never shows and then
           // jumps to recent ones. `oldest` opts out: ascending oldest-N, the true cache bottom.
           latest: !options.before && !options.oldest,
-        }).then(messages => refreshCachedCorrections(messages as M[], isCurrent)))
+        }).then(messages => refreshCachedCorrections(messages as M[], isCurrent, latestRoom ? entityId : undefined)))
         if (!isCurrent()) return []
         const verifying = adapter.verifyRows?.(entityId, rows)
         const cached = verifying ? await verifying : rows

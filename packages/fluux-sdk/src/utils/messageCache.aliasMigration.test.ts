@@ -168,14 +168,18 @@ describe('version-5 correction alias migration', () => {
 
     await cache.getMessages('chat', CHAT)
     const db = await openDB(DB_NAME)
-    expect(db.version).toBe(12)
+    expect(db.version).toBe(13)
     const expectedWrites: string[] = []
     for (const [name, rows, scope] of [[CHAT_STORE, original.chat, CHAT_SCOPE], [ROOM_STORE, original.room, roomScope(ROOM)]] as const) {
       const expected = rows.map(row => {
         const aliases = correctionReferenceKeys(scope, row)
-        if (!aliases.some(key => !row.identityKeys.includes(key))) return row
+        const missing = aliases.some(key => !row.identityKeys.includes(key))
+        if (!missing && name === CHAT_STORE) return row
         expectedWrites.push(`${name}:${row.cacheKey}`)
-        return { ...row, identityKeys: [...new Set([...row.identityKeys, ...aliases])].sort() }
+        return {
+          ...row, ...(name === ROOM_STORE ? { correctionArchiveId: row.stanzaId } : {}),
+          identityKeys: missing ? [...new Set([...row.identityKeys, ...aliases])].sort() : row.identityKeys,
+        }
       })
       expect(await db.getAll(name)).toEqual(expected)
       // A correction beyond the first page must be findable through its index.
@@ -198,7 +202,7 @@ describe('version-5 correction alias migration', () => {
       await cache.getMessages('chat', CHAT)
       expect(progress).toEqual([null, 0, 50, 99, 'idle'])
       const db = await openDB(DB_NAME)
-      expect(db.version).toBe(12)
+      expect(db.version).toBe(13)
       db.close()
       progress.length = 0
       cache._resetDBForTesting()
@@ -225,7 +229,7 @@ describe('version-5 correction alias migration', () => {
     const alias = rows.room[257].correctionStanzaIds![0]
     expect((await cache.findRetractionTargets('room', ROOM, alias))?.candidates).toHaveLength(1)
     const db = await openDB(DB_NAME)
-    expect(db.version).toBe(12)
+    expect(db.version).toBe(13)
     expect(await db.count(CHAT_STORE)).toBe(0)
     expect(await db.count(ROOM_STORE)).toBe(258)
     db.close()
@@ -255,10 +259,13 @@ describe('version-5 correction alias migration', () => {
     expect(await cache.findRetractionTargets('chat', 'other@example.test', 'older-alias')).toBeUndefined()
     expect(await cache.findRetractionTargets('room', 'other@conference.example.test', 'older-alias')).toBeUndefined()
     const db = await openDB(DB_NAME)
-    expect(db.version).toBe(12)
+    expect(db.version).toBe(13)
     for (const [store, row, scope] of [[CHAT_STORE, rows.chat, CHAT_SCOPE], [ROOM_STORE, rows.room, roomScope(ROOM)]] as const) {
       const saved = await db.getAll(store)
-      expect(saved).toEqual([{ ...row, identityKeys: [...new Set([...row.identityKeys, ...correctionReferenceKeys(scope, row)])].sort() }])
+      expect(saved).toEqual([{
+        ...row, ...(store === ROOM_STORE ? { correctionArchiveId: row.stanzaId } : {}),
+        identityKeys: [...new Set([...row.identityKeys, ...correctionReferenceKeys(scope, row)])].sort(),
+      }])
     }
     db.close()
     await retractUnresidentChatTarget(CHAT, { targetId: 'older-alias', actorJid: 'other@example.test', retractedAt: 2000 })
@@ -364,7 +371,7 @@ describe('version-11 index cleanup', () => {
 
   const expected = {
     [CHAT_STORE]: ['conv_timestamp', 'conversationId', 'encryptedPayload', 'identityKeys', 'ids', 'ownArchive'],
-    [ROOM_STORE]: ['identityKeys', 'ids', 'roomJid', 'room_timestamp', 'room_ts_from_id', 'uncoveredRoom'],
+    [ROOM_STORE]: ['identityKeys', 'ids', 'roomCorrections', 'roomJid', 'room_timestamp', 'room_ts_from_id', 'uncoveredRoom'],
   }
 
   it('drops the timestamp index from both message stores of an existing cache, keeping its rows', async () => {
@@ -385,6 +392,9 @@ describe('room archive coverage index migration', () => {
   it('indexes a legacy retraction across batches without reading chats or rewriting archived rows', async () => {
     const { room } = await seedManyV5(10, 300)
     const old = await openDB(DB_NAME, 11)
+    const tx = old.transaction(ROOM_STORE, 'readwrite')
+    await Promise.all(room.map(row => tx.store.put({ ...row, isEdited: false, originalBody: undefined, correctionStanzaIds: [] })))
+    await tx.done
     const latest = room[299]
     const legacy = {
       ...latest, cacheKey: 'zz-legacy', body: '', isRetracted: true, retractedAt: 5000,
@@ -408,6 +418,42 @@ describe('room archive coverage index migration', () => {
     await cache.reconcileHistoryMessages('room', page, () => [])
     const result = await cache.reconcileHistoryMessages('room', page, () => [])
     expect(result[99]).toMatchObject({ isRetracted: true, body: '' })
+  })
+
+  it('atomically backfills v12 corrections, retries after abort and leaves ordinary rows untouched', async () => {
+    const { room } = await seedManyV5(1, 300)
+    const old = await openDB(DB_NAME, 12, {
+      upgrade(_db, _old, _next, tx) {
+        tx.objectStore(ROOM_STORE).createIndex('uncoveredRoom', 'uncoveredRoom')
+      },
+    })
+    const plain = { ...room[0], isEdited: false, originalBody: undefined }
+    const legacy = { ...room[299], stanzaId: undefined, isRetracted: true, body: '', uncoveredRoom: ROOM }
+    await old.put(ROOM_STORE, plain)
+    await old.put(ROOM_STORE, legacy)
+    old.close()
+    const put = IDBObjectStore.prototype.put
+    const fault = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
+      if (args[0].cacheKey === legacy.cacheKey) throw new Error('interrupted correction backfill')
+      return put.apply(this, args)
+    })
+    await cache.getMessages('room', ROOM)
+    fault.mockRestore()
+    const previous = await openDB(DB_NAME)
+    expect(previous.version).toBe(12)
+    expect(previous.transaction(ROOM_STORE).store.indexNames.contains('roomCorrections')).toBe(false)
+    expect(await previous.get(ROOM_STORE, room[1].cacheKey)).toEqual(room[1])
+    previous.close()
+    const writes = vi.spyOn(IDBObjectStore.prototype, 'put')
+    const page = await cache.getMessages('room', ROOM)
+    expect(writes).toHaveBeenCalledTimes(299)
+    expect(page.every(row => !('correctionArchiveId' in row))).toBe(true)
+    const db = await openDB(DB_NAME)
+    expect(db.version).toBe(13)
+    expect(await db.countFromIndex(ROOM_STORE, 'roomCorrections')).toBe(299)
+    expect(await db.getKeyFromIndex(ROOM_STORE, 'roomCorrections', [ROOM, ''])).toBe(legacy.cacheKey)
+    expect(await db.get(ROOM_STORE, plain.cacheKey)).toEqual(plain)
+    db.close()
   })
 
   it('rolls back a failed v11 backfill and indexes only uncovered rows on retry', async () => {
@@ -436,7 +482,7 @@ describe('room archive coverage index migration', () => {
     expect(messages).toHaveLength(3)
     for (const message of messages) expect(message).not.toHaveProperty('uncoveredRoom')
     const db = await openDB(DB_NAME)
-    expect(db.version).toBe(12)
+    expect(db.version).toBe(13)
     expect(await db.getAllKeysFromIndex(ROOM_STORE, 'uncoveredRoom', ROOM)).toEqual(['local', 'missing'])
     expect(await db.get(ROOM_STORE, 'local')).toMatchObject(unarchived)
     db.close()
