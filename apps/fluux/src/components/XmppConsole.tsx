@@ -306,25 +306,20 @@ export function XmppConsole() {
 
     switch (e.key) {
       case 'ArrowDown':
+      case 'ArrowUp': {
         e.preventDefault()
-        if (currentIndex < filteredEntries.length - 1) {
-          const nextEntry = filteredEntries[currentIndex + 1]
+        const nextIndex = e.key === 'ArrowDown'
+          ? currentIndex + 1
+          : (currentIndex === -1 ? filteredEntries.length : currentIndex) - 1
+        const nextEntry = filteredEntries[nextIndex]
+        if (nextEntry) {
           setSelectedEntryId(nextEntry.id)
           setAutoScroll(false)
+          // After moving from a disclosure, Tab must follow selection instead of the old row's focus.
+          if (target !== e.currentTarget) e.currentTarget.focus({ preventScroll: true })
         }
         break
-      case 'ArrowUp':
-        e.preventDefault()
-        if (currentIndex > 0) {
-          const prevEntry = filteredEntries[currentIndex - 1]
-          setSelectedEntryId(prevEntry.id)
-          setAutoScroll(false)
-        } else if (currentIndex === -1 && filteredEntries.length > 0) {
-          // Select last entry if none selected
-          setSelectedEntryId(filteredEntries[filteredEntries.length - 1].id)
-          setAutoScroll(false)
-        }
-        break
+      }
       case 'Enter':
       case ' ':
         e.preventDefault()

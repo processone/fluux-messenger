@@ -44,22 +44,27 @@ it('copies a complete packet when the console falls back to a one-line preview',
   await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(xml))
 })
 
-it('reaches Copy stanza from log selection and returns to the same packet with Shift+Tab', async () => {
+it('takes Copy stanza from the selected packet even after navigating from its disclosure', async () => {
   const { setOpen, addPacket } = consoleStore.getState()
   setOpen(true)
   addPacket('incoming', '<message from="emma@fluux.chat/phone"><body>Design office hours</body></message>')
+  addPacket('outgoing', '<iq to="conference.fluux.chat" id="disco-42" type="get"><query xmlns="http://jabber.org/protocol/disco#info"/></iq>')
   const { container } = render(<XmppConsole />)
-  const packet = await screen.findByRole('button', { name: /emma/ })
-  const copy = screen.getByRole('button', { name: 'console.copyStanza' })
+  const firstPacket = await screen.findByRole('button', { name: /emma/ })
+  const [firstCopy, secondCopy] = screen.getAllByRole('button', { name: 'console.copyStanza' })
   const log = container.querySelector<HTMLElement>('.xmpp-console-log')!
 
   log.focus()
   fireEvent.keyDown(log, { key: 'ArrowDown' })
   expect(fireEvent.keyDown(log, { key: 'Tab' })).toBe(false)
-  expect(copy).toHaveFocus()
-  fireEvent.keyDown(copy, { key: 'Tab', shiftKey: true })
-  expect(packet).toHaveFocus()
-  expect(fireEvent.keyDown(packet, { key: 'Tab', shiftKey: true })).toBe(true)
+  expect(firstCopy).toHaveFocus()
+  fireEvent.keyDown(firstCopy, { key: 'Tab', shiftKey: true })
+  expect(firstPacket).toHaveFocus()
+  expect(fireEvent.keyDown(firstPacket, { key: 'Tab', shiftKey: true })).toBe(true)
+
+  fireEvent.keyDown(firstPacket, { key: 'ArrowDown' })
+  fireEvent.keyDown(document.activeElement!, { key: 'Tab' })
+  expect(secondCopy).toHaveFocus()
 })
 
 it('keeps log navigation from handling keys on a focused Copy stanza button', async () => {
