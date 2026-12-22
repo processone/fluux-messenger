@@ -164,7 +164,6 @@ fn linux_storage_status_reports_only_confirmed_account_backing() {
     }
 }
 
-// OMEMO roadmap session 04: failure before the store loads still retires its confirmation.
 #[test]
 fn linux_storage_status_forgets_mode_when_account_cannot_open() {
     let fixture = Fixture::new();
@@ -510,7 +509,8 @@ fn with_desktop_ipc(store: Store, actions: impl FnOnce(&Invoke, &std::sync::atom
         .unwrap();
     let changes = Arc::new(AtomicUsize::new(0));
     let observed = changes.clone();
-    app.listen(storage_mode::CHANGED_EVENT, move |event| {
+    // Match the name the Settings listener uses, not the emitter’s constant.
+    app.listen("e2ee-store-linux-status-changed", move |event| {
         assert_eq!(event.payload(), "null");
         observed.fetch_add(1, Ordering::Relaxed);
     });

@@ -127,7 +127,6 @@ it('does not show the previous account storage mode when its response arrives la
   expect(screen.queryByText(`${storageLabel}.os-keyring`)).not.toBeInTheDocument()
 })
 
-// The saved review choice keeps a mounted Settings view current for the same account.
 it('refreshes confirmed storage for the active account and rejects older refresh results', async () => {
   setPlatformForTesting({ shell: 'desktop', os: 'linux' })
   useEncryptionSettingsStore.getState().setOmemoEnabled(true)
@@ -151,7 +150,9 @@ it('refreshes confirmed storage for the active account and rejects older refresh
   expect(await screen.findByText(`${storageLabel}.unknown`)).toBeVisible()
   let finishOld!: (result: string) => void
   response = new Promise<string>(resolve => { finishOld = resolve })
+  const callsBefore = invoke.mock.calls.length
   await act(async () => notify())
+  await waitFor(() => expect(invoke.mock.calls.slice(callsBefore)).toEqual([[storageStatusCommand, { account }]]))
   response = 'os-keyring'
   await act(async () => notify())
   expect(await screen.findByText(`${storageLabel}.os-keyring`)).toBeVisible()
