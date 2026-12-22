@@ -1277,6 +1277,18 @@
             "lockedBannerBody": "Your encryption key is locked. Enter your passphrase to enable encryption for this session.",
             "rotateNotSupportedWeb": "Key rotation is not available on the web. Use the desktop app."
         },
+        "graphicsAcceleration": {
+            "label": "Graphics acceleration (experimental)",
+            "description": "Draw the interface with the graphics card. Scrolling can be smoother, but on some systems it is slower or the window does not open. If a start fails, Fluux turns it off at the next one.",
+            "decidedBy": "{{variable}} is set in the environment and decides instead of this setting.",
+            "restartNeeded": "Restart Fluux to apply the change.",
+            "fellBack": "Graphics acceleration is off again: the last start with it did not finish, or you did not choose to keep it.",
+            "saveFailed": "The setting could not be saved.",
+            "trialTitle": "Keep graphics acceleration?",
+            "trialDescription": "Keep it if the window looks right and scrolling is smooth. Otherwise, Fluux turns it off at the next start.",
+            "keep": "Keep",
+            "turnOff": "Turn off and restart"
+        },
         "blocked": {
             "title": "Blocked Users",
             "description": "Blocked contacts cannot send you messages or see your presence.",

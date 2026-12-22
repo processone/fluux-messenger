@@ -1170,7 +1170,7 @@ pub fn save_export(
 
 /// Runs `write` into a sibling file and puts it at `destination` only once it
 /// is complete, so a failure leaves whatever was there.
-fn replace_file(
+pub(crate) fn replace_file(
     destination: &Path,
     write: impl FnOnce(&mut io::BufWriter<std::fs::File>) -> io::Result<()>,
 ) -> io::Result<()> {

@@ -966,6 +966,18 @@
             "privacy": "Privacy e sicurezza",
             "system": "Sistema"
         },
+        "graphicsAcceleration": {
+            "label": "Accelerazione grafica (sperimentale)",
+            "description": "Disegna l'interfaccia con la scheda grafica. Lo scorrimento può essere più fluido, ma su alcuni sistemi è più lento o la finestra non si apre. Se un avvio non riesce, Fluux la disattiva a quello successivo.",
+            "decidedBy": "{{variable}} è impostata nell'ambiente e prevale su questa impostazione.",
+            "restartNeeded": "Riavvia Fluux per applicare la modifica.",
+            "fellBack": "L'accelerazione grafica è di nuovo disattivata: l'ultimo avvio non è stato completato oppure non hai scelto di mantenerla.",
+            "saveFailed": "Impossibile salvare l'impostazione.",
+            "trialTitle": "Mantenere l'accelerazione grafica?",
+            "trialDescription": "Mantienila se la finestra appare corretta e lo scorrimento è fluido. Altrimenti Fluux la disattiverà al prossimo avvio.",
+            "keep": "Mantieni",
+            "turnOff": "Disattiva e riavvia"
+        },
         "blocked": {
             "title": "Utenti bloccati",
             "description": "I contatti bloccati non possono inviarti messaggi o vedere il tuo stato.",

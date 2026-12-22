@@ -967,6 +967,18 @@
             "privacy": "Prywatność i bezpieczeństwo",
             "system": "System"
         },
+        "graphicsAcceleration": {
+            "label": "Akceleracja grafiki (eksperymentalna)",
+            "description": "Rysuje interfejs za pomocą karty graficznej. Przewijanie może być płynniejsze, ale w niektórych systemach jest wolniejsze lub okno się nie otwiera. Jeśli uruchomienie się nie powiedzie, Fluux wyłączy ją przy następnym.",
+            "decidedBy": "Zmienna {{variable}} jest ustawiona w środowisku i ma pierwszeństwo przed tym ustawieniem.",
+            "restartNeeded": "Uruchom ponownie Fluux, aby zastosować zmianę.",
+            "fellBack": "Akceleracja grafiki jest znowu wyłączona: ostatnie uruchomienie z nią nie zostało ukończone lub nie wybrano jej zachowania.",
+            "saveFailed": "Nie udało się zapisać ustawienia.",
+            "trialTitle": "Zachować akcelerację grafiki?",
+            "trialDescription": "Zachowaj ją, jeśli okno wygląda prawidłowo, a przewijanie jest płynne. W przeciwnym razie Fluux wyłączy ją przy następnym uruchomieniu.",
+            "keep": "Zachowaj",
+            "turnOff": "Wyłącz i uruchom ponownie"
+        },
         "blocked": {
             "title": "Zablokowani użytkownicy",
             "description": "Zablokowani użytkownicy nie mogą wysyłać Ci wiadomości ani widzieć Twojego statusu.",

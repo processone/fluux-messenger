@@ -964,6 +964,18 @@
             "privacy": "Konfidencialitāte un drošība",
             "system": "Sistēma"
         },
+        "graphicsAcceleration": {
+            "label": "Grafikas paātrinājums (eksperimentāls)",
+            "description": "Zīmē saskarni ar grafikas karti. Ritināšana var būt plūstošāka, bet dažās sistēmās tā ir lēnāka vai logs neatveras. Ja palaišana neizdodas, Fluux nākamajā reizē to izslēdz.",
+            "decidedBy": "{{variable}} ir iestatīts vidē un ir noteicošais šī iestatījuma vietā.",
+            "restartNeeded": "Restartējiet Fluux, lai lietotu izmaiņas.",
+            "fellBack": "Grafikas paātrinājums atkal ir izslēgts: pēdējā palaišana ar to netika pabeigta vai jūs neizvēlējāties to paturēt.",
+            "saveFailed": "Iestatījumu neizdevās saglabāt.",
+            "trialTitle": "Vai paturēt grafikas paātrinājumu?",
+            "trialDescription": "Paturiet to, ja logs izskatās pareizi un ritināšana ir plūstoša. Pretējā gadījumā Fluux to izslēgs nākamajā palaišanas reizē.",
+            "keep": "Paturēt",
+            "turnOff": "Izslēgt un restartēt"
+        },
         "blocked": {
             "title": "Bloķētie lietotāji",
             "description": "Bloķētie kontakti nevar sūtīt jums ziņojumus vai redzēt jūsu klātbūtni.",

@@ -967,6 +967,18 @@
             "privacy": "Zasebnost in varnost",
             "system": "Sistem"
         },
+        "graphicsAcceleration": {
+            "label": "Grafično pospeševanje (poskusno)",
+            "description": "Vmesnik izrisuje z grafično kartico. Drsenje je lahko bolj tekoče, v nekaterih sistemih pa je počasnejše ali se okno ne odpre. Če zagon ne uspe, ga Fluux ob naslednjem izklopi.",
+            "decidedBy": "Spremenljivka {{variable}} je nastavljena v okolju in ima prednost pred to nastavitvijo.",
+            "restartNeeded": "Za uveljavitev spremembe znova zaženite Fluux.",
+            "fellBack": "Grafično pospeševanje je spet izklopljeno: zadnji zagon z njim se ni dokončal ali pa ga niste izbrali za ohranitev.",
+            "saveFailed": "Nastavitve ni bilo mogoče shraniti.",
+            "trialTitle": "Želite ohraniti grafično pospeševanje?",
+            "trialDescription": "Ohranite ga, če je okno videti pravilno in je drsenje tekoče. Sicer ga bo Fluux ob naslednjem zagonu izklopil.",
+            "keep": "Ohrani",
+            "turnOff": "Izklopi in znova zaženi"
+        },
         "blocked": {
             "title": "Blokirani uporabniki",
             "description": "Blokirani stiki vam ne morejo pošiljati sporočil ali videti vašega statusa.",

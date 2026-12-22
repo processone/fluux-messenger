@@ -963,6 +963,18 @@
             "privacy": "Privaatsus ja turvalisus",
             "system": "Süsteem"
         },
+        "graphicsAcceleration": {
+            "label": "Graafikakiirendus (katseline)",
+            "description": "Joonistab liidese graafikakaardiga. Kerimine võib olla sujuvam, kuid mõnes süsteemis on see aeglasem või aken ei avane. Kui käivitamine ebaõnnestub, lülitab Fluux selle järgmisel korral välja.",
+            "decidedBy": "{{variable}} on keskkonnas määratud ja kehtib selle sätte asemel.",
+            "restartNeeded": "Muudatuse rakendamiseks taaskäivita Fluux.",
+            "fellBack": "Graafikakiirendus on jälle väljas: viimane käivitamine sellega ei jõudnud lõpule või sa ei valinud selle alleshoidmist.",
+            "saveFailed": "Sätet ei saanud salvestada.",
+            "trialTitle": "Kas jätta graafikakiirendus sisse?",
+            "trialDescription": "Jäta see sisse, kui aken näeb õige välja ja kerimine on sujuv. Muidu lülitab Fluux selle järgmisel käivitamisel välja.",
+            "keep": "Jäta sisse",
+            "turnOff": "Lülita välja ja taaskäivita"
+        },
         "blocked": {
             "title": "Blokeeritud kasutajad",
             "description": "Blokeeritud kontaktid ei saa sulle sõnumeid saata ega näha su olekut.",

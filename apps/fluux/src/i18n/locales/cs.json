@@ -967,6 +967,18 @@
             "privacy": "Soukromí a zabezpečení",
             "system": "Systém"
         },
+        "graphicsAcceleration": {
+            "label": "Grafická akcelerace (experimentální)",
+            "description": "Vykresluje rozhraní pomocí grafické karty. Posouvání může být plynulejší, ale na některých systémech je pomalejší nebo se okno neotevře. Pokud se spuštění nezdaří, Fluux ji při dalším vypne.",
+            "decidedBy": "Proměnná {{variable}} je nastavena v prostředí a má přednost před tímto nastavením.",
+            "restartNeeded": "Chcete-li změnu použít, restartujte Fluux.",
+            "fellBack": "Grafická akcelerace je opět vypnutá: poslední spuštění s ní nebylo dokončeno nebo jste nezvolili její ponechání.",
+            "saveFailed": "Nastavení se nepodařilo uložit.",
+            "trialTitle": "Ponechat grafickou akceleraci?",
+            "trialDescription": "Ponechte ji, pokud okno vypadá správně a posouvání je plynulé. Jinak ji Fluux při příštím spuštění vypne.",
+            "keep": "Ponechat",
+            "turnOff": "Vypnout a restartovat"
+        },
         "blocked": {
             "title": "Zablokovaní uživatelé",
             "description": "Zablokované kontakty vám nemohou posílat zprávy ani vidět váš stav.",

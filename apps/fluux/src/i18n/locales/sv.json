@@ -961,6 +961,18 @@
             "privacy": "Integritet och säkerhet",
             "system": "System"
         },
+        "graphicsAcceleration": {
+            "label": "Grafikacceleration (experimentell)",
+            "description": "Ritar gränssnittet med grafikkortet. Rullningen kan bli mjukare, men på vissa system är den långsammare eller så öppnas inte fönstret. Om en start misslyckas stänger Fluux av det vid nästa.",
+            "decidedBy": "{{variable}} är satt i miljön och går före den här inställningen.",
+            "restartNeeded": "Starta om Fluux för att tillämpa ändringen.",
+            "fellBack": "Grafikacceleration är avstängd igen: den senaste starten med den slutfördes inte, eller så valde du inte att behålla den.",
+            "saveFailed": "Inställningen kunde inte sparas.",
+            "trialTitle": "Behålla grafikacceleration?",
+            "trialDescription": "Behåll den om fönstret ser rätt ut och rullningen är mjuk. Annars stänger Fluux av den vid nästa start.",
+            "keep": "Behåll",
+            "turnOff": "Stäng av och starta om"
+        },
         "blocked": {
             "title": "Blockerade användare",
             "description": "Blockerade kontakter kan inte skicka meddelanden till dig eller se din status.",

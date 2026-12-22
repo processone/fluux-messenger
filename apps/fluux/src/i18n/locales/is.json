@@ -961,6 +961,18 @@
             "privacy": "Persónuvernd og öryggi",
             "system": "Kerfi"
         },
+        "graphicsAcceleration": {
+            "label": "Skjákortshröðun (á tilraunastigi)",
+            "description": "Teiknar viðmótið með skjákortinu. Skrun getur orðið mýkra, en á sumum kerfum er það hægara eða glugginn opnast ekki. Ef ræsing mistekst slekkur Fluux á henni við þá næstu.",
+            "decidedBy": "{{variable}} er stillt í umhverfinu og ræður í stað þessarar stillingar.",
+            "restartNeeded": "Endurræstu Fluux til að breytingin taki gildi.",
+            "fellBack": "Slökkt er aftur á skjákortshröðun: síðustu ræsingu með henni lauk ekki eða þú valdir ekki að halda henni.",
+            "saveFailed": "Ekki tókst að vista stillinguna.",
+            "trialTitle": "Halda skjákortshröðun?",
+            "trialDescription": "Haltu henni ef glugginn lítur rétt út og skrunið er mjúkt. Annars slekkur Fluux á henni við næstu ræsingu.",
+            "keep": "Halda",
+            "turnOff": "Slökkva og endurræsa"
+        },
         "blocked": {
             "title": "Útilokaðir notendur",
             "description": "Útilokaðir tengiliðir geta ekki sent þér skilaboð eða séð stöðu þína.",

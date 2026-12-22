@@ -964,6 +964,18 @@
             "privacy": "Datenschutz & Sicherheit",
             "system": "System"
         },
+        "graphicsAcceleration": {
+            "label": "Grafikbeschleunigung (experimentell)",
+            "description": "Zeichnet die Oberfläche mit der Grafikkarte. Das Scrollen kann flüssiger sein, auf manchen Systemen ist es aber langsamer oder das Fenster öffnet sich nicht. Schlägt ein Start fehl, schaltet Fluux sie beim nächsten Start aus.",
+            "decidedBy": "{{variable}} ist in der Umgebung gesetzt und hat Vorrang vor dieser Einstellung.",
+            "restartNeeded": "Starte Fluux neu, um die Änderung zu übernehmen.",
+            "fellBack": "Die Grafikbeschleunigung ist wieder aus: Der letzte Start damit wurde nicht abgeschlossen oder du hast sie nicht beibehalten.",
+            "saveFailed": "Die Einstellung konnte nicht gespeichert werden.",
+            "trialTitle": "Grafikbeschleunigung beibehalten?",
+            "trialDescription": "Behalte sie bei, wenn das Fenster richtig aussieht und das Scrollen flüssig ist. Andernfalls schaltet Fluux sie beim nächsten Start aus.",
+            "keep": "Beibehalten",
+            "turnOff": "Ausschalten und neu starten"
+        },
         "blocked": {
             "title": "Blockierte Benutzer",
             "description": "Blockierte Kontakte können Ihnen keine Nachrichten senden oder Ihren Status sehen.",

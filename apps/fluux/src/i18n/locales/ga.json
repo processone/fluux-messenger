@@ -967,6 +967,18 @@
             "privacy": "Príobháideachas agus slándáil",
             "system": "Córas"
         },
+        "graphicsAcceleration": {
+            "label": "Luasghéarú grafaice (turgnamhach)",
+            "description": "Tarraingíonn sé an comhéadan leis an gcárta grafaice. Is féidir leis an scrollú a bheith níos réidhe, ach ar chórais áirithe bíonn sé níos moille nó ní osclaíonn an fhuinneog. Má theipeann ar thosú, múchann Fluux é an chéad uair eile.",
+            "decidedBy": "Tá {{variable}} socraithe sa timpeallacht agus tá tosaíocht aige ar an socrú seo.",
+            "restartNeeded": "Atosaigh Fluux chun an t-athrú a chur i bhfeidhm.",
+            "fellBack": "Tá an luasghéarú grafaice múchta arís: níor críochnaíodh an tosú deireanach leis, nó níor roghnaigh tú é a choinneáil.",
+            "saveFailed": "Níorbh fhéidir an socrú a shábháil.",
+            "trialTitle": "An luasghéarú grafaice a choinneáil?",
+            "trialDescription": "Coinnigh é má tá cuma cheart ar an bhfuinneog agus má tá an scrollú réidh. Mura bhfuil, múchfaidh Fluux é ag an gcéad tosú eile.",
+            "keep": "Coinnigh",
+            "turnOff": "Múch agus atosaigh"
+        },
         "blocked": {
             "title": "Úsáideoirí Coiscthe",
             "description": "Ní féidir le teagmhálacha coiscthe teachtaireachtaí a sheoladh chugat nó do láithreacht a fheiceáil.",

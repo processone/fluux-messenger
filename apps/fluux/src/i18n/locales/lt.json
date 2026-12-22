@@ -965,6 +965,18 @@
             "privacy": "Privatumas ir sauga",
             "system": "Sistema"
         },
+        "graphicsAcceleration": {
+            "label": "Grafikos spartinimas (eksperimentinis)",
+            "description": "Sąsaja piešiama vaizdo plokšte. Slinkimas gali būti sklandesnis, bet kai kuriose sistemose jis lėtesnis arba langas neatsidaro. Jei paleisti nepavyksta, kitą kartą „Fluux“ jį išjungia.",
+            "decidedBy": "{{variable}} nustatytas aplinkoje ir taikomas vietoj šios nuostatos.",
+            "restartNeeded": "Paleiskite „Fluux“ iš naujo, kad pakeitimas įsigaliotų.",
+            "fellBack": "Grafikos spartinimas vėl išjungtas: paskutinis paleidimas su juo nebuvo baigtas arba nepasirinkote jo palikti.",
+            "saveFailed": "Nepavyko įrašyti nuostatos.",
+            "trialTitle": "Palikti grafikos spartinimą?",
+            "trialDescription": "Palikite, jei langas atrodo tinkamai, o slinkimas sklandus. Kitaip „Fluux“ jį išjungs kitą kartą paleidus.",
+            "keep": "Palikti",
+            "turnOff": "Išjungti ir paleisti iš naujo"
+        },
         "blocked": {
             "title": "Užblokuoti vartotojai",
             "description": "Užblokuoti kontaktai negali siųsti jums žinučių ar matyti jūsų būsenos.",

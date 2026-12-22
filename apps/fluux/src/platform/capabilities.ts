@@ -143,6 +143,11 @@ export interface PlatformCapabilities {
    * anything is drawn.
    */
   readonly drawsWindowControls: boolean
+  /**
+   * The user can choose whether the webview draws with the graphics card. The
+   * other desktop webviews always do; WebKitGTK can fail to start that way.
+   */
+  readonly hasGraphicsAccelerationSetting: boolean
   /** The app is launched from a command line and can be passed flags. */
   readonly hasCommandLineFlags: boolean
   /** Diagnostic logs are written to files the user can open. */
@@ -283,6 +288,7 @@ export function deriveCapabilities(shell: PlatformShell, os: PlatformOS, osVersi
     // Windows has no native frame at all, Linux keeps a native title bar.
     overlaysNativeWindowControls: desktop && os === 'macos',
     drawsWindowControls: desktop && os === 'windows',
+    hasGraphicsAccelerationSetting: desktop && os === 'linux',
     hasCommandLineFlags: desktop,
     hasNativeLogFiles: desktop,
     // Every browser tab is an instance sharing one origin.

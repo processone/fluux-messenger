@@ -961,6 +961,18 @@
             "privacy": "Personvern og sikkerhet",
             "system": "System"
         },
+        "graphicsAcceleration": {
+            "label": "Grafikkakselerasjon (eksperimentell)",
+            "description": "Tegner grensesnittet med grafikkortet. Rulling kan bli jevnere, men på noen systemer går det tregere, eller vinduet åpnes ikke. Hvis en oppstart mislykkes, slår Fluux det av ved den neste.",
+            "decidedBy": "{{variable}} er satt i miljøet og går foran denne innstillingen.",
+            "restartNeeded": "Start Fluux på nytt for å ta i bruk endringen.",
+            "fellBack": "Grafikkakselerasjon er slått av igjen: Den siste oppstarten med den ble ikke fullført, eller du valgte ikke å beholde den.",
+            "saveFailed": "Innstillingen kunne ikke lagres.",
+            "trialTitle": "Beholde grafikkakselerasjon?",
+            "trialDescription": "Behold den hvis vinduet ser riktig ut og rullingen er jevn. Ellers slår Fluux den av ved neste oppstart.",
+            "keep": "Behold",
+            "turnOff": "Slå av og start på nytt"
+        },
         "blocked": {
             "title": "Blokkerte brukere",
             "description": "Blokkerte kontakter kan ikke sende deg meldinger eller se din status.",

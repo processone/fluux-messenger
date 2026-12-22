@@ -961,6 +961,18 @@
             "privacy": "隐私与安全",
             "system": "系统"
         },
+        "graphicsAcceleration": {
+            "label": "图形加速（实验性）",
+            "description": "使用显卡绘制界面。滚动可能更流畅，但在某些系统上会更慢，或者窗口无法打开。如果启动失败，Fluux 会在下次启动时将其关闭。",
+            "decidedBy": "环境中设置了 {{variable}}，它优先于此设置。",
+            "restartNeeded": "重新启动 Fluux 以应用更改。",
+            "fellBack": "图形加速已再次关闭：上次启用它的启动未完成，或者您没有选择保留。",
+            "saveFailed": "无法保存此设置。",
+            "trialTitle": "保留图形加速吗？",
+            "trialDescription": "如果窗口显示正常且滚动流畅，请保留。否则，Fluux 会在下次启动时将其关闭。",
+            "keep": "保留",
+            "turnOff": "关闭并重新启动"
+        },
         "blocked": {
             "title": "已屏蔽用户",
             "description": "被屏蔽的联系人无法向您发送消息，也无法查看您的在线状态。",

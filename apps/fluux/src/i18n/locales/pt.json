@@ -966,6 +966,18 @@
             "privacy": "Privacidade e segurança",
             "system": "Sistema"
         },
+        "graphicsAcceleration": {
+            "label": "Aceleração gráfica (experimental)",
+            "description": "Desenha a interface com a placa gráfica. O deslocamento pode ser mais fluido, mas em alguns sistemas é mais lento ou a janela não abre. Se um arranque falhar, o Fluux desativa-a no seguinte.",
+            "decidedBy": "{{variable}} está definida no ambiente e prevalece sobre esta definição.",
+            "restartNeeded": "Reinicie o Fluux para aplicar a alteração.",
+            "fellBack": "A aceleração gráfica está novamente desativada: o último arranque com ela não terminou ou não escolheu mantê-la.",
+            "saveFailed": "Não foi possível guardar a definição.",
+            "trialTitle": "Manter a aceleração gráfica?",
+            "trialDescription": "Mantenha-a se a janela aparecer corretamente e o deslocamento for fluido. Caso contrário, o Fluux desativa-a no próximo arranque.",
+            "keep": "Manter",
+            "turnOff": "Desativar e reiniciar"
+        },
         "blocked": {
             "title": "Utilizadores bloqueados",
             "description": "Os contactos bloqueados não podem enviar-lhe mensagens nem ver o seu estado.",

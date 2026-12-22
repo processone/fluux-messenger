@@ -963,6 +963,18 @@
             "privacy": "Privatnost i sigurnost",
             "system": "Sustav"
         },
+        "graphicsAcceleration": {
+            "label": "Grafičko ubrzanje (eksperimentalno)",
+            "description": "Iscrtava sučelje pomoću grafičke kartice. Pomicanje može biti glađe, ali na nekim je sustavima sporije ili se prozor ne otvara. Ako pokretanje ne uspije, Fluux ga isključuje pri sljedećem.",
+            "decidedBy": "Varijabla {{variable}} postavljena je u okruženju i ima prednost pred ovom postavkom.",
+            "restartNeeded": "Ponovno pokrenite Fluux da biste primijenili promjenu.",
+            "fellBack": "Grafičko ubrzanje opet je isključeno: posljednje pokretanje s njim nije dovršeno ili niste odabrali da ga zadržite.",
+            "saveFailed": "Postavku nije bilo moguće spremiti.",
+            "trialTitle": "Zadržati grafičko ubrzanje?",
+            "trialDescription": "Zadržite ga ako prozor izgleda ispravno i pomicanje je glatko. U suprotnom će ga Fluux isključiti pri sljedećem pokretanju.",
+            "keep": "Zadrži",
+            "turnOff": "Isključi i ponovno pokreni"
+        },
         "blocked": {
             "title": "Blokirani korisnici",
             "description": "Blokirani kontakti vam ne mogu slati poruke niti vidjeti vaš status.",

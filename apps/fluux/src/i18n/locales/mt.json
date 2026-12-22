@@ -969,6 +969,18 @@
             "privacy": "Privatezza u sigurtà",
             "system": "Sistema"
         },
+        "graphicsAcceleration": {
+            "label": "Aċċelerazzjoni grafika (sperimentali)",
+            "description": "Tpinġi l-interfaċċa bil-karta grafika. L-iskrolljar jista' jkun aktar bla xkiel, iżda f'xi sistemi jkun aktar bil-mod jew it-tieqa ma tinfetaħx. Jekk startjar ifalli, Fluux jitfiha fid-darba ta' wara.",
+            "decidedBy": "{{variable}} hija ssettjata fl-ambjent u tieħu preċedenza fuq din l-issettjar.",
+            "restartNeeded": "Erġa' ibda Fluux biex tapplika l-bidla.",
+            "fellBack": "L-aċċelerazzjoni grafika reġgħet intfiet: l-aħħar startjar biha ma tlestiex, jew ma għażiltx li żżommha.",
+            "saveFailed": "L-issettjar ma setax jiġi ssejvjat.",
+            "trialTitle": "Iżżomm l-aċċelerazzjoni grafika?",
+            "trialDescription": "Żommha jekk it-tieqa tidher sew u l-iskrolljar ikun bla xkiel. Inkella, Fluux jitfiha fl-istartjar li jmiss.",
+            "keep": "Żomm",
+            "turnOff": "Itfi u erġa' ibda"
+        },
         "blocked": {
             "title": "Utenti Imblokkati",
             "description": "Kuntatti mblokkati ma jistgħux jibagħtulek messaġġi jew jaraw il-preżenza tiegħek.",

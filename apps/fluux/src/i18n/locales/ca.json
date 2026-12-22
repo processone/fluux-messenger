@@ -965,6 +965,18 @@
             "privacy": "Privadesa i seguretat",
             "system": "Sistema"
         },
+        "graphicsAcceleration": {
+            "label": "Acceleració gràfica (experimental)",
+            "description": "Dibuixa la interfície amb la targeta gràfica. El desplaçament pot ser més fluid, però en alguns sistemes és més lent o la finestra no s'obre. Si un inici falla, Fluux la desactiva en el següent.",
+            "decidedBy": "{{variable}} està definida a l'entorn i preval sobre aquesta opció.",
+            "restartNeeded": "Reinicia Fluux per aplicar el canvi.",
+            "fellBack": "L'acceleració gràfica torna a estar desactivada: l'últim inici amb ella no va acabar o no vas triar conservar-la.",
+            "saveFailed": "No s'ha pogut desar l'opció.",
+            "trialTitle": "Vols conservar l'acceleració gràfica?",
+            "trialDescription": "Conserva-la si la finestra es veu bé i el desplaçament és fluid. Si no, Fluux la desactivarà en el pròxim inici.",
+            "keep": "Conserva",
+            "turnOff": "Desactiva i reinicia"
+        },
         "blocked": {
             "title": "Usuaris blocats",
             "description": "Els contactes blocats no et poden enviar missatges ni veure el teu estat.",

@@ -997,6 +997,18 @@
             "disableDescription": "Désactivez le mode avancé pour masquer cette section.",
             "disable": "Désactiver le mode avancé"
         },
+        "graphicsAcceleration": {
+            "label": "Accélération graphique (expérimental)",
+            "description": "Dessine l'interface avec la carte graphique. Le défilement peut être plus fluide, mais sur certains systèmes il est plus lent ou la fenêtre ne s'ouvre pas. Si un démarrage échoue, Fluux la désactive au suivant.",
+            "decidedBy": "{{variable}} est définie dans l'environnement et l'emporte sur ce réglage.",
+            "restartNeeded": "Redémarrez Fluux pour appliquer le changement.",
+            "fellBack": "L'accélération graphique est de nouveau désactivée : le dernier démarrage avec elle n'a pas abouti, ou vous n'avez pas choisi de la conserver.",
+            "saveFailed": "Le réglage n'a pas pu être enregistré.",
+            "trialTitle": "Conserver l'accélération graphique ?",
+            "trialDescription": "Conservez-la si la fenêtre s'affiche correctement et si le défilement est fluide. Sinon, Fluux la désactivera au prochain démarrage.",
+            "keep": "Conserver",
+            "turnOff": "Désactiver et redémarrer"
+        },
         "blocked": {
             "title": "Utilisateurs bloqués",
             "description": "Les contacts bloqués ne peuvent pas vous envoyer de messages ni voir votre statut.",

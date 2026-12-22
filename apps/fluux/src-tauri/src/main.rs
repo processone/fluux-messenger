@@ -27,16 +27,13 @@ mod native_storage;
 mod startup_recovery;
 
 #[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod linux_graphics;
 
-// Linux: choose the WebKitGTK rendering variables BEFORE main() runs.
-// This uses ctor to run a static constructor before any other code,
-// ensuring the env vars are set before WebKitGTK initializes.
+// Linux: runs before main(), and so before any other code.
 #[cfg(target_os = "linux")]
 #[ctor::ctor(unsafe)]
 fn set_linux_webkit_env() {
-    linux_graphics::apply();
-
     // Keep the loopback hop to the local XMPP bridge off any system-wide proxy.
     // Must run before WebKitGTK/libsoup initializes its proxy resolver.
     ensure_loopback_no_proxy();
@@ -1321,7 +1318,7 @@ fn gtk_backend(window: &tauri::WebviewWindow) -> &'static str {
 }
 
 /// Print startup diagnostics to stderr for debugging.
-fn print_startup_diagnostics() {
+fn print_startup_diagnostics(#[cfg(target_os = "linux")] graphics: &[String]) {
     eprintln!(
         "Fluux Messenger v{} (build {})",
         env!("CARGO_PKG_VERSION"),
@@ -1336,7 +1333,7 @@ fn print_startup_diagnostics() {
     #[cfg(target_os = "linux")]
     {
         eprintln!("WebKitGTK GPU settings:");
-        for line in linux_graphics::describe_current() {
+        for line in graphics {
             eprintln!("  {line}");
         }
     }
@@ -1401,6 +1398,11 @@ fn main() {
     let identity_migration: Option<identity_migration::DirsReport> = None;
     #[cfg(not(feature = "windows-gui-test"))]
     let identity_migration = identity_migration::migrate_platform_dirs(&identifier);
+
+    // After the migration, which may bring the saved setting along, and before
+    // anything starts a thread or a webview.
+    #[cfg(target_os = "linux")]
+    let graphics = linux_graphics::start(&identifier);
 
     // The sidecar keeps its default destination even when a CLI override redirects tracing.
     let log_identity = default_log_identity(&identifier);
@@ -1563,6 +1565,9 @@ fn main() {
 
     // Print startup diagnostics when verbose or logging to file
     if verbose || log_file_path.is_some() {
+        #[cfg(target_os = "linux")]
+        print_startup_diagnostics(&graphics.describe());
+        #[cfg(not(target_os = "linux"))]
         print_startup_diagnostics();
     }
 
@@ -1597,7 +1602,10 @@ fn main() {
                 ensure_window_visible(&window);
                 let _ = window.set_focus();
             }
-        }))
+        }));
+    #[cfg(target_os = "linux")]
+    let app = app.plugin(linux_graphics::setting::plugin(graphics));
+    let app = app
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_os::init())
@@ -1687,6 +1695,16 @@ fn main() {
             e2ee_store::commands::e2ee_omemo_availability,
             #[cfg(target_os = "linux")]
             e2ee_store::commands::e2ee_store_linux_status,
+            #[cfg(target_os = "linux")]
+            linux_graphics::setting::graphics_acceleration_status,
+            #[cfg(target_os = "linux")]
+            linux_graphics::setting::graphics_acceleration_set,
+            #[cfg(target_os = "linux")]
+            linux_graphics::setting::graphics_acceleration_keep,
+            #[cfg(target_os = "linux")]
+            linux_graphics::setting::graphics_acceleration_page_ready,
+            #[cfg(target_os = "linux")]
+            linux_graphics::setting::graphics_acceleration_restart,
             e2ee_store::commands::e2ee_store_erase_account,
             #[cfg(target_os = "macos")]
             e2ee_store::commands::e2ee_store_retry_keychain_access,
