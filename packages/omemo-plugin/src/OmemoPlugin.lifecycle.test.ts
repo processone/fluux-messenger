@@ -506,6 +506,243 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     await expect(alice.manager.getConversationSecurity(target())).resolves.toMatchObject({ kind: 'encrypted' })
   })
 
+  describe('partial synchronization', () => {
+    async function verifiedPair() {
+      const alice = await ready(aliceJid)
+      const bob = referencePublisher(alice.net)
+      await bob.bundle(laptop)
+      await bob.bundle(phone)
+      await bob.list([laptop, phone])
+      for (const row of await alice.plugin.listPeerIdentities(bobJid)) {
+        await alice.plugin.setIdentityTrust(bobJid, row.id, 'verified')
+      }
+      await send(alice, 'Established sessions')
+      return alice
+    }
+
+    it.each([
+      [bobJid, NS_DEVICES], [bobJid, NS_LEGACY_DEVICELIST],
+      [aliceJid, NS_DEVICES], [aliceJid, NS_LEGACY_DEVICELIST],
+    ])('rechecks both lists after losing %s %s and wraps only once', async (owner, missing) => {
+      const alice = await verifiedPair()
+      const query = alice.ctx.xmpp.queryPEP
+      const attempts: string[] = []
+      const wrapping = vi.spyOn(OmemoAccount.prototype, 'encrypt')
+      let failures = 0
+      alice.ctx.xmpp.queryPEP = async (...args) => {
+        if (args[0] === owner && [NS_DEVICES, NS_LEGACY_DEVICELIST].includes(args[1])) {
+          attempts.push(args[1])
+          if (args[1] === missing && failures < 2) {
+            failures++
+            throw new Error('service-unavailable')
+          }
+        }
+        return query(...args)
+      }
+      vi.useFakeTimers()
+      try {
+        const pending = send(alice, 'One send').catch((err: Error) => err)
+        await vi.advanceTimersByTimeAsync(0)
+        expect(failures).toBe(1)
+        expect(wrapping).not.toHaveBeenCalled()
+        // Miss a withdrawal while the unavailable node is being retried.
+        await referencePublisher({ nodes: alice.net.nodes, subs: new Map() }).list([laptop])
+        await vi.advanceTimersToNextTimerAsync()
+        expect(failures).toBe(2)
+        expect(wrapping).not.toHaveBeenCalled()
+        await vi.advanceTimersToNextTimerAsync()
+        const result = await pending
+        if (result instanceof Error) throw result
+        expect(attempts).toEqual(Array(3).fill([NS_DEVICES, NS_LEGACY_DEVICELIST]).flat())
+        expect(recipients(result)).toEqual([{ jid: bobJid, rid: laptop }])
+        expect(wrapping).toHaveBeenCalledTimes(1)
+      } finally {
+        wrapping.mockRestore()
+        vi.useRealTimers()
+      }
+    })
+
+    it('never combines successful halves from alternating failures on first contact', async () => {
+      const alice = await ready(aliceJid)
+      const bob = referencePublisher(alice.net)
+      await bob.bundle(laptop)
+      await bob.list([laptop])
+      const query = alice.ctx.xmpp.queryPEP
+      let attempt = 0
+      alice.ctx.xmpp.queryPEP = async (...args) => {
+        if (args[0] === bobJid) {
+          if (args[1] === NS_DEVICES) attempt++
+          if (attempt === 1 && args[1] === NS_LEGACY_DEVICELIST) throw Object.assign(new Error('IQ timeout'), { name: 'TimeoutError' })
+          if (attempt === 2 && args[1] === NS_DEVICES) throw Object.assign(new Error('Busy'), { condition: 'resource-constraint' })
+        }
+        return query(...args)
+      }
+      const trust = new DeviceTrustStore(createPluginStorage(alice.storage, 'e2ee/omemo:2'))
+      vi.useFakeTimers()
+      try {
+        const pending = alice.plugin.probePeer(bobJid)
+        await vi.advanceTimersByTimeAsync(999)
+        expect(attempt).toBe(2)
+        expect((await trust.read(bobJid)).ids).toEqual([])
+        await vi.advanceTimersByTimeAsync(1)
+        await expect(pending).resolves.toMatchObject({ supported: true })
+        expect(attempt).toBe(3)
+        expect((await trust.read(bobJid)).ids).toEqual([laptop])
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it.each([bobJid, aliceJid])('shares recovery for %s and hands off a concurrent burst in order', async owner => {
+      const alice = await ready(aliceJid)
+      const bob = await ready(bobJid, alice.net)
+      await alice.plugin.ensureIdentity()
+      await bob.plugin.ensureIdentity()
+      expect(await bob.manager.decryptInbound(await send(alice, 'Warm up'), target(aliceJid))).toMatchObject({ status: 'ok' })
+
+      const query = alice.ctx.xmpp.queryPEP
+      const counts = new Map<string, number>()
+      let failures = 0
+      alice.ctx.xmpp.queryPEP = async (...args) => {
+        const [jid, node] = args
+        const key = jid + node
+        counts.set(key, (counts.get(key) ?? 0) + 1)
+        if (jid === owner && node === NS_LEGACY_DEVICELIST && failures < 2) {
+          failures++
+          throw new Error('service-unavailable')
+        }
+        return query(...args)
+      }
+      const expected = Array.from({ length: 32 }, (_, i) => String(i))
+      const wire: Awaited<ReturnType<typeof send>>[] = []
+      const wave = (start: number, end: number) => expected.slice(start, end).map(text =>
+        send(alice, text).then(stanza => { wire.push(stanza) }))
+      vi.useFakeTimers()
+      try {
+        const pending = wave(0, 8)
+        await vi.advanceTimersByTimeAsync(100)
+        pending.push(...wave(8, 16))
+        await vi.advanceTimersByTimeAsync(400)
+        pending.push(...wave(16, 32))
+        await vi.advanceTimersByTimeAsync(499)
+        expect(wire).toHaveLength(0)
+        await vi.advanceTimersByTimeAsync(1)
+        await Promise.all(pending)
+      } finally {
+        vi.useRealTimers()
+      }
+      for (const jid of [bobJid, aliceJid]) {
+        const attempts = jid === bobJid || owner === aliceJid ? 3 : 1
+        expect(counts.get(jid + NS_DEVICES)).toBe(attempts)
+        expect(counts.get(jid + NS_LEGACY_DEVICELIST)).toBe(attempts)
+      }
+      expect(counts.get(bobJid + NS_BUNDLES)).toBe(owner === bobJid ? 1 : 3)
+      const received = []
+      for (const stanza of wire) {
+        const result = await bob.manager.decryptInbound(stanza, target(aliceJid))
+        expect(result?.status).toBe('ok')
+        received.push(parsePayloadEnvelope(new TextDecoder().decode(result?.plaintext))![0].text())
+      }
+      expect(received).toEqual(expected)
+    })
+
+    it('does not let concurrent sends pass a stalled first wrap or reuse a revoked route', async () => {
+      const alice = await verifiedPair()
+      const [first, second] = await alice.plugin.listPeerIdentities(bobJid)
+      const original = OmemoAccount.prototype.encrypt
+      let release!: () => void
+      const blocked = new Promise<void>(resolve => { release = resolve })
+      const wrapping = vi.spyOn(OmemoAccount.prototype, 'encrypt').mockImplementationOnce(async function (this: OmemoAccount, ...args) {
+        await blocked
+        return original.apply(this, args)
+      })
+      const pending = Promise.allSettled(Array.from({ length: 8 }, (_, i) => send(alice, String(i))))
+      try {
+        await vi.waitFor(() => expect(wrapping).toHaveBeenCalled())
+        await alice.plugin.setIdentityTrust(bobJid, first.id, 'untrusted')
+        release()
+        const outcomes = await pending
+        expect(outcomes.every(outcome => outcome.status === 'rejected')).toBe(true)
+        expect(wrapping).toHaveBeenCalledTimes(1)
+      } finally {
+        release()
+        wrapping.mockRestore()
+      }
+      expect(recipients(await send(alice, 'Fresh discovery'))).toEqual([{ jid: bobJid, rid: second.deviceId }])
+    })
+
+    it('shares retry exhaustion without blocking a different peer or replaying the failed burst', async () => {
+      const alice = await verifiedPair()
+      const other = 'carol@example.org'
+      const carol = referencePublisher(alice.net, other)
+      await carol.bundle(tablet)
+      await carol.list([tablet])
+      const query = alice.ctx.xmpp.queryPEP
+      let failures = 0
+      alice.ctx.xmpp.queryPEP = async (...args) => {
+        if (args[0] === bobJid && args[1] === NS_DEVICES) {
+          failures++
+          throw new Error('service-unavailable')
+        }
+        return query(...args)
+      }
+      const wrapping = vi.spyOn(OmemoAccount.prototype, 'encrypt')
+      vi.useFakeTimers()
+      try {
+        const failed = Promise.allSettled(Array.from({ length: 16 }, (_, i) => send(alice, String(i))))
+        await vi.advanceTimersByTimeAsync(100)
+        const independent = await alice.manager.encryptOutbound(target(other), body('Independent'))
+        expect(recipients(independent!.payload.stanzaElement)).toEqual([{ jid: other, rid: tablet }])
+        expect(failures).toBe(1)
+        await vi.advanceTimersByTimeAsync(1_000)
+        for (const result of await failed) {
+          expect(result).toMatchObject({ status: 'rejected', reason: { code: 'omemo-device-list-unavailable' } })
+        }
+        expect(failures).toBe(3)
+        alice.ctx.xmpp.queryPEP = query
+        await send(alice, 'New send after recovery')
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(wrapping).toHaveBeenCalledTimes(2)
+      } finally {
+        wrapping.mockRestore()
+        vi.useRealTimers()
+      }
+    })
+
+    it.each(['exhaustion', 'disconnect', 'denial'])('stops retrying on %s without a late send', async reason => {
+      const alice = await verifiedPair()
+      const query = alice.ctx.xmpp.queryPEP
+      let failures = 0
+      alice.ctx.xmpp.queryPEP = async (...args) => {
+        if (args[0] === bobJid && args[1] === NS_LEGACY_DEVICELIST) {
+          failures++
+          throw new Error(reason === 'denial' ? 'forbidden' : 'service-unavailable')
+        }
+        return query(...args)
+      }
+      const wrapping = vi.spyOn(OmemoAccount.prototype, 'encrypt')
+      vi.useFakeTimers()
+      try {
+        const outcome = send(alice, 'Do not replay').catch((error: Error) => error)
+        await vi.advanceTimersByTimeAsync(0)
+        if (reason === 'disconnect') {
+          alice.plugin.pauseSignedPreKeyMaintenance()
+          await alice.plugin.resumeSignedPreKeyMaintenance()
+        }
+        await vi.advanceTimersByTimeAsync(10_000)
+        expect(await outcome).toMatchObject({ code: 'omemo-device-list-unavailable' })
+        expect(failures).toBe(reason === 'exhaustion' ? 3 : 1)
+        alice.ctx.xmpp.queryPEP = query
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(wrapping).not.toHaveBeenCalled()
+        expect((await alice.plugin.listPeerIdentities(bobJid)).map(row => row.trust)).toEqual(['verified', 'verified'])
+      } finally {
+        wrapping.mockRestore()
+        vi.useRealTimers()
+      }
+    })
+  })
+
   it('fails closed on a PEP list error and on confirmed departure, without trusting a stale reply', async () => {
     const alice = await ready(aliceJid)
     const bob = referencePublisher(alice.net)

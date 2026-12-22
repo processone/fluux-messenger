@@ -287,6 +287,16 @@ routes. After reconnect, Fluux reads both OMEMO lists for the contact and its
 own account before encrypting. It can discover withdrawals even if the server
 never replays a notification. Stored fingerprint decisions survive the outage.
 
+If a list request times out or the service is temporarily unavailable, Fluux
+retries discovery twice, waiting 250 ms and then 750 ms between attempts.
+Each attempt reads both lists again. If discovery succeeds, the pending send
+continues automatically. A persistent failure, an access denial or another
+disconnect stops the send. Fluux does not queue it for later delivery.
+
+Concurrent sends to the same contact share pending device discovery and its
+retry delays. Fluux processes them in order and rechecks the route before
+each encryption. A contact waiting for discovery does not block other chats.
+
 The plugin does not age out trust decisions, held keys or sessions. It drops
 only the listing for the oldest undecided inactive devices beyond five per
 contact, keeping their IDs and fingerprints. The library consumes one-time
