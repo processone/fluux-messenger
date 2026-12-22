@@ -1,7 +1,8 @@
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import type { DemoClient } from '@fluux/sdk/demo'
-import { arrive, jidFor, setupInteraction, TARGET, type ConversationKind } from './harness/messageInteraction'
+import fr from '../apps/fluux/src/i18n/locales/fr.json'
+import { arrive, jidFor, keepJson, setupInteraction, TARGET, type ConversationKind } from './harness/messageInteraction'
 
 type DemoWindow = typeof window & {
   __demoClient: DemoClient
@@ -45,7 +46,6 @@ async function observeSystemNotifications(page: Page) {
 }
 
 for (const kind of ['chat', 'room'] as const) {
-  // FLM-2044: the original reactor's empty set should clear its banner, not another reactor's.
   test(`${kind}: a live withdrawal only clears the reaction banner it owns`, async ({ page }, info) => {
     await page.addInitScript(() => {
       const calls: string[] = []
@@ -62,9 +62,12 @@ for (const kind of ['chat', 'room'] as const) {
     await expect(list.getByText('Merci pour la confirmation.', { exact: true })).toBeVisible()
     await observeSystemNotifications(page)
 
-    const see = page.getByRole('button', { name: 'Voir', exact: true })
+    const see = page.getByRole('button', { name: fr.reactions.see, exact: true })
     const badge = (emoji: string) => row.locator(`[data-reaction-emoji="${emoji}"]`)
-    const label = (name: string, emoji: string) => page.getByText(`${emoji} ${name} a réagi à « ${preview} »`, { exact: true })
+    const label = (name: string, emoji: string) => {
+      const text = fr.reactions.mention.replaceAll('{{emoji}}', emoji).replaceAll('{{name}}', name).replaceAll('{{preview}}', preview)
+      return page.getByText(text, { exact: true })
+    }
     const first = kind === 'chat' ? 'emma@fluux.chat' : 'Adrien'
     const firstName = kind === 'chat' ? 'emma' : first
     const capture = async (stage: string) => {
@@ -81,6 +84,7 @@ for (const kind of ['chat', 'room'] as const) {
     await record('original')
     await react(page, kind, first, ['👍'])
     await expect(label(firstName, '👍')).toBeVisible()
+    await expect(see).toHaveCount(1)
     await expect(badge('🤞')).toHaveCount(0)
     await expect(badge('👍')).toBeVisible()
     await record('replacement')
@@ -92,6 +96,7 @@ for (const kind of ['chat', 'room'] as const) {
       lastEmoji = '❤️'
       await react(page, kind, owner, [lastEmoji])
       await expect(label(owner, lastEmoji)).toBeVisible()
+      await expect(see).toHaveCount(1)
       await react(page, kind, first, [])
       await expect(badge('👍')).toHaveCount(0)
       await expect(badge(lastEmoji)).toBeVisible()
@@ -109,7 +114,7 @@ for (const kind of ['chat', 'room'] as const) {
 
     await react(page, kind, owner, ['🤞'])
     await expect(see).toBeVisible()
-    await see.locator('..').getByRole('button', { name: 'Rejeter', exact: true }).click({ timeout: 5000 })
+    await see.locator('..').getByRole('button', { name: fr.common.dismiss, exact: true }).click({ timeout: 5000 })
     await expect(see).toHaveCount(0)
     await react(page, kind, owner, [])
     await expect(badge('🤞')).toHaveCount(0)
@@ -118,9 +123,6 @@ for (const kind of ['chat', 'room'] as const) {
 
     const notificationCalls = await page.evaluate(() => (window as DemoWindow).__reactionNotificationCalls)
     expect(notificationCalls).toEqual([])
-    await info.attach('rendered-reaction-states', {
-      body: JSON.stringify({ browser: info.project.name, kind, banners: readings, notificationCalls }, null, 2),
-      contentType: 'application/json',
-    })
+    await keepJson('rendered-reaction-states', { browser: info.project.name, kind, banners: readings, notificationCalls })
   })
 }

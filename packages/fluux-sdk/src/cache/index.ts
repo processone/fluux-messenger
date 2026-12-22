@@ -20,6 +20,7 @@ export {
   saveMessage,
   saveMessages,
   getMessage,
+  getMessageByReference,
   getMessageByStanzaId,
   getMessages,
   getMessagesAround,
