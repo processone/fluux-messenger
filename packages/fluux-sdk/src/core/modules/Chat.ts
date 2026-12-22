@@ -48,6 +48,7 @@ import {
   decryptStanzaInPlace,
   dropUnauthenticatedLegacyExtensions,
   deriveConversationContext,
+  isPresenceHiddenFrom,
   readStashedAuthoredAt,
   readStashedEncryptedPayload,
   readStashedContentAvailability,
@@ -698,9 +699,7 @@ export class Chat extends BaseModule {
     const endUpdate = delayed && peer
       ? this.deps.stores?.connection?.beginUpdate?.(room ? [`room:${peer}`, 'rooms'] : [`chat:${peer}`, 'messages'])
       : undefined
-    // The sender chooses the stanza type, so claiming to be a room must not exempt it.
-    const subscription = this.deps.stores?.roster?.getContact(peer)?.subscription
-    const presenceHidden = !isSelfOutgoing && peer !== ownBareJid && subscription !== 'from' && subscription !== 'both'
+    const presenceHidden = isPresenceHiddenFrom({ peer, isSelfOutgoing }, ownBareJid, this.deps.stores?.roster)
     const finish = this.correctionReceipts.begin(stanza)
     const recover = holdInboundRecovery(stanza)
     try {

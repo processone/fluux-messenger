@@ -283,7 +283,8 @@ prekeys after authenticated use and keeps at most 1,000 skipped message keys
 per session, oldest removed first. Keys of messages read from the archive count
 towards that limit. One message can be up to 25,000 ahead of the last one read,
 so a session left far behind can catch up. Repair can replace a broken session without
-changing trust. A retained session can still decrypt a late archive message
+changing trust. It sends a message, so it is skipped for a sender who may not see your
+presence; your next message to them starts the new session instead. A retained session can still decrypt a late archive message
 after a device leaves or you accept and use a replacement key. Erasing all
 local OMEMO data requires choosing **Erase local OMEMO data** for the account
 and confirming the warning in Settings. You may then lose access to unread

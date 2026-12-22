@@ -1444,3 +1444,29 @@ it('keeps one list episode across sequential preview targets (FLM-168)', async (
     vi.useRealTimers()
   }
 })
+
+describe('session repair for an archived message', () => {
+  it.each([
+    { sender: 'a contact who may see our presence', from: 'bob@example.com/r', subscription: 'both', repaired: 1 },
+    { sender: 'a contact who may not', from: 'bob@example.com/r', subscription: 'to', repaired: 0 },
+    { sender: 'a stranger', from: 'bob@example.com/r', subscription: undefined, repaired: 0 },
+    { sender: 'our other device, to a stranger', from: 'me@example.com/phone', subscription: undefined, repaired: 1 },
+  ])('sends one only to a sender allowed to see our presence: $sender', async ({ from, subscription, repaired }) => {
+    const manager = await makeManagerWithDummyPlugin('me@example.com')
+    const decrypt = vi.spyOn(manager, 'decryptArchive').mockResolvedValue({
+      status: 'broken-session', senderDevice: { jid: from.split('/')[0], deviceId: '1' },
+      securityContext: { protocolId: 'dummy', trust: 'untrusted' },
+    })
+    const repair = vi.spyOn(manager, 'repairSession').mockResolvedValue(true)
+    const stores = createMockStores()
+    stores.roster.getContact = vi.fn((jid: string) => subscription ? { jid, subscription } as never : undefined)
+    const to = from.startsWith('me@') ? 'bob@example.com' : 'me@example.com'
+    await runQueryWithEntry(makeHarness({ jid: 'me@example.com/r', manager, stores }), 'bob@example.com', buildMAMResult({
+      archiveId: 'archive-repair',
+      forwardedMessage: xml('message', { from, to, type: 'chat', id: 'm-repair' },
+        xml('body', {}, 'hint'), xml('plain', { xmlns: 'urn:fluux:e2ee-dummy:0' }, 'aGVsbG8=')),
+    }))
+    expect(decrypt).toHaveBeenCalledTimes(1)
+    expect(repair).toHaveBeenCalledTimes(repaired)
+  })
+})

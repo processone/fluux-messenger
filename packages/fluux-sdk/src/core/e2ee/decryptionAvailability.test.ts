@@ -10,6 +10,7 @@ import { DeferredDecryptEngine } from './deferredDecrypt'
 import { isMessageDecrypting, subscribeDecryptionActivity } from './decryptionActivity'
 import { createDefaultStoreBindings } from '../defaultStoreBindings'
 import { chatStore } from '../../stores/chatStore'
+import { rosterStore } from '../../stores/rosterStore'
 import * as cache from '../../utils/messageCache'
 import { flushKey } from '../../stores/shared/throttledStorage'
 import { setStorageScopeJid } from '../../utils/storageScope'
@@ -62,6 +63,7 @@ describe('state-aware preview availability', () => {
   afterEach(() => {
     vi.useRealTimers()
     chatStore.getState().reset()
+    rosterStore.getState().reset()
     cache._resetDBForTesting()
     setStorageScopeJid(null)
   })
@@ -269,6 +271,7 @@ describe('state-aware preview availability', () => {
       vi.spyOn(plugin, 'decrypt').mockResolvedValue({ status: 'broken-session',
         senderDevice: { jid: PEER, deviceId: 'dummy' }, securityContext: { protocolId: plugin.descriptor.id, trust: 'untrusted' } })
     }
+    rosterStore.getState().setContacts([{ jid: PEER, name: 'Bob', presence: 'offline', subscription: 'both' }])
     const repair = vi.spyOn(manager, 'repairSession').mockResolvedValue(true)
     const apply = vi.fn()
     const retry = vi.spyOn(engine, 'retryPending')
@@ -279,6 +282,20 @@ describe('state-aware preview availability', () => {
       contentAvailability: { state: 'failed', reason: 'unreadable' } }))
     expect(plugin.decrypt).toHaveBeenCalledTimes(1)
     expect(repair).toHaveBeenCalledTimes(failure === 'broken-session' ? 1 : 0)
+  })
+
+  it.each([
+    { sender: 'a contact who may see our presence', subscription: 'both', repaired: 1 },
+    { sender: 'a contact who may not', subscription: 'none', repaired: 0 },
+    { sender: 'a stranger', subscription: undefined, repaired: 0 },
+  ] as const)('repairs a missing session on retry only for a sender allowed to see our presence: $sender', async ({ subscription, repaired }) => {
+    rosterStore.getState().setContacts(subscription ? [{ jid: PEER, name: 'Bob', presence: 'offline', subscription }] : [])
+    vi.spyOn(plugin, 'decrypt').mockResolvedValue({ status: 'broken-session',
+      senderDevice: { jid: PEER, deviceId: 'dummy' }, securityContext: { protocolId: plugin.descriptor.id, trust: 'untrusted' } })
+    const repair = vi.spyOn(manager, 'repairSession').mockResolvedValue(true)
+    await engine.retryPending()
+    expect(plugin.decrypt).toHaveBeenCalled()
+    expect(repair).toHaveBeenCalledTimes(repaired)
   })
 
   it('keeps malformed stored XML pending instead of inventing a decrypt failure', async () => {

@@ -22,7 +22,7 @@ import { badgeMessageKey } from '../../diagnostics/badgeIdentity'
 import { xml, Element } from '@xmpp/client'
 import * as ltx from 'ltx'
 import type { E2EEManager } from '.'
-import { decryptStanzaInPlace, COULD_NOT_DECRYPT_BODY, MESSAGE_REJECTED_BODY } from './stanzaDecrypt'
+import { decryptStanzaInPlace, isPresenceHiddenFrom, COULD_NOT_DECRYPT_BODY, MESSAGE_REJECTED_BODY } from './stanzaDecrypt'
 import { parseMessageContent, parseForwardedCopy, parseReactionsSignal, parseRetractionSignal, parseCorrectionSignal, applyCorrection, parseOgpFastening, isMessageSignal } from '../modules/messagingUtils'
 import { getBareJid, getDomain } from '../jid'
 import { logDebug, logInfo, logWarn } from '../logger'
@@ -757,7 +757,8 @@ export class DeferredDecryptEngine {
       // parse, and nothing below runs for it. The stash stays for a later pass.
       const pending = decryptStanzaInPlace(
         stanza, manager, peer, 'archive',
-        { isSelfOutgoing, entityKind: messageContext, onDecryptStart: () => {
+        { isSelfOutgoing, presenceHidden: isPresenceHiddenFrom({ peer, isSelfOutgoing }, ownBareJid, this.deps.getStores()?.roster),
+          entityKind: messageContext, onDecryptStart: () => {
           if (diagnosticMessage && scope.isCurrent()) endActivity = beginDecryptionActivity(peer, diagnosticMessage)
         } },
       )

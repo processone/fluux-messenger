@@ -633,6 +633,28 @@ describe('Chat E2EE wiring', () => {
       expect(spy.mock.calls[0][2]?.presenceHidden).toBe(presenceHidden)
     })
 
+    it.each([
+      { sender: 'a contact who may see our presence', subscription: 'from', repaired: 1 },
+      { sender: 'a contact who may not', subscription: 'to', repaired: 0 },
+      { sender: 'a stranger', subscription: undefined, repaired: 0 },
+    ])('repairs a missing session only for a sender allowed to see our presence: $sender', async ({ subscription, repaired }) => {
+      const decrypt = vi.spyOn(manager, 'decryptInbound').mockResolvedValue({
+        status: 'broken-session', senderDevice: { jid: 'bob@example.com', deviceId: '1' },
+        securityContext: { protocolId: 'dummy', trust: 'untrusted' },
+      })
+      const repair = vi.spyOn(manager, 'repairSession').mockResolvedValue(true)
+      await chat.sendMessage('bob@example.com', 'hello')
+      const { deps } = makeDeps({ jid: 'me@example.com', manager, captureStanza: () => {} })
+      const stores = createMockStores()
+      stores.roster.getContact = vi.fn((jid: string) => subscription ? { jid, subscription } as never : undefined)
+      deps.stores = stores
+      new Chat(deps, new MAM(deps)).handle(xml('message', { from: 'bob@example.com/r', to: 'me@example.com', type: 'chat', id: 'm-repair' },
+        ...captured[0].children.filter((c) => typeof c === 'string' || c.name !== 'active')))
+      await vi.waitFor(() => expect(decrypt).toHaveBeenCalledTimes(1))
+      await new Promise((r) => setTimeout(r, 0))
+      expect(repair).toHaveBeenCalledTimes(repaired)
+    })
+
     it('hides our presence while there is no roster to ask', async () => {
       const spy = vi.spyOn(manager, 'decryptInbound')
       await chat.sendMessage('bob@example.com', 'hello')
