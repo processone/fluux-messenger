@@ -3246,7 +3246,6 @@ export const roomStore = createStore<RoomState>()(
           kind: 'room-open-stage', activation: token, stage,
         })
       : undefined
-    report?.(roomJid ? 'start' : 'cancel')
     if (roomJid) {
       // Signal the hydration window so the UI can hold a neutral surface
       // instead of flashing the empty state while the cache read is in flight.
@@ -3255,6 +3254,7 @@ export const roomStore = createStore<RoomState>()(
       const activation = { roomJid, targetMessageId }
       const isCurrent = captureRoomCacheRead(roomJid)
       set({ activationTarget: roomJid, activationPending: true, pendingActivation: activation })
+      report?.('start')
       report?.('cache-start')
       const latest = await get().loadMessagesFromCache(roomJid, { limit: MAM_CACHE_LOAD_LIMIT })
       report?.('cache-end')
@@ -3324,6 +3324,7 @@ export const roomStore = createStore<RoomState>()(
       if (isCurrent()) activationSlices.set(activation, latest)
     } else {
       set({ activationTarget: roomJid })
+      report?.('cancel')
     }
     // Set active and clear pending atomically (same React commit) so the view
     // swaps straight from loading surface to content with no empty-state frame.
