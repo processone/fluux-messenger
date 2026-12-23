@@ -39,7 +39,38 @@ export const original = (extra: Partial<Message> = {}): Message => ({
 })
 export const resident = () => chatStore.getState().messages.get(PEER) ?? []
 export const stored = () => cache.getMessages('chat', PEER, {}) as Promise<StoredMessage[]>
-export const settle = () => new Promise<void>(resolve => setTimeout(resolve, 50))
+
+/** Database work under way, and how much was ever started. */
+const pendingWork = new Set<IDBTransaction | IDBOpenDBRequest>()
+let startedWork = 0
+function trackWork<T extends IDBTransaction | IDBOpenDBRequest>(work: T, ends: string[]): T {
+  startedWork++
+  pendingWork.add(work)
+  for (const end of ends) work.addEventListener(end, () => pendingWork.delete(work))
+  return work
+}
+const { open } = IDBFactory.prototype
+IDBFactory.prototype.open = function (...args) {
+  return trackWork(Reflect.apply(open, this, args), ['success', 'error'])
+}
+const { transaction } = IDBDatabase.prototype
+IDBDatabase.prototype.transaction = function (...args) {
+  return trackWork(Reflect.apply(transaction, this, args), ['complete', 'abort'])
+}
+
+/**
+ * Resolves once the stores and the cache have nothing left to do, however long that takes.
+ * They work without telling their caller, but every step is a database transaction, or follows
+ * from one either at once or after a timer of zero. So they are done when none is open and a
+ * later timer of zero finds that none was started in between.
+ */
+export async function settle(): Promise<void> {
+  let seen: number
+  do {
+    seen = startedWork
+    await new Promise<void>(resolve => setTimeout(resolve, 0))
+  } while (pendingWork.size > 0 || startedWork !== seen)
+}
 
 let detach: () => void
 
@@ -117,8 +148,10 @@ export function setUpEncryptedConversation() {
   chatStore.getState().addConversation({ id: PEER, type: 'chat', name: 'Bob', unreadCount: 0 })
 }
 
-export function tearDownEncryptedConversation() {
+export async function tearDownEncryptedConversation() {
   detach?.()
+  // Work a test left behind must not reach the next one.
+  await settle()
   _resetForTesting()
   cache._resetDBForTesting()
 }
