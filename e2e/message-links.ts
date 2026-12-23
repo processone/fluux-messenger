@@ -2,7 +2,10 @@ import { test, expect } from '@playwright/test'
 import type { DemoClient } from '@fluux/sdk/demo'
 import type { chatStore, roomStore } from '@fluux/sdk/stores'
 import { bootDemo } from './harness/demoBoot'
-import { activateChat, findBottomVisibleMessage, settle, waitForAnchorSettled, wheelUntil } from './harness/scrollHarness'
+import {
+  activateChat, CLEAR_OF_BOTTOM_PX, findBottomVisibleMessage, settle,
+  waitForAnchorSettled, wheelAwayFromBottom, wheelUntil,
+} from './harness/scrollHarness'
 import { arrive, keepJson, stableFrames, waitForActions } from './harness/messageInteraction'
 import { ROOM_JID as ROOM, DESIGN_ROOM_JID as SOURCE } from '../apps/fluux/src/demo/constants'
 
@@ -528,13 +531,17 @@ for (const landing of ['destination', 'original chat', 'third chat'] as const) {
     }, { source, target, collisionIndex })
     await expect(page.locator('.message-row[data-message-id="source-79"]')).toBeInViewport()
     await settle(page)
-    // WebKitGTK can apply only part of a wheel delta. Require an earlier
-    // source row at the bottom before capturing the restoration anchor.
+    // Keep the multi-step scroll that exercises late row measurement.
+    await wheelAwayFromBottom(page, CLEAR_OF_BOTTOM_PX, -600)
+    // Row heights vary. Continue only if the matching row hasn't cleared the viewport.
     await wheelUntil(page, -240, async () => {
       const bottom = await findBottomVisibleMessage(page)
       const match = bottom?.id.match(/^source-(\d+)$/)
       return match ? Number(match[1]) : collisionIndex
-    }, index => index < collisionIndex, { message: 'Did not scroll above the matching source message' })
+    }, index => index < collisionIndex, {
+      positionPointer: false,
+      message: 'Did not scroll above the matching source message',
+    })
     await settle(page)
     const anchor = await findBottomVisibleMessage(page)
     expect(anchor).not.toBeNull()

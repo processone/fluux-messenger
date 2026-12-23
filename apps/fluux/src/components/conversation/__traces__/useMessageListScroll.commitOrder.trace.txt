@@ -7,6 +7,8 @@ ViewportSession.isCurrent a@example.test
 PositioningController.snapshot
 ViewportSession.snapshotFor a@example.test
 ViewportSession.isCurrent a@example.test
+ViewportSession.recordRestingAnchor a@example.test
+ViewportSession.isCurrent a@example.test
 DirectionalHistoryWindowCoordinator.isPendingWindowShift a@example.test
 DirectionalHistoryWindowCoordinator.activeSnapshot a@example.test
 PositioningController.snapshot
@@ -67,6 +69,8 @@ PositioningController.savedPositionStatus a@example.test
 PositioningController.isDirectionalHistoryPending a@example.test
 PositioningController.hasInteractionHold
 DirectionalHistoryWindowCoordinator.observeLiveEdge a@example.test
+ViewportSession.recordRestingAnchor a@example.test
+ViewportSession.isCurrent a@example.test
 ViewportSession.hasGenuineInput a@example.test
 ViewportSession.isCurrent a@example.test
 PositioningController.hasInteractionPosition
@@ -714,6 +718,8 @@ PositioningController.isDirectionalHistoryPending a@example.test
 PositioningController.hasInteractionHold
    scroll writes: [1000]
 == late read pointer
+ViewportSession.recordRestingAnchor a@example.test
+ViewportSession.isCurrent a@example.test
 ViewportSession.hasGenuineInput a@example.test
 ViewportSession.isCurrent a@example.test
 PositioningController.hasInteractionPosition
@@ -966,6 +972,8 @@ PositioningController.savedPositionStatus b@example.test
 PositioningController.isDirectionalHistoryPending b@example.test
 PositioningController.hasInteractionHold
 DirectionalHistoryWindowCoordinator.observeLiveEdge b@example.test
+ViewportSession.recordRestingAnchor b@example.test
+ViewportSession.isCurrent b@example.test
 ViewportSession.hasGenuineInput b@example.test
 ViewportSession.isCurrent b@example.test
 PositioningController.hasInteractionPosition
@@ -1078,6 +1086,8 @@ PositioningController.hasInteractionHold
 PositioningController.ownsPositionTarget
 PositioningController.ownsMessageTarget
 PositioningController.hasInteractionHold
+ViewportSession.recordRestingAnchor c@example.test
+ViewportSession.isCurrent c@example.test
 ViewportSession.hasGenuineInput c@example.test
 ViewportSession.isCurrent c@example.test
 PositioningController.hasInteractionPosition
@@ -1161,6 +1171,8 @@ PositioningController.hasInteractionHold
 PositioningController.ownsPositionTarget
 PositioningController.ownsMessageTarget
 DirectionalHistoryWindowCoordinator.observeLiveEdge d@example.test
+ViewportSession.recordRestingAnchor d@example.test
+ViewportSession.isCurrent d@example.test
 ViewportSession.hasGenuineInput d@example.test
 ViewportSession.isCurrent d@example.test
 PositioningController.hasInteractionPosition
@@ -1266,6 +1278,8 @@ PositioningController.isDirectionalHistoryPending a@example.test
 PositioningController.hasInteractionHold
 PositioningController.cancelExplicitTarget d@example.test
 DirectionalHistoryWindowCoordinator.observeLiveEdge a@example.test
+ViewportSession.recordRestingAnchor a@example.test
+ViewportSession.isCurrent a@example.test
 ViewportSession.hasGenuineInput a@example.test
 ViewportSession.isCurrent a@example.test
 PositioningController.hasInteractionPosition
@@ -1369,6 +1383,8 @@ PositioningController.savedPositionStatus e@example.test
 PositioningController.isDirectionalHistoryPending e@example.test
 PositioningController.hasInteractionHold
 DirectionalHistoryWindowCoordinator.observeLiveEdge e@example.test
+ViewportSession.recordRestingAnchor e@example.test
+ViewportSession.isCurrent e@example.test
 ViewportSession.hasGenuineInput e@example.test
 ViewportSession.isCurrent e@example.test
 PositioningController.hasInteractionPosition

@@ -398,6 +398,63 @@ the claim. An unsupported operation or persistent conflict stops recovery.
 If the owner crashes before deletion, that batch may remain blocked. Fluux
 never takes over an existing claim based on elapsed time alone.
 
+### Recovery after an owner crash
+
+Rebuild the SDK and plugin, then run with the disposable Android setup above.
+
+```sh
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --owner-crash
+```
+
+The tablet acquires the claim, finds messages 1–3 in MAM, retries 4–5
+and pauses before writing 6. The desktop must encounter a real claim
+conflict before the harness terminates the tablet worker without logout.
+After ejabberd expires the tablet stream, the desktop must acquire the
+claim, find five archived IDs and retry only 6–8. The restarted tablet
+and desktop must both find eight and send nothing. The test verifies
+the exact outgoing MAM ID sequence, decrypted recipient messages and
+a fresh encrypted exchange. Neither crash scenario installs an ejabberd
+hook, including the delivery observer used by other scenarios.
+
+The harness explicitly sets `authoritativeResourceDiscovery: true` on
+`reconcileEncryptedBurst`. A private PEP node title carries a fresh nonce
+and a salted digest of the bound full JID. On conflict, Fluux queries the
+account's bare JID using XEP-0030. While the owner is listed, including
+during XEP-0198 resumption, the contender waits. After the owner disappears,
+contenders compete to create the same successor node for that generation.
+The winner verifies the chain of titles and absent owners again before
+reading MAM. The SDK checks the original stream immediately before each
+retry and releases the root first after the writes.
+
+Keep this option off unless the server supplies complete, current resource
+and private node listings, keeps resumable resources listed, and commits
+all PEP and outgoing archive writes before removing the resource. XEP-0030
+alone gives no completeness guarantee. An undetectably filtered listing
+or a lagging archive could cause duplicate sends. A reused resource can
+block takeover. Missing ownership data, explicit pagination, or a busy
+claim beyond the bounded retry window stops recovery. Retry later with the
+same ordered outbox. The lab uses a one-second resumption window. The
+client never treats elapsed time alone as proof that the owner has gone.
+
+To exercise the same interruption with a third Fluux worker as the
+recipient, use a fresh server in one terminal and wait for its `ready`
+file. Use the same `LAB` directory and Erlang setup in both terminals.
+
+```sh
+export OMEMO_LIVE_CLAIMS=1
+bash packages/omemo-plugin/src/live/ejabberd-native.sh run "$LAB/claims" 45381 "$LAB/bottles"
+```
+
+```sh
+export OMEMO_LIVE_CLAIMS=1 OMEMO_LIVE_WS=ws://127.0.0.1:45381/ws OMEMO_LIVE_STATE="$LAB/claims"
+npm run test:run -w @fluux/omemo-plugin -- src/live/conversations.live.test.ts
+bash packages/omemo-plugin/src/live/ejabberd-native.sh stop "$LAB/claims"
+```
+
+For a crash before the first retry, repeat with a fresh state directory
+and set `OMEMO_CRASH_BEFORE_RETRY=1` for the test command. The tablet
+stops on the MAM reply and the desktop must retry messages 4–8.
+
 ### Desktop MAM recovery across restarts
 
 Use the macOS lab setup from the desktop Settings test and rebuild all three

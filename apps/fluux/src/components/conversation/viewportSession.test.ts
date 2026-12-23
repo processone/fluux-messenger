@@ -20,6 +20,18 @@ describe('movement beyond viewport clamping', () => {
 })
 
 describe('ViewportSession', () => {
+  it('keeps the resting anchor apart until the next recorded position replaces both', () => {
+    const session = new ViewportSession('room-a')
+    const scrolled = { messageId: 'message-12', fraction: 0.75 }
+    const resting = { messageId: 'message-13', fraction: 0.25 }
+    session.recordBottomAnchor('room-a', scrolled)
+    expect(session.recordRestingAnchor('room-b', resting)).toBe(false)
+    expect(session.recordRestingAnchor('room-a', resting)).toBe(true)
+    expect(session.snapshotFor('room-a')).toMatchObject({ bottomAnchor: scrolled, restingAnchor: resting })
+    session.recordViewport('room-a', { top: 0, height: 2_000, client: 500 }, scrolled)
+    expect(session.snapshotFor('room-a')).toMatchObject({ bottomAnchor: scrolled, restingAnchor: null })
+  })
+
   // Captain FLM-245 F3: selection/autoscroll/find movement wins without wheel/key attribution.
   // H3: neither complete input observation nor a navigation-owned fling may mask a held reader.
   it.each([false, true].flatMap(nativeScroll => [false, true].flatMap(inputAlwaysObserved =>
@@ -279,6 +291,7 @@ describe('ViewportSession', () => {
       conversationId: 'room-a',
       geometry: geometry(320),
       bottomAnchor: { messageId: 'message-12', fraction: 0.75 },
+      restingAnchor: null,
       measuredAtLiveEdge: false,
       hasGenuineInput: true,
       previousScrollHeight: null,
@@ -647,6 +660,7 @@ describe('ViewportSession', () => {
       conversationId: 'room-b',
       geometry: null,
       bottomAnchor: null,
+      restingAnchor: null,
       measuredAtLiveEdge: null,
       hasGenuineInput: false,
       previousScrollHeight: null,

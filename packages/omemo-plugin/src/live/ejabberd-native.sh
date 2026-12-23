@@ -43,6 +43,10 @@ cd "$root"
 mkdir home tmp spool logs
 ln -s "$bottles" bundle
 sed "s/port: 45281/port: $port/" "$config" > ejabberd.yml
+if [[ ${OMEMO_LIVE_CLAIMS:-} = 1 && ${5:-} != conversations ]]; then
+  sed 's/mod_stream_mgmt: {}/mod_stream_mgmt: {resume_timeout: 1}/' ejabberd.yml > claims.yml
+  mv claims.yml ejabberd.yml
+fi
 if [[ ${5:-} = conversations ]]; then
   "$ssl/bin/openssl" req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
     -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout key.pem -out cert.pem
@@ -59,7 +63,9 @@ if [[ ${5:-} = conversations ]]; then
     request_handlers:
       "/upload": mod_http_upload
 EOF
-  cp "$(dirname "$config")/conversations-mam.erl" observer.erl
+  if [[ ${OMEMO_ANDROID:-} != owner-crash ]]; then
+    cp "$(dirname "$config")/conversations-mam.erl" observer.erl
+  fi
   # Offline/MAM cases require rapid expiry. The burst replay case needs a
   # live XEP-0198 session while the sender replaces its WebSocket.
   resume=1

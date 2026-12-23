@@ -989,6 +989,10 @@ export function useMessageListScroll({
         engine.session.snapshotFor(id)?.bottomAnchor,
       recordBottomAnchor: (id, anchor) =>
         engine.session.recordBottomAnchor(id, anchor),
+      recordRestingAnchor: (id, anchor) => {
+        // Media preservation is about to put the reader back where they were.
+        if (!isMediaBatchActive()) engine.session.recordRestingAnchor(id, anchor)
+      },
       isDirectionalLoadLanding: (id, window) =>
         engine.directional.isPendingWindowShift(
           id,
