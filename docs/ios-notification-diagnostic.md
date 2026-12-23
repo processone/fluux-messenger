@@ -50,7 +50,7 @@ burst. A lookup that returned without a preview records what the archive held fo
 that correspondent, from the kinds of its events alone:
 
 - `lookupFailed`: the lookup ended early (sign-in, query or its deadline) and returned no events.
-- `archiveEmpty`: the archive answered completely and held no message in the window.
+- `archiveEmpty`: the archive answered and held no incoming message among the entries read.
 - `allHandled`: every message found was already known to the app or an earlier push.
 - `unreadable`: a message was found that is not yet handled and could not be decrypted,
   verified or read as plain text, and no readable one came with it.
@@ -87,6 +87,11 @@ result do not have `lookup`.
 | `mamPagination` | `cursorStalled` |
 | `mamLimit` | `pageCount`, `pageSize`, `unhandledCount`, `stanzaCount`, `wireSize` |
 | `deadline` | `budgetExpired`, `cancelled` |
+
+`pageCount` and `unhandledCount` mean that the lookup kept the newest entries and left out
+older ones. They can accompany any decision, including `preview`. In entries recorded before
+version 0.20.0, they mean that the lookup returned nothing, and `budgetExpired` can hide one
+of them: the lookup was then repeated on the server's other addresses until time ran out.
 
 These are the terminal outcome of the lookup, not a record of each endpoint or
 retry. `deadline / budgetExpired` identifies Rust's existing lookup budget, not

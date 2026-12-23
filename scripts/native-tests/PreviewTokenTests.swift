@@ -109,6 +109,37 @@ func check(_ condition: Bool, _ message: String) {
         check(PreviewToken.resolve(used: token("t1"), stored: token("t1"), snapshotCurrent: false, change: .clear) == nil,
               "revocation rejects a late refusal write")
 
+        // A routine app start keeps the published capability only while everything it grants still holds.
+        func grant(account: String = "alice@example.com", own: String = "OWN", minimum: Int = 2, optIn: Bool = true,
+                   peers: [String: [[String: String]]]) -> Data {
+            try! JSONSerialization.data(withJSONObject: ["account": account, "own_fingerprint": own, "minimum": minimum, "opt_in": optIn,
+                                                         "peers": peers, "password": "synthetic", "secret_b64": "synthetic"])
+        }
+        func key(_ name: String, _ armored: String = "armored") -> [String: String] { ["fingerprint": name, "publicArmored": armored] }
+        let granted = grant(peers: ["bob@example.com": [key("B1"), key("B2")]])
+        let kept: [(String, Data)] = [
+            ("the same grants", granted),
+            ("the same keys in another order", grant(peers: ["bob@example.com": [key("B2"), key("B1")]])),
+            ("one more key and contact", grant(peers: ["bob@example.com": [key("B1"), key("B2"), key("B3")], "carol@example.com": [key("C1")]])),
+        ]
+        for (name, expected) in kept { check(PreviewKeychain.stillGranted(granted, by: expected), "kept: \(name)") }
+        let peers = ["bob@example.com": [key("B1"), key("B2")]]
+        let withdrawn: [(String, Data)] = [
+            ("another account", grant(account: "eve@example.com", peers: peers)),
+            ("another own key", grant(own: "OTHER", peers: peers)),
+            ("another minimum level", grant(minimum: 1, peers: peers)),
+            ("a contact key no longer used", grant(peers: ["bob@example.com": [key("B1")]])),
+            ("a contact without usable keys", grant(peers: [:])),
+            ("a contact key published with other content", grant(peers: ["bob@example.com": [key("B1"), key("B2", "revoked")]])),
+            ("no own key", grant(own: "", peers: peers)),
+            ("unreadable expectations", Data("{}".utf8)),
+        ]
+        for (name, expected) in withdrawn { check(!PreviewKeychain.stillGranted(granted, by: expected), "withdrawn: \(name)") }
+        // A capability an earlier version published names no own key.
+        check(!PreviewKeychain.stillGranted(Data(#"{"account":"alice@example.com","minimum":2,"opt_in":true,"peers":{}}"#.utf8), by: grant(peers: peers)),
+              "withdrawn: published by an earlier version")
+        check(!PreviewKeychain.stillGranted(grant(optIn: false, peers: peers), by: granted), "withdrawn: not opted in")
+
         print("passed")
 
     }

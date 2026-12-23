@@ -951,17 +951,33 @@ are buffered in memory for the current account (at most 64 events and 4,096 resi
 identities), then merged into its bound epoch. Account switch, logout or opt-out drops the
 buffer; changing an already-bound epoch also clears pending evidence. Cached trusted archive
 identity takes precedence over an older captured resident copy.
-Routine capability revocation retains the epoch and
+A routine refresh (app start, layout remount, a contact key added) keeps the published
+capability until its replacement is published, so previews still work if iOS suspends the
+app in between. The app names the account, own key, minimum level and contact keys it
+grants now; the native `retain` operation compares them with the published snapshot under
+the state lock and revokes it if it holds anything else. A disconnected client, an OpenPGP
+plugin that is still loading and an unreachable server withdraw nothing. OpenPGP turned
+off, a deleted own key, a trust state that is not sealed, and any other renewal failure
+revoke the capability. A purge is recorded before it starts and stays owed until native
+code confirms it, across restarts: disconnection, leaving the chat layout and the next
+sign-in all retry it before anything else. A minimum-level or server-certificate change revokes it before the
+change takes effect. Routine capability revocation retains the epoch and
 history; opt-out, logout and account switch purge them and cancel recorded requests. First
 activation/re-enable sets a fresh eligibility baseline instead of replaying old unread history.
 Existing installations with no ledger establish that baseline when provisioning next succeeds.
 
 The window covers the most recent 72 hours, starting no earlier than activation. Bounds are
-five pages of 20 archive entries, 20 incoming decryption/classification attempts, 1 MiB total
+five pages of 20 archive entries, 20 unhandled incoming entries to decrypt or classify, 1 MiB total
 received XML bytes across endpoints (excluding TLS framing/handshake overhead), 64 KiB per ciphertext and decrypted envelope, and a 64 KiB
 structured FFI result. Ledger-known read/notified message IDs skip decryption; metadata is
 decrypted again to reduce unresolved candidates. The unordered known-ID input is bounded
-to 4,096 IDs / 256 KiB within a 1 MiB FFI request. Up to 100 identity/event records return;
+to 4,096 IDs / 256 KiB within a 1 MiB FFI request. A lookup that reaches either entry
+bound keeps the newest entries and leaves out the older ones, because the pushed message
+is among the newest. The result has no gap, so an edit or
+retraction that follows a kept message is kept too. An archive limit ends the lookup: the
+server's other addresses lead to the same archive and are not tried. Messages read only in
+the app are not ledger-known until the extension has verified them, so they count as
+unhandled, but they are never shown again. Up to 100 identity/event records return;
 an output exceeding the FFI buffer remains generic. Page IDs are invocation-local
 opaque tokens; server-returned order sequences events. No notification consumption cursor or
 sender-clock/lexical-UID advancement rule exists. For ledger retention, see the

@@ -305,6 +305,7 @@ mod platform {
     async fn set_notification_preview<R: Runtime>(
         app: tauri::AppHandle<R>,
         snapshot: Option<serde_json::Value>,
+        expected: Option<serde_json::Value>,
         operation: Option<String>,
         deltas: Option<serde_json::Value>,
         request_id: Option<String>,
@@ -320,6 +321,13 @@ mod platform {
                 "Notification previews must be published under a native connection policy".into(),
             );
         }
+        // Bounded like the snapshot it is compared with.
+        if expected
+            .as_ref()
+            .is_some_and(|e| e.to_string().len() > 512 * 1024)
+        {
+            return Err("Notification snapshot too large".into());
+        }
         if deltas
             .as_ref()
             .is_some_and(|d| d.to_string().len() > 256 * 1024)
@@ -330,7 +338,7 @@ mod platform {
             .0
             .run_mobile_plugin_async::<serde_json::Value>(
                 "setNotificationPreview",
-                serde_json::json!({"snapshot": snapshot, "operation": operation.unwrap_or_else(|| "revoke".into()), "deltas": deltas, "requestId": request_id, "account": account}),
+                serde_json::json!({"snapshot": snapshot, "expected": expected, "operation": operation.unwrap_or_else(|| "revoke".into()), "deltas": deltas, "requestId": request_id, "account": account}),
             )
             .await
             .map_err(|e| e.to_string())

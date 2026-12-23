@@ -48,6 +48,20 @@ enum PreviewKeychain {
     static func publishedAccount(group: String? = group) -> String? {
         read(group: group).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["account"] as? String
     }
+    /// Whether the published capability holds nothing the app has since withdrawn: the same account,
+    /// own key and minimum level, and only contact keys the app still uses, with the same content.
+    /// Keys the app added since do not count, because their replacement only extends the capability.
+    /// Anything missing or unreadable is an answer of no.
+    static func stillGranted(_ published: Data, by expected: Data) -> Bool {
+        func object(_ data: Data) -> [String: Any]? { (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] }
+        guard let held = object(published), let granted = object(expected), held["opt_in"] as? Bool == true,
+              let account = granted["account"] as? String, held["account"] as? String == account,
+              let own = granted["own_fingerprint"] as? String, !own.isEmpty, held["own_fingerprint"] as? String == own,
+              let minimum = granted["minimum"] as? Int, held["minimum"] as? Int == minimum,
+              let heldPeers = held["peers"] as? [String: [[String: String]]],
+              let grantedPeers = granted["peers"] as? [String: [[String: String]]] else { return false }
+        return heldPeers.allSatisfy { jid, keys in keys.allSatisfy { grantedPeers[jid]?.contains($0) == true } }
+    }
     static func store(_ data: Data?, group: String?, item: String) throws {
         guard let group = group else { throw failure(errSecMissingEntitlement) }
         let query = query(group: group, item: item)

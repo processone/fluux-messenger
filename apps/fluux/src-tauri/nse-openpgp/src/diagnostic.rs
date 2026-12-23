@@ -71,6 +71,11 @@ impl Reason {
         }
     }
 
+    /// Whether the archive's own answer ended the lookup, whichever address led to it.
+    pub(crate) fn bounds_archive(self) -> bool {
+        matches!(self.stage(), Stage::MamLimit | Stage::MamPagination)
+    }
+
     pub(crate) fn tag<T>(self, result: Result<T>) -> Result<T> {
         // A phase supplies a default, not a replacement for a more specific cause.
         match result {
