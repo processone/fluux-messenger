@@ -20,7 +20,7 @@ In the desktop app, open **Settings → Storage**, expand **Troubleshooting** an
 
 Each start also writes these lines to the log:
 
-- `[Environment]`: app version and commit, package kind, OS, processors, total and available memory, WebView2 or WebKitGTK version, display count and, on Linux, the session type, the GTK backend and the graphics variables. A fact that cannot be read says `unknown`.
+- `[Environment]`: app version and commit, package kind, OS, processors, total and available memory, WebView2 or WebKitGTK version, display count and, on Linux, the session type, the GTK backend, the graphics driver and the graphics variables. A fact that cannot be read says `unknown`.
 - `[StartupDiagnostics]`: webview capabilities, pixel ratio, window size and WebGL renderer.
 - `[StoreDiagnostics]`: after sign-in and room joins, the virtualization setting and counts of conversations, joined rooms and contacts.
 
@@ -155,4 +155,4 @@ Any other value counts as not set. The older `FLUUX_DISABLE_GPU` still works lik
 
 WebKitGTK variables you exported yourself still apply. If `WEBKIT_DISABLE_DMABUF_RENDERER` or `WEBKIT_DISABLE_COMPOSITING_MODE` is set to anything but `0`, acceleration stays off, whatever the setting or `FLUUX_GPU=1` says. Settings names the variable that decides.
 
-`--verbose` prints the choice at startup under `WebKitGTK GPU settings`, and the log has it on a `[Graphics]` line. "Requested" means that Fluux did not turn acceleration off; WebKitGTK can still refuse it. The variables are also in the `[Environment]` log line. If you report a result, say whether scrolling improved and attach [diagnostics](#save-diagnostics-for-a-bug-report).
+`--verbose` prints the choice at startup under `WebKitGTK GPU settings`, and the log has it on a `[Graphics]` line. "Requested" means that Fluux did not turn acceleration off; WebKitGTK can still refuse it. Both also name the graphics driver, such as `amdgpu`, `i915` or `nvidia` with its version. The driver and the variables are also in the `[Environment]` log line. If you report a result, say whether scrolling improved and attach [diagnostics](#save-diagnostics-for-a-bug-report).

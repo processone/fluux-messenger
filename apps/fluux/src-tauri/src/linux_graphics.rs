@@ -15,6 +15,7 @@ use setting::Saved;
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
+pub mod driver;
 pub mod setting;
 
 pub const GPU: &str = "FLUUX_GPU";
@@ -176,11 +177,13 @@ pub struct Launch {
 impl Launch {
     pub fn describe(&self) -> Vec<String> {
         let env = Environment::read();
-        describe(
+        let mut lines = describe(
             &self.plan,
             env.disable_dmabuf.as_deref(),
             env.disable_compositing.as_deref(),
-        )
+        );
+        lines.push(format!("Graphics driver: {}", driver::summary()));
+        lines
     }
 }
 
