@@ -29,7 +29,7 @@ beforeEach(() => {
   native = off
   refuseSave = false
   restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'linux' })
-  useGraphicsAccelerationStore.setState({ status: null, saveFailed: false })
+  useGraphicsAccelerationStore.setState({ status: null, saveFailed: false, shownInSettings: false })
   invoke.mockReset().mockImplementation(async (command: string, args?: { enabled: boolean }) => {
     if (command === 'graphics_acceleration_status') return native
     if (command === 'graphics_acceleration_set' || command === 'graphics_acceleration_keep') {
@@ -45,17 +45,21 @@ afterEach(() => { cleanup(); restorePlatform() })
 const toggle = () => screen.getByRole('switch', { name: text.label })
 const commands = () => invoke.mock.calls.map(([command]) => command as string)
 
-/** Both live at once in the app: the banner also loads what the settings row shows. */
-async function open(status: GraphicsAccelerationStatus) {
+/** The banner is always mounted, and loads what the settings row shows. */
+const app = (inSettings: boolean) => (
+  <I18nextProvider i18n={i18n}>
+    <GraphicsAccelerationBanner />
+    <main>{inSettings && <PerformanceSettings />}</main>
+  </I18nextProvider>
+)
+async function start(status: GraphicsAccelerationStatus, inSettings: boolean) {
   native = status
-  render(
-    <I18nextProvider i18n={i18n}>
-      <GraphicsAccelerationBanner />
-      <main><PerformanceSettings /></main>
-    </I18nextProvider>,
-  )
+  const { rerender } = render(app(inSettings))
   await waitFor(() => expect(useGraphicsAccelerationStore.getState().status).toEqual(status))
+  return { showSettings: (shown: boolean) => rerender(app(shown)) }
 }
+const open = (status: GraphicsAccelerationStatus) => start(status, true)
+const openElsewhere = (status: GraphicsAccelerationStatus) => start(status, false)
 const click = async (name: string) => {
   await act(async () => { fireEvent.click(screen.getAllByRole('button', { name })[0]) })
 }
@@ -86,43 +90,65 @@ describe('graphics acceleration setting', () => {
     expect(commands()).toContain('graphics_acceleration_restart')
   })
 
-  it('stops asking once the user keeps it', async () => {
-    await open(trial)
-    expect(screen.getAllByText(text.trialTitle)).toHaveLength(2)
+  it.each([['the banner', false], ['Settings', true]])('stops asking once the user keeps it in %s', async (_, inSettings) => {
+    const { showSettings } = await start(trial, inSettings)
     await click(text.keep)
     expect(commands()).toContain('graphics_acceleration_keep')
-    expect(screen.queryByText(text.trialTitle)).not.toBeInTheDocument()
+    for (const shown of [false, true]) {
+      showSettings(shown)
+      expect(screen.queryByText(text.trialTitle)).not.toBeInTheDocument()
+    }
     expect(toggle()).toBeChecked()
   })
 
+  it.each([
+    ['question', trial, text.trialTitle],
+    ['fallback notice', { ...off, fellBack: true }, text.fellBack],
+  ])('shows the %s once: in Settings while the row is there, in the banner elsewhere', async (_, status, message) => {
+    const { showSettings } = await openElsewhere(status)
+    const row = () => within(screen.getByRole('main')).queryByText(message)
+    expect(screen.getAllByText(message)).toHaveLength(1)
+    expect(row()).not.toBeInTheDocument()
+    showSettings(true)
+    expect(screen.getAllByText(message)).toHaveLength(1)
+    expect(row()).toBeVisible()
+    showSettings(false)
+    expect(screen.getAllByText(message)).toHaveLength(1)
+    expect(row()).not.toBeInTheDocument()
+  })
+
   it('still offers to keep it in Settings after the banner is dismissed', async () => {
-    await open(trial)
+    const { showSettings } = await openElsewhere(trial)
     await click(en.common.dismiss)
-    expect(screen.getAllByText(text.trialTitle)).toHaveLength(1)
+    expect(screen.queryByText(text.trialTitle)).not.toBeInTheDocument()
+    showSettings(true)
+    expect(screen.getByText(text.trialTitle)).toBeVisible()
     expect(commands()).not.toContain('graphics_acceleration_keep')
     await click(text.keep)
     expect(commands()).toContain('graphics_acceleration_keep')
   })
 
   it('turns it off, then restarts', async () => {
-    await open(trial)
+    await openElsewhere(trial)
     await click(text.turnOff)
     expect(invoke).toHaveBeenCalledWith('graphics_acceleration_set', { enabled: false })
     expect(commands().slice(-2)).toEqual(['graphics_acceleration_set', 'graphics_acceleration_restart'])
   })
 
   it('does not restart when turning it off could not be saved', async () => {
-    await open(trial)
+    const { showSettings } = await openElsewhere(trial)
     refuseSave = true
     await click(text.turnOff)
     expect(commands()).not.toContain('graphics_acceleration_restart')
-    expect(screen.getAllByText(text.saveFailed)[0]).toBeVisible()
+    expect(screen.getByText(text.saveFailed)).toBeVisible()
+    showSettings(true)
+    expect(screen.getByText(text.saveFailed)).toBeVisible()
     expect(toggle()).toBeChecked()
   })
 
   it('explains a fallback until the user turns it on again', async () => {
     await open({ ...off, fellBack: true })
-    expect(screen.getAllByText(text.fellBack)).toHaveLength(2)
+    expect(screen.getByText(text.fellBack)).toBeVisible()
     await act(async () => { fireEvent.click(toggle()) })
     expect(screen.queryByText(text.fellBack)).not.toBeInTheDocument()
   })
@@ -135,15 +161,18 @@ describe('graphics acceleration setting', () => {
   })
 
   it('explains a trial that Fluux started by itself, and only that one', async () => {
-    await open({ ...trial, automatic: true })
-    const banner = within(screen.getAllByRole('status')[0])
-    expect(banner.getByText(text.trialAutomatic)).toBeVisible()
-    expect(banner.getByText(text.trialDescription)).toBeVisible()
-    expect(within(screen.getByRole('main')).getByText(`${text.trialAutomatic} ${text.trialDescription}`)).toBeVisible()
+    const { showSettings } = await openElsewhere({ ...trial, automatic: true })
+    expect(screen.getByText(text.trialAutomatic)).toBeVisible()
+    expect(screen.getByText(text.trialDescription)).toBeVisible()
+    showSettings(true)
+    expect(screen.getByText(`${text.trialAutomatic} ${text.trialDescription}`)).toBeVisible()
 
     act(() => useGraphicsAccelerationStore.setState({ status: trial }))
-    expect(screen.queryByText(text.trialAutomatic, { exact: false })).not.toBeInTheDocument()
-    expect(screen.getAllByText(text.trialDescription)).toHaveLength(2)
+    for (const shown of [true, false]) {
+      showSettings(shown)
+      expect(screen.queryByText(text.trialAutomatic, { exact: false })).not.toBeInTheDocument()
+      expect(screen.getByText(text.trialDescription)).toBeVisible()
+    }
   })
 
   it('says effects are drawn without the graphics card only while that is true', async () => {

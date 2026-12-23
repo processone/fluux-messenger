@@ -17,19 +17,21 @@ const focusRing = 'focus-visible:outline focus-visible:outline-2 focus-visible:o
  *
  * Only the user can tell that the window is visible, so leaving the question
  * unanswered counts as no: the native side turns acceleration off at the next
- * start. It sits beside the app, not in it, to show on the login screen too.
+ * start. It sits beside the app, not in it, to show on the login screen too,
+ * and gives way to the settings row while that is on screen.
  */
 export function GraphicsAccelerationBanner() {
   const { t } = useTranslation()
   const status = useGraphicsAccelerationStore((s) => s.status)
   const saveFailed = useGraphicsAccelerationStore((s) => s.saveFailed)
+  const shownInSettings = useGraphicsAccelerationStore((s) => s.shownInSettings)
   const [dismissed, setDismissed] = useState(false)
 
   useEffect(() => { void initializeGraphicsAcceleration() }, [])
 
   const trial = status?.trial ?? false
   const fellBack = status !== null && status.fellBack && !status.enabled
-  if (dismissed || !(trial || fellBack)) return null
+  if (dismissed || shownInSettings || !(trial || fellBack)) return null
 
   const turnOff = async () => {
     if (await setGraphicsAcceleration(false)) await restartForGraphicsAcceleration()

@@ -1,3 +1,4 @@
+import { useLayoutEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { RefreshCw } from 'lucide-react'
 import { SettingsGroup } from '@/components/ui/SettingsGroup'
@@ -15,6 +16,13 @@ export function GraphicsAccelerationSettings() {
   const { t } = useTranslation()
   const status = useGraphicsAccelerationStore((s) => s.status)
   const saveFailed = useGraphicsAccelerationStore((s) => s.saveFailed)
+
+  // Before the first paint, so that the banner does not flash over the row.
+  useLayoutEffect(() => {
+    useGraphicsAccelerationStore.setState({ shownInSettings: true })
+    return () => useGraphicsAccelerationStore.setState({ shownInSettings: false })
+  }, [])
+
   if (!status) return null
 
   const trialDescription = status.automatic

@@ -22,11 +22,14 @@ interface GraphicsAccelerationState {
   /** `null` until the native side answers, and on every other platform. */
   status: GraphicsAccelerationStatus | null
   saveFailed: boolean
+  /** The settings row is on screen. It says all that the banner says. */
+  shownInSettings: boolean
 }
 
 export const useGraphicsAccelerationStore = create<GraphicsAccelerationState>(() => ({
   status: null,
   saveFailed: false,
+  shownInSettings: false,
 }))
 
 /** Reports the mounted page, then reads the setting. Failing to start is what turns it off. */
