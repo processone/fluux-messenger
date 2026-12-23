@@ -974,7 +974,7 @@ export const MessageBubble = memo(function MessageBubble({
 
           {/* File attachments (image, video, audio, text preview, document card) - hidden for retracted */}
           {/* A forwarded copy draws the file inside its own quote. */}
-          {!message.isRetracted && !copyShown && <MessageAttachments attachment={message.attachment} onMediaLoad={handleMediaLoad} isOwnMessage={message.isOutgoing} />}
+          {!message.isRetracted && !copyShown && message.attachment && <MessageAttachments attachment={message.attachment} onMediaLoad={handleMediaLoad} isOwnMessage={message.isOutgoing} />}
 
           {/* Link preview - hidden for retracted */}
           {!message.isRetracted && message.linkPreview && <LinkPreviewCard preview={message.linkPreview} onLoad={handleMediaLoad} isOwnMessage={message.isOutgoing} />}
@@ -999,14 +999,15 @@ export const MessageBubble = memo(function MessageBubble({
         </CollapsibleContent>
 
         {/* Reactions display — filter out poll-vote emojis so votes don't double-show as reaction pills */}
-        <MessageReactions
-          reactions={filteredReactions}
-          myReactions={filteredMyReactions}
-          onReaction={handleReaction}
-          getReactorName={getReactorName}
-          onShowReactors={setReactorEmoji}
-          isRetracted={message.isRetracted}
-        />
+        {hasViewableReactions && (
+          <MessageReactions
+            reactions={filteredReactions}
+            myReactions={filteredMyReactions}
+            onReaction={handleReaction}
+            getReactorName={getReactorName}
+            onShowReactors={setReactorEmoji}
+          />
+        )}
 
         {/* Delivery error indicator */}
         {message.deliveryError && (
