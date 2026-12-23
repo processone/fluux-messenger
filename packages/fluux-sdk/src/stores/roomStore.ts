@@ -1752,6 +1752,13 @@ export const roomStore = createStore<RoomState>()(
         windowAtLiveEdge: newLiveEdge,
         mamQueryStates: clearEmptyRoomArchiveProof(state.mamQueryStates, roomJid),
       }
+      // Both hydration reads check this operation's identity before activating.
+      // Recreating the room at the same JID must not revive the old jump.
+      if (state.pendingActivation?.roomJid === roomJid) {
+        out.pendingActivation = null
+        out.activationPending = false
+        out.activationTarget = null
+      }
       if (state.roomGaps.has(roomJid)) {
         const newGaps = new Map(state.roomGaps)
         newGaps.delete(roomJid)

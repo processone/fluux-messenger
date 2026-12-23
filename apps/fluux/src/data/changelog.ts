@@ -35,6 +35,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
+        'Removing a room while it is opening now cancels the jump to that room, even if you add it again right away.',
         'Fluux now fetches an automatic link preview in a one-to-one chat only after it confirms the message was sent without end-to-end encryption, whichever encryption method is on.',
         'In one-to-one chats, encrypted messages now ignore unencrypted link previews, reactions and deletions, because a server could have forged them. Reactions and deletions still work with contacts whose app supports only legacy OMEMO',
         'When you return to a chat or room you had scrolled up in, Fluux shows the messages exactly where you left them. They could be slightly off if messages above or on screen had changed height since you last scrolled',
