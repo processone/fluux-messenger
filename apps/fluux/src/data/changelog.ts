@@ -55,6 +55,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
+        'Scrolling and switching views are smoother on Linux. Shadows, fading edges and other costly visual effects are now off there by default; turn them back on, or turn them off on any system, in Settings → Performance.',
         'Switches that are turned off are now easy to see in every theme, including dark ones.',
       ],
     }],
