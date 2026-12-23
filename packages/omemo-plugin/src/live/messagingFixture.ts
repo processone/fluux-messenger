@@ -50,6 +50,10 @@ class PeerWorker {
     })
   }
 
+  async crash(): Promise<void> {
+    await this.worker.terminate()
+  }
+
   async close(): Promise<void> {
     try {
       if (!this.terminalError) await this.request('disconnect', undefined)
@@ -62,16 +66,16 @@ type PeerCommands = {
     (...input: PeerRequests[K]['input'] extends undefined ? [] : [PeerRequests[K]['input']]) => Promise<PeerRequests[K]['output']>
 }
 
-export type LivePeer = PeerRequests['connect']['output'] & PeerCommands & { logout: () => Promise<void> }
+export type LivePeer = PeerRequests['connect']['output'] & PeerCommands & { logout: () => Promise<void>; crash: () => Promise<void> }
 
 export function liveMessagingFixture(ws: string) {
   const workers = new Set<PeerWorker>()
   const installations = new Map<string, { directory: string; peer?: PeerWorker }>()
   let root: string | undefined
 
-  async function closePeer(worker: PeerWorker) {
+  async function closePeer(worker: PeerWorker, crash = false) {
     if (!workers.delete(worker)) return
-    try { await worker.close() } finally {
+    try { await (crash ? worker.crash() : worker.close()) } finally {
       for (const installation of installations.values()) {
         if (installation.peer === worker) installation.peer = undefined
       }
@@ -110,6 +114,7 @@ export function liveMessagingFixture(ws: string) {
         attachment: (input) => worker.request('attachment', input),
         incomingId: (input) => worker.request('incomingId', input),
         observe: (input) => worker.request('observe', input),
+        receivedIds: (from) => worker.request('receivedIds', from),
         sentCursor: () => worker.request('sentCursor', undefined),
         sentSince: (input) => worker.request('sentSince', input),
         focus: (input) => worker.request('focus', input),
@@ -134,6 +139,7 @@ export function liveMessagingFixture(ws: string) {
         disable: () => worker.request('disable', undefined),
         enable: (input) => worker.request('enable', input),
         logout: () => closePeer(worker),
+        crash: () => closePeer(worker, true),
       }
     },
     async eraseLoggedOutInstallation(user: string, resource: string): Promise<void> {
@@ -143,7 +149,7 @@ export function liveMessagingFixture(ws: string) {
       await mkdir(installation.directory, { mode: 0o700 })
     },
     async close(): Promise<void> {
-      const results = await Promise.allSettled([...workers].map(closePeer))
+      const results = await Promise.allSettled([...workers].map(worker => closePeer(worker)))
       if (root) await rm(root, { recursive: true, force: true })
       for (const result of results) if (result.status === 'rejected') throw result.reason
     },

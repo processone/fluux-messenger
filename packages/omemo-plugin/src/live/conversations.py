@@ -20,7 +20,7 @@ APK_SHA256 = "a50e5c89c66311079ff2ea6ced51bebf3c6e0dc29f45d52e5c14e69ae31a213a"
 
 def adb(*args):
     return subprocess.check_output(
-        ["adb", "-s", "emulator-5580", *args], timeout=30, text=True
+        ["adb", "-s", "emulator-5580", *args], timeout=180 if args[0] == "install" else 30, text=True
     ).strip()
 
 
@@ -342,7 +342,7 @@ disk.dataPartition.size=3G
         else:
             raise TimeoutError("Android or ejabberd boot timed out")
         check_device()
-        if scenario in ("persistence", "withdrawal", "notifications", "reconnect", "partial-sync", "concurrent", "burst-loss", "burst-expiry", "burst-mam", "dual-recovery", "desktop-mam", "desktop-retry"):
+        if scenario in ("persistence", "withdrawal", "notifications", "reconnect", "partial-sync", "concurrent", "burst-loss", "burst-expiry", "burst-mam", "dual-recovery", "owner-crash", "desktop-mam", "desktop-retry"):
             adb("shell", "settings", "put", "system", "screen_off_timeout", "900000")
         for setting in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
             adb("shell", "settings", "put", "global", setting, "0")
@@ -390,6 +390,7 @@ if __name__ == "__main__":
     scenarios.add_argument("--attachments", dest="scenario", action="store_const", const="files")
     scenarios.add_argument("--desktop-retry", dest="scenario", action="store_const", const="desktop-retry")
     scenarios.add_argument("--desktop-mam", dest="scenario", action="store_const", const="desktop-mam")
+    scenarios.add_argument("--owner-crash", dest="scenario", action="store_const", const="owner-crash")
     scenarios.add_argument("--dual-recovery", dest="scenario", action="store_const", const="dual-recovery")
     scenarios.add_argument("--burst-mam", dest="scenario", action="store_const", const="burst-mam")
     scenarios.add_argument("--burst-expiry", dest="scenario", action="store_const", const="burst-expiry")
