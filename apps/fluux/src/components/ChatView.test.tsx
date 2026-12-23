@@ -6,7 +6,7 @@
  * default env, keeps the literal). These assertions/snapshots only hold under jsdom.
  */
 import React from 'react'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 // Asserts the non-virtualized message list (still shipping until the old path is removed);
 // the virtualized render is covered by MessageList.virtualized.test.tsx + unit tests.
@@ -70,6 +70,7 @@ let mockHoveredMessageId: string | null = null
 const mockMessageHover = vi.fn()
 const mockMessageMouseMove = vi.fn()
 const mockSendMessage = vi.fn()
+let mockSentText = 'test message'
 const mockUploadFile = vi.fn()
 let mockDropOptions: { onFileDrop: (file: File) => void }
 const mockSendReaction = vi.fn().mockResolvedValue(undefined)
@@ -475,7 +476,7 @@ const { MockMessageComposer, mockComposerCallbacks } = vi.hoisted(() => {
         React.createElement('button', {
           type: 'button',
           'data-testid': 'send-button',
-          onClick: () => onSend('test message'),
+          onClick: () => onSend(mockSentText),
         }, 'Send')
       )
     },
@@ -1134,7 +1135,7 @@ describe('ChatView', () => {
 
       await act(async () => { fireEvent.click(screen.getByTestId('send-button')) })
 
-      expect(mockSendMessage).toHaveBeenCalledExactlyOnceWith('alice@example.com', 'test message', { replyTo: undefined, attachment: undefined })
+      expect(mockSendMessage).toHaveBeenCalledExactlyOnceWith('alice@example.com', 'test message', { replyTo: undefined, attachment: undefined, onSent: expect.any(Function) })
       expect(mockUploadFile).not.toHaveBeenCalled()
     })
 
@@ -1155,7 +1156,7 @@ describe('ChatView', () => {
 
       await act(async () => { finishUpload(attachment) })
 
-      expect(mockSendMessage).toHaveBeenCalledExactlyOnceWith('alice@example.com', 'test message', { replyTo: undefined, attachment })
+      expect(mockSendMessage).toHaveBeenCalledExactlyOnceWith('alice@example.com', 'test message', { replyTo: undefined, attachment, onSent: expect.any(Function) })
       expect(screen.queryByTestId('pending-attachment')).not.toBeInTheDocument()
     })
 
@@ -1324,7 +1325,7 @@ describe('ChatView', () => {
     })
   })
 
-  describe('Link preview suppression in encrypted conversations', () => {
+  describe('Link previews in direct messages', () => {
     beforeEach(() => {
       mockActiveConversation = {
         id: 'alice@example.com',
@@ -1333,36 +1334,56 @@ describe('ChatView', () => {
         unreadCount: 0,
       }
       mockContacts = [createContact()]
+      mockSentText = 'see https://example.org/page'
     })
+
+    afterEach(() => { mockSentText = 'test message' })
 
     beforeEach(() => {
       // jsdom doesn't implement scrollTo — stub it so the post-send scroll doesn't throw
       window.HTMLElement.prototype.scrollTo = vi.fn()
     })
 
-    it('calls processMessageForLinkPreview when conversation is not encrypted', async () => {
-      mockEncryptionState = { kind: 'disabled' }
-      render(<ChatView />)
-
-      fireEvent.click(screen.getByTestId('send-button'))
-
-      await waitFor(() => {
-        expect(mockProcessMessageForLinkPreview).toHaveBeenCalled()
+    // The store fixture has no sent row, as when the send landed outside the resident window.
+    const sendReporting = (outcome: { encrypted: boolean } | null) => {
+      mockSendMessage.mockImplementationOnce(async (_to: string, _body: string, options?: { onSent?: (o: { encrypted: boolean }) => void }) => {
+        if (outcome) options?.onSent?.(outcome)
+        return 'sent-1'
       })
+    }
+
+    async function sendAndSettle() {
+      render(<ChatView />)
+      await act(async () => { fireEvent.click(screen.getByTestId('send-button')) })
+      expect(mockSendMessage).toHaveBeenCalledOnce()
+    }
+
+    it('requests a preview for the sent message when the SDK reports a clear send', async () => {
+      mockEncryptionState = { kind: 'disabled' }
+      sendReporting({ encrypted: false })
+      await sendAndSettle()
+
+      expect(mockProcessMessageForLinkPreview).toHaveBeenCalledExactlyOnceWith('sent-1', 'see https://example.org/page', 'alice@example.com', 'chat')
     })
 
-    it('suppresses processMessageForLinkPreview when conversation is encrypted', async () => {
-      mockEncryptionState = { kind: 'encrypted', protocolId: 'openpgp', displayName: 'OpenPGP', fingerprint: 'abc123', trust: 'tofu' }
-      render(<ChatView />)
-
-      fireEvent.click(screen.getByTestId('send-button'))
-
-      // Wait for sendMessage to confirm handleSend ran to completion
-      await waitFor(() => {
-        expect(mockSendMessage).toHaveBeenCalled()
-      })
+    it.each([
+      ['an encrypted send while the composer is still unresolved', { kind: 'disabled' }, { encrypted: true }],
+      ['an encrypted send with an encrypted composer', { kind: 'encrypted', protocolId: 'openpgp', displayName: 'OpenPGP', fingerprint: 'abc123', trust: 'tofu' }, { encrypted: true }],
+      ['no report of how it was sent', { kind: 'disabled' }, null],
+    ] as const)('suppresses the preview for %s', async (_name, state, outcome) => {
+      mockEncryptionState = state as typeof mockEncryptionState
+      sendReporting(outcome)
+      await sendAndSettle()
 
       expect(mockProcessMessageForLinkPreview).not.toHaveBeenCalled()
+    })
+
+    it('follows the SDK report, not a stale encrypted composer, for a clear send', async () => {
+      mockEncryptionState = { kind: 'encrypted', protocolId: 'openpgp', displayName: 'OpenPGP', fingerprint: 'abc123', trust: 'tofu' }
+      sendReporting({ encrypted: false })
+      await sendAndSettle()
+
+      expect(mockProcessMessageForLinkPreview).toHaveBeenCalledExactlyOnceWith('sent-1', 'see https://example.org/page', 'alice@example.com', 'chat')
     })
   })
 

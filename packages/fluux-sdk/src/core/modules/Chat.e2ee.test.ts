@@ -25,6 +25,8 @@ import {
 } from '../e2ee'
 import { parse as parsePayloadEnvelope } from '../e2ee/payloadEnvelope'
 import { DummyPlaintextPlugin } from '../e2ee/DummyPlaintextPlugin'
+import { setLogSink } from '../logger'
+import vm from 'node:vm'
 import type {
   BareJID,
   ConversationHandle,
@@ -960,6 +962,74 @@ describe('Chat E2EE wiring', () => {
       ) as { payload: { message: { securityContext?: unknown } } } | undefined
       expect(chatMessageEvent).toBeDefined()
       expect(chatMessageEvent!.payload.message.securityContext).toBeUndefined()
+    })
+
+    it('reports through onSent whether the SDK encrypted the stanza it wrote', async () => {
+      const onSent = vi.fn()
+      await chat.sendMessage('bob@example.com', 'https://example.org/page', { onSent })
+      expect(onSent).toHaveBeenCalledExactlyOnceWith({ encrypted: true })
+      expect(captured).toHaveLength(1)
+
+      const emptyManager = new E2EEManager({
+        storage: new InMemoryStorageBackend(),
+        xmpp: stubXmppPrimitives(async () => {}),
+        account: { jid: 'me@example.com' },
+      })
+      const built = makeDeps({ jid: 'me@example.com', manager: emptyManager, captureStanza: () => {} })
+      const plainOnSent = vi.fn()
+      await new Chat(built.deps, new MAM(built.deps)).sendMessage('bob@example.com', 'https://example.org/page', { onSent: plainOnSent })
+      expect(plainOnSent).toHaveBeenCalledExactlyOnceWith({ encrypted: false })
+    })
+
+    it('reports no outcome while the write is pending or when it fails', async () => {
+      let finishWrite!: () => void
+      let writeEntered!: () => void
+      const entered = new Promise<void>(resolve => { writeEntered = resolve })
+      const onSent = vi.fn()
+      const first = makeDeps({ jid: 'me@example.com', manager, captureStanza: () => {} })
+      first.deps.sendStanza = () => new Promise<void>(resolve => { finishWrite = resolve; writeEntered() })
+      const sending = new Chat(first.deps, new MAM(first.deps)).sendMessage('bob@example.com', 'hi', { onSent })
+      await entered
+      expect(onSent).not.toHaveBeenCalled()
+      finishWrite()
+      await sending
+      expect(onSent).toHaveBeenCalledOnce()
+
+      const failing = vi.fn()
+      const second = makeDeps({ jid: 'me@example.com', manager, captureStanza: () => {} })
+      second.deps.sendStanza = async () => { throw new Error('socket closed') }
+      await expect(new Chat(second.deps, new MAM(second.deps)).sendMessage('bob@example.com', 'hi', { onSent: failing }))
+        .rejects.toThrow('socket closed')
+      expect(failing).not.toHaveBeenCalled()
+    })
+
+    it('does not fail a written send when the onSent observer throws', async () => {
+      const result = await chat.sendMessage('bob@example.com', 'hi', { onSent: () => { throw new Error('observer bug') } })
+      expect(typeof result).toBe('string')
+      expect(sdkEmitted.some(e => (e as { event: string }).event === 'chat:message')).toBe(true)
+    })
+
+    it('keeps a written send successful when the observer is async and rejects, or the log sink throws', async () => {
+      const unhandled = vi.fn()
+      process.on('unhandledRejection', unhandled)
+      try {
+        const asyncResult = await chat.sendMessage('bob@example.com', 'hi', { onSent: (async () => { throw new Error('async observer bug') }) as () => void })
+        expect(typeof asyncResult).toBe('string')
+
+        // A promise from another realm is not an instance of this realm's Promise.
+        const foreign = vm.runInNewContext('Promise.reject(new Error("foreign observer bug"))') as Promise<void>
+        const foreignResult = await chat.sendMessage('bob@example.com', 'hi', { onSent: (() => foreign) as () => void })
+        expect(typeof foreignResult).toBe('string')
+
+        setLogSink(() => { throw new Error('sink bug') })
+        const sinkResult = await chat.sendMessage('bob@example.com', 'hi', { onSent: () => { throw new Error('observer bug') } })
+        expect(typeof sinkResult).toBe('string')
+        await new Promise(resolve => setTimeout(resolve, 0))
+        expect(unhandled).not.toHaveBeenCalled()
+      } finally {
+        setLogSink(null)
+        process.off('unhandledRejection', unhandled)
+      }
     })
 
     it('sets securityContext on inbound decrypted messages', async () => {
