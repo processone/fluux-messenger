@@ -102,6 +102,8 @@ export function liveMessagingFixture(ws: string) {
       return {
         ...identity,
         send: (input) => worker.request('send', input),
+        recovery: (input) => worker.request('recovery', input),
+        reconcile: (input) => worker.request('reconcile', input),
         burst: (input) => worker.request('burst', input),
         wait: (input) => worker.request('wait', input),
         slot: (input) => worker.request('slot', input),

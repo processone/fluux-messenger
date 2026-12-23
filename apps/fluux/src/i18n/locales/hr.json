@@ -779,6 +779,7 @@
         "wrapLines": "Prelomi retke",
         "unwrapLines": "Prestani prelamati retke",
         "deliveryFailed": "Poruka nije isporučena",
+        "deliveryUnconfirmed": "Isporuka nije potvrđena",
         "viewError": "Prikaži grešku",
         "retry": "Pokušaj ponovo",
         "errorDetails": "Greška: {{error}}",

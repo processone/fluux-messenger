@@ -60,7 +60,11 @@ if [[ ${5:-} = conversations ]]; then
       "/upload": mod_http_upload
 EOF
   cp "$(dirname "$config")/conversations-mam.erl" observer.erl
-  sed -e '/^listen:/r listener.yml' -e 's/mod_stream_mgmt: {}/mod_stream_mgmt: {resume_timeout: 1}/' ejabberd.yml > android.yml
+  # Offline/MAM cases require rapid expiry. The burst replay case needs a
+  # live XEP-0198 session while the sender replaces its WebSocket.
+  resume=1
+  if [[ ${OMEMO_ANDROID:-} = burst-loss ]]; then resume=60; fi
+  sed -e '/^listen:/r listener.yml' -e "s/mod_stream_mgmt: {}/mod_stream_mgmt: {resume_timeout: $resume}/" ejabberd.yml > android.yml
   cat >> android.yml <<'EOF'
   mod_http_upload:
     put_url: "https://localhost:45283/upload"

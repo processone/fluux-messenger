@@ -1,3 +1,4 @@
+import { isUnconfirmedDelivery } from '../../utils/xmppError'
 import { cursorLabel, type ChatOpenTrace } from '../../diagnostics/chatOpen'
 import { badgeMessageKey } from '../../diagnostics/badgeIdentity'
 import { isStandaloneRoomReadMarker } from './RoomReadMarkers'
@@ -2133,6 +2134,7 @@ export class MAM extends BaseModule {
         return result
       },
     }).finally(() => endUpdate?.())
+    if (session.isCurrent()) await this.confirmArchivedSends(conversationId)
     if (session.isCurrent() && enqueue === this.enqueueChatReadContext) enqueue?.(conversationId)
   }
 
@@ -3972,16 +3974,18 @@ export class MAM extends BaseModule {
     signal?: AbortSignal,
     start?: string,
     trace?: ChatOpenTrace,
-  ): Promise<{ kind: 'page'; entries: RawArchiveEntry[]; complete: boolean; count?: number } | { kind: 'absent' } | { kind: 'unknown' }> {
+    peer?: string,
+  ): Promise<{ kind: 'page'; entries: RawArchiveEntry[]; complete: boolean; count?: number; page: PageInfo; stable: boolean } | { kind: 'absent' } | { kind: 'unknown' }> {
     signal?.throwIfAborted()
     const session = this.captureQuery()
     const queryId = `mam_${generateUUID()}`
-    // No `with` filter: the account archive is ordered as a whole, so the
-    // predecessor proof holds without narrowing it to one conversation.
+    // Predecessor lookups need the entire account archive. Only delivery
+    // confirmation narrows the latest page to a single peer.
     // A start time narrows the archive to entries from then on; the server's count then sizes that tail.
-    const startFields = start ? [
+    const startFields = start || peer ? [
       xml('field', { var: 'FORM_TYPE', type: 'hidden' }, xml('value', {}, NS_MAM)),
-      xml('field', { var: 'start' }, xml('value', {}, start)),
+      ...(start ? [xml('field', { var: 'start' }, xml('value', {}, start))] : []),
+      ...(peer ? [xml('field', { var: 'with' }, xml('value', {}, peer))] : []),
     ] : []
     const iq = this.buildMAMQuery(queryId, startFields, max, cursor.before, isRoom ? entityId : undefined, cursor.after)
 
@@ -4016,7 +4020,85 @@ export class MAM extends BaseModule {
     }
     if (!session.isCurrent() || !response?.getChild('fin', NS_MAM)) return { kind: 'unknown' }
     const parsed = this.parseMAMResponse(response)
-    return { kind: 'page', entries, complete: parsed.complete, count: parsed.page?.count }
+    const stable = response.getChild('fin', NS_MAM)?.attrs.stable
+    return { kind: 'page', entries, complete: parsed.complete, count: parsed.page.count,
+      page: parsed.page, stable: stable === undefined || stable === 'true' || stable === '1' }
+  }
+
+  /**
+   * Positive evidence only. A cached timeline can already cover the latest
+   * archive page even though a lost acknowledgement still marks a local row.
+   * Check raw IDs without decrypting our own copy or moving history cursors.
+   */
+  async confirmArchivedSends(peer: string, retryId?: string): Promise<void> {
+    const own = getBareJid(this.deps.getCurrentJid() ?? '')
+    const session = this.captureQuery()
+    const candidates = () => (this.deps.stores?.chat.getConversationMessages?.(peer) ?? []).filter(row =>
+      row.isOutgoing && !row.isRetracted && !row.stanzaId && row.conversationId === peer &&
+      getBareJid(row.from) === own && row.originId === row.id &&
+      (isUnconfirmedDelivery(row.deliveryError) || (row.id === retryId && !row.deliveryError)))
+    const pending = new Set(candidates().map(row => row.id))
+    if (!own || !pending.size) return
+    const result = await this.queryOneArchivedEntry(own, false, { before: '' }, 50, undefined, undefined, undefined, peer)
+    if (!session.isCurrent() || result.kind !== 'page' || !result.stable) return
+    for (const { messageEl, archiveId, roomPrivate } of result.entries) {
+      const id = parseOriginId(messageEl)
+      if (!id || !pending.has(id) || !archiveId || roomPrivate ||
+          getBareJid(messageEl.attrs.from ?? '') !== own || getBareJid(messageEl.attrs.to ?? '') !== peer ||
+          (messageEl.attrs.id && messageEl.attrs.id !== id)) continue
+      const current = candidates().find(row => row.id === id)
+      if (!current || !session.isCurrent()) continue
+      pending.delete(id)
+      this.deps.emitSDK('chat:message-updated', {
+        conversationId: peer, messageId: id, target: { id, originId: id, stanzaId: undefined },
+        updates: { stanzaId: archiveId, ownArchiveId: archiveId, ownArchiveBy: own, deliveryError: undefined },
+      })
+    }
+  }
+
+  /** Inspect raw account archive IDs without decrypting our own ciphertext or advancing catch-up. */
+  async archivedBurstPrefix(peer: string, ids: readonly string[]): Promise<number> {
+    const session = this.captureQuery()
+    const own = getBareJid(this.deps.getCurrentJid() ?? '')
+    const wanted = new Set(ids)
+    const seen = new Set<string>()
+    const found: string[] = []
+    let before = ''
+    let total: number | undefined
+    // Walk the latest account pages back to the first unconfirmed write. A
+    // bounded scan that misses this anchor must never authorize a resend.
+    for (let n = 0; n < 10; n++) {
+      const result = await this.queryOneArchivedEntry(own, false, { before }, 50)
+      session.assertCurrent()
+      if (result.kind !== 'page' || !result.stable || !result.entries.length) break
+      const { entries, page } = result
+      total ??= page.count
+      if (total === undefined || total !== page.count || !page.first || !page.last ||
+          page.first !== entries[0].archiveId || page.last !== entries.at(-1)?.archiveId ||
+          (page.firstIndex ?? (result.complete ? 0 : -1)) + seen.size + entries.length !== total ||
+          (result.complete && seen.size + entries.length !== total)) break
+      const matched: string[] = []
+      for (const { messageEl, archiveId, roomPrivate } of entries) {
+        if (!archiveId || seen.has(archiveId)) throw new Error('Invalid archive position')
+        seen.add(archiveId)
+        if (roomPrivate || getBareJid(messageEl.attrs.from ?? '') !== own ||
+            getBareJid(messageEl.attrs.to ?? '') !== peer) continue
+        const origin = parseOriginId(messageEl)
+        const id = origin ?? messageEl.attrs.id
+        if (origin && messageEl.attrs.id !== origin && wanted.has(messageEl.attrs.id)) {
+          throw new Error('Conflicting archived message identifiers')
+        }
+        if (wanted.has(id)) matched.push(id)
+      }
+      found.unshift(...matched)
+      if (found.includes(ids[0])) {
+        if (found.every((id, index) => id === ids[index])) return found.length
+        break
+      }
+      if (result.complete) break
+      before = page.first
+    }
+    throw new Error('Cannot establish an ordered archived prefix')
   }
 
   /** Resolve an update's archive tier before considering detached sender-id aliases. */

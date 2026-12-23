@@ -57,7 +57,7 @@ def login_screen():
 
 def control(name, text=None, *, during_login=False):
     for _ in range(10):
-        tree = login_screen() if during_login else screen()
+        tree = login_screen() if during_login else (chat_screen() if name == "action_security" else screen())
         node = find(tree, PACKAGE + ":id/" + name, text)
         if node is not None:
             return node
@@ -100,6 +100,17 @@ def login(cert):
 
     # Only trust the certificate generated for this disposable server.
     digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text())).digest().hex(":")
+    def retry_form(tree):
+        save = find(tree, PACKAGE + ":id/save_button")
+        account = find(tree, PACKAGE + ":id/account_jid")
+        if (save is not None and save.get("enabled") == "true"
+                and account is not None and account.get("text") == "legacy@localhost"
+                and find(tree, PACKAGE + ":id/textinput_error") is not None):
+            tap(save)
+            return True
+        return False
+
+    retries = 0
     for _ in range(14):
         tree = login_screen()
         details = find(tree, "android:id/message")
@@ -108,21 +119,29 @@ def login(cert):
                 raise RuntimeError("Unexpected server certificate or login dialog")
             tap(find(tree, "android:id/button1", "Always"))
             break
+        if retries < 2 and retry_form(tree):
+            retries += 1
     else:
         controls = [n.get("resource-id") for n in tree.iter("node") if n.get("resource-id")]
         raise RuntimeError("No test certificate prompt, visible controls " + str(controls[:20]))
-    tap(control("cancel_button", "Skip", during_login=True))
-    for _ in range(10):
+    # On a slow emulator the connection may time out before or during the
+    # certificate prompt. Keep the same bounded retry budget across both.
+    for _ in range(24):
         tree = login_screen()
         if find(tree, PACKAGE + ":id/fab") is not None:
             return
-        for name, text in [("android:id/button1", "Next"), ("android:id/button2", "Deny"),
+        if retries < 2 and retry_form(tree):
+            retries += 1
+            continue
+        for name, text in [(PACKAGE + ":id/cancel_button", "Skip"),
+                           ("android:id/button1", "Next"), ("android:id/button2", "Deny"),
                            ("com.android.permissioncontroller:id/permission_deny_button", None)]:
             button = find(tree, name, text)
             if button is not None:
                 tap(button)
                 break
-    raise RuntimeError("Conversations did not reach the chat list")
+    controls = [n.get("resource-id") for n in tree.iter("node") if n.get("resource-id")]
+    raise RuntimeError("Conversations did not reach the chat list, visible controls " + str(controls[:20]))
 
 
 def stop():
@@ -148,9 +167,27 @@ def start(previous=None, empty=False):
     raise RuntimeError("Stored Conversations chat missing after restart")
 
 
+def chat_screen():
+    tree = screen()
+    # On a busy emulator Android can return to the launcher while the native
+    # desktop starts. Reopen the existing chat without repeating any send.
+    if os.environ.get("OMEMO_ANDROID") in ("desktop-mam", "desktop-retry") and find(tree, "com.google.android.apps.nexuslauncher:id/launcher") is not None:
+        check_device()
+        adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.ui.ConversationActivity")
+        for _ in range(10):
+            tree = screen()
+            if find(tree, PACKAGE + ":id/text_input") is not None:
+                break
+            chat = find(tree, PACKAGE + ":id/conversation_name", "sender")
+            if chat is not None:
+                tap(chat)
+                return screen()
+    return tree
+
+
 def exactly_once(body):
     for _ in range(8):
-        bubbles = [node.get("text", "") for node in screen().iter("node")
+        bubbles = [node.get("text", "") for node in chat_screen().iter("node")
                    if node.get("resource-id") == PACKAGE + ":id/message_body"]
         if sum(text.count(body) for text in bubbles) > 1:
             raise RuntimeError("Duplicate decrypted message in Conversations")
@@ -288,7 +325,8 @@ disk.dataPartition.size=3G
 """)
     state = root / "server"
     server = subprocess.Popen(["bash", HERE / "ejabberd-native.sh", "run", state,
-                               "45281", bottles.resolve(), "conversations"])
+                               "45281", bottles.resolve(), "conversations"],
+                              env=dict(os.environ, OMEMO_ANDROID=scenario))
     emulator = None
     try:
         emulator = subprocess.Popen([
@@ -304,7 +342,7 @@ disk.dataPartition.size=3G
         else:
             raise TimeoutError("Android or ejabberd boot timed out")
         check_device()
-        if scenario in ("persistence", "withdrawal", "notifications", "reconnect", "partial-sync", "concurrent"):
+        if scenario in ("persistence", "withdrawal", "notifications", "reconnect", "partial-sync", "concurrent", "burst-loss", "burst-expiry", "burst-mam", "dual-recovery", "desktop-mam", "desktop-retry"):
             adb("shell", "settings", "put", "system", "screen_off_timeout", "900000")
         for setting in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
             adb("shell", "settings", "put", "global", setting, "0")
@@ -350,6 +388,12 @@ if __name__ == "__main__":
     live.add_argument("bottles", type=Path)
     scenarios = live.add_mutually_exclusive_group()
     scenarios.add_argument("--attachments", dest="scenario", action="store_const", const="files")
+    scenarios.add_argument("--desktop-retry", dest="scenario", action="store_const", const="desktop-retry")
+    scenarios.add_argument("--desktop-mam", dest="scenario", action="store_const", const="desktop-mam")
+    scenarios.add_argument("--dual-recovery", dest="scenario", action="store_const", const="dual-recovery")
+    scenarios.add_argument("--burst-mam", dest="scenario", action="store_const", const="burst-mam")
+    scenarios.add_argument("--burst-expiry", dest="scenario", action="store_const", const="burst-expiry")
+    scenarios.add_argument("--burst-loss", dest="scenario", action="store_const", const="burst-loss")
     scenarios.add_argument("--concurrent", dest="scenario", action="store_const", const="concurrent")
     scenarios.add_argument("--partial-sync", dest="scenario", action="store_const", const="partial-sync")
     scenarios.add_argument("--reconnect", dest="scenario", action="store_const", const="reconnect")
@@ -401,7 +445,7 @@ if __name__ == "__main__":
         # Conversations can merge adjacent messages into one visible bubble.
         pattern = re.compile(re.escape(args.prefix) + r"(\d+)")
         for _ in range(12):
-            seen = [int(index) for node in screen().iter("node")
+            seen = [int(index) for node in chat_screen().iter("node")
                     if node.get("resource-id") == PACKAGE + ":id/message_body"
                     for index in pattern.findall(node.get("text", ""))]
             if len(seen) >= args.count:

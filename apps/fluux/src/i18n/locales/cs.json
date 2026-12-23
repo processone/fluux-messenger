@@ -783,6 +783,7 @@
         "wrapLines": "Zalamovat řádky",
         "unwrapLines": "Přestat zalamovat řádky",
         "deliveryFailed": "Zpráva nebyla doručena",
+        "deliveryUnconfirmed": "Doručení nepotvrzeno",
         "viewError": "Zobrazit chybu",
         "retry": "Zkusit znovu",
         "errorDetails": "Chyba: {{error}}",

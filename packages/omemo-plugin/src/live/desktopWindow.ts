@@ -10,6 +10,7 @@ const bundle = fileURLToPath(new URL('../../../../apps/fluux/src-tauri/target/om
 
 export async function desktopWindow(root: string, scenario:
   | { kind: 'remove'; stale: number; fingerprint: string }
+  | { kind: 'recovery'; phone: number; fingerprint: string }
   | { kind: 'approve'; persistent?: boolean; phone: number; fingerprint: string }) {
   const token = await readFile(join(bundle, 'token'), 'utf8')
   const home = await mkdtemp(join(root, 'desktop-'))
@@ -18,6 +19,7 @@ export async function desktopWindow(root: string, scenario:
   let resumed = false
   let stopping = false
   let device = 0
+  let ids: string[] = []
   let reply: ((command: object) => void) | undefined
   const server = createServer(async (req, res) => {
     if (req.method !== 'POST' || req.url !== '/' + token || req.headers.host !== '127.0.0.1:45284') {
@@ -31,6 +33,7 @@ export async function desktopWindow(root: string, scenario:
       for await (const chunk of req) body += chunk
       const report = JSON.parse(body)
       stage = report.stage
+      ids = report.ids ?? []
       if (stage === 'boot') respond({ ...scenario, resumed })
       else if (stage === 'failed') {
         failure = new Error('Desktop UI failed at ' + report.current + ' ' + JSON.stringify(report.controls))
@@ -46,7 +49,7 @@ export async function desktopWindow(root: string, scenario:
   // The runner owns a single disposable mock keychain. No credential path
   // survives launch, and the OS releases the contents after the final close.
   const path = join(home, 'lab-store')
-  const store = scenario.kind === 'approve' && scenario.persistent ? await open(path, 'wx+', 0o600) : undefined
+  const store = scenario.kind === 'recovery' || (scenario.kind === 'approve' && scenario.persistent) ? await open(path, 'wx+', 0o600) : undefined
   if (store) await unlink(path)
   function launch() {
     const child = spawn(join(bundle, 'fluux'), [], {
@@ -69,6 +72,7 @@ export async function desktopWindow(root: string, scenario:
     server.closeAllConnections()
   }
   return {
+    messageIds: () => ids,
     async restart() {
       if (!store || stage !== 'done' || failure) throw failure ?? new Error('Desktop not ready for restart')
       await stop()
@@ -80,7 +84,10 @@ export async function desktopWindow(root: string, scenario:
       app = launch()
     },
     async wait(expected: string) {
-      for (let i = 0; i < 600; i++) {
+      // A new native process must load the webview, reconnect and reopen
+      // its OMEMO store before the registration screen becomes available.
+      const attempts = expected === 'registered' && resumed ? 1200 : 600
+      for (let i = 0; i < attempts; i++) {
         if (failure) throw failure
         if (stage === expected && reply) return device
         await sleep(100)

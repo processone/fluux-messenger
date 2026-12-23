@@ -780,6 +780,7 @@
         "wrapLines": "Retour à la ligne",
         "unwrapLines": "Désactiver le retour à la ligne",
         "deliveryFailed": "Message non délivré",
+        "deliveryUnconfirmed": "Remise non confirmée",
         "viewError": "Voir l'erreur",
         "retry": "Réessayer",
         "errorDetails": "Erreur : {{error}}",

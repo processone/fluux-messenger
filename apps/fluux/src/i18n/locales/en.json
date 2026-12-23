@@ -777,6 +777,7 @@
         "wrapLines": "Wrap lines",
         "unwrapLines": "Stop wrapping lines",
         "deliveryFailed": "Message not delivered",
+        "deliveryUnconfirmed": "Delivery unconfirmed",
         "viewError": "View error",
         "retry": "Retry",
         "errorDetails": "Error: {{error}}",

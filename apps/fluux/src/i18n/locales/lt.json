@@ -781,6 +781,7 @@
         "wrapLines": "Laužyti eilutes",
         "unwrapLines": "Nebelaužyti eilučių",
         "deliveryFailed": "Žinutė nepristatyta",
+        "deliveryUnconfirmed": "Pristatymas nepatvirtintas",
         "viewError": "Peržiūrėti klaidą",
         "retry": "Bandyti dar kartą",
         "errorDetails": "Klaida: {{error}}",

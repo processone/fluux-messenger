@@ -783,6 +783,7 @@
         "wrapLines": "Zawijaj wiersze",
         "unwrapLines": "Przestań zawijać wiersze",
         "deliveryFailed": "Wiadomość niedostarczona",
+        "deliveryUnconfirmed": "Dostarczenie niepotwierdzone",
         "viewError": "Zobacz błąd",
         "retry": "Ponów",
         "errorDetails": "Błąd: {{error}}",

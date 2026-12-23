@@ -1,6 +1,10 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
+import { once } from 'node:events'
+import { WebSocket, WebSocketServer } from 'ws'
+import { parse } from 'ltx'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -183,6 +187,360 @@ it.runIf(ws && process.env.OMEMO_ANDROID === 'files')('transfers encrypted files
     await fixture.close()
   }
 }, 500_000)
+
+const interruptRetries = process.env.OMEMO_ANDROID === 'desktop-retry'
+it.runIf(ws && (interruptRetries || process.env.OMEMO_ANDROID === 'desktop-mam'))(
+  interruptRetries ? 'restores only the missing retries after another connection loss during desktop recovery'
+    : 'restores only unconfirmed retries and keeps recovered desktop rows across two restarts', async () => {
+    const root = process.env.OMEMO_LIVE_STATE
+    if (!root) throw new Error('Missing disposable installation directory')
+    const { phone, fingerprint } = await phoneIdentity()
+    const ids = deliveryIds(root)
+    const online = () => ids('online', 'legacy')
+    const batch = { prefix: 'Desk' + randomBytes(4).toString('hex'), count: 8, accepted: 3 }
+    let resumeAfter = 0
+    let reconnects = 0
+    let interrupt: 'burst' | 'retry' | undefined
+    let acknowledgements = 0
+    let heldQueries = 0
+    const retryWrites: string[] = []
+    let requestAck: (() => void) | undefined
+    const writes: string[] = []
+    const proxy = new WebSocketServer({ host: '127.0.0.1', port: 45285, handleProtocols: () => 'xmpp' })
+    proxy.on('connection', socket => {
+      if (resumeAfter) reconnects++
+      const upstream = new WebSocket(ws!, 'xmpp')
+      requestAck = () => upstream.send('<r xmlns="urn:xmpp:sm:3"/>')
+      const pending: string[] = []
+      let ready = false
+      upstream.once('open', async () => {
+        if (resumeAfter > Date.now()) await sleep(resumeAfter - Date.now())
+        if (upstream.readyState !== WebSocket.OPEN) return
+        ready = true
+        pending.splice(0).forEach(frame => upstream.send(frame))
+      })
+      socket.on('error', () => upstream.terminate())
+      upstream.on('error', () => socket.terminate())
+      socket.on('close', () => upstream.terminate())
+      upstream.on('close', () => socket.terminate())
+      socket.on('message', data => {
+        const frame = data.toString()
+        // A retry also requests immediate MAM confirmation. Keep that
+        // evidence unavailable until the fresh session, even on a fast server.
+        if (interrupt === 'retry' && frame.startsWith('<iq') && parse(frame).getChild('query', 'urn:xmpp:mam:2')) {
+          heldQueries++
+          return
+        }
+        if (frame.startsWith('<message')) {
+          const message = parse(frame)
+          const origin = message.getChild('origin-id')?.attrs.id
+          if (origin && message.getChild('encrypted')) {
+            if (interrupt === 'burst') {
+              writes.push(origin)
+              if (writes.length > batch.accepted) return
+            } else if (writes.includes(origin)) {
+              retryWrites.push(origin)
+              if (interrupt === 'retry' && retryWrites.length > 2) return
+            }
+          }
+        }
+        if (ready) upstream.send(frame)
+        else pending.push(frame)
+      })
+      upstream.on('message', data => {
+        const frame = data.toString()
+        if (interrupt && /^<a\s/.test(frame) && frame.includes('urn:xmpp:sm:3')) {
+          acknowledgements++
+          return
+        }
+        socket.send(frame)
+      })
+    })
+    await once(proxy, 'listening')
+    let ui: Awaited<ReturnType<typeof desktopWindow>> | undefined
+    try {
+      ui = await desktopWindow(root, { kind: 'recovery', phone, fingerprint })
+      const device = await ui.wait('registered')
+      const body = 'Fluux' + randomUUID().replaceAll('-', '')
+      const reply = 'Android' + randomUUID().replaceAll('-', '')
+      ui.proceed({ body })
+      await ui.wait('original')
+      await drive('reply', body, reply)
+      ui.proceed({ reply })
+      await ui.wait('verified')
+
+      const start = (await online()).length
+      const delivered = async () => (await online()).slice(start)
+      async function expireStream() {
+        expect(proxy.clients.size).toBe(1)
+        const [socket] = proxy.clients
+        const previous = reconnects
+        const before = acknowledgements
+        // Request a real acknowledgement and prove it was withheld.
+        requestAck!()
+        await expect.poll(() => acknowledgements).toBeGreaterThan(before)
+        resumeAfter = Date.now() + 2500
+        interrupt = undefined
+        socket.terminate()
+        await once(socket, 'close')
+        await expect.poll(() => reconnects, { timeout: 15_000 }).toBeGreaterThan(previous)
+      }
+      interrupt = 'burst'
+      ui.proceed(batch)
+      await ui.wait('prefix')
+      await expect.poll(delivered).toHaveLength(batch.accepted)
+      ui.proceed()
+      await ui.wait('written')
+      const submitted = ui.messageIds()
+      expect(new Set(submitted).size).toBe(batch.count)
+      expect(submitted.every(Boolean)).toBe(true)
+      const prefix = submitted.slice(0, batch.accepted)
+      expect(await delivered()).toEqual(prefix)
+      await expect.poll(() => writes).toEqual(submitted)
+      await expireStream()
+      ui.proceed()
+      await ui.wait('done')
+      expect(ui.messageIds()).toEqual(submitted)
+
+      const archived = async () => [...new Set((await ids('mam', 'sender')).filter(id => submitted.includes(id)))]
+      const desktop = ui
+      const restartForRetry = async (accepted: number) => {
+        await desktop.restart()
+        expect(await desktop.wait('registered')).toBe(device)
+        desktop.proceed({ ...batch, accepted, fingerprint })
+        await desktop.wait('reconciled')
+        expect(desktop.messageIds()).toEqual(submitted)
+        expect(await delivered()).toEqual(submitted.slice(0, accepted))
+        expect(await archived()).toEqual(submitted.slice(0, accepted))
+      }
+      await restartForRetry(batch.accepted)
+      let confirmed = batch.accepted
+      if (interruptRetries) {
+        // Retry 1 completes. Retry 2 reaches ejabberd without confirmation.
+        // Retry 3 is written locally but never reaches the server.
+        ui.proceed()
+        await ui.wait('retried')
+        confirmed++
+        await expect.poll(delivered).toEqual(submitted.slice(0, confirmed))
+        interrupt = 'retry'
+        for (const index of [confirmed, confirmed + 1]) {
+          ui.proceed({ inFlight: true })
+          await ui.wait('submitted')
+          expect(ui.messageIds()).toEqual(submitted)
+          await expect.poll(() => retryWrites).toEqual(submitted.slice(batch.accepted, index + 1))
+        }
+        confirmed++
+        await expect.poll(() => heldQueries).toBeGreaterThanOrEqual(2)
+        expect(await delivered()).toEqual(submitted.slice(0, confirmed))
+        await expireStream()
+        ui.proceed({ disconnected: true })
+        await ui.wait('done')
+        expect(ui.messageIds()).toEqual(submitted)
+        await drive('check-burst', batch.prefix, String(confirmed))
+        await restartForRetry(confirmed)
+      }
+      for (let i = confirmed; i < batch.count; i++) {
+        ui.proceed()
+        await ui.wait('retried')
+        await expect.poll(delivered).toEqual(submitted.slice(0, i + 1))
+      }
+      ui.proceed()
+      await ui.wait('done')
+      expect(ui.messageIds()).toEqual(submitted)
+      await drive('check-burst', batch.prefix, String(batch.count))
+
+      await ui.restart()
+      expect(await ui.wait('registered')).toBe(device)
+      ui.proceed({ ...batch, fingerprint, recovered: true })
+      await ui.wait('done')
+      expect(ui.messageIds()).toEqual(submitted)
+      expect(await archived()).toEqual(submitted)
+      expect(await delivered()).toEqual(submitted)
+      const interrupted = interruptRetries ? submitted.slice(batch.accepted, confirmed + 1) : []
+      expect(retryWrites).toEqual([...interrupted, ...submitted.slice(confirmed)])
+      await drive('check-burst', batch.prefix, String(batch.count))
+    } finally {
+      proxy.close()
+      for (const socket of proxy.clients) socket.terminate()
+      await ui?.close()
+    }
+  }, interruptRetries ? 480_000 : 360_000)
+
+// Hold actual MAM replies so both clients have to contend for the same
+// account claim. The controller never supplies the recovery decision.
+async function recoverTogether(desktop: LivePeer, tablet: LivePeer, phone: number, messages: Array<{ id: string; body: string }>) {
+  const split = 5
+  const readers = [desktop, tablet]
+  await Promise.all(readers.map(peer => peer.recovery('hold')))
+  const reading = (peer: LivePeer) => expect.poll(async () => (await peer.recovery('status')).reading).toBe(true)
+  const waiting = (peer: LivePeer) => expect.poll(async () => (await peer.recovery('status')).conflicts).toBeGreaterThan(0)
+  try {
+    const [first, second, last] = await Promise.all([
+      desktop.reconcile({ to, messages: messages.slice(0, split) }),
+      (async () => {
+        await reading(desktop)
+        return tablet.reconcile({ to, messages })
+      })(),
+      (async () => {
+        await waiting(tablet)
+        expect((await tablet.recovery('status')).reading).toBe(false)
+        await desktop.recovery('release')
+        await reading(tablet)
+        return desktop.reconcile({ to, messages })
+      })(),
+      (async () => {
+        await waiting(desktop)
+        await tablet.recovery('release')
+      })(),
+    ])
+    const ids = messages.map(message => message.id)
+    expect(first.archived).toEqual(ids.slice(0, 3))
+    expect(first.retried).toEqual(ids.slice(3, split))
+    expect(second.archived).toEqual(ids.slice(0, split))
+    expect(second.retried).toEqual(ids.slice(split))
+    for (const result of [first, second]) {
+      expect(result.wireIds).toEqual(result.retried)
+      expect(result.outgoing).toHaveLength(result.retried.length)
+      for (const wire of result.outgoing) {
+        expect(wire.hasClearContent).toBe(false)
+        expect(wire.format).toContain('legacy')
+        expect(wire.recipients.legacy).toContainEqual({ device: phone })
+      }
+    }
+    expect(last).toEqual({ archived: ids, retried: [], wireIds: [], outgoing: [] })
+    expect(await tablet.reconcile({ to, messages })).toEqual(last)
+  } finally {
+    await Promise.all(readers.map(peer => peer.recovery('release')))
+  }
+}
+
+const dualRecovery = process.env.OMEMO_ANDROID === 'dual-recovery'
+const reconcileBurst = dualRecovery || process.env.OMEMO_ANDROID === 'burst-mam'
+const expiredBurst = reconcileBurst || process.env.OMEMO_ANDROID === 'burst-expiry'
+it.runIf(ws && (expiredBurst || process.env.OMEMO_ANDROID === 'burst-loss'))(dualRecovery
+  ? 'serializes overlapping recovery from two independent Fluux devices'
+  : reconcileBurst ? 'reconciles an expired encrypted burst through MAM and retries only missing sends'
+  : expiredBurst ? 'reports unconfirmed encrypted sends when the interrupted stream expires'
+  : 'resumes an encrypted burst after losing acknowledgements and later writes', async () => {
+  const stateRoot = process.env.OMEMO_LIVE_STATE
+  if (!stateRoot) throw new Error('Missing disposable installation directory')
+  const fixture = liveMessagingFixture(ws!)
+  try {
+    const sender = await fixture.connect('sender', 'desktop', ['omemo2', 'legacy'], {
+      stateRoot, manualArchive: true, rotationClock: Date.now(),
+    })
+    const android = await exchange(sender, true)
+    await sender.decide({ peer: to, fingerprint: android.fingerprint, decision: 'verified' })
+    const prefix = 'Loss' + randomBytes(4).toString('hex')
+    const bodies = Array.from({ length: 8 }, (_, i) => prefix + i)
+    const onlineIds = () => deliveryIds(stateRoot)('online', 'legacy')
+    const start = (await onlineIds()).length
+    const observed = async () => (await onlineIds()).slice(start)
+    const cutAfter = 3
+    const pending = sender.burst({ to, bodies, cutAfter })
+    const [sent] = await Promise.all([pending, (async () => {
+      await expect.poll(observed, { timeout: 10_000 }).toHaveLength(cutAfter)
+      await sender.network('cut')
+    })()])
+    expect(new Set(sent.ids).size).toBe(bodies.length)
+    expect(sent.wireIds).toEqual(sent.ids)
+    expect(sent.outgoing).toMatchObject(bodies.map(() => ({
+      format: ['legacy'], hasClearContent: false,
+      recipients: { omemo2: [], legacy: [{ device: Number(android.deviceId) }] },
+    })))
+    expect(await observed()).toEqual(sent.ids.slice(0, cutAfter))
+
+    // No application resend. XEP-0198 must select only the missing suffix.
+    if (expiredBurst) await sender.network('pause')
+    const online = sender.reconnectAt(Date.now())
+    if (expiredBurst) {
+      try {
+        await expect.poll(async () => (await sender.network('status')).offline).toBe(true)
+        await new Promise(resolve => setTimeout(resolve, 2_500))
+      } finally {
+        await sender.network('resume')
+      }
+    }
+    expect(await online).toEqual({ sameManager: true, observedDisconnect: true })
+    const status = await sender.network('status')
+    expect(status.sessions).toEqual([expiredBurst ? 'fresh' : 'resumed'])
+    // The entire burst lost its acknowledgements, including the delivered prefix.
+    expect(status.unconfirmed).toEqual(expiredBurst ? sent.ids : [])
+    if (reconcileBurst) {
+      const messages = status.unconfirmed.map((id, i) => ({ id, body: bodies[i] }))
+      const prefixIds = sent.ids.slice(0, cutAfter)
+      const missing = sent.ids.slice(cutAfter)
+      // A retry can trigger a separate archive confirmation for its local
+      // row. Every read must show a contiguous prefix. Delivery is measured
+      // independently by the online log, never by counting MAM replays.
+      const archiveLengths = async () => {
+        const pages: string[][] = []
+        for (const id of await deliveryIds(stateRoot)('mam', 'sender')) {
+          if (!sent.ids.includes(id)) continue
+          if (id === sent.ids[0]) pages.push([])
+          const page = pages.at(-1)
+          expect(id).toBe(sent.ids[page?.length ?? 0])
+          page!.push(id)
+        }
+        return pages.map(page => page.length)
+      }
+      if (dualRecovery) {
+        const tablet = await fixture.connect('sender', 'tablet', ['omemo2', 'legacy'], { stateRoot, manualArchive: true })
+        expect(tablet.device).not.toBe(sender.device)
+        expect(tablet.fingerprint === sender.fingerprint).toBe(false)
+        await tablet.decide({ peer: to, fingerprint: android.fingerprint, decision: 'verified' })
+        // Unsent text is unavailable in MAM. Model two installations with
+        // overlapping copies of the original ordered outbox.
+        await recoverTogether(sender, tablet, Number(android.deviceId), messages)
+        const lengths = await archiveLengths()
+        expect(lengths[0]).toBe(cutAfter)
+        expect(lengths).toContain(5)
+        expect(lengths.slice(-2)).toEqual([sent.ids.length, sent.ids.length])
+      } else {
+        const recovery = await sender.reconcile({ to, messages })
+        expect((await archiveLengths())[0]).toBe(cutAfter)
+        expect(recovery.archived).toEqual(prefixIds)
+        expect(recovery.retried).toEqual(missing)
+        expect(recovery.wireIds).toEqual(missing)
+        expect(recovery.outgoing).toMatchObject(missing.map(() => ({
+          format: ['legacy'], hasClearContent: false,
+          recipients: { omemo2: [], legacy: [{ device: Number(android.deviceId) }] },
+        })))
+        expect(await sender.reconcile({ to, messages })).toEqual({
+          archived: sent.ids, retried: [], wireIds: [], outgoing: [],
+        })
+        expect((await archiveLengths()).at(-1)).toBe(sent.ids.length)
+      }
+    }
+    const delivered = expiredBurst && !reconcileBurst ? sent.ids.slice(0, cutAfter) : sent.ids
+    await expect.poll(observed).toEqual(delivered)
+    await drive('check-burst', prefix, String(delivered.length))
+
+    const reply = 'Android' + randomUUID().replaceAll('-', '')
+    await drive('send', reply)
+    const incoming = () => sender.incomingId({ from: to, body: reply })
+    await expect.poll(incoming, { timeout: 15_000 }).toBeTruthy()
+    expect(await sender.observe({ id: (await incoming())!, body: reply })).toMatchObject({
+      delivered: 1, events: 1, wire: [{ format: ['legacy'], hasClearContent: false }],
+    })
+    const body = 'After' + randomUUID().replaceAll('-', '')
+    const next = await sender.send({ to, body })
+    expect(next.id).toBeTruthy()
+    expect(next.outgoing).toHaveLength(1)
+    expect(next.outgoing[0].hasClearContent).toBe(false)
+    if (dualRecovery) {
+      expect(next.outgoing[0].format).toContain('legacy')
+      expect(next.outgoing[0].recipients.legacy).toContainEqual({ device: Number(android.deviceId) })
+    } else {
+      expect(next.outgoing[0].format).toEqual(['legacy'])
+      expect(next.outgoing[0].recipients.legacy).toEqual([{ device: Number(android.deviceId) }])
+    }
+    await drive('check-message', body)
+    expect(await observed()).toEqual([...delivered, next.id])
+  } finally {
+    await fixture.close()
+  }
+}, 240_000)
 
 const concurrent = process.env.OMEMO_ANDROID === 'concurrent'
 const partialSync = concurrent || process.env.OMEMO_ANDROID === 'partial-sync'

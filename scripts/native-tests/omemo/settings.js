@@ -41,14 +41,15 @@ window.addEventListener('DOMContentLoaded', async () => {
   try {
     const scenario = await step('boot')
     const { stale, fingerprint } = scenario
-    const approval = scenario.kind === 'approve'
+    const recovery = scenario.kind === 'recovery'
+    const approval = scenario.kind === 'approve' || recovery
     await wait('startup', () => visible(get('#jid')) || visible(get('[data-nav=settings]')))
     if (!get('[data-nav=settings]')) {
       await fill('#jid', approval ? 'sender@localhost' : 'legacy@localhost')
       await fill('#password', approval ? 'pw-sender-1' : 'pw-legacy-1')
       if (get('#remember')?.checked) get('#remember').click()
       if (!get('#server')) await click('advanced', () => get('#login-advanced-mode'))
-      await fill('#server', 'ws://127.0.0.1:45281/ws')
+      await fill('#server', recovery ? 'ws://127.0.0.1:45285/ws' : 'ws://127.0.0.1:45281/ws')
       const minimum = await wait('local websocket', () => get('form[name=login] select'))
       minimum.value = '0'
       minimum.dispatchEvent(new Event('change', { bubbles: true }))
@@ -64,13 +65,26 @@ window.addEventListener('DOMContentLoaded', async () => {
     await openDevices()
     if (scenario.resumed) {
       await wait('restored OMEMO', () => get('[role=switch][aria-describedby=omemo-availability][aria-checked=true]'))
-    } else await click('enable', () => get('[role=switch][aria-describedby=omemo-availability][aria-checked=false]'))
+    } else {
+      if (recovery) await wait('initial device list', () => get('[data-testid=omemo-list-legacy]'))
+      await click('enable', () => get('[role=switch][aria-describedby=omemo-availability][aria-checked=false]'))
+    }
     const rows = () => [...document.querySelectorAll('[data-testid=omemo-list-legacy] li')]
     const id = row => Number(row.querySelector('p')?.textContent.match(/^Device ID (\d+)$/)?.[1])
-    const device = await wait('registration', () => {
+    const localDevice = () => {
       const self = rows().find(row => row.textContent.includes('This device'))
       return self && id(self)
-    })
+    }
+    // A settings read can finish before the local device has published.
+    // Reopen the panel once to request fresh lists through the UI.
+    if (recovery) {
+      for (let n = 0; n < 30 && !localDevice(); n++) await sleep(200)
+      if (!localDevice()) {
+        await click('leave devices', () => get('[data-nav=contacts]'))
+        await openDevices()
+      }
+    }
+    const device = await wait('registration', localDevice)
     const thread = () => get('[data-conversation-messages]')?.innerText || ''
     if (approval) {
       const first = await step('registered', { device })
@@ -108,10 +122,73 @@ window.addEventListener('DOMContentLoaded', async () => {
         await wait('restored fingerprint', () => row(first.fingerprint)?.innerText.includes('Verified') &&
           !row(first.fingerprint).innerText.includes('Inactive'))
       }
+      async function recover(command) {
+        const { prefix, count, accepted } = command
+        const batch = () => [...document.querySelectorAll('[data-conversation-messages] [data-message-row-id]')]
+          .filter(row => row.innerText.includes(prefix))
+        const ids = () => batch().map(row => row.dataset.originId || row.dataset.messageId)
+        const valid = (row, index, pending) => row.innerText.includes(prefix + index) &&
+          !row.innerText.includes('Message not delivered') &&
+          row.innerText.includes('Delivery unconfirmed') === pending &&
+          !!button('Retry', row) === pending
+        const check = (stage, pendingFrom, archived) => wait(stage, () => {
+          const list = batch()
+          return list.length === count && list.every((row, i) => valid(row, i, i >= pendingFrom) &&
+            (i >= archived || !!row.dataset.stanzaId))
+        })
+        if (!scenario.resumed) {
+          for (let i = 0; i < count; i++) {
+            if (i === accepted) await step('prefix')
+            await send(prefix + i)
+            await wait('composer row ' + i, () => batch().length === i + 1)
+          }
+          await step('written', { ids: ids() })
+          for (let n = 0; n < 30; n++) {
+            const list = batch()
+            if (list.length === count && list.slice(accepted).every((row, i) => valid(row, i + accepted, true))) break
+            if (n === 29) { current = 'stream expired'; throw new Error(current) }
+            await sleep(500)
+          }
+        } else if (command.recovered) {
+          await check('restored confirmations', count, count)
+        } else {
+          await check('restored failures', accepted, accepted)
+          let action = await step('reconciled', { ids: ids() })
+          for (let i = accepted; i < count; i++) {
+            await click('retry ' + i, () => button('Retry', batch()[i]))
+            if (action.inFlight) {
+              // The proxy holds both stream and archive confirmation. The
+              // clicked row must leave the retry state before the next cut.
+              await wait('retry submitted ' + i, () => {
+                const row = batch()[i]
+                return row && !row.dataset.stanzaId && valid(row, i, false)
+              })
+              action = await step('submitted', { ids: ids() })
+              if (action.disconnected) {
+                await wait('interrupted retry pending', () => {
+                  const list = batch()
+                  return list.length === count && list.slice(i).every((row, j) => valid(row, i + j, true))
+                })
+                await step('done', { ids: ids() })
+                return
+              }
+            } else {
+              await wait('retry archived ' + i, () => {
+                const row = batch()[i]
+                return row?.dataset.stanzaId && valid(row, i, false)
+              })
+              action = await step('retried')
+            }
+          }
+          await check('all recovered', count, count)
+        }
+        await step('done', { ids: ids() })
+      }
       await openPhone()
       if (scenario.resumed) {
         await checkVerified()
         await chat()
+        if (recovery) return await recover(first)
         for (let command = first; ; command = await step('done')) {
           if (command.withdrawn) {
             await send(command.blocked)
@@ -147,6 +224,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       const { reply } = await step('original')
       await wait('original reply', () => thread().includes(reply))
       const next = await step('verified')
+      if (recovery) return await recover(next)
       if (next.fingerprint === fingerprint) throw new Error('Unchanged key')
       await send(next.blocked)
       await wait('held warning', () => document.body.innerText.includes('added a new key after you verified them') &&
@@ -203,6 +281,15 @@ window.addEventListener('DOMContentLoaded', async () => {
   } catch {
     console.error('[Fluux] OMEMO lab failed at ' + current)
     await step('failed', { current, controls: {
+      reconnecting: document.body.innerText.includes('Reconnecting'),
+      login: !!get('#jid'),
+      offline: !!get('textarea[disabled]'),
+      unconfirmed: (document.body.innerText.match(/Delivery unconfirmed/g) || []).length,
+      retry: [...document.querySelectorAll('button')].filter(el => el.innerText === 'Retry').length,
+      rows: document.querySelectorAll('[data-conversation-messages] [data-message-row-id]').length,
+      archived: document.querySelectorAll('[data-conversation-messages] [data-stanza-id]').length,
+      enabled: !!get('[role=switch][aria-describedby=omemo-availability][aria-checked=true]'),
+      local: document.body.innerText.includes('This device'),
       devices: document.querySelectorAll('[data-testid=omemo-list-legacy] li').length,
       chats: document.querySelectorAll('.sidebar-row').length,
       thread: !!get('[data-conversation-messages]'),

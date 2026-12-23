@@ -777,6 +777,7 @@
         "wrapLines": "Regels afbreken",
         "unwrapLines": "Regels niet meer afbreken",
         "deliveryFailed": "Bericht niet bezorgd",
+        "deliveryUnconfirmed": "Bezorging niet bevestigd",
         "viewError": "Fout bekijken",
         "retry": "Opnieuw proberen",
         "errorDetails": "Fout: {{error}}",

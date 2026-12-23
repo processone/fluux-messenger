@@ -782,6 +782,7 @@
         "wrapLines": "Zalamovať riadky",
         "unwrapLines": "Prestať zalamovať riadky",
         "deliveryFailed": "Správa nebola doručená",
+        "deliveryUnconfirmed": "Doručenie nepotvrdené",
         "viewError": "Zobraziť chybu",
         "retry": "Skúsiť znova",
         "errorDetails": "Chyba: {{error}}",

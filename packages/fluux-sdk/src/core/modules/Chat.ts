@@ -1,3 +1,4 @@
+import { withBurstClaim } from './burstRecovery'
 import { badgeMessageKey } from '../../diagnostics/badgeIdentity'
 import { attachmentElements } from './attachmentElements'
 import { isOwnRoomMessage, roomSelf } from '../../utils/roomSelf'
@@ -22,6 +23,7 @@ import {
   NS_REACTIONS,
   NS_CORRECTION,
   NS_RETRACT,
+  NS_MAM,
   NS_OOB,
   NS_THUMBS,
   NS_FILE_METADATA,
@@ -1329,6 +1331,45 @@ export class Chat extends BaseModule {
       sent = true
     } finally {
       finishRetry?.(sent)
+    }
+    if (wasEncrypted && this.deps.stores?.connection?.getServerInfo?.()?.features?.includes(NS_MAM)) {
+      void this.mamModule.confirmArchivedSends(getBareJid(to), messageId).catch(() => {})
+    }
+  }
+
+  private readonly recoveringPeers = new Set<string>()
+
+  /**
+   * Explicit recovery for an ordered batch of unconfirmed encrypted text sends.
+   * Only use after stream expiry on a server known to archive every outgoing
+   * message synchronously. MAM alone cannot guarantee recipient delivery.
+   * The caller must keep new sends paused and supply the original account's
+   * messages in write order, including the same first ID on every device.
+   * Recovery requires exclusive PEP node creation and deletion. An ambiguous
+   * archive or unavailable claim leaves retries to the caller.
+   */
+  async reconcileEncryptedBurst(to: string, messages: readonly { id: string; body: string }[]) {
+    const peer = getBareJid(to)
+    const session = this.captureQuery()
+    const batch = messages.map(({ id, body }) => ({ id, body }))
+    const ids = batch.map(row => row.id)
+    if (!peer || !ids.length || ids.some(id => !id) || new Set(ids).size !== ids.length) {
+      throw new Error('Expected distinct unconfirmed messages')
+    }
+    if (this.recoveringPeers.has(peer)) throw new Error('Recovery already in progress')
+    this.recoveringPeers.add(peer)
+    try {
+      return await withBurstClaim(this.deps, ids[0], session, async () => {
+        // Read after acquisition: another device may have advanced the prefix.
+        const prefix = await this.mamModule.archivedBurstPrefix(peer, ids)
+        for (const { id, body } of batch.slice(prefix)) {
+          session.assertCurrent()
+          await this.resendMessage(peer, body, id, undefined, undefined, undefined, true)
+        }
+        return { archived: ids.slice(0, prefix), retried: ids.slice(prefix) }
+      })
+    } finally {
+      this.recoveringPeers.delete(peer)
     }
   }
 

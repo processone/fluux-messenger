@@ -783,6 +783,7 @@
         "wrapLines": "Prelomi vrstice",
         "unwrapLines": "Ne lomi več vrstic",
         "deliveryFailed": "Sporočilo ni bilo dostavljeno",
+        "deliveryUnconfirmed": "Dostava ni potrjena",
         "viewError": "Poglej napako",
         "retry": "Poskusi znova",
         "errorDetails": "Napaka: {{error}}",

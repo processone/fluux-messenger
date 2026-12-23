@@ -780,6 +780,7 @@
         "wrapLines": "Lauzt rindas",
         "unwrapLines": "Beigt lauzt rindas",
         "deliveryFailed": "Ziņojums nav piegādāts",
+        "deliveryUnconfirmed": "Piegāde nav apstiprināta",
         "viewError": "Skatīt kļūdu",
         "retry": "Mēģināt vēlreiz",
         "errorDetails": "Kļūda: {{error}}",

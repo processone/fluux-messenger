@@ -781,6 +781,7 @@
         "wrapLines": "Перанос радкоў",
         "unwrapLines": "Адключыць перанос радкоў",
         "deliveryFailed": "Паведамленне не дастаўлена",
+        "deliveryUnconfirmed": "Дастаўка не пацверджана",
         "viewError": "Паказаць памылку",
         "retry": "Паўтарыць",
         "errorDetails": "Памылка: {{error}}",

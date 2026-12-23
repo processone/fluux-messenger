@@ -59,7 +59,9 @@ type Wire = {
 export interface PeerRequests {
   connect: { input: undefined; output: Identity }
   send: { input: Content & { to: string; inspectExchange?: boolean }; output: { id?: string; captionId?: string; code?: string; outgoing: Wire[] } }
-  burst: { input: { to: string; bodies: string[] }; output: { ids: string[]; wireIds: string[]; outgoing: Wire[] } }
+  recovery: { input: 'hold' | 'status' | 'release'; output: { reading: boolean; conflicts: number } }
+  reconcile: { input: { to: string; messages: Sample[] }; output: { archived: string[]; retried: string[]; wireIds: string[]; outgoing: Wire[] } }
+  burst: { input: { to: string; bodies: string[]; cutAfter?: number }; output: { ids: string[]; wireIds: string[]; outgoing: Wire[] } }
   wait: { input: { id: string; body: string }; output: { received: true } }
   slot: { input: { name: string; size: number }; output: Awaited<ReturnType<XMPPClient['server']['requestUploadSlot']>> }
   attachment: { input: { peer: string; id: string; captionId: string }; output: FileAttachment | undefined }
@@ -82,8 +84,8 @@ export interface PeerRequests {
   rotationFault: { input: PublishFault; output: void }
   rotationSnapshot: { input: undefined; output: RotationSnapshot }
   rotateAt: { input: number; output: void }
-  network: { input: 'pause' | 'resume' | 'release' | 'status' | { peer: string; hold: Protocol; failures?: number }
-    output: { offline: boolean; replies: Protocol[]; reads: Record<Protocol, number> } }
+  network: { input: 'cut' | 'pause' | 'resume' | 'release' | 'status' | { peer: string; hold: Protocol; failures?: number }
+    output: { offline: boolean; sessions: string[]; unconfirmed: string[]; replies: Protocol[]; reads: Record<Protocol, number> } }
   reconnectAt: { input: number; output: { sameManager: boolean; observedDisconnect: boolean } }
   holdFirst: { input: Content & { to: string; device: number; select?: number[] }; output: { id: string; exchange: string; wire: Wire } }
   releaseFirst: { input: string; output: void }
@@ -156,7 +158,14 @@ class LiveClient extends XMPPClient {
       reads[version]++
       if (version === pendingList.hold && reads[version] <= pendingList.failures) throw new Error('service-unavailable')
     }
-    const reply = await super.sendIQ(iq, timeoutMs)
+    const reply = await super.sendIQ(iq, timeoutMs).catch(error => {
+      if (pubsub?.getChild('create') && error?.condition === 'conflict') recoveryConflicts++
+      throw error
+    })
+    if (query && recoveryGate && manualQuery.getStore()) {
+      recoveryReading = true
+      try { await recoveryGate.wait } finally { recoveryReading = false }
+    }
     if (pendingList && pendingList === listGate && version) {
       replies.add(version)
       if (version === pendingList.hold) await pendingList.wait
@@ -181,6 +190,12 @@ class LiveClient extends XMPPClient {
       beforeWrite?.()
       hold.stanza = parse(stanza.toString())
       return
+    }
+    const cut = burstCut
+    if (cut && stanza.is('message') && stanza.attrs.to === cut.to && stanza.getChild('origin-id', NS_STANZA_ID)) {
+      // Suppress acknowledgements even for the prefix that the server receives.
+      if (++cut.count === 1) cut.upstream.pause()
+      if (cut.count > cut.after) await cut.forward.wait
     }
     await super.sendStanza(stanza, beforeWrite)
   }
@@ -213,17 +228,23 @@ function gate() {
   const wait = new Promise<void>(resolve => { release = resolve })
   return { wait, release }
 }
+let recoveryGate: ReturnType<typeof gate> | undefined
+let recoveryReading = false
+let recoveryConflicts = 0
 let offlineGate: ReturnType<typeof gate> | undefined
 let observedOffline = false
 let missedPeer: string | undefined
 const reads = { omemo2: 0, legacy: 0 }
 let listGate: (ReturnType<typeof gate> & { hold: Protocol; failures: number }) | undefined
 const replies = new Set<Protocol>()
+let burstCut: { to: string; after: number; count: number; upstream: Socket; forward: ReturnType<typeof gate> } | undefined
+const sessions: string[] = []
+const unconfirmed: string[] = []
 let transportConnections = 0
-const transport = new Set<Socket>()
+const transport = new Map<Socket, Socket>()
 const server = rotationClock === undefined ? undefined : createServer((incoming) => {
   const upstream = connectSocket(Number(new URL(options.ws).port), '127.0.0.1')
-  transport.add(incoming)
+  transport.set(incoming, upstream)
   ++transportConnections
   incoming.on('error', () => upstream.destroy())
   upstream.on('error', () => incoming.destroy())
@@ -333,6 +354,8 @@ const waiting = new Map<string, (message: Message) => void>()
 const deliveredContent = (message: Message, body: string) =>
   message.body === body && protocolId !== undefined && message.securityContext?.protocolId === protocolId
 const unwatch = [
+  client.subscribe('chat:message-unconfirmed', ({ messageId }) => { unconfirmed.push(messageId) }),
+  client.subscribe('connection:session', ({ kind }) => { sessions.push(kind) }),
   client.subscribe('chat:message', ({ message }) => {
     messages.push(message)
     waiting.get(message.originId ?? message.id)?.(message)
@@ -449,12 +472,46 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
     const sent = outgoing.slice(start).filter(stanza => !isEmptyReply(stanza))
     return { id, code, captionId: sent[1]?.attrs.id, outgoing: sent.map(stanza => summarize(stanza, null, content, content.inspectExchange)) }
   },
-  async burst({ to, bodies }) {
+  async recovery(action) {
+    if (action === 'hold') recoveryGate = gate()
+    if (action === 'release') {
+      recoveryGate?.release()
+      recoveryGate = undefined
+    }
+    return { reading: recoveryReading, conflicts: recoveryConflicts }
+  },
+  async reconcile({ to, messages }) {
+    const start = outgoing.length
+    const result = await manualQuery.run(new Set<string>(), () => client.messages.reconcileEncryptedBurst(to, messages))
+    await client.barrier()
+    const sent = outgoing.slice(start).filter(stanza => stanza.attrs.to === to && !isEmptyReply(stanza) &&
+      (stanza.getChild('body') || stanza.getChild('encrypted')))
+    return {
+      ...result, wireIds: sent.map(wireId),
+      outgoing: sent.map(stanza => summarize(stanza, null, messages.find(row => row.id === wireId(stanza))!)),
+    }
+  },
+  async burst({ to, bodies, cutAfter }) {
+    if (cutAfter !== undefined) {
+      const [upstream] = transport.values()
+      if (!upstream || transport.size !== 1 || cutAfter < 1 || cutAfter >= bodies.length) {
+        throw new Error('Expected one loopback connection and a split within the burst')
+      }
+      if (!client.getStreamManagementState()?.id) throw new Error('Stream management is unavailable')
+      sessions.length = 0
+      unconfirmed.length = 0
+      burstCut = { to, after: cutAfter, count: 0, upstream, forward: gate() }
+    }
     const start = outgoing.length
     // Promise.all returns input order. Measure actual transmission separately
     // from the SDK observer, including any unexpected cleartext fallback.
-    const ids = await Promise.all(bodies.map(body => client.messages.sendMessage(to, body)))
-    await client.barrier()
+    let ids: string[]
+    try {
+      ids = await Promise.all(bodies.map(body => client.messages.sendMessage(to, body)))
+      if (cutAfter === undefined) await client.barrier()
+    } finally {
+      burstCut = undefined
+    }
     const sent = outgoing.slice(start).filter(stanza => stanza.attrs.to === to && !isEmptyReply(stanza) &&
       (stanza.getChild('body') || stanza.getChild('encrypted')))
     return {
@@ -603,7 +660,14 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
     await activePlugin().resumeSignedPreKeyMaintenance()
   },
   async network(action) {
-    if (action === 'pause') {
+    if (action === 'cut') {
+      const [socket] = transport.keys()
+      if (!burstCut || transport.get(socket) !== burstCut.upstream) throw new Error('Expected an active burst')
+      // The server observed the prefix. Stop forwarding client bytes before
+      // letting the remaining writes reach the SDK's real WebSocket.
+      socket.pause()
+      burstCut.forward.release()
+    } else if (action === 'pause') {
       listGate = undefined
       observedOffline = false
       offlineGate = gate()
@@ -619,7 +683,7 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
       reads.omemo2 = reads.legacy = 0
       listGate = { ...gate(), hold: action.hold, failures: action.failures ?? 0 }
     }
-    return { offline: observedOffline, replies: [...replies].sort(), reads }
+    return { offline: observedOffline, sessions, unconfirmed, replies: [...replies].sort(), reads }
   },
   async reconnectAt(time) {
     if (rotationClock === undefined || !transport.size || !client.e2ee) throw new Error('No rotation transport to reconnect')
@@ -646,7 +710,7 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
         reject(new Error(`Real transport did not reconnect (connections: ${transportConnections}; statuses: ${statuses.join(', ')})`))
       }, 20_000)
       rotationClock = time
-      for (const socket of transport) socket.resetAndDestroy()
+      for (const socket of transport.keys()) socket.resetAndDestroy()
     })
     await client.barrier()
     return reconnected
@@ -677,6 +741,8 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
   },
   enable,
   async disconnect() {
+    recoveryGate?.release()
+    burstCut?.forward.release()
     offlineGate?.release()
     listGate?.release()
     plugin?.pauseSignedPreKeyMaintenance()
@@ -684,7 +750,7 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
     unwatch.forEach((stop) => stop())
     try { await client.disconnect({ invalidateFastToken: true }) } finally {
       client.destroy()
-      for (const socket of transport) socket.destroy()
+      for (const socket of transport.keys()) socket.destroy()
       if (server?.listening) await new Promise<void>((resolve) => server.close(() => resolve()))
     }
   },

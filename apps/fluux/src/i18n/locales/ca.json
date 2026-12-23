@@ -781,6 +781,7 @@
         "wrapLines": "Ajusta les línies",
         "unwrapLines": "Desactiva l'ajust de línies",
         "deliveryFailed": "Missatge no lliurat",
+        "deliveryUnconfirmed": "Lliurament sense confirmar",
         "viewError": "Veure error",
         "retry": "Reintentar",
         "errorDetails": "Error: {{error}}",
