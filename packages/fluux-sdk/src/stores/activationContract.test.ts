@@ -7,6 +7,7 @@ import type { MessageRowRef } from '../utils/messageIdentity'
 import { chatStore } from './chatStore'
 import { roomStore, _resetRoomReadStateForTesting } from './roomStore'
 import { createMessage, createRoom } from './roomStore.testHelpers'
+import { decideActivation } from './shared/activationDecision'
 import { _resetForTesting as resetThrottles } from './shared/throttledStorage'
 
 const A = 'a@example.org'
@@ -105,14 +106,24 @@ describe.each(['chat', 'room'] as const)('%s activation contract', kind => {
 
   it.each(orders)('B₁ → C → B₂, completion order %i %i %i', async (...order) => {
     holdReads()
-    start(B, '42')
-    start(C, 'other')
-    start(B, target)
+    const requests = [
+      { destination: B, target: '42' },
+      { destination: C, target: 'other' },
+      { destination: B, target },
+    ]
+    for (const request of requests) start(request.destination, request.target)
     expect(changes).toEqual([])
     expect(reads).toHaveLength(3)
     let published = false
     for (const index of order) {
+      // Compare with actual subscriber notifications, retaining the independent
+      // contract below so a matching defect in both implementations still fails.
+      const offset = changes.length
+      const decision = decideActivation(requests[index], published ? null : requests[2], true)
       await finish(index)
+      expect(changes.slice(offset)).toEqual(decision.kind === 'publish'
+        ? [{ active: decision.destination, jump: decision.target }]
+        : [])
       if (index === 2) published = true
       expect(changes).toEqual(published ? [{ active: B, jump: target }] : [])
       expect(store.getState()).toMatchObject({ activationTarget: B, activationPending: !published })
@@ -121,14 +132,19 @@ describe.each(['chat', 'room'] as const)('%s activation contract', kind => {
 
   it.each(['clear', 'reset', 'return'] as const)('discards the pending jump on %s', async action => {
     holdReads()
-    start(B, target)
+    const request = { destination: B, target }
+    start(request.destination, request.target)
     if (action === 'reset') store.getState().reset()
     else if (action === 'clear') await open(null)
     else {
       start(A)
       if (!chat) await finish(1)
     }
+    const offset = changes.length
+    const decision = decideActivation(request, null, action !== 'reset')
     await finish(0)
+    expect(decision.kind).toBe('discard')
+    expect(changes.slice(offset)).toEqual([])
     expect(changes).toEqual(action === 'return' ? [] : [{ active: null, jump: null }])
     expect(store.getState().activationPending).toBe(false)
   })
@@ -152,11 +168,13 @@ describe.each(['chat', 'room'] as const)('%s activation contract', kind => {
     vi.spyOn(cache, 'deleteConversationMessages').mockResolvedValue(undefined)
     vi.spyOn(search, 'removeConversation').mockResolvedValue(undefined)
     holdReads()
-    start(B, target)
+    const request = { destination: B, target }
+    start(request.destination, request.target)
     if (chat) chatStore.getState().deleteConversation(B)
     else roomStore.getState().removeRoom(B)
     add(B)
     await finish(0)
+    expect(decideActivation(request, request, false)).toEqual({ kind: 'discard' })
     // Known divergence, not desired behavior. Room invalidation currently guards
     // the cache slice handoff but does not suppress the old activation's jump.
     expect(changes).toEqual(chat ? [] : [{ active: B, jump: target }])
