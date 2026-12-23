@@ -47,9 +47,11 @@ describe.each<OmemoProtocol>(['omemo2', 'legacy'])('replacing a session during a
   }
   const open = async (at: Endpoint, from: Endpoint, msg: OmemoMessage) =>
     new TextDecoder().decode(await at.account.decrypt(from.jid, msg.sid, msg, { protocol }))
+  const record = async (at: Endpoint, from: Endpoint) =>
+    (await at.store.loadSession(protocol === 'legacy' ? `@legacy/${from.jid}` : from.jid, from.rid))!
   /** Every ratchet `at` stores for its session with `from`: the session's own first, then those it keeps beside it. */
   const kept = async (at: Endpoint, from: Endpoint) => {
-    const blob = (await at.store.loadSession(protocol === 'legacy' ? `@legacy/${from.jid}` : from.jid, from.rid))!
+    const blob = await record(at, from)
     const head = 4 + new DataView(blob.buffer, blob.byteOffset).getUint32(0)
     const ratchets = [Array.from(blob.slice(head))]
     JSON.parse(new TextDecoder().decode(blob.slice(4, head)), (key, value) => {
@@ -260,14 +262,14 @@ describe.each<OmemoProtocol>(['omemo2', 'legacy'])('replacing a session during a
       const { high, low } = ends
       // The winner accepts the loser's new start, which the loser still keeps as its own beside the winner's.
       while (high.inbox.length) await readNext(high, low)
-      const before = await kept(low, high)
+      const before = Array.from(await record(low, high))
       // Read from the archive, a message this far ahead saves the position of the session it continues.
       let far!: OmemoMessage
       for (let i = 0; i < ARCHIVE_CHECKPOINT_STEP; i++) far = await send(high, low, `far ${i}`)
       low.inbox = []
       const archived = await low.account.decrypt(high.jid, far.sid, far, { protocol, archive: true })
       expect(new TextDecoder().decode(archived)).toBe(`far ${ARCHIVE_CHECKPOINT_STEP - 1}`)
-      expect(await kept(low, high)).toEqual(before)
+      expect(Array.from(await record(low, high))).toEqual(before)
       await send(high, low, 'live')
       await readNext(low, high)
       await finish(ends)
