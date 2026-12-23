@@ -224,8 +224,8 @@ describe.each(['chat', 'room'] as const)('%s activation contract', kind => {
     expect(store.getState().activationPending).toBe(false)
   })
 
-  // Source: review finding unbookmark-room-removal-keeps-pending-open.
   it.skipIf(chat)('discards the pending jump when an unjoined bookmark removal deletes the room', async () => {
+    roomStore.getState().updateRoom(B, { isBookmarked: true })
     holdReads()
     start(B, target)
     roomStore.getState().removeBookmark(B)
@@ -235,7 +235,15 @@ describe.each(['chat', 'room'] as const)('%s activation contract', kind => {
     expect(store.getState()).toMatchObject({ activationPending: false, activationTarget: null })
   })
 
-  // Source: review finding room-removal-clears-newer-activation-target.
+  it.skipIf(chat)('still publishes the jump when a joined room loses its bookmark', async () => {
+    roomStore.getState().updateRoom(B, { isBookmarked: true, joined: true })
+    holdReads()
+    start(B, target)
+    roomStore.getState().removeBookmark(B)
+    await finish(0)
+    expect(changes).toEqual([{ active: B, jump: target }])
+  })
+
   it.skipIf(chat)('keeps a newer target when a subscriber removes the previous destination mid-activation', async () => {
     holdReads()
     start(B, target)
