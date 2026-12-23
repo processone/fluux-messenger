@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import type { DemoClient } from '@fluux/sdk/demo'
 import type { chatStore, roomStore } from '@fluux/sdk/stores'
 import { bootDemo } from './harness/demoBoot'
-import { activateChat, findBottomVisibleMessage, settle, waitForAnchorSettled } from './harness/scrollHarness'
+import { activateChat, findBottomVisibleMessage, settle, waitForAnchorSettled, wheelUntil } from './harness/scrollHarness'
 import { arrive, keepJson, stableFrames, waitForActions } from './harness/messageInteraction'
 import { ROOM_JID as ROOM, DESIGN_ROOM_JID as SOURCE } from '../apps/fluux/src/demo/constants'
 
@@ -510,25 +510,31 @@ for (const landing of ['destination', 'original chat', 'third chat'] as const) {
     const source = 'sophia@fluux.chat'
     const destination = 'emma@fluux.chat'
     const target = 'demo-emma-1'
+    const collisionIndex = 70
     await bootDemo(page, `/demo.html?tutorial=false#/messages/${encodeURIComponent(destination)}`)
     await page.evaluate(() => (window as PendingChatWindow).__demoClient.stopAnimation())
     await activateChat(page, destination)
     await activateChat(page, source)
-    await page.evaluate(({ source, target }) => {
+    await page.evaluate(({ source, target, collisionIndex }) => {
       const client = (window as PendingChatWindow).__demoClient
       const start = Date.now() - 80
       for (let i = 0; i < 80; i++) {
         client.emitSDK('chat:message', { message: {
           type: 'chat', conversationId: source, from: source, isOutgoing: false,
-          id: i === 70 ? target : `source-${i}`, stanzaId: undefined, originId: undefined,
+          id: i === collisionIndex ? target : `source-${i}`, stanzaId: undefined, originId: undefined,
           body: `Unrelated row ${i}`, timestamp: new Date(start + i),
         }, isLiveArrival: true })
       }
-    }, { source, target })
+    }, { source, target, collisionIndex })
     await expect(page.locator('.message-row[data-message-id="source-79"]')).toBeInViewport()
     await settle(page)
-    await page.locator('[data-message-list]').hover()
-    await page.mouse.wheel(0, -1200)
+    // WebKitGTK can apply only part of a wheel delta. Require an earlier
+    // source row at the bottom before capturing the restoration anchor.
+    await wheelUntil(page, -240, async () => {
+      const bottom = await findBottomVisibleMessage(page)
+      const match = bottom?.id.match(/^source-(\d+)$/)
+      return match ? Number(match[1]) : collisionIndex
+    }, index => index < collisionIndex, { message: 'Did not scroll above the matching source message' })
     await settle(page)
     const anchor = await findBottomVisibleMessage(page)
     expect(anchor).not.toBeNull()
