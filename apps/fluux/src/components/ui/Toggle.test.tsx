@@ -54,4 +54,16 @@ describe('Toggle', () => {
     expect(onChange).toHaveBeenCalledWith(true)
   })
 
+  it('draws the off state as an outline and thumb in the muted tone, and the on state as a fill', () => {
+    const view = render(<Toggle checked={false} onChange={vi.fn()} aria-label="Sounds" />)
+    const track = screen.getByRole('switch')
+    const thumb = track.querySelector('span')!
+    expect(track).toHaveClass('ring-fluux-muted', 'ring-inset')
+    expect(thumb).toHaveClass('bg-fluux-muted')
+
+    view.rerender(<Toggle checked onChange={vi.fn()} aria-label="Sounds" />)
+    expect(track).toHaveClass('bg-fluux-brand')
+    expect(track).not.toHaveClass('ring-fluux-muted')
+    expect(thumb).toHaveClass('bg-white')
+  })
 })
