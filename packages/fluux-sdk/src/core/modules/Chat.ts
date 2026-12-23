@@ -1222,7 +1222,7 @@ export class Chat extends BaseModule {
     }
     try {
       const pending: unknown = options?.onSent?.({ encrypted: !!outgoingSecurityContext })
-      if (pending instanceof Promise) pending.catch(reportObserverFailure)
+      Promise.resolve(pending).catch(reportObserverFailure)
     } catch (err) {
       reportObserverFailure(err)
     }

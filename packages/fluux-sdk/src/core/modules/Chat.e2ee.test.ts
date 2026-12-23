@@ -26,6 +26,7 @@ import {
 import { parse as parsePayloadEnvelope } from '../e2ee/payloadEnvelope'
 import { DummyPlaintextPlugin } from '../e2ee/DummyPlaintextPlugin'
 import { setLogSink } from '../logger'
+import vm from 'node:vm'
 import type {
   BareJID,
   ConversationHandle,
@@ -1014,6 +1015,11 @@ describe('Chat E2EE wiring', () => {
       try {
         const asyncResult = await chat.sendMessage('bob@example.com', 'hi', { onSent: (async () => { throw new Error('async observer bug') }) as () => void })
         expect(typeof asyncResult).toBe('string')
+
+        // A promise from another realm is not an instance of this realm's Promise.
+        const foreign = vm.runInNewContext('Promise.reject(new Error("foreign observer bug"))') as Promise<void>
+        const foreignResult = await chat.sendMessage('bob@example.com', 'hi', { onSent: (() => foreign) as () => void })
+        expect(typeof foreignResult).toBe('string')
 
         setLogSink(() => { throw new Error('sink bug') })
         const sinkResult = await chat.sendMessage('bob@example.com', 'hi', { onSent: () => { throw new Error('observer bug') } })
