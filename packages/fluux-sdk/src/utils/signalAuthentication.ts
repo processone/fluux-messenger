@@ -3,6 +3,7 @@ import type { Element } from '@xmpp/client'
 import type { Message } from '../core/types/chat'
 import type { MessageSecurityContext } from '../core/types/message-base'
 import type { MessageImplState } from '../core/types/message-internal'
+import { isEncryptedSource } from './encryptedSource'
 
 const LEGACY_OMEMO_NAMESPACE = 'eu.siacs.conversations.axolotl'
 
@@ -77,4 +78,22 @@ export function refusesUnauthenticatedSignal(target: SignalTarget, actor: Signal
   if (target.encryptedPayload && holdsOnlyLegacyEnvelopes(target.encryptedPayload)) return false
   if (target.securityContext) return !target.securityContext.cleartextSignalsFrom?.includes(actor.actorJid.toLowerCase())
   return !!target.encryptedPayload
+}
+
+type PreviewTarget = Parameters<typeof isEncryptedSource>[0]
+
+/**
+ * Whether a link preview must leave an encrypted message alone because nothing proves who sent it.
+ * A server could otherwise put its own link, and an image that can load without a click, under that message.
+ *
+ * Unlike {@link refusesUnauthenticatedSignal} this makes no exception for legacy OMEMO: a preview
+ * describes a link that the encryption keeps secret, so no client has reason to send it in cleartext.
+ */
+export function refusesUnauthenticatedPreview(target: PreviewTarget, sender: Pick<SignalActor, 'unauthenticated'>): boolean {
+  return !!sender.unauthenticated && isEncryptedSource(target)
+}
+
+/** Whether a link preview held by one copy of a message proves nothing about `kept`: a cleartext copy takes one from anyone. */
+export function refusesPreviewOfCopy(kept: PreviewTarget, copy: PreviewTarget): boolean {
+  return isEncryptedSource(kept) && !isEncryptedSource(copy)
 }

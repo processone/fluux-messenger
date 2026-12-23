@@ -133,12 +133,13 @@ const isElement = (el: Element, name: string, ns: string): boolean => localName(
 
 const isCorrectionMarker = (el: Element): boolean => isElement(el, 'replace', NS_CORRECTION)
 
-const isReactionOrRetraction = (el: Element): boolean =>
-  isElement(el, 'reactions', NS_REACTIONS) || isElement(el, 'retract', NS_RETRACT)
+/** A reaction, retraction or link preview: it changes another message instead of holding one. */
+const isMessageSignal = (el: Element): boolean =>
+  isElement(el, 'reactions', NS_REACTIONS) || isElement(el, 'retract', NS_RETRACT) || isElement(el, 'apply-to', NS_FASTEN)
 
 /**
  * A forwarded copy holds text the forwarder chose, a correction marker names the message the
- * decrypted text replaces, and a reaction or retraction changes another message, so on an encrypted
+ * decrypted text replaces, and a message signal changes another message, so on an encrypted
  * message only those inside the authenticated payload count. Anything an intermediary appended
  * outside it is dropped.
  */
@@ -149,7 +150,7 @@ function dropUnauthenticatedOuterChildren(stanza: Element): void {
     const el = child as Element
     return !(isElement(el, 'forwarded', NS_FORWARD)
       || isCorrectionMarker(el)
-      || isReactionOrRetraction(el)
+      || isMessageSignal(el)
       || (isElement(el, 'fallback', NS_FALLBACK) && el.attrs?.for === NS_FORWARD))
   })
 }
@@ -564,10 +565,10 @@ export async function decryptStanzaInPlace(
   const needsDeferredVerification = failureReason === null && !consumedControl &&
     securityContext?.trust === 'untrusted' && !securityContext.authenticatedDevice
   const payloadChildren = plaintext === null ? null : parsePayloadEnvelope(plaintext)
-  // A reaction or retraction has no text to show while its signature is unchecked, and applying it
+  // A message signal has no text to show while its signature is unchecked, and applying it
   // would change another message in an unproven name. It stays encrypted until a retry checks it.
   const signalAwaitsVerification = needsDeferredVerification &&
-    !!payloadChildren?.some(child => typeof child !== 'string' && isReactionOrRetraction(child as Element))
+    !!payloadChildren?.some(child => typeof child !== 'string' && isMessageSignal(child as Element))
   if (signalAwaitsVerification) {
     if (!stanza.getChild('body')) stanza.children.push(xml('body', {}, COULD_NOT_DECRYPT_BODY))
   } else if (failureReason === null && plaintext !== null) {

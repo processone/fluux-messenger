@@ -92,8 +92,8 @@ import {
   type VerifiedRetraction,
 } from './retractedIdentities'
 import { reactionUpdate, mergeReactionState } from './reactions'
-import { refusesUnauthenticatedSignal, rowSignalAuthentication, type SignalRow, type SignalActor, type SignalTarget } from './signalAuthentication'
-import { archiveSignalActor, archiveSignalKey, type ArchiveAction, type ArchiveSignal, type StoredArchiveSignal } from './archiveSignal'
+import { refusesPreviewOfCopy, refusesUnauthenticatedSignal, rowSignalAuthentication, type SignalRow, type SignalActor, type SignalTarget } from './signalAuthentication'
+import { archiveSignalActor, archiveSignalKey, refusesArchiveSignal, type ArchiveAction, type ArchiveSignal, type StoredArchiveSignal } from './archiveSignal'
 import * as retractionLedgerStore from './retractionLedgerStore'
 
 import {
@@ -1471,7 +1471,7 @@ function roomMergeRows(a: StoredRoomMessage, b: StoredRoomMessage): StoredRoomMe
 
 /** {@link mergeCanonicalRows} bound to the chat store's conversation-scoped keys. */
 /**
- * A copy to merge with `kept`, without the reactions and retraction that `kept` refuses. A server can
+ * A copy to merge with `kept`, without the reactions, retraction and link preview that `kept` refuses. A server can
  * send a cleartext message that repeats the ids of an encrypted one, and change that copy at will.
  */
 function withAcceptedSignals(copy: StoredMessage, kept: StoredMessage): StoredMessage {
@@ -1481,9 +1481,11 @@ function withAcceptedSignals(copy: StoredMessage, kept: StoredMessage): StoredMe
   const refuses = (actorJid: string) => refusesUnauthenticatedSignal(kept, { actorJid, ...rowSignalAuthentication(copy, actorJid) })
   const refusedReactors = Object.values(copy.reactions ?? {}).flat().concat(Object.keys(copy.reactionTimestamps ?? {})).filter(refuses)
   const retractionRefused = copy.isRetracted && refuses(copy.from)
-  if (!retractionRefused && !refusedReactors.length) return copy
+  const previewRefused = !!copy.linkPreview && refusesPreviewOfCopy(kept, copy)
+  if (!retractionRefused && !previewRefused && !refusedReactors.length) return copy
   return {
     ...copy,
+    ...(previewRefused && { linkPreview: undefined }),
     ...(retractionRefused && { isRetracted: undefined, retractedAt: undefined, retractionMaskOnly: undefined }),
     ...(refusedReactors.length && {
       reactions: Object.fromEntries(Object.entries(copy.reactions ?? {})
@@ -1969,7 +1971,7 @@ async function newerReactionSignals(
 
 function applyArchiveSignalToRow(target: StoredMessage, signal: ArchiveSignal, scopeJid: string | null): StoredMessage {
   const effect = signal.effect
-  if (refusesUnauthenticatedSignal(target, archiveSignalActor(signal))) return target
+  if (refusesArchiveSignal(target, signal)) return target
   let updated = target
   if (effect.type === 'reactions') {
     updated = { ...target, ...reactionUpdate(target, signal.from, effect.emojis, signal.timestamp) }
@@ -2075,9 +2077,9 @@ async function applyPendingArchiveSignals(
       if (resolution?.authoritative) await signals.put({ ...signal, applied: 1 })
       continue
     }
-    if (refusesUnauthenticatedSignal(target, archiveSignalActor(signal))) {
+    if (refusesArchiveSignal(target, signal)) {
       // Decrypting the target can still show that its author's device encrypts text only.
-      if (!target.encryptedPayload) await signals.put({ ...signal, applied: 1 })
+      if (!target.encryptedPayload || effect.type === 'update') await signals.put({ ...signal, applied: 1 })
       continue
     }
     let superseded = false
@@ -3165,6 +3167,10 @@ async function writeChatMessageUpdate(
     // A shared client id can select an encrypted row for a retraction that was accepted on a cleartext copy.
     if (updates.isRetracted && typeof selected === 'object' &&
         refusesUnauthenticatedSignal(existing, { actorJid: existing.from, ...rowSignalAuthentication(selected, existing.from) })) {
+      await tx.done
+      return 'declined'
+    }
+    if (updates.linkPreview && typeof selected === 'object' && refusesPreviewOfCopy(existing, selected)) {
       await tx.done
       return 'declined'
     }

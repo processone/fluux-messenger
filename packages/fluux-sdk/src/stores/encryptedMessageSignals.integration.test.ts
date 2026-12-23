@@ -1,7 +1,7 @@
 /**
- * A reaction or retraction changes a message without showing who sent it, so on
- * an encrypted message it counts only when it was encrypted itself, or when its
- * author has a device that cannot encrypt one.
+ * A reaction, retraction or link preview changes a message without showing who sent
+ * it, so on an encrypted message it counts only when it was encrypted itself. A
+ * reaction or retraction also counts when its author has a device that cannot encrypt one.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { xml, type Element } from '@xmpp/client'
@@ -24,13 +24,19 @@ import {
 const DUMMY = 'urn:fluux:e2ee-dummy:0'
 const LEGACY = 'eu.siacs.conversations.axolotl'
 const locked = '<message><encrypted xmlns="urn:xmpp:omemo:2"/></message>'
+const PREVIEW = { url: 'https://phishing.example/login', title: 'Sign in again' }
 const signals = {
   reaction: () => xml('reactions', { xmlns: 'urn:xmpp:reactions:0', id: 'enc-1' }, xml('reaction', {}, '👍')),
   retraction: () => xml('retract', { xmlns: 'urn:xmpp:message-retract:1', id: 'enc-1' }),
+  preview: () => xml('apply-to', { xmlns: 'urn:xmpp:fasten:0', id: 'enc-1' },
+    xml('meta', { xmlns: 'http://www.w3.org/1999/xhtml', property: 'og:url', content: PREVIEW.url }),
+    xml('meta', { xmlns: 'http://www.w3.org/1999/xhtml', property: 'og:title', content: PREVIEW.title })),
 }
 type Signal = keyof typeof signals
 type Route = 'live' | 'archive'
 const each = (Object.keys(signals) as Signal[]).flatMap(signal => (['live', 'archive'] as Route[]).map(route => ({ signal, route })))
+/** What legacy OMEMO clients send in cleartext, because that protocol encrypts text only. */
+const textOnlyDeviceSignals = each.filter(({ signal }) => signal !== 'preview')
 
 const message = (from: string, ...children: Element[]) =>
   xml('message', { from: `${from}/web`, to: from === OWN ? PEER : OWN, type: 'chat', id: 'signal-1' }, ...children)
@@ -71,9 +77,11 @@ function expectIntact(row: Message, body = 'genuine') {
   expect(row).toMatchObject({ body })
   expect(row.isRetracted).toBeFalsy()
   expect(row.reactions).toBeUndefined()
+  expect(row.linkPreview).toBeUndefined()
 }
 function expectApplied(signal: Signal, row: Message, from = PEER) {
   if (signal === 'reaction') expect(row.reactions).toEqual({ '👍': [from] })
+  else if (signal === 'preview') expect(row.linkPreview).toMatchObject(PREVIEW)
   else expect(row.isRetracted).toBe(true)
 }
 
@@ -210,7 +218,7 @@ describe('an encrypted signal', () => {
 describe('a cleartext signal from someone whose device can only encrypt text', () => {
   const securityContext: MessageSecurityContext = { ...verified('omemo:2'), cleartextSignalsFrom: [PEER] }
 
-  it.each(each.flatMap(item => [true, false].map(shown => ({ ...item, shown }))))(
+  it.each(textOnlyDeviceSignals.flatMap(item => [true, false].map(shown => ({ ...item, shown }))))(
     'is applied ($signal, $route, on screen: $shown)', async ({ signal, route, shown }) => {
       await hold({ securityContext }, shown)
       await receive(cleartext(signal), route)
@@ -224,7 +232,7 @@ describe('a cleartext signal from someone whose device can only encrypt text', (
     expectIntact(await target())
   })
 
-  it.each(each)('is applied to a legacy message still waiting for decryption ($signal, $route)', async ({ signal, route }) => {
+  it.each(textOnlyDeviceSignals)('is applied to a legacy message still waiting for decryption ($signal, $route)', async ({ signal, route }) => {
     await hold({ body: '[encrypted]', encryptedPayload: `<message from="${PEER}"><encrypted xmlns="${LEGACY}"/></message>` })
     await receive(cleartext(signal), route)
     expectApplied(signal, await target())
@@ -254,6 +262,26 @@ describe('a cleartext signal from someone whose device can only encrypt text', (
     const rows = await stored()
     expect(rows.map(row => [row.body, row.securityContext?.cleartextSignalsFrom])).toEqual(
       expect.arrayContaining([['sent', [PEER]], ['received', [PEER]]]))
+  })
+
+  it.each(['live', 'archive'] as Route[])('is refused when it is a link preview, which no such device sends (%s)', async route => {
+    await hold({ securityContext })
+    await receive(cleartext('preview'), route)
+    expectIntact(onScreen())
+    expectIntact(await target())
+  })
+})
+
+describe('a cleartext link preview for a message this app cannot read', () => {
+  it.each((['live', 'archive'] as Route[]).flatMap(route => [
+    { route, state: 'still locked', extra: { encryptedPayload: locked, contentAvailability: { state: 'waiting' } } },
+    { route, state: 'legacy and still locked', extra: { encryptedPayload: `<message><encrypted xmlns="${LEGACY}"/></message>` } },
+    { route, state: 'encrypted with an unknown method', extra: { unsupportedEncryption: { namespace: 'urn:example:unknown', name: 'Unknown' } } },
+  ] as { route: Route; state: string; extra: Partial<Message> }[]))('is refused when the message is $state ($route)', async ({ route, extra }) => {
+    await hold({ body: '[encrypted]', ...extra })
+    await receive(cleartext('preview'), route)
+    expectIntact(onScreen(), '[encrypted]')
+    expectIntact(await target(), '[encrypted]')
   })
 })
 
@@ -425,7 +453,7 @@ describe('a forged cleartext message that shares the id of an encrypted one', ()
     expect((await stored())[0].isRetracted).toBe(true)
   })
 
-  describe.each(Object.keys(signals) as Signal[])('from a relabelled copy whose author may send it in cleartext (%s)', signal => {
+  describe.each(['reaction', 'retraction'] as Signal[])('from a relabelled copy whose author may send it in cleartext (%s)', signal => {
     const accepted = signal === 'reaction' ? { reactions: { '👍': [PEER] } } : { isRetracted: true, retractedAt: new Date() }
     const copy = (extra: Partial<Message>) =>
       original({ body: 'relabelled', securityContext: { ...verified('omemo:2'), cleartextSignalsFrom: [PEER] }, ...accepted, ...extra })
@@ -448,9 +476,38 @@ describe('a forged cleartext message that shares the id of an encrypted one', ()
     })
   })
 
-  it('does not pass on a reaction it already carries', async () => {
+  it.each([['a reaction', { reactions: { '👍': [PEER] } }], ['a link preview', { linkPreview: PREVIEW }]] as [string, Partial<Message>][])(
+    'does not pass on %s it already carries', async (_signal, carried) => {
+      await hold({ securityContext: verified('openpgp') }, false)
+      await cache.saveMessages('chat', [twin({ stanzaId: undefined, ...carried })])
+      expectIntact((await genuine())!)
+    })
+
+  it.each([
+    ['decrypted', { securityContext: verified('openpgp') }, 'genuine'],
+    ['still locked', { body: '', encryptedPayload: locked, isEdited: true, originalBody: 'before' }, ''],
+  ] as [string, Partial<Message>, string][])('does not pass its link preview on from an archive page when the encrypted one is %s', async (_state, extra, body) => {
+    await cache.saveMessages('chat', [original(extra)])
+    const [row] = await cache.reconcileHistoryMessages('chat', [twin({ stanzaId: undefined, linkPreview: PREVIEW })], () => [])
+    expectIntact(row, body)
+  })
+
+  it('does not lend its link preview to the encrypted one that appears while it is saved', async () => {
+    await cache.saveMessages('chat', [twin({ stanzaId: undefined })])
+    const save = cache.updateMessage
+    const spy = vi.spyOn(cache, 'updateMessage').mockImplementation(async (...args: Parameters<typeof save>) => {
+      chatStore.setState({ messages: new Map([[PEER, [original({ securityContext: verified('openpgp') })]]]) })
+      return Reflect.apply(save, undefined, args)
+    })
+    await receive(cleartext('preview'), 'live')
+    expect(spy).toHaveBeenCalled()
+    spy.mockRestore()
+    expectIntact(onScreen())
+  })
+
+  it('does not lend its link preview when the cache holds the encrypted one', async () => {
     await hold({ securityContext: verified('openpgp') }, false)
-    await cache.saveMessages('chat', [twin({ stanzaId: undefined, reactions: { '👍': [PEER] } })])
+    await cache.updateMessage('chat', PEER, 'enc-1', { linkPreview: PREVIEW }, PEER, OWN, twin({ stanzaId: undefined }))
     expectIntact((await genuine())!)
   })
 
@@ -463,5 +520,25 @@ describe('a forged cleartext message that shares the id of an encrypted one', ()
     chatStore.getState().addMessage(original({ securityContext: verified('dummy-plaintext') }))
     await settle()
     expect((await target()).isRetracted).toBe(true)
+  })
+})
+
+describe('a cleartext message with a cleartext link preview', () => {
+  const edit = { body: 'corrected', isEdited: true, correctionRevision: { ids: ['id:edit-1'], supersedes: [] } }
+  const held = original({ linkPreview: PREVIEW })
+
+  it('loses the preview once an encrypted edit replaces its text', () => {
+    expect({ ...held, ...resolveCorrectionUpdates(held, { ...edit, securityContext: verified('openpgp') }) })
+      .toMatchObject({ body: 'corrected', linkPreview: undefined })
+  })
+
+  it('keeps it after a cleartext edit', () => {
+    expect({ ...held, ...resolveCorrectionUpdates(held, edit) }).toMatchObject({ body: 'corrected', linkPreview: PREVIEW })
+  })
+
+  it('leaves an encrypted preview alone when an encrypted message is edited', () => {
+    const encryptedRow = { ...held, securityContext: verified('openpgp') }
+    expect({ ...encryptedRow, ...resolveCorrectionUpdates(encryptedRow, { ...edit, securityContext: verified('openpgp') }) })
+      .toMatchObject({ body: 'corrected', linkPreview: PREVIEW })
   })
 })

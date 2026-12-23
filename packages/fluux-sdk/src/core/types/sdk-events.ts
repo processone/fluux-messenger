@@ -183,6 +183,8 @@ export interface ChatEvents {
     correctionActor?: MessageActor
     onCorrectionMissing?: (reason?: 'refused') => void
     onCorrectionResolved?: (message: StoredMessage, isCurrent: () => boolean) => void
+    /** Encryption did not prove who sent this link preview; an encrypted message ignores it. */
+    unauthenticated?: true
     updates: Partial<StoredMessage>
   }
 

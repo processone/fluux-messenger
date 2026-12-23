@@ -147,7 +147,7 @@ import {
   type MessageActor,
   type ResolutionPolicy,
 } from '../../utils/messageIdentity'
-import { refusesUnauthenticatedSignal, signalAuthentication } from '../../utils/signalAuthentication'
+import { refusesUnauthenticatedPreview, refusesUnauthenticatedSignal, signalAuthentication } from '../../utils/signalAuthentication'
 
 
 /** The `start` and `end` fields of a search that asks for a time span. */
@@ -225,7 +225,7 @@ const CHAT_READ_ANCHOR_RETRY_MS = 5_000
 interface MAMModifications {
   retractions: { targetId: string; from: string; unauthenticated?: true; occupantId?: string; moderation?: ModerationMetadata; retractedAt?: Date }[]
   corrections: { targetId: string; from: string; occupantId?: string; body: string; messageEl: Element; correctionStanzaId?: string; revisionStanzaId?: string; delayEl?: Element; authoredAt?: Date; archivePredecessor?: CorrectionRevision }[]
-  fastenings: { targetId: string; applyToEl: Element }[]
+  fastenings: { targetId: string; applyToEl: Element; unauthenticated?: true }[]
   reactions: { targetId: string; from: string; unauthenticated?: true; emojis: string[]; timestamp?: Date; conversationId?: string; target?: Message }[]
 }
 
@@ -237,7 +237,7 @@ interface MAMModifications {
 interface UnresolvedModifications {
   retractions: { targetId: string; from: string; unauthenticated?: true; occupantId?: string; moderation?: ModerationMetadata; retractedAt?: Date }[]
   corrections: { targetId: string; from: string; occupantId?: string; body: string; messageEl: Element; correctionStanzaId?: string; revisionStanzaId?: string; delayEl?: Element; authoredAt?: Date; archivePredecessor?: CorrectionRevision }[]
-  fastenings: { targetId: string; applyToEl: Element }[]
+  fastenings: { targetId: string; applyToEl: Element; unauthenticated?: true }[]
   reactions: { targetId: string; from: string; unauthenticated?: true; emojis: string[]; timestamp?: Date; conversationId?: string; target?: Message }[]
 }
 
@@ -3031,7 +3031,8 @@ export class MAM extends BaseModule {
     // Fastening (link preview)
     const applyToEl = messageEl.getChild('apply-to', NS_FASTEN)
     if (applyToEl?.attrs.id) {
-      modifications.fastenings.push({ targetId: applyToEl.attrs.id, applyToEl })
+      modifications.fastenings.push({ targetId: applyToEl.attrs.id, applyToEl,
+        ...signalAuthentication(readStashedSecurityContext(messageEl)) })
       return true
     }
 
@@ -3200,6 +3201,7 @@ export class MAM extends BaseModule {
       // A sender-controlled origin-id must not shadow a real client or archive id for non-destructive metadata.
       const target = this.resolveModificationTarget(messages, fastening.targetId, 'client-id-first')
       if (target) {
+        if (target.type === 'chat' && refusesUnauthenticatedPreview(target, fastening)) continue
         const linkPreview = parseOgpFastening(fastening.applyToEl)
         if (linkPreview) {
           target.linkPreview = linkPreview
@@ -3329,6 +3331,7 @@ export class MAM extends BaseModule {
           conversationId,
           messageId: fastening.targetId,
           updates: { linkPreview },
+          ...(fastening.unauthenticated && { unauthenticated: true }),
         })
       }
     }
