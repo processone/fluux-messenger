@@ -227,7 +227,7 @@ describe('useNavigateToTarget', () => {
   })
 
   describe('navigateToConversation with messageId', () => {
-    it('should set targetMessageId in chat store when messageId is provided', () => {
+    it('passes the target to chat activation without publishing it to the outgoing chat', () => {
       const { result } = renderHook(() => useNavigateToTarget(), {
         wrapper: createWrapper('/messages'),
       })
@@ -236,8 +236,8 @@ describe('useNavigateToTarget', () => {
         result.current.navigateToConversation('alice@example.com', 'msg-123')
       })
 
-      expect(mockState.setChatTargetMessageId).toHaveBeenCalledWith('msg-123')
-      expect(mockState.activateConversation).toHaveBeenCalledWith('alice@example.com')
+      expect(mockState.setChatTargetMessageId).not.toHaveBeenCalled()
+      expect(mockState.activateConversation).toHaveBeenCalledWith('alice@example.com', 'msg-123')
       expect(currentLocation.current.pathname).toBe('/messages/alice%40example.com')
     })
 
