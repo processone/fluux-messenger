@@ -16,8 +16,3 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv
 }
-
-// Set by the communication-enabled native host before platform detection.
-interface Window {
-  readonly __FLUUX_COMMUNICATION__?: boolean
-}

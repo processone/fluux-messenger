@@ -148,6 +148,12 @@ export interface PlatformCapabilities {
    * other desktop webviews always do; WebKitGTK can fail to start that way.
    */
   readonly hasGraphicsAccelerationSetting: boolean
+  /**
+   * The webview paints on the CPU unless the user turns graphics acceleration on,
+   * so blurs and large soft shadows are redone in software on every repaint.
+   * Desktop Linux only: the shell turns off WebKitGTK's accelerated compositing.
+   */
+  readonly rendersWithoutGpu: boolean
   /** The app is launched from a command line and can be passed flags. */
   readonly hasCommandLineFlags: boolean
   /** Diagnostic logs are written to files the user can open. */
@@ -289,6 +295,7 @@ export function deriveCapabilities(shell: PlatformShell, os: PlatformOS, osVersi
     overlaysNativeWindowControls: desktop && os === 'macos',
     drawsWindowControls: desktop && os === 'windows',
     hasGraphicsAccelerationSetting: desktop && os === 'linux',
+    rendersWithoutGpu: desktop && os === 'linux',
     hasCommandLineFlags: desktop,
     hasNativeLogFiles: desktop,
     // Every browser tab is an instance sharing one origin.

@@ -937,6 +937,7 @@
             "notifications": "Teavitused",
             "updates": "Värskendused",
             "blocked": "Blokeeritud kasutajad",
+            "performance": "Jõudlus",
             "storage": "Salvestusruum",
             "encryption": "Krüpteerimine",
             "privacy": "Privaatsus",
@@ -953,6 +954,7 @@
             "encryption": "Sinu vestluste otspunktkrüpteerimise võtmed.",
             "privacy": "Sõnumite arhiveerimine serveris ja meedia automaatne allalaadimine.",
             "blocked": "Inimesed, kes ei saa sulle kirjutada ega sinu olekut näha.",
+            "performance": "Visuaalsed efektid ja kuvamiskiirus.",
             "storage": "Selles seadmes vahemällu salvestatud meedia ja selle kasutatav ruum.",
             "updates": "Hoia Fluux ajakohasena.",
             "mcp": "Kohaliku Claude'i silla seaded.",
@@ -999,6 +1001,11 @@
         "transparencyFullDescription": "Mattklaaspaneelid menüüde ja dialoogide jaoks.",
         "transparencyReducedDescription": "Tahked paneelid ilma hägustuse või läbipaistvuseta.",
         "transparencySystemDescription": "Järgi süsteemi läbipaistvuse vähendamise seadet.",
+        "transparencyEffectsOffDescription": "Paneelid jäävad läbipaistmatuks, kuni visuaalsed efektid on välja lülitatud jaotises Seaded → Jõudlus.",
+        "performance": {
+            "visualEffectsDescription": "Pehmed varjud, hajuvad servad, ümardatud põhipaneel ja mattklaas. Lülita välja, et kerimine oleks sujuvam ja protsessori koormus väiksem.",
+            "softwareRenderingNote": "Linuxis joonistab Fluux need efektid ilma graafikakaardita, seetõttu on need vaikimisi välja lülitatud. Sisselülitamine võib kerimise aeglaseks muuta."
+        },
         "theme": "Teema",
         "themeDefault": "Vaiketeema",
         "advancedCustomization": "Täpsem kohandamine",

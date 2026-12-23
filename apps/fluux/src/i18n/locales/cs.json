@@ -941,6 +941,7 @@
             "notifications": "Oznámení",
             "updates": "Aktualizace",
             "blocked": "Zablokovaní uživatelé",
+            "performance": "Výkon",
             "storage": "Úložiště",
             "encryption": "Šifrování",
             "privacy": "Soukromí",
@@ -957,6 +958,7 @@
             "encryption": "Klíče koncového šifrování pro vaše konverzace.",
             "privacy": "Archivace zpráv na serveru a automatické stahování médií.",
             "blocked": "Lidé, kteří vám nemohou psát ani vidět váš stav.",
+            "performance": "Vizuální efekty a rychlost vykreslování.",
             "storage": "Média uložená v mezipaměti tohoto zařízení a místo, které zabírají.",
             "updates": "Udržujte Fluux aktuální.",
             "mcp": "Nastavení místního mostu Claude.",
@@ -1003,6 +1005,11 @@
         "transparencyFullDescription": "Matované skleněné panely pro nabídky a dialogy.",
         "transparencyReducedDescription": "Plné panely bez rozmazání nebo průhlednosti.",
         "transparencySystemDescription": "Použít systémové nastavení snížení průhlednosti.",
+        "transparencyEffectsOffDescription": "Panely zůstávají neprůhledné, dokud jsou vizuální efekty vypnuté v Nastavení → Výkon.",
+        "performance": {
+            "visualEffectsDescription": "Měkké stíny, prolínající se okraje, zaoblený hlavní panel a matné sklo. Vypněte je pro plynulejší posouvání a menší zatížení procesoru.",
+            "softwareRenderingNote": "V Linuxu Fluux vykresluje tyto efekty bez grafické karty, proto jsou ve výchozím stavu vypnuté. Jejich zapnutí může zpomalit posouvání."
+        },
         "theme": "Motiv",
         "themeDefault": "Výchozí motiv",
         "advancedCustomization": "Pokročilé přizpůsobení",

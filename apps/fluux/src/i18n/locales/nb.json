@@ -935,6 +935,7 @@
             "notifications": "Varsler",
             "updates": "Oppdateringer",
             "blocked": "Blokkerte brukere",
+            "performance": "Ytelse",
             "storage": "Lagring",
             "encryption": "Kryptering",
             "privacy": "Personvern",
@@ -951,6 +952,7 @@
             "encryption": "Nøkler for ende-til-ende-kryptering av samtalene dine.",
             "privacy": "Arkivering av meldinger på serveren og automatisk nedlasting av medier.",
             "blocked": "Personer som ikke kan sende deg meldinger eller se statusen din.",
+            "performance": "Visuelle effekter og visningshastighet.",
             "storage": "Medier bufret på denne enheten og plassen de bruker.",
             "updates": "Hold Fluux oppdatert.",
             "mcp": "Innstillinger for den lokale Claude-broen.",
@@ -997,6 +999,11 @@
         "transparencyFullDescription": "Materte glasspaneler for menyer og dialoger.",
         "transparencyReducedDescription": "Heldekkende paneler uten uskarphet eller gjennomsiktighet.",
         "transparencySystemDescription": "Følg systemets innstilling for redusert gjennomsiktighet.",
+        "transparencyEffectsOffDescription": "Paneler forblir ugjennomsiktige så lenge visuelle effekter er av i Innstillinger → Ytelse.",
+        "performance": {
+            "visualEffectsDescription": "Myke skygger, uttonede kanter, avrundet hovedpanel og frostet glass. Slå av for jevnere rulling og mindre prosessorbruk.",
+            "softwareRenderingNote": "På Linux tegner Fluux disse effektene uten grafikkortet, så de er av som standard. Å slå dem på kan gjøre rullingen treg."
+        },
         "theme": "Tema",
         "themeDefault": "Standardtema",
         "advancedCustomization": "Avansert tilpasning",

@@ -935,6 +935,7 @@
             "notifications": "Ilmoitukset",
             "updates": "Päivitykset",
             "blocked": "Estetyt käyttäjät",
+            "performance": "Suorituskyky",
             "storage": "Tallennustila",
             "encryption": "Salaus",
             "privacy": "Yksityisyys",
@@ -951,6 +952,7 @@
             "encryption": "Keskustelujesi päästä päähän -salauksen avaimet.",
             "privacy": "Viestien arkistointi palvelimelle ja median automaattinen lataus.",
             "blocked": "Henkilöt, jotka eivät voi lähettää sinulle viestejä tai nähdä tilaasi.",
+            "performance": "Visuaaliset tehosteet ja piirtonopeus.",
             "storage": "Tähän laitteeseen välimuistiin tallennettu media ja sen viemä tila.",
             "updates": "Pidä Fluux ajan tasalla.",
             "mcp": "Paikallisen Claude-sillan asetukset.",
@@ -997,6 +999,11 @@
         "transparencyFullDescription": "Huurrelasipaneelit valikkoihin ja valintaikkunoihin.",
         "transparencyReducedDescription": "Kiinteät paneelit ilman sumentamista tai läpikuultavuutta.",
         "transparencySystemDescription": "Käytä järjestelmän läpinäkyvyyden vähennysasetusta.",
+        "transparencyEffectsOffDescription": "Paneelit pysyvät läpinäkymättöminä, kun visuaaliset tehosteet ovat pois käytöstä kohdassa Asetukset → Suorituskyky.",
+        "performance": {
+            "visualEffectsDescription": "Pehmeät varjot, häivytetyt reunat, pyöristetty pääpaneeli ja huurrelasi. Poista käytöstä, jos haluat sujuvamman vierityksen ja pienemmän suoritinkuorman.",
+            "softwareRenderingNote": "Linuxissa Fluux piirtää nämä tehosteet ilman näytönohjainta, joten ne ovat oletuksena pois käytöstä. Niiden käyttöönotto voi hidastaa vieritystä."
+        },
         "theme": "Teema",
         "themeDefault": "Oletusteema",
         "advancedCustomization": "Lisämukautukset",

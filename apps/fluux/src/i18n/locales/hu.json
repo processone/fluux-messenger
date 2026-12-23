@@ -935,6 +935,7 @@
             "notifications": "Értesítések",
             "updates": "Frissítések",
             "blocked": "Letiltott felhasználók",
+            "performance": "Teljesítmény",
             "storage": "Tárhely",
             "encryption": "Titkosítás",
             "privacy": "Adatvédelem",
@@ -951,6 +952,7 @@
             "encryption": "Végpontok közötti titkosítási kulcsok a beszélgetéseidhez.",
             "privacy": "Üzenetek archiválása a szerveren és a médiafájlok automatikus letöltése.",
             "blocked": "Akik nem írhatnak neked és nem láthatják az állapotodat.",
+            "performance": "Vizuális hatások és megjelenítési sebesség.",
             "storage": "Az eszközön gyorsítótárazott médiafájlok és az általuk elfoglalt hely.",
             "updates": "Tartsd naprakészen a Fluuxot.",
             "mcp": "A helyi Claude-híd beállításai.",
@@ -997,6 +999,11 @@
         "transparencyFullDescription": "Homályos üvegpanelek menükhöz és párbeszédpanelekhez.",
         "transparencyReducedDescription": "Tömör panelek elmosódás vagy áttetsző hatás nélkül.",
         "transparencySystemDescription": "A rendszer átlátszóság-csökkentési beállítása szerint.",
+        "transparencyEffectsOffDescription": "A panelek átlátszatlanok maradnak, amíg a vizuális hatások ki vannak kapcsolva a Beállítások → Teljesítmény alatt.",
+        "performance": {
+            "visualEffectsDescription": "Lágy árnyékok, elhalványuló szélek, lekerekített fő panel és tejüveg hatás. Kapcsolja ki a simább görgetés és a kisebb processzorterhelés érdekében.",
+            "softwareRenderingNote": "Linuxon a Fluux a grafikus kártya nélkül rajzolja ki ezeket a hatásokat, ezért alapértelmezés szerint ki vannak kapcsolva. Bekapcsolásuk lelassíthatja a görgetést."
+        },
         "theme": "Téma",
         "themeDefault": "Alapértelmezett téma",
         "advancedCustomization": "Speciális testreszabás",

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { useSettingsStore } from './settingsStore'
+import { getInitialVisualEffects, useSettingsStore } from './settingsStore'
+import { setPlatformForTesting, type PlatformOS, type PlatformShell } from '@/platform'
 
 describe('settingsStore', () => {
   beforeEach(() => {
@@ -248,5 +249,39 @@ describe('reading width persistence', () => {
     expect(store.getState().readingWidth).toBe(1120)
     store.getState().setReadingWidthEnabled(false)
     expect(store.getState().readingWidthEnabled).toBe(false)
+  })
+
+  describe('visual effects', () => {
+    const initialOn = (shell: PlatformShell, os: PlatformOS) => {
+      const restore = setPlatformForTesting({ shell, os })
+      try { return getInitialVisualEffects() } finally { restore() }
+    }
+
+    it('starts reduced on desktop Linux and full everywhere else', () => {
+      expect(initialOn('desktop', 'linux')).toBe('reduced')
+      expect(initialOn('desktop', 'macos')).toBe('full')
+      expect(initialOn('desktop', 'windows')).toBe('full')
+      expect(initialOn('web', 'linux')).toBe('full')
+      expect(initialOn('mobile', 'ios')).toBe('full')
+    })
+
+    it('lets a saved choice win over the platform default in both directions', () => {
+      vi.mocked(localStorage.getItem).mockReturnValue('full')
+      expect(initialOn('desktop', 'linux')).toBe('full')
+      vi.mocked(localStorage.getItem).mockReturnValue('reduced')
+      expect(initialOn('desktop', 'macos')).toBe('reduced')
+    })
+
+    it('ignores an unknown saved value', () => {
+      vi.mocked(localStorage.getItem).mockReturnValue('sometimes')
+      expect(initialOn('desktop', 'linux')).toBe('reduced')
+      expect(initialOn('desktop', 'macos')).toBe('full')
+    })
+
+    it('persists the choice', () => {
+      useSettingsStore.getState().setVisualEffects('reduced')
+      expect(useSettingsStore.getState().visualEffects).toBe('reduced')
+      expect(localStorage.setItem).toHaveBeenCalledWith('fluux-visual-effects', 'reduced')
+    })
   })
 })

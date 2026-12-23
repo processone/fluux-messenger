@@ -941,6 +941,7 @@
             "notifications": "Powiadomienia",
             "updates": "Aktualizacje",
             "blocked": "Zablokowani użytkownicy",
+            "performance": "Wydajność",
             "storage": "Pamięć",
             "encryption": "Szyfrowanie",
             "privacy": "Prywatność",
@@ -957,6 +958,7 @@
             "encryption": "Klucze szyfrowania end-to-end dla twoich rozmów.",
             "privacy": "Archiwizacja wiadomości na serwerze i automatyczne pobieranie multimediów.",
             "blocked": "Osoby, które nie mogą do ciebie pisać ani widzieć twojego statusu.",
+            "performance": "Efekty wizualne i szybkość wyświetlania.",
             "storage": "Multimedia w pamięci podręcznej na tym urządzeniu i zajmowane przez nie miejsce.",
             "updates": "Utrzymuj Fluux w aktualnej wersji.",
             "mcp": "Ustawienia lokalnego mostka Claude.",
@@ -1003,6 +1005,11 @@
         "transparencyFullDescription": "Matowe szklane panele dla menu i okien dialogowych.",
         "transparencyReducedDescription": "Nieprzezroczyste panele bez rozmycia ani przezroczystości.",
         "transparencySystemDescription": "Użyj ustawienia systemowego zmniejszonej przezroczystości.",
+        "transparencyEffectsOffDescription": "Panele pozostają nieprzezroczyste, gdy efekty wizualne są wyłączone w Ustawienia → Wydajność.",
+        "performance": {
+            "visualEffectsDescription": "Miękkie cienie, zanikające krawędzie, zaokrąglony panel główny i matowe szkło. Wyłącz, aby przewijanie było płynniejsze, a procesor mniej obciążony.",
+            "softwareRenderingNote": "W systemie Linux Fluux rysuje te efekty bez karty graficznej, dlatego są domyślnie wyłączone. Ich włączenie może spowolnić przewijanie."
+        },
         "theme": "Motyw",
         "themeDefault": "Motyw domyślny",
         "advancedCustomization": "Zaawansowane dostosowywanie",

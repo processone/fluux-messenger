@@ -938,6 +938,7 @@
             "notifications": "Notifications",
             "updates": "Mises à jour",
             "blocked": "Utilisateurs bloqués",
+            "performance": "Performances",
             "storage": "Stockage",
             "encryption": "Chiffrement",
             "privacy": "Confidentialité",
@@ -954,6 +955,7 @@
             "encryption": "Clés de chiffrement de bout en bout pour vos conversations.",
             "privacy": "Archivage des messages sur le serveur et téléchargement automatique des médias.",
             "blocked": "Les personnes qui ne peuvent ni vous écrire ni voir votre statut.",
+            "performance": "Effets visuels et vitesse d'affichage.",
             "storage": "Médias en cache sur cet appareil et espace utilisé.",
             "updates": "Gardez Fluux à jour.",
             "mcp": "Réglages de la passerelle Claude locale.",
@@ -1033,6 +1035,11 @@
         "transparencyFullDescription": "Panneaux en verre dépoli pour les menus et boîtes de dialogue.",
         "transparencyReducedDescription": "Panneaux opaques sans flou ni translucidité.",
         "transparencySystemDescription": "Suivre le réglage de réduction de transparence du système.",
+        "transparencyEffectsOffDescription": "Les panneaux restent opaques tant que les effets visuels sont désactivés dans Paramètres → Performances.",
+        "performance": {
+            "visualEffectsDescription": "Ombres douces, bords en fondu, panneau principal arrondi et verre dépoli. Désactivez-les pour un défilement plus fluide et moins de charge processeur.",
+            "softwareRenderingNote": "Sous Linux, Fluux affiche ces effets sans la carte graphique ; ils sont donc désactivés par défaut. Les activer peut ralentir le défilement."
+        },
         "theme": "Thème",
         "themeDefault": "Thème par défaut",
         "advancedCustomization": "Personnalisation avancée",

@@ -935,6 +935,7 @@
             "notifications": "알림",
             "updates": "업데이트",
             "blocked": "차단된 사용자",
+            "performance": "성능",
             "storage": "저장소",
             "encryption": "암호화",
             "privacy": "개인정보",
@@ -951,6 +952,7 @@
             "encryption": "대화를 위한 종단 간 암호화 키.",
             "privacy": "서버 메시지 보관 및 미디어 자동 다운로드.",
             "blocked": "나에게 메시지를 보내거나 내 상태를 볼 수 없는 사람들.",
+            "performance": "시각 효과와 화면 표시 속도입니다.",
             "storage": "이 기기에 캐시된 미디어와 사용 중인 공간.",
             "updates": "Fluux를 최신 상태로 유지하세요.",
             "mcp": "로컬 Claude 브리지 설정.",
@@ -1313,6 +1315,11 @@
         "transparencyFullDescription": "메뉴 및 대화 상자에 대한 흐릿한 유리 패널.",
         "transparencyReducedDescription": "단색 패널, 흐림 또는 반투명 없음.",
         "transparencySystemDescription": "시스템의 투명도 감소 설정을 따릅니다.",
+        "transparencyEffectsOffDescription": "설정 → 성능에서 시각 효과가 꺼져 있는 동안 패널은 불투명하게 유지됩니다.",
+        "performance": {
+            "visualEffectsDescription": "부드러운 그림자, 흐려지는 가장자리, 둥근 기본 패널, 반투명 유리 효과입니다. 끄면 스크롤이 더 부드러워지고 프로세서 사용량이 줄어듭니다.",
+            "softwareRenderingNote": "Linux에서는 Fluux가 그래픽 카드 없이 이러한 효과를 그리므로 기본적으로 꺼져 있습니다. 켜면 스크롤이 느려질 수 있습니다."
+        },
         "theme": "테마",
         "themeDefault": "기본 테마",
         "advancedCustomization": "고급 사용자 지정",

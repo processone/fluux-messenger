@@ -935,6 +935,7 @@
             "notifications": "Tilkynningar",
             "updates": "Uppfærslur",
             "blocked": "Útilokaðir notendur",
+            "performance": "Afköst",
             "storage": "Geymsla",
             "encryption": "Dulkóðun",
             "privacy": "Friðhelgi",
@@ -951,6 +952,7 @@
             "encryption": "Lyklar fyrir enda-á-milli dulritun samtala þinna.",
             "privacy": "Geymsla skilaboða á þjóni og sjálfvirk niðurhal margmiðlunarefnis.",
             "blocked": "Fólk sem getur ekki sent þér skilaboð eða séð stöðu þína.",
+            "performance": "Sjónræn áhrif og teiknihraði.",
             "storage": "Margmiðlunarefni í skyndiminni á þessu tæki og plássið sem það tekur.",
             "updates": "Haltu Fluux uppfærðu.",
             "mcp": "Stillingar fyrir staðbundnu Claude-brúna.",
@@ -997,6 +999,11 @@
         "transparencyFullDescription": "Frostglerpaneler fyrir valmyndir og glugga.",
         "transparencyReducedDescription": "Heilar flísar án þokumyndar eða hleypni.",
         "transparencySystemDescription": "Fylgja gegnsæisminnkandi stillingum kerfisins.",
+        "transparencyEffectsOffDescription": "Spjöld haldast ógegnsæ á meðan slökkt er á sjónrænum áhrifum í Stillingar → Afköst.",
+        "performance": {
+            "visualEffectsDescription": "Mjúkir skuggar, dofnandi brúnir, ávalt aðalspjald og matt gler. Slökktu á þeim til að fá mýkri skrunun og minna álag á örgjörva.",
+            "softwareRenderingNote": "Á Linux teiknar Fluux þessi áhrif án skjákortsins og því er sjálfgefið slökkt á þeim. Ef kveikt er á þeim getur skrunun orðið hæg."
+        },
         "theme": "Þema",
         "themeDefault": "Sjálfgefið þema",
         "advancedCustomization": "Ítarleg sérstilling",

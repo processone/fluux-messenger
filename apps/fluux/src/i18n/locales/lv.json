@@ -938,6 +938,7 @@
             "notifications": "Paziņojumi",
             "updates": "Atjauninājumi",
             "blocked": "Bloķētie lietotāji",
+            "performance": "Veiktspēja",
             "storage": "Krātuve",
             "encryption": "Šifrēšana",
             "privacy": "Privātums",
@@ -954,6 +955,7 @@
             "encryption": "Jūsu sarunu pilnīgas šifrēšanas atslēgas.",
             "privacy": "Ziņojumu arhivēšana serverī un automātiska multivides lejupielāde.",
             "blocked": "Cilvēki, kuri nevar jums rakstīt vai redzēt jūsu statusu.",
+            "performance": "Vizuālie efekti un attēlošanas ātrums.",
             "storage": "Šīs ierīces kešatmiņā saglabātā multivide un tās aizņemtā vieta.",
             "updates": "Uzturiet Fluux atjauninātu.",
             "mcp": "Lokālā Claude tilta iestatījumi.",
@@ -1000,6 +1002,11 @@
         "transparencyFullDescription": "Matēta stikla paneļi izvēlnēm un dialogiem.",
         "transparencyReducedDescription": "Necaurredzami paneļi bez izplūduma vai caurspīdīguma.",
         "transparencySystemDescription": "Ievērot sistēmas caurspīdīguma samazināšanas iestatījumu.",
+        "transparencyEffectsOffDescription": "Paneļi paliek necaurspīdīgi, kamēr vizuālie efekti ir izslēgti sadaļā Iestatījumi → Veiktspēja.",
+        "performance": {
+            "visualEffectsDescription": "Maigas ēnas, izplūstošas malas, noapaļots galvenais panelis un matēts stikls. Izslēdziet, lai ritināšana būtu vienmērīgāka un procesors mazāk noslogots.",
+            "softwareRenderingNote": "Operētājsistēmā Linux Fluux zīmē šos efektus bez grafikas kartes, tāpēc pēc noklusējuma tie ir izslēgti. To ieslēgšana var palēnināt ritināšanu."
+        },
         "theme": "Tēma",
         "themeDefault": "Noklusējuma tēma",
         "advancedCustomization": "Papildu pielāgošana",

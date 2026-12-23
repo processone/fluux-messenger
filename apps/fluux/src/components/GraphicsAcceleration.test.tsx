@@ -6,7 +6,7 @@ import en from '@/i18n/locales/en.json'
 import { setPlatformForTesting } from '@/platform'
 import { useGraphicsAccelerationStore, type GraphicsAccelerationStatus } from '@/stores/graphicsAccelerationStore'
 import { GraphicsAccelerationBanner } from './GraphicsAccelerationBanner'
-import { AdvancedSettings } from './settings-components/AdvancedSettings'
+import { PerformanceSettings } from './settings-components/PerformanceSettings'
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke }))
@@ -51,7 +51,7 @@ async function open(status: GraphicsAccelerationStatus) {
   render(
     <I18nextProvider i18n={i18n}>
       <GraphicsAccelerationBanner />
-      <main><AdvancedSettings /></main>
+      <main><PerformanceSettings /></main>
     </I18nextProvider>,
   )
   await waitFor(() => expect(useGraphicsAccelerationStore.getState().status).toEqual(status))
@@ -69,7 +69,7 @@ describe('graphics acceleration setting', () => {
   it('asks nothing of other platforms and shows nothing there', async () => {
     restorePlatform()
     restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'windows' })
-    render(<I18nextProvider i18n={i18n}><GraphicsAccelerationBanner /><AdvancedSettings /></I18nextProvider>)
+    render(<I18nextProvider i18n={i18n}><GraphicsAccelerationBanner /><PerformanceSettings /></I18nextProvider>)
     await act(async () => {})
     expect(invoke).not.toHaveBeenCalled()
     expect(screen.queryByRole('switch', { name: text.label })).not.toBeInTheDocument()
@@ -132,5 +132,15 @@ describe('graphics acceleration setting', () => {
     expect(screen.getByText(/^FLUUX_GPU is set in the environment/)).toBeVisible()
     expect(screen.queryByText(text.restartNeeded)).not.toBeInTheDocument()
     expect(toggle()).toBeEnabled()
+  })
+
+  it('says effects are drawn without the graphics card only while that is true', async () => {
+    const note = en.settings.performance.softwareRenderingNote
+    await open(off)
+    expect(screen.getByText(note)).toBeVisible()
+    act(() => useGraphicsAccelerationStore.setState({ status: { ...off, enabled: true, restartNeeded: true } }))
+    expect(screen.getByText(note)).toBeVisible()
+    act(() => useGraphicsAccelerationStore.setState({ status: { ...trial, trial: false } }))
+    expect(screen.queryByText(note)).not.toBeInTheDocument()
   })
 })

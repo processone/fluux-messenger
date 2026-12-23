@@ -939,6 +939,7 @@
             "notifications": "Notificaciones",
             "updates": "Actualizaciones",
             "blocked": "Usuarios Bloqueados",
+            "performance": "Rendimiento",
             "storage": "Almacenamiento",
             "encryption": "Cifrado",
             "privacy": "Privacidad",
@@ -955,6 +956,7 @@
             "encryption": "Claves de cifrado de extremo a extremo para tus conversaciones.",
             "privacy": "Archivo de mensajes en el servidor y descarga automática de multimedia.",
             "blocked": "Personas que no pueden escribirte ni ver tu estado.",
+            "performance": "Efectos visuales y velocidad de visualización.",
             "storage": "Multimedia almacenada en caché en este dispositivo y el espacio que ocupa.",
             "updates": "Mantén Fluux actualizado.",
             "mcp": "Ajustes del puente local de Claude.",
@@ -1001,6 +1003,11 @@
         "transparencyFullDescription": "Paneles de vidrio esmerilado para menús y diálogos.",
         "transparencyReducedDescription": "Paneles sólidos sin desenfoque ni translucidez.",
         "transparencySystemDescription": "Seguir la configuración de transparencia reducida del sistema.",
+        "transparencyEffectsOffDescription": "Los paneles permanecen opacos mientras los efectos visuales estén desactivados en Ajustes → Rendimiento.",
+        "performance": {
+            "visualEffectsDescription": "Sombras suaves, bordes difuminados, panel principal redondeado y cristal esmerilado. Desactívalos para un desplazamiento más fluido y un menor uso del procesador.",
+            "softwareRenderingNote": "En Linux, Fluux dibuja estos efectos sin la tarjeta gráfica, por lo que están desactivados de forma predeterminada. Activarlos puede ralentizar el desplazamiento."
+        },
         "theme": "Tema",
         "themeDefault": "Tema predeterminado",
         "advancedCustomization": "Personalización avanzada",

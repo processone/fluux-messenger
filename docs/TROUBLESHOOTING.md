@@ -106,9 +106,11 @@ RUST_LOG=debug fluux-messenger
 
 On Linux, Fluux turns accelerated compositing off in WebKitGTK, so the interface is painted on the CPU. This avoids a crash on some Wayland systems, `Error 71 (Protocol error) dispatching to Wayland display`, which can stop the window from opening ([tauri-apps/tauri#10702](https://github.com/tauri-apps/tauri/issues/10702)).
 
+For the same reason, costly visual effects such as large shadows are off by default on Linux. If you turned them on in **Settings → Performance → Visual effects** and scrolling is slow, turn them off again.
+
 If the interface is slow on a computer with a working GPU driver, you can try acceleration:
 
-1. Open **Settings → Advanced**, turn on **Graphics acceleration (experimental)** and press **Restart**.
+1. Open **Settings → Performance**, turn on **Graphics acceleration (experimental)** and press **Restart**.
 2. When Fluux asks whether to keep it, press **Keep** if the window looks right and scrolling is smooth.
 
 This is experimental:

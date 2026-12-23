@@ -935,6 +935,7 @@
             "notifications": "Aviseringar",
             "updates": "Uppdateringar",
             "blocked": "Blockerade användare",
+            "performance": "Prestanda",
             "storage": "Lagring",
             "encryption": "Kryptering",
             "privacy": "Sekretess",
@@ -951,6 +952,7 @@
             "encryption": "Nycklar för end-to-end-kryptering av dina konversationer.",
             "privacy": "Arkivering av meddelanden på servern och automatisk nedladdning av media.",
             "blocked": "Personer som inte kan skriva till dig eller se din status.",
+            "performance": "Visuella effekter och visningshastighet.",
             "storage": "Media som cachats på den här enheten och utrymmet de tar.",
             "updates": "Håll Fluux uppdaterat.",
             "mcp": "Inställningar för den lokala Claude-bryggan.",
@@ -997,6 +999,11 @@
         "transparencyFullDescription": "Frostade glasspaneler för menyer och dialoger.",
         "transparencyReducedDescription": "Täckande paneler utan oskärpa eller genomskinlighet.",
         "transparencySystemDescription": "Följ systemets inställning för reducerad genomskinlighet.",
+        "transparencyEffectsOffDescription": "Paneler förblir ogenomskinliga medan visuella effekter är avstängda i Inställningar → Prestanda.",
+        "performance": {
+            "visualEffectsDescription": "Mjuka skuggor, uttonade kanter, rundad huvudpanel och frostat glas. Stäng av för mjukare rullning och lägre processoranvändning.",
+            "softwareRenderingNote": "På Linux ritar Fluux dessa effekter utan grafikkortet, så de är avstängda som standard. Om du slår på dem kan rullningen bli långsam."
+        },
         "theme": "Tema",
         "themeDefault": "Standardtema",
         "advancedCustomization": "Avancerad anpassning",

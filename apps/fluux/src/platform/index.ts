@@ -25,6 +25,13 @@ export {
   type PlatformShell,
 } from './capabilities'
 
+declare global {
+  interface Window {
+    /** Set by the communication-enabled native host before platform detection. */
+    readonly __FLUUX_COMMUNICATION__?: boolean
+  }
+}
+
 /**
  * Tauri injects `__TAURI_INTERNALS__` into the webview before any app code
  * runs, which is the only signal available synchronously at module scope.

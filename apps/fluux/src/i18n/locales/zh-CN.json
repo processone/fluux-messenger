@@ -935,6 +935,7 @@
             "notifications": "通知",
             "updates": "更新",
             "blocked": "已屏蔽用户",
+            "performance": "性能",
             "storage": "存储",
             "encryption": "加密",
             "privacy": "隐私",
@@ -951,6 +952,7 @@
             "encryption": "用于您的对话的端到端加密密钥。",
             "privacy": "服务器消息存档和媒体自动下载。",
             "blocked": "无法给您发消息或查看您状态的人。",
+            "performance": "视觉效果与显示速度。",
             "storage": "此设备上缓存的媒体及其占用的空间。",
             "updates": "让 Fluux 保持最新。",
             "mcp": "本地 Claude 桥接的设置。",
@@ -997,6 +999,11 @@
         "transparencyFullDescription": "为菜单和对话框使用磨砂玻璃效果。",
         "transparencyReducedDescription": "纯色面板，无模糊或半透明效果。",
         "transparencySystemDescription": "跟随系统的减少透明度设置。",
+        "transparencyEffectsOffDescription": "在“设置 → 性能”中关闭视觉效果时，面板保持不透明。",
+        "performance": {
+            "visualEffectsDescription": "柔和阴影、渐隐边缘、圆角主面板和磨砂玻璃。关闭后滚动更流畅，处理器占用更低。",
+            "softwareRenderingNote": "在 Linux 上，Fluux 不使用显卡绘制这些效果，因此默认关闭。开启后滚动可能会变慢。"
+        },
         "theme": "主题",
         "themeDefault": "默认主题",
         "advancedCustomization": "高级自定义",

@@ -941,6 +941,7 @@
             "notifications": "Fógraí",
             "updates": "Nuashonruithe",
             "blocked": "Úsáideoirí Coiscthe",
+            "performance": "Feidhmíocht",
             "storage": "Stóráil",
             "encryption": "Criptiúchán",
             "privacy": "Príobháideacht",
@@ -957,6 +958,7 @@
             "encryption": "Eochracha criptithe ó cheann ceann do do chomhráite.",
             "privacy": "Cartlannú teachtaireachtaí ar an bhfreastalaí agus íoslódáil uathoibríoch meán.",
             "blocked": "Daoine nach féidir leo teachtaireacht a sheoladh chugat ná do stádas a fheiceáil.",
+            "performance": "Éifeachtaí amhairc agus luas taispeána.",
             "storage": "Meáin i dtaisce ar an ngléas seo agus an spás a úsáideann siad.",
             "updates": "Coinnigh Fluux cothrom le dáta.",
             "mcp": "Socruithe don droichead áitiúil Claude.",
@@ -1003,6 +1005,11 @@
         "transparencyFullDescription": "Painéil ghloine frosted do roghchláir agus boscaí dialóige.",
         "transparencyReducedDescription": "Painéil sholadacha gan doiléiriú ná tréshoilseacht.",
         "transparencySystemDescription": "Lean socrú laghdaithe trédhearcachta an chórais.",
+        "transparencyEffectsOffDescription": "Fanann na painéil teimhneach fad is atá na héifeachtaí amhairc múchta in Socruithe → Feidhmíocht.",
+        "performance": {
+            "visualEffectsDescription": "Scáthanna boga, imill chéimnithe, príomhphainéal cruinn agus gloine shioctha. Múch iad le haghaidh scrollú níos réidhe agus níos lú úsáide próiseálaí.",
+            "softwareRenderingNote": "Ar Linux, tarraingíonn Fluux na héifeachtaí seo gan an cárta grafaice, mar sin tá siad múchta de réir réamhshocraithe. Má chuireann tú ar siúl iad, d'fhéadfadh an scrollú a bheith mall."
+        },
         "theme": "Téama",
         "themeDefault": "Téama réamhshocraithe",
         "advancedCustomization": "Ardsaincheapadh",

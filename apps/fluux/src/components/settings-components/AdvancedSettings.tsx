@@ -9,7 +9,6 @@ import { SettingsGroup } from '@/components/ui/SettingsGroup'
 import { SettingsRow } from '@/components/ui/SettingsRow'
 import { SettingsDisclosure } from '@/components/ui/SettingsDisclosure'
 import { Toggle } from '@/components/ui/Toggle'
-import { GraphicsAccelerationSettings } from './GraphicsAccelerationSettings'
 
 export function AdvancedSettings() {
   const { t } = useTranslation()
@@ -36,7 +35,6 @@ export function AdvancedSettings() {
           </SettingsRow>
         )}
       </SettingsGroup>
-      <GraphicsAccelerationSettings />
       <SettingsDisclosure title={t('settings.advanced.toolLocations')}>
         {!isMobile && (
           <div>

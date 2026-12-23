@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { persistPushSoundEnabled, SOUND_KEY, SOUND_CHANGED_AT_KEY } from '../utils/pushSoundPreference'
 import type { ArchivingDefault } from '@fluux/sdk'
+import { platform } from '../platform'
 
 export type ThemeMode = 'light' | 'dark' | 'system'
 export type TimeFormat = '12h' | '24h' | 'auto'
@@ -9,6 +10,8 @@ export type MediaAutoDownload = 'always' | 'private-only' | 'never'
 export type MotionPreference = 'system' | 'full' | 'reduced'
 /** Transparency preference: follow the OS, force glass frost, or reduce to solid surfaces. */
 export type TransparencyMode = 'system' | 'full' | 'reduced'
+/** Decorative rendering that costs paint time: soft shadows, edge fades, rounded clipping, frost. */
+export type VisualEffectsMode = 'full' | 'reduced'
 /** Display density: normal spacing or compact spacing. */
 export type DensityMode = 'comfortable' | 'compact'
 
@@ -33,6 +36,9 @@ interface SettingsState {
   setMotionPreference: (value: MotionPreference) => void
   transparencyMode: TransparencyMode
   setTransparencyMode: (value: TransparencyMode) => void
+  /** Follows the platform default until the user picks a value. */
+  visualEffects: VisualEffectsMode
+  setVisualEffects: (mode: VisualEffectsMode) => void
   densityMode: DensityMode
   setDensityMode: (mode: DensityMode) => void
   readingWidthEnabled: boolean
@@ -68,6 +74,7 @@ const FONT_SIZE_KEY = 'fluux-font-size'
 const MEDIA_AUTO_DOWNLOAD_KEY = 'fluux-media-autodownload'
 const MOTION_KEY = 'fluux-motion'
 const TRANSPARENCY_KEY = 'fluux-transparency'
+const VISUAL_EFFECTS_KEY = 'fluux-visual-effects'
 const DENSITY_KEY = 'fluux-density'
 const READING_WIDTH_KEY = 'fluux-reading-width'
 const READING_WIDTH_ENABLED_KEY = 'fluux-reading-width-enabled'
@@ -163,6 +170,20 @@ function getInitialTransparency(): TransparencyMode {
     // localStorage not available
   }
   return 'system'
+}
+
+/**
+ * Get initial visual effects from localStorage, default to the platform's:
+ * reduced where the webview paints on the CPU, full everywhere else.
+ */
+export function getInitialVisualEffects(): VisualEffectsMode {
+  try {
+    const stored = localStorage.getItem(VISUAL_EFFECTS_KEY)
+    if (stored === 'full' || stored === 'reduced') return stored
+  } catch {
+    // localStorage not available
+  }
+  return platform().rendersWithoutGpu ? 'reduced' : 'full'
 }
 
 /**
@@ -324,6 +345,13 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   setTransparencyMode: (value) => {
     try { localStorage.setItem(TRANSPARENCY_KEY, value) } catch { /* */ }
     set({ transparencyMode: value })
+  },
+
+  visualEffects: getInitialVisualEffects(),
+
+  setVisualEffects: (mode) => {
+    try { localStorage.setItem(VISUAL_EFFECTS_KEY, mode) } catch { /* localStorage not available */ }
+    set({ visualEffects: mode })
   },
 
   densityMode: getInitialDensity(),

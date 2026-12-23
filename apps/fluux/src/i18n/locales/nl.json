@@ -935,6 +935,7 @@
             "notifications": "Meldingen",
             "updates": "Updates",
             "blocked": "Geblokkeerde gebruikers",
+            "performance": "Prestaties",
             "storage": "Opslag",
             "encryption": "Versleuteling",
             "privacy": "Privacy",
@@ -951,6 +952,7 @@
             "encryption": "End-to-end-versleutelingssleutels voor je gesprekken.",
             "privacy": "Berichtarchivering op de server en automatisch downloaden van media.",
             "blocked": "Mensen die je geen berichten kunnen sturen en je status niet zien.",
+            "performance": "Visuele effecten en weergavesnelheid.",
             "storage": "Media in de cache op dit apparaat en de ruimte die ze innemen.",
             "updates": "Houd Fluux up-to-date.",
             "mcp": "Instellingen voor de lokale Claude-brug.",
@@ -997,6 +999,11 @@
         "transparencyFullDescription": "Matglazen panelen voor menu's en dialoogvensters.",
         "transparencyReducedDescription": "Ondoorzichtige panelen zonder vervaging of doorschijnendheid.",
         "transparencySystemDescription": "Volg de systeeminstelling voor verminderde transparantie.",
+        "transparencyEffectsOffDescription": "Panelen blijven ondoorzichtig zolang visuele effecten uit staan in Instellingen → Prestaties.",
+        "performance": {
+            "visualEffectsDescription": "Zachte schaduwen, vervagende randen, afgerond hoofdpaneel en matglas. Schakel uit voor soepeler scrollen en minder processorgebruik.",
+            "softwareRenderingNote": "Op Linux tekent Fluux deze effecten zonder de grafische kaart, daarom staan ze standaard uit. Inschakelen kan het scrollen vertragen."
+        },
         "theme": "Thema",
         "themeDefault": "Standaardthema",
         "advancedCustomization": "Geavanceerde aanpassing",

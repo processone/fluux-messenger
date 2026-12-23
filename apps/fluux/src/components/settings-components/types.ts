@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
-import { User, Palette, Globe, Bell, Download, Ban, HardDrive, Lock, ShieldCheck, Wrench, Bot, Info } from 'lucide-react'
+import { User, Palette, Globe, Bell, Download, Ban, HardDrive, Lock, ShieldCheck, Gauge, Wrench, Bot, Info } from 'lucide-react'
 import { AccessibilityIcon } from '@/components/ui/AccessibilityIcon'
 import { platform } from '@/platform'
 import { MCP_FEATURE_ENABLED } from '@/stores/mcpBridgeStore'
@@ -14,6 +14,7 @@ export type SettingsCategory =
   | 'privacy'
   | 'updates'
   | 'blocked'
+  | 'performance'
   | 'storage'
   | 'encryption'
   | 'mcp'
@@ -51,6 +52,7 @@ export const SETTINGS_CATEGORIES: SettingsCategoryConfig[] = [
   { id: 'privacy', labelKey: 'settings.categories.privacy', descriptionKey: 'settings.categoryDescriptions.privacy', icon: ShieldCheck, group: 'privacy' },
   { id: 'blocked', labelKey: 'settings.categories.blocked', descriptionKey: 'settings.categoryDescriptions.blocked', icon: Ban, group: 'privacy' },
 
+  { id: 'performance', labelKey: 'settings.categories.performance', descriptionKey: 'settings.categoryDescriptions.performance', icon: Gauge, group: 'system' },
   { id: 'storage', labelKey: 'settings.categories.storage', descriptionKey: 'settings.categoryDescriptions.storage', icon: HardDrive, mediaCacheOnly: true, group: 'system' },
   { id: 'updates', labelKey: 'settings.categories.updates', descriptionKey: 'settings.categoryDescriptions.updates', icon: Download, updaterOnly: true, group: 'system' },
   // MCP bridge is not usable yet: it needs an HTTPS URL that our client cannot

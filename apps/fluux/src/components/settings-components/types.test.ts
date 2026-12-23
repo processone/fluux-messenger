@@ -59,9 +59,9 @@ describe('getGroupedVisibleCategories', () => {
 
   it('omits a group whose items are all platform-filtered out', () => {
     // In the jsdom test env isTauri() is false, so storage and updates are
-    // hidden; the system group still has advanced, so it is present.
+    // hidden; the system group still has performance and advanced, so it is present.
     const system = getGroupedVisibleCategories().find((g) => g.group === 'system')!
-    expect(system.items.map((c) => c.id)).toEqual(['advanced'])
+    expect(system.items.map((c) => c.id)).toEqual(['performance', 'advanced'])
   })
 })
 

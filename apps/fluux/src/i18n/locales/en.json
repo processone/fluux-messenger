@@ -935,6 +935,7 @@
             "notifications": "Notifications",
             "updates": "Updates",
             "blocked": "Blocked Users",
+            "performance": "Performance",
             "storage": "Storage",
             "encryption": "Encryption",
             "privacy": "Privacy",
@@ -951,6 +952,7 @@
             "encryption": "End-to-end encryption keys for your conversations.",
             "privacy": "Server message archiving and automatic media downloads.",
             "blocked": "People who cannot message you or see your status.",
+            "performance": "Visual effects and rendering speed.",
             "storage": "Media cached on this device and the space it uses.",
             "updates": "Keep Fluux up to date.",
             "mcp": "Settings for the local Claude bridge.",
@@ -1313,6 +1315,11 @@
         "transparencyFullDescription": "Frosted glass panels for menus and dialogs.",
         "transparencyReducedDescription": "Solid panels, no blur or translucency.",
         "transparencySystemDescription": "Follow your system reduce-transparency setting.",
+        "transparencyEffectsOffDescription": "Panels stay solid while visual effects are off in Settings → Performance.",
+        "performance": {
+            "visualEffectsDescription": "Soft shadows, fading edges, rounded main panel and frosted glass. Turn off for smoother scrolling and less processor use.",
+            "softwareRenderingNote": "Fluux draws these effects without the graphics card on Linux, so they are off by default. Turning them on can make scrolling slow."
+        },
         "theme": "Theme",
         "themeDefault": "Default theme",
         "advancedCustomization": "Advanced customization",

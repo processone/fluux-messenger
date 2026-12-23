@@ -939,6 +939,7 @@
             "notifications": "Notificacions",
             "updates": "Actualitzacions",
             "blocked": "Usuaris blocats",
+            "performance": "Rendiment",
             "storage": "Emmagatzematge",
             "encryption": "Xifratge",
             "privacy": "Privadesa",
@@ -955,6 +956,7 @@
             "encryption": "Claus de xifratge d'extrem a extrem per a les teves converses.",
             "privacy": "Arxiu de missatges al servidor i baixada automàtica de multimèdia.",
             "blocked": "Persones que no et poden escriure ni veure el teu estat.",
+            "performance": "Efectes visuals i velocitat de visualització.",
             "storage": "Multimèdia en memòria cau en aquest dispositiu i l'espai que ocupa.",
             "updates": "Mantén Fluux actualitzat.",
             "mcp": "Configuració del pont local de Claude.",
@@ -1001,6 +1003,11 @@
         "transparencyFullDescription": "Panells de vidre esmerilat per a menús i diàlegs.",
         "transparencyReducedDescription": "Panells sòlids sense desenfocament ni translucidesa.",
         "transparencySystemDescription": "Seguiu la configuració de reducció de transparència del sistema.",
+        "transparencyEffectsOffDescription": "Els taulers es mantenen opacs mentre els efectes visuals estiguin desactivats a Configuració → Rendiment.",
+        "performance": {
+            "visualEffectsDescription": "Ombres suaus, vores esvaïdes, tauler principal arrodonit i vidre esmerilat. Desactiveu-los per a un desplaçament més fluid i menys ús del processador.",
+            "softwareRenderingNote": "A Linux, el Fluux dibuixa aquests efectes sense la targeta gràfica, per això estan desactivats per defecte. Activar-los pot alentir el desplaçament."
+        },
         "theme": "Tema",
         "themeDefault": "Tema per defecte",
         "advancedCustomization": "Personalització avançada",

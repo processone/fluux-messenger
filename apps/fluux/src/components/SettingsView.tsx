@@ -14,6 +14,7 @@ import {
   UpdatesSettings,
   AboutSettings,
   BlockedUsersSettings,
+  PerformanceSettings,
   StorageSettings,
   EncryptionSettings,
   PrivacySettings,
@@ -92,6 +93,8 @@ export function SettingsView({ onBack, onSubPageBack, showOverview = false }: Se
         return <UpdatesSettings />
       case 'blocked':
         return <BlockedUsersSettings />
+      case 'performance':
+        return <PerformanceSettings />
       case 'storage':
         return <StorageSettings />
       case 'encryption':

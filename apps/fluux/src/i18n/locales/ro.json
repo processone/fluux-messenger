@@ -939,6 +939,7 @@
             "notifications": "Notificări",
             "updates": "Actualizări",
             "blocked": "Utilizatori blocați",
+            "performance": "Performanță",
             "storage": "Stocare",
             "encryption": "Criptare",
             "privacy": "Confidențialitate",
@@ -955,6 +956,7 @@
             "encryption": "Chei de criptare end-to-end pentru conversațiile dumneavoastră.",
             "privacy": "Arhivarea mesajelor pe server și descărcarea automată a fișierelor media.",
             "blocked": "Persoane care nu vă pot scrie și nu vă pot vedea starea.",
+            "performance": "Efecte vizuale și viteza de afișare.",
             "storage": "Fișiere media din memoria cache a acestui dispozitiv și spațiul ocupat.",
             "updates": "Păstrați Fluux actualizat.",
             "mcp": "Setările punții Claude locale.",
@@ -1001,6 +1003,11 @@
         "transparencyFullDescription": "Panouri de sticlă mată pentru meniuri și ferestre de dialog.",
         "transparencyReducedDescription": "Panouri solide fără estompare sau transluciditate.",
         "transparencySystemDescription": "Urmați setarea de reducere a transparenței sistemului.",
+        "transparencyEffectsOffDescription": "Panourile rămân opace cât timp efectele vizuale sunt dezactivate în Setări → Performanță.",
+        "performance": {
+            "visualEffectsDescription": "Umbre fine, margini estompate, panou principal rotunjit și sticlă mată. Dezactivați-le pentru o derulare mai fluidă și o utilizare mai redusă a procesorului.",
+            "softwareRenderingNote": "Pe Linux, Fluux desenează aceste efecte fără placa grafică, așa că sunt dezactivate implicit. Activarea lor poate încetini derularea."
+        },
         "theme": "Temă",
         "themeDefault": "Temă implicită",
         "advancedCustomization": "Personalizare avansată",

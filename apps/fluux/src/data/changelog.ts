@@ -20,7 +20,7 @@ export const changelog: ChangelogEntry[] = [
       type: 'added',
       items: [
         'Try experimental OMEMO 2 and legacy OMEMO in one-to-one chats on supported desktops. It is off by default. To turn it on, go to Settings → Encryption → OMEMO. You can send encrypted files to eligible devices, including legacy-only devices and a mix of OMEMO 2 and legacy devices. If a contact device needs legacy OMEMO, Fluux sends the file first and any caption as a separate encrypted message. If a device that supports OMEMO 2 is later offered only the older version, Fluux sends it nothing until you allow that.',
-        'On Linux, you can try graphics acceleration in Settings → Advanced. It is off by default because it is slower on some systems and can stop the window from opening. If a start with it fails, or you do not choose to keep it, Fluux turns it off at the next start.',
+        'On Linux, you can try graphics acceleration in Settings → Performance. It is off by default because it is slower on some systems and can stop the window from opening. If a start with it fails, or you do not choose to keep it, Fluux turns it off at the next start.',
       ],
     }, {
       type: 'changed',
@@ -34,6 +34,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
+        'Scrolling and switching views are smoother on Linux. Shadows, fading edges and other costly visual effects are now off there by default; turn them back on, or turn them off on any system, in Settings → Performance.',
         'In chats and rooms, the reaction banner disappears when the person shown in it removes their last reaction to the message.',
         'Desktop logs and XMPP console diagnostic events show the WebSocket server without including its URL credentials or private path and query values',
       ],
