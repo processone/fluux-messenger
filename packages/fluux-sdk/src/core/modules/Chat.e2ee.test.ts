@@ -979,6 +979,34 @@ describe('Chat E2EE wiring', () => {
       expect(plainOnSent).toHaveBeenCalledExactlyOnceWith({ encrypted: false })
     })
 
+    it('reports no outcome while the write is pending or when it fails', async () => {
+      let finishWrite!: () => void
+      const onSent = vi.fn()
+      const pending = new Promise<void>(resolve => { finishWrite = resolve })
+      const first = makeDeps({ jid: 'me@example.com', manager, captureStanza: () => {} })
+      first.deps.sendStanza = () => pending
+      const sending = new Chat(first.deps, new MAM(first.deps)).sendMessage('bob@example.com', 'hi', { onSent })
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(onSent).not.toHaveBeenCalled()
+      finishWrite()
+      await sending
+      expect(onSent).toHaveBeenCalledOnce()
+
+      const failing = vi.fn()
+      const second = makeDeps({ jid: 'me@example.com', manager, captureStanza: () => {} })
+      second.deps.sendStanza = async () => { throw new Error('socket closed') }
+      await expect(new Chat(second.deps, new MAM(second.deps)).sendMessage('bob@example.com', 'hi', { onSent: failing }))
+        .rejects.toThrow('socket closed')
+      expect(failing).not.toHaveBeenCalled()
+    })
+
+    it('does not fail a written send when the onSent observer throws', async () => {
+      const result = await chat.sendMessage('bob@example.com', 'hi', { onSent: () => { throw new Error('observer bug') } })
+      expect(typeof result).toBe('string')
+      expect(sdkEmitted.some(e => (e as { event: string }).event === 'chat:message')).toBe(true)
+    })
+
     it('sets securityContext on inbound decrypted messages', async () => {
       // Produce a real encrypted stanza.
       await chat.sendMessage('bob@example.com', 'Encrypted hello')

@@ -1213,7 +1213,12 @@ export class Chat extends BaseModule {
     if (followup && !session?.isCurrent()) throw new DOMException('Attachment send cancelled', 'AbortError')
     const message = xml('message', { to: recipient, type, id }, ...children)
     await this.deps.sendStanza(message)
-    options?.onSent?.({ encrypted: !!outgoingSecurityContext })
+    try {
+      options?.onSent?.({ encrypted: !!outgoingSecurityContext })
+    } catch (err) {
+      // The stanza has left: a failing observer must not make the send look retryable.
+      logWarn(`onSent observer threw after the message was written: ${err instanceof Error ? err.message : String(err)}`)
+    }
     if (followup && !session?.isAccountCurrent()) return id
 
     if (type === 'chat') {

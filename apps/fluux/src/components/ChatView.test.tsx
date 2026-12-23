@@ -70,6 +70,7 @@ let mockHoveredMessageId: string | null = null
 const mockMessageHover = vi.fn()
 const mockMessageMouseMove = vi.fn()
 const mockSendMessage = vi.fn()
+let mockSentText = 'test message'
 const mockUploadFile = vi.fn()
 let mockDropOptions: { onFileDrop: (file: File) => void }
 const mockSendReaction = vi.fn().mockResolvedValue(undefined)
@@ -475,7 +476,7 @@ const { MockMessageComposer, mockComposerCallbacks } = vi.hoisted(() => {
         React.createElement('button', {
           type: 'button',
           'data-testid': 'send-button',
-          onClick: () => onSend('test message'),
+          onClick: () => onSend(mockSentText),
         }, 'Send')
       )
     },
@@ -1333,7 +1334,10 @@ describe('ChatView', () => {
         unreadCount: 0,
       }
       mockContacts = [createContact()]
+      mockSentText = 'see https://example.org/page'
     })
+
+    afterEach(() => { mockSentText = 'test message' })
 
     beforeEach(() => {
       // jsdom doesn't implement scrollTo — stub it so the post-send scroll doesn't throw
@@ -1359,7 +1363,7 @@ describe('ChatView', () => {
       sendReporting({ encrypted: false })
       await sendAndSettle()
 
-      expect(mockProcessMessageForLinkPreview).toHaveBeenCalledExactlyOnceWith('sent-1', 'test message', 'alice@example.com', 'chat')
+      expect(mockProcessMessageForLinkPreview).toHaveBeenCalledExactlyOnceWith('sent-1', 'see https://example.org/page', 'alice@example.com', 'chat')
     })
 
     it.each([
@@ -1379,7 +1383,7 @@ describe('ChatView', () => {
       sendReporting({ encrypted: false })
       await sendAndSettle()
 
-      expect(mockProcessMessageForLinkPreview).toHaveBeenCalledExactlyOnceWith('sent-1', 'test message', 'alice@example.com', 'chat')
+      expect(mockProcessMessageForLinkPreview).toHaveBeenCalledExactlyOnceWith('sent-1', 'see https://example.org/page', 'alice@example.com', 'chat')
     })
   })
 

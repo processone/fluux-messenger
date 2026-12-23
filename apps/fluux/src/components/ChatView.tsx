@@ -1139,7 +1139,7 @@ export const MessageInput = memo(function MessageInput({
     const messageId = await sendMessage(conversationId, body, {
       replyTo,
       attachment: attachment ?? undefined,
-      ...(type === 'chat' && { onSent: ({ encrypted }) => { sentEncrypted = encrypted } }),
+      ...(type === 'chat' && processLinkPreview && { onSent: ({ encrypted }) => { sentEncrypted = encrypted } }),
     })
     void donateIOSConversation(sendingAccount, conversationId, type)
 
