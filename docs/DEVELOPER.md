@@ -322,7 +322,10 @@ the row measurements and evict the full histories. The next 30 switches
 follow the room hash route. The timer starts at SDK activation and ends
 at the first intersecting message reported by IntersectionObserver. This
 estimates visibility without measuring physical display presentation.
-Scroll settling, navigation before SDK activation and fixture setup are
+Each switch retains the scroll checks and paint probe. Between switches,
+including the last warmup and first measurement, the benchmark waits two
+animation frames so removing the probe can finish painting. This wait,
+scroll settling, navigation before SDK activation and fixture setup are
 outside the timer. Commit wait includes rendering and synchronous layout.
 
 The command prints the path to each `cached-room-switch.json` in
