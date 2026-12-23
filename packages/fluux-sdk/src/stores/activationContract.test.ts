@@ -224,6 +224,46 @@ describe.each(['chat', 'room'] as const)('%s activation contract', kind => {
     expect(store.getState().activationPending).toBe(false)
   })
 
+  it.skipIf(chat)('discards the pending jump when an unjoined bookmark removal deletes the room', async () => {
+    roomStore.getState().updateRoom(B, { isBookmarked: true })
+    expect(roomStore.getState().rooms.get(B)).toMatchObject({ isBookmarked: true, joined: false })
+    holdReads()
+    start(B, target)
+    roomStore.getState().removeBookmark(B)
+    expect(roomStore.getState().rooms.has(B)).toBe(false)
+    add(B)
+    await finish(0)
+    expect(changes).toEqual([])
+    expect(store.getState()).toMatchObject({ activationPending: false, activationTarget: null })
+  })
+
+  it.skipIf(chat)('still publishes the jump when a joined room loses its bookmark', async () => {
+    roomStore.getState().updateRoom(B, { isBookmarked: true, joined: true })
+    holdReads()
+    start(B, target)
+    roomStore.getState().removeBookmark(B)
+    expect(roomStore.getState().rooms.get(B)).toMatchObject({ joined: true, isBookmarked: false })
+    await finish(0)
+    expect(changes).toEqual([{ active: B, jump: target }])
+  })
+
+  it.skipIf(chat)('keeps a newer target when a subscriber removes the previous destination mid-activation', async () => {
+    holdReads()
+    start(B, target)
+    let removed = false
+    const off = roomStore.subscribe(state => {
+      if (removed || state.activationTarget !== C) return
+      removed = true
+      roomStore.getState().removeRoom(B)
+    })
+    start(C, 'winner')
+    off()
+    expect(store.getState()).toMatchObject({ activationTarget: C, activationPending: true })
+    await finish(1)
+    await finish(0)
+    expect(changes).toEqual([{ active: C, jump: 'winner' }])
+  })
+
   it('still publishes the destination and jump together on a handled cache failure', async () => {
     const read = vi.spyOn(cache, 'getMessages').mockRejectedValueOnce(new Error('cache unavailable'))
     await open(B, '42')
