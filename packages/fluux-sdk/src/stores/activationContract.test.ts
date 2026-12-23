@@ -251,6 +251,7 @@ describe.each(['chat', 'room'] as const)('%s activation contract', kind => {
     const reopen = { destination: A }
     const published = chat ? [{ active: A, jump: target }, { active: A, jump: null }] : [{ active: A, jump: target }]
     start(reopen.destination)
+    expect(changes).toEqual(published)
     // A macrotask drains every microtask while the room's reread stays held.
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(reads).toHaveLength(chat ? 0 : 1)
@@ -258,6 +259,7 @@ describe.each(['chat', 'room'] as const)('%s activation contract', kind => {
     expect(store.getState().activationTarget).toBe(A)
     expect(changes).toEqual(published)
     if (!chat) await finish(0)
+    expect(reads).toHaveLength(chat ? 0 : 1)
     expect(pending).toEqual(chat ? [false] : [false, true, false])
     expect(decideActivation(reopen, reopen, true)).toEqual({ kind: 'publish', destination: A, target: null })
     expect(changes).toEqual(published)
