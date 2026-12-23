@@ -37,6 +37,7 @@ function snapshot(
       client: 500,
     },
     bottomAnchor: { messageId: 'message-12', fraction: 0.75 },
+    restingAnchor: null,
     measuredAtLiveEdge: false,
     hasGenuineInput: options.hasGenuineInput ?? true,
     previousScrollHeight: 2_000,
@@ -194,6 +195,16 @@ describe('ScrollPersistenceAdapter', () => {
     expect(store.markAsLeft).toHaveBeenNthCalledWith(1, 'room-b')
     expect(store.markAsLeft).toHaveBeenNthCalledWith(2, 'room-c')
     expect(store.leaveConversation).toHaveBeenCalledTimes(1)
+  })
+
+  it('saves where the reader rests when rows moved after the last scroll', () => {
+    const store = createStore()
+    new ScrollPersistenceAdapter(store).leaveConversation('room-a', {
+      ...snapshot('room-a'), restingAnchor: { messageId: 'message-13', fraction: 0.25 },
+    }, undefined)
+    expect(store.leaveConversation).toHaveBeenCalledWith(
+      'room-a', 320, 2_000, 500, { messageId: 'message-13', fraction: 0.25 }, undefined,
+    )
   })
 
   it('delegates explicit saved-position clearing', () => {

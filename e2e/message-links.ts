@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import type { DemoClient } from '@fluux/sdk/demo'
 import type { chatStore, roomStore } from '@fluux/sdk/stores'
 import { bootDemo } from './harness/demoBoot'
-import { activateChat, findBottomVisibleMessage, settle, waitForAnchorSettled } from './harness/scrollHarness'
+import { activateChat, CLEAR_OF_BOTTOM_PX, findBottomVisibleMessage, settle, waitForAnchorSettled, wheelAwayFromBottom } from './harness/scrollHarness'
 import { arrive, keepJson, stableFrames, waitForActions } from './harness/messageInteraction'
 import { ROOM_JID as ROOM, DESIGN_ROOM_JID as SOURCE } from '../apps/fluux/src/demo/constants'
 
@@ -527,8 +527,8 @@ for (const landing of ['destination', 'original chat', 'third chat'] as const) {
     }, { source, target })
     await expect(page.locator('.message-row[data-message-id="source-79"]')).toBeInViewport()
     await settle(page)
-    await page.locator('[data-message-list]').hover()
-    await page.mouse.wheel(0, -1200)
+    // In two steps: the second shows rows that are first measured after the last scroll event.
+    await wheelAwayFromBottom(page, CLEAR_OF_BOTTOM_PX, -600)
     await settle(page)
     const anchor = await findBottomVisibleMessage(page)
     expect(anchor).not.toBeNull()

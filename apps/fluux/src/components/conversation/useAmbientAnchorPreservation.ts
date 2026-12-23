@@ -49,6 +49,8 @@ export interface AmbientAnchorPorts {
   /** The viewport session's own bottom anchor, preferred over a locally captured one. */
   getSessionBottomAnchor: (conversationId: string) => ScrollAnchor | null | undefined
   recordBottomAnchor: (conversationId: string, anchor: ScrollAnchor | null) => void
+  /** Rows moved without a scroll event or an array change, e.g. measured after the last scroll. */
+  recordRestingAnchor: (conversationId: string, anchor: ScrollAnchor | null) => void
   /**
    * True while a directional load's snapshot is landing in THIS commit: its batch, or an arrival
    * that moved the rows while the load was pending, which that load's own restore then holds.
@@ -282,6 +284,7 @@ export function useAmbientAnchorPreservation({
       return
     }
     captureInsertionAnchor(scroller)
+    portsRef.current.recordRestingAnchor(conversationId, insertionAnchorRef.current)
   })
 
   useLayoutEffect(() => {

@@ -37,6 +37,7 @@ export const changelog: ChangelogEntry[] = [
       items: [
         'Scrolling and switching views are smoother on Linux. Shadows, fading edges and other costly visual effects are now off there by default; turn them back on, or turn them off on any system, in Settings → Performance.',
         'In one-to-one chats, encrypted messages now ignore unencrypted link previews, reactions and deletions, because a server could have forged them. Reactions and deletions still work with contacts whose app supports only legacy OMEMO',
+        'When you return to a chat or room you had scrolled up in, Fluux shows the messages exactly where you left them. They could be slightly off if messages above or on screen had changed height since you last scrolled',
         'If you switch chats while a notification or search result is opening, Fluux keeps your reading position and no longer highlights an unrelated message in the wrong chat.',
         'After a connection loss, Fluux checks the server archive before retrying an unconfirmed encrypted message, even after you restart the app.',
         'In chats and rooms, the reaction banner disappears when the person shown in it removes their last reaction to the message.',

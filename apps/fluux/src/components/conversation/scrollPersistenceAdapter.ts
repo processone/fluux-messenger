@@ -130,7 +130,7 @@ export class ScrollPersistenceAdapter {
         top,
         height,
         client,
-        snapshot.bottomAnchor ?? undefined,
+        snapshot.restingAnchor ?? snapshot.bottomAnchor ?? undefined,
         readPositionId,
       )
       return 'saved'
