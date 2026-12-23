@@ -27,21 +27,18 @@ export function useNavigateToTarget() {
   // activateConversation/activateRoom hydrate the message cache before setting
   // active, so the navigated-to view never renders empty.
   const activateConversation = useChatStore((s) => s.activateConversation)
-  const setChatTargetMessageId = useChatStore((s) => s.setTargetMessageId)
   const activateRoom = useRoomStore((s) => s.activateRoom)
 
   // Use refs to avoid stale closures in async callbacks
   const navigateRef = useRef(navigate)
   const activateConversationRef = useRef(activateConversation)
-  const setChatTargetMessageIdRef = useRef(setChatTargetMessageId)
   const activateRoomRef = useRef(activateRoom)
 
   useEffect(() => {
     navigateRef.current = navigate
     activateConversationRef.current = activateConversation
-    setChatTargetMessageIdRef.current = setChatTargetMessageId
     activateRoomRef.current = activateRoom
-  }, [navigate, activateConversation, setChatTargetMessageId, activateRoom])
+  }, [navigate, activateConversation, activateRoom])
 
   /**
    * Navigate to a 1:1 conversation.
@@ -50,13 +47,9 @@ export function useNavigateToTarget() {
    * On Windows, the notification stays until the read is confirmed.
    */
   const navigateToConversation = (conversationId: string, messageId?: string | MessageRowRef) => {
-    if (messageId) {
-      setChatTargetMessageIdRef.current(messageId)
-    }
-    // Navigate via URL (this updates sidebarView via useRouteSync)
     void navigateRef.current(`/messages/${encodeURIComponent(conversationId)}`)
-    // Also set active conversation in state
-    void activateConversationRef.current(conversationId)
+    if (messageId) void activateConversationRef.current(conversationId, messageId)
+    else void activateConversationRef.current(conversationId)
     void dismissNotification('conversation', conversationId)
   }
 

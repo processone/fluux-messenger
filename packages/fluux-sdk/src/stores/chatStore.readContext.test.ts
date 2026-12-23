@@ -252,7 +252,7 @@ describe('opening at a synced read position (FLM-1479 review)', () => {
     }
   })
 
-  it('lands on the synced anchor when a bounded archive walk leaves a gap before cached unread history', async () => {
+  it.each([undefined, 'entrance'])('keeps the synced anchor across a gap with navigation target %s', async target => {
     const anchor = row('departure', 12, 'I’m leaving now.')
     const outgoing = row('directions', 13, 'I’ll meet you at the side entrance.', true)
     const latest = row('entrance', 44, 'The side entrance is open.')
@@ -266,17 +266,18 @@ describe('opening at a synced read position (FLM-1479 review)', () => {
       }
     })
     try {
-      await chatStore.getState().activateConversation(peer)
+      await chatStore.getState().activateConversation(peer, target)
       const state = chatStore.getState()
       expect(state.conversationMeta.get(peer)?.readPointer?.identity.messageId).toBe('departure')
       expect(state.firstNewMessageMarkers.get(peer)).toBeUndefined()
       expect(state.openingReadAnchor).toMatchObject({ conversationId: peer, row: { id: 'departure' } })
-      expect(state.targetMessageId).toBeNull()
+      expect(state.targetMessageId).toBe(target ?? null)
       const next = 'alex@example.org'
       chatStore.getState().addConversation({ id: next, name: 'Alex', type: 'chat', unreadCount: 0 })
       await chatStore.getState().activateConversation(next)
       expect(chatStore.getState().activeConversationId).toBe(next)
       expect(chatStore.getState().openingReadAnchor).toBeUndefined()
+      expect(chatStore.getState().targetMessageId).toBeNull()
     } finally {
       unregister()
     }
@@ -301,7 +302,7 @@ describe('opening at a synced read position (FLM-1479 review)', () => {
         await chatStore.getState().saveDateLookupPage(id, [anchor, unread], false, current)
       } finally { drained.send() }
     })
-    const opening = chatStore.getState().activateConversation(peer)
+    const opening = chatStore.getState().activateConversation(peer, 'cancelled')
     try {
       await Promise.race([started.received, opening])
       expect(chatStore.getState().activationPending).toBe(true)
@@ -319,6 +320,7 @@ describe('opening at a synced read position (FLM-1479 review)', () => {
       await drained.received
       const state = chatStore.getState()
       expect(state.activeConversationId).toBe(exit === 'switch' ? next : null)
+      expect(state.targetMessageId).toBeNull()
       expect(state.activationPending).toBe(false)
       expect(state.conversationMeta.get(peer)?.readPointer).toBeUndefined()
       expect(state.firstNewMessageMarkers.get(peer)).toBeUndefined()

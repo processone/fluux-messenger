@@ -1,8 +1,8 @@
 import { test, expect } from '@playwright/test'
 import type { DemoClient } from '@fluux/sdk/demo'
-import type { roomStore } from '@fluux/sdk/stores'
+import type { chatStore, roomStore } from '@fluux/sdk/stores'
 import { bootDemo } from './harness/demoBoot'
-import { activateChat } from './harness/scrollHarness'
+import { activateChat, findBottomVisibleMessage, settle, waitForAnchorSettled } from './harness/scrollHarness'
 import { arrive, keepJson, stableFrames, waitForActions } from './harness/messageInteraction'
 import { ROOM_JID as ROOM, DESIGN_ROOM_JID as SOURCE } from '../apps/fluux/src/demo/constants'
 
@@ -494,5 +494,94 @@ for (const entry of ['link', 'reaction notification'] as const) {
     })).toEqual({ active: SOURCE, leaked: false })
     await expect(page.locator(`[data-conversation-thread="${ROOM}"] [data-message-id="${targetId}"].message-highlight`)).toBeInViewport()
     await expect.poll(() => page.evaluate(() => (window as PendingRoomWindow).__roomStore.getState().targetMessageId)).toBeNull()
+  })
+}
+
+type PendingChatWindow = typeof window & {
+  __demoClient: DemoClient
+  __chatStore: typeof chatStore
+  releaseChatRead?: () => void
+  chatReadDone?: boolean
+  wrongTargets: string[]
+}
+
+for (const landing of ['destination', 'original chat', 'third chat'] as const) {
+  test(`pending 1:1 notification jump with matching IDs — ${landing}`, async ({ page }) => {
+    const source = 'sophia@fluux.chat'
+    const destination = 'emma@fluux.chat'
+    const target = 'demo-emma-1'
+    await bootDemo(page, `/demo.html?tutorial=false#/messages/${encodeURIComponent(destination)}`)
+    await page.evaluate(() => (window as PendingChatWindow).__demoClient.stopAnimation())
+    await activateChat(page, destination)
+    await activateChat(page, source)
+    await page.evaluate(({ source, target }) => {
+      const client = (window as PendingChatWindow).__demoClient
+      const start = Date.now() - 80
+      for (let i = 0; i < 80; i++) {
+        client.emitSDK('chat:message', { message: {
+          type: 'chat', conversationId: source, from: source, isOutgoing: false,
+          id: i === 70 ? target : `source-${i}`, stanzaId: undefined, originId: undefined,
+          body: `Unrelated row ${i}`, timestamp: new Date(start + i),
+        }, isLiveArrival: true })
+      }
+    }, { source, target })
+    await expect(page.locator('.message-row[data-message-id="source-79"]')).toBeInViewport()
+    await settle(page)
+    await page.locator('[data-message-list]').hover()
+    await page.mouse.wheel(0, -1200)
+    await settle(page)
+    const anchor = await findBottomVisibleMessage(page)
+    expect(anchor).not.toBeNull()
+    await expect(page.locator(`.message-row[data-message-id="${target}"]`)).not.toBeInViewport()
+
+    await page.evaluate(({ destination, target }) => {
+      const scope = window as PendingChatWindow
+      const store = scope.__chatStore
+      const load = store.getState().loadMessagesFromCache
+      const gate = new Promise<void>(resolve => { scope.releaseChatRead = resolve })
+      store.setState({ loadMessagesFromCache: async (id, options) => {
+        if (id !== destination) return load(id, options)
+        await gate
+        const rows = await load(id, options)
+        scope.chatReadDone = true
+        return rows
+      } })
+      scope.wrongTargets = []
+      store.subscribe(state => {
+        if (state.targetMessageId && state.activeConversationId !== destination) {
+          scope.wrongTargets.push(state.activeConversationId ?? 'no active chat')
+        }
+      })
+      scope.__demoClient.emitSDK('chat:reactions', {
+        conversationId: destination, messageId: target, reactorJid: 'RaceTester@fluux.chat', emojis: ['👍'], isLive: true,
+      })
+    }, { destination, target })
+    await page.getByRole('button', { name: /RaceTester/i }).click()
+    await page.waitForFunction(id => {
+      const state = (window as PendingChatWindow).__chatStore.getState()
+      return state.activationPending && state.activationTarget === id
+    }, destination)
+    const expected = landing === 'destination' ? destination : landing === 'original chat' ? source : 'james@fluux.chat'
+    const thread = page.locator(`[data-conversation-thread="${expected}"]`)
+    if (landing !== 'destination') {
+      await page.locator('.sidebar-row-content').getByText(landing === 'original chat' ? 'Sophia Rodriguez' : /^James /).first().click()
+      await expect(thread.locator('[data-message-list]')).toBeVisible()
+    }
+    await page.evaluate(() => (window as PendingChatWindow).releaseChatRead!())
+    await page.waitForFunction(() => (window as PendingChatWindow).chatReadDone)
+    if (landing === 'destination') {
+      await expect(thread.locator(`[data-message-id="${target}"].message-highlight`)).toBeInViewport()
+    } else {
+      await settle(page)
+      await expect(thread.locator('[data-message-list]')).toBeVisible()
+      await expect(thread.locator('.message-highlight')).toHaveCount(0)
+      if (landing === 'original chat') {
+        const restored = await waitForAnchorSettled(page, anchor!.id)
+        expect(restored).not.toBeNull()
+        expect(Math.abs(restored! - anchor!.topInView)).toBeLessThanOrEqual(2)
+      }
+    }
+    expect(await page.evaluate(() => (window as PendingChatWindow).wrongTargets)).toEqual([])
+    await expect.poll(() => page.evaluate(() => (window as PendingChatWindow).__chatStore.getState().targetMessageId)).toBeNull()
   })
 }
