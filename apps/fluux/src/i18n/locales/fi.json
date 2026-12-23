@@ -853,7 +853,8 @@
             "tooltip": {
                 "header": "Salattu",
                 "protocol": {
-                    "openpgp": "OpenPGP"
+                    "openpgp": "OpenPGP",
+                    "omemo:2": "OMEMO"
                 },
                 "trust": {
                     "verified": "vahvistettu",

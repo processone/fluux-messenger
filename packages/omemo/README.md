@@ -51,3 +51,7 @@ The library uses only permissively licensed runtime primitives. Protocol referen
 and [XEdDSA](https://signal.org/docs/specifications/xeddsa/) specifications. The standalone
 [interop harness](src/interop/README.md) runs reference packages as test peers; their code is not
 part of the library or its distribution.
+
+Keep the implementation clean-room: write it only from the published specifications and from
+bytes observed while testing against other clients. Do not read or port libsignal source, or a
+GPL or AGPL implementation. The MIT license of this package depends on it.

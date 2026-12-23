@@ -1197,12 +1197,14 @@ function TrustBadge({ securityContext, displayTrust }: {
  * verify" (alarming) from "sender key not cached — signature not
  * checked" (benign, resolves after the peer is probed).
  */
-function formatSecurityTooltip(
+export function formatSecurityTooltip(
   t: (key: string, opts?: Record<string, unknown>) => string,
   ctx: NonNullable<BaseMessage['securityContext']>,
 ): string {
   const header = t('chat.encryption.tooltip.header')
   const protocol = t(`chat.encryption.tooltip.protocol.${ctx.protocolId}`, {
+    // Protocol ids such as `omemo:2` contain i18next's namespace separator.
+    nsSeparator: false,
     defaultValue: ctx.protocolId,
   })
   const trust = t(`chat.encryption.tooltip.trust.${ctx.trust}`)

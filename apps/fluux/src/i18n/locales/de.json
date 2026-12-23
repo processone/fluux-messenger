@@ -856,7 +856,8 @@
             "tooltip": {
                 "header": "Verschlüsselt",
                 "protocol": {
-                    "openpgp": "OpenPGP"
+                    "openpgp": "OpenPGP",
+                    "omemo:2": "OMEMO"
                 },
                 "trust": {
                     "verified": "verifiziert",
