@@ -17,7 +17,7 @@
  * two different rooms' messages into one.
  */
 import { describe, expect, it } from 'vitest'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import {
   canonicalKey,
   identityKeys,
@@ -90,8 +90,8 @@ const shareAKey = (a: RoomIdentityFields, b: RoomIdentityFields) => {
 }
 
 describe('the tiered key set', () => {
-  it('always carries the from+id tier, and a tier exactly when its id is present', () => {
-    fc.assert(
+  it('always carries the from+id tier, and a tier exactly when its id is present', async () => {
+    await fc.assert(
       fc.property(fieldsArb, (m) => {
         const keys = roomIdentityKeys(m)
         expect(keys.length).toBeGreaterThan(0)
@@ -104,8 +104,8 @@ describe('the tiered key set', () => {
     )
   })
 
-  it('orders the tiers most-specific first, and the canonical key is the first of them', () => {
-    fc.assert(
+  it('orders the tiers most-specific first, and the canonical key is the first of them', async () => {
+    await fc.assert(
       fc.property(fieldsArb, (m) => {
         const keys = roomIdentityKeys(m)
         expect(roomCanonicalKey(m)).toBe(keys[0])
@@ -122,8 +122,8 @@ describe('the tiered key set', () => {
     )
   })
 
-  it('emits no duplicate keys', () => {
-    fc.assert(
+  it('emits no duplicate keys', async () => {
+    await fc.assert(
       fc.property(fieldsArb, (m) => {
         const keys = roomIdentityKeys(m)
         expect(new Set(keys).size).toBe(keys.length)
@@ -134,10 +134,10 @@ describe('the tiered key set', () => {
 })
 
 describe('copies of one logical message always match', () => {
-  it('matches across every pair of stanza shapes', () => {
+  it('matches across every pair of stanza shapes', async () => {
     // The forward half of the iff. An echo and a MAM copy share only the from+id
     // tier — that is the tier that makes backfill possible at all.
-    fc.assert(
+    await fc.assert(
       fc.property(logicalArb, shapeArb, shapeArb, (m, a, b) => {
         expect(shareAKey(project(m, a), project(m, b))).toBe(true)
       }),
@@ -145,8 +145,8 @@ describe('copies of one logical message always match', () => {
     )
   })
 
-  it('is reflexive and symmetric', () => {
-    fc.assert(
+  it('is reflexive and symmetric', async () => {
+    await fc.assert(
       fc.property(fieldsArb, fieldsArb, (a, b) => {
         expect(shareAKey(a, a)).toBe(true)
         expect(shareAKey(a, b)).toBe(shareAKey(b, a))
@@ -155,10 +155,10 @@ describe('copies of one logical message always match', () => {
     )
   })
 
-  it('only ever gains keys as ids arrive', () => {
+  it('only ever gains keys as ids arrive', async () => {
     // A live copy that is later backfilled with its server stanzaId must keep
     // every key it was already indexed under, or its earlier aliases orphan.
-    fc.assert(
+    await fc.assert(
       fc.property(logicalArb, (m) => {
         const echo = project(m, 'echo')
         const reflected = { ...echo, stanzaId: stanzaIdOf(m) }
@@ -173,9 +173,9 @@ describe('copies of one logical message always match', () => {
 })
 
 describe('distinct messages never match', () => {
-  it('never matches two different logical messages', () => {
+  it('never matches two different logical messages', async () => {
     // The reverse half of the iff. Over-matching collapses two messages into one.
-    fc.assert(
+    await fc.assert(
       fc.property(logicalArb, shapeArb, logicalArb, shapeArb, (m1, s1, m2, s2) => {
         if (key(m1) === key(m2)) return
         expect(shareAKey(project(m1, s1), project(m2, s2))).toBe(false)
@@ -184,10 +184,10 @@ describe('distinct messages never match', () => {
     )
   })
 
-  it('never matches the same ids across two rooms', () => {
+  it('never matches the same ids across two rooms', async () => {
     // stanzaId and originId repeat across archives; the index does not. This is
     // the whole reason the keys are room-scoped.
-    fc.assert(
+    await fc.assert(
       fc.property(logicalArb, shapeArb, (m, shape) => {
         const here = project(m, shape)
         const elsewhere: RoomIdentityFields = {
@@ -200,7 +200,7 @@ describe('distinct messages never match', () => {
     )
   })
 
-  it('cannot have a from+id join forged by splicing a tier marker into a field', () => {
+  it('cannot have a from+id join forged by splicing a tier marker into a field', async () => {
     // The narrow, high-density version of the property below. `from` and `id` are
     // joined into one key, so a separator a peer can type makes the join
     // ambiguous: `from='x:id:y', id='z'` and `from='x', id='y:id:z'` concatenate
@@ -215,7 +215,7 @@ describe('distinct messages never match', () => {
     // anyone makes.
     const spliceable = fc.constantFrom('x', 'y', 'z', 'x:id:y', 'y:id:z')
     const pair = fc.record({ from: spliceable, id: spliceable })
-    fc.assert(
+    await fc.assert(
       fc.property(fc.constantFrom(...ROOMS), pair, pair, (roomJid, a, b) => {
         const same = a.from === b.from && a.id === b.id
         expect(shareAKey({ roomJid, ...a }, { roomJid, ...b })).toBe(same)
@@ -224,7 +224,7 @@ describe('distinct messages never match', () => {
     )
   })
 
-  it('is not fooled by field values that look like tier markers', () => {
+  it('is not fooled by field values that look like tier markers', async () => {
     // The separator's job, and the reason it is U+0000 rather than a printable
     // character. Nicks and message ids are peer-controlled, so the pool splices a
     // tier marker INTO a field: with a printable separator, `from='x:id:y', id='z'`
@@ -237,7 +237,7 @@ describe('distinct messages never match', () => {
       'from', 'id', 'stanzaId', 'originId', 'room', '', 'x', 'y', 'z',
       'x:id:y', 'y:id:z', 'x id y', 'a:stanzaId:b',
     )
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.record({
           roomJid: fc.constantFrom(...ROOMS),
@@ -269,11 +269,11 @@ describe('distinct messages never match', () => {
 })
 
 describe('revocation aliases agree with the key set', () => {
-  it('the stanzaId and originId tier keys name exactly the tier they revoke', () => {
+  it('the stanzaId and originId tier keys name exactly the tier they revoke', async () => {
     // messageCache removes these aliases when an id is cleared. Naming anything
     // other than the tier identityKeys emitted would orphan an index entry,
     // or drop a key the message still needs.
-    fc.assert(
+    await fc.assert(
       fc.property(fieldsArb, (m) => {
         const keys = roomIdentityKeys(m)
         if (m.stanzaId) {
@@ -290,8 +290,8 @@ describe('revocation aliases agree with the key set', () => {
     )
   })
 
-  it('leaves the lower tiers intact when the top one is revoked', () => {
-    fc.assert(
+  it('leaves the lower tiers intact when the top one is revoked', async () => {
+    await fc.assert(
       fc.property(logicalArb, (m) => {
         const full = project(m, 'reflection')
         const revoked: RoomIdentityFields = { ...full, stanzaId: undefined }

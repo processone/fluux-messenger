@@ -16,7 +16,7 @@
  * heuristic, because a false seam shows the user a hole that is not there.
  */
 import { describe, expect, it } from 'vitest'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import {
   closeGapWithBackwardPage,
   computeGapEnd,
@@ -59,8 +59,8 @@ const wellFormed = (gap: GapInterval | undefined) => {
 }
 
 describe('gap intervals stay well formed', () => {
-  it('detectFetchLatestSeam never plants an inverted or empty gap', () => {
-    fc.assert(
+  it('detectFetchLatestSeam never plants an inverted or empty gap', async () => {
+    await fc.assert(
       fc.property(pageArb, fc.nat(6), fc.nat(3), fc.option(TS, { nil: undefined }), (page, newCount, patched, heldBelow) => {
         wellFormed(detectFetchLatestSeam(page, newCount, patched, heldBelow))
       }),
@@ -68,8 +68,8 @@ describe('gap intervals stay well formed', () => {
     )
   })
 
-  it('closeGapWithBackwardPage never yields an inverted or empty gap', () => {
-    fc.assert(
+  it('closeGapWithBackwardPage never yields an inverted or empty gap', async () => {
+    await fc.assert(
       fc.property(gapArb, pageArb, fc.boolean(), (gap, page, complete) => {
         wellFormed(closeGapWithBackwardPage(gap, messagePageExtent(page), complete))
       }),
@@ -79,8 +79,8 @@ describe('gap intervals stay well formed', () => {
 })
 
 describe('reconciling a gap only shrinks it', () => {
-  it('never moves the start, and never widens the end', () => {
-    fc.assert(
+  it('never moves the start, and never widens the end', async () => {
+    await fc.assert(
       fc.property(gapArb, pageArb, fc.boolean(), (gap, page, complete) => {
         const next = closeGapWithBackwardPage(gap, messagePageExtent(page), complete)
         if (next === undefined) return // cleared, which is the strongest shrink
@@ -97,8 +97,8 @@ describe('reconciling a gap only shrinks it', () => {
     )
   })
 
-  it('is idempotent: re-applying the same page changes nothing further', () => {
-    fc.assert(
+  it('is idempotent: re-applying the same page changes nothing further', async () => {
+    await fc.assert(
       fc.property(gapArb, pageArb, fc.boolean(), (gap, page, complete) => {
         const extent = messagePageExtent(page)
         const once = closeGapWithBackwardPage(gap, extent, complete)
@@ -109,10 +109,10 @@ describe('reconciling a gap only shrinks it', () => {
     )
   })
 
-  it('leaves the gap alone for a page that sits entirely below it', () => {
+  it('leaves the gap alone for a page that sits entirely below it', async () => {
     // Older-region pagination says nothing about a hole above it — not even a
     // `complete` page, whose completeness is about the archive start.
-    fc.assert(
+    await fc.assert(
       fc.property(gapArb, pageArb, fc.boolean(), (gap, page, complete) => {
         const extent = messagePageExtent(page)
         if (extent.newestTs === undefined || extent.newestTs > gap.start) return
@@ -124,10 +124,10 @@ describe('reconciling a gap only shrinks it', () => {
 })
 
 describe('seam detection stays conservative', () => {
-  it('refuses to plant a seam on any evidence of connection', () => {
+  it('refuses to plant a seam on any evidence of connection', async () => {
     // A dedupe hit or an archive-id backfill both prove the page touches held
     // history, so there is no disconnection to record.
-    fc.assert(
+    await fc.assert(
       fc.property(
         pageArb.filter((p) => p.length > 0),
         fc.nat(6),
@@ -143,8 +143,8 @@ describe('seam detection stays conservative', () => {
     )
   })
 
-  it('refuses to plant a seam with nothing held below, or on an interleaving page', () => {
-    fc.assert(
+  it('refuses to plant a seam with nothing held below, or on an interleaving page', async () => {
+    await fc.assert(
       fc.property(pageArb, fc.option(TS, { nil: undefined }), (page, heldBelow) => {
         const seam = detectFetchLatestSeam(page, page.length, 0, heldBelow)
         if (heldBelow === undefined) {
@@ -158,8 +158,8 @@ describe('seam detection stays conservative', () => {
     )
   })
 
-  it('anchors a planted seam on the two proven boundaries', () => {
-    fc.assert(
+  it('anchors a planted seam on the two proven boundaries', async () => {
+    await fc.assert(
       fc.property(pageArb, fc.option(TS, { nil: undefined }), (page, heldBelow) => {
         const seam = detectFetchLatestSeam(page, page.length, 0, heldBelow)
         if (!seam) return
@@ -172,8 +172,8 @@ describe('seam detection stays conservative', () => {
 })
 
 describe('page extent and cursor helpers', () => {
-  it('messagePageExtent brackets exactly the timestamps present', () => {
-    fc.assert(
+  it('messagePageExtent brackets exactly the timestamps present', async () => {
+    await fc.assert(
       fc.property(pageArb, (page) => {
         const stamps = page.map((m) => m.timestamp?.getTime()).filter((t): t is number => t !== undefined)
         const { oldestTs, newestTs } = messagePageExtent(page)
@@ -189,8 +189,8 @@ describe('page extent and cursor helpers', () => {
     )
   })
 
-  it('computeGapEnd is the least timestamp strictly above the start', () => {
-    fc.assert(
+  it('computeGapEnd is the least timestamp strictly above the start', async () => {
+    await fc.assert(
       fc.property(pageArb, TS, (page, start) => {
         const above = page
           .map((m) => m.timestamp?.getTime())
@@ -207,12 +207,12 @@ describe('page extent and cursor helpers', () => {
     )
   })
 
-  it('newestMessageStanzaId skips id-less messages, oldestMessageStanzaId does not', () => {
+  it('newestMessageStanzaId skips id-less messages, oldestMessageStanzaId does not', async () => {
     // The asymmetry is deliberate on the newest side, which must not degrade to
     // undefined because an unreflected own-send sits at the top. The oldest side
     // takes whatever the oldest row carries, so an id-less oldest row yields no
     // cursor even when a slightly newer one has an id.
-    fc.assert(
+    await fc.assert(
       fc.property(pageArb, (page) => {
         const withIds = page.filter((m) => m.stanzaId && m.timestamp)
         const newest = newestMessageStanzaId(page)
@@ -244,8 +244,8 @@ describe('gap list map transitions', () => {
     },
   )
 
-  it('is copy-on-write: the same reference exactly when nothing changed', () => {
-    fc.assert(
+  it('is copy-on-write: the same reference exactly when nothing changed', async () => {
+    await fc.assert(
       fc.property(mapArb, fc.constantFrom(...JIDS), listArb, (gaps, jid, list) => {
         const next = setGapList(gaps, jid, list)
         const before = gaps.get(jid) ?? []
@@ -256,8 +256,8 @@ describe('gap list map transitions', () => {
     )
   })
 
-  it('only ever touches the addressed entry', () => {
-    fc.assert(
+  it('only ever touches the addressed entry', async () => {
+    await fc.assert(
       fc.property(mapArb, fc.constantFrom(...JIDS), listArb, (gaps, jid, list) => {
         const next = setGapList(gaps, jid, list)
         for (const [key, value] of gaps) {
@@ -269,8 +269,8 @@ describe('gap list map transitions', () => {
     )
   })
 
-  it('never stores an empty list', () => {
-    fc.assert(
+  it('never stores an empty list', async () => {
+    await fc.assert(
       fc.property(mapArb, fc.constantFrom(...JIDS), listArb, (gaps, jid, list) => {
         expect(setGapList(gaps, jid, list).get(jid)?.length).not.toBe(0)
       }),
@@ -278,14 +278,14 @@ describe('gap list map transitions', () => {
     )
   })
 
-  it('round-trips through serialisation, and never throws on hostile input', () => {
-    fc.assert(
+  it('round-trips through serialisation, and never throws on hostile input', async () => {
+    await fc.assert(
       fc.property(mapArb, (gaps) => {
         expect(deserializeGaps(serializeGaps(gaps))).toEqual(gaps)
       }),
       { numRuns: 3000 },
     )
-    fc.assert(
+    await fc.assert(
       fc.property(fc.string(), (raw) => {
         expect(() => deserializeGaps(raw)).not.toThrow()
       }),
@@ -324,8 +324,8 @@ describe('gap lists stay ordered and disjoint across merges', () => {
     }),
   )
 
-  it('every merge sequence leaves a normalized list', () => {
-    fc.assert(
+  it('every merge sequence leaves a normalized list', async () => {
+    await fc.assert(
       fc.property(fc.array(stepArb, { maxLength: 8 }), (steps) => {
         let gaps: GapMap = new Map()
         for (const step of steps) {
@@ -351,9 +351,9 @@ describe('gap lists stay ordered and disjoint across merges', () => {
     )
   })
 
-  it('a forward page never changes a gap that starts below its origin', () => {
+  it('a forward page never changes a gap that starts below its origin', async () => {
     const listArb = fc.array(gapArb, { maxLength: 4 }).map(normalizeGapList)
-    fc.assert(
+    await fc.assert(
       fc.property(listArb, TS, fc.option(TS, { nil: undefined }), fc.boolean(), fc.boolean(), (list, origin, newest, complete, allowCreate) => {
         const out = healGapsWithForwardPage(list, {
           originTs: origin, newestTs: newest, lastId: 'p', complete, allowCreate, merged: [],
@@ -364,9 +364,9 @@ describe('gap lists stay ordered and disjoint across merges', () => {
     )
   })
 
-  it('a heal-only walk never adds a gap', () => {
+  it('a heal-only walk never adds a gap', async () => {
     const listArb = fc.array(gapArb, { maxLength: 4 }).map(normalizeGapList)
-    fc.assert(
+    await fc.assert(
       fc.property(listArb, TS, fc.option(TS, { nil: undefined }), fc.boolean(), (list, origin, newest, complete) => {
         const out = healGapsWithForwardPage(list, {
           originTs: origin, newestTs: newest, lastId: 'p', complete, allowCreate: false, merged: [],

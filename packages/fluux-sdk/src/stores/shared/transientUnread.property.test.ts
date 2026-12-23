@@ -16,7 +16,7 @@
  * promise about the count the caller is maintaining incrementally.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import {
   _clearAllTransientForTesting,
   clearTransientScope,
@@ -104,12 +104,12 @@ describe('transient overlay', () => {
     _clearAllTransientForTesting()
   })
 
-  it('collapses to one entry exactly when a copy bridges the tiers', () => {
+  it('collapses to one entry exactly when a copy bridges the tiers', async () => {
     // Grouping is by ALIAS OVERLAP, not by logical identity. `echo` and `mam`
     // share nothing, so noted alone they are legitimately two entries; a
     // `reflection` carries both high tiers and coalesces them. Anything else
     // would mean the overlay either double-counts a message or merges two.
-    fc.assert(
+    await fc.assert(
       fc.property(logicalArb, fc.array(fc.constantFrom(...SHAPES), { minLength: 1, maxLength: 6 }), (m, shapes) => {
         _clearAllTransientForTesting()
         const scope = scopeFor(ACCOUNTS[0], m.entityId)
@@ -128,11 +128,11 @@ describe('transient overlay', () => {
     )
   })
 
-  it('converges to the same count whatever order the copies arrive in', () => {
+  it('converges to the same count whatever order the copies arrive in', async () => {
     // The coalesce path is order-dependent by construction: two copies noted
     // separately become two entries until a third bridges them. The end state
     // must not depend on which order that happened in.
-    fc.assert(
+    await fc.assert(
       fc.property(
         logicalArb,
         fc.array(fc.constantFrom(...SHAPES), { minLength: 2, maxLength: 5 }).chain((shapes) =>
@@ -158,11 +158,11 @@ describe('transient overlay', () => {
     )
   })
 
-  it('never leaves the caller with a stale incremental count', () => {
+  it('never leaves the caller with a stale incremental count', async () => {
     // The two flags ARE the caller's contract: `added` drives a `+1`, and
     // `requiresRecount` drives a scheduled recount. A change in the true count
     // that raises neither flag would leave the badge silently wrong.
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.array(fc.tuple(logicalArb, fc.constantFrom(...SHAPES)), { maxLength: 10 }),
         (notes) => {
@@ -185,10 +185,10 @@ describe('transient overlay', () => {
     )
   })
 
-  it('removes an entry through any alias tier it is known under', () => {
+  it('removes an entry through any alias tier it is known under', async () => {
     // A retraction may reference only the stanza-id while the entry is stored
     // under a different canonical key.
-    fc.assert(
+    await fc.assert(
       fc.property(logicalArb, fc.constantFrom(...SHAPES), fc.nat(3), (m, shape, pick) => {
         _clearAllTransientForTesting()
         const scope = scopeFor(ACCOUNTS[0], m.entityId)
@@ -206,11 +206,11 @@ describe('transient overlay', () => {
     )
   })
 
-  it('prunes exactly what the boundary already excluded from the count', () => {
+  it('prunes exactly what the boundary already excluded from the count', async () => {
     // Model-free statement of the module's own claim that pruning is a memory
     // bound, not a correctness mechanism: counting past a boundary, then pruning
     // at it and counting everything, must agree.
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.array(fc.tuple(logicalArb, fc.constantFrom(...SHAPES)), { maxLength: 8 }),
         boundaryArb,
@@ -236,7 +236,7 @@ describe('transient overlay', () => {
     )
   })
 
-  it('keeps the earliest position when a copy is re-noted', () => {
+  it('keeps the earliest position when a copy is re-noted', async () => {
     // A copy can be re-noted with a position no boundary comparison has seen
     // yet; adopting the earlier one is what keeps it counted rather than letting
     // it slip below the read boundary.
@@ -244,7 +244,7 @@ describe('transient overlay', () => {
     // The floor sits at the LATER of the two timestamps, which is what makes the
     // assertion able to tell the two retentions apart: `isAfterBoundary` counts a
     // floor's own millisecond, so a floor at the EARLIER one counts either way.
-    fc.assert(
+    await fc.assert(
       fc.property(logicalArb, fc.constantFrom(...TIMESTAMPS), fc.constantFrom(...TIMESTAMPS), (m, t1, t2) => {
         _clearAllTransientForTesting()
         const scope = scopeFor(ACCOUNTS[0], m.entityId)
@@ -261,11 +261,11 @@ describe('transient overlay', () => {
     )
   })
 
-  it('keeps the earliest position across everything a coalesce absorbs', () => {
+  it('keeps the earliest position across everything a coalesce absorbs', async () => {
     // The survivor must inherit the earliest position of the entries it swallows
     // AND of the copy that bridged them, or a message the reader has not reached
     // stops being counted.
-    fc.assert(
+    await fc.assert(
       fc.property(
         logicalArb,
         fc.shuffledSubarray([0, 1, 2], { minLength: 3, maxLength: 3 }),
@@ -293,8 +293,8 @@ describe('transient overlay', () => {
 describe('scope isolation', () => {
   beforeEach(() => _clearAllTransientForTesting())
 
-  it('never lets one scope change another scope’s count', () => {
-    fc.assert(
+  it('never lets one scope change another scope’s count', async () => {
+    await fc.assert(
       fc.property(
         fc.array(fc.tuple(fc.constantFrom(...ACCOUNTS), logicalArb, fc.constantFrom(...SHAPES)), { maxLength: 10 }),
         (notes) => {
@@ -319,8 +319,8 @@ describe('scope isolation', () => {
     )
   })
 
-  it('clears one account without touching the other', () => {
-    fc.assert(
+  it('clears one account without touching the other', async () => {
+    await fc.assert(
       fc.property(logicalArb, fc.constantFrom(...SHAPES), (m, shape) => {
         _clearAllTransientForTesting()
         const c = copyOf(m, shape)
@@ -339,8 +339,8 @@ describe('scope isolation', () => {
     )
   })
 
-  it('reports zero for a scope that was never noted', () => {
-    fc.assert(
+  it('reports zero for a scope that was never noted', async () => {
+    await fc.assert(
       fc.property(fc.constantFrom(...ACCOUNTS), fc.constantFrom(...ENTITIES), boundaryArb, (a, e, boundary) => {
         _clearAllTransientForTesting()
         const scope = scopeFor(a, e)

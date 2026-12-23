@@ -8,7 +8,7 @@
  *  - round-trip — components encoded per RFC 5122 must parse back unchanged.
  */
 import { describe, it, expect } from 'vitest'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { parseXmppUri } from './xmppUri'
 
 const jidPart = fc
@@ -25,8 +25,8 @@ const params = fc.dictionary(
 )
 
 describe('parseXmppUri (properties)', () => {
-  it('never throws, whatever it is handed', () => {
-    fc.assert(
+  it('never throws, whatever it is handed', async () => {
+    await fc.assert(
       fc.property(fc.string({ unit: 'binary', maxLength: 60 }), (raw) => {
         expect(() => parseXmppUri(raw)).not.toThrow()
         expect(() => parseXmppUri(`xmpp:${raw}`)).not.toThrow()
@@ -34,8 +34,8 @@ describe('parseXmppUri (properties)', () => {
     )
   })
 
-  it('round-trips a well-formed URI', () => {
-    fc.assert(
+  it('round-trips a well-formed URI', async () => {
+    await fc.assert(
       fc.property(jid, action, params, (address, act, query) => {
         const encoded = Object.entries(query)
           .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
@@ -51,9 +51,9 @@ describe('parseXmppUri (properties)', () => {
     )
   })
 
-  it('rejects rather than throws on a malformed percent-escape', () => {
+  it('rejects rather than throws on a malformed percent-escape', async () => {
     const broken = fc.constantFrom('%', '%A', '%ZZ', '%E0%A4%A', '%C0', '%F8%A1')
-    fc.assert(
+    await fc.assert(
       fc.property(jid, broken, (address, bad) => {
         // In the JID, in the action, and in a parameter value.
         expect(parseXmppUri(`xmpp:${address}${bad}`)).toBeNull()
