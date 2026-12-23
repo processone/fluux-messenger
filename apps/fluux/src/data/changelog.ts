@@ -33,6 +33,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
+        'If you switch chats while a notification or search result is opening, Fluux keeps your reading position and no longer highlights an unrelated message in the wrong chat.',
         'In chats and rooms, the reaction banner disappears when the person shown in it removes their last reaction to the message.',
         'Desktop logs and XMPP console diagnostic events show the WebSocket server without including its URL credentials or private path and query values',
       ],

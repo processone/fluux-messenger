@@ -1180,6 +1180,49 @@ describe('chatStore', () => {
       expect(messageCache.getMessages).not.toHaveBeenCalled()
     })
 
+    it('publishes the latest explicit jump with the first active snapshot and shares the pending read', async () => {
+      const id = 'alice@example.com'
+      const other = 'bob@example.com'
+      const target = { id: 'reused', ownArchiveId: 'archive-2', ownArchiveBy: 'me@example.com' }
+      for (const jid of [id, other]) chatStore.getState().addConversation(createConversation(jid))
+      chatStore.getState().setActiveConversation(other)
+      vi.mocked(messageCache.getMessages).mockClear().mockResolvedValue([])
+      const changes: unknown[] = []
+      const unsubscribe = chatStore.subscribe((state, previous) => {
+        if (state.activeConversationId !== previous.activeConversationId || state.targetMessageId !== previous.targetMessageId) {
+          changes.push([state.activeConversationId, state.activationPending, state.targetMessageId])
+        }
+      })
+      try {
+        const opening = chatStore.getState().activateConversation(id, 'first')
+        void chatStore.getState().activateConversation(id, target)
+        // Route synchronization can repeat the selection without a jump.
+        void chatStore.getState().activateConversation(id)
+        expect(chatStore.getState().targetMessageId).toBeNull()
+        await opening
+        await chatStore.getState().activateConversation(id, 'same-chat')
+        expect(messageCache.getMessages).toHaveBeenCalledTimes(1)
+        await chatStore.getState().activateConversation(other)
+      } finally {
+        unsubscribe()
+      }
+      expect(changes).toEqual([[id, false, target], [id, false, 'same-chat'], [other, false, null]])
+    })
+
+    it('drops the pending jump when returning to the active chat before hydration', async () => {
+      const source = 'alice@example.com'
+      const destination = 'bob@example.com'
+      for (const jid of [source, destination]) chatStore.getState().addConversation(createConversation(jid))
+      chatStore.getState().setActiveConversation(source)
+      vi.mocked(messageCache.getMessages).mockResolvedValue([])
+      const opening = chatStore.getState().activateConversation(destination, 'cancelled')
+      await chatStore.getState().activateConversation(source)
+      await opening
+      expect(chatStore.getState()).toMatchObject({ activeConversationId: source, activationPending: false, targetMessageId: null })
+      await chatStore.getState().activateConversation(destination)
+      expect(chatStore.getState().targetMessageId).toBeNull()
+    })
+
     it('should drop a stale activation that resolves after a newer one', async () => {
       chatStore.getState().addConversation(createConversation('alice@example.com'))
       chatStore.getState().addConversation(createConversation('bob@example.com'))
@@ -1191,12 +1234,13 @@ describe('chatStore', () => {
           : Promise.resolve([])
       )
 
-      const stale = chatStore.getState().activateConversation('alice@example.com')
-      const fresh = chatStore.getState().activateConversation('bob@example.com')
+      const stale = chatStore.getState().activateConversation('alice@example.com', 'stale')
+      const fresh = chatStore.getState().activateConversation('bob@example.com', 'winner')
       await fresh
       resolveAlice([])
       await stale
 
+      expect(chatStore.getState().targetMessageId).toBe('winner')
       expect(chatStore.getState().activeConversationId).toBe('bob@example.com')
     })
 
