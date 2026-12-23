@@ -16,7 +16,7 @@
  * overlapping pages are the whole subject; random values would produce neither.
  */
 import { describe, expect, it } from 'vitest'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import {
   appendLive,
   findResidentsSharingIdentity,
@@ -219,8 +219,8 @@ const scenarioArb: fc.Arbitrary<Scenario> = fc
 const UNBOUNDED = 64
 
 describe('timeline transitions share one set of laws', () => {
-  it('mergeArchive holds them in both directions', () => {
-    fc.assert(
+  it('mergeArchive holds them in both directions', async () => {
+    await fc.assert(
       fc.property(scenarioArb, ({ kind, windowSize, residents, page, direction, isFetchLatest }) => {
         const cfg = configFor(kind, windowSize)
         const { merged } = mergeArchive(residents, page, direction, cfg, isFetchLatest)
@@ -230,8 +230,8 @@ describe('timeline transitions share one set of laws', () => {
     )
   })
 
-  it('the three cache-slice loads hold them', () => {
-    fc.assert(
+  it('the three cache-slice loads hold them', async () => {
+    await fc.assert(
       fc.property(scenarioArb, ({ kind, windowSize, residents, page }) => {
         const cfg = configFor(kind, windowSize)
         for (const load of [loadOlderSlice, loadNewerSlice, latestSlice]) {
@@ -243,8 +243,8 @@ describe('timeline transitions share one set of laws', () => {
     )
   })
 
-  it('appendLive holds them', () => {
-    fc.assert(
+  it('appendLive holds them', async () => {
+    await fc.assert(
       fc.property(scenarioArb, ({ kind, windowSize, residents, incoming, atLiveEdge }) => {
         const cfg = configFor(kind, windowSize)
         const result = appendLive(residents, incoming, atLiveEdge, cfg)
@@ -260,9 +260,9 @@ describe('timeline transitions share one set of laws', () => {
 })
 
 describe('archive merge laws', () => {
-  it('refetching the same page reaches the same window', () => {
+  it('refetching the same page reaches the same window', async () => {
     // MAM pages are refetched on reconnect, retry and overlapping cursors.
-    fc.assert(
+    await fc.assert(
       fc.property(scenarioArb, ({ kind, windowSize, residents, page, direction }) => {
         const cfg = configFor(kind, windowSize)
         const once = mergeArchive(residents, page, direction, cfg)
@@ -273,12 +273,12 @@ describe('archive merge laws', () => {
     )
   })
 
-  it('refetching reports nothing new once the window is not binding', () => {
+  it('refetching reports nothing new once the window is not binding', async () => {
     // A message the window bound evicted is legitimately "new to the window"
     // again on refetch — the caller still needs it for durable persistence. With
     // no trimming there is no such excuse: the second merge must be a no-op, and
     // hand back the same reference callers use to skip a state write.
-    fc.assert(
+    await fc.assert(
       fc.property(scenarioArb, ({ kind, residents, page, direction }) => {
         const cfg = configFor(kind, UNBOUNDED)
         const once = mergeArchive(residents, page, direction, cfg)
@@ -293,11 +293,11 @@ describe('archive merge laws', () => {
     )
   })
 
-  it('two pages converge regardless of arrival order when both fit the window', () => {
+  it('two pages converge regardless of arrival order when both fit the window', async () => {
     // Within the bound the merge is a set union followed by a sort, so page order
     // cannot matter. Past the bound it legitimately can: a keep-oldest trim
     // between the two merges drops rows the other order would have kept.
-    fc.assert(
+    await fc.assert(
       fc.property(scenarioArb, ({ kind, residents, page, pageB, direction }) => {
         const cfg = configFor(kind, UNBOUNDED)
         const ab = mergeArchive(mergeArchive(residents, page, direction, cfg).merged, pageB, direction, cfg).merged
@@ -308,12 +308,12 @@ describe('archive merge laws', () => {
     )
   })
 
-  it('trims from the end the window is sliding away from', () => {
+  it('trims from the end the window is sliding away from', async () => {
     // Which end survives the bound is the whole point of the two trims. Load-older
     // must keep the OLDEST, or the batch just fetched is dropped on arrival and
     // scroll-back hits a wall; everything reaching toward the live edge must keep
     // the NEWEST, or the newest message stops being resident.
-    fc.assert(
+    await fc.assert(
       fc.property(scenarioArb, ({ kind, windowSize, residents, page, direction, isFetchLatest }) => {
         const cfg = configFor(kind, windowSize)
         const union = sortMessagesByTimestamp(normalise([...residents, ...page], kind), kind)
@@ -344,8 +344,8 @@ describe('archive merge laws', () => {
     )
   })
 
-  it('reports newestEvicted exactly when the newest resident changed', () => {
-    fc.assert(
+  it('reports newestEvicted exactly when the newest resident changed', async () => {
+    await fc.assert(
       fc.property(scenarioArb, ({ kind, windowSize, residents, page }) => {
         const cfg = configFor(kind, windowSize)
         const before = residents[residents.length - 1]
@@ -363,8 +363,8 @@ describe('archive merge laws', () => {
 })
 
 describe('appendLive', () => {
-  it('matches a fresh identity scan after each room arrival, eviction and backfill', () => {
-    fc.assert(
+  it('matches a fresh identity scan after each room arrival, eviction and backfill', async () => {
+    await fc.assert(
       fc.property(
         fc.array(messageArbFor('room'), { minLength: 4, maxLength: 20 }),
         fc.integer({ min: 1, max: 4 }),
@@ -394,8 +394,8 @@ describe('appendLive', () => {
     )
   })
 
-  it('never appends away from the live edge', () => {
-    fc.assert(
+  it('never appends away from the live edge', async () => {
+    await fc.assert(
       fc.property(scenarioArb, ({ kind, windowSize, residents, incoming }) => {
         const cfg = configFor(kind, windowSize)
         expect(appendLive(residents, incoming, false, cfg).kind).not.toBe('appended')
@@ -404,9 +404,9 @@ describe('appendLive', () => {
     )
   })
 
-  it('never lets a backfill change how many messages are resident', () => {
+  it('never lets a backfill change how many messages are resident', async () => {
     // A duplicate donates its archive id; it must not also be inserted.
-    fc.assert(
+    await fc.assert(
       fc.property(scenarioArb, ({ kind, windowSize, residents, incoming }) => {
         const cfg = configFor(kind, windowSize)
         const result = appendLive(residents, incoming, true, cfg)
@@ -419,8 +419,8 @@ describe('appendLive', () => {
     )
   })
 
-  it('reports live-edge placement exactly when the message landed last', () => {
-    fc.assert(
+  it('reports live-edge placement exactly when the message landed last', async () => {
+    await fc.assert(
       fc.property(scenarioArb, ({ kind, windowSize, residents, incoming }) => {
         const cfg = configFor(kind, windowSize)
         const observation: { placement?: 'live-edge' | 'interior' } = {}

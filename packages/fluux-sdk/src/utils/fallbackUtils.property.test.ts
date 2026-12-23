@@ -8,7 +8,7 @@
  * mistake; conformance against an external model can.
  */
 import { describe, it, expect } from 'vitest'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { processFallback } from './fallbackUtils'
 import { createMockElement } from '../core/test-utils'
 import { NS_FALLBACK, NS_REPLY } from '../core/namespaces'
@@ -46,8 +46,8 @@ function buildReplyStanza(author: string, quoted: string, reply: string) {
 }
 
 describe('processFallback (properties)', () => {
-  it('strips exactly the region a conforming peer marked', () => {
-    fc.assert(
+  it('strips exactly the region a conforming peer marked', async () => {
+    await fc.assert(
       fc.property(text(12), text(20), text(20), (author, quoted, reply) => {
         const { stanza, body, reply: expected } = buildReplyStanza(author, quoted, reply)
         const result = processFallback(stanza, body, { validTargets: [NS_REPLY] }, { id: 'ref-1' })
@@ -56,13 +56,13 @@ describe('processFallback (properties)', () => {
     )
   })
 
-  it('leaves the body untouched when the range is out of bounds or malformed', () => {
+  it('leaves the body untouched when the range is out of bounds or malformed', async () => {
     const attr = fc.oneof(
       fc.string({ unit: 'binary', maxLength: 6 }),
       fc.integer({ min: -50, max: 50 }).map(String),
       fc.constantFrom('', 'NaN', 'Infinity', '1e400', '0x10'),
     )
-    fc.assert(
+    await fc.assert(
       fc.property(text(30), attr, attr, (body, start, end) => {
         const stanza = createMockElement('message', {}, [
           { name: 'body', text: body },
@@ -81,8 +81,8 @@ describe('processFallback (properties)', () => {
     )
   })
 
-  it('never strips a fallback aimed at a namespace the caller did not ask for', () => {
-    fc.assert(
+  it('never strips a fallback aimed at a namespace the caller did not ask for', async () => {
+    await fc.assert(
       fc.property(text(30), (body) => {
         const stanza = createMockElement('message', {}, [
           { name: 'body', text: body },

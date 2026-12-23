@@ -12,7 +12,7 @@
  * floor rules — the entire subject — would go untested.
  */
 import { describe, expect, it } from 'vitest'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import {
   advance,
   isAhead,
@@ -96,8 +96,8 @@ const perKind = <T,>(build: (kind: Kind) => fc.Arbitrary<T>, n: number): fc.Arbi
 const sign = (n: number) => (n < 0 ? -1 : n > 0 ? 1 : 0)
 
 describe('compareExact (properties)', () => {
-  it('is irreflexive on equal positions and antisymmetric', () => {
-    fc.assert(
+  it('is irreflexive on equal positions and antisymmetric', async () => {
+    await fc.assert(
       fc.property(perKind(exactArbFor, 2), ([a, b]) => {
         expect(compareExact(a, a)).toBe(0)
         expect(sign(compareExact(a, b))).toBe(sign(-compareExact(b, a)))
@@ -105,8 +105,8 @@ describe('compareExact (properties)', () => {
     )
   })
 
-  it('is transitive', () => {
-    fc.assert(
+  it('is transitive', async () => {
+    await fc.assert(
       fc.property(perKind(exactArbFor, 3), ([a, b, c]) => {
         if (compareExact(a, b) < 0 && compareExact(b, c) < 0) {
           expect(compareExact(a, c)).toBeLessThan(0)
@@ -116,8 +116,8 @@ describe('compareExact (properties)', () => {
     )
   })
 
-  it('reports equality only for positions that are genuinely the same place', () => {
-    fc.assert(
+  it('reports equality only for positions that are genuinely the same place', async () => {
+    await fc.assert(
       fc.property(perKind(exactArbFor, 2), ([a, b]) => {
         if (compareExact(a, b) !== 0) return
         expect(a.timestamp).toBe(b.timestamp)
@@ -130,8 +130,8 @@ describe('compareExact (properties)', () => {
 })
 
 describe('mayAdvanceTo (properties)', () => {
-  it('is a strict order: irreflexive, asymmetric, transitive', () => {
-    fc.assert(
+  it('is a strict order: irreflexive, asymmetric, transitive', async () => {
+    await fc.assert(
       fc.property(perKind(orderArbFor, 3), ([a, b, c]) => {
         // Forward-only means a pointer may never advance to where it already is.
         expect(mayAdvanceTo(a, a)).toBe(false)
@@ -144,10 +144,10 @@ describe('mayAdvanceTo (properties)', () => {
     )
   })
 
-  it('never advances past a floor inside its own millisecond', () => {
+  it('never advances past a floor inside its own millisecond', async () => {
     // The documented safe direction: with a floor on either side, only a strictly
     // later millisecond may advance. A position given away here is unrecoverable.
-    fc.assert(
+    await fc.assert(
       fc.property(perKind(orderArbFor, 2), ([a, b]) => {
         const involvesFloor = a.role === 'floor' || b.role === 'floor'
         if (involvesFloor && a.timestamp === b.timestamp) {
@@ -158,11 +158,11 @@ describe('mayAdvanceTo (properties)', () => {
     )
   })
 
-  it('is the exact inverse of isAfterBoundary on a shared millisecond (#1173)', () => {
+  it('is the exact inverse of isAfterBoundary on a shared millisecond (#1173)', async () => {
     // isAfterBoundary over-counts on a floor (recoverable); mayAdvanceTo refuses
     // (also recoverable). The two rules must stay opposite, or one call site
     // silently gets the other question's answer.
-    fc.assert(
+    await fc.assert(
       fc.property(perKind(exactArbFor, 1), fc.constantFrom(...TIMESTAMPS), ([row], ts) => {
         const floor: PointerOrder = { role: 'floor', timestamp: ts }
         if (row.timestamp !== ts) return
@@ -174,8 +174,8 @@ describe('mayAdvanceTo (properties)', () => {
 })
 
 describe('advance (properties)', () => {
-  it('is forward-only and never invents a position', () => {
-    fc.assert(
+  it('is forward-only and never invents a position', async () => {
+    await fc.assert(
       fc.property(perKind(anyPointerArbFor, 2), ([current, candidate]) => {
         const next = advance(current, candidate)
         // The result is always one of the two inputs.
@@ -186,8 +186,8 @@ describe('advance (properties)', () => {
     )
   })
 
-  it('is idempotent', () => {
-    fc.assert(
+  it('is idempotent', async () => {
+    await fc.assert(
       fc.property(perKind(anyPointerArbFor, 2), ([current, candidate]) => {
         const once = advance(current, candidate)
         expect(advance(once, candidate)).toBe(once)
@@ -195,10 +195,10 @@ describe('advance (properties)', () => {
     )
   })
 
-  it('follows isAhead except on conservative floor and legacy room ties', () => {
+  it('follows isAhead except on conservative floor and legacy room ties', async () => {
     // A join retains the weaker claim when same-position evidence is incomplete:
     // a floor, or a legacy room pointer without a row discriminator.
-    fc.assert(
+    await fc.assert(
       fc.property(perKind(anyPointerArbFor, 2), ([current, candidate]) => {
         const tie =
           candidate.order.role === 'floor' &&
@@ -222,11 +222,11 @@ describe('advance (properties)', () => {
     )
   })
 
-  it('converges regardless of arrival order when every position is exact', () => {
+  it('converges regardless of arrival order when every position is exact', async () => {
     // Two clients receiving the same MDS updates in different orders must reach
     // the same pointer. This holds for exact positions because mayAdvanceTo is a
     // total order over them, so the fold is a genuine maximum.
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.constantFrom<Kind>('chat', 'room').chain((k) => fc.array(pointerArbFor(k), { minLength: 2, maxLength: 6 })).chain((xs) =>
           fc.tuple(fc.constant(xs), fc.shuffledSubarray(xs, { minLength: xs.length, maxLength: xs.length })),
@@ -243,12 +243,12 @@ describe('advance (properties)', () => {
     )
   })
 
-  it('converges regardless of arrival order once a floor pointer is involved', () => {
+  it('converges regardless of arrival order once a floor pointer is involved', async () => {
     // The property the join exists for, and the one that failed before the tie
     // rule: a #1081 migrated floor and an exact position sharing a millisecond
     // are incomparable, so "keep what arrived first" made the fold depend on
     // arrival order.
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc
           .constantFrom<Kind>('chat', 'room')
@@ -266,7 +266,7 @@ describe('advance (properties)', () => {
     )
   })
 
-  it('resolves a floor/exact tie toward the floor, and over-counts rather than under', () => {
+  it('resolves a floor/exact tie toward the floor, and over-counts rather than under', async () => {
     // Pins the DIRECTION of the tie rule, not merely that one exists. Both
     // arrival orders now land on the floor, and the floor is the over-counting
     // side: it counts the whole shared millisecond as unread, which a read
@@ -298,11 +298,11 @@ describe('advance (properties)', () => {
 })
 
 describe('pointer identity and persistence (properties)', () => {
-  it('keeps the tie-break id and the identity message id in step', () => {
+  it('keeps the tie-break id and the identity message id in step', async () => {
     // serializeReadPointer drops tiebreak.id and deserialize rebuilds it from
     // identity.messageId. A pointer whose two ids disagree would silently change
     // order across a save/load, so makeReadPointer must never produce one.
-    fc.assert(
+    await fc.assert(
       fc.property(perKind(pointerArbFor, 1), ([p]) => {
         if (p.order.role !== 'exact') return
         expect(p.order.tiebreak.id).toBe(p.identity.messageId)
@@ -310,8 +310,8 @@ describe('pointer identity and persistence (properties)', () => {
     )
   })
 
-  it('round-trips through serialisation without moving', () => {
-    fc.assert(
+  it('round-trips through serialisation without moving', async () => {
+    await fc.assert(
       fc.property(perKind(anyPointerArbFor, 1), ([p]) => {
         const back = deserializeReadPointer(JSON.parse(JSON.stringify(serializeReadPointer(p))))
         expect(back).toBeDefined()
@@ -321,16 +321,16 @@ describe('pointer identity and persistence (properties)', () => {
     )
   })
 
-  it('never throws and never invents a pointer from hostile input', () => {
-    fc.assert(
+  it('never throws and never invents a pointer from hostile input', async () => {
+    await fc.assert(
       fc.property(fc.anything(), (raw) => {
         expect(() => deserializeReadPointer(raw)).not.toThrow()
       }),
     )
   })
 
-  it('withArchiveId only ever upgrades the name, never the position', () => {
-    fc.assert(
+  it('withArchiveId only ever upgrades the name, never the position', async () => {
+    await fc.assert(
       fc.property(perKind(anyPointerArbFor, 1), fc.constantFrom('', 'arch-1', 'arch-2'), ([p], archiveId) => {
         const next = withArchiveId(p, archiveId)
         // The order is the pointer's position; naming must not move it.
