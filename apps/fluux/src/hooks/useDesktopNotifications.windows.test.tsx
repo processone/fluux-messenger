@@ -9,7 +9,7 @@ import { messageRowId, messageRowRefFromRowId } from '@/components/conversation/
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useToastStore } from '@/stores/toastStore'
 import { FOREGROUND_DEADLINE_MS } from '@/utils/windowsForeground'
-import { reportWindowsLiveEdgeRead } from '@/utils/windowsMessageToastQueue'
+import { queueWindowsMessageToast, reportWindowsLiveEdgeRead, type WindowsMessageToastKind } from '@/utils/windowsMessageToastQueue'
 import { getNotificationAvatarUrl } from '@/utils/notificationAvatar'
 import { chatNotificationFixture, resetNotificationFixtures, roomNotificationFixture } from './notification.testHelpers'
 import { useDesktopNotifications } from './useDesktopNotifications'
@@ -74,6 +74,16 @@ function deliverRoom() {
 function readChat() {
   chatStore.getState().markReadToNewest(peer)
   settled({ kind: 'chat', conversationId: peer })
+}
+
+/**
+ * Wait until every operation already queued for this target has been submitted.
+ * A clear waits for all earlier posts and clears in its group, so an empty one marks the point
+ * after which none of them can still arrive. Flushing `act` is not enough: a queued post can
+ * be waiting for an IndexedDB lookup, which takes several event-loop turns.
+ */
+async function drainQueuedAlerts(kind: WindowsMessageToastKind, target: string) {
+  await act(async () => { await queueWindowsMessageToast(accountId, kind, target, 'clear', async () => {}) })
 }
 
 // FLM-1906: only confirmed reads clear the matching Windows conversation toast group.
@@ -196,7 +206,9 @@ describe('Windows message alert cleanup', () => {
         reportWindowsLiveEdgeRead(kind, address, row, () => true)
       })
       expect(operations().map(([command]) => command)).toEqual([postCommand, postCommand])
-      await act(async () => { posting.resolve(false) })
+      posting.resolve(false)
+      // The second mount announces 'schedule' again, and its replaced row is looked up in IndexedDB.
+      await drainQueuedAlerts(navType, address)
       expect(operations().slice(2)).toEqual(ambiguous ? [] : [[clearCommand, {
         navType, navTarget: address, accountId, tags: [currentTag],
       }]])
