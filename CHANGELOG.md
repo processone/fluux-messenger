@@ -5,6 +5,17 @@ All notable changes to Fluux Messenger are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.3] - 2026-12-23
+
+### Added
+
+- On Linux, Fluux can draw with your graphics card. With an AMD or Intel card, it tries this at the first start and asks whether to keep it. On other systems, it stays off because it can be slower or stop the window from opening; you can try it in Settings → Performance. If a start with it fails, or you do not choose to keep it, Fluux turns it off at the next start.
+
+### Fixed
+
+- Scrolling and switching views are smoother on Linux. Shadows, fading edges and other costly visual effects are now off there by default; turn them back on, or turn them off on any system, in Settings → Performance.
+- Switches that are turned off are now easy to see in every theme, including dark ones.
+
 ## [0.19.2] - 2026-12-21
 
 ### Fixed
@@ -1086,6 +1097,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - First commit: Initial XMPP web client with React SDK
 
+[0.19.3]: https://github.com/processone/fluux-messenger/compare/v0.19.2...v0.19.3
 [0.19.2]: https://github.com/processone/fluux-messenger/compare/v0.19.1...v0.19.2
 [0.19.1]: https://github.com/processone/fluux-messenger/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/processone/fluux-messenger/compare/v0.18.3...v0.19.0

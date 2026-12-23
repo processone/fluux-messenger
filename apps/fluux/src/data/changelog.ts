@@ -14,6 +14,22 @@ export interface ChangelogEntry {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: '0.19.3',
+    date: '2026-12-23',
+    sections: [{
+      type: 'added',
+      items: [
+        'On Linux, Fluux can draw with your graphics card. With an AMD or Intel card, it tries this at the first start and asks whether to keep it. On other systems, it stays off because it can be slower or stop the window from opening; you can try it in Settings → Performance. If a start with it fails, or you do not choose to keep it, Fluux turns it off at the next start.',
+      ],
+    }, {
+      type: 'fixed',
+      items: [
+        'Scrolling and switching views are smoother on Linux. Shadows, fading edges and other costly visual effects are now off there by default; turn them back on, or turn them off on any system, in Settings → Performance.',
+        'Switches that are turned off are now easy to see in every theme, including dark ones.',
+      ],
+    }],
+  },
+  {
     version: '0.19.2',
     date: '2026-12-21',
     sections: [{
