@@ -124,6 +124,7 @@ fn budget() -> u64 {
 #[derive(Serialize)]
 pub struct Outcome {
     pub events: Vec<ArchiveEvent>,
+    /// The lookup reached the newest entries of the window. `lookup` says whether older ones were left out.
     pub complete: bool,
     #[serde(rename = "archiveUnavailable")]
     pub archive_unavailable: bool,
@@ -324,12 +325,10 @@ pub fn run(r: &Request, cancelled: Arc<AtomicBool>) -> Outcome {
             Instant::now() < end && !cancelled.load(Ordering::Relaxed),
             Reason::BudgetExpired
         );
-        Ok::<_, anyhow::Error>((events, batch.complete))
+        Ok::<_, anyhow::Error>((events, batch.stopped))
     })();
     let reason = match &result {
-        Ok((_, true)) => Reason::Finished,
-        // The fetcher returns an empty incomplete batch when it reaches the page cap.
-        Ok((_, false)) => Reason::PageCount,
+        Ok((_, stopped)) => stopped.unwrap_or(Reason::Finished),
         Err(error) => Reason::failure(error, cancelled.load(Ordering::Relaxed)),
     };
     let refused = token_refused(r, &result);
@@ -339,7 +338,7 @@ pub fn run(r: &Request, cancelled: Arc<AtomicBool>) -> Outcome {
         archive_unavailable: result
             .as_ref()
             .is_err_and(|e| e.is::<xmpp::ArchiveUnavailable>()),
-        complete: result.map(|v| v.1).unwrap_or(false),
+        complete: result.is_ok(),
         elapsed_ms: elapsed.as_secs_f64() * 1000.,
         lookup: LookupDiagnostic::new(reason, elapsed),
         fast_token: issued,

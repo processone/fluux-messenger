@@ -578,6 +578,13 @@ fn each_endpoint<T>(
                 {
                     return Err(e)
                 }
+                // Every address leads to the same archive, which would reach the same bound again.
+                Err(e)
+                    if e.downcast_ref::<Reason>()
+                        .is_some_and(|reason| reason.bounds_archive()) =>
+                {
+                    return Err(e)
+                }
                 // The gate retires the whole attempt; another endpoint must not continue it.
                 Err(e) if e.is::<PolicyRetired>() => return Err(e),
                 // The provider is the same for every endpoint, so no other one can succeed.
@@ -756,11 +763,10 @@ fn fetch_settled(x: &mut Xmpp, r: &Request) -> Result<Batch> {
         - chrono::Duration::seconds(SETTLE_RECENT_SECS);
     let mut batch = fetch_pages(x, r)?;
     for delay in SETTLE_DELAYS {
-        let settled = !batch.complete
-            || batch
-                .entries
-                .iter()
-                .any(|e| e.stamp >= recent && !r.known_ids.contains(&e.uid));
+        let settled = batch
+            .entries
+            .iter()
+            .any(|e| e.stamp >= recent && !r.known_ids.contains(&e.uid));
         if settled || Instant::now() + delay + SETTLE_RESERVE > x.end {
             break;
         }
@@ -800,9 +806,14 @@ fn archive_missing(iq: &Node) -> bool {
     })
 }
 pub(crate) struct Batch {
+    /// Every entry of the window from the oldest one here to the newest, in archive order. So an
+    /// edit or a retraction that follows an entry is always here with it.
     pub entries: Vec<Archived>,
-    pub complete: bool,
+    /// The bound that left older entries out, if one did.
+    pub stopped: Option<Reason>,
 }
+/// Unhandled entries one lookup decrypts and classifies.
+const UNHANDLED_LIMIT: usize = 20;
 fn fetch_pages(x: &mut Xmpp, r: &Request) -> Result<Batch> {
     let start =
         chrono::DateTime::parse_from_rfc3339(&r.window_start).context(Reason::InvalidRequest)?;
@@ -813,9 +824,9 @@ fn fetch_pages(x: &mut Xmpp, r: &Request) -> Result<Batch> {
         Reason::InvalidRequest
     );
     let mut before = String::new();
-    let mut pages = Vec::new();
+    let mut newest_first = Vec::new();
     let mut identities = std::collections::HashSet::new();
-    let mut attempts = 0;
+    let mut unhandled = 0;
     ensure!(
         r.known_ids.len() <= 4096
             && r.known_ids.iter().all(|id| xml::valid_id(id))
@@ -861,19 +872,28 @@ fn fetch_pages(x: &mut Xmpp, r: &Request) -> Result<Batch> {
                     identities.insert(entry.uid.clone()),
                     "repeated archive identity"
                 );
-                if !known.contains(&entry.uid) {
-                    attempts += 1;
-                }
-                ensure!(attempts <= 20, Reason::UnhandledCount);
                 entries.push(entry);
             }
         }
         let (complete, first) = finished.context(Reason::StanzaCount)?;
-        pages.push(entries);
-        if complete {
+        // Pages go back in time. The pushed message is among the newest entries, so a long
+        // conversation leaves out its oldest ones instead of ending the lookup.
+        let mut left_out = !complete;
+        for entry in entries.into_iter().rev() {
+            if unhandled == UNHANDLED_LIMIT {
+                left_out = true;
+                break;
+            }
+            if !known.contains(&entry.uid) {
+                unhandled += 1;
+            }
+            newest_first.push(entry);
+        }
+        if complete || unhandled == UNHANDLED_LIMIT {
+            newest_first.reverse();
             return Ok(Batch {
-                entries: pages.into_iter().rev().flatten().collect(),
-                complete: true,
+                entries: newest_first,
+                stopped: left_out.then_some(Reason::UnhandledCount),
             });
         }
         ensure!(
@@ -882,9 +902,10 @@ fn fetch_pages(x: &mut Xmpp, r: &Request) -> Result<Batch> {
         );
         before = first;
     }
+    newest_first.reverse();
     Ok(Batch {
-        entries: Vec::new(),
-        complete: false,
+        entries: newest_first,
+        stopped: Some(Reason::PageCount),
     })
 }
 fn archive_from(node: &Node, r: &Request) -> bool {
@@ -1581,6 +1602,58 @@ mod tests {
         assert!(error.is::<Refused>(), "{error:#}");
         assert!(heard(server).contains("mechanism='PLAIN'"));
     }
+    // Every address leads to the same archive, so repeating the lookup there only spends the
+    // budget, and used to report the deadline instead of the limit.
+    #[test]
+    fn an_archive_limit_ends_the_lookup_on_the_first_route() {
+        const SUCCESS: &str = "<success xmlns='urn:xmpp:sasl:2'><authorization-identifier>bob@nse.invalid/preview</authorization-identifier><token xmlns='urn:xmpp:fast:0' token='issued' expiry='2099-01-01T00:00:00Z'/></success>";
+        let limits: [(fn(&mut Xmpp, &Request) -> Result<()>, &str); 3] = [
+            (|_, _| Err(Reason::StanzaCount.into()), "StanzaCount"),
+            (
+                |_, _| Err(anyhow::Error::from(StreamLimit).context(Reason::WireSize)),
+                "WireSize",
+            ),
+            (|_, _| Err(Reason::CursorStalled.into()), "CursorStalled"),
+        ];
+        for (then, expected) in limits {
+            let (address, server) = serve_scripted(
+                &rustls::version::TLS13,
+                script(SASL2_FEATURES, None, vec![SUCCESS]),
+                1,
+            );
+            let next = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            next.set_nonblocking(true).unwrap();
+            let mut request = signed_in(
+                address,
+                "",
+                "synthetic-password",
+                Arc::new(|write| {
+                    write();
+                    true
+                }),
+            );
+            request.endpoints.push(Endpoint {
+                address: next.local_addr().unwrap().to_string(),
+                tls_name: "nse.invalid".into(),
+                direct_tls: true,
+            });
+            let error = each_endpoint(
+                &request,
+                Instant::now() + Duration::from_millis(1500),
+                Arc::new(AtomicBool::new(false)),
+                Purpose::Session,
+                &mut None,
+                then,
+            )
+            .unwrap_err();
+            heard(server);
+            assert_eq!(Reason::failure(&error, false).to_string(), expected);
+            assert_eq!(
+                next.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        }
+    }
     // The server knows accounts in lower case; the app's own spelling still owns the local key
     // and token, and must not decide whether the preview can sign in.
     #[test]
@@ -2151,7 +2224,7 @@ mod tests {
             false,
         )
         .unwrap();
-        assert!(batch.entries.is_empty() && batch.complete);
+        assert!(batch.entries.is_empty() && batch.stopped.is_none());
         assert!(start.elapsed() < Duration::from_millis(500));
     }
     #[test]
@@ -2161,7 +2234,7 @@ mod tests {
             entry("one", 1) + &entry("two", 1) + &fin(1, true),
         ])
         .unwrap();
-        assert!(batch.complete);
+        assert!(batch.stopped.is_none());
         assert_eq!(
             batch
                 .entries
@@ -2210,7 +2283,7 @@ mod tests {
         );
         let empty = pages(vec![fin(0, true)]).unwrap();
         assert!(
-            empty.complete && empty.entries.is_empty(),
+            empty.stopped.is_none() && empty.entries.is_empty(),
             "archive visibility/transient absence cannot identify the push"
         );
     }
@@ -2226,7 +2299,7 @@ mod tests {
             .collect::<Vec<_>>();
         let known = (0..99).map(|n| format!("id-{n}")).collect::<Vec<_>>();
         let batch = pages_known(responses.clone(), known.clone()).unwrap();
-        assert!(batch.complete);
+        assert!(batch.stopped.is_none());
         assert_eq!(batch.entries.len(), 100);
         assert_eq!(
             batch
@@ -2236,9 +2309,10 @@ mod tests {
                 .count(),
             1
         );
-        assert!(
-            pages(responses).is_err(),
-            "unhandled entries still spend twenty attempts across pages"
+        assert_eq!(
+            uids(&pages(responses).unwrap()),
+            (0..20).map(|n| format!("id-{n}")).collect::<Vec<_>>(),
+            "the first page already holds the twenty newest unhandled entries"
         );
         let incomplete = (0..5)
             .map(|page| {
@@ -2249,10 +2323,42 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let batch = pages_known(incomplete, (0..100).map(|n| format!("id-{n}")).collect()).unwrap();
+        assert_eq!(batch.entries.len(), 100);
         assert!(
-            !batch.complete && batch.entries.is_empty(),
+            matches!(batch.stopped, Some(Reason::PageCount)),
             "the hundred-entry scan never claims complete coverage"
         );
+    }
+    fn uids(batch: &Batch) -> Vec<String> {
+        batch.entries.iter().map(|e| e.uid.clone()).collect()
+    }
+    // Messages the user read in the app stay unhandled for the extension, so an active
+    // conversation passes the limit; the pushed message is the newest one and must survive it.
+    #[test]
+    fn a_long_conversation_keeps_its_newest_unhandled_entries() {
+        let page = |page: usize, ids: std::ops::Range<usize>, complete| {
+            ids.map(|n| entry(&format!("id-{n}"), page))
+                .collect::<String>()
+                + &fin(page, complete).replace("opaque-z", &format!("opaque-{page}"))
+        };
+        // Oldest is id-0. The newest page holds five handled entries, so five more come from the next.
+        let known = (35..40).map(|n| format!("id-{n}")).collect::<Vec<_>>();
+        let batch = pages_known(vec![page(0, 20..40, false), page(1, 0..20, true)], known).unwrap();
+        assert_eq!(
+            uids(&batch),
+            (15..40).map(|n| format!("id-{n}")).collect::<Vec<_>>(),
+            "only entries older than the twenty newest unhandled ones are left out"
+        );
+        assert!(matches!(batch.stopped, Some(Reason::UnhandledCount)));
+    }
+    #[test]
+    fn twenty_unhandled_entries_in_a_finished_archive_are_not_a_limit() {
+        let all = (0..20)
+            .map(|n| entry(&format!("id-{n}"), 0))
+            .collect::<String>();
+        let batch = pages(vec![all + &fin(0, true)]).unwrap();
+        assert_eq!(batch.entries.len(), 20);
+        assert!(batch.stopped.is_none());
     }
     #[test]
     fn archive_envelope_is_bound_to_account_sender_and_query() {
