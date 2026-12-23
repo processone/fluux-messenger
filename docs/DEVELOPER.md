@@ -311,7 +311,7 @@ checks remain separate evidence.
 Run `npm run bench:cached-rooms` from the repository root after `npm ci` and
 `npx playwright install chromium webkit`. Use a quiet machine on AC power.
 The command builds the standard development E2E demo and runs both browsers
-serially with one worker, a 1280 × 800 viewport and no CPU throttling.
+serially with one worker, tracing disabled, a 1280 × 800 viewport and no CPU throttling.
 Compare the same engine, browser version, build mode and host. Production
 profiling builds and native webviews have different costs.
 
@@ -328,8 +328,20 @@ outside the timer. Commit wait includes rendering and synchronous layout.
 The command prints the path to each `cached-room-switch.json` in
 `test-results/`. Save these before the next Playwright run. They contain
 the samples, engine version, P50/P90 per stage and peak work counts.
-Both projects also run in the existing browser CI shards, with a table in
-the GitHub job summary. Shared runners can be much slower than local machines.
+CI runs the same command on one dedicated runner in the browser matrix.
+The other shards exclude these two projects and retain their normal tracing.
+The job summary shows both engines. The `cached-room-switch-<run attempt>`
+artifact retains each completed measurement for 30 days, including retries
+and runs that fail a subsequent assertion. Treat retries as correlated samples.
+
+- `activationMs` runs from SDK activation through the first populated React
+  commit. Each sample sums cache, other activation and React commit wait
+  before percentiles are calculated.
+- `visibleMs` runs from the same start through first visibility. It includes
+  the post-commit `visibleFrameWaitMs`. Compare both metrics on the same
+  engine and runner type. Activation is diagnostic while we collect baselines.
+
+The following checks apply in both environments.
 
 - Every measured switch must show the expected latest message, retain the
   correct 100-message page in order and finish within 2 CSS pixels of the bottom.
