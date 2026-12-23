@@ -163,9 +163,18 @@ test('cached room activation stays bounded and shows the latest page', async ({ 
   test.setTimeout(360_000)
   await installCounters(page)
   await prepareCache(page)
-  for (let i = 0; i < warmups; i++) await switchRoom(page, i % 2)
   const samples: Awaited<ReturnType<typeof switchRoom>>[] = []
-  for (let i = 0; i < SAMPLE_COUNT; i++) samples.push(await switchRoom(page, i % 2))
+  for (let i = 0; i < warmups + SAMPLE_COUNT; i++) {
+    if (i > 0) {
+      // Let WebKit finish painting the previous settle() probe's removal
+      // before starting the next activation, including the first timed one.
+      await page.evaluate(() => new Promise<void>(resolve => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      }))
+    }
+    const sample = await switchRoom(page, i % 2)
+    if (i >= warmups) samples.push(sample)
+  }
 
   const timings = ['activationMs', 'visibleMs', 'cacheMs', 'otherActivationMs', 'reactCommitWaitMs', 'visibleFrameWaitMs'] as const
   const summary = Object.fromEntries(timings.map(key => [key, percentiles(samples.map(s => s[key]))]))
