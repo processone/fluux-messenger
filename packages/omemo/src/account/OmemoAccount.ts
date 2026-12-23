@@ -53,6 +53,11 @@ interface SessionMeta {
   spkId?: number
   ek?: number[] // ephemeral pub, initiator side, while kexPending
   peerEk?: number[] // ephemeral pub of the key exchange that created this session, responder side
+  /**
+   * Store id of the one-time prekey the peer's exchange used. While that prekey is still held, the
+   * message that brought the exchange was never handed over, so it may be opened once more.
+   */
+  spentPreKey?: number
   rejectedEks?: number[][] // ephemeral pubs of crossed initiations this session won against
   confirmedAt?: number // ms clock reading when the peer's first reply cleared kexPending, initiator side only
   /**
@@ -108,6 +113,11 @@ function isReplyDue(before: RatchetState, after: RatchetState, kex: boolean): bo
   const sameChain = before.dhRemote && after.dhRemote && bytesEqual(before.dhRemote, after.dhRemote)
   const previous = sameChain ? before.nr - 1 : -1
   return Math.floor(counter / HEARTBEAT_COUNTER) > Math.floor(previous / HEARTBEAT_COUNTER)
+}
+
+/** While our own legacy start is unanswered, a reply would travel on it instead of this session. */
+function answersHere({ provisional }: SessionMeta): boolean {
+  return !provisional || provisional.drainUntil !== undefined
 }
 
 export interface DecryptedMessage {
@@ -183,6 +193,12 @@ interface ReceiveOptions {
    * no key: it only moves the stored position from time to time, keeping the keys it passes.
    */
   archive?: boolean
+  /**
+   * Runs once the message is authenticated, before anything records it as read. Whatever must not be
+   * lost with it belongs here: if this fails, the message still opens when it is delivered again.
+   * It must not call the account, which is waiting for it.
+   */
+  onAuthenticated?: (senderIdentityKey: Uint8Array) => Promise<void>
   ownJid?: string
   protocol?: OmemoProtocol
 }
@@ -288,9 +304,9 @@ export class OmemoAccount {
   }
 
   /** Generates prekeys with fresh random ids until this protocol's pool holds {@link PREKEY_COUNT}. */
-  private async topUpPreKeys(protocol: OmemoProtocol): Promise<void> {
+  private async topUpPreKeys(protocol: OmemoProtocol, count = PREKEY_COUNT): Promise<void> {
     const used = new Set(await this.preKeyIds(protocol))
-    while (used.size < PREKEY_COUNT) {
+    while (used.size < count) {
       // Random ids avoid reusing a consumed id; fall back to counting up if the rng keeps colliding.
       let id = randomDeviceId(this.rng)
       for (let tries = 0; used.has(id) && tries < 8; tries++) id = randomDeviceId(this.rng)
@@ -437,6 +453,7 @@ export class OmemoAccount {
       const existing = (await this.sessions(peer, rid, protocol)).find((session) =>
         !this.store.listSessions || bytesEqual(session.key, bundle.ik))
       if (existing && !opts?.replace) return false
+      if (existing) await this.consumeSpentPreKey(existing.meta, protocol)
       const { meta, ratchet } = this.initBundleSession(bundle, protocol)
       meta.provisional = existing && this.retire(existing)
       await this.store.saveSession(sessionKey, rid, packSession(meta, serializeRatchet(ratchet)), bundle.ik)
@@ -468,6 +485,7 @@ export class OmemoAccount {
         ({ meta, ratchet } = existing)
       } else {
         if (existing && !await opts?.replace?.()) return
+        if (existing) await this.consumeSpentPreKey(existing.meta, protocol)
         const initial = this.initBundleSession(bundle, protocol)
         const opening = legacy ? this.wrapLegacyOpening(initial.meta, initial.ratchet, bundle.ik)
           : this.wrapKey(peer, rid, initial.meta, initial.ratchet, new Uint8Array(32))
@@ -760,9 +778,21 @@ export class OmemoAccount {
     }
 
     const sessions = await this.sessions(senderJid, sid, protocol)
+    const existing = kex && (this.store.listSessions ? sessions.find(({ key }) => bytesEqual(key, kex.ik)) : sessions[0])
+    const interrupted = existing && kex && await this.isInterrupted(existing.meta, kex.ek) ? existing : undefined
+    if (!opts?.archive) {
+      for (const session of sessions) if (session !== interrupted) await this.consumeSpentPreKey(session.meta, protocol)
+    }
     if (kex) {
-      const existing = this.store.listSessions ? sessions.find(({ key }) => bytesEqual(key, kex.ik)) : sessions[0]
-      return this.decryptInSession(senderJid, sid, msg, authMessage, existing, kex, protocol, opts, crossedAck)
+      const open = () => this.decryptInSession(senderJid, sid, msg, authMessage, existing, kex, protocol, opts, crossedAck)
+      if (!interrupted) return open()
+      const { spentPreKey } = interrupted.meta
+      const result = await open().catch((err) => {
+        if (!(err instanceof OmemoError)) throw err
+        return this.reopen(interrupted.meta, msg, authMessage, kex, protocol, opts)
+      })
+      if (!opts?.archive) await this.consumeSpentPreKey({ spentPreKey }, protocol)
+      return result
     }
     if (!sessions.length) throw new OmemoError('session-broken', `no session for ${senderJid}/${sid}`)
     let failure: OmemoError | undefined
@@ -782,6 +812,61 @@ export class OmemoAccount {
     throw duplicate ?? failure ?? new OmemoError('malformed', 'no matching OMEMO ratchet')
   }
 
+  /** The ratchet a peer's key exchange starts, and the store id of the one-time prekey it used. Reads only. */
+  private async openExchange(kex: OmemoKeyExchange | ReturnType<typeof decodeLegacyKeyExchange>, protocol: OmemoProtocol) {
+    const legacy = protocol === 'legacy'
+    const offset = keyOffset(protocol)
+    const spk = await this.signedPreKey(kex.spkId, protocol)
+    // An unknown prekey id proves nothing alone: the peer may have an old bundle of ours, but
+    // anyone can also write one.
+    if (!spk) throw new OmemoError('malformed', 'key exchange names an unknown signed prekey', undefined, true)
+    const storePreKeyId = kex.pkId === undefined ? undefined : kex.pkId + offset
+    const otk = storePreKeyId === undefined ? null : await this.store.loadPreKey(storePreKeyId)
+    // Consuming the prekey is what stops an exchange from being opened again. Without it, one
+    // whose sender skipped the prekey would open every time. Legacy exchanges may name none.
+    if (storePreKeyId !== undefined && !otk) throw new OmemoError('malformed', 'key exchange names an unknown one-time prekey', undefined, true)
+    let sharedSecret: Uint8Array
+    try {
+      ({ sharedSecret } = x3dhResponder({
+        protocol,
+        identitySeed: this.id.edSeed,
+        signedPreKeyPriv: spk.priv,
+        oneTimePreKeyPriv: otk?.priv,
+        remoteIdentityEd: kex.ik,
+        remoteEphemeral: kex.ek,
+      }))
+    } catch (e) {
+      if (!legacy) throw e
+      throw new OmemoError('malformed', 'invalid legacy key exchange key material')
+    }
+    const state = initRatchetResponder(sharedSecret, spk.priv, spk.pub)
+    state.rng = this.rng // responder's FIRST ratchetDecrypt does a dhRatchet -> needs real rng
+    return { state, preKeyId: storePreKeyId }
+  }
+
+  /** Whether the app stopped after saving what the exchange `ek` started, before its message was handed over. */
+  private async isInterrupted({ spentPreKey, provisional, ...meta }: SessionMeta, ek: Uint8Array): Promise<boolean> {
+    return spentPreKey !== undefined && (isExchange(meta, ek) || isExchange(provisional?.meta ?? {}, ek)) &&
+      await this.store.loadPreKey(spentPreKey) !== null
+  }
+
+  /**
+   * Opens a message again from the prekey its exchange used. The stored session already counts it
+   * as read, and may have been used since, so it stays as it is.
+   */
+  private async reopen(
+    stored: SessionMeta, msg: OmemoMessage, authMessage: { mac: Uint8Array; message: Uint8Array },
+    kex: OmemoKeyExchange | ReturnType<typeof decodeLegacyKeyExchange>, protocol: OmemoProtocol, opts?: ReceiveOptions,
+  ): Promise<DecryptedMessage> {
+    const { state } = await this.openExchange(kex, protocol)
+    const opened = this.authenticate(state, authMessage, msg, concatBytes(kex.ik, this.wireIdentity(protocol)), kex.ik, protocol)
+    await opts?.onAuthenticated?.(kex.ik)
+    return {
+      content: opened.content, senderIdentityKey: kex.ik,
+      replyDue: isExchange(stored, kex.ek) && answersHere(stored) && isReplyDue(state, opened.state, true),
+    }
+  }
+
   private async decryptInSession(
     senderJid: string, sid: number, msg: OmemoMessage,
     authMessage: { mac: Uint8Array; message: Uint8Array },
@@ -793,7 +878,6 @@ export class OmemoAccount {
   ): Promise<DecryptedMessage> {
     const legacy = protocol === 'legacy'
     const sessionKey = sessionPeer(senderJid, protocol)
-    const offset = keyOffset(protocol)
     const ownKey = this.wireIdentity(protocol)
     let spare = existing?.meta.provisional
     const spareUse = existing && this.spareUse(existing.meta, protocol)
@@ -813,6 +897,7 @@ export class OmemoAccount {
       return { senderIdentityKey: key, ...this.authenticate(state, authMessage, msg, legacy ? concatBytes(key, ownKey) : drainAd, key, protocol) }
     }
     const saveDrain = async (result: ReturnType<typeof authenticateDrain>) => {
+      await opts?.onAuthenticated?.(result.senderIdentityKey)
       if (!opts?.archive) {
         const meta = { ...existing!.meta, provisional: { ...drain!, ratchet: [...serializeRatchet(result.state)] } }
         await this.store.saveSession(sessionKey, sid, packSession(meta, existing!.ratchet), existing!.key)
@@ -875,35 +960,12 @@ export class OmemoAccount {
     } else if (kex) {
       // Authenticate BEFORE any persistent mutation: all reads below are safe pre-auth;
       // no write happens until the HMAC and the payload have both verified.
-      const spk = await this.signedPreKey(kex.spkId, protocol)
-      // An unknown prekey id proves nothing alone: the peer may have an old bundle of ours, but
-      // anyone can also write one.
-      if (!spk) throw new OmemoError('malformed', 'key exchange names an unknown signed prekey', undefined, true)
-      const storePreKeyId = kex.pkId === undefined ? undefined : kex.pkId + offset
-      const otk = storePreKeyId === undefined ? null : await this.store.loadPreKey(storePreKeyId)
-      // Consuming the prekey is what stops an exchange from being opened again. Without it, one
-      // whose sender skipped the prekey would open every time. Legacy exchanges may name none.
-      if (storePreKeyId !== undefined && !otk) throw new OmemoError('malformed', 'key exchange names an unknown one-time prekey', undefined, true)
-      let sharedSecret: Uint8Array
-      try {
-        ({ sharedSecret } = x3dhResponder({
-          protocol,
-          identitySeed: this.id.edSeed,
-          signedPreKeyPriv: spk.priv,
-          oneTimePreKeyPriv: otk?.priv,
-          remoteIdentityEd: kex.ik,
-          remoteEphemeral: kex.ek,
-        }))
-      } catch (e) {
-        if (!legacy) throw e
-        throw new OmemoError('malformed', 'invalid legacy key exchange key material')
-      }
-      state = initRatchetResponder(sharedSecret, spk.priv, spk.pub)
-      state.rng = this.rng // responder's FIRST ratchetDecrypt does a dhRatchet -> needs real rng
+      const exchange = await this.openExchange(kex, protocol)
+      state = exchange.state
       ad = concatBytes(kex.ik, ownKey) // initiator=them, responder=us
-      meta = { ad: [...ad], kexPending: false, peerEk: [...kex.ek] }
+      meta = { ad: [...ad], kexPending: false, peerEk: [...kex.ek], spentPreKey: exchange.preKeyId }
       senderIdentityKey = kex.ik
-      newSession = { ik: kex.ik, consumedPreKey: otk ? storePreKeyId : undefined }
+      newSession = { ik: kex.ik, consumedPreKey: exchange.preKeyId }
     } else {
       throw new OmemoError('session-broken', `no session for ${senderJid}/${sid}`)
     }
@@ -947,6 +1009,8 @@ export class OmemoAccount {
       }
     }
 
+    await opts?.onAuthenticated?.(senderIdentityKey)
+
     if (legacy && persist && newSession && !startedOver && existing?.meta.kexPending && !acknowledges(crossedAck, existing.meta) &&
       sameIdentity(this.peerKeyFromAd(Uint8Array.from(existing.meta.ad), protocol), senderIdentityKey)) {
       // A queued exchange can authenticate without knowing our start. Keep one outward
@@ -963,9 +1027,10 @@ export class OmemoAccount {
         // An exchange matched only by timing must not extend the original recovery window.
         const start = lostPendingCrossing ? this.now() : kept.confirmedAt ?? this.now()
         kept.provisional = { meta, ratchet: [...serializeRatchet(opened.state)], drainUntil: start + CROSSED_START_WINDOW_MS }
+        kept.spentPreKey = newSession?.consumedPreKey
       }
       await this.store.saveSession(sessionKey, sid, packSession(kept, existing.ratchet), existing.key)
-      if (drains && newSession?.consumedPreKey !== undefined) await this.consumePreKey(newSession.consumedPreKey, protocol)
+      if (drains) await this.consumeSpentPreKey({ spentPreKey: newSession?.consumedPreKey }, protocol)
     }
     const received = opts?.archive && continuesExisting && !restarted && !outbound && opened.received &&
       isArchiveCheckpoint(opened.received.advance) ? opened.received : undefined
@@ -978,26 +1043,28 @@ export class OmemoAccount {
       }
       meta.kexPending = false
       delete meta.pendingRepair
-      if (newSession) {
-        // Authenticated: consume the one-time prekey once and replace it in the published bundle.
-        if (newSession.consumedPreKey !== undefined) await this.consumePreKey(newSession.consumedPreKey, protocol)
-        await this.bindRemoteIdentity(senderJid, sid, newSession.ik, protocol)
-      }
+      if (newSession) await this.bindRemoteIdentity(senderJid, sid, newSession.ik, protocol)
       const next = received ? keepReceivedKey(opened.state, received) : opened.state
       await this.store.saveSession(sessionKey, sid, packSession(meta, serializeRatchet(next)), senderIdentityKey)
+      if (newSession) await this.consumeSpentPreKey({ spentPreKey: newSession.consumedPreKey }, protocol)
     }
-    // While our own legacy start is unanswered, a reply would travel on it instead of this session.
-    const answersHere = !meta.provisional || meta.provisional.drainUntil !== undefined
     return {
       content: opened.content, senderIdentityKey,
-      replyDue: persist && answersHere && opened.received !== undefined && isReplyDue(before, opened.state, !!kex),
+      replyDue: persist && answersHere(meta) && opened.received !== undefined && isReplyDue(before, opened.state, !!kex),
     }
   }
 
-  /** Deletes a one-time prekey an authenticated key exchange used, and replaces it in the published bundle. */
-  private async consumePreKey(storeId: number, protocol: OmemoProtocol): Promise<void> {
-    await this.store.removePreKey(storeId)
-    await this.topUpPreKeys(protocol)
+  /**
+   * Deletes the one-time prekey an authenticated key exchange used, once another one takes its place
+   * in the published bundle. Deleting it is what makes a message read, so it is the last write: until
+   * then, a message the app stopped on can be opened when it is delivered again.
+   */
+  private async consumeSpentPreKey(meta: Pick<SessionMeta, 'spentPreKey'>, protocol: OmemoProtocol = 'omemo2'): Promise<void> {
+    const { spentPreKey } = meta
+    delete meta.spentPreKey
+    if (spentPreKey === undefined || !await this.store.loadPreKey(spentPreKey)) return
+    await this.topUpPreKeys(protocol, PREKEY_COUNT + 1)
+    await this.store.removePreKey(spentPreKey)
     this.bundles[protocol].current++
   }
 
