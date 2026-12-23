@@ -1,3 +1,5 @@
+import { observeRoomTiming } from '../utils/observeRoomTiming'
+import type { RoomOpenDetails } from '../utils/roomOpenTiming'
 import type { StressScenario } from '@fluux/sdk/demo'
 import { chatStore, roomStore, rosterStore } from '@fluux/sdk/stores'
 
@@ -216,6 +218,25 @@ export async function installPerfHarness(opts: { scan?: boolean } = {}): Promise
 
   ;(window as unknown as Record<string, unknown>).__perf = {
     startScan,
+    // Use the same first-visible signal as desktop diagnostics. No settle delay
+    // or profiler is included in the sample, even for sub-threshold switches.
+    measureCachedSwitch(jid: string) {
+      return new Promise<RoomOpenDetails & { visibleMs: number }>((resolve, reject) => {
+        const stop = observeRoomTiming({
+          visible(_activation, visibleMs, details) {
+            if (roomStore.getState().activeRoomJid !== jid) return
+            clearTimeout(timer)
+            stop()
+            resolve({ visibleMs, ...details })
+          },
+        })
+        const timer = setTimeout(() => {
+          stop()
+          reject(new Error('No visible destination room within the room timing window'))
+        }, 20_000)
+        window.location.hash = '#/rooms/' + encodeURIComponent(jid)
+      })
+    },
     reset: () => { counts = {} },
     counts: () => ({ ...counts }),
     tally: () => det?.getRenderTally?.() ?? {},

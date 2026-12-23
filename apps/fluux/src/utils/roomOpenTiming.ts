@@ -4,6 +4,14 @@ import { SLOW_STAGE_MIN_MS, type createSlowStageLogger } from './slowMomentLogs'
 type Stage = Extract<DiagnosticEvent, { kind: 'room-open-stage' }>
 type Log = ReturnType<typeof createSlowStageLogger>
 
+export interface RoomOpenDetails {
+  cacheMs: number
+  otherActivationMs: number
+  reactCommitWaitMs: number
+  visibleFrameWaitMs: number
+  initialRows: number
+}
+
 interface Open {
   activation: number
   jid: string
@@ -16,7 +24,7 @@ interface Open {
   observer?: IntersectionObserver
   deadline: number
   log?: Log
-  visible?: (activation: number, ms: number) => void
+  visible?: (activation: number, ms: number, details: RoomOpenDetails) => void
 }
 
 let current: Open | undefined
@@ -68,6 +76,7 @@ export function roomListCommitted(jid: string, list: HTMLElement | null) {
   const bubbles = list.querySelectorAll('.message-hover-surface')
   if (!bubbles.length) return
   const committed = open.committed ??= performance.now()
+  const initialRows = bubbles.length
   // The viewport observer accounts for scrollport clipping without forcing layout.
   // Its timestamp is a visible-frame estimate, not the compositor's presentation time.
   open.observer ??= new IntersectionObserver(entries => {
@@ -78,14 +87,22 @@ export function roomListCommitted(jid: string, list: HTMLElement | null) {
     if (!visible) return
     stopRoomTiming()
     const duration = visible.time - open.start
-    open.visible?.(open.activation, duration)
-    if (!open.log || duration < SLOW_STAGE_MIN_MS) return
-    const waits = Object.entries({
+    if (!open.visible && (!open.log || duration < SLOW_STAGE_MIN_MS)) return
+    const stages = {
       cache: open.cacheMs,
       otherActivation: Math.max(0, released - open.start - open.cacheMs),
       reactCommitWait: committed - released,
       visibleFrameWait: visible.time - committed,
+    }
+    open.visible?.(open.activation, duration, {
+      cacheMs: stages.cache,
+      otherActivationMs: stages.otherActivation,
+      reactCommitWaitMs: stages.reactCommitWait,
+      visibleFrameWaitMs: stages.visibleFrameWait,
+      initialRows,
     })
+    if (!open.log || duration < SLOW_STAGE_MIN_MS) return
+    const waits = Object.entries(stages)
     const [slowest] = waits.reduce((max, next) => next[1] > max[1] ? next : max)
     const details = waits.map(([name, ms]) => `${name}Ms=${Math.round(ms)}`).join(' ')
     const render = open.renderMs === undefined ? 'na' : Math.round(open.renderMs)
