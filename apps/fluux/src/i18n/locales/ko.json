@@ -853,7 +853,8 @@
             "tooltip": {
                 "header": "암호화됨",
                 "protocol": {
-                    "openpgp": "OpenPGP"
+                    "openpgp": "OpenPGP",
+                    "omemo:2": "OMEMO"
                 },
                 "trust": {
                     "verified": "확인됨",

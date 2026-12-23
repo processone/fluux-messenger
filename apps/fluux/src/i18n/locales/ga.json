@@ -859,7 +859,8 @@
             "tooltip": {
                 "header": "Criptithe",
                 "protocol": {
-                    "openpgp": "OpenPGP"
+                    "openpgp": "OpenPGP",
+                    "omemo:2": "OMEMO"
                 },
                 "trust": {
                     "verified": "fíoraithe",

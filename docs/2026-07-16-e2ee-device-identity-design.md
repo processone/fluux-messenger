@@ -60,6 +60,9 @@ stays published because nothing withdraws it.
    the same clean-up on servers we run.
 4. **Encrypt the keys at rest.** `IndexedDBStorageBackend` stores values as given, so a passphrase
    must protect the OMEMO private keys and ratchet states before they are written.
+   If OMEMO gets its own database, give the new one a suffix (`fluux-e2ee-<jid>-omemo`) and leave
+   `fluux-e2ee-<jid>` to OpenPGP: it already holds the user's passphrase-protected OpenPGP private
+   key, and renaming it would make that key unreachable.
 5. **Identity backup (Part 1), only if needed.** Add it if storage loss stays frequent after the
    steps above.
 

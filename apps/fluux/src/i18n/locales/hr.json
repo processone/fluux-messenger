@@ -855,7 +855,8 @@
             "tooltip": {
                 "header": "Šifrirano",
                 "protocol": {
-                    "openpgp": "OpenPGP"
+                    "openpgp": "OpenPGP",
+                    "omemo:2": "OMEMO"
                 },
                 "trust": {
                     "verified": "provjereno",

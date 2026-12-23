@@ -864,7 +864,8 @@
             "tooltip": {
                 "header": "مُشفَّر",
                 "protocol": {
-                    "openpgp": "OpenPGP"
+                    "openpgp": "OpenPGP",
+                    "omemo:2": "OMEMO"
                 },
                 "trust": {
                     "verified": "تم التحقق",
