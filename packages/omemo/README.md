@@ -22,10 +22,16 @@ protocols. One decision for a peer and device can apply to both versions when th
 match. Use the actual session key passed to `encrypt`'s `authorize` callback, not a fresh bundle's
 key. The adapter owns decisions across device IDs and historical identities.
 
-When two legacy sessions start at once, the library can retain one additional ratchet for the
-same peer. A library peer can confirm its selection using an optional protobuf field covered by
-the Signal v3 MAC; other peers can confirm by replying on the selected ratchet. Once selected,
-only that ratchet sends. The spare can read in-flight messages for up to one hour.
+When two sessions with the same device start at once, or one replaces another, the library keeps
+the session it selected and up to two earlier ratchets for that device, so messages already on
+their way still open. Only the selected session sends, except that our own legacy start keeps
+sending until the other device chooses. A legacy library peer can confirm its selection using an
+optional protobuf field covered by the Signal v3 MAC; other peers can confirm by replying on the
+selected ratchet. A replaced session reads until one hour after the other device answers on the
+new one. An exchange that lost a crossed start reads for up to one hour with legacy, and for as
+long as its sender keeps using it with OMEMO 2. Each kept ratchet stops at its own deadline: a
+later replacement neither extends it nor keeps one that already ended. Archive reads save the
+position of the session they continue, never a switch to another ratchet.
 
 Sessions, prekeys and bundle publication revisions are independent for the two protocols.
 Pass the protocol to `sessionPeerKey`, `replenishPreKeys`, `isBundleDirty`, `bundleRevision`, and

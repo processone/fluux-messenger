@@ -143,6 +143,34 @@ describe.each<OmemoProtocol>(['omemo2', 'legacy'])('a device read only through t
     expect(dec(await carol.decrypt('bob@x', to, next, { protocol }))).toBe('next')
   }, 30_000)
 
+  it('saves its position while it keeps its own start from a crossed start, so later messages still open', async () => {
+    // Both devices start at once. The device whose start loses accepts the other's and keeps its own
+    // as a spare until the other answers; meanwhile it reads that device only through the archive.
+    const [first, second] = await Promise.all([0, 1].map(async () => {
+      const store = new MemoryStore()
+      const account = await OmemoAccount.create(store, rng)
+      return { store, account, id: account.publishableDeviceId(), ik: (await account.publishableBundleAsync(protocol)).ik }
+    }))
+    const [high, low] = Buffer.compare(first.ik, second.ik) > 0 ? [{ ...first, jid: 'high@x' }, { ...second, jid: 'low@x' }]
+      : [{ ...second, jid: 'high@x' }, { ...first, jid: 'low@x' }]
+    await low.account.processBundle(high.jid, high.id, await high.account.publishableBundleAsync(protocol), { protocol })
+    await high.account.processBundle(low.jid, low.id, await low.account.publishableBundleAsync(protocol), { protocol })
+    const send = (text: string) => high.account.encrypt([{ jid: low.jid, deviceIds: [low.id] }], enc(text), { protocol })
+    const read = async (message: OmemoMessage, archive = true) =>
+      dec(await low.account.decrypt(high.jid, high.id, message, { archive, protocol }))
+    expect(await read(await send('start'), false)).toBe('start')
+    const slot = protocol === 'legacy' ? `@legacy/${low.jid}` : low.jid
+    // Each archived message is farther ahead than half the skip limit, so reading it saves the position.
+    await fastForward(high.store, slot, low.id, 20_000)
+    expect(await read(await send('far ahead'))).toBe('far ahead')
+    await fastForward(high.store, slot, low.id, 20_000)
+    expect(await read(await send('further still'))).toBe('further still')
+    expect(await read(await send('live'), false)).toBe('live')
+    const reply = await low.account.encrypt([{ jid: high.jid, deviceIds: [high.id] }], enc('reply'), { protocol })
+    expect(dec(await high.account.decrypt(low.jid, low.id, reply, { protocol }))).toBe('reply')
+    expect(await read(await send('after'), false)).toBe('after')
+  }, 30_000)
+
   it('saves nothing for a message that fails authentication', async () => {
     const { establish, sendMany, read, store } = await pair(protocol)
     await establish()
