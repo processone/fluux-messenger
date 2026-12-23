@@ -271,6 +271,9 @@
                 "trust-pending": "in attesa delle tue decisioni di fiducia di una versione precedente o degli altri tuoi dispositivi"
             },
             "trustButton": "Fidati di questa chiave",
+            "resetSession": "Reimposta sessione",
+            "resetSessionDone": "Nuova sessione avviata. I messaggi che non è stato possibile aprire restano illeggibili.",
+            "resetSessionFailed": "Impossibile reimpostare la sessione. Controlla la connessione e riprova.",
             "acceptDowngradeButton": "Consenti la versione precedente di OMEMO",
             "distrustButton": "Non fidarti di questa chiave"
         },

@@ -270,6 +270,9 @@
                 "trust-pending": "esperant les vostres decisions de confiança d'una versió anterior o dels vostres altres dispositius"
             },
             "trustButton": "Confia en aquesta clau",
+            "resetSession": "Reinicia la sessió",
+            "resetSessionDone": "S’ha iniciat una sessió nova. Els missatges que no s’havien pogut obrir continuaran il·legibles.",
+            "resetSessionFailed": "No s’ha pogut reiniciar la sessió. Comproveu la connexió i torneu-ho a provar.",
             "acceptDowngradeButton": "Permet la versió antiga d’OMEMO",
             "distrustButton": "No confiïs en aquesta clau"
         },

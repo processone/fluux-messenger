@@ -269,6 +269,9 @@
                 "trust-pending": "waiting for your trust decisions from an earlier version or your other devices"
             },
             "trustButton": "Trust this key",
+            "resetSession": "Reset session",
+            "resetSessionDone": "New session started. Messages that could not be opened before stay unreadable.",
+            "resetSessionFailed": "Couldn't reset the session. Check your connection and try again.",
             "acceptDowngradeButton": "Allow the older OMEMO version",
             "distrustButton": "Don't trust this key"
         },

@@ -304,6 +304,16 @@ describe('E2EEManager identities, decisions and events', () => {
     await expect(manager.setIdentityTrust('nope', PEER, '1', 'tofu')).rejects.toThrow()
   })
 
+  it('resetSession reaches the named plugin and rejects one without sessions', async () => {
+    const { manager, plugin } = await setup()
+    await expect(manager.resetSession('listing', PEER, '1')).rejects.toThrow()
+    const resetSession = vi.fn(async () => {})
+    Object.assign(plugin, { resetSession })
+    await manager.resetSession('listing', PEER, '1')
+    expect(resetSession).toHaveBeenCalledWith(PEER, '1')
+    await expect(manager.resetSession('nope', PEER, '1')).rejects.toThrow()
+  })
+
   it('answers the own fingerprint per protocol', async () => {
     const { manager } = await setup()
     expect(await manager.getOwnFingerprint('listing')).toBe('OWN')

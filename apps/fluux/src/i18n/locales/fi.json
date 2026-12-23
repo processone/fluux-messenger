@@ -268,6 +268,9 @@
                 "trust-pending": "odottaa luottamuspäätöksiäsi aiemmasta versiosta tai muilta laitteiltasi"
             },
             "trustButton": "Luota tähän avaimeen",
+            "resetSession": "Nollaa istunto",
+            "resetSessionDone": "Uusi istunto aloitettiin. Viestit, joita ei voitu avata aiemmin, jäävät lukukelvottomiksi.",
+            "resetSessionFailed": "Istuntoa ei voitu nollata. Tarkista yhteytesi ja yritä uudelleen.",
             "acceptDowngradeButton": "Salli vanhempi OMEMO-versio",
             "distrustButton": "Älä luota tähän avaimeen"
         },

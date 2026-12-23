@@ -394,6 +394,8 @@ export interface PeerIdentity {
   isNew?: boolean
   /** Decisions {@link E2EEPlugin.setIdentityTrust} accepts for this identity right now. */
   allowedDecisions: IdentityTrustDecision[]
+  /** True when {@link E2EEPlugin.resetSession} can start a new session with this identity now. */
+  canResetSession?: true
 }
 
 /**
@@ -895,6 +897,13 @@ export interface E2EEPlugin {
    * accepted. All operations are idempotent.
    */
   setIdentityTrust?(peer: BareJID, id: string, decision: IdentityTrustDecision): Promise<void>
+
+  /**
+   * Optional: replace the session with one identity at the user's request, when its messages no
+   * longer open. `id` is the `PeerIdentity.id`. Trust does not change, and messages that already
+   * failed stay unreadable. Rejects when no new session could be sent.
+   */
+  resetSession?(peer: BareJID, id: string): Promise<void>
 
   /**
    * If an incoming stanza's encrypted element belongs to this plugin, return

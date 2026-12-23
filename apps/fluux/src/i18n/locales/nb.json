@@ -268,6 +268,9 @@
                 "trust-pending": "venter på tillitsbeslutningene dine fra en tidligere versjon eller fra de andre enhetene dine"
             },
             "trustButton": "Stol på denne nøkkelen",
+            "resetSession": "Tilbakestill økten",
+            "resetSessionDone": "En ny økt er startet. Meldinger som ikke kunne åpnes før, forblir uleselige.",
+            "resetSessionFailed": "Kunne ikke tilbakestille økten. Kontroller tilkoblingen og prøv igjen.",
             "acceptDowngradeButton": "Tillat den eldre OMEMO-versjonen",
             "distrustButton": "Ikke stol på denne nøkkelen"
         },

@@ -270,6 +270,9 @@
                 "trust-pending": "ootab sinu usaldusotsuseid varasemast versioonist või sinu teistest seadmetest"
             },
             "trustButton": "Usalda seda võtit",
+            "resetSession": "Lähtesta seanss",
+            "resetSessionDone": "Uus seanss on alustatud. Sõnumid, mida varem ei saanud avada, jäävad loetamatuks.",
+            "resetSessionFailed": "Seanssi ei õnnestunud lähtestada. Kontrollige ühendust ja proovige uuesti.",
             "acceptDowngradeButton": "Luba OMEMO vanem versioon",
             "distrustButton": "Ära usalda seda võtit"
         },

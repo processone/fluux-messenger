@@ -17,6 +17,7 @@ describe('ContactSecurityDetail', () => {
       <ContactSecurityDetail
         state={{ kind: 'encrypted', protocolId: 'openpgp', displayName: 'OpenPGP', fingerprint: 'ABCD1234', trust: 'verified', groups: [group([key('ABCD1234', 'verified')])] }}
         onDecide={noop} onDisableEncryption={noop}
+        onResetSession={async () => {}}
         onEnableEncryption={noop} onClose={noop}
       />,
     )
@@ -29,6 +30,7 @@ describe('ContactSecurityDetail', () => {
       <ContactSecurityDetail
         state={{ kind: 'encrypted', protocolId: 'openpgp', displayName: 'OpenPGP', fingerprint: 'ABCD1234', trust: 'tofu', partlyVerified: true, groups: [group([key('ABCD1234', 'tofu')])] }}
         onDecide={noop} onDisableEncryption={noop}
+        onResetSession={async () => {}}
         onEnableEncryption={noop} onClose={noop}
       />,
     )
@@ -41,6 +43,7 @@ describe('ContactSecurityDetail', () => {
       <ContactSecurityDetail
         state={{ kind: 'encrypted', protocolId: 'openpgp', displayName: 'OpenPGP', fingerprint: 'ABCD1234', trust: 'tofu', canVerify: true, groups: [group([key('ABCD1234', 'tofu')])] }}
         onDecide={noop} onDisableEncryption={noop}
+        onResetSession={async () => {}}
         onEnableEncryption={noop} onClose={noop}
       />,
     )
@@ -53,6 +56,7 @@ describe('ContactSecurityDetail', () => {
       <ContactSecurityDetail
         state={{ kind: 'unsupported' }}
         onDecide={noop} onDisableEncryption={noop}
+        onResetSession={async () => {}}
         onEnableEncryption={noop} onClose={onClose}
       />,
     )

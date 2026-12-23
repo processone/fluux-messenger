@@ -16,6 +16,7 @@ import {
 } from '@fluux/omemo-plugin/devices'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { ResetSessionButton } from '@/components/ResetSessionButton'
 import { useToastStore } from '@/stores/toastStore'
 
 const PROTOCOLS: readonly DeviceListProtocol[] = ['omemo2', 'legacy']
@@ -214,6 +215,12 @@ export function OmemoDevicesSection({ onTurnOff }: { onTurnOff?: () => void } = 
                 )}
                 {device.identity && !device.identity.isThisDevice && (
                   <p className="mt-1 text-xs text-fluux-muted">{t(`contacts.encryption.keyTrust.${device.identity.trust}`)}</p>
+                )}
+                {plugin && device.identity?.canResetSession && (device.identity.version ?? 'omemo2') === protocol && (
+                  <ResetSessionButton
+                    disabled={removing || deciding}
+                    onReset={() => plugin.resetSession(accountJid, device.identity!.id)}
+                  />
                 )}
                 {device.identity?.notUsedReason === 'protocol-downgrade' && (
                   <p className="mt-1 text-xs text-fluux-error">

@@ -305,13 +305,35 @@ contact, keeping their IDs and fingerprints. The library consumes one-time
 prekeys after authenticated use and keeps at most 1,000 skipped message keys
 per session, oldest removed first. Keys of messages read from the archive count
 towards that limit. One message can be up to 25,000 ahead of the last one read,
-so a session left far behind can catch up. Repair can replace a broken session without
-changing trust. It sends a message, so it is skipped for a sender who may not see your
-presence; your next message to them starts the new session instead. A retained session can still decrypt a late archive message
+so a session left far behind can catch up. A retained session can still decrypt a late archive message
 after a device leaves or you accept and use a replacement key. Erasing all
 local OMEMO data requires choosing **Erase local OMEMO data** for the account
 and confirming the warning in Settings. You may then lose access to unread
 messages. A normal logout does not erase OMEMO keys.
+
+### Sessions that stop working
+
+Two devices can lose track of each other's session, for example after one is restored from a
+backup. Its messages then stop opening. Fluux starts a new session with that device after three
+different live messages in a row fail to open. Archive, delayed and retried messages do not count,
+nor does a message that its session opened but whose content was changed. A device with no session
+at all gets one after the first message.
+
+Anyone able to deliver a message can fake such a failure, so:
+
+- failures alone replace a session at most once a day per device;
+- the replaced session still opens messages sent before the other device answered on the new one,
+  for up to an hour after that answer;
+- the new session uses the identity key already known for the device, and trust does not change. A
+  device you refused, or whose key waits for your decision, gets nothing.
+
+A new session is announced with a message, so this is skipped for a sender who may not see your
+presence; your next message to them starts the new session instead. You can also start one with
+**Reset session**, next to the device in the contact's security details or in your own list of
+OMEMO devices. Messages that already failed stay unreadable.
+
+Two devices that start sessions at the same moment settle on one of them. If a device starts over
+again after its start lost, Fluux accepts the new one: the other device could not use ours.
 
 ### Devices that stop offering OMEMO 2
 

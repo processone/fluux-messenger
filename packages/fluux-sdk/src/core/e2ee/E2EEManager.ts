@@ -1205,6 +1205,16 @@ export class E2EEManager {
     this.dispatchConversationSecurityChanged(peer)
   }
 
+  /**
+   * Replace the session with one of `peer`'s identities at the user's request. Offered for the
+   * identities whose `canResetSession` is set.
+   */
+  async resetSession(protocolId: string, peer: BareJID, id: string): Promise<void> {
+    const plugin = this.plugins.get(protocolId)
+    if (!plugin?.resetSession) throw new Error(`E2EE protocol ${protocolId} has no session to reset`)
+    await plugin.resetSession(peer, id)
+  }
+
   /** The account's own fingerprint under `protocolId`, or `null` when there is none. */
   async getOwnFingerprint(protocolId: string): Promise<string | null> {
     const plugin = this.plugins.get(protocolId)

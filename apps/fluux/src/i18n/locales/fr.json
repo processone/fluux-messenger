@@ -269,6 +269,9 @@
                 "trust-pending": "en attente de vos décisions de confiance d'une version précédente ou de vos autres appareils"
             },
             "trustButton": "Faire confiance à cette clé",
+            "resetSession": "Réinitialiser la session",
+            "resetSessionDone": "Nouvelle session démarrée. Les messages qui n’ont pas pu être ouverts restent illisibles.",
+            "resetSessionFailed": "Impossible de réinitialiser la session. Vérifiez votre connexion et réessayez.",
             "acceptDowngradeButton": "Autoriser l’ancienne version d’OMEMO",
             "distrustButton": "Ne pas faire confiance à cette clé"
         },

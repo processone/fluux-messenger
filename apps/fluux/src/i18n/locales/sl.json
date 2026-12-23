@@ -270,6 +270,9 @@
                 "trust-pending": "čaka na vaše odločitve o zaupanju iz starejše različice ali z vaših drugih naprav"
             },
             "trustButton": "Zaupaj temu ključu",
+            "resetSession": "Ponastavi sejo",
+            "resetSessionDone": "Začeta je nova seja. Sporočila, ki jih prej ni bilo mogoče odpreti, ostanejo neberljiva.",
+            "resetSessionFailed": "Seje ni bilo mogoče ponastaviti. Preverite povezavo in poskusite znova.",
             "acceptDowngradeButton": "Dovoli starejšo različico OMEMO",
             "distrustButton": "Ne zaupaj temu ključu"
         },

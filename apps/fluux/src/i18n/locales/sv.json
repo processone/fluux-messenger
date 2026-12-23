@@ -268,6 +268,9 @@
                 "trust-pending": "väntar på dina förtroendebeslut från en tidigare version eller från dina andra enheter"
             },
             "trustButton": "Lita på den här nyckeln",
+            "resetSession": "Återställ sessionen",
+            "resetSessionDone": "En ny session har startats. Meddelanden som inte gick att öppna tidigare förblir oläsliga.",
+            "resetSessionFailed": "Det gick inte att återställa sessionen. Kontrollera anslutningen och försök igen.",
             "acceptDowngradeButton": "Tillåt den äldre OMEMO-versionen",
             "distrustButton": "Lita inte på den här nyckeln"
         },

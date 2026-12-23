@@ -270,6 +270,9 @@
                 "trust-pending": "așteaptă deciziile tale de încredere dintr-o versiune anterioară sau de pe celelalte dispozitive ale tale"
             },
             "trustButton": "Ai încredere în această cheie",
+            "resetSession": "Resetează sesiunea",
+            "resetSessionDone": "A început o sesiune nouă. Mesajele care nu au putut fi deschise rămân ilizibile.",
+            "resetSessionFailed": "Sesiunea nu a putut fi resetată. Verifică conexiunea și încearcă din nou.",
             "acceptDowngradeButton": "Permite versiunea mai veche de OMEMO",
             "distrustButton": "Nu avea încredere în această cheie"
         },

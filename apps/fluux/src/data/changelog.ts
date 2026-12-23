@@ -19,7 +19,7 @@ export const changelog: ChangelogEntry[] = [
     sections: [{
       type: 'added',
       items: [
-        'Try experimental OMEMO 2 and legacy OMEMO in one-to-one chats on supported desktops. It is off by default. To turn it on, go to Settings → Encryption → OMEMO. You can send encrypted files to eligible devices, including legacy-only devices and a mix of OMEMO 2 and legacy devices. If a contact device needs legacy OMEMO, Fluux sends the file first and any caption as a separate encrypted message. If a device that supports OMEMO 2 is later offered only the older version, Fluux sends it nothing until you allow that.',
+        'Try experimental OMEMO 2 and legacy OMEMO in one-to-one chats on supported desktops. It is off by default. To turn it on, go to Settings → Encryption → OMEMO. You can send encrypted files to eligible devices, including legacy-only devices and a mix of OMEMO 2 and legacy devices. If a contact device needs legacy OMEMO, Fluux sends the file first and any caption as a separate encrypted message. If a device that supports OMEMO 2 is later offered only the older version, Fluux sends it nothing until you allow that. If the messages of a device stop opening, Fluux starts a new session with it; you can also do that yourself with Reset session next to the device.',
         'On Linux, Fluux can draw with your graphics card. With an AMD or Intel card, it tries this at the first start and asks whether to keep it. On other systems, it stays off because it can be slower or stop the window from opening; you can try it in Settings → Performance. If a start with it fails, or you do not choose to keep it, Fluux turns it off at the next start.',
       ],
     }, {

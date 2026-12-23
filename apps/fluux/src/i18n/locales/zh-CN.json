@@ -268,6 +268,9 @@
                 "trust-pending": "等待你来自旧版本或其他设备的信任决定"
             },
             "trustButton": "信任此密钥",
+            "resetSession": "重置会话",
+            "resetSessionDone": "已开始新会话。之前无法打开的消息仍然无法读取。",
+            "resetSessionFailed": "无法重置会话。请检查网络连接后重试。",
             "acceptDowngradeButton": "允许使用旧版 OMEMO",
             "distrustButton": "不信任此密钥"
         },
