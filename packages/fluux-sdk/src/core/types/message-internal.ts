@@ -349,16 +349,20 @@ export function isCleartextEditOfEncrypted(held: CorrectionUpdates, updates: Cor
 }
 
 /**
- * An edit brings its own security context, but the row stays the legacy delivery its replay key
- * names, and the participants whose devices encrypt text only stay the same people.
+ * An edit brings its own security context, but the row stays the delivery its replay key names:
+ * taking the edit's key would let the original in again as a new message. The participants whose
+ * devices encrypt text only stay the same people.
  * An encrypted edit takes no link preview over from cleartext: anyone could have sent it.
  */
 function keepDeliveryContext<T extends CorrectionUpdates>(held: CorrectionUpdates, updates: T): T {
   if (updates.isEdited && isEncryptedSource(updates) && !isEncryptedSource(held)) updates = { ...updates, linkPreview: undefined }
-  const { legacyReplayKey, cleartextSignalsFrom } = held.securityContext ?? {}
-  if (!updates.securityContext || (!legacyReplayKey && !cleartextSignalsFrom)) return updates
+  if (!updates.securityContext) return updates
+  const { legacyReplayKey: heldKey, cleartextSignalsFrom } = held.securityContext ?? {}
+  const { legacyReplayKey: ownKey, ...context } = updates.securityContext
+  const legacyReplayKey = updates.isEdited ? heldKey : ownKey ?? heldKey
+  if (legacyReplayKey === ownKey && !cleartextSignalsFrom) return updates
   return { ...updates, securityContext: {
-    ...(legacyReplayKey && { legacyReplayKey }), ...(cleartextSignalsFrom && { cleartextSignalsFrom }), ...updates.securityContext,
+    ...(legacyReplayKey && { legacyReplayKey }), ...(cleartextSignalsFrom && { cleartextSignalsFrom }), ...context,
   } }
 }
 
