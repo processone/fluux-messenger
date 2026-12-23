@@ -541,7 +541,7 @@ export class Chat extends BaseModule {
 
     const applyToEl = stanza.getChild('apply-to', NS_FASTEN)
     if (applyToEl) {
-      this.handleFastening(applyToEl, bareFrom, bareTo, type, isSentCarbon)
+      this.handleFastening(stanza, applyToEl, bareFrom, bareTo, type, isSentCarbon)
       return { handled: true }
     }
 
@@ -2354,7 +2354,7 @@ export class Chat extends BaseModule {
     }
   }
 
-  private handleFastening(applyToEl: Element, bareFrom: string, bareTo: string | undefined, type: string, isSentCarbon: boolean): void {
+  private handleFastening(stanza: Element, applyToEl: Element, bareFrom: string, bareTo: string | undefined, type: string, isSentCarbon: boolean): void {
     const messageId = applyToEl.attrs.id
     if (!messageId) return
 
@@ -2369,7 +2369,8 @@ export class Chat extends BaseModule {
       if (type === 'groupchat') {
         this.deps.emitSDK('room:message-updated', { roomJid: conversationId, messageId, updates: { linkPreview } })
       } else {
-        this.deps.emitSDK('chat:message-updated', { conversationId, messageId, updates: { linkPreview } })
+        this.deps.emitSDK('chat:message-updated', { conversationId, messageId, updates: { linkPreview },
+          ...signalAuthentication(readStashedSecurityContext(stanza)) })
       }
     }
   }

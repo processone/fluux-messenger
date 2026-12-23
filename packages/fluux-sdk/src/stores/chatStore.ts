@@ -6,7 +6,7 @@ import { handoffMessageUpdate, messageUpdateFields } from './shared/messageUpdat
 import { clearMessageIngressVersions } from './shared/messageIngress'
 import { createStore } from 'zustand/vanilla'
 import { persist, subscribeWithSelector } from 'zustand/middleware'
-import type { Message, ChatMessageTarget, Conversation, ConversationEntity, ConversationMetadata, HistoryQueryState, PageInfo } from '../core/types'
+import type { Message, LinkPreview, ChatMessageTarget, Conversation, ConversationEntity, ConversationMetadata, HistoryQueryState, PageInfo } from '../core/types'
 import type { ReadStateGeneration } from '../core/types/readStateGeneration'
 import { isNoLocalStore, refusesCleartextEdit, isRetractionMaskOnly, resolveCorrectionUpdates, correctionContent, sameCorrection, type StoredMessage } from '../core/types/message-internal'
 import { setTypingTimeout, clearTypingTimeout, clearAllTypingTimeouts } from './typingTimeout'
@@ -55,7 +55,7 @@ import * as timeline from './shared/messageTimeline'
 import { isPreviewableMessage, findLastPreviewableMessage, shouldReplaceLastMessage, isResolvedSamePreview } from './shared/lastMessageUtils'
 import { derivePreviewAfterMerge } from './shared/previewState'
 import { draftConversationMaps, rebuildCompatEntry, type ConversationMapsDraft } from './shared/conversationMaps'
-import { refusesUnauthenticatedSignal } from '../utils/signalAuthentication'
+import { refusesPreviewOfCopy, refusesUnauthenticatedPreview, refusesUnauthenticatedSignal } from '../utils/signalAuthentication'
 import { addPendingRetraction, applyPendingRetractions, removePendingRetraction, type PendingRetraction } from './shared/pendingRetractions'
 import { persistPendingRetractionTombstones, redactSavedChatTarget, resolveRetainedChatRetraction, retractChatMessageInStorage, retractUnresidentChatTarget } from './shared/retractionStorage'
 import { pointerRowRef, rowRefOfPointer } from './shared/readPointer'
@@ -442,6 +442,7 @@ function withResidentMessageUpdate(
   const rows = state.messages.get(conversationId) ?? []
   const index = findChatMessageIndex(rows, target)
   if (index === -1 || rows[index].isRetracted) return state
+  if (patch.linkPreview && refusesPreviewOfCopy(rows[index], target)) return state
   const applicable = resolveCorrectionUpdates(rows[index], patch, accountScope)
   if (!applicable) return state
   const updated = { ...rows[index], ...applicable }
@@ -457,6 +458,21 @@ function withResidentMessageUpdate(
     if (lastMessage !== preview) draft.patchMeta(conversationId, { lastMessage })
   }
   return { ...window, ...draft.commit() }
+}
+
+/** {@link withResidentMessageUpdate} on the store, once a retraction still being looked up cannot cover the row. */
+function applyResidentUpdate(
+  get: () => ChatState,
+  set: (update: (state: ChatState) => ChatState | Partial<ChatState>) => void,
+  conversationId: string,
+  target: StoredMessage,
+  patch: Partial<StoredMessage>,
+  accountScope: string | null,
+): void {
+  const checking = prepareChatRetractionRows(get(), conversationId, [{ ...target, ...patch }])
+  const apply = () => set(state => withResidentMessageUpdate(state, conversationId, target, patch, accountScope))
+  if (checking) void checking.then(rows => { if (rows && !rows[0].isRetracted) apply() })
+  else apply()
 }
 
 type DeliveryFacts = Pick<Message, 'stanzaId' | 'deliveryError' | 'isRetracted'>
@@ -1067,6 +1083,8 @@ interface ChatState {
   setTyping: (conversationId: string, jid: string, isTyping: boolean) => void
   clearAllTyping: () => void
   updateReactions: (conversationId: string, messageId: ChatMessageTarget, reactorJid: string, emojis: string[], timestamp?: number, unauthenticated?: true) => void
+  /** Attach a link preview, or remove it. An encrypted message ignores one whose sender encryption did not prove. */
+  updateLinkPreview: (conversationId: string, messageId: ChatMessageTarget, linkPreview: LinkPreview | undefined, unauthenticated?: true) => void
   updateMessage: (
     conversationId: string,
     messageId: ChatMessageTarget,
@@ -3288,31 +3306,31 @@ export const chatStore = createStore<ChatState>()(
         })
       },
 
+      updateLinkPreview: (conversationId, selectedTarget, linkPreview, unauthenticated) => {
+        if (deferBehindChatArrivals(conversationId, () => get().updateLinkPreview(conversationId, selectedTarget, linkPreview, unauthenticated))) return
+        const updates = { linkPreview }
+        const scope = captureStorageScope()
+        const isCurrent = captureChatCacheRead(conversationId)
+        void handoffMessageUpdate('chat', conversationId, isCurrent, async () => {
+          const rows = get().messages.get(conversationId) ?? []
+          const target = rows[findChatMessageIndex(rows, selectedTarget)] ?? (
+            typeof selectedTarget === 'string'
+              ? await messageCache.getMessageByReference('chat', conversationId, selectedTarget)
+              : await messageCache.getMessage('chat', conversationId, selectedTarget.id, selectedTarget)
+          )
+          if (!target || !isCurrent() || (linkPreview && refusesUnauthenticatedPreview(target, { unauthenticated }))) return null
+          return target
+        }, target => messageCache.updateMessage('chat', conversationId, target.id, updates, target.from, scope.jid, target), target => applyResidentUpdate(get, set, conversationId, target, updates, scope.jid))
+      },
+
       updateMessage: (conversationId, selectedTarget, updates, retractionReference, correctionActor, onCorrectionMissing, onCorrectionResolved) => {
         const recover = holdInboundRecovery(updates)
         if (deferBehindChatArrivals(conversationId, () => {
           get().updateMessage(conversationId, selectedTarget, updates, retractionReference, correctionActor, onCorrectionMissing, onCorrectionResolved)
           recover?.()
         }, recover)) return
-        const applyResidentUpdate = (target: StoredMessage, patch: Partial<StoredMessage>, accountScope: string | null) => {
-          const checking = prepareChatRetractionRows(get(), conversationId, [{ ...target, ...patch }])
-          const apply = () => set(state => withResidentMessageUpdate(state, conversationId, target, patch, accountScope))
-          if (checking) void checking.then(rows => { if (rows && !rows[0].isRetracted) apply() })
-          else apply()
-        }
         if (!correctionActor && Object.keys(updates).length === 1 && 'linkPreview' in updates) {
-          const scope = captureStorageScope()
-          const isCurrent = captureChatCacheRead(conversationId)
-          void handoffMessageUpdate('chat', conversationId, isCurrent, async () => {
-            const rows = get().messages.get(conversationId) ?? []
-            const target = rows[findChatMessageIndex(rows, selectedTarget)] ?? (
-              typeof selectedTarget === 'string'
-                ? await messageCache.getMessageByReference('chat', conversationId, selectedTarget)
-                : await messageCache.getMessage('chat', conversationId, selectedTarget.id, selectedTarget)
-            )
-            if (!target || !isCurrent()) return null
-            return target
-          }, target => messageCache.updateMessage('chat', conversationId, target.id, updates, target.from, scope.jid, target), target => applyResidentUpdate(target, updates, scope.jid))
+          get().updateLinkPreview(conversationId, selectedTarget, updates.linkPreview)
           return
         }
         const messageId = typeof selectedTarget === 'string' ? selectedTarget : canonicalReference(selectedTarget)
@@ -3530,7 +3548,7 @@ export const chatStore = createStore<ChatState>()(
                   matchesTarget: candidate => matchesCorrectionTarget(candidate, updatedMessage),
                   applyResident: (_result, isLatest) => {
                     const patch = messageUpdateFields(updatedMessage, updates, field => isLatest(updatedMessage, field))
-                    if (Object.keys(patch).length) applyResidentUpdate(updatedMessage, patch, scope.jid)
+                    if (Object.keys(patch).length) applyResidentUpdate(get, set, conversationId, updatedMessage, patch, scope.jid)
                   },
                 })
               }

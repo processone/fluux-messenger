@@ -13,6 +13,7 @@
  */
 import type { Message } from './chat'
 import type { RoomMessage } from './room'
+import { isEncryptedSource } from '../../utils/encryptedSource'
 
 export interface MessageImplState {
   reactionTimestamps?: Record<string, number>
@@ -350,8 +351,10 @@ export function isCleartextEditOfEncrypted(held: CorrectionUpdates, updates: Cor
 /**
  * An edit brings its own security context, but the row stays the legacy delivery its replay key
  * names, and the participants whose devices encrypt text only stay the same people.
+ * An encrypted edit takes no link preview over from cleartext: anyone could have sent it.
  */
 function keepDeliveryContext<T extends CorrectionUpdates>(held: CorrectionUpdates, updates: T): T {
+  if (updates.isEdited && isEncryptedSource(updates) && !isEncryptedSource(held)) updates = { ...updates, linkPreview: undefined }
   const { legacyReplayKey, cleartextSignalsFrom } = held.securityContext ?? {}
   if (!updates.securityContext || (!legacyReplayKey && !cleartextSignalsFrom)) return updates
   return { ...updates, securityContext: {

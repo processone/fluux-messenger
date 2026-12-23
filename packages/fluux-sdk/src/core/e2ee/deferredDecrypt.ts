@@ -32,7 +32,7 @@ import { hasUnresolvedContent } from '../../utils/encryptedSource'
 import { captureStorageScope } from '../../utils/storageScope'
 import type { ArchiveSignal } from '../../utils/archiveSignal'
 import { chatMessageAuthor, isRewrappedLegacyChatCopy, resolveMessageReference } from '../../utils/messageIdentity'
-import { signalAuthentication } from '../../utils/signalAuthentication'
+import { refusesUnauthenticatedPreview, signalAuthentication } from '../../utils/signalAuthentication'
 import { NS_FASTEN, NS_DELAY } from '../namespaces'
 import { chatCacheKey, type CachedChatMessage } from '../../utils/messageCache'
 
@@ -692,7 +692,9 @@ export class DeferredDecryptEngine {
       const resolution = resolveMessageReference(chatBindings.getConversationMessages(conversationId), modification.targetId,
         modification.authorOnly ? 'archive-first' : 'client-id-first')
       const target = resolution?.candidates.find(({ message }) => !modification.authorOnly || chatMessageAuthor(message, { actorJid }))?.message
-      if (target) chatBindings.updateMessage(conversationId, target, {
+      if (target && modification.updates.linkPreview && refusesUnauthenticatedPreview(target, { unauthenticated })) {
+        logInfo('E2EE deferred modification: link preview refused, its sender is not trusted')
+      } else if (target) chatBindings.updateMessage(conversationId, target, {
         ...modification.updates,
         ...(modification.authorOnly && { originalBody: target.originalBody ?? target.body }),
       })
@@ -806,12 +808,6 @@ export class DeferredDecryptEngine {
         return result.contentAvailability?.state === 'waiting'
           ? { kind: 'unavailable', contentAvailability: { state: 'waiting' } }
           : { kind: 'pending' }
-      }
-      // A link preview changes another message and removes its placeholder,
-      // which would also drop the encrypted copy before the signature check.
-      // It waits for that check, as reactions and retractions do.
-      if (unverified && stanza.getChild('apply-to', NS_FASTEN)) {
-        return { kind: 'pending' }
       }
 
       // A rejected signature is final — never retryable. decryptStanzaInPlace
