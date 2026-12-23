@@ -15,6 +15,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 const SENTINEL = 'fluux-anomaly-instrumentation-present'
+const ROOM_PROFILE = 'fluux.roomActivationProfile.v1:'
 const DIST = 'apps/fluux/dist'
 
 function walk(dir) {
@@ -35,9 +36,14 @@ try {
   process.exit(1)
 }
 
-const carriers = files.filter(
-  (file) => /\.(js|css|html)$/.test(file) && readFileSync(file, 'utf-8').includes(SENTINEL),
-)
+const carriers = []
+const roomProfiles = []
+for (const file of files) {
+  if (!/\.(js|css|html)$/.test(file)) continue
+  const content = readFileSync(file, 'utf-8')
+  if (content.includes(SENTINEL)) carriers.push(file)
+  if (content.includes(ROOM_PROFILE)) roomProfiles.push(file)
+}
 
 // Branch on the EXPECTED direction first. Checking "absent" unconditionally and
 // exiting would abort a Dev run before it ever reached the presence check — the Dev
@@ -63,3 +69,13 @@ if (expectPresent) {
   }
   console.log('OK: no anomaly instrumentation in the production bundle.')
 }
+
+// The manual in-memory profile ships everywhere. Only diagnostic builds
+// should contain the key used to persist room history across launches.
+if (expectPresent !== (roomProfiles.length > 0)) {
+  console.error(expectPresent
+    ? 'FAIL: persistent room activation profiling is missing from the Dev build.'
+    : `FAIL: persistent room activation profiling reached production: ${roomProfiles.join(', ')}`)
+  process.exit(1)
+}
+console.log(`OK: persistent room activation profiling is ${expectPresent ? 'present' : 'absent'}.`)

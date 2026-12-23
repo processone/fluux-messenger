@@ -2,8 +2,12 @@
 
 ## Development builds
 
-Open rooms normally. Web and Tauri development builds start profiling at
-startup and print `[Room Activation Profile]` in the console every 20 completed
+The web dev server, `tauri:dev` and locally packaged Fluux Messenger Dev
+(`npm run tauri:build` or `npm run tauri:install`) start profiling automatically.
+The local packaging script sets `FLUUX_ANOMALY=1` for the production-mode
+Vite build. Rebuild and relaunch the installed app after changing commits.
+
+Open rooms normally. The app prints `[Room Activation Profile]` in the console every 20 completed
 opens. No console command is needed to start. For an immediate comparison, run
 
 ```js
@@ -36,7 +40,7 @@ sessionStorage.setItem('fluux.roomActivationProfile', '0')
 
 Remove the flag and reload to restore the build default.
 
-## Production builds
+## Public releases
 
 The existing manual profile remains off by default. To enable it in this tab,
 run the following when it is safe to reload.
