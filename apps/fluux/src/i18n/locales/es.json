@@ -912,6 +912,7 @@
             "notifications": "Notificaciones",
             "updates": "Actualizaciones",
             "blocked": "Usuarios Bloqueados",
+            "performance": "Rendimiento",
             "storage": "Almacenamiento",
             "encryption": "Cifrado",
             "privacy": "Privacidad",
@@ -927,6 +928,7 @@
             "encryption": "Claves de cifrado de extremo a extremo para tus conversaciones.",
             "privacy": "Archivo de mensajes en el servidor y descarga automática de multimedia.",
             "blocked": "Personas que no pueden escribirte ni ver tu estado.",
+            "performance": "Efectos visuales y velocidad de visualización.",
             "storage": "Multimedia almacenada en caché en este dispositivo y el espacio que ocupa.",
             "updates": "Mantén Fluux actualizado.",
             "mcp": "Ajustes del puente local de Claude.",
@@ -936,6 +938,19 @@
             "general": "General",
             "privacy": "Privacidad y seguridad",
             "system": "Sistema"
+        },
+        "graphicsAcceleration": {
+            "label": "Aceleración gráfica (experimental)",
+            "description": "Dibuja la interfaz con la tarjeta gráfica. El desplazamiento puede ser más fluido, pero en algunos sistemas es más lento o la ventana no se abre. Si un inicio falla, Fluux la desactiva en el siguiente.",
+            "decidedBy": "{{variable}} está definida en el entorno y prevalece sobre este ajuste.",
+            "restartNeeded": "Reinicia Fluux para aplicar el cambio.",
+            "fellBack": "La aceleración gráfica vuelve a estar desactivada: el último inicio con ella no terminó o no elegiste conservarla.",
+            "saveFailed": "No se pudo guardar el ajuste.",
+            "trialTitle": "¿Conservar la aceleración gráfica?",
+            "trialDescription": "Consérvala si la ventana se ve bien y el desplazamiento es fluido. Si no, Fluux la desactivará en el próximo inicio.",
+            "trialAutomatic": "Fluux ha activado la aceleración gráfica porque tu tarjeta gráfica debería admitirla.",
+            "keep": "Conservar",
+            "turnOff": "Desactivar y reiniciar"
         },
         "blocked": {
             "title": "Usuarios Bloqueados",
@@ -961,6 +976,11 @@
         "transparencyFullDescription": "Paneles de vidrio esmerilado para menús y diálogos.",
         "transparencyReducedDescription": "Paneles sólidos sin desenfoque ni translucidez.",
         "transparencySystemDescription": "Seguir la configuración de transparencia reducida del sistema.",
+        "transparencyEffectsOffDescription": "Los paneles permanecen opacos mientras los efectos visuales estén desactivados en Ajustes → Rendimiento.",
+        "performance": {
+            "visualEffectsDescription": "Sombras suaves, bordes difuminados, panel principal redondeado y cristal esmerilado. Desactívalos para un desplazamiento más fluido y un menor uso del procesador.",
+            "softwareRenderingNote": "En Linux, Fluux dibuja estos efectos sin la tarjeta gráfica, por lo que están desactivados de forma predeterminada. Activarlos puede ralentizar el desplazamiento."
+        },
         "theme": "Tema",
         "themeDefault": "Tema predeterminado",
         "advancedCustomization": "Personalización avanzada",

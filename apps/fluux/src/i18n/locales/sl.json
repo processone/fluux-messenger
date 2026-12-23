@@ -914,6 +914,7 @@
             "notifications": "Obvestila",
             "updates": "Posodobitve",
             "blocked": "Blokirani uporabniki",
+            "performance": "Zmogljivost",
             "storage": "Shramba",
             "encryption": "Šifriranje",
             "privacy": "Zasebnost",
@@ -929,6 +930,7 @@
             "encryption": "Ključi za šifriranje od konca do konca za vaše pogovore.",
             "privacy": "Arhiviranje sporočil na strežniku in samodejni prenos predstavnosti.",
             "blocked": "Osebe, ki vam ne morejo pisati ali videti vašega stanja.",
+            "performance": "Vizualni učinki in hitrost izrisa.",
             "storage": "Predstavnost v predpomnilniku te naprave in prostor, ki ga zaseda.",
             "updates": "Poskrbite, da bo Fluux posodobljen.",
             "mcp": "Nastavitve lokalnega mostu Claude.",
@@ -938,6 +940,19 @@
             "general": "Splošno",
             "privacy": "Zasebnost in varnost",
             "system": "Sistem"
+        },
+        "graphicsAcceleration": {
+            "label": "Grafično pospeševanje (poskusno)",
+            "description": "Vmesnik izrisuje z grafično kartico. Drsenje je lahko bolj tekoče, v nekaterih sistemih pa je počasnejše ali se okno ne odpre. Če zagon ne uspe, ga Fluux ob naslednjem izklopi.",
+            "decidedBy": "Spremenljivka {{variable}} je nastavljena v okolju in ima prednost pred to nastavitvijo.",
+            "restartNeeded": "Za uveljavitev spremembe znova zaženite Fluux.",
+            "fellBack": "Grafično pospeševanje je spet izklopljeno: zadnji zagon z njim se ni dokončal ali pa ga niste izbrali za ohranitev.",
+            "saveFailed": "Nastavitve ni bilo mogoče shraniti.",
+            "trialTitle": "Želite ohraniti grafično pospeševanje?",
+            "trialDescription": "Ohranite ga, če je okno videti pravilno in je drsenje tekoče. Sicer ga bo Fluux ob naslednjem zagonu izklopil.",
+            "trialAutomatic": "Fluux je vklopil grafično pospeševanje, ker naj bi ga vaša grafična kartica podpirala.",
+            "keep": "Ohrani",
+            "turnOff": "Izklopi in znova zaženi"
         },
         "blocked": {
             "title": "Blokirani uporabniki",
@@ -963,6 +978,11 @@
         "transparencyFullDescription": "Motno steklene plošče za menije in pogovorna okna.",
         "transparencyReducedDescription": "Polne plošče brez zameglitve ali prosojnosti.",
         "transparencySystemDescription": "Upoštevaj sistemsko nastavitev zmanjšane prosojnosti.",
+        "transparencyEffectsOffDescription": "Plošče ostanejo neprosojne, dokler so vizualni učinki izklopljeni v Nastavitve → Zmogljivost.",
+        "performance": {
+            "visualEffectsDescription": "Mehke sence, zabrisani robovi, zaobljena glavna plošča in motno steklo. Izklopite za bolj tekoče drsenje in manjšo obremenitev procesorja.",
+            "softwareRenderingNote": "V Linuxu Fluux te učinke izrisuje brez grafične kartice, zato so privzeto izklopljeni. Če jih vklopite, je lahko drsenje počasno."
+        },
         "theme": "Tema",
         "themeDefault": "Privzeta tema",
         "advancedCustomization": "Napredna prilagoditev",

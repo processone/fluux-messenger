@@ -209,6 +209,24 @@ describe('Builtin theme DND presence ring contrast', () => {
   }
 })
 
+// A switch that is off is drawn only in --fluux-text-muted (outline and thumb), so
+// that token alone has to clear the 3:1 non-text minimum (WCAG 1.4.11) on every
+// surface a switch sits on. The card is the 4% text tint of --fluux-card-bg.
+describe('Builtin theme switched-off toggle contrast', () => {
+  for (const theme of builtinThemes) {
+    for (const mode of ['dark', 'light'] as const) {
+      it(`[${theme.id}/${mode}] the outline and thumb clear 3:1 on the card, chat and sidebar`, () => {
+        const vars = themeTokens(theme, mode)
+        const [r, g, b] = resolve_('var(--fluux-text-normal)', vars)
+        const card = over([r, g, b, 0.04], resolve_('var(--fluux-chat-bg)', vars))
+        for (const surface of [`rgb(${card.join(', ')})`, 'var(--fluux-chat-bg)', 'var(--fluux-sidebar-bg)']) {
+          expect(contrast('var(--fluux-text-muted)', surface, vars), surface).toBeGreaterThanOrEqual(3)
+        }
+      })
+    }
+  }
+})
+
 describe('Builtin theme error-text contrast', () => {
   for (const theme of builtinThemes) {
     for (const mode of ['dark', 'light'] as const) {

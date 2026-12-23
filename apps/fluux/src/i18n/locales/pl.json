@@ -914,6 +914,7 @@
             "notifications": "Powiadomienia",
             "updates": "Aktualizacje",
             "blocked": "Zablokowani użytkownicy",
+            "performance": "Wydajność",
             "storage": "Pamięć",
             "encryption": "Szyfrowanie",
             "privacy": "Prywatność",
@@ -929,6 +930,7 @@
             "encryption": "Klucze szyfrowania end-to-end dla twoich rozmów.",
             "privacy": "Archiwizacja wiadomości na serwerze i automatyczne pobieranie multimediów.",
             "blocked": "Osoby, które nie mogą do ciebie pisać ani widzieć twojego statusu.",
+            "performance": "Efekty wizualne i szybkość wyświetlania.",
             "storage": "Multimedia w pamięci podręcznej na tym urządzeniu i zajmowane przez nie miejsce.",
             "updates": "Utrzymuj Fluux w aktualnej wersji.",
             "mcp": "Ustawienia lokalnego mostka Claude.",
@@ -938,6 +940,19 @@
             "general": "Ogólne",
             "privacy": "Prywatność i bezpieczeństwo",
             "system": "System"
+        },
+        "graphicsAcceleration": {
+            "label": "Akceleracja grafiki (eksperymentalna)",
+            "description": "Rysuje interfejs za pomocą karty graficznej. Przewijanie może być płynniejsze, ale w niektórych systemach jest wolniejsze lub okno się nie otwiera. Jeśli uruchomienie się nie powiedzie, Fluux wyłączy ją przy następnym.",
+            "decidedBy": "Zmienna {{variable}} jest ustawiona w środowisku i ma pierwszeństwo przed tym ustawieniem.",
+            "restartNeeded": "Uruchom ponownie Fluux, aby zastosować zmianę.",
+            "fellBack": "Akceleracja grafiki jest znowu wyłączona: ostatnie uruchomienie z nią nie zostało ukończone lub nie wybrano jej zachowania.",
+            "saveFailed": "Nie udało się zapisać ustawienia.",
+            "trialTitle": "Zachować akcelerację grafiki?",
+            "trialDescription": "Zachowaj ją, jeśli okno wygląda prawidłowo, a przewijanie jest płynne. W przeciwnym razie Fluux wyłączy ją przy następnym uruchomieniu.",
+            "trialAutomatic": "Fluux włączył akcelerację grafiki, ponieważ Twoja karta graficzna powinna ją obsługiwać.",
+            "keep": "Zachowaj",
+            "turnOff": "Wyłącz i uruchom ponownie"
         },
         "blocked": {
             "title": "Zablokowani użytkownicy",
@@ -963,6 +978,11 @@
         "transparencyFullDescription": "Matowe szklane panele dla menu i okien dialogowych.",
         "transparencyReducedDescription": "Nieprzezroczyste panele bez rozmycia ani przezroczystości.",
         "transparencySystemDescription": "Użyj ustawienia systemowego zmniejszonej przezroczystości.",
+        "transparencyEffectsOffDescription": "Panele pozostają nieprzezroczyste, gdy efekty wizualne są wyłączone w Ustawienia → Wydajność.",
+        "performance": {
+            "visualEffectsDescription": "Miękkie cienie, zanikające krawędzie, zaokrąglony panel główny i matowe szkło. Wyłącz, aby przewijanie było płynniejsze, a procesor mniej obciążony.",
+            "softwareRenderingNote": "W systemie Linux Fluux rysuje te efekty bez karty graficznej, dlatego są domyślnie wyłączone. Ich włączenie może spowolnić przewijanie."
+        },
         "theme": "Motyw",
         "themeDefault": "Motyw domyślny",
         "advancedCustomization": "Zaawansowane dostosowywanie",

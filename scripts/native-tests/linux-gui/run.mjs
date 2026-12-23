@@ -216,7 +216,8 @@ async function main() {
     process.on('SIGTERM', onTerm)
     process.on('SIGINT', onInt)
     log = await open(join(options.evidence, 'native.log'), 'wx')
-    const env = { PATH: process.env.PATH, LANG: 'C.UTF-8', HOME: profile, GDK_BACKEND: 'x11' }
+    // The same rendering whatever the graphics card, without the question a trial asks.
+    const env = { PATH: process.env.PATH, LANG: 'C.UTF-8', HOME: profile, GDK_BACKEND: 'x11', WEBKIT_DISABLE_DMABUF_RENDERER: '1' }
     if (journey) env.SSL_CERT_FILE = journey.ca
     for (const key of ['CONFIG', 'DATA', 'CACHE', 'RUNTIME']) {
       env[`XDG_${key}_HOME`] = join(profile, key.toLowerCase())

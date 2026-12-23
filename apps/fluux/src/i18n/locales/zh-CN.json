@@ -908,6 +908,7 @@
             "notifications": "通知",
             "updates": "更新",
             "blocked": "已屏蔽用户",
+            "performance": "性能",
             "storage": "存储",
             "encryption": "加密",
             "privacy": "隐私",
@@ -923,6 +924,7 @@
             "encryption": "用于您的对话的端到端加密密钥。",
             "privacy": "服务器消息存档和媒体自动下载。",
             "blocked": "无法给您发消息或查看您状态的人。",
+            "performance": "视觉效果与显示速度。",
             "storage": "此设备上缓存的媒体及其占用的空间。",
             "updates": "让 Fluux 保持最新。",
             "mcp": "本地 Claude 桥接的设置。",
@@ -932,6 +934,19 @@
             "general": "通用",
             "privacy": "隐私与安全",
             "system": "系统"
+        },
+        "graphicsAcceleration": {
+            "label": "图形加速（实验性）",
+            "description": "使用显卡绘制界面。滚动可能更流畅，但在某些系统上会更慢，或者窗口无法打开。如果启动失败，Fluux 会在下次启动时将其关闭。",
+            "decidedBy": "环境中设置了 {{variable}}，它优先于此设置。",
+            "restartNeeded": "重新启动 Fluux 以应用更改。",
+            "fellBack": "图形加速已再次关闭：上次启用它的启动未完成，或者您没有选择保留。",
+            "saveFailed": "无法保存此设置。",
+            "trialTitle": "保留图形加速吗？",
+            "trialDescription": "如果窗口显示正常且滚动流畅，请保留。否则，Fluux 会在下次启动时将其关闭。",
+            "trialAutomatic": "Fluux 已开启图形加速，因为您的显卡应该支持此功能。",
+            "keep": "保留",
+            "turnOff": "关闭并重新启动"
         },
         "blocked": {
             "title": "已屏蔽用户",
@@ -957,6 +972,11 @@
         "transparencyFullDescription": "为菜单和对话框使用磨砂玻璃效果。",
         "transparencyReducedDescription": "纯色面板，无模糊或半透明效果。",
         "transparencySystemDescription": "跟随系统的减少透明度设置。",
+        "transparencyEffectsOffDescription": "在“设置 → 性能”中关闭视觉效果时，面板保持不透明。",
+        "performance": {
+            "visualEffectsDescription": "柔和阴影、渐隐边缘、圆角主面板和磨砂玻璃。关闭后滚动更流畅，处理器占用更低。",
+            "softwareRenderingNote": "在 Linux 上，Fluux 不使用显卡绘制这些效果，因此默认关闭。开启后滚动可能会变慢。"
+        },
         "theme": "主题",
         "themeDefault": "默认主题",
         "advancedCustomization": "高级自定义",

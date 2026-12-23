@@ -1177,7 +1177,7 @@ localStorage.removeItem('DEBUG_CONNECTION_TRACE')
 delete globalThis.__FLUUX_DEBUG_CONNECTION_TRACE__
 ```
 
-On Linux, GPU rendering is enabled by default. If rendering issues occur, set `FLUUX_DISABLE_GPU=1` to apply WebKitGTK GPU workarounds.
+On Linux, accelerated compositing is off on most systems and WebKitGTK paints pages on the CPU: Fluux sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` before WebKitGTK starts, to avoid a crash on some Wayland systems. The setting in **Settings → Performance**, or `FLUUX_GPU=1` for one launch, leaves that variable alone. So does the first start on a machine where every card uses the `amdgpu`, `i915` or `xe` driver, as a trial the user has to keep. `FLUUX_GPU=0` also sets `WEBKIT_DISABLE_COMPOSITING_MODE=1` and overrides the setting. See [Linux graphics acceleration](TROUBLESHOOTING.md#linux-graphics-acceleration). The choice is made in `apps/fluux/src-tauri/src/linux_graphics.rs`, `linux_graphics/driver.rs` reads the graphics cards, and `linux_graphics/setting.rs` saves the setting and turns it off after a failed start.
 
 The environment variable `NO_COLOR` can be set to disable console color output. It can be useful to redirect the output to a file:
 

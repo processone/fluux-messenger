@@ -908,6 +908,7 @@
             "notifications": "Értesítések",
             "updates": "Frissítések",
             "blocked": "Letiltott felhasználók",
+            "performance": "Teljesítmény",
             "storage": "Tárhely",
             "encryption": "Titkosítás",
             "privacy": "Adatvédelem",
@@ -923,6 +924,7 @@
             "encryption": "Végpontok közötti titkosítási kulcsok a beszélgetéseidhez.",
             "privacy": "Üzenetek archiválása a szerveren és a médiafájlok automatikus letöltése.",
             "blocked": "Akik nem írhatnak neked és nem láthatják az állapotodat.",
+            "performance": "Vizuális hatások és megjelenítési sebesség.",
             "storage": "Az eszközön gyorsítótárazott médiafájlok és az általuk elfoglalt hely.",
             "updates": "Tartsd naprakészen a Fluuxot.",
             "mcp": "A helyi Claude-híd beállításai.",
@@ -932,6 +934,19 @@
             "general": "Általános",
             "privacy": "Adatvédelem és biztonság",
             "system": "Rendszer"
+        },
+        "graphicsAcceleration": {
+            "label": "Grafikus gyorsítás (kísérleti)",
+            "description": "A felületet a videokártyával rajzolja ki. A görgetés gördülékenyebb lehet, de egyes rendszereken lassabb, vagy az ablak nem nyílik meg. Ha egy indítás nem sikerül, a Fluux a következőnél kikapcsolja.",
+            "decidedBy": "A(z) {{variable}} be van állítva a környezetben, és felülbírálja ezt a beállítást.",
+            "restartNeeded": "A módosítás alkalmazásához indítsa újra a Fluuxot.",
+            "fellBack": "A grafikus gyorsítás ismét ki van kapcsolva: a legutóbbi indítás nem fejeződött be vele, vagy nem választotta a megtartását.",
+            "saveFailed": "A beállítást nem sikerült menteni.",
+            "trialTitle": "Megtartja a grafikus gyorsítást?",
+            "trialDescription": "Tartsa meg, ha az ablak jól jelenik meg, és a görgetés gördülékeny. Ellenkező esetben a Fluux a következő indításkor kikapcsolja.",
+            "trialAutomatic": "A Fluux bekapcsolta a grafikus gyorsítást, mert a videokártyája várhatóan támogatja.",
+            "keep": "Megtartás",
+            "turnOff": "Kikapcsolás és újraindítás"
         },
         "blocked": {
             "title": "Letiltott felhasználók",
@@ -957,6 +972,11 @@
         "transparencyFullDescription": "Homályos üvegpanelek menükhöz és párbeszédpanelekhez.",
         "transparencyReducedDescription": "Tömör panelek elmosódás vagy áttetsző hatás nélkül.",
         "transparencySystemDescription": "A rendszer átlátszóság-csökkentési beállítása szerint.",
+        "transparencyEffectsOffDescription": "A panelek átlátszatlanok maradnak, amíg a vizuális hatások ki vannak kapcsolva a Beállítások → Teljesítmény alatt.",
+        "performance": {
+            "visualEffectsDescription": "Lágy árnyékok, elhalványuló szélek, lekerekített fő panel és tejüveg hatás. Kapcsolja ki a simább görgetés és a kisebb processzorterhelés érdekében.",
+            "softwareRenderingNote": "Linuxon a Fluux a grafikus kártya nélkül rajzolja ki ezeket a hatásokat, ezért alapértelmezés szerint ki vannak kapcsolva. Bekapcsolásuk lelassíthatja a görgetést."
+        },
         "theme": "Téma",
         "themeDefault": "Alapértelmezett téma",
         "advancedCustomization": "Speciális testreszabás",

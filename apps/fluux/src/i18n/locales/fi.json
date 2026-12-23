@@ -908,6 +908,7 @@
             "notifications": "Ilmoitukset",
             "updates": "Päivitykset",
             "blocked": "Estetyt käyttäjät",
+            "performance": "Suorituskyky",
             "storage": "Tallennustila",
             "encryption": "Salaus",
             "privacy": "Yksityisyys",
@@ -923,6 +924,7 @@
             "encryption": "Keskustelujesi päästä päähän -salauksen avaimet.",
             "privacy": "Viestien arkistointi palvelimelle ja median automaattinen lataus.",
             "blocked": "Henkilöt, jotka eivät voi lähettää sinulle viestejä tai nähdä tilaasi.",
+            "performance": "Visuaaliset tehosteet ja piirtonopeus.",
             "storage": "Tähän laitteeseen välimuistiin tallennettu media ja sen viemä tila.",
             "updates": "Pidä Fluux ajan tasalla.",
             "mcp": "Paikallisen Claude-sillan asetukset.",
@@ -932,6 +934,19 @@
             "general": "Yleiset",
             "privacy": "Yksityisyys ja turvallisuus",
             "system": "Järjestelmä"
+        },
+        "graphicsAcceleration": {
+            "label": "Grafiikkakiihdytys (kokeellinen)",
+            "description": "Piirtää käyttöliittymän näytönohjaimella. Vieritys voi olla sulavampaa, mutta joissakin järjestelmissä se on hitaampaa tai ikkuna ei avaudu. Jos käynnistys epäonnistuu, Fluux poistaa kiihdytyksen käytöstä seuraavalla kerralla.",
+            "decidedBy": "{{variable}} on asetettu ympäristössä ja ohittaa tämän asetuksen.",
+            "restartNeeded": "Ota muutos käyttöön käynnistämällä Fluux uudelleen.",
+            "fellBack": "Grafiikkakiihdytys on taas pois käytöstä: edellinen käynnistys sen kanssa ei valmistunut tai et valinnut sen säilyttämistä.",
+            "saveFailed": "Asetusta ei voitu tallentaa.",
+            "trialTitle": "Säilytetäänkö grafiikkakiihdytys?",
+            "trialDescription": "Säilytä se, jos ikkuna näyttää oikealta ja vieritys on sulavaa. Muuten Fluux poistaa sen käytöstä seuraavalla käynnistyksellä.",
+            "trialAutomatic": "Fluux otti grafiikkakiihdytyksen käyttöön, koska näytönohjaimesi pitäisi tukea sitä.",
+            "keep": "Säilytä",
+            "turnOff": "Poista käytöstä ja käynnistä uudelleen"
         },
         "blocked": {
             "title": "Estetyt käyttäjät",
@@ -957,6 +972,11 @@
         "transparencyFullDescription": "Huurrelasipaneelit valikkoihin ja valintaikkunoihin.",
         "transparencyReducedDescription": "Kiinteät paneelit ilman sumentamista tai läpikuultavuutta.",
         "transparencySystemDescription": "Käytä järjestelmän läpinäkyvyyden vähennysasetusta.",
+        "transparencyEffectsOffDescription": "Paneelit pysyvät läpinäkymättöminä, kun visuaaliset tehosteet ovat pois käytöstä kohdassa Asetukset → Suorituskyky.",
+        "performance": {
+            "visualEffectsDescription": "Pehmeät varjot, häivytetyt reunat, pyöristetty pääpaneeli ja huurrelasi. Poista käytöstä, jos haluat sujuvamman vierityksen ja pienemmän suoritinkuorman.",
+            "softwareRenderingNote": "Linuxissa Fluux piirtää nämä tehosteet ilman näytönohjainta, joten ne ovat oletuksena pois käytöstä. Niiden käyttöönotto voi hidastaa vieritystä."
+        },
         "theme": "Teema",
         "themeDefault": "Oletusteema",
         "advancedCustomization": "Lisämukautukset",

@@ -911,6 +911,7 @@
             "notifications": "Notifications",
             "updates": "Mises à jour",
             "blocked": "Utilisateurs bloqués",
+            "performance": "Performances",
             "storage": "Stockage",
             "encryption": "Chiffrement",
             "privacy": "Confidentialité",
@@ -926,6 +927,7 @@
             "encryption": "Clés de chiffrement de bout en bout pour vos conversations.",
             "privacy": "Archivage des messages sur le serveur et téléchargement automatique des médias.",
             "blocked": "Les personnes qui ne peuvent ni vous écrire ni voir votre statut.",
+            "performance": "Effets visuels et vitesse d'affichage.",
             "storage": "Médias en cache sur cet appareil et espace utilisé.",
             "updates": "Gardez Fluux à jour.",
             "mcp": "Réglages de la passerelle Claude locale.",
@@ -969,6 +971,19 @@
             "disableDescription": "Désactivez le mode avancé pour masquer cette section.",
             "disable": "Désactiver le mode avancé"
         },
+        "graphicsAcceleration": {
+            "label": "Accélération graphique (expérimental)",
+            "description": "Dessine l'interface avec la carte graphique. Le défilement peut être plus fluide, mais sur certains systèmes il est plus lent ou la fenêtre ne s'ouvre pas. Si un démarrage échoue, Fluux la désactive au suivant.",
+            "decidedBy": "{{variable}} est définie dans l'environnement et l'emporte sur ce réglage.",
+            "restartNeeded": "Redémarrez Fluux pour appliquer le changement.",
+            "fellBack": "L'accélération graphique est de nouveau désactivée : le dernier démarrage avec elle n'a pas abouti, ou vous n'avez pas choisi de la conserver.",
+            "saveFailed": "Le réglage n'a pas pu être enregistré.",
+            "trialTitle": "Conserver l'accélération graphique ?",
+            "trialDescription": "Conservez-la si la fenêtre s'affiche correctement et si le défilement est fluide. Sinon, Fluux la désactivera au prochain démarrage.",
+            "trialAutomatic": "Fluux a activé l'accélération graphique, car votre carte graphique devrait la prendre en charge.",
+            "keep": "Conserver",
+            "turnOff": "Désactiver et redémarrer"
+        },
         "blocked": {
             "title": "Utilisateurs bloqués",
             "description": "Les contacts bloqués ne peuvent pas vous envoyer de messages ni voir votre statut.",
@@ -993,6 +1008,11 @@
         "transparencyFullDescription": "Panneaux en verre dépoli pour les menus et boîtes de dialogue.",
         "transparencyReducedDescription": "Panneaux opaques sans flou ni translucidité.",
         "transparencySystemDescription": "Suivre le réglage de réduction de transparence du système.",
+        "transparencyEffectsOffDescription": "Les panneaux restent opaques tant que les effets visuels sont désactivés dans Paramètres → Performances.",
+        "performance": {
+            "visualEffectsDescription": "Ombres douces, bords en fondu, panneau principal arrondi et verre dépoli. Désactivez-les pour un défilement plus fluide et moins de charge processeur.",
+            "softwareRenderingNote": "Sous Linux, Fluux affiche ces effets sans la carte graphique ; ils sont donc désactivés par défaut. Les activer peut ralentir le défilement."
+        },
         "theme": "Thème",
         "themeDefault": "Thème par défaut",
         "advancedCustomization": "Personnalisation avancée",

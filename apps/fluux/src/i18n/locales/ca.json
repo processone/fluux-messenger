@@ -912,6 +912,7 @@
             "notifications": "Notificacions",
             "updates": "Actualitzacions",
             "blocked": "Usuaris blocats",
+            "performance": "Rendiment",
             "storage": "Emmagatzematge",
             "encryption": "Xifratge",
             "privacy": "Privadesa",
@@ -927,6 +928,7 @@
             "encryption": "Claus de xifratge d'extrem a extrem per a les teves converses.",
             "privacy": "Arxiu de missatges al servidor i baixada automàtica de multimèdia.",
             "blocked": "Persones que no et poden escriure ni veure el teu estat.",
+            "performance": "Efectes visuals i velocitat de visualització.",
             "storage": "Multimèdia en memòria cau en aquest dispositiu i l'espai que ocupa.",
             "updates": "Mantén Fluux actualitzat.",
             "mcp": "Configuració del pont local de Claude.",
@@ -936,6 +938,19 @@
             "general": "General",
             "privacy": "Privadesa i seguretat",
             "system": "Sistema"
+        },
+        "graphicsAcceleration": {
+            "label": "Acceleració gràfica (experimental)",
+            "description": "Dibuixa la interfície amb la targeta gràfica. El desplaçament pot ser més fluid, però en alguns sistemes és més lent o la finestra no s'obre. Si un inici falla, Fluux la desactiva en el següent.",
+            "decidedBy": "{{variable}} està definida a l'entorn i preval sobre aquesta opció.",
+            "restartNeeded": "Reinicia Fluux per aplicar el canvi.",
+            "fellBack": "L'acceleració gràfica torna a estar desactivada: l'últim inici amb ella no va acabar o no vas triar conservar-la.",
+            "saveFailed": "No s'ha pogut desar l'opció.",
+            "trialTitle": "Vols conservar l'acceleració gràfica?",
+            "trialDescription": "Conserva-la si la finestra es veu bé i el desplaçament és fluid. Si no, Fluux la desactivarà en el pròxim inici.",
+            "trialAutomatic": "Fluux ha activat l'acceleració gràfica perquè la vostra targeta gràfica l'hauria d'admetre.",
+            "keep": "Conserva",
+            "turnOff": "Desactiva i reinicia"
         },
         "blocked": {
             "title": "Usuaris blocats",
@@ -961,6 +976,11 @@
         "transparencyFullDescription": "Panells de vidre esmerilat per a menús i diàlegs.",
         "transparencyReducedDescription": "Panells sòlids sense desenfocament ni translucidesa.",
         "transparencySystemDescription": "Seguiu la configuració de reducció de transparència del sistema.",
+        "transparencyEffectsOffDescription": "Els taulers es mantenen opacs mentre els efectes visuals estiguin desactivats a Configuració → Rendiment.",
+        "performance": {
+            "visualEffectsDescription": "Ombres suaus, vores esvaïdes, tauler principal arrodonit i vidre esmerilat. Desactiveu-los per a un desplaçament més fluid i menys ús del processador.",
+            "softwareRenderingNote": "A Linux, el Fluux dibuixa aquests efectes sense la targeta gràfica, per això estan desactivats per defecte. Activar-los pot alentir el desplaçament."
+        },
         "theme": "Tema",
         "themeDefault": "Tema per defecte",
         "advancedCustomization": "Personalització avançada",

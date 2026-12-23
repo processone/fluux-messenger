@@ -912,6 +912,7 @@
             "notifications": "Notificări",
             "updates": "Actualizări",
             "blocked": "Utilizatori blocați",
+            "performance": "Performanță",
             "storage": "Stocare",
             "encryption": "Criptare",
             "privacy": "Confidențialitate",
@@ -927,6 +928,7 @@
             "encryption": "Chei de criptare end-to-end pentru conversațiile dumneavoastră.",
             "privacy": "Arhivarea mesajelor pe server și descărcarea automată a fișierelor media.",
             "blocked": "Persoane care nu vă pot scrie și nu vă pot vedea starea.",
+            "performance": "Efecte vizuale și viteza de afișare.",
             "storage": "Fișiere media din memoria cache a acestui dispozitiv și spațiul ocupat.",
             "updates": "Păstrați Fluux actualizat.",
             "mcp": "Setările punții Claude locale.",
@@ -936,6 +938,19 @@
             "general": "General",
             "privacy": "Confidențialitate și securitate",
             "system": "Sistem"
+        },
+        "graphicsAcceleration": {
+            "label": "Accelerare grafică (experimental)",
+            "description": "Desenează interfața cu placa grafică. Derularea poate fi mai fluidă, dar pe unele sisteme este mai lentă sau fereastra nu se deschide. Dacă o pornire eșuează, Fluux o dezactivează la următoarea.",
+            "decidedBy": "{{variable}} este definită în mediu și are prioritate față de această setare.",
+            "restartNeeded": "Reporniți Fluux pentru a aplica modificarea.",
+            "fellBack": "Accelerarea grafică este din nou dezactivată: ultima pornire cu ea nu s-a finalizat sau nu ați ales să o păstrați.",
+            "saveFailed": "Setarea nu a putut fi salvată.",
+            "trialTitle": "Păstrați accelerarea grafică?",
+            "trialDescription": "Păstrați-o dacă fereastra arată corect și derularea este fluidă. În caz contrar, Fluux o dezactivează la următoarea pornire.",
+            "trialAutomatic": "Fluux a activat accelerarea grafică deoarece placa dvs. grafică ar trebui să o accepte.",
+            "keep": "Păstrează",
+            "turnOff": "Dezactivează și repornește"
         },
         "blocked": {
             "title": "Utilizatori blocați",
@@ -961,6 +976,11 @@
         "transparencyFullDescription": "Panouri de sticlă mată pentru meniuri și ferestre de dialog.",
         "transparencyReducedDescription": "Panouri solide fără estompare sau transluciditate.",
         "transparencySystemDescription": "Urmați setarea de reducere a transparenței sistemului.",
+        "transparencyEffectsOffDescription": "Panourile rămân opace cât timp efectele vizuale sunt dezactivate în Setări → Performanță.",
+        "performance": {
+            "visualEffectsDescription": "Umbre fine, margini estompate, panou principal rotunjit și sticlă mată. Dezactivați-le pentru o derulare mai fluidă și o utilizare mai redusă a procesorului.",
+            "softwareRenderingNote": "Pe Linux, Fluux desenează aceste efecte fără placa grafică, așa că sunt dezactivate implicit. Activarea lor poate încetini derularea."
+        },
         "theme": "Temă",
         "themeDefault": "Temă implicită",
         "advancedCustomization": "Personalizare avansată",

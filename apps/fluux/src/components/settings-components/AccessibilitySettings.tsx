@@ -28,6 +28,7 @@ export function AccessibilitySettings() {
   const setMotionPreference = useSettingsStore((s) => s.setMotionPreference)
   const transparencyMode = useSettingsStore((s) => s.transparencyMode)
   const setTransparencyMode = useSettingsStore((s) => s.setTransparencyMode)
+  const effectsReduced = useSettingsStore((s) => s.visualEffects === 'reduced')
   const fontSize = useSettingsStore((s) => s.fontSize)
   const setFontSize = useSettingsStore((s) => s.setFontSize)
 
@@ -162,7 +163,9 @@ export function AccessibilitySettings() {
               })}
             </div>
             <p className="text-xs text-fluux-muted mt-2">
-              {t(transparencyOptions.find(o => o.value === transparencyMode)?.descriptionKey || '')}
+              {t(effectsReduced
+                ? 'settings.transparencyEffectsOffDescription'
+                : transparencyOptions.find(o => o.value === transparencyMode)?.descriptionKey || '')}
             </p>
           </div>
         </div>

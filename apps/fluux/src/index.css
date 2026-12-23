@@ -1081,7 +1081,7 @@ em-emoji-picker {
     box-shadow: var(--fluux-shadow-panel);
     overflow: hidden;
   }
-  :root[data-tauri="true"][data-platform="linux"] .content-panel {
+  :root[data-tauri="true"][data-platform="linux"]:not([data-effects="reduced"]) .content-panel {
     /* WebKitGTK repaints the large blur during the adjacent search spinner's
        animation, delaying IndexedDB callbacks. Cache the outer shadow as an
        image; the 72px gutter contains its blur and the slices keep corners fixed. */
@@ -2390,4 +2390,34 @@ input[type="range"]::-moz-range-thumb {
   opacity: 0 !important;
   /* The visible bar sets its own pointer-events, so hide the whole subtree to make it unclickable. */
   visibility: hidden !important;
+}
+
+/* Reduced visual effects (Settings > Performance). Every decorative effect that
+   is expensive to paint is turned off here and nowhere else, so a new one needs a
+   matching rule in this section. Effects start off where the webview paints on the
+   CPU, because each repaint then redoes the blur in software. Borders stay: they
+   carry the edges of panels, menus and pills once the shadows are gone. Frost is
+   turned off through data-transparency (see resolveTransparency).
+   Shadow tokens become an empty shadow rather than `none`, which is invalid inside
+   the comma-separated lists that also draw focus rings. */
+:root[data-effects="reduced"] {
+  --fluux-shadow-overlay: 0 0 #0000;
+  --fluux-shadow-panel: 0 0 #0000;
+}
+/* Tailwind's shadow and filter utilities, by the variables they compose. Rings use
+   other variables, so focus indicators are untouched. */
+:root[data-effects="reduced"] * {
+  --tw-shadow: 0 0 #0000;
+  --tw-drop-shadow: ;
+  --tw-backdrop-blur: ;
+}
+:root[data-effects="reduced"] .content-panel {
+  border-radius: 0;
+  box-shadow: none;
+}
+:root[data-effects="reduced"] :is(.message-scroll-fade, .message-scroll-fade-top, .brand-halo) {
+  display: none;
+}
+:root[data-effects="reduced"] .brand-icon {
+  filter: none;
 }

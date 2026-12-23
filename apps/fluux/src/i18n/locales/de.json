@@ -911,6 +911,7 @@
             "notifications": "Benachrichtigungen",
             "updates": "Aktualisierungen",
             "blocked": "Blockierte Benutzer",
+            "performance": "Leistung",
             "storage": "Speicher",
             "encryption": "Verschlüsselung",
             "privacy": "Datenschutz",
@@ -926,6 +927,7 @@
             "encryption": "Ende-zu-Ende-Verschlüsselungsschlüssel für Ihre Unterhaltungen.",
             "privacy": "Nachrichtenarchivierung auf dem Server und automatische Mediendownloads.",
             "blocked": "Personen, die Ihnen nicht schreiben und Ihren Status nicht sehen können.",
+            "performance": "Visuelle Effekte und Darstellungsgeschwindigkeit.",
             "storage": "Auf diesem Gerät zwischengespeicherte Medien und ihr Speicherbedarf.",
             "updates": "Halten Sie Fluux auf dem neuesten Stand.",
             "mcp": "Einstellungen für die lokale Claude-Brücke.",
@@ -935,6 +937,19 @@
             "general": "Allgemein",
             "privacy": "Datenschutz & Sicherheit",
             "system": "System"
+        },
+        "graphicsAcceleration": {
+            "label": "Grafikbeschleunigung (experimentell)",
+            "description": "Zeichnet die Oberfläche mit der Grafikkarte. Das Scrollen kann flüssiger sein, auf manchen Systemen ist es aber langsamer oder das Fenster öffnet sich nicht. Schlägt ein Start fehl, schaltet Fluux sie beim nächsten Start aus.",
+            "decidedBy": "{{variable}} ist in der Umgebung gesetzt und hat Vorrang vor dieser Einstellung.",
+            "restartNeeded": "Starte Fluux neu, um die Änderung zu übernehmen.",
+            "fellBack": "Die Grafikbeschleunigung ist wieder aus: Der letzte Start damit wurde nicht abgeschlossen oder du hast sie nicht beibehalten.",
+            "saveFailed": "Die Einstellung konnte nicht gespeichert werden.",
+            "trialTitle": "Grafikbeschleunigung beibehalten?",
+            "trialDescription": "Behalte sie bei, wenn das Fenster richtig aussieht und das Scrollen flüssig ist. Andernfalls schaltet Fluux sie beim nächsten Start aus.",
+            "trialAutomatic": "Fluux hat die Grafikbeschleunigung eingeschaltet, weil Ihre Grafikkarte sie unterstützen sollte.",
+            "keep": "Beibehalten",
+            "turnOff": "Ausschalten und neu starten"
         },
         "blocked": {
             "title": "Blockierte Benutzer",
@@ -960,6 +975,11 @@
         "transparencyFullDescription": "Milchglaspanele für Menüs und Dialoge.",
         "transparencyReducedDescription": "Einfarbige Panels ohne Unschärfe oder Transluzenz.",
         "transparencySystemDescription": "Systemeinstellung für reduzierte Transparenz verwenden.",
+        "transparencyEffectsOffDescription": "Panels bleiben einfarbig, solange die visuellen Effekte unter Einstellungen → Leistung ausgeschaltet sind.",
+        "performance": {
+            "visualEffectsDescription": "Weiche Schatten, auslaufende Ränder, abgerundeter Hauptbereich und Milchglas. Ausschalten für flüssigeres Scrollen und weniger Prozessorlast.",
+            "softwareRenderingNote": "Unter Linux zeichnet Fluux diese Effekte ohne die Grafikkarte, daher sind sie standardmäßig aus. Eingeschaltet können sie das Scrollen verlangsamen."
+        },
         "theme": "Design",
         "themeDefault": "Standard-Design",
         "advancedCustomization": "Erweiterte Anpassung",

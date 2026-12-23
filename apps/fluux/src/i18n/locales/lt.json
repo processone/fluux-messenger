@@ -912,6 +912,7 @@
             "notifications": "Pranešimai",
             "updates": "Atnaujinimai",
             "blocked": "Užblokuoti vartotojai",
+            "performance": "Našumas",
             "storage": "Saugykla",
             "encryption": "Šifravimas",
             "privacy": "Privatumas",
@@ -927,6 +928,7 @@
             "encryption": "Jūsų pokalbių ištisinio šifravimo raktai.",
             "privacy": "Žinučių archyvavimas serveryje ir automatinis medijos atsisiuntimas.",
             "blocked": "Žmonės, kurie negali jums rašyti ar matyti jūsų būsenos.",
+            "performance": "Vaizdiniai efektai ir atvaizdavimo greitis.",
             "storage": "Šio įrenginio podėlyje saugoma medija ir jos užimama vieta.",
             "updates": "Atnaujinkite Fluux.",
             "mcp": "Vietinio Claude tilto nustatymai.",
@@ -936,6 +938,19 @@
             "general": "Bendra",
             "privacy": "Privatumas ir sauga",
             "system": "Sistema"
+        },
+        "graphicsAcceleration": {
+            "label": "Grafikos spartinimas (eksperimentinis)",
+            "description": "Sąsaja piešiama vaizdo plokšte. Slinkimas gali būti sklandesnis, bet kai kuriose sistemose jis lėtesnis arba langas neatsidaro. Jei paleisti nepavyksta, kitą kartą „Fluux“ jį išjungia.",
+            "decidedBy": "{{variable}} nustatytas aplinkoje ir taikomas vietoj šios nuostatos.",
+            "restartNeeded": "Paleiskite „Fluux“ iš naujo, kad pakeitimas įsigaliotų.",
+            "fellBack": "Grafikos spartinimas vėl išjungtas: paskutinis paleidimas su juo nebuvo baigtas arba nepasirinkote jo palikti.",
+            "saveFailed": "Nepavyko įrašyti nuostatos.",
+            "trialTitle": "Palikti grafikos spartinimą?",
+            "trialDescription": "Palikite, jei langas atrodo tinkamai, o slinkimas sklandus. Kitaip „Fluux“ jį išjungs kitą kartą paleidus.",
+            "trialAutomatic": "„Fluux“ įjungė grafikos spartinimą, nes jūsų vaizdo plokštė turėtų jį palaikyti.",
+            "keep": "Palikti",
+            "turnOff": "Išjungti ir paleisti iš naujo"
         },
         "blocked": {
             "title": "Užblokuoti vartotojai",
@@ -961,6 +976,11 @@
         "transparencyFullDescription": "Matiniai stiklo skydeliai meniu ir dialogams.",
         "transparencyReducedDescription": "Standūs skydeliai be suliejimo ar peršviečiamumo.",
         "transparencySystemDescription": "Naudoti sistemos sumažinto skaidrumo nustatymą.",
+        "transparencyEffectsOffDescription": "Skydeliai lieka nepermatomi, kol vaizdiniai efektai išjungti skiltyje Nustatymai → Našumas.",
+        "performance": {
+            "visualEffectsDescription": "Švelnūs šešėliai, blunkantys kraštai, suapvalintas pagrindinis skydelis ir matinis stiklas. Išjunkite, kad slinkimas būtų sklandesnis, o procesorius mažiau apkrautas.",
+            "softwareRenderingNote": "Linux sistemoje Fluux šiuos efektus piešia be vaizdo plokštės, todėl pagal numatytuosius nustatymus jie išjungti. Juos įjungus slinkimas gali sulėtėti."
+        },
         "theme": "Tema",
         "themeDefault": "Numatytoji tema",
         "advancedCustomization": "Išplėstinis tinkinimas",

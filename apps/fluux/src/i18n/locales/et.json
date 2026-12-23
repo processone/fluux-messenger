@@ -910,6 +910,7 @@
             "notifications": "Teavitused",
             "updates": "Värskendused",
             "blocked": "Blokeeritud kasutajad",
+            "performance": "Jõudlus",
             "storage": "Salvestusruum",
             "encryption": "Krüpteerimine",
             "privacy": "Privaatsus",
@@ -925,6 +926,7 @@
             "encryption": "Sinu vestluste otspunktkrüpteerimise võtmed.",
             "privacy": "Sõnumite arhiveerimine serveris ja meedia automaatne allalaadimine.",
             "blocked": "Inimesed, kes ei saa sulle kirjutada ega sinu olekut näha.",
+            "performance": "Visuaalsed efektid ja kuvamiskiirus.",
             "storage": "Selles seadmes vahemällu salvestatud meedia ja selle kasutatav ruum.",
             "updates": "Hoia Fluux ajakohasena.",
             "mcp": "Kohaliku Claude'i silla seaded.",
@@ -934,6 +936,19 @@
             "general": "Üldine",
             "privacy": "Privaatsus ja turvalisus",
             "system": "Süsteem"
+        },
+        "graphicsAcceleration": {
+            "label": "Graafikakiirendus (katseline)",
+            "description": "Joonistab liidese graafikakaardiga. Kerimine võib olla sujuvam, kuid mõnes süsteemis on see aeglasem või aken ei avane. Kui käivitamine ebaõnnestub, lülitab Fluux selle järgmisel korral välja.",
+            "decidedBy": "{{variable}} on keskkonnas määratud ja kehtib selle sätte asemel.",
+            "restartNeeded": "Muudatuse rakendamiseks taaskäivita Fluux.",
+            "fellBack": "Graafikakiirendus on jälle väljas: viimane käivitamine sellega ei jõudnud lõpule või sa ei valinud selle alleshoidmist.",
+            "saveFailed": "Sätet ei saanud salvestada.",
+            "trialTitle": "Kas jätta graafikakiirendus sisse?",
+            "trialDescription": "Jäta see sisse, kui aken näeb õige välja ja kerimine on sujuv. Muidu lülitab Fluux selle järgmisel käivitamisel välja.",
+            "trialAutomatic": "Fluux lülitas graafikakiirenduse sisse, sest teie graafikakaart peaks seda toetama.",
+            "keep": "Jäta sisse",
+            "turnOff": "Lülita välja ja taaskäivita"
         },
         "blocked": {
             "title": "Blokeeritud kasutajad",
@@ -959,6 +974,11 @@
         "transparencyFullDescription": "Mattklaaspaneelid menüüde ja dialoogide jaoks.",
         "transparencyReducedDescription": "Tahked paneelid ilma hägustuse või läbipaistvuseta.",
         "transparencySystemDescription": "Järgi süsteemi läbipaistvuse vähendamise seadet.",
+        "transparencyEffectsOffDescription": "Paneelid jäävad läbipaistmatuks, kuni visuaalsed efektid on välja lülitatud jaotises Seaded → Jõudlus.",
+        "performance": {
+            "visualEffectsDescription": "Pehmed varjud, hajuvad servad, ümardatud põhipaneel ja mattklaas. Lülita välja, et kerimine oleks sujuvam ja protsessori koormus väiksem.",
+            "softwareRenderingNote": "Linuxis joonistab Fluux need efektid ilma graafikakaardita, seetõttu on need vaikimisi välja lülitatud. Sisselülitamine võib kerimise aeglaseks muuta."
+        },
         "theme": "Teema",
         "themeDefault": "Vaiketeema",
         "advancedCustomization": "Täpsem kohandamine",

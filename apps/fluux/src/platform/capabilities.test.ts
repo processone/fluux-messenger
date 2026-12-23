@@ -100,6 +100,13 @@ describe('deriveCapabilities', () => {
     expect(deriveCapabilities('web', 'macos').hasInAppUpdates).toBe(false)
   })
 
+  it('offers the graphics acceleration setting on Linux desktops only', () => {
+    expect(deriveCapabilities('desktop', 'linux').hasGraphicsAccelerationSetting).toBe(true)
+    expect(deriveCapabilities('desktop', 'macos').hasGraphicsAccelerationSetting).toBe(false)
+    expect(deriveCapabilities('desktop', 'windows').hasGraphicsAccelerationSetting).toBe(false)
+    expect(deriveCapabilities('web', 'linux').hasGraphicsAccelerationSetting).toBe(false)
+  })
+
   it('treats every capability as a boolean the caller can read', () => {
     const desktop = deriveCapabilities('desktop', 'macos')
     for (const [key, value] of Object.entries(desktop)) {

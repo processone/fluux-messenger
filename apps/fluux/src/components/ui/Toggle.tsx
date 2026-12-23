@@ -19,6 +19,8 @@ interface ToggleProps {
 export function Toggle({ checked, onChange, disabled = false, loading = false, preserveFocusWhileLoading = false, id, 'aria-label': ariaLabel, 'aria-describedby': ariaDescribedBy }: ToggleProps) {
   // `loading` implies non-interactive too: never fire onChange mid-operation.
   const inactive = disabled || loading
+  // Off is an outline with a thumb in the same muted tone. No single fill shows
+  // against both the card and a white thumb across the built-in themes.
   return (
     <button
       type="button"
@@ -32,14 +34,14 @@ export function Toggle({ checked, onChange, disabled = false, loading = false, p
       aria-busy={loading || undefined}
       onClick={() => !inactive && onChange(!checked)}
       className={`relative w-9 h-5 rounded-full transition-colors flex-shrink-0 ${
-        checked ? 'bg-fluux-brand' : 'bg-fluux-hover'
+        checked ? 'bg-fluux-brand' : 'ring-1 ring-inset ring-fluux-muted'
       } ${inactive ? 'opacity-50' : ''} ${
         loading ? 'cursor-wait' : inactive ? 'cursor-not-allowed' : 'cursor-pointer'
       }`}
     >
       <span
-        className={`absolute top-0.5 start-0.5 size-4 rounded-full bg-white transition-transform ${
-          checked ? 'translate-x-4 rtl:-translate-x-4' : ''
+        className={`absolute top-0.5 start-0.5 size-4 rounded-full transition ${
+          checked ? 'bg-white translate-x-4 rtl:-translate-x-4' : 'bg-fluux-muted scale-75'
         }`}
       />
     </button>

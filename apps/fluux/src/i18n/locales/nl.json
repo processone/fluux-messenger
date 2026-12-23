@@ -908,6 +908,7 @@
             "notifications": "Meldingen",
             "updates": "Updates",
             "blocked": "Geblokkeerde gebruikers",
+            "performance": "Prestaties",
             "storage": "Opslag",
             "encryption": "Versleuteling",
             "privacy": "Privacy",
@@ -923,6 +924,7 @@
             "encryption": "End-to-end-versleutelingssleutels voor je gesprekken.",
             "privacy": "Berichtarchivering op de server en automatisch downloaden van media.",
             "blocked": "Mensen die je geen berichten kunnen sturen en je status niet zien.",
+            "performance": "Visuele effecten en weergavesnelheid.",
             "storage": "Media in de cache op dit apparaat en de ruimte die ze innemen.",
             "updates": "Houd Fluux up-to-date.",
             "mcp": "Instellingen voor de lokale Claude-brug.",
@@ -932,6 +934,19 @@
             "general": "Algemeen",
             "privacy": "Privacy en beveiliging",
             "system": "Systeem"
+        },
+        "graphicsAcceleration": {
+            "label": "Grafische versnelling (experimenteel)",
+            "description": "Tekent de interface met de grafische kaart. Scrollen kan soepeler gaan, maar op sommige systemen gaat het trager of opent het venster niet. Als een start mislukt, schakelt Fluux dit bij de volgende uit.",
+            "decidedBy": "{{variable}} is ingesteld in de omgeving en gaat boven deze instelling.",
+            "restartNeeded": "Start Fluux opnieuw om de wijziging toe te passen.",
+            "fellBack": "Grafische versnelling staat weer uit: de laatste start ermee is niet voltooid, of je hebt er niet voor gekozen om die te behouden.",
+            "saveFailed": "De instelling kon niet worden opgeslagen.",
+            "trialTitle": "Grafische versnelling behouden?",
+            "trialDescription": "Behoud dit als het venster er goed uitziet en scrollen soepel gaat. Anders schakelt Fluux het bij de volgende start uit.",
+            "trialAutomatic": "Fluux heeft grafische versnelling ingeschakeld omdat je grafische kaart dit zou moeten ondersteunen.",
+            "keep": "Behouden",
+            "turnOff": "Uitschakelen en opnieuw starten"
         },
         "blocked": {
             "title": "Geblokkeerde gebruikers",
@@ -957,6 +972,11 @@
         "transparencyFullDescription": "Matglazen panelen voor menu's en dialoogvensters.",
         "transparencyReducedDescription": "Ondoorzichtige panelen zonder vervaging of doorschijnendheid.",
         "transparencySystemDescription": "Volg de systeeminstelling voor verminderde transparantie.",
+        "transparencyEffectsOffDescription": "Panelen blijven ondoorzichtig zolang visuele effecten uit staan in Instellingen → Prestaties.",
+        "performance": {
+            "visualEffectsDescription": "Zachte schaduwen, vervagende randen, afgerond hoofdpaneel en matglas. Schakel uit voor soepeler scrollen en minder processorgebruik.",
+            "softwareRenderingNote": "Op Linux tekent Fluux deze effecten zonder de grafische kaart, daarom staan ze standaard uit. Inschakelen kan het scrollen vertragen."
+        },
         "theme": "Thema",
         "themeDefault": "Standaardthema",
         "advancedCustomization": "Geavanceerde aanpassing",

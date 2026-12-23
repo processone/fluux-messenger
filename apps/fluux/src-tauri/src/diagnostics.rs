@@ -36,6 +36,8 @@ pub struct NativeFacts {
     pub session: Option<String>,
     /// The display server the app's GTK window actually opened on.
     pub gtk_backend: Option<String>,
+    /// The kernel graphics drivers, on Linux only.
+    pub gpu_driver: Option<String>,
     pub graphics: Vec<(String, String)>,
 }
 
@@ -97,6 +99,9 @@ pub fn format_environment_line(native: &NativeFacts) -> String {
     }
     if let Some(backend) = &native.gtk_backend {
         parts.push(field("gtk_backend", backend));
+    }
+    if let Some(driver) = &native.gpu_driver {
+        parts.push(field("gpu_driver", driver));
     }
     if !native.graphics.is_empty() {
         let flags: Vec<String> = native
@@ -269,6 +274,7 @@ fn linux_session_and_graphics() -> (Option<String>, Vec<(String, String)>) {
         "WEBKIT_DISABLE_DMABUF_RENDERER",
         "WEBKIT_DISABLE_COMPOSITING_MODE",
         "LIBGL_ALWAYS_SOFTWARE",
+        "FLUUX_GPU",
         "FLUUX_DISABLE_GPU",
     ]
     .iter()
@@ -310,6 +316,10 @@ pub fn collect_native_facts(
     let (session, graphics) = linux_session_and_graphics();
     #[cfg(not(target_os = "linux"))]
     let (session, graphics): (Option<String>, Vec<(String, String)>) = (None, Vec::new());
+    #[cfg(target_os = "linux")]
+    let gpu_driver = Some(crate::linux_graphics::driver::summary());
+    #[cfg(not(target_os = "linux"))]
+    let gpu_driver = None;
     let (memory_mib, available_memory_mib) = memory_mib();
     NativeFacts {
         version: env!("CARGO_PKG_VERSION").to_string(),
@@ -324,6 +334,7 @@ pub fn collect_native_facts(
         displays,
         session,
         gtk_backend: gtk_backend.map(str::to_string),
+        gpu_driver,
         graphics,
     }
 }
@@ -1169,7 +1180,7 @@ pub fn save_export(
 
 /// Runs `write` into a sibling file and puts it at `destination` only once it
 /// is complete, so a failure leaves whatever was there.
-fn replace_file(
+pub(crate) fn replace_file(
     destination: &Path,
     write: impl FnOnce(&mut io::BufWriter<std::fs::File>) -> io::Result<()>,
 ) -> io::Result<()> {
@@ -1211,6 +1222,7 @@ mod tests {
             displays: Some(2),
             session: Some("wayland".into()),
             gtk_backend: Some("x11".into()),
+            gpu_driver: Some("i915,nvidia/580.95.05".into()),
             graphics: vec![("WEBKIT_DISABLE_DMABUF_RENDERER".into(), "1".into())],
         }
     }
@@ -1222,7 +1234,8 @@ mod tests {
             "[Environment] app=0.19.0 commit=e130147 package=appimage \
              os=\"Ubuntu 24.04.1 LTS kernel 6.8.0-45-generic\" arch=x86_64 processors=8 \
              memory_mib=15892 available_memory_mib=9120 webview=2.44.3 displays=2 \
-             session=wayland gtk_backend=x11 graphics=WEBKIT_DISABLE_DMABUF_RENDERER:1"
+             session=wayland gtk_backend=x11 gpu_driver=i915,nvidia/580.95.05 \
+             graphics=WEBKIT_DISABLE_DMABUF_RENDERER:1"
         );
     }
 

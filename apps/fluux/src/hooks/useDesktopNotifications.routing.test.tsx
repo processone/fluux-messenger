@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook } from '@testing-library/react'
+import { setPlatformForTesting } from '@/platform'
 
 const navigateToConversation = vi.fn()
 const navigateToRoom = vi.fn()
@@ -57,7 +58,9 @@ import { useDesktopNotifications } from './useDesktopNotifications'
 import { dismissNotification } from '@/utils/dismissNotification'
 
 describe('useDesktopNotifications click routing', () => {
+  let restorePlatform: () => void
   beforeEach(() => {
+    restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
     vi.clearAllMocks()
     eventCb = undefined
     drainResult.current = null
@@ -65,6 +68,7 @@ describe('useDesktopNotifications click routing', () => {
   })
   afterEach(() => {
     delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__
+    restorePlatform()
   })
 
   it('routes a notification-activated event through the shared router', async () => {
