@@ -245,9 +245,10 @@ describe.each(['chat', 'room'] as const)('%s activation contract', kind => {
     expect(changes).toEqual([{ active: A, jump: target }])
     holdReads()
     const pending = [store.getState().activationPending]
-    onTestFinished(store.subscribe(state => {
+    const record = (state: { activationPending: boolean }) => {
       if (state.activationPending !== pending.at(-1)) pending.push(state.activationPending)
-    }))
+    }
+    onTestFinished(chat ? chatStore.subscribe(record) : roomStore.subscribe(record))
     const reopen = { destination: A }
     const published = chat ? [{ active: A, jump: target }, { active: A, jump: null }] : [{ active: A, jump: target }]
     start(reopen.destination)
