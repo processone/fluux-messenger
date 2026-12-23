@@ -22,7 +22,7 @@
  * a single set of facts resolve to a phase.
  */
 import { describe, expect, it } from 'vitest'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import {
   acceptPositionRequest,
   advancePhaseIfCurrent,
@@ -429,8 +429,8 @@ function run(commands: Cmd[], check: (next: PositioningModel, prev: PositioningM
 // ---------------------------------------------------------------- properties
 
 describe('PositioningModel command sequences (properties)', () => {
-  it('holds the structural invariants after every command', () => {
-    fc.assert(
+  it('holds the structural invariants after every command', async () => {
+    await fc.assert(
       fc.property(script, (commands) => {
         run(commands, (m) => {
           // The watermark is a monotonic token; nothing may rewind it.
@@ -454,8 +454,8 @@ describe('PositioningModel command sequences (properties)', () => {
     )
   })
 
-  it('never rewinds the watermark', () => {
-    fc.assert(
+  it('never rewinds the watermark', async () => {
+    await fc.assert(
       fc.property(script, (commands) => {
         run(commands, (m, prev) => {
           expect(m.watermark).toBeGreaterThanOrEqual(prev.watermark)
@@ -465,11 +465,11 @@ describe('PositioningModel command sequences (properties)', () => {
     )
   })
 
-  it('closes the late-MDS window for good until the next entry', () => {
+  it('closes the late-MDS window for good until the next entry', async () => {
     // "After takeover, explicit navigation, outgoing send, or one accepted MDS correction, the
     // late-MDS entry window closes. A delayed result from the room just left must never reactivate
     // it." Only an entry request may reopen it, so a script with no entry must never see it reopen.
-    fc.assert(
+    await fc.assert(
       fc.property(entryCmd, fc.array(nonEntryCmd, { maxLength: 25 }), (seed, rest) => {
         let model = apply(initialPositioningModel(), seed)
         for (const cmd of rest) {
@@ -484,11 +484,11 @@ describe('PositioningModel command sequences (properties)', () => {
     )
   })
 
-  it('closes the late-MDS window on takeover, navigation, send, or an accepted correction', () => {
+  it('closes the late-MDS window on takeover, navigation, send, or an accepted correction', async () => {
     // The other half of the latch. The property above says the window never reopens; this one says
     // it actually shuts. A latch that never closes reopens nothing and would slip past that test.
     const closingKinds = new Set(['userNav', 'liveUpdate', 'lateMds'])
-    fc.assert(
+    await fc.assert(
       fc.property(script, (commands) => {
         run(commands, (m, prev, cmd) => {
           const accepted = m.watermark > prev.watermark
@@ -505,14 +505,14 @@ describe('PositioningModel command sequences (properties)', () => {
     )
   })
 
-  it('accepts a late-MDS correction only while its entry window is open', () => {
+  it('accepts a late-MDS correction only while its entry window is open', async () => {
     // "Before genuine user takeover, an accepted MDS positioning correction is limited to the
     // currently displayed conversation and only while that provisional entry remains eligible."
     //
     // The safety direction is what matters: an ineligible correction must be an exact no-op, not
     // merely harmless. A correction that lands after the window shut is what retires a divider the
     // reader is still using.
-    fc.assert(
+    await fc.assert(
       fc.property(script, (commands) => {
         run(commands, (m, prev, cmd) => {
           if (cmd.t === 'lateMds' && prev.lateMdsEligibleFor !== resolveConversation(prev, cmd.conv)) {
@@ -524,11 +524,11 @@ describe('PositioningModel command sequences (properties)', () => {
     )
   })
 
-  it('ignores async work tagged with a stale generation', () => {
+  it('ignores async work tagged with a stale generation', async () => {
     // "Async work tagged with a stale generation is ignored." Every async completion must be an
     // exact no-op when it arrives late, not merely harmless. A settle carries the generation of the
     // pause it was taken for, so a settle from an earlier pause cannot cancel its successor.
-    fc.assert(
+    await fc.assert(
       fc.property(script, conv, factsShape, (commands, staleConv, shape) => {
         const model = run(commands, () => {})
         if (!model.active) return
@@ -551,10 +551,10 @@ describe('PositioningModel command sequences (properties)', () => {
     )
   })
 
-  it('retains the watermark when a deactivation clears the visit', () => {
+  it('retains the watermark when a deactivation clears the visit', async () => {
     // "a generation-guarded deactivation clears the current conversation, active request, and MDS
     // eligibility while retaining the watermark."
-    fc.assert(
+    await fc.assert(
       fc.property(script, (commands) => {
         const model = run(commands, () => {})
         if (model.currentConversationId === null) return
@@ -569,9 +569,9 @@ describe('PositioningModel command sequences (properties)', () => {
     )
   })
 
-  it('rejects every callback from a conversation that was left', () => {
+  it('rejects every callback from a conversation that was left', async () => {
     // A delayed result from the room just left must not touch the new visit.
-    fc.assert(
+    await fc.assert(
       fc.property(script, nonEntryCmd, (commands, late) => {
         const model = run(commands, () => {})
         if (model.currentConversationId === null) return
@@ -604,10 +604,10 @@ describe('reachability resolution (properties)', () => {
       phase: resolveReachability(request, factsFor(request.desired, shape)),
     }))
 
-  it('makes an explicit target wait rather than declaring it unavailable', () => {
+  it('makes an explicit target wait rather than declaring it unavailable', async () => {
     // "explicit targets wait" — a request carrying the wait policy has somewhere to come back to, so
     // giving up on it would strand a reader who asked to go to a specific message.
-    fc.assert(
+    await fc.assert(
       fc.property(resolved, ({ request, phase }) => {
         if (request.onUnavailable?.kind !== 'wait') return
         expect(phase.kind).not.toBe('unavailable')
@@ -616,10 +616,10 @@ describe('reachability resolution (properties)', () => {
     )
   })
 
-  it('gives an unavailable phase the policy its request declared', () => {
+  it('gives an unavailable phase the policy its request declared', async () => {
     // "The request's unavailable policy preserves source-specific behavior." A resolution may not
     // substitute a different fallback for the one the source asked for.
-    fc.assert(
+    await fc.assert(
       fc.property(resolved, ({ request, phase }) => {
         if (phase.kind !== 'unavailable' || request.onUnavailable === undefined) return
         expect(phase.policy).toEqual(request.onUnavailable)
@@ -628,8 +628,8 @@ describe('reachability resolution (properties)', () => {
     )
   })
 
-  it('loads around the message the request actually asked for', () => {
-    fc.assert(
+  it('loads around the message the request actually asked for', async () => {
+    await fc.assert(
       fc.property(resolved, ({ request, phase }) => {
         if (phase.kind !== 'loading-around') return
         const desired = request.desired
@@ -642,10 +642,10 @@ describe('reachability resolution (properties)', () => {
     )
   })
 
-  it('never sends a live-edge request to load around a message', () => {
+  it('never sends a live-edge request to load around a message', async () => {
     // Following the tail has no message to centre on; a loading-around phase here would be a
     // request waiting on a fetch that can never be issued.
-    fc.assert(
+    await fc.assert(
       fc.property(resolved, ({ request, phase }) => {
         if (request.desired.kind !== 'live-edge') return
         expect(phase.kind).not.toBe('loading-around')
@@ -654,8 +654,8 @@ describe('reachability resolution (properties)', () => {
     )
   })
 
-  it('treats an empty window as pending for every request kind', () => {
-    fc.assert(
+  it('treats an empty window as pending for every request kind', async () => {
+    await fc.assert(
       fc.property(anyRequest, (request) => {
         expect(resolveReachability(request, { kind: 'empty-window' })).toEqual({
           kind: 'pending',

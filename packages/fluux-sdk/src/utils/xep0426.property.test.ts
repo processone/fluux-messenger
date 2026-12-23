@@ -8,7 +8,7 @@
  * coincide.
  */
 import { describe, it, expect } from 'vitest'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { codePointLength, toCodePointOffset, fromCodePointOffset } from './xep0426'
 
 /** Strings that actually contain supplementary-plane characters. */
@@ -17,16 +17,16 @@ const anyText = fc.string({ unit: 'grapheme', maxLength: 40 })
 const anyUtf16 = fc.string({ unit: 'binary', maxLength: 40 })
 
 describe('XEP-0426 offsets (properties)', () => {
-  it('counts code points the way Array.from does', () => {
-    fc.assert(
+  it('counts code points the way Array.from does', async () => {
+    await fc.assert(
       fc.property(anyUtf16, (text) => {
         expect(codePointLength(text)).toBe(Array.from(text).length)
       }),
     )
   })
 
-  it('round-trips every code-point offset through UTF-16 and back', () => {
-    fc.assert(
+  it('round-trips every code-point offset through UTF-16 and back', async () => {
+    await fc.assert(
       fc.property(anyText, fc.nat(), (text, raw) => {
         const offset = raw % (codePointLength(text) + 1)
         expect(toCodePointOffset(text, fromCodePointOffset(text, offset))).toBe(offset)
@@ -34,10 +34,10 @@ describe('XEP-0426 offsets (properties)', () => {
     )
   })
 
-  it('slices identically to the code-point model', () => {
+  it('slices identically to the code-point model', async () => {
     // The property the wire format actually depends on: a peer that counted in
     // code points and we who slice in UTF-16 must select the same characters.
-    fc.assert(
+    await fc.assert(
       fc.property(anyText, fc.nat(), fc.nat(), (text, a, b) => {
         const total = codePointLength(text)
         const start = a % (total + 1)
@@ -50,8 +50,8 @@ describe('XEP-0426 offsets (properties)', () => {
     )
   })
 
-  it('maps the end of the string to the total code-point count', () => {
-    fc.assert(
+  it('maps the end of the string to the total code-point count', async () => {
+    await fc.assert(
       fc.property(anyText, (text) => {
         expect(toCodePointOffset(text, text.length)).toBe(codePointLength(text))
         expect(fromCodePointOffset(text, codePointLength(text))).toBe(text.length)
@@ -59,8 +59,8 @@ describe('XEP-0426 offsets (properties)', () => {
     )
   })
 
-  it('is monotonic in both directions', () => {
-    fc.assert(
+  it('is monotonic in both directions', async () => {
+    await fc.assert(
       fc.property(anyText, fc.nat(), fc.nat(), (text, a, b) => {
         const lo = Math.min(a, b)
         const hi = Math.max(a, b)
@@ -70,12 +70,12 @@ describe('XEP-0426 offsets (properties)', () => {
     )
   })
 
-  it('stays in bounds for hostile offsets', () => {
+  it('stays in bounds for hostile offsets', async () => {
     const hostile = fc.oneof(
       fc.integer({ min: -1000, max: 1000 }),
       fc.constantFrom(NaN, Infinity, -Infinity, 0.5, -0),
     )
-    fc.assert(
+    await fc.assert(
       fc.property(anyUtf16, hostile, (text, offset) => {
         const utf16 = fromCodePointOffset(text, offset)
         expect(utf16).toBeGreaterThanOrEqual(0)
@@ -88,8 +88,8 @@ describe('XEP-0426 offsets (properties)', () => {
     )
   })
 
-  it('never splits a surrogate pair', () => {
-    fc.assert(
+  it('never splits a surrogate pair', async () => {
+    await fc.assert(
       fc.property(anyText, fc.nat(), (text, raw) => {
         const index = fromCodePointOffset(text, raw % (codePointLength(text) + 1))
         if (index > 0 && index < text.length) {

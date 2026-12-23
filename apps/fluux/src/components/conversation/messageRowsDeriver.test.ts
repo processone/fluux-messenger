@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { findMessageRowIndex, type MessageRowRef } from '@fluux/sdk'
 import { MessageRowsDeriver, type BaseRows, type ItemRows } from './messageRowsDeriver'
 import { buildMessageListItems } from './messageListItems'
@@ -63,8 +63,8 @@ const message = fc.record({
 })
 
 describe('MessageRowsDeriver', () => {
-  it('equals the from-scratch rows after every arrival, in any order', () => {
-    fc.assert(fc.property(fc.array(fc.array(message, { minLength: 1, maxLength: 3 }), { minLength: 1, maxLength: 14 }), fc.boolean(), (batches, withChrome) => {
+  it('equals the from-scratch rows after every arrival, in any order', async () => {
+    await fc.assert(fc.property(fc.array(fc.array(message, { minLength: 1, maxLength: 3 }), { minLength: 1, maxLength: 14 }), fc.boolean(), (batches, withChrome) => {
       const deriver = new MessageRowsDeriver<TestMessage>()
       // Refs live across arrivals, like a read pointer, so the cached answer is exercised.
       const refs: MessageRowRef[] = [{ id: 'm3' }, { id: 'm7', stanzaId: 's2' }, { id: 'nobody' }, { id: 'm9', originId: 'o9' }, { id: 'm1' }]
@@ -98,7 +98,7 @@ describe('MessageRowsDeriver', () => {
     }), { numRuns: 300 })
   })
 
-  it('reuses unchanged days and only visits the outgoing and incoming identities on a slide', () => {
+  it('reuses unchanged days and only visits the outgoing and incoming identities on a slide', async () => {
     const rows = roomRows(8, 4)
     const deriver = new MessageRowsDeriver<TestMessage>()
     const opts = { showHeader: true, showFooter: true }
@@ -113,8 +113,8 @@ describe('MessageRowsDeriver', () => {
     expect(next.indexById.get('r1')).toBe(2)
   })
 
-  it('matches fresh rows across slides, date boundaries, identity changes and appends', () => {
-    fc.assert(fc.property(fc.integer({ min: 2, max: 16 }), fc.boolean(), fc.integer({ min: 0, max: 6 }), (perDay, chrome, variant) => {
+  it('matches fresh rows across slides, date boundaries, identity changes and appends', async () => {
+    await fc.assert(fc.property(fc.integer({ min: 2, max: 16 }), fc.boolean(), fc.integer({ min: 0, max: 6 }), (perDay, chrome, variant) => {
       const rows = roomRows(16, perDay)
       if (variant === 0) rows.forEach(m => { delete m.stanzaId })
       if (variant === 1) rows[4].id = rows[1].id
@@ -142,7 +142,7 @@ describe('MessageRowsDeriver', () => {
     }))
   })
 
-  it('keeps the rows already derived when messages arrive at the end', () => {
+  it('keeps the rows already derived when messages arrive at the end', async () => {
     const deriver = new MessageRowsDeriver<TestMessage>()
     const messages: TestMessage[] = Array.from({ length: 300 }, (_, i) => ({
       type: 'groupchat', id: `r${i}`, from: `n${i % 7}`, body: 'hello', stanzaId: `s${i}`,

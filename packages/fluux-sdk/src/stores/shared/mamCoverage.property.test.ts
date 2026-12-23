@@ -15,7 +15,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import 'fake-indexeddb/auto'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import {
   deserializeCoverage,
   isCaughtUpForCounting,
@@ -56,11 +56,11 @@ const inputArb: fc.Arbitrary<ArchiveMergeCoverageInput> = fc.record({
 })
 
 describe('coverage transition labels are faithful', () => {
-  it('signals every overwrite of a recorded bottom', () => {
+  it('signals every overwrite of a recorded bottom', async () => {
     // The safety property. A bottom that moves without the walk having resumed
     // id-exactly from it is an unproven claim, and the persistence layer only
     // learns that from the label.
-    fc.assert(
+    await fc.assert(
       fc.property(inputArb, (input) => {
         const before = input.coverage.get(input.id)
         const { coverage, transition } = syncCoverageAfterArchiveMerge(input)
@@ -74,11 +74,11 @@ describe('coverage transition labels are faithful', () => {
     )
   })
 
-  it('only calls it deepened when the walk resumed id-exactly from the recorded bottom', () => {
+  it('only calls it deepened when the walk resumed id-exactly from the recorded bottom', async () => {
     // `deepened` is the label that lets the write ride the throttle. It is only
     // safe because losing it leaves the shallower bottom, which is still true —
     // and that holds only when the new bottom extends the SAME contiguous run.
-    fc.assert(
+    await fc.assert(
       fc.property(inputArb, (input) => {
         const before = input.coverage.get(input.id)
         const { transition } = syncCoverageAfterArchiveMerge(input)
@@ -93,8 +93,8 @@ describe('coverage transition labels are faithful', () => {
     )
   })
 
-  it('reserves replaced for an unproven overwrite of an existing record', () => {
-    fc.assert(
+  it('reserves replaced for an unproven overwrite of an existing record', async () => {
+    await fc.assert(
       fc.property(inputArb, (input) => {
         const before = input.coverage.get(input.id)
         const { transition } = syncCoverageAfterArchiveMerge(input)
@@ -110,8 +110,8 @@ describe('coverage transition labels are faithful', () => {
     )
   })
 
-  it('creates only where there was nothing, and refreshes only the top', () => {
-    fc.assert(
+  it('creates only where there was nothing, and refreshes only the top', async () => {
+    await fc.assert(
       fc.property(inputArb, (input) => {
         const before = input.coverage.get(input.id)
         const { coverage, transition } = syncCoverageAfterArchiveMerge(input)
@@ -133,8 +133,8 @@ describe('coverage transition labels are faithful', () => {
 })
 
 describe('coverage map discipline', () => {
-  it('is copy-on-write: the same reference exactly when the label says none', () => {
-    fc.assert(
+  it('is copy-on-write: the same reference exactly when the label says none', async () => {
+    await fc.assert(
       fc.property(inputArb, (input) => {
         const { coverage, transition } = syncCoverageAfterArchiveMerge(input)
         expect(coverage === input.coverage).toBe(transition === 'none')
@@ -143,8 +143,8 @@ describe('coverage map discipline', () => {
     )
   })
 
-  it('never drops a record, and never touches another entity', () => {
-    fc.assert(
+  it('never drops a record, and never touches another entity', async () => {
+    await fc.assert(
       fc.property(inputArb, (input) => {
         const { coverage } = syncCoverageAfterArchiveMerge(input)
         for (const [key, value] of input.coverage) {
@@ -156,12 +156,12 @@ describe('coverage map discipline', () => {
     )
   })
 
-  it('never seeds a forward record from an unfinished walk', () => {
+  it('never seeds a forward record from an unfinished walk', async () => {
     // The bootstrap accepts two anchors — the resume cursor and, for a
     // `start`-filtered catch-up, the walk's own extent — and `complete` is the
     // warrant for BOTH. An unfinished walk never reached the live edge, so
     // neither anchor describes coverage.
-    fc.assert(
+    await fc.assert(
       fc.property(inputArb, (input) => {
         if (input.direction !== 'forward') return
         const { coverage, transition } = syncCoverageAfterArchiveMerge(input)
@@ -174,10 +174,10 @@ describe('coverage map discipline', () => {
     )
   })
 
-  it('certifies nothing when the walk proves nothing', () => {
+  it('certifies nothing when the walk proves nothing', async () => {
     // A bounded windowed query proves nothing about live contiguity, and a walk
     // whose modifications were written fire-and-forget is not durably confirmed.
-    fc.assert(
+    await fc.assert(
       fc.property(inputArb, (input) => {
         if (!input.preserveGapMarker && !input.walkCarriedModifications) return
         const { coverage, transition } = syncCoverageAfterArchiveMerge(input)
@@ -188,14 +188,14 @@ describe('coverage map discipline', () => {
     )
   })
 
-  it('round-trips through serialisation, and never throws on hostile input', () => {
-    fc.assert(
+  it('round-trips through serialisation, and never throws on hostile input', async () => {
+    await fc.assert(
       fc.property(coverageArb, (map) => {
         expect(deserializeCoverage(serializeCoverage(map))).toEqual(map)
       }),
       { numRuns: 2000 },
     )
-    fc.assert(
+    await fc.assert(
       fc.property(fc.string(), (raw) => {
         expect(() => deserializeCoverage(raw)).not.toThrow()
       }),
@@ -205,11 +205,11 @@ describe('coverage map discipline', () => {
 })
 
 describe('the counting gate', () => {
-  it('never consults hasQueried', () => {
+  it('never consults hasQueried', async () => {
     // A restored entity carries persisted coverage while `hasQueried` is false,
     // because that flag is session-scoped. Counting on it would under-count at
     // cold start and overwrite a correct persisted value — the unsafe direction.
-    fc.assert(
+    await fc.assert(
       fc.property(fc.boolean(), fc.boolean(), (isLoading, isCaughtUpToLive) => {
         expect(isCaughtUpForCounting({ hasQueried: true, isLoading, isCaughtUpToLive })).toBe(
           isCaughtUpForCounting({ hasQueried: false, isLoading, isCaughtUpToLive }),
@@ -218,8 +218,8 @@ describe('the counting gate', () => {
     )
   })
 
-  it('requires both settled loading and proven live contiguity', () => {
-    fc.assert(
+  it('requires both settled loading and proven live contiguity', async () => {
+    await fc.assert(
       fc.property(fc.boolean(), fc.boolean(), fc.boolean(), (hasQueried, isLoading, isCaughtUpToLive) => {
         expect(isCaughtUpForCounting({ hasQueried, isLoading, isCaughtUpToLive })).toBe(
           !isLoading && isCaughtUpToLive,

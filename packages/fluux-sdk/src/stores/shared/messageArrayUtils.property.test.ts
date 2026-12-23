@@ -12,7 +12,7 @@
  * backwards.
  */
 import { describe, expect, it } from 'vitest'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import {
   backfillArchiveIds,
   buildMessageKeySet,
@@ -104,8 +104,8 @@ const sortedIds = (ms: TestMessage[], kind: Kind) =>
   sortMessagesByTimestamp(ms, kind).map(identity)
 
 describe('deduplicateMessages', () => {
-  it('removes only, and never adds or reorders', () => {
-    fc.assert(
+  it('removes only, and never adds or reorders', async () => {
+    await fc.assert(
       fc.property(scenarioArb, ({ existing, incoming }) => {
         const result = deduplicateMessages(existing, incoming, getKey)
         // A subsequence of incoming: nothing invented, nothing reordered.
@@ -116,8 +116,8 @@ describe('deduplicateMessages', () => {
     )
   })
 
-  it('leaves nothing that collides with the existing set', () => {
-    fc.assert(
+  it('leaves nothing that collides with the existing set', async () => {
+    await fc.assert(
       fc.property(scenarioArb, ({ existing, incoming }) => {
         const keys = new Set(existing.map(getKey))
         for (const m of deduplicateMessages(existing, incoming, getKey)) {
@@ -128,8 +128,8 @@ describe('deduplicateMessages', () => {
     )
   })
 
-  it('is idempotent', () => {
-    fc.assert(
+  it('is idempotent', async () => {
+    await fc.assert(
       fc.property(scenarioArb, ({ existing, incoming }) => {
         const once = deduplicateMessages(existing, incoming, getKey)
         expect(deduplicateMessages(existing, once, getKey)).toEqual(once)
@@ -138,8 +138,8 @@ describe('deduplicateMessages', () => {
     )
   })
 
-  it('agrees with the multi-key form on the keys they share', () => {
-    fc.assert(
+  it('agrees with the multi-key form on the keys they share', async () => {
+    await fc.assert(
       fc.property(scenarioArb, ({ existing, incoming }) => {
         const keySet = buildMessageKeySet(existing, getKeys)
         for (const m of incoming) {
@@ -156,8 +156,8 @@ describe('deduplicateMessages', () => {
 })
 
 describe('sortMessagesByTimestamp', () => {
-  it('is a permutation of its input and never mutates it', () => {
-    fc.assert(
+  it('is a permutation of its input and never mutates it', async () => {
+    await fc.assert(
       fc.property(scenarioArb, ({ kind, existing }) => {
         const snapshot = [...existing]
         const sorted = sortMessagesByTimestamp(existing, kind)
@@ -171,8 +171,8 @@ describe('sortMessagesByTimestamp', () => {
     )
   })
 
-  it('produces a chain that is ordered under compareExact', () => {
-    fc.assert(
+  it('produces a chain that is ordered under compareExact', async () => {
+    await fc.assert(
       fc.property(scenarioArb, ({ kind, existing }) => {
         const sorted = sortMessagesByTimestamp(existing, kind)
         for (let i = 1; i < sorted.length; i++) {
@@ -184,10 +184,10 @@ describe('sortMessagesByTimestamp', () => {
     )
   })
 
-  it('does not depend on the order it was handed', () => {
+  it('does not depend on the order it was handed', async () => {
     // The total-order claim, and the one that matters: a resident array built by
     // appending, by prepending or by a cache slice must reach the same order.
-    fc.assert(
+    await fc.assert(
       fc.property(
         kindArb.chain((kind) =>
           listArbFor(kind).chain((ms) =>
@@ -207,8 +207,8 @@ describe('sortMessagesByTimestamp', () => {
     )
   })
 
-  it('is idempotent', () => {
-    fc.assert(
+  it('is idempotent', async () => {
+    await fc.assert(
       fc.property(scenarioArb, ({ kind, existing }) => {
         const once = sortMessagesByTimestamp(existing, kind)
         expect(sortMessagesByTimestamp(once, kind)).toEqual(once)
@@ -219,8 +219,8 @@ describe('sortMessagesByTimestamp', () => {
 })
 
 describe('the two trims', () => {
-  it('keep exactly the newest / oldest N, as a contiguous run', () => {
-    fc.assert(
+  it('keep exactly the newest / oldest N, as a contiguous run', async () => {
+    await fc.assert(
       fc.property(scenarioArb, ({ kind, existing, maxCount }) => {
         const sorted = sortMessagesByTimestamp(existing, kind)
 
@@ -236,8 +236,8 @@ describe('the two trims', () => {
     )
   })
 
-  it('cut from opposite ends, and agree only when nothing is cut', () => {
-    fc.assert(
+  it('cut from opposite ends, and agree only when nothing is cut', async () => {
+    await fc.assert(
       fc.property(scenarioArb, ({ kind, existing, maxCount }) => {
         const sorted = sortMessagesByTimestamp(existing, kind)
         if (maxCount <= 0) return
@@ -254,8 +254,8 @@ describe('the two trims', () => {
     )
   })
 
-  it('are idempotent and never grow an array', () => {
-    fc.assert(
+  it('are idempotent and never grow an array', async () => {
+    await fc.assert(
       fc.property(scenarioArb, ({ existing, maxCount }) => {
         for (const trim of [trimMessages, trimMessagesKeepOldest]) {
           const once = trim(existing, maxCount)
@@ -269,8 +269,8 @@ describe('the two trims', () => {
 })
 
 describe('backfillArchiveIds', () => {
-  it('never invents an id: every patched value came from a donor', () => {
-    fc.assert(
+  it('never invents an id: every patched value came from a donor', async () => {
+    await fc.assert(
       fc.property(scenarioArb, ({ existing, incoming }) => {
         const donorStanzaIds = new Set(incoming.map((m) => m.stanzaId).filter(Boolean))
         const donorOriginIds = new Set(incoming.map((m) => m.originId).filter(Boolean))
@@ -289,8 +289,8 @@ describe('backfillArchiveIds', () => {
     )
   })
 
-  it('only ever fills a gap: an existing archive id is never overwritten', () => {
-    fc.assert(
+  it('only ever fills a gap: an existing archive id is never overwritten', async () => {
+    await fc.assert(
       fc.property(scenarioArb, ({ existing, incoming }) => {
         const { messages, patched } = backfillArchiveIds(existing, incoming, getKeys)
         const patchedIds = new Set(patched.map(identity))
@@ -312,8 +312,8 @@ describe('backfillArchiveIds', () => {
     )
   })
 
-  it('is copy-on-write, pure, and idempotent', () => {
-    fc.assert(
+  it('is copy-on-write, pure, and idempotent', async () => {
+    await fc.assert(
       fc.property(scenarioArb, ({ existing, incoming }) => {
         const snapshot = existing.map((m) => ({ ...m }))
         const first = backfillArchiveIds(existing, incoming, getKeys)
@@ -331,8 +331,8 @@ describe('backfillArchiveIds', () => {
 })
 
 describe('mergeAndProcessMessages', () => {
-  it('keeps every resident message and adds only non-duplicates', () => {
-    fc.assert(
+  it('keeps every resident message and adds only non-duplicates', async () => {
+    await fc.assert(
       fc.property(scenarioArb, ({ kind, existing, incoming }) => {
         const { merged, newMessages } = mergeAndProcessMessages(existing, incoming, getKeys, kind)
         const mergedIds = merged.map(identity)
@@ -346,8 +346,8 @@ describe('mergeAndProcessMessages', () => {
     )
   })
 
-  it('is idempotent when the window does not bind', () => {
-    fc.assert(
+  it('is idempotent when the window does not bind', async () => {
+    await fc.assert(
       fc.property(scenarioArb, ({ kind, existing, incoming }) => {
         const once = mergeAndProcessMessages(existing, incoming, getKeys, kind)
         const twice = mergeAndProcessMessages(once.merged, incoming, getKeys, kind)
@@ -358,8 +358,8 @@ describe('mergeAndProcessMessages', () => {
     )
   })
 
-  it('keeps the newest when a maxCount binds', () => {
-    fc.assert(
+  it('keeps the newest when a maxCount binds', async () => {
+    await fc.assert(
       fc.property(scenarioArb, ({ kind, existing, incoming, maxCount }) => {
         const { merged } = mergeAndProcessMessages(existing, incoming, getKeys, kind, maxCount)
         const unbounded = mergeAndProcessMessages(existing, incoming, getKeys, kind).merged
