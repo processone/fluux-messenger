@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as search from '../utils/searchIndex'
 import * as cache from '../utils/messageCache'
 import type { MessageRowRef } from '../utils/messageIdentity'
@@ -236,6 +236,35 @@ describe.each(['chat', 'room'] as const)('%s activation contract', kind => {
     await open(A, target)
     expect(changes).toEqual([{ active: A, jump: target }])
     expect(store.getState().activationPending).toBe(false)
+  })
+
+  // The shared policy clears the jump here, as chats do. Rooms reread the cache
+  // and keep the explicit jump, so the policy cannot replace their publication.
+  it('keeps the store-specific jump on a targetless reopen of the active destination', async () => {
+    await open(A, target)
+    expect(changes).toEqual([{ active: A, jump: target }])
+    holdReads()
+    const pending = [store.getState().activationPending]
+    const record = (state: { activationPending: boolean }) => {
+      if (state.activationPending !== pending.at(-1)) pending.push(state.activationPending)
+    }
+    onTestFinished(chat ? chatStore.subscribe(record) : roomStore.subscribe(record))
+    const reopen = { destination: A }
+    const published = chat ? [{ active: A, jump: target }, { active: A, jump: null }] : [{ active: A, jump: target }]
+    start(reopen.destination)
+    expect(changes).toEqual(published)
+    // A macrotask drains every microtask while the room's reread stays held.
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(reads).toHaveLength(chat ? 0 : 1)
+    expect(pending).toEqual(chat ? [false] : [false, true])
+    expect(store.getState().activationTarget).toBe(A)
+    expect(changes).toEqual(published)
+    if (!chat) await finish(0)
+    expect(reads).toHaveLength(chat ? 0 : 1)
+    expect(pending).toEqual(chat ? [false] : [false, true, false])
+    expect(decideActivation(reopen, reopen, true)).toEqual({ kind: 'publish', destination: A, target: null })
+    expect(changes).toEqual(published)
+    expect(store.getState().targetMessageId).toEqual(chat ? null : target)
   })
 
   it('never sends a jump to the outgoing list even when the same message ID exists there', async () => {
