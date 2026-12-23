@@ -333,7 +333,9 @@ presence; your next message to them starts the new session instead. You can also
 OMEMO devices. Messages that already failed stay unreadable.
 
 Two devices that start sessions at the same moment settle on one of them. If a device starts over
-again after its start lost, Fluux accepts the new one: the other device could not use ours.
+again after its start lost, Fluux accepts the new one: the other device may not be able to use ours.
+It may also not have heard of ours yet, so until it answers on the new session, and for an hour
+after, Fluux still opens what it sends on ours.
 
 ### If Fluux stops while reading a first message
 
