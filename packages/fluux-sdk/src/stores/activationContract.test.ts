@@ -226,9 +226,11 @@ describe.each(['chat', 'room'] as const)('%s activation contract', kind => {
 
   it.skipIf(chat)('discards the pending jump when an unjoined bookmark removal deletes the room', async () => {
     roomStore.getState().updateRoom(B, { isBookmarked: true })
+    expect(roomStore.getState().rooms.get(B)).toMatchObject({ isBookmarked: true, joined: false })
     holdReads()
     start(B, target)
     roomStore.getState().removeBookmark(B)
+    expect(roomStore.getState().rooms.has(B)).toBe(false)
     add(B)
     await finish(0)
     expect(changes).toEqual([])
@@ -240,6 +242,7 @@ describe.each(['chat', 'room'] as const)('%s activation contract', kind => {
     holdReads()
     start(B, target)
     roomStore.getState().removeBookmark(B)
+    expect(roomStore.getState().rooms.get(B)).toMatchObject({ joined: true, isBookmarked: false })
     await finish(0)
     expect(changes).toEqual([{ active: B, jump: target }])
   })
