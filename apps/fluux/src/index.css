@@ -2229,8 +2229,11 @@ input[type="range"]::-moz-range-thumb {
 }
 
 /* Typing indicator dots: they bounce and shimmer through the aurora hues — a
-   slow traveling wave of aurora light (staggered per dot). Reduced motion
-   stills both and leaves the dots a single aurora tone. */
+   slow traveling wave of aurora light (staggered per dot). The hue moves in
+   steps because no graphics card animates a background colour: a smooth one
+   redraws the page on every frame. The delays are whole steps, so the three
+   dots change together. Reduced motion stills both and leaves the dots a
+   single aurora tone. */
 @keyframes typing-dot-bounce {
   0%, 80%, 100% { transform: translateY(0); }
   40% { transform: translateY(-3px); }
@@ -2244,7 +2247,7 @@ input[type="range"]::-moz-range-thumb {
 }
 .typing-dot {
   background-color: var(--fluux-aurora-3);
-  animation: typing-dot-bounce 1.2s ease-in-out infinite, typing-dot-aurora 2.4s linear infinite;
+  animation: typing-dot-bounce 1.2s ease-in-out infinite, typing-dot-aurora 2.4s steps(3, end) infinite;
 }
 .typing-dot:nth-child(1) { animation-delay: 0ms, 0ms; }
 .typing-dot:nth-child(2) { animation-delay: 150ms, -0.8s; }
@@ -2428,4 +2431,25 @@ input[type="range"]::-moz-range-thumb {
 }
 :root[data-effects="reduced"] .brand-icon {
   filter: none;
+}
+/* Without a graphics card, anything that moves smoothly redraws the page on every
+   frame, for as long as someone is typing or something loads. Steps keep the motion
+   and redraw a few times a second. */
+:root[data-effects="reduced"]:not([data-motion="reduced"]) .typing-dot {
+  animation: typing-dot-bounce 1.2s steps(2, end) infinite;
+}
+/* Whole steps apart, so the dots move together. Each keeps one hue. */
+:root[data-effects="reduced"]:not([data-motion="reduced"]) .typing-dot:nth-child(1) {
+  background-color: var(--fluux-aurora-1);
+}
+:root[data-effects="reduced"]:not([data-motion="reduced"]) .typing-dot:nth-child(2) {
+  animation-delay: 240ms;
+  background-color: var(--fluux-aurora-2);
+}
+:root[data-effects="reduced"]:not([data-motion="reduced"]) .typing-dot:nth-child(3) {
+  animation-delay: 480ms;
+}
+/* Also matches variants such as motion-safe:animate-spin. */
+:root[data-effects="reduced"] [class*="animate-spin"] {
+  animation-timing-function: steps(8, end);
 }
