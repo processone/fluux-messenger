@@ -164,24 +164,41 @@ describe.each(['chat', 'room'] as const)('%s activation contract', kind => {
     expect(changes).toEqual([{ active: B, jump: target }])
   })
 
-  it('records the current difference when a destination is deleted and recreated', async () => {
+  function removeDestination() {
     vi.spyOn(cache, 'deleteConversationMessages').mockResolvedValue(undefined)
     vi.spyOn(search, 'removeConversation').mockResolvedValue(undefined)
+    if (chat) chatStore.getState().deleteConversation(B)
+    else roomStore.getState().removeRoom(B)
+  }
+
+  it('discards the pending jump when the destination is deleted and recreated', async () => {
     holdReads()
     const request = { destination: B, target }
     start(request.destination, request.target)
-    if (chat) chatStore.getState().deleteConversation(B)
-    else roomStore.getState().removeRoom(B)
+    removeDestination()
+    if (!chat) expect(roomStore.getState()).toMatchObject({
+      pendingActivation: null, activationPending: false, activationTarget: null,
+    })
     add(B)
     await finish(0)
     expect(decideActivation(request, request, false)).toEqual({ kind: 'discard' })
-    // Known divergence, not desired behavior. Room invalidation currently guards
-    // the cache slice handoff but does not suppress the old activation's jump.
-    expect(changes).toEqual(chat ? [] : [{ active: B, jump: target }])
-    expect(store.getState().activationPending).toBe(false)
+    expect(changes).toEqual([])
+    expect(store.getState()).toMatchObject({ activationPending: false, activationTarget: null })
   })
 
-  it('does not publish after cancellation during the second, pointer-centred read', async () => {
+  it('leaves a newer selection pending when the previous destination is removed', async () => {
+    holdReads()
+    start(B, target)
+    start(C, 'winner')
+    removeDestination()
+    await finish(0)
+    expect(changes).toEqual([])
+    expect(store.getState()).toMatchObject({ activationPending: true, activationTarget: C })
+    await finish(1)
+    expect(changes).toEqual([{ active: C, jump: 'winner' }])
+  })
+
+  it.each(['switch', 'remove'])('discards the pointer-centred read on %s', async action => {
     const row = { ...createMessage('42', B, 'bob', 'read'), stanzaId: 'archive-42' }
     if (chat) chatStore.getState().applyRemoteDisplayed(B, row.stanzaId, [
       { ...row, type: 'chat', conversationId: B, from: B },
@@ -197,12 +214,14 @@ describe.each(['chat', 'room'] as const)('%s activation contract', kind => {
     try {
       await Promise.race([started.read(), opening])
       expect(cache.getMessagesAround).toHaveBeenCalledOnce()
-      await open(C, 'winner')
+      if (action === 'switch') await open(C, 'winner')
+      else removeDestination()
     } finally {
       gate.release()
       await opening
     }
-    expect(changes).toEqual([{ active: C, jump: 'winner' }])
+    expect(changes).toEqual(action === 'switch' ? [{ active: C, jump: 'winner' }] : [])
+    expect(store.getState().activationPending).toBe(false)
   })
 
   it('still publishes the destination and jump together on a handled cache failure', async () => {
