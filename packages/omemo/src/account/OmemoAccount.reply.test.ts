@@ -92,6 +92,7 @@ describe.each<OmemoProtocol>(['omemo2', 'legacy'])('empty replies (%s)', (protoc
       await alice.decryptAuthenticated('bob@x', to, fromBob, { protocol }),
       await bob.decryptAuthenticated('alice@x', from, fromAlice, { protocol }),
     ]
-    expect(results.filter(({ replyDue }) => replyDue).length).toBeLessThanOrEqual(1)
+    // A legacy device still sends on its own start then, where a reply would confirm nothing.
+    expect(results.filter(({ replyDue }) => replyDue)).toHaveLength(protocol === 'legacy' ? 0 : 1)
   })
 })

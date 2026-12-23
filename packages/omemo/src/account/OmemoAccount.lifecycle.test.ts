@@ -311,6 +311,9 @@ describe('crossed initiation with a delayed losing first message', () => {
   it('does not treat a clock that moved back as an open window', async () => {
     const clock = { t: 1_000_000 }
     const c = await crossed(150, clock)
+    // Once it reads the winner's answer, the loser no longer opens anything on its own start.
+    const answer = await c.winner.encrypt(c.toLoser, enc('answer'))
+    expect(dec(await c.loser.decrypt(c.loseJid, answer.sid, answer))).toBe('answer')
     clock.t -= 1000
     expect(dec(await c.winner.decrypt(c.winJid, c.fromLoser.sid, c.fromLoser))).toBe('l1')
     const next = await c.winner.encrypt(c.toLoser, enc('replaced'))
