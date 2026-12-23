@@ -21,7 +21,7 @@ export function installRoomActivationProfile(source: 'app' | 'demo' = 'app') {
   } catch {
     // Use the build default if storage is unavailable.
   }
-  if (import.meta.env.DEV) {
+  if (__FLUUX_ANOMALY__) {
     if (flag !== '0') window.__roomActivationProfile = startDevRoomProfile(source)
   } else if (flag === '1') {
     window.__roomActivationProfile = startRoomActivationProfile()
