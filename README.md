@@ -345,7 +345,7 @@ Your Android device controls screen refresh speed and ghosting; these Fluux sett
 
 #### Why don’t links show a preview in an end-to-end encrypted chat?
 
-Fluux skips automatic link previews when it can confirm that a message is end-to-end encrypted, whether you use OpenPGP or OMEMO. Creating a preview would contact the linked website, which could see the requested URL and your IP address even if you didn’t open the link. You can still open the link yourself.
+In a one-to-one chat, Fluux creates an automatic link preview only when it has confirmed that the message was sent without end-to-end encryption. It skips the preview for an encrypted message, whether you use OpenPGP or OMEMO, and when it cannot confirm how the message was sent. Creating a preview would contact the linked website, which could see the requested URL and your IP address even if you didn’t open the link. You can still open the link yourself.
 
 See [Other network requests](docs/PRIVACY.md#other-network-requests) in the privacy policy.
 

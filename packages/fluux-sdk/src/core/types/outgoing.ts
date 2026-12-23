@@ -68,4 +68,10 @@ export interface SendMessageOptions {
    * the copy shows the body, and `fallback` marks the part of it a copy-reader may hide.
    */
   forwarded?: ForwardedCopyInput
+  /**
+   * Called once the stanza has been written, before the returned promise resolves, with
+   * whether the SDK end-to-end encrypted it. Unlike the stored row, it does not depend on the
+   * message having been admitted to the visible message window.
+   */
+  onSent?: (outcome: { encrypted: boolean }) => void
 }

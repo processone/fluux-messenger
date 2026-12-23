@@ -1213,6 +1213,7 @@ export class Chat extends BaseModule {
     if (followup && !session?.isCurrent()) throw new DOMException('Attachment send cancelled', 'AbortError')
     const message = xml('message', { to: recipient, type, id }, ...children)
     await this.deps.sendStanza(message)
+    options?.onSent?.({ encrypted: !!outgoingSecurityContext })
     if (followup && !session?.isAccountCurrent()) return id
 
     if (type === 'chat') {

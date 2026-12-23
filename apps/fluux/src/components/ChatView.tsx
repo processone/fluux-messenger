@@ -940,7 +940,7 @@ export const MessageInput = memo(function MessageInput({
   onCancelReply: () => void
   editingMessage: Message | null
   onCancelEdit: () => void
-  sendMessage: (to: string, body: string, options?: { replyTo?: { message: Message }; attachment?: import('@fluux/sdk').FileAttachment }) => Promise<string>
+  sendMessage: (to: string, body: string, options?: { replyTo?: { message: Message }; attachment?: import('@fluux/sdk').FileAttachment; onSent?: (outcome: { encrypted: boolean }) => void }) => Promise<string>
   encryptionClient?: Pick<XMPPClient, 'e2ee'>
   sendCorrection: (conversationId: string, messageId: ChatMessageTarget, newBody: string, attachment?: import('@fluux/sdk').FileAttachment) => Promise<void>
   retractMessage: (conversationId: string, messageId: ChatMessageTarget) => Promise<void>
@@ -1135,7 +1135,12 @@ export const MessageInput = memo(function MessageInput({
 
     // The body is the file URL if no text was entered, otherwise the user's text
     const body = text || attachment?.url || ''
-    const messageId = await sendMessage(conversationId, body, { replyTo, attachment: attachment ?? undefined })
+    let sentEncrypted: boolean | undefined
+    const messageId = await sendMessage(conversationId, body, {
+      replyTo,
+      attachment: attachment ?? undefined,
+      ...(type === 'chat' && { onSent: ({ encrypted }) => { sentEncrypted = encrypted } }),
+    })
     void donateIOSConversation(sendingAccount, conversationId, type)
 
     // Notify parent of sent message ID for animation
@@ -1149,11 +1154,11 @@ export const MessageInput = memo(function MessageInput({
     // The composer consumed this draft before sending; a newer draft belongs to the user.
 
     // Process link preview in background (don't block on it)
-    // The preview fastening is plaintext. The composer status can lag the SDK's
-    // strategy choice for any protocol, so a direct message needs a stored sent row
-    // that confirms it went out clear. Rooms keep the composer status.
-    const sent = type === 'chat' ? chatStore.getState().getMessage(conversationId, messageId) : null
-    const mayPreview = type === 'chat' ? !!sent && !isEncryptedSource(sent) : encryptionState.kind !== 'encrypted'
+    // Fetching the page reaches the linked website, which no XMPP encryption of the
+    // fastening can hide, so a direct message previews only when the SDK reports that it
+    // sent it clear. The composer status can lag the SDK's strategy choice, and the stored
+    // row may sit outside the resident window; neither is consulted. Rooms keep the composer status.
+    const mayPreview = type === 'chat' ? sentEncrypted === false : encryptionState.kind !== 'encrypted'
     if (processLinkPreview && text && mayPreview) {
       processLinkPreview(messageId, text, conversationId, type).catch(console.error)
     }

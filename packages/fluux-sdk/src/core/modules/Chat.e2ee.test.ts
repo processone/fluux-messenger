@@ -962,6 +962,23 @@ describe('Chat E2EE wiring', () => {
       expect(chatMessageEvent!.payload.message.securityContext).toBeUndefined()
     })
 
+    it('reports through onSent whether the SDK encrypted the stanza it wrote', async () => {
+      const onSent = vi.fn()
+      await chat.sendMessage('bob@example.com', 'https://example.org/page', { onSent })
+      expect(onSent).toHaveBeenCalledExactlyOnceWith({ encrypted: true })
+      expect(captured).toHaveLength(1)
+
+      const emptyManager = new E2EEManager({
+        storage: new InMemoryStorageBackend(),
+        xmpp: stubXmppPrimitives(async () => {}),
+        account: { jid: 'me@example.com' },
+      })
+      const built = makeDeps({ jid: 'me@example.com', manager: emptyManager, captureStanza: () => {} })
+      const plainOnSent = vi.fn()
+      await new Chat(built.deps, new MAM(built.deps)).sendMessage('bob@example.com', 'https://example.org/page', { onSent: plainOnSent })
+      expect(plainOnSent).toHaveBeenCalledExactlyOnceWith({ encrypted: false })
+    })
+
     it('sets securityContext on inbound decrypted messages', async () => {
       // Produce a real encrypted stanza.
       await chat.sendMessage('bob@example.com', 'Encrypted hello')

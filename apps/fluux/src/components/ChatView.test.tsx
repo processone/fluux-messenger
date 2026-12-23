@@ -70,7 +70,6 @@ let mockHoveredMessageId: string | null = null
 const mockMessageHover = vi.fn()
 const mockMessageMouseMove = vi.fn()
 const mockSendMessage = vi.fn()
-const mockGetSentMessage = vi.fn()
 const mockUploadFile = vi.fn()
 let mockDropOptions: { onFileDrop: (file: File) => void }
 const mockSendReaction = vi.fn().mockResolvedValue(undefined)
@@ -91,7 +90,7 @@ let mockEncryptionState: ConversationEncryptionState | { kind: string; protocolI
 // Mock SDK hooks
 vi.mock('@fluux/sdk', async (importOriginal) => ({
   // FLM-256: draft recovery keys by stable store identity, not per-render action wrappers.
-  chatStore: { subscribe: () => () => {}, getState: () => ({ activeConversationId: mockActiveConversation?.id ?? null, conversations: new Map(), messages: new Map(), getMessage: mockGetSentMessage }) },
+  chatStore: { subscribe: () => () => {}, getState: () => ({ activeConversationId: mockActiveConversation?.id ?? null, conversations: new Map(), messages: new Map() }) },
   // The list resolves row handles through the SDK's own lookup; keep the real one.
   E2EEPluginError: (await importOriginal<typeof import('@fluux/sdk')>()).E2EEPluginError,
   E2EEEncryptionRequiredError: (await importOriginal<typeof import('@fluux/sdk')>()).E2EEEncryptionRequiredError,
@@ -1135,7 +1134,7 @@ describe('ChatView', () => {
 
       await act(async () => { fireEvent.click(screen.getByTestId('send-button')) })
 
-      expect(mockSendMessage).toHaveBeenCalledExactlyOnceWith('alice@example.com', 'test message', { replyTo: undefined, attachment: undefined })
+      expect(mockSendMessage).toHaveBeenCalledExactlyOnceWith('alice@example.com', 'test message', { replyTo: undefined, attachment: undefined, onSent: expect.any(Function) })
       expect(mockUploadFile).not.toHaveBeenCalled()
     })
 
@@ -1156,7 +1155,7 @@ describe('ChatView', () => {
 
       await act(async () => { finishUpload(attachment) })
 
-      expect(mockSendMessage).toHaveBeenCalledExactlyOnceWith('alice@example.com', 'test message', { replyTo: undefined, attachment })
+      expect(mockSendMessage).toHaveBeenCalledExactlyOnceWith('alice@example.com', 'test message', { replyTo: undefined, attachment, onSent: expect.any(Function) })
       expect(screen.queryByTestId('pending-attachment')).not.toBeInTheDocument()
     })
 
@@ -1325,7 +1324,7 @@ describe('ChatView', () => {
     })
   })
 
-  describe('Link preview suppression in encrypted conversations', () => {
+  describe('Link previews in direct messages', () => {
     beforeEach(() => {
       mockActiveConversation = {
         id: 'alice@example.com',
@@ -1341,48 +1340,46 @@ describe('ChatView', () => {
       window.HTMLElement.prototype.scrollTo = vi.fn()
     })
 
-    it('requests a preview when the stored sent row is clear', async () => {
+    // The store fixture has no sent row, as when the send landed outside the resident window.
+    const sendReporting = (outcome: { encrypted: boolean } | null) => {
+      mockSendMessage.mockImplementationOnce(async (_to: string, _body: string, options?: { onSent?: (o: { encrypted: boolean }) => void }) => {
+        if (outcome) options?.onSent?.(outcome)
+        return 'sent-1'
+      })
+    }
+
+    async function sendAndSettle() {
+      render(<ChatView />)
+      await act(async () => { fireEvent.click(screen.getByTestId('send-button')) })
+      expect(mockSendMessage).toHaveBeenCalledOnce()
+    }
+
+    it('requests a preview for the sent message when the SDK reports a clear send', async () => {
       mockEncryptionState = { kind: 'disabled' }
-      mockGetSentMessage.mockReturnValue({ id: 'sent-1', body: 'hi' })
-      render(<ChatView />)
+      sendReporting({ encrypted: false })
+      await sendAndSettle()
 
-      fireEvent.click(screen.getByTestId('send-button'))
-
-      await waitFor(() => {
-        expect(mockProcessMessageForLinkPreview).toHaveBeenCalled()
-      })
-    })
-
-    it('suppresses the preview when the composer says encrypted', async () => {
-      mockEncryptionState = { kind: 'encrypted', protocolId: 'openpgp', displayName: 'OpenPGP', fingerprint: 'abc123', trust: 'tofu' }
-      mockGetSentMessage.mockReturnValue({ id: 'sent-1', body: 'hi', securityContext: { protocolId: 'openpgp' } })
-      render(<ChatView />)
-
-      fireEvent.click(screen.getByTestId('send-button'))
-
-      await waitFor(() => {
-        expect(mockSendMessage).toHaveBeenCalled()
-      })
-
-      expect(mockProcessMessageForLinkPreview).not.toHaveBeenCalled()
+      expect(mockProcessMessageForLinkPreview).toHaveBeenCalledExactlyOnceWith('sent-1', 'test message', 'alice@example.com', 'chat')
     })
 
     it.each([
-      ['an encrypted sent row while the composer is still unresolved', { kind: 'disabled' }, { id: 'sent-1', body: 'hi', securityContext: { protocolId: 'openpgp' } }],
-      ['no stored sent row', { kind: 'disabled' }, undefined],
-      ['no stored sent row while the composer is unsupported', { kind: 'unsupported' }, undefined],
-    ] as const)('suppresses the preview with %s', async (_name, state, row) => {
+      ['an encrypted send while the composer is still unresolved', { kind: 'disabled' }, { encrypted: true }],
+      ['an encrypted send with an encrypted composer', { kind: 'encrypted', protocolId: 'openpgp', displayName: 'OpenPGP', fingerprint: 'abc123', trust: 'tofu' }, { encrypted: true }],
+      ['no report of how it was sent', { kind: 'disabled' }, null],
+    ] as const)('suppresses the preview for %s', async (_name, state, outcome) => {
       mockEncryptionState = state as typeof mockEncryptionState
-      mockGetSentMessage.mockReturnValue(row)
-      render(<ChatView />)
-
-      fireEvent.click(screen.getByTestId('send-button'))
-
-      await waitFor(() => {
-        expect(mockSendMessage).toHaveBeenCalled()
-      })
+      sendReporting(outcome)
+      await sendAndSettle()
 
       expect(mockProcessMessageForLinkPreview).not.toHaveBeenCalled()
+    })
+
+    it('follows the SDK report, not a stale encrypted composer, for a clear send', async () => {
+      mockEncryptionState = { kind: 'encrypted', protocolId: 'openpgp', displayName: 'OpenPGP', fingerprint: 'abc123', trust: 'tofu' }
+      sendReporting({ encrypted: false })
+      await sendAndSettle()
+
+      expect(mockProcessMessageForLinkPreview).toHaveBeenCalledExactlyOnceWith('sent-1', 'test message', 'alice@example.com', 'chat')
     })
   })
 
