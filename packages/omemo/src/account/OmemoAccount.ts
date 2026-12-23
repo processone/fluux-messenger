@@ -55,6 +55,10 @@ interface SessionMeta {
   peerEk?: number[] // ephemeral pub of the key exchange that created this session, responder side
   rejectedEks?: number[][] // ephemeral pubs of crossed initiations this session won against
   confirmedAt?: number // ms clock reading when the peer's first reply cleared kexPending, initiator side only
+  /**
+   * A second ratchet with the same device. With `drainUntil` it is an exchange this session won
+   * against, kept to read its messages once each. Without, it is our own unanswered legacy start.
+   */
   provisional?: {
     meta: Omit<SessionMeta, 'provisional'>
     ratchet: number[]
@@ -590,9 +594,7 @@ export class OmemoAccount {
           if (!selected) continue
           const { meta, ratchet, key } = selected
           // A legacy peer may have adopted our initiating session instead of keeping its own.
-          if (meta.provisional?.drainUntil !== undefined && !withinCrossingWindow(this.now(), meta.provisional.drainUntil - CROSSED_START_WINDOW_MS)) {
-            meta.provisional = undefined
-          }
+          if (this.spareUse(meta, protocol) === 'expired') meta.provisional = undefined
           const outbound = legacy && meta.provisional?.drainUntil === undefined ? meta.provisional : undefined
           const sending = outbound?.meta ?? meta
           const wireIdentities = Uint8Array.from(sending.ad)
@@ -733,10 +735,7 @@ export class OmemoAccount {
   ): Promise<DecryptedMessage> {
     const protocol = opts?.protocol ?? 'omemo2'
     const legacy = protocol === 'legacy'
-    const ownJid = opts?.ownJid?.toLowerCase()
-    const mine = msg.keys.find(
-      (k) => k.rid === this.id.deviceId && (ownJid === undefined || k.jid.toLowerCase() === ownJid),
-    )
+    const mine = keyFor(msg, this.id.deviceId, opts?.ownJid)
     if (!mine) throw new OmemoError('not-addressed', 'message has no key for this device')
 
     let kex: OmemoKeyExchange | ReturnType<typeof decodeLegacyKeyExchange> | undefined
@@ -790,8 +789,16 @@ export class OmemoAccount {
     const sessionKey = sessionPeer(senderJid, protocol)
     const offset = keyOffset(protocol)
     const ownKey = this.wireIdentity(protocol)
-    const spare = legacy ? existing?.meta.provisional : undefined
-    const drain = spare?.drainUntil !== undefined && withinCrossingWindow(this.now(), spare.drainUntil - CROSSED_START_WINDOW_MS) ? spare : undefined
+    let spare = existing?.meta.provisional
+    const spareUse = existing && this.spareUse(existing.meta, protocol)
+    // A key exchange matched only by timing, and still coming after the window, is a restarted
+    // device: its ratchet takes over from where reading stopped, since its prekey is gone.
+    const restarted = kex !== undefined && spareUse === 'restart' && isExchange(spare!.meta, kex.ek)
+    if (restarted) {
+      existing = { meta: spare!.meta, ratchet: Uint8Array.from(spare!.ratchet), key: existing!.key }
+      spare = undefined
+    }
+    const drain = spareUse === 'drain' ? spare : undefined
     const authenticateDrain = () => {
       const state = deserializeRatchet(Uint8Array.from(drain!.ratchet))
       state.rng = this.rng
@@ -805,17 +812,17 @@ export class OmemoAccount {
       }
       return { content: result.content, senderIdentityKey: result.senderIdentityKey, replyDue: false }
     }
-    if (kex && drain?.meta.peerEk && bytesEqual(kex.ek, Uint8Array.from(drain.meta.peerEk))) {
+    if (kex && drain && isExchange(drain.meta, kex.ek)) {
       return saveDrain(authenticateDrain())
     }
     const continuesExisting =
       existing !== undefined &&
-      (!kex || (existing.meta.peerEk !== undefined && bytesEqual(Uint8Array.from(existing.meta.peerEk), kex.ek)))
+      (!kex || isExchange(existing.meta, kex.ek))
 
     // Crossed initiation: both sides started a session and each sent a key exchange. Both
     // must keep the SAME one, so the exchange whose initiator identity key sorts higher wins
-    // on both ends. A losing incoming exchange can still be read; in legacy OMEMO its
-    // receive progress lives in the same bounded spare slot.
+    // on both ends. A losing incoming exchange can still be read; its receive progress
+    // lives in the spare slot.
     const lostPendingCrossing =
       existing !== undefined && !continuesExisting && kex !== undefined && existing.meta.kexPending && compareBytes(kex.ik, ownKey) < 0
     // A later message of a handshake this session already won against: our reply may have
@@ -824,7 +831,7 @@ export class OmemoAccount {
       existing !== undefined &&
       !continuesExisting &&
       kex !== undefined &&
-      (existing.meta.rejectedEks ?? []).some((ek) => bytesEqual(Uint8Array.from(ek), kex.ek))
+      isRejected(existing.meta, kex.ek)
     // The losing side's FIRST message can arrive after the reply, when nothing is pending and
     // its ephemeral key was never seen. Within a bounded window after that reply, a
     // lower-sorting initiator may be the loser of the crossing. Timing alone cannot
@@ -853,6 +860,7 @@ export class OmemoAccount {
       state.rng = this.rng // receiving a new remote DH triggers a dhRatchet -> needs real rng
       ad = Uint8Array.from(meta.ad)
       senderIdentityKey = this.peerKeyFromAd(ad, protocol)
+      if (restarted) newSession = { ik: senderIdentityKey }
     } else if (kex) {
       // Authenticate BEFORE any persistent mutation: all reads below are safe pre-auth;
       // no write happens until the HMAC and the payload have both verified.
@@ -862,6 +870,9 @@ export class OmemoAccount {
       if (!spk) throw new OmemoError('malformed', 'key exchange names an unknown signed prekey')
       const storePreKeyId = kex.pkId === undefined ? undefined : kex.pkId + offset
       const otk = storePreKeyId === undefined ? null : await this.store.loadPreKey(storePreKeyId)
+      // Consuming the prekey is what stops an exchange from being opened again. Without it, one
+      // whose sender skipped the prekey would open every time. Legacy exchanges may name none.
+      if (storePreKeyId !== undefined && !otk) throw new OmemoError('malformed', 'key exchange names an unknown one-time prekey')
       let sharedSecret: Uint8Array
       try {
         ({ sharedSecret } = x3dhResponder({
@@ -933,33 +944,29 @@ export class OmemoAccount {
       meta.provisional = { meta: initiation, ratchet: [...existing.ratchet] }
     }
 
-    if ((lostPendingCrossing || (legacy && withinWindow)) && !opts?.archive && existing && kex) {
+    if (crossedAndLost && !opts?.archive && existing) {
       const kept: SessionMeta = { ...existing.meta }
       if (lostPendingCrossing) kept.rejectedEks = rememberRejected(kept, kex.ek)
-      if (legacy && (!spare || spare.drainUntil !== undefined)) {
+      const drains = !spare || spare.drainUntil !== undefined
+      if (drains) {
         // An exchange matched only by timing must not extend the original recovery window.
-        const start = lostPendingCrossing ? this.now() : kept.confirmedAt!
+        const start = lostPendingCrossing ? this.now() : kept.confirmedAt ?? this.now()
         kept.provisional = { meta, ratchet: [...serializeRatchet(opened.state)], drainUntil: start + CROSSED_START_WINDOW_MS }
       }
       await this.store.saveSession(sessionKey, sid, packSession(kept, existing.ratchet), existing.key)
+      if (drains && newSession?.consumedPreKey !== undefined) await this.consumePreKey(newSession.consumedPreKey, protocol)
     }
-    const received = opts?.archive && continuesExisting && !drain && !outbound && opened.received &&
+    const received = opts?.archive && continuesExisting && !restarted && !outbound && opened.received &&
       isArchiveCheckpoint(opened.received.advance) ? opened.received : undefined
     if (persist || received) {
-      if (meta.provisional?.drainUntil !== undefined && !withinCrossingWindow(this.now(), meta.provisional.drainUntil - CROSSED_START_WINDOW_MS)) {
-        meta.provisional = undefined
-      }
+      if (this.spareUse(meta, protocol) === 'expired') meta.provisional = undefined
       // Receiving any message clears our kex-pending flag (peer now has our session).
       if (meta.kexPending) meta.confirmedAt = this.now()
       meta.kexPending = false
       delete meta.pendingRepair
       if (newSession) {
         // Authenticated: consume the one-time prekey once and replace it in the published bundle.
-        if (newSession.consumedPreKey !== undefined) {
-          await this.store.removePreKey(newSession.consumedPreKey)
-          await this.topUpPreKeys(protocol)
-          this.bundles[protocol].current++
-        }
+        if (newSession.consumedPreKey !== undefined) await this.consumePreKey(newSession.consumedPreKey, protocol)
         await this.bindRemoteIdentity(senderJid, sid, newSession.ik, protocol)
       }
       const next = received ? keepReceivedKey(opened.state, received) : opened.state
@@ -971,6 +978,26 @@ export class OmemoAccount {
       content: opened.content, senderIdentityKey,
       replyDue: persist && answersHere && opened.received !== undefined && isReplyDue(before, opened.state, !!kex),
     }
+  }
+
+  /** Deletes a one-time prekey an authenticated key exchange used, and replaces it in the published bundle. */
+  private async consumePreKey(storeId: number, protocol: OmemoProtocol): Promise<void> {
+    await this.store.removePreKey(storeId)
+    await this.topUpPreKeys(protocol)
+    this.bundles[protocol].current++
+  }
+
+  /**
+   * What a session's spare ratchet is good for now. `drain`: it reads the messages of an exchange
+   * this session won against. `restart`: the window closed without proof of a crossing, so more
+   * messages on it come from a device that started over. `expired`: it is no longer read.
+   * An OMEMO 2 exchange known to have lost is read for as long as its sender keeps using it.
+   */
+  private spareUse({ provisional, rejectedEks }: SessionMeta, protocol?: OmemoProtocol): 'drain' | 'restart' | 'expired' | undefined {
+    if (provisional?.drainUntil === undefined) return undefined
+    if (withinCrossingWindow(this.now(), provisional.drainUntil - CROSSED_START_WINDOW_MS)) return 'drain'
+    if (!isRejected({ rejectedEks }, Uint8Array.from(provisional.meta.peerEk ?? []))) return 'restart'
+    return protocol === 'legacy' ? 'expired' : 'drain'
   }
 
   private authenticate(
@@ -1023,6 +1050,31 @@ export class OmemoAccount {
 function withinCrossingWindow(now: number, start: number | undefined): boolean {
   const elapsed = now - (start ?? NaN)
   return elapsed >= 0 && elapsed <= CROSSED_START_WINDOW_MS
+}
+
+function keyFor(msg: OmemoMessage, deviceId: number, ownJid?: string): OmemoKey | undefined {
+  const jid = ownJid?.toLowerCase()
+  return msg.keys.find((k) => k.rid === deviceId && (jid === undefined || k.jid.toLowerCase() === jid))
+}
+
+/**
+ * The part of an OMEMO 2 message for this device that its MAC covers, which is therefore the same
+ * in every copy that decrypts. The device ids, the key-exchange wrapper and the encoding around it
+ * are not covered: a server can rewrite them without the message failing to open.
+ */
+export function authenticatedPart(msg: OmemoMessage, deviceId: number, ownJid?: string): Uint8Array | undefined {
+  const mine = keyFor(msg, deviceId, ownJid)
+  if (!mine) return undefined
+  return decodeAuthMessage(mine.kex ? decodeKeyExchange(mine.data).message : mine.data).message
+}
+
+/** Whether `ek` opened this session's incoming key exchange. */
+function isExchange({ peerEk }: Pick<SessionMeta, 'peerEk'>, ek: Uint8Array): boolean {
+  return peerEk !== undefined && bytesEqual(Uint8Array.from(peerEk), ek)
+}
+
+function isRejected({ rejectedEks }: Pick<SessionMeta, 'rejectedEks'>, ek: Uint8Array): boolean {
+  return (rejectedEks ?? []).some((rejected) => bytesEqual(Uint8Array.from(rejected), ek))
 }
 
 function rememberRejected(meta: SessionMeta, epk: Uint8Array): number[][] {

@@ -26,7 +26,7 @@ import type {
   SecurityContext,
   XMLElementData,
 } from '@fluux/sdk'
-import { OmemoAccount, OmemoError, fingerprint } from '@fluux/omemo'
+import { OmemoAccount, OmemoError } from '@fluux/omemo'
 import type { OmemoMessage, OmemoProtocol } from '@fluux/omemo'
 import { PluginStorageOmemoStore } from './store'
 import { addDeviceToOwnList, fetchDeviceList, subscribeDeviceList, bundleSource, publishBundle, legacyBundleNode, type BundleLookup } from './pep'
@@ -39,6 +39,7 @@ import { isNodeAbsent, removeOwnDevices } from './deviceLists'
 import { allowsEncryption, surface } from './trust'
 import { isCorrectionMarker, legacyBody, legacyContent, splitLegacyMedia, withoutCorrectionMarker } from './legacyMedia'
 import { buildLegacyEncrypted, legacyReplayKey, parseLegacyEncrypted } from './legacyWire'
+import { replayKey } from './replayKey'
 
 const VERSIONS = ['omemo2', 'legacy'] as const
 const LIST_RETRY_DELAYS_MS = [250, 750] as const
@@ -1157,6 +1158,9 @@ export class OmemoPlugin implements E2EEPlugin {
       throw this.malformed('unreadable <encrypted> element')
     }
 
+    const replayKeyOf = (sender: string) => version === 'legacy'
+      ? legacyReplayKey(msg, acc.publishableDeviceId(), sender) : replayKey(msg, acc.publishableDeviceId(), own, sender)
+
     // Import older decisions before a first incoming exchange can update the old session binding.
     this.watch(senderJid)
     await this.trust.finishMigration(senderJid)
@@ -1200,8 +1204,7 @@ export class OmemoPlugin implements E2EEPlugin {
         const securityContext = await this.resolveInboundSecurity(
           senderJid, msg.sid, err.senderIdentityKey ?? new Uint8Array(0), 'duplicate', version,
         )
-        const candidate = version === 'legacy' && err.senderIdentityKey?.length
-          ? await legacyReplayKey(msg, acc.publishableDeviceId(), keyFingerprint(err.senderIdentityKey)) : undefined
+        const candidate = err.senderIdentityKey?.length ? await replayKeyOf(keyFingerprint(err.senderIdentityKey)) : undefined
         return {
           status: 'control-message',
           senderDevice: { jid: senderJid, deviceId: String(msg.sid) },
@@ -1230,7 +1233,7 @@ export class OmemoPlugin implements E2EEPlugin {
       const senderFingerprint = keyFingerprint(senderIdentityKey)
       return { status: 'ok', plaintext, senderDevice, securityContext: {
         ...securityContext, authenticatedDevice: { ...senderDevice, fingerprint: senderFingerprint },
-        legacyReplayKey: await legacyReplayKey(msg, acc.publishableDeviceId(), senderFingerprint),
+        legacyReplayKey: await replayKeyOf(senderFingerprint),
         ...await this.textOnlyParticipants(conversationPeer, { jid: senderJid, fingerprint: senderFingerprint }),
       } }
     }
@@ -1257,11 +1260,13 @@ export class OmemoPlugin implements E2EEPlugin {
 
     const plaintext = new TextEncoder().encode(serializePayloadEnvelope(env.content))
     const authoredAt = env.timeIso ? new Date(env.timeIso) : undefined
+    const senderFingerprint = keyFingerprint(senderIdentityKey)
     return {
       plaintext, status: 'ok', senderDevice,
       securityContext: {
         ...securityContext,
-        authenticatedDevice: { ...senderDevice, fingerprint: hex(fingerprint(senderIdentityKey)) },
+        authenticatedDevice: { ...senderDevice, fingerprint: senderFingerprint },
+        legacyReplayKey: await replayKeyOf(senderFingerprint),
         ...await this.textOnlyParticipants(conversationPeer),
       },
       ...(authoredAt ? { authoredAt } : {}),

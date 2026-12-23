@@ -253,7 +253,10 @@ export interface MessageSecurityContext {
   fingerprint?: string
   /** The original device identity that authenticated the stored content, if known. */
   authenticatedDevice?: { jid: string; deviceId: string; fingerprint: string }
-  /** Local delivery identity, set only after authenticating the legacy ciphertext. */
+  /**
+   * Local delivery identity, set only after authenticating the ciphertext. Both OMEMO versions set
+   * it; the name says legacy because stored rows and their index already use it.
+   */
   legacyReplayKey?: string
   /**
    * Bare JIDs, in lower case, of the participants who have a device that encrypts text only.

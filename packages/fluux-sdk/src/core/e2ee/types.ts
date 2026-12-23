@@ -174,14 +174,17 @@ export interface SecurityContext {
    * never infer it from a ciphertext header, a duplicate or a failed decrypt.
    */
   authenticatedDevice?: DeviceIdentifier & { fingerprint: string }
-  /** Local delivery identity, set only after authenticating the legacy ciphertext. */
+  /**
+   * Local delivery identity, set only after authenticating the ciphertext. Both OMEMO versions set
+   * it; the name says legacy because stored rows and their index already use it.
+   */
   legacyReplayKey?: string
   /**
    * Bare JIDs, in lower case, of the participants who have a device that encrypts text only.
    * Their reactions and retractions arrive in cleartext, so an unauthenticated one is still accepted.
    */
   cleartextSignalsFrom?: string[]
-  /** On a consumed legacy payload, not proof unless it matches a retained authenticated copy. */
+  /** On a consumed OMEMO payload, not proof unless it matches a retained authenticated copy. */
   legacyReplayCandidate?: string
 }
 

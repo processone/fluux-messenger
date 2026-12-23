@@ -29,10 +29,10 @@ const encryptedEdit = (body = 'corrected') => xml('message', { from: `${PEER}/we
 beforeEach(setUpEncryptedConversation)
 afterEach(tearDownEncryptedConversation)
 
-// Both OMEMO versions share one protocol id; only legacy rows carry a replay key.
+// Both OMEMO versions share one protocol id, and their rows carry a replay key.
 describe.each<[string, MessageSecurityContext]>([
   ['OpenPGP', verified('openpgp')],
-  ['OMEMO 2', verified('omemo:2')],
+  ['OMEMO 2', { ...verified('omemo:2'), legacyReplayKey: 'key-2' }],
   ['legacy OMEMO', { ...verified('omemo:2'), legacyReplayKey: 'key-1' }],
 ])('a cleartext edit of a message encrypted with %s', (_name, securityContext) => {
   const intact = { body: 'genuine', securityContext }
@@ -166,6 +166,12 @@ describe('edits of encrypted messages', () => {
       correctionRevision: { ids: ['id:edit-1'], supersedes: [] } }, { actorJid: from }, OWN)
     expect(result).toBe('refused')
     expect((await cache.getMessages('room', roomJid, {}))[0]).toMatchObject(intact)
+  })
+
+  it('takes the replay key of a message that becomes readable later', () => {
+    const securityContext = { ...verified('omemo:2'), legacyReplayKey: 'key-1' }
+    expect(resolveCorrectionUpdates(original({ encryptedPayload: '<encrypted/>' }), { body: 'genuine', securityContext }))
+      .toMatchObject({ securityContext })
   })
 
   it('keeps the replay key of a legacy message when a later edit brings its own security context', () => {
