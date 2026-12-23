@@ -42,4 +42,17 @@ describe('reduced visual effects', () => {
       .filter(({ value }) => [...value.matchAll(/-?[\d.]+(?:px)?\s+-?[\d.]+(?:px)?\s+([\d.]+)px/g)].some(m => Number(m[1]) > 8))
     expect(literal).toEqual([])
   })
+
+  it('moves typing dots and spinners in steps, so the page is not redrawn on every frame', () => {
+    expect(reduced(' .typing-dot')).toMatch(/animation: typing-dot-bounce 1\.2s steps\(\d, end\) infinite;/)
+    expect(reduced(' [class*="animate-spin"]')).toMatch(/animation-timing-function: steps\(\d, end\);/)
+  })
+})
+
+describe('typing dots', () => {
+  // A background colour cannot be animated on the graphics card: each change redraws the page.
+  it('change colour in steps even with full effects', () => {
+    const dots = rules.find(({ selector }) => selector === '.typing-dot')?.body
+    expect(dots).toMatch(/typing-dot-aurora 2\.4s steps\(\d, end\) infinite/)
+  })
 })
