@@ -32,6 +32,7 @@ New desktop connection diagnostics omit WebSocket URL credentials, paths, query 
 |---------|-------------------------------------------------------|
 | macOS   | `~/Library/Logs/net.processone.fluux/daily/`          |
 | Linux   | `~/.local/share/net.processone.fluux/logs/daily/`     |
+| Linux (Flatpak) | `~/.var/app/net.process_one.fluux/data/net.processone.fluux/logs/daily/` |
 | Windows | `%LOCALAPPDATA%\net.processone.fluux\logs\daily\`          |
 
 You can also open the log directory from the app menu: **Reveal Logs in Finder** (macOS) or **Open Logs Folder** (Windows). It shows the log folder with `daily` selected, so earlier logs are visible beside it.
@@ -141,7 +142,7 @@ A start counts as finished once the interface has been up for five seconds, or w
 FLUUX_GPU=0 fluux-messenger
 ```
 
-The choice is saved in `graphics-acceleration.json`, in `~/.config/net.processone.fluux/`. Without that file, Fluux decides again from your graphics card. To keep acceleration off, turn the setting on and off again, or put `"off"`, with the quotes, in the file.
+The choice is saved in `graphics-acceleration.json`, in `~/.config/net.processone.fluux/`, or `~/.var/app/net.process_one.fluux/config/net.processone.fluux/` with the Flatpak. Without that file, Fluux decides again from your graphics card. To keep acceleration off, turn the setting on and off again, or put `"off"`, with the quotes, in the file.
 
 ### Choosing for one launch
 

@@ -1461,9 +1461,11 @@ fn main() {
         eprintln!();
         eprintln!("Environment variables:");
         eprintln!("  RUST_LOG              Override log filter (e.g. RUST_LOG=debug)");
-        eprintln!("  FLUUX_GPU=1           Try accelerated compositing (Linux, off by default:");
-        eprintln!("                        it can crash on Wayland or be slower without a GPU)");
-        eprintln!("  FLUUX_GPU=0           Force CPU painting (Linux)");
+        eprintln!("  FLUUX_GPU=1           Use accelerated compositing for this launch (Linux):");
+        eprintln!("                        it can crash on Wayland or be slower without a GPU");
+        eprintln!("  FLUUX_GPU=0           Force CPU painting for this launch (Linux)");
+        eprintln!("                        Not set: Settings decides, or the graphics card if");
+        eprintln!("                        the setting was never used (AMD and Intel only)");
         std::process::exit(0);
     }
 
