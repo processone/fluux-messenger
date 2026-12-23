@@ -42,6 +42,7 @@ export const changelog: ChangelogEntry[] = [
         'After a connection loss, Fluux checks the server archive before retrying an unconfirmed encrypted message, even after you restart the app.',
         'In chats and rooms, the reaction banner disappears when the person shown in it removes their last reaction to the message.',
         'Typing dots and loading spinners use less processor time, mostly on Linux and wherever visual effects are off in Settings → Performance',
+        'If the connection drops and comes back while Fluux is starting, Attach file and server history search no longer turn off or stay off',
         'Desktop logs and XMPP console diagnostic events show the WebSocket server without including its URL credentials or private path and query values',
       ],
     }],

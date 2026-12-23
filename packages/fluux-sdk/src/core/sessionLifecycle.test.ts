@@ -18,7 +18,7 @@ Object.defineProperty(globalThis, 'localStorage', {
 })
 
 import { SessionLifecycleEngine, type SessionLifecycleDeps } from './sessionLifecycle'
-import { createMockClientWithSDKEvents, createMockRoom, createMockStoreRefs, createMockStores, type MockStoreBindings } from './test-utils'
+import { createMockClientWithSDKEvents, createMockElement, createMockRoom, createMockStoreRefs, createMockStores, type MockStoreBindings } from './test-utils'
 import type { Contact, SessionPhase, StoreBindings } from './types'
 import { createStoreBindings } from '../bindings/storeBindings'
 import { createDefaultStoreBindings } from './defaultStoreBindings'
@@ -28,7 +28,8 @@ import { chatStore } from '../stores/chatStore'
 import { connectionStore } from '../stores/connectionStore'
 import { setupBackgroundSyncSideEffects } from './backgroundSync'
 import { setupConversationSyncSideEffects } from './conversationSyncSideEffects'
-import { NS_MAM } from './namespaces'
+import { NS_DISCO_INFO, NS_DISCO_ITEMS, NS_FULLTEXT, NS_HTTP_UPLOAD, NS_MAM } from './namespaces'
+import { Discovery } from './modules/Discovery'
 import { MUC } from './modules/MUC'
 import type { MAM } from './modules/MAM'
 import type { ModuleDependencies } from './modules/BaseModule'
@@ -40,6 +41,7 @@ function makeMockModules() {
       resetSessionCache: vi.fn(),
       fetchServerInfo: vi.fn().mockResolvedValue(undefined),
       discoverHttpUploadService: vi.fn().mockResolvedValue(undefined),
+      isUnanswered: vi.fn().mockReturnValue(false),
     },
     admin: { discoverAdminCommands: vi.fn().mockResolvedValue(undefined) },
     roster: {
@@ -187,6 +189,84 @@ describe('SessionLifecycleEngine', () => {
     expect(modules.profile.fetchOwnProfile).toHaveBeenLastCalledWith({ avatar: expect.any(Function), nickname: undefined, pendingOnly: true })
     expect(modules.discovery.fetchServerInfo).toHaveBeenCalledOnce()
     expect(modules.discovery.discoverHttpUploadService).toHaveBeenCalledOnce()
+  })
+
+  describe('server features the lost connection left unanswered', () => {
+    const jid = 'me@example.com/web'
+    const features = (...vars: string[]) => createMockElement('iq', { type: 'result' }, [
+      { name: 'query', attrs: { xmlns: NS_DISCO_INFO }, children: vars.map(name => ({ name: 'feature', attrs: { var: name } })) },
+      { name: 'query', attrs: { xmlns: NS_DISCO_ITEMS } },
+    ])
+    let xmpp: object
+    let sendIQ: ReturnType<typeof vi.fn<ModuleDependencies['sendIQ']>>
+    let emitSDK: ReturnType<typeof vi.fn>
+    let discovery: Discovery
+    const published = (name: string) => emitSDK.mock.calls.filter(([event]) => event === name).map(([, payload]) => payload)
+    const resume = async () => {
+      xmpp = {}
+      await engine.handleConnectionSuccess(true, undefined, 5_000)
+      await vi.waitFor(() => expect(sendIQ.mock.results.every(result => result.type === 'return')).toBe(true))
+      await new Promise(resolve => setTimeout(resolve, 0))
+    }
+
+    beforeEach(() => {
+      localStorageMock.setItem(`fluux:cache-marker:${jid}`, '123')
+      xmpp = {}
+      sendIQ = vi.fn()
+      emitSDK = vi.fn((event: string, payload: { service: never }) => {
+        if (event === 'connection:http-upload-service') stores.connection.getHttpUploadService.mockReturnValue(payload.service)
+      })
+      discovery = new Discovery({ stores, getCurrentJid: () => jid, getXmpp: () => xmpp, sendIQ, emitSDK } as unknown as ModuleDependencies)
+      engine = new SessionLifecycleEngine({
+        ...modules, discovery, getStores: () => stores, getCurrentJid: () => jid, getXmpp: () => xmpp,
+        ensureE2EEManager, sendStanza: vi.fn().mockResolvedValue(undefined), emitSDK: vi.fn(), emitOnline, emitSessionPhase,
+        emitFreshSessionInputsReady, emitFreshSessionDiscoverySettled, emitConversationListReady, connectPresence,
+      } as unknown as SessionLifecycleDeps)
+    })
+
+    it('are asked for again when the stream resumes', async () => {
+      sendIQ.mockReturnValue(new Promise(() => {}))
+      void discovery.discoverHttpUploadService()
+      void discovery.discoverMAMSearchCapability()
+      sendIQ.mockResolvedValue(features(NS_HTTP_UPLOAD, NS_FULLTEXT))
+      await resume()
+
+      expect(published('connection:http-upload-service')).toEqual([{ service: expect.objectContaining({ jid: 'example.com' }) }])
+      expect(published('connection:history-search')).toEqual([{ supported: true }])
+    })
+
+    it('are asked for after a reload that resumes the stream', async () => {
+      sendIQ.mockResolvedValue(features(NS_HTTP_UPLOAD, NS_FULLTEXT))
+      await resume()
+
+      expect(published('connection:http-upload-service')).toHaveLength(1)
+      expect(published('connection:history-search')).toEqual([{ supported: true }])
+    })
+
+    it.each([
+      { name: 'offers them', vars: [NS_HTTP_UPLOAD, NS_FULLTEXT] },
+      { name: 'does not offer them', vars: ['urn:xmpp:ping'] },
+    ])('are not asked for again once the server answered that it $name', async ({ vars }) => {
+      sendIQ.mockResolvedValue(features(...vars))
+      await discovery.discoverHttpUploadService()
+      await discovery.discoverMAMSearchCapability()
+      sendIQ.mockClear()
+      await resume()
+
+      expect(sendIQ).not.toHaveBeenCalled()
+    })
+
+    it('are asked for again after a request timed out on the same connection', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      sendIQ.mockRejectedValue(Object.assign(new Error(''), { name: 'TimeoutError' }))
+      await discovery.discoverHttpUploadService()
+      await discovery.discoverMAMSearchCapability()
+      sendIQ.mockResolvedValue(features(NS_HTTP_UPLOAD, NS_FULLTEXT))
+      await resume()
+
+      expect(published('connection:http-upload-service').at(-1)).toEqual({ service: expect.objectContaining({ jid: 'example.com' }) })
+      expect(published('connection:history-search').at(-1)).toEqual({ supported: true })
+    })
   })
 
   it('increments the session generation on each connection so a stale run can bail', async () => {
