@@ -60,13 +60,14 @@ export interface PeerRequests {
   connect: { input: undefined; output: Identity }
   send: { input: Content & { to: string; inspectExchange?: boolean }; output: { id?: string; captionId?: string; code?: string; outgoing: Wire[] } }
   recovery: { input: 'hold' | 'status' | 'release'; output: { reading: boolean; conflicts: number } }
-  reconcile: { input: { to: string; messages: Sample[] }; output: { archived: string[]; retried: string[]; wireIds: string[]; outgoing: Wire[] } }
+  reconcile: { input: { to: string; messages: Sample[]; pauseBefore?: string }; output: { archived: string[]; retried: string[]; wireIds: string[]; outgoing: Wire[] } }
   burst: { input: { to: string; bodies: string[]; cutAfter?: number }; output: { ids: string[]; wireIds: string[]; outgoing: Wire[] } }
   wait: { input: { id: string; body: string }; output: { received: true } }
   slot: { input: { name: string; size: number }; output: Awaited<ReturnType<XMPPClient['server']['requestUploadSlot']>> }
   attachment: { input: { peer: string; id: string; captionId: string }; output: FileAttachment | undefined }
   incomingId: { input: { from: string; body: string }; output: string | undefined }
   observe: { input: Content & { id: string; inspectExchange?: boolean }; output: { wire: Wire[]; events: number; exposed: number; delivered: number; outgoing: number; attachment: number; notAddressedWithoutAttachment: number } }
+  receivedIds: { input: string; output: string[] }
   sentCursor: { input: undefined; output: number }
   sentSince: { input: { from: number; to: string; allow: string }; output: number }
   focus: { input: string; output: void }
@@ -191,6 +192,9 @@ class LiveClient extends XMPPClient {
       hold.stanza = parse(stanza.toString())
       return
     }
+    if (retryPause && stanza.is('message') && wireId(stanza) === retryPause.id) {
+      await retryPause.gate.wait
+    }
     const cut = burstCut
     if (cut && stanza.is('message') && stanza.attrs.to === cut.to && stanza.getChild('origin-id', NS_STANZA_ID)) {
       // Suppress acknowledgements even for the prefix that the server receives.
@@ -220,6 +224,12 @@ class LiveClient extends XMPPClient {
   async barrier(): Promise<void> {
     await this.sendIQ(xml('iq', { type: 'get' }, xml('ping', { xmlns: NS_PING })), 5_000)
   }
+
+  async acknowledgeSetup(): Promise<void> {
+    // Keep session setup messages out of the deliberate SM acknowledgement gap.
+    await this.sendStanza(xml('r', { xmlns: 'urn:xmpp:sm:3' }))
+    await this.barrier()
+  }
 }
 
 // Hold reconnect traffic until the other installation has confirmed its PEP changes.
@@ -229,6 +239,7 @@ function gate() {
   return { wait, release }
 }
 let recoveryGate: ReturnType<typeof gate> | undefined
+let retryPause: { id: string; gate: ReturnType<typeof gate> } | undefined
 let recoveryReading = false
 let recoveryConflicts = 0
 let offlineGate: ReturnType<typeof gate> | undefined
@@ -476,13 +487,17 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
     if (action === 'hold') recoveryGate = gate()
     if (action === 'release') {
       recoveryGate?.release()
+      retryPause?.gate.release()
       recoveryGate = undefined
     }
     return { reading: recoveryReading, conflicts: recoveryConflicts }
   },
-  async reconcile({ to, messages }) {
+  async reconcile({ to, messages, pauseBefore }) {
+    if (pauseBefore) retryPause = { id: pauseBefore, gate: gate() }
     const start = outgoing.length
-    const result = await manualQuery.run(new Set<string>(), () => client.messages.reconcileEncryptedBurst(to, messages))
+    const result = await manualQuery.run(new Set<string>(), () => client.messages.reconcileEncryptedBurst(to, messages, {
+      authoritativeResourceDiscovery: process.env.OMEMO_LIVE_CLAIMS === '1' || process.env.OMEMO_ANDROID === 'owner-crash',
+    }))
     await client.barrier()
     const sent = outgoing.slice(start).filter(stanza => stanza.attrs.to === to && !isEmptyReply(stanza) &&
       (stanza.getChild('body') || stanza.getChild('encrypted')))
@@ -498,6 +513,7 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
         throw new Error('Expected one loopback connection and a split within the burst')
       }
       if (!client.getStreamManagementState()?.id) throw new Error('Stream management is unavailable')
+      await client.acknowledgeSetup()
       sessions.length = 0
       unconfirmed.length = 0
       burstCut = { to, after: cutAfter, count: 0, upstream, forward: gate() }
@@ -562,6 +578,11 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
           ? attachment.name === content.attachment.name && attachment.mediaType === content.attachment.mediaType && attachment.size === content.attachment.size
           : attachment.name === 'random.bin' && attachment.size === undefined)).length,
     }
+  },
+  async receivedIds(from) {
+    return received.filter(({ stanza, carbon }) => !carbon && stanza.attrs.from?.split('/')[0] === from &&
+      !isEmptyReply(stanza) && (stanza.getChild('body') || stanza.getChild('encrypted')))
+      .map(({ stanza }) => wireId(stanza))
   },
   async sentCursor() { return outgoing.length },
   async sentSince({ from, to, allow }) {
@@ -742,6 +763,7 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
   enable,
   async disconnect() {
     recoveryGate?.release()
+    retryPause?.gate.release()
     burstCut?.forward.release()
     offlineGate?.release()
     listGate?.release()

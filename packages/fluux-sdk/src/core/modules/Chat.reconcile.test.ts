@@ -1,6 +1,6 @@
 import { xml, type Element } from '@xmpp/client'
 import { describe, expect, it, vi } from 'vitest'
-import { NS_FORWARD, NS_MAM, NS_PUBSUB, NS_RSM, NS_STANZA_ID } from '../namespaces'
+import { NS_DISCO_ITEMS, NS_FORWARD, NS_MAM, NS_PUBSUB, NS_RSM, NS_STANZA_ID } from '../namespaces'
 import type { ModuleDependencies } from './BaseModule'
 import { Chat } from './Chat'
 import { MAM } from './MAM'
@@ -170,6 +170,24 @@ describe('explicit encrypted text recovery after stream expiry', () => {
     }
   })
 
+  it('does not report success or release a successor claim after losing the stream on the final retry', async () => {
+    const claims = new Set<string>()
+    const owner = setup([['a', 'b', 'c']], true, 3, claims)
+    const survivor = setup([['a', 'b', 'c', 'd']], true, 4, claims)
+    const requests = vi.spyOn(owner.deps, 'sendIQ')
+    owner.resend.mockImplementationOnce(async () => {
+      // The write reached MAM, but the original stream expired before completion.
+      owner.deps.getCurrentJid = () => null
+      claims.clear()
+      expect(await survivor.chat.reconcileEncryptedBurst(peer, burst)).toEqual({
+        archived: ['a', 'b', 'c', 'd'], retried: [],
+      })
+    })
+    await expect(owner.chat.reconcileEncryptedBurst(peer, burst)).rejects.toMatchObject({ name: 'AbortError' })
+    expect(survivor.resend).not.toHaveBeenCalled()
+    expect(requests.mock.calls.some(([iq]) => iq.getChild('pubsub', NS_PUBSUB + '#owner'))).toBe(false)
+  })
+
   it('releases the claim and stops at a failed retry', async () => {
     const claims = new Set<string>()
     const { chat, resend } = setup([['a']], true, 1, claims)
@@ -191,6 +209,144 @@ describe('explicit encrypted text recovery after stream expiry', () => {
     await expect(chat.reconcileEncryptedBurst(peer, burst)).rejects.toThrow('lost response')
     expect(resend).not.toHaveBeenCalled()
     expect(claims.size).toBe(1)
+  })
+})
+
+describe('recovery with authoritative account discovery', () => {
+  function account() {
+    const claims = new Map<string, string>()
+    const resources = new Set<string>()
+    const delivered = ['a']
+    const options = { authoritativeResourceDiscovery: true }
+    function device(resource: string) {
+      const jid = own + '/' + resource
+      resources.add(jid)
+      const stream = { id: resource, enabled: true }
+      const { chat, deps, mam, resend } = setup([])
+      const client = { jid, streamManagement: stream } as unknown as ReturnType<ModuleDependencies['getXmpp']>
+      deps.getCurrentJid = () => jid
+      deps.getXmpp = () => client
+      const lookup = vi.spyOn(mam, 'archivedBurstPrefix').mockImplementation(async () => delivered.length)
+      resend.mockImplementation(async (_, __, id, _file, _refs, _copy, _encrypted, check) => {
+        check?.()
+        delivered.push(id)
+      })
+      const disco = () => xml('iq', { type: 'result', from: own },
+        xml('query', { xmlns: NS_DISCO_ITEMS },
+          ...Array.from(resources, jid => xml('item', { jid })),
+          ...Array.from(claims, ([node, name]) => xml('item', { jid: own, node, name }))))
+      const discover = vi.fn(disco)
+      const conflict = vi.fn()
+      const release = vi.fn()
+      deps.sendIQ = async iq => {
+        if (iq.getChild('query', NS_DISCO_ITEMS)) return discover()
+        const pubsub = iq.getChild('pubsub', NS_PUBSUB)
+        const node = pubsub?.getChild('create')?.attrs.node
+        if (node) {
+          if (claims.has(node)) {
+            conflict(node)
+            throw Object.assign(new Error('busy'), { condition: 'conflict' })
+          }
+          const fields = pubsub!.getChild('configure')!.getChild('x')!.getChildren('field')
+          const name = fields.find(f => f.attrs.var === 'pubsub#title')!.getChildText('value')!
+          claims.set(node, name)
+        } else {
+          const key = iq.getChild('pubsub', NS_PUBSUB + '#owner')!.getChild('delete')!.attrs.node
+          release(key)
+          expect(claims.delete(key)).toBe(true)
+        }
+        return xml('iq', { type: 'result' })
+      }
+      const run = () => chat.reconcileEncryptedBurst(peer, burst, options)
+      return { run, stream, jid, lookup, resend, disco, discover, conflict, release }
+    }
+    const owner = device('owner')
+    owner.lookup.mockImplementationOnce(async () => {
+      owner.stream.enabled = false
+      throw new Error('disconnected')
+    })
+    return { claims, resources, delivered, device, owner }
+  }
+
+  it('waits through resumption and serializes two successors after expiry', async () => {
+    const { claims, resources, delivered, device, owner } = account()
+    await expect(owner.run()).rejects.toThrow('disconnected')
+    const first = device('desktop')
+    const other = device('tablet')
+    let resume!: () => void
+    const blocked = new Promise<void>(resolve => { resume = resolve })
+    first.lookup.mockImplementationOnce(async () => { await blocked; return delivered.length })
+    const pending = first.run()
+    await vi.waitFor(() => expect(first.conflict.mock.calls.length).toBeGreaterThan(1))
+    expect(first.lookup).not.toHaveBeenCalled()
+    expect(first.release).not.toHaveBeenCalled()
+    resources.delete(owner.jid)
+    await vi.waitFor(() => expect(first.lookup).toHaveBeenCalled())
+    const second = other.run()
+    try {
+      await vi.waitFor(() => expect(other.conflict.mock.calls.length).toBeGreaterThan(1))
+      expect(other.lookup).not.toHaveBeenCalled()
+      expect(other.release).not.toHaveBeenCalled()
+    } finally { resume() }
+    const results = await Promise.all([pending, second])
+    expect(results.map(result => result.retried)).toEqual([['b', 'c', 'd'], []])
+    expect(delivered).toEqual(['a', 'b', 'c', 'd'])
+    expect(other.resend).not.toHaveBeenCalled()
+    expect(claims.size).toBe(0)
+  })
+
+  it('rejects a replaced parent generation without deleting the new claim', async () => {
+    const { device, owner, claims, resources } = account()
+    await expect(owner.run()).rejects.toThrow('disconnected')
+    resources.delete(owner.jid)
+    const next = device('desktop')
+    const [root] = claims.keys()
+    next.discover.mockImplementationOnce(() => {
+      const snapshot = next.disco()
+      claims.set(root, 'replacement')
+      return snapshot
+    })
+    await expect(next.run()).rejects.toThrow('Recovery owner changed')
+    expect(next.lookup).not.toHaveBeenCalled()
+    expect(claims).toEqual(new Map([[root, 'replacement']]))
+  })
+
+  it('rejects paginated discovery without reading MAM or releasing an orphan', async () => {
+    const { device, owner, resources, claims } = account()
+    await expect(owner.run()).rejects.toThrow('disconnected')
+    resources.delete(owner.jid)
+    const next = device('desktop')
+    const partial = next.disco()
+    partial.getChild('query')!.children.push(xml('set', { xmlns: NS_RSM }))
+    next.discover.mockReturnValueOnce(partial)
+    await expect(next.run()).rejects.toThrow('Incomplete recovery discovery')
+    expect(next.lookup).not.toHaveBeenCalled()
+    expect(claims.size).toBe(1)
+  })
+
+  it('does not release a node when discovery reports another owner after acquisition', async () => {
+    const { device, claims } = account()
+    const next = device('desktop')
+    next.discover.mockImplementationOnce(() => {
+      const [node] = claims.keys()
+      claims.set(node, 'another owner')
+      return next.disco()
+    })
+    await expect(next.run()).rejects.toThrow('Unconfirmed recovery owner')
+    expect(next.release).not.toHaveBeenCalled()
+    expect(next.lookup).not.toHaveBeenCalled()
+  })
+
+  it('fences a delayed retry if the same resource rebinds during encryption', async () => {
+    const { device } = account()
+    const old = device('desktop')
+    old.resend.mockImplementationOnce(async (...args) => {
+      old.stream.id = 'replacement'
+      args[7]!()
+    })
+    await expect(old.run()).rejects.toMatchObject({ name: 'AbortError' })
+    expect(old.release).not.toHaveBeenCalled()
+    expect(old.resend).toHaveBeenCalledTimes(1)
   })
 })
 

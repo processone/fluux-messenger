@@ -1322,12 +1322,13 @@ export class Chat extends BaseModule {
     storedForwarded?: ForwardedCopy,
     /** The row first went out encrypted: a retry must preserve its protection. */
     wasEncrypted?: boolean,
+    beforeWrite?: () => void,
   ): Promise<void> {
     // Before the first await: the caller has just cleared the error, so this record now stands for it.
     const finishRetry = this.deps.beginMessageRetry?.(getBareJid(to), messageId)
     let sent = false
     try {
-      await this.sendRetry(to, body, messageId, attachment, storedReferences, storedForwarded, wasEncrypted)
+      await this.sendRetry(to, body, messageId, attachment, storedReferences, storedForwarded, wasEncrypted, beforeWrite)
       sent = true
     } finally {
       finishRetry?.(sent)
@@ -1347,8 +1348,17 @@ export class Chat extends BaseModule {
    * messages in write order, including the same first ID on every device.
    * Recovery requires exclusive PEP node creation and deletion. An ambiguous
    * archive or unavailable claim leaves retries to the caller.
+   *
+   * Only enable authoritativeResourceDiscovery on a server that returns
+   * every bound and resumable resource and private PEP node title in bare
+   * JID disco, and commits all stream writes before removing the resource.
+   * Incomplete resource discovery can cause duplicate sends.
    */
-  async reconcileEncryptedBurst(to: string, messages: readonly { id: string; body: string }[]) {
+  async reconcileEncryptedBurst(
+    to: string,
+    messages: readonly { id: string; body: string }[],
+    options: { authoritativeResourceDiscovery?: boolean } = {},
+  ) {
     const peer = getBareJid(to)
     const session = this.captureQuery()
     const batch = messages.map(({ id, body }) => ({ id, body }))
@@ -1359,15 +1369,15 @@ export class Chat extends BaseModule {
     if (this.recoveringPeers.has(peer)) throw new Error('Recovery already in progress')
     this.recoveringPeers.add(peer)
     try {
-      return await withBurstClaim(this.deps, ids[0], session, async () => {
+      return await withBurstClaim(this.deps, ids[0], session, async check => {
         // Read after acquisition: another device may have advanced the prefix.
         const prefix = await this.mamModule.archivedBurstPrefix(peer, ids)
         for (const { id, body } of batch.slice(prefix)) {
-          session.assertCurrent()
-          await this.resendMessage(peer, body, id, undefined, undefined, undefined, true)
+          check()
+          await this.resendMessage(peer, body, id, undefined, undefined, undefined, true, check)
         }
         return { archived: ids.slice(0, prefix), retried: ids.slice(prefix) }
-      })
+      }, options.authoritativeResourceDiscovery)
     } finally {
       this.recoveringPeers.delete(peer)
     }
@@ -1381,6 +1391,7 @@ export class Chat extends BaseModule {
     storedReferences?: MessageReference[],
     storedForwarded?: ForwardedCopy,
     wasEncrypted?: boolean,
+    beforeWrite?: () => void,
   ): Promise<void> {
     const recipient = getBareJid(to)
 
@@ -1469,7 +1480,8 @@ export class Chat extends BaseModule {
     }
 
     const message = xml('message', { to: recipient, type: 'chat', id: messageId }, ...children)
-    await this.deps.sendStanza(message)
+    if (beforeWrite) await this.deps.sendStanza(message, beforeWrite)
+    else await this.deps.sendStanza(message)
   }
 
   /**
