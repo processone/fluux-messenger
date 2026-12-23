@@ -358,9 +358,10 @@ The following checks apply in both environments.
   32 settled rows and 650 list descendants (typically 11, 21 and 426).
   The margins accommodate small layout differences while catching duplicate
   page loads, per-message lookups and loss of virtualization.
-- First-visible budgets are 60 ms P50 and 100 ms P90. Local development
-  runs typically measured 30–40 ms P50 and 34–52 ms P90. The median budget
-  leaves headroom and the tail budget matches the slow-stage threshold.
+- First-visible targets are 60 ms P50 and 100 ms P90. Only WebKit in
+  non-strict CI uses a 70 ms P50 warning limit, based on dedicated runner
+  medians of 65–70 ms. Local runs, strict runs and Chromium retain 60/100 ms.
+  The JSON records both the targets (`targetsMs`) and applied limits (`budgetsMs`).
   Evaluate each percentile separately across three consecutive ten-switch
   blocks. A breach requires two blocks over budget. Nearest-rank P90 ignores
   the worst sample in each block. Overall percentiles are descriptive.
