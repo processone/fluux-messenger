@@ -157,6 +157,7 @@ const ENGINES = [
 
 const excludeChromiumScrollReading = process.env.FLUUX_E2E_EXCLUDE_CHROMIUM_SCROLL_READING === '1'
 const excludeWebkitScrollReading = process.env.FLUUX_E2E_EXCLUDE_WEBKIT_SCROLL_READING === '1'
+const excludeCachedRoomSwitch = process.env.FLUUX_E2E_EXCLUDE_CACHED_ROOM_SWITCH === '1'
 
 export default defineConfig({
   testDir: '.',
@@ -273,6 +274,7 @@ export default defineConfig({
       use: { ...devices['Desktop Safari'], ...WEBKIT_TRACE },
     },
   ].filter(project =>
+    (!excludeCachedRoomSwitch || !project.name.startsWith('cached-room-switch-')) &&
     (!excludeChromiumScrollReading || project.name !== 'scroll-reading-chromium') &&
     (!excludeWebkitScrollReading || project.name !== 'scroll-reading-webkit')
   ),

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { percentiles, timingWarnings } from './cachedRoomBudget'
+import { activationMs, percentiles, timingWarnings } from './cachedRoomBudget'
 
 const normal = Array<number>(10).fill(25)
 const stalled = Array<number>(10).fill(200)
@@ -25,4 +25,12 @@ it('uses nearest ranks and allows the exact budget boundary', () => {
   expect(percentiles(block)).toEqual({ p50: 60, p90: 100 })
   expect(timingWarnings([...block, ...block, ...block])).toEqual([])
   expect(timingWarnings(Array<number>(30).fill(61))).toEqual(['p50'])
+})
+
+it('measures activation through the populated commit per switch, excluding frame wait', () => {
+  const samples = [
+    { cacheMs: 40, otherActivationMs: 2, reactCommitWaitMs: 8, visibleFrameWaitMs: 300 },
+    { cacheMs: 5, otherActivationMs: 1, reactCommitWaitMs: 54, visibleFrameWaitMs: 1 },
+  ]
+  expect(percentiles(samples.map(activationMs))).toEqual({ p50: 50, p90: 60 })
 })

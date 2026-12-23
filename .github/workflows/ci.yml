@@ -529,6 +529,8 @@ jobs:
           - { browser: webkit, group: webkit-rest, shard: 6, shards: 8 }
           - { browser: webkit, group: webkit-rest, shard: 7, shards: 8 }
           - { browser: webkit, group: webkit-rest, shard: 8, shards: 8 }
+          # One dedicated runner builds the same demo and runs both engines serially.
+          - { browser: 'chromium webkit', group: cached-room-switch, shard: 1, shards: 1 }
 
     steps:
       - name: Checkout
@@ -624,13 +626,28 @@ jobs:
       # whether a failure is intermittent, not whether it counts.
       # --shard divides each selected group test by test (fullyParallel in the config).
       - name: Run browser invariants (${{ matrix.group || matrix.browser }} ${{ matrix.shard }}/${{ matrix.shards }})
+        if: matrix.group != 'cached-room-switch'
         env:
+          FLUUX_E2E_EXCLUDE_CACHED_ROOM_SWITCH: '1'
           # A CLI reporter override drops the HTML reporter's configured output folder.
           PLAYWRIGHT_HTML_OUTPUT_DIR: ${{ github.workspace }}/e2e/playwright-report
           PLAYWRIGHT_PROJECT: ${{ endsWith(matrix.group, '-scroll-reading') && format('scroll-reading-{0}', matrix.browser) || format('*-{0}', matrix.browser) }}
           FLUUX_E2E_EXCLUDE_CHROMIUM_SCROLL_READING: ${{ matrix.group == 'chromium-rest' && '1' || '' }}
           FLUUX_E2E_EXCLUDE_WEBKIT_SCROLL_READING: ${{ matrix.group == 'webkit-rest' && '1' || '' }}
         run: npm run test:e2e -- --project="$PLAYWRIGHT_PROJECT" --shard=${{ matrix.shard }}/${{ matrix.shards }}
+
+      - name: Benchmark cached room switches (Chromium and WebKit)
+        if: matrix.group == 'cached-room-switch'
+        run: npm run bench:cached-rooms
+
+      - name: Retain raw cached room samples including retries
+        if: always() && matrix.group == 'cached-room-switch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: cached-room-switch-${{ github.run_attempt }}
+          path: test-results/**/cached-room-switch.json
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Upload Playwright report on failure
         if: failure()
