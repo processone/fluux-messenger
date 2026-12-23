@@ -48,7 +48,7 @@ describe('app read/displayed ID union deltas', () => {
     let finish!: (material: Record<string, unknown>) => void
     const prepare = vi.fn(() => new Promise<Record<string, unknown>>(resolve => { finish = resolve }))
     const controller = createPreviewController({
-      state: () => ({ account: lab.account, enabled: true, ready: true, peers: {} }), prepare,
+      state: () => ({ account: lab.account, enabled: true, ready: true, peers: {} }), prepare, retain: async () => {},
       write: async snapshot => { if (snapshot) setPreviewLedgerSession({ account: lab.account, epoch: 'retained-epoch' }) },
     })
     const provisioning = controller.refresh()

@@ -7,22 +7,32 @@ import { platform } from '@/platform'
 import { getCredentials } from '@/utils/keychain'
 import { getSession } from '@/utils/sessionStorage'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
-import { subscribeOpenPGPKeyChanges } from '@/e2ee/openpgpTrustView'
+import { getOpenPGPTrustView, subscribeOpenPGPKeyChanges } from '@/e2ee/openpgpTrustView'
 import { useIOSPreviewSettingsStore, type PreviewFailure, type PreviewProblem } from './previewSettings'
 
 export interface PreviewState {
   account: string | null
   enabled: boolean
   ready: boolean
+  /** OpenPGP is on but its plugin has not started, or has shut down, so it withdraws nothing yet. */
+  loading?: boolean
+  /** The account's own key, whose subkeys the snapshot carries. */
+  ownFingerprint?: string | null
   peers: Record<string, { fingerprint: string; publicArmored: string }[]>
   /** The account's saved minimum when the snapshot was prepared; a later change makes the snapshot stale. */
   minimum?: number
 }
+/** What a published snapshot must still match to stay in place; native code compares it. */
+export type PreviewGrants = Record<'account' | 'minimum' | 'own_fingerprint' | 'peers', unknown>
 export interface PreviewDependencies {
   state: () => PreviewState
   /** `live` turns false for good once the authority this refresh started under is retired. */
   prepare: (account: string, live: () => boolean) => Promise<Record<string, unknown>>
   write: (snapshot: Record<string, unknown> | null, purge?: boolean) => Promise<void>
+  /** Revokes the published snapshot unless it holds only what `grants` still allows. */
+  retain: (grants: PreviewGrants) => Promise<void>
+  /** A purge that was asked for and not confirmed, even before the app restarted. */
+  purgeOwed?: () => boolean
 }
 export type { PreviewProblem }
 export class PreviewProvisioningError extends Error {
@@ -112,27 +122,50 @@ export function createPreviewController(deps: PreviewDependencies) {
   let retirements = 0
   let stopped = false
   let account: string | null = deps.state().account
+  // Sign-out does not wait for a purge that fails, so whatever runs next finishes it.
+  const settlePurge = () => enqueue(async () => { if (deps.purgeOwed?.()) await deps.write(null, true) })
   return {
     async refresh() {
       const version = ++generation
       const authority = retirements
       const state = deps.state()
-      // Delete first: changed trust or identity cannot leave an older capability active.
-      const purge = state.account != null && (!state.enabled || (account != null && state.account !== account))
-      await enqueue(() => deps.write(null, purge))
+      if (deps.purgeOwed?.()) await settlePurge()
+      // A disconnected client has no address and withdraws nothing: signing out purges on its own.
+      if (state.account == null) return
+      const purge = !state.enabled || (account != null && state.account !== account)
+      const grants = { account: state.account, minimum: state.minimum, own_fingerprint: state.ownFingerprint, peers: state.peers }
+      // Withdraw first: changed trust or identity cannot leave an older capability active. What did
+      // not change stays until its replacement is published, or iOS could suspend the app in between
+      // and leave every notification generic.
+      if (purge) await enqueue(() => deps.write(null, true))
+      else if (state.ready) await enqueue(() => deps.retain(grants))
+      else if (!state.loading) await enqueue(() => deps.write(null))
       account = state.account
       const live = () => !stopped && authority === retirements && deps.state().account === state.account && deps.state().enabled && deps.state().minimum === state.minimum
       const current = () => version === generation && live()
-      if (!state.account || !state.enabled || !state.ready || !current()) return
-      const material = await deps.prepare(state.account, live)
+      if (!state.enabled || !state.ready || !current()) return
+      let material: Record<string, unknown>
+      try { material = await deps.prepare(state.account, live) }
+      catch (error) {
+        // An unreachable server says nothing about the capability; any other failure means it
+        // cannot be renewed as it is. A superseded attempt leaves that to the one that follows.
+        if (error !== SUPERSEDED && problemOf(error) !== 'server') {
+          await enqueue(async () => { if (current()) await deps.write(null) })
+        }
+        throw error
+      }
       if (!current()) return
       await enqueue(async () => {
-        if (current()) await deps.write({ ...material, account: state.account, opt_in: true, peers: state.peers })
+        if (current()) await deps.write({ ...material, ...grants, minimum: material.minimum, opt_in: true })
       })
     },
     /** Ends any refresh in flight: its material was prepared under a floor that is being retired. */
     invalidate() { generation++; retirements++ },
-    async stop(purge = false) { stopped = true; generation++; await enqueue(() => deps.write(null, purge)) },
+    /** Ends this controller. The published snapshot outlives the layout unless the account signs out. */
+    async stop(purge = false) {
+      stopped = true; generation++
+      await (purge ? enqueue(() => deps.write(null, true)) : settlePurge())
+    },
   }
 }
 let refreshActive: (() => Promise<void>) | undefined
@@ -216,9 +249,23 @@ export function resetIOSPolicyRetirementForTesting(): void {
   reported.clear()
   retiring.clear()
 }
+const PURGE_OWED_KEY = 'fluux:ios-preview-purge-owed'
+let purgeUnconfirmed = false
+function purgeOwed(): boolean {
+  if (purgeUnconfirmed) return true
+  try { return localStorage.getItem(PURGE_OWED_KEY) === '1' } catch { return false }
+}
+function setPurgeOwed(owed: boolean): void {
+  purgeUnconfirmed = owed
+  try {
+    if (owed) localStorage.setItem(PURGE_OWED_KEY, '1')
+    else localStorage.removeItem(PURGE_OWED_KEY)
+  } catch { /* the flag still covers this run */ }
+}
 async function write(snapshot: Record<string, unknown> | null, purge = false): Promise<void> {
+  // Recorded first, so a purge that fails or is cut short is still owed after a restart.
+  if (purge) { setPurgeOwed(true); clearPreviewLedgerSession() }
   const { invoke } = await import('@tauri-apps/api/core')
-  if (purge) clearPreviewLedgerSession()
   type Session = { account?: string; epoch?: string; released?: ExtensionToken }
   let session: Session | undefined
   if (snapshot) {
@@ -226,6 +273,7 @@ async function write(snapshot: Record<string, unknown> | null, purge = false): P
     session = await invoke<Session>('ios_notification_preview_publish', { snapshot: material, policyGeneration })
   } else {
     session = await invoke<Session>('plugin:push|set_notification_preview', { snapshot, operation: purge ? 'purge' : 'revoke' })
+    if (purge) setPurgeOwed(false)
   }
   if (snapshot && session?.account && session.epoch) setPreviewLedgerSession({ account: session.account, epoch: session.epoch })
   // Best effort: an unreachable server keeps the token until it expires unused.
@@ -241,6 +289,10 @@ async function write(snapshot: Record<string, unknown> | null, purge = false): P
       })
     }).catch(() => {})
   }
+}
+async function retain(expected: PreviewGrants): Promise<void> {
+  const { invoke } = await import('@tauri-apps/api/core')
+  await invoke('plugin:push|set_notification_preview', { operation: 'retain', expected })
 }
 export async function purgeIOSNotificationPreviews(): Promise<void> {
   if (!platform().usesNativePush || platform().os !== 'ios') return
@@ -271,11 +323,15 @@ export function startIOSNotificationPreviews(client: XMPPClient): () => void {
     const peers = account ? plugin?.notificationVerifierSnapshot?.(account) : null
     let minimum: number | undefined
     try { minimum = account ? readConnectionMinimum(account) : undefined } catch { minimum = -1 }
+    const { openpgpEnabled } = useEncryptionSettingsStore.getState()
+    const ownFingerprint = plugin?.getOwnFingerprint?.() ?? null
     return { account, minimum, enabled: settings.account === account && settings.enabled,
-      ready: useEncryptionSettingsStore.getState().openpgpEnabled && !!plugin?.getOwnFingerprint?.() && peers != null,
+      ready: openpgpEnabled && !!ownFingerprint && peers != null,
+      loading: openpgpEnabled && (getOpenPGPTrustView()?.getTrustState().status ?? 'uninitialized') === 'uninitialized',
+      ownFingerprint,
       peers: peers ?? {} }
   }
-  const controller = createPreviewController({ state, write, prepare: async (account, live) => {
+  const controller = createPreviewController({ state, write, retain, purgeOwed, prepare: async (account, live) => {
     const { invoke } = await import('@tauri-apps/api/core')
     // Native admission refuses this generation once it is dropped; `live` covers a retirement
     // that finished before the report, which then answered with a newer one.

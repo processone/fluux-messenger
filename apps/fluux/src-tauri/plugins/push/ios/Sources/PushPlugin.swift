@@ -192,7 +192,7 @@ class PushPlugin: Plugin {
                     let session: PreviewLedger.Session? = try PreviewToken.withStateLock(root: root, onUnavailable: {
                         // A failed lock must not leave the password/secret-key capability
                         // published after revoke or sign-out. Still report incomplete cleanup.
-                        if args.operation == "revoke" || args.operation == "purge" {
+                        if ["retain", "revoke", "purge"].contains(args.operation) {
                             try PreviewToken.revokeWithoutLock(purge: args.operation == "purge")
                         }
                     }) {
@@ -200,6 +200,10 @@ class PushPlugin: Plugin {
                             guard let owner = args.account else { throw PreviewLedger.Failure.invalid }
                             guard try PreviewKeychain.checkedPublishedAccount() == owner else { return nil }
                         }
+                        // A routine refresh keeps what the app still grants until its replacement is
+                        // published; otherwise it revokes, in this same transaction.
+                        if args.operation == "retain", let expected = args.expected, let published = PreviewKeychain.read(),
+                           PreviewKeychain.stillGranted(published, by: expected) { return nil }
                         try PreviewKeychain.write(nil)
                         if args.operation == "purge" || (account != nil && PreviewToken.stored()?.account != account) {
                             released = PreviewToken.stored().flatMap { $0.token.isEmpty ? nil : $0 }
@@ -549,6 +553,8 @@ func initPlugin() -> Plugin {
 
 private struct PreviewArguments: Decodable {
     let snapshot: Data?
+    /// What the app grants now, for `retain`; it is compared, never published.
+    let expected: Data?
     let operation: String
     let requestId: String?
     let deltas: [PreviewLedger.Delta]?
@@ -558,14 +564,18 @@ private struct PreviewArguments: Decodable {
         let values = try decoder.container(keyedBy: Keys.self)
         operation = try values.decodeIfPresent(String.self, forKey: .operation) ?? "revoke"
         requestId = try values.decodeIfPresent(String.self, forKey: .requestId)
-        guard ["publish", "revoke", "purge", "merge", "claimApp", "fastToken", "storeFastToken", "owner", "revokeOwner"].contains(operation) else { throw PreviewLedger.Failure.invalid }
+        guard ["publish", "retain", "revoke", "purge", "merge", "claimApp", "fastToken", "storeFastToken", "owner", "revokeOwner"].contains(operation) else { throw PreviewLedger.Failure.invalid }
         account = try values.decodeIfPresent(String.self, forKey: .account)
         fastToken = try values.decodeIfPresent(PreviewToken.self, forKey: .fastToken)
         deltas = try values.decodeIfPresent([PreviewLedger.Delta].self, forKey: .deltas)
-        if try !values.contains(.snapshot) || values.decodeNil(forKey: .snapshot) { snapshot = nil }
-        else { snapshot = try JSONEncoder().encode(values.decode(JSONValue.self, forKey: .snapshot)) }
+        func json(_ key: Keys) throws -> Data? {
+            guard try values.contains(key) && !values.decodeNil(forKey: key) else { return nil }
+            return try JSONEncoder().encode(values.decode(JSONValue.self, forKey: key))
+        }
+        snapshot = try json(.snapshot)
+        expected = try json(.expected)
     }
-    enum Keys: CodingKey { case snapshot, operation, deltas, requestId, account, fastToken }
+    enum Keys: CodingKey { case snapshot, expected, operation, deltas, requestId, account, fastToken }
 }
 private enum JSONValue: Codable {
     case object([String: JSONValue]), array([JSONValue]), string(String), number(Double), bool(Bool), null

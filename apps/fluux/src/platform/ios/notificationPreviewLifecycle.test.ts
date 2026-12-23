@@ -14,7 +14,7 @@ vi.mock('@fluux/sdk', async (importOriginal) => {
   return { ...sdk, connectionStore }
 })
 const lab = vi.hoisted(() => ({
-  shared: null as Record<string, unknown> | null, reads: 0, password: 'synthetic', sessionJid: 'bob@nse.invalid', materialError: null as string | null,
+  shared: null as Record<string, unknown> | null, purgeFailures: 0, reads: 0, password: 'synthetic', sessionJid: 'bob@nse.invalid', materialError: null as string | null,
   token: null as Record<string, unknown> | null, provisionError: null as string | null,
   provisioned: [] as Record<string, unknown>[], invalidated: [] as Record<string, unknown>[],
   policy: [] as { accountJid: string; minimumLevel: number | null }[],
@@ -74,8 +74,18 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: async (command: string, args: R
   }
   if (command !== 'plugin:push|set_notification_preview') return
   if (args.operation === 'fastToken') { lab.order.push('token:read'); return { userAgentId: 'synthetic-agent', present: lab.token != null } }
+  if (args.operation === 'retain') {
+    // As PreviewKeychain.stillGranted decides it natively: kept only when nothing it grants was withdrawn.
+    type Granted = { account?: string; own_fingerprint?: string; minimum?: number; peers?: Record<string, { fingerprint: string }[]> }
+    const [old, now] = [lab.shared as Granted | null, args.expected as Granted]
+    const kept = old != null && old.account === now.account && old.own_fingerprint === now.own_fingerprint && old.minimum === now.minimum
+      && Object.entries(old.peers ?? {}).every(([jid, keys]) => keys.every(key => now.peers?.[jid]?.some(k => k.fingerprint === key.fingerprint)))
+    if (!kept) { lab.shared = null; lab.order.push('snapshot:withdrawn') }
+    return {}
+  }
   lab.order.push(`snapshot:${String(args.operation)}`)
   if (args.operation === 'revoke') { await lab.hold.revoke; if (lab.revokeError) throw lab.revokeError }
+  if (args.operation === 'purge' && lab.purgeFailures > 0) { lab.purgeFailures--; throw 'keychain-unavailable' }
   lab.shared = args.snapshot as Record<string, unknown> | null
   if (lab.shared) lab.published.push(lab.shared)
   if (args.operation === 'purge') await lab.hold.purge
@@ -99,7 +109,7 @@ describe('account-scoped notification provisioning triggers', () => {
       getKeyDecisions: () => ({}), subscribeTrustView: () => () => {},
     }, { onConversationSecurityChanged: (listener) => { keyListeners.add(listener); return () => { keyListeners.delete(listener) } } })
     restoreStorage = installPhoneStorage({})
-    lab.shared = null; lab.reads = 0; lab.password = 'synthetic'; lab.sessionJid = 'bob@nse.invalid'; lab.materialError = null
+    lab.shared = null; lab.purgeFailures = 0; lab.reads = 0; lab.password = 'synthetic'; lab.sessionJid = 'bob@nse.invalid'; lab.materialError = null
     lab.token = null; lab.provisionError = null; lab.provisioned = []; lab.invalidated = []; lab.policy = []; lab.materials = []; lab.order = []; lab.hold = {}; lab.published = []; lab.revokeError = null; lab.generations.clear(); lab.stored = []
     restore = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
     connectionStore.getState().setJid('bob@nse.invalid/fixture')
@@ -157,6 +167,135 @@ describe('account-scoped notification provisioning triggers', () => {
     await vi.waitFor(() => expect(lab.reads).toBeGreaterThan(before))
     useEncryptionSettingsStore.setState({ openpgpEnabled: false })
     await vi.waitFor(() => expect(lab.shared).toBeNull())
+  })
+  describe('a published snapshot across routine app activity', () => {
+    // What the plugin reports; `loading` is a plugin that is starting or shut down.
+    const plugin = { status: 'sealed', own: 'synthetic-own' as string | null, peers: peers as Record<string, { fingerprint: string; publicArmored: string }[]> }
+    const reporting = { e2ee: { getPlugin: () => ({ getOwnFingerprint: () => plugin.own, notificationVerifierSnapshot: () => plugin.status === 'sealed' && plugin.own ? plugin.peers : null }) } } as unknown as XMPPClient
+    const settled = async () => { for (let i = 0; i < 10; i++) await new Promise(done => setTimeout(done, 0)) }
+    const published = async () => {
+      stop = startIOSNotificationPreviews(reporting)
+      await vi.waitFor(() => expect(lab.shared?.account).toBe('bob@nse.invalid'))
+      await settled()
+      lab.order = []
+    }
+    beforeEach(() => {
+      Object.assign(plugin, { status: 'sealed', own: 'synthetic-own', peers })
+      setOpenPGPTrustView({
+        getTrustState: () => ({ status: plugin.status as 'sealed' }), getOwnKeyConflict: () => null,
+        getKeyDecisions: () => ({}), subscribeTrustView: () => () => {},
+      }, { onConversationSecurityChanged: (listener) => { keyListeners.add(listener); return () => { keyListeners.delete(listener) } } })
+    })
+    it('stays while the layout remounts and OpenPGP is still loading', async () => {
+      await published()
+      stop?.(); await settled()
+      expect(lab.shared?.account).toBe('bob@nse.invalid')
+      Object.assign(plugin, { status: 'uninitialized', own: null })
+      stop = startIOSNotificationPreviews(reporting)
+      await settled()
+      expect(lab.shared?.account).toBe('bob@nse.invalid')
+      expect(lab.order.filter(step => step.startsWith('snapshot:'))).toEqual([])
+    })
+    it('stays while the client is disconnected and has no address', async () => {
+      await published()
+      connectionStore.getState().setJid(null)
+      await settled()
+      expect(lab.shared?.account).toBe('bob@nse.invalid')
+    })
+    // Sign-out does not wait for a purge that fails, so whatever runs next has to finish it.
+    it('is purged when the client disconnects after a sign-out that could not purge it', async () => {
+      await published()
+      lab.purgeFailures = 1
+      await expect(purgeIOSNotificationPreviews()).rejects.toBe('keychain-unavailable')
+      expect(lab.shared).not.toBeNull()
+      connectionStore.getState().setJid(null)
+      await vi.waitFor(() => expect(lab.shared).toBeNull())
+    })
+    it('is purged when the layout goes away after a sign-out that could not purge it', async () => {
+      await published()
+      lab.purgeFailures = 1
+      await expect(purgeIOSNotificationPreviews()).rejects.toBe('keychain-unavailable')
+      stop?.(); stop = undefined
+      await vi.waitFor(() => expect(lab.shared).toBeNull())
+    })
+    it('is purged at the next sign-in, before OpenPGP loads, when every earlier attempt failed', async () => {
+      await published()
+      lab.purgeFailures = 3
+      await expect(purgeIOSNotificationPreviews()).rejects.toBe('keychain-unavailable')
+      connectionStore.getState().setJid(null)
+      stop?.(); stop = undefined
+      await vi.waitFor(() => expect(lab.purgeFailures).toBe(0))
+      await settled()
+      expect(lab.shared).not.toBeNull()
+      Object.assign(plugin, { status: 'uninitialized', own: null })
+      connectionStore.getState().setJid('other@nse.invalid/fixture')
+      stop = startIOSNotificationPreviews(reporting)
+      await vi.waitFor(() => expect(lab.shared).toBeNull())
+    })
+    it('is not purged again once the purge succeeded', async () => {
+      await published()
+      await purgeIOSNotificationPreviews()
+      stop?.()
+      lab.order = []
+      stop = startIOSNotificationPreviews(reporting)
+      await vi.waitFor(() => expect(lab.shared?.account).toBe('bob@nse.invalid'))
+      expect(lab.order).not.toContain('snapshot:purge')
+    })
+    it('stays when the server cannot be reached to renew it', async () => {
+      await published()
+      lab.materialError = 'server-unreachable'
+      keysChanged('alice@nse.invalid')
+      await vi.waitFor(() => expect(useIOSPreviewSettingsStore.getState().failure?.problem).toBe('server'))
+      expect(lab.shared?.account).toBe('bob@nse.invalid')
+    })
+    it('stays until its replacement when a contact key is added', async () => {
+      await published()
+      plugin.peers = { ...peers, 'carol@nse.invalid': [{ fingerprint: 'carol-key', publicArmored: 'carol-public' }] }
+      keysChanged('carol@nse.invalid')
+      await vi.waitFor(() => expect(lab.shared).toMatchObject({ peers: plugin.peers }))
+      expect(lab.order).not.toContain('snapshot:withdrawn')
+      expect(lab.order).not.toContain('snapshot:revoke')
+    })
+    it('is withdrawn before anything else when a contact key is no longer used', async () => {
+      await published()
+      plugin.peers = {}
+      keysChanged('alice@nse.invalid')
+      await vi.waitFor(() => expect(lab.shared?.peers).toEqual({}))
+      expect(lab.order[0]).toBe('snapshot:withdrawn')
+    })
+    it('is withdrawn when the own key changes', async () => {
+      await published()
+      plugin.own = 'another-own'
+      keysChanged('bob@nse.invalid')
+      await vi.waitFor(() => expect(lab.shared).toMatchObject({ own_fingerprint: 'another-own' }))
+      expect(lab.order[0]).toBe('snapshot:withdrawn')
+    })
+    it.each(['compromised', 'awaiting-key'])('is withdrawn when the trust state is %s', async (status) => {
+      await published()
+      plugin.status = status
+      keysChanged('bob@nse.invalid')
+      await vi.waitFor(() => expect(lab.shared).toBeNull())
+    })
+    it('is withdrawn when the own key is deleted', async () => {
+      await published()
+      plugin.own = null
+      keysChanged('bob@nse.invalid')
+      await vi.waitFor(() => expect(lab.shared).toBeNull())
+    })
+    it('is withdrawn when OpenPGP is off at startup', async () => {
+      await published()
+      stop?.()
+      useEncryptionSettingsStore.setState({ openpgpEnabled: false })
+      plugin.status = 'uninitialized'
+      stop = startIOSNotificationPreviews(reporting)
+      await vi.waitFor(() => expect(lab.shared).toBeNull())
+    })
+    it.each(['key-unavailable', 'minimum-level', 'certificate-untrusted', 'Invalid account'])('is withdrawn when renewing it fails with %s', async (error) => {
+      await published()
+      lab.materialError = error
+      keysChanged('alice@nse.invalid')
+      await vi.waitFor(() => expect(lab.shared).toBeNull())
+    })
   })
   it('flags enabled previews that have no fetch credential, and clears the flag once one exists', async () => {
     localStorage.setItem('fluux-ios-ox-previews:bob@nse.invalid', '1')
@@ -309,10 +448,9 @@ describe('account-scoped notification provisioning triggers', () => {
     expect(readConnectionMinimum('bob@nse.invalid')).toBe(0)
     // The native authority is retired although the snapshot's could not be confirmed, so the report
     // of the unchanged floor that follows starts a generation the earlier work does not hold.
-    await vi.waitFor(() => expect(lab.policy).toEqual([
-      { accountJid: 'bob@nse.invalid', minimumLevel: null },
-      { accountJid: 'bob@nse.invalid', minimumLevel: 0 },
-    ]))
+    await vi.waitFor(() => expect(lab.policy.length).toBeGreaterThan(1))
+    expect(lab.policy[0]).toEqual({ accountJid: 'bob@nse.invalid', minimumLevel: null })
+    expect(lab.policy.slice(1).every(({ minimumLevel }) => minimumLevel === 0)).toBe(true)
   })
   // A floor saved by another window reaches the native helpers even when the snapshot cannot be revoked.
   it('reports a floor saved elsewhere although the snapshot cannot be revoked', async () => {

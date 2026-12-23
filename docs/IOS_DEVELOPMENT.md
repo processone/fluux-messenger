@@ -951,7 +951,17 @@ are buffered in memory for the current account (at most 64 events and 4,096 resi
 identities), then merged into its bound epoch. Account switch, logout or opt-out drops the
 buffer; changing an already-bound epoch also clears pending evidence. Cached trusted archive
 identity takes precedence over an older captured resident copy.
-Routine capability revocation retains the epoch and
+A routine refresh (app start, layout remount, a contact key added) keeps the published
+capability until its replacement is published, so previews still work if iOS suspends the
+app in between. The app names the account, own key, minimum level and contact keys it
+grants now; the native `retain` operation compares them with the published snapshot under
+the state lock and revokes it if it holds anything else. A disconnected client, an OpenPGP
+plugin that is still loading and an unreachable server withdraw nothing. OpenPGP turned
+off, a deleted own key, a trust state that is not sealed, and any other renewal failure
+revoke the capability. A purge is recorded before it starts and stays owed until native
+code confirms it, across restarts: disconnection, leaving the chat layout and the next
+sign-in all retry it before anything else. A minimum-level or server-certificate change revokes it before the
+change takes effect. Routine capability revocation retains the epoch and
 history; opt-out, logout and account switch purge them and cancel recorded requests. First
 activation/re-enable sets a fresh eligibility baseline instead of replaying old unread history.
 Existing installations with no ledger establish that baseline when provisioning next succeeds.

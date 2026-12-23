@@ -19,6 +19,7 @@ function setup() {
       return { account, secret_b64: 'synthetic-only', password: 'synthetic-only' }
     },
     write: async (snapshot, purge) => { shared = snapshot; if (purge) purges++ },
+    retain: async (grants) => { if (shared?.account !== grants.account) shared = null },
   })
   return {
     controller, update: (next: Partial<PreviewState>) => { state = { ...state, ...next } },
@@ -27,18 +28,19 @@ function setup() {
   }
 }
 describe('iOS notification capability lifetime', () => {
-  it('cold startup revokes without purging history before the account is known', async () => {
+  it('cold startup and a disconnection write nothing while the account is unknown', async () => {
     let state: PreviewState = { account: null, enabled: false, ready: false, peers: {} }
     const writes: boolean[] = []
     const controller = createPreviewController({ state: () => state, prepare: async () => ({}),
-      write: async (_snapshot, purge) => { writes.push(purge ?? false) } })
+      write: async (_snapshot, purge) => { writes.push(purge ?? false) }, retain: async () => {} })
     await controller.refresh()
+    expect(writes).toEqual([])
     state = { ...state, account: 'bob@nse.invalid', enabled: true, ready: true }
     await controller.refresh()
-    expect(writes).toEqual([false, false, false])
+    expect(writes).toEqual([false])
     state = { ...state, account: null, enabled: false }
     await controller.refresh()
-    expect(writes).toEqual([false, false, false, false])
+    expect(writes).toEqual([false])
     await controller.stop(true)
     expect(writes.at(-1)).toBe(true)
   })
@@ -62,6 +64,16 @@ describe('iOS notification capability lifetime', () => {
     expect(lab.purges()).toBe(2)
     await lab.controller.stop(true)
     expect(lab.purges()).toBe(3)
+  })
+  it('an account change that could not purge is purged by the next refresh', async () => {
+    let state: PreviewState = { account: 'bob@nse.invalid', enabled: true, ready: true, peers: {} }
+    const purges: boolean[] = []
+    const controller = createPreviewController({ state: () => state, prepare: async () => ({}), retain: async () => {},
+      write: async (_snapshot, purge) => { if (purge) { purges.push(true); if (purges.length === 1) throw new Error('unavailable') } } })
+    state = { ...state, account: 'other@nse.invalid' }
+    await expect(controller.refresh()).rejects.toThrow('unavailable')
+    await controller.refresh()
+    expect(purges).toHaveLength(2)
   })
   it('off by default purges an existing capability without reading secrets', async () => {
     const lab = setup()

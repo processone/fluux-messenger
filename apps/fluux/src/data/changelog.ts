@@ -44,7 +44,7 @@ export const changelog: ChangelogEntry[] = [
         'Typing dots and loading spinners use less processor time, mostly on Linux and wherever visual effects are off in Settings → Performance',
         'Desktop logs and XMPP console diagnostic events show the WebSocket server without including its URL credentials or private path and query values',
         'On the web and mobile, signing out without deleting local data and then back in to the same account no longer repeats the alert and sound for one-to-one messages you were already notified about',
-        'On iPhone, notifications of encrypted messages show their text again in long conversations. They could say only that there was new activity',
+        'On iPhone, notifications of encrypted messages show their text again in long conversations, and after Fluux was closed or suspended while it was starting. They could say only that there was new activity',
       ],
     }],
   },
