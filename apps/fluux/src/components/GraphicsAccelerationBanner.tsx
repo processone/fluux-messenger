@@ -12,7 +12,8 @@ import {
 const focusRing = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fluux-brand'
 
 /**
- * Asks whether a first accelerated start works, and says when one did not.
+ * Asks whether a first accelerated start works, and says when one did not. That
+ * start may be Fluux's own choice, which the banner then explains.
  *
  * Only the user can tell that the window is visible, so leaving the question
  * unanswered counts as no: the native side turns acceleration off at the next
@@ -48,6 +49,9 @@ export function GraphicsAccelerationBanner() {
           {trial ? (
             <>
               <p className="text-sm font-medium text-fluux-text">{t('settings.graphicsAcceleration.trialTitle')}</p>
+              {status?.automatic && (
+                <p className="mt-0.5 text-xs text-fluux-muted">{t('settings.graphicsAcceleration.trialAutomatic')}</p>
+              )}
               <p className="mt-0.5 text-xs text-fluux-muted">{t('settings.graphicsAcceleration.trialDescription')}</p>
               {saveFailed && (
                 <p className="mt-1 text-xs text-fluux-error">{t('settings.graphicsAcceleration.saveFailed')}</p>

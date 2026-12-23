@@ -1288,6 +1288,7 @@
             "saveFailed": "설정을 저장할 수 없습니다.",
             "trialTitle": "그래픽 가속을 유지할까요?",
             "trialDescription": "창이 제대로 표시되고 스크롤이 부드러우면 유지하세요. 그렇지 않으면 다음 시작 때 Fluux가 끕니다.",
+            "trialAutomatic": "사용 중인 그래픽 카드가 지원할 것으로 보여 Fluux가 그래픽 가속을 켰습니다.",
             "keep": "유지",
             "turnOff": "끄고 다시 시작"
         },

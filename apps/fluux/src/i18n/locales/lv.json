@@ -975,6 +975,7 @@
             "saveFailed": "Iestatījumu neizdevās saglabāt.",
             "trialTitle": "Vai paturēt grafikas paātrinājumu?",
             "trialDescription": "Paturiet to, ja logs izskatās pareizi un ritināšana ir plūstoša. Pretējā gadījumā Fluux to izslēgs nākamajā palaišanas reizē.",
+            "trialAutomatic": "Fluux ieslēdza grafikas paātrinājumu, jo jūsu grafikas kartei tas būtu jāatbalsta.",
             "keep": "Paturēt",
             "turnOff": "Izslēgt un restartēt"
         },

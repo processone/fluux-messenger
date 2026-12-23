@@ -978,6 +978,7 @@
             "saveFailed": "Níorbh fhéidir an socrú a shábháil.",
             "trialTitle": "An luasghéarú grafaice a choinneáil?",
             "trialDescription": "Coinnigh é má tá cuma cheart ar an bhfuinneog agus má tá an scrollú réidh. Mura bhfuil, múchfaidh Fluux é ag an gcéad tosú eile.",
+            "trialAutomatic": "Chuir Fluux an luasghéarú grafaice ar siúl mar ba cheart do do chárta grafaice tacú leis.",
             "keep": "Coinnigh",
             "turnOff": "Múch agus atosaigh"
         },

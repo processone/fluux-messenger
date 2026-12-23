@@ -976,6 +976,7 @@
             "saveFailed": "No s'ha pogut desar l'opció.",
             "trialTitle": "Vols conservar l'acceleració gràfica?",
             "trialDescription": "Conserva-la si la finestra es veu bé i el desplaçament és fluid. Si no, Fluux la desactivarà en el pròxim inici.",
+            "trialAutomatic": "Fluux ha activat l'acceleració gràfica perquè la vostra targeta gràfica l'hauria d'admetre.",
             "keep": "Conserva",
             "turnOff": "Desactiva i reinicia"
         },

@@ -978,6 +978,7 @@
             "saveFailed": "Nie udało się zapisać ustawienia.",
             "trialTitle": "Zachować akcelerację grafiki?",
             "trialDescription": "Zachowaj ją, jeśli okno wygląda prawidłowo, a przewijanie jest płynne. W przeciwnym razie Fluux wyłączy ją przy następnym uruchomieniu.",
+            "trialAutomatic": "Fluux włączył akcelerację grafiki, ponieważ Twoja karta graficzna powinna ją obsługiwać.",
             "keep": "Zachowaj",
             "turnOff": "Wyłącz i uruchom ponownie"
         },

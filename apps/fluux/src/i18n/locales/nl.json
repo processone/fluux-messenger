@@ -972,6 +972,7 @@
             "saveFailed": "De instelling kon niet worden opgeslagen.",
             "trialTitle": "Grafische versnelling behouden?",
             "trialDescription": "Behoud dit als het venster er goed uitziet en scrollen soepel gaat. Anders schakelt Fluux het bij de volgende start uit.",
+            "trialAutomatic": "Fluux heeft grafische versnelling ingeschakeld omdat je grafische kaart dit zou moeten ondersteunen.",
             "keep": "Behouden",
             "turnOff": "Uitschakelen en opnieuw starten"
         },

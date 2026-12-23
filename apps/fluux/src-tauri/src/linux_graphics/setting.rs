@@ -27,7 +27,9 @@ const SETTLE_DELAY: Duration = Duration::from_secs(5);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Saved {
+    /// Never used, so Fluux decides. Stands for a missing file and is never written.
     #[default]
+    Unset,
     Off,
     /// Turned on, not started with yet.
     Trial,
@@ -39,12 +41,13 @@ pub enum Saved {
     OnStarting,
 }
 
-/// A missing, unreadable or unknown file means off.
+/// An unreadable or unknown file means off: it may hold the record of a crash.
 pub fn load(file: &Path) -> Saved {
-    std::fs::read(file)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+    match std::fs::read(file) {
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or(Saved::Off),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Saved::Unset,
+        Err(_) => Saved::Off,
+    }
 }
 
 /// Synced to disk: a graphics driver can take the whole system down with it.
@@ -70,12 +73,16 @@ impl Session {
         self.plan.rendering == Rendering::Accelerated && self.plan.decided_by.is_none()
     }
 
+    fn enabled(&self) -> bool {
+        !matches!(self.saved, Saved::Unset | Saved::Off)
+    }
+
     fn set(&mut self, enabled: bool) {
         self.saved = match (enabled, self.accelerated_by_setting()) {
             (false, _) => Saved::Off,
             (true, true) if self.kept => Saved::On,
             (true, true) => Saved::TrialStarted,
-            (true, false) if self.saved == Saved::Off => Saved::Trial,
+            (true, false) if !self.enabled() => Saved::Trial,
             (true, false) => self.saved,
         };
     }
@@ -87,6 +94,15 @@ impl Session {
         }
     }
 
+    /// Paints on the CPU after all. A start Fluux chose by itself leaves no trace,
+    /// so the user is not asked to restart for a setting they never used.
+    fn give_up(&mut self) {
+        self.plan.rendering = Rendering::Default;
+        if std::mem::take(&mut self.plan.automatic) {
+            self.saved = Saved::Unset;
+        }
+    }
+
     fn settle(&mut self) {
         if self.accelerated_by_setting() && self.page_ready && self.saved == Saved::OnStarting {
             self.saved = Saved::On;
@@ -94,12 +110,13 @@ impl Session {
     }
 
     fn status(&self) -> Status {
-        let enabled = self.saved != Saved::Off;
+        let enabled = self.enabled();
         let accelerated = self.plan.rendering == Rendering::Accelerated;
         Status {
             enabled,
             accelerated,
             trial: self.accelerated_by_setting() && self.saved == Saved::TrialStarted,
+            automatic: self.plan.automatic,
             fell_back: self.plan.fell_back,
             restart_needed: self.plan.decided_by.is_none() && enabled != accelerated,
             decided_by: self.plan.decided_by,
@@ -115,6 +132,8 @@ pub struct Status {
     accelerated: bool,
     /// The user has not said yet whether this accelerated launch works.
     trial: bool,
+    /// Fluux chose acceleration for this launch, not the user.
+    automatic: bool,
     fell_back: bool,
     restart_needed: bool,
     decided_by: Option<&'static str>,
@@ -142,7 +161,7 @@ impl Setting {
                 if session.accelerated_by_setting() {
                     // No webview exists yet, so WebKitGTK has not read it.
                     std::env::set_var(DISABLE_DMABUF_RENDERER, "1");
-                    session.plan.rendering = Rendering::Default;
+                    session.give_up();
                 }
             }
         }
@@ -180,7 +199,7 @@ fn write(file: Option<&Path>, saved: Saved) -> io::Result<()> {
     match file {
         Some(file) if saved == load(file) => Ok(()),
         Some(file) => save(file, saved),
-        None if saved == Saved::Off => Ok(()),
+        None if matches!(saved, Saved::Unset | Saved::Off) => Ok(()),
         None => Err(io::Error::new(
             io::ErrorKind::NotFound,
             "no configuration directory",
@@ -302,6 +321,60 @@ mod tests {
         assert!(!profile.0.exists());
     }
 
+    fn on_a_trusted_card() -> Environment {
+        Environment {
+            trusted_card: true,
+            ..Environment::default()
+        }
+    }
+
+    #[test]
+    fn a_trusted_card_starts_a_trial_that_the_user_can_keep() {
+        let profile = Profile::new();
+        let first = profile.launch_with(&on_a_trusted_card());
+        let trial = status(&first);
+        assert!(trial.accelerated && trial.enabled && trial.trial && trial.automatic);
+        assert!(!trial.restart_needed);
+        assert_eq!(profile.saved(), Saved::TrialStarted, "a crash leaves this");
+        first.update(Session::keep).unwrap();
+
+        let next = status(&profile.launch_with(&on_a_trusted_card()));
+        assert!(next.accelerated && !next.trial && !next.automatic);
+    }
+
+    #[test]
+    fn an_automatic_trial_nobody_kept_is_not_repeated() {
+        let profile = Profile::new();
+        let first = profile.launch_with(&on_a_trusted_card());
+        first.lock().page_ready = true;
+        first.settle();
+
+        let second = status(&profile.launch_with(&on_a_trusted_card()));
+        assert!(second.fell_back && !second.accelerated && !second.enabled);
+        let third = status(&profile.launch_with(&on_a_trusted_card()));
+        assert!(!third.fell_back && !third.accelerated);
+        assert_eq!(profile.saved(), Saved::Off);
+    }
+
+    #[test]
+    fn turning_an_automatic_trial_off_is_remembered() {
+        let profile = Profile::new();
+        let first = profile.launch_with(&on_a_trusted_card());
+        assert!(set(&first, false).restart_needed);
+        let next = status(&profile.launch_with(&on_a_trusted_card()));
+        assert!(!next.accelerated && !next.fell_back);
+    }
+
+    #[test]
+    fn an_automatic_trial_that_cannot_be_recorded_looks_like_an_unused_setting() {
+        let profile = Profile::new();
+        let first = profile.launch_with(&on_a_trusted_card());
+        first.lock().give_up();
+        let given_up = status(&first);
+        assert!(!given_up.accelerated && !given_up.enabled && !given_up.restart_needed);
+        assert!(!given_up.trial && !given_up.automatic);
+    }
+
     #[test]
     fn turning_it_on_needs_a_restart_then_asks_to_keep_it() {
         let profile = Profile::new();
@@ -420,6 +493,7 @@ mod tests {
     #[test]
     fn unknown_file_contents_mean_off() {
         let profile = Profile::new();
+        assert_eq!(profile.saved(), Saved::Unset);
         std::fs::create_dir_all(profile.file().parent().unwrap()).unwrap();
         for contents in ["", "{", "\"later-version\"", "true"] {
             std::fs::write(profile.file(), contents).unwrap();

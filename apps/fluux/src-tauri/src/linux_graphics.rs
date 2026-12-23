@@ -10,6 +10,9 @@
 //! See <https://github.com/tauri-apps/tauri/issues/10702>. It leaves WebKitGTK
 //! no way to share rendered buffers, so accelerated compositing is off and
 //! pages are painted on the CPU.
+//!
+//! Until the user has used the setting, Fluux tries acceleration by itself on
+//! the graphics cards that [`driver`] trusts, as a trial the user has to keep.
 
 use setting::Saved;
 use std::ffi::{OsStr, OsString};
@@ -39,13 +42,19 @@ pub enum Rendering {
     Disabled,
 }
 
-/// The graphics variables as the user set them.
+/// Forces OpenGL onto the CPU, which makes acceleration slower than none.
+const SOFTWARE_OPENGL: &str = "LIBGL_ALWAYS_SOFTWARE";
+
+/// The graphics variables as the user set them, and the graphics card.
 #[derive(Clone, Debug, Default)]
 pub struct Environment {
     pub gpu: Option<OsString>,
     pub legacy_disable_gpu: Option<OsString>,
     pub disable_dmabuf: Option<OsString>,
     pub disable_compositing: Option<OsString>,
+    pub software_opengl: Option<OsString>,
+    /// See [`driver::is_trusted`].
+    pub trusted_card: bool,
 }
 
 impl Environment {
@@ -55,6 +64,8 @@ impl Environment {
             legacy_disable_gpu: std::env::var_os(LEGACY_DISABLE_GPU),
             disable_dmabuf: std::env::var_os(DISABLE_DMABUF_RENDERER),
             disable_compositing: std::env::var_os(DISABLE_COMPOSITING_MODE),
+            software_opengl: std::env::var_os(SOFTWARE_OPENGL),
+            trusted_card: driver::is_trusted(),
         }
     }
 }
@@ -69,6 +80,8 @@ pub struct Plan {
     pub saved: Saved,
     /// The previous accelerated start did not finish, or was never kept.
     pub fell_back: bool,
+    /// Fluux chose acceleration for this start, not the user.
+    pub automatic: bool,
 }
 
 /// Environment variables win over the saved setting and leave it untouched.
@@ -98,9 +111,13 @@ pub fn plan(saved: Saved, env: &Environment) -> Plan {
             decided_by: Some(variable),
             saved,
             fell_back: false,
+            automatic: false,
         };
     }
+    let automatic = saved == Saved::Unset && env.trusted_card && env.software_opengl.is_none();
     let (rendering, next, fell_back) = match saved {
+        Saved::Unset if automatic => (Rendering::Accelerated, Saved::TrialStarted, false),
+        Saved::Unset => (Rendering::Default, Saved::Unset, false),
         Saved::Off => (Rendering::Default, Saved::Off, false),
         Saved::Trial => (Rendering::Accelerated, Saved::TrialStarted, false),
         Saved::On => (Rendering::Accelerated, Saved::OnStarting, false),
@@ -111,6 +128,7 @@ pub fn plan(saved: Saved, env: &Environment) -> Plan {
         decided_by: None,
         saved: next,
         fell_back,
+        automatic,
     }
 }
 
@@ -140,6 +158,7 @@ pub fn describe(
         (Rendering::Accelerated, by) => {
             let source = match by {
                 Some(_) => format!("{GPU}=1"),
+                None if plan.automatic => "automatic for this graphics card".into(),
                 None => "Settings".into(),
             };
             if disables(disable_dmabuf) {
@@ -231,7 +250,8 @@ fn forget_inherited_variables() {
 mod tests {
     use super::*;
 
-    const ALL_SAVED: [Saved; 5] = [
+    const ALL_SAVED: [Saved; 6] = [
+        Saved::Unset,
         Saved::Off,
         Saved::Trial,
         Saved::TrialStarted,
@@ -251,6 +271,8 @@ mod tests {
             legacy_disable_gpu: get(LEGACY_DISABLE_GPU),
             disable_dmabuf: get(DISABLE_DMABUF_RENDERER),
             disable_compositing: get(DISABLE_COMPOSITING_MODE),
+            software_opengl: get(SOFTWARE_OPENGL),
+            trusted_card: false,
         }
     }
 
@@ -261,6 +283,7 @@ mod tests {
     #[test]
     fn saved_setting_decides_without_variables() {
         let cases = [
+            (Saved::Unset, Rendering::Default, Saved::Unset, false),
             (Saved::Off, Rendering::Default, Saved::Off, false),
             (
                 Saved::Trial,
@@ -279,7 +302,8 @@ mod tests {
                     rendering,
                     decided_by: None,
                     saved: next,
-                    fell_back
+                    fell_back,
+                    automatic: false,
                 },
                 "{saved:?}"
             );
@@ -347,11 +371,70 @@ mod tests {
                         rendering,
                         decided_by: Some(decided_by),
                         saved,
-                        fell_back: false
+                        fell_back: false,
+                        automatic: false,
                     },
                     "{saved:?} {variables:?}"
                 );
             }
+        }
+    }
+
+    fn on_a_trusted_card(variables: &[(&str, &str)]) -> Environment {
+        Environment {
+            trusted_card: true,
+            ..env(variables)
+        }
+    }
+
+    #[test]
+    fn an_unused_setting_is_tried_on_a_trusted_card_until_it_fails_once() {
+        let trusted = on_a_trusted_card(&[]);
+        let first = plan(Saved::Unset, &trusted);
+        assert_eq!(
+            first,
+            Plan {
+                rendering: Rendering::Accelerated,
+                decided_by: None,
+                saved: Saved::TrialStarted,
+                fell_back: false,
+                automatic: true,
+            }
+        );
+        assert_eq!(
+            summary(&first, None, None),
+            "Accelerated compositing: requested (automatic for this graphics card)"
+        );
+        let second = plan(first.saved, &trusted);
+        assert_eq!(
+            (second.rendering, second.saved, second.fell_back),
+            (Rendering::Default, Saved::Off, true)
+        );
+        let third = plan(second.saved, &trusted);
+        assert_eq!(third.rendering, Rendering::Default);
+        assert!(!second.automatic && !third.automatic);
+    }
+
+    #[test]
+    fn a_trusted_card_changes_nothing_once_the_user_or_a_variable_decided() {
+        for saved in ALL_SAVED.into_iter().filter(|saved| *saved != Saved::Unset) {
+            assert_eq!(
+                plan(saved, &on_a_trusted_card(&[])),
+                plan(saved, &env(&[])),
+                "{saved:?}"
+            );
+        }
+        for variable in [
+            (GPU, "0"),
+            (GPU, "1"),
+            (LEGACY_DISABLE_GPU, ""),
+            (DISABLE_DMABUF_RENDERER, "1"),
+            (DISABLE_COMPOSITING_MODE, "1"),
+            (SOFTWARE_OPENGL, "1"),
+        ] {
+            let plan = plan(Saved::Unset, &on_a_trusted_card(&[variable]));
+            assert!(!plan.automatic, "{variable:?}");
+            assert_eq!(plan.saved, Saved::Unset, "{variable:?}");
         }
     }
 

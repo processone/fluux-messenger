@@ -1008,6 +1008,7 @@
             "saveFailed": "Le réglage n'a pas pu être enregistré.",
             "trialTitle": "Conserver l'accélération graphique ?",
             "trialDescription": "Conservez-la si la fenêtre s'affiche correctement et si le défilement est fluide. Sinon, Fluux la désactivera au prochain démarrage.",
+            "trialAutomatic": "Fluux a activé l'accélération graphique, car votre carte graphique devrait la prendre en charge.",
             "keep": "Conserver",
             "turnOff": "Désactiver et redémarrer"
         },

@@ -104,11 +104,23 @@ RUST_LOG=debug fluux-messenger
 
 ## Linux Graphics Acceleration
 
-On Linux, Fluux turns accelerated compositing off in WebKitGTK, so the interface is painted on the CPU. This avoids a crash on some Wayland systems, `Error 71 (Protocol error) dispatching to Wayland display`, which can stop the window from opening ([tauri-apps/tauri#10702](https://github.com/tauri-apps/tauri/issues/10702)).
+On most Linux systems, Fluux turns accelerated compositing off in WebKitGTK, so the interface is painted on the CPU. This avoids a crash on some Wayland systems, `Error 71 (Protocol error) dispatching to Wayland display`, which can stop the window from opening ([tauri-apps/tauri#10702](https://github.com/tauri-apps/tauri/issues/10702)).
 
 For the same reason, costly visual effects such as large shadows are off by default on Linux. If you turned them on in **Settings → Performance → Visual effects** and scrolling is slow, turn them off again.
 
-If the interface is slow on a computer with a working GPU driver, you can try acceleration:
+### AMD and Intel graphics cards
+
+If you have never used the setting, Fluux tries acceleration by itself at the first start and asks whether to keep it. It does so only when:
+
+- every graphics card uses the `amdgpu`, `i915` or `xe` driver. A laptop that also has an NVIDIA card is left alone;
+- your user can draw with a card, through `/dev/dri/renderD*`;
+- `LIBGL_ALWAYS_SOFTWARE`, `FLUUX_GPU` and the WebKitGTK variables below do not say otherwise.
+
+If you do not press **Keep**, or the start fails, Fluux paints on the CPU from the next start and does not try by itself again.
+
+### Turning it on yourself
+
+If the interface is slow on another computer with a working GPU driver, you can try acceleration:
 
 1. Open **Settings → Performance**, turn on **Graphics acceleration (experimental)** and press **Restart**.
 2. When Fluux asks whether to keep it, press **Keep** if the window looks right and scrolling is smooth.
@@ -129,7 +141,7 @@ A start counts as finished once the interface has been up for five seconds, or w
 FLUUX_GPU=0 fluux-messenger
 ```
 
-The choice is saved in `graphics-acceleration.json`, in `~/.config/net.processone.fluux/`. Deleting that file turns acceleration off.
+The choice is saved in `graphics-acceleration.json`, in `~/.config/net.processone.fluux/`. Without that file, Fluux decides again from your graphics card. To keep acceleration off, turn the setting on and off again, or put `"off"`, with the quotes, in the file.
 
 ### Choosing for one launch
 
@@ -147,7 +159,7 @@ flatpak run --env=FLUUX_GPU=1 net.process_one.fluux --verbose
 
 | `FLUUX_GPU` | Effect |
 |-------------|--------|
-| Not set | The saved setting decides. When it is off, Fluux sets `WEBKIT_DISABLE_DMABUF_RENDERER=1`. |
+| Not set | The saved setting decides, or the graphics card if the setting was never used. When acceleration is off, Fluux sets `WEBKIT_DISABLE_DMABUF_RENDERER=1`. |
 | `1` | Fluux sets no WebKitGTK variable, and WebKitGTK uses acceleration if it can. |
 | `0` | Fluux also sets `WEBKIT_DISABLE_COMPOSITING_MODE=1`. This can help with a grey window or `EGL_BAD_PARAMETER` errors on WebKitGTK older than 2.44; later versions already paint on the CPU by default. |
 

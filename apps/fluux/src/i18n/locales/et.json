@@ -974,6 +974,7 @@
             "saveFailed": "Sätet ei saanud salvestada.",
             "trialTitle": "Kas jätta graafikakiirendus sisse?",
             "trialDescription": "Jäta see sisse, kui aken näeb õige välja ja kerimine on sujuv. Muidu lülitab Fluux selle järgmisel käivitamisel välja.",
+            "trialAutomatic": "Fluux lülitas graafikakiirenduse sisse, sest teie graafikakaart peaks seda toetama.",
             "keep": "Jäta sisse",
             "turnOff": "Lülita välja ja taaskäivita"
         },

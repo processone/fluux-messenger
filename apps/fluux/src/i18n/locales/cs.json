@@ -978,6 +978,7 @@
             "saveFailed": "Nastavení se nepodařilo uložit.",
             "trialTitle": "Ponechat grafickou akceleraci?",
             "trialDescription": "Ponechte ji, pokud okno vypadá správně a posouvání je plynulé. Jinak ji Fluux při příštím spuštění vypne.",
+            "trialAutomatic": "Fluux zapnul grafickou akceleraci, protože by ji vaše grafická karta měla podporovat.",
             "keep": "Ponechat",
             "turnOff": "Vypnout a restartovat"
         },

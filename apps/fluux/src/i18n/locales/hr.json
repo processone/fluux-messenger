@@ -974,6 +974,7 @@
             "saveFailed": "Postavku nije bilo moguće spremiti.",
             "trialTitle": "Zadržati grafičko ubrzanje?",
             "trialDescription": "Zadržite ga ako prozor izgleda ispravno i pomicanje je glatko. U suprotnom će ga Fluux isključiti pri sljedećem pokretanju.",
+            "trialAutomatic": "Fluux je uključio grafičko ubrzanje jer bi ga vaša grafička kartica trebala podržavati.",
             "keep": "Zadrži",
             "turnOff": "Isključi i ponovno pokreni"
         },

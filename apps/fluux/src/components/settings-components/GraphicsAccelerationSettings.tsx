@@ -17,6 +17,10 @@ export function GraphicsAccelerationSettings() {
   const saveFailed = useGraphicsAccelerationStore((s) => s.saveFailed)
   if (!status) return null
 
+  const trialDescription = status.automatic
+    ? `${t('settings.graphicsAcceleration.trialAutomatic')} ${t('settings.graphicsAcceleration.trialDescription')}`
+    : t('settings.graphicsAcceleration.trialDescription')
+
   return (
     <div className="space-y-2">
       <SettingsGroup>
@@ -34,7 +38,7 @@ export function GraphicsAccelerationSettings() {
         {status.trial && (
           <SettingsRow
             label={t('settings.graphicsAcceleration.trialTitle')}
-            description={t('settings.graphicsAcceleration.trialDescription')}
+            description={trialDescription}
           >
             <button
               type="button"

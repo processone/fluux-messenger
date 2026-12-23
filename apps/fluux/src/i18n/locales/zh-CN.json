@@ -972,6 +972,7 @@
             "saveFailed": "无法保存此设置。",
             "trialTitle": "保留图形加速吗？",
             "trialDescription": "如果窗口显示正常且滚动流畅，请保留。否则，Fluux 会在下次启动时将其关闭。",
+            "trialAutomatic": "Fluux 已开启图形加速，因为您的显卡应该支持此功能。",
             "keep": "保留",
             "turnOff": "关闭并重新启动"
         },

@@ -972,6 +972,7 @@
             "saveFailed": "Inställningen kunde inte sparas.",
             "trialTitle": "Behålla grafikacceleration?",
             "trialDescription": "Behåll den om fönstret ser rätt ut och rullningen är mjuk. Annars stänger Fluux av den vid nästa start.",
+            "trialAutomatic": "Fluux slog på grafikacceleration eftersom ditt grafikkort bör ha stöd för det.",
             "keep": "Behåll",
             "turnOff": "Stäng av och starta om"
         },

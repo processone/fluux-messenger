@@ -972,6 +972,7 @@
             "saveFailed": "Ekki tókst að vista stillinguna.",
             "trialTitle": "Halda skjákortshröðun?",
             "trialDescription": "Haltu henni ef glugginn lítur rétt út og skrunið er mjúkt. Annars slekkur Fluux á henni við næstu ræsingu.",
+            "trialAutomatic": "Fluux kveikti á skjákortshröðun því skjákortið þitt ætti að styðja hana.",
             "keep": "Halda",
             "turnOff": "Slökkva og endurræsa"
         },

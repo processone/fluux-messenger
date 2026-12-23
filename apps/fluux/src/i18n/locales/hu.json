@@ -972,6 +972,7 @@
             "saveFailed": "A beállítást nem sikerült menteni.",
             "trialTitle": "Megtartja a grafikus gyorsítást?",
             "trialDescription": "Tartsa meg, ha az ablak jól jelenik meg, és a görgetés gördülékeny. Ellenkező esetben a Fluux a következő indításkor kikapcsolja.",
+            "trialAutomatic": "A Fluux bekapcsolta a grafikus gyorsítást, mert a videokártyája várhatóan támogatja.",
             "keep": "Megtartás",
             "turnOff": "Kikapcsolás és újraindítás"
         },

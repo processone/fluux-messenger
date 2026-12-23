@@ -972,6 +972,7 @@
             "saveFailed": "Asetusta ei voitu tallentaa.",
             "trialTitle": "Säilytetäänkö grafiikkakiihdytys?",
             "trialDescription": "Säilytä se, jos ikkuna näyttää oikealta ja vieritys on sulavaa. Muuten Fluux poistaa sen käytöstä seuraavalla käynnistyksellä.",
+            "trialAutomatic": "Fluux otti grafiikkakiihdytyksen käyttöön, koska näytönohjaimesi pitäisi tukea sitä.",
             "keep": "Säilytä",
             "turnOff": "Poista käytöstä ja käynnistä uudelleen"
         },

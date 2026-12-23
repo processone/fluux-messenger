@@ -972,6 +972,7 @@
             "saveFailed": "Indstillingen kunne ikke gemmes.",
             "trialTitle": "Behold grafikacceleration?",
             "trialDescription": "Behold den, hvis vinduet ser rigtigt ud, og rulning er jævn. Ellers slår Fluux den fra ved næste start.",
+            "trialAutomatic": "Fluux har slået grafikacceleration til, fordi dit grafikkort burde understøtte det.",
             "keep": "Behold",
             "turnOff": "Slå fra og genstart"
         },

@@ -9,6 +9,8 @@ export interface GraphicsAccelerationStatus {
   accelerated: boolean
   /** The user has not said yet whether this accelerated launch works. */
   trial: boolean
+  /** Fluux chose acceleration for this launch, not the user. */
+  automatic: boolean
   /** The previous accelerated start did not finish or was not kept. */
   fellBack: boolean
   restartNeeded: boolean

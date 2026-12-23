@@ -977,6 +977,7 @@
             "saveFailed": "Impossibile salvare l'impostazione.",
             "trialTitle": "Mantenere l'accelerazione grafica?",
             "trialDescription": "Mantienila se la finestra appare corretta e lo scorrimento è fluido. Altrimenti Fluux la disattiverà al prossimo avvio.",
+            "trialAutomatic": "Fluux ha attivato l'accelerazione grafica perché la tua scheda grafica dovrebbe supportarla.",
             "keep": "Mantieni",
             "turnOff": "Disattiva e riavvia"
         },

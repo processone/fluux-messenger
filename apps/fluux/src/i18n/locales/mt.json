@@ -980,6 +980,7 @@
             "saveFailed": "L-issettjar ma setax jiġi ssejvjat.",
             "trialTitle": "Iżżomm l-aċċelerazzjoni grafika?",
             "trialDescription": "Żommha jekk it-tieqa tidher sew u l-iskrolljar ikun bla xkiel. Inkella, Fluux jitfiha fl-istartjar li jmiss.",
+            "trialAutomatic": "Fluux xegħel l-aċċelerazzjoni grafika għax il-karta grafika tiegħek suppost tappoġġjaha.",
             "keep": "Żomm",
             "turnOff": "Itfi u erġa' ibda"
         },

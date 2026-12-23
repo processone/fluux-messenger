@@ -976,6 +976,7 @@
             "saveFailed": "No se pudo guardar el ajuste.",
             "trialTitle": "¿Conservar la aceleración gráfica?",
             "trialDescription": "Consérvala si la ventana se ve bien y el desplazamiento es fluido. Si no, Fluux la desactivará en el próximo inicio.",
+            "trialAutomatic": "Fluux ha activado la aceleración gráfica porque tu tarjeta gráfica debería admitirla.",
             "keep": "Conservar",
             "turnOff": "Desactivar y reiniciar"
         },

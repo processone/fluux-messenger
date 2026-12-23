@@ -978,6 +978,7 @@
             "saveFailed": "Nastavitve ni bilo mogoče shraniti.",
             "trialTitle": "Želite ohraniti grafično pospeševanje?",
             "trialDescription": "Ohranite ga, če je okno videti pravilno in je drsenje tekoče. Sicer ga bo Fluux ob naslednjem zagonu izklopil.",
+            "trialAutomatic": "Fluux je vklopil grafično pospeševanje, ker naj bi ga vaša grafična kartica podpirala.",
             "keep": "Ohrani",
             "turnOff": "Izklopi in znova zaženi"
         },

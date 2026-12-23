@@ -1,15 +1,21 @@
-//! The kernel graphics drivers in use, for diagnostics.
+//! The kernel graphics drivers in use, for diagnostics and to decide whether
+//! Fluux tries acceleration by itself.
 //!
 //! WebKitGTK reports `Apple GPU` as its renderer on every machine, so the page
-//! cannot tell. The kernel lists each graphics card with the driver bound to it,
-//! and Flatpak lets the sandbox read that part of `/sys`.
+//! cannot tell. The kernel lists each graphics card with the driver bound to it.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
 const CARDS: &str = "/sys/class/drm";
+const DEVICES: &str = "/dev/dri";
 /// Only NVIDIA's own driver provides this file, not nouveau.
 const NVIDIA_VERSION: &str = "/proc/driver/nvidia/version";
+
+/// AMD and Intel. The Wayland crash is mostly reported with NVIDIA's driver, and
+/// virtual graphics cards often have no hardware OpenGL, which makes acceleration
+/// slower than painting on the CPU.
+const TRUSTED: [&str; 3] = ["amdgpu", "i915", "xe"];
 
 /// The drivers separated by commas, such as `amdgpu` or `i915,nvidia/580.95.05`,
 /// `none` without a graphics card, or `unknown` if the list cannot be read.
@@ -17,19 +23,39 @@ pub fn summary() -> String {
     summarize(Path::new(CARDS), Path::new(NVIDIA_VERSION))
 }
 
-fn summarize(cards: &Path, nvidia_version: &Path) -> String {
-    let Ok(entries) = std::fs::read_dir(cards) else {
-        return "unknown".into();
-    };
-    let cards: Vec<_> = entries
+/// Whether every graphics card has a trusted driver and this user may draw with
+/// one. Without that permission OpenGL falls back to the CPU.
+pub fn is_trusted() -> bool {
+    all_trusted(Path::new(CARDS)) && can_draw(Path::new(DEVICES))
+}
+
+fn all_trusted(cards: &Path) -> bool {
+    drivers(cards).is_some_and(|drivers| {
+        !drivers.is_empty() && drivers.iter().all(|name| TRUSTED.contains(&name.as_str()))
+    })
+}
+
+fn can_draw(devices: &Path) -> bool {
+    std::fs::read_dir(devices).is_ok_and(|entries| {
+        entries
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("renderD"))
+            .any(|entry| {
+                std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(entry.path())
+                    .is_ok()
+            })
+    })
+}
+
+/// The driver of each graphics card, or `None` if the cards cannot be listed.
+fn drivers(cards: &Path) -> Option<BTreeSet<String>> {
+    let drivers = std::fs::read_dir(cards)
+        .ok()?
         .flatten()
         .filter(|entry| entry.file_name().to_str().is_some_and(is_card))
-        .collect();
-    if cards.is_empty() {
-        return "none".into();
-    }
-    let drivers: BTreeSet<String> = cards
-        .iter()
         .map(|card| {
             std::fs::read_link(card.path().join("device/driver"))
                 .ok()
@@ -37,6 +63,16 @@ fn summarize(cards: &Path, nvidia_version: &Path) -> String {
                 .unwrap_or_else(|| "unknown".into())
         })
         .collect();
+    Some(drivers)
+}
+
+fn summarize(cards: &Path, nvidia_version: &Path) -> String {
+    let Some(drivers) = drivers(cards) else {
+        return "unknown".into();
+    };
+    if drivers.is_empty() {
+        return "none".into();
+    }
     let version = std::fs::read_to_string(nvidia_version)
         .ok()
         .and_then(|text| parse_nvidia_version(&text));
@@ -174,6 +210,51 @@ mod tests {
             std::fs::create_dir(machine.cards()).unwrap();
             assert_eq!(machine.summary(), "none");
             assert_eq!(Machine::new(&[("card0", None)]).summary(), "unknown");
+        }
+
+        #[test]
+        fn trusts_a_machine_only_if_every_card_is_amd_or_intel() {
+            let trusted = |drivers: &[Option<&str>]| {
+                let names: Vec<String> = (0..drivers.len()).map(|n| format!("card{n}")).collect();
+                let cards: Vec<_> = names
+                    .iter()
+                    .map(String::as_str)
+                    .zip(drivers.iter().copied())
+                    .collect();
+                all_trusted(&Machine::new(&cards).cards())
+            };
+            for drivers in [&[Some("amdgpu")][..], &[Some("i915")], &[Some("xe")]] {
+                assert!(trusted(drivers), "{drivers:?}");
+            }
+            assert!(trusted(&[Some("i915"), Some("amdgpu")]));
+            for drivers in [
+                &[Some("nvidia")][..],
+                &[Some("nouveau")],
+                &[Some("virtio_gpu")],
+                &[Some("vmwgfx")],
+                &[Some("radeon")],
+                &[Some("i915"), Some("nvidia")],
+                &[Some("amdgpu"), None],
+                &[None],
+                &[],
+            ] {
+                assert!(!trusted(drivers), "{drivers:?}");
+            }
+        }
+
+        #[test]
+        fn drawing_needs_a_render_node_this_user_can_open() {
+            let machine = Machine::new(&[]);
+            let devices = machine.0.join("dri");
+            assert!(!can_draw(&devices));
+            std::fs::create_dir(&devices).unwrap();
+            std::fs::write(devices.join("card0"), "").unwrap();
+            assert!(!can_draw(&devices));
+            // A directory cannot be opened for writing, whoever runs the test.
+            std::fs::create_dir(devices.join("renderD128")).unwrap();
+            assert!(!can_draw(&devices));
+            std::fs::write(devices.join("renderD129"), "").unwrap();
+            assert!(can_draw(&devices));
         }
     }
 }

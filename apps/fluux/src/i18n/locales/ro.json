@@ -976,6 +976,7 @@
             "saveFailed": "Setarea nu a putut fi salvată.",
             "trialTitle": "Păstrați accelerarea grafică?",
             "trialDescription": "Păstrați-o dacă fereastra arată corect și derularea este fluidă. În caz contrar, Fluux o dezactivează la următoarea pornire.",
+            "trialAutomatic": "Fluux a activat accelerarea grafică deoarece placa dvs. grafică ar trebui să o accepte.",
             "keep": "Păstrează",
             "turnOff": "Dezactivează și repornește"
         },

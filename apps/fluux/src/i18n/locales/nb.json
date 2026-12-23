@@ -972,6 +972,7 @@
             "saveFailed": "Innstillingen kunne ikke lagres.",
             "trialTitle": "Beholde grafikkakselerasjon?",
             "trialDescription": "Behold den hvis vinduet ser riktig ut og rullingen er jevn. Ellers slår Fluux den av ved neste oppstart.",
+            "trialAutomatic": "Fluux slo på grafikkakselerasjon fordi grafikkortet ditt bør støtte det.",
             "keep": "Behold",
             "turnOff": "Slå av og start på nytt"
         },

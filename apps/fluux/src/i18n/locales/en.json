@@ -1288,6 +1288,7 @@
             "saveFailed": "The setting could not be saved.",
             "trialTitle": "Keep graphics acceleration?",
             "trialDescription": "Keep it if the window looks right and scrolling is smooth. Otherwise, Fluux turns it off at the next start.",
+            "trialAutomatic": "Fluux turned on graphics acceleration because your graphics card should support it.",
             "keep": "Keep",
             "turnOff": "Turn off and restart"
         },

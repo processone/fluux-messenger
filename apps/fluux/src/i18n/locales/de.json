@@ -975,6 +975,7 @@
             "saveFailed": "Die Einstellung konnte nicht gespeichert werden.",
             "trialTitle": "Grafikbeschleunigung beibehalten?",
             "trialDescription": "Behalte sie bei, wenn das Fenster richtig aussieht und das Scrollen flüssig ist. Andernfalls schaltet Fluux sie beim nächsten Start aus.",
+            "trialAutomatic": "Fluux hat die Grafikbeschleunigung eingeschaltet, weil Ihre Grafikkarte sie unterstützen sollte.",
             "keep": "Beibehalten",
             "turnOff": "Ausschalten und neu starten"
         },

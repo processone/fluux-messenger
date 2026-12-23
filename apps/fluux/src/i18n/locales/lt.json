@@ -976,6 +976,7 @@
             "saveFailed": "Nepavyko įrašyti nuostatos.",
             "trialTitle": "Palikti grafikos spartinimą?",
             "trialDescription": "Palikite, jei langas atrodo tinkamai, o slinkimas sklandus. Kitaip „Fluux“ jį išjungs kitą kartą paleidus.",
+            "trialAutomatic": "„Fluux“ įjungė grafikos spartinimą, nes jūsų vaizdo plokštė turėtų jį palaikyti.",
             "keep": "Palikti",
             "turnOff": "Išjungti ir paleisti iš naujo"
         },

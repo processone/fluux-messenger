@@ -977,6 +977,7 @@
             "saveFailed": "Não foi possível guardar a definição.",
             "trialTitle": "Manter a aceleração gráfica?",
             "trialDescription": "Mantenha-a se a janela aparecer corretamente e o deslocamento for fluido. Caso contrário, o Fluux desativa-a no próximo arranque.",
+            "trialAutomatic": "O Fluux ativou a aceleração gráfica porque a sua placa gráfica deverá suportá-la.",
             "keep": "Manter",
             "turnOff": "Desativar e reiniciar"
         },

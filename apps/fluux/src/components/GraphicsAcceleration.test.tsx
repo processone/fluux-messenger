@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
@@ -13,7 +13,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke }))
 
 const text = en.settings.graphicsAcceleration
 const off: GraphicsAccelerationStatus = {
-  enabled: false, accelerated: false, trial: false, fellBack: false, restartNeeded: false, decidedBy: null,
+  enabled: false, accelerated: false, trial: false, automatic: false, fellBack: false, restartNeeded: false, decidedBy: null,
 }
 const trial = { ...off, enabled: true, accelerated: true, trial: true }
 
@@ -132,6 +132,18 @@ describe('graphics acceleration setting', () => {
     expect(screen.getByText(/^FLUUX_GPU is set in the environment/)).toBeVisible()
     expect(screen.queryByText(text.restartNeeded)).not.toBeInTheDocument()
     expect(toggle()).toBeEnabled()
+  })
+
+  it('explains a trial that Fluux started by itself, and only that one', async () => {
+    await open({ ...trial, automatic: true })
+    const banner = within(screen.getAllByRole('status')[0])
+    expect(banner.getByText(text.trialAutomatic)).toBeVisible()
+    expect(banner.getByText(text.trialDescription)).toBeVisible()
+    expect(within(screen.getByRole('main')).getByText(`${text.trialAutomatic} ${text.trialDescription}`)).toBeVisible()
+
+    act(() => useGraphicsAccelerationStore.setState({ status: trial }))
+    expect(screen.queryByText(text.trialAutomatic, { exact: false })).not.toBeInTheDocument()
+    expect(screen.getAllByText(text.trialDescription)).toHaveLength(2)
   })
 
   it('says effects are drawn without the graphics card only while that is true', async () => {
