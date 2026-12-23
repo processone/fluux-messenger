@@ -238,6 +238,25 @@ describe.each(['chat', 'room'] as const)('%s activation contract', kind => {
     expect(store.getState().activationPending).toBe(false)
   })
 
+  // The shared policy clears the jump here, as chats do. Rooms reread the cache
+  // and keep the explicit jump, so the policy cannot replace their publication.
+  it('keeps the store-specific jump on a targetless reopen of the active destination', async () => {
+    holdReads()
+    start(A, target)
+    if (!chat) await finish(0)
+    expect(changes).toEqual([{ active: A, jump: target }])
+    const reopen = { destination: A }
+    const published = chat ? [{ active: A, jump: target }, { active: A, jump: null }] : [{ active: A, jump: target }]
+    start(reopen.destination)
+    expect(store.getState()).toMatchObject({ activationTarget: A, activationPending: !chat })
+    expect(changes).toEqual(published)
+    if (!chat) await finish(1)
+    expect(reads).toHaveLength(chat ? 0 : 2)
+    expect(decideActivation(reopen, reopen, true)).toEqual({ kind: 'publish', destination: A, target: null })
+    expect(changes).toEqual(published)
+    expect(store.getState()).toMatchObject({ activationPending: false, targetMessageId: chat ? null : target })
+  })
+
   it('never sends a jump to the outgoing list even when the same message ID exists there', async () => {
     for (const id of [A, B]) {
       const row = createMessage('42', id, 'bob', id)
