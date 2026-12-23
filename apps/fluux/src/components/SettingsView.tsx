@@ -56,7 +56,12 @@ export function SettingsView({ onBack, onSubPageBack, showOverview = false }: Se
     if (activeCategory !== 'about') return
     // The Settings pane keeps its scroll container when the route changes.
     if (contentRef.current) contentRef.current.scrollTop = 0
-    if (!hasOpenKeyboardOverlay()) aboutHeadingRef.current?.focus({ preventScroll: true })
+    if (hasOpenKeyboardOverlay()) return
+    // React can run this effect late, after the person already moved focus into the page (it flushes
+    // pending effects when the next click renders). Taking focus then makes a dialog opened from that
+    // control record the heading as its opener and return focus there on close.
+    if (contentRef.current?.contains(document.activeElement)) return
+    aboutHeadingRef.current?.focus({ preventScroll: true })
   }, [activeCategory, routeKey])
 
   // Get the active category's config for icon and label

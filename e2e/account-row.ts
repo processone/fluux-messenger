@@ -174,9 +174,24 @@ test.describe('account row (desktop)', () => {
     await expect(page.getByRole('menu')).toHaveCount(0)
   })
 
-  for (const entry of ['Account', 'About']) {
+  for (const entry of ['Account', 'About', 'About on arrival']) {
     const openChangelog = async (page: Page) => {
       await row(page).click()
+      if (entry === 'About on arrival') {
+        // Acts in the turn the About page commits, before React runs that page's effects: the page's
+        // arrival focus must not take focus from the button, or the changelog records the heading as its opener.
+        await page.evaluate(() => {
+          new MutationObserver((_records, observer) => {
+            const button = [...document.querySelectorAll('button')].find(b => b.textContent?.trim() === "What's New")
+            if (!button) return
+            observer.disconnect()
+            button.focus()
+            button.click()
+          }).observe(document.body, { childList: true, subtree: true })
+        })
+        await page.getByRole('menuitem', { name: 'About', exact: true }).click()
+        return page.getByRole('button', { name: "What's New", exact: true })
+      }
       if (entry === 'Account') {
         await page.getByRole('menuitem', { name: 'Help & info' }).click()
         await page.getByRole('menuitem', { name: "What's New", exact: true }).click()
