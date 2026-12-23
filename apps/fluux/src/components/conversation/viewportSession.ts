@@ -22,6 +22,12 @@ export interface ViewportSessionSnapshot {
   conversationId: string
   geometry: ViewportGeometry | null
   bottomAnchor: ScrollAnchor | null
+  /**
+   * Where the reader is after rows were measured at rest, which moves them without a scroll event.
+   * Kept apart from `bottomAnchor`, which media and divider preservation read as the position
+   * BEFORE a layout change. Null when nothing moved since `bottomAnchor` was recorded.
+   */
+  restingAnchor: ScrollAnchor | null
   measuredAtLiveEdge: boolean | null
   hasGenuineInput: boolean
   previousScrollHeight: number | null
@@ -58,6 +64,7 @@ function createInitialState(conversationId: string): MutableViewportSessionState
     conversationId,
     geometry: null,
     bottomAnchor: null,
+    restingAnchor: null,
     measuredAtLiveEdge: null,
     hasGenuineInput: false,
     previousScrollHeight: null,
@@ -107,6 +114,7 @@ export class ViewportSession {
       ...this.state,
       geometry: this.state.geometry ? { ...this.state.geometry } : null,
       bottomAnchor: this.state.bottomAnchor ? { ...this.state.bottomAnchor } : null,
+      restingAnchor: this.state.restingAnchor ? { ...this.state.restingAnchor } : null,
     }
   }
 
@@ -118,12 +126,20 @@ export class ViewportSession {
     if (!this.isCurrent(conversationId)) return false
     this.state.geometry = { ...geometry }
     this.state.bottomAnchor = bottomAnchor ? { ...bottomAnchor } : null
+    this.state.restingAnchor = null
     return true
   }
 
   recordBottomAnchor(conversationId: string, bottomAnchor: ScrollAnchor | null): boolean {
     if (!this.isCurrent(conversationId)) return false
     this.state.bottomAnchor = bottomAnchor ? { ...bottomAnchor } : null
+    this.state.restingAnchor = null
+    return true
+  }
+
+  recordRestingAnchor(conversationId: string, anchor: ScrollAnchor | null): boolean {
+    if (!this.isCurrent(conversationId)) return false
+    this.state.restingAnchor = anchor ? { ...anchor } : null
     return true
   }
 

@@ -11,6 +11,26 @@ const CHAT = 'ava@fluux.chat'
 
 test.afterEach(assertScrollShadow)
 
+/** Grow a row in the upper half of the view: the rows below it move, with no scroll event. */
+async function resizeVisibleRow(page: Page, list: Locator, kind: 'chat' | 'room') {
+  const id = await list.evaluate(element => {
+    const box = element.getBoundingClientRect()
+    const row = Array.from(element.querySelectorAll<HTMLElement>('.message-row')).find(row => {
+      const rect = row.getBoundingClientRect()
+      return rect.top > box.top + 100 && rect.bottom < box.top + box.height / 2
+    })!
+    return row.dataset.messageId!
+  })
+  await page.evaluate(({ kind, id, room, chat }) => {
+    const client = (window as unknown as {
+      __demoClient: { emitSDK(event: string, payload: unknown): void }
+    }).__demoClient
+    const updates = { body: 'A corrected message wraps onto several more lines of the reading column. '.repeat(12) }
+    if (kind === 'room') client.emitSDK('room:message-updated', { roomJid: room, messageId: id, updates })
+    else client.emitSDK('chat:message-updated', { conversationId: chat, messageId: id, updates })
+  }, { kind, id, room: ROOM, chat: CHAT })
+}
+
 async function fixture(page: Page, kind: 'chat' | 'room', virtualized: boolean) {
   await page.setViewportSize({ width: 1920, height: 900 })
   await loadDemo(page)
@@ -181,28 +201,29 @@ for (const kind of ['chat', 'room'] as const) {
       await width(page, 1120)
       await wheelAwayFromBottom(page, CLEAR_OF_BOTTOM_PX, -1200)
       await settle(page)
-      const id = await list.evaluate(element => {
-        const box = element.getBoundingClientRect()
-        const row = Array.from(element.querySelectorAll<HTMLElement>('.message-row')).find(row => {
-          const rect = row.getBoundingClientRect()
-          return rect.top > box.top + 100 && rect.bottom < box.top + box.height / 2
-        })!
-        return row.dataset.messageId!
-      })
-      await page.evaluate(({ kind, id, room, chat }) => {
-        const client = (window as unknown as {
-          __demoClient: { emitSDK(event: string, payload: unknown): void }
-        }).__demoClient
-        const updates = { body: 'A corrected message wraps onto several more lines of the reading column. '.repeat(12) }
-        if (kind === 'room') client.emitSDK('room:message-updated', { roomJid: room, messageId: id, updates })
-        else client.emitSDK('chat:message-updated', { conversationId: chat, messageId: id, updates })
-      }, { kind, id, room: ROOM, chat: CHAT })
+      await resizeVisibleRow(page, list, kind)
       await settle(page)
       const anchor = await bottomAnchor(list)
       await width(page, 560)
       await expectBottomAnchorHeld(list, anchor)
     })
   }
+
+  // Both the growth and the later visit happen after the last scroll event, so the position saved
+  // on leaving must be the one on screen, not the one that event recorded.
+  test(`${kind} reopens where the reader left it after a visible row resizes`, async ({ page }) => {
+    const list = await fixture(page, kind, true)
+    await wheelAwayFromBottom(page, CLEAR_OF_BOTTOM_PX, -1200)
+    await settle(page)
+    await resizeVisibleRow(page, list, kind)
+    await settle(page)
+    const anchor = await bottomAnchor(list)
+    await activateChat(page, 'james@fluux.chat')
+    if (kind === 'room') await navigateToStressRoom(page)
+    else await activateChat(page, CHAT)
+    await settle(page)
+    await expectBottomAnchorHeld(list, anchor)
+  })
 
   test(`${kind} reading width keeps the selected history row visible`, async ({ page }) => {
     const list = await fixture(page, kind, true)
