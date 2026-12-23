@@ -61,6 +61,7 @@ const SUITES = [
   { name: 'badge-diagnostics', testMatch: 'badge-diagnostics.ts' },
   { name: 'backup-recovery', testMatch: 'backup-recovery.ts' },
   { name: 'archiving', testMatch: 'archiving-preferences.ts' },
+  { name: 'cached-room-switch', testMatch: 'cached-room-switch.ts' },
   { name: 'message-updates', testMatch: 'message-updates.ts' },
   { name: 'reaction-banner', testMatch: 'reaction-banner.ts' },
   { name: 'omemo-omitted-device', testMatch: 'omemo-omitted-device.ts' },

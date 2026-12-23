@@ -306,6 +306,57 @@ the static-target ring policy on keyboard entry. `MODAL_FOCUS_CAPTURE` names an
 external screenshot directory; native VoiceOver and real-phone assistive-technology
 checks remain separate evidence.
 
+#### Cached room switching
+
+Run `npm run bench:cached-rooms` from the repository root after `npm ci` and
+`npx playwright install chromium webkit`. Use a quiet machine on AC power.
+The command builds the standard development E2E demo and runs both browsers
+serially with one worker, a 1280 × 800 viewport and no CPU throttling.
+Compare the same engine, browser version, build mode and host. Production
+profiling builds and native webviews have different costs.
+
+Each fresh browser context seeds two rooms with 600 messages and 1,000
+simulated occupants each. After persistence, the fixture adds nine older
+edits per room outside the latest page. Six alternating warmups populate
+the row measurements and evict the full histories. The next 30 switches
+follow the room hash route. The timer starts at SDK activation and ends
+at the first intersecting message reported by IntersectionObserver. This
+estimates visibility without measuring physical display presentation.
+Scroll settling, navigation before SDK activation and fixture setup are
+outside the timer. Commit wait includes rendering and synchronous layout.
+
+The command prints the path to each `cached-room-switch.json` in
+`test-results/`. Save these before the next Playwright run. They contain
+the samples, engine version, P50/P90 per stage and peak work counts.
+Both projects also run in the existing browser CI shards, with a table in
+the GitHub job summary. Shared runners can be much slower than local machines.
+
+- Every measured switch must show the expected latest message, retain the
+  correct 100-message page in order and finish within 2 CSS pixels of the bottom.
+- One reverse timestamp page request is expected, bounded at 101 records
+  for tie detection. Engines lacking directional reads use a reverse
+  cursor. Allow up to eight read-only index requests while activation is
+  pending (normally three), counting the destination room and unscoped
+  requests. Exclude other rooms, write transactions and background work
+  after activation. Visibility timing continues until a message appears.
+  Allow 16 initially mounted bubbles,
+  32 settled rows and 650 list descendants (typically 11, 21 and 426).
+  The margins accommodate small layout differences while catching duplicate
+  page loads, per-message lookups and loss of virtualization.
+- First-visible budgets are 60 ms P50 and 100 ms P90. Local development
+  runs typically measured 30–40 ms P50 and 34–52 ms P90. The median budget
+  leaves headroom and the tail budget matches the slow-stage threshold.
+  Evaluate each percentile separately across three consecutive ten-switch
+  blocks. A breach requires two blocks over budget. Nearest-rank P90 ignores
+  the worst sample in each block. Overall percentiles are descriptive.
+- Shared CI fails on correctness or work-count violations and warns on
+  sustained wall-clock overruns. Use
+  `FLUUX_STRICT_ROOM_TIMING=1 npm run bench:cached-rooms` on a controlled
+  host to make those overruns fail too. Recheck a warning against the base
+  revision on the same host and inspect the slow stage before changing a limit.
+
+#### Scroll invariants
+
 `npm run test:scroll` runs the scroll suites on Chromium and WebKit:
 
 - `scroll-reading`: reading anchors, history loading, conversation re-entry, and

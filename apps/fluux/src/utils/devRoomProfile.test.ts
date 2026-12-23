@@ -158,3 +158,16 @@ it('bounds both timing distributions while retaining all opening counts', async 
   vi.advanceTimersByTime(600)
   expect(console.info).toHaveBeenCalledTimes(25)
 })
+
+it('shares fast switch timings with a benchmark without disturbing the development profile', async () => {
+  const sample = vi.fn()
+  const detach = observeRoomTiming({ visible: sample })
+  try {
+    await open(4)
+    paint(6)
+    expect(sample).toHaveBeenCalledWith(expect.any(Number), 10, {
+      cacheMs: 4, otherActivationMs: 0, reactCommitWaitMs: 0, visibleFrameWaitMs: 6, initialRows: 1,
+    })
+    expect(profile.snapshot().visibleMs.samples).toBe(1)
+  } finally { detach() }
+})

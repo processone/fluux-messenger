@@ -54,6 +54,7 @@
     "test:fast": "npm run test:run -w @fluux/sdk -w @xmpp/fluux -- --maxWorkers=5",
     "test:parallel": "node scripts/test-parallel.mjs",
     "test:coverage": "npm run test:coverage --workspaces --if-present",
+    "bench:cached-rooms": "playwright test --config e2e/playwright.e2e.config.ts --project=\"cached-room-switch-*\" --workers=1",
     "test:e2e": "npx playwright test --config e2e/playwright.e2e.config.ts",
     "test:scroll": "npx playwright test --config e2e/playwright.e2e.config.ts --project=\"scroll-*\"",
     "test:scroll-header-window": "npx playwright test --config e2e/playwright.window.config.ts",

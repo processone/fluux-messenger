@@ -17,10 +17,15 @@ export function observeRoomTiming(observer: Observer) {
     const state = roomStore.getState()
     const jid = state.activationTarget
     const empty = event.stage === 'activate' && (!jid || !state.messages.get(jid)?.length)
+    // trackRoomStage retains the start listeners for this activation.
+    if (event.stage !== 'start') return trackRoomStage(event, empty ? null : jid)
     const listeners = [...observers]
-    trackRoomStage(event, empty ? null : jid,
+    const visible = listeners.filter(listener => listener.visible)
+    trackRoomStage(event, jid,
       listeners.find(listener => listener.log)?.log,
-      listeners.find(listener => listener.visible)?.visible)
+      visible.length ? (...args) => {
+        for (const listener of visible) if (observers.has(listener)) listener.visible?.(...args)
+      } : undefined)
   }, { kinds: ['room-open-stage'] })
 
   return () => {
