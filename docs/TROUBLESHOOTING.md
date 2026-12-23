@@ -133,7 +133,7 @@ This is experimental:
 
 ### If Fluux does not open or the window is blank
 
-Start Fluux again. If a start with acceleration did not finish, or you did not press **Keep** after the first one, Fluux turns acceleration off and says so. With a blank window, quit Fluux completely first, from the tray icon or by logging out: closing the window can leave it running in the tray.
+Start Fluux again. If a start with acceleration did not finish, or you did not press **Keep** after the first one, Fluux turns acceleration off and says so. With a blank window, close it first: until you press **Keep**, closing the window quits Fluux instead of hiding it in the tray. If you already pressed **Keep**, quit from the tray icon or log out.
 
 A start counts as finished once the interface has been up for five seconds, or when you quit normally after it appeared. If Fluux crashes later than that, start it once with `FLUUX_GPU=0` and turn the setting off:
 

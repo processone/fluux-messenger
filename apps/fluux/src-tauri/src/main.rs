@@ -2339,16 +2339,22 @@ fn main() {
                         let host_registered = app_handle_for_close
                             .state::<linux_tray::TrayHostProbe>()
                             .registered();
-                        if !linux_tray::should_hide_to_tray(
-                            keep_in_tray,
-                            tray_built,
-                            host_registered,
-                        ) {
+                        let graphics_trial = app_handle_for_close
+                            .state::<linux_graphics::setting::Setting>()
+                            .quits_on_close();
+                        if graphics_trial
+                            || !linux_tray::should_hide_to_tray(
+                                keep_in_tray,
+                                tray_built,
+                                host_registered,
+                            )
+                        {
                             tracing::info!(
                                 keep_in_tray,
                                 tray_built,
                                 host_registered,
-                                "Linux: tray disabled or unavailable — X-close quitting"
+                                graphics_trial,
+                                "Linux: tray disabled or unavailable, or graphics trial — X-close quitting"
                             );
                             begin_graceful_shutdown(
                                 &app_handle_for_close,

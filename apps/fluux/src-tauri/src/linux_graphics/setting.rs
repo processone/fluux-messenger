@@ -109,13 +109,18 @@ impl Session {
         }
     }
 
+    /// The user has not said yet whether this accelerated launch works.
+    fn on_trial(&self) -> bool {
+        self.accelerated_by_setting() && self.saved == Saved::TrialStarted
+    }
+
     fn status(&self) -> Status {
         let enabled = self.enabled();
         let accelerated = self.plan.rendering == Rendering::Accelerated;
         Status {
             enabled,
             accelerated,
-            trial: self.accelerated_by_setting() && self.saved == Saved::TrialStarted,
+            trial: self.on_trial(),
             automatic: self.plan.automatic,
             fell_back: self.plan.fell_back,
             restart_needed: self.plan.decided_by.is_none() && enabled != accelerated,
@@ -185,6 +190,13 @@ impl Setting {
         }
         *session = next;
         Ok(session.status())
+    }
+
+    /// Closing the window has to quit during a trial. A blank window would
+    /// otherwise wait in the tray and come back blank, and only a new start
+    /// falls back to the CPU.
+    pub fn quits_on_close(&self) -> bool {
+        self.lock().on_trial()
     }
 
     fn settle(&self) {
@@ -354,6 +366,20 @@ mod tests {
         let third = status(&profile.launch_with(&on_a_trusted_card()));
         assert!(!third.fell_back && !third.accelerated);
         assert_eq!(profile.saved(), Saved::Off);
+    }
+
+    #[test]
+    fn closing_the_window_quits_only_while_the_trial_has_no_answer() {
+        let profile = Profile::new();
+        let first = profile.launch_with(&on_a_trusted_card());
+        assert!(first.quits_on_close());
+        first.lock().page_ready = true;
+        first.settle();
+        assert!(first.quits_on_close(), "a ready page may still be blank");
+        first.update(Session::keep).unwrap();
+        assert!(!first.quits_on_close());
+        assert!(!profile.launch().quits_on_close());
+        assert!(!Profile::new().launch().quits_on_close());
     }
 
     #[test]
