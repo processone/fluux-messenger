@@ -70,6 +70,7 @@ const triggerRoomStoreUpdate = (liveRoomJid?: string) => {
 // the concrete store files so the barrel is never in their module graph.
 vi.mock('../stores/chatStore', () => ({
   chatStore: {
+    getState: () => ({ lastArrivedMessage: mockArrivedMessages }),
     subscribe: (callback: (state: unknown) => void) => {
       chatStoreSubscribers.push(callback)
       return () => {

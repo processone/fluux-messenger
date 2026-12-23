@@ -56,7 +56,7 @@ describe('notifications for what the user cannot see', () => {
     vi.mocked(messageCache.isMessageCacheAvailable).mockReturnValue(false)
     roomMessages.mockResolvedValue([])
     clock = Date.now() - 60_000
-    connectionStore.setState({ windowVisible: false })
+    connectionStore.setState({ windowVisible: false, jid: null })
     roomStore.setState({
       rooms: new Map(), roomEntities: new Map(), roomMeta: new Map(), roomRuntime: new Map(),
       messages: new Map(), lastArrivedMessage: new Map(), activeRoomJid: null,
@@ -265,9 +265,12 @@ describe('notifications for what the user cannot see', () => {
       conversationId: CONTACT,
       from: CONTACT,
       body: 'hello',
-      timestamp: new Date(),
+      timestamp: new Date((clock += 1000)),
       isOutgoing: false,
     })
+
+    const deliverToChat = (id: string) =>
+      act(async () => { chatStore.getState().addMessage(incoming(id)); await settle() })
 
     beforeEach(() => {
       chatStore.getState().addConversation({ id: CONTACT, name: 'Alice', type: 'chat', unreadCount: 0 })
@@ -277,9 +280,41 @@ describe('notifications for what the user cannot see', () => {
       const onConversationMessage = vi.fn()
       renderHook(() => useNotificationEvents({ onConversationMessage }))
 
-      await act(async () => { chatStore.getState().addMessage(incoming('c1')); await settle() })
+      await deliverToChat('c1')
 
       expect(onConversationMessage).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not replay arrivals already present when the hook mounts', async () => {
+      await deliverToChat('before-mount')
+      const onConversationMessage = vi.fn()
+      renderHook(() => useNotificationEvents({ onConversationMessage }))
+
+      act(() => chatStore.setState({ activationPending: false }))
+      expect(onConversationMessage).not.toHaveBeenCalled()
+
+      await deliverToChat('after-mount')
+      expect(onConversationMessage).toHaveBeenCalledTimes(1)
+      expect(onConversationMessage.mock.calls[0][1].id).toBe('after-mount')
+    })
+
+    // A disconnect clears the JID but keeps the account's chat data, arrivals included.
+    it('does not replay arrivals that survive a sign-out and sign-in to the same account', async () => {
+      connectionStore.setState({ jid: 'me@example.com/laptop' })
+      const onConversationMessage = vi.fn()
+      renderHook(() => useNotificationEvents({ onConversationMessage }))
+      await deliverToChat('before-sign-out')
+      expect(onConversationMessage).toHaveBeenCalledTimes(1)
+
+      for (const jid of [null, 'me@example.com/laptop']) {
+        act(() => connectionStore.setState({ jid }))
+        act(() => chatStore.setState({ activationPending: false }))
+      }
+      expect(onConversationMessage).toHaveBeenCalledTimes(1)
+
+      await deliverToChat('after-sign-in')
+      expect(onConversationMessage).toHaveBeenCalledTimes(2)
+      expect(onConversationMessage.mock.calls[1][1].id).toBe('after-sign-in')
     })
   })
 })

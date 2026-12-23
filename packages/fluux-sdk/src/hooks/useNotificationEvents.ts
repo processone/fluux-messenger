@@ -97,8 +97,9 @@ interface PrevRoomState {
  *   discriminators — an offline-delivered message is "new to me"
  * - Skip if window is visible AND conversation/room is active
  * - For rooms: use new live arrivals, not message-window growth, so cache reloads
- *   and history fetches do not replay notifications. Arrivals already present at
- *   mount or observed without a handler are not replayed when a handler attaches.
+ *   and history fetches do not replay notifications.
+ * - Do not replay arrivals already present at mount or after an account change,
+ *   nor those observed without a handler when a handler attaches.
  * - Skip delayed room messages and messages older than 5 minutes; notify for
  *   mentions, or for every message when the room's level is `all` (never when `none`).
  * - Skip room rows hidden by ignore rules (including replies to ignored users),
@@ -208,6 +209,15 @@ export function useNotificationEvents(handlers: NotificationEventHandlers): void
       if (result.shouldNotify) handlersRef.current.onRoomMessage?.(room, recovered, result.isMention)
     }
 
+    // Arrivals outlive this hook and a sign-out that keeps local data: start from
+    // the ones already recorded, so only later deliveries notify.
+    const seedArrivals = () => {
+      prevArrivedMessageIdsRef.current = new Map(
+        Array.from(chatStore.getState().lastArrivedMessage, ([id, message]) => [id, message.id]))
+      prevRoomArrivalsRef.current = roomStore.getState().lastArrivedMessage
+    }
+    seedArrivals()
+
     const unsubscribeChat = chatStore.subscribe(state => {
       const conversations = Array.from(state.conversations.values())
       // Keyed by id so each conversation finds its previous state in O(1)
@@ -246,7 +256,6 @@ export function useNotificationEvents(handlers: NotificationEventHandlers): void
       for (const id of pendingChats.keys()) if (!state.conversations.has(id)) pendingChats.delete(id)
     })
 
-    prevRoomArrivalsRef.current = roomStore.getState().lastArrivedMessage
     const unsubscribeRoom = roomStore.subscribe(state => {
       const rooms = state.allRooms()
       const previous = prevRoomsRef.current
@@ -310,8 +319,7 @@ export function useNotificationEvents(handlers: NotificationEventHandlers): void
       account = nextAccount
       pendingChats.clear()
       pendingRooms.clear()
-      prevArrivedMessageIdsRef.current.clear()
-      prevRoomArrivalsRef.current = roomStore.getState().lastArrivedMessage
+      seedArrivals()
       prevConversationsRef.current = new Map()
       prevRoomsRef.current.clear()
     })

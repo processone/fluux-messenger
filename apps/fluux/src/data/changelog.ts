@@ -41,6 +41,7 @@ export const changelog: ChangelogEntry[] = [
         'After a connection loss, Fluux checks the server archive before retrying an unconfirmed encrypted message, even after you restart the app.',
         'In chats and rooms, the reaction banner disappears when the person shown in it removes their last reaction to the message.',
         'Desktop logs and XMPP console diagnostic events show the WebSocket server without including its URL credentials or private path and query values',
+        'On the web and mobile, signing out without deleting local data and then back in to the same account no longer repeats the alert and sound for one-to-one messages you were already notified about',
       ],
     }],
   },
