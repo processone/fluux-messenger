@@ -26,27 +26,14 @@ mod native_storage;
 #[cfg(any(target_os = "macos", test))]
 mod startup_recovery;
 
-// Linux: Apply WebKitGTK GPU workaround env vars BEFORE main() runs.
-// This uses ctor to run a static constructor before any other code,
-// ensuring the env vars are set before WebKitGTK initializes.
-//
-// WEBKIT_DISABLE_DMABUF_RENDERER is always set to work around a Wayland crash:
-// "Error 71 (Protocol error) dispatching to Wayland display."
-// See: https://github.com/tauri-apps/tauri/issues/10702
-//
-// WEBKIT_DISABLE_COMPOSITING_MODE is additionally set when FLUUX_DISABLE_GPU
-// is defined, for NVIDIA EGL display issues (grey screen / EGL_BAD_PARAMETER).
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod linux_graphics;
+
+// Linux: runs before main(), and so before any other code.
 #[cfg(target_os = "linux")]
 #[ctor::ctor(unsafe)]
 fn set_linux_webkit_env() {
-    // Work around WebKitGTK dmabuf renderer crash on Wayland
-    std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
-
-    // Full GPU disable on request (for NVIDIA EGL issues)
-    if std::env::var("FLUUX_DISABLE_GPU").is_ok() {
-        std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
-    }
-
     // Keep the loopback hop to the local XMPP bridge off any system-wide proxy.
     // Must run before WebKitGTK/libsoup initializes its proxy resolver.
     ensure_loopback_no_proxy();
@@ -1331,7 +1318,7 @@ fn gtk_backend(window: &tauri::WebviewWindow) -> &'static str {
 }
 
 /// Print startup diagnostics to stderr for debugging.
-fn print_startup_diagnostics() {
+fn print_startup_diagnostics(#[cfg(target_os = "linux")] graphics: &[String]) {
     eprintln!(
         "Fluux Messenger v{} (build {})",
         env!("CARGO_PKG_VERSION"),
@@ -1345,20 +1332,10 @@ fn print_startup_diagnostics() {
 
     #[cfg(target_os = "linux")]
     {
-        let compositing_disabled = std::env::var("WEBKIT_DISABLE_COMPOSITING_MODE")
-            .map(|v| v == "1")
-            .unwrap_or(false);
-
         eprintln!("WebKitGTK GPU settings:");
-        eprintln!("  WEBKIT_DISABLE_DMABUF_RENDERER: always enabled (Wayland crash workaround)");
-        eprintln!(
-            "  WEBKIT_DISABLE_COMPOSITING_MODE: {}",
-            if compositing_disabled {
-                "enabled (FLUUX_DISABLE_GPU set)"
-            } else {
-                "disabled (set FLUUX_DISABLE_GPU to enable)"
-            }
-        );
+        for line in graphics {
+            eprintln!("  {line}");
+        }
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -1422,6 +1399,11 @@ fn main() {
     #[cfg(not(feature = "windows-gui-test"))]
     let identity_migration = identity_migration::migrate_platform_dirs(&identifier);
 
+    // After the migration, which may bring the saved setting along, and before
+    // anything starts a thread or a webview.
+    #[cfg(target_os = "linux")]
+    let graphics = linux_graphics::start(&identifier);
+
     // The sidecar keeps its default destination even when a CLI override redirects tracing.
     let log_identity = default_log_identity(&identifier);
 
@@ -1479,9 +1461,11 @@ fn main() {
         eprintln!();
         eprintln!("Environment variables:");
         eprintln!("  RUST_LOG              Override log filter (e.g. RUST_LOG=debug)");
-        eprintln!(
-            "  FLUUX_DISABLE_GPU     Disable compositing mode (Linux, for NVIDIA EGL issues)"
-        );
+        eprintln!("  FLUUX_GPU=1           Use accelerated compositing for this launch (Linux):");
+        eprintln!("                        it can crash on Wayland or be slower without a GPU");
+        eprintln!("  FLUUX_GPU=0           Force CPU painting for this launch (Linux)");
+        eprintln!("                        Not set: Settings decides, or the graphics card if");
+        eprintln!("                        the setting was never used (AMD and Intel only)");
         std::process::exit(0);
     }
 
@@ -1583,6 +1567,9 @@ fn main() {
 
     // Print startup diagnostics when verbose or logging to file
     if verbose || log_file_path.is_some() {
+        #[cfg(target_os = "linux")]
+        print_startup_diagnostics(&graphics.describe());
+        #[cfg(not(target_os = "linux"))]
         print_startup_diagnostics();
     }
 
@@ -1617,7 +1604,10 @@ fn main() {
                 ensure_window_visible(&window);
                 let _ = window.set_focus();
             }
-        }))
+        }));
+    #[cfg(target_os = "linux")]
+    let app = app.plugin(linux_graphics::setting::plugin(graphics));
+    let app = app
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_os::init())
@@ -1707,6 +1697,16 @@ fn main() {
             e2ee_store::commands::e2ee_omemo_availability,
             #[cfg(target_os = "linux")]
             e2ee_store::commands::e2ee_store_linux_status,
+            #[cfg(target_os = "linux")]
+            linux_graphics::setting::graphics_acceleration_status,
+            #[cfg(target_os = "linux")]
+            linux_graphics::setting::graphics_acceleration_set,
+            #[cfg(target_os = "linux")]
+            linux_graphics::setting::graphics_acceleration_keep,
+            #[cfg(target_os = "linux")]
+            linux_graphics::setting::graphics_acceleration_page_ready,
+            #[cfg(target_os = "linux")]
+            linux_graphics::setting::graphics_acceleration_restart,
             e2ee_store::commands::e2ee_store_erase_account,
             #[cfg(target_os = "macos")]
             e2ee_store::commands::e2ee_store_retry_keychain_access,
@@ -2341,16 +2341,22 @@ fn main() {
                         let host_registered = app_handle_for_close
                             .state::<linux_tray::TrayHostProbe>()
                             .registered();
-                        if !linux_tray::should_hide_to_tray(
-                            keep_in_tray,
-                            tray_built,
-                            host_registered,
-                        ) {
+                        let graphics_trial = app_handle_for_close
+                            .state::<linux_graphics::setting::Setting>()
+                            .quits_on_close();
+                        if graphics_trial
+                            || !linux_tray::should_hide_to_tray(
+                                keep_in_tray,
+                                tray_built,
+                                host_registered,
+                            )
+                        {
                             tracing::info!(
                                 keep_in_tray,
                                 tray_built,
                                 host_registered,
-                                "Linux: tray disabled or unavailable — X-close quitting"
+                                graphics_trial,
+                                "Linux: tray disabled or unavailable, or graphics trial — X-close quitting"
                             );
                             begin_graceful_shutdown(
                                 &app_handle_for_close,

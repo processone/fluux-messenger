@@ -938,6 +938,7 @@
             "notifications": "Obavijesti",
             "updates": "Ažuriranja",
             "blocked": "Blokirani korisnici",
+            "performance": "Performanse",
             "storage": "Pohrana",
             "encryption": "Šifriranje",
             "privacy": "Privatnost",
@@ -954,6 +955,7 @@
             "encryption": "Ključevi za šifriranje s kraja na kraj za vaše razgovore.",
             "privacy": "Arhiviranje poruka na poslužitelju i automatsko preuzimanje medija.",
             "blocked": "Osobe koje vam ne mogu pisati niti vidjeti vaš status.",
+            "performance": "Vizualni efekti i brzina prikaza.",
             "storage": "Mediji u predmemoriji ovog uređaja i prostor koji zauzimaju.",
             "updates": "Održavajte Fluux ažurnim.",
             "mcp": "Postavke lokalnog Claude mosta.",
@@ -963,6 +965,19 @@
             "general": "Općenito",
             "privacy": "Privatnost i sigurnost",
             "system": "Sustav"
+        },
+        "graphicsAcceleration": {
+            "label": "Grafičko ubrzanje (eksperimentalno)",
+            "description": "Iscrtava sučelje pomoću grafičke kartice. Pomicanje može biti glađe, ali na nekim je sustavima sporije ili se prozor ne otvara. Ako pokretanje ne uspije, Fluux ga isključuje pri sljedećem.",
+            "decidedBy": "Varijabla {{variable}} postavljena je u okruženju i ima prednost pred ovom postavkom.",
+            "restartNeeded": "Ponovno pokrenite Fluux da biste primijenili promjenu.",
+            "fellBack": "Grafičko ubrzanje opet je isključeno: posljednje pokretanje s njim nije dovršeno ili niste odabrali da ga zadržite.",
+            "saveFailed": "Postavku nije bilo moguće spremiti.",
+            "trialTitle": "Zadržati grafičko ubrzanje?",
+            "trialDescription": "Zadržite ga ako prozor izgleda ispravno i pomicanje je glatko. U suprotnom će ga Fluux isključiti pri sljedećem pokretanju.",
+            "trialAutomatic": "Fluux je uključio grafičko ubrzanje jer bi ga vaša grafička kartica trebala podržavati.",
+            "keep": "Zadrži",
+            "turnOff": "Isključi i ponovno pokreni"
         },
         "blocked": {
             "title": "Blokirani korisnici",
@@ -988,6 +1003,11 @@
         "transparencyFullDescription": "Matirana staklena ploča za izbornike i dijaloge.",
         "transparencyReducedDescription": "Pune ploče bez zamućenja ili prozirnosti.",
         "transparencySystemDescription": "Prati sistemsku postavku smanjene prozirnosti.",
+        "transparencyEffectsOffDescription": "Ploče ostaju neprozirne dok su vizualni efekti isključeni u Postavke → Performanse.",
+        "performance": {
+            "visualEffectsDescription": "Meke sjene, izblijedjeli rubovi, zaobljena glavna ploča i mutno staklo. Isključite za glađe pomicanje i manje opterećenje procesora.",
+            "softwareRenderingNote": "Na Linuxu Fluux crta ove efekte bez grafičke kartice, pa su prema zadanim postavkama isključeni. Njihovo uključivanje može usporiti pomicanje."
+        },
         "theme": "Tema",
         "themeDefault": "Zadana tema",
         "advancedCustomization": "Napredna prilagodba",

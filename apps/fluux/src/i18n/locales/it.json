@@ -941,6 +941,7 @@
             "notifications": "Notifiche",
             "updates": "Aggiornamenti",
             "blocked": "Utenti bloccati",
+            "performance": "Prestazioni",
             "storage": "Archiviazione",
             "encryption": "Crittografia",
             "privacy": "Privacy",
@@ -957,6 +958,7 @@
             "encryption": "Chiavi di crittografia end-to-end per le tue conversazioni.",
             "privacy": "Archiviazione dei messaggi sul server e download automatico dei contenuti multimediali.",
             "blocked": "Persone che non possono scriverti né vedere il tuo stato.",
+            "performance": "Effetti visivi e velocità di visualizzazione.",
             "storage": "Contenuti multimediali in cache su questo dispositivo e spazio occupato.",
             "updates": "Mantieni Fluux aggiornato.",
             "mcp": "Impostazioni del bridge Claude locale.",
@@ -966,6 +968,19 @@
             "general": "Generale",
             "privacy": "Privacy e sicurezza",
             "system": "Sistema"
+        },
+        "graphicsAcceleration": {
+            "label": "Accelerazione grafica (sperimentale)",
+            "description": "Disegna l'interfaccia con la scheda grafica. Lo scorrimento può essere più fluido, ma su alcuni sistemi è più lento o la finestra non si apre. Se un avvio non riesce, Fluux la disattiva a quello successivo.",
+            "decidedBy": "{{variable}} è impostata nell'ambiente e prevale su questa impostazione.",
+            "restartNeeded": "Riavvia Fluux per applicare la modifica.",
+            "fellBack": "L'accelerazione grafica è di nuovo disattivata: l'ultimo avvio non è stato completato oppure non hai scelto di mantenerla.",
+            "saveFailed": "Impossibile salvare l'impostazione.",
+            "trialTitle": "Mantenere l'accelerazione grafica?",
+            "trialDescription": "Mantienila se la finestra appare corretta e lo scorrimento è fluido. Altrimenti Fluux la disattiverà al prossimo avvio.",
+            "trialAutomatic": "Fluux ha attivato l'accelerazione grafica perché la tua scheda grafica dovrebbe supportarla.",
+            "keep": "Mantieni",
+            "turnOff": "Disattiva e riavvia"
         },
         "blocked": {
             "title": "Utenti bloccati",
@@ -991,6 +1006,11 @@
         "transparencyFullDescription": "Pannelli in vetro smerigliato per menu e finestre di dialogo.",
         "transparencyReducedDescription": "Pannelli opachi senza sfocatura o traslucenza.",
         "transparencySystemDescription": "Segui l'impostazione di riduzione della trasparenza del sistema.",
+        "transparencyEffectsOffDescription": "I pannelli restano opachi finché gli effetti visivi sono disattivati in Impostazioni → Prestazioni.",
+        "performance": {
+            "visualEffectsDescription": "Ombre morbide, bordi sfumati, pannello principale arrotondato e vetro satinato. Disattivali per uno scorrimento più fluido e un minore uso del processore.",
+            "softwareRenderingNote": "Su Linux Fluux disegna questi effetti senza la scheda grafica, quindi sono disattivati per impostazione predefinita. Attivarli può rallentare lo scorrimento."
+        },
         "theme": "Tema",
         "themeDefault": "Tema predefinito",
         "advancedCustomization": "Personalizzazione avanzata",

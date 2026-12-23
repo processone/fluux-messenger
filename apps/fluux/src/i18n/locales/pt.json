@@ -941,6 +941,7 @@
             "notifications": "Notificações",
             "updates": "Atualizações",
             "blocked": "Utilizadores bloqueados",
+            "performance": "Desempenho",
             "storage": "Armazenamento",
             "encryption": "Criptografia",
             "privacy": "Privacidade",
@@ -957,6 +958,7 @@
             "encryption": "Chaves de criptografia de ponta a ponta para suas conversas.",
             "privacy": "Arquivamento de mensagens no servidor e download automático de mídia.",
             "blocked": "Pessoas que não podem enviar mensagens para você nem ver seu status.",
+            "performance": "Efeitos visuais e velocidade de apresentação.",
             "storage": "Mídia em cache neste dispositivo e o espaço que ela ocupa.",
             "updates": "Mantenha o Fluux atualizado.",
             "mcp": "Configurações da ponte local do Claude.",
@@ -966,6 +968,19 @@
             "general": "Geral",
             "privacy": "Privacidade e segurança",
             "system": "Sistema"
+        },
+        "graphicsAcceleration": {
+            "label": "Aceleração gráfica (experimental)",
+            "description": "Desenha a interface com a placa gráfica. O deslocamento pode ser mais fluido, mas em alguns sistemas é mais lento ou a janela não abre. Se um arranque falhar, o Fluux desativa-a no seguinte.",
+            "decidedBy": "{{variable}} está definida no ambiente e prevalece sobre esta definição.",
+            "restartNeeded": "Reinicie o Fluux para aplicar a alteração.",
+            "fellBack": "A aceleração gráfica está novamente desativada: o último arranque com ela não terminou ou não escolheu mantê-la.",
+            "saveFailed": "Não foi possível guardar a definição.",
+            "trialTitle": "Manter a aceleração gráfica?",
+            "trialDescription": "Mantenha-a se a janela aparecer corretamente e o deslocamento for fluido. Caso contrário, o Fluux desativa-a no próximo arranque.",
+            "trialAutomatic": "O Fluux ativou a aceleração gráfica porque a sua placa gráfica deverá suportá-la.",
+            "keep": "Manter",
+            "turnOff": "Desativar e reiniciar"
         },
         "blocked": {
             "title": "Utilizadores bloqueados",
@@ -991,6 +1006,11 @@
         "transparencyFullDescription": "Painéis de vidro fosco para menus e caixas de diálogo.",
         "transparencyReducedDescription": "Painéis sólidos sem desfoque ou translucidez.",
         "transparencySystemDescription": "Seguir a definição de transparência reduzida do sistema.",
+        "transparencyEffectsOffDescription": "Os painéis permanecem opacos enquanto os efeitos visuais estiverem desativados em Definições → Desempenho.",
+        "performance": {
+            "visualEffectsDescription": "Sombras suaves, margens esbatidas, painel principal arredondado e vidro fosco. Desative para uma deslocação mais fluida e menor utilização do processador.",
+            "softwareRenderingNote": "No Linux, o Fluux desenha estes efeitos sem a placa gráfica, por isso estão desativados por predefinição. Ativá-los pode tornar a deslocação lenta."
+        },
         "theme": "Tema",
         "themeDefault": "Tema padrão",
         "advancedCustomization": "Personalização avançada",

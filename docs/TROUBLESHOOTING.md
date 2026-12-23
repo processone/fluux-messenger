@@ -20,7 +20,7 @@ In the desktop app, open **Settings → Storage**, expand **Troubleshooting** an
 
 Each start also writes these lines to the log:
 
-- `[Environment]`: app version and commit, package kind, OS, processors, total and available memory, WebView2 or WebKitGTK version, display count and, on Linux, the session type, the GTK backend and the graphics variables. A fact that cannot be read says `unknown`.
+- `[Environment]`: app version and commit, package kind, OS, processors, total and available memory, WebView2 or WebKitGTK version, display count and, on Linux, the session type, the GTK backend, the graphics driver and the graphics variables. A fact that cannot be read says `unknown`.
 - `[StartupDiagnostics]`: webview capabilities, pixel ratio, window size and WebGL renderer.
 - `[StoreDiagnostics]`: after sign-in and room joins, the virtualization setting and counts of conversations, joined rooms and contacts.
 
@@ -32,6 +32,7 @@ New desktop connection diagnostics omit WebSocket URL credentials, paths, query 
 |---------|-------------------------------------------------------|
 | macOS   | `~/Library/Logs/net.processone.fluux/daily/`          |
 | Linux   | `~/.local/share/net.processone.fluux/logs/daily/`     |
+| Linux (Flatpak) | `~/.var/app/net.process_one.fluux/data/net.processone.fluux/logs/daily/` |
 | Windows | `%LOCALAPPDATA%\net.processone.fluux\logs\daily\`          |
 
 You can also open the log directory from the app menu: **Reveal Logs in Finder** (macOS) or **Open Logs Folder** (Windows). It shows the log folder with `daily` selected, so earlier logs are visible beside it.
@@ -101,3 +102,70 @@ You can also set the `RUST_LOG` environment variable to override the log filter:
 ```bash
 RUST_LOG=debug fluux-messenger
 ```
+
+## Linux Graphics Acceleration
+
+On most Linux systems, Fluux turns accelerated compositing off in WebKitGTK, so the interface is painted on the CPU. This avoids a crash on some Wayland systems, `Error 71 (Protocol error) dispatching to Wayland display`, which can stop the window from opening ([tauri-apps/tauri#10702](https://github.com/tauri-apps/tauri/issues/10702)).
+
+For the same reason, costly visual effects such as large shadows are off by default on Linux. If you turned them on in **Settings → Performance → Visual effects** and scrolling is slow, turn them off again.
+
+### AMD and Intel graphics cards
+
+If you have never used the setting, Fluux tries acceleration by itself at the first start and asks whether to keep it. It does so only when:
+
+- every graphics card uses the `amdgpu`, `i915` or `xe` driver. A laptop that also has an NVIDIA card is left alone;
+- your user can draw with a card, through `/dev/dri/renderD*`;
+- `LIBGL_ALWAYS_SOFTWARE`, `FLUUX_GPU` and the WebKitGTK variables below do not say otherwise.
+
+If you do not press **Keep**, or the start fails, Fluux paints on the CPU from the next start and does not try by itself again.
+
+### Turning it on yourself
+
+If the interface is slow on another computer with a working GPU driver, you can try acceleration:
+
+1. Open **Settings → Performance**, turn on **Graphics acceleration (experimental)** and press **Restart**.
+2. When Fluux asks whether to keep it, press **Keep** if the window looks right and scrolling is smooth.
+
+This is experimental:
+
+- It has not been measured on a real GPU, so it may not help.
+- It can bring the Wayland crash back. WebKitGTK 2.54.2 fixed one cause, seen with NVIDIA drivers, but a newer version does not guarantee that your system is unaffected.
+- Without a hardware OpenGL driver, for example in many virtual machines, it makes scrolling much slower.
+
+### If Fluux does not open or the window is blank
+
+Start Fluux again. If a start with acceleration did not finish, or you did not press **Keep** after the first one, Fluux turns acceleration off and says so. With a blank window, close it first: until you press **Keep**, closing the window quits Fluux instead of hiding it in the tray. If you already pressed **Keep**, quit from the tray icon or log out.
+
+A start counts as finished once the interface has been up for five seconds, or when you quit normally after it appeared. If Fluux crashes later than that, start it once with `FLUUX_GPU=0` and turn the setting off:
+
+```bash
+FLUUX_GPU=0 fluux-messenger
+```
+
+The choice is saved in `graphics-acceleration.json`, in `~/.config/net.processone.fluux/`, or `~/.var/app/net.process_one.fluux/config/net.processone.fluux/` with the Flatpak. Without that file, Fluux decides again from your graphics card. To keep acceleration off, turn the setting on and off again, or put `"off"`, with the quotes, in the file.
+
+### Choosing for one launch
+
+The `FLUUX_GPU` variable decides for one launch and leaves the saved setting alone. Quit Fluux completely first: while it is running, a second launch only brings its window forward and ignores the variable.
+
+```bash
+FLUUX_GPU=1 fluux-messenger --verbose
+```
+
+With the Flatpak:
+
+```bash
+flatpak run --env=FLUUX_GPU=1 net.process_one.fluux --verbose
+```
+
+| `FLUUX_GPU` | Effect |
+|-------------|--------|
+| Not set | The saved setting decides, or the graphics card if the setting was never used. When acceleration is off, Fluux sets `WEBKIT_DISABLE_DMABUF_RENDERER=1`. |
+| `1` | Fluux sets no WebKitGTK variable, and WebKitGTK uses acceleration if it can. |
+| `0` | Fluux also sets `WEBKIT_DISABLE_COMPOSITING_MODE=1`. This can help with a grey window or `EGL_BAD_PARAMETER` errors on WebKitGTK older than 2.44; later versions already paint on the CPU by default. |
+
+Any other value counts as not set. The older `FLUUX_DISABLE_GPU` still works like `FLUUX_GPU=0`, whatever its value, and wins if both are set.
+
+WebKitGTK variables you exported yourself still apply. If `WEBKIT_DISABLE_DMABUF_RENDERER` or `WEBKIT_DISABLE_COMPOSITING_MODE` is set to anything but `0`, acceleration stays off, whatever the setting or `FLUUX_GPU=1` says. Settings names the variable that decides.
+
+`--verbose` prints the choice at startup under `WebKitGTK GPU settings`, and the log has it on a `[Graphics]` line. "Requested" means that Fluux did not turn acceleration off; WebKitGTK can still refuse it. Both also name the graphics driver, such as `amdgpu`, `i915` or `nvidia` with its version. The driver and the variables are also in the `[Environment]` log line. If you report a result, say whether scrolling improved and attach [diagnostics](#save-diagnostics-for-a-bug-report).

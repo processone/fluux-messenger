@@ -936,6 +936,7 @@
             "notifications": "알림",
             "updates": "업데이트",
             "blocked": "차단된 사용자",
+            "performance": "성능",
             "storage": "저장소",
             "encryption": "암호화",
             "privacy": "개인정보",
@@ -952,6 +953,7 @@
             "encryption": "대화를 위한 종단 간 암호화 키.",
             "privacy": "서버 메시지 보관 및 미디어 자동 다운로드.",
             "blocked": "나에게 메시지를 보내거나 내 상태를 볼 수 없는 사람들.",
+            "performance": "시각 효과와 화면 표시 속도입니다.",
             "storage": "이 기기에 캐시된 미디어와 사용 중인 공간.",
             "updates": "Fluux를 최신 상태로 유지하세요.",
             "mcp": "로컬 Claude 브리지 설정.",
@@ -1278,6 +1280,19 @@
             "lockedBannerBody": "암호화 키가 잠겼습니다. 이 세션에 대한 암호화를 활성화하려면 암호문을 입력하세요.",
             "rotateNotSupportedWeb": "웹에서는 키 교체를 사용할 수 없습니다. 데스크톱 앱을 사용하세요."
         },
+        "graphicsAcceleration": {
+            "label": "그래픽 가속(실험적)",
+            "description": "그래픽 카드로 인터페이스를 그립니다. 스크롤이 더 부드러워질 수 있지만, 일부 시스템에서는 더 느려지거나 창이 열리지 않습니다. 시작에 실패하면 다음 시작 때 Fluux가 이 기능을 끕니다.",
+            "decidedBy": "환경에 {{variable}} 변수가 설정되어 있어 이 설정보다 우선합니다.",
+            "restartNeeded": "변경 사항을 적용하려면 Fluux를 다시 시작하세요.",
+            "fellBack": "그래픽 가속이 다시 꺼졌습니다. 가속을 켠 마지막 시작이 완료되지 않았거나 유지를 선택하지 않았습니다.",
+            "saveFailed": "설정을 저장할 수 없습니다.",
+            "trialTitle": "그래픽 가속을 유지할까요?",
+            "trialDescription": "창이 제대로 표시되고 스크롤이 부드러우면 유지하세요. 그렇지 않으면 다음 시작 때 Fluux가 끕니다.",
+            "trialAutomatic": "사용 중인 그래픽 카드가 지원할 것으로 보여 Fluux가 그래픽 가속을 켰습니다.",
+            "keep": "유지",
+            "turnOff": "끄고 다시 시작"
+        },
         "blocked": {
             "title": "차단된 사용자",
             "description": "차단된 연락처는 메시지를 보내거나 상태를 볼 수 없습니다.",
@@ -1302,6 +1317,11 @@
         "transparencyFullDescription": "메뉴 및 대화 상자에 대한 흐릿한 유리 패널.",
         "transparencyReducedDescription": "단색 패널, 흐림 또는 반투명 없음.",
         "transparencySystemDescription": "시스템의 투명도 감소 설정을 따릅니다.",
+        "transparencyEffectsOffDescription": "설정 → 성능에서 시각 효과가 꺼져 있는 동안 패널은 불투명하게 유지됩니다.",
+        "performance": {
+            "visualEffectsDescription": "부드러운 그림자, 흐려지는 가장자리, 둥근 기본 패널, 반투명 유리 효과입니다. 끄면 스크롤이 더 부드러워지고 프로세서 사용량이 줄어듭니다.",
+            "softwareRenderingNote": "Linux에서는 Fluux가 그래픽 카드 없이 이러한 효과를 그리므로 기본적으로 꺼져 있습니다. 켜면 스크롤이 느려질 수 있습니다."
+        },
         "theme": "테마",
         "themeDefault": "기본 테마",
         "advancedCustomization": "고급 사용자 지정",

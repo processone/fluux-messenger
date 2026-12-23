@@ -941,6 +941,7 @@
             "notifications": "Notifikácie",
             "updates": "Aktualizácie",
             "blocked": "Blokovaní používatelia",
+            "performance": "Výkon",
             "storage": "Úložisko",
             "encryption": "Šifrovanie",
             "privacy": "Súkromie",
@@ -957,6 +958,7 @@
             "encryption": "Kľúče koncového šifrovania pre vaše konverzácie.",
             "privacy": "Archivácia správ na serveri a automatické sťahovanie médií.",
             "blocked": "Ľudia, ktorí vám nemôžu písať ani vidieť váš stav.",
+            "performance": "Vizuálne efekty a rýchlosť vykresľovania.",
             "storage": "Médiá uložené vo vyrovnávacej pamäti tohto zariadenia a miesto, ktoré zaberajú.",
             "updates": "Udržujte Fluux aktuálny.",
             "mcp": "Nastavenia miestneho mosta Claude.",
@@ -966,6 +968,19 @@
             "general": "Všeobecné",
             "privacy": "Súkromie a zabezpečenie",
             "system": "Systém"
+        },
+        "graphicsAcceleration": {
+            "label": "Grafická akcelerácia (experimentálna)",
+            "description": "Vykresľuje rozhranie pomocou grafickej karty. Posúvanie môže byť plynulejšie, ale na niektorých systémoch je pomalšie alebo sa okno neotvorí. Ak spustenie zlyhá, Fluux ju pri ďalšom vypne.",
+            "decidedBy": "Premenná {{variable}} je nastavená v prostredí a má prednosť pred týmto nastavením.",
+            "restartNeeded": "Ak chcete zmenu použiť, reštartujte Fluux.",
+            "fellBack": "Grafická akcelerácia je znova vypnutá: posledné spustenie s ňou sa nedokončilo alebo ste nezvolili jej ponechanie.",
+            "saveFailed": "Nastavenie sa nepodarilo uložiť.",
+            "trialTitle": "Ponechať grafickú akceleráciu?",
+            "trialDescription": "Ponechajte ju, ak okno vyzerá správne a posúvanie je plynulé. Inak ju Fluux pri ďalšom spustení vypne.",
+            "trialAutomatic": "Fluux zapol grafickú akceleráciu, pretože by ju vaša grafická karta mala podporovať.",
+            "keep": "Ponechať",
+            "turnOff": "Vypnúť a reštartovať"
         },
         "blocked": {
             "title": "Blokovaní používatelia",
@@ -991,6 +1006,11 @@
         "transparencyFullDescription": "Matové sklenené panely pre ponuky a dialógy.",
         "transparencyReducedDescription": "Plné panely bez rozmazania alebo priehľadnosti.",
         "transparencySystemDescription": "Použiť systémové nastavenie zníženia priehľadnosti.",
+        "transparencyEffectsOffDescription": "Panely zostávajú nepriehľadné, kým sú vizuálne efekty vypnuté v Nastavenia → Výkon.",
+        "performance": {
+            "visualEffectsDescription": "Mäkké tiene, prelínajúce sa okraje, zaoblený hlavný panel a matné sklo. Vypnite ich pre plynulejšie posúvanie a menšie zaťaženie procesora.",
+            "softwareRenderingNote": "V Linuxe Fluux vykresľuje tieto efekty bez grafickej karty, preto sú predvolene vypnuté. Ich zapnutie môže spomaliť posúvanie."
+        },
         "theme": "Motív",
         "themeDefault": "Predvolený motív",
         "advancedCustomization": "Pokročilé prispôsobenie",

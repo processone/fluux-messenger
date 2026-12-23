@@ -936,6 +936,7 @@
             "notifications": "Tilkynningar",
             "updates": "Uppfærslur",
             "blocked": "Útilokaðir notendur",
+            "performance": "Afköst",
             "storage": "Geymsla",
             "encryption": "Dulkóðun",
             "privacy": "Friðhelgi",
@@ -952,6 +953,7 @@
             "encryption": "Lyklar fyrir enda-á-milli dulritun samtala þinna.",
             "privacy": "Geymsla skilaboða á þjóni og sjálfvirk niðurhal margmiðlunarefnis.",
             "blocked": "Fólk sem getur ekki sent þér skilaboð eða séð stöðu þína.",
+            "performance": "Sjónræn áhrif og teiknihraði.",
             "storage": "Margmiðlunarefni í skyndiminni á þessu tæki og plássið sem það tekur.",
             "updates": "Haltu Fluux uppfærðu.",
             "mcp": "Stillingar fyrir staðbundnu Claude-brúna.",
@@ -961,6 +963,19 @@
             "general": "Almennt",
             "privacy": "Persónuvernd og öryggi",
             "system": "Kerfi"
+        },
+        "graphicsAcceleration": {
+            "label": "Skjákortshröðun (á tilraunastigi)",
+            "description": "Teiknar viðmótið með skjákortinu. Skrun getur orðið mýkra, en á sumum kerfum er það hægara eða glugginn opnast ekki. Ef ræsing mistekst slekkur Fluux á henni við þá næstu.",
+            "decidedBy": "{{variable}} er stillt í umhverfinu og ræður í stað þessarar stillingar.",
+            "restartNeeded": "Endurræstu Fluux til að breytingin taki gildi.",
+            "fellBack": "Slökkt er aftur á skjákortshröðun: síðustu ræsingu með henni lauk ekki eða þú valdir ekki að halda henni.",
+            "saveFailed": "Ekki tókst að vista stillinguna.",
+            "trialTitle": "Halda skjákortshröðun?",
+            "trialDescription": "Haltu henni ef glugginn lítur rétt út og skrunið er mjúkt. Annars slekkur Fluux á henni við næstu ræsingu.",
+            "trialAutomatic": "Fluux kveikti á skjákortshröðun því skjákortið þitt ætti að styðja hana.",
+            "keep": "Halda",
+            "turnOff": "Slökkva og endurræsa"
         },
         "blocked": {
             "title": "Útilokaðir notendur",
@@ -986,6 +1001,11 @@
         "transparencyFullDescription": "Frostglerpaneler fyrir valmyndir og glugga.",
         "transparencyReducedDescription": "Heilar flísar án þokumyndar eða hleypni.",
         "transparencySystemDescription": "Fylgja gegnsæisminnkandi stillingum kerfisins.",
+        "transparencyEffectsOffDescription": "Spjöld haldast ógegnsæ á meðan slökkt er á sjónrænum áhrifum í Stillingar → Afköst.",
+        "performance": {
+            "visualEffectsDescription": "Mjúkir skuggar, dofnandi brúnir, ávalt aðalspjald og matt gler. Slökktu á þeim til að fá mýkri skrunun og minna álag á örgjörva.",
+            "softwareRenderingNote": "Á Linux teiknar Fluux þessi áhrif án skjákortsins og því er sjálfgefið slökkt á þeim. Ef kveikt er á þeim getur skrunun orðið hæg."
+        },
         "theme": "Þema",
         "themeDefault": "Sjálfgefið þema",
         "advancedCustomization": "Ítarleg sérstilling",

@@ -939,6 +939,7 @@
             "notifications": "Paziņojumi",
             "updates": "Atjauninājumi",
             "blocked": "Bloķētie lietotāji",
+            "performance": "Veiktspēja",
             "storage": "Krātuve",
             "encryption": "Šifrēšana",
             "privacy": "Privātums",
@@ -955,6 +956,7 @@
             "encryption": "Jūsu sarunu pilnīgas šifrēšanas atslēgas.",
             "privacy": "Ziņojumu arhivēšana serverī un automātiska multivides lejupielāde.",
             "blocked": "Cilvēki, kuri nevar jums rakstīt vai redzēt jūsu statusu.",
+            "performance": "Vizuālie efekti un attēlošanas ātrums.",
             "storage": "Šīs ierīces kešatmiņā saglabātā multivide un tās aizņemtā vieta.",
             "updates": "Uzturiet Fluux atjauninātu.",
             "mcp": "Lokālā Claude tilta iestatījumi.",
@@ -964,6 +966,19 @@
             "general": "Vispārīgi",
             "privacy": "Konfidencialitāte un drošība",
             "system": "Sistēma"
+        },
+        "graphicsAcceleration": {
+            "label": "Grafikas paātrinājums (eksperimentāls)",
+            "description": "Zīmē saskarni ar grafikas karti. Ritināšana var būt plūstošāka, bet dažās sistēmās tā ir lēnāka vai logs neatveras. Ja palaišana neizdodas, Fluux nākamajā reizē to izslēdz.",
+            "decidedBy": "{{variable}} ir iestatīts vidē un ir noteicošais šī iestatījuma vietā.",
+            "restartNeeded": "Restartējiet Fluux, lai lietotu izmaiņas.",
+            "fellBack": "Grafikas paātrinājums atkal ir izslēgts: pēdējā palaišana ar to netika pabeigta vai jūs neizvēlējāties to paturēt.",
+            "saveFailed": "Iestatījumu neizdevās saglabāt.",
+            "trialTitle": "Vai paturēt grafikas paātrinājumu?",
+            "trialDescription": "Paturiet to, ja logs izskatās pareizi un ritināšana ir plūstoša. Pretējā gadījumā Fluux to izslēgs nākamajā palaišanas reizē.",
+            "trialAutomatic": "Fluux ieslēdza grafikas paātrinājumu, jo jūsu grafikas kartei tas būtu jāatbalsta.",
+            "keep": "Paturēt",
+            "turnOff": "Izslēgt un restartēt"
         },
         "blocked": {
             "title": "Bloķētie lietotāji",
@@ -989,6 +1004,11 @@
         "transparencyFullDescription": "Matēta stikla paneļi izvēlnēm un dialogiem.",
         "transparencyReducedDescription": "Necaurredzami paneļi bez izplūduma vai caurspīdīguma.",
         "transparencySystemDescription": "Ievērot sistēmas caurspīdīguma samazināšanas iestatījumu.",
+        "transparencyEffectsOffDescription": "Paneļi paliek necaurspīdīgi, kamēr vizuālie efekti ir izslēgti sadaļā Iestatījumi → Veiktspēja.",
+        "performance": {
+            "visualEffectsDescription": "Maigas ēnas, izplūstošas malas, noapaļots galvenais panelis un matēts stikls. Izslēdziet, lai ritināšana būtu vienmērīgāka un procesors mazāk noslogots.",
+            "softwareRenderingNote": "Operētājsistēmā Linux Fluux zīmē šos efektus bez grafikas kartes, tāpēc pēc noklusējuma tie ir izslēgti. To ieslēgšana var palēnināt ritināšanu."
+        },
         "theme": "Tēma",
         "themeDefault": "Noklusējuma tēma",
         "advancedCustomization": "Papildu pielāgošana",

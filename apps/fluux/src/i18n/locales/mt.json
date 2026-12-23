@@ -944,6 +944,7 @@
             "notifications": "Notifiki",
             "updates": "Aġġornamenti",
             "blocked": "Utenti Imblokkati",
+            "performance": "Prestazzjoni",
             "storage": "Ħażna",
             "encryption": "Kriptaġġ",
             "privacy": "Privatezza",
@@ -960,6 +961,7 @@
             "encryption": "Ċwievet tal-kriptaġġ minn tarf għal tarf għall-konversazzjonijiet tiegħek.",
             "privacy": "Arkivjar tal-messaġġi fuq is-server u tniżżil awtomatiku tal-midja.",
             "blocked": "Nies li ma jistgħux jiktbulek jew jaraw l-istatus tiegħek.",
+            "performance": "Effetti viżivi u veloċità tal-wiri.",
             "storage": "Midja maħżuna fil-cache ta' dan l-apparat u l-ispazju li tuża.",
             "updates": "Żomm lil Fluux aġġornat.",
             "mcp": "Settings għall-pont lokali ta' Claude.",
@@ -969,6 +971,19 @@
             "general": "Ġenerali",
             "privacy": "Privatezza u sigurtà",
             "system": "Sistema"
+        },
+        "graphicsAcceleration": {
+            "label": "Aċċelerazzjoni grafika (sperimentali)",
+            "description": "Tpinġi l-interfaċċa bil-karta grafika. L-iskrolljar jista' jkun aktar bla xkiel, iżda f'xi sistemi jkun aktar bil-mod jew it-tieqa ma tinfetaħx. Jekk startjar ifalli, Fluux jitfiha fid-darba ta' wara.",
+            "decidedBy": "{{variable}} hija ssettjata fl-ambjent u tieħu preċedenza fuq din l-issettjar.",
+            "restartNeeded": "Erġa' ibda Fluux biex tapplika l-bidla.",
+            "fellBack": "L-aċċelerazzjoni grafika reġgħet intfiet: l-aħħar startjar biha ma tlestiex, jew ma għażiltx li żżommha.",
+            "saveFailed": "L-issettjar ma setax jiġi ssejvjat.",
+            "trialTitle": "Iżżomm l-aċċelerazzjoni grafika?",
+            "trialDescription": "Żommha jekk it-tieqa tidher sew u l-iskrolljar ikun bla xkiel. Inkella, Fluux jitfiha fl-istartjar li jmiss.",
+            "trialAutomatic": "Fluux xegħel l-aċċelerazzjoni grafika għax il-karta grafika tiegħek suppost tappoġġjaha.",
+            "keep": "Żomm",
+            "turnOff": "Itfi u erġa' ibda"
         },
         "blocked": {
             "title": "Utenti Imblokkati",
@@ -994,6 +1009,11 @@
         "transparencyFullDescription": "Panili tal-ħġieġ mfesfesin għall-menus u d-djalogu.",
         "transparencyReducedDescription": "Panili solidi mingħajr tbajbir jew translucenza.",
         "transparencySystemDescription": "Segwi s-setting ta' tnaqqis tat-trasparenza tas-sistema.",
+        "transparencyEffectsOffDescription": "Il-pannelli jibqgħu opaki sakemm l-effetti viżivi jkunu mitfija f'Issettjar → Prestazzjoni.",
+        "performance": {
+            "visualEffectsDescription": "Dellijiet rotob, truf imċajpra, pannell prinċipali bit-truf tondi u ħġieġ matt. Itfihom għal skrolljar aktar bla xkiel u inqas użu tal-proċessur.",
+            "softwareRenderingNote": "Fuq Linux, Fluux ipinġi dawn l-effetti mingħajr il-kard tal-grafika, għalhekk huma mitfija b'mod awtomatiku. Jekk tixgħelhom, l-iskrolljar jista' jsir bil-mod."
+        },
         "theme": "Tema",
         "themeDefault": "Tema prestabilita",
         "advancedCustomization": "Personalizzazzjoni avvanzata",

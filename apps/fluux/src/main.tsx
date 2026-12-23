@@ -7,6 +7,7 @@ import { XMPPProvider } from '@fluux/sdk'
 import { ThemeProvider } from './providers/ThemeProvider'
 import { RenderLoopBoundary, RenderLoopWarningLayout } from './components/RenderLoopBoundary'
 import { StorageOutdatedBanner } from './components/StorageOutdatedBanner'
+import { GraphicsAccelerationBanner } from './components/GraphicsAccelerationBanner'
 import { WindowControls } from './components/WindowControls'
 import { ROUTER_USE_TRANSITIONS } from './config/routerTransitions'
 import App from './App'
@@ -188,6 +189,7 @@ const application = (
       </HashRouter>
     </RenderLoopWarningLayout>
     <StorageOutdatedBanner />
+    {platform().hasGraphicsAccelerationSetting && <GraphicsAccelerationBanner />}
   </ThemeProvider>
 )
 

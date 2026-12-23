@@ -936,6 +936,7 @@
             "notifications": "Aviseringar",
             "updates": "Uppdateringar",
             "blocked": "Blockerade användare",
+            "performance": "Prestanda",
             "storage": "Lagring",
             "encryption": "Kryptering",
             "privacy": "Sekretess",
@@ -952,6 +953,7 @@
             "encryption": "Nycklar för end-to-end-kryptering av dina konversationer.",
             "privacy": "Arkivering av meddelanden på servern och automatisk nedladdning av media.",
             "blocked": "Personer som inte kan skriva till dig eller se din status.",
+            "performance": "Visuella effekter och visningshastighet.",
             "storage": "Media som cachats på den här enheten och utrymmet de tar.",
             "updates": "Håll Fluux uppdaterat.",
             "mcp": "Inställningar för den lokala Claude-bryggan.",
@@ -961,6 +963,19 @@
             "general": "Allmänt",
             "privacy": "Integritet och säkerhet",
             "system": "System"
+        },
+        "graphicsAcceleration": {
+            "label": "Grafikacceleration (experimentell)",
+            "description": "Ritar gränssnittet med grafikkortet. Rullningen kan bli mjukare, men på vissa system är den långsammare eller så öppnas inte fönstret. Om en start misslyckas stänger Fluux av det vid nästa.",
+            "decidedBy": "{{variable}} är satt i miljön och går före den här inställningen.",
+            "restartNeeded": "Starta om Fluux för att tillämpa ändringen.",
+            "fellBack": "Grafikacceleration är avstängd igen: den senaste starten med den slutfördes inte, eller så valde du inte att behålla den.",
+            "saveFailed": "Inställningen kunde inte sparas.",
+            "trialTitle": "Behålla grafikacceleration?",
+            "trialDescription": "Behåll den om fönstret ser rätt ut och rullningen är mjuk. Annars stänger Fluux av den vid nästa start.",
+            "trialAutomatic": "Fluux slog på grafikacceleration eftersom ditt grafikkort bör ha stöd för det.",
+            "keep": "Behåll",
+            "turnOff": "Stäng av och starta om"
         },
         "blocked": {
             "title": "Blockerade användare",
@@ -986,6 +1001,11 @@
         "transparencyFullDescription": "Frostade glasspaneler för menyer och dialoger.",
         "transparencyReducedDescription": "Täckande paneler utan oskärpa eller genomskinlighet.",
         "transparencySystemDescription": "Följ systemets inställning för reducerad genomskinlighet.",
+        "transparencyEffectsOffDescription": "Paneler förblir ogenomskinliga medan visuella effekter är avstängda i Inställningar → Prestanda.",
+        "performance": {
+            "visualEffectsDescription": "Mjuka skuggor, uttonade kanter, rundad huvudpanel och frostat glas. Stäng av för mjukare rullning och lägre processoranvändning.",
+            "softwareRenderingNote": "På Linux ritar Fluux dessa effekter utan grafikkortet, så de är avstängda som standard. Om du slår på dem kan rullningen bli långsam."
+        },
         "theme": "Tema",
         "themeDefault": "Standardtema",
         "advancedCustomization": "Avancerad anpassning",
