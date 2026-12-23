@@ -224,6 +224,35 @@ describe.each(['chat', 'room'] as const)('%s activation contract', kind => {
     expect(store.getState().activationPending).toBe(false)
   })
 
+  // Source: review finding unbookmark-room-removal-keeps-pending-open.
+  it.skipIf(chat)('discards the pending jump when an unjoined bookmark removal deletes the room', async () => {
+    holdReads()
+    start(B, target)
+    roomStore.getState().removeBookmark(B)
+    add(B)
+    await finish(0)
+    expect(changes).toEqual([])
+    expect(store.getState()).toMatchObject({ activationPending: false, activationTarget: null })
+  })
+
+  // Source: review finding room-removal-clears-newer-activation-target.
+  it.skipIf(chat)('keeps a newer target when a subscriber removes the previous destination mid-activation', async () => {
+    holdReads()
+    start(B, target)
+    let removed = false
+    const off = roomStore.subscribe(state => {
+      if (removed || state.activationTarget !== C) return
+      removed = true
+      roomStore.getState().removeRoom(B)
+    })
+    start(C, 'winner')
+    off()
+    expect(store.getState()).toMatchObject({ activationTarget: C, activationPending: true })
+    await finish(1)
+    await finish(0)
+    expect(changes).toEqual([{ active: C, jump: 'winner' }])
+  })
+
   it('still publishes the destination and jump together on a handled cache failure', async () => {
     const read = vi.spyOn(cache, 'getMessages').mockRejectedValueOnce(new Error('cache unavailable'))
     await open(B, '42')
