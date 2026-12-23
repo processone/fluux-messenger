@@ -1,7 +1,7 @@
 import type { Message } from '../core/types/chat'
 import type { MessageSecurityContext } from '../core/types/message-base'
 import type { MessageImplState } from '../core/types/message-internal'
-import { signalAuthentication, type SignalActor } from './signalAuthentication'
+import { refusesUnauthenticatedPreview, refusesUnauthenticatedSignal, signalAuthentication, type SignalActor } from './signalAuthentication'
 
 export type ArchiveAction = 'reaction' | 'correction' | 'retraction' | 'link-preview'
 
@@ -31,6 +31,13 @@ export interface StoredArchiveSignal extends ArchiveSignal {
 /** Edits are left out: whether one may replace text depends on the text's own encryption (`refusesCleartextEdit`). */
 export function archiveSignalActor(signal: Pick<ArchiveSignal, 'from' | 'effect' | 'securityContext'>): SignalActor {
   return { actorJid: signal.from, ...(signal.effect.type !== 'update' && signalAuthentication(signal.securityContext)) }
+}
+
+/** Whether the message this signal names must ignore it, because nothing proves who sent it. */
+export function refusesArchiveSignal(target: Pick<Message, 'securityContext' | 'encryptedPayload' | 'unsupportedEncryption'>, signal: Pick<ArchiveSignal, 'from' | 'effect' | 'securityContext'>): boolean {
+  return signal.effect.type === 'update' && signal.effect.updates.linkPreview
+    ? refusesUnauthenticatedPreview(target, signalAuthentication(signal.securityContext))
+    : refusesUnauthenticatedSignal(target, archiveSignalActor(signal))
 }
 
 export function archiveSignalKey(conversationId: string, archiveId: string): string {

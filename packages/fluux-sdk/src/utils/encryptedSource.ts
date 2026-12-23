@@ -1,5 +1,5 @@
 import type { RenderabilityCheckFields } from './messageRenderability'
-import type { BaseMessage } from '../core/types'
+import type { BaseMessage } from '../core/types/message-base'
 
 /**
  * A message arrived end-to-end encrypted if it was successfully decrypted

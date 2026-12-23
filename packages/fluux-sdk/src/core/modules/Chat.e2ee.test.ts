@@ -2047,6 +2047,7 @@ describe('Chat E2EE wiring', () => {
     })
 
     it('round-trips an encrypted link preview back to a chat:message-updated event', async () => {
+      verifySignatures(manager)
       await chat.sendLinkPreview('bob@example.com', 'orig-id', preview)
       const outgoing = captured[0]
 
@@ -2063,9 +2064,10 @@ describe('Chat E2EE wiring', () => {
 
       const evt = rxBuilt.sdkEmitted.find(
         (e) => (e as { event: string }).event === 'chat:message-updated',
-      ) as { payload: { messageId: string; updates: { linkPreview?: { title?: string } } } } | undefined
+      ) as { payload: { messageId: string; unauthenticated?: true; updates: { linkPreview?: { title?: string } } } } | undefined
       expect(evt).toBeDefined()
       expect(evt!.payload.messageId).toBe('orig-id')
+      expect(evt!.payload.unauthenticated).toBeUndefined()
       expect(evt!.payload.updates.linkPreview?.title).toBe('Confidential Title')
     })
 
