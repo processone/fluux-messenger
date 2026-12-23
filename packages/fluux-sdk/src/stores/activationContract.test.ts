@@ -1,0 +1,234 @@
+import 'fake-indexeddb/auto'
+import { IDBFactory } from 'fake-indexeddb'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as search from '../utils/searchIndex'
+import * as cache from '../utils/messageCache'
+import type { MessageRowRef } from '../utils/messageIdentity'
+import { chatStore } from './chatStore'
+import { roomStore, _resetRoomReadStateForTesting } from './roomStore'
+import { createMessage, createRoom } from './roomStore.testHelpers'
+import { _resetForTesting as resetThrottles } from './shared/throttledStorage'
+
+const A = 'a@example.org'
+const B = 'b@example.org'
+const C = 'c@example.org'
+const target = { id: '42', ownArchiveId: '73', ownArchiveBy: 'me@example.org' }
+type Target = string | MessageRowRef
+
+// Control the await in activation, above the cache's per-entity serialization.
+// This also exercises a slow continuation after a newer read of the same ID.
+function deferredRead() {
+  let release!: () => void
+  const ready = new Promise<void>(resolve => { release = resolve })
+  return { release, read: async (): Promise<never[]> => { await ready; return [] } }
+}
+
+const orders = [
+  [0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0],
+]
+
+describe.each(['chat', 'room'] as const)('%s activation contract', kind => {
+  const chat = kind === 'chat'
+  const store = chat ? chatStore : roomStore
+  const add = (id: string) => chat
+    ? chatStore.getState().addConversation({ id, name: id, type: 'chat', unreadCount: 0 })
+    : roomStore.getState().addRoom(createRoom(id))
+  const open = (id: string | null, jump?: Target) => chat
+    ? chatStore.getState().activateConversation(id, jump)
+    : roomStore.getState().activateRoom(id, jump)
+  const selection = () => {
+    const s = store.getState()
+    return {
+      active: 'activeRoomJid' in s ? s.activeRoomJid : s.activeConversationId,
+      jump: s.targetMessageId,
+    }
+  }
+
+  const reads: ReturnType<typeof deferredRead>[] = []
+  const openings: Promise<void>[] = []
+  const changes: ReturnType<typeof selection>[] = []
+  let unsubscribe: () => void
+  let restoreLoader: (() => void) | undefined
+  function holdReads() {
+    const loadMessagesFromCache = () => {
+      const gate = deferredRead()
+      reads.push(gate)
+      return gate.read()
+    }
+    if (chat) {
+      const original = chatStore.getState().loadMessagesFromCache
+      restoreLoader = () => chatStore.setState({ loadMessagesFromCache: original })
+      chatStore.setState({ loadMessagesFromCache })
+    } else {
+      const original = roomStore.getState().loadMessagesFromCache
+      restoreLoader = () => roomStore.setState({ loadMessagesFromCache: original })
+      roomStore.setState({ loadMessagesFromCache })
+    }
+  }
+  function start(id: string, jump?: Target) {
+    openings.push(open(id, jump))
+  }
+  async function finish(index: number) {
+    reads[index].release()
+    await openings[index]
+  }
+
+  beforeEach(() => {
+    globalThis.indexedDB = new IDBFactory()
+    cache._resetDBForTesting()
+    store.getState().reset()
+    _resetRoomReadStateForTesting()
+    for (const id of [A, B, C]) add(id)
+    if (chat) chatStore.getState().setActiveConversation(A)
+    else roomStore.getState().setActiveRoom(A)
+    let previous = selection()
+    const observe = () => {
+      const next = selection()
+      if (next.active !== previous.active || next.jump !== previous.jump) changes.push(next)
+      previous = next
+    }
+    unsubscribe = chat ? chatStore.subscribe(observe) : roomStore.subscribe(observe)
+  })
+
+  afterEach(async () => {
+    unsubscribe()
+    for (const read of reads) read.release()
+    await Promise.all(openings)
+    reads.length = openings.length = changes.length = 0
+    restoreLoader?.()
+    restoreLoader = undefined
+    store.getState().reset()
+    resetThrottles()
+    cache._resetDBForTesting()
+    vi.restoreAllMocks()
+  })
+
+  it.each(orders)('B₁ → C → B₂, completion order %i %i %i', async (...order) => {
+    holdReads()
+    start(B, '42')
+    start(C, 'other')
+    start(B, target)
+    expect(changes).toEqual([])
+    expect(reads).toHaveLength(3)
+    let published = false
+    for (const index of order) {
+      await finish(index)
+      if (index === 2) published = true
+      expect(changes).toEqual(published ? [{ active: B, jump: target }] : [])
+      expect(store.getState()).toMatchObject({ activationTarget: B, activationPending: !published })
+    }
+  })
+
+  it.each(['clear', 'reset', 'return'] as const)('discards the pending jump on %s', async action => {
+    holdReads()
+    start(B, target)
+    if (action === 'reset') store.getState().reset()
+    else if (action === 'clear') await open(null)
+    else {
+      start(A)
+      if (!chat) await finish(1)
+    }
+    await finish(0)
+    expect(changes).toEqual(action === 'return' ? [] : [{ active: null, jump: null }])
+    expect(store.getState().activationPending).toBe(false)
+  })
+
+  it('keeps the latest explicit jump and preserves the store-specific read count', async () => {
+    holdReads()
+    start(B, '42')
+    start(B, target)
+    // Only chat coalesces a targetless repeat inside the store.
+    if (chat) start(B)
+    expect(reads).toHaveLength(chat ? 1 : 2)
+    await finish(0)
+    if (!chat) {
+      expect(changes).toEqual([])
+      await finish(1)
+    }
+    expect(changes).toEqual([{ active: B, jump: target }])
+  })
+
+  it('records the current difference when a destination is deleted and recreated', async () => {
+    vi.spyOn(cache, 'deleteConversationMessages').mockResolvedValue(undefined)
+    vi.spyOn(search, 'removeConversation').mockResolvedValue(undefined)
+    holdReads()
+    start(B, target)
+    if (chat) chatStore.getState().deleteConversation(B)
+    else roomStore.getState().removeRoom(B)
+    add(B)
+    await finish(0)
+    // Known divergence, not desired behavior. Room invalidation currently guards
+    // the cache slice handoff but does not suppress the old activation's jump.
+    expect(changes).toEqual(chat ? [] : [{ active: B, jump: target }])
+    expect(store.getState().activationPending).toBe(false)
+  })
+
+  it('does not publish after cancellation during the second, pointer-centred read', async () => {
+    const row = { ...createMessage('42', B, 'bob', 'read'), stanzaId: 'archive-42' }
+    if (chat) chatStore.getState().applyRemoteDisplayed(B, row.stanzaId, [
+      { ...row, type: 'chat', conversationId: B, from: B },
+    ])
+    else roomStore.getState().applyRemoteDisplayed(B, row.stanzaId, [row])
+    const gate = deferredRead()
+    const started = deferredRead()
+    vi.spyOn(cache, 'getMessagesAround').mockImplementationOnce(() => {
+      started.release()
+      return gate.read()
+    })
+    const opening = open(B, target)
+    try {
+      await Promise.race([started.read(), opening])
+      expect(cache.getMessagesAround).toHaveBeenCalledOnce()
+      await open(C, 'winner')
+    } finally {
+      gate.release()
+      await opening
+    }
+    expect(changes).toEqual([{ active: C, jump: 'winner' }])
+  })
+
+  it('still publishes the destination and jump together on a handled cache failure', async () => {
+    const read = vi.spyOn(cache, 'getMessages').mockRejectedValueOnce(new Error('cache unavailable'))
+    await open(B, '42')
+    expect(read).toHaveBeenCalledOnce()
+    expect(changes).toEqual([{ active: B, jump: '42' }])
+    expect(store.getState().activationPending).toBe(false)
+  })
+
+  it('publishes a new target for the already active destination', async () => {
+    await open(A, target)
+    expect(changes).toEqual([{ active: A, jump: target }])
+    expect(store.getState().activationPending).toBe(false)
+  })
+
+  it('never sends a jump to the outgoing list even when the same message ID exists there', async () => {
+    for (const id of [A, B]) {
+      const row = createMessage('42', id, 'bob', id)
+      if (chat) await cache.saveMessages('chat', [{ ...row, type: 'chat', conversationId: id, from: id }])
+      else await cache.saveMessages('room', [row])
+    }
+    await store.getState().loadMessagesFromCache(A)
+    expect(store.getState().messages.get(A)?.[0].id).toBe('42')
+    await open(B, '42')
+    expect(store.getState().messages.get(B)?.[0].id).toBe('42')
+    expect(changes).toEqual([{ active: B, jump: '42' }])
+  })
+
+  it('resumes after the synced marker while preserving the explicit jump', async () => {
+    const rows = ['42', '43'].map((id, i) => ({
+      ...createMessage(id, B, 'bob', id, false, new Date(1000 + i)), stanzaId: 'archive-' + id,
+    }))
+    if (chat) await cache.saveMessages('chat', rows.map(row => ({
+      ...row, type: 'chat' as const, conversationId: B, from: B,
+    })))
+    else await cache.saveMessages('room', rows)
+    store.getState().applyRemoteDisplayed(B, 'archive-42')
+    await open(B, '42')
+    const state = store.getState()
+    const meta = 'roomMeta' in state ? state.roomMeta : state.conversationMeta
+    expect(meta.get(B)?.readPointer?.identity.messageId).toBe('42')
+    expect(state.firstNewMessageMarkers.get(B)?.id).toBe('43')
+    expect(state.messages.get(B)?.map(row => row.id)).toEqual(['42', '43'])
+    expect(changes).toEqual([{ active: B, jump: '42' }])
+  })
+})
