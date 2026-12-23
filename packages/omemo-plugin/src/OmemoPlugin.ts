@@ -1192,9 +1192,14 @@ export class OmemoPlugin implements E2EEPlugin {
     let content: Uint8Array
     let senderIdentityKey: Uint8Array
     let replyDue: boolean
+    let securityContext!: SecurityContext
+    const historical = archive || context?.historicalDelivery
     try {
       ;({ content, senderIdentityKey, replyDue } = await acc.decryptAuthenticated(senderJid, msg.sid, msg, {
         archive,
+        onAuthenticated: async (key) => {
+          securityContext = await this.resolveInboundSecurity(senderJid, msg.sid, key, historical ? 'archive' : 'live', version)
+        },
         ownJid: own,
         protocol: version,
       }))
@@ -1243,9 +1248,8 @@ export class OmemoPlugin implements E2EEPlugin {
       throw this.malformed(err.message)
     }
     if (live) await this.failures.opened(session)
-    const historical = archive || context?.historicalDelivery
-    const securityContext = await this.resolveInboundSecurity(senderJid, msg.sid, senderIdentityKey, historical ? 'archive' : 'live', version)
-    if (!archive) await this.republishBundleIfDirty(acc)
+    // The message can no longer be opened again, so handing it over must not wait for the server.
+    if (!archive) void this.republishBundleIfDirty(acc)
     if (replyDue && !context?.presenceHidden) void this.sendEmptyReply(acc, senderJid, msg.sid, keyFingerprint(senderIdentityKey), version)
     const senderDevice = { jid: senderJid, deviceId: String(msg.sid) }
 

@@ -335,6 +335,13 @@ OMEMO devices. Messages that already failed stay unreadable.
 Two devices that start sessions at the same moment settle on one of them. If a device starts over
 again after its start lost, Fluux accepts the new one: the other device could not use ours.
 
+### If Fluux stops while reading a first message
+
+The first message from a device starts a session and uses up a one-time key. Fluux deletes that key
+last, after saving the session and the trust record. If it stops before that, for example in a crash,
+the message still opens once when the server delivers it again. The key is deleted then, or with the
+next message read from that device.
+
 ### Devices that stop offering OMEMO 2
 
 A server controls the device lists, so it could hide the OMEMO 2 list to make Fluux use the weaker legacy
