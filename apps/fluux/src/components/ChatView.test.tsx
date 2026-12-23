@@ -6,7 +6,7 @@
  * default env, keeps the literal). These assertions/snapshots only hold under jsdom.
  */
 import React from 'react'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 // Asserts the non-virtualized message list (still shipping until the old path is removed);
 // the virtualized render is covered by MessageList.virtualized.test.tsx + unit tests.
