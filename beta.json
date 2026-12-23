@@ -1,27 +1,27 @@
 {
-  "version": "0.19.2",
-  "notes": "## What's New in v0.19.2\n\n### Fixed\n\n- On mobile web, the on-screen keyboard no longer covers conversation controls or unread messages, and long drafts scroll inside the message box.\n- Emoji reaction pickers stay open while you scroll, so you can reach the last rows.\n\n---\n[Full Changelog](https://github.com/processone/fluux-messenger/blob/main/CHANGELOG.md) | [All changes](https://github.com/processone/fluux-messenger/compare/v0.19.1...v0.19.2)\n\n**Windows installer warning:** The MSI and NSIS installers are not Authenticode-signed. Windows will show an unsigned-publisher warning. Fluux still verifies Tauri updater signatures for both installers.\n",
-  "pub_date": "2026-12-21T16:50:10Z",
+  "version": "0.19.3",
+  "notes": "## What's New in v0.19.3\n\n### Added\n\n- On Linux, Fluux can draw with your graphics card. With an AMD or Intel card, it tries this at the first start and asks whether to keep it. On other systems, it stays off because it can be slower or stop the window from opening; you can try it in Settings → Performance. If a start with it fails, or you do not choose to keep it, Fluux turns it off at the next start.\n\n### Fixed\n\n- Scrolling and switching views are smoother on Linux. Shadows, fading edges and other costly visual effects are now off there by default; turn them back on, or turn them off on any system, in Settings → Performance.\n- Switches that are turned off are now easy to see in every theme, including dark ones.\n\n---\n[Full Changelog](https://github.com/processone/fluux-messenger/blob/main/CHANGELOG.md) | [All changes](https://github.com/processone/fluux-messenger/compare/v0.19.2...v0.19.3)\n\n**Windows installer warning:** The MSI and NSIS installers are not Authenticode-signed. Windows will show an unsigned-publisher warning. Fluux still verifies Tauri updater signatures for both installers.\n",
+  "pub_date": "2026-12-23T11:26:52Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRYVpwczIwaUlUclJKaEhDUTBjdUFPOUdFNngwUzFoZjRkTEV4ME04aUMwSWJid0ljK1BhdU81V0ZuVEpRVmpsK0JjQkNTVEd2T3VsS2NzTGptcnlJM0R2T2F5VkFJQ2djPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODc0NjAxCWZpbGU6Rmx1dXggTWVzc2VuZ2VyLmFwcC50YXIuZ3oJdmVyc2lvbjowLjE5LjIKWWV5Q0VSd3VFdCtQdVJEQVlRdmZueHhyOTFJaEx4QklrMjRscE1rR0luZVlkemV0eXE4UjhsbERUZ2gvWTlqNUVWc1pnNEdUZFY0bjJHVXdYanlVQWc9PQo=",
-      "url": "https://github.com/processone/fluux-messenger/releases/download/v0.19.2/Fluux-Messenger_0.19.2_macOS_arm64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRYVpwczIwaUlUclpUUTgvOFlYQm5XYWYxcG5lWHU1MFd2KzhQaHduSFduZ21HUGQ4S09OUjFlbnB2M2xyNXVkSkJPalRFajJvYXhLMXE1RmVVZzNobko5Z1ZvbDJ5aWc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MDI2NTQ4CWZpbGU6Rmx1dXggTWVzc2VuZ2VyLmFwcC50YXIuZ3oJdmVyc2lvbjowLjE5LjMKOEliM3B6ZUpja1YzSFpUQTZ2aGQ1cVp2OWcya3FLWnRyLzVXZncwSVpDVWxNVWVNT0t3M08vZWVsaEcrTHJsbUt3MVRuRS9uVDlpTWE5aEdVWUdWQXc9PQo=",
+      "url": "https://github.com/processone/fluux-messenger/releases/download/v0.19.3/Fluux-Messenger_0.19.3_macOS_arm64.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRYVpwczIwaUlUclM3YnhieUtMSmxYZVh0Y2h4amR2djkrS1lMb0x2eSt0QThDM21aeFFXNzdiZER4RkVCNTRPUmVQTFRNRGhtNExJMkJRdDZYOTV5Q1RPT0FkeHZ3WUFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODc0NjM5CWZpbGU6Rmx1dXggTWVzc2VuZ2VyLmFwcC50YXIuZ3oJdmVyc2lvbjowLjE5LjIKZnFkWE1sTzYrVU5aVWZTNWVTd0o4aityMmJXeWJWM21KUWo5UytpV1hLaW5tKzdnWmRqSHBpZ293NTU3RnVPTjdsK1FMWHJhY2xtVjdqZ29tQkVjRHc9PQo=",
-      "url": "https://github.com/processone/fluux-messenger/releases/download/v0.19.2/Fluux-Messenger_0.19.2_macOS_x64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRYVpwczIwaUlUcmM0VndNUTUwQkJ0OVRsTGRTMVJjM1V2NkZHUjBKLzhQSWJJR2NWeS9hZzcyUmNkYXQ4czhVMTNWN1BPcnlieFA0MUpXS1JEclY3NlcrNnF1YkpXM2dBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MDI2NDI3CWZpbGU6Rmx1dXggTWVzc2VuZ2VyLmFwcC50YXIuZ3oJdmVyc2lvbjowLjE5LjMKSEhPOUkzVkR4S1RYSlJDYUV4aHhqS2xBOXBYd3QrK0pWS0p2dVRNUHUyck1icjNzbGppdzF2bXFGa2FCUUxtbWIxcXNGdVZRemFQS21YMUZQTWNlRGc9PQo=",
+      "url": "https://github.com/processone/fluux-messenger/releases/download/v0.19.3/Fluux-Messenger_0.19.3_macOS_x64.app.tar.gz"
     },
     "windows-x86_64-msi": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRYVpwczIwaUlUclk4UWROblNaYW84YkpvUEhpVEs2Q2htU1VyL1ZBUUVlOTJ3R1N3QVhHL3NmRGNXclR2bFllVEZ3Y0M5emRWUm9pdjJtNUFnNmZaMmZZOW12S3RiZEFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODc0NzI4CWZpbGU6Rmx1dXggTWVzc2VuZ2VyXzAuMTkuMTkxX3g2NF9lbi1VUy5tc2kJdmVyc2lvbjowLjE5LjIKRHlnU2Z5ay9GU3VBajVGOXhNcWZKT0F0OGNQWVpWQytuaWFzRjBkUk5FeGlVWURkQ0dnVFF6VmRldDhVaDJyVkdia2p5eXAra0piQ1BtTHZmc01HQ2c9PQo=",
-      "url": "https://github.com/processone/fluux-messenger/releases/download/v0.19.2/Fluux-Messenger_0.19.2_Windows_x64.msi"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRYVpwczIwaUlUcmUyakdjZGpDcmVJN1VEN0NEamU3RTNvRW8rQ2I1SG1zYURMaXdtS3Q0Z0d3bWplOC95dm91MGtVandBOTBLUEw5RFFuVEVTQ1I1Q2I5MnBrUHhJdVFJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MDI2NTQyCWZpbGU6Rmx1dXggTWVzc2VuZ2VyXzAuMTkuMjU1X3g2NF9lbi1VUy5tc2kJdmVyc2lvbjowLjE5LjMKeWlBaXdTNmE3Rk5XQW1ob0MyUThEK0g4NkNzNGh2QmRBNGgzVFJNd0tRM2VRK3YySEpXZzV1eVdSU0NrQzFobjVwSC9pTWpJR3BoM3RmU1pIbHp3Qmc9PQo=",
+      "url": "https://github.com/processone/fluux-messenger/releases/download/v0.19.3/Fluux-Messenger_0.19.3_Windows_x64.msi"
     },
     "windows-x86_64-nsis": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRYVpwczIwaUlUcldWTFRFNEV3TjRjUkh5bkNvMEtidjRNVVpYVHlFN1RqMG9SaWxUdGExaFRhV0t5OTNWOFlXUzFtc1JqY2dyZE5vYzJBSlhqMjBsK3dXOXU1MjJZOUFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODc0NzI3CWZpbGU6Rmx1dXggTWVzc2VuZ2VyXzAuMTkuMTkxX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjE5LjIKTW44b3VYWm1uZCthN3dlZTViRWtuWEc3THN6Y0NWSFJNdXJrOGwxaVk3bVppUklvd0FsRm9IVit6NWJYMmxkZkVNS2ZXWGQ4eXdwNzFmYVBYbHhYQmc9PQo=",
-      "url": "https://github.com/processone/fluux-messenger/releases/download/v0.19.2/Fluux-Messenger_0.19.2_Windows_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRYVpwczIwaUlUclIwQmRZQi9pZ05kY3lmdWhhOHI3all1a1ZKcDNiSThnbDRzL3JVdFZkODZwQkl2V280YldOSEN0Nkt2aVk5NktFd2FSK3VwYXZ4NHNGTS9FVGVwQlFJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MDI2NTQyCWZpbGU6Rmx1dXggTWVzc2VuZ2VyXzAuMTkuMjU1X3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjE5LjMKMEs2OERUUTY4MDVia01BWlZhb1VWdlc1QVdreWtZZGljdmxHTk5XMGwzUnp5emU2eUZiRFFMMVJEdWR6bktDcmQ1d2NtU1RiV3h5ZkU3WjFvMy9sQWc9PQo=",
+      "url": "https://github.com/processone/fluux-messenger/releases/download/v0.19.3/Fluux-Messenger_0.19.3_Windows_x64-setup.exe"
     },
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRYVpwczIwaUlUclk4UWROblNaYW84YkpvUEhpVEs2Q2htU1VyL1ZBUUVlOTJ3R1N3QVhHL3NmRGNXclR2bFllVEZ3Y0M5emRWUm9pdjJtNUFnNmZaMmZZOW12S3RiZEFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODc0NzI4CWZpbGU6Rmx1dXggTWVzc2VuZ2VyXzAuMTkuMTkxX3g2NF9lbi1VUy5tc2kJdmVyc2lvbjowLjE5LjIKRHlnU2Z5ay9GU3VBajVGOXhNcWZKT0F0OGNQWVpWQytuaWFzRjBkUk5FeGlVWURkQ0dnVFF6VmRldDhVaDJyVkdia2p5eXAra0piQ1BtTHZmc01HQ2c9PQo=",
-      "url": "https://github.com/processone/fluux-messenger/releases/download/v0.19.2/Fluux-Messenger_0.19.2_Windows_x64.msi"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRYVpwczIwaUlUcmUyakdjZGpDcmVJN1VEN0NEamU3RTNvRW8rQ2I1SG1zYURMaXdtS3Q0Z0d3bWplOC95dm91MGtVandBOTBLUEw5RFFuVEVTQ1I1Q2I5MnBrUHhJdVFJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MDI2NTQyCWZpbGU6Rmx1dXggTWVzc2VuZ2VyXzAuMTkuMjU1X3g2NF9lbi1VUy5tc2kJdmVyc2lvbjowLjE5LjMKeWlBaXdTNmE3Rk5XQW1ob0MyUThEK0g4NkNzNGh2QmRBNGgzVFJNd0tRM2VRK3YySEpXZzV1eVdSU0NrQzFobjVwSC9pTWpJR3BoM3RmU1pIbHp3Qmc9PQo=",
+      "url": "https://github.com/processone/fluux-messenger/releases/download/v0.19.3/Fluux-Messenger_0.19.3_Windows_x64.msi"
     }
   }
 }
