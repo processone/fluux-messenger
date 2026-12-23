@@ -174,9 +174,24 @@ test.describe('account row (desktop)', () => {
     await expect(page.getByRole('menu')).toHaveCount(0)
   })
 
-  for (const entry of ['Account', 'About']) {
+  for (const entry of ['Account', 'About', 'About on arrival']) {
     const openChangelog = async (page: Page) => {
       await row(page).click()
+      if (entry === 'About on arrival') {
+        // Acts in the turn the About page commits, before React runs that page's effects: the page's
+        // arrival focus must not take focus from the button, or the changelog records the heading as its opener.
+        await page.evaluate(() => {
+          new MutationObserver((_records, observer) => {
+            const button = [...document.querySelectorAll('button')].find(b => b.textContent?.trim() === "What's New")
+            if (!button) return
+            observer.disconnect()
+            button.focus()
+            button.click()
+          }).observe(document.body, { childList: true, subtree: true })
+        })
+        await page.getByRole('menuitem', { name: 'About', exact: true }).click()
+        return page.getByRole('button', { name: "What's New", exact: true })
+      }
       if (entry === 'Account') {
         await page.getByRole('menuitem', { name: 'Help & info' }).click()
         await page.getByRole('menuitem', { name: "What's New", exact: true }).click()
@@ -206,6 +221,9 @@ test.describe('account row (desktop)', () => {
       await expect(changelog).toHaveCount(0)
       await expect(opener).toBeFocused()
     })
+
+    // The same-turn arrival only matters to the focus return above; the cases below add no coverage for it.
+    if (entry === 'About on arrival') continue
 
     for (const outcome of ['loads', 'fails']) {
       test(`FLM-1973: shortcut help keeps focus when What's New from ${entry} ${outcome} behind it`, async ({ page }) => {
@@ -379,6 +397,16 @@ test.describe('account row (desktop)', () => {
     await row(page).click()
     await page.getByRole('menuitem', { name: 'About', exact: true }).click()
     await page.getByRole('button', { name: 'Profile', exact: true }).click()
+    // The Settings pane keeps one scroll container across pages, so Back must reset it for About.
+    await page.setViewportSize({ width: 1280, height: 300 })
+    const scrolled = await page.evaluate(() => {
+      const pane = [...document.querySelectorAll<HTMLElement>('.overflow-y-auto:not(.sidebar-scroll)')].find(el => el.scrollHeight > el.clientHeight + 40)
+      if (!pane) return false
+      pane.dataset.testSettingsPane = ''
+      pane.scrollTop = 40
+      return pane.scrollTop > 0
+    })
+    expect(scrolled).toBe(true)
     await row(page).click()
     await page.getByRole('menuitem', { name: 'Help & info' }).click()
     await page.getByRole('menuitem', { name: 'Keyboard Shortcuts' }).click()
@@ -386,6 +414,7 @@ test.describe('account row (desktop)', () => {
     await expect(shortcuts.getByRole('heading', { name: 'Keyboard Shortcuts', exact: true })).toBeFocused()
     await page.goBack()
     await expect(page).toHaveURL(/#\/settings\/about$/)
+    await expect.poll(() => page.locator('[data-test-settings-pane]').evaluate(el => el.scrollTop)).toBe(0)
     await expect(shortcuts.getByRole('heading', { name: 'Keyboard Shortcuts', exact: true })).toBeFocused()
     await page.keyboard.press('Tab')
     await expect(shortcuts.getByRole('button', { name: 'Close', exact: true })).toBeFocused()
