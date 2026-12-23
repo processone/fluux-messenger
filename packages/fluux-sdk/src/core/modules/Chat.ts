@@ -1213,11 +1213,18 @@ export class Chat extends BaseModule {
     if (followup && !session?.isCurrent()) throw new DOMException('Attachment send cancelled', 'AbortError')
     const message = xml('message', { to: recipient, type, id }, ...children)
     await this.deps.sendStanza(message)
+    // The stanza has left: a failing observer must not make the send look retryable. A void
+    // callback may still be async, and the log sink may throw, so neither is awaited or trusted.
+    const reportObserverFailure = (err: unknown) => {
+      try {
+        logWarn(`onSent observer failed after the message was written: ${err instanceof Error ? err.message : String(err)}`)
+      } catch { /* diagnostics must not reject a written send */ }
+    }
     try {
-      options?.onSent?.({ encrypted: !!outgoingSecurityContext })
+      const pending: unknown = options?.onSent?.({ encrypted: !!outgoingSecurityContext })
+      if (pending instanceof Promise) pending.catch(reportObserverFailure)
     } catch (err) {
-      // The stanza has left: a failing observer must not make the send look retryable.
-      logWarn(`onSent observer threw after the message was written: ${err instanceof Error ? err.message : String(err)}`)
+      reportObserverFailure(err)
     }
     if (followup && !session?.isAccountCurrent()) return id
 

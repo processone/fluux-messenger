@@ -25,6 +25,7 @@ import {
 } from '../e2ee'
 import { parse as parsePayloadEnvelope } from '../e2ee/payloadEnvelope'
 import { DummyPlaintextPlugin } from '../e2ee/DummyPlaintextPlugin'
+import { setLogSink } from '../logger'
 import type {
   BareJID,
   ConversationHandle,
@@ -981,13 +982,13 @@ describe('Chat E2EE wiring', () => {
 
     it('reports no outcome while the write is pending or when it fails', async () => {
       let finishWrite!: () => void
+      let writeEntered!: () => void
+      const entered = new Promise<void>(resolve => { writeEntered = resolve })
       const onSent = vi.fn()
-      const pending = new Promise<void>(resolve => { finishWrite = resolve })
       const first = makeDeps({ jid: 'me@example.com', manager, captureStanza: () => {} })
-      first.deps.sendStanza = () => pending
+      first.deps.sendStanza = () => new Promise<void>(resolve => { finishWrite = resolve; writeEntered() })
       const sending = new Chat(first.deps, new MAM(first.deps)).sendMessage('bob@example.com', 'hi', { onSent })
-      await Promise.resolve()
-      await Promise.resolve()
+      await entered
       expect(onSent).not.toHaveBeenCalled()
       finishWrite()
       await sending
@@ -1005,6 +1006,24 @@ describe('Chat E2EE wiring', () => {
       const result = await chat.sendMessage('bob@example.com', 'hi', { onSent: () => { throw new Error('observer bug') } })
       expect(typeof result).toBe('string')
       expect(sdkEmitted.some(e => (e as { event: string }).event === 'chat:message')).toBe(true)
+    })
+
+    it('keeps a written send successful when the observer is async and rejects, or the log sink throws', async () => {
+      const unhandled = vi.fn()
+      process.on('unhandledRejection', unhandled)
+      try {
+        const asyncResult = await chat.sendMessage('bob@example.com', 'hi', { onSent: (async () => { throw new Error('async observer bug') }) as () => void })
+        expect(typeof asyncResult).toBe('string')
+
+        setLogSink(() => { throw new Error('sink bug') })
+        const sinkResult = await chat.sendMessage('bob@example.com', 'hi', { onSent: () => { throw new Error('observer bug') } })
+        expect(typeof sinkResult).toBe('string')
+        await new Promise(resolve => setTimeout(resolve, 0))
+        expect(unhandled).not.toHaveBeenCalled()
+      } finally {
+        setLogSink(null)
+        process.off('unhandledRejection', unhandled)
+      }
     })
 
     it('sets securityContext on inbound decrypted messages', async () => {
