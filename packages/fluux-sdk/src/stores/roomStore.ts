@@ -711,6 +711,14 @@ let activationToken = 0
 // Key by operation, never by JID: even an empty slice belongs to just one open.
 const activationSlices = new WeakMap<NonNullable<RoomState['pendingActivation']>, RoomMessage[]>()
 
+// Removing a room deletes its pending open. Both hydration reads check this
+// operation's identity before activating, so clearing the owner stops a late
+// jump; recreating the room at the same JID must not revive it.
+function cancelRoomActivation(state: RoomState, roomJid: string): Partial<RoomState> {
+  if (state.pendingActivation?.roomJid !== roomJid) return {}
+  return { pendingActivation: null, activationPending: false, activationTarget: null }
+}
+
 export function latestRoomActivationSlice(roomJid: string): RoomMessage[] | undefined {
   const activation = roomStore.getState().pendingActivation
   return activation?.roomJid === roomJid ? activationSlices.get(activation) : undefined
@@ -1751,13 +1759,7 @@ export const roomStore = createStore<RoomState>()(
         lastArrivedMessage: newLastArrivedMessage,
         windowAtLiveEdge: newLiveEdge,
         mamQueryStates: clearEmptyRoomArchiveProof(state.mamQueryStates, roomJid),
-      }
-      // Both hydration reads check this operation's identity before activating.
-      // Recreating the room at the same JID must not revive the old jump.
-      if (state.pendingActivation?.roomJid === roomJid) {
-        out.pendingActivation = null
-        out.activationPending = false
-        out.activationTarget = null
+        ...cancelRoomActivation(state, roomJid),
       }
       if (state.roomGaps.has(roomJid)) {
         const newGaps = new Map(state.roomGaps)
@@ -3244,14 +3246,15 @@ export const roomStore = createStore<RoomState>()(
           kind: 'room-open-stage', activation: token, stage,
         })
       : undefined
-    set({ activationTarget: roomJid })
     report?.(roomJid ? 'start' : 'cancel')
     if (roomJid) {
       // Signal the hydration window so the UI can hold a neutral surface
       // instead of flashing the empty state while the cache read is in flight.
+      // Target and owner are published in one update: a synchronous subscriber
+      // that removes the previous destination must not see a targetless owner.
       const activation = { roomJid, targetMessageId }
       const isCurrent = captureRoomCacheRead(roomJid)
-      set({ activationPending: true, pendingActivation: activation })
+      set({ activationTarget: roomJid, activationPending: true, pendingActivation: activation })
       report?.('cache-start')
       const latest = await get().loadMessagesFromCache(roomJid, { limit: MAM_CACHE_LOAD_LIMIT })
       report?.('cache-end')
@@ -3319,6 +3322,8 @@ export const roomStore = createStore<RoomState>()(
         }
       }
       if (isCurrent()) activationSlices.set(activation, latest)
+    } else {
+      set({ activationTarget: roomJid })
     }
     // Set active and clear pending atomically (same React commit) so the view
     // swaps straight from loading surface to content with no empty-state frame.
@@ -3592,6 +3597,7 @@ export const roomStore = createStore<RoomState>()(
       const newEntities = new Map(state.roomEntities)
       const newMeta = new Map(state.roomMeta)
       const newRuntime = new Map(state.roomRuntime)
+      let canceled: Partial<RoomState> = {}
 
       const existing = newRooms.get(roomJid)
       if (existing) {
@@ -3633,9 +3639,10 @@ export const roomStore = createStore<RoomState>()(
           newEntities.delete(roomJid)
           newMeta.delete(roomJid)
           newRuntime.delete(roomJid)
+          canceled = cancelRoomActivation(state, roomJid)
         }
       }
-      return { rooms: newRooms, roomEntities: newEntities, roomMeta: newMeta, roomRuntime: newRuntime }
+      return { rooms: newRooms, roomEntities: newEntities, roomMeta: newMeta, roomRuntime: newRuntime, ...canceled }
     })
   },
 
