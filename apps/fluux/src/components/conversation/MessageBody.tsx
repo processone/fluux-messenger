@@ -61,6 +61,18 @@ export interface MessageBodyProps {
   wrapIdentity?: WrapIdentity
 }
 
+function RetractedBody({ moderatedBy, moderationReason }: Pick<MessageBodyProps, 'moderatedBy' | 'moderationReason'>) {
+  const { t } = useTranslation()
+  const label = moderatedBy
+    ? t('chat.messageModerated', { moderator: moderatedBy })
+    : t('chat.messageDeleted')
+  return (
+    <div className="text-fluux-muted italic" title={moderationReason || undefined}>
+      {label}
+    </div>
+  )
+}
+
 /**
  * Renders the message body text with support for:
  * - Regular messages with styling (code, links, mentions)
@@ -90,21 +102,13 @@ export const MessageBody = memo(function MessageBody({
   isCurrentMatch,
   wrapIdentity,
 }: MessageBodyProps) {
-  const { t } = useTranslation()
   const mentionColor = mentionColors ? (nick: string) => mentionColors.get(nick)
     ?? [...mentionColors].find(([candidate]) => candidate.toLowerCase() === nick.toLowerCase())?.[1]
     ?? auroraSenderColor(nick, isDarkMode ?? true) : resolveMentionColor
 
   // Retracted message
   if (isRetracted) {
-    const label = isModerated && moderatedBy
-      ? t('chat.messageModerated', { moderator: moderatedBy })
-      : t('chat.messageDeleted')
-    return (
-      <div className="text-fluux-muted italic" title={moderationReason || undefined}>
-        {label}
-      </div>
-    )
+    return <RetractedBody moderatedBy={isModerated ? moderatedBy : undefined} moderationReason={moderationReason} />
   }
 
   // If body is empty (e.g., was just attachment URL, now stripped by SDK), hide it

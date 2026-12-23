@@ -22,6 +22,28 @@ import { MessageInteractionContext, useMessageInteractionHold } from './useMessa
 const haptic = vi.hoisted(() => vi.fn())
 vi.mock('@/platform/ios/haptics', () => ({ iosHaptic: haptic }))
 
+// Count renders even when an optional component would return null.
+const optionalRows = vi.hoisted(() => ({ reactions: vi.fn(), attachments: vi.fn() }))
+vi.mock(import('./MessageReactions'), async importOriginal => {
+  const { MessageReactions } = await importOriginal()
+  const { memo } = await import('react')
+  return {
+    MessageReactions: memo(function CountedReactions(props: React.ComponentProps<typeof MessageReactions>) {
+      optionalRows.reactions()
+      return <MessageReactions {...props} />
+    }),
+  }
+})
+vi.mock(import('../MessageAttachments'), async importOriginal => {
+  const { MessageAttachments } = await importOriginal()
+  return {
+    MessageAttachments(props: React.ComponentProps<typeof MessageAttachments>) {
+      optionalRows.attachments()
+      return <MessageAttachments {...props} />
+    },
+  }
+})
+
 // Mock i18next
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -99,6 +121,35 @@ function createDefaultProps(overrides: Partial<MessageBubbleProps> = {}): Messag
 }
 
 describe('MessageBubble', () => {
+  it('only mounts reactions and attachments while the row has content for them', () => {
+    const props = createDefaultProps()
+    const attachment = { url: 'https://example.org/report.pdf', name: 'report.pdf', mediaType: 'application/pdf', size: 1024 }
+    optionalRows.reactions.mockClear()
+    optionalRows.attachments.mockClear()
+    const view = render(<MessageBubble {...props} />)
+    const update = (changes: Partial<BaseMessage>) =>
+      view.rerender(<MessageBubble {...props} message={createTestMessage(changes)} />)
+    update({ reactions: { '👍': [] } })
+    expect(optionalRows.reactions).not.toHaveBeenCalled()
+    expect(optionalRows.attachments).not.toHaveBeenCalled()
+
+    const populated = { reactions: { '👍': ['bob'] }, attachment }
+    update(populated)
+    expect(optionalRows.reactions).toHaveBeenCalled()
+    expect(optionalRows.attachments).toHaveBeenCalled()
+    expect(view.container.querySelector('[data-reaction-emoji]')).toBeInTheDocument()
+    expect(screen.getByText('report.pdf')).toBeInTheDocument()
+
+    optionalRows.reactions.mockClear()
+    optionalRows.attachments.mockClear()
+    update({})
+    expect(view.container.querySelector('[data-reaction-emoji]')).toBeNull()
+    expect(screen.queryByText('report.pdf')).toBeNull()
+    update({ ...populated, isRetracted: true })
+    expect(optionalRows.reactions).not.toHaveBeenCalled()
+    expect(optionalRows.attachments).not.toHaveBeenCalled()
+  })
+
   it('refreshes the message-link action when room archive support is discovered', () => {
     const roomJid = 'team@conference.example.org'
     const message = roomMessageFixture({ ...createTestMessage(), type: 'groupchat', roomJid,
@@ -1126,10 +1177,13 @@ describe('MessageBubble', () => {
         ],
         settings: { allowMultiple: false, hideResultsBeforeVote: false },
       }
+      const votes = { '1️⃣': ['bob'] }
       const props = createDefaultProps({
-        message: createTestMessage({ body: '', poll }),
+        message: createTestMessage({ body: '', poll, reactions: votes }),
       })
+      optionalRows.reactions.mockClear()
       const { container, rerender } = render(<MessageBubble {...props} />)
+      expect(optionalRows.reactions).not.toHaveBeenCalled()
 
       const messageDiv = container.firstChild as HTMLElement
       expect(messageDiv.getAttribute('data-message-body')).toBe('📊 Lunch where?')
@@ -1137,10 +1191,16 @@ describe('MessageBubble', () => {
       rerender(
         <MessageBubble
           {...props}
-          message={createTestMessage({ body: '', poll: { ...poll, title: 'Dinner where?' } })}
+          message={createTestMessage({
+            body: '',
+            poll: { ...poll, title: 'Dinner where?' },
+            reactions: { ...votes, '👍': ['alice'] },
+          })}
         />,
       )
 
+      expect(container.querySelectorAll('[data-reaction-emoji]')).toHaveLength(1)
+      expect(container.querySelector('[data-reaction-emoji]')).toHaveAttribute('data-reaction-emoji', '👍')
       expect(messageDiv.getAttribute('data-message-body')).toBe('📊 Dinner where?')
       expect(screen.getByText('Dinner where?')).toBeInTheDocument()
       expect(screen.queryByText('Lunch where?')).not.toBeInTheDocument()

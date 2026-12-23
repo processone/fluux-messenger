@@ -40,12 +40,10 @@ export function CollapsibleContent({
   wrapIdentity,
   hasMedia = false,
 }: CollapsibleContentProps) {
-  const { t } = useTranslation()
   const contentRef = useRef<HTMLDivElement>(null)
   const [needsCollapsing, setNeedsCollapsing] = useState(false)
   const needsCollapsingRef = useRef(false)
   const isExpanded = useExpandedMessagesStore((state) => state.isExpanded(messageId))
-  const toggle = useExpandedMessagesStore((state) => state.toggle)
   // Wrapping a code block changes this message's height without changing its
   // children, so its toggles must trigger a re-measure.
   const wrappedBlocks = useWrappedCodeBlocksStore((state) => wrapIdentity === undefined ? 0 : state.countFor(wrapIdentity))
@@ -104,24 +102,32 @@ export function CollapsibleContent({
 
       {/* Show more / Show less button - select-none prevents copying button text */}
       {needsCollapsing && (
-        <button
-          type="button"
-          onClick={() => toggle(messageId)}
-          className="flex items-center gap-1 mt-1 text-sm text-fluux-muted hover:text-fluux-text transition-colors select-none"
-        >
-          {isExpanded ? (
-            <>
-              <ChevronUp className="size-4" />
-              {t('chat.showLess')}
-            </>
-          ) : (
-            <>
-              <ChevronDown className="size-4" />
-              {t('chat.showMore')}
-            </>
-          )}
-        </button>
+        <CollapseButton messageId={messageId} isExpanded={isExpanded} />
       )}
     </div>
+  )
+}
+
+function CollapseButton({ messageId, isExpanded }: { messageId: string; isExpanded: boolean }) {
+  const { t } = useTranslation()
+  const toggle = useExpandedMessagesStore((state) => state.toggle)
+  return (
+    <button
+      type="button"
+      onClick={() => toggle(messageId)}
+      className="flex items-center gap-1 mt-1 text-sm text-fluux-muted hover:text-fluux-text transition-colors select-none"
+    >
+      {isExpanded ? (
+        <>
+          <ChevronUp className="size-4" />
+          {t('chat.showLess')}
+        </>
+      ) : (
+        <>
+          <ChevronDown className="size-4" />
+          {t('chat.showMore')}
+        </>
+      )}
+    </button>
   )
 }
