@@ -717,6 +717,73 @@ describe('messageCache', () => {
       })
     })
 
+    describe('latest chat page', () => {
+      const latest = { latest: true, limit: 100 }
+      const read = () => messageCache.getMessages('chat', conversationId, latest)
+      const seed = async (change?: (i: number) => Partial<Message>) => {
+        const rows = Array.from({ length: 102 }, (_, i) => createMockMessage(conversationId, {
+          id: 'm-' + i, timestamp: new Date(1000 + i), ...change?.(i),
+        }))
+        await messageCache.saveMessages('chat', rows)
+        return rows
+      }
+
+      afterEach(() => { vi.restoreAllMocks() })
+
+      it('reads one scoped reverse page and preserves encrypted placeholders, tombstones and fresh previews', async () => {
+        const rows = await seed(i => {
+          if (i === 98) return { body: '', encryptedPayload: 'sealed' }
+          if (i === 99) return { body: '', unsupportedEncryption: { namespace: 'eu.siacs.conversations.axolotl', name: 'OMEMO' } }
+          if (i === 100) return { body: '', isRetracted: true, retractedAt: new Date(2000) }
+          return {}
+        })
+        await messageCache.saveMessage('chat', createMockMessage('other@example.org'))
+        const bulk = vi.spyOn(IDBIndex.prototype, 'getAll')
+        const cursor = vi.spyOn(IDBIndex.prototype, 'openCursor')
+        const page = await read()
+        expect(page.map(m => m.id)).toEqual(rows.slice(-100).map(m => m.id))
+        expect(page.at(-4)?.encryptedPayload).toBe('sealed')
+        expect(page.at(-3)?.unsupportedEncryption?.name).toBe('OMEMO')
+        expect(page.at(-2)).toMatchObject({ isRetracted: true, retractedAt: new Date(2000) })
+        expect(bulk).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ count: 101, direction: 'prev' }))
+        expect(cursor).not.toHaveBeenCalled()
+        const linkPreview = { title: 'Preview', url: 'https://example.org/' }
+        await messageCache.updateMessage('chat', conversationId, 'm-101', { linkPreview }, rows[101].from)
+        expect((await read()).at(-1)?.linkPreview).toEqual(linkPreview)
+        await messageCache.saveMessage('chat', createMockMessage(conversationId, { id: 'fresh' }))
+        expect((await read()).at(-1)?.id).toBe('fresh')
+      })
+
+      it.each(['tie', 'blank'])('matches cursor ordering and refills the page on a %s', async reason => {
+        await seed(i => reason === 'tie'
+          ? (i === 2 ? { timestamp: new Date(1001) } : {})
+          : (i === 101 ? { body: '' } : {}))
+        const expected = await messageCache.getMessages('chat', conversationId, { ...latest, filter: () => true })
+        const bulk = vi.spyOn(IDBIndex.prototype, 'getAll')
+        const cursor = vi.spyOn(IDBIndex.prototype, 'openCursor')
+        expect(expected).toHaveLength(100)
+        expect(await read()).toEqual(expected)
+        expect(await read()).toEqual(expected)
+        expect(bulk).toHaveBeenCalledTimes(1)
+        expect(cursor).toHaveBeenCalledTimes(2)
+        // The same JID in the room store must not inherit the chat fallback.
+        expect(await messageCache.getMessages('room', conversationId, latest)).toEqual([])
+        expect(bulk).toHaveBeenCalledTimes(2)
+      })
+
+      it('keeps filters and pagination on the cursor', async () => {
+        await seed()
+        const bulk = vi.spyOn(IDBIndex.prototype, 'getAll')
+        const filtered = await messageCache.getMessages('chat', conversationId, { ...latest, filter: m => m.id !== 'm-101' })
+        expect(filtered.map(m => m.id)).toEqual(Array.from({ length: 100 }, (_, i) => 'm-' + (i + 1)))
+        for (const options of [{ ...latest, before: new Date(1100) }, { ...latest, after: new Date(1000) },
+          { limit: 100 }, { latest: true }, { latest: true, limit: 101 }]) {
+          await messageCache.getMessages('chat', conversationId, options)
+        }
+        expect(bulk).not.toHaveBeenCalled()
+      })
+    })
+
     describe('getMessages', () => {
       it('stops a filtered newest-first lookup at the first match, including tied timestamps', async () => {
         const history = Array.from({ length: 1000 }, (_, i) => createMockMessage(conversationId, {
@@ -2418,7 +2485,16 @@ describe('cursor ranges stay scoped to one entity', () => {
     await seedChats()
 
     ranges = []
-    await messageCache.getMessages('chat', FIRST, { limit: 100, latest: true })
+    const bulk = vi.spyOn(IDBIndex.prototype, 'getAll')
+    try {
+      await messageCache.getMessages('chat', FIRST, { limit: 100, latest: true })
+      const options = bulk.mock.calls[0]?.[0] as { query?: IDBKeyRange } | undefined
+      expectScopedTo(options?.query, FIRST)
+    } finally {
+      bulk.mockRestore()
+    }
+
+    await messageCache.getMessages('chat', FIRST, { limit: 100, latest: true, filter: () => true })
     expectScopedTo(ranges[0], FIRST)
 
     ranges = []
