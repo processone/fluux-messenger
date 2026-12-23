@@ -20,7 +20,6 @@ export const changelog: ChangelogEntry[] = [
       type: 'added',
       items: [
         'Try experimental OMEMO 2 and legacy OMEMO in one-to-one chats on supported desktops. It is off by default. To turn it on, go to Settings → Encryption → OMEMO. You can send encrypted files to eligible devices, including legacy-only devices and a mix of OMEMO 2 and legacy devices. If a contact device needs legacy OMEMO, Fluux sends the file first and any caption as a separate encrypted message. If a device that supports OMEMO 2 is later offered only the older version, Fluux sends it nothing until you allow that. If the messages of a device stop opening, Fluux starts a new session with it; you can also do that yourself with Reset session next to the device.',
-        'On Linux, Fluux can draw with your graphics card. With an AMD or Intel card, it tries this at the first start and asks whether to keep it. On other systems, it stays off because it can be slower or stop the window from opening; you can try it in Settings → Performance. If a start with it fails, or you do not choose to keep it, Fluux turns it off at the next start.',
       ],
     }, {
       type: 'changed',
@@ -35,13 +34,28 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
-        'Scrolling and switching views are smoother on Linux. Shadows, fading edges and other costly visual effects are now off there by default; turn them back on, or turn them off on any system, in Settings → Performance.',
         'In one-to-one chats, encrypted messages now ignore unencrypted link previews, reactions and deletions, because a server could have forged them. Reactions and deletions still work with contacts whose app supports only legacy OMEMO',
         'When you return to a chat or room you had scrolled up in, Fluux shows the messages exactly where you left them. They could be slightly off if messages above or on screen had changed height since you last scrolled',
         'If you switch chats while a notification or search result is opening, Fluux keeps your reading position and no longer highlights an unrelated message in the wrong chat.',
         'After a connection loss, Fluux checks the server archive before retrying an unconfirmed encrypted message, even after you restart the app.',
         'In chats and rooms, the reaction banner disappears when the person shown in it removes their last reaction to the message.',
         'Desktop logs and XMPP console diagnostic events show the WebSocket server without including its URL credentials or private path and query values',
+      ],
+    }],
+  },
+  {
+    version: '0.19.3',
+    date: '2026-12-23',
+    sections: [{
+      type: 'added',
+      items: [
+        'On Linux, Fluux can draw with your graphics card. With an AMD or Intel card, it tries this at the first start and asks whether to keep it. On other systems, it stays off because it can be slower or stop the window from opening; you can try it in Settings → Performance. If a start with it fails, or you do not choose to keep it, Fluux turns it off at the next start.',
+      ],
+    }, {
+      type: 'fixed',
+      items: [
+        'Scrolling and switching views are smoother on Linux. Shadows, fading edges and other costly visual effects are now off there by default; turn them back on, or turn them off on any system, in Settings → Performance.',
+        'Switches that are turned off are now easy to see in every theme, including dark ones.',
       ],
     }],
   },
