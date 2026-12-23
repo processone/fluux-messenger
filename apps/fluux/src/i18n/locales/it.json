@@ -782,6 +782,7 @@
         "wrapLines": "A capo automatico",
         "unwrapLines": "Disattiva a capo automatico",
         "deliveryFailed": "Messaggio non consegnato",
+        "deliveryUnconfirmed": "Consegna non confermata",
         "viewError": "Vedi errore",
         "retry": "Riprova",
         "errorDetails": "Errore: {{error}}",

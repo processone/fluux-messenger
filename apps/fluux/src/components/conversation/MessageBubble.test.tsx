@@ -1467,6 +1467,23 @@ describe('buildReplyContext', () => {
 })
 
 describe('Own messages', () => {
+  it('distinguishes lost acknowledgements from refusals and clears retry on archive confirmation', () => {
+    const props = createDefaultProps({ onRetry: vi.fn() })
+    const row = (condition?: string) => <MessageBubble {...props} message={createTestMessage({
+      isOutgoing: true, deliveryError: condition ? { condition, type: 'wait' } : undefined,
+      stanzaId: condition ? undefined : 'archive-id',
+    })} />
+    const { rerender } = render(row('unconfirmed-delivery'))
+    expect(screen.getByText('chat.deliveryUnconfirmed')).toBeTruthy()
+    expect(screen.queryByText('chat.deliveryFailed')).toBeNull()
+    expect(screen.getByRole('button', { name: 'chat.retry' })).toBeTruthy()
+    rerender(row())
+    expect(screen.queryByText('chat.deliveryUnconfirmed')).toBeNull()
+    expect(screen.queryByText('chat.retry')).toBeNull()
+    rerender(row('service-unavailable'))
+    expect(screen.getByText('chat.deliveryFailed')).toBeTruthy()
+  })
+
   // Own and incoming rows share one flat layout: the own name colour carries the
   // distinction, with no tinted surface or hug-width content box.
   it('lays out an outgoing row like an incoming one', () => {

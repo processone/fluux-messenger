@@ -780,6 +780,7 @@
         "wrapLines": "גלישת שורות",
         "unwrapLines": "ביטול גלישת שורות",
         "deliveryFailed": "ההודעה לא נמסרה",
+        "deliveryUnconfirmed": "המסירה לא אושרה",
         "viewError": "הצג שגיאה",
         "retry": "נסה שוב",
         "errorDetails": "שגיאה: {{error}}",

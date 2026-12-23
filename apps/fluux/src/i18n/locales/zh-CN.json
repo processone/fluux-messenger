@@ -777,6 +777,7 @@
         "wrapLines": "自动换行",
         "unwrapLines": "取消自动换行",
         "deliveryFailed": "消息未送达",
+        "deliveryUnconfirmed": "送达未确认",
         "viewError": "查看错误",
         "retry": "重试",
         "errorDetails": "错误：{{error}}",

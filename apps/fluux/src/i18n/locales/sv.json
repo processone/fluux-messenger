@@ -777,6 +777,7 @@
         "wrapLines": "Radbryt",
         "unwrapLines": "Sluta radbryta",
         "deliveryFailed": "Meddelandet levererades inte",
+        "deliveryUnconfirmed": "Leverans inte bekräftad",
         "viewError": "Visa fel",
         "retry": "Försök igen",
         "errorDetails": "Fel: {{error}}",

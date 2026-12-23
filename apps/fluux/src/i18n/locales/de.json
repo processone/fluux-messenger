@@ -780,6 +780,7 @@
         "wrapLines": "Zeilen umbrechen",
         "unwrapLines": "Zeilenumbruch aufheben",
         "deliveryFailed": "Nachricht nicht zugestellt",
+        "deliveryUnconfirmed": "Zustellung nicht bestätigt",
         "viewError": "Fehler anzeigen",
         "retry": "Erneut versuchen",
         "errorDetails": "Fehler: {{error}}",

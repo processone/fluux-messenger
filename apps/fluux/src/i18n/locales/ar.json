@@ -788,6 +788,7 @@
         "wrapLines": "التفاف الأسطر",
         "unwrapLines": "إيقاف التفاف الأسطر",
         "deliveryFailed": "لم يتم تسليم الرسالة",
+        "deliveryUnconfirmed": "لم يتم تأكيد التسليم",
         "viewError": "عرض الخطأ",
         "retry": "إعادة المحاولة",
         "errorDetails": "خطأ: {{error}}",

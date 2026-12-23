@@ -781,6 +781,7 @@
         "wrapLines": "Переносити рядки",
         "unwrapLines": "Не переносити рядки",
         "deliveryFailed": "Повідомлення не доставлено",
+        "deliveryUnconfirmed": "Доставку не підтверджено",
         "viewError": "Переглянути помилку",
         "retry": "Повторити",
         "errorDetails": "Помилка: {{error}}",

@@ -777,6 +777,7 @@
         "wrapLines": "Пренасяне на редове",
         "unwrapLines": "Изключване на пренасянето на редове",
         "deliveryFailed": "Съобщението не е доставено",
+        "deliveryUnconfirmed": "Доставката не е потвърдена",
         "viewError": "Преглед на грешка",
         "retry": "Опитай отново",
         "errorDetails": "Грешка: {{error}}",

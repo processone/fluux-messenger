@@ -777,6 +777,7 @@
         "wrapLines": "줄 바꿈",
         "unwrapLines": "줄 바꿈 해제",
         "deliveryFailed": "메시지가 전달되지 않았습니다",
+        "deliveryUnconfirmed": "전송 확인 안 됨",
         "viewError": "오류 보기",
         "retry": "다시 시도",
         "errorDetails": "오류: {{error}}",

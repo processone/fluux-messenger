@@ -785,6 +785,7 @@
         "wrapLines": "Qatta' il-linji",
         "unwrapLines": "Waqqaf il-qtugħ tal-linji",
         "deliveryFailed": "Il-messaġġ ma wasalx",
+        "deliveryUnconfirmed": "Il-kunsinna mhix ikkonfermata",
         "viewError": "Ara l-errur",
         "retry": "Erġa' pprova",
         "errorDetails": "Errur: {{error}}",

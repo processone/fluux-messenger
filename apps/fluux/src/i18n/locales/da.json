@@ -777,6 +777,7 @@
         "wrapLines": "Ombryd linjer",
         "unwrapLines": "Stop ombrydning af linjer",
         "deliveryFailed": "Besked ikke leveret",
+        "deliveryUnconfirmed": "Levering ikke bekræftet",
         "viewError": "Vis fejl",
         "retry": "Prøv igen",
         "errorDetails": "Fejl: {{error}}",

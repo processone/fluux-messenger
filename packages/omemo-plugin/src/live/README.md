@@ -315,6 +315,147 @@ check list and bundle request counts, and exercise refusal during a stalled
 send. A separate 16-message failure case checks that a different contact
 can still receive a message and that the failed sends never replay.
 
+### Connection loss during an encrypted burst
+
+Use the same setup as the concurrent recovery test. Run the scenarios separately.
+
+```bash
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --burst-loss
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --burst-expiry
+```
+
+Fluux submits eight numbered messages together. The loopback proxy withholds
+acknowledgements from the first message onward. Once ejabberd records the
+first three IDs, the proxy stops forwarding writes. The SDK writes the last
+five messages to its socket before the fixture resets the connection.
+
+* `--burst-loss` gives the stream 60 seconds to resume. XEP-0198 must recover
+  only the missing five messages. The server must record all eight original
+  IDs once in order and Conversations must display the same sequence.
+* `--burst-expiry` holds reconnection past the one-second timeout. Fluux must
+  start a fresh session and emit `chat:message-unconfirmed` for all eight IDs.
+  The sender cannot tell which writes reached the server. Only the first
+  three messages should appear in the delivery log and on Android.
+
+Both runs check a new encrypted reply from Conversations and a follow-up
+from Fluux, then check the delivery log again for late duplicates.
+
+### MAM reconciliation after stream expiry
+
+Rebuild the SDK with `npm run build:sdk` and use the same local setup.
+
+```bash
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --burst-mam
+```
+
+This repeats the expired-stream case with explicit recovery. The worker passes
+the unconfirmed IDs and original text to `client.messages.reconcileEncryptedBurst`
+in submission order. Only the test controller knows where the connection broke.
+The SDK reads the latest account archive pages back to the first pending ID,
+matches outgoing messages for the intended peer and retries the missing suffix
+sequentially with the original IDs and encryption required.
+
+The controller compares ejabberd's MAM results with the three accepted IDs,
+checks the five retries on the wire and repeats reconciliation. The second
+query must find all eight IDs and cause zero writes. The online delivery log
+and Android conversation must each contain the full sequence exactly once.
+
+Use this opt-in operation only with a server known to archive all outbound
+messages synchronously and preserve their identifiers. Keep new sends paused
+during recovery. MAM records server acceptance, not a read receipt. An
+unavailable archive, unstable page, missing first ID or gap inside the batch
+leaves delivery uncertain. The normal reconnect path does not opt users in.
+
+### Concurrent recovery from two Fluux devices
+
+Rebuild the SDK with `npm run build:sdk` and use the same local setup.
+
+```sh
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --dual-recovery
+```
+
+The desktop and tablet are independent Fluux SDK workers signed into the
+same disposable account, with separate XMPP resources and OMEMO stores.
+After stream expiry the fixture supplies overlapping copies of the original
+ordered outbox. Both start at the same message ID. The desktop initially
+knows the first five messages and the tablet knows all eight. MAM cannot
+supply text that never reached the server. This scenario does not synchronize
+outboxes or drive the desktop's individual Retry buttons.
+
+The test holds each worker's MAM response until the other worker encounters
+a real conflict creating the same private PEP node. The desktop sees three
+archived messages and recovers 4–5. The tablet must then read five and
+recover only 6–8. While the tablet holds its claim the desktop requests
+recovery again with all eight IDs. Both workers subsequently find all eight
+and send nothing. The test checks each worker's outgoing IDs, ejabberd's
+delivery order, the decrypted Android sequence and a fresh two-way exchange.
+
+The explicit SDK operation requires synchronous outgoing archiving and
+exclusive XEP-0060 node creation on the account's PEP service. The temporary
+node is named using a digest of the first message ID and contains no items.
+A contender waits for a bounded time and reads MAM only after it acquires
+the claim. An unsupported operation or persistent conflict stops recovery.
+If the owner crashes before deletion, that batch may remain blocked. Fluux
+never takes over an existing claim based on elapsed time alone.
+
+### Desktop MAM recovery across restarts
+
+Use the macOS lab setup from the desktop Settings test and rebuild all three
+layers from the repository root.
+
+```sh
+npm run build:sdk
+npm run build:app
+bash scripts/native-tests/omemo/build.sh
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --desktop-mam
+```
+
+The driver verifies the phone and uses the desktop composer to send eight
+numbered messages. A loopback WebSocket proxy on port 45285 withholds stream
+acknowledgements, forwards the first three encrypted messages and drops the
+last five. It terminates the connection and delays the next handshake past
+ejabberd's one-second resumption window.
+
+The runner waits for unresolved delivery warnings and restarts the entire
+Tauri process with its disposable home and mock keychain. It verifies the
+same OMEMO identity and reads the rendered rows in order. The first three
+must have archive IDs and no warning. Only the other five may show
+**Delivery unconfirmed** and **Retry**. The driver clicks each Retry in
+order and checks the archive ID and the server delivery log after each click.
+
+A second restart must restore all eight original IDs with archive IDs and
+no warning or Retry control. Conversations must display the ordered sequence
+exactly once both before and after that restart. The automatic desktop check
+looks for positive matches on the latest 50 archive entries for the contact.
+Absent results never trigger automatic resends. A matching archive ID proves
+server acceptance. The independent Android check verifies actual decryption.
+
+### Connection loss during desktop retries
+
+Use the same macOS build and disposable setup as desktop MAM recovery.
+Rebuild the Tauri lab after changing the UI driver.
+
+```sh
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --desktop-retry
+```
+
+This variant repeats the eight-message burst and first restart. Once the
+desktop offers five retries, the driver clicks the first three in order.
+
+- Message 4 reaches ejabberd and Fluux sees its archive ID.
+- Message 5 reaches ejabberd while the proxy withholds stream acknowledgements
+  and the desktop's immediate archive queries.
+- Message 6 leaves the desktop but the proxy drops it. Messages 7 and 8 have
+  yet to be retried.
+
+The runner cuts the stream again, waits for expiry and the unresolved warning
+on message 6, and checks that Conversations has exactly messages 1 through 5.
+It restarts the entire desktop process. Only messages 6 through 8 may show
+**Delivery unconfirmed** and **Retry**. The driver completes those retries
+and restarts once more. The test compares the original IDs with the desktop
+rows, retry attempts, MAM results and ejabberd delivery log. It also checks
+the decrypted sequence on Android before and after the final restart.
+
 ### Conversations reinstall and recovery
 
 Use the same build, APK and bottles. This scenario uninstalls Conversations
@@ -470,7 +611,7 @@ it to exit. The runner launches a new process with the same temporary home.
 The desktop must retain its device ID, show the replacement fingerprint as
 verified and exchange encrypted messages without a new trust decision.
 
-This variant alone keeps the mock keychain available across launches via
+This variant and desktop MAM recovery keep the mock keychain available across launches via
 a private, unlinked file descriptor owned by the runner. The app reads
 its normal sealed OMEMO store. The installed macOS Keychain is never used.
 Closing the last descriptor releases the fixture data.

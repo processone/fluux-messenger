@@ -781,6 +781,7 @@
         "wrapLines": "Ajustar líneas",
         "unwrapLines": "Dejar de ajustar líneas",
         "deliveryFailed": "Mensaje no entregado",
+        "deliveryUnconfirmed": "Entrega sin confirmar",
         "viewError": "Ver error",
         "retry": "Reintentar",
         "errorDetails": "Error: {{error}}",

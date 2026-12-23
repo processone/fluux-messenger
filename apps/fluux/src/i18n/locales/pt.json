@@ -782,6 +782,7 @@
         "wrapLines": "Quebrar linhas",
         "unwrapLines": "Parar de quebrar linhas",
         "deliveryFailed": "Mensagem não entregue",
+        "deliveryUnconfirmed": "Entrega não confirmada",
         "viewError": "Ver erro",
         "retry": "Tentar novamente",
         "errorDetails": "Erro: {{error}}",

@@ -778,6 +778,7 @@
         "wrapLines": "Αναδίπλωση γραμμών",
         "unwrapLines": "Απενεργοποίηση αναδίπλωσης γραμμών",
         "deliveryFailed": "Το μήνυμα δεν παραδόθηκε",
+        "deliveryUnconfirmed": "Η παράδοση δεν επιβεβαιώθηκε",
         "viewError": "Προβολή σφάλματος",
         "retry": "Επανάληψη",
         "errorDetails": "Σφάλμα: {{error}}",

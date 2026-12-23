@@ -777,6 +777,7 @@
         "wrapLines": "Rivitä rivit",
         "unwrapLines": "Lopeta rivitys",
         "deliveryFailed": "Viestiä ei toimitettu",
+        "deliveryUnconfirmed": "Toimitusta ei ole vahvistettu",
         "viewError": "Näytä virhe",
         "retry": "Yritä uudelleen",
         "errorDetails": "Virhe: {{error}}",

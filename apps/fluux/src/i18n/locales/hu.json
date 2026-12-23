@@ -777,6 +777,7 @@
         "wrapLines": "Sortörés",
         "unwrapLines": "Sortörés kikapcsolása",
         "deliveryFailed": "Üzenet nem kézbesítve",
+        "deliveryUnconfirmed": "A kézbesítés nincs megerősítve",
         "viewError": "Hiba megtekintése",
         "retry": "Újrapróbálás",
         "errorDetails": "Hiba: {{error}}",

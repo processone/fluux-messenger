@@ -777,6 +777,7 @@
         "wrapLines": "Brjóta línur",
         "unwrapLines": "Hætta að brjóta línur",
         "deliveryFailed": "Skilaboð ekki afhent",
+        "deliveryUnconfirmed": "Afhending óstaðfest",
         "viewError": "Skoða villu",
         "retry": "Reyna aftur",
         "errorDetails": "Villa: {{error}}",

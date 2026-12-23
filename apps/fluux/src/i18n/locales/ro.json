@@ -781,6 +781,7 @@
         "wrapLines": "Încadrează liniile",
         "unwrapLines": "Oprește încadrarea liniilor",
         "deliveryFailed": "Mesaj nelivrat",
+        "deliveryUnconfirmed": "Livrare neconfirmată",
         "viewError": "Vezi eroarea",
         "retry": "Reîncearcă",
         "errorDetails": "Eroare: {{error}}",
