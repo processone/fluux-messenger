@@ -455,6 +455,96 @@ For a crash before the first retry, repeat with a fresh state directory
 and set `OMEMO_CRASH_BEFORE_RETRY=1` for the test command. The tablet
 stops on the MAM reply and the desktop must retry messages 4–8.
 
+### Original owner reconnects during takeover
+
+Use the [owner crash setup](#recovery-after-an-owner-crash) with a fresh
+disposable server. For Android Conversations run
+
+```sh
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --owner-reconnect
+```
+
+For a Fluux recipient, start the same stock server with
+`OMEMO_LIVE_CLAIMS=1` and use the same WebSocket and state variables as
+above. Run the test with
+
+```sh
+OMEMO_OWNER_RECONNECT=1 npm run test:run -w @fluux/omemo-plugin -- src/live/conversations.live.test.ts
+```
+
+Both variants keep the tablet worker and encryption manager alive. The
+tablet recovers messages 4–5 and pauses just before writing 6. The test
+cuts its socket and holds reconnect traffic until the desktop acquires
+the successor claim, sends 6 and pauses on 7. The tablet then reconnects
+on a fresh stream. Releasing its pending write must abort the old recovery
+without sending a message or attempting to delete a claim.
+
+A new tablet recovery request must encounter a conflict while the desktop
+is paused. After the desktop finishes 7–8, both devices must find all
+eight IDs in MAM and send nothing more from the batch. The recipient
+must show the original order exactly once and exchange fresh encrypted
+messages. The same authoritative discovery and synchronous archive
+requirements apply.
+
+### Competing takeovers after an owner crash
+
+Use the [owner crash setup](#recovery-after-an-owner-crash) on a fresh
+stock server. For Android Conversations run
+
+```sh
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --competing-takeover
+```
+
+For a Fluux recipient, keep the same `OMEMO_LIVE_CLAIMS=1`, WebSocket
+and state settings from the owner crash setup and run
+
+```sh
+OMEMO_COMPETING_TAKEOVER=1 npm run test:run -w @fluux/omemo-plugin -- src/live/conversations.live.test.ts
+```
+
+Three independent sender installations share the same ordered outbox.
+The tablet recovers 4–5 and pauses before 6. Both desktop and laptop
+must encounter the live claim before the test terminates the tablet.
+After stream expiry the harness holds both successor requests until
+they target the same node, then releases them together. The server
+chooses the winner. The test holds its MAM result until the other
+device receives a conflict and returns to the root claim.
+
+Only the winner may send 6–8. The losing device resumes its root request
+after the winner finishes and must find all eight original IDs archived
+without sending anything. The restarted tablet must reach the same result.
+The test checks archive order, recipient delivery and fresh two-way
+encrypted messaging under the same discovery and archive assumptions.
+
+### Cascading recovery crashes
+
+Use the [competing takeover setup](#competing-takeovers-after-an-owner-crash)
+with a fresh server. For Android Conversations run
+
+```sh
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --cascading-crash
+```
+
+For a Fluux recipient, keep the same `OMEMO_LIVE_CLAIMS=1`, WebSocket
+and state settings and run
+
+```sh
+OMEMO_CASCADING_CRASH=1 npm run test:run -w @fluux/omemo-plugin -- src/live/conversations.live.test.ts
+```
+
+After the tablet crashes, the first winner sends 6 and pauses before 7.
+Once the recipient shows exactly 1–6, the test terminates that worker too.
+The losing contender continues its original request. It must win a new
+successor claim, find 1–6 in MAM, send only 7–8 and release all three
+claims. Both crashed installations restart with their original identities
+and must find the complete batch with no retries. The same recipient,
+archive order and two-way messaging checks apply.
+
+The SDK allows up to 12 waits for live owners and separately limits
+traversal to 12 retired ancestors across all polls. Exhaustion stops
+recovery. Each takeover still requires authoritative discovery and
+synchronous archive writes.
+
 ### Desktop MAM recovery across restarts
 
 Use the macOS lab setup from the desktop Settings test and rebuild all three

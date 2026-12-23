@@ -81,12 +81,16 @@ export async function withBurstClaim<T>(
   const root = 'urn:fluux:recovery:0:' + await hash(anchor)
   const parents: Claim[] = []
   let node = root
-  for (let attempt = 0; ; attempt++) {
+  // Each poll must walk the retired ancestors again. Bound that extra work
+  // separately so it doesn't consume the wait budget for a resumable owner.
+  let waits = 0
+  let ancestorVisits = 0
+  for (;;) {
     try {
       await send(create(node, title))
       break
     } catch (error) {
-      if ((error as { condition?: string } | null)?.condition !== 'conflict' || attempt >= 12) throw error
+      if ((error as { condition?: string } | null)?.condition !== 'conflict' || waits >= 12) throw error
       if (title) {
         check()
         const { resources, claims } = await discover(deps, jid)
@@ -94,6 +98,7 @@ export async function withBurstClaim<T>(
         if (owner && await retired(owner, resources)) {
           // Never delete to compete. All contenders for this generation must
           // win the same exclusive child first, even if a successor also died.
+          if (++ancestorVisits > 12) throw error
           parents.push({ node, title: owner })
           node = 'urn:fluux:recovery:1:' + await hash(node + owner)
           continue
@@ -103,7 +108,8 @@ export async function withBurstClaim<T>(
         parents.length = 0
         node = root
       }
-      await new Promise(resolve => setTimeout(resolve, Math.min(50 * 2 ** attempt, 500)))
+      await new Promise(resolve => setTimeout(resolve, Math.min(50 * 2 ** waits, 500)))
+      waits++
     }
   }
 
