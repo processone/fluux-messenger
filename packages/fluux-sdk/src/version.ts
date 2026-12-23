@@ -1,2 +1,2 @@
 /** SDK version — keep in sync with package.json */
-export const SDK_VERSION = '0.19.2'
+export const SDK_VERSION = '0.19.3'
