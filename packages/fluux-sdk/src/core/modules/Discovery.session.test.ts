@@ -1,8 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { xml, type Element } from '@xmpp/client'
 import { Discovery } from './Discovery'
 import type { ModuleDependencies } from './BaseModule'
-import { NS_DISCO_INFO, NS_MAM } from '../namespaces'
+import { NS_DISCO_INFO, NS_FULLTEXT, NS_HTTP_UPLOAD, NS_MAM } from '../namespaces'
 
 function deferred() {
   let resolve!: (value: Element) => void
@@ -101,5 +101,63 @@ describe('server discovery session ownership', () => {
     reject(Object.assign(new Error('service-unavailable'), { name: 'StanzaError' }))
     await done
     expect(published()).toEqual([])
+  })
+})
+
+describe.each([
+  { name: 'upload service', discover: 'discoverHttpUploadService', event: 'connection:http-upload-service', feature: NS_HTTP_UPLOAD },
+  { name: 'history search', discover: 'discoverMAMSearchCapability', event: 'connection:history-search', feature: NS_FULLTEXT },
+] as const)('$name discovery connection ownership', ({ discover, event, feature }) => {
+  let xmpp: object | null
+  let manager: object | null
+  let discovery: Discovery
+  let sendIQ: ReturnType<typeof vi.fn<ModuleDependencies['sendIQ']>>
+  let emitSDK: ReturnType<typeof vi.fn>
+  const published = () => emitSDK.mock.calls.filter(([name]) => name === event)
+  const timeout = () => Object.assign(new Error(''), { name: 'TimeoutError' })
+  beforeEach(() => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    xmpp = {}
+    manager = null
+    sendIQ = vi.fn()
+    emitSDK = vi.fn()
+    discovery = new Discovery({
+      getCurrentJid: () => 'fixture@example.test/one', getXmpp: () => xmpp, getE2EEManager: () => manager, sendIQ, emitSDK,
+    } as unknown as ModuleDependencies)
+  })
+  afterEach(() => { vi.restoreAllMocks() })
+
+  it('keeps the current result when a request of the replaced connection times out later', async () => {
+    let expire!: (error: Error) => void
+    sendIQ.mockReturnValueOnce(new Promise<Element>((_resolve, reject) => { expire = reject }))
+      .mockResolvedValue(response([feature]))
+    const old = discovery[discover]()
+    xmpp = {}
+    await discovery[discover]()
+    expect(published()).toHaveLength(1)
+    const found = published()[0]
+    expire(timeout())
+    await old
+    expect(published()).toEqual([found])
+  })
+
+  it('ignores a failure that arrives while no connection is open', async () => {
+    let expire!: (error: Error) => void
+    sendIQ.mockReturnValueOnce(new Promise<Element>((_resolve, reject) => { expire = reject }))
+    const old = discovery[discover]()
+    xmpp = null
+    expire(timeout())
+    await old
+    expect(published()).toEqual([])
+  })
+
+  it('accepts a result when encryption becomes ready during the request', async () => {
+    const pending = deferred()
+    sendIQ.mockReturnValueOnce(pending.promise)
+    const done = discovery[discover]()
+    manager = {}
+    pending.resolve(response([feature]))
+    await done
+    expect(published()).toHaveLength(1)
   })
 })

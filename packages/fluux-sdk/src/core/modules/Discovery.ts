@@ -69,6 +69,8 @@ export class Discovery extends BaseModule {
    */
   private pepSupportProbe: Promise<boolean> | null = null
   private sessionGeneration = 0
+  /** The account whose server last answered each search, even to say that it lacks the feature. */
+  private readonly answeredFor = new Map<'upload' | 'search', string>()
 
 
   /**
@@ -105,6 +107,17 @@ export class Discovery extends BaseModule {
   resetSessionCache(): void {
     this.pepSupportProbe = null
     this.sessionGeneration += 1
+  }
+
+  /**
+   * Whether the server still has to say if it offers a feature: the request was
+   * lost with its connection, timed out, or was never sent since the page
+   * loaded. A resumed session asks again only then.
+   */
+  isUnanswered(check: 'upload' | 'search'): boolean {
+    const currentJid = this.deps.getCurrentJid()
+    if (!currentJid || (check === 'upload' && this.deps.stores?.connection.getHttpUploadService?.())) return false
+    return this.answeredFor.get(check) !== getBareJid(currentJid)
   }
 
   /**
@@ -266,14 +279,22 @@ export class Discovery extends BaseModule {
    * Discover HTTP Upload service (XEP-0363).
    * First checks disco#info directly on server domain (some servers like Prosody
    * advertise the feature there), then falls back to querying disco#items.
+   * A request of a replaced connection can still time out later: its failure
+   * must not erase what the current connection found.
    */
   async discoverHttpUploadService(onRead?: () => void): Promise<void> {
     const currentJid = this.deps.getCurrentJid()
     if (!currentJid) return
-    const { isAccountCurrent } = this.captureQuery()
+    const { isConnectionCurrent } = this.captureQuery()
 
     const domain = getDomain(currentJid)
     if (!domain) return
+
+    this.answeredFor.delete('upload')
+    const markAnswered = () => {
+      this.answeredFor.set('upload', getBareJid(currentJid))
+      onRead?.()
+    }
 
     try {
       // 1. First check disco#info directly on server domain
@@ -285,7 +306,7 @@ export class Discovery extends BaseModule {
         xml('query', { xmlns: NS_DISCO_INFO })
       )
       const serverInfoResult = await this.deps.sendIQ(serverInfoIq)
-      if (!isAccountCurrent()) return
+      if (!isConnectionCurrent()) return
       const serverQuery = serverInfoResult.getChild('query', NS_DISCO_INFO)
       let answered = serverQuery != null
       const serverFeatures = serverQuery?.getChildren('feature') || []
@@ -294,7 +315,7 @@ export class Discovery extends BaseModule {
       if (serverHasUpload) {
         const uploadService = this.extractUploadService(domain, serverQuery)
         this.deps.emitSDK('connection:http-upload-service', { service: uploadService })
-        onRead?.()
+        markAnswered()
         logInfo(`HTTP Upload service: ${domain}${uploadService.maxFileSize ? ` (max ${Math.round(uploadService.maxFileSize / 1024 / 1024)}MB)` : ''}`)
         this.deps.emitSDK('console:event', {
           message: `HTTP Upload service discovered on server: ${domain}${uploadService.maxFileSize ? ` (max ${Math.round(uploadService.maxFileSize / 1024 / 1024)}MB)` : ''}`,
@@ -310,7 +331,7 @@ export class Discovery extends BaseModule {
         xml('query', { xmlns: NS_DISCO_ITEMS })
       )
       const itemsResult = await this.deps.sendIQ(itemsIq)
-      if (!isAccountCurrent()) return
+      if (!isConnectionCurrent()) return
 
       // 3. For each item, query disco#info to find HTTP Upload feature
       const itemQuery = itemsResult.getChild('query', NS_DISCO_ITEMS)
@@ -329,7 +350,7 @@ export class Discovery extends BaseModule {
             xml('query', { xmlns: NS_DISCO_INFO })
           )
           const infoResult = await this.deps.sendIQ(infoIq)
-          if (!isAccountCurrent()) return
+          if (!isConnectionCurrent()) return
 
           // Check for HTTP Upload feature
           const query = infoResult.getChild('query', NS_DISCO_INFO)
@@ -340,7 +361,7 @@ export class Discovery extends BaseModule {
           if (hasUpload) {
             const uploadService = this.extractUploadService(itemJid, query)
             this.deps.emitSDK('connection:http-upload-service', { service: uploadService })
-            onRead?.()
+            markAnswered()
             logInfo(`HTTP Upload service: ${itemJid}${uploadService.maxFileSize ? ` (max ${Math.round(uploadService.maxFileSize / 1024 / 1024)}MB)` : ''}`)
             this.deps.emitSDK('console:event', {
               message: `HTTP Upload service discovered: ${itemJid}${uploadService.maxFileSize ? ` (max ${Math.round(uploadService.maxFileSize / 1024 / 1024)}MB)` : ''}`,
@@ -349,7 +370,7 @@ export class Discovery extends BaseModule {
             return
           }
         } catch (err) {
-          if (!isAccountCurrent()) return
+          if (!isConnectionCurrent()) return
           answered &&= (err as { name?: unknown } | null)?.name === 'StanzaError'
           // Failed to query this item, continue to next
         }
@@ -358,10 +379,10 @@ export class Discovery extends BaseModule {
       // No HTTP Upload service found
       logInfo('No HTTP Upload service found')
       this.deps.emitSDK('connection:http-upload-service', { service: null })
-      if (answered) onRead?.()
+      if (answered) markAnswered()
     } catch (err) {
-      if (!isAccountCurrent()) return
-      if ((err as { name?: unknown } | null)?.name === 'StanzaError') onRead?.()
+      if (!isConnectionCurrent()) return
+      if ((err as { name?: unknown } | null)?.name === 'StanzaError') markAnswered()
       // disco#info/items not available
       logWarn(`HTTP Upload discovery failed: ${err instanceof Error ? err.message : String(err)}`)
       this.deps.emitSDK('connection:http-upload-service', { service: null })
@@ -376,8 +397,10 @@ export class Discovery extends BaseModule {
    * announces), or the namespaced fulltext field in an embedded MAM form.
    */
   async discoverMAMSearchCapability(): Promise<void> {
-    if (!this.deps.getCurrentJid()) return
-    const { isAccountCurrent } = this.captureQuery()
+    const currentJid = this.deps.getCurrentJid()
+    if (!currentJid) return
+    const { isConnectionCurrent } = this.captureQuery()
+    this.answeredFor.delete('search')
 
     try {
       const iq = xml(
@@ -387,7 +410,8 @@ export class Discovery extends BaseModule {
       )
 
       const result = await this.deps.sendIQ(iq)
-      if (!isAccountCurrent()) return
+      if (!isConnectionCurrent()) return
+      this.answeredFor.set('search', getBareJid(currentJid))
       const query = result.getChild('query', NS_DISCO_INFO)
       if (!query) {
         this.deps.emitSDK('connection:history-search', { supported: false })
@@ -413,7 +437,8 @@ export class Discovery extends BaseModule {
         logInfo('MAM fulltext search: supported')
       }
     } catch (err) {
-      if (!isAccountCurrent()) return
+      if (!isConnectionCurrent()) return
+      if ((err as { name?: unknown } | null)?.name === 'StanzaError') this.answeredFor.set('search', getBareJid(currentJid))
       // Disco query failed — assume no fulltext support
       logWarn(`MAM search capability discovery failed: ${err instanceof Error ? err.message : String(err)}`)
       this.deps.emitSDK('connection:history-search', { supported: false })

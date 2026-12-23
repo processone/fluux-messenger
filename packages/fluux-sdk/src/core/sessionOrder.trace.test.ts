@@ -61,6 +61,7 @@ describe('session order trace', () => {
         resetSessionCache: vi.fn(() => { trace.push('discovery.resetSessionCache') }),
         fetchServerInfo: record('discovery.fetchServerInfo'),
         discoverHttpUploadService: record('discovery.discoverHttpUploadService'),
+        isUnanswered: () => false,
       },
       admin: { discoverAdminCommands: record('admin.discoverAdminCommands') },
       roster: {

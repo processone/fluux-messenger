@@ -190,9 +190,12 @@ export abstract class BaseModule {
     const xmpp = this.deps.getXmpp()
     const manager = this.deps.getE2EEManager?.()
     const isAccountCurrent = () => scope.isCurrent() && jid === this.deps.getCurrentJid()
-    const isCurrent = () => isAccountCurrent() && xmpp === this.deps.getXmpp() && manager === this.deps.getE2EEManager?.()
+    // Every connection has its own client, and a dropped one is released at once.
+    const isConnectionCurrent = () => isAccountCurrent() && xmpp === this.deps.getXmpp()
+    const isCurrent = () => isConnectionCurrent() && manager === this.deps.getE2EEManager?.()
     return {
       isCurrent,
+      isConnectionCurrent,
       isAccountCurrent,
       assertCurrent() {
         if (!isCurrent()) throw new DOMException('History query cancelled', 'AbortError')

@@ -252,7 +252,11 @@ export class SessionLifecycleEngine {
     const profileRefresh = this.snapshotProfileReads(gen, refresh)
     if (profileRefresh) this.deps.profile.fetchOwnProfile({ ...profileRefresh, pendingOnly: true }).catch(() => {})
     if (refresh?.discovery?.server) this.deps.discovery.fetchServerInfo(this.snapshotRead(gen, refresh, 'server')).catch(() => {})
-    if (refresh?.discovery?.upload) this.deps.discovery.discoverHttpUploadService(this.snapshotRead(gen, refresh, 'upload')).catch(() => {})
+    // Requests do not survive the connection that carried them: ask again for what the server never answered.
+    if (refresh?.discovery?.upload || this.deps.discovery.isUnanswered('upload')) {
+      this.deps.discovery.discoverHttpUploadService(this.snapshotRead(gen, refresh, 'upload')).catch(() => {})
+    }
+    if (this.deps.discovery.isUnanswered('search')) this.deps.discovery.discoverMAMSearchCapability().catch(() => {})
 
     // The resumed stream keeps the rooms the store already holds (see below),
     // so a link to a room can be checked against them now.
