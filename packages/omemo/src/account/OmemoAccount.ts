@@ -539,10 +539,15 @@ export class OmemoAccount {
 
   /**
    * The given session, as the spare slot of the one that takes over from it. If the peer never
-   * answered on it, the peer may still be on the session before it, so that one stays instead.
+   * answered on it, the peer may still be on the session before it, so that one stays instead,
+   * keeping its second ratchet only until that ratchet's own deadline.
    */
   private retire({ meta, ratchet }: { meta: SessionMeta; ratchet: Uint8Array }, protocol?: OmemoProtocol): SessionMeta['provisional'] {
-    if (meta.kexPending && meta.provisional?.replaced) return meta.provisional
+    const spare = meta.provisional
+    if (meta.kexPending && spare?.replaced) {
+      const { other, ...replaced } = spare
+      return other && !this.readsSecond(replaced.meta, other, protocol) ? replaced : spare
+    }
     return this.replacedSpare({ meta, ratchet }, protocol)
   }
 
