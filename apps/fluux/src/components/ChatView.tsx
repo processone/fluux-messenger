@@ -1119,8 +1119,6 @@ export const MessageInput = memo(function MessageInput({
 
     // If there's a pending attachment, upload it first (privacy: only upload when user explicitly sends).
     // Protected attachments carry their file key inside the stanza's encrypted payload.
-    const manager = encryptionClient?.e2ee
-    const omemoActive = type === 'chat' && !!manager?.getPlugin(OMEMO_ID)
     let attachment: import('@fluux/sdk').FileAttachment | null | undefined
     if (pendingAttachment && uploadFile) {
       attachment = await uploadFile(pendingAttachment.file, {
@@ -1151,11 +1149,11 @@ export const MessageInput = memo(function MessageInput({
     // The composer consumed this draft before sending; a newer draft belongs to the user.
 
     // Process link preview in background (don't block on it)
-    // The preview fastening is plaintext. With OMEMO, strategy selection can outpace
-    // the composer, so require a sent row that confirms the message was clear.
-    const sent = type === 'chat' && (omemoActive || encryptionClient?.e2ee?.getPlugin(OMEMO_ID))
-      ? chatStore.getState().getMessage(conversationId, messageId) : null
-    const mayPreview = sent === null ? encryptionState.kind !== 'encrypted' : !!sent && !isEncryptedSource(sent)
+    // The preview fastening is plaintext. The composer status can lag the SDK's
+    // strategy choice for any protocol, so a direct message needs a stored sent row
+    // that confirms it went out clear. Rooms keep the composer status.
+    const sent = type === 'chat' ? chatStore.getState().getMessage(conversationId, messageId) : null
+    const mayPreview = type === 'chat' ? !!sent && !isEncryptedSource(sent) : encryptionState.kind !== 'encrypted'
     if (processLinkPreview && text && mayPreview) {
       processLinkPreview(messageId, text, conversationId, type).catch(console.error)
     }

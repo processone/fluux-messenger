@@ -70,6 +70,7 @@ let mockHoveredMessageId: string | null = null
 const mockMessageHover = vi.fn()
 const mockMessageMouseMove = vi.fn()
 const mockSendMessage = vi.fn()
+const mockGetSentMessage = vi.fn()
 const mockUploadFile = vi.fn()
 let mockDropOptions: { onFileDrop: (file: File) => void }
 const mockSendReaction = vi.fn().mockResolvedValue(undefined)
@@ -90,7 +91,7 @@ let mockEncryptionState: ConversationEncryptionState | { kind: string; protocolI
 // Mock SDK hooks
 vi.mock('@fluux/sdk', async (importOriginal) => ({
   // FLM-256: draft recovery keys by stable store identity, not per-render action wrappers.
-  chatStore: { subscribe: () => () => {}, getState: () => ({ activeConversationId: mockActiveConversation?.id ?? null, conversations: new Map(), messages: new Map() }) },
+  chatStore: { subscribe: () => () => {}, getState: () => ({ activeConversationId: mockActiveConversation?.id ?? null, conversations: new Map(), messages: new Map(), getMessage: mockGetSentMessage }) },
   // The list resolves row handles through the SDK's own lookup; keep the real one.
   E2EEPluginError: (await importOriginal<typeof import('@fluux/sdk')>()).E2EEPluginError,
   E2EEEncryptionRequiredError: (await importOriginal<typeof import('@fluux/sdk')>()).E2EEEncryptionRequiredError,
@@ -1340,8 +1341,9 @@ describe('ChatView', () => {
       window.HTMLElement.prototype.scrollTo = vi.fn()
     })
 
-    it('calls processMessageForLinkPreview when conversation is not encrypted', async () => {
+    it('requests a preview when the stored sent row is clear', async () => {
       mockEncryptionState = { kind: 'disabled' }
+      mockGetSentMessage.mockReturnValue({ id: 'sent-1', body: 'hi' })
       render(<ChatView />)
 
       fireEvent.click(screen.getByTestId('send-button'))
@@ -1351,13 +1353,31 @@ describe('ChatView', () => {
       })
     })
 
-    it('suppresses processMessageForLinkPreview when conversation is encrypted', async () => {
+    it('suppresses the preview when the composer says encrypted', async () => {
       mockEncryptionState = { kind: 'encrypted', protocolId: 'openpgp', displayName: 'OpenPGP', fingerprint: 'abc123', trust: 'tofu' }
+      mockGetSentMessage.mockReturnValue({ id: 'sent-1', body: 'hi', securityContext: { protocolId: 'openpgp' } })
       render(<ChatView />)
 
       fireEvent.click(screen.getByTestId('send-button'))
 
-      // Wait for sendMessage to confirm handleSend ran to completion
+      await waitFor(() => {
+        expect(mockSendMessage).toHaveBeenCalled()
+      })
+
+      expect(mockProcessMessageForLinkPreview).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['an encrypted sent row while the composer is still unresolved', { kind: 'disabled' }, { id: 'sent-1', body: 'hi', securityContext: { protocolId: 'openpgp' } }],
+      ['no stored sent row', { kind: 'disabled' }, undefined],
+      ['no stored sent row while the composer is unsupported', { kind: 'unsupported' }, undefined],
+    ] as const)('suppresses the preview with %s', async (_name, state, row) => {
+      mockEncryptionState = state as typeof mockEncryptionState
+      mockGetSentMessage.mockReturnValue(row)
+      render(<ChatView />)
+
+      fireEvent.click(screen.getByTestId('send-button'))
+
       await waitFor(() => {
         expect(mockSendMessage).toHaveBeenCalled()
       })
