@@ -15,20 +15,35 @@ type Demo = Window & {
   __demoClient: DemoClient
   __roomStore: typeof roomStore
   __perf: { measureCachedSwitch(jid: string): Promise<RoomOpenDetails & { visibleMs: number }> }
-  __roomReads?: { pages: number; requests: number; bounded: boolean }
+  __roomReads?: { target: string; pages: number; requests: number; bounded: boolean }
 }
 
 // Count actual requests, including a fallback to the timestamp cursor. Start
 // before boot because idb can retain wrapped methods. Only count timed opens.
 async function installCounters(page: Page) {
   await page.addInitScript(() => {
+    // The store is shared across rooms. Count unscoped reads conservatively,
+    // but exclude write transactions and queries known to target another room.
+    function targetsRoom(index: IDBIndex, arg: unknown, target: string) {
+      if (index.objectStore.transaction.mode !== 'readonly') return false
+      const query = arg && typeof arg === 'object' && 'query' in arg ? arg.query : arg
+      const owner = (key: unknown) => {
+        if (Array.isArray(key)) return key[0]
+        if (typeof key !== 'string') return undefined
+        if (index.name === 'identityKeys') return key.startsWith('room\0') ? key.split('\0')[1] : undefined
+        if (index.name === 'roomJid' || index.name === 'uncoveredRoom') return key
+      }
+      const lower = owner(query instanceof IDBKeyRange ? query.lower : query)
+      const upper = query instanceof IDBKeyRange ? owner(query.upper) : lower
+      return !lower || lower !== upper || lower === target
+    }
     for (const method of ['get', 'getKey', 'getAll', 'getAllKeys', 'openCursor', 'openKeyCursor'] as const) {
       const original = IDBIndex.prototype[method]
       Object.defineProperty(IDBIndex.prototype, method, {
         configurable: true, writable: true,
         value(this: IDBIndex, ...args: unknown[]) {
           const reads = (window as unknown as Demo).__roomReads
-          if (reads && this.objectStore.name === 'room-messages-canonical') {
+          if (reads && this.objectStore.name === 'room-messages-canonical' && targetsRoom(this, args[0], reads.target)) {
             reads.requests++
             if (this.name === 'room_timestamp') {
               reads.pages++
@@ -67,6 +82,20 @@ async function prepareCache(page: Page) {
       })))
       if (!counts.every(count => count === 600)) return false
 
+      // Exercise the counter before measuring. Background lookups can overlap
+      // the first timed switch, including identity ranges from a different room.
+      const demo = window as unknown as Demo
+      demo.__roomReads = { target: jids[0], pages: 0, requests: 0, bounded: false }
+      try {
+        const reads = db.transaction(storeName).objectStore(storeName)
+        for (const jid of jids) {
+          reads.index('roomCorrections').getKey([jid, ''])
+          reads.index('identityKeys').getAllKeys(IDBKeyRange.only(`room\0${jid}\0stanzaId\0probe`))
+          reads.index('roomJid').getKey(jid)
+        }
+        if (demo.__roomReads.requests !== 3) throw new Error('Room read counter failed to isolate the destination')
+      } finally { delete demo.__roomReads }
+
       // Nine edits per room keep the sparse correction index non-empty
       // without overlapping the 100-message page we will read.
       await new Promise<void>((resolve, reject) => {
@@ -94,11 +123,22 @@ async function switchRoom(page: Page, room: number) {
   const jid = rooms[room]
   const timing = await page.evaluate(async target => {
     const demo = window as unknown as Demo
-    demo.__roomReads = { pages: 0, requests: 0, bounded: false }
+    // On software-rendered WebKit the first visible frame can trail cache
+    // release by hundreds of ms. Background reconciliation in that interval
+    // does not belong to the activation. Keep timing until visibility.
+    const counter = { target, pages: 0, requests: 0, bounded: false }
+    const unsubscribe = demo.__roomStore.subscribe(state => {
+      if (state.activationPending && state.activationTarget === target) demo.__roomReads = counter
+      else delete demo.__roomReads
+    })
     try {
       const sample = await demo.__perf.measureCachedSwitch(target)
-      return { ...sample, ...demo.__roomReads }
-    } finally { delete demo.__roomReads }
+      const { pages, requests, bounded } = counter
+      return { ...sample, pages, requests, bounded }
+    } finally {
+      unsubscribe()
+      delete demo.__roomReads
+    }
   }, jid)
   await settle(page)
   const result = await page.evaluate(({ jid, room }) => {

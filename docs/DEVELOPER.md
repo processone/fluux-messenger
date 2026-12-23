@@ -335,8 +335,11 @@ the GitHub job summary. Shared runners can be much slower than local machines.
   correct 100-message page in order and finish within 2 CSS pixels of the bottom.
 - One reverse timestamp page request is expected, bounded at 101 records
   for tie detection. Engines lacking directional reads use a reverse
-  cursor. Allow up to eight room index
-  requests through visibility (normally three), 16 initially mounted bubbles,
+  cursor. Allow up to eight read-only index requests while activation is
+  pending (normally three), counting the destination room and unscoped
+  requests. Exclude other rooms, write transactions and background work
+  after activation. Visibility timing continues until a message appears.
+  Allow 16 initially mounted bubbles,
   32 settled rows and 650 list descendants (typically 11, 21 and 426).
   The margins accommodate small layout differences while catching duplicate
   page loads, per-message lookups and loss of virtualization.
