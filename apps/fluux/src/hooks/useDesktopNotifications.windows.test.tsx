@@ -207,7 +207,7 @@ describe('Windows message alert cleanup', () => {
       })
       expect(operations().map(([command]) => command)).toEqual([postCommand, postCommand])
       posting.resolve(false)
-      // The second mount announces 'schedule' again, and its replaced row is looked up in IndexedDB.
+      // The ambiguous read must send no clear, so check only once none can still arrive.
       await drainQueuedAlerts(navType, address)
       expect(operations().slice(2)).toEqual(ambiguous ? [] : [[clearCommand, {
         navType, navTarget: address, accountId, tags: [currentTag],
