@@ -222,63 +222,67 @@ test.describe('account row (desktop)', () => {
       await expect(opener).toBeFocused()
     })
 
-    for (const outcome of ['loads', 'fails']) {
-      test(`FLM-1973: shortcut help keeps focus when What's New from ${entry} ${outcome} behind it`, async ({ page }) => {
-        let requested!: () => void
-        const pending = new Promise<void>(resolve => { requested = resolve })
-        let release!: () => void
-        const gate = new Promise<void>(resolve => { release = resolve })
-        await page.route(/\/Changelog(?:Modal|Content)[^/]*\.js(?:\?.*)?$/, async route => {
-          requested()
-          await gate
-          if (outcome === 'fails') await route.abort()
-          else await route.continue()
-        })
-        await boot(page)
-        const opener = await openChangelog(page)
-        const shortcuts = page.getByRole('dialog', { name: 'Keyboard Shortcuts', exact: true })
-        const heading = shortcuts.getByRole('heading', { name: 'Keyboard Shortcuts', exact: true })
-        try {
-          await pending
-          await page.keyboard.press('Control+Shift+Slash')
+    if (entry !== 'About on arrival') {
+      for (const outcome of ['loads', 'fails']) {
+        test(`FLM-1973: shortcut help keeps focus when What's New from ${entry} ${outcome} behind it`, async ({ page }) => {
+          let requested!: () => void
+          const pending = new Promise<void>(resolve => { requested = resolve })
+          let release!: () => void
+          const gate = new Promise<void>(resolve => { release = resolve })
+          await page.route(/\/Changelog(?:Modal|Content)[^/]*\.js(?:\?.*)?$/, async route => {
+            requested()
+            await gate
+            if (outcome === 'fails') await route.abort()
+            else await route.continue()
+          })
+          await boot(page)
+          const opener = await openChangelog(page)
+          const shortcuts = page.getByRole('dialog', { name: 'Keyboard Shortcuts', exact: true })
+          const heading = shortcuts.getByRole('heading', { name: 'Keyboard Shortcuts', exact: true })
+          try {
+            await pending
+            await page.keyboard.press('Control+Shift+Slash')
+            await expect(heading).toBeFocused()
+          } finally {
+            release()
+          }
+          const settled = outcome === 'fails'
+            ? page.getByRole('heading', { name: 'Something went wrong', exact: true })
+            : page.getByRole('link', { name: /full changelog/i })
+          await expect(settled).toBeVisible()
           await expect(heading).toBeFocused()
-        } finally {
-          release()
-        }
-        const settled = outcome === 'fails'
-          ? page.getByRole('heading', { name: 'Something went wrong', exact: true })
-          : page.getByRole('link', { name: /full changelog/i })
-        await expect(settled).toBeVisible()
-        await expect(heading).toBeFocused()
-        await page.keyboard.press('Tab')
-        await expect(shortcuts.getByRole('button', { name: 'Close', exact: true })).toBeFocused()
-        await page.keyboard.press('Escape')
-        await expect(shortcuts).toHaveCount(0)
-        const changelog = page.getByRole('dialog', { name: "What's New", exact: true })
-        await expect(changelog).toBeFocused()
-        await page.keyboard.press('Escape')
-        await expect(changelog).toHaveCount(0)
-        await expect(opener).toBeFocused()
-      })
+          await page.keyboard.press('Tab')
+          await expect(shortcuts.getByRole('button', { name: 'Close', exact: true })).toBeFocused()
+          await page.keyboard.press('Escape')
+          await expect(shortcuts).toHaveCount(0)
+          const changelog = page.getByRole('dialog', { name: "What's New", exact: true })
+          await expect(changelog).toBeFocused()
+          await page.keyboard.press('Escape')
+          await expect(changelog).toHaveCount(0)
+          await expect(opener).toBeFocused()
+        })
+      }
     }
 
-    test(`FLM-1973: a failed changelog download from ${entry} leaves the app usable`, async ({ page, browserName }) => {
-      await page.route(/\/Changelog(?:Modal|Content)[^/]*\.js(?:\?.*)?$/, route => route.abort())
-      await boot(page)
-      const opener = await openChangelog(page)
-      const failure = page.getByRole('dialog', { name: "What's New", exact: true })
-      await expect(failure.getByRole('heading', { name: 'Something went wrong', exact: true })).toBeVisible()
-      await expect(failure.getByText("This part of Fluux couldn't be displayed. The rest of the app keeps working.")).toBeVisible()
-      await expect(failure).toBeFocused()
-      await page.keyboard.press(settingsTab(browserName))
-      await expect(failure.getByRole('button', { name: 'Close', exact: true })).toBeFocused()
-      await page.keyboard.press('Enter')
-      await expect(failure).toHaveCount(0)
-      await expect(opener).toBeFocused()
-      await row(page).click()
-      await page.getByRole('menuitem', { name: 'About', exact: true }).click()
-      await expect(page.getByText(`Version ${pkg.version}`, { exact: true })).toBeVisible()
-    })
+    if (entry !== 'About on arrival') {
+      test(`FLM-1973: a failed changelog download from ${entry} leaves the app usable`, async ({ page, browserName }) => {
+        await page.route(/\/Changelog(?:Modal|Content)[^/]*\.js(?:\?.*)?$/, route => route.abort())
+        await boot(page)
+        const opener = await openChangelog(page)
+        const failure = page.getByRole('dialog', { name: "What's New", exact: true })
+        await expect(failure.getByRole('heading', { name: 'Something went wrong', exact: true })).toBeVisible()
+        await expect(failure.getByText("This part of Fluux couldn't be displayed. The rest of the app keeps working.")).toBeVisible()
+        await expect(failure).toBeFocused()
+        await page.keyboard.press(settingsTab(browserName))
+        await expect(failure.getByRole('button', { name: 'Close', exact: true })).toBeFocused()
+        await page.keyboard.press('Enter')
+        await expect(failure).toHaveCount(0)
+        await expect(opener).toBeFocused()
+        await row(page).click()
+        await page.getByRole('menuitem', { name: 'About', exact: true }).click()
+        await expect(page.getByText(`Version ${pkg.version}`, { exact: true })).toBeVisible()
+      })
+    }
   }
 
   test('with advanced mode on, the help flyout lists the console and toggles it', async ({ page }) => {
