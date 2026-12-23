@@ -268,6 +268,9 @@
                 "trust-pending": "venter på dine tillidsbeslutninger fra en tidligere version eller fra dine andre enheder"
             },
             "trustButton": "Stol på denne nøgle",
+            "resetSession": "Nulstil session",
+            "resetSessionDone": "En ny session er startet. Beskeder, der ikke kunne åbnes før, forbliver ulæselige.",
+            "resetSessionFailed": "Kunne ikke nulstille sessionen. Kontrollér forbindelsen, og prøv igen.",
             "acceptDowngradeButton": "Tillad den ældre OMEMO-version",
             "distrustButton": "Stol ikke på denne nøgle"
         },

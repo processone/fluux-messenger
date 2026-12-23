@@ -28,6 +28,7 @@ const plugin = {
   setOwnFingerprintDecision: vi.fn<() => Promise<void>>(),
   refuseOwnFingerprint: vi.fn<(fingerprint: string) => Promise<void>>(),
   setIdentityTrust: vi.fn<(contact: string, id: string, decision: string) => Promise<void>>(),
+  resetSession: vi.fn<(owner: string, id: string) => Promise<void>>(),
 }
 const manager = {
   getAccountJid: () => 'me@example.com',
@@ -213,6 +214,21 @@ describe('OmemoDevicesSection', () => {
     fireEvent.click(row.getByRole('button', { name: 'contacts.encryption.acceptDowngradeButton' }))
     await waitFor(() => expect(plugin.setIdentityTrust).toHaveBeenCalledWith('me@example.com', '333', 'accept-downgrade'))
     expect(plugin.setOwnFingerprintDecision).not.toHaveBeenCalled()
+  })
+
+  it('offers a new session for an own device once, in the list of the version it uses', async () => {
+    useEncryptionSettingsStore.setState({ omemoRegistered: true })
+    const device = { id: 333, label: 'Tablet', fingerprint: FP }
+    readOwnDeviceLists.mockResolvedValue({ omemo2: { ok: true, devices: [device] }, legacy: { ok: true, devices: [device] } })
+    plugin.listPeerIdentities.mockResolvedValue([{ id: '333', deviceId: 333, fingerprint: FP, trust: 'tofu', version: 'omemo2', usedForEncryption: true,
+      allowedDecisions: [], canResetSession: true }])
+    plugin.resetSession.mockReset().mockResolvedValue(undefined)
+    render(<OmemoDevicesSection />)
+    const button = await screen.findByRole('button', { name: 'contacts.encryption.resetSession' })
+    expect(screen.getByTestId('omemo-list-omemo2')).toContainElement(button)
+    fireEvent.click(button)
+    await waitFor(() => expect(useToastStore.getState().toasts).toMatchObject([{ type: 'success', message: 'contacts.encryption.resetSessionDone' }]))
+    expect(plugin.resetSession.mock.calls).toEqual([['me@example.com', '333']])
   })
 
   it('protects the sealed local ID when the trust listing fails (FLM-1201 part 3)', async () => {

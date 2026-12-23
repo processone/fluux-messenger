@@ -268,6 +268,9 @@
                 "trust-pending": "bíður eftir traustákvörðunum þínum úr eldri útgáfu eða frá öðrum tækjum þínum"
             },
             "trustButton": "Treysta þessum lykli",
+            "resetSession": "Endurstilla lotu",
+            "resetSessionDone": "Ný lota er hafin. Skilaboð sem ekki var hægt að opna áður verða áfram ólæsileg.",
+            "resetSessionFailed": "Ekki tókst að endurstilla lotuna. Athugaðu tenginguna og reyndu aftur.",
             "acceptDowngradeButton": "Leyfa eldri útgáfu OMEMO",
             "distrustButton": "Treysta ekki þessum lykli"
         },

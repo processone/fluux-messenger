@@ -1,8 +1,9 @@
-import { render, screen, fireEvent, within } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
 import type { PeerIdentity, PeerIdentityGroup } from '@fluux/sdk'
 import { SecurityTab } from './SecurityTab'
 import type { ConversationEncryptionState } from '@/hooks/useConversationEncryptionState'
+import { useToastStore } from '@/stores/toastStore'
 
 const noop = () => {}
 
@@ -18,9 +19,9 @@ const encrypted = (groups: PeerIdentityGroup[]): ConversationEncryptionState => 
   kind: 'encrypted', protocolId: 'openpgp', displayName: 'OpenPGP', trust: 'tofu', groups,
 })
 
-function renderTab(state: ConversationEncryptionState, onDecide = noop) {
+function renderTab(state: ConversationEncryptionState, onDecide = noop, onResetSession = async (_protocolId: string, _identity: PeerIdentity) => {}) {
   return render(
-    <SecurityTab state={state} onDecide={onDecide} onDisableEncryption={noop} onEnableEncryption={noop} />,
+    <SecurityTab state={state} onDecide={onDecide} onResetSession={onResetSession} onDisableEncryption={noop} onEnableEncryption={noop} />,
   )
 }
 
@@ -56,6 +57,23 @@ describe('SecurityTab key list', () => {
     fireEvent.click(row.getByRole('button', { name: 'contacts.encryption.acceptDowngradeButton' }))
     expect(onDecide).toHaveBeenCalledWith('omemo:2', device, 'accept-downgrade')
   })
+
+  it.each([['success', 'resetSessionDone', true], ['error', 'resetSessionFailed', false]] as const)(
+    'offers a new session only for a device that has one, and reports %s', async (type, message, works) => {
+      useToastStore.setState({ toasts: [] })
+      let finish!: () => void
+      const onResetSession = vi.fn(() => new Promise<void>((resolve, reject) => { finish = works ? resolve : () => reject(new Error('offline')) }))
+      const device = identity({ id: '7', canResetSession: true })
+      renderTab(encrypted([{ protocolId: 'omemo:2', displayName: 'OMEMO', inUse: true, identities: [device, identity({ id: '8' })] }]), noop, onResetSession)
+      const button = screen.getByRole('button', { name: 'contacts.encryption.resetSession' })
+      fireEvent.click(button)
+      expect(button).toBeDisabled()
+      fireEvent.click(button)
+      expect(onResetSession.mock.calls).toEqual([['omemo:2', device]])
+      finish()
+      await waitFor(() => expect(button).toBeEnabled())
+      expect(useToastStore.getState().toasts).toMatchObject([{ type, message: `contacts.encryption.${message}` }])
+    })
 
   // A key waiting for trust data of an earlier version or of the account's other
   // devices is labelled with that wait, not as one waiting for a decision; its

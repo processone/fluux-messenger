@@ -5,11 +5,14 @@ import { waitsOnlyForTrustData, type ConversationEncryptionState } from '@/hooks
 import { trustVisual } from '@/e2ee/trustVisual'
 import { encryptionUnavailableCopy } from '@/e2ee/encryptionSendError'
 import { OMEMO_ID } from '@/e2ee/omemoProtocolPreference'
+import { ResetSessionButton } from '@/components/ResetSessionButton'
 
 export interface SecurityTabProps {
   state: ConversationEncryptionState
   /** A trust decision the person chose on one key's row. The SDK listed it in that key's `allowedDecisions`. */
   onDecide: (protocolId: string, identity: PeerIdentity, decision: IdentityTrustDecision) => void
+  /** Replace the session with one device. Offered for identities whose `canResetSession` is set. */
+  onResetSession: (protocolId: string, identity: PeerIdentity) => Promise<void>
   onDisableEncryption: () => void
   onEnableEncryption: () => void
 }
@@ -17,6 +20,7 @@ export interface SecurityTabProps {
 export function SecurityTab({
   state,
   onDecide,
+  onResetSession,
   onDisableEncryption,
   onEnableEncryption,
 }: SecurityTabProps) {
@@ -50,7 +54,7 @@ export function SecurityTab({
               tone="danger"
             />
             {state.groups && state.groups.length > 0 ? (
-              <IdentityGroups groups={state.groups} onDecide={onDecide} />
+              <IdentityGroups groups={state.groups} onDecide={onDecide} onResetSession={onResetSession} />
             ) : state.distrusted ? null : (
               <div className="space-y-2">
                 {state.reasons.map((r, i) => (
@@ -71,7 +75,7 @@ export function SecurityTab({
         {state.kind === 'listUnavailable' && (
           <>
             <ListError reason={state.reason} retry={state.retry} />
-            {state.groups && <IdentityGroups groups={state.groups} onDecide={onDecide} />}
+            {state.groups && <IdentityGroups groups={state.groups} onDecide={onDecide} onResetSession={onResetSession} />}
           </>
         )}
 
@@ -84,7 +88,7 @@ export function SecurityTab({
               {...unsupportedExplanation(state, t)}
               tone="neutral"
             />
-            {state.groups && <IdentityGroups groups={state.groups} onDecide={onDecide} />}
+            {state.groups && <IdentityGroups groups={state.groups} onDecide={onDecide} onResetSession={onResetSession} />}
           </>
         )}
 
@@ -97,7 +101,7 @@ export function SecurityTab({
               tone="neutral"
             />
             {state.listError && <ListError retry={state.listError.retry} />}
-            {state.groups && <IdentityGroups groups={state.groups} locked onDecide={onDecide} />}
+            {state.groups && <IdentityGroups groups={state.groups} locked onDecide={onDecide} onResetSession={onResetSession} />}
           </>
         )}
 
@@ -149,7 +153,7 @@ export function SecurityTab({
             />
 
             {state.listError && <ListError retry={state.listError.retry} />}
-            <IdentityGroups groups={state.groups ?? []} onDecide={onDecide} />
+            <IdentityGroups groups={state.groups ?? []} onDecide={onDecide} onResetSession={onResetSession} />
 
             <button
               type="button"
@@ -211,16 +215,18 @@ function IdentityGroups({
   groups,
   locked = false,
   onDecide,
+  onResetSession,
 }: {
   groups: PeerIdentityGroup[]
   /** The own key is locked: sending needs an unlock first. */
   locked?: boolean
   onDecide: SecurityTabProps['onDecide']
+  onResetSession: SecurityTabProps['onResetSession']
 }) {
   return (
     <>
       {groups.map((group) => (
-        <IdentityGroup key={group.protocolId} group={group} showInUse={groups.length > 1} locked={locked} onDecide={onDecide} />
+        <IdentityGroup key={group.protocolId} group={group} showInUse={groups.length > 1} locked={locked} onDecide={onDecide} onResetSession={onResetSession} />
       ))}
     </>
   )
@@ -232,10 +238,11 @@ interface IdentityGroupProps {
   showInUse: boolean
   locked: boolean
   onDecide: SecurityTabProps['onDecide']
+  onResetSession: SecurityTabProps['onResetSession']
 }
 
 /** One encryption method's keys for the contact, one row per key. */
-function IdentityGroup({ group, showInUse, locked, onDecide }: IdentityGroupProps) {
+function IdentityGroup({ group, showInUse, locked, onDecide, onResetSession }: IdentityGroupProps) {
   const { t } = useTranslation()
   return (
     <section aria-label={group.displayName} className="space-y-2">
@@ -248,7 +255,7 @@ function IdentityGroup({ group, showInUse, locked, onDecide }: IdentityGroupProp
         )}
       </h3>
       {group.identities.map((identity) => (
-        <IdentityRow key={identity.id} protocolId={group.protocolId} identity={identity} inUse={group.inUse} locked={locked} onDecide={onDecide} />
+        <IdentityRow key={identity.id} protocolId={group.protocolId} identity={identity} inUse={group.inUse} locked={locked} onDecide={onDecide} onResetSession={onResetSession} />
       ))}
     </section>
   )
@@ -260,6 +267,7 @@ function IdentityRow({
   inUse,
   locked,
   onDecide,
+  onResetSession,
 }: {
   protocolId: string
   identity: PeerIdentity
@@ -268,6 +276,7 @@ function IdentityRow({
   /** The own key is locked, so no message is sent until it is unlocked. */
   locked: boolean
   onDecide: SecurityTabProps['onDecide']
+  onResetSession: SecurityTabProps['onResetSession']
 }) {
   const { t } = useTranslation()
   const visual = trustVisual(identity.trust)
@@ -330,6 +339,7 @@ function IdentityRow({
           ))}
         </div>
       )}
+      {identity.canResetSession && <ResetSessionButton onReset={() => onResetSession(protocolId, identity)} />}
     </div>
   )
 }

@@ -8,6 +8,15 @@ import { authenticatedPart, b64encode, type OmemoMessage } from '@fluux/omemo'
 export async function replayKey(msg: OmemoMessage, ownId: number, ownJid: string, senderFingerprint: string): Promise<string | undefined> {
   const part = msg.payload && authenticatedPart(msg, ownId, ownJid)
   if (!part) return undefined
-  const material = JSON.stringify(['omemo:2', senderFingerprint, b64encode(part)])
-  return b64encode(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(material))))
+  return digest(new TextEncoder().encode(JSON.stringify(['omemo:2', senderFingerprint, b64encode(part)])))
+}
+
+/** Names a message that did not open, so a second delivery of it is not taken for another failure. */
+export async function failureKey(msg: OmemoMessage, ownId: number, ownJid: string): Promise<string> {
+  const mine = msg.keys.find(({ jid, rid }) => rid === ownId && jid.toLowerCase() === ownJid)
+  return digest(mine?.data ?? new Uint8Array(0))
+}
+
+async function digest(bytes: Uint8Array): Promise<string> {
+  return b64encode(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes.slice())))
 }

@@ -270,6 +270,9 @@
                 "trust-pending": "czeka na Twoje decyzje dotyczące zaufania z wcześniejszej wersji lub z Twoich innych urządzeń"
             },
             "trustButton": "Ufaj temu kluczowi",
+            "resetSession": "Zresetuj sesję",
+            "resetSessionDone": "Rozpoczęto nową sesję. Wiadomości, których nie udało się wcześniej otworzyć, pozostaną nieczytelne.",
+            "resetSessionFailed": "Nie udało się zresetować sesji. Sprawdź połączenie i spróbuj ponownie.",
             "acceptDowngradeButton": "Zezwól na starszą wersję OMEMO",
             "distrustButton": "Nie ufaj temu kluczowi"
         },

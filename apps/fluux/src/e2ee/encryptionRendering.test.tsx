@@ -159,7 +159,7 @@ function Surfaces() {
         <SecurityGlanceCard state={state} onOpen={() => {}} />
       </div>
       <div data-testid="tab">
-        <SecurityTab state={state} onDecide={() => {}} onDisableEncryption={() => {}} onEnableEncryption={() => {}} />
+        <SecurityTab state={state} onDecide={() => {}} onResetSession={async () => {}} onDisableEncryption={() => {}} onEnableEncryption={() => {}} />
       </div>
       <div data-testid="notice">
         <HeldKeysBanner state={state} peerName="Bob" />

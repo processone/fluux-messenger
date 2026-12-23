@@ -269,6 +269,9 @@
                 "trust-pending": "gaida jūsu uzticēšanās lēmumus no iepriekšējās versijas vai no jūsu citām ierīcēm"
             },
             "trustButton": "Uzticēties šai atslēgai",
+            "resetSession": "Atiestatīt sesiju",
+            "resetSessionDone": "Sākta jauna sesija. Ziņas, kuras iepriekš nevarēja atvērt, paliks nelasāmas.",
+            "resetSessionFailed": "Neizdevās atiestatīt sesiju. Pārbaudiet savienojumu un mēģiniet vēlreiz.",
             "acceptDowngradeButton": "Atļaut vecāko OMEMO versiju",
             "distrustButton": "Neuzticēties šai atslēgai"
         },

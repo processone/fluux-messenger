@@ -107,6 +107,11 @@ export function ContactProfileView({
     }
   }
 
+  const handleResetSession = async (protocolId: string, identity: PeerIdentity) => {
+    if (!client.e2ee) throw new Error('Encryption is not available')
+    await client.e2ee.resetSession(protocolId, contact.jid, identity.id)
+  }
+
   // Lazily query last activity for offline roster contacts
   useLastActivity(
     isInRoster && !forceOffline && contact.presence === 'offline' ? contact.jid : null
@@ -310,6 +315,7 @@ export function ContactProfileView({
           <ContactSecurityDetail
             state={encryptionState}
             onDecide={handleDecide}
+            onResetSession={handleResetSession}
             onDisableEncryption={handleDisableEncryption}
             onEnableEncryption={handleEnableEncryption}
             onClose={() => setSecurityOpen(false)}

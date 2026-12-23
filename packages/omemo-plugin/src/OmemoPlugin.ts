@@ -39,7 +39,8 @@ import { isNodeAbsent, removeOwnDevices } from './deviceLists'
 import { allowsEncryption, surface } from './trust'
 import { isCorrectionMarker, legacyBody, legacyContent, splitLegacyMedia, withoutCorrectionMarker } from './legacyMedia'
 import { buildLegacyEncrypted, legacyReplayKey, parseLegacyEncrypted } from './legacyWire'
-import { replayKey } from './replayKey'
+import { failureKey, replayKey } from './replayKey'
+import { SessionFailures } from './sessionFailures'
 
 const VERSIONS = ['omemo2', 'legacy'] as const
 const LIST_RETRY_DELAYS_MS = [250, 750] as const
@@ -78,6 +79,8 @@ interface OutboundRoute {
 }
 
 type Wrapped = { version: OmemoProtocol; message: OmemoMessage }
+
+const sessionName = (version: OmemoProtocol, owner: string, id: number): string => `${version}/${owner}/${id}`
 
 interface DeviceWatch {
   subscriptions: E2EESubscription[]
@@ -135,6 +138,7 @@ export class OmemoPlugin implements E2EEPlugin {
   private ctx!: PluginContext
   private lifecycle?: symbol
   private trust!: DeviceTrustStore
+  private failures!: SessionFailures
   private readonly watched = new Map<string, DeviceWatch>()
   private readonly reads = new Map<string, Promise<CurrentDevices>>()
   /** Sessions with an empty reply on its way, so a burst of messages gets one. */
@@ -168,6 +172,7 @@ export class OmemoPlugin implements E2EEPlugin {
     this.lifecycle = Symbol()
     this.routesPaused = false
     this.trust = new DeviceTrustStore(ctx.storage)
+    this.failures = new SessionFailures(ctx.storage, this.now, (err) => ctx.logger.warn('OMEMO: could not record session failures', err))
     this.watch(canonicalOwner(ctx.account.jid))
   }
 
@@ -544,6 +549,7 @@ export class OmemoPlugin implements E2EEPlugin {
           row.trust = 'tofu'
           row.allowedDecisions = row.allowedDecisions.filter((decision) => decision !== 'tofu')
         }
+        if (sessions?.length) row.canResetSession = true
         continue
       }
       row.usedForEncryption = false
@@ -697,8 +703,9 @@ export class OmemoPlugin implements E2EEPlugin {
 
   private async recipients(acc: OmemoAccount, owner: string, current: CurrentDevices, version: OmemoProtocol): Promise<number[]> {
     const reached: number[] = []
-    for await (const { id, bundle } of this.recipientCandidates(acc, owner, current, version)) {
+    for await (const { id, fp, bundle } of this.recipientCandidates(acc, owner, current, version)) {
       if (!bundle) {
+        await this.replaceFailingSession(acc, owner, id, fp, current, version)
         reached.push(id)
         continue
       }
@@ -711,6 +718,21 @@ export class OmemoPlugin implements E2EEPlugin {
       }
     }
     return reached
+  }
+
+  /** A session due for repair that was not replaced yet starts over with the message being sent. */
+  private async replaceFailingSession(acc: OmemoAccount, owner: string, id: number, fp: string, current: CurrentDevices, version: OmemoProtocol): Promise<void> {
+    const session = sessionName(version, owner, id)
+    try {
+      if (!await this.failures.isDue(session)) return
+      const bundle = await current.lookup(version, id)
+      if (!bundle || keyFingerprint(bundle.ik) !== fp) return
+      current.checkCurrent()
+      await acc.processBundle(owner, id, bundle, { protocol: version, replace: true })
+      await this.failures.replaced(session)
+    } catch (err) {
+      this.ctx.logger.debug('OMEMO: could not replace a failing session', err)
+    }
   }
 
   private noRecipients(state: OwnerTrust): E2EEPluginError {
@@ -1161,6 +1183,9 @@ export class OmemoPlugin implements E2EEPlugin {
     const replayKeyOf = (sender: string) => version === 'legacy'
       ? legacyReplayKey(msg, acc.publishableDeviceId(), sender) : replayKey(msg, acc.publishableDeviceId(), own, sender)
 
+    const live = !archive && !context?.historicalDelivery && !context?.fromRetry
+    const session = sessionName(version, senderJid, msg.sid)
+
     // Import older decisions before a first incoming exchange can update the old session binding.
     this.watch(senderJid)
     await this.trust.finishMigration(senderJid)
@@ -1198,6 +1223,10 @@ export class OmemoPlugin implements E2EEPlugin {
         }
       }
       if (err.code === 'session-broken') return this.brokenResult(senderJid, msg.sid, version)
+      // Older messages can belong to a session that was replaced since, so only live ones count.
+      if (err.noMatchingKey && live && await this.failures.failed(session, await failureKey(msg, acc.publishableDeviceId(), own))) {
+        return this.brokenResult(senderJid, msg.sid, version)
+      }
       if (err.code === 'duplicate') {
         // Already consumed (redelivery, replay): nothing to show, and nothing to repair.
         // The host discards the stanza's cleartext body for a control message.
@@ -1213,6 +1242,7 @@ export class OmemoPlugin implements E2EEPlugin {
       }
       throw this.malformed(err.message)
     }
+    if (live) await this.failures.opened(session)
     const historical = archive || context?.historicalDelivery
     const securityContext = await this.resolveInboundSecurity(senderJid, msg.sid, senderIdentityKey, historical ? 'archive' : 'live', version)
     if (!archive) await this.republishBundleIfDirty(acc)
@@ -1277,25 +1307,45 @@ export class OmemoPlugin implements E2EEPlugin {
     if (!broken) return
     const owner = canonicalOwner(broken.jid)
     if (owner !== canonicalOwner(peer) && owner !== canonicalOwner(this.ctx.account.jid)) return
-    const id = Number(broken.deviceId)
+    await this.startSession(owner, Number(broken.deviceId), broken.version)
+  }
+
+  async resetSession(peer: BareJID, id: string): Promise<void> {
+    const owner = canonicalOwner(peer)
+    const row = (await this.listPeerIdentities(owner)).find((identity) => identity.id === id)
+    if (!row?.canResetSession || !await this.startSession(owner, row.deviceId, row.version, true)) {
+      throw new E2EEPluginError('transient', 'omemo-session-not-reset', 'OMEMO: could not start a new session with this device')
+    }
+  }
+
+  /**
+   * Send a device a key exchange. It gets one if it has no session with us, or if the session it
+   * has is due for repair or `force` is set. Resolves whether one was sent.
+   */
+  private async startSession(owner: string, id: number, expected?: string, force = false): Promise<boolean> {
     const acc = await this.ensureAccount()
     const current = await this.refresh(owner)
     const version = current.state.devices[id]?.version ?? 'omemo2'
-    if (broken.version && broken.version !== version) return
+    if (expected && expected !== version) return false
     const fp = current.ready.get(id)
-    if (!fp || !candidateDevices(current.state.ids, DEVICE_CAP, current.ownDevice).includes(id)) return
+    if (!fp || !candidateDevices(current.state.ids, DEVICE_CAP, current.ownDevice).includes(id)) return false
     const bundle = await current.lookup(version, id)
-    if (!bundle || !canSend(await this.trust.read(owner), id, fp)) return
+    if (!bundle || !canSend(await this.trust.read(owner), id, fp)) return false
     current.checkCurrent()
     const lists = new Map([[owner, current]])
-    await acc.repairMissingSession(owner, id, bundle, async (msg) => {
+    const session = sessionName(version, owner, id)
+    let sent = false
+    await acc.repairSession(owner, id, bundle, async (msg) => {
       await this.filterWrappedKeys(msg, lists)
       if (!msg.keys.length) return false
       current.checkCurrent()
-      await this.ctx.xmpp.sendStanza(this.wrapMessage(owner, elementToData(version === 'legacy' ? buildLegacyEncrypted(msg) : buildEncrypted(msg))))
+      await this.ctx.xmpp.sendStanza(this.wrapEmptyMessage(owner, version, msg))
+      sent = true
       this.recordHandoff(msg, lists)
+      await this.failures.replaced(session)
       return true
-    }, version)
+    }, { protocol: version, replace: async () => force || this.failures.isDue(session) })
+    return sent
   }
 
   /**
@@ -1305,7 +1355,7 @@ export class OmemoPlugin implements E2EEPlugin {
    * message that needs a reply tries again.
    */
   private async sendEmptyReply(acc: OmemoAccount, owner: string, id: number, fp: string, version: OmemoProtocol): Promise<void> {
-    const session = `${version}/${owner}/${id}/${fp}`
+    const session = `${sessionName(version, owner, id)}/${fp}`
     if (this.replying.has(session)) return
     this.replying.add(session)
     try {
@@ -1323,10 +1373,7 @@ export class OmemoPlugin implements E2EEPlugin {
       await this.filterWrappedKeys(message, lists)
       if (!message.keys.length) return
       this.activeLifecycle(lifecycle)
-      const stanza = this.wrapMessage(owner, elementToData(version === 'legacy' ? buildLegacyEncrypted(message) : buildEncrypted(message)))
-      // Without a body, a server may drop the message for an offline recipient unless told to keep it.
-      stanza.children.push({ name: 'store', attrs: { xmlns: NS_HINTS }, children: [] })
-      await this.ctx.xmpp.sendStanza(stanza)
+      await this.ctx.xmpp.sendStanza(this.wrapEmptyMessage(owner, version, message))
     } catch (err) {
       this.ctx.logger.debug('OMEMO: could not send an empty reply', err)
     } finally {
@@ -1334,7 +1381,10 @@ export class OmemoPlugin implements E2EEPlugin {
     }
   }
 
-  private wrapMessage(to: string, encrypted: XMLElementData): XMLElementData {
-    return { name: 'message', attrs: { to, type: 'chat' }, children: [encrypted] }
+  private wrapEmptyMessage(to: string, version: OmemoProtocol, message: OmemoMessage): XMLElementData {
+    const encrypted = elementToData(version === 'legacy' ? buildLegacyEncrypted(message) : buildEncrypted(message))
+    // Without a body, a server may drop the message for an offline recipient unless told to keep it.
+    const store = { name: 'store', attrs: { xmlns: NS_HINTS }, children: [] }
+    return { name: 'message', attrs: { to, type: 'chat' }, children: [encrypted, store] }
   }
 }

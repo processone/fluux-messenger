@@ -7,6 +7,7 @@ import { SecurityTab, type SecurityTabProps } from './tabs/SecurityTab'
 interface ContactSecurityDetailProps {
   state: ConversationEncryptionState
   onDecide: SecurityTabProps['onDecide']
+  onResetSession: SecurityTabProps['onResetSession']
   onDisableEncryption: () => void
   onEnableEncryption: () => void
   onClose: () => void
@@ -15,6 +16,7 @@ interface ContactSecurityDetailProps {
 export function ContactSecurityDetail({
   state,
   onDecide,
+  onResetSession,
   onDisableEncryption,
   onEnableEncryption,
   onClose,
@@ -42,6 +44,7 @@ export function ContactSecurityDetail({
         <SecurityTab
           state={state}
           onDecide={onDecide}
+          onResetSession={onResetSession}
           onDisableEncryption={onDisableEncryption}
           onEnableEncryption={onEnableEncryption}
         />

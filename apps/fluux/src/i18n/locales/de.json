@@ -271,6 +271,9 @@
                 "trust-pending": "wartet auf deine Vertrauensentscheidungen aus einer früheren Version oder von deinen anderen Geräten"
             },
             "trustButton": "Diesem Schlüssel vertrauen",
+            "resetSession": "Sitzung zurücksetzen",
+            "resetSessionDone": "Neue Sitzung gestartet. Nachrichten, die sich zuvor nicht öffnen ließen, bleiben unlesbar.",
+            "resetSessionFailed": "Die Sitzung konnte nicht zurückgesetzt werden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
             "acceptDowngradeButton": "Ältere OMEMO-Version zulassen",
             "distrustButton": "Diesem Schlüssel nicht vertrauen"
         },

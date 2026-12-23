@@ -268,6 +268,9 @@
                 "trust-pending": "ag fanacht ar do chinntí muiníne ó leagan níos luaithe nó ó do ghléasanna eile"
             },
             "trustButton": "Iontaoibh a bheith agat as an eochair seo",
+            "resetSession": "Athshocraigh an seisiún",
+            "resetSessionDone": "Tosaíodh seisiún nua. Fanfaidh na teachtaireachtaí nárbh fhéidir a oscailt roimhe seo doléite.",
+            "resetSessionFailed": "Níorbh fhéidir an seisiún a athshocrú. Seiceáil do cheangal agus bain triail eile as.",
             "acceptDowngradeButton": "Ceadaigh an seanleagan de OMEMO",
             "distrustButton": "Gan iontaoibh a bheith agat as an eochair seo"
         },

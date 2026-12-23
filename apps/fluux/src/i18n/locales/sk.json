@@ -269,6 +269,9 @@
                 "trust-pending": "čaká na vaše rozhodnutia o dôvere zo staršej verzie alebo z vašich ďalších zariadení"
             },
             "trustButton": "Dôverovať tomuto kľúču",
+            "resetSession": "Obnoviť reláciu",
+            "resetSessionDone": "Začala sa nová relácia. Správy, ktoré sa predtým nedali otvoriť, zostanú nečitateľné.",
+            "resetSessionFailed": "Reláciu sa nepodarilo obnoviť. Skontrolujte pripojenie a skúste to znova.",
             "acceptDowngradeButton": "Povoliť staršiu verziu OMEMO",
             "distrustButton": "Nedôverovať tomuto kľúču"
         },

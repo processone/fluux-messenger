@@ -58,11 +58,14 @@ interface SessionMeta {
   /**
    * A second ratchet with the same device. With `drainUntil` it is an exchange this session won
    * against, kept to read its messages once each. Without, it is our own unanswered legacy start.
+   * `replaced` marks the session this one took over from: it still reads what the peer sent before
+   * learning of the new one, so its window starts only once the peer has answered.
    */
   provisional?: {
     meta: Omit<SessionMeta, 'provisional'>
     ratchet: number[]
     drainUntil?: number
+    replaced?: true
   }
 }
 
@@ -423,79 +426,81 @@ export class OmemoAccount {
    * Establishes an initiator session for (peer, rid) from the peer's bundle, using one
    * randomly chosen published one-time prekey. An existing session is kept (returns
    * `false`) unless `replace` is set, because a second X3DH over a live ratchet would
-   * desynchronise the peer. An identity-scoped store keeps other keys' sessions.
+   * desynchronise the peer. A replaced session still reads the messages already on their way.
+   * An identity-scoped store keeps other keys' sessions.
    */
   processBundle(peer: string, rid: number, bundle: Bundle, opts?: { replace?: boolean; protocol?: OmemoProtocol }): Promise<boolean> {
     return this.serialize(async () => {
       const protocol = opts?.protocol
       const sessionKey = sessionPeer(peer, protocol)
       assertUsableBundle(bundle, protocol)
-      const existing = (await this.sessions(peer, rid, protocol)).some((session) =>
+      const existing = (await this.sessions(peer, rid, protocol)).find((session) =>
         !this.store.listSessions || bytesEqual(session.key, bundle.ik))
       if (existing && !opts?.replace) return false
       const { meta, ratchet } = this.initBundleSession(bundle, protocol)
+      meta.provisional = existing && this.retire(existing)
       await this.store.saveSession(sessionKey, rid, packSession(meta, serializeRatchet(ratchet)), bundle.ik)
       await this.bindRemoteIdentity(peer, rid, bundle.ik, protocol)
       return true
     })
   }
 
-  /** Persist the new ratchet and exact transport together so a failed handoff retries the same exchange. */
-  repairMissingSession(peer: string, rid: number, bundle: Bundle, deliver: (msg: OmemoMessage) => Promise<boolean>, protocol: OmemoProtocol = 'omemo2'): Promise<void> {
-    if (protocol === 'legacy') {
-      // A repeated legacy repair can use a fresh transport IV; the IV is not in the ratchet MAC.
-      return this.repairLegacySession(peer, rid, bundle, deliver)
-    }
+  /**
+   * Start a session with a device that has none, or replace one that no longer opens its messages
+   * when `replace` allows it. `replace` is asked inside the account's serialized operation, so
+   * concurrent repairs cannot each replace the session.
+   *
+   * The new ratchet and the exact transport are saved together, so a failed handoff retries the
+   * same exchange.
+   */
+  repairSession(peer: string, rid: number, bundle: Bundle, deliver: (msg: OmemoMessage) => Promise<boolean>,
+    opts?: { protocol?: OmemoProtocol; replace?: () => Promise<boolean> }): Promise<void> {
     return this.serialize(async () => {
-      assertUsableBundle(bundle)
-      const existing = (await this.sessions(peer, rid)).find((session) =>
+      const protocol = opts?.protocol ?? 'omemo2'
+      const legacy = protocol === 'legacy'
+      const slot = sessionPeer(peer, protocol)
+      assertUsableBundle(bundle, protocol)
+      const existing = (await this.sessions(peer, rid, protocol)).find((session) =>
         !this.store.listSessions || bytesEqual(session.key, bundle.ik))
-      if (existing && !existing.meta.pendingRepair) return
       let meta: SessionMeta
       let ratchet: Uint8Array
-      if (existing) {
+      if (existing?.meta.pendingRepair) {
         ({ meta, ratchet } = existing)
       } else {
-        const initial = this.initBundleSession(bundle)
-        const wrapped = this.wrapKey(peer, rid, initial.meta, initial.ratchet, new Uint8Array(32))
-        meta = { ...initial.meta, pendingRepair: [...wrapped.key.data] }
-        ratchet = serializeRatchet(wrapped.state)
-        await this.store.saveSession(peer, rid, packSession(meta, ratchet), bundle.ik)
-      }
-      const key = { jid: peer, rid, kex: true, data: Uint8Array.from(meta.pendingRepair!) }
-      if (!await deliver({ sid: this.id.deviceId, keys: [key] })) return
-      delete meta.pendingRepair
-      await this.store.saveSession(peer, rid, packSession(meta, ratchet), bundle.ik)
-      await this.bindRemoteIdentity(peer, rid, bundle.ik)
-    })
-  }
-  private repairLegacySession(peer: string, rid: number, bundle: Bundle, deliver: (msg: OmemoMessage) => Promise<boolean>): Promise<void> {
-    return this.serialize(async () => {
-      assertUsableBundle(bundle, 'legacy')
-      const slot = sessionPeer(peer, 'legacy')
-      const existing = (await this.sessions(peer, rid, 'legacy')).find(({ key }) => bytesEqual(key, bundle.ik))
-      if (existing && !existing.meta.pendingRepair) return
-      let meta: SessionMeta
-      let ratchet: Uint8Array
-      if (existing) {
-        ({ meta, ratchet } = existing)
-      } else {
-        const initial = this.initBundleSession(bundle, 'legacy')
-        const ad = concatBytes(this.wireIdentity('legacy'), bundle.ik)
-        const step = ratchetEncrypt(initial.ratchet, this.rng(16), ad, 'legacy')
-        const data = encodeLegacyKeyExchange({
-          pkId: initial.meta.pkId!, spkId: initial.meta.spkId!, ik: this.wireIdentity('legacy'),
-          ek: Uint8Array.from(initial.meta.ek!), message: encodeLegacyAuth(step.authMessage),
-        })
-        meta = { ...initial.meta, pendingRepair: [...data] }
-        ratchet = serializeRatchet(step.state)
+        if (existing && !await opts?.replace?.()) return
+        const initial = this.initBundleSession(bundle, protocol)
+        const opening = legacy ? this.wrapLegacyOpening(initial.meta, initial.ratchet, bundle.ik)
+          : this.wrapKey(peer, rid, initial.meta, initial.ratchet, new Uint8Array(32))
+        meta = { ...initial.meta, pendingRepair: [...opening.key.data], provisional: existing && this.retire(existing) }
+        ratchet = serializeRatchet(opening.state)
         await this.store.saveSession(slot, rid, packSession(meta, ratchet), bundle.ik)
       }
-      if (!await deliver({ sid: this.id.deviceId, keys: [{ jid: peer, rid, kex: true, data: Uint8Array.from(meta.pendingRepair!) }], iv: this.rng(12) })) return
+      const key = { jid: peer, rid, kex: true, data: Uint8Array.from(meta.pendingRepair!) }
+      // A repeated legacy repair can use a fresh transport IV; the IV is not in the ratchet MAC.
+      if (!await deliver({ sid: this.id.deviceId, keys: [key], ...(legacy && { iv: this.rng(12) }) })) return
       delete meta.pendingRepair
       await this.store.saveSession(slot, rid, packSession(meta, ratchet), bundle.ik)
-      await this.bindRemoteIdentity(peer, rid, bundle.ik, 'legacy')
+      await this.bindRemoteIdentity(peer, rid, bundle.ik, protocol)
     })
+  }
+
+  private wrapLegacyOpening(meta: SessionMeta, state: RatchetState, peerKey: Uint8Array) {
+    const ik = this.wireIdentity('legacy')
+    const step = ratchetEncrypt(state, this.rng(16), concatBytes(ik, peerKey), 'legacy')
+    const data = encodeLegacyKeyExchange({
+      pkId: meta.pkId!, spkId: meta.spkId!, ik, ek: Uint8Array.from(meta.ek!), message: encodeLegacyAuth(step.authMessage),
+    })
+    return { key: { data }, state: step.state }
+  }
+
+  /**
+   * The given session, as the spare slot of the one that takes over from it. If the peer never
+   * answered on it, the peer may still be on the session before it, so that one stays instead.
+   */
+  private retire({ meta, ratchet }: { meta: SessionMeta; ratchet: Uint8Array }): SessionMeta['provisional'] {
+    const { provisional, pendingRepair: _sent, ...replaced } = meta
+    if (meta.kexPending && provisional?.replaced) return provisional
+    return { meta: replaced, ratchet: [...ratchet], drainUntil: this.now() + CROSSED_START_WINDOW_MS, replaced: true }
   }
 
   private initBundleSession(bundle: Bundle, protocol?: OmemoProtocol) {
@@ -768,7 +773,8 @@ export class OmemoAccount {
       } catch (err) {
         if (!(err instanceof OmemoError)) throw err
         if (err.code === 'duplicate') duplicate ??= err
-        else failure ??= err
+        // A session that opened the message and then rejected its content is the one that matches it.
+        else if (!failure || (failure.noMatchingKey && !err.noMatchingKey)) failure = err
       }
     }
     // An ordinary (not key-exchange) message carries a ratchet header, not the sender's identity key.
@@ -802,8 +808,9 @@ export class OmemoAccount {
     const authenticateDrain = () => {
       const state = deserializeRatchet(Uint8Array.from(drain!.ratchet))
       state.rng = this.rng
-      const key = this.peerKeyFromAd(Uint8Array.from(drain!.meta.ad), protocol)
-      return { senderIdentityKey: key, ...this.authenticate(state, authMessage, msg, concatBytes(key, ownKey), key, protocol) }
+      const drainAd = Uint8Array.from(drain!.meta.ad)
+      const key = this.peerKeyFromAd(drainAd, protocol)
+      return { senderIdentityKey: key, ...this.authenticate(state, authMessage, msg, legacy ? concatBytes(key, ownKey) : drainAd, key, protocol) }
     }
     const saveDrain = async (result: ReturnType<typeof authenticateDrain>) => {
       if (!opts?.archive) {
@@ -819,12 +826,15 @@ export class OmemoAccount {
       existing !== undefined &&
       (!kex || isExchange(existing.meta, kex.ek))
 
+    // Each side of a crossing starts once. Another exchange after one that lost means the peer did
+    // not adopt our session, most likely because it cannot open it, so that exchange replaces ours.
+    const startedOver = existing !== undefined && kex !== undefined && lostAnother(existing.meta, kex.ek)
     // Crossed initiation: both sides started a session and each sent a key exchange. Both
     // must keep the SAME one, so the exchange whose initiator identity key sorts higher wins
     // on both ends. A losing incoming exchange can still be read; its receive progress
     // lives in the spare slot.
     const lostPendingCrossing =
-      existing !== undefined && !continuesExisting && kex !== undefined && existing.meta.kexPending && compareBytes(kex.ik, ownKey) < 0
+      existing !== undefined && !continuesExisting && !startedOver && kex !== undefined && existing.meta.kexPending && compareBytes(kex.ik, ownKey) < 0
     // A later message of a handshake this session already won against: our reply may have
     // cleared kexPending, but the losing exchange stays rejected.
     const listedRejected =
@@ -839,6 +849,7 @@ export class OmemoAccount {
     const withinWindow =
       existing !== undefined &&
       !continuesExisting &&
+      !startedOver &&
       kex !== undefined &&
       withinCrossingWindow(this.now(), existing.meta.confirmedAt) &&
       compareBytes(kex.ik, ownKey) < 0
@@ -865,14 +876,14 @@ export class OmemoAccount {
       // Authenticate BEFORE any persistent mutation: all reads below are safe pre-auth;
       // no write happens until the HMAC and the payload have both verified.
       const spk = await this.signedPreKey(kex.spkId, protocol)
-      // We never publish any signed prekey but the ones we hold, so an unknown id is
-      // unreadable input, not a desynchronised session.
-      if (!spk) throw new OmemoError('malformed', 'key exchange names an unknown signed prekey')
+      // An unknown prekey id proves nothing alone: the peer may have an old bundle of ours, but
+      // anyone can also write one.
+      if (!spk) throw new OmemoError('malformed', 'key exchange names an unknown signed prekey', undefined, true)
       const storePreKeyId = kex.pkId === undefined ? undefined : kex.pkId + offset
       const otk = storePreKeyId === undefined ? null : await this.store.loadPreKey(storePreKeyId)
       // Consuming the prekey is what stops an exchange from being opened again. Without it, one
       // whose sender skipped the prekey would open every time. Legacy exchanges may name none.
-      if (storePreKeyId !== undefined && !otk) throw new OmemoError('malformed', 'key exchange names an unknown one-time prekey')
+      if (storePreKeyId !== undefined && !otk) throw new OmemoError('malformed', 'key exchange names an unknown one-time prekey', undefined, true)
       let sharedSecret: Uint8Array
       try {
         ({ sharedSecret } = x3dhResponder({
@@ -936,7 +947,7 @@ export class OmemoAccount {
       }
     }
 
-    if (legacy && persist && newSession && existing?.meta.kexPending && !acknowledges(crossedAck, existing.meta) &&
+    if (legacy && persist && newSession && !startedOver && existing?.meta.kexPending && !acknowledges(crossedAck, existing.meta) &&
       sameIdentity(this.peerKeyFromAd(Uint8Array.from(existing.meta.ad), protocol), senderIdentityKey)) {
       // A queued exchange can authenticate without knowing our start. Keep one outward
       // candidate until the peer proves its choice, never a different identity or a nested candidate.
@@ -961,7 +972,10 @@ export class OmemoAccount {
     if (persist || received) {
       if (this.spareUse(meta, protocol) === 'expired') meta.provisional = undefined
       // Receiving any message clears our kex-pending flag (peer now has our session).
-      if (meta.kexPending) meta.confirmedAt = this.now()
+      if (meta.kexPending) {
+        meta.confirmedAt = this.now()
+        if (meta.provisional?.replaced) meta.provisional = { ...meta.provisional, drainUntil: this.now() + CROSSED_START_WINDOW_MS }
+      }
       meta.kexPending = false
       delete meta.pendingRepair
       if (newSession) {
@@ -992,10 +1006,13 @@ export class OmemoAccount {
    * this session won against. `restart`: the window closed without proof of a crossing, so more
    * messages on it come from a device that started over. `expired`: it is no longer read.
    * An OMEMO 2 exchange known to have lost is read for as long as its sender keeps using it.
+   * A replaced session never takes over again.
    */
-  private spareUse({ provisional, rejectedEks }: SessionMeta, protocol?: OmemoProtocol): 'drain' | 'restart' | 'expired' | undefined {
+  private spareUse({ provisional, rejectedEks, kexPending }: SessionMeta, protocol?: OmemoProtocol): 'drain' | 'restart' | 'expired' | undefined {
     if (provisional?.drainUntil === undefined) return undefined
+    if (provisional.replaced && kexPending) return 'drain'
     if (withinCrossingWindow(this.now(), provisional.drainUntil - CROSSED_START_WINDOW_MS)) return 'drain'
+    if (provisional.replaced) return 'expired'
     if (!isRejected({ rejectedEks }, Uint8Array.from(provisional.meta.peerEk ?? []))) return 'restart'
     return protocol === 'legacy' ? 'expired' : 'drain'
   }
@@ -1015,10 +1032,10 @@ export class OmemoAccount {
     } catch (e) {
       if (e instanceof OmemoError) {
         if (e.code === 'duplicate') throw new OmemoError('duplicate', e.message, senderIdentityKey)
-        throw e
+        throw new OmemoError(e.code, e.message, undefined, true)
       }
       // Counter gaps and header oddities are read before the MAC, so anyone can produce them.
-      throw new OmemoError('malformed', e instanceof Error ? e.message : 'ratchet failure')
+      throw new OmemoError('malformed', e instanceof Error ? e.message : 'ratchet failure', undefined, true)
     }
     const legacy = protocol === 'legacy'
     const keyAndHmac = result.plaintext
@@ -1075,6 +1092,12 @@ function isExchange({ peerEk }: Pick<SessionMeta, 'peerEk'>, ek: Uint8Array): bo
 
 function isRejected({ rejectedEks }: Pick<SessionMeta, 'rejectedEks'>, ek: Uint8Array): boolean {
   return (rejectedEks ?? []).some((rejected) => bytesEqual(Uint8Array.from(rejected), ek))
+}
+
+/** Whether this session already won against an exchange other than `ek`. */
+function lostAnother({ rejectedEks, provisional }: SessionMeta, ek: Uint8Array): boolean {
+  const lost = provisional?.drainUntil !== undefined && !provisional.replaced && provisional.meta.peerEk
+  return [...(rejectedEks ?? []), ...(lost ? [lost] : [])].some((other) => !bytesEqual(Uint8Array.from(other), ek))
 }
 
 function rememberRejected(meta: SessionMeta, epk: Uint8Array): number[][] {

@@ -270,6 +270,9 @@
                 "trust-pending": "jistenna d-deċiżjonijiet ta' fiduċja tiegħek minn verżjoni preċedenti jew mill-apparati l-oħra tiegħek"
             },
             "trustButton": "Afda din iċ-ċavetta",
+            "resetSession": "Irrisettja s-sessjoni",
+            "resetSessionDone": "Inbdiet sessjoni ġdida. Il-messaġġi li ma setgħux jinfetħu qabel jibqgħu ma jistgħux jinqraw.",
+            "resetSessionFailed": "Is-sessjoni ma setgħetx tiġi rrisettjata. Iċċekkja l-konnessjoni tiegħek u erġa’ pprova.",
             "acceptDowngradeButton": "Ħalli l-verżjoni l-qadima ta’ OMEMO",
             "distrustButton": "Tafdax din iċ-ċavetta"
         },

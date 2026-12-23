@@ -269,6 +269,9 @@
                 "trust-pending": "이전 버전이나 다른 기기의 신뢰 결정을 기다리는 중"
             },
             "trustButton": "이 키 신뢰",
+            "resetSession": "세션 재설정",
+            "resetSessionDone": "새 세션을 시작했습니다. 이전에 열 수 없었던 메시지는 계속 읽을 수 없습니다.",
+            "resetSessionFailed": "세션을 재설정할 수 없습니다. 연결을 확인하고 다시 시도하세요.",
             "acceptDowngradeButton": "이전 버전의 OMEMO 허용",
             "distrustButton": "이 키 신뢰하지 않음"
         },
