@@ -215,7 +215,19 @@ function conversationIdsByActivity(
 // Monotonic token so a slow cache read from a superseded activateConversation
 // call can't overwrite a newer activation when it finally resolves
 let activationToken = 0
-let openingChatAbort: AbortController | undefined
+let openingChat: { id: string; deadline: AbortController; targetMessageId?: string | MessageRowRef } | undefined
+
+function cancelOpeningChat() {
+  const opening = openingChat
+  openingChat = undefined
+  opening?.deadline.abort()
+}
+
+// A jump must reach the list in the same snapshot as its conversation.
+// The archive deadline can expire while the local landing is still valid.
+function chatActivationJump(id: string | null) {
+  return openingChat?.id === id ? openingChat.targetMessageId ?? null : null
+}
 
 type ChatOpenStage = ChatOpenStageDiagnostic['stage']
 type ReportChatOpenStage = (stage: ChatOpenStage, detail?: ChatOpenDetail) => void
@@ -1003,10 +1015,12 @@ interface ChatState {
    * Prefer this over `setActiveConversation` for user-facing activation: only live messages
    * are kept in memory, so activating without hydration renders an empty view (until a manual
    * scroll loads history) and computes the unread marker without historical context.
+   * A message target is published only on activation. Repeated opens of the same pending
+   * conversation share the read and keep the latest explicit target.
    * If a newer activation starts while the cache read is in flight, the stale one is dropped.
    * Passing `null` deactivates immediately without touching the cache.
    */
-  activateConversation: (id: string | null) => Promise<void>
+  activateConversation: (id: string | null, targetMessageId?: string | MessageRowRef) => Promise<void>
   addConversation: (conv: Conversation) => void
   updateConversationName: (id: string, name: string) => void
   deleteConversation: (id: string) => void
@@ -1414,6 +1428,7 @@ export const chatReadTracker = createReadTracker('chat', {
       }
       if (patch.becomesActive) {
         next.activeConversationId = conversationId
+        next.targetMessageId = chatActivationJump(conversationId)
         if (state.activationTarget === conversationId) next.activationPending = false
       }
       return next
@@ -2468,7 +2483,7 @@ function invalidateChatAccountWork(): void {
   chatMessageArrivals.clear()
   chatMetadataWaiters.clear()
   savedChatMetadataRevision = 0
-  openingChatAbort?.abort()
+  cancelOpeningChat()
   chatCacheEpoch++
   chatEntityEpoch.clear()
   chatReadTracker.resetForAccountSwitch()
@@ -2517,9 +2532,9 @@ export const chatStore = createStore<ChatState>()(
       },
 
       setActiveConversation: (id, readContext) => {
-        if (id === null && get().activationPending) {
+        if (get().activationPending && id !== get().activationTarget) {
           ++activationToken
-          openingChatAbort?.abort()
+          cancelOpeningChat()
           chatReadTracker.cancelChatOpening()
           set({ activationPending: false, activationTarget: null })
         }
@@ -2535,15 +2550,21 @@ export const chatStore = createStore<ChatState>()(
         // Scope the fallback before publishing the new active id; it must not appear as a later jump.
         set({ openingReadAnchor: id && readContext ? { conversationId: id, row: readContext.anchor } : undefined })
         // The tracker marks the conversation active with the divider it derives, in one write.
-        if (!id || !chatReadTracker.activate(id, readContext?.through)) set({ activeConversationId: id })
+        if (!id || !chatReadTracker.activate(id, readContext?.through)) {
+          set({ activeConversationId: id, targetMessageId: chatActivationJump(id), activationPending: false })
+        }
         // After the active id has moved, so the recount does not see this conversation as active.
         if (prevId && prevId !== id) chatReadTracker.deactivate(prevId)
       },
 
-      activateConversation: timedActivation('roomOpen:chat', async (id) => {
-        if (id && get().activationPending && get().activationTarget === id) return
+      activateConversation: timedActivation('roomOpen:chat', async (id, targetMessageId?: string | MessageRowRef) => {
+        if (id && get().activationPending && openingChat?.id === id) {
+          // A route echo without a target must not erase a notification jump.
+          if (targetMessageId) openingChat.targetMessageId = targetMessageId
+          return
+        }
         const token = ++activationToken
-        openingChatAbort?.abort()
+        cancelOpeningChat()
         chatReadTracker.cancelChatOpening()
         const reportStage: ReportChatOpenStage | undefined = isDiagnosticObserved('chat-open-stage')
           ? (stage, detail) => publishDiagnostic('chat-open-stage', chatOpenStageEvent, {
@@ -2551,7 +2572,7 @@ export const chatStore = createStore<ChatState>()(
           })
           : undefined
         if (id === null || id === get().activeConversationId) {
-          set({ activationTarget: id, activationPending: false })
+          set({ activationTarget: id, activationPending: false, targetMessageId: id ? targetMessageId ?? null : null })
           reportStage?.('start')
           reportStage?.('activate')
           get().setActiveConversation(id)
@@ -2560,7 +2581,7 @@ export const chatStore = createStore<ChatState>()(
         const currentEntity = captureChatCacheRead(id)
         const current = () => token === activationToken && currentEntity()
         const deadline = new AbortController()
-        openingChatAbort = deadline
+        openingChat = { id, deadline, targetMessageId }
         chatReadTracker.beginChatOpening(id)
         set({ activationTarget: id, activationPending: true })
         reportStage?.('start')
@@ -2631,7 +2652,7 @@ export const chatStore = createStore<ChatState>()(
         } finally {
           clearTimeout(timer)
           deadline.abort()
-          if (openingChatAbort === deadline) openingChatAbort = undefined
+          if (openingChat?.deadline === deadline) openingChat = undefined
           if (token === activationToken) {
             chatReadTracker.cancelChatOpening()
             if (get().activationPending) set({ activationPending: false, ...(current() ? {} : { activationTarget: null }) })
@@ -4384,7 +4405,7 @@ export const chatStore = createStore<ChatState>()(
       },
 
       reset: () => {
-        openingChatAbort?.abort()
+        cancelOpeningChat()
         clearReconnectArchiveEdits()
         cancelPreviewLedgerWait()
         pendingPreviewDeliveries.clear()

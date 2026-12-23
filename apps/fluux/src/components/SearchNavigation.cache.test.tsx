@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import 'fake-indexeddb/auto'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, assert, beforeEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { MemoryRouter } from 'react-router'
@@ -182,9 +182,16 @@ it('renders both reopened chat rows and opens each Search hit in its own cache w
         expect(highlighted[0].textContent).toContain(hit.body)
       })
       fireEvent.click(screen.getByText('search.goToMessage'))
-      const target = chatStore.getState().targetMessageId
-      expect(typeof target).toBe('object')
-      const ref = typeof target === 'string' || target === null ? { id: String(target) } : target
+      const ref = await waitFor(() => {
+        const { activeConversationId, activationPending, targetMessageId } = chatStore.getState()
+        expect(activeConversationId).toBe(conversationId)
+        expect(activationPending).toBe(false)
+        assert(targetMessageId && typeof targetMessageId === 'object')
+        expect(targetMessageId).toMatchObject({
+          id: hit.messageId, ownArchiveId: hit.ownArchiveId, ownArchiveBy: hit.ownArchiveBy,
+        })
+        return targetMessageId
+      })
       const [row] = await getMessagesAround('chat', conversationId, ref, { before: 0, after: 0 })
       expect(row?.body).toBe(hit.body)
     }
