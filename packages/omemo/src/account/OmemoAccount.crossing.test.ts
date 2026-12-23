@@ -22,7 +22,7 @@ async function endpoint(jid: string, clock: { t: number }) {
   if (!prepared.has(jid)) prepared.set(jid, prepare(jid))
   const store = Object.assign(new MemoryStore(), structuredClone({ ...await prepared.get(jid)! }))
   const account = await OmemoAccount.create(store, seeded(`${jid} running`), { now: () => clock.t })
-  return { jid, account, rid: account.publishableDeviceId(), inbox: [] as Array<{ msg: OmemoMessage; text: string }>, started: false }
+  return { jid, account, store, rid: account.publishableDeviceId(), inbox: [] as Array<{ msg: OmemoMessage; text: string }>, started: false }
 }
 type Endpoint = Awaited<ReturnType<typeof endpoint>>
 
@@ -46,6 +46,12 @@ describe.each<OmemoProtocol>(['omemo2', 'legacy'])('replacing a session during a
   }
   const open = async (at: Endpoint, from: Endpoint, msg: OmemoMessage) =>
     new TextDecoder().decode(await at.account.decrypt(from.jid, msg.sid, msg, { protocol }))
+  /** What `at` stores for its session with `from`: the session's own ratchet, and the rest of the record as text. */
+  const stored = async (at: Endpoint, from: Endpoint) => {
+    const blob = (await at.store.loadSession(protocol === 'legacy' ? `@legacy/${from.jid}` : from.jid, from.rid))!
+    const head = 4 + new DataView(blob.buffer, blob.byteOffset).getUint32(0)
+    return { ratchet: Array.from(blob.slice(head)), rest: new TextDecoder().decode(blob.slice(4, head)) }
+  }
   const readNext = async (at: Endpoint, from: Endpoint) => {
     const { msg, text } = at.inbox.shift()!
     expect(await open(at, from, msg).catch((err: Error) => `(${err.message})`), `message "${text}"`).toBe(text)
@@ -133,5 +139,49 @@ describe.each<OmemoProtocol>(['omemo2', 'legacy'])('replacing a session during a
     if (late) await expect(open(high, low, late)).rejects.toMatchObject({ code: 'malformed' })
     await send(low, high, 'still fine')
     await readNext(high, low)
+  })
+
+  describe.each([['announced', announced], ['silent', silent]] as const)('replaced again, %s', (_how, replace) => {
+    /**
+     * The winner replaces an answered session, the loser answers the new one, and a message the loser
+     * sent on the first session before it heard of the new one is held back.
+     */
+    async function replacedOnce() {
+      const ends = await play('sRSr', replace)
+      const { high, low } = ends
+      const late = await send(low, high, 'late')
+      high.inbox.pop()
+      const first = (await stored(high, low)).ratchet
+      await replace(high, low)
+      await send(high, low, 'new session')
+      while (low.inbox.length) await readNext(low, high)
+      await send(low, high, 'answer')
+      await readNext(high, low)
+      return { ...ends, late, first }
+    }
+
+    it('still opens a delayed message on the first session until that session\'s own hour ends', async () => {
+      const { high, low, late } = await replacedOnce()
+      await replace(high, low)
+      expect(await open(high, low, late)).toBe('late')
+    })
+
+    it('does not open a delayed message on the first session once its own hour ended', async () => {
+      const { high, low, clock, late } = await replacedOnce()
+      clock.t += CROSSED_START_WINDOW_MS / 2
+      await replace(high, low)
+      clock.t += CROSSED_START_WINDOW_MS / 2 + 1
+      await expect(open(high, low, late)).rejects.toThrow()
+    })
+
+    it('drops a first session that had already expired, and no longer opens its delayed message', async () => {
+      const { high, low, clock, late, first } = await replacedOnce()
+      const keepsFirst = async () => (await stored(high, low)).rest.includes(JSON.stringify(first))
+      expect(await keepsFirst()).toBe(true)
+      clock.t += CROSSED_START_WINDOW_MS + 1
+      await replace(high, low)
+      expect(await keepsFirst()).toBe(false)
+      await expect(open(high, low, late)).rejects.toThrow()
+    })
   })
 })

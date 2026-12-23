@@ -66,21 +66,23 @@ interface SessionMeta {
    * peer may have chosen over this session.
    * `replaced` marks the session this one took over from: it still reads what the peer sent before
    * learning of the new one, so its window starts only once the peer has answered. `unanswered`
-   * says so when the peer started this session. `other` is the second ratchet that session had.
+   * says so when the peer started this session. `other` is the second ratchet that session had,
+   * read only while that session would still have read it.
    * A legacy start of ours carries what we send until the peer chooses, unless it is `readOnly`.
    */
-  provisional?: SpareRatchet & {
-    drainUntil?: number
-    replaced?: true
-    unanswered?: true
-    readOnly?: true
-    other?: SpareRatchet
-  }
+  provisional?: Spare & { other?: Spare }
 }
 
 interface SpareRatchet {
   meta: Omit<SessionMeta, 'provisional'>
   ratchet: number[]
+}
+
+type Spare = SpareRatchet & {
+  drainUntil?: number
+  replaced?: true
+  unanswered?: true
+  readOnly?: true
 }
 
 /**
@@ -127,6 +129,11 @@ function isReplyDue(before: RatchetState, after: RatchetState, kex: boolean): bo
 /** While our own legacy start is unanswered, a reply would travel on it instead of this session. */
 function answersHere({ provisional }: SessionMeta, protocol: OmemoProtocol): boolean {
   return !provisional || !sendsOn(provisional, protocol)
+}
+
+/** A kept ratchet holds no ratchet of its own: a replaced session keeps two at most. */
+function withoutOther({ other: _older, ...spare }: NonNullable<SessionMeta['provisional']>): Spare {
+  return spare
 }
 
 /** Whether the second ratchet is our own unanswered start. */
@@ -474,7 +481,7 @@ export class OmemoAccount {
       if (existing && !opts?.replace) return false
       if (existing) await this.consumeSpentPreKey(existing.meta, protocol)
       const { meta, ratchet } = this.initBundleSession(bundle, protocol)
-      meta.provisional = existing && this.retire(existing)
+      meta.provisional = existing && this.retire(existing, protocol)
       await this.store.saveSession(sessionKey, rid, packSession(meta, serializeRatchet(ratchet)), bundle.ik)
       await this.bindRemoteIdentity(peer, rid, bundle.ik, protocol)
       return true
@@ -508,7 +515,7 @@ export class OmemoAccount {
         const initial = this.initBundleSession(bundle, protocol)
         const opening = legacy ? this.wrapLegacyOpening(initial.meta, initial.ratchet, bundle.ik)
           : this.wrapKey(peer, rid, initial.meta, initial.ratchet, new Uint8Array(32))
-        meta = { ...initial.meta, pendingRepair: [...opening.key.data], provisional: existing && this.retire(existing) }
+        meta = { ...initial.meta, pendingRepair: [...opening.key.data], provisional: existing && this.retire(existing, protocol) }
         ratchet = serializeRatchet(opening.state)
         await this.store.saveSession(slot, rid, packSession(meta, ratchet), bundle.ik)
       }
@@ -534,18 +541,26 @@ export class OmemoAccount {
    * The given session, as the spare slot of the one that takes over from it. If the peer never
    * answered on it, the peer may still be on the session before it, so that one stays instead.
    */
-  private retire({ meta, ratchet }: { meta: SessionMeta; ratchet: Uint8Array }): SessionMeta['provisional'] {
+  private retire({ meta, ratchet }: { meta: SessionMeta; ratchet: Uint8Array }, protocol?: OmemoProtocol): SessionMeta['provisional'] {
     if (meta.kexPending && meta.provisional?.replaced) return meta.provisional
-    return this.replacedSpare({ meta, ratchet })
+    return this.replacedSpare({ meta, ratchet }, protocol)
   }
 
-  /** The peer may have sent on either ratchet of a crossed start, so a replaced session keeps both. */
-  private replacedSpare({ meta, ratchet }: { meta: SessionMeta; ratchet: Uint8Array }): NonNullable<SessionMeta['provisional']> {
+  /**
+   * The peer may have sent on either ratchet of a crossed start, so a replaced session keeps both.
+   * The second one keeps its own deadline: a replacement neither extends it nor revives it once over.
+   */
+  private replacedSpare({ meta, ratchet }: { meta: SessionMeta; ratchet: Uint8Array }, protocol?: OmemoProtocol): NonNullable<SessionMeta['provisional']> {
     const { provisional: second, pendingRepair: _sent, ...replaced } = meta
     return {
       meta: replaced, ratchet: [...ratchet], drainUntil: this.now() + CROSSED_START_WINDOW_MS, replaced: true,
-      ...(second && { other: { meta: second.meta, ratchet: second.ratchet } }),
+      ...(second && this.readsSecond(replaced, second, protocol) && { other: withoutOther(second) }),
     }
+  }
+
+  /** Whether the session `holder` still reads its second ratchet: our own start, or one it drains. */
+  private readsSecond(holder: Omit<SessionMeta, 'provisional'>, second: Spare, protocol?: OmemoProtocol): boolean {
+    return isOwnStart(second) || this.spareUse({ ...holder, provisional: second }, protocol) === 'drain'
   }
 
   private initBundleSession(bundle: Bundle, protocol?: OmemoProtocol) {
@@ -916,7 +931,7 @@ export class OmemoAccount {
       spare = undefined
     }
     const drain = spareUse === 'drain' ? spare : undefined
-    const drainable = drain ? [drain, ...(drain.other ? [drain.other] : [])] : []
+    const drainable = drain ? [drain, ...(drain.other && this.readsSecond(drain.meta, drain.other, protocol) ? [drain.other] : [])] : []
     const authenticateDrain = (ratchet: SpareRatchet) => {
       const state = deserializeRatchet(Uint8Array.from(ratchet.ratchet))
       state.rng = this.rng
@@ -1001,6 +1016,7 @@ export class OmemoAccount {
     let opened: ReturnType<OmemoAccount['authenticate']>
     let before = state
     const outbound = continuesExisting && spare && isOwnStart(spare) ? spare : undefined
+    let openedOnOutbound = false
     try {
       opened = this.authenticate(state, authMessage, msg, legacy ? concatBytes(senderIdentityKey, ownKey) : ad, senderIdentityKey, protocol)
       const confirmsPrimary = state.dhRemote && opened.state.dhRemote && !bytesEqual(state.dhRemote, opened.state.dhRemote)
@@ -1029,6 +1045,7 @@ export class OmemoAccount {
         opened = this.authenticate(alternate, authMessage, msg,
           legacy ? concatBytes(senderIdentityKey, ownKey) : Uint8Array.from(outbound.meta.ad), senderIdentityKey, protocol)
         before = alternate
+        openedOnOutbound = true
         const { provisional: _old, ...inbound } = meta
         // The peer selected our outbound ratchet. Retain the authenticated inbound
         // ratchet only to read in-flight messages: its prekey has already been consumed.
@@ -1048,7 +1065,7 @@ export class OmemoAccount {
       sameIdentity(this.peerKeyFromAd(Uint8Array.from(existing.meta.ad), protocol), senderIdentityKey) ? existing : undefined
     if (replaced && startedOver) {
       // The peer may read our start only after it sent this exchange, and then answer on ours.
-      meta.provisional = { ...this.replacedSpare(replaced), unanswered: true }
+      meta.provisional = { ...this.replacedSpare(replaced, protocol), unanswered: true }
     } else if (replaced) {
       // A queued exchange can authenticate without knowing our start. Keep one outward
       // candidate until the peer proves its choice, never a different identity or a nested candidate.
@@ -1077,7 +1094,8 @@ export class OmemoAccount {
       await this.store.saveSession(sessionKey, sid, packSession(kept, existing.ratchet), existing.key)
       if (drains) await this.consumeSpentPreKey({ spentPreKey: newSession?.consumedPreKey }, protocol)
     }
-    const received = opts?.archive && continuesExisting && !restarted && !outbound && opened.received &&
+    // An archived message our own start opened would switch sessions: archive reads only save the session they continue.
+    const received = opts?.archive && continuesExisting && !restarted && !openedOnOutbound && opened.received &&
       isArchiveCheckpoint(opened.received.advance) ? opened.received : undefined
     if (persist || received) {
       if (this.spareUse(meta, protocol) === 'expired') meta.provisional = undefined
