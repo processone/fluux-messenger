@@ -59,7 +59,13 @@ type Wire = {
 export interface PeerRequests {
   connect: { input: undefined; output: Identity }
   send: { input: Content & { to: string; inspectExchange?: boolean }; output: { id?: string; captionId?: string; code?: string; outgoing: Wire[] } }
-  recovery: { input: 'hold' | 'status' | 'release'; output: { reading: boolean; conflicts: number } }
+  recovery: {
+    input: 'hold' | 'race' | 'contend' | 'resume-archive' | 'status' | 'release'
+    output: {
+      reading: boolean; conflicts: number; paused: boolean; deletes: number
+      successor?: string; wins: number; losses: number; waitingRoot: boolean
+    }
+  }
   reconcile: { input: { to: string; messages: Sample[]; pauseBefore?: string }; output: { archived: string[]; retried: string[]; wireIds: string[]; outgoing: Wire[] } }
   burst: { input: { to: string; bodies: string[]; cutAfter?: number }; output: { ids: string[]; wireIds: string[]; outgoing: Wire[] } }
   wait: { input: { id: string; body: string }; output: { received: true } }
@@ -159,10 +165,26 @@ class LiveClient extends XMPPClient {
       reads[version]++
       if (version === pendingList.hold && reads[version] <= pendingList.failures) throw new Error('service-unavailable')
     }
+    const createdNode = pubsub?.getChild('create')?.attrs.node
+    const successor = createdNode?.startsWith('urn:fluux:recovery:1:')
+    if (successor && successorGate) {
+      race.successor = createdNode
+      await successorGate.wait
+    }
+    if (createdNode?.startsWith('urn:fluux:recovery:0:') && race.losses && recoveryGate) {
+      race.waitingRoot = true
+      try { await recoveryGate.wait } finally { race.waitingRoot = false }
+    }
+    const deletedNode = iq.getChild('pubsub', NS_PUBSUB + '#owner')?.getChild('delete')?.attrs.node
+    if (deletedNode?.startsWith('urn:fluux:recovery:')) recoveryDeletes++
     const reply = await super.sendIQ(iq, timeoutMs).catch(error => {
-      if (pubsub?.getChild('create') && error?.condition === 'conflict') recoveryConflicts++
+      if (createdNode?.startsWith('urn:fluux:recovery:') && error?.condition === 'conflict') {
+        recoveryConflicts++
+        if (successor) race.losses++
+      }
       throw error
     })
+    if (successor && reply.attrs.type === 'result') race.wins++
     if (query && recoveryGate && manualQuery.getStore()) {
       recoveryReading = true
       try { await recoveryGate.wait } finally { recoveryReading = false }
@@ -193,7 +215,8 @@ class LiveClient extends XMPPClient {
       return
     }
     if (retryPause && stanza.is('message') && wireId(stanza) === retryPause.id) {
-      await retryPause.gate.wait
+      retryPause.waiting = true
+      try { await retryPause.gate.wait } finally { retryPause.waiting = false }
     }
     const cut = burstCut
     if (cut && stanza.is('message') && stanza.attrs.to === cut.to && stanza.getChild('origin-id', NS_STANZA_ID)) {
@@ -238,10 +261,13 @@ function gate() {
   const wait = new Promise<void>(resolve => { release = resolve })
   return { wait, release }
 }
+let successorGate: ReturnType<typeof gate> | undefined
+const race = { successor: undefined as string | undefined, wins: 0, losses: 0, waitingRoot: false }
 let recoveryGate: ReturnType<typeof gate> | undefined
-let retryPause: { id: string; gate: ReturnType<typeof gate> } | undefined
+let retryPause: { id: string; waiting: boolean; gate: ReturnType<typeof gate> } | undefined
 let recoveryReading = false
 let recoveryConflicts = 0
+let recoveryDeletes = 0
 let offlineGate: ReturnType<typeof gate> | undefined
 let observedOffline = false
 let missedPeer: string | undefined
@@ -484,19 +510,26 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
     return { id, code, captionId: sent[1]?.attrs.id, outgoing: sent.map(stanza => summarize(stanza, null, content, content.inspectExchange)) }
   },
   async recovery(action) {
-    if (action === 'hold') recoveryGate = gate()
-    if (action === 'release') {
+    if (action === 'hold' || action === 'race') recoveryGate = gate()
+    if (action === 'race') successorGate = gate()
+    if (action === 'contend' || action === 'release') {
+      successorGate?.release()
+      successorGate = undefined
+    }
+    if (action === 'release' || action === 'resume-archive') {
       recoveryGate?.release()
-      retryPause?.gate.release()
       recoveryGate = undefined
     }
-    return { reading: recoveryReading, conflicts: recoveryConflicts }
+    if (action === 'release') retryPause?.gate.release()
+    return { ...race, reading: recoveryReading, conflicts: recoveryConflicts, paused: !!retryPause?.waiting, deletes: recoveryDeletes }
   },
   async reconcile({ to, messages, pauseBefore }) {
-    if (pauseBefore) retryPause = { id: pauseBefore, gate: gate() }
+    if (pauseBefore) retryPause = { id: pauseBefore, waiting: false, gate: gate() }
     const start = outgoing.length
     const result = await manualQuery.run(new Set<string>(), () => client.messages.reconcileEncryptedBurst(to, messages, {
-      authoritativeResourceDiscovery: process.env.OMEMO_LIVE_CLAIMS === '1' || process.env.OMEMO_ANDROID === 'owner-crash',
+      authoritativeResourceDiscovery: process.env.OMEMO_LIVE_CLAIMS === '1' ||
+        process.env.OMEMO_ANDROID === 'owner-crash' || process.env.OMEMO_ANDROID === 'owner-reconnect' ||
+        process.env.OMEMO_ANDROID === 'competing-takeover' || process.env.OMEMO_ANDROID === 'cascading-crash',
     }))
     await client.barrier()
     const sent = outgoing.slice(start).filter(stanza => stanza.attrs.to === to && !isEmptyReply(stanza) &&
@@ -762,6 +795,7 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
   },
   enable,
   async disconnect() {
+    successorGate?.release()
     recoveryGate?.release()
     retryPause?.gate.release()
     burstCut?.forward.release()

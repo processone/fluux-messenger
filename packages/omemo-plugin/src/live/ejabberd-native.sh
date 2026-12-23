@@ -63,7 +63,7 @@ if [[ ${5:-} = conversations ]]; then
     request_handlers:
       "/upload": mod_http_upload
 EOF
-  if [[ ${OMEMO_ANDROID:-} != owner-crash ]]; then
+  if [[ ${OMEMO_ANDROID:-} != owner-crash && ${OMEMO_ANDROID:-} != owner-reconnect && ${OMEMO_ANDROID:-} != competing-takeover && ${OMEMO_ANDROID:-} != cascading-crash ]]; then
     cp "$(dirname "$config")/conversations-mam.erl" observer.erl
   fi
   # Offline/MAM cases require rapid expiry. The burst replay case needs a

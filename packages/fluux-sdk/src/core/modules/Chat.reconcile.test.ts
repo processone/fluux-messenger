@@ -235,7 +235,7 @@ describe('recovery with authoritative account discovery', () => {
         xml('query', { xmlns: NS_DISCO_ITEMS },
           ...Array.from(resources, jid => xml('item', { jid })),
           ...Array.from(claims, ([node, name]) => xml('item', { jid: own, node, name }))))
-      const discover = vi.fn(disco)
+      const discover = vi.fn<() => Element | Promise<Element>>(disco)
       const conflict = vi.fn()
       const release = vi.fn()
       deps.sendIQ = async iq => {
@@ -292,6 +292,43 @@ describe('recovery with authoritative account discovery', () => {
     expect(results.map(result => result.retried)).toEqual([['b', 'c', 'd'], []])
     expect(delivered).toEqual(['a', 'b', 'c', 'd'])
     expect(other.resend).not.toHaveBeenCalled()
+    expect(claims.size).toBe(0)
+  })
+
+  it('waits out both resumable owners and retries only the suffix after a successor crashes', async () => {
+    const { claims, resources, delivered, device, owner } = account()
+    await expect(owner.run()).rejects.toThrow('disconnected')
+    const winner = device('desktop')
+    const remaining = device('laptop')
+    const [root] = claims.keys()
+    winner.resend.mockImplementationOnce(async (_, __, id) => {
+      delivered.push(id)
+      winner.stream.enabled = false
+      throw new Error('disconnected')
+    })
+
+    // Expire resources by observed polls so the outcome doesn't depend on CPU speed.
+    let originalPolls = 0
+    let successorPolls = 0
+    let child: string | undefined
+    remaining.discover.mockImplementation(async () => {
+      const snapshot = remaining.disco()
+      if (resources.has(owner.jid) && ++originalPolls === 5) {
+        resources.delete(owner.jid)
+        await expect(winner.run()).rejects.toThrow('disconnected')
+        expect(claims.size).toBe(2)
+        expect(winner.release).not.toHaveBeenCalled()
+        child = [...claims.keys()][1]
+      } else if (child && remaining.conflict.mock.lastCall?.[0] === child && ++successorPolls === 3) {
+        expect(remaining.lookup).not.toHaveBeenCalled()
+        expect(remaining.release).not.toHaveBeenCalled()
+        resources.delete(winner.jid)
+      }
+      return snapshot
+    })
+    await expect(remaining.run()).resolves.toEqual({ archived: ['a', 'b'], retried: ['c', 'd'] })
+    expect(remaining.release.mock.calls).toEqual([[root], [child], [expect.any(String)]])
+    expect(delivered).toEqual(['a', 'b', 'c', 'd'])
     expect(claims.size).toBe(0)
   })
 
