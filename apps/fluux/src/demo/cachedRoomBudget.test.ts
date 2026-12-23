@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { activationMs, percentiles, timingWarnings } from './cachedRoomBudget'
+import { activationMs, percentiles, timingBudget, timingWarnings } from './cachedRoomBudget'
 
 const normal = Array<number>(10).fill(25)
 const stalled = Array<number>(10).fill(200)
@@ -33,4 +33,23 @@ it('measures activation through the populated commit per switch, excluding frame
     { cacheMs: 5, otherActivationMs: 1, reactCommitWaitMs: 54, visibleFrameWaitMs: 1 },
   ]
   expect(percentiles(samples.map(activationMs))).toEqual({ p50: 50, p90: 60 })
+})
+
+it('keeps the original budgets locally, in strict mode and for Chromium CI', () => {
+  const original = { p50: 60, p90: 100 }
+  for (const browser of ['chromium', 'webkit']) {
+    expect(timingBudget(browser, { ci: false, strict: false })).toEqual(original)
+    expect(timingBudget(browser, { ci: true, strict: true })).toEqual(original)
+  }
+  expect(timingBudget('chromium', { ci: true, strict: false })).toEqual(original)
+})
+
+it('applies the WebKit CI median to each block while retaining the tail limit', () => {
+  const budget = timingBudget('webkit', { ci: true, strict: false })
+  expect(budget).toEqual({ p50: 70, p90: 100 })
+  const boundary = Array<number>(10).fill(70)
+  const over = Array<number>(10).fill(71)
+  expect(timingWarnings([...boundary, ...over, ...boundary], budget)).toEqual([])
+  expect(timingWarnings([...over, ...boundary, ...over], budget)).toEqual(['p50'])
+  expect(timingWarnings([...tail, ...boundary, ...tail], budget)).toEqual(['p90'])
 })

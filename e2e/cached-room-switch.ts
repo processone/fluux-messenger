@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test'
 import type { roomStore } from '@fluux/sdk/stores'
 import type { DemoClient } from '@fluux/sdk/demo'
 import type { RoomOpenDetails } from '../apps/fluux/src/utils/roomOpenTiming'
-import { activationMs, BUDGET_MS, percentiles, SAMPLE_COUNT, timingWarnings } from '../apps/fluux/src/demo/cachedRoomBudget'
+import { activationMs, BUDGET_MS, percentiles, SAMPLE_COUNT, timingBudget, timingWarnings } from '../apps/fluux/src/demo/cachedRoomBudget'
 import { bootDemo } from './harness/demoBoot'
 import { settle } from './harness/scrollHarness'
 
@@ -178,23 +178,27 @@ test('cached room activation stays bounded and shows the latest page', async ({ 
 
   const timings = ['activationMs', 'visibleMs', 'cacheMs', 'otherActivationMs', 'reactCommitWaitMs', 'visibleFrameWaitMs'] as const
   const summary = Object.fromEntries(timings.map(key => [key, percentiles(samples.map(s => s[key]))]))
-  const warnings = timingWarnings(samples.map(s => s.visibleMs))
+  const strict = process.env.FLUUX_STRICT_ROOM_TIMING === '1'
+  const ci = process.env.CI === 'true' || process.env.CI === '1'
+  const budgetsMs = timingBudget(browserName, { ci, strict })
+  const warnings = timingWarnings(samples.map(s => s.visibleMs), budgetsMs)
   const maxima = Object.fromEntries((['pages', 'requests', 'initialRows', 'rows', 'nodes', 'gap'] as const)
     .map(key => [key, Math.max(...samples.map(s => s[key]))]))
   const report = {
     browserName, version: browser.version(), retry: info.retry, workers: info.config.workers,
     trace: info.project.use.trace, viewport: page.viewportSize(), warmups,
-    budgetsMs: BUDGET_MS, summary, maxima, warnings, samples,
+    targetsMs: BUDGET_MS, budgetsMs, summary, maxima, warnings, samples,
   }
   const json = JSON.stringify(report, null, 2)
   const path = info.outputPath('cached-room-switch.json')
   await writeFile(path, json)
   await info.attach('cached-room-switch.json', { path, contentType: 'application/json' })
-  const line = `[cached-room-switch] ${browserName} n=${samples.length} ${JSON.stringify({ summary, maxima }, (_, value) =>
+  const line = `[cached-room-switch] ${browserName} n=${samples.length} ${JSON.stringify({ summary, maxima, budgetsMs }, (_, value) =>
     typeof value === 'number' ? Math.round(value * 10) / 10 : value)}`
   console.log(line, path)
   if (process.env.GITHUB_STEP_SUMMARY) {
     await appendFile(process.env.GITHUB_STEP_SUMMARY, `### Cached room switches · ${browserName} ${browser.version()}\n\n` +
+      `First-visible P50 / P90 target ${BUDGET_MS.p50} / ${BUDGET_MS.p90} ms · warning limits ${budgetsMs.p50} / ${budgetsMs.p90} ms\n\n` +
       (warnings.length ? `**Repeated first-visible overruns** ${warnings.join(', ')}\n\n` : '') +
       `Peak counts: ${JSON.stringify(maxima)}\n\nMetric | P50 (ms) | P90 (ms)\n--- | ---: | ---:\n` +
       timings.map(key => `${key} | ${summary[key].p50.toFixed(1)} | ${summary[key].p90.toFixed(1)}`).join('\n') + '\n')
@@ -210,9 +214,9 @@ test('cached room activation stays bounded and shows the latest page', async ({ 
     expect(sample.nodes, reason).toBeLessThanOrEqual(650)
   }
   if (warnings.length) {
-    const message = `${browserName} cached switch first-visible time exceeded ${warnings.map(k => k + ' ' + BUDGET_MS[k] + ' ms').join(', ')} in at least two blocks`
+    const message = `${browserName} cached switch first-visible time exceeded ${warnings.map(k => k + ' ' + budgetsMs[k] + ' ms').join(', ')} in at least two blocks`
     console.warn(process.env.GITHUB_ACTIONS ? '::warning::' + message : message)
     info.annotations.push({ type: 'warning', description: message })
-    if (process.env.FLUUX_STRICT_ROOM_TIMING === '1') throw new Error(message)
+    if (strict) throw new Error(message)
   }
 })
