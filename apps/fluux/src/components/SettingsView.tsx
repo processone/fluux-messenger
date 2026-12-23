@@ -54,7 +54,6 @@ export function SettingsView({ onBack, onSubPageBack, showOverview = false }: Se
   const contentRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (activeCategory !== 'about') return
-    if (hasOpenKeyboardOverlay()) return
     // React can run this effect late, after the person already moved focus into the page (it flushes
     // pending effects when the next click renders). Taking focus then makes a dialog opened from that
     // control record the heading as its opener and return focus there on close. Checked before the
@@ -62,7 +61,7 @@ export function SettingsView({ onBack, onSubPageBack, showOverview = false }: Se
     if (contentRef.current?.contains(document.activeElement)) return
     // The Settings pane keeps its scroll container when the route changes.
     if (contentRef.current) contentRef.current.scrollTop = 0
-    aboutHeadingRef.current?.focus({ preventScroll: true })
+    if (!hasOpenKeyboardOverlay()) aboutHeadingRef.current?.focus({ preventScroll: true })
   }, [activeCategory, routeKey])
 
   // Get the active category's config for icon and label
