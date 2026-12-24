@@ -171,7 +171,7 @@ def chat_screen():
     tree = screen()
     # On a busy emulator Android can return to the launcher while the native
     # desktop starts. Reopen the existing chat without repeating any send.
-    if os.environ.get("OMEMO_ANDROID") in ("desktop-mam", "desktop-retry") and find(tree, "com.google.android.apps.nexuslauncher:id/launcher") is not None:
+    if os.environ.get("OMEMO_ANDROID") in ("desktop-mam", "desktop-retry", "desktop-crash") and find(tree, "com.google.android.apps.nexuslauncher:id/launcher") is not None:
         check_device()
         adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.ui.ConversationActivity")
         for _ in range(10):
@@ -342,7 +342,7 @@ disk.dataPartition.size=3G
         else:
             raise TimeoutError("Android or ejabberd boot timed out")
         check_device()
-        if scenario in ("persistence", "withdrawal", "notifications", "reconnect", "partial-sync", "concurrent", "burst-loss", "burst-expiry", "burst-mam", "dual-recovery", "owner-crash", "owner-reconnect", "competing-takeover", "cascading-crash", "cascading-reconnect", "desktop-mam", "desktop-retry"):
+        if scenario in ("persistence", "withdrawal", "notifications", "reconnect", "partial-sync", "concurrent", "burst-loss", "burst-expiry", "burst-mam", "dual-recovery", "owner-crash", "owner-reconnect", "competing-takeover", "cascading-crash", "cascading-reconnect", "server-restart", "server-crash", "receipt-restart", "desktop-mam", "desktop-retry", "desktop-crash"):
             adb("shell", "settings", "put", "system", "screen_off_timeout", "900000")
         for setting in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
             adb("shell", "settings", "put", "global", setting, "0")
@@ -389,12 +389,16 @@ if __name__ == "__main__":
     scenarios = live.add_mutually_exclusive_group()
     scenarios.add_argument("--attachments", dest="scenario", action="store_const", const="files")
     scenarios.add_argument("--desktop-retry", dest="scenario", action="store_const", const="desktop-retry")
+    scenarios.add_argument("--desktop-crash", dest="scenario", action="store_const", const="desktop-crash")
     scenarios.add_argument("--desktop-mam", dest="scenario", action="store_const", const="desktop-mam")
     scenarios.add_argument("--owner-crash", dest="scenario", action="store_const", const="owner-crash")
     scenarios.add_argument("--owner-reconnect", dest="scenario", action="store_const", const="owner-reconnect")
     scenarios.add_argument("--competing-takeover", dest="scenario", action="store_const", const="competing-takeover")
     scenarios.add_argument("--cascading-crash", dest="scenario", action="store_const", const="cascading-crash")
     scenarios.add_argument("--cascading-reconnect", dest="scenario", action="store_const", const="cascading-reconnect")
+    scenarios.add_argument("--server-restart", dest="scenario", action="store_const", const="server-restart")
+    scenarios.add_argument("--server-crash", dest="scenario", action="store_const", const="server-crash")
+    scenarios.add_argument("--receipt-restart", dest="scenario", action="store_const", const="receipt-restart")
     scenarios.add_argument("--dual-recovery", dest="scenario", action="store_const", const="dual-recovery")
     scenarios.add_argument("--burst-mam", dest="scenario", action="store_const", const="burst-mam")
     scenarios.add_argument("--burst-expiry", dest="scenario", action="store_const", const="burst-expiry")

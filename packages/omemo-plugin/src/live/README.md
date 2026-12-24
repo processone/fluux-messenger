@@ -576,6 +576,150 @@ both requests must find all eight IDs in MAM and retry nothing.
 The test checks ordered delivery, archive IDs, claim cleanup and fresh
 two-way encrypted messaging under the same server assumptions.
 
+### Restarting ejabberd during recovery
+
+Use the [owner crash setup](#recovery-after-an-owner-crash) with a fresh
+state directory. For Android Conversations run
+
+```sh
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --server-restart
+```
+
+For a Fluux recipient, set the restart flag in **both** terminals.
+Start the disposable server in the first terminal.
+
+```sh
+export OMEMO_LIVE_CLAIMS=1 OMEMO_SERVER_RESTART=1
+bash packages/omemo-plugin/src/live/ejabberd-native.sh run "$LAB/server-restart" 45381 "$LAB/bottles"
+```
+
+Wait for `$LAB/server-restart/ready`, then run in the second terminal.
+
+```sh
+export OMEMO_LIVE_CLAIMS=1 OMEMO_SERVER_RESTART=1
+export OMEMO_LIVE_WS=ws://127.0.0.1:45381/ws OMEMO_LIVE_STATE="$LAB/server-restart"
+npm run test:run -w @fluux/omemo-plugin -- src/live/conversations.live.test.ts
+bash packages/omemo-plugin/src/live/ejabberd-native.sh stop "$OMEMO_LIVE_STATE"
+```
+
+After the tablet sends 4–5 and pauses before 6, the desktop records the
+claim node and title through account discovery and the MAM IDs for 1–5.
+The test requests one graceful shutdown. The launcher waits for the Erlang
+VM to exit and starts a new process using the same Mnesia spool, accounts,
+configuration and certificates. It never repeats account or roster setup.
+
+The desktop must reconnect on a fresh stream and observe the same claim
+and five archive IDs before attempting takeover. The harness waits for
+fresh recipient presence on that stream, allowing for Android reconnect
+backoff. The desktop retries only 6–8. The tablet returns while 7 is paused and must abandon its old write,
+wait for the desktop and find the completed batch. The test checks claim
+cleanup, recipient order and counts, the outgoing archive and fresh
+two-way encrypted messaging. This covers a clean restart on one node.
+Power loss, database rollback and cluster failover are outside its scope.
+
+### Abrupt ejabberd termination with a pending archive write
+
+Use the [server restart setup](#restarting-ejabberd-during-recovery) with
+a new directory. For Android Conversations run
+
+```sh
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --server-crash
+```
+
+For a Fluux recipient, run the following in the server terminal.
+
+```sh
+export OMEMO_LIVE_CLAIMS=1 OMEMO_SERVER_CRASH=1
+bash packages/omemo-plugin/src/live/ejabberd-native.sh run "$LAB/server-crash" 45381 "$LAB/bottles"
+```
+
+After `$LAB/server-crash/ready` appears, run in the test terminal.
+
+```sh
+export OMEMO_LIVE_CLAIMS=1 OMEMO_SERVER_CRASH=1
+export OMEMO_LIVE_WS=ws://127.0.0.1:45381/ws OMEMO_LIVE_STATE="$LAB/server-crash"
+npm run test:run -w @fluux/omemo-plugin -- src/live/conversations.live.test.ts
+bash packages/omemo-plugin/src/live/ejabberd-native.sh stop "$OMEMO_LIVE_STATE"
+```
+
+The abrupt termination scenarios load `archive-delay.erl` into the first disposable VM.
+The hook queues one outgoing MAM write in memory for three minutes while
+normal delivery continues. It targets the exact ID of message 5 and leaves
+the recipient's archive alone. The driver requires delivery of 1–5, a
+pending write for 5 and only 1–4 in outgoing MAM before it requests an
+immediate VM halt without flushing. The launcher checks exit 137 and
+starts ejabberd again from the same spool without the hook. The test
+checks the original claim and all four durable MAM IDs. It never removes
+an archived row or rolls the database back.
+
+The Android run uses [XEP-0184 delivery receipts](https://xmpp.org/extensions/xep-0184.html).
+Fluux enables `requestDeliveryReceipts` for the encrypted recovery retries.
+Conversations acknowledges the stanza ID directly to the tablet. The
+desktop independently sees the sent request and the incoming receipt via
+[XEP-0280 carbons](https://xmpp.org/extensions/xep-0280.html). The test
+waits for both observations before halting ejabberd. It sends no
+confirmation text. The SDK-only run uses a receipt-capable test peer.
+
+After restart the caller enables `recoverArchiveGap` for the affected
+batch. Each installation locates the first missing ID by comparing the
+ordered outbox with stable MAM results. It must have observed a matching
+request and receipt for that peer and account. Neither device receives
+the missing ID or a delivery flag from the driver. The desktop retries
+only 6–8. The sender archive contains 1–4 and 6–8. The SDK reports
+message 5 separately as confirmed.
+
+This opt-in path assumes one lost archive write, an archived first
+message, unique stanza IDs, trusted XMPP routing and synchronous storage
+for the other writes. Receipts signal client delivery. They do not prove
+decryption or reading. The test checks the actual decrypted chat separately.
+The SDK keeps up to 1,024 requests per account with their peer, stanza ID
+and confirmation status. A persistent E2EE backend (the OMEMO override
+or shared default) retains that history across restarts. The SDK default
+is in-memory. Eviction or missing evidence leaves a known gap unresolved.
+Use the same recovery mode on every subsequent check of that batch.
+A receiver may decline to send receipts.
+
+### Delivery receipts across two Fluux restarts and an ejabberd crash
+
+Use the same disposable setup with Android Conversations.
+
+```sh
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --receipt-restart
+```
+
+For the SDK recipient, repeat the server crash commands above with a
+fresh directory and also export `OMEMO_RECEIPT_RESTART=1` in the test
+terminal.
+
+After the direct receipt and its carbon arrive, the driver waits for
+`flushDeliveryReceipts()` on each installation, terminates both SDK
+workers and halts ejabberd with the archive write still pending. Each
+new worker must restore its own device identity from its own directory
+without receiving a new receipt for message 5. The desktop takes over
+and sends 6. The tablet returns before 7, contends for the claim, then
+reconciles the completed batch without sending anything. Both report 5
+as confirmed. The test checks ordered delivery of 1–8 exactly once and
+a subsequent encrypted exchange in both directions.
+
+The same run tests outbox persistence. The desktop uses
+`sendEncryptedBurst` to allocate IDs and save the complete ordered text
+batch before transmission. Before the crash, the fixture relays the
+desktop's stored copy to the tablet via `saveEncryptedOutbox`. This models
+a trusted transfer between installations. It does not implement device
+synchronization. Both workers subsequently load their own local copies
+with `loadEncryptedOutbox`. The driver compares all restored IDs and
+bodies against its original expectations. It supplies neither to recovery.
+The pause before 7 is specified by position.
+
+Each worker keeps its outbox until a fresh reconciliation reports no
+remaining retries. The test explicitly calls `clearEncryptedOutbox` with
+the original first ID and checks that the batch is gone. One unresolved
+batch per account and peer is supported per installation. The storage
+backend must protect message bodies at rest. The disposable lab uses
+separate temporary directories, and the SDK default is memory only.
+This exercises completed writes. A crash during a storage write or loss
+of both installation directories is outside this test.
+
 ### Desktop MAM recovery across restarts
 
 Use the macOS lab setup from the desktop Settings test and rebuild all three
@@ -607,6 +751,35 @@ exactly once both before and after that restart. The automatic desktop check
 looks for positive matches on the latest 50 archive entries for the contact.
 Absent results never trigger automatic resends. A matching archive ID proves
 server acceptance. The independent Android check verifies actual decryption.
+
+### Desktop and server crashes during recovery
+
+Use the same macOS build and disposable setup as desktop MAM recovery.
+
+```sh
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --desktop-crash
+```
+
+The test kills its own Tauri process with SIGKILL after the composer
+displays eight encrypted texts. Only 1–3 reached the server. No unload
+handler runs. After a cold launch, the driver checks the original IDs,
+body order, archive IDs and individual Retry controls, then clicks Retry
+on 4, 5 and 6. The proxy drops 6 and withholds acknowledgements and MAM
+confirmation for 5 and 6. Conversations must display 1–5 in order and
+send a standard delivery receipt for 5.
+
+The driver kills Fluux again and halts the disposable ejabberd VM with
+the outgoing archive write for 5 still pending. Both restart with their
+original storage. Row 5 must have neither a fabricated archive ID nor a
+Retry button. Only 6–8 can be retried. After those clicks, a final app
+restart must restore eight rows with no warnings. The test compares the
+server delivery log, the outgoing MAM results and the decrypted Android
+chat independently. The driver never inserts pending rows into Fluux.
+
+This covers plain one-to-one OMEMO texts on desktops with the sealed
+account backend. Attachments, quotes and forwards use their existing
+paths. Recovery checks recent MAM history when opening the chat. The
+user decides whether to retry a message whose delivery remains uncertain.
 
 ### Connection loss during desktop retries
 

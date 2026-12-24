@@ -17,6 +17,7 @@ import { quoteAuthor } from '../../utils/quoteAuthor'
 import { isEncryptedSource } from '../../utils/encryptedSource'
 import {
   NS_CHATSTATES,
+  NS_RECEIPTS,
   NS_CARBONS,
   NS_FORWARD,
   NS_FORWARD_QUOTE,
@@ -377,6 +378,10 @@ export class Chat extends BaseModule {
       return { handled: true }
     }
 
+    if (!delayEl && !this.replayedStanzas.has(stanza) &&
+        (stanza.getChild('received', NS_RECEIPTS) || (isSentCarbon && stanza.getChild('request', NS_RECEIPTS)))) {
+      this.burstReceipts.observe(stanza, getBareJid(this.deps.getCurrentJid() ?? ''), isSentCarbon)
+    }
     dropUnauthenticatedLegacyExtensions(stanza)
     this.correctionReceipts.observe(stanza)
 
@@ -1054,6 +1059,12 @@ export class Chat extends BaseModule {
    * ```
    */
   async sendMessage(to: string, body: string, options?: SendMessageOptions): Promise<string> {
+    return this.sendChatMessage(to, body, options)
+  }
+
+  private async sendChatMessage(
+    to: string, body: string, options?: SendMessageOptions, burst?: { id: string; assertCurrent: () => void; previous: Promise<string> },
+  ): Promise<string> {
     const { replyTo, attachment } = options ?? {}
     const quoted = replyTo?.message
     if (quoted?.type === 'groupchat' && quoted.isPrivate !== false) {
@@ -1205,14 +1216,31 @@ export class Chat extends BaseModule {
       throw new E2EEEncryptionRequiredError({ kind: 'direct', peer: recipient })
     }
 
+    if (burst && !outgoingSecurityContext) {
+      throw new E2EEEncryptionRequiredError({ kind: 'direct', peer: recipient })
+    }
     const followup = caption?.followup
     // A receiver or sent carbon can timestamp both stanzas in the same millisecond.
     // Direct-chat timelines break that tie by ID, including on cache reload.
-    const [id, captionId] = followup ? [generateUUID(), generateUUID()].sort() : [generateUUID()]
+    const [id, captionId] = followup ? [generateUUID(), generateUUID()].sort() : [burst?.id ?? generateUUID()]
     children.push(createOriginIdElement(id))
     if (followup && !session?.isCurrent()) throw new DOMException('Attachment send cancelled', 'AbortError')
     const message = xml('message', { to: recipient, type, id }, ...children)
-    await this.deps.sendStanza(message)
+    // Only plain OMEMO text can be restored without losing structured content.
+    let stagedAt: Date | undefined
+    if (!burst && !attachment && !reply && !forwarded && !references.length &&
+        outgoingSecurityContext?.protocolId === 'omemo:2' && this.deps.getOmemoOutboxStorage?.()) {
+      const current = this.captureQuery()
+      stagedAt = await this.mamModule.pendingTexts.stage(recipient, id, body, outgoingSecurityContext)
+      current.assertCurrent()
+    }
+    if (burst) {
+      await burst.previous
+      burst.assertCurrent()
+      await this.deps.sendStanza(message, burst.assertCurrent)
+    } else {
+      await this.deps.sendStanza(message)
+    }
     // The stanza has left: a failing observer must not make the send look retryable. A void
     // callback may still be async, and the log sink may throw, so neither is awaited or trusted.
     const reportObserverFailure = (err: unknown) => {
@@ -1241,7 +1269,7 @@ export class Chat extends BaseModule {
         // Store user's original text (empty if they only sent a file with no caption)
         // The URL in fullBody is fallback for non-OOB clients, not the user's message
         body: followup || body === attachment?.url ? '' : body,
-        timestamp: new Date(),
+        timestamp: stagedAt ?? new Date(),
         isOutgoing: true,
         ...(references.length && { references }),
         ...(forwarded && { forwarded }),
@@ -1336,12 +1364,13 @@ export class Chat extends BaseModule {
     /** The row first went out encrypted: a retry must preserve its protection. */
     wasEncrypted?: boolean,
     beforeWrite?: () => void,
+    requestReceipt = false,
   ): Promise<void> {
     // Before the first await: the caller has just cleared the error, so this record now stands for it.
     const finishRetry = this.deps.beginMessageRetry?.(getBareJid(to), messageId)
     let sent = false
     try {
-      await this.sendRetry(to, body, messageId, attachment, storedReferences, storedForwarded, wasEncrypted, beforeWrite)
+      await this.sendRetry(to, body, messageId, attachment, storedReferences, storedForwarded, wasEncrypted, beforeWrite, requestReceipt)
       sent = true
     } finally {
       finishRetry?.(sent)
@@ -1351,7 +1380,92 @@ export class Chat extends BaseModule {
     }
   }
 
+  private get burstReceipts() { return this.mamModule.burstReceipts }
+
+  /** Wait for observed burst receipt writes before shutting down the installation. */
+  flushDeliveryReceipts(): Promise<void> {
+    return this.burstReceipts.flush()
+  }
   private readonly recoveringPeers = new Set<string>()
+
+  private outbox(to: string) {
+    const peer = getBareJid(to)
+    const account = getBareJid(this.deps.getCurrentJid() ?? '')
+    const storage = this.deps.getBurstStorage?.()
+    if (!account || !peer || !storage) throw new Error('Encrypted outbox storage unavailable')
+    const session = this.captureQuery()
+    const assertCurrent = () => {
+      session.assertCurrent()
+      if (storage !== this.deps.getBurstStorage?.()) throw new Error('Outbox storage changed')
+    }
+    const key = 'fluux/outbox/v1\0' + JSON.stringify([account, peer])
+    const load = async (): Promise<Array<{ id: string; body: string }>> => {
+      const bytes = await storage.get(key)
+      assertCurrent()
+      if (!bytes) throw new Error('Missing encrypted outbox')
+      const data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+      if (data?.account !== account || data.peer !== peer) throw new Error('Invalid outbox scope')
+      return orderedTextBatch(data.messages)
+    }
+    return { peer, account, storage, key, assertCurrent, load }
+  }
+
+  /** Requires a sealed backend for persistence. Save a trusted copy on a second installation before recovery. */
+  async saveEncryptedOutbox(to: string, rows: readonly { id: string; body: string }[]): Promise<void> {
+    await this.stageEncryptedOutbox(to, rows, false)
+  }
+
+  /** Save all stable IDs and original bodies before the first encrypted text write. */
+  async sendEncryptedBurst(to: string, bodies: readonly string[]): Promise<string[]> {
+    return this.stageEncryptedOutbox(to, bodies.map(body => ({ id: generateUUID(), body })), true)
+  }
+
+  private async stageEncryptedOutbox(to: string, rows: readonly { id: string; body: string }[], send: boolean) {
+    const { peer, account, storage, key, assertCurrent } = this.outbox(to)
+    const messages = orderedTextBatch(rows)
+    if (this.recoveringPeers.has(peer)) throw new Error('Outbox busy')
+    this.recoveringPeers.add(peer)
+    try {
+      if (await storage.get(key)) throw new Error('Unresolved encrypted outbox')
+      assertCurrent()
+      await storage.put(key, new TextEncoder().encode(JSON.stringify({ account, peer, messages })))
+      assertCurrent()
+      const ids = messages.map(row => row.id)
+      if (!send) return ids
+      // Share discovery across the burst. Gate each socket write on its
+      // predecessor and keep the lock until even failed sends have settled.
+      let previous = Promise.resolve('')
+      const pending = messages.map(({ id, body }) => {
+        previous = this.sendChatMessage(peer, body, undefined, { id, assertCurrent, previous })
+        return previous
+      })
+      const results = await Promise.allSettled(pending)
+      const failed = results.find(result => result.status === 'rejected')
+      if (failed) throw failed.reason
+      return ids
+    } finally {
+      this.recoveringPeers.delete(peer)
+    }
+  }
+
+  /** Local text is retry input only. Delivery still requires authoritative reconciliation. */
+  async loadEncryptedOutbox(to: string) {
+    return this.outbox(to).load()
+  }
+
+  /** Retire a resolved batch explicitly, never on a socket write alone. */
+  async clearEncryptedOutbox(to: string, firstId: string): Promise<void> {
+    const { peer, storage, key, load, assertCurrent } = this.outbox(to)
+    if (this.recoveringPeers.has(peer)) throw new Error('Outbox busy')
+    this.recoveringPeers.add(peer)
+    try {
+      if ((await load())[0].id !== firstId) throw new Error('Outbox changed')
+      assertCurrent()
+      await storage.delete(key)
+    } finally {
+      this.recoveringPeers.delete(peer)
+    }
+  }
 
   /**
    * Explicit recovery for an ordered batch of unconfirmed encrypted text sends.
@@ -1362,6 +1476,14 @@ export class Chat extends BaseModule {
    * Recovery requires exclusive PEP node creation and deletion. An ambiguous
    * archive or unavailable claim leaves retries to the caller.
    *
+   * If exactly one non-anchor write may have escaped durable archiving,
+   * set recoverArchiveGap on every recovering device, including subsequent checks.
+   * Enable requestDeliveryReceipts before the interruption to request XEP-0184
+   * on retries. A known gap requires a matching peer receipt observed locally
+   * or through validated carbons. Receipts rely on trusted XMPP routing and do
+   * not prove decryption. Use unique IDs. Other writes still require synchronous
+   * archiving. Evidence survives restart with a persistent OMEMO storage backend.
+   *
    * Only enable authoritativeResourceDiscovery on a server that returns
    * every bound and resumable resource and private PEP node title in bare
    * JID disco, and commits all stream writes before removing the resource.
@@ -1370,7 +1492,11 @@ export class Chat extends BaseModule {
   async reconcileEncryptedBurst(
     to: string,
     messages: readonly { id: string; body: string }[],
-    options: { authoritativeResourceDiscovery?: boolean } = {},
+    options: {
+      authoritativeResourceDiscovery?: boolean
+      recoverArchiveGap?: boolean
+      requestDeliveryReceipts?: boolean
+    } = {},
   ) {
     const peer = getBareJid(to)
     const session = this.captureQuery()
@@ -1379,17 +1505,38 @@ export class Chat extends BaseModule {
     if (!peer || !ids.length || ids.some(id => !id) || new Set(ids).size !== ids.length) {
       throw new Error('Expected distinct unconfirmed messages')
     }
+    const { requestDeliveryReceipts, recoverArchiveGap } = options
     if (this.recoveringPeers.has(peer)) throw new Error('Recovery already in progress')
     this.recoveringPeers.add(peer)
     try {
       return await withBurstClaim(this.deps, ids[0], session, async check => {
         // Read after acquisition: another device may have advanced the prefix.
-        const prefix = await this.mamModule.archivedBurstPrefix(peer, ids)
-        for (const { id, body } of batch.slice(prefix)) {
-          check()
-          await this.resendMessage(peer, body, id, undefined, undefined, undefined, true, check)
+        let archived: string[]
+        let confirmedId: string | undefined
+        if (recoverArchiveGap) {
+          const gap = await this.mamModule.archivedBurstGap(peer, ids)
+          const own = getBareJid(this.deps.getCurrentJid() ?? '')
+          await this.burstReceipts.restore(own)
+          if (!this.burstReceipts.confirmed(own, peer, gap.missing)) {
+            throw new Error('Unconfirmed recovery archive gap')
+          }
+          if (ids.slice(gap.archived.length + 1).some(id => this.burstReceipts.requested(own, peer, id))) {
+            throw new Error('Multiple unarchived recovery writes')
+          }
+          archived = gap.archived
+          confirmedId = gap.missing
+        } else {
+          archived = ids.slice(0, await this.mamModule.archivedBurstPrefix(peer, ids))
         }
-        return { archived: ids.slice(0, prefix), retried: ids.slice(prefix) }
+        const remaining = batch.slice(archived.length + (confirmedId ? 1 : 0))
+        for (const { id, body } of remaining) {
+          check()
+          await this.resendMessage(peer, body, id, undefined, undefined, undefined, true, check, requestDeliveryReceipts)
+        }
+        return {
+          archived, retried: remaining.map(row => row.id),
+          ...(confirmedId ? { confirmed: [confirmedId] } : {}),
+        }
       }, options.authoritativeResourceDiscovery)
     } finally {
       this.recoveringPeers.delete(peer)
@@ -1405,6 +1552,7 @@ export class Chat extends BaseModule {
     storedForwarded?: ForwardedCopy,
     wasEncrypted?: boolean,
     beforeWrite?: () => void,
+    requestReceipt = false,
   ): Promise<void> {
     const recipient = getBareJid(to)
 
@@ -1492,8 +1640,22 @@ export class Chat extends BaseModule {
       throw new E2EEEncryptionRequiredError({ kind: 'direct', peer: recipient })
     }
 
+    const desktopRetry = !beforeWrite && wasEncrypted && !attachment && !storedForwarded && !storedReferences?.length &&
+      resendSecurityContext?.protocolId === 'omemo:2' && this.deps.getOmemoOutboxStorage?.()
+    if (desktopRetry && resendSecurityContext) {
+      const current = this.captureQuery()
+      await this.mamModule.pendingTexts.stage(recipient, messageId, body, resendSecurityContext)
+      current.assertCurrent()
+    }
+    const request = (requestReceipt || desktopRetry) && resendSecurityContext
+    if (request) children.push(xml('request', { xmlns: NS_RECEIPTS }))
     const message = xml('message', { to: recipient, type: 'chat', id: messageId }, ...children)
-    if (beforeWrite) await this.deps.sendStanza(message, beforeWrite)
+    if (request) {
+      await this.deps.sendStanza(message, () => {
+        beforeWrite?.()
+        this.burstReceipts.request(getBareJid(this.deps.getCurrentJid() ?? ''), recipient, messageId)
+      })
+    } else if (beforeWrite) await this.deps.sendStanza(message, beforeWrite)
     else await this.deps.sendStanza(message)
   }
 
@@ -3082,4 +3244,15 @@ export class Chat extends BaseModule {
   private checkForMentionAll(body: string, hasMentionAllElement: boolean): boolean {
     return hasMentionAllElement || /@all\b/i.test(body)
   }
+}
+
+function orderedTextBatch(rows: unknown): Array<{ id: string; body: string }> {
+  if (!Array.isArray(rows) || !rows.length) throw new Error('Empty encrypted outbox')
+  const ids = new Set<string>()
+  return rows.map(row => {
+    if (typeof row?.id !== 'string' || !row.id || ids.has(row.id) ||
+        typeof row.body !== 'string' || !row.body) throw new Error('Invalid encrypted outbox')
+    ids.add(row.id)
+    return { id: row.id, body: row.body }
+  })
 }

@@ -1,8 +1,10 @@
 import { xml, type Element } from '@xmpp/client'
 import { describe, expect, it, vi } from 'vitest'
-import { NS_DISCO_ITEMS, NS_FORWARD, NS_MAM, NS_PUBSUB, NS_RSM, NS_STANZA_ID } from '../namespaces'
+import { NS_CARBONS, NS_EME, NS_RECEIPTS, NS_DISCO_ITEMS, NS_FORWARD, NS_MAM, NS_PUBSUB, NS_RSM, NS_STANZA_ID } from '../namespaces'
 import type { ModuleDependencies } from './BaseModule'
 import { Chat } from './Chat'
+import { E2EEManager, InMemoryStorageBackend } from '../e2ee'
+import { DummyPlaintextPlugin } from '../e2ee/DummyPlaintextPlugin'
 import { MAM } from './MAM'
 
 const own = 'alice@example.org'
@@ -33,13 +35,14 @@ function setup(pages: string[][], stable = true, count = pages.flat().length, cl
       const rows = pages.shift()!
       expect(query.getChild('set', NS_RSM)?.getChild('before')?.getText() ?? '').toBe(offset === count ? '' : String(offset))
       offset -= rows.length
+      const account = deps.getCurrentJid()!.split('/')[0]
       rows.forEach((key, index) => {
         const inbound = key.startsWith('<')
         const id = inbound ? key.slice(1) : key
-        collect(xml('message', { from: own },
+        collect(xml('message', { from: account },
           xml('result', { xmlns: NS_MAM, queryid: query.attrs.queryid, id: String(offset + index) },
             xml('forwarded', { xmlns: NS_FORWARD },
-              xml('message', { from: inbound ? peer : own, to: inbound ? own : peer, id },
+              xml('message', { from: inbound ? peer : account, to: inbound ? account : peer, id },
                 xml('origin-id', { xmlns: NS_STANZA_ID, id }))))))
       })
       return xml('iq', {}, xml('fin', { xmlns: NS_MAM, stable: String(stable), complete: String(!pages.length) },
@@ -54,6 +57,72 @@ function setup(pages: string[][], stable = true, count = pages.flat().length, cl
 }
 
 describe('explicit encrypted text recovery after stream expiry', () => {
+  async function enableEncryption(deps: ModuleDependencies) {
+    const manager = new E2EEManager({ account: { jid: own }, storage: new InMemoryStorageBackend(),
+      xmpp: { sendStanza: vi.fn(), queryDisco: async () => ({ features: [], identities: [] }),
+        publishPEP: vi.fn(), retractPEP: vi.fn(), deletePEP: vi.fn(), queryPEP: async () => [],
+        subscribePEP: () => ({ unsubscribe() {} }) } })
+    await manager.register(new DummyPlaintextPlugin())
+    deps.getE2EEManager = () => manager
+    return manager
+  }
+
+  it('saves before the first write and never lets a later write pass a failed predecessor', async () => {
+    const { chat, deps } = setup([])
+    const storage = new InMemoryStorageBackend()
+    deps.getBurstStorage = () => storage
+    const manager = await enableEncryption(deps)
+    const writes: string[] = []
+    deps.sendStanza = async (stanza, beforeWrite) => {
+      beforeWrite?.()
+      const rows = await chat.loadEncryptedOutbox(peer)
+      expect(rows.map(row => row.body)).toEqual(['one', 'two', 'three'])
+      expect(stanza.attrs.id).toBe(rows[writes.length].id)
+      writes.push(stanza.attrs.id)
+      if (writes.length === 2) throw new Error('interrupted write')
+    }
+    try {
+      await expect(chat.sendEncryptedBurst(peer, ['one', 'two', 'three'])).rejects.toThrow('interrupted write')
+      expect(writes).toHaveLength(2)
+      expect(await chat.loadEncryptedOutbox(peer)).toHaveLength(3)
+    } finally { await manager.shutdown() }
+  })
+
+  it('persists the entire ordered outbox before sending and restores it on a fresh client', async () => {
+    const storage = new InMemoryStorageBackend()
+    const first = setup([])
+    first.deps.getBurstStorage = () => storage
+    // No encryption manager. Even a failed first send must leave a recoverable outbox.
+    await expect(first.chat.sendEncryptedBurst(peer, ['first', 'second', 'third'])).rejects.toThrow()
+    expect(first.deps.sendStanza).not.toHaveBeenCalled()
+    const next = setup([])
+    next.deps.getBurstStorage = () => storage
+    const rows = await next.chat.loadEncryptedOutbox(peer)
+    expect(rows.map(row => row.body)).toEqual(['first', 'second', 'third'])
+    expect(new Set(rows.map(row => row.id)).size).toBe(3)
+    await expect(next.chat.saveEncryptedOutbox(peer, burst)).rejects.toThrow()
+    await expect(next.chat.clearEncryptedOutbox(peer, 'wrong')).rejects.toThrow()
+    expect(await next.chat.loadEncryptedOutbox(peer)).toEqual(rows)
+    await next.chat.clearEncryptedOutbox(peer, rows[0].id)
+    await expect(next.chat.loadEncryptedOutbox(peer)).rejects.toThrow()
+  })
+
+  it('blocks corrupt, cross-account and failed outbox writes', async () => {
+    const storage = new InMemoryStorageBackend()
+    const { chat, deps } = setup([])
+    deps.getBurstStorage = () => storage
+    vi.spyOn(storage, 'put').mockRejectedValueOnce(new Error('disk full'))
+    await expect(chat.sendEncryptedBurst(peer, ['one'])).rejects.toThrow('disk full')
+    expect(deps.sendStanza).not.toHaveBeenCalled()
+    await chat.saveEncryptedOutbox(peer, burst)
+    await expect(chat.loadEncryptedOutbox('other@example.org')).rejects.toThrow()
+    deps.getCurrentJid = () => 'elsewhere@example.org/desktop'
+    await expect(chat.loadEncryptedOutbox(peer)).rejects.toThrow()
+    deps.getCurrentJid = () => own + '/new'
+    await storage.put((await storage.list(''))[0], new TextEncoder().encode('['))
+    await expect(chat.loadEncryptedOutbox(peer)).rejects.toThrow()
+  })
+
   it('walks back to the first send, ignores incoming collisions and retries in order', async () => {
     const { chat, resend } = setup([['b', '<c'], ['a']])
     expect(await chat.reconcileEncryptedBurst(peer, burst)).toEqual({ archived: ['a', 'b'], retried: ['c', 'd'] })
@@ -73,6 +142,157 @@ describe('explicit encrypted text recovery after stream expiry', () => {
       expect(resend).not.toHaveBeenCalled()
     })
   }
+
+  function carbon(kind: 'sent' | 'received', inner: Element, from = own) {
+    return xml('message', { from, to: own + '/desktop' },
+      xml(kind, { xmlns: NS_CARBONS }, xml('forwarded', { xmlns: NS_FORWARD }, inner)))
+  }
+
+  function request(id = 'c') {
+    return carbon('sent', xml('message', { from: own + '/tablet', to: peer, type: 'chat', id },
+      xml('origin-id', { xmlns: NS_STANZA_ID, id }),
+      xml('encryption', { xmlns: NS_EME, namespace: 'urn:xmpp:omemo:2' }),
+      xml('encrypted', { xmlns: 'urn:xmpp:omemo:2' }), xml('request', { xmlns: NS_RECEIPTS })))
+  }
+
+  function receipt(id = 'c', from = peer + '/phone', type = 'chat') {
+    return xml('message', { from, to: own + '/tablet', type }, xml('received', { xmlns: NS_RECEIPTS, id }))
+  }
+
+  it('requests a receipt on the encrypted retry and matches a direct ack after reconnect', async () => {
+    const { chat, deps, resend } = setup([['a', 'b']])
+    resend.mockRestore()
+    const manager = await enableEncryption(deps)
+    const writes: Element[] = []
+    deps.sendStanza = async (stanza, beforeWrite) => { beforeWrite?.(); writes.push(stanza) }
+    try {
+      await chat.resendMessage(peer, 'control', 'control', undefined, undefined, undefined, true)
+      expect(writes[0].getChild('request', NS_RECEIPTS)).toBeUndefined()
+      await chat.resendMessage(peer, 'c', 'c', undefined, undefined, undefined, true, undefined, true)
+      expect(writes[1].getChildren('request', NS_RECEIPTS)).toHaveLength(1)
+      expect(writes[1].attrs.id).toBe('c')
+      const ack = receipt()
+      ack.attrs.to = own + '/desktop'
+      chat.handle(ack)
+      deps.getCurrentJid = () => own + '/new-resource'
+      expect(await chat.reconcileEncryptedBurst(peer, burst.slice(0, 3), { recoverArchiveGap: true }))
+        .toEqual({ archived: ['a', 'b'], confirmed: ['c'], retried: [] })
+      expect(writes).toHaveLength(2)
+    } finally { await manager.shutdown() }
+  })
+
+  it('matches a receipt carbon with a sent request and keeps the gap distinct from MAM', async () => {
+    const { chat, resend } = setup([['a', 'b']])
+    chat.handle(request())
+    chat.handle(carbon('received', receipt()))
+    chat.handle(carbon('received', receipt()))
+    expect(await chat.reconcileEncryptedBurst(peer, burst, { recoverArchiveGap: true })).toEqual({
+      archived: ['a', 'b'], confirmed: ['c'], retried: ['d'],
+    })
+    expect(resend.mock.calls.map(call => call[2])).toEqual(['d'])
+    const next = setup([['a', 'b', 'd']])
+    next.chat.handle(request())
+    next.chat.handle(carbon('received', receipt()))
+    expect(await next.chat.reconcileEncryptedBurst(peer, burst, { recoverArchiveGap: true })).toEqual({
+      archived: ['a', 'b', 'd'], confirmed: ['c'], retried: [],
+    })
+    expect(next.resend).not.toHaveBeenCalled()
+  })
+
+  it('restores persisted carbon evidence after restart and retains later pending writes', async () => {
+    const storage = new InMemoryStorageBackend()
+    function restart() {
+      const client = setup([['a', 'b']])
+      client.deps.getBurstStorage = () => storage
+      return client.chat
+    }
+    const first = restart()
+    first.handle(request())
+    first.handle(carbon('received', receipt()))
+    await first.flushDeliveryReceipts()
+    const other = setup([['a', 'b']])
+    other.deps.getCurrentJid = () => 'other@example.org/desktop'
+    other.deps.getBurstStorage = () => storage
+    await expect(other.chat.reconcileEncryptedBurst(peer, burst, { recoverArchiveGap: true }))
+      .rejects.toThrow('Unconfirmed recovery archive gap')
+    expect(other.resend).not.toHaveBeenCalled()
+
+    const second = restart()
+    await expect(second.reconcileEncryptedBurst(peer, burst, { recoverArchiveGap: true })).resolves.toEqual({
+      archived: ['a', 'b'], confirmed: ['c'], retried: ['d'],
+    })
+    second.handle(request('d'))
+    await second.flushDeliveryReceipts()
+    await expect(restart().reconcileEncryptedBurst(peer, burst, { recoverArchiveGap: true }))
+      .rejects.toThrow('Multiple unarchived')
+  })
+
+  it('blocks retries with missing, corrupt or uncommitted receipt evidence after restart', async () => {
+    const storage = new InMemoryStorageBackend()
+    const first = setup([])
+    first.deps.getBurstStorage = () => storage
+    first.chat.handle(request())
+    await first.chat.flushDeliveryReceipts()
+    const keys = await storage.list('')
+    expect(keys).toHaveLength(1)
+    vi.spyOn(storage, 'put').mockRejectedValueOnce(new Error('disk full'))
+    first.chat.handle(receipt())
+    await expect(first.chat.flushDeliveryReceipts()).rejects.toThrow('disk full')
+
+    async function blocked() {
+      const { chat, deps, resend } = setup([['a', 'b']])
+      deps.getBurstStorage = () => storage
+      await expect(chat.reconcileEncryptedBurst(peer, burst, { recoverArchiveGap: true })).rejects.toThrow()
+      expect(resend).not.toHaveBeenCalled()
+    }
+    await blocked()
+    await storage.put(keys[0], new TextEncoder().encode('['))
+    await blocked()
+    await storage.delete(keys[0])
+    await blocked()
+  })
+
+  it('requires an observed request and matching receipt from the peer on the same account', async () => {
+    for (const events of [
+      [receipt()], [receipt(), request()], [request()], [request(), receipt('b')],
+      [request(), receipt('c', 'elsewhere@example.org')],
+      [request(), receipt('c', peer, 'error')], [request(), receipt('c', peer, 'groupchat')],
+      [request(), carbon('received', receipt(), peer)], [request(), carbon('sent', receipt())],
+    ]) {
+      const { chat, resend } = setup([['a', 'b']])
+      for (const event of events) chat.handle(event)
+      await expect(chat.reconcileEncryptedBurst(peer, burst, { recoverArchiveGap: true })).rejects.toThrow('Unconfirmed')
+      expect(resend).not.toHaveBeenCalled()
+    }
+    const { chat, deps, resend } = setup([['a', 'b']])
+    chat.handle(request())
+    chat.handle(carbon('received', receipt()))
+    deps.getCurrentJid = () => 'another@example.org/desktop'
+    await expect(chat.reconcileEncryptedBurst(peer, burst, { recoverArchiveGap: true })).rejects.toThrow()
+    expect(resend).not.toHaveBeenCalled()
+  })
+
+  it('does not retry a second unarchived write after the confirmed gap', async () => {
+    const { chat, resend } = setup([['a', 'b']])
+    chat.handle(request())
+    chat.handle(carbon('received', receipt()))
+    chat.handle(request('d'))
+    await expect(chat.reconcileEncryptedBurst(peer, burst, { recoverArchiveGap: true })).rejects.toThrow()
+    expect(resend).not.toHaveBeenCalled()
+  })
+
+  it('blocks recovery on a missing anchor, a stale gap or a second hole', async () => {
+    for (const [id, rows] of [
+      ['a', ['b']], ['other', ['a', 'b']], ['c', ['a']],
+      ['c', ['a', 'b', 'c']], ['b', ['a', 'd']], ['c', ['a', 'b', 'd', 'd']],
+    ] as const) {
+      const { chat, resend } = setup([[...rows]])
+      chat.handle(request(id))
+      chat.handle(carbon('received', receipt(id)))
+      await expect(chat.reconcileEncryptedBurst(peer, burst, { recoverArchiveGap: true })).rejects.toThrow()
+      expect(resend).not.toHaveBeenCalled()
+    }
+  })
 
   it('refuses unstable or truncated results', async () => {
     for (const { chat, resend } of [setup([['a']], false), setup([['a']], true, 3)]) {
@@ -400,4 +620,77 @@ it('confirms only outgoing unconfirmed rows, without retrying gaps or overwritin
     messageId: id, updates: { deliveryError: undefined, stanzaId: String(i * 2), ownArchiveBy: own },
   }]))
   expect(resend).not.toHaveBeenCalled()
+})
+it('restores sealed composer rows after a crash and offers retry only for missing sends', async () => {
+  const storage = new InMemoryStorageBackend()
+  const first = setup([])
+  first.deps.getOmemoOutboxStorage = () => storage
+  for (const { id, body } of burst) {
+    await first.mam.pendingTexts.stage(peer, id, body, { protocolId: 'omemo:2', trust: 'verified' })
+  }
+  const { mam, deps, resend } = setup([['a', 'b']])
+  deps.getOmemoOutboxStorage = () => storage
+  deps.stores = { chat: { getConversationMessages: () => [] } } as unknown as ModuleDependencies['stores']
+  await mam.confirmArchivedSends(peer)
+  const restored = vi.mocked(deps.emitSDK).mock.calls.filter(([event]) => event === 'chat:message')
+  expect(restored).toMatchObject(burst.map(({ id, body }, i) => ['chat:message', {
+    isLiveArrival: false, message: { id, body, originId: id, isOutgoing: true,
+      ...(i < 2 ? { stanzaId: String(i) } : { deliveryError: { condition: 'unconfirmed-delivery' } }),
+    },
+  }]))
+  expect(resend).not.toHaveBeenCalled()
+  expect(await storage.list('')).toHaveLength(2)
+})
+it('recognizes a persisted receipt on cold start without fabricating an archive ID', async () => {
+  const storage = new InMemoryStorageBackend()
+  function desktop() {
+    const client = setup([[]])
+    client.deps.getOmemoOutboxStorage = client.deps.getBurstStorage = () => storage
+    client.deps.stores = { chat: { getConversationMessages: () => [] } } as unknown as ModuleDependencies['stores']
+    return client
+  }
+  const first = desktop()
+  await first.mam.pendingTexts.stage(peer, 'sent', 'text', { protocolId: 'omemo:2', trust: 'verified' })
+  first.mam.burstReceipts.request(own, peer, 'sent')
+  first.chat.handle(xml('message', { from: peer + '/phone', to: own, type: 'chat' },
+    xml('received', { xmlns: NS_RECEIPTS, id: 'sent' })))
+  await first.chat.flushDeliveryReceipts()
+  const next = desktop()
+  await next.mam.confirmArchivedSends(peer)
+  expect(next.deps.emitSDK).toHaveBeenCalledWith('chat:message', expect.objectContaining({
+    message: expect.objectContaining({ id: 'sent', stanzaId: undefined, deliveryError: undefined }),
+  }))
+  expect(await next.mam.pendingTexts.cold(own, peer)).toEqual([])
+})
+
+it('retires accepted composer text from sealed storage on the matching stream acknowledgement', async () => {
+  const { deps, mam } = setup([])
+  const storage = new InMemoryStorageBackend()
+  deps.getOmemoOutboxStorage = () => storage
+  let acknowledge: (stanza: Element) => void
+  const streamManagement = { on: (_: string, handler: typeof acknowledge) => { acknowledge = handler } }
+  deps.getXmpp = () => ({ streamManagement }) as ReturnType<typeof deps.getXmpp>
+  await mam.pendingTexts.stage(peer, 'id', 'text', { protocolId: 'omemo:2', trust: 'verified' })
+  acknowledge!(xml('message', { to: 'elsewhere@example.org', id: 'id' }))
+  expect(await storage.list('')).toHaveLength(1)
+  acknowledge!(xml('message', { to: peer, id: 'id' }))
+  expect(await storage.list('')).toHaveLength(0)
+})
+it('preserves the original ordering when a retry crashes before cache restoration', async () => {
+  const storage = new InMemoryStorageBackend()
+  const reopen = () => {
+    const { mam, deps } = setup([])
+    deps.getOmemoOutboxStorage = () => storage
+    return mam.pendingTexts
+  }
+  const security = { protocolId: 'omemo:2', trust: 'verified' } as const
+  const first = reopen()
+  await first.stage(peer, 'first', 'one', security)
+  await first.stage(peer, 'second', 'two', security)
+  const next = reopen()
+  const before = await next.cold(own, peer)
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000)
+  try { await next.stage(peer, 'first', 'one', security) } finally { clock.mockRestore() }
+  const after = await reopen().cold(own, peer)
+  expect(after.map(row => row.message)).toEqual(before.map(row => row.message))
 })
