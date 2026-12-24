@@ -63,9 +63,10 @@ if [[ ${5:-} = conversations ]]; then
     request_handlers:
       "/upload": mod_http_upload
 EOF
-  if [[ ${OMEMO_ANDROID:-} != owner-crash && ${OMEMO_ANDROID:-} != owner-reconnect && ${OMEMO_ANDROID:-} != competing-takeover && ${OMEMO_ANDROID:-} != cascading-crash ]]; then
-    cp "$(dirname "$config")/conversations-mam.erl" observer.erl
-  fi
+  case ${OMEMO_ANDROID:-} in
+    owner-crash|owner-reconnect|competing-takeover|cascading-crash|cascading-reconnect) ;;
+    *) cp "$(dirname "$config")/conversations-mam.erl" observer.erl ;;
+  esac
   # Offline/MAM cases require rapid expiry. The burst replay case needs a
   # live XEP-0198 session while the sender replaces its WebSocket.
   resume=1
