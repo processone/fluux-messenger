@@ -414,67 +414,84 @@ async function recoverTogether(desktop: LivePeer, tablet: LivePeer, phone: numbe
   }
 }
 
-// Keep the worker, encryption manager and pending send alive while its
-// transport expires. The desktop has already sent 6 when it pauses on 7.
+// Keep the worker, manager and pending write alive across stream expiry.
+async function suspendRetry(peer: LivePeer) {
+  await expect.poll(() => peer.recovery('status'), { timeout: 10_000 }).toMatchObject({ paused: true, deletes: 0 })
+  const from = await peer.sentCursor()
+  const previous = await peer.network('pause')
+  const online = peer.reconnectAt(Date.now()).catch((error: unknown) => error)
+  await expect.poll(async () => (await peer.network('status')).offline, { timeout: 5000 }).toBe(true)
+  return {
+    async reconnect() {
+      await peer.network('resume')
+      expect(await online).toEqual({ sameManager: true, observedDisconnect: true })
+      expect((await peer.network('status')).sessions.slice(previous.sessions.length)).toEqual(['fresh'])
+      expect((await peer.recovery('status')).paused).toBe(true)
+    },
+    async verifyNoWrites() {
+      expect((await peer.recovery('status')).deletes).toBe(0)
+      expect(await peer.sentSince({ from, to, allow: '' })).toBe(0)
+    },
+  }
+}
+
+// Explicit new requests must also wait for the final owner and then find the full batch.
+async function finishWithReturningOwners(
+  final: LivePeer, owners: LivePeer[], messages: Array<{ id: string; body: string }>,
+) {
+  const baselines = await Promise.all(owners.map(peer => peer.recovery('status')))
+  const [results] = await Promise.all([
+    Promise.all(owners.map(peer => peer.reconcile({ to, messages }))),
+    (async () => {
+      await Promise.all(owners.map((peer, i) => expect.poll(async () =>
+        (await peer.recovery('status')).conflicts, { timeout: 5000 }).toBeGreaterThan(baselines[i].conflicts)))
+      expect(await final.recovery('status')).toMatchObject({ paused: true, deletes: 0 })
+      await final.recovery('release')
+    })(),
+  ])
+  for (const result of results) {
+    expect(result).toEqual({ archived: messages.map(m => m.id), retried: [], wireIds: [], outgoing: [] })
+  }
+}
+
 async function reconnectDuringTakeover(
   desktop: LivePeer, tablet: LivePeer, messages: Array<{ id: string; body: string }>, stopped: Promise<unknown>,
 ) {
-  const paused = (peer: LivePeer) =>
-    expect.poll(async () => (await peer.recovery('status')).paused, { timeout: 10_000 }).toBe(true)
-  await paused(tablet)
-  const from = await tablet.sentCursor()
-  const previous = await tablet.network('pause')
   try {
-    const [online] = await Promise.all([tablet.reconnectAt(Date.now()), (async () => {
-      try {
-        await expect.poll(async () => (await tablet.network('status')).offline).toBe(true)
-        await paused(desktop)
-      } finally {
-        await tablet.network('resume')
-      }
-    })()])
-    expect(online).toEqual({ sameManager: true, observedDisconnect: true })
-    expect((await tablet.network('status')).sessions.slice(previous.sessions.length)).toEqual(['fresh'])
-    expect((await desktop.recovery('status')).paused).toBe(true)
+    const suspended = await suspendRetry(tablet)
+    await expect.poll(() => desktop.recovery('status'), { timeout: 10_000 }).toMatchObject({ paused: true })
+    await suspended.reconnect()
     await tablet.recovery('release')
     expect(await stopped).toMatchObject({ message: expect.stringContaining('Recovery stream changed') })
-    expect((await tablet.recovery('status')).deletes).toBe(0)
-    expect(await tablet.sentSince({ from, to, allow: '' })).toBe(0)
-
-    // Even an explicit new request must contend until the desktop finishes.
-    const [fresh] = await Promise.all([
-      tablet.reconcile({ to, messages }),
-      (async () => {
-        await expect.poll(async () => (await tablet.recovery('status')).conflicts, { timeout: 5000 }).toBeGreaterThan(0)
-        expect((await desktop.recovery('status')).paused).toBe(true)
-        await desktop.recovery('release')
-      })(),
-    ])
-    return fresh
+    await suspended.verifyNoWrites()
+    await finishWithReturningOwners(desktop, [tablet], messages)
   } finally {
-    await Promise.all([desktop.recovery('release'), tablet.recovery('release')])
+    await Promise.all([tablet.network('resume'), desktop.recovery('release'), tablet.recovery('release')])
   }
 }
 
 async function competeForTakeover(
   peers: [LivePeer, LivePeer], tablet: LivePeer, messages: Array<{ id: string; body: string }>, stopped: Promise<unknown>,
-  afterSix?: () => Promise<void>,
+  checkPrefix?: (count: number) => Promise<void>,
 ) {
   const status = () => Promise.all(peers.map(peer => peer.recovery('status')))
   await Promise.all(peers.map(peer => peer.recovery('race')))
-  let crashed: LivePeer | undefined
-  const attempts = peers.map(peer => peer.reconcile({ to, messages, pauseBefore: afterSix ? messages[6].id : undefined })
+  let displaced: LivePeer | undefined
+  const attempts = peers.map(peer => peer.reconcile({ to, messages, pauseBefore: checkPrefix ? messages[6].id : undefined })
     .catch((error: unknown) => {
-      if (peer !== crashed) throw error
-      expect(error).toMatchObject({ message: expect.stringContaining('Peer worker exited') })
+      if (peer !== displaced) throw error
+      expect(error).toMatchObject({ message: expect.stringContaining(delayedReconnect ? 'Recovery stream changed' : 'Peer worker exited') })
       return undefined
     }))
   try {
     const coordinate = async () => {
       await expect.poll(async () => (await status()).every(s => s.conflicts > 0), { timeout: 5000 }).toBe(true)
       expect((await status()).some(s => s.successor || s.reading)).toBe(false)
-      await tablet.crash()
-      expect(await stopped).toMatchObject({ message: expect.stringContaining('Peer worker exited') })
+      const suspendedTablet = delayedReconnect ? await suspendRetry(tablet) : undefined
+      if (!suspendedTablet) {
+        await tablet.crash()
+        expect(await stopped).toMatchObject({ message: expect.stringContaining('Peer worker exited') })
+      }
 
       // Both clients must independently discover the same orphan before either creates its child.
       await expect.poll(async () => (await status()).every(s => !!s.successor), { timeout: 10_000 }).toBe(true)
@@ -489,18 +506,32 @@ async function competeForTakeover(
       const claims = await status()
       const winner = claims.findIndex(s => s.reading)
       const loser = 1 - winner
-      if (afterSix) {
+      if (checkPrefix) {
         const first = peers[winner]
         const remaining = peers[loser]
         await first.recovery('resume-archive')
         await expect.poll(() => first.recovery('status'), { timeout: 10_000 }).toMatchObject({ paused: true, deletes: 0 })
-        await afterSix()
+        await checkPrefix(6)
         expect((await remaining.recovery('status')).waitingRoot).toBe(true)
-        crashed = first
-        await first.crash()
-        expect(await attempts[winner]).toBeUndefined()
-        // Continue the original losing request, including its accumulated contention.
-        await remaining.recovery('release')
+        displaced = first
+        if (suspendedTablet) {
+          const suspendedFirst = await suspendRetry(first)
+          // Continue the losing request and hold 8 after it recovers 7.
+          await remaining.recovery({ pauseBefore: messages[7].id })
+          await expect.poll(() => remaining.recovery('status'), { timeout: 10_000 })
+            .toMatchObject({ paused: true, wins: 1, deletes: 0 })
+          await checkPrefix(7)
+          await Promise.all([suspendedTablet.reconnect(), suspendedFirst.reconnect()])
+          await Promise.all([tablet.recovery('release'), first.recovery('release')])
+          expect(await stopped).toMatchObject({ message: expect.stringContaining('Recovery stream changed') })
+          expect(await attempts[winner]).toBeUndefined()
+          await Promise.all([suspendedTablet.verifyNoWrites(), suspendedFirst.verifyNoWrites()])
+          await finishWithReturningOwners(remaining, [tablet, first], messages)
+        } else {
+          await first.crash()
+          expect(await attempts[winner]).toBeUndefined()
+          await remaining.recovery('release')
+        }
         await attempts[loser]
         expect(await remaining.recovery('status')).toMatchObject({ wins: 1, deletes: 3 })
         return loser
@@ -515,17 +546,23 @@ async function competeForTakeover(
       return winner
     }
     const [results, finisher] = await Promise.all([Promise.all(attempts), coordinate()])
-    if (!crashed) {
+    if (!displaced) {
       expect(results[1 - finisher]).toEqual({ archived: messages.map(m => m.id), retried: [], wireIds: [], outgoing: [] })
     }
-    return [results[finisher]!, undefined, crashed] as const
+    return [results[finisher]!, displaced] as const
   } finally {
-    await Promise.all(peers.filter(peer => peer !== crashed).map(peer => peer.recovery('release')))
+    if (delayedReconnect) {
+      await Promise.all([tablet, ...peers].map(peer => peer.network('resume')))
+      await tablet.recovery('release')
+    }
+    await Promise.all(peers.filter(peer => delayedReconnect || peer !== displaced).map(peer => peer.recovery('release')))
   }
 }
 
 const sdkContact = process.env.OMEMO_LIVE_CLAIMS === '1' && !process.env.OMEMO_ANDROID
-const cascadingCrash = process.env.OMEMO_ANDROID === 'cascading-crash' ||
+const delayedReconnect = process.env.OMEMO_ANDROID === 'cascading-reconnect' ||
+  (sdkContact && process.env.OMEMO_CASCADING_RECONNECT === '1')
+const cascadingCrash = delayedReconnect || process.env.OMEMO_ANDROID === 'cascading-crash' ||
   (sdkContact && process.env.OMEMO_CASCADING_CRASH === '1')
 const competingTakeover = cascadingCrash || process.env.OMEMO_ANDROID === 'competing-takeover' ||
   (sdkContact && process.env.OMEMO_COMPETING_TAKEOVER === '1')
@@ -535,7 +572,9 @@ const ownerLoss = competingTakeover || ownerReconnect || sdkContact || process.e
 const dualRecovery = ownerLoss || process.env.OMEMO_ANDROID === 'dual-recovery'
 const reconcileBurst = dualRecovery || process.env.OMEMO_ANDROID === 'burst-mam'
 const expiredBurst = reconcileBurst || process.env.OMEMO_ANDROID === 'burst-expiry'
-it.runIf(ws && (expiredBurst || process.env.OMEMO_ANDROID === 'burst-loss'))(cascadingCrash
+it.runIf(ws && (expiredBurst || process.env.OMEMO_ANDROID === 'burst-loss'))(delayedReconnect
+  ? 'rejects both stale retries when former owners reconnect during the final takeover'
+  : cascadingCrash
   ? 'recovers the remaining suffix when the winning successor also crashes'
   : competingTakeover
   ? 'allows only one of two competing successors to resume an interrupted recovery'
@@ -627,7 +666,7 @@ it.runIf(ws && (expiredBurst || process.env.OMEMO_ANDROID === 'burst-loss'))(cas
       }
       if (dualRecovery) {
         const tablet = await fixture.connect('sender', 'tablet', ['omemo2', 'legacy'], {
-          stateRoot, manualArchive: true, rotationClock: ownerReconnect ? Date.now() : undefined,
+          stateRoot, manualArchive: true, rotationClock: ownerReconnect || delayedReconnect ? Date.now() : undefined,
         })
         expect(tablet.device).not.toBe(sender.device)
         expect(tablet.fingerprint === sender.fingerprint).toBe(false)
@@ -641,29 +680,34 @@ it.runIf(ws && (expiredBurst || process.env.OMEMO_ANDROID === 'burst-loss'))(cas
           if (early) await tablet.recovery('hold')
           const interrupted = tablet.reconcile({ to, messages, pauseBefore: sent.ids[split] })
           const stopped = interrupted.catch((error: unknown) => error)
+          const checkPrefix = async (count: number) => {
+            if (androidOwnerLoss) await drive('check-burst', prefix, String(count))
+            else await expect.poll(observed, { timeout: 10_000 }).toEqual(sent.ids.slice(0, count))
+          }
           if (early) {
             await expect.poll(async () => (await tablet.recovery('status')).reading, { timeout: 10_000 }).toBe(true)
-          } else if (androidOwnerLoss) await drive('check-burst', prefix, String(split))
-          else await expect.poll(observed, { timeout: 10_000 }).toEqual(sent.ids.slice(0, split))
+          } else await checkPrefix(split)
           const laptop = competingTakeover
-            ? await fixture.connect('sender', 'laptop', ['omemo2', 'legacy'], { stateRoot, manualArchive: true })
+            ? await fixture.connect('sender', 'laptop', ['omemo2', 'legacy'], {
+                stateRoot, manualArchive: true, rotationClock: delayedReconnect ? Date.now() : undefined,
+              })
             : undefined
           if (laptop) {
             expect(new Set([sender.device, tablet.device, laptop.device]).size).toBe(3)
             expect(new Set([sender.fingerprint, tablet.fingerprint, laptop.fingerprint]).size).toBe(3)
             await laptop.decide({ peer: to, fingerprint: recipient.fingerprint, decision: 'verified' })
           }
-          const afterSix = async () => {
-            if (androidOwnerLoss) await drive('check-burst', prefix, '6')
-            else await expect.poll(observed, { timeout: 10_000 }).toEqual(sent.ids.slice(0, 6))
-          }
-          const [result, returning, crashed] = laptop
-            ? await competeForTakeover([sender, laptop], tablet, messages, stopped, cascadingCrash ? afterSix : undefined)
+
+          const [result, crashed] = laptop
+            ? await competeForTakeover([sender, laptop], tablet, messages, stopped, cascadingCrash ? checkPrefix : undefined)
             : await Promise.all([
                 sender.reconcile({ to, messages, pauseBefore: ownerReconnect ? sent.ids[split + 1] : undefined }),
                 (async () => {
                   await expect.poll(async () => (await sender.recovery('status')).conflicts, { timeout: 5000 }).toBeGreaterThan(0)
-                  if (ownerReconnect) return reconnectDuringTakeover(sender, tablet, messages, stopped)
+                  if (ownerReconnect) {
+                    await reconnectDuringTakeover(sender, tablet, messages, stopped)
+                    return undefined
+                  }
                   await tablet.crash()
                   expect(await stopped).toMatchObject({ message: expect.stringContaining('Peer worker exited') })
                   return undefined
@@ -678,9 +722,7 @@ it.runIf(ws && (expiredBurst || process.env.OMEMO_ANDROID === 'burst-loss'))(cas
             recipients: { [protocol]: expect.arrayContaining([target]) },
           })))
           const complete = { archived: sent.ids, retried: [], wireIds: [], outgoing: [] }
-          if (ownerReconnect) {
-            expect(returning).toEqual(complete)
-          } else {
+          if (!ownerReconnect && !delayedReconnect) {
             const restart = async (previous: LivePeer, resource: string) => {
               const restarted = await fixture.connect('sender', resource, ['omemo2', 'legacy'], { stateRoot, manualArchive: true })
               expect(restarted.device).toBe(previous.device)

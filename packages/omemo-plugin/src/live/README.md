@@ -545,6 +545,37 @@ traversal to 12 retired ancestors across all polls. Exhaustion stops
 recovery. Each takeover still requires authoritative discovery and
 synchronous archive writes.
 
+### Delayed reconnections after cascading takeovers
+
+Use the [competing takeover setup](#competing-takeovers-after-an-owner-crash)
+with a fresh stock server. For Android Conversations run
+
+```sh
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --cascading-reconnect
+```
+
+For a Fluux recipient, keep `OMEMO_LIVE_CLAIMS=1` and the same WebSocket
+and state settings and run
+
+```sh
+OMEMO_CASCADING_RECONNECT=1 npm run test:run -w @fluux/omemo-plugin -- src/live/conversations.live.test.ts
+```
+
+The [crash scenario](#cascading-recovery-crashes) tests process death.
+This variant cuts the two owners' sockets and blocks reconnect traffic
+until both streams expire. Their workers retain the encryption managers
+and pending writes for 6 and 7. The final owner must recover 7 and pause
+before 8. Once the recipient shows exactly 1–7, both former owners
+reconnect on fresh streams before the harness releases either pending
+write. Both old requests must fail with a stream change, send nothing
+and leave all claims intact.
+
+Both former owners then explicitly request recovery again. Each must
+hit a new conflict while the final owner is paused. After 8 is sent,
+both requests must find all eight IDs in MAM and retry nothing.
+The test checks ordered delivery, archive IDs, claim cleanup and fresh
+two-way encrypted messaging under the same server assumptions.
+
 ### Desktop MAM recovery across restarts
 
 Use the macOS lab setup from the desktop Settings test and rebuild all three

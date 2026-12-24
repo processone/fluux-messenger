@@ -60,7 +60,7 @@ export interface PeerRequests {
   connect: { input: undefined; output: Identity }
   send: { input: Content & { to: string; inspectExchange?: boolean }; output: { id?: string; captionId?: string; code?: string; outgoing: Wire[] } }
   recovery: {
-    input: 'hold' | 'race' | 'contend' | 'resume-archive' | 'status' | 'release'
+    input: 'hold' | 'race' | 'contend' | 'resume-archive' | 'status' | 'release' | { pauseBefore: string }
     output: {
       reading: boolean; conflicts: number; paused: boolean; deletes: number
       successor?: string; wins: number; losses: number; waitingRoot: boolean
@@ -516,7 +516,11 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
       successorGate?.release()
       successorGate = undefined
     }
-    if (action === 'release' || action === 'resume-archive') {
+    if (typeof action === 'object') {
+      if (!race.waitingRoot || !retryPause || retryPause.waiting) throw new Error('Expected a waiting contender')
+      retryPause.id = action.pauseBefore
+    }
+    if (action === 'release' || action === 'resume-archive' || typeof action === 'object') {
       recoveryGate?.release()
       recoveryGate = undefined
     }
@@ -529,7 +533,8 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
     const result = await manualQuery.run(new Set<string>(), () => client.messages.reconcileEncryptedBurst(to, messages, {
       authoritativeResourceDiscovery: process.env.OMEMO_LIVE_CLAIMS === '1' ||
         process.env.OMEMO_ANDROID === 'owner-crash' || process.env.OMEMO_ANDROID === 'owner-reconnect' ||
-        process.env.OMEMO_ANDROID === 'competing-takeover' || process.env.OMEMO_ANDROID === 'cascading-crash',
+        process.env.OMEMO_ANDROID === 'competing-takeover' || process.env.OMEMO_ANDROID === 'cascading-crash' ||
+        process.env.OMEMO_ANDROID === 'cascading-reconnect',
     }))
     await client.barrier()
     const sent = outgoing.slice(start).filter(stanza => stanza.attrs.to === to && !isEmptyReply(stanza) &&

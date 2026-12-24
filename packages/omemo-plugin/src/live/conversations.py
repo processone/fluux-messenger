@@ -342,7 +342,7 @@ disk.dataPartition.size=3G
         else:
             raise TimeoutError("Android or ejabberd boot timed out")
         check_device()
-        if scenario in ("persistence", "withdrawal", "notifications", "reconnect", "partial-sync", "concurrent", "burst-loss", "burst-expiry", "burst-mam", "dual-recovery", "owner-crash", "owner-reconnect", "competing-takeover", "cascading-crash", "desktop-mam", "desktop-retry"):
+        if scenario in ("persistence", "withdrawal", "notifications", "reconnect", "partial-sync", "concurrent", "burst-loss", "burst-expiry", "burst-mam", "dual-recovery", "owner-crash", "owner-reconnect", "competing-takeover", "cascading-crash", "cascading-reconnect", "desktop-mam", "desktop-retry"):
             adb("shell", "settings", "put", "system", "screen_off_timeout", "900000")
         for setting in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
             adb("shell", "settings", "put", "global", setting, "0")
@@ -394,6 +394,7 @@ if __name__ == "__main__":
     scenarios.add_argument("--owner-reconnect", dest="scenario", action="store_const", const="owner-reconnect")
     scenarios.add_argument("--competing-takeover", dest="scenario", action="store_const", const="competing-takeover")
     scenarios.add_argument("--cascading-crash", dest="scenario", action="store_const", const="cascading-crash")
+    scenarios.add_argument("--cascading-reconnect", dest="scenario", action="store_const", const="cascading-reconnect")
     scenarios.add_argument("--dual-recovery", dest="scenario", action="store_const", const="dual-recovery")
     scenarios.add_argument("--burst-mam", dest="scenario", action="store_const", const="burst-mam")
     scenarios.add_argument("--burst-expiry", dest="scenario", action="store_const", const="burst-expiry")
