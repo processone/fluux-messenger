@@ -125,10 +125,10 @@ self.addEventListener('push', (event) => {
           isAndroid: /android/i.test(self.navigator.userAgent),
           locale: self.navigator.language,
         })
-        // renotify with silent throws a TypeError, which would replace the message with the generic fallback.
+        // An Off room must not re-alert when its notification is replaced, so renotify is dropped for it only.
         await self.registration.showNotification(built.title, {
           ...built.options,
-          ...(silent ? { renotify: false } : {}),
+          ...(quietRoom ? { renotify: false } : {}),
           silent,
         } as NotificationOptions)
 

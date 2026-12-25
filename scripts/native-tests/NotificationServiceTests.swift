@@ -775,7 +775,7 @@ import UniformTypeIdentifiers
         defer { try? FileManager.default.removeItem(at: root) }
         let json = #"{"account":"me@example.com","contacts":{"alice@example.com":"Alice"},"rooms":{"quiet@muc.example.com":"Quiet","team@muc.example.com":"Team"},"quietRooms":["quiet@muc.example.com","gone@muc.example.com"]}"#
         let names = try JSONDecoder().decode(SharedNames.self, from: Data(json.utf8))
-        let badge = SharedBadge(unread: [], events: 2, notifyAllRooms: ["team@muc.example.com"], account: "me@example.com")
+        let badge = SharedBadge(unread: [], events: 2, notifyAllRooms: ["team@muc.example.com", "quiet@muc.example.com"], account: "me@example.com")
         try badge.writeIfChanged(root: root)
         func deliver(_ from: String, _ extra: [String: Any] = [:]) -> UNNotificationContent {
             let content = UNMutableNotificationContent()

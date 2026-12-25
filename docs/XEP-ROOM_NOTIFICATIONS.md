@@ -74,7 +74,7 @@ Push notifications delivered while the client is closed are built by the platfor
 - Web: the service worker reads the list of Off rooms the app last stored. For a push from one of them it shows the notification with `silent` set and does not raise the badge dot.
 - Android: not quieted yet. The push alerts as before.
 
-The lists reflect the level in effect when the app last ran, session choice included. A level changed in another Fluux session reaches a device once that device runs Fluux and reads the bookmark; until then its closed-app pushes follow the previous level. A device that has not shared a list yet treats every room as Mentions only.
+The lists reflect the level in effect when the app last ran, session choice included. A level changed in another Fluux session reaches a device once that device runs Fluux and reads the bookmark; until then its closed-app pushes follow the previous level. A device that has not received a list yet quiets no room: on iOS the extension keeps counting by the shared badge, and the web worker alerts as before.
 
 ---
 

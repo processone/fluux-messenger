@@ -339,6 +339,14 @@ describe('background push sound preference', () => {
       expect(setAppBadge).toHaveBeenCalledTimes(2)
     })
 
+    it('keeps the re-alert on coalesced pushes of another room when sound is off', async () => {
+      await persistPushSoundEnabled(false, 2)
+      await persistPushQuietRooms([room.from], [room.from])
+      await loadWorker()
+      await push({ ...room, from: 'other@muc.example.com' })
+      expect(showNotification).toHaveBeenLastCalledWith('Team', expect.objectContaining({ silent: true, renotify: true }))
+    })
+
     it('keeps an Off room across a reload before its bookmark is back, and forgets it once the level changes', async () => {
       await persistPushQuietRooms([room.from], [room.from])
       await persistPushQuietRooms(['other@muc.example.com'], [])

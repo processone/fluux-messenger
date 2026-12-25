@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
-import { connectionStore, roomStore, rosterStore, resolveNotifyLevel } from '@fluux/sdk'
+import { connectionStore, roomStore, rosterStore } from '@fluux/sdk'
 import { platform } from '@/platform'
+import { quietRoomJids } from '@/utils/quietRoomJids'
 import { clearPushQuietRooms, persistPushQuietRooms } from '@/utils/pushQuietRooms'
 
 /**
@@ -17,8 +18,8 @@ export function usePushQuietRooms(): void {
       if (!account || !roster.isLoaded || roster.accountJid !== account) return
       const rooms = [...roomStore.getState().rooms.values()]
       const known = rooms.map(room => room.jid)
-      const quiet = rooms.filter(room => resolveNotifyLevel(room) === 'none').map(room => room.jid).sort()
-      const signature = JSON.stringify([account, known.length, quiet])
+      const quiet = quietRoomJids(rooms)
+      const signature = JSON.stringify([account, known, quiet])
       if (signature === shared) return
       shared = signature
       void persistPushQuietRooms(known, quiet)

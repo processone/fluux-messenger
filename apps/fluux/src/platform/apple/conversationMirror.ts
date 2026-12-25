@@ -1,4 +1,5 @@
-import { connectionStore, roomStore, rosterStore, chatStore, resolveNotifyLevel } from '@fluux/sdk'
+import { connectionStore, roomStore, rosterStore, chatStore } from '@fluux/sdk'
+import { quietRoomJids } from '@/utils/quietRoomJids'
 import { platform } from '@/platform'
 import { shortcutConversations } from '@/utils/shortcutConversation'
 import { observeWidgetSupport, widgetSessionSupported, type WidgetWriteResult } from './widgetSupport'
@@ -22,15 +23,6 @@ export function pushSenderNames(
   rooms: Iterable<{ jid: string; name: string }>,
 ): PushSenderNames {
   return { contacts: namesByJid(contacts), rooms: namesByJid(rooms) }
-}
-
-/** Rooms whose level is Off, which the iOS extension delivers passively and never counts. */
-export function quietRoomJids(rooms: Iterable<{ jid: string } & Parameters<typeof resolveNotifyLevel>[0]>): string[] {
-  const quiet: string[] = []
-  for (const room of rooms) {
-    if (resolveNotifyLevel(room) === 'none') quiet.push(room.jid)
-  }
-  return quiet.sort()
 }
 
 function supportsMirror(): boolean {
