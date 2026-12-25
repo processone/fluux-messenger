@@ -118,6 +118,14 @@ no message, no unencrypted fallback and no plain file upload.
 
 Comparisons go through `fingerprintsEqual`, which ignores case and whitespace.
 
+A decision you make is saved before it is reported as done. When this device's
+storage refuses to save it, the key keeps its previous decision and you see an
+error saying your decision was not saved. The seal covers only the records the
+storage holds: a change whose save failed, such as a hold recorded in the
+background, is sealed only once a later save keeps it. The next start then
+finds the seal and the stored records in agreement, instead of reporting a
+change made behind the plugin's back.
+
 ### Upgrading from earlier versions
 
 Earlier versions kept one verified fingerprint per contact in the app's own
