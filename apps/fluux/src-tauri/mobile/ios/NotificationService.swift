@@ -36,7 +36,13 @@ final class NotificationService: UNNotificationServiceExtension {
         guard !NotificationPresentation.isOwnRoomMessage(request.content, names: names) else {
             diagnostic(.ownRoomMessage, nil)
             PreviewTrace.note("push \(tag): passive, own message in a room")
-            contentHandler(NotificationPresentation.ownMessageContent(request.content, names: names))
+            contentHandler(NotificationPresentation.passiveContent(request.content, names: names))
+            return
+        }
+        guard !NotificationPresentation.isQuietRoomMessage(request.content, names: names) else {
+            diagnostic(.quietRoom, nil)
+            PreviewTrace.note("push \(tag): passive, room is Off")
+            contentHandler(NotificationPresentation.passiveContent(request.content, names: names))
             return
         }
         delivery.trace = { PreviewTrace.note("push \(tag): \($0)") }
