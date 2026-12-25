@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import notificationContent from '../../../tests/fixtures/notification-content.json'
 import type { PushPayloadData } from './utils/pushNotificationCoalesce'
+import { clearPushQuietRooms, persistPushQuietRooms } from './utils/pushQuietRooms'
 import {
   isPushSoundEnabled, persistPushSoundEnabled, SOUND_KEY, SOUND_CHANGED_AT_KEY,
 } from './utils/pushSoundPreference'
@@ -299,6 +300,71 @@ describe('background push sound preference', () => {
     await push()
 
     expect(showNotification).toHaveBeenLastCalledWith('Fluux Messenger', expect.objectContaining({ silent: false }))
+  })
+
+  describe('rooms set to Off', () => {
+    // Intent: pushes received while Fluux is closed arrive silently and uncounted for Off rooms.
+    const room = { title: 'Team', body: 'Alice: hi', from: 'team@muc.example.com', type: 'room' }
+    const setAppBadge = vi.fn().mockResolvedValue(undefined)
+
+    beforeEach(async () => {
+      await persistPushSoundEnabled(true, 1)
+      ;(self.navigator as unknown as { setAppBadge: typeof setAppBadge }).setAppBadge = setAppBadge
+      setAppBadge.mockClear()
+    })
+
+    it('shows the push without sound, buzz or badge dot', async () => {
+      await persistPushQuietRooms([room.from, 'other@muc.example.com'], [room.from])
+      await loadWorker()
+      await push(room)
+      expect(showNotification).toHaveBeenCalledWith('Team', expect.objectContaining({ silent: true, renotify: false, body: 'Alice: hi' }))
+      expect(setAppBadge).not.toHaveBeenCalled()
+    })
+
+    it('treats an occupant JID as its room', async () => {
+      await persistPushQuietRooms([room.from], [room.from])
+      await loadWorker()
+      await push({ ...room, from: `${room.from}/Alice` })
+      expect(showNotification).toHaveBeenCalledWith('Team', expect.objectContaining({ silent: true }))
+      expect(setAppBadge).not.toHaveBeenCalled()
+    })
+
+    it('keeps sound and the badge dot for another room and for a contact', async () => {
+      await persistPushQuietRooms([room.from], [room.from])
+      await loadWorker()
+      await push({ ...room, from: 'other@muc.example.com' })
+      expect(showNotification).toHaveBeenLastCalledWith('Team', expect.objectContaining({ silent: false, renotify: true }))
+      await push({ title: 'Alice', body: 'hello', from: 'alice@example.com' })
+      expect(showNotification).toHaveBeenLastCalledWith('Alice', expect.objectContaining({ silent: false }))
+      expect(setAppBadge).toHaveBeenCalledTimes(2)
+    })
+
+    it('keeps the re-alert on coalesced pushes of another room when sound is off', async () => {
+      await persistPushSoundEnabled(false, 2)
+      await persistPushQuietRooms([room.from], [room.from])
+      await loadWorker()
+      await push({ ...room, from: 'other@muc.example.com' })
+      expect(showNotification).toHaveBeenLastCalledWith('Team', expect.objectContaining({ silent: true, renotify: true }))
+    })
+
+    it('keeps an Off room across a reload before its bookmark is back, and forgets it once the level changes', async () => {
+      await persistPushQuietRooms([room.from], [room.from])
+      await persistPushQuietRooms(['other@muc.example.com'], [])
+      await loadWorker()
+      await push(room)
+      expect(showNotification).toHaveBeenLastCalledWith('Team', expect.objectContaining({ silent: true }))
+      await persistPushQuietRooms([room.from], [])
+      await push(room)
+      expect(showNotification).toHaveBeenLastCalledWith('Team', expect.objectContaining({ silent: false }))
+    })
+
+    it('forgets every Off room after sign-out', async () => {
+      await persistPushQuietRooms([room.from], [room.from])
+      await clearPushQuietRooms()
+      await loadWorker()
+      await push(room)
+      expect(showNotification).toHaveBeenLastCalledWith('Team', expect.objectContaining({ silent: false }))
+    })
   })
 
   it('defaults to silent before a preference has been mirrored', async () => {

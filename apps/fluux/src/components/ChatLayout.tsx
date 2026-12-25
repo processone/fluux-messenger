@@ -48,6 +48,7 @@ import { useDesktopNotifications } from '@/hooks/useDesktopNotifications'
 import { useWebPush } from '@/hooks/useWebPush'
 import { useNativePush } from '@/hooks/useNativePush'
 import { usePushSenderNames } from '@/hooks/usePushSenderNames'
+import { usePushQuietRooms } from '@/hooks/usePushQuietRooms'
 import { useServiceWorkerNavigation } from '@/hooks/useServiceWorkerNavigation'
 import { useSoundNotification } from '@/hooks/useSoundNotification'
 import { useEventsSoundNotification } from '@/hooks/useEventsSoundNotification'
@@ -115,6 +116,7 @@ function GlobalEffects() {
 
   // Register for web push notifications (browser only, skipped in Tauri)
   useWebPush()
+  usePushQuietRooms()
 
   // Register for APNs push through the push app server (iOS only)
   useNativePush()

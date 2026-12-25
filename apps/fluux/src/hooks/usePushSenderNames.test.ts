@@ -29,7 +29,8 @@ const { rosterStore, roomStore, connectionStore, chatStore } = vi.hoisted(() => 
   connectionStore: { current: null as unknown },
 }))
 
-vi.mock('@fluux/sdk', () => ({
+vi.mock('@fluux/sdk', async () => ({
+  resolveNotifyLevel: (await import('../../../../packages/fluux-sdk/src/core/notifyLevel')).resolveNotifyLevel,
   get chatStore() { return chatStore.current },
   get rosterStore() { return rosterStore.current },
   get roomStore() { return roomStore.current },
@@ -44,7 +45,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => mockInv
 import { clearAppleConversationMirror } from '@/platform/apple/conversationMirror'
 import { pushSenderNames, usePushSenderNames } from './usePushSenderNames'
 
-type Named = { jid: string; name: string; avatar?: string; avatarHash?: string; joined?: boolean; nickname?: string; occupants?: Map<string, { nick: string }> }
+type Named = { jid: string; name: string; notifyOffPersistent?: boolean; notifyOff?: boolean; notifyAll?: boolean; avatar?: string; avatarHash?: string; joined?: boolean; nickname?: string; occupants?: Map<string, { nick: string }> }
 const roster = (...contacts: Named[]) => ({ accountJid: 'me@example.com', isLoaded: true, contacts: new Map(contacts.map((c) => [c.jid, c])) })
 const rooms = (...list: Named[]) => ({ rooms: new Map(list.map((r) => [r.jid, r])) })
 
@@ -126,6 +127,24 @@ describe('usePushSenderNames', () => {
     expect(mockInvoke).toHaveBeenCalledWith('plugin:push|set_sender_names', {
       names: { account: 'me@example.com', avatars: {}, contacts: { 'alice@example.com': 'Alice' }, rooms: { 'team@muc.example.com': 'Team' }, conversations: [{ account: 'me@example.com', id: 'team@muc.example.com', name: 'Team', kind: 'groupchat' }] },
     })
+  })
+
+  it('shares the rooms set to Off so the notification extension can deliver them quietly', async () => {
+    // Intent: pushes from Off rooms arrive silently and uncounted while Fluux is closed.
+    renderHook(() => usePushSenderNames())
+    rosterState.set(roster())
+    roomState.set(rooms(
+      { jid: 'saved@muc.example.com', name: 'Saved', notifyOffPersistent: true },
+      { jid: 'session@muc.example.com', name: 'Session', notifyOff: true },
+      { jid: 'overridden@muc.example.com', name: 'Overridden', notifyOffPersistent: true, notifyAll: true },
+      { jid: 'plain@muc.example.com', name: 'Plain' },
+    ))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(shared().at(-1)).toMatchObject({ quietRooms: ['saved@muc.example.com', 'session@muc.example.com'] })
+
+    roomState.set(rooms({ jid: 'saved@muc.example.com', name: 'Saved' }))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(shared().at(-1)).not.toHaveProperty('quietRooms')
   })
 
   it('writes again only when a name changes', async () => {

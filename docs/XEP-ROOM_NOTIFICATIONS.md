@@ -68,7 +68,13 @@ A client MAY let the user pick a level for the current session only. The session
 
 ### 3.4 Closed-app push
 
-`none` is honored by a client that is running. Push notifications delivered while the client is closed (the iOS notification extension and the web push service worker in Fluux) are shown by the platform without reading the bookmark, so they are not silenced yet. Fluux cannot stop the server from sending them; making them arrive silently and uncounted is planned separately.
+Push notifications delivered while the client is closed are built by the platform, not by the client, so the client cannot drop them and the server keeps sending them. Fluux makes the push of an Off room arrive quietly and uncounted:
+
+- iOS: the notification service extension reads the list of Off rooms the app last shared with it. For a push from one of them it delivers the alert passively, with no sound, and leaves the app icon badge and the unread widget list as they were.
+- Web: the service worker reads the list of Off rooms the app last stored. For a push from one of them it shows the notification with `silent` set and does not raise the badge dot.
+- Android: not quieted yet. The push alerts as before.
+
+The lists reflect the level in effect when the app last ran, session choice included. A level changed in another Fluux session reaches a device once that device runs Fluux and reads the bookmark; until then its closed-app pushes follow the previous level. A device that has not received a list yet quiets no room: on iOS the extension keeps counting by the shared badge, and the web worker alerts as before.
 
 ---
 

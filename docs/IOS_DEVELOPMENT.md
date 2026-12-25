@@ -803,6 +803,12 @@ logout and account changes wipe the mirror. An uninitialized roster preserves
 an existing mirror only when it belongs to the same account; a restored or
 fetched empty roster prunes removed contacts.
 
+The mirror also carries `quietRooms`: the bare JIDs of mirrored rooms whose notification
+level is Off, a session choice included. A push from one of them is delivered passively
+(no sound, no badge value) and never joins the shared badge or the unread widget list.
+Only rooms listed in `rooms` can be quiet; logout and account changes clear the list.
+It is written on iOS only.
+
 The mirror also carries `roomParticipants`, keyed by the same room bare JID as
 `rooms` and `avatars`. Each entry contains the current user's room nickname and
 the last-known occupant nicknames, without real member JIDs. Joined rooms publish

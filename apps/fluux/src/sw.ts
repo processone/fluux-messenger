@@ -26,6 +26,7 @@ import { ExpirationPlugin } from 'workbox-expiration'
 import { CacheableResponsePlugin } from 'workbox-cacheable-response'
 import { emojiPackLocale, emojiSearchCacheName, isJsonPackResponse, readEmojiPack } from './emoji-search/cachePolicy'
 import { isPushSoundEnabled } from './utils/pushSoundPreference'
+import { isQuietRoomPush } from './utils/pushQuietRooms'
 import {
   resolveNotificationTarget,
   notificationNavigateMessage,
@@ -108,7 +109,9 @@ self.addEventListener('push', (event) => {
 
   event.waitUntil(
     (async () => {
-      const silent = !await isPushSoundEnabled()
+      // A room set to Off still gets the notification (a push must show one), but silently and uncounted.
+      const quietRoom = await isQuietRoomPush(payload.from)
+      const silent = quietRoom || !await isPushSoundEnabled()
       try {
         // Coalesce with the still-displayed notification for this sender, if any.
         const tag = pushNotificationTag(payload)
@@ -122,7 +125,12 @@ self.addEventListener('push', (event) => {
           isAndroid: /android/i.test(self.navigator.userAgent),
           locale: self.navigator.language,
         })
-        await self.registration.showNotification(built.title, { ...built.options, silent } as NotificationOptions)
+        // An Off room must not re-alert when its notification is replaced, so renotify is dropped for it only.
+        await self.registration.showNotification(built.title, {
+          ...built.options,
+          ...(quietRoom ? { renotify: false } : {}),
+          silent,
+        } as NotificationOptions)
 
         // Badge: the app owns the exact count while it runs (useNotificationBadge);
         // with no window open the SW can only honestly say "something is waiting" —
@@ -131,7 +139,7 @@ self.addEventListener('push', (event) => {
           type: 'window',
           includeUncontrolled: true,
         })
-        if (windowClients.length === 0) {
+        if (windowClients.length === 0 && !quietRoom) {
           try {
             await (
               self.navigator as WorkerNavigator & { setAppBadge?: () => Promise<void> }
