@@ -59,6 +59,14 @@ interface SessionMeta {
    */
   spentPreKey?: number
   rejectedEks?: number[][] // ephemeral pubs of crossed initiations this session won against
+  /**
+   * Wire ids of the device's one-time prekeys that our starts before this one named: the replaced
+   * session's and its kept starts', answered or not, plus those the replaced session carried here,
+   * so a start no longer kept still counts. Never this session's own prekey. A later start never
+   * names one, since the device deletes a prekey only when it reads the start naming it. Read on the
+   * current session only; cleared when the device answers this session's start.
+   */
+  unansweredPreKeys?: number[]
   confirmedAt?: number // ms clock reading when the peer's first reply cleared kexPending, initiator side only
   /**
    * A second ratchet with the same device. With `drainUntil` it is an exchange this session won
@@ -204,6 +212,35 @@ function assertUsableBundle(bundle: Bundle, protocol?: OmemoProtocol): void {
   if (!OmemoAccount.hasValidBundleIdentity(bundle)) {
     throw new Error('OMEMO bundle signed-prekey signature verification failed')
   }
+}
+
+/**
+ * The device's one-time prekeys that a start replacing `replaced` must not name: its own, those of
+ * the starts it keeps, and those its list carries. The device deletes a prekey when it reads the
+ * first start that names it, and a start it has not read yet keeps that prekey published, so a new
+ * start naming it again could not be opened after the earlier one.
+ */
+function namedPreKeys(replaced?: SessionMeta): Set<number> {
+  const spare = replaced?.provisional
+  // A session's own prekey is never in its own list. Its kept starts' prekeys are, except in a record
+  // saved before `unansweredPreKeys` existed.
+  const kept = [replaced, spare?.meta, spare?.other?.meta].flatMap((start) => start?.pkId ?? [])
+  return new Set([...replaced?.unansweredPreKeys ?? [], ...kept])
+}
+
+/** `meta`, carrying every prekey that a start replacing `replaced` must not name. */
+function withNamedPreKeys(meta: SessionMeta, replaced: SessionMeta): SessionMeta {
+  const named = namedPreKeys(replaced)
+  return named.size ? { ...meta, unansweredPreKeys: [...named] } : meta
+}
+
+/** The bundle's one-time prekeys outside `named`. */
+function freshPreKeys(bundle: Bundle, named: Set<number>): Bundle['preKeys'] {
+  const fresh = bundle.preKeys.filter(({ id }) => !named.has(id))
+  // Refusing leaves the current session in place; a start naming a spent prekey would fail every
+  // message until the next replacement.
+  if (!fresh.length) throw new Error('every one-time prekey in the OMEMO bundle was named by an earlier start')
+  return fresh
 }
 
 // An empty localpart is not a JID. Reserve this prefix without moving existing OMEMO 2 sessions.
@@ -469,6 +506,8 @@ export class OmemoAccount {
    * randomly chosen published one-time prekey. An existing session is kept (returns
    * `false`) unless `replace` is set, because a second X3DH over a live ratchet would
    * desynchronise the peer. A replaced session still reads the messages already on their way.
+   * A replacement never names a prekey that a start of ours named since the device last answered
+   * one, and throws without changing anything when the bundle offers no other.
    * An identity-scoped store keeps other keys' sessions.
    */
   processBundle(peer: string, rid: number, bundle: Bundle, opts?: { replace?: boolean; protocol?: OmemoProtocol }): Promise<boolean> {
@@ -479,9 +518,11 @@ export class OmemoAccount {
       const existing = (await this.sessions(peer, rid, protocol)).find((session) =>
         !this.store.listSessions || bytesEqual(session.key, bundle.ik))
       if (existing && !opts?.replace) return false
+      const preKeys = freshPreKeys(bundle, namedPreKeys(existing?.meta))
       if (existing) await this.consumeSpentPreKey(existing.meta, protocol)
-      const { meta, ratchet } = this.initBundleSession(bundle, protocol)
-      meta.provisional = existing && this.retire(existing, protocol)
+      const { meta: started, ratchet } = this.initBundleSession(bundle, preKeys, protocol)
+      let meta: SessionMeta = { ...started, provisional: existing && this.retire(existing, protocol) }
+      if (existing) meta = withNamedPreKeys(meta, existing.meta)
       await this.store.saveSession(sessionKey, rid, packSession(meta, serializeRatchet(ratchet)), bundle.ik)
       await this.bindRemoteIdentity(peer, rid, bundle.ik, protocol)
       return true
@@ -491,7 +532,8 @@ export class OmemoAccount {
   /**
    * Start a session with a device that has none, or replace one that no longer opens its messages
    * when `replace` allows it. `replace` is asked inside the account's serialized operation, so
-   * concurrent repairs cannot each replace the session.
+   * concurrent repairs cannot each replace the session. A replacement picks its prekey as
+   * {@link processBundle} does.
    *
    * The new ratchet and the exact transport are saved together, so a failed handoff retries the
    * same exchange.
@@ -511,11 +553,13 @@ export class OmemoAccount {
         ({ meta, ratchet } = existing)
       } else {
         if (existing && !await opts?.replace?.()) return
+        const preKeys = freshPreKeys(bundle, namedPreKeys(existing?.meta))
         if (existing) await this.consumeSpentPreKey(existing.meta, protocol)
-        const initial = this.initBundleSession(bundle, protocol)
+        const initial = this.initBundleSession(bundle, preKeys, protocol)
         const opening = legacy ? this.wrapLegacyOpening(initial.meta, initial.ratchet, bundle.ik)
           : this.wrapKey(peer, rid, initial.meta, initial.ratchet, new Uint8Array(32))
         meta = { ...initial.meta, pendingRepair: [...opening.key.data], provisional: existing && this.retire(existing, protocol) }
+        if (existing) meta = withNamedPreKeys(meta, existing.meta)
         ratchet = serializeRatchet(opening.state)
         await this.store.saveSession(slot, rid, packSession(meta, ratchet), bundle.ik)
       }
@@ -556,7 +600,7 @@ export class OmemoAccount {
    * The second one keeps its own deadline: a replacement neither extends it nor revives it once over.
    */
   private replacedSpare({ meta, ratchet }: { meta: SessionMeta; ratchet: Uint8Array }, protocol?: OmemoProtocol): NonNullable<SessionMeta['provisional']> {
-    const { provisional: second, pendingRepair: _sent, ...replaced } = meta
+    const { provisional: second, pendingRepair: _sent, unansweredPreKeys: _named, ...replaced } = meta
     return {
       meta: replaced, ratchet: [...ratchet], drainUntil: this.now() + CROSSED_START_WINDOW_MS, replaced: true,
       ...(second && this.readsSecond(replaced, second, protocol) && { other: withoutOther(second) }),
@@ -568,11 +612,11 @@ export class OmemoAccount {
     return isOwnStart(second) || this.spareUse({ ...holder, provisional: second }, protocol) === 'drain'
   }
 
-  private initBundleSession(bundle: Bundle, protocol?: OmemoProtocol) {
+  private initBundleSession(bundle: Bundle, preKeys: Bundle['preKeys'], protocol?: OmemoProtocol) {
     const legacy = protocol === 'legacy'
     const pick = this.rng(4)
-    const index = (((pick[0] << 24) | (pick[1] << 16) | (pick[2] << 8) | pick[3]) >>> 0) % bundle.preKeys.length
-    const otk = bundle.preKeys[index]
+    const index = (((pick[0] << 24) | (pick[1] << 16) | (pick[2] << 8) | pick[3]) >>> 0) % preKeys.length
+    const otk = preKeys[index]
     const spk = legacy ? stripKey(bundle.spk) : bundle.spk
     const init = x3dhInitiator({
       protocol,
@@ -1074,7 +1118,7 @@ export class OmemoAccount {
     } else if (replaced) {
       // A queued exchange can authenticate without knowing our start. Keep one outward
       // candidate until the peer proves its choice, never a different identity or a nested candidate.
-      const { provisional: second, ...initiation } = replaced.meta
+      const { provisional: second, unansweredPreKeys: _named, ...initiation } = replaced.meta
       if (replaced.meta.kexPending) {
         if (!acknowledges(crossedAck, replaced.meta)) meta.provisional = { meta: initiation, ratchet: [...replaced.ratchet] }
       } else if (second && isOwnStart(second)) {
@@ -1082,6 +1126,8 @@ export class OmemoAccount {
         meta.provisional = { ...second, readOnly: true }
       }
     }
+    // A start of the peer's own does not say it read ours.
+    if (replaced) meta = withNamedPreKeys(meta, replaced.meta)
 
     if (crossedAndLost && !opts?.archive && existing) {
       const kept: SessionMeta = { ...existing.meta }
@@ -1107,6 +1153,7 @@ export class OmemoAccount {
       // Receiving any message clears our kex-pending flag (peer now has our session).
       if (meta.kexPending) {
         meta.confirmedAt = this.now()
+        delete meta.unansweredPreKeys
         if (meta.provisional?.replaced) meta.provisional = { ...meta.provisional, drainUntil: this.now() + CROSSED_START_WINDOW_MS }
       }
       meta.kexPending = false
