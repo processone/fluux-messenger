@@ -734,8 +734,19 @@ build's extension entitlements.
 An unentitled build still installs and still shows every push, including the ones the extension asked to
 drop, so `npm run tauri:ios:install` and `npm run tauri:ios:testflight` refuse a build whose extension
 signature or embedded provisioning profile lacks the key. To qualify a drop on a device, install a development
-build and send crafted sandbox pushes with `scripts/apns-test.mjs` (it sends `apns-push-type: alert`); read
-`droppedOwnRoomMessage`, `droppedOtherAccount` and `droppedSignedOut` in the notification diagnostic.
+build and send crafted sandbox pushes with `scripts/apns-test.mjs`, passing a payload file as its last argument
+(it always sends `apns-push-type: alert`; without a file it sends a plain alert that never reaches the extension).
+Every payload needs `"aps": {"alert": {"title": "x", "body": "hello"}, "mutable-content": 1}` and the fields below:
+
+| Case | Extra fields (signed in as `me@example.com`) | Expected |
+| --- | --- | --- |
+| Own room message | `"from": "team@muc.example.com", "muc_nick": "<your nick there>", "to": "me@example.com"` | Nothing shown, `droppedOwnRoomMessage` |
+| Another account | `"from": "alice@example.com", "to": "someone-else@example.com"` | Nothing shown, `droppedOtherAccount` |
+| After logout | `"from": "alice@example.com"`, sent after signing out | Nothing shown, `droppedSignedOut` |
+| Control | `"from": "alice@example.com", "to": "me@example.com"` | Normal alert |
+| Before first unlock | Any payload, after a restart and before unlocking | Neutral `Fluux` alert, no drop |
+
+Read `droppedOwnRoomMessage`, `droppedOtherAccount` and `droppedSignedOut` in the notification diagnostic.
 
 ### Notification recipient ownership
 

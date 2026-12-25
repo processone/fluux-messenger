@@ -903,8 +903,9 @@ import UniformTypeIdentifiers
         (result, decisions) = try push(root: root, userInfo: ["from": "alice@example.com", "to": other], names: { signedIn })
         precondition(isEmpty(result), "another account's push must be dropped")
         precondition(decisions == ["received", "droppedOtherAccount"], "\(decisions)")
-        // An unusable to field cannot name another account: today's neutral alert stays.
-        for to: Any in [42, "", "invalid"] {
+        // An unusable `to`, or one that differs from the account only in letter case, names no other account:
+        // today's neutral alert stays.
+        for to: Any in [42, "", "invalid", "ME@Example.com/phone"] {
             root = try scratch()
             (result, decisions) = try push(root: root, userInfo: ["from": "alice@example.com", "to": to], names: { signedIn })
             precondition(result.title == "Fluux" && result.body != "Private message" && !decisions.contains { $0.hasPrefix("dropped") }, "to \(to)")

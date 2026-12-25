@@ -146,7 +146,7 @@ enum NotificationMirror {
 
     private static let signedOutFile = "NotificationSignedOut"
 
-    /// True only when the app's latest names write was an explicit logout and the marker is readable.
+    /// True only when an explicit logout wrote the marker, no sign-in has withdrawn it since, and it is readable.
     /// A missing or unreadable marker (before first unlock) is false, so the extension keeps its neutral alert.
     static func isSignedOut(root: URL?) -> Bool {
         guard let root = root, let data = try? Data(contentsOf: root.appendingPathComponent(signedOutFile)) else { return false }

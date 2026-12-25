@@ -5,8 +5,8 @@ import SQLite3
 /// A closed vocabulary prevents payloads, identities and engine errors entering the export.
 enum PreviewDecision: String, Codable {
     case received, wrongAccount, ownRoomMessage, quietRoom, notEncrypted, noSender, groupChat
-    /// A drop hands iOS empty content. Each reason keeps its own name: `wrongAccount` and `ownRoomMessage`
-    /// stay for the entries an earlier build recorded, when those pushes were still shown.
+    /// A drop hands iOS empty content. `ownRoomMessage` stays only for entries an earlier build recorded; its pushes
+    /// are dropped now. `wrongAccount` now means the mirror cannot confirm the signed-in account (neutral alert).
     case droppedOwnRoomMessage, droppedOtherAccount, droppedSignedOut
     case previewsOff, senderNotCovered, snapshotChanged, noSession, ledgerUnavailable
     case previewsHidden, capabilityChanged, windowUnavailable, archiveUnavailable

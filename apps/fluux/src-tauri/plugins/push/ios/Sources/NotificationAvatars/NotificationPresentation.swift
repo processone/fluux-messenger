@@ -38,6 +38,8 @@ enum NotificationPresentation {
     /// without it the push shows anyway, so nothing here may depend on the drop succeeding.
     enum Drop: Equatable { case ownRoomMessage, otherAccount, signedOut }
 
+    /// XMPP addresses are case-insensitive, so a `to` that differs from the mirrored account only in letter case
+    /// is the same account and keeps today's alert.
     /// A drop needs a readable fact, never an absence: `SharedNames.load` returns an empty mirror for a
     /// missing or unreadable file too. `signedOut` comes from the explicit logout marker alone.
     static func drop(for content: UNNotificationContent, names: SharedNames, signedOut: Bool) -> Drop? {
@@ -45,7 +47,7 @@ enum NotificationPresentation {
             return names.account == nil && signedOut ? .signedOut : nil
         }
         if let value = content.userInfo["to"], let recipient = value as? String,
-           let bare = bareJid(recipient), bare != account { return .otherAccount }
+           let bare = bareJid(recipient), bare.lowercased() != account.lowercased() { return .otherAccount }
         guard belongsToSignedInAccount(content, names: names) else { return nil }
         return isOwnRoomMessage(content, names: names) ? .ownRoomMessage : nil
     }
