@@ -235,6 +235,29 @@ describe.each<OmemoProtocol>(['omemo2', 'legacy'])('replacing a session (%s)', (
       expect(await read(at, other, await send(other, at, 'answer'))).toBe('answer')
     })
 
+    it('opens each start in order when the replaced session was saved before it listed named prekeys', async () => {
+      const { alice, bob, first } = await unread()
+      const [second] = await replace(alice, bob)
+      // Such a record keeps the first start only as the session's spare, as the previous release saved it.
+      const slot = protocol === 'legacy' ? `@legacy/${bob.jid}` : bob.jid
+      const blob = (await alice.store.loadSession(slot, bob.rid))!
+      const head = 4 + new DataView(blob.buffer, blob.byteOffset).getUint32(0)
+      const meta = JSON.parse(new TextDecoder().decode(blob.slice(4, head)))
+      expect(meta.unansweredPreKeys).toBeDefined()
+      delete meta.unansweredPreKeys
+      const json = enc(JSON.stringify(meta))
+      const length = new Uint8Array(4)
+      new DataView(length.buffer).setUint32(0, json.length)
+      await alice.store.saveSession(slot, bob.rid, Uint8Array.from([...length, ...json, ...blob.slice(head)]))
+      const [third] = await replace(alice, bob)
+      const next = await send(alice, bob, 'on the third start')
+      expect(await read(bob, alice, first)).toBe('first start')
+      expect(await read(bob, alice, second)).toBe('')
+      expect(await read(bob, alice, third)).toBe('')
+      expect(await read(bob, alice, next)).toBe('on the third start')
+      expect(await read(alice, bob, await send(bob, alice, 'answer'))).toBe('answer')
+    })
+
     // A legacy bundle may list a single prekey; an OMEMO 2 bundle lists at least 25.
     if (protocol === 'legacy') {
       it('keeps the old start when the bundle offers no other prekey', async () => {
