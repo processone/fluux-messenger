@@ -34,6 +34,22 @@ enum NotificationPresentation {
         return bare == account
     }
 
+    /// Why a push is handed back empty. The entitlement turns empty content into no notification;
+    /// without it the push shows anyway, so nothing here may depend on the drop succeeding.
+    enum Drop: Equatable { case ownRoomMessage, otherAccount, signedOut }
+
+    /// A drop needs a readable fact, never an absence: `SharedNames.load` returns an empty mirror for a
+    /// missing or unreadable file too. `signedOut` comes from the explicit logout marker alone.
+    static func drop(for content: UNNotificationContent, names: SharedNames, signedOut: Bool) -> Drop? {
+        guard let account = names.account, bareJid(account) == account else {
+            return names.account == nil && signedOut ? .signedOut : nil
+        }
+        if let value = content.userInfo["to"], let recipient = value as? String,
+           let bare = bareJid(recipient), bare != account { return .otherAccount }
+        guard belongsToSignedInAccount(content, names: names) else { return nil }
+        return isOwnRoomMessage(content, names: names) ? .ownRoomMessage : nil
+    }
+
     /// The sender as `from`, with a known room's occupant nick taken from `muc_nick` when the
     /// gateway sends the room's bare address there. Without a usable `muc_nick`, `from` is kept
     /// as sent, so a full occupant JID still names its nick.
@@ -80,7 +96,6 @@ enum NotificationPresentation {
     }
 
     static func neutralContent() -> UNNotificationContent {
-        // Empty content needs Apple's notification-filtering entitlement to suppress an alert.
         let content = UNMutableNotificationContent()
         content.title = "Fluux"
         content.body = PreviewWords.localized.activity

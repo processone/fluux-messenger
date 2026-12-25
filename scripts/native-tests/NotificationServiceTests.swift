@@ -40,7 +40,11 @@ import UniformTypeIdentifiers
             service.loadNames = { SharedNames(account: "next@example.com") }
             var delivered = false
             service.didReceive(UNNotificationRequest(identifier: "guard", content: content, trigger: nil)) { result in
-                if recipient == nil || recipient as? String == "next@example.com/phone" {
+                if recipient as? String == "old@example.com" {
+                    precondition(result.title.isEmpty && result.body.isEmpty && result.subtitle.isEmpty
+                                 && result.userInfo.isEmpty && result.sound == nil && result.badge == nil,
+                                 "A push naming another account is dropped, not shown")
+                } else if recipient == nil || recipient as? String == "next@example.com/phone" {
                     precondition(result.body == "Private message", "A matching account must retain its push")
                     precondition(result.threadIdentifier == "private-thread")
                     precondition(result.userInfo["from"] as? String == "alice@example.com")
@@ -312,8 +316,8 @@ import UniformTypeIdentifiers
             case .covered: decision = "noEngineResult"
             case .found: decision = "preview"
             case .plaintext: decision = "notEncrypted"
-            case .ownRoomMessage: decision = "ownRoomMessage"
-            case .otherAccount: decision = "wrongAccount"
+            case .ownRoomMessage: decision = "droppedOwnRoomMessage"
+            case .otherAccount: decision = "droppedOtherAccount"
             }
             let name = "\(route) \(transport ?? "unclassified")"
             print("\(name): shows \(delivered), exports \(recorded.joined(separator: ", "))")
@@ -341,8 +345,9 @@ import UniformTypeIdentifiers
         try run(.found, body: "Meet me under the balcony", encrypted: true, shows: "The orchard walls are high", transport: "encryptedFlag")
         try run(.found, body: "[OpenPGP-encrypted message]", encrypted: nil, shows: "The orchard walls are high", transport: "legacyPlaceholder")
         // Neither of these takes the transport step, so neither may claim a category.
-        try run(.ownRoomMessage, body: "[OpenPGP-encrypted message]", encrypted: true, shows: nil, transport: nil)
-        try run(.otherAccount, body: "[OpenPGP-encrypted message]", encrypted: true, shows: "New activity", transport: nil)
+        // A drop hands back empty content, whose body is empty.
+        try run(.ownRoomMessage, body: "[OpenPGP-encrypted message]", encrypted: true, shows: "", transport: nil)
+        try run(.otherAccount, body: "[OpenPGP-encrypted message]", encrypted: true, shows: "", transport: nil)
         for failure in failures { print(failure) }
         fflush(stdout)
         precondition(failures.isEmpty, "transport export")
@@ -752,9 +757,8 @@ import UniformTypeIdentifiers
         let legacy = deliver(room + "/Alice", [:])
         precondition(legacy.title == shown.title && legacy.subtitle == shown.subtitle)
         precondition(deliver(room + "/Alice", ["muc_nick": "Bob"]).subtitle == "Bob", "muc_nick wins over the from resource")
-        precondition(deliver(room, ["muc_nick": "Me"]).interruptionLevel == .passive, "Own nick is delivered passively")
         let own = deliver(room, ["muc_nick": "Me"], body: "> old\nMy reply")
-        precondition(own.interruptionLevel == .passive && own.body == "My reply", "Passive own-room pushes drop quotes too")
+        precondition(own.title.isEmpty && own.body.isEmpty && own.userInfo.isEmpty, "An own-room push from another client is dropped")
         for absent: [String: Any] in [[:], ["muc_nick": ""], ["muc_nick": 42]] {
             let result = deliver(room, absent)
             precondition(result.title == "Team" && result.subtitle.isEmpty, "\(absent)")
@@ -842,6 +846,130 @@ import UniformTypeIdentifiers
         print("room-first passed")
     }
 
+
+    /// FLM-1970: the three ticked cases hand iOS empty content; every case where the mirror cannot say who is
+    /// signed in, and the deadline, keep delivering today's alert.
+    static func filtering() throws {
+        let account = "me@example.com", other = "tybalt@capulet.example", room = "team@muc.example.com"
+        func isEmpty(_ c: UNNotificationContent) -> Bool {
+            c.title.isEmpty && c.subtitle.isEmpty && c.body.isEmpty && c.userInfo.isEmpty && c.sound == nil
+                && c.badge == nil && c.threadIdentifier.isEmpty && c.attachments.isEmpty
+        }
+        func scratch() throws -> URL {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            return root
+        }
+        /// Delivers one push and returns what iOS would receive plus the preview decisions recorded for it.
+        func push(root: URL, userInfo: [String: Any], names: @escaping () -> SharedNames,
+                  signedOut: @escaping () -> Bool = { false }) throws -> (UNNotificationContent, [String]) {
+            let journal = try NotificationDiagnostic(root: root)
+            try journal.activate()
+            let content = UNMutableNotificationContent()
+            content.title = "Private sender"
+            content.body = "Private message"
+            content.sound = .default
+            content.userInfo = userInfo
+            let service = NotificationService()
+            service.loadNames = names
+            service.isSignedOut = signedOut
+            service.readSnapshot = { nil }
+            service.ledgerRoot = { root }
+            var delivered: [UNNotificationContent] = []
+            service.didReceive(UNNotificationRequest(identifier: "filtering", content: content, trigger: nil)) { delivered.append($0) }
+            precondition(delivered.count == 1, "exactly one hand-off")
+            let raw = try JSONSerialization.jsonObject(with: journal.export()) as! [[String: Any]]
+            return (delivered[0], raw.map { $0["decision"] as! String }.filter { !$0.hasPrefix("widget") })
+        }
+        var signedIn = SharedNames(contacts: ["alice@example.com": "Alice"], rooms: [room: "Team"], account: account)
+        signedIn.roomParticipants = [room: SharedRoomParticipants(ownNick: "Me", nicks: ["Alice", "Me"])]
+
+        // Ticked case 1: a room message the user sent from another client.
+        var root = try scratch(); defer { try? FileManager.default.removeItem(at: root) }
+        var (result, decisions) = try push(root: root, userInfo: ["from": room, "muc_nick": "Me", "to": account], names: { signedIn })
+        precondition(isEmpty(result), "own room message must be dropped")
+        precondition(decisions == ["received", "droppedOwnRoomMessage"], "\(decisions)")
+        // Another occupant's message and an unknown own nick keep alerting.
+        root = try scratch()
+        (result, decisions) = try push(root: root, userInfo: ["from": room, "muc_nick": "Alice", "to": account], names: { signedIn })
+        precondition(!isEmpty(result) && !decisions.contains { $0.hasPrefix("dropped") })
+        var unknownNick = signedIn; unknownNick.roomParticipants = [:]
+        root = try scratch()
+        (result, decisions) = try push(root: root, userInfo: ["from": room, "muc_nick": "Me", "to": account], names: { unknownNick })
+        precondition(!isEmpty(result) && !decisions.contains { $0.hasPrefix("dropped") }, "unknown own nick keeps alerting")
+
+        // Ticked case 2: the push names another account while the mirror names a signed-in one.
+        root = try scratch()
+        (result, decisions) = try push(root: root, userInfo: ["from": "alice@example.com", "to": other], names: { signedIn })
+        precondition(isEmpty(result), "another account's push must be dropped")
+        precondition(decisions == ["received", "droppedOtherAccount"], "\(decisions)")
+        // An unusable to field cannot name another account: today's neutral alert stays.
+        for to: Any in [42, "", "invalid"] {
+            root = try scratch()
+            (result, decisions) = try push(root: root, userInfo: ["from": "alice@example.com", "to": to], names: { signedIn })
+            precondition(result.title == "Fluux" && result.body != "Private message" && !decisions.contains { $0.hasPrefix("dropped") }, "to \(to)")
+        }
+
+        // Ticked case 3: only the explicit logout marker drops; every other empty mirror stays neutral.
+        let mirror = try scratch(); defer { try? FileManager.default.removeItem(at: mirror) }
+        func inbound() throws -> (UNNotificationContent, [String]) {
+            let journalRoot = try scratch(); defer { try? FileManager.default.removeItem(at: journalRoot) }
+            return try push(root: journalRoot, userInfo: ["from": "alice@example.com", "to": account],
+                            names: { SharedNames.load(root: mirror) }, signedOut: { NotificationMirror.isSignedOut(root: mirror) })
+        }
+        (result, decisions) = try inbound()
+        precondition(result.title == "Fluux" && decisions.contains("wrongAccount"), "a missing mirror keeps the neutral alert")
+        try Data("not json".utf8).write(to: mirror.appendingPathComponent("NotificationNames.json"))
+        (result, decisions) = try inbound()
+        precondition(result.title == "Fluux" && !decisions.contains { $0.hasPrefix("dropped") }, "an unreadable mirror keeps the neutral alert")
+        try NotificationMirror.writeNames(SharedNames(contacts: ["alice@example.com": "Alice"], account: account), root: mirror)
+        (result, decisions) = try inbound()
+        precondition(result.body == "Private message", "a signed-in account still receives its push")
+        var logout = SharedNames(); logout.signedOut = true
+        try NotificationMirror.writeNames(logout, root: mirror)
+        (result, decisions) = try inbound()
+        precondition(isEmpty(result) && decisions == ["received", "droppedSignedOut"], "\(decisions)")
+        // The connection watcher's wipe after logout carries no flag and must not withdraw the marker.
+        try NotificationMirror.writeNames(SharedNames(), root: mirror)
+        (result, decisions) = try inbound()
+        precondition(isEmpty(result), "a later plain wipe keeps the logout marker")
+        // An unreadable marker is no marker.
+        try Data("garbage".utf8).write(to: mirror.appendingPathComponent("NotificationSignedOut"))
+        (result, decisions) = try inbound()
+        precondition(result.title == "Fluux" && !decisions.contains { $0.hasPrefix("dropped") }, "an unreadable marker keeps the neutral alert")
+        try NotificationMirror.writeNames(logout, root: mirror)
+        // Signing in withdraws the marker, so the account's push shows and the stale marker cannot drop it.
+        try NotificationMirror.writeNames(SharedNames(contacts: ["alice@example.com": "Alice"], account: account), root: mirror)
+        precondition(!NotificationMirror.isSignedOut(root: mirror))
+        (result, decisions) = try inbound()
+        precondition(result.body == "Private message")
+        // A marker that outlives a failed removal never drops a push while an account is signed in.
+        try Data("1".utf8).write(to: mirror.appendingPathComponent("NotificationSignedOut"))
+        (result, _) = try inbound()
+        precondition(result.body == "Private message", "the marker only counts while no account is named")
+
+        // Expiry is not a drop: a push whose preview never finishes is handed back with its alert on the deadline.
+        root = try scratch()
+        let session = try PreviewLedger(root: root).capability(account: account, purge: false, now: Date().timeIntervalSince1970)!
+        let snapshot = try JSONSerialization.data(withJSONObject: [
+            "account": account, "opt_in": true, "peers": ["alice@example.com": [String]()],
+            "ledger": try JSONSerialization.jsonObject(with: JSONEncoder().encode(session))])
+        let content = UNMutableNotificationContent()
+        content.body = "Meet me"
+        content.userInfo = ["from": "alice@example.com", "to": account, "encrypted": true]
+        let service = NotificationService()
+        service.loadNames = { signedIn }
+        service.readSnapshot = { snapshot }
+        service.ledgerRoot = { root }
+        service.previewsAllowed = { $0(true) }
+        service.runPreview = { _, _, _, _, _ in { } }
+        var delivered: [UNNotificationContent] = []
+        service.didReceive(UNNotificationRequest(identifier: "expiry", content: content, trigger: nil)) { delivered.append($0) }
+        service.serviceExtensionTimeWillExpire()
+        precondition(delivered.count == 1 && !isEmpty(delivered[0]), "system expiry must deliver, never drop")
+        print("filtering passed")
+    }
+
     static func main() {
         switch CommandLine.arguments[1] {
         case "room-first":
@@ -852,6 +980,8 @@ import UniformTypeIdentifiers
             mucNick()
         case "room-participants":
             try! roomParticipants()
+        case "filtering":
+            try! filtering()
         case "account-guard":
             accountGuard()
         case "widget-reload":

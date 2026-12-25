@@ -65,6 +65,9 @@ struct SharedNames: Codable {
     /// Set by the names writer: changes with the account and is never derived from it.
     var publication: String?
     var preserveIfEmpty = false
+    /// Input only, from an explicit logout. It is never stored in the names file: the extension reads
+    /// `NotificationMirror.isSignedOut` instead, because an unreadable names file also loads as empty.
+    var signedOut = false
 
     init(contacts: [String: String] = [:], rooms: [String: String] = [:],
          avatars: [String: String] = [:], account: String? = nil) {
@@ -74,7 +77,7 @@ struct SharedNames: Codable {
         self.account = account
     }
 
-    enum CodingKeys: String, CodingKey { case contacts, rooms, avatars, roomParticipants, quietRooms, conversations, account, publication, preserveIfEmpty }
+    enum CodingKeys: String, CodingKey { case contacts, rooms, avatars, roomParticipants, quietRooms, conversations, account, publication, preserveIfEmpty, signedOut }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -87,6 +90,7 @@ struct SharedNames: Codable {
         account = try values.decodeIfPresent(String.self, forKey: .account)
         publication = try values.decodeIfPresent(String.self, forKey: .publication)
         preserveIfEmpty = try values.decodeIfPresent(Bool.self, forKey: .preserveIfEmpty) ?? false
+        signedOut = try values.decodeIfPresent(Bool.self, forKey: .signedOut) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -140,7 +144,30 @@ enum NotificationMirror {
         return url
     }
 
+    private static let signedOutFile = "NotificationSignedOut"
+
+    /// True only when the app's latest names write was an explicit logout and the marker is readable.
+    /// A missing or unreadable marker (before first unlock) is false, so the extension keeps its neutral alert.
+    static func isSignedOut(root: URL?) -> Bool {
+        guard let root = root, let data = try? Data(contentsOf: root.appendingPathComponent(signedOutFile)) else { return false }
+        return data == Data("1".utf8)
+    }
+
+    /// A sign-in withdraws the marker. A later empty write without the flag, such as the connection
+    /// watcher's wipe that follows a logout, leaves it: only an account can end a signed-out state.
+    private static func updateSignedOut(_ input: SharedNames, root: URL) throws {
+        let url = root.appendingPathComponent(signedOutFile)
+        if input.account == nil {
+            guard input.signedOut else { return }
+            try Data("1".utf8).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        } else if FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.removeItem(at: url)
+        }
+    }
+
     static func writeNames(_ input: SharedNames, root: URL) throws {
+        // Before the names change owner: a sign-in must never leave the marker behind a live account.
+        try updateSignedOut(input, root: root)
         let files = FileManager.default
         let directory = root.appendingPathComponent("Avatars", isDirectory: true)
         let old = SharedNames.load(root: root)

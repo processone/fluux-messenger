@@ -26,10 +26,15 @@ case "$2" in
   CFBundleShortVersionString) case "$6" in *.appex/*) printf '%s' "$EXTENSION_VERSION" ;; *) printf '0.17.4' ;; esac ;;
   ITSAppUsesNonExemptEncryption) printf '%s' "$EXEMPT" ;;
   FluuxPreviewKeychainGroup) printf '%s' "$KEYCHAIN_GROUP" ;;
+  Entitlements) [ -n "$NO_FILTERING_PROFILE" ] && printf '{}' || printf '{"com.apple.developer.usernotifications.filtering":true}' ;;
 esac`,
+  // The embedded profile's contents come from the plutil stub; only the command must succeed.
+  security: ':',
   codesign: `if [ "$1" = -dvv ]; then printf 'Authority=%s\\nTeamIdentifier=%s\\n' "$AUTHORITY" "$TEAM_ID" >&2; exit 0; fi
 [ "$1" = --force ] && exit 0
-printf '<dict><key>aps-environment</key>\\n<string>%s</string><key>com.apple.security.application-groups</key><array><string>%s</string></array><key>keychain-access-groups</key><array><string>%s</string></array></dict>' "$APS" "$APP_GROUP" "$KEYCHAIN_GROUP"`,
+printf '<dict><key>aps-environment</key>\\n<string>%s</string><key>com.apple.security.application-groups</key><array><string>%s</string></array><key>keychain-access-groups</key><array><string>%s</string></array>' "$APS" "$APP_GROUP" "$KEYCHAIN_GROUP"
+[ -n "$NO_FILTERING_SIGNATURE" ] || printf '<key>com.apple.developer.usernotifications.filtering</key><true/>'
+printf '</dict>'`,
   xcrun: ':',
 }
 
@@ -101,6 +106,18 @@ test('builds a timestamped App Store Connect IPA and uploads it with the API key
   assert.ok(commands().includes(`xcrun altool --upload-app -f ${resolve(dirname(key), 'apps/fluux/src-tauri/gen/apple/build/arm64/Fluux.ipa')} -t ios --api-key KEYID --api-issuer ISSUER --p8-file-path ${key}`))
   assert.match(result.stdout, /version 0\.17\.4 \(\d{12}\), commit abc1234/)
 })
+
+// Apple drops a push only when the signed extension and its profile carry the entitlement; without it
+// the push still shows, so the script must refuse before uploading a build that cannot filter.
+for (const [label, overrides] of [['signature', { NO_FILTERING_SIGNATURE: '1' }], ['embedded profile', { NO_FILTERING_PROFILE: '1' }]]) {
+  test(`refuses an IPA whose notification extension ${label} lacks the filtering entitlement`, (t) => {
+    const { invoke, commands } = fixture(t, overrides)
+    const result = invoke()
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /FluuxNotification\.appex lacks com\.apple\.developer\.usernotifications\.filtering/)
+    assert.ok(!commands().some((line) => line.startsWith('xcrun altool')), 'nothing is uploaded')
+  })
+}
 
 test('builds without uploading on request', (t) => {
   const { invoke, commands } = fixture(t)

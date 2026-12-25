@@ -95,6 +95,7 @@ for (const name of ['FluuxNotification.appex', 'FluuxShare.appex', 'FluuxWidgets
   if (!extensions.includes(name)) throw new Error(`The archive is missing ${name}.`)
 }
 const team = process.env.APPLE_DEVELOPMENT_TEAM
+const FILTERING = 'com.apple.developer.usernotifications.filtering'
 const appGroup = 'group.net.processone.fluux.share'
 const previewGroup = `${team}.net.processone.fluux.notification-preview`
 const read = (command, args) => run(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim()
@@ -131,6 +132,10 @@ for (const bundle of [app, ...extensions.map(name => join(plugIns, name))]) {
       || !entitlements['keychain-access-groups']?.includes(`${team}.${bundleId}`)) {
       throw new Error(`${label} is not configured and signed for keychain group ${previewGroup}.`)
     }
+  }
+  // An unentitled extension still shows every push it was meant to drop, so it must not install.
+  if (label === 'FluuxNotification.appex' && (entitlements[FILTERING] !== true || profile[FILTERING] !== true)) {
+    throw new Error(`${label} lacks ${FILTERING} in its signature or embedded profile. Enable Notification (NSE) Filtering for net.processone.fluux.notification.`)
   }
   if (bundle === app && (entitlements['aps-environment'] !== 'development'
     || profile['aps-environment'] !== 'development')) {

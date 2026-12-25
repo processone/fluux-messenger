@@ -722,15 +722,32 @@ topic `net.processone.fluux` to match the development build's actual bundle iden
 For legacy gateway migration, push opt-out and session cleanup, see the
 [gateway unregistration contract](PUSH_GATEWAY_UNREGISTER.md).
 
+### Notification filtering entitlement
+
+`FluuxNotification` carries `com.apple.developer.usernotifications.filtering` (Boolean `true`), a managed
+capability Apple granted to the App ID `net.processone.fluux.notification` only. Enable Notification (NSE)
+Filtering for that App ID in the Apple Developer portal (Xcode's automatic signing adds it with the
+capability); profiles created afterwards include it. The demo identifier
+`net.processone.fluux.demo.notification` has no grant, so `withExtensionsUnder` removes the key from the demo
+build's extension entitlements.
+
+An unentitled build still installs and still shows every push, including the ones the extension asked to
+drop, so `npm run tauri:ios:install` and `npm run tauri:ios:testflight` refuse a build whose extension
+signature or embedded provisioning profile lacks the key. To qualify a drop on a device, install a development
+build and send crafted sandbox pushes with `scripts/apns-test.mjs` (it sends `apns-push-type: alert`); read
+`droppedOwnRoomMessage`, `droppedOtherAccount` and `droppedSignedOut` in the notification diagnostic.
+
 ### Notification recipient ownership
 
 The notification extension shows a neutral localized alert when the App Group
-mirror has no signed-in account, or when an optional APNs custom `to` field does
-not identify that account. The optional field accepts a bare/full JID and lets
+mirror cannot confirm a signed-in account (missing, unreadable or mid-switch), or when an optional APNs
+custom `to` field is not a usable JID. When `to` names another account while the mirror names a signed-in
+one, and after an explicit logout (the `NotificationSignedOut` marker), it drops the push instead; the
+entitlement above is required. The optional field accepts a bare/full JID and lets
 the extension suppress mismatched pushes; it is not required for rich presentation.
 Signed-in delivery without `to` retains sender, body, grouping, sound and routing.
 Neutral alerts omit sender, message body, attachments, routing data, sound and badge.
-Logout revokes mirror ownership before any system suggestion-deletion callbacks,
+Logout writes the signed-out marker with the revoked names and revokes mirror ownership before any system suggestion-deletion callbacks,
 and the extension rechecks ownership at handoff.
 
 The app server sends notifications with `mutable-content`. For notifications belonging to the signed-in account,
@@ -944,7 +961,7 @@ and the final account/retraction checks, so a reused client ID cannot select a s
 ledger identity. The row reference stays in the app; the native notification payload
 and claim protocol are unchanged. A single eligible message shows its preview;
 several show their count. Metadata-only results show reaction/edit/deletion wording without
-replaying a retracted body. No extra local notifications or filtering entitlement are used.
+replaying a retracted body. No extra local notifications are used. The filtering entitlement serves only the drops listed in [NOTIFICATION_CONTENT.md](NOTIFICATION_CONTENT.md), never message previews.
 An unknown event withholds all candidate text because it may contain a mutation of an
 earlier message; verified retractions still cancel their recorded targets.
 
@@ -999,8 +1016,7 @@ and a completed archive query cannot identify a transient event or an event not 
 in MAM. Empty, failed or duplicate-only lookups retain the individual push's filtered
 transport body; only encrypted/recognized placeholders remain generic. Matching stays
 best-effort and entirely client-side, with no custom push ID or ejabberd change required.
-Further improvements must work with standard payloads or wait for Apple's notification
-filtering entitlement; an exact server-pairing change is not planned.
+Further improvements must work with standard payloads; an exact server-pairing change is not planned.
 
 Preview workers hold `fast-token.lock` from credential loading through the network lookup
 and recording its FAST successor/refusal. When it signs in with FAST, the extension

@@ -16,6 +16,10 @@ pub struct SenderNames {
     pub account: Option<String>,
     #[serde(default, rename = "preserveIfEmpty")]
     preserve_if_empty: bool,
+    /// Set only by an explicit logout: the extension may then drop pushes instead of
+    /// showing a neutral alert, which it cannot do for an empty mirror alone.
+    #[serde(default, rename = "signedOut", skip_serializing_if = "std::ops::Not::not")]
+    signed_out: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -60,6 +64,20 @@ mod tests {
         .unwrap();
         let forwarded = serde_json::to_value(names).unwrap();
         assert_eq!(forwarded["quietRooms"], serde_json::json!(["team@muc.example.com"]));
+    }
+
+    #[test]
+    fn bridge_forwards_the_explicit_logout_marker_only_when_set() {
+        let signed_out: SenderNames = serde_json::from_value(serde_json::json!({
+            "contacts": {}, "rooms": {}, "account": null, "signedOut": true
+        }))
+        .unwrap();
+        assert_eq!(serde_json::to_value(signed_out).unwrap()["signedOut"], serde_json::json!(true));
+        let plain: SenderNames = serde_json::from_value(serde_json::json!({
+            "contacts": {}, "rooms": {}, "account": null
+        }))
+        .unwrap();
+        assert!(serde_json::to_value(plain).unwrap().get("signedOut").is_none());
     }
 
     #[test]

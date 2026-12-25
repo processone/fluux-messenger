@@ -56,7 +56,10 @@ export async function clearAppleConversationMirror(): Promise<void> {
   const pending = writeQueue
   const revoke = async () => {
     const { invoke } = await import('@tauri-apps/api/core')
-    const result = await invoke<WidgetWriteResult | undefined>(mirrorCommand('set_sender_names'), { names: { account: null, contacts: {}, rooms: {}, avatars: {} } })
+    const result = await invoke<WidgetWriteResult | undefined>(mirrorCommand('set_sender_names'), {
+      // Only the iPhone extension reads the marker; the macOS widget bridge rejects unknown fields.
+      names: { account: null, contacts: {}, rooms: {}, avatars: {}, ...(platform().os === 'ios' ? { signedOut: true } : {}) },
+    })
     if (platform().os === 'macos') observeWidgetSupport(result)
   }
   const wipe = revoke()
