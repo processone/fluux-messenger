@@ -72,10 +72,10 @@ interface SessionMeta {
    * A second ratchet with the same device. With `drainUntil` it is an exchange this session won
    * against, kept to read its messages once each. Without, it is our own unanswered start, which the
    * peer may have chosen over this session.
-   * `replaced` marks the session this one took over from: it still reads what the peer sent before
-   * learning of the new one, so its window starts only once the peer has answered. `unanswered`
-   * says so when the peer started this session. `other` is the second ratchet that session had,
-   * read only while that session would still have read it.
+   * `replaced` marks the session this one took over from: it may still read but never takes over
+   * again. Its deadline only starts after the peer answers if our exchange is still pending or
+   * `unanswered` marks a crossing in which the peer started this session. `other` is the second
+   * ratchet that session had, read only while that session would still have read it.
    * A legacy start of ours carries what we send until the peer chooses, unless it is `readOnly`.
    */
   provisional?: Spare & { other?: Spare }
@@ -1116,14 +1116,17 @@ export class OmemoAccount {
       // The peer may read our start only after it sent this exchange, and then answer on ours.
       meta.provisional = { ...this.replacedSpare(replaced, protocol), unanswered: true }
     } else if (replaced) {
-      // A queued exchange can authenticate without knowing our start. Keep one outward
-      // candidate until the peer proves its choice, never a different identity or a nested candidate.
-      const { provisional: second, unansweredPreKeys: _named, ...initiation } = replaced.meta
+      const { provisional: second, unansweredPreKeys: _named, ...previous } = replaced.meta
       if (replaced.meta.kexPending) {
-        if (!acknowledges(crossedAck, replaced.meta)) meta.provisional = { meta: initiation, ratchet: [...replaced.ratchet] }
+        // A queued exchange can authenticate without knowing our start.
+        if (!acknowledges(crossedAck, replaced.meta)) meta.provisional = { meta: previous, ratchet: [...replaced.ratchet] }
       } else if (second && isOwnStart(second)) {
         // The peer started over since. It may not be able to open our start, so send on its session.
         meta.provisional = { ...second, readOnly: true }
+      } else if (legacy && !restarted) {
+        // The peer can promote its archived session after reading an in-flight message. Keep the
+        // previous primary for reading, never an old copy of the ratchet we just promoted.
+        meta.provisional = this.replacedSpare({ meta: previous, ratchet: replaced.ratchet }, protocol)
       }
     }
     // A start of the peer's own does not say it read ours.

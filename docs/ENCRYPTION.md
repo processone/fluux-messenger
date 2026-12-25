@@ -337,6 +337,10 @@ again after its start lost, Fluux accepts the new one: the other device may not 
 It may also not have heard of ours yet, so until it answers on the new session, and for an hour
 after, Fluux still opens what it sends on ours.
 
+A legacy OMEMO client can start a new session and then return to the previous one after receiving a
+message that was still in flight. Fluux can read replies on the previous session for up to an hour
+after accepting the new one. Fluux sends its own replies on the new session.
+
 ### If Fluux stops while reading a first message
 
 The first message from a device starts a session and uses up a one-time key. Fluux deletes that key

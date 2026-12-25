@@ -125,6 +125,48 @@ it.each(['identity', 'ephemeral'] as const)('classifies a low-order legacy %s ke
   expect(await bob.account.decrypt(ALICE, chat.sid, chat, { protocol: 'legacy' })).toEqual(enc('Meet by the doors.'))
 })
 
+// FLM-2119: Conversations can promote its archived session after reading a prekey message in flight.
+it('reads the revived legacy session after the peer starts over, without sending on it', async () => {
+  const protocol = 'legacy'
+  let now = Date.UTC(2026, 11, 18)
+  const [alice, bob] = await Promise.all([ALICE, BOB].map((jid) => endpoint(jid, new MemoryStore(), () => now)))
+  const [aliceKey, bobKey] = await Promise.all([alice, bob].map(async ({ account }) => (await account.publishableBundleAsync(protocol)).ik))
+  const [ours, peer] = Buffer.compare(aliceKey, bobKey) < 0 ? [alice, bob] : [bob, alice]
+  const read = (at: Endpoint, from: Endpoint, msg: Awaited<ReturnType<typeof send>>) =>
+    at.account.decrypt(from.jid, from.rid, msg, { protocol })
+  const slot = `@legacy/${ours.jid}`
+
+  await connect(ours, peer, protocol)
+  await read(peer, ours, await send(ours, peer, 'I’m on my way.', protocol))
+  const inFlight = await send(ours, peer, 'Meet at the north entrance.', protocol)
+  expect(inFlight.keys[0].kex).toBe(true)
+  await read(ours, peer, await send(peer, ours, '', protocol))
+  const old = (await peer.store.loadSession(slot, ours.rid))!
+
+  await peer.account.processBundle(ours.jid, ours.rid, await ours.account.publishableBundleAsync(protocol), { protocol, replace: true })
+  const newStart = await send(peer, ours, '', protocol)
+  const replacement = (await peer.store.loadSession(slot, ours.rid))!
+  await read(ours, peer, newStart)
+
+  // Model libsignal’s promotion at the store boundary; both sessions and all messages are real.
+  await peer.store.saveSession(slot, ours.rid, old)
+  expect(await read(peer, ours, inFlight)).toEqual(enc('Meet at the north entrance.'))
+  const transport = await send(peer, ours, '', protocol)
+  const reply = await send(peer, ours, 'I’ll meet you there.', protocol)
+  const late = await send(peer, ours, 'I’m outside.', protocol)
+  now += CROSSED_START_WINDOW_MS
+  await expect(read(ours, peer, transport)).resolves.toHaveLength(0)
+  await expect(read(ours, peer, reply)).resolves.toEqual(enc('I’ll meet you there.'))
+
+  const answer = await send(ours, peer, 'See you in a minute.', protocol)
+  await expect(read(peer, ours, answer)).rejects.toMatchObject({ noMatchingKey: true })
+  await peer.store.saveSession(slot, ours.rid, replacement)
+  await expect(read(peer, ours, answer)).resolves.toEqual(enc('See you in a minute.'))
+  now += 1
+  await expect(read(ours, peer, late)).rejects.toMatchObject({ noMatchingKey: true })
+  await expect(read(ours, peer, await send(peer, ours, 'I see you.', protocol))).resolves.toEqual(enc('I see you.'))
+})
+
 it.each(['before', 'after', 'clock rollback'] as const)('handles queued legacy delivery around selection (%s)', async (delivery) => {
   // Model the peer replacing its pending session with the incoming exchange. The separate
   // interoperability harness verifies this behavior with an actual oldmemo manager.
@@ -234,4 +276,8 @@ it('recovers a legacy session after the original crossing window expires', async
   expect(await restarting.account.decrypt(winner.jid, welcome.sid, welcome, options)).toEqual(enc('I see you.'))
   const followUp = await send(restarting, winner, 'Meet by the doors.', protocol)
   expect(await winner.account.decrypt(restarting.jid, followUp.sid, followUp, options)).toEqual(enc('Meet by the doors.'))
+  // Promoting a crossed start must not leave an earlier copy of its ratchet that can reopen messages.
+  for (const replay of [retry, followUp]) {
+    await expect(winner.account.decrypt(restarting.jid, replay.sid, replay, options)).rejects.toMatchObject({ code: 'duplicate' })
+  }
 })
