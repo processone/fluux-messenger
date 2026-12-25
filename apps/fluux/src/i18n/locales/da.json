@@ -1385,9 +1385,25 @@
             "rotateBackupFailed": "Nøglen blev roteret, men den nye sikkerhedskopi kunne ikke offentliggøres. Adgangssætningen ovenfor er ikke aktiv endnu. Tjek din forbindelse, og prøv igen.",
             "rotatePluginUnavailable": "OpenPGP-modul ikke tilgængeligt",
             "trustStateCompromised": {
-                "title": "Integritetskontrol af tillidstilstand mislykkedes",
-                "description": "Lokale tillidsdata kan være blevet manipuleret. Kontrollér dine kontakters nøgler, før du fortsætter.",
-                "reestablishButton": "Genverificer og fortsæt"
+                "alertTitle": "Gennemgå dine OpenPGP-tillidsbeslutninger",
+                "alertBody": "Fluux kunne ikke bekræfte, at nøglebeslutningerne på denne enhed svarer til den seneste betroede post. Denne advarsel peger ikke på en bestemt kontakt og beviser ikke, at nogen har ændret dine data.",
+                "showHow": "Vis mig, hvordan jeg tjekker",
+                "technicalDetails": "Tekniske detaljer",
+                "guideTitle": "Sådan tjekker du dine kontakters nøgler",
+                "guideStep1": "Åbn en kontakts profil, og find OpenPGP-aftrykket under Sikkerhedsdetaljer.",
+                "guideStep2": "Sammenlign det fulde aftryk personligt eller under et opkald til et nummer, du allerede stoler på. Markér kun nøglen som verificeret, hvis den stemmer overens.",
+                "guideStep3": "Luk som en sikkerhedsforanstaltning andre Fluux-sessioner, og gå derefter tilbage til Indstillinger → Kryptering → OpenPGP.",
+                "guideCaution": "Hvis en nøgle ikke stemmer overens, du ikke kan bekræfte et aftryk, eller en beslutning ikke kan forklares, så lad advarslen blive stående.",
+                "openContacts": "Åbn Kontakter",
+                "continueToConfirmation": "Fortsæt til bekræftelse",
+                "confirmTitle": "Brug denne enheds beslutninger som ny reference?",
+                "confirmBody": "Når du gemmer, accepteres de nuværende beslutninger som den nye betroede post. Det verificerer ikke nogen kontakts nøgler og omfatter eventuelle uautoriserede ændringer.",
+                "acknowledge": "Jeg har gennemgået beslutningerne og eventuelle uventede aftryk",
+                "keepWarning": "Behold advarslen",
+                "saveDecisions": "Gem nuværende beslutninger",
+                "saved": "De nuværende beslutninger er gemt som ny betroet post.",
+                "notSaved": "Fluux accepterede ikke de nuværende beslutninger, så advarslen bliver stående. Gennemgå dine kontakters nøgler igen, og prøv igen.",
+                "unavailable": "OpenPGP kan ikke gemme beslutninger lige nu. Genstart Fluux, og prøv igen. Din advarsel bliver stående."
             },
             "ownKeyConflict": {
                 "primaryMismatchTitle": "Din publicerede nøgle er ændret",

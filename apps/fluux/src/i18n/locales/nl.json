@@ -1385,9 +1385,25 @@
             "rotateBackupFailed": "De sleutel is geroteerd, maar de nieuwe back-up kon niet worden gepubliceerd. De wachtwoordzin hierboven is nog niet actief. Controleer je verbinding en probeer opnieuw.",
             "rotatePluginUnavailable": "OpenPGP-module niet beschikbaar",
             "trustStateCompromised": {
-                "title": "Integriteitscontrole van vertrouwensstatus mislukt",
-                "description": "Lokale vertrouwensgegevens zijn mogelijk gemanipuleerd. Controleer de sleutels van je contacten voordat je verdergaat.",
-                "reestablishButton": "Opnieuw verifiëren en doorgaan"
+                "alertTitle": "Controleer uw OpenPGP-vertrouwensbeslissingen",
+                "alertBody": "Fluux kon niet bevestigen dat de sleutelbeslissingen op dit apparaat overeenkomen met het laatste vertrouwde record. Deze waarschuwing wijst geen contact aan en bewijst niet dat iemand uw gegevens heeft gewijzigd.",
+                "showHow": "Laat zien hoe ik dit controleer",
+                "technicalDetails": "Technische details",
+                "guideTitle": "Zo controleert u de sleutels van uw contacten",
+                "guideStep1": "Open het profiel van een contact en zoek de OpenPGP-vingerafdruk onder Beveiligingsdetails.",
+                "guideStep2": "Vergelijk de volledige vingerafdruk persoonlijk of tijdens een gesprek met een nummer dat u al vertrouwt. Markeer de sleutel alleen als geverifieerd als deze overeenkomt.",
+                "guideStep3": "Sluit uit voorzorg andere Fluux-sessies en ga dan terug naar Instellingen → Versleuteling → OpenPGP.",
+                "guideCaution": "Als een sleutel niet overeenkomt, u een vingerafdruk niet kunt bevestigen of een beslissing onverklaarbaar is, laat de waarschuwing dan staan.",
+                "openContacts": "Contacten openen",
+                "continueToConfirmation": "Doorgaan naar bevestiging",
+                "confirmTitle": "De beslissingen van dit apparaat als nieuwe referentie gebruiken?",
+                "confirmBody": "Opslaan accepteert de huidige beslissingen als nieuw vertrouwd record. Het verifieert de sleutels van geen enkel contact en omvat ook eventuele ongeautoriseerde wijzigingen.",
+                "acknowledge": "Ik heb de beslissingen en eventuele onverwachte vingerafdrukken gecontroleerd",
+                "keepWarning": "Waarschuwing behouden",
+                "saveDecisions": "Huidige beslissingen opslaan",
+                "saved": "De huidige beslissingen zijn opgeslagen als nieuw vertrouwd record.",
+                "notSaved": "Fluux heeft de huidige beslissingen niet geaccepteerd, dus de waarschuwing blijft staan. Controleer de sleutels van uw contacten opnieuw en probeer het nog eens.",
+                "unavailable": "OpenPGP kan nu geen beslissingen opslaan. Start Fluux opnieuw op en probeer het nog eens. Uw waarschuwing blijft staan."
             },
             "ownKeyConflict": {
                 "primaryMismatchTitle": "Uw gepubliceerde sleutel is gewijzigd",

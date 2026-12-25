@@ -31,6 +31,7 @@ export const changelog: ChangelogEntry[] = [
         'In OMEMO 2 desktop chats, Fluux explains when a message was not encrypted for this device and how to ask for a fresh encrypted copy',
         'The Windows top bar no longer repeats the window title, even when no conversations are pinned. The title still appears in the taskbar and Alt+Tab',
         'On the web and iPhone, Fluux now asks before sending an unencrypted message in a one-to-one chat that contains OMEMO messages it cannot read',
+        'When Fluux cannot confirm your OpenPGP trust decisions, Settings → Encryption → OpenPGP now shows how to compare contact fingerprints and asks you to confirm before it saves the current decisions as the new reference. Re-verify and continue is gone',
       ],
     }, {
       type: 'fixed',

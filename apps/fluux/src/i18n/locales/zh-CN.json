@@ -1385,9 +1385,25 @@
             "rotateBackupFailed": "密钥已轮换，但新备份发布失败。上方的密码短语尚未生效。请检查网络连接后重试。",
             "rotatePluginUnavailable": "OpenPGP 插件不可用",
             "trustStateCompromised": {
-                "title": "信任状态完整性检查失败",
-                "description": "本地信任数据可能已被篡改。继续之前，请检查联系人的密钥。",
-                "reestablishButton": "重新验证并继续"
+                "alertTitle": "请检查您的 OpenPGP 信任决定",
+                "alertBody": "Fluux 无法确认此设备上的密钥决定与上一次受信任的记录一致。此警告不会指明某个联系人，也不能证明有人更改了您的数据。",
+                "showHow": "显示检查方法",
+                "technicalDetails": "技术详情",
+                "guideTitle": "如何检查联系人的密钥",
+                "guideStep1": "打开联系人的资料，在“安全详情”下找到 OpenPGP 指纹。",
+                "guideStep2": "当面或通过拨打您已信任的号码来比对完整指纹。仅当指纹一致时，才将密钥标记为已验证。",
+                "guideStep3": "作为预防措施，请关闭其他 Fluux 会话，然后返回“设置 → 加密 → OpenPGP”。",
+                "guideCaution": "如果密钥不一致、您无法确认指纹，或有无法解释的决定，请保留此警告。",
+                "openContacts": "打开联系人",
+                "continueToConfirmation": "继续确认",
+                "confirmTitle": "将此设备的决定用作新的基准？",
+                "confirmBody": "保存会将当前决定接受为新的受信任记录。这不会验证任何联系人的密钥，并且会包含现有的任何未经授权的更改。",
+                "acknowledge": "我已检查这些决定以及所有意外的指纹",
+                "keepWarning": "保留警告",
+                "saveDecisions": "保存当前决定",
+                "saved": "当前决定已保存为新的受信任记录。",
+                "notSaved": "Fluux 未接受当前决定，因此警告仍会保留。请再次检查联系人的密钥，然后重试。",
+                "unavailable": "OpenPGP 目前无法保存决定。请重启 Fluux 后重试。您的警告仍会保留。"
             },
             "ownKeyConflict": {
                 "primaryMismatchTitle": "您发布的密钥已更改",

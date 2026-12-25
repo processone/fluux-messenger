@@ -1388,9 +1388,25 @@
             "rotateBackupFailed": "Der Schlüssel wurde rotiert, aber das neue Backup konnte nicht veröffentlicht werden. Die Passphrase oben ist noch nicht aktiv. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
             "rotatePluginUnavailable": "OpenPGP-Modul nicht verfügbar",
             "trustStateCompromised": {
-                "title": "Integritätsprüfung des Vertrauensstatus fehlgeschlagen",
-                "description": "Lokale Vertrauensdaten wurden möglicherweise manipuliert. Prüfen Sie die Schlüssel Ihrer Kontakte, bevor Sie fortfahren.",
-                "reestablishButton": "Erneut verifizieren und fortfahren"
+                "alertTitle": "Prüfen Sie Ihre OpenPGP-Vertrauensentscheidungen",
+                "alertBody": "Fluux konnte nicht bestätigen, dass die Schlüsselentscheidungen auf diesem Gerät mit dem letzten vertrauenswürdigen Stand übereinstimmen. Diese Warnung nennt keinen bestimmten Kontakt und beweist nicht, dass jemand Ihre Daten verändert hat.",
+                "showHow": "Zeigen, wie ich prüfe",
+                "technicalDetails": "Technische Details",
+                "guideTitle": "So prüfen Sie die Schlüssel Ihrer Kontakte",
+                "guideStep1": "Öffnen Sie das Profil eines Kontakts und suchen Sie unter Sicherheitsdetails den OpenPGP-Fingerabdruck.",
+                "guideStep2": "Vergleichen Sie den vollständigen Fingerabdruck persönlich oder in einem Anruf unter einer Nummer, der Sie bereits vertrauen. Markieren Sie den Schlüssel nur dann als verifiziert, wenn er übereinstimmt.",
+                "guideStep3": "Schließen Sie vorsichtshalber andere Fluux-Sitzungen und kehren Sie dann zu Einstellungen → Verschlüsselung → OpenPGP zurück.",
+                "guideCaution": "Wenn ein Schlüssel nicht übereinstimmt, Sie einen Fingerabdruck nicht bestätigen können oder eine Entscheidung unerklärlich ist, lassen Sie die Warnung bestehen.",
+                "openContacts": "Kontakte öffnen",
+                "continueToConfirmation": "Weiter zur Bestätigung",
+                "confirmTitle": "Die Entscheidungen dieses Geräts als neue Referenz verwenden?",
+                "confirmBody": "Beim Speichern werden die aktuellen Entscheidungen als neuer vertrauenswürdiger Stand übernommen. Dabei werden keine Schlüssel von Kontakten verifiziert, und etwaige unbefugte Änderungen werden mit übernommen.",
+                "acknowledge": "Ich habe die Entscheidungen und alle unerwarteten Fingerabdrücke geprüft",
+                "keepWarning": "Warnung beibehalten",
+                "saveDecisions": "Aktuelle Entscheidungen speichern",
+                "saved": "Die aktuellen Entscheidungen wurden als neuer vertrauenswürdiger Stand gespeichert.",
+                "notSaved": "Fluux hat die aktuellen Entscheidungen nicht akzeptiert, daher bleibt die Warnung bestehen. Prüfen Sie die Schlüssel Ihrer Kontakte erneut und versuchen Sie es noch einmal.",
+                "unavailable": "OpenPGP kann Entscheidungen derzeit nicht speichern. Starten Sie Fluux neu und versuchen Sie es erneut. Ihre Warnung bleibt bestehen."
             },
             "ownKeyConflict": {
                 "primaryMismatchTitle": "Ihr veröffentlichter Schlüssel hat sich geändert",

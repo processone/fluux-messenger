@@ -1390,9 +1390,25 @@
             "rotateBackupFailed": "La chiave è stata ruotata, ma non è stato possibile pubblicare il nuovo backup. La passphrase qui sopra non è ancora attiva. Controlla la connessione e riprova.",
             "rotatePluginUnavailable": "Modulo OpenPGP non disponibile",
             "trustStateCompromised": {
-                "title": "Verifica dell'integrità dello stato di fiducia non riuscita",
-                "description": "I dati di fiducia locali potrebbero essere stati manomessi. Controlla le chiavi dei tuoi contatti prima di continuare.",
-                "reestablishButton": "Riverifica e continua"
+                "alertTitle": "Controlla le tue decisioni di fiducia OpenPGP",
+                "alertBody": "Fluux non è riuscito a confermare che le decisioni sulle chiavi di questo dispositivo corrispondano all'ultimo registro attendibile. Questo avviso non identifica alcun contatto e non dimostra che qualcuno abbia modificato i tuoi dati.",
+                "showHow": "Mostrami come controllare",
+                "technicalDetails": "Dettagli tecnici",
+                "guideTitle": "Come controllare le chiavi dei tuoi contatti",
+                "guideStep1": "Apri il profilo di un contatto e trova l'impronta OpenPGP in Dettagli sicurezza.",
+                "guideStep2": "Confronta l'impronta completa di persona o durante una chiamata a un numero di cui ti fidi già. Contrassegna la chiave come verificata solo se corrisponde.",
+                "guideStep3": "Per precauzione, chiudi le altre sessioni di Fluux, poi torna a Impostazioni → Crittografia → OpenPGP.",
+                "guideCaution": "Se una chiave non corrisponde, non puoi confermare un'impronta o una decisione è inspiegabile, lascia l'avviso al suo posto.",
+                "openContacts": "Apri Contatti",
+                "continueToConfirmation": "Continua con la conferma",
+                "confirmTitle": "Usare le decisioni di questo dispositivo come nuovo riferimento?",
+                "confirmBody": "Il salvataggio accetta le decisioni attuali come nuovo registro attendibile. Non verifica le chiavi di alcun contatto e include eventuali modifiche non autorizzate presenti.",
+                "acknowledge": "Ho esaminato le decisioni e le eventuali impronte impreviste",
+                "keepWarning": "Mantieni l'avviso",
+                "saveDecisions": "Salva le decisioni attuali",
+                "saved": "Le decisioni attuali sono state salvate come nuovo registro attendibile.",
+                "notSaved": "Fluux non ha accettato le decisioni attuali, quindi l'avviso resta. Esamina di nuovo le chiavi dei tuoi contatti e riprova.",
+                "unavailable": "OpenPGP non può salvare le decisioni in questo momento. Riavvia Fluux e riprova. L'avviso resta in vigore."
             },
             "ownKeyConflict": {
                 "primaryMismatchTitle": "La tua chiave pubblicata è cambiata",

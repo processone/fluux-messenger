@@ -1391,9 +1391,25 @@
             "rotateBackupFailed": "Rothlaíodh an eochair, ach níorbh fhéidir an cúltaca nua a fhoilsiú. Níl an pasfhrása thuas gníomhach fós. Seiceáil do cheangal agus bain triail eile as.",
             "rotatePluginUnavailable": "Níl modúl OpenPGP ar fáil",
             "trustStateCompromised": {
-                "title": "Theip ar sheiceáil sláine staid an mhuinínis",
-                "description": "D'fhéadfaí go ndearnadh cur isteach ar shonraí muinínis áitiúla. Seiceáil eochracha do theagmhálaithe sula leanann tú ar aghaidh.",
-                "reestablishButton": "Athfhíoraigh agus lean ar aghaidh"
+                "alertTitle": "Seiceáil do chinntí iontaobhais OpenPGP",
+                "alertBody": "Níor éirigh le Fluux a dheimhniú go bhfuil na cinntí eochrach ar an bhfeiste seo ag teacht leis an taifead iontaofa is déanaí. Ní aithníonn an rabhadh seo teagmháil ar bith agus ní chruthaíonn sé gur athraigh duine éigin do chuid sonraí.",
+                "showHow": "Taispeáin dom conas seiceáil",
+                "technicalDetails": "Sonraí teicniúla",
+                "guideTitle": "Conas eochracha do theagmhálacha a sheiceáil",
+                "guideStep1": "Oscail próifíl teagmhála agus faigh an méarloirg OpenPGP faoi Sonraí slándála.",
+                "guideStep2": "Cuir an mhéarloirg iomlán i gcomparáid duine le duine nó le linn glao ar uimhir a bhfuil muinín agat aisti cheana. Marcáil an eochair mar fhíoraithe ach amháin má thagann sí leis.",
+                "guideStep3": "Mar réamhchúram, dún seisiúin eile Fluux, agus ansin fill ar Socruithe → Criptiúchán → OpenPGP.",
+                "guideCaution": "Mura dtagann eochair leis, mura féidir leat méarloirg a dheimhniú, nó má tá cinneadh gan míniú, fág an rabhadh i bhfeidhm.",
+                "openContacts": "Oscail Teagmhálacha",
+                "continueToConfirmation": "Lean ar aghaidh chuig an deimhniú",
+                "confirmTitle": "An úsáidfear cinntí na feiste seo mar thagairt nua?",
+                "confirmBody": "Nuair a shábhálann tú, glactar leis na cinntí reatha mar an taifead iontaofa nua. Ní fhíoraíonn sé eochracha aon teagmhála agus cuimsíonn sé aon athruithe neamhúdaraithe atá ann.",
+                "acknowledge": "Bhreithnigh mé na cinntí agus aon mhéarloirg gan choinne",
+                "keepWarning": "Coinnigh an rabhadh",
+                "saveDecisions": "Sábháil na cinntí reatha",
+                "saved": "Sábháladh na cinntí reatha mar an taifead iontaofa nua.",
+                "notSaved": "Níor ghlac Fluux leis na cinntí reatha, mar sin fanann an rabhadh. Athbhreithnigh eochracha do theagmhálacha agus bain triail eile as.",
+                "unavailable": "Ní féidir le OpenPGP cinntí a shábháil anois. Atosaigh Fluux agus bain triail eile as. Fanann do rabhadh i bhfeidhm."
             },
             "ownKeyConflict": {
                 "primaryMismatchTitle": "Tá d'eochair fhoilsithe athraithe",

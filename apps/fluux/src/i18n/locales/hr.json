@@ -1387,9 +1387,25 @@
             "rotateBackupFailed": "Ključ je rotiran, ali nova sigurnosna kopija nije mogla biti objavljena. Lozinka iznad još nije aktivna. Provjerite vezu i pokušajte ponovno.",
             "rotatePluginUnavailable": "OpenPGP modul nije dostupan",
             "trustStateCompromised": {
-                "title": "Provjera integriteta stanja povjerenja nije uspjela",
-                "description": "Lokalni podaci o povjerenju mogli su biti neovlašteno izmijenjeni. Provjerite ključeve svojih kontakata prije nastavka.",
-                "reestablishButton": "Ponovno verificiraj i nastavi"
+                "alertTitle": "Provjerite svoje odluke o povjerenju OpenPGP",
+                "alertBody": "Fluux nije mogao potvrditi da se odluke o ključevima na ovom uređaju podudaraju s posljednjim pouzdanim zapisom. Ovo upozorenje ne određuje nijedan kontakt i ne dokazuje da je netko promijenio vaše podatke.",
+                "showHow": "Pokaži kako provjeriti",
+                "technicalDetails": "Tehnički detalji",
+                "guideTitle": "Kako provjeriti ključeve svojih kontakata",
+                "guideStep1": "Otvorite profil kontakta i pronađite OpenPGP otisak u odjeljku Detalji sigurnosti.",
+                "guideStep2": "Usporedite cijeli otisak osobno ili tijekom poziva na broj kojem već vjerujete. Ključ označite kao potvrđen samo ako se podudara.",
+                "guideStep3": "Iz opreza zatvorite druge Fluux sesije, a zatim se vratite na Postavke → Šifriranje → OpenPGP.",
+                "guideCaution": "Ako se ključ ne podudara, ne možete potvrditi otisak ili je neka odluka neobjašnjiva, ostavite upozorenje.",
+                "openContacts": "Otvori Kontakte",
+                "continueToConfirmation": "Nastavi na potvrdu",
+                "confirmTitle": "Koristiti odluke ovog uređaja kao novu referencu?",
+                "confirmBody": "Spremanjem se trenutačne odluke prihvaćaju kao novi pouzdani zapis. Time se ne provjeravaju ključevi nijednog kontakta i uključuju se sve neovlaštene promjene koje postoje.",
+                "acknowledge": "Pregledao/la sam odluke i sve neočekivane otiske",
+                "keepWarning": "Zadrži upozorenje",
+                "saveDecisions": "Spremi trenutačne odluke",
+                "saved": "Trenutačne odluke spremljene su kao novi pouzdani zapis.",
+                "notSaved": "Fluux nije prihvatio trenutačne odluke pa upozorenje ostaje. Ponovno pregledajte ključeve svojih kontakata i pokušajte opet.",
+                "unavailable": "OpenPGP trenutačno ne može spremiti odluke. Ponovno pokrenite Fluux i pokušajte opet. Upozorenje ostaje."
             },
             "ownKeyConflict": {
                 "primaryMismatchTitle": "Vaš objavljeni ključ je promijenjen",
