@@ -1,3 +1,4 @@
+import { captureStorageScope } from '../utils/storageScope'
 import { rowRefOfPointer } from '../stores/shared/readPointer'
 import { getMessageIngressVersion } from '../stores/shared/messageIngress'
 import type { MessageRowRef } from '../utils/messageIdentity'
@@ -225,6 +226,7 @@ export function useChatActive() {
       const message = chatStore.getState().getMessage(conversationId, messageId)
       if (!message || !message.deliveryError) return
 
+      const scope = captureStorageScope()
       // Clear the error before resending
       chatStore.getState().updateMessage(conversationId, messageId, { deliveryError: undefined })
 
@@ -232,7 +234,9 @@ export function useChatActive() {
         await client.messages.resendMessage(conversationId, message.body, messageId, message.attachment, message.references, message.forwarded, !!message.securityContext)
       } catch (err) {
         // A refused retry (such as an encrypted forward with no encryption) sent nothing: it stays failed.
-        chatStore.getState().updateMessage(conversationId, messageId, { deliveryError: message.deliveryError })
+        if (scope.isCurrent()) {
+          chatStore.getState().updateMessage(conversationId, messageId, { deliveryError: message.deliveryError })
+        }
         throw err
       }
     },

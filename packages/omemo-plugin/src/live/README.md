@@ -647,7 +647,9 @@ The hook queues one outgoing MAM write in memory for three minutes while
 normal delivery continues. It targets the exact ID of message 5 and leaves
 the recipient's archive alone. The driver requires delivery of 1–5, a
 pending write for 5 and only 1–4 in outgoing MAM before it requests an
-immediate VM halt without flushing. The launcher checks exit 137 and
+abrupt VM halt. Before halting, the launcher syncs the disk-only DETS
+archive table so that the test loses only the deliberately held write.
+The sender copy of 5 has never reached that table. The launcher checks exit 137 and
 starts ejabberd again from the same spool without the hook. The test
 checks the original claim and all four durable MAM IDs. It never removes
 an archived row or rolls the database back.
@@ -717,8 +719,21 @@ the original first ID and checks that the batch is gone. One unresolved
 batch per account and peer is supported per installation. The storage
 backend must protect message bodies at rest. The disposable lab uses
 separate temporary directories, and the SDK default is memory only.
-This exercises completed writes. A crash during a storage write or loss
-of both installation directories is outside this test.
+
+The tablet loses the response to its first successful outbox write.
+It reloads that copy without importing it again. Each restarted worker
+then attempts recovery with a simulated unavailable keychain and a
+truncated outbox read. Both attempts must fail before any message is
+sent. Removing the faults exposes the original file, and the delivery
+checks above still apply.
+
+The native sealed-store tests use a temporary profile and a test keychain.
+They check that an interrupted replacement leaves the previous snapshot
+intact, keychain errors preserve existing data, and a damaged snapshot
+cannot be overwritten. The SDK tests also cover invalid individual
+records, delayed acknowledgements and retries across account switches.
+Corrupt bytes are retained. Recovering a destroyed sole copy requires
+a separate intact source.
 
 ### Desktop MAM recovery across restarts
 

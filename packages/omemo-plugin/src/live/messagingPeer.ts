@@ -69,9 +69,9 @@ export interface PeerRequests {
     }
   }
   outbox: { input: string; output: Sample[] }
-  importOutbox: { input: { to: string; rows: Sample[] }; output: void }
+  importOutbox: { input: { to: string; rows: Sample[]; loseResponse?: boolean }; output: void }
   retireOutbox: { input: string; output: void }
-  reconcile: { input: { to: string; messages?: Sample[]; pauseAt?: number; pauseBefore?: string; recoverArchiveGap?: boolean }; output: { archived: string[]; confirmed?: string[]; retried: string[]; wireIds: string[]; outgoing: Wire[] } }
+  reconcile: { input: { to: string; readFault?: 'locked' | 'truncated'; messages?: Sample[]; pauseAt?: number; pauseBefore?: string; recoverArchiveGap?: boolean }; output: { archived: string[]; confirmed?: string[]; retried: string[]; wireIds: string[]; outgoing: Wire[] } }
   burst: { input: { to: string; bodies: string[]; persist?: boolean; cutAfter?: number }; output: { ids: string[]; wireIds: string[]; outgoing: Wire[] } }
   wait: { input: { id: string; body: string }; output: { received: true } }
   slot: { input: { name: string; size: number }; output: Awaited<ReturnType<XMPPClient['server']['requestUploadSlot']>> }
@@ -517,13 +517,26 @@ function matchingOrdinals(input: Message[], expected: Sample[]): number[] {
   })
 }
 
+// Faults apply only to this worker's disposable SDK outbox. Preserve the
+// committed bytes so a succeeding read can prove recovery without reseeding.
+let outboxFault: 'locked' | 'truncated' | 'lost-response' | undefined
 const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) => Promise<PeerRequests[K]['output']> } = {
   async connect() {
     if (options.directory) {
       const { PeerStorage } = await import(new URL('./peerStorage.ts', import.meta.url).href) as typeof import('./peerStorage')
       class ObservedStorage extends PeerStorage {
+        override async get(key: string) {
+          if (!key.startsWith('fluux/outbox/')) return super.get(key)
+          if (outboxFault === 'locked') throw new Error('Fixture keychain unavailable')
+          const bytes = await super.get(key)
+          return bytes && outboxFault === 'truncated' ? bytes.slice(0, -1) : bytes
+        }
+
         override async put(key: string, value: Uint8Array): Promise<void> {
           await super.put(key, value)
+          if (key.startsWith('fluux/outbox/') && outboxFault === 'lost-response') {
+            throw new Error('Fixture interrupted after outbox commit')
+          }
           if (key.includes('\0session/')) sessionWrites++
         }
       }
@@ -573,13 +586,18 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
     return { ...race, reading: recoveryReading, conflicts: recoveryConflicts, paused: !!retryPause?.waiting, deletes: recoveryDeletes }
   },
   async outbox(to) { return client.messages.loadEncryptedOutbox(to) },
-  async importOutbox({ to, rows }) { await client.messages.saveEncryptedOutbox(to, rows) },
+  async importOutbox({ to, rows, loseResponse }) {
+    if (loseResponse) outboxFault = 'lost-response'
+    try { await client.messages.saveEncryptedOutbox(to, rows) } finally { outboxFault = undefined }
+  },
   async retireOutbox(to) {
     const rows = await client.messages.loadEncryptedOutbox(to)
     await client.messages.clearEncryptedOutbox(to, rows[0].id)
   },
-  async reconcile({ to, messages: supplied, pauseBefore, pauseAt, recoverArchiveGap }) {
-    const messages = supplied ?? await client.messages.loadEncryptedOutbox(to)
+  async reconcile({ to, messages: supplied, pauseBefore, pauseAt, recoverArchiveGap, readFault }) {
+    outboxFault = readFault
+    let messages: Sample[]
+    try { messages = supplied ?? await client.messages.loadEncryptedOutbox(to) } finally { outboxFault = undefined }
     if (pauseAt !== undefined) pauseBefore = messages[pauseAt].id
     if (pauseBefore) retryPause = { id: pauseBefore, waiting: false, gate: gate() }
     const start = outgoing.length

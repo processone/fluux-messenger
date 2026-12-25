@@ -721,3 +721,44 @@ fn btrfs_locator_does_not_change_with_the_mount_uuid() {
         "mount UUID must not change the durable locator"
     );
 }
+
+#[test]
+fn pending_text_survives_keychain_outage_interrupted_retirement_and_account_switch() {
+    let fixture = Fixture::new();
+    let store = fixture.store(None);
+    let key = "fluux/pending-text/v1\0[\"alice@example.org\",\"bob@example.org\"]\0first";
+    let row = br#"{"id":"first","body":"pending desktop text"}"#;
+    let other = "carol@example.org";
+    store.put(ALICE, NS, key.into(), row).unwrap();
+    let path = store.account(ALICE).unwrap().snapshot();
+    let saved = fs::read(&path).unwrap();
+    assert!(!saved.windows(row.len()).any(|part| part == row));
+
+    fixture.secrets.0.lock().unwrap().read = Some("service stalled");
+    assert!(store.list(ALICE, NS, key).is_err());
+    assert!(store.delete(ALICE, NS, key).is_err());
+    fixture.secrets.0.lock().unwrap().read = None;
+    assert_eq!(fs::read(&path).unwrap(), saved);
+
+    let temp = temporary_path(&path);
+    fs::create_dir(&temp).unwrap();
+    assert!(store.delete(ALICE, NS, key).is_err());
+    fs::remove_dir(temp).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), saved);
+    store.put(other, NS, key.into(), b"independent").unwrap();
+    assert_eq!(store.get(other, NS, key).unwrap().unwrap(), b"independent");
+
+    fs::write(&path, &saved[..saved.len() / 2]).unwrap();
+    assert_tampered(store.get(ALICE, NS, key));
+    assert!(store.put(ALICE, NS, key.into(), b"replacement").is_err());
+    assert_eq!(fs::read(&path).unwrap(), &saved[..saved.len() / 2]);
+    // Only the test can restore the known-good snapshot.
+    fs::write(&path, saved).unwrap();
+    let reopened = fixture.store(None);
+    assert_eq!(reopened.get(ALICE, NS, key).unwrap().unwrap(), row);
+    reopened.delete(ALICE, NS, key).unwrap();
+    assert_eq!(
+        reopened.get(other, NS, key).unwrap().unwrap(),
+        b"independent"
+    );
+}

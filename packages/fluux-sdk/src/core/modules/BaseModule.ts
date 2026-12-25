@@ -187,6 +187,17 @@ export abstract class BaseModule {
     return resolveDefaultMucNick(connection?.getOwnNickname?.(), connection?.getJid?.()) || 'user'
   }
 
+  /** Pin both the stream and sealed store before encryption or recovery starts. */
+  protected captureOutboxSession() {
+    const session = this.captureQuery()
+    const storage = this.deps.getOmemoOutboxStorage?.()
+    const isCurrent = () => session.isCurrent() && storage === this.deps.getOmemoOutboxStorage?.()
+    const assertCurrent = () => {
+      if (!isCurrent()) throw new DOMException('Outbox session changed', 'AbortError')
+    }
+    return { storage, isCurrent, assertCurrent }
+  }
+
   protected captureQuery() {
     const scope = captureStorageScope()
     const jid = this.deps.getCurrentJid()

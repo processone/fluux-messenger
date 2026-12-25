@@ -121,7 +121,12 @@ run_node() {
     Wait = fun Loop() ->
       case Mode =:= ["crash"] andalso filelib:is_regular("restart.request")
            andalso filelib:is_regular("archive.pending") andalso not filelib:is_regular("stop.request") of
-        true -> erlang:halt(137, [{flush, false}]);
+        true ->
+          %% The sender copy of message 5 is still held by archive-delay.
+          %% Pin the other rows in the disk-only MAM table. sync_log alone
+          %% does not flush DETS writes before an abrupt VM exit.
+          ok = dets:sync(archive_msg),
+          erlang:halt(137, [{flush, false}]);
         false -> ok
       end,
       case filelib:is_regular("stop.request") orelse

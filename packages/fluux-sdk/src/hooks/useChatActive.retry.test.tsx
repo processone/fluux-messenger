@@ -5,6 +5,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { useChatActive } from './useChatActive'
 import { useXMPPContext } from '../provider'
+import { getStorageScopeJid, setStorageScopeJid } from '../utils/storageScope'
 import { chatStore } from '../stores'
 import { wrapper, createConversation, createMessage } from './renderStability.helpers'
 
@@ -24,5 +25,26 @@ describe('useChatActive retryMessage', () => {
     resend.mockResolvedValueOnce(undefined)
     await result.current.active.retryMessage('bob@example.com', 'm1')
     expect(chatStore.getState().getMessage('bob@example.com', 'm1')?.deliveryError).toBeUndefined()
+  })
+
+  it('does not reapply a failed retry to the next account after switching away and back', async () => {
+    const peer = 'retry@example.com'
+    const original = getStorageScopeJid()
+    setStorageScopeJid('alice@example.com')
+    try {
+      act(() => {
+        chatStore.getState().addConversation(createConversation(peer))
+        chatStore.getState().addMessage(createMessage(peer, 'pending', { id: 'm2', isOutgoing: true }))
+        chatStore.getState().updateMessage(peer, 'm2', { deliveryError: { text: 'unconfirmed' } as never })
+      })
+      const { result } = renderHook(() => ({ active: useChatActive(), ctx: useXMPPContext() }), { wrapper })
+      vi.spyOn(result.current.ctx.client.messages, 'resendMessage').mockImplementationOnce(async () => {
+        setStorageScopeJid('carol@example.com')
+        setStorageScopeJid('alice@example.com')
+        throw new Error('previous session refused')
+      })
+      await expect(result.current.active.retryMessage(peer, 'm2')).rejects.toThrow('previous session refused')
+      expect(chatStore.getState().getMessage(peer, 'm2')?.deliveryError).toBeUndefined()
+    } finally { setStorageScopeJid(original) }
   })
 })
