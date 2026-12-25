@@ -196,6 +196,64 @@ describe('TrustRecordStore', () => {
     expect(store.hasVerified(BOB)).toBe(true)
   })
 
+  // GitHub #2492: a decision the storage refuses is taken back rather than
+  // kept in memory only, where it would vanish at the next start.
+  describe('saving a decision the storage refuses', () => {
+    /** In-memory plugin storage whose next trust-records write fails, as on a full disk. */
+    function refusingOnce() {
+      const inner = newStorage()
+      let refuse = true
+      const storage: PluginStorage = {
+        ...inner,
+        put: async (key, value) => {
+          if (key === TRUST_RECORDS_STORAGE_KEY && refuse) {
+            refuse = false
+            throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
+          }
+          return inner.put(key, value)
+        },
+      }
+      return storage
+    }
+    const savedPeers = async (storage: PluginStorage) =>
+      parseTrustRecords((await storage.get(TRUST_RECORDS_STORAGE_KEY))!)?.peers
+
+    it('takes the decision back, and saves the records without it once a later change was saved with it', async () => {
+      const storage = refusingOnce()
+      const store = new TrustRecordStore()
+      await store.attach(storage)
+      const failures: unknown[] = []
+      store.onPersistError = (err) => failures.push(err)
+      const changes: TrustRecordsChange[] = []
+      store.subscribe((change) => changes.push(change))
+
+      const saving = store.saveDecisions([{ peer: BOB, fingerprint: FP_A, decision: 'verified' }])
+      // Queued behind the refused write, so it carries Bob's decision to storage.
+      store.setDecision(CAROL, FP_V6, 'untrusted')
+      await expect(saving).rejects.toThrow('The quota has been exceeded.')
+      await store.flush()
+
+      expect(store.decisions()).toEqual({ [CAROL]: { [FP_V6]: 'untrusted' } })
+      expect(await savedPeers(storage)).toEqual({ [CAROL]: { [FP_V6]: expect.objectContaining({ decision: 'untrusted' }) } })
+      expect(changes.at(-1)).toEqual({ peers: [BOB], decisions: true, verified: true, syncVersion: false, loaded: false })
+      expect(failures).toHaveLength(1)
+    })
+
+    it('keeps a decision about the same key made while the save failed', async () => {
+      const storage = refusingOnce()
+      const store = new TrustRecordStore()
+      await store.attach(storage)
+
+      const saving = store.saveDecisions([{ peer: BOB, fingerprint: FP_A, decision: 'verified' }])
+      store.setDecision(BOB, FP_A, 'untrusted')
+      await expect(saving).rejects.toThrow('The quota has been exceeded.')
+      await store.flush()
+
+      expect(store.decisionOf(BOB, FP_A)).toBe('untrusted')
+      expect(await savedPeers(storage)).toEqual({ [BOB]: { [FP_A]: expect.objectContaining({ decision: 'untrusted' }) } })
+    })
+  })
+
   it('forgets the records and stops saving after detach', async () => {
     const storage = newStorage()
     const store = new TrustRecordStore()

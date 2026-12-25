@@ -1104,9 +1104,10 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
   }
 
   /**
-   * Seal the records as they are now. The new seal replaces the earlier
-   * versions' seal, so its pending check goes. Best-effort: false when the
-   * seal was not written.
+   * Seal the records as they are saved, once the writes queued so far are
+   * done (see `TrustRecordStore.savedState`). The new seal replaces the
+   * earlier versions' seal, so its pending check goes. Best-effort: false
+   * when the seal was not written.
    */
   private async sealTrustStateNow(): Promise<boolean> {
     const ownPublicArmored = this.ownBundle?.publicArmored
@@ -1114,7 +1115,9 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     if (!ownPublicArmored || !ctx) return false
     try {
       const jid = ctx.account.jid
-      const state = copyTrustState(this.trustRecords)
+      await this.trustRecords.flush()
+      if (this.ctx !== ctx) return false
+      const state = copyTrustState(this.trustRecords.savedState())
       await sealTrustState(
         ctx.storage,
         state,
@@ -1292,7 +1295,10 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     if (!ownPublicArmored || !ctx) return
     const jid = ctx.account.jid
     await ctx.storage.delete(LEGACY_SEAL_CHECK_STORAGE_KEY)
-    const state = copyTrustState(this.trustRecords)
+    await this.trustRecords.flush()
+    if (this.ctx !== ctx) return
+    // What is saved: a change whose save failed is sealed once a later save keeps it.
+    const state = copyTrustState(this.trustRecords.savedState())
     await sealTrustState(
       ctx.storage,
       state,
@@ -3450,22 +3456,31 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
    * keys that appear later wait for a decision.
    */
   private approveUnrecordedActiveKeys(peer: BareJID): void {
+    this.trustRecords.setDecisions(this.unrecordedActiveKeyApprovals(peer))
+  }
+
+  /** The approvals {@link approveUnrecordedActiveKeys} records. */
+  private unrecordedActiveKeyApprovals(peer: BareJID): KeyDecisionChange[] {
     const ownJid = this.ctx ? getBareJid(this.ctx.account.jid) : null
-    if (peer === ownJid) return
-    const changes = (this.peerKeys.get(peer) ?? [])
+    if (peer === ownJid) return []
+    return (this.peerKeys.get(peer) ?? [])
       .filter((c) => c.active && this.trustRecords.decisionOf(peer, c.fingerprint) === undefined)
       .map((c) => ({ peer, fingerprint: c.fingerprint, decision: 'tofu' as const }))
-    this.trustRecords.setDecisions(changes)
+  }
+
+  /** Record decisions about contacts' keys, with the holds they need (see {@link withWaitingKeysHeld}). */
+  private recordDecisions(changes: readonly KeyDecisionChange[]): void {
+    this.trustRecords.setDecisions(this.withWaitingKeysHeld(changes))
   }
 
   /**
-   * Record decisions about contacts' keys. A key waiting for a decision keeps
+   * `changes` with the holds they need. A key waiting for a decision keeps
    * waiting when they leave its contact with no verified key: it is recorded
    * as `held`, so only the user's own decision about it lets it receive
    * messages. That covers a key the contact no longer announces too, so it
    * stays held if the contact announces it again.
    */
-  private recordDecisions(changes: readonly KeyDecisionChange[]): void {
+  private withWaitingKeysHeld(changes: readonly KeyDecisionChange[]): KeyDecisionChange[] {
     const held: KeyDecisionChange[] = []
     for (const peer of new Set(changes.map((c) => c.peer))) {
       const after: Record<string, KeyDecision> = { ...this.trustRecords.decisionsView(peer) }
@@ -3483,7 +3498,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
         }
       }
     }
-    this.trustRecords.setDecisions([...changes, ...held])
+    return [...changes, ...held]
   }
 
   /** Active (still-announced) validated fingerprints for a peer. */
@@ -4076,7 +4091,8 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
    * announces forgets that key. A contact verified for the first time keeps
    * using the keys it already used, once this session knows the account's
    * verification list: before that, another device may hold one of them, so
-   * they wait for the user's decision.
+   * they wait for the user's decision. Resolves once the decision is saved;
+   * one the storage refuses is taken back, and the promise rejects.
    */
   async setIdentityTrust(peer: BareJID, id: string, decision: IdentityTrustDecision): Promise<void> {
     const sameKey = (i: PeerIdentity) => normalizeFingerprint(i.id) === normalizeFingerprint(id)
@@ -4110,12 +4126,35 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     if (!announced) {
       // Only a verified key the contact no longer announces takes a decision
       // here, and only the removal of its verification: forget the key.
-      this.recordDecisions([{ peer, fingerprint: identity.fingerprint, decision: null }])
+      await this.saveUserDecisions([{ peer, fingerprint: identity.fingerprint, decision: null }])
       return
     }
-    const firstVerification = decision === 'verified' && !this.trustRecords.hasVerified(peer)
-    this.recordDecisions([{ peer, fingerprint: identity.fingerprint, decision }])
-    if (firstVerification && this._verificationsKnown) this.approveUnrecordedActiveKeys(peer)
+    const changes: KeyDecisionChange[] = [{ peer, fingerprint: identity.fingerprint, decision }]
+    if (decision === 'verified' && !this.trustRecords.hasVerified(peer) && this._verificationsKnown) {
+      changes.push(
+        ...this.unrecordedActiveKeyApprovals(peer).filter(
+          (c) => normalizeFingerprint(c.fingerprint) !== normalizeFingerprint(identity.fingerprint),
+        ),
+      )
+    }
+    await this.saveUserDecisions(changes)
+  }
+
+  /**
+   * Record the user's decisions, with the holds they need, and wait until
+   * they are saved. One that cannot be saved is taken back and the user is
+   * told: kept in memory only, it would vanish at the next start, and a seal
+   * covering it would report the stored trust state as changed.
+   */
+  private async saveUserDecisions(changes: readonly KeyDecisionChange[]): Promise<void> {
+    try {
+      await this.trustRecords.saveDecisions(this.withWaitingKeysHeld(changes))
+    } catch (err) {
+      throw new Error(
+        `${this.pluginName()}: your decision was not saved, because this device's storage refused to save it. Try again.`,
+        { cause: err },
+      )
+    }
   }
 
   getOwnFingerprint(): string | null {

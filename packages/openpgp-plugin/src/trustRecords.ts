@@ -7,7 +7,15 @@
  * Reads are synchronous from an in-memory copy; every change updates that copy
  * and notifies listeners at once, then writes the whole blob in the
  * background, one write at a time and in order. {@link TrustRecordStore.flush}
- * waits for the writes queued so far.
+ * waits for the writes queued so far. A decision of the user is saved with
+ * {@link TrustRecordStore.saveDecisions}, which waits for its write and takes
+ * the decision back when the write fails, so it is never kept only in memory.
+ *
+ * The store also keeps the records as its storage holds them: what it read, or
+ * what its last successful write saved ({@link TrustRecordStore.savedState}).
+ * The trust-state seal covers those, never a change whose write is still under
+ * way or failed: the next start reads the storage, and a seal ahead of it would
+ * be reported as tampering.
  *
  * How a key stands follows from its record and from whether the contact is
  * verified (see {@link keyStanding}): a contact is verified while any of its
@@ -24,6 +32,7 @@
 
 import type { PluginStorage } from '@fluux/sdk'
 import { toXep0373Fingerprint } from './fingerprintCompare'
+import type { TrustStateReading } from './trustStateIntegrity'
 import type { CertRejection, KeyDecision } from './trustTypes'
 
 /** Plugin storage key of the trust records blob. */
@@ -212,6 +221,14 @@ export function serializeTrustRecords(data: TrustRecordsData): Uint8Array {
   return new TextEncoder().encode(JSON.stringify(data))
 }
 
+function decisionsOf(data: TrustRecordsData): Record<string, Record<string, KeyDecision>> {
+  const out: Record<string, Record<string, KeyDecision>> = {}
+  for (const [peer, keys] of Object.entries(data.peers)) {
+    out[peer] = Object.fromEntries(Object.entries(keys).map(([fp, r]) => [fp, r.decision]))
+  }
+  return out
+}
+
 /** How one key of a contact stands, and the decisions the user may take on it. */
 export interface KeyStanding {
   trust: 'verified' | 'tofu' | 'untrusted' | 'unknown'
@@ -283,12 +300,22 @@ export function planVerifiedSetsUpdate(
  */
 export class TrustRecordStore {
   private data: TrustRecordsData = emptyTrustRecords()
+  /** The records as `storage` holds them (see the module comment). */
+  private saved: TrustRecordsData = emptyTrustRecords()
   private storage: PluginStorage | null = null
   private writes: Promise<void> = Promise.resolve()
+  /**
+   * Bumped each time every record is replaced at once (`setData`): a failed
+   * save then puts nothing back over the new records.
+   */
+  private replacements = 0
   private readonly listeners = new Set<TrustRecordsListener>()
   private readonly decisionViews = new Map<string, Readonly<Record<string, KeyDecision>>>()
 
-  /** Called when a background write fails; the in-memory records stay as they are. */
+  /**
+   * Called when a write fails. The records in memory stay as they are, except
+   * decisions recorded with {@link saveDecisions}, which go back.
+   */
   onPersistError: ((err: unknown) => void) | null = null
 
   /**
@@ -301,24 +328,25 @@ export class TrustRecordStore {
     const bytes = await storage.get(TRUST_RECORDS_STORAGE_KEY)
     if (this.storage !== storage) return { found: false, readable: true }
     if (!bytes) {
-      this.setData(emptyTrustRecords())
+      this.setData(emptyTrustRecords(), true)
       return { found: false, readable: true }
     }
+    // An unreadable blob reads as no records at the next start too.
     const parsed = parseTrustRecords(bytes)
-    this.setData(parsed ?? emptyTrustRecords())
+    this.setData(parsed ?? emptyTrustRecords(), true)
     return { found: true, readable: parsed !== null }
   }
 
   /** Replace every record (the migration's result) and save it. */
   replace(data: TrustRecordsData): void {
-    this.setData(data)
+    this.setData(data, false)
     this.persist()
   }
 
   /** Forget the records and the storage, as the account signs out. */
   detach(): void {
     this.storage = null
-    this.setData(emptyTrustRecords())
+    this.setData(emptyTrustRecords(), true)
   }
 
   /** Wait for every write queued so far. */
@@ -374,11 +402,22 @@ export class TrustRecordStore {
 
   /** Every decision, without times: what the trust-state seal covers. */
   decisions(): Record<string, Record<string, KeyDecision>> {
-    const out: Record<string, Record<string, KeyDecision>> = {}
-    for (const [peer, keys] of Object.entries(this.data.peers)) {
-      out[peer] = Object.fromEntries(Object.entries(keys).map(([fp, r]) => [fp, r.decision]))
+    return decisionsOf(this.data)
+  }
+
+  /**
+   * The decisions and sync state as the storage holds them, once the writes
+   * before have settled: what the trust-state seal may cover (see the module
+   * comment). Read it after {@link flush} to include the writes queued so far.
+   */
+  savedState(): TrustStateReading {
+    const saved = this.saved
+    return {
+      decisions: () => decisionsOf(saved),
+      syncVersion: () => saved.syncVersion,
+      setsAdopted: () => saved.setsAdopted,
+      accountHolds: () => parseKeyLists(saved.accountHolds ?? {}),
     }
-    return out
   }
 
   /**
@@ -436,6 +475,14 @@ export class TrustRecordStore {
 
   /** Record decisions; a change equal to the current decision is skipped. */
   setDecisions(changes: readonly KeyDecisionChange[], now: string = new Date().toISOString()): void {
+    void this.recordDecisions(changes, now)
+  }
+
+  /**
+   * Apply decisions to the records in memory. Returns the write that saves
+   * them, or null when none of them changed anything.
+   */
+  private recordDecisions(changes: readonly KeyDecisionChange[], now: string): Promise<void> | null {
     const peers = new Set<string>()
     let verified = false
     let next: Record<string, Record<string, KeyTrustRecord>> | null = null
@@ -453,11 +500,28 @@ export class TrustRecordStore {
       peers.add(change.peer)
       if (current === 'verified' || change.decision === 'verified') verified = true
     }
-    if (!next) return
-    this.data = { ...this.data, peers: next }
-    for (const peer of peers) this.decisionViews.delete(peer)
-    this.persist()
-    this.emit({ peers: [...peers], decisions: true, verified, syncVersion: false, loaded: false })
+    if (!next) return null
+    return this.commitPeers(next, peers, verified)
+  }
+
+  /**
+   * Record decisions as {@link setDecisions} does, then wait until they are
+   * saved. When they cannot be saved, each record they changed goes back to
+   * what it was, unless it changed again meanwhile, and the write's error is
+   * thrown.
+   */
+  async saveDecisions(changes: readonly KeyDecisionChange[], now: string = new Date().toISOString()): Promise<void> {
+    const before = this.data.peers
+    const replacements = this.replacements
+    const write = this.recordDecisions(changes, now)
+    if (!write) return
+    const after = this.data.peers
+    try {
+      await write
+    } catch (err) {
+      if (this.replacements === replacements) this.restoreDecisions(before, after)
+      throw err
+    }
   }
 
   setDecision(peer: string, fingerprint: string, decision: KeyDecision | null, now?: string): void {
@@ -505,19 +569,69 @@ export class TrustRecordStore {
 
   /**
    * Use `data` with `storage` from now on, in one step, without reading
-   * what `storage` holds: `save` writes it there. A migration that completes
-   * during the session swaps its records in this way, so nothing reads the
-   * records half-replaced.
+   * what `storage` holds: `save` is false when it holds `data` already, and
+   * true when it holds no records yet, so `save` writes them there. A
+   * migration that completes during the session swaps its records in this
+   * way, so nothing reads the records half-replaced.
    */
   adopt(storage: PluginStorage, data: TrustRecordsData, save: boolean): void {
     this.storage = storage
-    this.setData(data)
+    if (save) this.saved = emptyTrustRecords()
+    this.setData(data, !save)
     if (save) this.persist()
   }
 
   // ---- internals ----
 
-  private setData(data: TrustRecordsData): void {
+  /**
+   * Put back the records `before` held where `after` changed them, unless they
+   * changed again since. Records are replaced, never changed in place, so a
+   * record that is still the same object is still the one `after` set.
+   */
+  private restoreDecisions(
+    before: TrustRecordsData['peers'],
+    after: TrustRecordsData['peers'],
+  ): void {
+    const peers = new Set<string>()
+    let verified = false
+    let next: Record<string, Record<string, KeyTrustRecord>> | null = null
+    for (const peer of new Set([...Object.keys(before), ...Object.keys(after)])) {
+      const was = before[peer] ?? {}
+      const set = after[peer] ?? {}
+      if (was === set) continue
+      for (const fp of new Set([...Object.keys(was), ...Object.keys(set)])) {
+        if (was[fp] === set[fp] || (next ?? this.data.peers)[peer]?.[fp] !== set[fp]) continue
+        next ??= { ...this.data.peers }
+        const keys = { ...(next[peer] ?? {}) }
+        if (was[fp]) keys[fp] = was[fp]
+        else delete keys[fp]
+        if (Object.keys(keys).length > 0) next[peer] = keys
+        else delete next[peer]
+        peers.add(peer)
+        if (was[fp]?.decision === 'verified' || set[fp]?.decision === 'verified') verified = true
+      }
+    }
+    // Saved again: a later write may have carried the change before it went back.
+    if (next) void this.commitPeers(next, peers, verified)
+  }
+
+  private commitPeers(
+    next: TrustRecordsData['peers'],
+    peers: ReadonlySet<string>,
+    verified: boolean,
+  ): Promise<void> {
+    this.data = { ...this.data, peers: next }
+    for (const peer of peers) this.decisionViews.delete(peer)
+    const write = this.persist()
+    this.emit({ peers: [...peers], decisions: true, verified, syncVersion: false, loaded: false })
+    return write
+  }
+
+  /**
+   * Replace every record at once. `saved` says the storage holds `data`, as
+   * when it was just read from there; at sign-out the store forgets both.
+   */
+  private setData(data: TrustRecordsData, saved: boolean): void {
     const peers = new Set([
       ...Object.keys(this.data.peers),
       ...Object.keys(this.data.rejections),
@@ -525,20 +639,31 @@ export class TrustRecordStore {
       ...Object.keys(data.rejections),
     ])
     this.data = data
+    if (saved) this.saved = data
+    this.replacements++
     this.decisionViews.clear()
     this.emit({ peers: [...peers], decisions: true, verified: true, syncVersion: true, loaded: true })
   }
 
-  /** Queue a write of the records as they are now, after the writes before it. */
-  private persist(): void {
+  /**
+   * Queue a write of the records as they are now, after the writes before it.
+   * Returns that write: it rejects when the write fails, which also reaches
+   * {@link onPersistError}.
+   */
+  private persist(): Promise<void> {
     const storage = this.storage
-    if (!storage) return
-    const bytes = serializeTrustRecords(this.data)
-    this.writes = this.writes
+    if (!storage) return Promise.resolve()
+    const data = this.data
+    const bytes = serializeTrustRecords(data)
+    const write = this.writes
       .then(() => storage.put(TRUST_RECORDS_STORAGE_KEY, bytes))
-      .catch((err: unknown) => {
-        this.onPersistError?.(err)
+      .then(() => {
+        if (this.storage === storage) this.saved = data
       })
+    this.writes = write.catch((err: unknown) => {
+      this.onPersistError?.(err)
+    })
+    return write
   }
 
   private emit(change: TrustRecordsChange): void {
