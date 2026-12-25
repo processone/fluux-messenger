@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { liveMessagingFixture, loopbackWebSocket, type LivePeer } from './messagingFixture'
+import { liveMessagingFixture, loopbackWebSocket, unlockBurst, type LivePeer } from './messagingFixture'
 import type { Protocol } from './messagingPeer'
 
 const ws = loopbackWebSocket(process.env.OMEMO_LIVE_WS)
@@ -44,7 +44,7 @@ describe.runIf(ws)('session 06: OMEMO lifecycle through ejabberd', () => {
       const connect = (resource = 'desktop', reuseDeviceId?: number, manualArchive = false) =>
         fixture.connect(owner, resource, [protocol], { stateRoot: root, reuseDeviceId, manualArchive })
       try {
-        const sender = await fixture.connect(`${pair}a`, 'sender', [protocol], { stateRoot: root, opportunistic: true })
+        const sender = await fixture.connect(`${pair}a`, 'sender', [protocol], { stateRoot: root, opportunistic: true, desktopOutbox: prefix === 'unlock' })
         return {
           fixture, root, sender, connect, owner,
           async send(index: number, ...intended: LivePeer[]) {
@@ -78,6 +78,27 @@ describe.runIf(ws)('session 06: OMEMO lifecycle through ejabberd', () => {
       return row && { trust: row.trust, used: row.usedForEncryption, reason: row.notUsedReason,
         inactive: row.inactiveSince !== undefined }
     }
+
+    scenario('keychain-unlock', 'unlock', async ({ connect, send, sender }) => {
+      const recipient = await connect()
+      await recipient.focus(sender.jid)
+      const first = await send(0, recipient)
+      await exactlyOnce(recipient, first)
+      const to = recipient.jid
+      const bodies = phrases.slice(1, 5)
+      const { ids, outgoing } = await unlockBurst(sender, to, bodies, async () => {
+        expect(await recipient.receivedIds(sender.jid)).toEqual([first.id])
+      })
+      expect(outgoing).toMatchObject(bodies.map(() => ({ format: [protocol], hasClearContent: false })))
+      const last = await send(5, recipient)
+      await exactlyOnce(recipient, last)
+      const expected = [first, ...bodies.map((body, i) => ({ body, id: ids[i] })), last]
+      for (const entry of expected) await exactlyOnce(recipient, entry)
+      expect(await recipient.receivedIds(sender.jid)).toEqual(expected.map(row => row.id))
+      const timeline = await recipient.timeline({ peer: sender.jid, expected })
+      expect(timeline).toEqual([1, 2, 3, 4, 5, 6])
+      return { queued: bodies.length, timeline }
+    })
 
     scenario('offline-catch-up', 'offline', async ({ connect, send, sender }) => {
       const before = await connect()

@@ -6,9 +6,9 @@ import type { Message, MessageSecurityContext } from '../types'
 import type { ModuleDependencies } from './BaseModule'
 
 // The store is the only durable copy until the socket accepts a write.
-export async function saveOutboxBytes(storage: StorageBackend, key: string, bytes: Uint8Array) {
-  await storage.put(key, bytes)
-  const committed = await storage.get(key)
+export async function saveOutboxBytes(storage: StorageBackend, key: string, bytes: Uint8Array, check?: () => void) {
+  await withKeychain(check, () => storage.put(key, bytes))
+  const committed = await withKeychain(check, () => storage.get(key))
   if (!committed || committed.length !== bytes.length || !bytes.every((byte, i) => committed[i] === byte)) {
     throw new Error('Pending OMEMO text was not fully stored')
   }
@@ -30,6 +30,24 @@ function decode(bytes: Uint8Array, own: string, peer: string, id: string) {
     return { id, body: row.body as string, timestamp: row.timestamp as number, securityContext }
   } catch {
     return
+  }
+}
+
+// The native store rejects with this code before it can modify a sealed
+// snapshot. Never repeat a transport write, a refusal or an ambiguous failure.
+async function withKeychain<T>(check: (() => void) | undefined, operation: () => Promise<T>): Promise<T> {
+  if (!check) return operation()
+  let delay = 250
+  for (;;) {
+    check()
+    try {
+      return await operation()
+    } catch (error) {
+      const message = error instanceof Error ? error.message : error
+      if (typeof message !== 'string' || !message.startsWith('e2ee-keychain-unavailable:')) throw error
+      await new Promise(resolve => setTimeout(resolve, delay))
+      delay = Math.min(delay * 2, 5000)
+    }
   }
 }
 
@@ -55,7 +73,14 @@ export class PendingTexts {
     return 'fluux/pending-text/v1\0' + JSON.stringify([own, peer]) + '\0'
   }
 
-  async stage(peer: string, id: string, body: string, securityContext: MessageSecurityContext) {
+  // The desktop backend opens the account snapshot even for an absent key.
+  // Wait before discovery or ratchet state can touch a locked store.
+  async waitForAccess(storage: StorageBackend, check: () => void) {
+    await withKeychain(check, () => storage.get('fluux/pending-text/v1'))
+    check()
+  }
+
+  async stage(peer: string, id: string, body: string, securityContext: MessageSecurityContext, check?: () => void) {
     const storage = this.deps.getOmemoOutboxStorage?.()
     const own = getBareJid(this.deps.getCurrentJid() ?? '')
     if (!storage || !own || !body || securityContext.protocolId !== 'omemo:2') return
@@ -80,7 +105,7 @@ export class PendingTexts {
     try {
       // A retry reuses the same ID. Moving it to the retry time would
       // reorder the surviving suffix if the history cache also went away.
-      const saved = await storage.get(key)
+      const saved = await withKeychain(check, () => storage.get(key))
       if (saved) {
         const previous = decode(saved, own, peer, id)
         if (!previous || previous.body !== body) {
@@ -89,7 +114,7 @@ export class PendingTexts {
         return new Date(previous.timestamp)
       }
       const bytes = new TextEncoder().encode(JSON.stringify({ own, peer, id, body, timestamp, securityContext }))
-      await saveOutboxBytes(storage, key, bytes)
+      await saveOutboxBytes(storage, key, bytes, check)
     } catch (error) {
       if (this.active.get(key) === stream) this.active.delete(key)
       throw error

@@ -1,3 +1,4 @@
+import { expect } from 'vitest'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
@@ -70,6 +71,25 @@ type PeerCommands = {
 
 export type LivePeer = PeerRequests['connect']['output'] & PeerCommands & { logout: () => Promise<void>; crash: () => Promise<void> }
 
+// Keep the same worker, connection and original send promises throughout.
+// Restoring access is the only stimulus after observing repeated failed reads.
+export async function unlockBurst(sender: LivePeer, to: string, bodies: string[], whileLocked: () => Promise<void>) {
+  const from = await sender.sentCursor()
+  await sender.keychain('lock')
+  const pending = sender.burst({ to, bodies })
+  try {
+    await expect.poll(() => sender.keychain('status')).toBeGreaterThanOrEqual(2)
+    expect(await sender.sentSince({ from, to, allow: '' })).toBe(0)
+    await whileLocked()
+  } finally {
+    await sender.keychain('unlock')
+  }
+  const sent = await pending
+  expect(new Set(sent.ids).size).toBe(bodies.length)
+  expect(sent.wireIds).toEqual(sent.ids)
+  return sent
+}
+
 export function liveMessagingFixture(ws: string) {
   const workers = new Set<PeerWorker>()
   const installations = new Map<string, { directory: string; peer?: PeerWorker }>()
@@ -86,7 +106,7 @@ export function liveMessagingFixture(ws: string) {
 
   return {
     async connect(user: string, resource: string, formats: Protocol[], options: {
-      stateRoot?: string; reuseDeviceId?: number; opportunistic?: boolean; manualArchive?: boolean; rotationClock?: number
+      stateRoot?: string; desktopOutbox?: boolean; reuseDeviceId?: number; opportunistic?: boolean; manualArchive?: boolean; rotationClock?: number
       rejectInitialRotationPublish?: boolean
     } = {}): Promise<LivePeer> {
       const key = `${user}/${resource}`
@@ -99,7 +119,7 @@ export function liveMessagingFixture(ws: string) {
         installations.set(key, installation)
       }
       if (installation?.peer) throw new Error('Log out before reopening an installation')
-      const worker = new PeerWorker({ ws, user, resource, formats, directory: installation?.directory,
+      const worker = new PeerWorker({ ws, user, resource, formats, directory: installation?.directory, desktopOutbox: options.desktopOutbox,
         reuseDeviceId: options.reuseDeviceId, opportunistic: options.opportunistic, manualArchive: options.manualArchive,
         rotationClock: options.rotationClock, rejectInitialRotationPublish: options.rejectInitialRotationPublish })
       workers.add(worker)
@@ -115,6 +135,7 @@ export function liveMessagingFixture(ws: string) {
         importOutbox: (input) => worker.request('importOutbox', input),
         retireOutbox: (input) => worker.request('retireOutbox', input),
         reconcile: (input) => worker.request('reconcile', input),
+        keychain: (input) => worker.request('keychain', input),
         burst: (input) => worker.request('burst', input),
         wait: (input) => worker.request('wait', input),
         slot: (input) => worker.request('slot', input),

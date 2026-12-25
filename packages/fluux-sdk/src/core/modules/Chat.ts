@@ -1032,6 +1032,8 @@ export class Chat extends BaseModule {
 
   // --- Chat Methods (Outgoing) ---
 
+  private readonly desktopSends = new Map<string, Promise<void>>()
+
   /**
    * Send a message to a user or room.
    *
@@ -1060,11 +1062,47 @@ export class Chat extends BaseModule {
    * ```
    */
   async sendMessage(to: string, body: string, options?: SendMessageOptions): Promise<string> {
-    return this.sendChatMessage(to, body, options)
+    if (options?.attachment || options?.replyTo || options?.forwarded || options?.references?.length) {
+      return this.sendChatMessage(to, body, options)
+    }
+    return this.queueDesktopText(to, check => this.sendChatMessage(to, body, options, undefined, check))
+  }
+
+  private async queueDesktopText<T>(to: string, write: (check?: () => void) => Promise<T>): Promise<T> {
+    const storage = this.deps.getOmemoOutboxStorage?.()
+    if (!storage || this.conversationKind(to) !== 'chat') return write()
+    const manager = this.deps.getE2EEManager?.()
+    const plugin = manager?.getPlugin('omemo:2')
+    const peer = getBareJid(to)
+    const target = { kind: 'direct', peer } as const
+    if (!manager || !plugin || manager.isForcedPlaintext(target)) return write()
+    const pin = manager.getPinnedStrategy(target)
+    if (pin && pin !== 'omemo:2') return write()
+
+    // Reserve the turn synchronously, before any async discovery or storage
+    // work. A later text must not pass one waiting for the keychain.
+    const session = this.captureOutboxSession()
+    const check = () => {
+      session.assertCurrent()
+      if (manager.getPlugin('omemo:2') !== plugin || manager.isForcedPlaintext(target) ||
+          manager.getPinnedStrategy(target) !== pin) throw new DOMException('Encryption changed', 'AbortError')
+    }
+    const send = async () => {
+      await this.mamModule.pendingTexts.waitForAccess(storage, check)
+      return write(check)
+    }
+    const previous = this.desktopSends.get(peer)
+    const result = previous ? previous.then(send) : send()
+    const tail = result.then(() => {}, () => {})
+    this.desktopSends.set(peer, tail)
+    try { return await result } finally {
+      if (this.desktopSends.get(peer) === tail) this.desktopSends.delete(peer)
+    }
   }
 
   private async sendChatMessage(
     to: string, body: string, options?: SendMessageOptions, burst?: { id: string; assertCurrent: () => void; previous: Promise<string> },
+    desktopCheck?: () => void,
   ): Promise<string> {
     const { replyTo, attachment } = options ?? {}
     const quoted = replyTo?.message
@@ -1231,10 +1269,10 @@ export class Chat extends BaseModule {
     const message = xml('message', { to: recipient, type, id }, ...children)
     // Only plain OMEMO text can be restored without losing structured content.
     let stagedAt: Date | undefined
-    const guard = outgoingSecurityContext?.protocolId === 'omemo:2' ? outbox?.assertCurrent : undefined
+    const guard = outgoingSecurityContext?.protocolId === 'omemo:2' ? desktopCheck ?? outbox?.assertCurrent : undefined
     guard?.()
     if (guard && outbox?.storage && outgoingSecurityContext) {
-      stagedAt = await this.mamModule.pendingTexts.stage(recipient, id, body, outgoingSecurityContext)
+      stagedAt = await this.mamModule.pendingTexts.stage(recipient, id, body, outgoingSecurityContext, guard)
       guard()
     }
     if (burst) {
@@ -1375,7 +1413,11 @@ export class Chat extends BaseModule {
     const finishRetry = this.deps.beginMessageRetry?.(getBareJid(to), messageId)
     let sent = false
     try {
-      await this.sendRetry(to, body, messageId, attachment, storedReferences, storedForwarded, wasEncrypted, beforeWrite, requestReceipt)
+      const retry = (check?: () => void) => this.sendRetry(to, body, messageId, attachment, storedReferences,
+        storedForwarded, wasEncrypted, beforeWrite, requestReceipt, check)
+      if (!beforeWrite && wasEncrypted && !attachment && !storedForwarded && !storedReferences?.length) {
+        await this.queueDesktopText(to, retry)
+      } else await retry()
       sent = true
     } finally {
       finishRetry?.(sent)
@@ -1564,6 +1606,7 @@ export class Chat extends BaseModule {
     wasEncrypted?: boolean,
     beforeWrite?: () => void,
     requestReceipt = false,
+    desktopCheck?: () => void,
   ): Promise<void> {
     const recipient = getBareJid(to)
 
@@ -1654,12 +1697,11 @@ export class Chat extends BaseModule {
     }
 
     const desktopRetry = resendSecurityContext?.protocolId === 'omemo:2' && outbox
-    if (desktopRetry) {
-      desktopRetry.assertCurrent()
-      if (desktopRetry.storage) {
-        await this.mamModule.pendingTexts.stage(recipient, messageId, body, resendSecurityContext)
-        desktopRetry.assertCurrent()
-      }
+    const guard = desktopRetry ? desktopCheck ?? desktopRetry.assertCurrent : undefined
+    guard?.()
+    if (guard && desktopRetry && desktopRetry.storage && resendSecurityContext) {
+      await this.mamModule.pendingTexts.stage(recipient, messageId, body, resendSecurityContext, guard)
+      guard()
     }
     const request = (requestReceipt || (desktopRetry && desktopRetry.storage)) && resendSecurityContext
     if (request) children.push(xml('request', { xmlns: NS_RECEIPTS }))
@@ -1667,7 +1709,7 @@ export class Chat extends BaseModule {
     if (request) {
       await this.deps.sendStanza(message, () => {
         beforeWrite?.()
-        if (desktopRetry) desktopRetry.assertCurrent()
+        guard?.()
         this.burstReceipts.request(getBareJid(this.deps.getCurrentJid() ?? ''), recipient, messageId)
       })
     } else if (beforeWrite) await this.deps.sendStanza(message, beforeWrite)

@@ -62,10 +62,11 @@ Every device uses a separate SDK worker with its own in-memory installation. The
 
 ## What the lifecycle fixture proves
 
-[`lifecycle.live.test.ts`](lifecycle.live.test.ts) runs each scenario once for OMEMO 2 and once for legacy OMEMO. Each combination uses a separate account pair. On a non-native server, register `<case><format>a` and `<case><format>b` on `localhost`, using the fixture password pattern above, and set reciprocal `both` roster subscriptions. The case prefixes are `offline`, `archive`, `restart`, `trust`, `withdraw`, and `list`; the format letters are `m` and `l`. Enable MAM with `default: always` and leave offline stanza spooling off so that offline delivery is observed through the archive, not mistaken for live catch-up. Start with a new server database for every suite run.
+[`lifecycle.live.test.ts`](lifecycle.live.test.ts) runs each scenario once for OMEMO 2 and once for legacy OMEMO. Each combination uses a separate account pair. On a non-native server, register `<case><format>a` and `<case><format>b` on `localhost`, using the fixture password pattern above, and set reciprocal `both` roster subscriptions. The case prefixes are `offline`, `archive`, `restart`, `trust`, `withdraw`, `unlock`, and `list`; the format letters are `m` and `l`. Enable MAM with `default: always` and leave offline stanza spooling off so that offline delivery is observed through the archive, not mistaken for live catch-up. Start with a new server database for every suite run.
 
 | Scenario | Observable behavior |
 | --- | --- |
+| Keychain unlock | Keep both workers online. Reject store reads with the native unavailable code while four concurrent desktop texts wait. Restore reads alone and check zero writes during lock, ordered encrypted IDs, single decryptions and the next live text. |
 | Offline catch-up | After logout, two protected messages are fetched through MAM in send order; the next live message is present once. |
 | Archive first | Query MAM before the next live message. Confirm the earlier entry arrives again over MAM and the active timeline keeps its order and counts across replay. |
 | Persistent restart | A new worker preserves the local identity, a verified fingerprint and the session needed for a previously unread archive message. A separate local erase resets that installation, not its sibling. |
@@ -314,6 +315,23 @@ delays for a contact or own-account outage. They decrypt in handoff order,
 check list and bundle request counts, and exercise refusal during a stalled
 send. A separate 16-message failure case checks that a different contact
 can still receive a message and that the failed sends never replay.
+
+### Automatic recovery after keychain unlock
+
+Use the Android exchange setup above and a fresh disposable server.
+
+```bash
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --keychain-unlock
+```
+
+The Fluux SDK worker uses a dedicated OMEMO store like the desktop client.
+After a bidirectional exchange, the fixture rejects reads with the native
+keychain unavailable code and submits eight texts. It checks for repeated
+blocked reads and no outgoing messages before restoring access. The original
+send calls must complete on the same connection. The test compares submission
+order, outgoing IDs, ejabberd delivery IDs and the numbered texts displayed
+by Conversations. A further bidirectional exchange bounds the duplicate check.
+The host keychain is untouched.
 
 ### Connection loss during an encrypted burst
 

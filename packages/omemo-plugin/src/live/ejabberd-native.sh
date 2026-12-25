@@ -96,7 +96,7 @@ run_node() {
       Users = [<<"alice">>, <<"bob">>, <<"carol">>, <<"dave">>, <<"sender">>, <<"modern">>, <<"legacy">>, <<"dual">>, <<"mixed">>],
       Pairs = [{<<"sender">>, B} || B <- [<<"modern">>, <<"legacy">>, <<"dual">>, <<"mixed">>]] ++
         [{<<Prefix/binary, Format/binary, "a">>, <<Prefix/binary, Format/binary, "b">>} ||
-          Prefix <- [<<"offline">>, <<"archive">>, <<"restart">>, <<"trust">>, <<"withdraw">>, <<"list">>],
+          Prefix <- [<<"offline">>, <<"archive">>, <<"restart">>, <<"trust">>, <<"withdraw">>, <<"list">>, <<"unlock">>],
           Format <- [<<"m">>, <<"l">>]] ++
         [{<<"rotationtarget">>, B} || B <- [<<"rotationstable">>, <<"rotationdelayed">>, <<"rotationexpired">>,
           <<"rotationarchive">>, <<"rotationfresh">>, <<"rotationlegacy">>]] ++
