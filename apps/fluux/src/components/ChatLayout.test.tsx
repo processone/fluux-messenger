@@ -483,6 +483,9 @@ vi.mock('@/hooks', async (importOriginal) => {
 vi.mock('@/hooks/useNativePush', () => ({
   useNativePush: () => {},
 }))
+vi.mock('@/hooks/usePushQuietRooms', () => ({
+  usePushQuietRooms: vi.fn(),
+}))
 vi.mock('@/hooks/usePushSenderNames', () => ({
   usePushSenderNames: vi.fn(),
 }))

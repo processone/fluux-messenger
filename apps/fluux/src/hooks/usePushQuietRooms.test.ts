@@ -1,6 +1,5 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook } from '@testing-library/react'
-import { setPlatformForTesting } from '@/platform'
 
 type Listener = () => void
 function store<T>(initial: T) {
@@ -27,6 +26,8 @@ vi.mock('@/utils/pushQuietRooms', () => ({
   clearPushQuietRooms: () => clear(),
 }))
 
+vi.mock('@/hooks/useWebPush', () => ({ isWebPushSupported: true }))
+
 import { usePushQuietRooms } from './usePushQuietRooms'
 
 type Room = { jid: string; notifyOffPersistent?: boolean; notifyOff?: boolean; notifyAll?: boolean }
@@ -37,7 +38,6 @@ describe('usePushQuietRooms', () => {
   let roomState: ReturnType<typeof store<ReturnType<typeof rooms>>>
   let rosterState: ReturnType<typeof store<{ accountJid: string; isLoaded: boolean }>>
   let connectionState: ReturnType<typeof store<{ jid: string | null }>>
-  let restore: () => void
 
   beforeEach(() => {
     persist.mockClear()
@@ -48,9 +48,7 @@ describe('usePushQuietRooms', () => {
     stores.room = roomState
     stores.roster = rosterState
     stores.connection = connectionState
-    restore = setPlatformForTesting({ shell: 'web' })
   })
-  afterEach(() => restore())
 
   it('shares every known room and the Off ones, saved or for the session', () => {
     roomState.set(rooms(

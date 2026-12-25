@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { connectionStore, roomStore, rosterStore } from '@fluux/sdk'
-import { platform } from '@/platform'
+import { isWebPushSupported } from '@/hooks/useWebPush'
 import { quietRoomJids } from '@/utils/quietRoomJids'
 import { clearPushQuietRooms, persistPushQuietRooms } from '@/utils/pushQuietRooms'
 
@@ -10,7 +10,7 @@ import { clearPushQuietRooms, persistPushQuietRooms } from '@/utils/pushQuietRoo
  */
 export function usePushQuietRooms(): void {
   useEffect(() => {
-    if (!platform().usesWebPush) return
+    if (!isWebPushSupported) return
     let account = connectionStore.getState().jid?.split('/')[0] ?? null
     let shared = ''
     const write = () => {
