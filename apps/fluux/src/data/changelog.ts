@@ -45,6 +45,7 @@ export const changelog: ChangelogEntry[] = [
         'After a desktop crash, Fluux restores pending OMEMO text messages and checks the server archive and saved delivery receipts before offering Retry. A damaged pending message no longer prevents other messages from reopening, and switching accounts cancels stale retries.',
         'If Fluux starts a new OMEMO session with a contact’s device before that device has read the previous one, the device can now open it. About one such session in a hundred could stay unreadable until Fluux started another.',
         'Fluux can read replies from a legacy OMEMO contact who starts a new session and then returns to the previous one after receiving a delayed message.',
+        'In legacy OMEMO chats, Fluux can now read replies to earlier unanswered session starts after replacing them, even if the contact starts a session at the same time.',
         'In chats and rooms, the reaction banner disappears when the person shown in it removes their last reaction to the message.',
         'Typing dots and loading spinners use less processor time, mostly on Linux and wherever visual effects are off in Settings → Performance',
         'If the connection drops and comes back while Fluux is starting, Attach file and server history search no longer turn off or stay off',
