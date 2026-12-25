@@ -157,6 +157,14 @@ describe('native macOS unread widget publication', () => {
     stopOther()
   })
 
+  // The macOS widget bridge rejects unknown fields; only the iPhone extension reads the logout marker.
+  it('logout on macOS sends no signed-out marker', async () => {
+    await clearAppleConversationMirror()
+    const sent = invoke.mock.calls.filter(([command]) => command === 'plugin:widgets|set_sender_names')
+    expect(sent.length).toBeGreaterThan(0)
+    for (const [, args] of sent) expect(args).toEqual({ names: { account: null, contacts: {}, rooms: {}, avatars: {} } })
+  })
+
   it.each([{ shell: 'desktop', os: 'windows' }, { shell: 'web', os: 'macos' }, { shell: 'desktop', os: 'macos', osVersion: '13.7.8' }] as const)('does not publish a mirror on $shell/$os', async (target) => {
     restore()
     restore = setPlatformForTesting(target)
