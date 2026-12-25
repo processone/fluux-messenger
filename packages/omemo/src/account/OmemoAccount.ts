@@ -79,10 +79,26 @@ interface SessionMeta {
    * A legacy start of ours carries what we send until the peer chooses, unless it is `readOnly`.
    */
   provisional?: Spare & { other?: Spare }
+  /** Earlier local legacy starts displaced from the main and spare slots. Receive-only. */
+  replacedStarts?: LegacyStart[]
+}
+
+interface LegacyStart {
+  ek: number[]
+  pkId?: number
+  ratchet: number[]
+  // The peer can still choose this start until it confirms another. Once set, never extended.
+  drainUntil?: number
+}
+
+interface StoredSession {
+  meta: SessionMeta
+  ratchet: Uint8Array
+  key: Uint8Array
 }
 
 interface SpareRatchet {
-  meta: Omit<SessionMeta, 'provisional'>
+  meta: Omit<SessionMeta, 'provisional' | 'replacedStarts'>
   ratchet: number[]
 }
 
@@ -225,7 +241,8 @@ function namedPreKeys(replaced?: SessionMeta): Set<number> {
   // A session's own prekey is never in its own list. Its kept starts' prekeys are, except in a record
   // saved before `unansweredPreKeys` existed.
   const kept = [replaced, spare?.meta, spare?.other?.meta].flatMap((start) => start?.pkId ?? [])
-  return new Set([...replaced?.unansweredPreKeys ?? [], ...kept])
+  const displaced = replaced?.replacedStarts?.flatMap(({ pkId }) => pkId ?? []) ?? []
+  return new Set([...replaced?.unansweredPreKeys ?? [], ...kept, ...displaced])
 }
 
 /** `meta`, carrying every prekey that a start replacing `replaced` must not name. */
@@ -521,8 +538,7 @@ export class OmemoAccount {
       const preKeys = freshPreKeys(bundle, namedPreKeys(existing?.meta))
       if (existing) await this.consumeSpentPreKey(existing.meta, protocol)
       const { meta: started, ratchet } = this.initBundleSession(bundle, preKeys, protocol)
-      let meta: SessionMeta = { ...started, provisional: existing && this.retire(existing, protocol) }
-      if (existing) meta = withNamedPreKeys(meta, existing.meta)
+      const meta = existing ? this.replaceLocally(started, existing, protocol) : started
       await this.store.saveSession(sessionKey, rid, packSession(meta, serializeRatchet(ratchet)), bundle.ik)
       await this.bindRemoteIdentity(peer, rid, bundle.ik, protocol)
       return true
@@ -558,8 +574,8 @@ export class OmemoAccount {
         const initial = this.initBundleSession(bundle, preKeys, protocol)
         const opening = legacy ? this.wrapLegacyOpening(initial.meta, initial.ratchet, bundle.ik)
           : this.wrapKey(peer, rid, initial.meta, initial.ratchet, new Uint8Array(32))
-        meta = { ...initial.meta, pendingRepair: [...opening.key.data], provisional: existing && this.retire(existing, protocol) }
-        if (existing) meta = withNamedPreKeys(meta, existing.meta)
+        meta = existing ? this.replaceLocally(initial.meta, existing, protocol) : initial.meta
+        meta.pendingRepair = [...opening.key.data]
         ratchet = serializeRatchet(opening.state)
         await this.store.saveSession(slot, rid, packSession(meta, ratchet), bundle.ik)
       }
@@ -581,6 +597,55 @@ export class OmemoAccount {
     return { key: { data }, state: step.state }
   }
 
+  private replaceLocally(started: SessionMeta, previous: StoredSession, protocol?: OmemoProtocol): SessionMeta {
+    const meta = withNamedPreKeys({ ...started, provisional: this.retire(previous, protocol) }, previous.meta)
+    if (protocol === 'legacy') this.keepLegacyStarts(meta, previous, true)
+    return meta
+  }
+
+  private liveLegacyStarts({ replacedStarts }: SessionMeta, now = this.now()): LegacyStart[] {
+    return (replacedStarts ?? []).filter(({ drainUntil }) =>
+      drainUntil === undefined || withinCrossingWindow(now, drainUntil - CROSSED_START_WINDOW_MS))
+  }
+
+  /** Keep superseded initiator states without growing the tree of crossing candidates. */
+  private keepLegacyStarts(next: SessionMeta, previous: StoredSession, localReplacement = false, confirmed = false): void {
+    const key = this.peerKeyFromAd(Uint8Array.from(next.ad), 'legacy')
+    if (!bytesEqual(previous.key, key)) return
+    const now = this.now()
+    const retained = this.liveLegacyStarts(previous.meta, now)
+    const occupied = [next, next.provisional?.meta, next.provisional?.other?.meta]
+      .flatMap((meta) => meta?.ek ? [meta.ek.join(',')] : [])
+    const seen = new Set([...occupied, ...retained.map(({ ek }) => ek.join(','))])
+    const remember = (start: SpareRatchet['meta'], ratchet: Uint8Array | number[], drainUntil?: number) => {
+      if (!start.kexPending || !start.ek) return
+      const exchange = start.ek.join(',')
+      if (seen.has(exchange) || !bytesEqual(this.peerKeyFromAd(Uint8Array.from(start.ad), 'legacy'), key)) return
+      retained.push({ ek: start.ek, pkId: start.pkId, ratchet: [...ratchet], drainUntil })
+      seen.add(exchange)
+    }
+    if (localReplacement) remember(previous.meta, previous.ratchet)
+    const spare = previous.meta.provisional
+    if (spare && this.spareUse(previous.meta, 'legacy') === 'drain') {
+      const deadline = spare.replaced && (previous.meta.kexPending || spare.unanswered) ? undefined : spare.drainUntil
+      remember(spare.meta, spare.ratchet, deadline)
+      const second = spare.other
+      if (second && this.readsSecond(spare.meta, second, 'legacy')) {
+        const ownDeadline = second.replaced && (spare.meta.kexPending || second.unanswered) ? undefined : second.drainUntil
+        const end = Math.min(deadline ?? Infinity, ownDeadline ?? Infinity)
+        remember(second.meta, second.ratchet, Number.isFinite(end) ? end : undefined)
+      }
+    } else if (spare && localReplacement && isOwnStart(spare)) {
+      remember(spare.meta, spare.ratchet)
+    }
+    if (retained.length) {
+      next.replacedStarts = confirmed ? retained.map((start) => start.drainUntil === undefined
+        ? { ...start, drainUntil: now + CROSSED_START_WINDOW_MS } : start) : retained
+    } else {
+      delete next.replacedStarts
+    }
+  }
+
   /**
    * The given session, as the spare slot of the one that takes over from it. If the peer never
    * answered on it, the peer may still be on the session before it, so that one stays instead,
@@ -600,7 +665,7 @@ export class OmemoAccount {
    * The second one keeps its own deadline: a replacement neither extends it nor revives it once over.
    */
   private replacedSpare({ meta, ratchet }: { meta: SessionMeta; ratchet: Uint8Array }, protocol?: OmemoProtocol): NonNullable<SessionMeta['provisional']> {
-    const { provisional: second, pendingRepair: _sent, unansweredPreKeys: _named, ...replaced } = meta
+    const { provisional: second, replacedStarts: _starts, pendingRepair: _sent, unansweredPreKeys: _named, ...replaced } = meta
     return {
       meta: replaced, ratchet: [...ratchet], drainUntil: this.now() + CROSSED_START_WINDOW_MS, replaced: true,
       ...(second && this.readsSecond(replaced, second, protocol) && { other: withoutOther(second) }),
@@ -709,6 +774,11 @@ export class OmemoAccount {
           const { meta, ratchet, key } = selected
           // A legacy peer may have adopted our initiating session instead of keeping its own.
           if (this.spareUse(meta, protocol) === 'expired') meta.provisional = undefined
+          if (legacy && meta.replacedStarts) {
+            const live = this.liveLegacyStarts(meta)
+            if (live.length) meta.replacedStarts = live
+            else delete meta.replacedStarts
+          }
           const outbound = meta.provisional && sendsOn(meta.provisional, protocol) ? meta.provisional : undefined
           const sending = outbound?.meta ?? meta
           const wireIdentities = Uint8Array.from(sending.ad)
@@ -961,7 +1031,7 @@ export class OmemoAccount {
   private async decryptInSession(
     senderJid: string, sid: number, msg: OmemoMessage,
     authMessage: { mac: Uint8Array; message: Uint8Array },
-    existing: { meta: SessionMeta; ratchet: Uint8Array; key: Uint8Array } | undefined,
+    existing: StoredSession | undefined,
     kex: OmemoKeyExchange | ReturnType<typeof decodeLegacyKeyExchange> | undefined,
     protocol: OmemoProtocol,
     opts?: ReceiveOptions,
@@ -975,6 +1045,7 @@ export class OmemoAccount {
     // A key exchange matched only by timing, and still coming after the window, is a restarted
     // device: its ratchet takes over from where reading stopped, since its prekey is gone.
     const restarted = kex !== undefined && spareUse === 'restart' && isExchange(spare!.meta, kex.ek)
+    const previous = existing
     if (restarted) {
       existing = { meta: spare!.meta, ratchet: Uint8Array.from(spare!.ratchet), key: existing!.key }
       spare = undefined
@@ -988,15 +1059,19 @@ export class OmemoAccount {
       const key = this.peerKeyFromAd(drainAd, protocol)
       return { senderIdentityKey: key, ...this.authenticate(state, authMessage, msg, legacy ? concatBytes(key, ownKey) : drainAd, key, protocol) }
     }
-    const saveDrain = async (used: SpareRatchet, result: ReturnType<typeof authenticateDrain>) => {
+    const saveReadOnly = async (result: ReturnType<typeof authenticateDrain>, update: (ratchet: number[]) => SessionMeta) => {
       await opts?.onAuthenticated?.(result.senderIdentityKey)
       if (!opts?.archive) {
-        const next = { ...used, ratchet: [...serializeRatchet(result.state)] }
-        const meta = { ...existing!.meta, provisional: used === drain ? next : { ...drain!, other: next } }
+        const meta = update([...serializeRatchet(result.state)])
         await this.store.saveSession(sessionKey, sid, packSession(meta, existing!.ratchet), existing!.key)
       }
       return { content: result.content, senderIdentityKey: result.senderIdentityKey, replyDue: false }
     }
+    const saveDrain = (used: SpareRatchet, result: ReturnType<typeof authenticateDrain>) =>
+      saveReadOnly(result, (ratchet) => {
+        const next = { ...used, ratchet }
+        return { ...existing!.meta, provisional: used === drain ? next : { ...drain!, other: next } }
+      })
     const drained = kex && drainable.find((ratchet) => isExchange(ratchet.meta, kex.ek))
     if (drained) return saveDrain(drained, authenticateDrain(drained))
     const continuesExisting =
@@ -1066,13 +1141,16 @@ export class OmemoAccount {
     let before = state
     const outbound = continuesExisting && spare && isOwnStart(spare) ? spare : undefined
     let openedOnOutbound = false
+    let confirmsChoice = false
     try {
       opened = this.authenticate(state, authMessage, msg, legacy ? concatBytes(senderIdentityKey, ownKey) : ad, senderIdentityKey, protocol)
       const confirmsPrimary = state.dhRemote && opened.state.dhRemote && !bytesEqual(state.dhRemote, opened.state.dhRemote)
       if (outbound && (acknowledges(crossedAck, outbound.meta) || confirmsPrimary)) {
         meta.provisional = undefined
+        confirmsChoice = true
       }
       if (confirmsPrimary && meta.provisional?.unanswered) {
+        confirmsChoice = true
         const { unanswered: _answered, ...replaced } = meta.provisional
         meta.provisional = { ...replaced, drainUntil: this.now() + CROSSED_START_WINDOW_MS }
       }
@@ -1087,7 +1165,27 @@ export class OmemoAccount {
         }
         return saveDrain(ratchet, delayed)
       }
-      if (!outbound) throw primaryError
+      let historicalError = primaryError
+      if (legacy && existing) {
+        const starts = this.liveLegacyStarts(existing.meta)
+        for (const start of starts) {
+          const state = deserializeRatchet(Uint8Array.from(start.ratchet))
+          state.rng = this.rng
+          let result: ReturnType<typeof authenticateDrain>
+          try {
+            const key = existing.key
+            result = { senderIdentityKey: key, ...this.authenticate(state, authMessage, msg, concatBytes(key, ownKey), key, protocol) }
+          } catch (error) {
+            if (!(error instanceof OmemoError)) throw error
+            if (error.code === 'duplicate' || !error.noMatchingKey) historicalError = error
+            continue
+          }
+          return saveReadOnly(result, (ratchet) => ({
+            ...existing!.meta, replacedStarts: starts.map((old) => old === start ? { ...start, ratchet } : old),
+          }))
+        }
+      }
+      if (!outbound) throw historicalError
       const alternate = deserializeRatchet(Uint8Array.from(outbound.ratchet))
       alternate.rng = this.rng
       try {
@@ -1095,7 +1193,7 @@ export class OmemoAccount {
           legacy ? concatBytes(senderIdentityKey, ownKey) : Uint8Array.from(outbound.meta.ad), senderIdentityKey, protocol)
         before = alternate
         openedOnOutbound = true
-        const { provisional: _old, ...inbound } = meta
+        const { provisional: _old, replacedStarts: _starts, ...inbound } = meta
         // The peer selected our outbound ratchet. Retain the authenticated inbound
         // ratchet only to read in-flight messages: its prekey has already been consumed.
         meta = { ...outbound.meta, rejectedEks: rememberRejected(outbound.meta, Uint8Array.from(inbound.peerEk!)), provisional: {
@@ -1104,7 +1202,7 @@ export class OmemoAccount {
           drainUntil: this.now() + CROSSED_START_WINDOW_MS,
         } }
       } catch {
-        throw primaryError
+        throw historicalError
       }
     }
 
@@ -1116,17 +1214,18 @@ export class OmemoAccount {
       // The peer may read our start only after it sent this exchange, and then answer on ours.
       meta.provisional = { ...this.replacedSpare(replaced, protocol), unanswered: true }
     } else if (replaced) {
-      const { provisional: second, unansweredPreKeys: _named, ...previous } = replaced.meta
+      const { provisional: second, replacedStarts: _starts, unansweredPreKeys: _named, ...spareMeta } = replaced.meta
       if (replaced.meta.kexPending) {
         // A queued exchange can authenticate without knowing our start.
-        if (!acknowledges(crossedAck, replaced.meta)) meta.provisional = { meta: previous, ratchet: [...replaced.ratchet] }
+        confirmsChoice = acknowledges(crossedAck, replaced.meta)
+        if (!confirmsChoice) meta.provisional = { meta: spareMeta, ratchet: [...replaced.ratchet] }
       } else if (second && isOwnStart(second)) {
         // The peer started over since. It may not be able to open our start, so send on its session.
         meta.provisional = { ...second, readOnly: true }
       } else if (legacy && !restarted) {
         // The peer can promote its archived session after reading an in-flight message. Keep the
         // previous primary for reading, never an old copy of the ratchet we just promoted.
-        meta.provisional = this.replacedSpare({ meta: previous, ratchet: replaced.ratchet }, protocol)
+        meta.provisional = this.replacedSpare({ meta: spareMeta, ratchet: replaced.ratchet }, protocol)
       }
     }
     // A start of the peer's own does not say it read ours.
@@ -1145,6 +1244,7 @@ export class OmemoAccount {
           : { ...lost, drainUntil: start + CROSSED_START_WINDOW_MS }
         kept.spentPreKey = newSession?.consumedPreKey
       }
+      if (legacy && drains) this.keepLegacyStarts(kept, existing)
       await this.store.saveSession(sessionKey, sid, packSession(kept, existing.ratchet), existing.key)
       if (drains) await this.consumeSpentPreKey({ spentPreKey: newSession?.consumedPreKey }, protocol)
     }
@@ -1152,6 +1252,9 @@ export class OmemoAccount {
     const received = opts?.archive && continuesExisting && !restarted && !openedOnOutbound && opened.received &&
       isArchiveCheckpoint(opened.received.advance) ? opened.received : undefined
     if (persist || received) {
+      if (legacy && previous && (replaced || restarted || openedOnOutbound || previous.meta.replacedStarts)) {
+        this.keepLegacyStarts(meta, previous, false, confirmsChoice || meta.kexPending)
+      }
       if (this.spareUse(meta, protocol) === 'expired') meta.provisional = undefined
       // Receiving any message clears our kex-pending flag (peer now has our session).
       if (meta.kexPending) {
