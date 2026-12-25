@@ -1123,9 +1123,9 @@ export class OmemoAccount {
       } else if (second && isOwnStart(second)) {
         // The peer started over since. It may not be able to open our start, so send on its session.
         meta.provisional = { ...second, readOnly: true }
-      } else if (legacy) {
-        // A legacy peer can promote its archived session after reading an in-flight message.
-        // Keep only the previous primary for reading; sending on the new session lets the peer return to it.
+      } else if (legacy && !restarted) {
+        // The peer can promote its archived session after reading an in-flight message. Keep the
+        // previous primary for reading, never an old copy of the ratchet we just promoted.
         meta.provisional = this.replacedSpare({ meta: previous, ratchet: replaced.ratchet }, protocol)
       }
     }

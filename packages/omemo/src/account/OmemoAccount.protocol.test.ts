@@ -276,4 +276,8 @@ it('recovers a legacy session after the original crossing window expires', async
   expect(await restarting.account.decrypt(winner.jid, welcome.sid, welcome, options)).toEqual(enc('I see you.'))
   const followUp = await send(restarting, winner, 'Meet by the doors.', protocol)
   expect(await winner.account.decrypt(restarting.jid, followUp.sid, followUp, options)).toEqual(enc('Meet by the doors.'))
+  // Promoting a crossed start must not leave an earlier copy of its ratchet that can reopen messages.
+  for (const replay of [retry, followUp]) {
+    await expect(winner.account.decrypt(restarting.jid, replay.sid, replay, options)).rejects.toMatchObject({ code: 'duplicate' })
+  }
 })
