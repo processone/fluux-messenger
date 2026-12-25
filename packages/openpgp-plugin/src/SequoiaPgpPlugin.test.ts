@@ -2365,24 +2365,30 @@ describe('SequoiaPgpPlugin', () => {
     // the next start finds no change made behind the plugin's back.
     describe('when the storage refuses to save the trust records', () => {
       /**
-       * The SDK's in-memory plugin storage, which can start refusing every
-       * write of the trust records, as a browser's storage does once its quota
+       * The SDK's in-memory plugin storage, which can refuse every write of the
+       * trust records for a while, as a browser's storage does while its quota
        * is used up. `saved` is the same storage without the refusal, for the
-       * next start.
+       * next start; `seals` counts the seals written.
        */
       function refusingStorage() {
         const saved = createPluginStorage(new InMemoryStorageBackend(), 'openpgp-test')
         let refuse = false
+        let seals = 0
         const storage: PluginStorage = {
           ...saved,
           put: async (key, value) => {
             if (key === TRUST_RECORDS_STORAGE_KEY && refuse) {
               throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
             }
-            return saved.put(key, value)
+            await saved.put(key, value)
+            if (key === TRUST_SEAL_STORAGE_KEY) seals++
           },
         }
-        return { storage, saved, refuseWrites: () => { refuse = true } }
+        return {
+          storage, saved, seals: () => seals,
+          refuseWrites: () => { refuse = true },
+          allowWrites: () => { refuse = false },
+        }
       }
 
       /** Bob announces `keys`, the first of them verified, saved and sealed. */
@@ -2461,6 +2467,38 @@ describe('SequoiaPgpPlugin', () => {
           expect(getTrustStateStatus(restarted)).toBe('sealed')
           // P2 waits again: the start holds it from the cache of Bob's keys.
           expect(restarted.getKeyDecisions(PEER)).toEqual({ [P1.fingerprint]: 'verified', [P2.fingerprint]: 'held' })
+        } finally {
+          await restarted.shutdown()
+        }
+      })
+
+      it('seals a change whose save failed once a later write of rejected keys saves it', async () => {
+        const P1 = validKey('AAAA000000000000000000000000000000000001')
+        const N = makeNoEncryptionBundle(fake, 'CCCC000000000000000000000000000000000003', PEER)
+        const { storage, seals, refuseWrites, allowWrites } = refusingStorage()
+        const bobPep = await verifiedBob(storage, [P1])
+        const version = trustRecordsOf().syncVersion()
+
+        refuseWrites()
+        const sealsBefore = seals()
+        // The version a publication of the verified keys reserves before it
+        // publishes (publishVerificationSetsNow); its save fails.
+        trustRecordsOf().setSyncVersion(version + 1)
+        // The seal that follows covers the records as saved, without it.
+        await vi.waitFor(() => expect(seals()).toBe(sealsBefore + 1), { timeout: 10_000 })
+
+        allowWrites()
+        // Bob announces a key without an encryption subkey: only its rejection
+        // changes, and that write saves the new version too.
+        bobPep.announce([P1, N])
+        plugin.onPeerKeysChanged(PEER)
+        await vi.waitFor(() => expect(trustRecordsOf().rejectionsOf(PEER).map((r) => r.fingerprint)).toContain(N.fingerprint))
+        await trustRecordsOf().flush()
+        expect(parseTrustRecords((await storage.get(TRUST_RECORDS_STORAGE_KEY))!)?.syncVersion).toBe(version + 1)
+
+        const restarted = await restart(storage)
+        try {
+          expect(getTrustStateStatus(restarted)).toBe('sealed')
         } finally {
           await restarted.shutdown()
         }

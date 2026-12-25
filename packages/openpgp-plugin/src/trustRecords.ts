@@ -15,7 +15,9 @@
  * what its last successful write saved ({@link TrustRecordStore.savedState}).
  * The trust-state seal covers those, never a change whose write is still under
  * way or failed: the next start reads the storage, and a seal ahead of it would
- * be reported as tampering.
+ * be reported as tampering. Every write saves the whole blob, so any later
+ * write, one that changes only rejections included, also saves a change whose
+ * own write failed.
  *
  * How a key stands follows from its record and from whether the contact is
  * verified (see {@link keyStanding}): a contact is verified while any of its
@@ -400,7 +402,11 @@ export class TrustRecordStore {
     return out
   }
 
-  /** Every decision, without times: what the trust-state seal covers. */
+  /**
+   * Every decision in memory, without times, in the form the trust-state seal
+   * covers. Sealing reads {@link savedState} instead: the decisions as the
+   * storage holds them.
+   */
   decisions(): Record<string, Record<string, KeyDecision>> {
     return decisionsOf(this.data)
   }

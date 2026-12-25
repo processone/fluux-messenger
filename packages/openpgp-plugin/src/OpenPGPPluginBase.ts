@@ -1089,8 +1089,17 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
       if (publish) this._verifiedChangedBeforeAccepted = true
       return
     }
-    if (change.decisions || change.syncVersion) this.scheduleTrustStateSeal()
+    // A write that changes only rejections still saves a decision or sync
+    // state whose own write failed (see `TrustRecordStore.savedState`), so it
+    // is sealed too while the records differ from what the last seal covers.
+    if (change.decisions || change.syncVersion || !this.lastSealCoversRecords()) this.scheduleTrustStateSeal()
     if (publish) this.scheduleVerificationsPublish()
+  }
+
+  /** Whether the records in memory are those the last seal or check covered. */
+  private lastSealCoversRecords(): boolean {
+    const covered = this._trustStateUnderCheck
+    return covered !== null && sameTrustState(covered, this.trustRecords)
   }
 
   private scheduleTrustStateSeal(): void {
