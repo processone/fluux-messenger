@@ -1,3 +1,4 @@
+import { saveOutboxBytes } from './pendingTexts'
 import { withBurstClaim } from './burstRecovery'
 import { badgeMessageKey } from '../../diagnostics/badgeIdentity'
 import { attachmentElements } from './attachmentElements'
@@ -1179,6 +1180,8 @@ export class Chat extends BaseModule {
       body && body !== attachment.url && !forwarded && !references.length
       ? { text: fullBody.slice(0, oobFallbackStart - 1) } : undefined
     const session = caption && this.captureQuery()
+    const outbox = !burst && type === 'chat' && !attachment && !reply && !forwarded && !references.length
+      ? this.captureOutboxSession() : undefined
     const outgoingSecurityContext =
       type === 'chat'
         ? await this.applyE2EEToOutboundChat(
@@ -1228,16 +1231,18 @@ export class Chat extends BaseModule {
     const message = xml('message', { to: recipient, type, id }, ...children)
     // Only plain OMEMO text can be restored without losing structured content.
     let stagedAt: Date | undefined
-    if (!burst && !attachment && !reply && !forwarded && !references.length &&
-        outgoingSecurityContext?.protocolId === 'omemo:2' && this.deps.getOmemoOutboxStorage?.()) {
-      const current = this.captureQuery()
+    const guard = outgoingSecurityContext?.protocolId === 'omemo:2' ? outbox?.assertCurrent : undefined
+    guard?.()
+    if (guard && outbox?.storage && outgoingSecurityContext) {
       stagedAt = await this.mamModule.pendingTexts.stage(recipient, id, body, outgoingSecurityContext)
-      current.assertCurrent()
+      guard()
     }
     if (burst) {
       await burst.previous
       burst.assertCurrent()
       await this.deps.sendStanza(message, burst.assertCurrent)
+    } else if (guard && outbox?.storage) {
+      await this.deps.sendStanza(message, guard)
     } else {
       await this.deps.sendStanza(message)
     }
@@ -1403,7 +1408,13 @@ export class Chat extends BaseModule {
       const bytes = await storage.get(key)
       assertCurrent()
       if (!bytes) throw new Error('Missing encrypted outbox')
-      const data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+      let data
+      try {
+        data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+      } catch {
+        // Parser diagnostics may contain fragments of private text.
+        throw new Error('Invalid encrypted outbox')
+      }
       if (data?.account !== account || data.peer !== peer) throw new Error('Invalid outbox scope')
       return orderedTextBatch(data.messages)
     }
@@ -1428,7 +1439,7 @@ export class Chat extends BaseModule {
     try {
       if (await storage.get(key)) throw new Error('Unresolved encrypted outbox')
       assertCurrent()
-      await storage.put(key, new TextEncoder().encode(JSON.stringify({ account, peer, messages })))
+      await saveOutboxBytes(storage, key, new TextEncoder().encode(JSON.stringify({ account, peer, messages })))
       assertCurrent()
       const ids = messages.map(row => row.id)
       if (!send) return ids
@@ -1626,6 +1637,8 @@ export class Chat extends BaseModule {
     // failed encrypted send would retry as plaintext, leaking the body to
     // the server and onward to the recipient. Strict mode bubbles the
     // E2EEEncryptionRequiredError so the UI can decide what to do.
+    const outbox = !beforeWrite && wasEncrypted && !attachment && !storedForwarded && !storedReferences?.length
+      ? this.captureOutboxSession() : undefined
     const resendSecurityContext = await this.applyE2EEToOutboundChat(
       recipient,
       fullBody,
@@ -1640,19 +1653,21 @@ export class Chat extends BaseModule {
       throw new E2EEEncryptionRequiredError({ kind: 'direct', peer: recipient })
     }
 
-    const desktopRetry = !beforeWrite && wasEncrypted && !attachment && !storedForwarded && !storedReferences?.length &&
-      resendSecurityContext?.protocolId === 'omemo:2' && this.deps.getOmemoOutboxStorage?.()
-    if (desktopRetry && resendSecurityContext) {
-      const current = this.captureQuery()
-      await this.mamModule.pendingTexts.stage(recipient, messageId, body, resendSecurityContext)
-      current.assertCurrent()
+    const desktopRetry = resendSecurityContext?.protocolId === 'omemo:2' && outbox
+    if (desktopRetry) {
+      desktopRetry.assertCurrent()
+      if (desktopRetry.storage) {
+        await this.mamModule.pendingTexts.stage(recipient, messageId, body, resendSecurityContext)
+        desktopRetry.assertCurrent()
+      }
     }
-    const request = (requestReceipt || desktopRetry) && resendSecurityContext
+    const request = (requestReceipt || (desktopRetry && desktopRetry.storage)) && resendSecurityContext
     if (request) children.push(xml('request', { xmlns: NS_RECEIPTS }))
     const message = xml('message', { to: recipient, type: 'chat', id: messageId }, ...children)
     if (request) {
       await this.deps.sendStanza(message, () => {
         beforeWrite?.()
+        if (desktopRetry) desktopRetry.assertCurrent()
         this.burstReceipts.request(getBareJid(this.deps.getCurrentJid() ?? ''), recipient, messageId)
       })
     } else if (beforeWrite) await this.deps.sendStanza(message, beforeWrite)

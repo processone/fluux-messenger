@@ -559,6 +559,12 @@ async function restartDuringRecovery(
     })
     expect(next.device).toBe(previous.device)
     expect(next.fingerprint === previous.fingerprint).toBe(true)
+    const cursor = await next.sentCursor()
+    await expect(next.reconcile({ to, recoverArchiveGap: true, readFault: 'locked' }))
+      .rejects.toThrow('Fixture keychain unavailable')
+    await expect(next.reconcile({ to, recoverArchiveGap: true, readFault: 'truncated' }))
+      .rejects.toThrow('Invalid encrypted outbox')
+    expect(await next.sentSince({ from: cursor, to, allow: '' })).toBe(0)
     const restored = await next.outbox(to)
     expect(restored.map(row => row.id)).toEqual(messages.map(row => row.id))
     expect(restored.every((row, i) => row.body === messages[i].body)).toBe(true)
@@ -855,7 +861,11 @@ it.runIf(ws && (expiredBurst || process.env.OMEMO_ANDROID === 'burst-loss'))(rec
           }
           // Model a trusted pre-crash transfer from the actual desktop outbox.
           // No installation receives the driver's expected rows during recovery.
-          if (receiptRestart) await tablet.importOutbox({ to, rows: await sender.outbox(to) })
+          if (receiptRestart) {
+            await expect(tablet.importOutbox({ to, rows: await sender.outbox(to), loseResponse: true }))
+              .rejects.toThrow('Fixture interrupted after outbox commit')
+            expect((await tablet.outbox(to)).map(row => row.id)).toEqual(sent.ids)
+          }
           const interrupted = tablet.reconcile(receiptRestart
             ? { to, pauseAt: split }
             : { to, messages, pauseBefore: sent.ids[split] })

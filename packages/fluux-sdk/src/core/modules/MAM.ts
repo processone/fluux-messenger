@@ -4036,12 +4036,12 @@ export class MAM extends BaseModule {
    */
   async confirmArchivedSends(peer: string, retryId?: string): Promise<void> {
     const own = getBareJid(this.deps.getCurrentJid() ?? '')
-    const session = this.captureQuery()
+    const session = this.captureOutboxSession()
     const candidates = () => (this.deps.stores?.chat.getConversationMessages?.(peer) ?? []).filter(row =>
       row.isOutgoing && !row.isRetracted && !row.stanzaId && row.conversationId === peer &&
       getBareJid(row.from) === own && row.originId === row.id &&
       (isUnconfirmedDelivery(row.deliveryError) || (row.id === retryId && !row.deliveryError)))
-    const cold = retryId || !this.deps.getOmemoOutboxStorage?.() ? [] : await this.pendingTexts.cold(own, peer)
+    const cold = retryId || !session.storage ? [] : await this.pendingTexts.cold(own, peer)
     if (!session.isCurrent()) return
     const pending = new Set(candidates().map(row => row.id))
     for (const { message } of cold) pending.add(message.id)
@@ -4075,7 +4075,9 @@ export class MAM extends BaseModule {
       } else {
         this.deps.emitSDK('chat:message-updated', { conversationId: peer, messageId: id, updates })
       }
-      if (confirmed) await retire()
+      // Deletion is best effort. A surviving copy will be reconciled
+      // against the same evidence on the next open.
+      if (confirmed && session.isCurrent()) await retire().catch(() => {})
     }
     for (const [id, archiveId] of archived) {
       if (!pending.has(id)) continue

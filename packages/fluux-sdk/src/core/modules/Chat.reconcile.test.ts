@@ -1,6 +1,8 @@
 import { xml, type Element } from '@xmpp/client'
 import { describe, expect, it, vi } from 'vitest'
 import { NS_CARBONS, NS_EME, NS_RECEIPTS, NS_DISCO_ITEMS, NS_FORWARD, NS_MAM, NS_PUBSUB, NS_RSM, NS_STANZA_ID } from '../namespaces'
+import type { Message } from '../types'
+import { getStorageScopeJid, setStorageScopeJid } from '../../utils/storageScope'
 import type { ModuleDependencies } from './BaseModule'
 import { Chat } from './Chat'
 import { E2EEManager, InMemoryStorageBackend } from '../e2ee'
@@ -57,15 +59,55 @@ function setup(pages: string[][], stable = true, count = pages.flat().length, cl
 }
 
 describe('explicit encrypted text recovery after stream expiry', () => {
-  async function enableEncryption(deps: ModuleDependencies) {
+  async function enableEncryption(deps: ModuleDependencies, plugin = new DummyPlaintextPlugin()) {
     const manager = new E2EEManager({ account: { jid: own }, storage: new InMemoryStorageBackend(),
       xmpp: { sendStanza: vi.fn(), queryDisco: async () => ({ features: [], identities: [] }),
         publishPEP: vi.fn(), retractPEP: vi.fn(), deletePEP: vi.fn(), queryPEP: async () => [],
         subscribePEP: () => ({ unsubscribe() {} }) } })
-    await manager.register(new DummyPlaintextPlugin())
+    await manager.register(plugin)
     deps.getE2EEManager = () => manager
     return manager
   }
+
+  // Real SDK send path with a test-only encryption stub and no network.
+  class DesktopPlugin extends DummyPlaintextPlugin {
+    override readonly descriptor = { ...new DummyPlaintextPlugin().descriptor, id: 'omemo:2' }
+  }
+
+  it.each(['locked', 'truncated', 'commit then disconnect', 'switch during encryption', 'replace backend'])(
+    'does not write an uncertain desktop send to the wire on %s', async fault => {
+      const storage = new InMemoryStorageBackend()
+      const other = new InMemoryStorageBackend()
+      const { chat, deps } = setup([])
+      deps.getOmemoOutboxStorage = () => storage
+      const plugin = new DesktopPlugin()
+      const manager = await enableEncryption(deps, plugin)
+      const put = storage.put.bind(storage)
+      if (fault === 'switch during encryption') {
+        const encrypt = plugin.encrypt.bind(plugin)
+        vi.spyOn(plugin, 'encrypt').mockImplementationOnce(async (...args) => {
+          deps.getCurrentJid = () => 'other@example.org/mobile'
+          deps.getOmemoOutboxStorage = () => other
+          return encrypt(...args)
+        })
+      }
+      vi.spyOn(storage, 'put').mockImplementationOnce(async (key, bytes) => {
+        if (fault === 'locked') throw new Error('keychain unavailable')
+        await put(key, fault === 'truncated' ? bytes.subarray(0, 3) : bytes)
+        if (fault === 'commit then disconnect') throw new Error('lost response')
+        if (fault === 'replace backend') deps.getOmemoOutboxStorage = () => other
+      })
+      try {
+        await expect(chat.sendMessage(peer, 'first')).rejects.toThrow()
+        expect(deps.sendStanza).not.toHaveBeenCalled()
+        expect(await other.list('')).toEqual([])
+        if (fault === 'commit then disconnect' || fault === 'replace backend') {
+          const reopened = setup([])
+          reopened.deps.getOmemoOutboxStorage = () => storage
+          expect((await reopened.mam.pendingTexts.cold(own, peer)).map(row => row.message.body)).toEqual(['first'])
+        }
+      } finally { await manager.shutdown() }
+    })
 
   it('saves before the first write and never lets a later write pass a failed predecessor', async () => {
     const { chat, deps } = setup([])
@@ -85,6 +127,21 @@ describe('explicit encrypted text recovery after stream expiry', () => {
       await expect(chat.sendEncryptedBurst(peer, ['one', 'two', 'three'])).rejects.toThrow('interrupted write')
       expect(writes).toHaveLength(2)
       expect(await chat.loadEncryptedOutbox(peer)).toHaveLength(3)
+    } finally { await manager.shutdown() }
+  })
+
+  it('does not send a burst if storage reports success for an incomplete write', async () => {
+    const storage = new InMemoryStorageBackend()
+    const { chat, deps } = setup([])
+    deps.getBurstStorage = () => storage
+    const manager = await enableEncryption(deps)
+    const put = storage.put.bind(storage)
+    vi.spyOn(storage, 'put').mockImplementationOnce((key, bytes) => put(key, bytes.slice(0, -1)))
+    try {
+      await expect(chat.sendEncryptedBurst(peer, ['first', 'second'])).rejects.toThrow()
+      expect(deps.sendStanza).not.toHaveBeenCalled()
+      await expect(chat.loadEncryptedOutbox(peer)).rejects.toThrow('Invalid encrypted outbox')
+      await expect(chat.saveEncryptedOutbox(peer, burst)).rejects.toThrow('Unresolved')
     } finally { await manager.shutdown() }
   })
 
@@ -693,4 +750,117 @@ it('preserves the original ordering when a retry crashes before cache restoratio
   try { await next.stage(peer, 'first', 'one', security) } finally { clock.mockRestore() }
   const after = await reopen().cold(own, peer)
   expect(after.map(row => row.message)).toEqual(before.map(row => row.message))
+})
+
+describe('desktop outbox fault recovery', () => {
+  const security = { protocolId: 'omemo:2', trust: 'verified' } as const
+  function desktop(storage: InMemoryStorageBackend, pages: string[][] = []) {
+    const client = setup(pages)
+    client.deps.getOmemoOutboxStorage = client.deps.getBurstStorage = () => storage
+    client.deps.stores = { chat: { getConversationMessages: () => [] } } as unknown as ModuleDependencies['stores']
+    const restored = () => vi.mocked(client.deps.emitSDK).mock.calls.flatMap(call =>
+      call[0] === 'chat:message' ? [(call[1] as { message: Message }).message] : [])
+    return { ...client, restored }
+  }
+
+  it('isolates malformed records, preserves their bytes and recovers healthy neighbors in order', async () => {
+    const storage = new InMemoryStorageBackend()
+    const first = desktop(storage)
+    for (const { id, body } of burst) await first.mam.pendingTexts.stage(peer, id, body, security)
+    const [, broken, invalid] = await storage.list('')
+    const saved = await storage.get(broken)
+    const bad = new Uint8Array([0xff])
+    await storage.put(broken, bad)
+    const row = JSON.parse(new TextDecoder().decode((await storage.get(invalid))!))
+    row.timestamp = Number.MAX_SAFE_INTEGER
+    await storage.put(invalid, new TextEncoder().encode(JSON.stringify(row)))
+    const next = desktop(storage, [['a']])
+    await next.mam.confirmArchivedSends(peer)
+    expect(next.restored().map(m => [m.id, m.deliveryError?.condition])).toEqual([
+      ['a', undefined], ['d', 'unconfirmed-delivery'],
+    ])
+    expect(await storage.get(broken)).toEqual(bad)
+    expect(next.resend).not.toHaveBeenCalled()
+    await storage.put(broken, saved!)
+    const repaired = desktop(storage, [['a', 'b']])
+    await repaired.mam.confirmArchivedSends(peer)
+    expect(repaired.restored().map(m => m.id)).toEqual(['b', 'd'])
+    expect(repaired.resend).not.toHaveBeenCalled()
+  })
+
+  it('reopens after the receipt keychain unlocks without offering an already delivered message', async () => {
+    const storage = new InMemoryStorageBackend()
+    const first = desktop(storage)
+    await first.mam.pendingTexts.stage(peer, 'b', 'two', security)
+    first.mam.burstReceipts.request(own, peer, 'b')
+    first.chat.handle(xml('message', { from: peer, to: own }, xml('received', { xmlns: NS_RECEIPTS, id: 'b' })))
+    await first.chat.flushDeliveryReceipts()
+    const next = desktop(storage, [[], []])
+    const get = storage.get.bind(storage)
+    const locked = vi.spyOn(storage, 'get').mockImplementation(async key => {
+      if (key.includes('burst-receipts')) throw new Error('locked')
+      return get(key)
+    })
+    await expect(next.mam.confirmArchivedSends(peer)).rejects.toThrow('locked')
+    expect(next.restored()).toHaveLength(0)
+    locked.mockRestore()
+    await next.mam.confirmArchivedSends(peer)
+    expect(next.restored()).toMatchObject([{ id: 'b', deliveryError: undefined }])
+    expect(next.resend).not.toHaveBeenCalled()
+  })
+
+  it('restores a staged row after switching back and ignores acknowledgements from the old session', async () => {
+    const original = getStorageScopeJid()
+    const storage = new InMemoryStorageBackend()
+    const { mam, deps, restored } = desktop(storage, [[]])
+    let acknowledge: (stanza: Element) => void
+    const streamManagement = { on: (_: string, handler: typeof acknowledge) => { acknowledge = handler } }
+    const xmpp = { streamManagement } as ReturnType<typeof deps.getXmpp>
+    deps.getXmpp = () => xmpp
+    setStorageScopeJid(own)
+    try {
+      await mam.pendingTexts.stage(peer, 'a', 'one', security)
+      setStorageScopeJid('carol@example.org')
+      setStorageScopeJid(own)
+      acknowledge!(xml('message', { id: 'a', to: peer }))
+      await mam.confirmArchivedSends(peer)
+      expect(restored()).toMatchObject([{ id: 'a', deliveryError: { condition: 'unconfirmed-delivery' } }])
+      expect(deps.sendStanza).not.toHaveBeenCalled()
+    } finally { setStorageScopeJid(original) }
+  })
+
+  it('abandons late archive answers when the account store is replaced', async () => {
+    const storage = new InMemoryStorageBackend()
+    await desktop(storage).mam.pendingTexts.stage(peer, 'a', 'one', security)
+    const next = desktop(storage, [['a']])
+    const send = next.deps.sendIQ
+    const replacement = new InMemoryStorageBackend()
+    next.deps.sendIQ = async (...args) => {
+      const result = await send(...args)
+      next.deps.getOmemoOutboxStorage = () => replacement
+      return result
+    }
+    await next.mam.confirmArchivedSends(peer)
+    expect(next.restored()).toHaveLength(0)
+    expect(await replacement.list('')).toEqual([])
+    expect(await storage.list('')).toHaveLength(1)
+    const back = desktop(storage, [['a']])
+    await back.mam.confirmArchivedSends(peer)
+    expect(back.restored()).toMatchObject([{ id: 'a', stanzaId: '0', deliveryError: undefined }])
+    expect(back.resend).not.toHaveBeenCalled()
+  })
+
+  it('keeps processing later rows if retiring a confirmed row fails', async () => {
+    const storage = new InMemoryStorageBackend()
+    const first = desktop(storage)
+    for (const { id, body } of burst) await first.mam.pendingTexts.stage(peer, id, body, security)
+    vi.spyOn(storage, 'delete').mockRejectedValueOnce(new Error('interrupted replacement'))
+    for (let n = 0; n < 2; n++) {
+      const next = desktop(storage, [['a', 'b']])
+      await next.mam.confirmArchivedSends(peer)
+      expect(next.restored().filter(m => m.deliveryError).map(m => m.id)).toEqual(['c', 'd'])
+      expect(next.resend).not.toHaveBeenCalled()
+    }
+    expect(await storage.list('')).toHaveLength(2)
+  })
 })

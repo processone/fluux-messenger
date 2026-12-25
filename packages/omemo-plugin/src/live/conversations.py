@@ -169,9 +169,10 @@ def start(previous=None, empty=False):
 
 def chat_screen():
     tree = screen()
-    # On a busy emulator Android can return to the launcher while the native
-    # desktop starts. Reopen the existing chat without repeating any send.
-    if os.environ.get("OMEMO_ANDROID") in ("desktop-mam", "desktop-retry", "desktop-crash") and find(tree, "com.google.android.apps.nexuslauncher:id/launcher") is not None:
+    # A busy emulator can return to the launcher during recovery. Reopen
+    # the existing conversation without repeating a send.
+    recovery = os.environ.get("OMEMO_ANDROID") in ("desktop-mam", "desktop-retry", "desktop-crash", "receipt-restart")
+    if recovery and find(tree, "com.google.android.apps.nexuslauncher:id/launcher") is not None:
         check_device()
         adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.ui.ConversationActivity")
         for _ in range(10):

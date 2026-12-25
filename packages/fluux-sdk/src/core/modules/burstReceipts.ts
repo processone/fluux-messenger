@@ -10,6 +10,8 @@ export class BurstReceipts {
   private account?: string
   private backend?: StorageBackend
   private pending = Promise.resolve()
+  private queuedAccount?: string
+  private queuedBackend?: StorageBackend
   private static readonly limit = 1024
 
   constructor(private readonly storage: () => StorageBackend | undefined) {}
@@ -18,7 +20,12 @@ export class BurstReceipts {
   // a request immediately followed by its receipt cannot overwrite the ack.
   private enqueue(own: string, update?: () => boolean) {
     const backend = this.storage()
-    this.pending = this.pending.then(async () => {
+    // A previous account's failure must not block an independent store.
+    const sameScope = own === this.queuedAccount && backend === this.queuedBackend
+    this.queuedAccount = own
+    this.queuedBackend = backend
+    const previous = sameScope ? this.pending : this.pending.catch(() => {})
+    const operation = previous.then(async () => {
       const key = 'fluux/burst-receipts/v1\0' + own
       if (this.account !== own || this.backend !== backend) {
         const bytes = await backend?.get(key)
@@ -41,9 +48,11 @@ export class BurstReceipts {
         await backend.put(key, new TextEncoder().encode(JSON.stringify([...this.requests])))
       }
     })
-    // Keep a failed queue rejected for flush/recovery, without throwing from
-    // the inbound stanza handler or recovering from a partial snapshot.
+    // A failed read-only restore can be retried after unlock. A failed
+    // mutation still blocks this scope from using a partial snapshot.
+    this.pending = update ? operation : operation.catch(() => previous)
     void this.pending.catch(() => {})
+    return operation
   }
 
   flush() {
@@ -51,8 +60,7 @@ export class BurstReceipts {
   }
 
   restore(own: string) {
-    this.enqueue(own)
-    return this.flush()
+    return this.enqueue(own)
   }
 
   request(own: string, peer: string, id: string) {
