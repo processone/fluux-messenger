@@ -768,6 +768,44 @@ import UniformTypeIdentifiers
         print("muc_nick passed")
     }
 
+    /// A room set to Off arrives passively, without sound or badge, and stays out of the shared badge.
+    static func quietRoom() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("quiet-room-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let json = #"{"account":"me@example.com","contacts":{"alice@example.com":"Alice"},"rooms":{"quiet@muc.example.com":"Quiet","team@muc.example.com":"Team"},"quietRooms":["quiet@muc.example.com","gone@muc.example.com"]}"#
+        let names = try JSONDecoder().decode(SharedNames.self, from: Data(json.utf8))
+        let badge = SharedBadge(unread: [], events: 2, notifyAllRooms: ["team@muc.example.com"], account: "me@example.com")
+        try badge.writeIfChanged(root: root)
+        func deliver(_ from: String, _ extra: [String: Any] = [:]) -> UNNotificationContent {
+            let content = UNMutableNotificationContent()
+            content.body = "Hello"
+            content.sound = .default
+            content.userInfo = ["from": from, "to": "me@example.com"].merging(extra) { $1 }
+            var output: UNNotificationContent?
+            let service = NotificationService()
+            service.loadNames = { names }
+            service.readSnapshot = { nil }
+            service.ledgerRoot = { root }
+            service.didReceive(UNNotificationRequest(identifier: "quiet-room", content: content, trigger: nil)) { output = $0 }
+            return output!
+        }
+        let quiet = deliver("quiet@muc.example.com", ["muc_nick": "Alice"])
+        precondition(quiet.interruptionLevel == .passive && quiet.sound == nil && quiet.badge == nil,
+                     "An Off room arrives passively, without sound or badge value")
+        precondition(quiet.title == "Quiet" && quiet.subtitle == "Alice" && quiet.body == "Hello")
+        precondition(SharedBadge.load(root: root) == badge, "An Off room never joins the shared badge")
+        let occupant = deliver("quiet@muc.example.com/Alice")
+        precondition(occupant.interruptionLevel == .passive && occupant.badge == nil, "An occupant JID is the same room")
+        let loud = deliver("team@muc.example.com", ["muc_nick": "Alice"])
+        precondition(loud.interruptionLevel != .passive && loud.sound != nil, "Another room keeps its alert and sound")
+        let unknown = deliver("gone@muc.example.com", ["muc_nick": "Alice"])
+        precondition(unknown.interruptionLevel != .passive, "A quiet entry for a room the account does not know does nothing")
+        let direct = deliver("alice@example.com")
+        precondition(direct.interruptionLevel != .passive && direct.sound != nil, "A contact keeps its alert")
+        print("quiet-room passed")
+    }
+
     /// Accepted room-attribution layout: room identity first, independent of occupancy.
     static func roomFirst() {
         let room = "xsf@muc.xmpp.org"
@@ -808,6 +846,8 @@ import UniformTypeIdentifiers
         switch CommandLine.arguments[1] {
         case "room-first":
             roomFirst()
+        case "quiet-room":
+            try! quietRoom()
         case "muc-nick":
             mucNick()
         case "room-participants":

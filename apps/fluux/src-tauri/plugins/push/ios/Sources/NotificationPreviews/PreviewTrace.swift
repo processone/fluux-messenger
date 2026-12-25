@@ -4,7 +4,7 @@ import SQLite3
 
 /// A closed vocabulary prevents payloads, identities and engine errors entering the export.
 enum PreviewDecision: String, Codable {
-    case received, wrongAccount, ownRoomMessage, notEncrypted, noSender, groupChat
+    case received, wrongAccount, ownRoomMessage, quietRoom, notEncrypted, noSender, groupChat
     case previewsOff, senderNotCovered, snapshotChanged, noSession, ledgerUnavailable
     case previewsHidden, capabilityChanged, windowUnavailable, archiveUnavailable
     case deadline, systemExpiry, preview, noEngineResult, nothingNew, appShown, appDuplicate

@@ -138,7 +138,7 @@ export const changelog: ChangelogEntry[] = [
         'OpenPGP: once you have verified a contact, a new key they add receives nothing until you trust or verify it. If all their keys are waiting for your decision, Fluux sends nothing, files included. Security details now list every key and what you can decide about it. Contacts you never verified are unaffected',
         'Encryption settings now tell you when your OpenPGP server backup was replaced by another device or is missing part of your key. They also list the OMEMO devices on your account and let you remove one; Fluux does not use OMEMO itself yet',
         'xmpp: links now act inside Fluux, and nothing is sent or joined until you press the button. You can also copy a link to an archived room message and open one to jump straight to it. Sharing sends the link, never a copy of the message',
-        'Rooms: a new Off notification level silences a room while Fluux is open, mentions included, and follows you to your other Fluux sessions. Push notifications that arrive while Fluux is closed are not silenced yet',
+        'Rooms: a new Off notification level silences a room while Fluux is open, mentions included, and follows you to your other Fluux sessions. On iPhone and in the browser, a push that arrives while Fluux is closed is shown silently for an Off room and does not add to the badge. Android still alerts for those rooms',
         'Right-click a message to open Fluux\'s own menu, with quick reactions and actions for selected text, links and images. Shift with a right-click still gives you the browser menu',
         'Drop a file on a conversation in the sidebar to add it to that conversation\'s composer. Nothing is uploaded until you press Send',
       ],

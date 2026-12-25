@@ -1,4 +1,4 @@
-import { connectionStore, roomStore, rosterStore, chatStore } from '@fluux/sdk'
+import { connectionStore, roomStore, rosterStore, chatStore, resolveNotifyLevel } from '@fluux/sdk'
 import { platform } from '@/platform'
 import { shortcutConversations } from '@/utils/shortcutConversation'
 import { observeWidgetSupport, widgetSessionSupported, type WidgetWriteResult } from './widgetSupport'
@@ -22,6 +22,15 @@ export function pushSenderNames(
   rooms: Iterable<{ jid: string; name: string }>,
 ): PushSenderNames {
   return { contacts: namesByJid(contacts), rooms: namesByJid(rooms) }
+}
+
+/** Rooms whose level is Off, which the iOS extension delivers passively and never counts. */
+export function quietRoomJids(rooms: Iterable<{ jid: string } & Parameters<typeof resolveNotifyLevel>[0]>): string[] {
+  const quiet: string[] = []
+  for (const room of rooms) {
+    if (resolveNotifyLevel(room) === 'none') quiet.push(room.jid)
+  }
+  return quiet.sort()
 }
 
 function supportsMirror(): boolean {
@@ -103,6 +112,9 @@ export function startAppleConversationMirror(): () => void {
       if (!names.rooms[room.jid] || !room.joined || !room.occupants.has(room.nickname)) continue
       roomParticipants[room.jid] = { ownNick: room.nickname, nicks: [...room.occupants.keys()].sort() }
     }
+    const quietRooms = ownsRoster && platform().os === 'ios'
+      ? quietRoomJids(rooms.filter(room => names.rooms[room.jid]))
+      : []
     const conversations = ownsRoster
       ? shortcutConversations(owner, chatStore.getState().conversations.values(), rooms)
       : []
@@ -110,7 +122,7 @@ export function startAppleConversationMirror(): () => void {
       entity.avatar?.startsWith('blob:') || entity.avatar?.startsWith('data:image/'))
     const preserveIfEmpty = !ownsRoster
     const signature = JSON.stringify({
-      owner, names, roomParticipants, conversations, preserveIfEmpty,
+      owner, names, roomParticipants, quietRooms, conversations, preserveIfEmpty,
       sources: entries.map(({ jid, avatarHash, avatar }) => [jid, avatarHash, avatar]),
     })
     if (signature === shared) return
@@ -143,6 +155,7 @@ export function startAppleConversationMirror(): () => void {
     await invoke(mirrorCommand('set_sender_names'), {
       names: { ...names, account: owner, avatars, conversations,
         ...(Object.keys(roomParticipants).length ? { roomParticipants } : {}),
+        ...(quietRooms.length ? { quietRooms } : {}),
         ...(preserveIfEmpty ? { preserveIfEmpty: true } : {}) },
     }, current)
     if (!current()) return

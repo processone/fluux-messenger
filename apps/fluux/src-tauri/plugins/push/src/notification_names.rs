@@ -11,6 +11,8 @@ pub struct SenderNames {
     avatars: std::collections::HashMap<String, String>,
     #[serde(default, rename = "roomParticipants")]
     room_participants: std::collections::HashMap<String, RoomParticipants>,
+    #[serde(default, rename = "quietRooms")]
+    quiet_rooms: Vec<String>,
     pub account: Option<String>,
     #[serde(default, rename = "preserveIfEmpty")]
     preserve_if_empty: bool,
@@ -47,6 +49,17 @@ mod tests {
         let names: SenderNames = serde_json::from_value(input.clone()).unwrap();
         let forwarded = serde_json::to_value(names).unwrap();
         assert_eq!(forwarded["roomParticipants"], input["roomParticipants"]);
+    }
+
+    #[test]
+    fn bridge_preserves_quiet_rooms() {
+        let names: SenderNames = serde_json::from_value(serde_json::json!({
+            "contacts": {}, "rooms": { "team@muc.example.com": "Team" },
+            "account": "me@example.com", "quietRooms": ["team@muc.example.com"]
+        }))
+        .unwrap();
+        let forwarded = serde_json::to_value(names).unwrap();
+        assert_eq!(forwarded["quietRooms"], serde_json::json!(["team@muc.example.com"]));
     }
 
     #[test]

@@ -39,6 +39,12 @@ final class NotificationService: UNNotificationServiceExtension {
             contentHandler(NotificationPresentation.ownMessageContent(request.content, names: names))
             return
         }
+        guard !NotificationPresentation.isQuietRoomMessage(request.content, names: names) else {
+            diagnostic(.quietRoom, nil)
+            PreviewTrace.note("push \(tag): passive, room is Off")
+            contentHandler(NotificationPresentation.ownMessageContent(request.content, names: names))
+            return
+        }
         delivery.trace = { PreviewTrace.note("push \(tag): \($0)") }
         let finish: (UNNotificationContent) -> Void = { [loadNames] content in
             // Recheck after asynchronous preview work and on system expiry.
