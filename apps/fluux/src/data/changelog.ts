@@ -43,6 +43,7 @@ export const changelog: ChangelogEntry[] = [
         'When you return to a chat or room you had scrolled up in, Fluux shows the messages exactly where you left them. They could be slightly off if messages above or on screen had changed height since you last scrolled',
         'If you switch chats while a notification or search result is opening, Fluux keeps your reading position and no longer highlights an unrelated message in the wrong chat.',
         'After a desktop crash, Fluux restores pending OMEMO text messages and checks the server archive and saved delivery receipts before offering Retry.',
+        'If Fluux starts a new OMEMO session with a contact’s device before that device has read the previous one, the device can now open it. About one such session in a hundred could stay unreadable until Fluux started another.',
         'In chats and rooms, the reaction banner disappears when the person shown in it removes their last reaction to the message.',
         'Typing dots and loading spinners use less processor time, mostly on Linux and wherever visual effects are off in Settings → Performance',
         'If the connection drops and comes back while Fluux is starting, Attach file and server history search no longer turn off or stay off',

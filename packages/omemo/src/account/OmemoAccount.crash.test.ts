@@ -186,10 +186,15 @@ describe.each<OmemoProtocol>(['omemo2', 'legacy'])('stopping while a new session
     const named = published.preKeys.filter(({ id }) => id === exchangeOf(msg).pkId)
     const bundle = { ...published, preKeys: [...named, ...published.preKeys.filter((key) => key !== named[0]).slice(0, 24)] }
     expect(await crashReading(at, from, msg, 2)).toBe(false)
+    // A replacement never names the prekey of the start it replaces, but the same device restored
+    // from a backup taken before that start no longer knows which prekey it named.
     let other: OmemoMessage
+    let attempt = 0
     do {
-      await from.account.processBundle(at.jid, at.rid, bundle, { protocol, replace: true })
-      other = await send(from, at, 'same key')
+      const restored = await endpoint(from.jid, at.clock)
+      restored.account = await OmemoAccount.create(restored.store, seeded(`${from.jid} restored ${attempt++}`), { now: () => at.clock.t })
+      await restored.account.processBundle(at.jid, at.rid, bundle, { protocol })
+      other = await send(restored, at, 'same key')
     } while (exchangeOf(other).pkId !== exchangeOf(msg).pkId)
     await expect(read(at, from, other)).rejects.toMatchObject({ code: 'malformed' })
   })
