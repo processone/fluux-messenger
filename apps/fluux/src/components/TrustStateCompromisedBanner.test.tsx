@@ -41,6 +41,10 @@ function pluginWithVerdict(initial: TrustStateVerdict) {
   }
   setOpenPGPTrustView(view, { onConversationSecurityChanged: () => () => {} })
   return {
+    /** The plugin reports a trust change that leaves the verdict object as it was. */
+    notify() {
+      listeners.forEach((listener) => listener([]))
+    },
     report(next: TrustStateVerdict) {
       verdict = next
       listeners.forEach((listener) => listener([]))
@@ -166,7 +170,8 @@ describe('TrustStateCompromisedBanner', () => {
     fireEvent.click(save())
     expect(await screen.findByRole('alert')).toHaveTextContent("Fluux didn't accept the current decisions")
     expect(useToastStore.getState().toasts).toEqual([])
-    expect(save()).toBeEnabled()
+    expect(acknowledge()).not.toBeChecked()
+    expect(save()).toBeDisabled()
   })
 
   it('tells the person when the plugin cannot save decisions now instead of doing nothing', () => {
@@ -192,6 +197,70 @@ describe('TrustStateCompromisedBanner', () => {
     expect(save()).toBeDisabled()
   })
 
+  it('asks for a fresh review when the plugin reports a trust change that keeps the verdict object', () => {
+    sdk.plugin = { resealTrustState: () => Promise.resolve() }
+    const plugin = pluginWithVerdict({ status: 'compromised', details: ['trust decisions differ'] })
+    render(<TrustStateCompromisedBanner />)
+    openConfirmation()
+    fireEvent.click(acknowledge())
+    act(() => plugin.notify())
+    expect(screen.getByText('Check your OpenPGP trust decisions')).toBeInTheDocument()
+    openConfirmation()
+    expect(acknowledge()).not.toBeChecked()
+  })
+
+  it('shows an unticked box and no old error when the confirmation is opened again', async () => {
+    sdk.plugin = { resealTrustState: () => Promise.reject(new Error('refused once')) }
+    pluginWithVerdict({ status: 'compromised' })
+    render(<TrustStateCompromisedBanner />)
+    openConfirmation()
+    fireEvent.click(acknowledge())
+    fireEvent.click(save())
+    await screen.findByRole('alert')
+    fireEvent.click(screen.getByRole('button', { name: 'Keep warning' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show me how to check' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    openConfirmation()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(acknowledge()).not.toBeChecked()
+    expect(save()).toBeDisabled()
+  })
+
+  it('still shows why the plugin refused when the verdict changed during the save', async () => {
+    let refuse!: () => void
+    const plugin = pluginWithVerdict({ status: 'compromised', details: ['a'] })
+    sdk.plugin = {
+      resealTrustState: () =>
+        new Promise<void>((_, reject) => {
+          refuse = () => reject(new Error('the trust state changed since you reviewed it'))
+        }),
+    }
+    render(<TrustStateCompromisedBanner />)
+    openConfirmation()
+    fireEvent.click(acknowledge())
+    fireEvent.click(save())
+    act(() => plugin.report({ status: 'compromised', details: ['b'] }))
+    await act(async () => refuse())
+    expect(screen.getByRole('alert')).toHaveTextContent('the trust state changed since you reviewed it')
+    expect(screen.getByText('Check your OpenPGP trust decisions')).toBeInTheDocument()
+  })
+
+  it('moves keyboard focus into the panel when the person goes back or keeps the warning', () => {
+    sdk.plugin = { resealTrustState: () => Promise.resolve() }
+    pluginWithVerdict({ status: 'compromised' })
+    render(<TrustStateCompromisedBanner />)
+    const alertHeading = () => screen.getByRole('heading', { name: 'Check your OpenPGP trust decisions' })
+    expect(alertHeading()).not.toHaveFocus()
+    fireEvent.click(screen.getByRole('button', { name: 'Show me how to check' }))
+    expect(screen.getByRole('heading', { name: /How to check/ })).toHaveFocus()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(alertHeading()).toHaveFocus()
+    openConfirmation()
+    expect(screen.getByRole('heading', { name: /new reference/ })).toHaveFocus()
+    fireEvent.click(screen.getByRole('button', { name: 'Keep warning' }))
+    expect(alertHeading()).toHaveFocus()
+  })
+
   it('tells the person why the plugin refused to seal the trust state again', async () => {
     // As the plugin refuses while trust data of an earlier version waits to be moved.
     const refusal = new Error(
@@ -204,6 +273,7 @@ describe('TrustStateCompromisedBanner', () => {
     fireEvent.click(acknowledge())
     fireEvent.click(save())
     expect(await screen.findByRole('alert')).toHaveTextContent(refusal.message)
-    expect(save()).toBeEnabled()
+    expect(acknowledge()).not.toBeChecked()
+    expect(save()).toBeDisabled()
   })
 })

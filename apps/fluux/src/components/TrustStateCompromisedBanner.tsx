@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
 import { ShieldAlert } from 'lucide-react'
 import { useXMPPContext } from '@fluux/sdk'
-import { getOpenPGPTrustView, useTrustStateVerdict } from '@/e2ee/openpgpTrustView'
+import { getOpenPGPTrustView, subscribeOpenPGPTrustView, useTrustStateVerdict } from '@/e2ee/openpgpTrustView'
 import { useToastStore } from '@/stores/toastStore'
 
 type RecoverablePlugin = {
@@ -26,20 +26,32 @@ export function TrustStateCompromisedBanner() {
   const addToast = useToastStore((s) => s.addToast)
   const headingRef = useRef<HTMLHeadingElement>(null)
 
-  // The plugin returns the same verdict object until it changes, so any new
-  // verdict (another account, a new mismatch, a sealed state) means what the
-  // person reviewed is no longer what is stored: start the review again.
-  const [reviewedVerdict, setReviewedVerdict] = useState(verdict)
-  if (reviewedVerdict !== verdict) {
-    setReviewedVerdict(verdict)
-    setStep('alert')
+  // The plugin keeps the same verdict object when a trust change leaves the
+  // status and details as they were, for instance a migration that finished
+  // meanwhile. Any change it reports, or another plugin registering, means what
+  // the person reviewed may no longer be what is stored: start the review again.
+  // An error from a save in progress is kept, so the person still reads why.
+  useEffect(
+    () =>
+      subscribeOpenPGPTrustView(() => {
+        setStep('alert')
+        setAcknowledged(false)
+      }),
+    [],
+  )
+
+  const previousStep = useRef<Step>('alert')
+  useEffect(() => {
+    // Back and Keep warning unmount the focused button; keep focus in the panel.
+    if (step !== 'alert' || previousStep.current !== 'alert') headingRef.current?.focus()
+    previousStep.current = step
+  }, [step])
+
+  const openConfirmation = () => {
     setAcknowledged(false)
     setError(null)
+    setStep('confirm')
   }
-
-  useEffect(() => {
-    if (step !== 'alert') headingRef.current?.focus()
-  }, [step])
 
   const handleSave = useCallback(async () => {
     if (busy || !acknowledged) return
@@ -57,14 +69,16 @@ export function TrustStateCompromisedBanner() {
     setError(null)
     try {
       await plugin.resealTrustState()
-      // The plugin can return without sealing, for instance when the state
-      // it checked after moving older data is still reported compromised.
+      // The plugin returns without sealing when it has no usable own key or
+      // the account changed during the save. It throws, rather than returns,
+      // when the state checked after moving older data is still compromised.
       if (getOpenPGPTrustView()?.getTrustState().status === 'sealed') {
         addToast(
           'success',
           t('settings.encryption.trustStateCompromised.saved', 'Current decisions saved as the new trusted record.'),
         )
       } else {
+        setAcknowledged(false)
         setError(
           t(
             'settings.encryption.trustStateCompromised.notSaved',
@@ -73,6 +87,8 @@ export function TrustStateCompromisedBanner() {
         )
       }
     } catch (err) {
+      // A refusal may mean the state changed since it was reviewed.
+      setAcknowledged(false)
       setError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(false)
@@ -92,7 +108,7 @@ export function TrustStateCompromisedBanner() {
         <div className="min-w-0 flex-1 space-y-2">
           {step === 'alert' && (
             <>
-              <h3 className="text-sm font-medium text-fluux-error">
+              <h3 ref={headingRef} tabIndex={-1} className="text-sm font-medium text-fluux-error">
                 {t('settings.encryption.trustStateCompromised.alertTitle', 'Check your OpenPGP trust decisions')}
               </h3>
               <p className="text-xs text-fluux-error">
@@ -101,6 +117,11 @@ export function TrustStateCompromisedBanner() {
                   "Fluux couldn't confirm that the key decisions on this device match the last trusted record. This warning doesn't identify a contact or prove that anyone changed your data.",
                 )}
               </p>
+              {error && (
+                <p role="alert" className="text-xs font-medium text-fluux-error">
+                  {error}
+                </p>
+              )}
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <button type="button" className={primary} onClick={() => setStep('guide')}>
                   {t('settings.encryption.trustStateCompromised.showHow', 'Show me how to check')}
@@ -162,7 +183,7 @@ export function TrustStateCompromisedBanner() {
                 <button type="button" className={secondary} onClick={() => navigate('/contacts')}>
                   {t('settings.encryption.trustStateCompromised.openContacts', 'Open Contacts')}
                 </button>
-                <button type="button" className={primary} onClick={() => setStep('confirm')}>
+                <button type="button" className={primary} onClick={openConfirmation}>
                   {t('settings.encryption.trustStateCompromised.continueToConfirmation', 'Continue to confirmation')}
                 </button>
                 <button type="button" className={secondary} onClick={() => setStep('alert')}>
