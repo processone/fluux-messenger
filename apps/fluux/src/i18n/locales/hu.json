@@ -1385,9 +1385,25 @@
             "rotateBackupFailed": "A kulcs cseréje megtörtént, de az új biztonsági mentést nem sikerült közzétenni. A fenti jelmondat még nem aktív. Ellenőrizze a kapcsolatot, és próbálja újra.",
             "rotatePluginUnavailable": "Az OpenPGP modul nem érhető el",
             "trustStateCompromised": {
-                "title": "A bizalmi állapot integritás-ellenőrzése sikertelen",
-                "description": "A helyi bizalmi adatokat esetleg megváltoztatták. Folytatás előtt ellenőrizze a partnerei kulcsait.",
-                "reestablishButton": "Újraellenőrzés és folytatás"
+                "alertTitle": "Ellenőrizze az OpenPGP megbízhatósági döntéseit",
+                "alertBody": "A Fluux nem tudta megerősíteni, hogy az ezen az eszközön tárolt kulcsdöntések megfelelnek az utolsó megbízható nyilvántartásnak. Ez a figyelmeztetés nem azonosít egyetlen névjegyet sem, és nem bizonyítja, hogy bárki módosította volna az adatait.",
+                "showHow": "Mutassa meg, hogyan ellenőrizzem",
+                "technicalDetails": "Műszaki részletek",
+                "guideTitle": "Hogyan ellenőrizze a névjegyei kulcsait",
+                "guideStep1": "Nyissa meg egy névjegy profilját, és keresse meg az OpenPGP-ujjlenyomatot a Biztonsági részletek alatt.",
+                "guideStep2": "Hasonlítsa össze a teljes ujjlenyomatot személyesen vagy egy olyan számon folytatott hívásban, amelyben már megbízik. A kulcsot csak akkor jelölje ellenőrzöttnek, ha egyezik.",
+                "guideStep3": "Elővigyázatosságból zárja be a többi Fluux-munkamenetet, majd térjen vissza a Beállítások → Titkosítás → OpenPGP oldalra.",
+                "guideCaution": "Ha egy kulcs nem egyezik, nem tud megerősíteni egy ujjlenyomatot, vagy egy döntés megmagyarázhatatlan, hagyja a figyelmeztetést érvényben.",
+                "openContacts": "Névjegyek megnyitása",
+                "continueToConfirmation": "Tovább a megerősítéshez",
+                "confirmTitle": "Az eszköz döntéseit használja új alapként?",
+                "confirmBody": "A mentéssel az aktuális döntések az új megbízható nyilvántartásként lesznek elfogadva. Ez nem ellenőrzi egyetlen névjegy kulcsait sem, és magában foglalja az esetlegesen jelen lévő jogosulatlan módosításokat is.",
+                "acknowledge": "Áttekintettem a döntéseket és az esetleges váratlan ujjlenyomatokat",
+                "keepWarning": "Figyelmeztetés megtartása",
+                "saveDecisions": "Aktuális döntések mentése",
+                "saved": "Az aktuális döntések mentve lettek új megbízható nyilvántartásként.",
+                "notSaved": "A Fluux nem fogadta el az aktuális döntéseket, ezért a figyelmeztetés megmarad. Ellenőrizze újra a névjegyei kulcsait, és próbálja meg újra.",
+                "unavailable": "Az OpenPGP jelenleg nem tudja menteni a döntéseket. Indítsa újra a Fluuxot, és próbálja meg újra. A figyelmeztetés megmarad."
             },
             "ownKeyConflict": {
                 "primaryMismatchTitle": "A közzétett kulcsa megváltozott",

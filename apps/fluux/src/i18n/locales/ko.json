@@ -1220,9 +1220,25 @@
             "rotateBackupFailed": "키가 교체되었지만 새 백업을 게시할 수 없습니다. 위의 암호문은 아직 활성화되지 않았습니다. 연결을 확인하고 다시 시도하세요.",
             "rotatePluginUnavailable": "OpenPGP 플러그인을 사용할 수 없습니다",
             "trustStateCompromised": {
-                "title": "신뢰 상태 무결성 확인 실패",
-                "description": "로컬 신뢰 데이터가 조작되었을 수 있습니다. 계속하기 전에 연락처의 키를 확인하세요.",
-                "reestablishButton": "재확인 후 계속"
+                "alertTitle": "OpenPGP 신뢰 결정을 확인하세요",
+                "alertBody": "Fluux가 이 기기의 키 결정이 마지막으로 신뢰된 기록과 일치하는지 확인하지 못했습니다. 이 경고는 특정 연락처를 지목하지 않으며, 누군가 데이터를 변경했다는 증거도 아닙니다.",
+                "showHow": "확인 방법 보기",
+                "technicalDetails": "기술 세부정보",
+                "guideTitle": "연락처의 키를 확인하는 방법",
+                "guideStep1": "연락처 프로필을 열고 보안 세부정보에서 OpenPGP 지문을 찾으세요.",
+                "guideStep2": "전체 지문을 직접 만나거나 이미 신뢰하는 번호로 통화하여 비교하세요. 일치하는 경우에만 키를 확인됨으로 표시하세요.",
+                "guideStep3": "예방 차원에서 다른 Fluux 세션을 닫은 다음 설정 → 암호화 → OpenPGP로 돌아가세요.",
+                "guideCaution": "키가 일치하지 않거나, 지문을 확인할 수 없거나, 설명되지 않는 결정이 있다면 경고를 그대로 두세요.",
+                "openContacts": "연락처 열기",
+                "continueToConfirmation": "확인 단계로 계속",
+                "confirmTitle": "이 기기의 결정을 새로운 기준으로 사용할까요?",
+                "confirmBody": "저장하면 현재 결정이 새로운 신뢰 기록으로 승인됩니다. 어떤 연락처의 키도 확인하지 않으며, 존재하는 무단 변경 사항도 함께 포함됩니다.",
+                "acknowledge": "결정 사항과 예상치 못한 지문을 모두 검토했습니다",
+                "keepWarning": "경고 유지",
+                "saveDecisions": "현재 결정 저장",
+                "saved": "현재 결정이 새로운 신뢰 기록으로 저장되었습니다.",
+                "notSaved": "Fluux가 현재 결정을 수락하지 않아 경고가 유지됩니다. 연락처의 키를 다시 검토한 후 다시 시도하세요.",
+                "unavailable": "지금은 OpenPGP가 결정을 저장할 수 없습니다. Fluux를 다시 시작한 후 다시 시도하세요. 경고는 그대로 유지됩니다."
             },
             "ownKeyConflict": {
                 "primaryMismatchTitle": "게시된 키가 변경되었습니다",

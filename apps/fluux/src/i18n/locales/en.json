@@ -1220,9 +1220,25 @@
             "rotateBackupFailed": "Your key was rotated, but the new backup could not be published. The passphrase above is not active yet. Check your connection and try again.",
             "rotatePluginUnavailable": "OpenPGP plugin not available",
             "trustStateCompromised": {
-                "title": "Trust state integrity check failed",
-                "description": "Local trust data may have been tampered with. Check your contacts' keys before you continue.",
-                "reestablishButton": "Re-verify and continue"
+                "alertTitle": "Check your OpenPGP trust decisions",
+                "alertBody": "Fluux couldn't confirm that the key decisions on this device match the last trusted record. This warning doesn't identify a contact or prove that anyone changed your data.",
+                "showHow": "Show me how to check",
+                "technicalDetails": "Technical details",
+                "guideTitle": "How to check your contacts’ keys",
+                "guideStep1": "Open a contact's profile and find the OpenPGP fingerprint under Security details.",
+                "guideStep2": "Compare the full fingerprint in person or over a call to a number you already trust. Mark the key verified only if it matches.",
+                "guideStep3": "As a precaution, close other Fluux sessions, then return to Settings → Encryption → OpenPGP.",
+                "guideCaution": "If a key doesn't match, you can't confirm a fingerprint, or a decision is unexplained, leave the warning in place.",
+                "openContacts": "Open Contacts",
+                "continueToConfirmation": "Continue to confirmation",
+                "confirmTitle": "Use this device’s decisions as the new reference?",
+                "confirmBody": "Saving accepts the current decisions as the new trusted record. It doesn't verify any contact's keys, and it includes any unauthorized changes that are present.",
+                "acknowledge": "I've reviewed the decisions and any unexpected fingerprints",
+                "keepWarning": "Keep warning",
+                "saveDecisions": "Save current decisions",
+                "saved": "Current decisions saved as the new trusted record.",
+                "notSaved": "Fluux didn't accept the current decisions, so the warning stays. Review your contacts' keys again and retry.",
+                "unavailable": "OpenPGP can't save decisions right now. Restart Fluux and try again. Your warning stays in place."
             },
             "ownKeyConflict": {
                 "primaryMismatchTitle": "Your published key has changed",

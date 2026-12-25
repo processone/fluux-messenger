@@ -1385,9 +1385,25 @@
             "rotateBackupFailed": "Nøkkelen ble rotert, men den nye sikkerhetskopien kunne ikke publiseres. Passordsetningen ovenfor er ikke aktiv ennå. Sjekk tilkoblingen og prøv igjen.",
             "rotatePluginUnavailable": "OpenPGP-modul ikke tilgjengelig",
             "trustStateCompromised": {
-                "title": "Integritetssjekk av tillitstilstand mislyktes",
-                "description": "Lokale tillitsdata kan ha blitt manipulert. Kontroller nøklene til kontaktene dine før du fortsetter.",
-                "reestablishButton": "Verifiser på nytt og fortsett"
+                "alertTitle": "Gjennomgå OpenPGP-tillitsbeslutningene dine",
+                "alertBody": "Fluux kunne ikke bekrefte at nøkkelbeslutningene på denne enheten samsvarer med den siste klarerte posten. Denne advarselen peker ikke ut noen kontakt og beviser ikke at noen har endret dataene dine.",
+                "showHow": "Vis meg hvordan jeg sjekker",
+                "technicalDetails": "Tekniske detaljer",
+                "guideTitle": "Slik sjekker du nøklene til kontaktene dine",
+                "guideStep1": "Åpne profilen til en kontakt og finn OpenPGP-fingeravtrykket under Sikkerhetsdetaljer.",
+                "guideStep2": "Sammenlign hele fingeravtrykket personlig eller under en samtale til et nummer du allerede stoler på. Merk nøkkelen som verifisert bare hvis den samsvarer.",
+                "guideStep3": "Lukk andre Fluux-økter som en forholdsregel, og gå deretter tilbake til Innstillinger → Kryptering → OpenPGP.",
+                "guideCaution": "Hvis en nøkkel ikke samsvarer, du ikke kan bekrefte et fingeravtrykk, eller en beslutning er uforklarlig, lar du advarselen stå.",
+                "openContacts": "Åpne Kontakter",
+                "continueToConfirmation": "Fortsett til bekreftelse",
+                "confirmTitle": "Bruke denne enhetens beslutninger som ny referanse?",
+                "confirmBody": "Lagring godtar de gjeldende beslutningene som ny klarert post. Det verifiserer ikke noen kontakters nøkler, og det inkluderer eventuelle uautoriserte endringer.",
+                "acknowledge": "Jeg har gjennomgått beslutningene og eventuelle uventede fingeravtrykk",
+                "keepWarning": "Behold advarselen",
+                "saveDecisions": "Lagre gjeldende beslutninger",
+                "saved": "De gjeldende beslutningene er lagret som ny klarert post.",
+                "notSaved": "Fluux godtok ikke de gjeldende beslutningene, så advarselen blir stående. Gjennomgå kontaktenes nøkler på nytt og prøv igjen.",
+                "unavailable": "OpenPGP kan ikke lagre beslutninger akkurat nå. Start Fluux på nytt og prøv igjen. Advarselen blir stående."
             },
             "ownKeyConflict": {
                 "primaryMismatchTitle": "Den publiserte nøkkelen din har endret seg",

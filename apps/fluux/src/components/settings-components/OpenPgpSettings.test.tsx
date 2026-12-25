@@ -61,6 +61,9 @@ function usePlatform(shell: 'desktop' | 'web', os: 'macos' | 'windows' | 'linux'
   restorePlatform = setPlatformForTesting({ shell, os })
 }
 
+// The trust warning's guide opens Contacts; the settings render outside a router here.
+vi.mock('react-router', () => ({ useNavigate: () => vi.fn() }))
+
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, opts?: Record<string, unknown>) =>

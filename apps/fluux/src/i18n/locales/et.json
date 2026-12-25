@@ -1387,9 +1387,25 @@
             "rotateBackupFailed": "Võti roteeriti, kuid uut varukoopiat ei õnnestunud avaldada. Ülal olev paroolifraas ei ole veel aktiivne. Kontrollige ühendust ja proovige uuesti.",
             "rotatePluginUnavailable": "OpenPGP moodul pole saadaval",
             "trustStateCompromised": {
-                "title": "Usalduse oleku terviklikkuse kontroll ebaõnnestus",
-                "description": "Kohalikke usaldusandmeid võidi muuta. Kontrollige enne jätkamist oma kontaktide võtmeid.",
-                "reestablishButton": "Kinnita uuesti ja jätka"
+                "alertTitle": "Kontrollige oma OpenPGP usaldusotsuseid",
+                "alertBody": "Fluux ei suutnud kinnitada, et selle seadme võtmeotsused vastavad viimasele usaldusväärsele kirjele. See hoiatus ei osuta ühelegi kontaktile ega tõesta, et keegi on teie andmeid muutnud.",
+                "showHow": "Näita, kuidas kontrollida",
+                "technicalDetails": "Tehnilised üksikasjad",
+                "guideTitle": "Kuidas kontrollida oma kontaktide võtmeid",
+                "guideStep1": "Avage kontakti profiil ja leidke OpenPGP sõrmejälg jaotisest Turvaandmed.",
+                "guideStep2": "Võrrelge täielikku sõrmejälge isiklikult või kõnes numbril, mida te juba usaldate. Märkige võti kinnitatuks ainult siis, kui see ühtib.",
+                "guideStep3": "Ettevaatusabinõuna sulgege teised Fluuxi seansid ja minge siis tagasi jaotisse Seaded → Krüpteerimine → OpenPGP.",
+                "guideCaution": "Kui võti ei ühti, te ei saa sõrmejälge kinnitada või mõni otsus on seletamatu, jätke hoiatus alles.",
+                "openContacts": "Ava Kontaktid",
+                "continueToConfirmation": "Jätka kinnitamise juurde",
+                "confirmTitle": "Kas kasutada selle seadme otsuseid uue võrdlusalusena?",
+                "confirmBody": "Salvestamisel võetakse praegused otsused vastu uue usaldusväärse kirjena. See ei kinnita ühegi kontakti võtmeid ja hõlmab kõiki olemasolevaid volitamata muudatusi.",
+                "acknowledge": "Olen otsused ja kõik ootamatud sõrmejäljed üle vaadanud",
+                "keepWarning": "Jäta hoiatus alles",
+                "saveDecisions": "Salvesta praegused otsused",
+                "saved": "Praegused otsused salvestati uue usaldusväärse kirjena.",
+                "notSaved": "Fluux ei võtnud praeguseid otsuseid vastu, seega jääb hoiatus alles. Vaadake oma kontaktide võtmed uuesti üle ja proovige uuesti.",
+                "unavailable": "OpenPGP ei saa praegu otsuseid salvestada. Taaskäivitage Fluux ja proovige uuesti. Teie hoiatus jääb alles."
             },
             "ownKeyConflict": {
                 "primaryMismatchTitle": "Teie avaldatud võti on muutunud",
