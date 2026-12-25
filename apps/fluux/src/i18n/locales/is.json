@@ -1385,9 +1385,25 @@
             "rotateBackupFailed": "Skipt var um lykil en ekki tókst að birta nýja öryggisafritið. Aðgangsorðið hér að ofan er ekki virkt enn. Athugaðu tenginguna og reyndu aftur.",
             "rotatePluginUnavailable": "OpenPGP-eining ekki tiltæk",
             "trustStateCompromised": {
-                "title": "Heilleikaskoðun trauststöðu mistókst",
-                "description": "Staðbundin traustagögn kunna að hafa verið breytt. Athugaðu lykla tengiliða þinna áður en þú heldur áfram.",
-                "reestablishButton": "Endurstaðfesta og halda áfram"
+                "alertTitle": "Athugaðu traustákvarðanir þínar í OpenPGP",
+                "alertBody": "Fluux gat ekki staðfest að lyklaákvarðanir á þessu tæki samsvari síðustu traustu færslu. Þessi viðvörun bendir ekki á neinn tengilið og sannar ekki að neinn hafi breytt gögnunum þínum.",
+                "showHow": "Sýna mér hvernig á að athuga",
+                "technicalDetails": "Tæknilegar upplýsingar",
+                "guideTitle": "Hvernig á að athuga lykla tengiliða þinna",
+                "guideStep1": "Opnaðu prófíl tengiliðar og finndu OpenPGP fingrafarið undir Öryggisupplýsingar.",
+                "guideStep2": "Berðu allt fingrafarið saman í eigin persónu eða í símtali í númer sem þú treystir nú þegar. Merktu lykilinn sem staðfestan aðeins ef hann passar.",
+                "guideStep3": "Til öryggis skaltu loka öðrum Fluux-lotum og fara svo aftur í Stillingar → Dulkóðun → OpenPGP.",
+                "guideCaution": "Ef lykill passar ekki, þú getur ekki staðfest fingrafar eða ákvörðun er óútskýrð, skaltu láta viðvörunina standa.",
+                "openContacts": "Opna Tengiliðir",
+                "continueToConfirmation": "Halda áfram í staðfestingu",
+                "confirmTitle": "Nota ákvarðanir þessa tækis sem nýja viðmiðun?",
+                "confirmBody": "Vistun samþykkir núverandi ákvarðanir sem nýja trausta færslu. Hún staðfestir ekki lykla neins tengiliðar og tekur með allar óheimilar breytingar sem eru til staðar.",
+                "acknowledge": "Ég hef farið yfir ákvarðanirnar og alla óvænta fingrafara",
+                "keepWarning": "Halda viðvöruninni",
+                "saveDecisions": "Vista núverandi ákvarðanir",
+                "saved": "Núverandi ákvarðanir voru vistaðar sem ný traust færsla.",
+                "notSaved": "Fluux samþykkti ekki núverandi ákvarðanir, svo viðvörunin helst. Farðu aftur yfir lykla tengiliða þinna og reyndu aftur.",
+                "unavailable": "OpenPGP getur ekki vistað ákvarðanir núna. Endurræstu Fluux og reyndu aftur. Viðvörunin helst."
             },
             "ownKeyConflict": {
                 "primaryMismatchTitle": "Birtur lykill þinn hefur breyst",

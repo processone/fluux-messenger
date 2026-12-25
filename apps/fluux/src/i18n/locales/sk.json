@@ -1390,9 +1390,25 @@
             "rotateBackupFailed": "Kľúč bol rotovaný, ale novú zálohu sa nepodarilo zverejniť. Heslo vyššie zatiaľ nie je aktívne. Skontrolujte pripojenie a skúste znova.",
             "rotatePluginUnavailable": "Modul OpenPGP nie je k dispozícii",
             "trustStateCompromised": {
-                "title": "Kontrola integrity stavu dôvery zlyhala",
-                "description": "Miestne údaje dôvery mohli byť zmanipulované. Pred pokračovaním skontrolujte kľúče svojich kontaktov.",
-                "reestablishButton": "Znova overiť a pokračovať"
+                "alertTitle": "Skontrolujte svoje rozhodnutia o dôvere v OpenPGP",
+                "alertBody": "Fluux nemohol potvrdiť, že rozhodnutia o kľúčoch v tomto zariadení zodpovedajú poslednému dôveryhodnému záznamu. Toto upozornenie neoznačuje žiadny kontakt a nedokazuje, že niekto zmenil vaše údaje.",
+                "showHow": "Ukázať, ako to skontrolovať",
+                "technicalDetails": "Technické podrobnosti",
+                "guideTitle": "Ako skontrolovať kľúče svojich kontaktov",
+                "guideStep1": "Otvorte profil kontaktu a v časti Detaily zabezpečenia nájdite odtlačok OpenPGP.",
+                "guideStep2": "Porovnajte celý odtlačok osobne alebo počas hovoru na číslo, ktorému už dôverujete. Kľúč označte ako overený, iba ak sa zhoduje.",
+                "guideStep3": "Pre istotu zatvorte ostatné relácie Fluux a potom sa vráťte do Nastavenia → Šifrovanie → OpenPGP.",
+                "guideCaution": "Ak sa kľúč nezhoduje, nemôžete odtlačok potvrdiť alebo je niektoré rozhodnutie nevysvetliteľné, ponechajte upozornenie bez zmeny.",
+                "openContacts": "Otvoriť Kontakty",
+                "continueToConfirmation": "Pokračovať na potvrdenie",
+                "confirmTitle": "Použiť rozhodnutia tohto zariadenia ako nový základ?",
+                "confirmBody": "Uložením sa aktuálne rozhodnutia prijmú ako nový dôveryhodný záznam. Neoveruje to kľúče žiadneho kontaktu a zahŕňa to aj všetky neoprávnené zmeny, ktoré tam sú.",
+                "acknowledge": "Skontroloval(a) som rozhodnutia aj všetky neočakávané odtlačky",
+                "keepWarning": "Ponechať upozornenie",
+                "saveDecisions": "Uložiť aktuálne rozhodnutia",
+                "saved": "Aktuálne rozhodnutia boli uložené ako nový dôveryhodný záznam.",
+                "notSaved": "Fluux aktuálne rozhodnutia neprijal, preto upozornenie zostáva. Znova skontrolujte kľúče svojich kontaktov a skúste to znova.",
+                "unavailable": "OpenPGP teraz nemôže rozhodnutia uložiť. Reštartujte Fluux a skúste to znova. Upozornenie zostáva."
             },
             "ownKeyConflict": {
                 "primaryMismatchTitle": "Váš zverejnený kľúč sa zmenil",

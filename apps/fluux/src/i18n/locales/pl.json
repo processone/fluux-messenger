@@ -1391,9 +1391,25 @@
             "rotateBackupFailed": "Klucz został zmieniony, ale nie udało się opublikować nowej kopii zapasowej. Hasło powyżej nie jest jeszcze aktywne. Sprawdź połączenie i spróbuj ponownie.",
             "rotatePluginUnavailable": "Moduł OpenPGP niedostępny",
             "trustStateCompromised": {
-                "title": "Sprawdzanie integralności stanu zaufania nie powiodło się",
-                "description": "Lokalne dane zaufania mogły zostać zmanipulowane. Sprawdź klucze swoich kontaktów, zanim przejdziesz dalej.",
-                "reestablishButton": "Zweryfikuj ponownie i kontynuuj"
+                "alertTitle": "Sprawdź swoje decyzje zaufania OpenPGP",
+                "alertBody": "Fluux nie mógł potwierdzić, że decyzje dotyczące kluczy na tym urządzeniu zgadzają się z ostatnim zaufanym zapisem. To ostrzeżenie nie wskazuje żadnego kontaktu i nie dowodzi, że ktoś zmienił Twoje dane.",
+                "showHow": "Pokaż, jak to sprawdzić",
+                "technicalDetails": "Szczegóły techniczne",
+                "guideTitle": "Jak sprawdzić klucze swoich kontaktów",
+                "guideStep1": "Otwórz profil kontaktu i znajdź odcisk OpenPGP w sekcji Szczegóły bezpieczeństwa.",
+                "guideStep2": "Porównaj pełny odcisk osobiście lub podczas rozmowy pod numerem, któremu już ufasz. Oznacz klucz jako zweryfikowany tylko wtedy, gdy się zgadza.",
+                "guideStep3": "Dla ostrożności zamknij inne sesje Fluux, a następnie wróć do Ustawienia → Szyfrowanie → OpenPGP.",
+                "guideCaution": "Jeśli klucz się nie zgadza, nie możesz potwierdzić odcisku lub jakaś decyzja jest niewyjaśniona, pozostaw ostrzeżenie bez zmian.",
+                "openContacts": "Otwórz Kontakty",
+                "continueToConfirmation": "Przejdź do potwierdzenia",
+                "confirmTitle": "Użyć decyzji z tego urządzenia jako nowego punktu odniesienia?",
+                "confirmBody": "Zapisanie akceptuje bieżące decyzje jako nowy zaufany zapis. Nie weryfikuje kluczy żadnego kontaktu i obejmuje wszelkie nieautoryzowane zmiany, które się w nich znajdują.",
+                "acknowledge": "Przejrzałem(-am) decyzje i wszelkie nieoczekiwane odciski",
+                "keepWarning": "Zachowaj ostrzeżenie",
+                "saveDecisions": "Zapisz bieżące decyzje",
+                "saved": "Bieżące decyzje zapisano jako nowy zaufany zapis.",
+                "notSaved": "Fluux nie zaakceptował bieżących decyzji, więc ostrzeżenie pozostaje. Sprawdź ponownie klucze swoich kontaktów i spróbuj jeszcze raz.",
+                "unavailable": "OpenPGP nie może teraz zapisać decyzji. Uruchom Fluux ponownie i spróbuj jeszcze raz. Ostrzeżenie pozostaje."
             },
             "ownKeyConflict": {
                 "primaryMismatchTitle": "Twój opublikowany klucz uległ zmianie",

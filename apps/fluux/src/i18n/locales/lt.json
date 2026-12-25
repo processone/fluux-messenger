@@ -1389,9 +1389,25 @@
             "rotateBackupFailed": "Raktas buvo pakeistas, bet naujos atsarginės kopijos nepavyko paskelbti. Aukščiau esanti slaptažodinė frazė dar neveikia. Patikrinkite ryšį ir bandykite dar kartą.",
             "rotatePluginUnavailable": "OpenPGP modulis nepasiekiamas",
             "trustStateCompromised": {
-                "title": "Pasitikėjimo būsenos vientisumo patikra nepavyko",
-                "description": "Vietiniai pasitikėjimo duomenys galėjo būti pakeisti. Prieš tęsdami patikrinkite savo kontaktų raktus.",
-                "reestablishButton": "Pakartotinai patikrinti ir tęsti"
+                "alertTitle": "Peržiūrėkite savo OpenPGP pasitikėjimo sprendimus",
+                "alertBody": "Fluux negalėjo patvirtinti, kad šio įrenginio raktų sprendimai atitinka paskutinį patikimą įrašą. Šis įspėjimas nenurodo jokio kontakto ir neįrodo, kad kas nors pakeitė jūsų duomenis.",
+                "showHow": "Parodyti, kaip patikrinti",
+                "technicalDetails": "Techninė informacija",
+                "guideTitle": "Kaip patikrinti savo kontaktų raktus",
+                "guideStep1": "Atidarykite kontakto profilį ir skiltyje Saugos informacija raskite OpenPGP pirštų atspaudą.",
+                "guideStep2": "Palyginkite visą pirštų atspaudą asmeniškai arba skambučio metu numeriu, kuriuo jau pasitikite. Raktą pažymėkite kaip patvirtintą tik tada, jei jis sutampa.",
+                "guideStep3": "Atsargumo dėlei uždarykite kitus Fluux seansus, tada grįžkite į Nustatymai → Šifravimas → OpenPGP.",
+                "guideCaution": "Jei raktas nesutampa, negalite patvirtinti pirštų atspaudo arba kuris nors sprendimas neaiškus, palikite įspėjimą.",
+                "openContacts": "Atidaryti Kontaktus",
+                "continueToConfirmation": "Tęsti į patvirtinimą",
+                "confirmTitle": "Naudoti šio įrenginio sprendimus kaip naują atskaitos tašką?",
+                "confirmBody": "Išsaugojus dabartiniai sprendimai priimami kaip naujas patikimas įrašas. Tai netikrina jokio kontakto raktų ir apima visus esamus neleistinus pakeitimus.",
+                "acknowledge": "Peržiūrėjau sprendimus ir visus netikėtus pirštų atspaudus",
+                "keepWarning": "Palikti įspėjimą",
+                "saveDecisions": "Išsaugoti dabartinius sprendimus",
+                "saved": "Dabartiniai sprendimai išsaugoti kaip naujas patikimas įrašas.",
+                "notSaved": "Fluux nepriėmė dabartinių sprendimų, todėl įspėjimas lieka. Dar kartą peržiūrėkite savo kontaktų raktus ir bandykite iš naujo.",
+                "unavailable": "OpenPGP dabar negali išsaugoti sprendimų. Iš naujo paleiskite Fluux ir bandykite dar kartą. Įspėjimas lieka."
             },
             "ownKeyConflict": {
                 "primaryMismatchTitle": "Jūsų paskelbtas raktas pasikeitė",

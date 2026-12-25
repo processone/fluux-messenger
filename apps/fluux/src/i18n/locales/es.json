@@ -1389,9 +1389,25 @@
             "rotateBackupFailed": "La clave se rotó, pero no se pudo publicar la copia nueva. La frase de contraseña de arriba aún no está activa. Comprueba tu conexión e inténtalo de nuevo.",
             "rotatePluginUnavailable": "Módulo OpenPGP no disponible",
             "trustStateCompromised": {
-                "title": "La verificación de integridad del estado de confianza falló",
-                "description": "Los datos de confianza locales pueden haber sido manipulados. Comprueba las claves de tus contactos antes de continuar.",
-                "reestablishButton": "Reverificar y continuar"
+                "alertTitle": "Revisa tus decisiones de confianza de OpenPGP",
+                "alertBody": "Fluux no pudo confirmar que las decisiones sobre claves de este dispositivo coinciden con el último registro de confianza. Esta advertencia no identifica a ningún contacto ni demuestra que alguien haya modificado tus datos.",
+                "showHow": "Mostrar cómo comprobarlo",
+                "technicalDetails": "Detalles técnicos",
+                "guideTitle": "Cómo comprobar las claves de tus contactos",
+                "guideStep1": "Abre el perfil de un contacto y busca la huella OpenPGP en Detalles de seguridad.",
+                "guideStep2": "Compara la huella completa en persona o en una llamada a un número en el que ya confíes. Marca la clave como verificada solo si coincide.",
+                "guideStep3": "Como precaución, cierra las demás sesiones de Fluux y vuelve a Ajustes → Cifrado → OpenPGP.",
+                "guideCaution": "Si una clave no coincide, no puedes confirmar una huella o una decisión no tiene explicación, deja la advertencia como está.",
+                "openContacts": "Abrir Contactos",
+                "continueToConfirmation": "Continuar con la confirmación",
+                "confirmTitle": "¿Usar las decisiones de este dispositivo como nueva referencia?",
+                "confirmBody": "Al guardar, se aceptan las decisiones actuales como nuevo registro de confianza. No se verifican las claves de ningún contacto y se incluyen los cambios no autorizados que haya.",
+                "acknowledge": "He revisado las decisiones y las huellas inesperadas",
+                "keepWarning": "Mantener la advertencia",
+                "saveDecisions": "Guardar las decisiones actuales",
+                "saved": "Las decisiones actuales se han guardado como nuevo registro de confianza.",
+                "notSaved": "Fluux no aceptó las decisiones actuales, por lo que la advertencia permanece. Vuelve a revisar las claves de tus contactos e inténtalo de nuevo.",
+                "unavailable": "OpenPGP no puede guardar las decisiones en este momento. Reinicia Fluux e inténtalo de nuevo. Tu advertencia permanece."
             },
             "ownKeyConflict": {
                 "primaryMismatchTitle": "Tu clave publicada ha cambiado",

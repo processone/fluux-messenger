@@ -1390,9 +1390,25 @@
             "rotateBackupFailed": "A chave foi rodada, mas não foi possível publicar a nova cópia de segurança. A frase-passe acima ainda não está ativa. Verifique a ligação e tente novamente.",
             "rotatePluginUnavailable": "Módulo OpenPGP indisponível",
             "trustStateCompromised": {
-                "title": "A verificação de integridade do estado de confiança falhou",
-                "description": "Os dados de confiança locais podem ter sido adulterados. Verifique as chaves dos seus contactos antes de continuar.",
-                "reestablishButton": "Reverificar e continuar"
+                "alertTitle": "Verifique as suas decisões de confiança do OpenPGP",
+                "alertBody": "O Fluux não conseguiu confirmar que as decisões sobre chaves neste dispositivo correspondem ao último registo de confiança. Este aviso não identifica nenhum contacto nem prova que alguém tenha alterado os seus dados.",
+                "showHow": "Mostrar como verificar",
+                "technicalDetails": "Detalhes técnicos",
+                "guideTitle": "Como verificar as chaves dos seus contactos",
+                "guideStep1": "Abra o perfil de um contacto e localize a impressão digital OpenPGP em Detalhes de segurança.",
+                "guideStep2": "Compare a impressão digital completa pessoalmente ou numa chamada para um número em que já confia. Marque a chave como verificada apenas se corresponder.",
+                "guideStep3": "Por precaução, feche as outras sessões do Fluux e depois volte a Definições → Criptografia → OpenPGP.",
+                "guideCaution": "Se uma chave não corresponder, não conseguir confirmar uma impressão digital ou uma decisão não tiver explicação, mantenha o aviso.",
+                "openContacts": "Abrir Contactos",
+                "continueToConfirmation": "Continuar para a confirmação",
+                "confirmTitle": "Usar as decisões deste dispositivo como nova referência?",
+                "confirmBody": "Ao guardar, as decisões atuais são aceites como novo registo de confiança. Isto não verifica as chaves de nenhum contacto e inclui quaisquer alterações não autorizadas existentes.",
+                "acknowledge": "Revi as decisões e quaisquer impressões digitais inesperadas",
+                "keepWarning": "Manter aviso",
+                "saveDecisions": "Guardar decisões atuais",
+                "saved": "As decisões atuais foram guardadas como novo registo de confiança.",
+                "notSaved": "O Fluux não aceitou as decisões atuais, por isso o aviso mantém-se. Reveja novamente as chaves dos seus contactos e tente de novo.",
+                "unavailable": "O OpenPGP não consegue guardar decisões neste momento. Reinicie o Fluux e tente novamente. O seu aviso mantém-se."
             },
             "ownKeyConflict": {
                 "primaryMismatchTitle": "A sua chave publicada foi alterada",

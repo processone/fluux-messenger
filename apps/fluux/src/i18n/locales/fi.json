@@ -1385,9 +1385,25 @@
             "rotateBackupFailed": "Avain vaihdettiin, mutta uutta varmuuskopiota ei voitu julkaista. Yllä oleva tunnuslause ei ole vielä käytössä. Tarkista yhteytesi ja yritä uudelleen.",
             "rotatePluginUnavailable": "OpenPGP-moduuli ei saatavilla",
             "trustStateCompromised": {
-                "title": "Luottamustilan eheyden tarkistus epäonnistui",
-                "description": "Paikallisia luottamustietoja on voitu peukaloida. Tarkista yhteystietojesi avaimet ennen kuin jatkat.",
-                "reestablishButton": "Vahvista uudelleen ja jatka"
+                "alertTitle": "Tarkista OpenPGP-luottamuspäätöksesi",
+                "alertBody": "Fluux ei pystynyt vahvistamaan, että tämän laitteen avainpäätökset vastaavat viimeisintä luotettua tallennetta. Tämä varoitus ei yksilöi yhteystietoa eikä todista, että kukaan olisi muuttanut tietojasi.",
+                "showHow": "Näytä, miten tarkistan",
+                "technicalDetails": "Tekniset tiedot",
+                "guideTitle": "Näin tarkistat yhteystietojesi avaimet",
+                "guideStep1": "Avaa yhteystiedon profiili ja etsi OpenPGP-sormenjälki kohdasta Turvatiedot.",
+                "guideStep2": "Vertaa koko sormenjälkeä henkilökohtaisesti tai puhelussa numeroon, johon jo luotat. Merkitse avain vahvistetuksi vain, jos se täsmää.",
+                "guideStep3": "Sulje varotoimena muut Fluux-istunnot ja palaa sitten kohtaan Asetukset → Salaus → OpenPGP.",
+                "guideCaution": "Jos avain ei täsmää, et voi vahvistaa sormenjälkeä tai päätös on selittämätön, jätä varoitus paikalleen.",
+                "openContacts": "Avaa Yhteystiedot",
+                "continueToConfirmation": "Jatka vahvistukseen",
+                "confirmTitle": "Käytetäänkö tämän laitteen päätöksiä uutena vertailukohtana?",
+                "confirmBody": "Tallentaminen hyväksyy nykyiset päätökset uudeksi luotetuksi tallenteeksi. Se ei vahvista minkään yhteystiedon avaimia, ja mukaan tulevat myös mahdolliset luvattomat muutokset.",
+                "acknowledge": "Olen tarkistanut päätökset ja kaikki odottamattomat sormenjäljet",
+                "keepWarning": "Säilytä varoitus",
+                "saveDecisions": "Tallenna nykyiset päätökset",
+                "saved": "Nykyiset päätökset tallennettiin uudeksi luotetuksi tallenteeksi.",
+                "notSaved": "Fluux ei hyväksynyt nykyisiä päätöksiä, joten varoitus pysyy. Tarkista yhteystietojesi avaimet uudelleen ja yritä uudestaan.",
+                "unavailable": "OpenPGP ei voi tallentaa päätöksiä juuri nyt. Käynnistä Fluux uudelleen ja yritä uudestaan. Varoitus pysyy paikallaan."
             },
             "ownKeyConflict": {
                 "primaryMismatchTitle": "Julkaistu avaimesi on muuttunut",

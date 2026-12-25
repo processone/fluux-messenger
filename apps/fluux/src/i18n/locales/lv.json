@@ -1388,9 +1388,25 @@
             "rotateBackupFailed": "Atslēga tika rotēta, bet jauno rezerves kopiju neizdevās publicēt. Iepriekš redzamā paroles frāze vēl nedarbojas. Pārbaudiet savienojumu un mēģiniet vēlreiz.",
             "rotatePluginUnavailable": "OpenPGP modulis nav pieejams",
             "trustStateCompromised": {
-                "title": "Uzticības stāvokļa integritātes pārbaude neizdevās",
-                "description": "Vietējie uzticības dati var būt tikuši sagrozīti. Pirms turpināt, pārbaudiet savu kontaktpersonu atslēgas.",
-                "reestablishButton": "Atkārtoti verificēt un turpināt"
+                "alertTitle": "Pārskatiet savus OpenPGP uzticēšanās lēmumus",
+                "alertBody": "Fluux nevarēja apstiprināt, ka šīs ierīces atslēgu lēmumi atbilst pēdējam uzticamajam ierakstam. Šis brīdinājums nenorāda uz konkrētu kontaktpersonu un neapliecina, ka kāds būtu mainījis jūsu datus.",
+                "showHow": "Parādīt, kā pārbaudīt",
+                "technicalDetails": "Tehniskā informācija",
+                "guideTitle": "Kā pārbaudīt savu kontaktpersonu atslēgas",
+                "guideStep1": "Atveriet kontaktpersonas profilu un sadaļā Drošības informācija atrodiet OpenPGP pirkstu nospiedumu.",
+                "guideStep2": "Salīdziniet visu pirkstu nospiedumu klātienē vai zvanā uz numuru, kuram jau uzticaties. Atzīmējiet atslēgu kā apstiprinātu tikai tad, ja tā sakrīt.",
+                "guideStep3": "Piesardzības nolūkā aizveriet citas Fluux sesijas, pēc tam atgriezieties sadaļā Iestatījumi → Šifrēšana → OpenPGP.",
+                "guideCaution": "Ja atslēga nesakrīt, jūs nevarat apstiprināt pirkstu nospiedumu vai kāds lēmums ir neizskaidrojams, atstājiet brīdinājumu.",
+                "openContacts": "Atvērt Kontakti",
+                "continueToConfirmation": "Turpināt uz apstiprināšanu",
+                "confirmTitle": "Vai izmantot šīs ierīces lēmumus kā jaunu atskaites punktu?",
+                "confirmBody": "Saglabājot pašreizējie lēmumi tiek pieņemti kā jauns uzticamais ieraksts. Tas nepārbauda nevienas kontaktpersonas atslēgas un ietver visas esošās neatļautās izmaiņas.",
+                "acknowledge": "Esmu pārskatījis(-usi) lēmumus un visus negaidītos pirkstu nospiedumus",
+                "keepWarning": "Paturēt brīdinājumu",
+                "saveDecisions": "Saglabāt pašreizējos lēmumus",
+                "saved": "Pašreizējie lēmumi saglabāti kā jauns uzticamais ieraksts.",
+                "notSaved": "Fluux nepieņēma pašreizējos lēmumus, tāpēc brīdinājums paliek. Vēlreiz pārskatiet savu kontaktpersonu atslēgas un mēģiniet vēlreiz.",
+                "unavailable": "OpenPGP pašlaik nevar saglabāt lēmumus. Restartējiet Fluux un mēģiniet vēlreiz. Brīdinājums paliek."
             },
             "ownKeyConflict": {
                 "primaryMismatchTitle": "Jūsu publicētā atslēga ir mainījusies",

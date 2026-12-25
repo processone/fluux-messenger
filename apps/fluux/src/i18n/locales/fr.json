@@ -1421,9 +1421,25 @@
             "rotateBackupFailed": "La clé a été renouvelée, mais la nouvelle sauvegarde n'a pas pu être publiée. La phrase secrète ci-dessus n'est pas encore active. Vérifiez votre connexion et réessayez.",
             "rotatePluginUnavailable": "Le module OpenPGP n'est pas disponible",
             "trustStateCompromised": {
-                "title": "La vérification d'intégrité de l'état de confiance a échoué",
-                "description": "Les données de confiance locales ont peut-être été falsifiées. Vérifiez les clés de vos contacts avant de continuer.",
-                "reestablishButton": "Revérifier et continuer"
+                "alertTitle": "Vérifiez vos décisions de confiance OpenPGP",
+                "alertBody": "Fluux n'a pas pu confirmer que les décisions relatives aux clés sur cet appareil correspondent au dernier enregistrement de confiance. Cet avertissement n'identifie aucun contact et ne prouve pas que quelqu'un a modifié vos données.",
+                "showHow": "Afficher comment vérifier",
+                "technicalDetails": "Détails techniques",
+                "guideTitle": "Comment vérifier les clés de vos contacts",
+                "guideStep1": "Ouvrez le profil d'un contact et repérez l'empreinte OpenPGP sous Détails de sécurité.",
+                "guideStep2": "Comparez l'empreinte complète en personne ou lors d'un appel vers un numéro auquel vous faites déjà confiance. Ne marquez la clé comme vérifiée que si elle correspond.",
+                "guideStep3": "Par précaution, fermez les autres sessions Fluux, puis revenez à Paramètres → Chiffrement → OpenPGP.",
+                "guideCaution": "Si une clé ne correspond pas, si vous ne pouvez pas confirmer une empreinte ou si une décision reste inexpliquée, laissez l'avertissement en place.",
+                "openContacts": "Ouvrir les Contacts",
+                "continueToConfirmation": "Continuer vers la confirmation",
+                "confirmTitle": "Utiliser les décisions de cet appareil comme nouvelle référence ?",
+                "confirmBody": "L'enregistrement accepte les décisions actuelles comme nouvel enregistrement de confiance. Il ne vérifie les clés d'aucun contact et inclut toute modification non autorisée présente.",
+                "acknowledge": "J'ai examiné les décisions et toutes les empreintes inattendues",
+                "keepWarning": "Conserver l'avertissement",
+                "saveDecisions": "Enregistrer les décisions actuelles",
+                "saved": "Les décisions actuelles ont été enregistrées comme nouvel enregistrement de confiance.",
+                "notSaved": "Fluux n'a pas accepté les décisions actuelles ; l'avertissement reste donc affiché. Examinez à nouveau les clés de vos contacts, puis réessayez.",
+                "unavailable": "OpenPGP ne peut pas enregistrer les décisions pour le moment. Redémarrez Fluux et réessayez. Votre avertissement reste en place."
             },
             "ownKeyConflict": {
                 "primaryMismatchTitle": "Votre clé publiée a changé",

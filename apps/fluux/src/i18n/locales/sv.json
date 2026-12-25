@@ -1385,9 +1385,25 @@
             "rotateBackupFailed": "Nyckeln roterades, men den nya säkerhetskopian kunde inte publiceras. Lösenfrasen ovan är inte aktiv än. Kontrollera anslutningen och försök igen.",
             "rotatePluginUnavailable": "OpenPGP-modul ej tillgänglig",
             "trustStateCompromised": {
-                "title": "Integritetskontroll av förtroendetillstånd misslyckades",
-                "description": "Lokala förtroendedata kan ha manipulerats. Kontrollera dina kontakters nycklar innan du fortsätter.",
-                "reestablishButton": "Verifiera igen och fortsätt"
+                "alertTitle": "Granska dina OpenPGP-förtroendebeslut",
+                "alertBody": "Fluux kunde inte bekräfta att nyckelbesluten på den här enheten stämmer med den senaste betrodda posten. Varningen pekar inte ut någon kontakt och bevisar inte att någon har ändrat dina data.",
+                "showHow": "Visa hur jag kontrollerar",
+                "technicalDetails": "Tekniska detaljer",
+                "guideTitle": "Så kontrollerar du dina kontakters nycklar",
+                "guideStep1": "Öppna en kontakts profil och leta upp OpenPGP-fingeravtrycket under Säkerhetsdetaljer.",
+                "guideStep2": "Jämför hela fingeravtrycket personligen eller i ett samtal till ett nummer du redan litar på. Markera nyckeln som verifierad endast om den stämmer.",
+                "guideStep3": "Stäng som en försiktighetsåtgärd andra Fluux-sessioner och gå sedan tillbaka till Inställningar → Kryptering → OpenPGP.",
+                "guideCaution": "Om en nyckel inte stämmer, du inte kan bekräfta ett fingeravtryck eller ett beslut är oförklarligt ska du låta varningen vara kvar.",
+                "openContacts": "Öppna Kontakter",
+                "continueToConfirmation": "Fortsätt till bekräftelse",
+                "confirmTitle": "Använda den här enhetens beslut som ny referens?",
+                "confirmBody": "Sparandet godkänner de aktuella besluten som ny betrodd post. Det verifierar inte några kontakters nycklar och inkluderar eventuella obehöriga ändringar.",
+                "acknowledge": "Jag har granskat besluten och eventuella oväntade fingeravtryck",
+                "keepWarning": "Behåll varningen",
+                "saveDecisions": "Spara aktuella beslut",
+                "saved": "De aktuella besluten sparades som ny betrodd post.",
+                "notSaved": "Fluux godkände inte de aktuella besluten, så varningen finns kvar. Granska dina kontakters nycklar igen och försök på nytt.",
+                "unavailable": "OpenPGP kan inte spara beslut just nu. Starta om Fluux och försök igen. Varningen finns kvar."
             },
             "ownKeyConflict": {
                 "primaryMismatchTitle": "Din publicerade nyckel har ändrats",

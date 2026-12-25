@@ -1389,9 +1389,25 @@
             "rotateBackupFailed": "Cheia a fost rotită, dar noua copie de rezervă nu a putut fi publicată. Fraza de acces de mai sus nu este încă activă. Verifică conexiunea și încearcă din nou.",
             "rotatePluginUnavailable": "Modulul OpenPGP indisponibil",
             "trustStateCompromised": {
-                "title": "Verificarea integrității stării de încredere a eșuat",
-                "description": "Datele locale de încredere pot fi fost falsificate. Verifică cheile contactelor tale înainte de a continua.",
-                "reestablishButton": "Reverifică și continuă"
+                "alertTitle": "Verificați deciziile dvs. de încredere OpenPGP",
+                "alertBody": "Fluux nu a putut confirma că deciziile privind cheile de pe acest dispozitiv corespund ultimei înregistrări de încredere. Acest avertisment nu identifică un contact și nu dovedește că cineva v-a modificat datele.",
+                "showHow": "Arată-mi cum să verific",
+                "technicalDetails": "Detalii tehnice",
+                "guideTitle": "Cum să verificați cheile contactelor dvs.",
+                "guideStep1": "Deschideți profilul unui contact și găsiți amprenta OpenPGP în Detalii de securitate.",
+                "guideStep2": "Comparați amprenta completă personal sau în timpul unui apel la un număr în care aveți deja încredere. Marcați cheia ca verificată doar dacă se potrivește.",
+                "guideStep3": "Ca măsură de precauție, închideți celelalte sesiuni Fluux, apoi reveniți la Setări → Criptare → OpenPGP.",
+                "guideCaution": "Dacă o cheie nu se potrivește, nu puteți confirma o amprentă sau o decizie nu are explicație, lăsați avertismentul pe loc.",
+                "openContacts": "Deschide Contacte",
+                "continueToConfirmation": "Continuă spre confirmare",
+                "confirmTitle": "Folosiți deciziile acestui dispozitiv ca nouă referință?",
+                "confirmBody": "Salvarea acceptă deciziile curente ca nouă înregistrare de încredere. Nu verifică cheile niciunui contact și include orice modificări neautorizate existente.",
+                "acknowledge": "Am examinat deciziile și toate amprentele neașteptate",
+                "keepWarning": "Păstrează avertismentul",
+                "saveDecisions": "Salvează deciziile curente",
+                "saved": "Deciziile curente au fost salvate ca nouă înregistrare de încredere.",
+                "notSaved": "Fluux nu a acceptat deciziile curente, așa că avertismentul rămâne. Examinați din nou cheile contactelor dvs. și încercați din nou.",
+                "unavailable": "OpenPGP nu poate salva deciziile acum. Reporniți Fluux și încercați din nou. Avertismentul rămâne pe loc."
             },
             "ownKeyConflict": {
                 "primaryMismatchTitle": "Cheia ta publicată s-a schimbat",

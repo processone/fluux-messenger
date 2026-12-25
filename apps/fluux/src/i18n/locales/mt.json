@@ -1393,9 +1393,25 @@
             "rotateBackupFailed": "Iċ-ċavetta ġiet irrotata, iżda l-backup il-ġdid ma setax jiġi ppubblikat. Il-frażi sigrieta ta' hawn fuq għadha mhix attiva. Iċċekkja l-konnessjoni u erġa' pprova.",
             "rotatePluginUnavailable": "Il-modulu OpenPGP mhux disponibbli",
             "trustStateCompromised": {
-                "title": "Il-verifika tal-integrità tal-istat ta' fiduċja falliet",
-                "description": "Id-data lokali ta' fiduċja setgħet ġiet manipolata. Iċċekkja ċ-ċwievet tal-kuntatti tiegħek qabel ma tkompli.",
-                "reestablishButton": "Erġa' ivverifika u kompli"
+                "alertTitle": "Iċċekkja d-deċiżjonijiet tiegħek ta' fiduċja ta' OpenPGP",
+                "alertBody": "Fluux ma setax jikkonferma li d-deċiżjonijiet dwar iċ-ċwievet fuq dan l-apparat jaqblu mal-aħħar rekord fdat. Dan it-twissija ma tidentifika l-ebda kuntatt u ma turix li xi ħadd biddel id-data tiegħek.",
+                "showHow": "Urini kif niċċekkja",
+                "technicalDetails": "Dettalji tekniċi",
+                "guideTitle": "Kif tiċċekkja ċ-ċwievet tal-kuntatti tiegħek",
+                "guideStep1": "Iftaħ il-profil ta' kuntatt u sib l-impronta OpenPGP taħt Dettalji tas-sigurtà.",
+                "guideStep2": "Qabbel l-impronta sħiħa personalment jew waqt telefonata lil numru li diġà tafda. Immarka ċ-ċavetta bħala vverifikata biss jekk taqbel.",
+                "guideStep3": "Bħala prekawzjoni, agħlaq is-sessjonijiet l-oħra ta' Fluux, imbagħad erġa' lura għal Issettjar → Kriptaġġ → OpenPGP.",
+                "guideCaution": "Jekk ċavetta ma taqbilx, ma tistax tikkonferma impronta jew deċiżjoni ma tistax tiġi spjegata, ħalli t-twissija fis-seħħ.",
+                "openContacts": "Iftaħ Kuntatti",
+                "continueToConfirmation": "Kompli għall-konferma",
+                "confirmTitle": "Tuża d-deċiżjonijiet ta' dan l-apparat bħala referenza ġdida?",
+                "confirmBody": "Il-ħażna taċċetta d-deċiżjonijiet preżenti bħala r-rekord fdat il-ġdid. Ma tivverifika ċ-ċwievet ta' ebda kuntatt u tinkludi kwalunkwe bidla mhux awtorizzata preżenti.",
+                "acknowledge": "Irrevedejt id-deċiżjonijiet u kwalunkwe impronta mhux mistennija",
+                "keepWarning": "Żomm it-twissija",
+                "saveDecisions": "Aħżen id-deċiżjonijiet preżenti",
+                "saved": "Id-deċiżjonijiet preżenti nħażnu bħala r-rekord fdat il-ġdid.",
+                "notSaved": "Fluux ma laqax id-deċiżjonijiet preżenti, għalhekk it-twissija tibqa'. Irrevedi ċ-ċwievet tal-kuntatti tiegħek mill-ġdid u erġa' pprova.",
+                "unavailable": "OpenPGP ma jistax jaħżen deċiżjonijiet bħalissa. Erġa' ibda Fluux u pprova mill-ġdid. It-twissija tiegħek tibqa' fis-seħħ."
             },
             "ownKeyConflict": {
                 "primaryMismatchTitle": "Il-ċavetta ppubblikata tiegħek inbidlet",
