@@ -201,7 +201,7 @@
     },
     {
       "id": "account-mismatch",
-      "ios": {"body": "Private", "mismatch": true, "expected": {"title": "Fluux", "body": "New activity"}}
+      "ios": {"body": "Private", "mismatch": true, "expected": {"title": "", "body": ""}}
     },
     {
       "id": "archive-unavailable-plain",
