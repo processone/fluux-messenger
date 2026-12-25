@@ -195,7 +195,7 @@ user-idle = "0.6"
 # Direct use for native toast activation callbacks. This crate is already in
 # the dependency graph through tauri-plugin-notification; declaring it here
 # makes the Windows backend's API dependency explicit.
-tauri-winrt-notification = "0.8"
+tauri-winrt-notification = "0.9"
 sha2 = "0.11"
 # Installed memory for the [Environment] log line (src/diagnostics.rs) and the
 # process and memory readings for [Resources], where an exported log's handle
