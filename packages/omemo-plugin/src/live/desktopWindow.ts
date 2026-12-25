@@ -33,6 +33,7 @@ export async function desktopWindow(root: string, scenario:
       for await (const chunk of req) body += chunk
       const report = JSON.parse(body)
       stage = report.stage
+      if (process.env.OMEMO_ANDROID === 'desktop-crash') console.info('Desktop checkpoint', stage)
       ids = report.ids ?? []
       if (stage === 'boot') respond({ ...scenario, resumed })
       else if (stage === 'failed') {
@@ -66,15 +67,24 @@ export async function desktopWindow(root: string, scenario:
     return child
   }
   let app = launch()
-  async function stop() {
+  async function stop(signal: NodeJS.Signals = 'SIGTERM') {
     stopping = true
-    if (app.exitCode === null && app.signalCode === null && app.kill()) await once(app, 'exit')
+    if (app.exitCode === null && app.signalCode === null && app.kill(signal)) await once(app, 'exit')
     server.closeAllConnections()
   }
   return {
     messageIds: () => ids,
+    async crash() {
+      if (scenario.kind !== 'recovery' || !['written', 'submitted'].includes(stage) || failure) {
+        throw failure ?? new Error('Desktop not at crash boundary')
+      }
+      await stop('SIGKILL')
+      if (app.signalCode !== 'SIGKILL') throw new Error('Expected forced application termination')
+      stage = 'crashed'
+      reply = undefined
+    },
     async restart() {
-      if (!store || stage !== 'done' || failure) throw failure ?? new Error('Desktop not ready for restart')
+      if (!store || !['done', 'crashed'].includes(stage) || failure) throw failure ?? new Error('Desktop not ready for restart')
       await stop()
       reply = undefined
       stage = 'restarting'

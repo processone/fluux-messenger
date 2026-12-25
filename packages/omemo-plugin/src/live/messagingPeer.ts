@@ -8,7 +8,7 @@ import { XMPPClient, chatStore, setLogSink, type FileAttachment, type Message } 
 import { OmemoAccount } from '@fluux/omemo'
 import { subscribeDiagnostics, type IdentityTrustDecision, type PluginContext } from '@fluux/sdk'
 import { parse } from 'ltx'
-import { NS_CARBONS, NS_FILE_METADATA, NS_FALLBACK, NS_FORWARD, NS_MAM, NS_OOB, NS_PING, NS_PUBSUB, NS_STANZA_ID, xml, type Element } from '@fluux/sdk/xmpp'
+import { NS_CARBONS, NS_DISCO_ITEMS, NS_FILE_METADATA, NS_FALLBACK, NS_FORWARD, NS_MAM, NS_OOB, NS_PING, NS_PUBSUB, NS_RECEIPTS, NS_RSM, NS_STANZA_ID, xml, type Element } from '@fluux/sdk/xmpp'
 import type * as pluginExports from '../index'
 import type * as deviceExports from '../devices'
 
@@ -59,6 +59,8 @@ type Wire = {
 export interface PeerRequests {
   connect: { input: undefined; output: Identity }
   send: { input: Content & { to: string; inspectExchange?: boolean }; output: { id?: string; captionId?: string; code?: string; outgoing: Wire[] } }
+  deliveryReceipts: { input: { peer: string; id: string }; output: Array<'direct' | 'received'> }
+  claims: { input: undefined; output: Array<{ node: string; title: string }> }
   recovery: {
     input: 'hold' | 'race' | 'contend' | 'resume-archive' | 'status' | 'release' | { pauseBefore: string }
     output: {
@@ -66,8 +68,11 @@ export interface PeerRequests {
       successor?: string; wins: number; losses: number; waitingRoot: boolean
     }
   }
-  reconcile: { input: { to: string; messages: Sample[]; pauseBefore?: string }; output: { archived: string[]; retried: string[]; wireIds: string[]; outgoing: Wire[] } }
-  burst: { input: { to: string; bodies: string[]; cutAfter?: number }; output: { ids: string[]; wireIds: string[]; outgoing: Wire[] } }
+  outbox: { input: string; output: Sample[] }
+  importOutbox: { input: { to: string; rows: Sample[] }; output: void }
+  retireOutbox: { input: string; output: void }
+  reconcile: { input: { to: string; messages?: Sample[]; pauseAt?: number; pauseBefore?: string; recoverArchiveGap?: boolean }; output: { archived: string[]; confirmed?: string[]; retried: string[]; wireIds: string[]; outgoing: Wire[] } }
+  burst: { input: { to: string; bodies: string[]; persist?: boolean; cutAfter?: number }; output: { ids: string[]; wireIds: string[]; outgoing: Wire[] } }
   wait: { input: { id: string; body: string }; output: { received: true } }
   slot: { input: { name: string; size: number }; output: Awaited<ReturnType<XMPPClient['server']['requestUploadSlot']>> }
   attachment: { input: { peer: string; id: string; captionId: string }; output: FileAttachment | undefined }
@@ -77,7 +82,7 @@ export interface PeerRequests {
   sentCursor: { input: undefined; output: number }
   sentSince: { input: { from: number; to: string; allow: string }; output: number }
   focus: { input: string; output: void }
-  archive: { input: { peer: string; expected: Sample[] }; output: { readable: number[]; wire: number[]; earlierWire: number[] } }
+  archive: { input: { peer: string; expected?: Sample[] }; output: { readable: number[]; wire: number[]; earlierWire: number[]; archiveIds: Array<string | undefined> } }
   timeline: { input: { peer: string; expected: Sample[] }; output: number[] }
   trust: { input: string; output: { identities: TrustRow[]; listUnavailable: boolean } }
   decide: { input: { peer: string; fingerprint: string; decision: IdentityTrustDecision }; output: void }
@@ -92,7 +97,7 @@ export interface PeerRequests {
   rotationSnapshot: { input: undefined; output: RotationSnapshot }
   rotateAt: { input: number; output: void }
   network: { input: 'cut' | 'pause' | 'resume' | 'release' | 'status' | { peer: string; hold: Protocol; failures?: number }
-    output: { offline: boolean; sessions: string[]; unconfirmed: string[]; replies: Protocol[]; reads: Record<Protocol, number> } }
+    output: { offline: boolean; available: string[]; sessions: string[]; unconfirmed: string[]; replies: Protocol[]; reads: Record<Protocol, number> } }
   reconnectAt: { input: number; output: { sameManager: boolean; observedDisconnect: boolean } }
   holdFirst: { input: Content & { to: string; device: number; select?: number[] }; output: { id: string; exchange: string; wire: Wire } }
   releaseFirst: { input: string; output: void }
@@ -244,6 +249,21 @@ class LiveClient extends XMPPClient {
         .map(({ attrs }) => Number(legacy ? attrs.preKeyId : attrs.id)).sort((a, b) => a - b) }
   }
 
+  async acknowledge(from: string, id: string) {
+    await this.sendStanza(xml('message', { type: 'chat', to: from }, xml('received', { xmlns: NS_RECEIPTS, id })))
+  }
+
+  async claims() {
+    const reply = await this.sendIQ(xml('iq', { type: 'get', to: jid }, xml('query', { xmlns: NS_DISCO_ITEMS })))
+    const query = reply.getChild('query', NS_DISCO_ITEMS)
+    if (!query || reply.attrs.from !== jid || query.getChild('set', NS_RSM)) {
+      throw new Error('Incomplete account discovery')
+    }
+    return query.getChildren('item')
+      .filter(({ attrs }) => attrs.jid === jid && attrs.node?.startsWith('urn:fluux:recovery:'))
+      .map(({ attrs }) => ({ node: attrs.node, title: attrs.name }))
+  }
+
   async barrier(): Promise<void> {
     await this.sendIQ(xml('iq', { type: 'get' }, xml('ping', { xmlns: NS_PING })), 5_000)
   }
@@ -276,6 +296,7 @@ let listGate: (ReturnType<typeof gate> & { hold: Protocol; failures: number }) |
 const replies = new Set<Protocol>()
 let burstCut: { to: string; after: number; count: number; upstream: Socket; forward: ReturnType<typeof gate> } | undefined
 const sessions: string[] = []
+const available = new Set<string>()
 const unconfirmed: string[] = []
 let transportConnections = 0
 const transport = new Map<Socket, Socket>()
@@ -382,7 +403,7 @@ async function mask(device: number): Promise<void> {
   await client.barrier()
 }
 
-const archiveCopies: Array<{ queryId: string | undefined; origin: string | undefined }> = []
+const archiveCopies: Array<{ archiveId?: string; queryId: string | undefined; origin: string | undefined }> = []
 const wireId = (stanza: Element) => stanza.getChild('origin-id', NS_STANZA_ID)?.attrs.id ?? stanza.attrs.id
 const messages: Message[] = []
 const received: Array<{ stanza: Element; carbon: Wire['carbon'] }> = []
@@ -392,18 +413,33 @@ const deliveredContent = (message: Message, body: string) =>
   message.body === body && protocolId !== undefined && message.securityContext?.protocolId === protocolId
 const unwatch = [
   client.subscribe('chat:message-unconfirmed', ({ messageId }) => { unconfirmed.push(messageId) }),
-  client.subscribe('connection:session', ({ kind }) => { sessions.push(kind) }),
+  client.subscribe('connection:session', ({ kind }) => {
+    if (kind === 'fresh') available.clear()
+    sessions.push(kind)
+  }),
   client.subscribe('chat:message', ({ message }) => {
     messages.push(message)
+    // The SDK-only contact emulates a receipt-capable peer. The Android run
+    // uses Conversations' own receipt handling without a driver command.
+    if (process.env.OMEMO_SERVER_CRASH === '1' && options.resource === 'phone' && !message.isOutgoing &&
+        protocolId && message.securityContext?.protocolId === protocolId) {
+      const request = received.find(({ stanza, carbon }) => !carbon && stanza.attrs.id === (message.originId ?? message.id) &&
+        stanza.attrs.from?.split('/')[0] === message.conversationId && stanza.getChild('request', NS_RECEIPTS))
+      if (request) void client.acknowledge(request.stanza.attrs.from, request.stanza.attrs.id)
+    }
     waiting.get(message.originId ?? message.id)?.(message)
   }),
   client.onStanza((incoming) => {
+    if (incoming.is('presence') && incoming.attrs.from) {
+      if (!incoming.attrs.type) available.add(incoming.attrs.from)
+      if (incoming.attrs.type === 'unavailable') available.delete(incoming.attrs.from)
+    }
     if (!incoming.is('message')) return
     // Chat replaces the encrypted elements in the incoming stanza when it decrypts.
     const stanza = parse(incoming.toString())
     const result = stanza.getChild('result', NS_MAM)
     const archived = result?.getChild('forwarded', NS_FORWARD)?.getChild('message')
-    if (archived) { archiveCopies.push({ queryId: result?.attrs.queryid, origin: wireId(archived) }); return }
+    if (archived) { archiveCopies.push({ archiveId: result?.attrs.id, queryId: result?.attrs.queryid, origin: wireId(archived) }); return }
     for (const kind of ['sent', 'received'] as const) {
       const inner = stanza.getChild(kind, NS_CARBONS)?.getChild('forwarded', NS_FORWARD)?.getChild('message')
       if (inner) {
@@ -509,6 +545,15 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
     const sent = outgoing.slice(start).filter(stanza => !isEmptyReply(stanza))
     return { id, code, captionId: sent[1]?.attrs.id, outgoing: sent.map(stanza => summarize(stanza, null, content, content.inspectExchange)) }
   },
+  async deliveryReceipts({ peer, id }) {
+    await client.messages.flushDeliveryReceipts()
+    return received.flatMap(({ stanza, carbon }) => {
+      if (carbon === 'sent' || stanza.attrs.from?.split('/')[0] !== peer ||
+          stanza.getChild('received', NS_RECEIPTS)?.attrs.id !== id) return []
+      return [carbon ?? 'direct'] as const
+    })
+  },
+  async claims() { return client.claims() },
   async recovery(action) {
     if (action === 'hold' || action === 'race') recoveryGate = gate()
     if (action === 'race') successorGate = gate()
@@ -527,14 +572,25 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
     if (action === 'release') retryPause?.gate.release()
     return { ...race, reading: recoveryReading, conflicts: recoveryConflicts, paused: !!retryPause?.waiting, deletes: recoveryDeletes }
   },
-  async reconcile({ to, messages, pauseBefore }) {
+  async outbox(to) { return client.messages.loadEncryptedOutbox(to) },
+  async importOutbox({ to, rows }) { await client.messages.saveEncryptedOutbox(to, rows) },
+  async retireOutbox(to) {
+    const rows = await client.messages.loadEncryptedOutbox(to)
+    await client.messages.clearEncryptedOutbox(to, rows[0].id)
+  },
+  async reconcile({ to, messages: supplied, pauseBefore, pauseAt, recoverArchiveGap }) {
+    const messages = supplied ?? await client.messages.loadEncryptedOutbox(to)
+    if (pauseAt !== undefined) pauseBefore = messages[pauseAt].id
     if (pauseBefore) retryPause = { id: pauseBefore, waiting: false, gate: gate() }
     const start = outgoing.length
     const result = await manualQuery.run(new Set<string>(), () => client.messages.reconcileEncryptedBurst(to, messages, {
+      recoverArchiveGap,
+      requestDeliveryReceipts: process.env.OMEMO_SERVER_CRASH === '1' || ['server-crash', 'receipt-restart'].includes(process.env.OMEMO_ANDROID ?? ''),
       authoritativeResourceDiscovery: process.env.OMEMO_LIVE_CLAIMS === '1' ||
         process.env.OMEMO_ANDROID === 'owner-crash' || process.env.OMEMO_ANDROID === 'owner-reconnect' ||
         process.env.OMEMO_ANDROID === 'competing-takeover' || process.env.OMEMO_ANDROID === 'cascading-crash' ||
-        process.env.OMEMO_ANDROID === 'cascading-reconnect',
+        process.env.OMEMO_ANDROID === 'cascading-reconnect' || process.env.OMEMO_ANDROID === 'server-restart' ||
+        ['server-crash', 'receipt-restart'].includes(process.env.OMEMO_ANDROID ?? ''),
     }))
     await client.barrier()
     const sent = outgoing.slice(start).filter(stanza => stanza.attrs.to === to && !isEmptyReply(stanza) &&
@@ -544,7 +600,7 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
       outgoing: sent.map(stanza => summarize(stanza, null, messages.find(row => row.id === wireId(stanza))!)),
     }
   },
-  async burst({ to, bodies, cutAfter }) {
+  async burst({ to, bodies, cutAfter, persist }) {
     if (cutAfter !== undefined) {
       const [upstream] = transport.values()
       if (!upstream || transport.size !== 1 || cutAfter < 1 || cutAfter >= bodies.length) {
@@ -561,7 +617,8 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
     // from the SDK observer, including any unexpected cleartext fallback.
     let ids: string[]
     try {
-      ids = await Promise.all(bodies.map(body => client.messages.sendMessage(to, body)))
+      ids = persist ? await client.messages.sendEncryptedBurst(to, bodies)
+        : await Promise.all(bodies.map(body => client.messages.sendMessage(to, body)))
       if (cutAfter === undefined) await client.barrier()
     } finally {
       burstCut = undefined
@@ -629,15 +686,16 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
       (stanza.getChild('body') || stanza.getChild('encrypted'))).length
   },
   async focus(peer) { chatStore.getState().setActiveConversation(peer) },
-  async archive({ peer, expected }) {
+  async archive({ peer, expected: supplied }) {
+    const expected = supplied ?? await client.messages.loadEncryptedOutbox(peer)
     const cursor = archiveCopies.length
     const queryIds = new Set<string>()
     const { messages: archived } = await manualQuery.run(queryIds, () => client.messages.queryMAM({ with: peer }))
     const ordinals = (copies: typeof archiveCopies) => copies.map(({ origin }) => expected.findIndex((sample) => sample.id === origin) + 1)
     // Automatic MAM can overlap the requested replay; only this call's pages prove it happened.
-    return { readable: matchingOrdinals(archived, expected),
-      wire: ordinals(archiveCopies.slice(cursor).filter(({ queryId }) => queryId !== undefined && queryIds.has(queryId))),
-      earlierWire: ordinals(archiveCopies.slice(0, cursor)) }
+    const page = archiveCopies.slice(cursor).filter(({ queryId }) => queryId !== undefined && queryIds.has(queryId))
+    return { readable: matchingOrdinals(archived, expected), wire: ordinals(page),
+      archiveIds: page.map(copy => copy.archiveId), earlierWire: ordinals(archiveCopies.slice(0, cursor)) }
   },
   async timeline({ peer, expected }) {
     await client.barrier()
@@ -742,7 +800,7 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
       reads.omemo2 = reads.legacy = 0
       listGate = { ...gate(), hold: action.hold, failures: action.failures ?? 0 }
     }
-    return { offline: observedOffline, sessions, unconfirmed, replies: [...replies].sort(), reads }
+    return { offline: observedOffline, available: [...available], sessions, unconfirmed, replies: [...replies].sort(), reads }
   },
   async reconnectAt(time) {
     if (rotationClock === undefined || !transport.size || !client.e2ee) throw new Error('No rotation transport to reconnect')

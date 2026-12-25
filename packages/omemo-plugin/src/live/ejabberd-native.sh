@@ -64,7 +64,7 @@ if [[ ${5:-} = conversations ]]; then
       "/upload": mod_http_upload
 EOF
   case ${OMEMO_ANDROID:-} in
-    owner-crash|owner-reconnect|competing-takeover|cascading-crash|cascading-reconnect) ;;
+    owner-crash|owner-reconnect|competing-takeover|cascading-crash|cascading-reconnect|server-restart|server-crash|receipt-restart) ;;
     *) cp "$(dirname "$config")/conversations-mam.erl" observer.erl ;;
   esac
   # Offline/MAM cases require rapid expiry. The burst replay case needs a
@@ -83,31 +83,70 @@ EOF
 fi
 # Run a private Mnesia node without Erlang distribution or EPMD. Relative ERL_LIBS
 # avoids passing a path with spaces to the bottle's unused PAM shell helper.
-exec /usr/bin/env -i PATH=/usr/bin:/bin HOME="$root/home" TMPDIR="$root/tmp/" ROOTDIR="$otp" BINDIR="$bindir" EMU=beam PROGNAME=erl \
+run_node() {
+  exec /usr/bin/env -i PATH=/usr/bin:/bin HOME="$root/home" TMPDIR="$root/tmp/" ROOTDIR="$otp" BINDIR="$bindir" EMU=beam PROGNAME=erl \
   DYLD_LIBRARY_PATH="$ssl/lib:$libyaml/lib" ERL_LIBS='bundle/ejabberd/26.09/libexec:bundle/elixir/1.20.5/lib/elixir/lib' \
   ERL_CRASH_DUMP="$root/logs/erl_crash.dump" EJABBERD_CONFIG_PATH="$root/ejabberd.yml" EJABBERD_LOG_PATH="$root/logs/ejabberd.log" \
   "$bindir/erlexec" +S 2:2 +SDcpu 1 +SDio 1 +A 2 -noshell -noinput -start_epmd false -eval '
     application:set_env(mnesia, dir, filename:absname("spool"), [{persistent, true}]),
     {ok, _} = application:ensure_all_started(ejabberd),
-    Host = <<"localhost">>,
-    Users = [<<"alice">>, <<"bob">>, <<"carol">>, <<"dave">>, <<"sender">>, <<"modern">>, <<"legacy">>, <<"dual">>, <<"mixed">>],
-    Pairs = [{<<"sender">>, B} || B <- [<<"modern">>, <<"legacy">>, <<"dual">>, <<"mixed">>]] ++
-      [{<<Prefix/binary, Format/binary, "a">>, <<Prefix/binary, Format/binary, "b">>} ||
-        Prefix <- [<<"offline">>, <<"archive">>, <<"restart">>, <<"trust">>, <<"withdraw">>, <<"list">>],
-        Format <- [<<"m">>, <<"l">>]] ++
-      [{<<"rotationtarget">>, B} || B <- [<<"rotationstable">>, <<"rotationdelayed">>, <<"rotationexpired">>,
-        <<"rotationarchive">>, <<"rotationfresh">>, <<"rotationlegacy">>]] ++
-      [{<<"publishreceiver">>, <<"publishsender">>}, {<<"retryreceiver">>, <<"retryobserver">>}],
-    UsersToRegister = lists:usort(Users ++ lists:flatmap(fun({A, B}) -> [A, B] end, Pairs)),
-    lists:foreach(fun(U) -> ok = ejabberd_auth:try_register(U, Host, <<"pw-", U/binary, "-1">>) end, UsersToRegister),
-    lists:foreach(fun({A, B}) ->
-      ok = mod_admin_extra:add_rosteritem(A, Host, B, Host, B, [<<"OMEMO live">>], <<"both">>),
-      ok = mod_admin_extra:add_rosteritem(B, Host, A, Host, A, [<<"OMEMO live">>], <<"both">>)
-    end, Pairs),
+    Mode = init:get_plain_arguments(),
+    Seed = fun() ->
+      Host = <<"localhost">>,
+      Users = [<<"alice">>, <<"bob">>, <<"carol">>, <<"dave">>, <<"sender">>, <<"modern">>, <<"legacy">>, <<"dual">>, <<"mixed">>],
+      Pairs = [{<<"sender">>, B} || B <- [<<"modern">>, <<"legacy">>, <<"dual">>, <<"mixed">>]] ++
+        [{<<Prefix/binary, Format/binary, "a">>, <<Prefix/binary, Format/binary, "b">>} ||
+          Prefix <- [<<"offline">>, <<"archive">>, <<"restart">>, <<"trust">>, <<"withdraw">>, <<"list">>],
+          Format <- [<<"m">>, <<"l">>]] ++
+        [{<<"rotationtarget">>, B} || B <- [<<"rotationstable">>, <<"rotationdelayed">>, <<"rotationexpired">>,
+          <<"rotationarchive">>, <<"rotationfresh">>, <<"rotationlegacy">>]] ++
+        [{<<"publishreceiver">>, <<"publishsender">>}, {<<"retryreceiver">>, <<"retryobserver">>}],
+      UsersToRegister = lists:usort(Users ++ lists:flatmap(fun({A, B}) -> [A, B] end, Pairs)),
+      lists:foreach(fun(U) -> ok = ejabberd_auth:try_register(U, Host, <<"pw-", U/binary, "-1">>) end, UsersToRegister),
+      lists:foreach(fun({A, B}) ->
+        ok = mod_admin_extra:add_rosteritem(A, Host, B, Host, B, [<<"OMEMO live">>], <<"both">>),
+        ok = mod_admin_extra:add_rosteritem(B, Host, A, Host, A, [<<"OMEMO live">>], <<"both">>)
+      end, Pairs)
+    end,
+    case Mode of ["restarted"] -> ok; _ -> Seed() end,
+    case Mode of
+      ["crash"] -> {ok, ok} = file:script("archive-delay.erl");
+      _ -> ok
+    end,
     case filelib:is_regular("observer.erl") of
       true -> {ok, ok} = file:script("observer.erl");
       false -> ok
     end,
     ok = file:write_file("ready", os:getpid()),
-    Wait = fun Loop() -> case filelib:is_regular("stop.request") of true -> ok; false -> timer:sleep(100), Loop() end end,
-    Wait(), ok = application:stop(ejabberd), file:delete("ready"), init:stop().' >logs/console.log 2>&1
+    Wait = fun Loop() ->
+      case Mode =:= ["crash"] andalso filelib:is_regular("restart.request")
+           andalso filelib:is_regular("archive.pending") andalso not filelib:is_regular("stop.request") of
+        true -> erlang:halt(137, [{flush, false}]);
+        false -> ok
+      end,
+      case filelib:is_regular("stop.request") orelse
+           (Mode =:= ["restartable"] andalso filelib:is_regular("restart.request")) of
+        true -> ok;
+        false -> timer:sleep(100), Loop()
+      end
+    end,
+    Wait(), file:delete("ready"), ok = application:stop(ejabberd), init:stop().' -extra "$@" >>logs/console.log 2>&1
+}
+
+# Wait for the first VM to exit completely. Reuse its Mnesia spool, node name,
+# listeners and TLS files. A normal stop always takes precedence over a restart.
+if [[ ${OMEMO_SERVER_CRASH:-} = 1 || ${OMEMO_ANDROID:-} = server-crash || ${OMEMO_ANDROID:-} = receipt-restart || ${OMEMO_ANDROID:-} = desktop-crash ]]; then
+  cp "$(dirname "$config")/archive-delay.erl" archive-delay.erl
+  status=0
+  (run_node crash) || status=$?
+  [[ $status = 137 && -f restart.request && -f archive.pending ]] || exit "$status"
+  [[ ! -f stop.request ]] || exit 0
+  mv ready crashed.pid
+  run_node restarted
+elif [[ ${OMEMO_SERVER_RESTART:-} = 1 || ${OMEMO_ANDROID:-} = server-restart ]]; then
+  (run_node restartable)
+  [[ -f restart.request && ! -f stop.request ]] || exit 0
+  run_node restarted
+else
+  run_node normal
+fi

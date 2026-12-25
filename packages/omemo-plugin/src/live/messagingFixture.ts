@@ -44,7 +44,9 @@ class PeerWorker {
         if (error) reject(new Error(`${kind}: ${error.message}`, { cause: error }))
         else resolve(value as PeerRequests[K]['output'])
       }
-      const timeout = setTimeout(() => finish(new Error('Peer command timed out')), 25_000)
+      // A suspended recovery can span the Android client's reconnect backoff.
+      const waitForPhone = kind === 'reconcile' && ['server-restart', 'server-crash', 'receipt-restart'].includes(process.env.OMEMO_ANDROID ?? '')
+      const timeout = setTimeout(() => finish(new Error('Peer command timed out')), waitForPhone ? 150_000 : 25_000)
       this.pending.set(seq, finish)
       try { this.worker.postMessage({ seq, kind, input }) } catch (error) { finish(asError(error)) }
     })
@@ -106,7 +108,12 @@ export function liveMessagingFixture(ws: string) {
       return {
         ...identity,
         send: (input) => worker.request('send', input),
+        deliveryReceipts: (input) => worker.request('deliveryReceipts', input),
+        claims: () => worker.request('claims', undefined),
         recovery: (input) => worker.request('recovery', input),
+        outbox: (input) => worker.request('outbox', input),
+        importOutbox: (input) => worker.request('importOutbox', input),
+        retireOutbox: (input) => worker.request('retireOutbox', input),
         reconcile: (input) => worker.request('reconcile', input),
         burst: (input) => worker.request('burst', input),
         wait: (input) => worker.request('wait', input),

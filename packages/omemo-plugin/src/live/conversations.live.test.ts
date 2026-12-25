@@ -188,9 +188,11 @@ it.runIf(ws && process.env.OMEMO_ANDROID === 'files')('transfers encrypted files
   }
 }, 500_000)
 
-const interruptRetries = process.env.OMEMO_ANDROID === 'desktop-retry'
+const desktopCrash = process.env.OMEMO_ANDROID === 'desktop-crash'
+const interruptRetries = desktopCrash || process.env.OMEMO_ANDROID === 'desktop-retry'
 it.runIf(ws && (interruptRetries || process.env.OMEMO_ANDROID === 'desktop-mam'))(
-  interruptRetries ? 'restores only the missing retries after another connection loss during desktop recovery'
+  desktopCrash ? 'restores the sealed desktop outbox across application and server crashes'
+    : interruptRetries ? 'restores only the missing retries after another connection loss during desktop recovery'
     : 'restores only unconfirmed retries and keeps recovered desktop rows across two restarts', async () => {
     const root = process.env.OMEMO_LIVE_STATE
     if (!root) throw new Error('Missing disposable installation directory')
@@ -203,6 +205,7 @@ it.runIf(ws && (interruptRetries || process.env.OMEMO_ANDROID === 'desktop-mam')
     let interrupt: 'burst' | 'retry' | undefined
     let acknowledgements = 0
     let heldQueries = 0
+    const receipts: string[] = []
     const retryWrites: string[] = []
     let requestAck: (() => void) | undefined
     const writes: string[] = []
@@ -249,6 +252,10 @@ it.runIf(ws && (interruptRetries || process.env.OMEMO_ANDROID === 'desktop-mam')
       })
       upstream.on('message', data => {
         const frame = data.toString()
+        if (desktopCrash && frame.startsWith('<message')) {
+          const receipt = parse(frame).getChild('received', 'urn:xmpp:receipts')?.attrs.id
+          if (receipt) receipts.push(receipt)
+        }
         if (interrupt && /^<a\s/.test(frame) && frame.includes('urn:xmpp:sm:3')) {
           acknowledgements++
           return
@@ -297,21 +304,30 @@ it.runIf(ws && (interruptRetries || process.env.OMEMO_ANDROID === 'desktop-mam')
       const prefix = submitted.slice(0, batch.accepted)
       expect(await delivered()).toEqual(prefix)
       await expect.poll(() => writes).toEqual(submitted)
-      await expireStream()
-      ui.proceed()
-      await ui.wait('done')
-      expect(ui.messageIds()).toEqual(submitted)
+      if (desktopCrash) {
+        // Kill before disconnection, unload or an expired-stream warning.
+        await ui.crash()
+        interrupt = undefined
+        await sleep(2500)
+      } else {
+        await expireStream()
+        ui.proceed()
+        await ui.wait('done')
+        expect(ui.messageIds()).toEqual(submitted)
+      }
 
       const archived = async () => [...new Set((await ids('mam', 'sender')).filter(id => submitted.includes(id)))]
+      const gap = desktopCrash ? 4 : undefined
+      const durable = (accepted: number) => submitted.slice(0, accepted).filter((_, i) => i !== gap)
       const desktop = ui
       const restartForRetry = async (accepted: number) => {
         await desktop.restart()
         expect(await desktop.wait('registered')).toBe(device)
-        desktop.proceed({ ...batch, accepted, fingerprint })
+        desktop.proceed({ ...batch, accepted, fingerprint, gap })
         await desktop.wait('reconciled')
         expect(desktop.messageIds()).toEqual(submitted)
         expect(await delivered()).toEqual(submitted.slice(0, accepted))
-        expect(await archived()).toEqual(submitted.slice(0, accepted))
+        expect(await archived()).toEqual(durable(accepted))
       }
       await restartForRetry(batch.accepted)
       let confirmed = batch.accepted
@@ -322,6 +338,10 @@ it.runIf(ws && (interruptRetries || process.env.OMEMO_ANDROID === 'desktop-mam')
         await ui.wait('retried')
         confirmed++
         await expect.poll(delivered).toEqual(submitted.slice(0, confirmed))
+        if (desktopCrash) {
+          await readFile(join(root, '.omemo-live-fixture'))
+          await writeFile(join(root, 'delay.id'), submitted[4], { flag: 'wx' })
+        }
         interrupt = 'retry'
         for (const index of [confirmed, confirmed + 1]) {
           ui.proceed({ inFlight: true })
@@ -332,11 +352,27 @@ it.runIf(ws && (interruptRetries || process.env.OMEMO_ANDROID === 'desktop-mam')
         confirmed++
         await expect.poll(() => heldQueries).toBeGreaterThanOrEqual(2)
         expect(await delivered()).toEqual(submitted.slice(0, confirmed))
-        await expireStream()
-        ui.proceed({ disconnected: true })
-        await ui.wait('done')
-        expect(ui.messageIds()).toEqual(submitted)
-        await drive('check-burst', batch.prefix, String(confirmed))
+        if (desktopCrash) {
+          await expect.poll(() => receipts, { timeout: 10_000 }).toContain(submitted[4])
+          expect(await readFile(join(root, 'archive.pending'), 'utf8')).toBe(submitted[4])
+          await drive('check-burst', batch.prefix, String(confirmed))
+          await ui.crash()
+          interrupt = undefined
+          const pid = () => readFile(join(root, 'ready'), 'utf8')
+          const previous = await pid()
+          await writeFile(join(root, 'restart.request'), '', { flag: 'wx' })
+          await expect.poll(async () => {
+            const next = await pid().catch(() => '')
+            return /^\d+$/.test(next) && next !== previous
+          }, { timeout: 20_000 }).toBe(true)
+          expect(await readFile(join(root, 'crashed.pid'), 'utf8')).toBe(previous)
+        } else {
+          await expireStream()
+          ui.proceed({ disconnected: true })
+          await ui.wait('done')
+          expect(ui.messageIds()).toEqual(submitted)
+          await drive('check-burst', batch.prefix, String(confirmed))
+        }
         await restartForRetry(confirmed)
       }
       for (let i = confirmed; i < batch.count; i++) {
@@ -351,10 +387,10 @@ it.runIf(ws && (interruptRetries || process.env.OMEMO_ANDROID === 'desktop-mam')
 
       await ui.restart()
       expect(await ui.wait('registered')).toBe(device)
-      ui.proceed({ ...batch, fingerprint, recovered: true })
+      ui.proceed({ ...batch, fingerprint, recovered: true, gap })
       await ui.wait('done')
       expect(ui.messageIds()).toEqual(submitted)
-      expect(await archived()).toEqual(submitted)
+      expect(await archived()).toEqual(durable(batch.count))
       expect(await delivered()).toEqual(submitted)
       const interrupted = interruptRetries ? submitted.slice(batch.accepted, confirmed + 1) : []
       expect(retryWrites).toEqual([...interrupted, ...submitted.slice(confirmed)])
@@ -436,12 +472,22 @@ async function suspendRetry(peer: LivePeer) {
 }
 
 // Explicit new requests must also wait for the final owner and then find the full batch.
+type ArchiveGap = { id: string }
+
+function completeBatch(messages: Array<{ id: string }>, archiveGap?: ArchiveGap) {
+  return {
+    archived: messages.map(m => m.id).filter(id => id !== archiveGap?.id),
+    ...(archiveGap ? { confirmed: [archiveGap.id] } : {}),
+    retried: [], wireIds: [], outgoing: [],
+  }
+}
+
 async function finishWithReturningOwners(
-  final: LivePeer, owners: LivePeer[], messages: Array<{ id: string; body: string }>,
+  final: LivePeer, owners: LivePeer[], messages: Array<{ id: string; body: string }>, archiveGap?: ArchiveGap,
 ) {
   const baselines = await Promise.all(owners.map(peer => peer.recovery('status')))
   const [results] = await Promise.all([
-    Promise.all(owners.map(peer => peer.reconcile({ to, messages }))),
+    Promise.all(owners.map(peer => peer.reconcile(receiptRestart ? { to, recoverArchiveGap: true } : { to, messages, recoverArchiveGap: !!archiveGap }))),
     (async () => {
       await Promise.all(owners.map((peer, i) => expect.poll(async () =>
         (await peer.recovery('status')).conflicts, { timeout: 5000 }).toBeGreaterThan(baselines[i].conflicts)))
@@ -450,7 +496,7 @@ async function finishWithReturningOwners(
     })(),
   ])
   for (const result of results) {
-    expect(result).toEqual({ archived: messages.map(m => m.id), retried: [], wireIds: [], outgoing: [] })
+    expect(result).toEqual(completeBatch(messages, archiveGap))
   }
 }
 
@@ -467,6 +513,114 @@ async function reconnectDuringTakeover(
     await finishWithReturningOwners(desktop, [tablet], messages)
   } finally {
     await Promise.all([tablet.network('resume'), desktop.recovery('release'), tablet.recovery('release')])
+  }
+}
+
+async function restartDuringRecovery(
+  fixture: ReturnType<typeof liveMessagingFixture>,
+  stateRoot: string, sender: LivePeer, tablet: LivePeer, contact: LivePeer | undefined,
+  messages: Array<{ id: string; body: string }>, stopped: Promise<unknown>,
+) {
+  const expectedPrefix = serverCrash ? [1, 2, 3, 4] : [1, 2, 3, 4, 5]
+  const pid = () => readFile(join(stateRoot, 'ready'), 'utf8')
+  const archive = async () => {
+    const { wire, archiveIds } = await sender.archive(receiptRestart ? { peer: to } : { peer: to, expected: messages })
+    expect(wire.filter(Boolean)).toEqual(expectedPrefix)
+    const ids = archiveIds.filter((_, index) => wire[index])
+    expect(ids.every(Boolean)).toBe(true)
+    expect(new Set(ids).size).toBe(expectedPrefix.length)
+    return ids
+  }
+  const freshSession = async (peer: LivePeer) => {
+    const { sessions } = await peer.network('status')
+    return () => expect.poll(async () => (await peer.network('status')).sessions.slice(sessions.length),
+      { timeout: 20_000 }).toEqual(['fresh'])
+  }
+  await expect.poll(() => tablet.recovery('status')).toMatchObject({ paused: true, deletes: 0 })
+  const before = await sender.claims()
+  expect(before).toEqual([{ node: expect.stringMatching(/^urn:fluux:recovery:0:/), title: expect.stringMatching(/^fluux-1:/) }])
+  if (serverCrash) {
+    const gap = { peer: to, id: messages[4].id }
+    expect(await readFile(join(stateRoot, 'archive.pending'), 'utf8')).toBe(gap.id)
+    await expect.poll(() => tablet.deliveryReceipts(gap), { timeout: 10_000 }).toEqual(['direct'])
+    await expect.poll(() => sender.deliveryReceipts(gap), { timeout: 10_000 }).toEqual(['received'])
+  }
+  const archived = await archive()
+  await readFile(join(stateRoot, '.omemo-live-fixture'))
+  const prior = await pid()
+  expect(prior).toMatch(/^\d+$/)
+  const from = await tablet.sentCursor()
+  const desktopOnline = receiptRestart ? undefined : await freshSession(sender)
+  const tabletOnline = receiptRestart ? undefined : await freshSession(tablet)
+  const contactOnline = contact && await freshSession(contact)
+  const reopen = async (previous: LivePeer, resource: string) => {
+    const next = await fixture.connect('sender', resource, ['omemo2', 'legacy'], {
+      stateRoot, manualArchive: true, rotationClock: Date.now(),
+    })
+    expect(next.device).toBe(previous.device)
+    expect(next.fingerprint === previous.fingerprint).toBe(true)
+    const restored = await next.outbox(to)
+    expect(restored.map(row => row.id)).toEqual(messages.map(row => row.id))
+    expect(restored.every((row, i) => row.body === messages[i].body)).toBe(true)
+    return next
+  }
+  // Keep the old resource absent until the desktop has acquired the successor.
+  if (receiptRestart) {
+    await Promise.all([sender.crash(), tablet.crash()])
+    expect(await stopped).toMatchObject({ message: expect.stringContaining('Peer worker exited') })
+  } else {
+    await tablet.network('pause')
+  }
+  try {
+    await writeFile(join(stateRoot, 'restart.request'), '', { flag: 'wx' })
+    await expect.poll(async () => {
+      const current = await pid().catch(() => '')
+      return /^\d+$/.test(current) && current !== prior
+    }, { timeout: 20_000 }).toBe(true)
+    if (serverCrash) expect(await readFile(join(stateRoot, 'crashed.pid'), 'utf8')).toBe(prior)
+    if (receiptRestart) sender = await reopen(sender, 'desktop')
+    await Promise.all([desktopOnline?.(), contactOnline?.()])
+    expect(await sender.claims()).toEqual(before)
+    expect(await archive()).toEqual(archived)
+    // Conversations may still be backing off after losing the server.
+    await expect.poll(async () => (await sender.network('status')).available.some(jid => jid.startsWith(to + '/')),
+      { timeout: contact ? 10_000 : 100_000, interval: 500 }).toBe(true)
+
+    // Only the assertions know the delayed ID. Each SDK instance must
+    // locate it independently and correlate its own XEP-0184 evidence.
+    const archiveGap = serverCrash ? { id: messages[4].id } : undefined
+    const [result] = await Promise.all([
+      sender.reconcile(receiptRestart
+        ? { to, pauseAt: 6, recoverArchiveGap: true }
+        : { to, messages, pauseBefore: messages[6].id, recoverArchiveGap: serverCrash }),
+      (async () => {
+        await expect.poll(() => sender.recovery('status'), { timeout: 10_000 })
+          .toMatchObject({ paused: true, wins: 1, deletes: 0 })
+        if (receiptRestart) {
+          tablet = await reopen(tablet, 'tablet')
+        } else {
+          await tablet.network('resume')
+          await tabletOnline?.()
+          await tablet.recovery('release')
+          expect(await stopped).toMatchObject({ message: expect.stringContaining('Recovery stream changed') })
+          expect((await tablet.recovery('status')).deletes).toBe(0)
+          expect(await tablet.sentSince({ from, to, allow: '' })).toBe(0)
+        }
+        await finishWithReturningOwners(sender, [tablet], messages, archiveGap)
+      })(),
+    ])
+    if (receiptRestart) {
+      expect(await sender.reconcile({ to, recoverArchiveGap: true })).toEqual(completeBatch(messages, archiveGap))
+      await tablet.retireOutbox(to)
+      await expect(tablet.outbox(to)).rejects.toThrow('Missing encrypted outbox')
+      // Neither cold recovery may have been helped by a late receipt replay.
+      const gap = { peer: to, id: messages[4].id }
+      expect(await Promise.all([sender.deliveryReceipts(gap), tablet.deliveryReceipts(gap)])).toEqual([[], []])
+    }
+    expect(await sender.claims()).toEqual([])
+    return { result, archiveGap, sender }
+  } finally {
+    if (!receiptRestart) await Promise.all([tablet.network('resume'), tablet.recovery('release'), sender.recovery('release')])
   }
 }
 
@@ -560,19 +714,36 @@ async function competeForTakeover(
 }
 
 const sdkContact = process.env.OMEMO_LIVE_CLAIMS === '1' && !process.env.OMEMO_ANDROID
-const delayedReconnect = process.env.OMEMO_ANDROID === 'cascading-reconnect' ||
-  (sdkContact && process.env.OMEMO_CASCADING_RECONNECT === '1')
-const cascadingCrash = delayedReconnect || process.env.OMEMO_ANDROID === 'cascading-crash' ||
-  (sdkContact && process.env.OMEMO_CASCADING_CRASH === '1')
-const competingTakeover = cascadingCrash || process.env.OMEMO_ANDROID === 'competing-takeover' ||
-  (sdkContact && process.env.OMEMO_COMPETING_TAKEOVER === '1')
-const ownerReconnect = process.env.OMEMO_ANDROID === 'owner-reconnect' ||
-  (sdkContact && !competingTakeover && process.env.OMEMO_OWNER_RECONNECT === '1')
-const ownerLoss = competingTakeover || ownerReconnect || sdkContact || process.env.OMEMO_ANDROID === 'owner-crash'
+function recoveryScenario() {
+  if (!sdkContact) return process.env.OMEMO_ANDROID
+  if (process.env.OMEMO_RECEIPT_RESTART === '1') return 'receipt-restart'
+  if (process.env.OMEMO_SERVER_CRASH === '1') return 'server-crash'
+  if (process.env.OMEMO_SERVER_RESTART === '1') return 'server-restart'
+  if (process.env.OMEMO_CASCADING_RECONNECT === '1') return 'cascading-reconnect'
+  if (process.env.OMEMO_CASCADING_CRASH === '1') return 'cascading-crash'
+  if (process.env.OMEMO_COMPETING_TAKEOVER === '1') return 'competing-takeover'
+  if (process.env.OMEMO_OWNER_RECONNECT === '1') return 'owner-reconnect'
+  return 'owner-crash'
+}
+const scenario = recoveryScenario()
+const receiptRestart = scenario === 'receipt-restart'
+const serverCrash = receiptRestart || scenario === 'server-crash'
+const serverRestart = serverCrash || scenario === 'server-restart'
+const delayedReconnect = scenario === 'cascading-reconnect'
+const cascadingCrash = delayedReconnect || scenario === 'cascading-crash'
+const competingTakeover = cascadingCrash || scenario === 'competing-takeover'
+const ownerReconnect = scenario === 'owner-reconnect'
+const ownerLoss = serverRestart || competingTakeover || ownerReconnect || scenario === 'owner-crash'
 const dualRecovery = ownerLoss || process.env.OMEMO_ANDROID === 'dual-recovery'
 const reconcileBurst = dualRecovery || process.env.OMEMO_ANDROID === 'burst-mam'
 const expiredBurst = reconcileBurst || process.env.OMEMO_ANDROID === 'burst-expiry'
-it.runIf(ws && (expiredBurst || process.env.OMEMO_ANDROID === 'burst-loss'))(delayedReconnect
+it.runIf(ws && (expiredBurst || process.env.OMEMO_ANDROID === 'burst-loss'))(receiptRestart
+  ? 'restores both installations and resolves the missing archive row after ejabberd dies'
+  : serverCrash
+  ? 'recovers after ejabberd dies with one delivered retry still pending in the archive'
+  : serverRestart
+  ? 'preserves the recovery claim and archived prefix across an ejabberd restart'
+  : delayedReconnect
   ? 'rejects both stale retries when former owners reconnect during the final takeover'
   : cascadingCrash
   ? 'recovers the remaining suffix when the winning successor also crashes'
@@ -609,14 +780,14 @@ it.runIf(ws && (expiredBurst || process.env.OMEMO_ANDROID === 'burst-loss'))(del
     await sender.decide({ peer: to, fingerprint: recipient.fingerprint, decision: 'verified' })
     const prefix = 'Loss' + randomBytes(4).toString('hex')
     const bodies = Array.from({ length: 8 }, (_, i) => prefix + i)
-    // The owner-loss scenarios run without server hooks. Observe the recipient
+    // Only the crash fault uses a delayed storage hook. Observe the recipient
     // directly and independently check the outgoing archive after takeover.
     const androidOwnerLoss = ownerLoss && !contact
     const onlineIds = () => contact ? contact.receivedIds(sender.jid) : deliveryIds(stateRoot)('online', 'legacy')
     const start = androidOwnerLoss ? 0 : (await onlineIds()).length
     const observed = async () => (await onlineIds()).slice(start)
     const cutAfter = 3
-    const pending = sender.burst({ to, bodies, cutAfter })
+    const pending = sender.burst({ to, bodies, cutAfter, persist: receiptRestart })
     const [sent] = await Promise.all([pending, (async () => {
       if (androidOwnerLoss) await drive('check-burst', prefix, String(cutAfter))
       else await expect.poll(observed, { timeout: 10_000 }).toHaveLength(cutAfter)
@@ -666,7 +837,7 @@ it.runIf(ws && (expiredBurst || process.env.OMEMO_ANDROID === 'burst-loss'))(del
       }
       if (dualRecovery) {
         const tablet = await fixture.connect('sender', 'tablet', ['omemo2', 'legacy'], {
-          stateRoot, manualArchive: true, rotationClock: ownerReconnect || delayedReconnect ? Date.now() : undefined,
+          stateRoot, manualArchive: true, rotationClock: serverRestart || ownerReconnect || delayedReconnect ? Date.now() : undefined,
         })
         expect(tablet.device).not.toBe(sender.device)
         expect(tablet.fingerprint === sender.fingerprint).toBe(false)
@@ -675,10 +846,19 @@ it.runIf(ws && (expiredBurst || process.env.OMEMO_ANDROID === 'burst-loss'))(del
         // overlapping copies of the original ordered outbox.
         if (ownerLoss) {
           // A crash can strand a claim even before the first retry.
-          const early = !competingTakeover && !ownerReconnect && sdkContact && process.env.OMEMO_CRASH_BEFORE_RETRY === '1'
+          const early = scenario === 'owner-crash' && sdkContact && process.env.OMEMO_CRASH_BEFORE_RETRY === '1'
           const split = early ? cutAfter : 5
           if (early) await tablet.recovery('hold')
-          const interrupted = tablet.reconcile({ to, messages, pauseBefore: sent.ids[split] })
+          if (serverCrash) {
+            await readFile(join(stateRoot, '.omemo-live-fixture'))
+            await writeFile(join(stateRoot, 'delay.id'), sent.ids[4], { flag: 'wx' })
+          }
+          // Model a trusted pre-crash transfer from the actual desktop outbox.
+          // No installation receives the driver's expected rows during recovery.
+          if (receiptRestart) await tablet.importOutbox({ to, rows: await sender.outbox(to) })
+          const interrupted = tablet.reconcile(receiptRestart
+            ? { to, pauseAt: split }
+            : { to, messages, pauseBefore: sent.ids[split] })
           const stopped = interrupted.catch((error: unknown) => error)
           const checkPrefix = async (count: number) => {
             if (androidOwnerLoss) await drive('check-burst', prefix, String(count))
@@ -698,7 +878,13 @@ it.runIf(ws && (expiredBurst || process.env.OMEMO_ANDROID === 'burst-loss'))(del
             await laptop.decide({ peer: to, fingerprint: recipient.fingerprint, decision: 'verified' })
           }
 
-          const [result, crashed] = laptop
+          const restartedServer = serverRestart
+            ? await restartDuringRecovery(fixture, stateRoot, sender, tablet, contact, messages, stopped) : undefined
+          if (restartedServer) sender = restartedServer.sender
+          const archiveGap = restartedServer?.archiveGap
+          const [result, crashed] = restartedServer
+            ? [restartedServer.result, undefined] as const
+            : laptop
             ? await competeForTakeover([sender, laptop], tablet, messages, stopped, cascadingCrash ? checkPrefix : undefined)
             : await Promise.all([
                 sender.reconcile({ to, messages, pauseBefore: ownerReconnect ? sent.ids[split + 1] : undefined }),
@@ -714,15 +900,16 @@ it.runIf(ws && (expiredBurst || process.env.OMEMO_ANDROID === 'burst-loss'))(del
                 })(),
               ])
           const recovered = cascadingCrash ? 6 : split
-          expect(result.archived).toEqual(sent.ids.slice(0, recovered))
+          expect(result.archived).toEqual(sent.ids.slice(0, recovered).filter(id => id !== archiveGap?.id))
+          if (serverCrash) expect(result.confirmed).toEqual([sent.ids[4]])
           expect(result.retried).toEqual(sent.ids.slice(recovered))
           expect(result.wireIds).toEqual(result.retried)
           expect(result.outgoing).toMatchObject(result.retried.map(() => ({
             hasClearContent: false, format: expect.arrayContaining([protocol]),
             recipients: { [protocol]: expect.arrayContaining([target]) },
           })))
-          const complete = { archived: sent.ids, retried: [], wireIds: [], outgoing: [] }
-          if (!ownerReconnect && !delayedReconnect) {
+          const complete = completeBatch(messages, archiveGap)
+          if (!serverRestart && !ownerReconnect && !delayedReconnect) {
             const restart = async (previous: LivePeer, resource: string) => {
               const restarted = await fixture.connect('sender', resource, ['omemo2', 'legacy'], { stateRoot, manualArchive: true })
               expect(restarted.device).toBe(previous.device)
@@ -736,7 +923,7 @@ it.runIf(ws && (expiredBurst || process.env.OMEMO_ANDROID === 'burst-loss'))(del
             }
             await restart(tablet, 'tablet')
           }
-          expect(await sender.reconcile({ to, messages })).toEqual(complete)
+          expect(await sender.reconcile({ to, messages, recoverArchiveGap: !!archiveGap })).toEqual(complete)
         } else {
           await recoverTogether(sender, tablet, Number(recipient.deviceId), messages)
           const lengths = await archiveLengths()
@@ -798,8 +985,12 @@ it.runIf(ws && (expiredBurst || process.env.OMEMO_ANDROID === 'burst-loss'))(del
     if (!androidOwnerLoss) expect(await observed()).toEqual([...delivered, next.id])
     if (ownerLoss) {
       const expected = sent.ids.map((id, i) => ({ id, body: bodies[i] }))
-      const history = await sender.archive({ peer: to, expected })
-      expect(history.wire.filter(Boolean)).toEqual(expected.map((_, i) => i + 1))
+      const history = await sender.archive(receiptRestart ? { peer: to } : { peer: to, expected })
+      if (receiptRestart) {
+        await sender.retireOutbox(to)
+        await expect(sender.outbox(to)).rejects.toThrow('Missing encrypted outbox')
+      }
+      expect(history.wire.filter(Boolean)).toEqual(expected.map((_, i) => i + 1).filter(n => !serverCrash || n !== 5))
     }
   } finally {
     await fixture.close()

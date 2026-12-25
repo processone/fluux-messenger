@@ -134,7 +134,7 @@ window.addEventListener('DOMContentLoaded', async () => {
         const check = (stage, pendingFrom, archived) => wait(stage, () => {
           const list = batch()
           return list.length === count && list.every((row, i) => valid(row, i, i >= pendingFrom) &&
-            (i >= archived || !!row.dataset.stanzaId))
+            (i === command.gap ? !row.dataset.stanzaId : i >= archived || !!row.dataset.stanzaId))
         })
         if (!scenario.resumed) {
           for (let i = 0; i < count; i++) {

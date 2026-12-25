@@ -798,6 +798,8 @@ export class XMPPClient {
       registerMAMCollector: (queryId: string, collector: (stanza: Element) => void) => this.registerMAMCollector(queryId, collector),
       privacyOptions: this.privacyOptions,
       getE2EEManager: () => this.e2ee,
+      getOmemoOutboxStorage: () => this.e2eeStorageByPlugin.get('omemo:2'),
+      getBurstStorage: () => this.e2eeStorageByPlugin.get('omemo:2') ?? this.e2eeStorageBackend,
       assertPlaintextWithoutE2EE: (peer: string) => {
         const account = getStorageScopeJid() ?? getBareJid(this.currentJid ?? '')
         if (account) this.assertPlaintextWithoutE2EE?.(account, peer)

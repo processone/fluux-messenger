@@ -1,4 +1,6 @@
-import { isUnconfirmedDelivery } from '../../utils/xmppError'
+import { PendingTexts } from './pendingTexts'
+import { BurstReceipts } from './burstReceipts'
+import { isUnconfirmedDelivery, UNCONFIRMED_DELIVERY_ERROR } from '../../utils/xmppError'
 import { cursorLabel, type ChatOpenTrace } from '../../diagnostics/chatOpen'
 import { badgeMessageKey } from '../../diagnostics/badgeIdentity'
 import { isStandaloneRoomReadMarker } from './RoomReadMarkers'
@@ -327,6 +329,8 @@ export class MAM extends BaseModule {
     finally { this.roomReplayOrigins.delete(options) }
   }
 
+  readonly pendingTexts = new PendingTexts(this.deps)
+  readonly burstReceipts = new BurstReceipts(() => this.deps.getBurstStorage?.())
   readonly correctionReceipts = new CorrectionReceipts(this.deps)
   private correctionQueries = new Map<string, CorrectionReconciliation>()
   private observedArchives = new Map<string, () => boolean>()
@@ -4037,15 +4041,44 @@ export class MAM extends BaseModule {
       row.isOutgoing && !row.isRetracted && !row.stanzaId && row.conversationId === peer &&
       getBareJid(row.from) === own && row.originId === row.id &&
       (isUnconfirmedDelivery(row.deliveryError) || (row.id === retryId && !row.deliveryError)))
+    const cold = retryId || !this.deps.getOmemoOutboxStorage?.() ? [] : await this.pendingTexts.cold(own, peer)
+    if (!session.isCurrent()) return
     const pending = new Set(candidates().map(row => row.id))
+    for (const { message } of cold) pending.add(message.id)
     if (!own || !pending.size) return
     const result = await this.queryOneArchivedEntry(own, false, { before: '' }, 50, undefined, undefined, undefined, peer)
     if (!session.isCurrent() || result.kind !== 'page' || !result.stable) return
+    const archived = new Map<string, string>()
     for (const { messageEl, archiveId, roomPrivate } of result.entries) {
       const id = parseOriginId(messageEl)
       if (!id || !pending.has(id) || !archiveId || roomPrivate ||
           getBareJid(messageEl.attrs.from ?? '') !== own || getBareJid(messageEl.attrs.to ?? '') !== peer ||
           (messageEl.attrs.id && messageEl.attrs.id !== id)) continue
+      archived.set(id, archiveId)
+    }
+    if (cold.length) await this.burstReceipts.restore(own)
+    for (const { message, retire } of cold) {
+      if (!session.isCurrent()) return
+      const id = message.id
+      pending.delete(id)
+      const current = this.deps.stores?.chat.getConversationMessages(peer).find(row => row.id === id)
+      if (current && (!current.isOutgoing || current.originId !== id || getBareJid(current.from) !== own ||
+          current.isRetracted || (current.deliveryError && !isUnconfirmedDelivery(current.deliveryError)))) continue
+      const archiveId = archived.get(id) ?? current?.stanzaId
+      const confirmed = !!archiveId || this.burstReceipts.confirmed(own, peer, id)
+      const updates = {
+        ...(archiveId && { stanzaId: archiveId, ownArchiveId: archiveId, ownArchiveBy: own }),
+        deliveryError: confirmed ? undefined : UNCONFIRMED_DELIVERY_ERROR,
+      }
+      if (!current) {
+        this.deps.emitSDK('chat:message', { message: { ...message, ...updates }, isLiveArrival: false })
+      } else {
+        this.deps.emitSDK('chat:message-updated', { conversationId: peer, messageId: id, updates })
+      }
+      if (confirmed) await retire()
+    }
+    for (const [id, archiveId] of archived) {
+      if (!pending.has(id)) continue
       const current = candidates().find(row => row.id === id)
       if (!current || !session.isCurrent()) continue
       pending.delete(id)
@@ -4058,6 +4091,23 @@ export class MAM extends BaseModule {
 
   /** Inspect raw account archive IDs without decrypting our own ciphertext or advancing catch-up. */
   async archivedBurstPrefix(peer: string, ids: readonly string[]): Promise<number> {
+    const found = await this.readBurstArchive(peer, ids)
+    if (!found.every((id, index) => id === ids[index])) throw new Error('Cannot establish an ordered archived prefix')
+    return found.length
+  }
+
+  /** @internal Locate one potential hole. The caller must independently verify its delivery. */
+  async archivedBurstGap(peer: string, ids: readonly string[]) {
+    const archived = await this.readBurstArchive(peer, ids)
+    const mismatch = archived.findIndex((id, i) => id !== ids[i])
+    const gap = mismatch < 0 ? archived.length : mismatch
+    if (!gap || gap >= ids.length || !archived.every((id, i) => id === ids[i < gap ? i : i + 1])) {
+      throw new Error('Cannot establish a single recovery archive gap')
+    }
+    return { archived, missing: ids[gap] }
+  }
+
+  private async readBurstArchive(peer: string, ids: readonly string[]): Promise<string[]> {
     const session = this.captureQuery()
     const own = getBareJid(this.deps.getCurrentJid() ?? '')
     const wanted = new Set(ids)
@@ -4091,10 +4141,7 @@ export class MAM extends BaseModule {
         if (wanted.has(id)) matched.push(id)
       }
       found.unshift(...matched)
-      if (found.includes(ids[0])) {
-        if (found.every((id, index) => id === ids[index])) return found.length
-        break
-      }
+      if (found.includes(ids[0])) return found
       if (result.complete) break
       before = page.first
     }
