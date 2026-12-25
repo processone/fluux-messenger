@@ -60,9 +60,11 @@ interface SessionMeta {
   spentPreKey?: number
   rejectedEks?: number[][] // ephemeral pubs of crossed initiations this session won against
   /**
-   * Wire ids of the device's one-time prekeys that our starts named since it last answered one,
-   * including starts no longer kept. The device deletes such a prekey only when it reads that start,
-   * so a later start never names one. Read on the current session only; cleared by an answer.
+   * Wire ids of the device's one-time prekeys that our starts before this one named: the replaced
+   * session's and its kept starts', answered or not, plus those the replaced session carried here,
+   * so a start no longer kept still counts. Never this session's own prekey. A later start never
+   * names one, since the device deletes a prekey only when it reads the start naming it. Read on the
+   * current session only; cleared when the device answers this session's start.
    */
   unansweredPreKeys?: number[]
   confirmedAt?: number // ms clock reading when the peer's first reply cleared kexPending, initiator side only
@@ -213,19 +215,20 @@ function assertUsableBundle(bundle: Bundle, protocol?: OmemoProtocol): void {
 }
 
 /**
- * The device's one-time prekeys that `replaced` and our unanswered starts before it named. The
- * device deletes a prekey when it reads the first start that names it, and a start it has not read
- * yet keeps that prekey published, so a new start naming it again could not be opened after the
- * earlier one.
+ * The device's one-time prekeys that a start replacing `replaced` must not name: its own, those of
+ * the starts it keeps, and those its list carries. The device deletes a prekey when it reads the
+ * first start that names it, and a start it has not read yet keeps that prekey published, so a new
+ * start naming it again could not be opened after the earlier one.
  */
 function namedPreKeys(replaced?: SessionMeta): Set<number> {
   const spare = replaced?.provisional
-  // The kept starts are read too: a session saved before `unansweredPreKeys` existed has no list.
+  // A session's own prekey is never in its own list. Its kept starts' prekeys are, except in a record
+  // saved before `unansweredPreKeys` existed.
   const kept = [replaced, spare?.meta, spare?.other?.meta].flatMap((start) => start?.pkId ?? [])
   return new Set([...replaced?.unansweredPreKeys ?? [], ...kept])
 }
 
-/** `meta`, taking over from `replaced` the prekeys its starts named while the device may still read them. */
+/** `meta`, carrying every prekey that a start replacing `replaced` must not name. */
 function withNamedPreKeys(meta: SessionMeta, replaced: SessionMeta): SessionMeta {
   const named = namedPreKeys(replaced)
   return named.size ? { ...meta, unansweredPreKeys: [...named] } : meta
