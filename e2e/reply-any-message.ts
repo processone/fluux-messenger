@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { test, expect } from '@playwright/test'
 import type { DemoClient } from '@fluux/sdk/demo'
 import { bootDemo } from './harness/demoBoot'
+import { waitForActions } from './harness/messageInteraction'
 import { activateChat, navigateToStressRoom, setScrollTop, settle } from './harness/scrollHarness'
 
 interface WireReply {
@@ -94,6 +95,12 @@ for (const kind of ['chat', 'room'] as const) {
           await expect(editor).toBeVisible()
           await editor.fill('I will review it today.')
           await row.getByText(originalBody, { exact: true }).hover()
+          // The row's toolbar takes clicks only after the pointer has rested on the row for the
+          // hover delay, and stays hidden while the draft is typed. A click before that is
+          // intercepted, and Playwright's retries scroll the list under the resting pointer:
+          // another row then takes the hover, so the click can stall, or land with this message
+          // scrolled out of view for the right-click below.
+          await waitForActions(page, id)
           await row.locator('[data-message-toolbar]').getByRole('button', { name: 'Reply', exact: true }).click()
           const preview = page.getByText(/^Replying to /)
           await expect(preview).toBeVisible()
