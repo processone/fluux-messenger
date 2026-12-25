@@ -635,8 +635,6 @@ export class OmemoAccount {
         const end = Math.min(deadline ?? Infinity, ownDeadline ?? Infinity)
         remember(second.meta, second.ratchet, Number.isFinite(end) ? end : undefined)
       }
-    } else if (spare && localReplacement && isOwnStart(spare)) {
-      remember(spare.meta, spare.ratchet)
     }
     if (retained.length) {
       next.replacedStarts = confirmed ? retained.map((start) => start.drainUntil === undefined

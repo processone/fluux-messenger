@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { CROSSED_START_WINDOW_MS, MemoryStore, OmemoAccount, type OmemoMessage } from '../index'
+import { decodeLegacyKeyExchange } from '../legacy/wire'
 
 const protocol = 'legacy'
 const options = { protocol } as const
@@ -43,7 +44,6 @@ const open = (at: Endpoint, from: Endpoint, msg: OmemoMessage, archive = false) 
   at.account.decryptAuthenticated(from.jid, from.rid, msg, { ...options, archive })
 const body = async (...args: Parameters<typeof open>) => new TextDecoder().decode((await open(...args)).content)
 
-// The reported replacement bug loses a reply on the middle start, even with no crossed start.
 describe.each(['higher', 'lower'] as const)('Fluux sorts %s in legacy OMEMO', (order) => {
   it('reads replies on each replaced start without selecting it for sending', async () => {
     const { fluux, peer } = await endpoints(order)
@@ -64,7 +64,11 @@ describe.each(['higher', 'lower'] as const)('Fluux sorts %s in legacy OMEMO', (o
     expect(live.replyDue).toBe(false)
     await expect(open(fluux, peer, secondReply)).rejects.toMatchObject({ code: 'duplicate' })
 
+    const pending = await send(fluux, peer, 'Still starting the third session')
+    expect(pending.keys[0].kex).toBe(true)
+    expect(decodeLegacyKeyExchange(pending.keys[0].data).ek).toEqual(decodeLegacyKeyExchange(third.keys[0].data).ek)
     expect(await body(peer, fluux, third)).toBe('Third start')
+    expect(await body(peer, fluux, pending)).toBe('Still starting the third session')
     expect(await body(fluux, peer, await send(peer, fluux, 'Reply on third'))).toBe('Reply on third')
     const followUp = await send(fluux, peer, 'Still using the third start')
     expect(followUp.keys[0].kex).toBe(false)
