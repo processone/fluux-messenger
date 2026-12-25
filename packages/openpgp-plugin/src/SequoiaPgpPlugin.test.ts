@@ -27,6 +27,7 @@ import {
   isE2EEPluginError,
   type PEPItem,
   type PluginContext,
+  type PluginStorage,
   type XMLElementData,
 } from '@fluux/sdk'
 
@@ -2356,6 +2357,151 @@ describe('SequoiaPgpPlugin', () => {
         reports.length = 0
         await plugin.setIdentityTrust(PEER, A.fingerprint, 'verified')
         expect(reports).toContain(PEER)
+      })
+    })
+
+    // GitHub #2492: a trust decision this device's storage refuses to save is
+    // reported, not taken as done, and the seal covers only saved records, so
+    // the next start finds no change made behind the plugin's back.
+    describe('when the storage refuses to save the trust records', () => {
+      /**
+       * The SDK's in-memory plugin storage, which can refuse every write of the
+       * trust records for a while, as a browser's storage does while its quota
+       * is used up. `saved` is the same storage without the refusal, for the
+       * next start; `seals` counts the seals written.
+       */
+      function refusingStorage() {
+        const saved = createPluginStorage(new InMemoryStorageBackend(), 'openpgp-test')
+        let refuse = false
+        let seals = 0
+        const storage: PluginStorage = {
+          ...saved,
+          put: async (key, value) => {
+            if (key === TRUST_RECORDS_STORAGE_KEY && refuse) {
+              throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
+            }
+            await saved.put(key, value)
+            if (key === TRUST_SEAL_STORAGE_KEY) seals++
+          },
+        }
+        return {
+          storage, saved, seals: () => seals,
+          refuseWrites: () => { refuse = true },
+          allowWrites: () => { refuse = false },
+        }
+      }
+
+      /** Bob announces `keys`, the first of them verified, saved and sealed. */
+      async function verifiedBob(storage: PluginStorage, keys: KeyBundle[]) {
+        const built = makeContext('me@example.com', { storage })
+        await plugin.init(built.ctx)
+        const bobPep = installPeerPep(built, PEER)
+        bobPep.announce(keys)
+        await plugin.probePeer(PEER)
+        await plugin.setIdentityTrust(PEER, keys[0].fingerprint, 'verified')
+        // The publication of the verified keys that follows changes the sync
+        // state, which postpones the seal.
+        await vi.waitFor(async () => {
+          expect(getTrustStateStatus()).toBe('sealed')
+          expect(await storage.get(TRUST_SEAL_STORAGE_KEY)).not.toBeNull()
+        }, { timeout: 10_000 })
+        return bobPep
+      }
+
+      /** Stop `plugin`, which seals a change still waiting for its seal, and start again on `storage`. */
+      async function restart(storage: PluginStorage) {
+        await plugin.shutdown()
+        const restarted = new SequoiaPgpPlugin({ ...desktopHost(), invoke: fake.invoke })
+        await restarted.init(makeContext('me@example.com', { storage }).ctx)
+        await vi.waitFor(() => expect(['sealed', 'compromised']).toContain(getTrustStateStatus(restarted)), { timeout: 10_000 })
+        return restarted
+      }
+
+      it('rejects a decision it could not save, restores the previous one, and the next start finds the trust state sealed', async () => {
+        const P1 = validKey('AAAA000000000000000000000000000000000001')
+        const P2 = validKey('BBBB000000000000000000000000000000000002')
+        const { storage, saved, refuseWrites } = refusingStorage()
+        await verifiedBob(storage, [P1, P2])
+        // A contact verified for the first time keeps using the keys it already used.
+        expect(trustRecordsOf().decisionOf(PEER, P2.fingerprint)).toBe('tofu')
+        // What the app reads each time the plugin reports a change of its trust view.
+        const shown: Array<string | undefined> = []
+        plugin.subscribeTrustView(() => shown.push(plugin.getKeyDecisions(PEER)[P2.fingerprint]))
+
+        refuseWrites()
+        await expect(plugin.setIdentityTrust(PEER, P2.fingerprint, 'untrusted')).rejects.toThrow(
+          'your decision was not saved',
+        )
+
+        expect(plugin.getKeyDecisions(PEER)).toEqual({ [P1.fingerprint]: 'verified', [P2.fingerprint]: 'tofu' })
+        expect(shown).toContain('untrusted')
+        expect(shown.at(-1)).toBe('tofu')
+        expect((await plugin.listPeerIdentities(PEER)).find((i) => i.id === P2.fingerprint)).toMatchObject({
+          trust: 'tofu', usedForEncryption: true,
+        })
+
+        const restarted = await restart(saved)
+        try {
+          expect(getTrustStateStatus(restarted)).toBe('sealed')
+          expect(restarted.getKeyDecisions(PEER)).toEqual({ [P1.fingerprint]: 'verified', [P2.fingerprint]: 'tofu' })
+        } finally {
+          await restarted.shutdown()
+        }
+      })
+
+      it('does not seal a hold it could not save, so the next start finds the trust state sealed', async () => {
+        const P1 = validKey('AAAA000000000000000000000000000000000001')
+        const P2 = validKey('BBBB000000000000000000000000000000000002')
+        const { storage, saved, refuseWrites } = refusingStorage()
+        const bobPep = await verifiedBob(storage, [P1])
+
+        refuseWrites()
+        bobPep.announce([P1, P2])
+        plugin.onPeerKeysChanged(PEER)
+        await flush()
+        // Recorded in memory, so the key waits for a decision in this session.
+        expect(trustRecordsOf().decisionOf(PEER, P2.fingerprint)).toBe('held')
+
+        const restarted = await restart(saved)
+        try {
+          expect(getTrustStateStatus(restarted)).toBe('sealed')
+          // P2 waits again: the start holds it from the cache of Bob's keys.
+          expect(restarted.getKeyDecisions(PEER)).toEqual({ [P1.fingerprint]: 'verified', [P2.fingerprint]: 'held' })
+        } finally {
+          await restarted.shutdown()
+        }
+      })
+
+      it('seals a change whose save failed once a later write of rejected keys saves it', async () => {
+        const P1 = validKey('AAAA000000000000000000000000000000000001')
+        const N = makeNoEncryptionBundle(fake, 'CCCC000000000000000000000000000000000003', PEER)
+        const { storage, seals, refuseWrites, allowWrites } = refusingStorage()
+        const bobPep = await verifiedBob(storage, [P1])
+        const version = trustRecordsOf().syncVersion()
+
+        refuseWrites()
+        const sealsBefore = seals()
+        // The version a publication of the verified keys reserves before it
+        // publishes (publishVerificationSetsNow); its save fails.
+        trustRecordsOf().setSyncVersion(version + 1)
+        // The seal that follows covers the records as saved, without it.
+        await vi.waitFor(() => expect(seals()).toBe(sealsBefore + 1), { timeout: 10_000 })
+
+        allowWrites()
+        // Bob announces a key without an encryption subkey: only its rejection
+        // changes, and that write saves the new version too.
+        bobPep.announce([P1, N])
+        plugin.onPeerKeysChanged(PEER)
+        await vi.waitFor(() => expect(trustRecordsOf().rejectionsOf(PEER).map((r) => r.fingerprint)).toContain(N.fingerprint))
+        await trustRecordsOf().flush()
+        expect(parseTrustRecords((await storage.get(TRUST_RECORDS_STORAGE_KEY))!)?.syncVersion).toBe(version + 1)
+
+        const restarted = await restart(storage)
+        try {
+          expect(getTrustStateStatus(restarted)).toBe('sealed')
+        } finally {
+          await restarted.shutdown()
+        }
       })
     })
 
