@@ -167,20 +167,23 @@ describe.each<OmemoProtocol>(['omemo2', 'legacy'])('replacing a session (%s)', (
     const exchangeOf = (m: OmemoMessage) => (protocol === 'legacy' ? decodeLegacyKeyExchange : decodeKeyExchange)(m.keys[0].data)
     // Each prekey pick draws 4 bytes. Repeating them sends every start to the same place in an
     // unchanged bundle: the 1-in-100 collision, made certain.
-    const repeatingPicks = (seed: string): Rng => {
+    const picks = (seed: string) => {
       const rng = seeded(seed)
-      return (n) => n === 4 ? new Uint8Array(4) : rng(n)
+      const control: { repeat: boolean; rng: Rng } = { repeat: false, rng: (n) => control.repeat && n === 4 ? new Uint8Array(4) : rng(n) }
+      return control
     }
 
     async function unread() {
       const clock = { t: 1_000_000 }
-      const alice = await endpoint('alice@example.org', clock, repeatingPicks('alice@example.org'))
+      const alicePicks = picks('alice@example.org')
+      const alice = await endpoint('alice@example.org', clock, alicePicks.rng)
+      alicePicks.repeat = true
       const bob = await endpoint('bob@example.org', clock)
       const bundle = await bob.account.publishableBundleAsync(protocol)
       await alice.account.processBundle(bob.jid, bob.rid, bundle, { protocol })
       const first = await send(alice, bob, 'first start')
       expect(exchangeOf(first).pkId).toBe(bundle.preKeys[0].id)
-      return { alice, bob, first }
+      return { alice, bob, first, clock }
     }
 
     it.each([
@@ -199,16 +202,37 @@ describe.each<OmemoProtocol>(['omemo2', 'legacy'])('replacing a session (%s)', (
       expect(await read(alice, bob, await send(bob, alice, 'answer'))).toBe('answer')
     })
 
-    it('opens each of three starts in order when this device replaces twice', async () => {
+    it('opens each of four starts in order when this device replaces three times', async () => {
       const { alice, bob, first } = await unread()
-      const [second] = await replace(alice, bob)
-      const [third] = await replace(alice, bob)
-      const next = await send(alice, bob, 'on the third start')
+      const openings = [...await replace(alice, bob), ...await replace(alice, bob), ...await replace(alice, bob)]
+      const next = await send(alice, bob, 'on the fourth start')
       expect(await read(bob, alice, first)).toBe('first start')
-      expect(await read(bob, alice, second)).toBe('')
-      expect(await read(bob, alice, third)).toBe('')
-      expect(await read(bob, alice, next)).toBe('on the third start')
+      for (const opening of openings) expect(await read(bob, alice, opening)).toBe('')
+      expect(await read(bob, alice, next)).toBe('on the fourth start')
       expect(await read(alice, bob, await send(bob, alice, 'answer'))).toBe('answer')
+    })
+
+    it('opens each start in order when the other device took over with its own start in between', async () => {
+      const clock = { t: 1_000_000 }
+      const controls = [picks('alice@example.org'), picks('bob@example.org')]
+      const ends = [await endpoint('alice@example.org', clock, controls[0].rng), await endpoint('bob@example.org', clock, controls[1].rng)]
+      const keys = await Promise.all(ends.map(async ({ account }) => (await account.publishableBundleAsync(protocol)).ik))
+      // A start from a device whose key sorts higher takes over from ours; a lower one loses the crossing.
+      const low = Buffer.compare(keys[0], keys[1]) < 0 ? 0 : 1
+      const [at, other] = [ends[low], ends[1 - low]]
+      controls[low].repeat = true
+      await at.account.processBundle(other.jid, other.rid, await other.account.publishableBundleAsync(protocol), { protocol })
+      const first = await send(at, other, 'first start')
+      const [second] = await replace(at, other)
+      await other.account.processBundle(at.jid, at.rid, await at.account.publishableBundleAsync(protocol), { protocol })
+      expect(await read(at, other, await send(other, at, 'its own start'))).toBe('its own start')
+      const [third] = await replace(at, other)
+      const next = await send(at, other, 'on the third start')
+      expect(await read(other, at, first)).toBe('first start')
+      expect(await read(other, at, second)).toBe('')
+      expect(await read(other, at, third)).toBe('')
+      expect(await read(other, at, next)).toBe('on the third start')
+      expect(await read(at, other, await send(other, at, 'answer'))).toBe('answer')
     })
 
     // A legacy bundle may list a single prekey; an OMEMO 2 bundle lists at least 25.
@@ -228,6 +252,21 @@ describe.each<OmemoProtocol>(['omemo2', 'legacy'])('replacing a session (%s)', (
         expect(await read(bob, alice, first)).toBe('first start')
         expect(await read(bob, alice, next)).toBe('still the first start')
         expect(await read(alice, bob, await send(bob, alice, 'answer'))).toBe('answer')
+      })
+
+      it('names the prekey of a start the other device never read once it answered a later one', async () => {
+        const { alice, bob, first, clock } = await unread()
+        const [opening] = await replace(alice, bob)
+        expect(await read(bob, alice, opening)).toBe('')
+        expect(await read(alice, bob, await send(bob, alice, 'answer'))).toBe('answer')
+        clock.t += CROSSED_START_WINDOW_MS + 1
+        expect(await read(bob, alice, await send(alice, bob, 'after the replaced session ended'))).toBe('after the replaced session ended')
+        const published = await bob.account.publishableBundleAsync(protocol)
+        const unused = { ...published, preKeys: published.preKeys.filter(({ id }) => id === exchangeOf(first).pkId) }
+        const sent: OmemoMessage[] = []
+        await alice.account.repairSession(bob.jid, bob.rid, unused, async (msg) => { sent.push(msg); return true }, { protocol, replace: async () => true })
+        expect(await read(bob, alice, sent[0])).toBe('')
+        expect(await read(bob, alice, await send(alice, bob, 'on the new start'))).toBe('on the new start')
       })
     }
   })
