@@ -2,7 +2,9 @@
 // other device heard of the change, however late it hears, and never takes over again.
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { CROSSED_START_WINDOW_MS, MemoryStore, OmemoAccount, type OmemoMessage, type OmemoProtocol } from '../index'
+import { CROSSED_START_WINDOW_MS, MemoryStore, OmemoAccount, type OmemoMessage, type OmemoProtocol, type Rng } from '../index'
+import { decodeKeyExchange } from '../omemo2/wire'
+import { decodeLegacyKeyExchange } from '../legacy/wire'
 
 const enc = (s: string) => new TextEncoder().encode(s)
 
@@ -11,9 +13,9 @@ const seeded = (seed: string) => {
   return (n: number) => Uint8Array.from(createHash('shake256', { outputLength: n }).update(`${seed}:${draw++}`).digest())
 }
 
-async function endpoint(jid: string, clock: { t: number }) {
+async function endpoint(jid: string, clock: { t: number }, rng: Rng = seeded(jid)) {
   const store = new MemoryStore()
-  const account = await OmemoAccount.create(store, seeded(jid), { now: () => clock.t })
+  const account = await OmemoAccount.create(store, rng, { now: () => clock.t })
   return { jid, store, account, rid: account.publishableDeviceId() }
 }
 type Endpoint = Awaited<ReturnType<typeof endpoint>>
@@ -155,6 +157,78 @@ describe.each<OmemoProtocol>(['omemo2', 'legacy'])('replacing a session (%s)', (
     for (const text of ['a', 'b', 'c']) {
       expect(await read(bob, alice, await send(alice, bob, text))).toBe(text)
       expect(await read(alice, bob, await send(bob, alice, text))).toBe(text)
+    }
+  })
+
+  // A device deletes a one-time prekey when it reads the first start naming it, and a start it has
+  // not read yet keeps that prekey published. Conversations', Gajim's and Dino's libraries failed
+  // every message of a replacement that named it again.
+  describe('before the other device read the start it replaces', () => {
+    const exchangeOf = (m: OmemoMessage) => (protocol === 'legacy' ? decodeLegacyKeyExchange : decodeKeyExchange)(m.keys[0].data)
+    // Each prekey pick draws 4 bytes. Repeating them sends every start to the same place in an
+    // unchanged bundle: the 1-in-100 collision, made certain.
+    const repeatingPicks = (seed: string): Rng => {
+      const rng = seeded(seed)
+      return (n) => n === 4 ? new Uint8Array(4) : rng(n)
+    }
+
+    async function unread() {
+      const clock = { t: 1_000_000 }
+      const alice = await endpoint('alice@example.org', clock, repeatingPicks('alice@example.org'))
+      const bob = await endpoint('bob@example.org', clock)
+      const bundle = await bob.account.publishableBundleAsync(protocol)
+      await alice.account.processBundle(bob.jid, bob.rid, bundle, { protocol })
+      const first = await send(alice, bob, 'first start')
+      expect(exchangeOf(first).pkId).toBe(bundle.preKeys[0].id)
+      return { alice, bob, first }
+    }
+
+    it.each([
+      ['repairs', (from: Endpoint, to: Endpoint) => replace(from, to)],
+      ['replaces', async (from: Endpoint, to: Endpoint) => {
+        await from.account.processBundle(to.jid, to.rid, await to.account.publishableBundleAsync(protocol), { protocol, replace: true })
+        return []
+      }],
+    ] as const)('opens the new start after the old one when this device %s the session', async (_how, startOver) => {
+      const { alice, bob, first } = await unread()
+      const opening = await startOver(alice, bob)
+      const next = await send(alice, bob, 'on the new start')
+      expect(await read(bob, alice, first)).toBe('first start')
+      for (const msg of opening) expect(await read(bob, alice, msg)).toBe('')
+      expect(await read(bob, alice, next)).toBe('on the new start')
+      expect(await read(alice, bob, await send(bob, alice, 'answer'))).toBe('answer')
+    })
+
+    it('opens each of three starts in order when this device replaces twice', async () => {
+      const { alice, bob, first } = await unread()
+      const [second] = await replace(alice, bob)
+      const [third] = await replace(alice, bob)
+      const next = await send(alice, bob, 'on the third start')
+      expect(await read(bob, alice, first)).toBe('first start')
+      expect(await read(bob, alice, second)).toBe('')
+      expect(await read(bob, alice, third)).toBe('')
+      expect(await read(bob, alice, next)).toBe('on the third start')
+      expect(await read(alice, bob, await send(bob, alice, 'answer'))).toBe('answer')
+    })
+
+    // A legacy bundle may list a single prekey; an OMEMO 2 bundle lists at least 25.
+    if (protocol === 'legacy') {
+      it('keeps the old start when the bundle offers no other prekey', async () => {
+        const { alice, bob, first } = await unread()
+        const published = await bob.account.publishableBundleAsync(protocol)
+        const spent = { ...published, preKeys: published.preKeys.filter(({ id }) => id === exchangeOf(first).pkId) }
+        await expect(alice.account.processBundle(bob.jid, bob.rid, spent, { protocol, replace: true }))
+          .rejects.toThrow('named by an earlier start')
+        const sent: OmemoMessage[] = []
+        await expect(alice.account.repairSession(bob.jid, bob.rid, spent, async (msg) => { sent.push(msg); return true },
+          { protocol, replace: async () => true })).rejects.toThrow('named by an earlier start')
+        expect(sent).toEqual([])
+        const next = await send(alice, bob, 'still the first start')
+        expect(exchangeOf(next).pkId).toBe(exchangeOf(first).pkId)
+        expect(await read(bob, alice, first)).toBe('first start')
+        expect(await read(bob, alice, next)).toBe('still the first start')
+        expect(await read(alice, bob, await send(bob, alice, 'answer'))).toBe('answer')
+      })
     }
   })
 })
