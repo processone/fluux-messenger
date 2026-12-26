@@ -772,8 +772,8 @@ import UniformTypeIdentifiers
         print("muc_nick passed")
     }
 
-    /// FLM-1970, the captain's tick "Rooms set to Off": the push of a room set to Off is dropped, recorded as its
-    /// own decision, and stays out of the shared badge and the unread widget list.
+    /// FLM-1970 "Rooms set to Off": the push of a room set to Off is dropped, recorded as its own decision, and
+    /// stays out of the shared badge and the unread widget list.
     static func quietRoom() throws {
         let json = #"{"account":"me@example.com","contacts":{"alice@example.com":"Alice"},"rooms":{"quiet@muc.example.com":"Quiet","team@muc.example.com":"Team"},"quietRooms":["quiet@muc.example.com","gone@muc.example.com"]}"#
         let names = try JSONDecoder().decode(SharedNames.self, from: Data(json.utf8))
@@ -818,18 +818,24 @@ import UniformTypeIdentifiers
         }
         // The same push counts and alerts from a room at another level, so the checks above can see a write.
         let loud = try deliver("team@muc.example.com", ["muc_nick": "Alice"])
-        precondition(!isEmpty(loud.content) && loud.content.sound != nil, "Another room keeps its alert and sound")
+        precondition(!isEmpty(loud.content) && loud.content.interruptionLevel != .passive && loud.content.sound != nil,
+                     "Another room keeps its alert and sound")
         precondition(loud.badge != badge && loud.list != list && !loud.decisions.contains { $0.hasPrefix("dropped") })
         let unknown = try deliver("gone@muc.example.com", ["muc_nick": "Alice"])
-        precondition(!isEmpty(unknown.content) && unknown.content.sound != nil,
+        precondition(!isEmpty(unknown.content) && unknown.content.interruptionLevel != .passive && unknown.content.sound != nil,
                      "An Off entry for a room the account does not know drops nothing")
         let direct = try deliver("alice@example.com")
-        precondition(direct.content.title == "Alice" && direct.content.sound != nil, "A contact keeps its alert")
-        // Without a confirmed account the mirror's Off list proves nothing: today's neutral alert stays.
+        precondition(direct.content.title == "Alice" && direct.content.interruptionLevel != .passive && direct.content.sound != nil,
+                     "A contact keeps its alert")
+        // Without a confirmed account, or with a `to` that names no usable account, the mirror's Off list proves
+        // nothing: today's neutral alert stays.
         var unconfirmed = names; unconfirmed.account = nil
-        let neutral = try deliver("quiet@muc.example.com", ["muc_nick": "Alice"], names: unconfirmed)
-        precondition(neutral.content.title == "Fluux" && neutral.decisions.contains("wrongAccount")
-                     && !neutral.decisions.contains { $0.hasPrefix("dropped") }, "\(neutral.decisions)")
+        let cases: [(SharedNames, [String: Any])] = [(unconfirmed, [:])] + ([42, "", "invalid", "ME@Example.com/phone"] as [Any]).map { (names, ["to": $0]) }
+        for (mirror, extra) in cases {
+            let neutral = try deliver("quiet@muc.example.com", ["muc_nick": "Alice"].merging(extra) { $1 }, names: mirror)
+            precondition(neutral.content.title == "Fluux" && neutral.decisions == ["received", "wrongAccount"],
+                         "\(extra): \(neutral.decisions)")
+        }
         print("quiet-room passed")
     }
 

@@ -758,7 +758,8 @@ custom `to` field is not a usable JID. When `to` names another account while the
 one, and after an explicit logout (the `NotificationSignedOut` marker), it drops the push instead; the
 entitlement above is required. The optional field accepts a bare/full JID and lets
 the extension suppress mismatched pushes; it is not required for rich presentation.
-Signed-in delivery without `to` retains sender, body, grouping, sound and routing.
+Signed-in delivery without `to` retains sender, body, grouping, sound and routing, except for the own-room and
+Off-room drops under [Notification filtering entitlement](#notification-filtering-entitlement).
 Neutral alerts omit sender, message body, attachments, routing data, sound and badge.
 Logout writes the signed-out marker with the revoked names and revokes mirror ownership before any system suggestion-deletion callbacks,
 and the extension rechecks ownership at handoff.
