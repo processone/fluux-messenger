@@ -1,6 +1,7 @@
 import Foundation
 import UserNotifications
 import Intents
+import SQLite3
 
 @main struct NotificationContentChecks {
     struct Output: Decodable { let title: String; let body: String; let subtitle: String? }
@@ -31,6 +32,13 @@ import Intents
     static func main() throws {
         let corpus = try JSONDecoder().decode(Corpus.self, from: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1])))
         precondition(corpus.version == 1)
+        // The cases check content decisions, not storage. On disk every ledger and diagnostic transaction creates,
+        // writes and deletes a rollback journal; on a busy disk the preview cases took this binary past the
+        // harness's 60 s limit. While SQLite's in-process memdb VFS is the default, a path starting with "/" names
+        // a memory store shared by every connection in this process and freed at its last close, so the service's
+        // own connections read what a case wrote, and a fresh folder per case keeps cases apart.
+        guard let memory = sqlite3_vfs_find("memdb") else { fatalError("this SQLite has no memdb VFS") }
+        precondition(sqlite3_vfs_register(memory, 1) == SQLITE_OK)
         var failures: [String] = []
         var count = 0
         for fixture in corpus.cases {
@@ -61,6 +69,10 @@ import Intents
                 let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
                 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
                 defer { try? FileManager.default.removeItem(at: root) }
+                // NotificationDiagnostic marks its database file excluded from backup, which needs a file on disk.
+                // memdb never writes to it, so it stays empty unless SQLite falls back to the disk.
+                let placeholder = root.appendingPathComponent("NotificationDiagnostic.sqlite")
+                precondition(FileManager.default.createFile(atPath: placeholder.path, contents: nil))
                 let ledger = try PreviewLedger(root: root)
                 let diagnostic = try NotificationDiagnostic(root: root)
                 try diagnostic.activate()
@@ -109,6 +121,13 @@ import Intents
                     precondition(entries.contains { $0.decision == .capabilityChanged })
                     print("revoked during lookup: service worker guard rejected the snapshot; delivery recorded capabilityChanged")
                 }
+                // A file outlives its connections; a memory store lives only while one is open. Holding these two
+                // until the case ends keeps both stores alive for the connections the service opens and closes.
+                withExtendedLifetime((ledger, diagnostic)) {}
+                let written = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+                let size = (try? FileManager.default.attributesOfItem(atPath: placeholder.path))?[.size] as? Int
+                precondition(written == ["NotificationDiagnostic.sqlite"] && size == 0,
+                             fixture.id + ": SQLite used the disk: the case folder holds \(written.sorted()), placeholder \(size.map(String.init) ?? "missing") bytes")
             }
             print("\(fixture.id): \(output?.title ?? "nil") / \(output?.body ?? "nil")")
             var expected = input.expected
