@@ -1,10 +1,14 @@
 # Advisory branch test pilot
 
 The pilot must add early information, not a merge requirement. `branch-check.yml`
-keeps its coverage with separate required build/SDK and app/updater jobs for
-JavaScript changes. `ci.yml` and `platform-native.yml` remain unchanged. A change
-sent back from a batch still needs both full workflows at its repaired version.
-Do not make pilot checks required without a separate decision.
+runs separate required build/SDK and app unit tests for JavaScript changes. It
+runs desktop update contracts in the app job only for release, updater, workflow
+and shared foundation changes, or when the changed-path list contains an
+unrecognized path, is empty, or may be incomplete. A native-only updater change
+runs the contracts without app unit tests. `ci.yml` and `platform-native.yml`
+keep their existing coverage. A change sent back from a batch still needs both
+full workflows at its repaired version. Do not make pilot checks required
+without a separate decision.
 
 The pilot uses GitHub's `workflow_run` event when a run of the existing
 `Branch check` workflow is `requested` on an `inf/**` branch. GitHub delivers
@@ -259,8 +263,8 @@ the latest completion of every applicable blocking light job:
 | TLS trust policy | Every run |
 | Detect changed scopes | Every run |
 | Light check (build, typecheck, lint, SDK tests) | JavaScript selected |
-| Light check (app and updater tests) | JavaScript selected |
-| Light check (JavaScript result) | Every run; requires both JavaScript jobs to succeed if selected |
+| Light check (app and updater tests) | JavaScript or desktop updates selected; runs only the selected test steps |
+| Light check (JavaScript result) | Every run; requires the selected build/SDK and app/updater jobs to succeed |
 | Light check (Rust) | Rust selected |
 
 For pre-split runs, use the single `Light check (build, typecheck, lint, unit tests)`
