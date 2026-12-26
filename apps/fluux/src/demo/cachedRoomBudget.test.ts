@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { activationMs, percentiles, timingBudget, timingWarnings } from './cachedRoomBudget'
+import { activationMs, percentiles, switchTimingPolicy, timingBudget, timingWarnings } from './cachedRoomBudget'
 
 const normal = Array<number>(10).fill(25)
 const stalled = Array<number>(10).fill(200)
@@ -52,4 +52,14 @@ it('applies the WebKit CI median to each block while retaining the tail limit', 
   expect(timingWarnings([...boundary, ...over, ...boundary], budget)).toEqual([])
   expect(timingWarnings([...over, ...boundary, ...over], budget)).toEqual(['p50'])
   expect(timingWarnings([...tail, ...boundary, ...tail], budget)).toEqual(['p90'])
+})
+
+it('keeps chat timings observational even when strict room timing is requested', () => {
+  const chat = switchTimingPolicy('chat', 'webkit', { ci: true, strictRooms: true })
+  expect(chat.strict).toBe(false)
+  expect(chat.budgetsMs).toEqual({ p50: 70, p90: 100 })
+  expect(timingWarnings([...stalled, ...stalled, ...normal], chat.budgetsMs)).toEqual(['p50', 'p90'])
+  expect(switchTimingPolicy('room', 'webkit', { ci: true, strictRooms: true })).toEqual({
+    strict: true, budgetsMs: { p50: 60, p90: 100 },
+  })
 })

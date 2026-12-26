@@ -1,5 +1,6 @@
 import { observeRoomTiming } from '../utils/observeRoomTiming'
-import type { RoomOpenDetails } from '../utils/roomOpenTiming'
+import { subscribeDiagnostics } from '@fluux/sdk'
+import { trackRoomStage, stopRoomTiming, type RoomOpenDetails } from '../utils/roomOpenTiming'
 import type { StressScenario } from '@fluux/sdk/demo'
 import { chatStore, roomStore, rosterStore } from '@fluux/sdk/stores'
 
@@ -235,6 +236,37 @@ export async function installPerfHarness(opts: { scan?: boolean } = {}): Promise
           reject(new Error('No visible destination room within the room timing window'))
         }, 20_000)
         window.location.hash = '#/rooms/' + encodeURIComponent(jid)
+      })
+    },
+    // Reuse the populated-list commit and visibility probe. Only this demo
+    // observer maps chat stages onto it, without enabling desktop diagnostics.
+    measureCachedChatSwitch(jid: string) {
+      return new Promise<RoomOpenDetails & { visibleMs: number }>((resolve, reject) => {
+        let token: number | undefined
+        const finish = (error?: string) => {
+          clearTimeout(timer)
+          unsubscribe()
+          stopRoomTiming()
+          if (error) reject(new Error(error))
+        }
+        const timer = setTimeout(() => finish('No visible destination chat'), 20_000)
+        const unsubscribe = subscribeDiagnostics(event => {
+          if (event.kind !== 'chat-open-stage') return
+          const { activation, stage } = event
+          if (stage === 'start') {
+            if (token !== undefined) return finish('Chat activation superseded')
+            if (chatStore.getState().activationTarget === jid) token = activation
+          }
+          if (activation !== token) return
+          if (stage === 'cancel') return finish('Chat activation cancelled')
+          if (stage !== 'start' && stage !== 'cache-start' && stage !== 'cache-end' && stage !== 'activate') return
+          trackRoomStage({ kind: 'room-open-stage', activation, stage }, jid, undefined, (_, visibleMs, details) => {
+            if (chatStore.getState().activeConversationId !== jid) return finish('Unexpected visible chat')
+            finish()
+            resolve({ visibleMs, ...details })
+          })
+        }, { kinds: ['chat-open-stage'] })
+        window.location.hash = '#/messages/' + encodeURIComponent(jid)
       })
     },
     reset: () => { counts = {} },
