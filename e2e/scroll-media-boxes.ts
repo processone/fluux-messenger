@@ -134,23 +134,67 @@ async function installRecorder(page: Page) {
   })
 }
 
-// Grows the nearest rendered row above the reader and returns the reader row and the grown row.
-async function growAboveReader(page: Page, px: number) {
-  return page.evaluate((px) => {
-    const s = document.querySelector('[data-message-list]') as HTMLElement
-    const sr = s.getBoundingClientRect()
-    const rows = Array.from(s.querySelectorAll('[data-index]')) as HTMLElement[]
-    const inView = rows.filter(el => { const r = el.getBoundingClientRect(); return r.top >= sr.top + 20 && r.bottom <= sr.bottom - 20 })
-    const above = rows.filter(el => el.getBoundingClientRect().bottom <= sr.top)
-    const anchor = inView[0]
-    const grow = above[above.length - 1]
-    if (!anchor || !grow) throw new Error('no reader row or no row above the viewport')
-    const anchorBefore = anchor.getBoundingClientRect().top - sr.top
-    grow.style.height = `${grow.getBoundingClientRect().height + px}px`
-    const resizeAt = performance.now()
-    ;(window as any).__mediaScroll.resizeAt = resizeAt
-    return { anchorIndex: anchor.dataset.index!, anchorBefore, growIndex: grow.dataset.index!, resizeAt }
-  }, px)
+// Arms the next wheel event to run one step inside its own dispatch. The library renews its wheel hold on
+// that same event, so the step runs inside a live hold however long the browser took to reach this call.
+// 'grow' grows the nearest rendered row above the reader; 'jump' clicks the scroll-to-newest button.
+async function armNextWheel(page: Page, action: 'grow' | 'jump', px: number) {
+  await page.evaluate(({ action, px }) => {
+    const w = window as any
+    if (!w.__wheelArmed) {
+      w.__wheelArmed = true
+      const s = document.querySelector('[data-message-list]') as HTMLElement
+      s.addEventListener('wheel', event => {
+        // Preventing the default stops the armed wheel from scrolling, so the reader moves only by the correction.
+        event.preventDefault()
+        const run = w.__wheelAction
+        w.__wheelAction = null
+        try { run?.() } catch (error) { w.__wheelError = String(error) }
+      }, { capture: true, passive: false })
+    }
+    const armed = w.__mediaScroll
+    armed.grown = undefined
+    armed.jump = undefined
+    w.__wheelError = undefined
+    w.__wheelAction = action === 'grow'
+      ? () => {
+        const s = document.querySelector('[data-message-list]') as HTMLElement
+        const sr = s.getBoundingClientRect()
+        const rows = Array.from(s.querySelectorAll('[data-index]')) as HTMLElement[]
+        const inView = rows.filter(el => { const r = el.getBoundingClientRect(); return r.top >= sr.top + 20 && r.bottom <= sr.bottom - 20 })
+        const above = rows.filter(el => el.getBoundingClientRect().bottom <= sr.top)
+        const anchor = inView[0]
+        const grow = above[above.length - 1]
+        if (!anchor || !grow) throw new Error('no reader row or no row above the viewport')
+        const anchorBefore = anchor.getBoundingClientRect().top - sr.top
+        grow.style.height = `${grow.getBoundingClientRect().height + px}px`
+        const resizeAt = performance.now()
+        const r = w.__mediaScroll
+        r.resizeAt = resizeAt
+        r.grown = { anchorIndex: anchor.dataset.index!, anchorBefore, growIndex: grow.dataset.index!, resizeAt }
+      }
+      : () => {
+        const r = w.__mediaScroll
+        const lastWheel = Math.max(...r.wheel.filter((e: any) => e.phase === 'jump').map((e: any) => e.t))
+        const clickAt = performance.now()
+        const writtenBeforeClick = r.writes.filter((e: any) => e.t > r.resizeAt && e.t < clickAt && Math.abs(e.after - e.before - px) <= 2).length
+        const first = r.writes.length
+        const fab = document.querySelector('[data-fab="scroll-to-bottom"]') as HTMLElement
+        fab.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+        const during = r.writes.slice(first).map((e: any) => ({ kind: e.kind, delta: e.after - e.before, after: e.after }))
+        r.jump = { clickAt, sinceWheel: clickAt - lastWheel, writtenBeforeClick, during }
+      }
+  }, { action, px })
+}
+
+async function readArmed(page: Page, key: 'grown' | 'jump') {
+  await page.waitForFunction((key) => (window as any).__mediaScroll[key] || (window as any).__wheelError, key)
+  const result = await page.evaluate((key) => {
+    const w = window as any
+    if (w.__wheelError) return { error: w.__wheelError as string }
+    return { value: w.__mediaScroll[key] }
+  }, key)
+  if ('error' in result) throw new Error(result.error)
+  return result.value
 }
 
 async function offsetOf(page: Page, index: string) {
@@ -336,7 +380,9 @@ test('a row resized above the viewport during a trusted WebKit wheel burst is co
   // Part 1: the resize is delivered while the wheel is live. The correction must wait for quiet.
   await page.evaluate(() => { const r = (window as any).__mediaScroll; r.phase = 'burst'; r.on = true })
   for (let i = 0; i < 20; i++) await page.mouse.wheel(0, 40)
-  const part1 = await growAboveReader(page, RESIZE_PX)
+  await armNextWheel(page, 'grow', RESIZE_PX)
+  await page.mouse.wheel(0, 40)
+  const part1 = await readArmed(page, 'grown')
   await waitForDelivery(page, part1.growIndex, part1.resizeAt)
   await page.waitForTimeout(400)
   const anchorQuiet = await offsetOf(page, part1.anchorIndex)
@@ -364,21 +410,15 @@ test('a row resized above the viewport during a trusted WebKit wheel burst is co
   // Part 2: the jump to the newest message, clicked inside a live hold, finds the correction unwritten.
   await page.evaluate(() => { const r = (window as any).__mediaScroll; r.phase = 'jump'; r.on = true })
   for (let i = 0; i < 10; i++) await page.mouse.wheel(0, 40)
-  const part2 = await growAboveReader(page, RESIZE_PX)
+  await armNextWheel(page, 'grow', RESIZE_PX)
+  await page.mouse.wheel(0, 40)
+  const part2 = await readArmed(page, 'grown')
   await waitForDelivery(page, part2.growIndex, part2.resizeAt)
-  // The click is dispatched inside one browser call. Every scroll write made while the click runs is
-  // recorded synchronously, so the writes it caused are read before the wheel timer can run.
-  const jump = await page.evaluate(({ resizeAt, delta }) => {
-    const r = (window as any).__mediaScroll
-    const lastWheel = Math.max(...r.wheel.filter((w: any) => w.phase === 'jump').map((w: any) => w.t))
-    const clickAt = performance.now()
-    const writtenBeforeClick = r.writes.filter((w: any) => w.t > resizeAt && w.t < clickAt && Math.abs(w.after - w.before - delta) <= 2).length
-    const first = r.writes.length
-    const fab = document.querySelector('[data-fab="scroll-to-bottom"]') as HTMLElement
-    fab.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
-    const during = r.writes.slice(first).map((w: any) => ({ kind: w.kind, delta: w.after - w.before, after: w.after }))
-    return { clickAt, sinceWheel: clickAt - lastWheel, writtenBeforeClick, during }
-  }, { resizeAt: part2.resizeAt, delta: RESIZE_PX })
+  // The next wheel event clicks the newest-message button inside its own dispatch, so the jump starts
+  // inside the hold that this wheel renews. Every scroll write the click makes is recorded synchronously.
+  await armNextWheel(page, 'jump', RESIZE_PX)
+  await page.mouse.wheel(0, 40)
+  const jump = await readArmed(page, 'jump')
   expect(jump.writtenBeforeClick, 'the correction was written before the jump started').toBe(0)
   expect(jump.sinceWheel, 'the jump did not start inside the wheel hold').toBeLessThan(HOLD_MS)
   // The library flushes the held correction before it writes the jump, so the correction is the first
