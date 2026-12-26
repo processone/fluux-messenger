@@ -2,12 +2,12 @@
 #
 # Classify a set of changed paths into the CI scopes they can affect.
 #
-# Reads one path per line on stdin, writes three lines on stdout in
-# GITHUB_OUTPUT format:
+# Reads one path per line on stdin and writes GITHUB_OUTPUT assignments:
 #
 #   js=true|false     -> run SDK/checks, app tests, and browser invariants
 #   rust=true|false   -> run the Rust and Rust (Windows) jobs
 #   inspector=true|false -> run the disposable inspector proof for named reader changes
+#   desktop_updates=true|false -> run the desktop update contracts in the branch check
 #
 # The inspector probe is selected only by scripts/inspector/ paths, independently
 # of broad JS/Rust fallbacks, so unrelated changes do not run its live timing checks.
@@ -18,15 +18,12 @@
 #
 # Two properties this file must keep:
 #
-#   1. Fail-safe. A path that matches no explicit rule falls through to the
-#      catch-all and enables BOTH product scopes. Forgetting a pattern can only waste
-#      CI minutes (this repo is public, so they are free) — it can never
-#      silence a job that should have run.
+#   1. Fail-safe. A path that matches no explicit rule enables both product
+#      scopes and the branch's desktop update contracts.
 #
-#   2. Rule order is load-bearing. The cases below are evaluated top to bottom
-#      and the first match wins, so a narrow path must precede the broader one
-#      that contains it. Concretely: apps/fluux/src-tauri/* is tested before
-#      apps/fluux/*, otherwise every Tauri change would classify as `js`.
+#   2. Product rule order is load-bearing. The first matching rule wins:
+#      apps/fluux/src-tauri/* must precede apps/fluux/* or Tauri source would
+#      select JS instead of Rust.
 #
 # No git, no network — a pure stdin -> stdout function, so it is testable
 # locally and by scripts/ci-changed-scopes.test.sh.
@@ -40,31 +37,49 @@ readonly API_FILE_LIMIT=3000
 js=false
 rust=false
 inspector=false
+desktop_updates=false
 count=0
 
 while IFS= read -r path || [ -n "$path" ]; do
     [ -n "$path" ] || continue
     count=$((count + 1))
 
-    # Always inspect the full path list for the opt-in probe, even after broad
-    # scopes have selected both product families.
     case "$path" in scripts/inspector/*) inspector=true ;; esac
 
-    # Product scope selection is complete, but probe selection may not be.
-    if [ "$js" = true ] && [ "$rust" = true ]; then
-        continue
-    fi
+    # These inputs sit inside known product or metadata paths. Select the
+    # branch contracts without widening the JS and Rust scopes the batch uses.
+    # The release tests supply their own changelog source, but use the native
+    # TLS fixtures for HTTPS and the native icon for the packaging fixtures.
+    case "$path" in
+        CHANGELOG.md | RELEASE_NOTES.md | apps/fluux/desktop-release.json | \
+        apps/*/package.json | packages/*/package.json | apps/fluux/vite.config.* | \
+        apps/*/tsconfig*.json | packages/*/tsconfig*.json | \
+        apps/fluux/scripts/tauri-* | apps/fluux/scripts/tauri.mjs | packaging/* | \
+        apps/fluux/src-tauri/Cargo.* | apps/fluux/src-tauri/build*.rs | \
+        apps/fluux/src-tauri/tauri*.conf.json | apps/fluux/src-tauri/*.plist | \
+        apps/fluux/src-tauri/capabilities/* | apps/fluux/src-tauri/installer/* | \
+        apps/fluux/src-tauri/sign-windows* | apps/fluux/src-tauri/verify-windows* | \
+        apps/fluux/src-tauri/src/main.rs | apps/fluux/src-tauri/src/lib.rs | \
+        apps/fluux/src-tauri/src/update_channels* | apps/fluux/src-tauri/icons/icon.png | \
+        apps/fluux/src-tauri/nse-openpgp/tests/fixtures/* | apps/fluux/src/App.tsx | \
+        apps/fluux/src/components/Update* | apps/fluux/src/components/settings-components/UpdatesSettings* | \
+        apps/fluux/src/hooks/useAutoUpdate* | apps/fluux/src/hooks/downloadProgressTracker* | \
+        apps/fluux/src/stores/appUpdateStore* | apps/fluux/src/stores/desktopUpdateStore* | \
+        apps/fluux/src/demo/desktopUpdateFixture* | e2e/desktop-updates.ts | e2e/harness/updateIPC.ts)
+            desktop_updates=true
+            ;;
+    esac
 
     case "$path" in
         # --- Rule 1: shared foundations — affect everything -------------------
         .github/workflows/* | package.json | package-lock.json | tsconfig*.json)
             js=true
             rust=true
+            desktop_updates=true
             ;;
 
-        # --- Rule 2: documentation and metadata — affect nothing --------------
-        # Placed above the source rules so that, say, a README inside src-tauri
-        # is still recognised as documentation.
+        # --- Rule 2: documentation and metadata — no product jobs -------------
+        # Put docs ahead of source so a README in src-tauri is not Rust input.
         *.md | docs/* | assets/* | screenshots/* | .claude/* | LICENSE | *.doap | renovate.json | .gitignore)
             ;;
 
@@ -91,25 +106,27 @@ while IFS= read -r path || [ -n "$path" ]; do
             ;;
 
         # --- Rule 5: catch-all — fail safe ------------------------------------
-        # Anything unrecognised runs everything. Note this deliberately catches
+        # Unknown paths select product scopes and contracts. This also catches
         # the rest of scripts/: select-icon-variant.mjs and check-sdk-link.mjs
         # are pre* hooks on every build and typecheck script, so a change there
         # can break any job.
         *)
             js=true
             rust=true
+            desktop_updates=true
             ;;
     esac
 done
 
 # No input at all, or a file list we have reason to believe was truncated:
-# we do not know what changed, so run both product families. The timing probe
-# still requires a named reader path rather than an unrelated broad fallback.
+# we do not know what changed, so use the same fallback as an unknown path.
 if [ "$count" -eq 0 ] || [ "$count" -ge "$API_FILE_LIMIT" ]; then
     js=true
     rust=true
+    desktop_updates=true
 fi
 
 echo "js=$js"
 echo "rust=$rust"
 echo "inspector=$inspector"
+echo "desktop_updates=$desktop_updates"
