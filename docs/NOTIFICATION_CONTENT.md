@@ -81,7 +81,7 @@ cases, each recorded as its own diagnostic decision before the handoff:
 | The push's `to` names a valid account other than the signed-in one | `droppedOtherAccount` | A named signed-in account |
 | A push after an explicit logout | `droppedSignedOut` | The `NotificationSignedOut` marker, written only by the app's logout and removed by the next sign-in |
 | A push from a room set to Off | `droppedQuietRoom` | A named signed-in account and the room in both the mirror's `rooms` and `quietRooms` |
-| A readable room message at Mentions only that does not mention the user | `droppedNotMentioned` | The room in the mirror's `mentionsOnlyRooms`, a known own nick, and readable text (see below) |
+| A readable room message at Mentions only that does not mention the user | `droppedNotMentioned` | The room in the mirror's `mentionsOnlyRooms` (listed only while its current nick is confirmed), a known own nick, and readable text (see below) |
 
 A Mentions-only room (the default level, `resolveNotifyLevel` of the app, shared next to the Off list) alerts only for a
 mention. The extension applies the SDK's `checkForMention` rule to the whole push body, quoted lines included, so a
@@ -89,7 +89,7 @@ doubtful case alerts: `@nick` anywhere, `nick:` or `nick,` at the start, a bare 
 start, and `@all`, all matched case-insensitively against the room nick in `roomParticipants` (`ownNick`). `RoomMention` in
 `NotificationPresentation.swift` is the Swift twin; `tests/fixtures/mention-detection.json` holds the examples both the SDK
 and the Swift tests read. The push is kept when the extension cannot judge it: an encrypted push, a recognized or generic
-placeholder (`New message`, `New activity`), blank text, an unknown own nick, a room the mirror does not list at Mentions
+placeholder (`New message`, the account's published generic wording or the device's `New activity`), blank text, an unknown own nick, a room the mirror does not list at Mentions
 only (including a room at All messages) and a room at Off, which is dropped by its own rule. A message that mentions the user in a way
 the rule does not match, such as a different spelling of the nick, is dropped like any other.
 
@@ -106,7 +106,7 @@ reveal a decrypted body. These outcomes retain the individual push's transport-s
 body: readable unmarked server text stays readable, while an encrypted or recognized
 placeholder remains generic activity. This includes duplicate-only results after an
 earlier lookup claimed every message in a burst. The extension does not infer an exact
-push-to-message identity from a standard push. A drop takes effect only when the extension is signed
+push-to-message identity from a standard push. The Mentions-only drop applies only to pushes received while Fluux is closed: an open app still notifies by its own rules. A drop takes effect only when the extension is signed
 with Apple's notification-filtering entitlement (`com.apple.developer.usernotifications.filtering`) and the
 gateway sends the push with `apns-push-type: alert`; otherwise iOS shows the push as sent. Duplicate, read and
 ignored-sender pushes are not dropped.

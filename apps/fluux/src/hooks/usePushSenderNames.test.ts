@@ -125,7 +125,7 @@ describe('usePushSenderNames', () => {
 
     expect(mockInvoke).toHaveBeenCalledTimes(1)
     expect(mockInvoke).toHaveBeenCalledWith('plugin:push|set_sender_names', {
-      names: { account: 'me@example.com', avatars: {}, contacts: { 'alice@example.com': 'Alice' }, rooms: { 'team@muc.example.com': 'Team' }, mentionsOnlyRooms: ['team@muc.example.com'], conversations: [{ account: 'me@example.com', id: 'team@muc.example.com', name: 'Team', kind: 'groupchat' }] },
+      names: { account: 'me@example.com', avatars: {}, contacts: { 'alice@example.com': 'Alice' }, rooms: { 'team@muc.example.com': 'Team' }, conversations: [{ account: 'me@example.com', id: 'team@muc.example.com', name: 'Team', kind: 'groupchat' }] },
     })
   })
 
@@ -147,23 +147,59 @@ describe('usePushSenderNames', () => {
     expect(shared().at(-1)).not.toHaveProperty('quietRooms')
   })
 
-  it('shares each named room at Mentions only, the default level, so the extension can drop pushes that do not name the user', async () => {
+  const occupied = (nick = 'Me') => ({ joined: true, nickname: nick, occupants: new Map([[nick, { nick }], ['Alice', { nick: 'Alice' }]]) })
+
+  it('shares each named room at Mentions only whose own nick is confirmed, so the extension can drop pushes that do not name the user', async () => {
     // Intent: a Mentions-only room alerts for a mention or @all only while Fluux is closed.
     renderHook(() => usePushSenderNames())
     rosterState.set(roster())
     roomState.set(rooms(
-      { jid: 'plain@muc.example.com', name: 'Plain' },
-      { jid: 'explicit@muc.example.com', name: 'Explicit', notifyAll: false },
-      { jid: 'all@muc.example.com', name: 'All', notifyAllPersistent: true },
-      { jid: 'session-all@muc.example.com', name: 'Session all', notifyAll: true },
-      { jid: 'off@muc.example.com', name: 'Off', notifyOffPersistent: true },
-      { jid: 'unnamed@muc.example.com', name: ' ' },
+      { jid: 'plain@muc.example.com', name: 'Plain', ...occupied() },
+      { jid: 'explicit@muc.example.com', name: 'Explicit', notifyAll: false, ...occupied() },
+      { jid: 'all@muc.example.com', name: 'All', notifyAllPersistent: true, ...occupied() },
+      { jid: 'session-all@muc.example.com', name: 'Session all', notifyAll: true, ...occupied() },
+      { jid: 'off@muc.example.com', name: 'Off', notifyOffPersistent: true, ...occupied() },
+      { jid: 'unnamed@muc.example.com', name: ' ', ...occupied() },
+      { jid: 'unconfirmed@muc.example.com', name: 'Unconfirmed' },
     ))
     await vi.advanceTimersByTimeAsync(1000)
     expect(shared().at(-1)).toMatchObject({
       mentionsOnlyRooms: ['explicit@muc.example.com', 'plain@muc.example.com'],
       quietRooms: ['off@muc.example.com'],
     })
+  })
+
+  it('stops listing a room whose nick changed without confirmed presence, but keeps one that is only suspended', async () => {
+    // Intent: a mention of the new nick must not meet the previous nick the extension remembers.
+    renderHook(() => usePushSenderNames())
+    rosterState.set(roster())
+    roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', ...occupied() }))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(shared().at(-1)).toMatchObject({ mentionsOnlyRooms: ['team@muc.example.com'] })
+
+    roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', ...occupied(), joined: false }))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(shared().at(-1)).toMatchObject({ mentionsOnlyRooms: ['team@muc.example.com'] })
+
+    roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', ...occupied(), joined: false, nickname: 'Newnick' }))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(shared().at(-1)).not.toHaveProperty('mentionsOnlyRooms')
+  })
+
+  it('stops filtering a room at once when the user chooses All messages', async () => {
+    // Intent: locking the phone right after choosing All messages must not leave plain pushes dropped.
+    renderHook(() => usePushSenderNames())
+    rosterState.set(roster())
+    roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', ...occupied() },
+      { jid: 'other@muc.example.com', name: 'Other', ...occupied() }))
+    await vi.advanceTimersByTimeAsync(1000)
+    const before = shared().length
+
+    roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', notifyAll: true, ...occupied() },
+      { jid: 'other@muc.example.com', name: 'Other', ...occupied() }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(shared()).toHaveLength(before + 1)
+    expect(shared().at(-1)).toMatchObject({ mentionsOnlyRooms: ['other@muc.example.com'] })
   })
 
   it('writes again only when a name changes', async () => {

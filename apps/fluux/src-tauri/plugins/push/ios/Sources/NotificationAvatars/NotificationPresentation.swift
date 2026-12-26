@@ -37,18 +37,30 @@ enum RoomMention {
         return mentionsNick(body, nick: nick) || mentionsAll(body)
     }
 
+    /// JavaScript's `\s`, which differs from ICU's: it includes U+FEFF and leaves out U+0085.
+    private static let space = "\\t\\n\\x0B\\f\\r \\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF"
+
     static func mentionsNick(_ body: String, nick: String) -> Bool {
         guard !nick.isEmpty, !body.isEmpty else { return false }
         let escaped = NSRegularExpression.escapedPattern(for: nick)
-        // `\z`, not `$`: ICU's `$` also matches before a final line break, JavaScript's does not.
-        if matches("@\(escaped)(?=[\\s.,;:!?)\"'\\]|]|\\z)", in: body) { return true }
+        // `\z` is the end of input only, as JavaScript's `$` is.
+        if matches("@\(escaped)(?=[\(space).,;:!?)\"'\\]|]|\\z)", in: body) { return true }
         if matches("^\(escaped)[,:]", in: body) { return true }
-        return nick.utf16.count >= bareNickMinLength && matches("^\(escaped)\\s", in: body)
+        return nick.utf16.count >= bareNickMinLength && matches("^\(escaped)[\(space)]", in: body)
     }
 
-    /// `@all` not followed by an ASCII word character, which is JavaScript's `\b` after a letter.
+    /// `@all` not followed by an ASCII word character, which is JavaScript's `\b` after a letter. The successor is
+    /// read case-sensitively: ICU would fold U+212A (Kelvin sign) to `k` and miss a mention the SDK finds.
     static func mentionsAll(_ body: String) -> Bool {
-        matches("@all(?![A-Za-z0-9_])", in: body)
+        guard let regex = try? NSRegularExpression(pattern: "@all", options: [.caseInsensitive]) else { return false }
+        let text = body as NSString
+        return regex.matches(in: body, range: NSRange(location: 0, length: text.length)).contains { match in
+            let end = match.range.location + match.range.length
+            guard end < text.length else { return true }
+            let next = text.character(at: end)
+            let isWord = (48...57).contains(next) || (65...90).contains(next) || (97...122).contains(next) || next == 95
+            return !isWord
+        }
     }
 
     private static func matches(_ pattern: String, in body: String) -> Bool {
@@ -74,7 +86,8 @@ enum NotificationPresentation {
     /// is the same account and keeps today's alert.
     /// A drop needs a readable fact, never an absence: `SharedNames.load` returns an empty mirror for a
     /// missing or unreadable file too. `signedOut` comes from the explicit logout marker alone.
-    static func drop(for content: UNNotificationContent, names: SharedNames, signedOut: Bool) -> Drop? {
+    static func drop(for content: UNNotificationContent, names: SharedNames, signedOut: Bool,
+                     activity: String = PreviewWords.localized.activity) -> Drop? {
         guard let account = names.account, bareJid(account) == account else {
             return names.account == nil && signedOut ? .signedOut : nil
         }
@@ -83,7 +96,7 @@ enum NotificationPresentation {
         guard belongsToSignedInAccount(content, names: names) else { return nil }
         if isOwnRoomMessage(content, names: names) { return .ownRoomMessage }
         if isQuietRoomMessage(content, names: names) { return .quietRoom }
-        return isUnmentionedRoomMessage(content, names: names) ? .notMentioned : nil
+        return isUnmentionedRoomMessage(content, names: names, activity: activity) ? .notMentioned : nil
     }
 
     /// Bodies the gateway or app writes in place of a message's text. They say nothing about a mention.
@@ -93,14 +106,16 @@ enum NotificationPresentation {
     /// app's rule) nor everyone. The text is the whole push body, quoted lines included, so a doubtful case
     /// alerts. Anything this cannot judge answers false: encrypted, generic or blank text, an unknown own nick,
     /// a room the mirror does not list at Mentions only, and a room at All messages.
-    static func isUnmentionedRoomMessage(_ content: UNNotificationContent, names: SharedNames) -> Bool {
+    /// `activity` is the generic wording the push would be shown with: the signed-in account's published wording,
+    /// which can differ from the device language.
+    static func isUnmentionedRoomMessage(_ content: UNNotificationContent, names: SharedNames,
+                                         activity: String = PreviewWords.localized.activity) -> Bool {
         guard let from = sender(of: content.userInfo, names: names), let bare = bareJid(from),
               names.rooms[bare] != nil, names.mentionsOnlyRooms.contains(bare), !names.quietRooms.contains(bare),
               let nick = names.roomParticipants[bare]?.ownNick, !nick.isEmpty else { return false }
-        let activity = PreviewWords.localized.activity
         let text = NotificationContent.transportBody(content.body, encrypted: content.userInfo["encrypted"] as? Bool, activity: activity)
         guard text.transport == .preservedText,
-              !genericBodies.contains(content.body.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
+              !genericBodies.union([PreviewWords.localized.activity]).contains(content.body.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
         return !RoomMention.mentions(content.body, nick: nick)
     }
 

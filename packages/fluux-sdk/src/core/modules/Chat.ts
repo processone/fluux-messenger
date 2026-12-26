@@ -89,7 +89,7 @@ import type {
 import type { JoinHistoryOrder } from '../types/roomHistoryOrder'
 import { getCorrectionStanzaIds, refusesCleartextEdit, withCorrectionStanzaId, type StoredMessage, type StoredRoomMessage } from '../types/message-internal'
 import { isDelayStampedByOwnServer, parseMessageContent, parseForwardedCopy, forwardedCopyElement, parseMessageReferences, parseOgpFastening, applyRetraction, applyCorrection, createOriginIdElement, parseArchiveStanzaId, parseStanzaId, hasRenderableContent, parseReactionsSignal, parseRetractionSignal, parseCorrectionSignal, correctionMarks, readMessageSecurityContext } from './messagingUtils'
-import { checkForMention } from '../mentionDetection'
+import { checkForMention, mentionsAll } from '../mentionDetection'
 import { parsePollElement, parsePollClosedElement } from '../poll'
 import { logWarn } from '../logger'
 import { parseXMPPError, formatXMPPError, UNCONFIRMED_DELIVERY_ERROR } from '../../utils/xmppError'
@@ -3299,7 +3299,7 @@ export class Chat extends BaseModule {
   }
 
   private checkForMentionAll(body: string, hasMentionAllElement: boolean): boolean {
-    return hasMentionAllElement || /@all\b/i.test(body)
+    return hasMentionAllElement || mentionsAll(body)
   }
 }
 

@@ -1024,12 +1024,21 @@ import UniformTypeIdentifiers
                                   "loud@muc.example.com": SharedRoomParticipants(ownNick: "Me", nicks: ["Me"])]
         names.mentionsOnlyRooms = [room]
         names.quietRooms = ["quiet@muc.example.com"]
-        func push(_ body: String, from: String = room, encrypted: Bool? = nil, names: SharedNames = names) throws -> (UNNotificationContent, [String]) {
+        let french = try JSONSerialization.data(withJSONObject: ["account": account, "words": [
+            "activity": "Nouvelle activité", "reaction": "r", "edit": "e", "retraction": "d", "messages": "m"]])
+        let seeded = SharedBadge(unread: [room], events: 2, notifyAllRooms: [], account: account)
+        var badgeBefore: SharedBadge?
+        var badgeAfter: SharedBadge?
+        /// Every decision recorded for the push, widget entries included.
+        var allDecisions: [String] = []
+        func push(_ body: String, from: String = room, encrypted: Bool? = nil, names: SharedNames = names, snapshot: Data? = nil) throws -> (UNNotificationContent, [String]) {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: root) }
             let journal = try NotificationDiagnostic(root: root)
             try journal.activate()
+            try seeded.writeIfChanged(root: root)
+            badgeBefore = SharedBadge.load(root: root)
             let content = UNMutableNotificationContent()
             content.body = body
             content.sound = .default
@@ -1037,21 +1046,30 @@ import UniformTypeIdentifiers
             if let encrypted { content.userInfo["encrypted"] = encrypted }
             let service = NotificationService()
             service.loadNames = { names }
-            service.readSnapshot = { nil }
+            service.readSnapshot = { snapshot }
             service.ledgerRoot = { root }
             var delivered: [UNNotificationContent] = []
             service.didReceive(UNNotificationRequest(identifier: "mentions-only", content: content, trigger: nil)) { delivered.append($0) }
             precondition(delivered.count == 1, "exactly one hand-off")
             let raw = try JSONSerialization.jsonObject(with: journal.export()) as! [[String: Any]]
-            return (delivered[0], raw.map { $0["decision"] as! String }.filter { !$0.hasPrefix("widget") })
+            allDecisions = raw.map { $0["decision"] as! String }
+            badgeAfter = SharedBadge.load(root: root)
+            return (delivered[0], allDecisions.filter { !$0.hasPrefix("widget") })
         }
         func dropped(_ body: String, _ why: String, encrypted: Bool? = nil) throws {
             let (result, decisions) = try push(body, encrypted: encrypted)
-            precondition(isEmpty(result) && decisions == ["received", "droppedNotMentioned"], "\(why): \(decisions)")
+            precondition(isEmpty(result) && result.interruptionLevel == .active, "\(why): a drop is fully empty content")
+            precondition(decisions == ["received", "droppedNotMentioned"] && allDecisions == decisions, "\(why): \(allDecisions)")
+            precondition(badgeBefore != nil && badgeAfter == badgeBefore, "\(why): a drop leaves the badge and widget list alone")
         }
-        func kept(_ body: String, _ why: String, from: String = room, encrypted: Bool? = nil, names: SharedNames = names) throws {
-            let (result, decisions) = try push(body, from: from, encrypted: encrypted, names: names)
+        func kept(_ body: String, _ why: String, from: String = room, encrypted: Bool? = nil, names: SharedNames = names,
+                  snapshot: Data? = nil, neutral: Bool = false) throws {
+            let (result, decisions) = try push(body, from: from, encrypted: encrypted, names: names, snapshot: snapshot)
             precondition(!isEmpty(result) && !decisions.contains { $0.hasPrefix("dropped") }, "\(why): \(decisions)")
+            if !neutral {
+                precondition(result.title == "Team" && result.interruptionLevel != .passive && result.sound != nil,
+                             "\(why): a kept push shows the room's active alert, not a neutral or passive one")
+            }
         }
 
         // The five pushes of the real-iPhone proof.
@@ -1060,6 +1078,8 @@ import UniformTypeIdentifiers
         try kept("@all standup moved", "@all")
         try dropped("Anyone up for lunch?", "a plain message")
         try kept("[OpenPGP-encrypted message]", "an encrypted placeholder")
+        // The account's own generic wording, in another language than the device's, is a placeholder too.
+        try kept("Nouvelle activité", "the account's localized placeholder", snapshot: french)
         // The whole text counts, quoted lines included.
         try kept("> @Me said hi\nsure", "a mention in a quoted line")
         try dropped("> hello\nsure", "a quote without a mention")

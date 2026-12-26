@@ -25,6 +25,11 @@
     {"id": "all-inside-word", "nick": "alice", "body": "hey @allison", "mention": false, "all": false},
     {"id": "all-without-at", "nick": "alice", "body": "all hands at 3pm", "mention": false, "all": false},
     {"id": "all-quoted-line", "nick": "alice", "body": "> @all lunch?\nyes", "mention": false, "all": true},
+    {"id": "at-nick-then-bom", "nick": "Me", "body": "@Me\ufeff today", "mention": true, "all": false},
+    {"id": "at-nick-then-next-line", "nick": "Me", "body": "@Me\u0085today", "mention": false, "all": false},
+    {"id": "bare-nick-then-bom", "nick": "Alice", "body": "Alice\ufefftoday", "mention": true, "all": false},
+    {"id": "all-then-kelvin-sign", "nick": "alice", "body": "@all\u212a", "mention": false, "all": true},
+    {"id": "all-then-underscore", "nick": "alice", "body": "@all_hands", "mention": false, "all": false},
     {"id": "empty-nick", "nick": "", "body": "@ hello", "mention": false, "all": false}
   ]
 }

@@ -733,7 +733,8 @@ capability); profiles created afterwards include it. The demo identifier
 build's extension entitlements.
 
 An unentitled build still installs and still shows every push, including the ones the extension asked to
-drop, so `npm run tauri:ios:install` and `npm run tauri:ios:testflight` refuse a build whose extension
+drop (own-room messages, other-account and signed-out pushes and, while Fluux is closed, readable non-mention messages in
+Mentions-only rooms), so `npm run tauri:ios:install` and `npm run tauri:ios:testflight` refuse a build whose extension
 signature or embedded provisioning profile lacks the key. To qualify a drop on a device, install a development
 build and send crafted sandbox pushes with `scripts/apns-test.mjs`, passing a payload file as its last argument
 (it always sends `apns-push-type: alert`; without a file it sends a plain alert that never reaches the extension).
@@ -751,7 +752,14 @@ Every payload needs `"aps": {"alert": {"title": "x", "body": "hello"}, "mutable-
 | Control | `"from": "alice@example.com", "to": "me@example.com"` | Normal alert |
 | Before first unlock | Any payload, after a restart and before unlocking | Neutral `Fluux` alert, no drop |
 
-The room cases need the room joined at Mentions only on the signed-in device, so the mirror lists it with your nick there.
+The room cases need the room at Mentions only on the signed-in device, joined at least once this session so the mirror
+lists it with your confirmed nick there. The list is rebuilt from the app: choosing All messages or Off removes the room at
+once, and a nick changed while the room is not joined removes it until the room is joined again.
+
+Crafted pushes bypass the push gateway, so also send one real room message to the signed-in account's Mentions-only room
+through the development gateway (`pushdev.fluux.io`) while Fluux is closed, once without and once with a mention of your
+nick. The plain message must show nothing and record `droppedNotMentioned`; the mention must alert. If the plain one
+still shows, the gateway is not sending `apns-push-type: alert`.
 Read `droppedOwnRoomMessage`, `droppedOtherAccount`, `droppedSignedOut`, `droppedQuietRoom` and `droppedNotMentioned` in the notification diagnostic.
 
 ### Notification recipient ownership

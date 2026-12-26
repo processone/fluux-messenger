@@ -80,6 +80,13 @@ export function startAppleConversationMirror(): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined
   const sent = new Set<string>()
   let reads = new AbortController()
+  // The own nick each room last confirmed by occupancy this session, and the last names sent. A room is
+  // only listed for filtering while its current nick is the confirmed one, so a nick changed by a bookmark
+  // never meets the previous occupancy the native side keeps for it.
+  const confirmedNicks = new Map<string, string>()
+  let lastSent: Record<string, unknown> | null = null
+  const nickConfirmed = (room: { jid: string; nickname?: string }) =>
+    room.nickname !== undefined && confirmedNicks.get(room.jid) === room.nickname
 
   const invoke = async (command: string, args: Record<string, unknown>, isCurrent?: () => boolean) => {
     const { invoke: nativeInvoke } = await import('@tauri-apps/api/core')
@@ -110,8 +117,9 @@ export function startAppleConversationMirror(): () => void {
     const quietRooms = ownsRoster && platform().os === 'ios'
       ? quietRoomJids(rooms.filter(room => names.rooms[room.jid]))
       : []
+    for (const [jid, participants] of Object.entries(roomParticipants)) confirmedNicks.set(jid, participants.ownNick)
     const mentionsOnlyRooms = ownsRoster && platform().os === 'ios'
-      ? mentionsOnlyRoomJids(rooms.filter(room => names.rooms[room.jid]))
+      ? mentionsOnlyRoomJids(rooms.filter(room => names.rooms[room.jid] && nickConfirmed(room)))
       : []
     const conversations = ownsRoster
       ? shortcutConversations(owner, chatStore.getState().conversations.values(), rooms)
@@ -150,14 +158,14 @@ export function startAppleConversationMirror(): () => void {
       }
     }
     // Establish account ownership before sending any bytes. Native code wipes a previous account.
-    await invoke(mirrorCommand('set_sender_names'), {
-      names: { ...names, account: owner, avatars, conversations,
-        ...(Object.keys(roomParticipants).length ? { roomParticipants } : {}),
-        ...(quietRooms.length ? { quietRooms } : {}),
-        ...(mentionsOnlyRooms.length ? { mentionsOnlyRooms } : {}),
-        ...(preserveIfEmpty ? { preserveIfEmpty: true } : {}) },
-    }, current)
+    const payload = { ...names, account: owner, avatars, conversations,
+      ...(Object.keys(roomParticipants).length ? { roomParticipants } : {}),
+      ...(quietRooms.length ? { quietRooms } : {}),
+      ...(mentionsOnlyRooms.length ? { mentionsOnlyRooms } : {}),
+      ...(preserveIfEmpty ? { preserveIfEmpty: true } : {}) }
+    await invoke(mirrorCommand('set_sender_names'), { names: payload }, current)
     if (!current()) return
+    lastSent = payload
     for (const [hash, url] of sources) {
       if (!current()) return
       if (sent.has(hash)) continue
@@ -195,6 +203,8 @@ export function startAppleConversationMirror(): () => void {
     account = next
     generation++
     shared = null
+    lastSent = null
+    confirmedNicks.clear()
     sent.clear()
     clearTimeout(timer)
     timer = undefined
@@ -209,7 +219,33 @@ export function startAppleConversationMirror(): () => void {
     if (account) schedule()
   })
   const unsubscribeRoster = rosterStore.subscribe(schedule)
-  const unsubscribeRooms = roomStore.subscribe(schedule)
+  // A room leaving Mentions only (the user chose All messages or Off) must stop being filtered at once: the
+  // extension may run seconds later with the phone locked. This sends the last names with that room removed,
+  // ahead of the delayed write and of avatar work, and cancels any write still in flight with the old level.
+  const revokeFiltering = () => {
+    const listed = lastSent?.mentionsOnlyRooms
+    if (!lastSent || !Array.isArray(listed) || !account || platform().os !== 'ios') return false
+    const rooms = roomStore.getState().rooms
+    const stillListed = (listed as string[]).filter(jid => {
+      const room = rooms.get(jid)
+      return room && nickConfirmed(room) && mentionsOnlyRoomJids([room]).length === 1
+    })
+    if (stillListed.length === listed.length) return false
+    generation++
+    reads.abort()
+    reads = new AbortController()
+    const payload: Record<string, unknown> = { ...lastSent }
+    if (stillListed.length) payload.mentionsOnlyRooms = stillListed
+    else delete payload.mentionsOnlyRooms
+    lastSent = payload
+    shared = null
+    const owner = account
+    void invoke(mirrorCommand('set_sender_names'), { names: payload }, () => account === owner && !stopped)
+      .catch((err) => console.warn('[NativePush] Notification mirror not shared:', err))
+    schedule()
+    return true
+  }
+  const unsubscribeRooms = roomStore.subscribe(() => { if (!revokeFiltering()) schedule() })
   const unsubscribeChats = chatStore.subscribe(schedule)
   schedule()
 
