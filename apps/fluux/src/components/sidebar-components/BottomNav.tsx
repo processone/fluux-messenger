@@ -31,12 +31,12 @@ interface BottomNavProps {
   pendingRequests: number
 }
 
-function Dot({ tone }: { tone: 'neutral' | 'strong' }) {
+function Dot({ tone, inline = false }: { tone: 'neutral' | 'strong'; inline?: boolean }) {
   return (
     <span
       data-testid="bottom-nav-dot"
       data-tone={tone}
-      className={`absolute top-1.5 start-1/2 ms-2.5 size-2.5 rounded-full ring-2 ring-fluux-sidebar ${tone === 'neutral' ? 'bg-fluux-gray' : 'bg-fluux-badge-strong'}`}
+      className={`absolute size-2.5 rounded-full ring-2 ring-fluux-sidebar ${inline ? '-top-0.5 -end-1' : 'top-1.5 start-1/2 ms-2.5'} ${tone === 'neutral' ? 'bg-fluux-gray' : 'bg-fluux-badge-strong'}`}
     />
   )
 }
@@ -120,7 +120,7 @@ export function BottomNav({ onNavigate, isAdmin, unreadChats, roomTone, pendingR
             <ChevronRight className="size-4 text-fluux-muted rtl:rotate-180" aria-hidden="true" />
           </button>
           <button type="button" className={rowClass} onClick={() => choose('contacts')}>
-            <span className="relative"><Users className="size-5" aria-hidden="true" />{pendingRequests > 0 && <Dot tone="strong" />}</span>
+            <span className="relative"><Users className="size-5" aria-hidden="true" />{pendingRequests > 0 && <Dot tone="strong" inline />}</span>
             <span className="flex-1 truncate">{pendingRequests > 0 ? `${t('sidebar.contacts')} (${pendingRequests})` : t('sidebar.contacts')}</span>
           </button>
           <button type="button" className={rowClass} onClick={() => choose('settings')}>
