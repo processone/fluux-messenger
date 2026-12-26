@@ -95,7 +95,15 @@ acknowledgement after ejabberd commits another IQ. An independent peer reads the
 same item. The suite also checks retry without traffic after a rejected restart
 publication, refill during a pending acknowledgement, an interrupted loopback
 connection with the same SDK manager, and a worker restart with the same profile.
-Three independent old-key starts cover live delivery, MAM and expiry. The test
+While the acknowledgement is held, the first message must decrypt once and the
+local pool must replace exactly one consumed key. After release the independent
+peer must see the exact replenished pool under the same signed key.
+
+Three independent old-key starts cover live delivery, MAM and expiry. A MAM
+read just before expiry must leave the session and prekeys unchanged. A delayed
+live message consumes its own one-time key. At expiry a different old start
+must arrive encrypted and remain unreadable, with no change to the published
+bundle, local keys, session writes or trust, and no response. The test
 compares the legacy `current` item's signed public key before and after rotation. It records
 sanitized IDs and outcomes in `omemo-rotation-observations.json` when
 `OMEMO_LIVE_EVIDENCE` is set. It uses the SDK and plugin against real PEP and MAM

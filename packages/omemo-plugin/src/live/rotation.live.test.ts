@@ -65,7 +65,9 @@ describe.runIf(ws)('desktop signed prekey rotation over ejabberd', () => {
 
   async function exactlyOnce(peer: LivePeer, sample: { id: string; body: string }) {
     await peer.wait(sample)
-    expect(await peer.observe(sample)).toMatchObject({ events: 1, delivered: 1 })
+    const observed = await peer.observe(sample)
+    expect(observed.wire).toHaveLength(1)
+    expect(observed).toMatchObject({ events: 1, delivered: 1 })
   }
 
   const bundle = (observer: LivePeer, owner: LivePeer, version: Protocol = 'omemo2') =>
@@ -108,21 +110,27 @@ describe.runIf(ws)('desktop signed prekey rotation over ejabberd', () => {
     try {
       await expect.poll(async () => (await target.rotationSnapshot()).awaitingAcknowledgement).toBe(true)
       const first = await protectedSend(peer, target, 'Please reserve the meeting room for Wednesday.')
-      // Receipt finishes after the queued pool publication. The actual private
-      // pool must have changed while the earlier publication is still waiting.
-      await expect.poll(async () => (await target.rotationSnapshot()).preKeys.filter((id) => !visible.preKeys.includes(id)).length)
-        .toBe(1)
+      // Decryption must finish even while the server acknowledgement is held.
+      // Publishing the replacement pool runs independently of message delivery.
+      await exactlyOnce(target, first)
       const during = await target.rotationSnapshot()
       expect(during).toMatchObject({ active: before.signed, pending: visible.signed })
+      expect(during.awaitingAcknowledgement).toBe(true)
       expect(during.expiresAt).toBeUndefined()
+      expect(during.preKeys).toHaveLength(100)
+      expect(during.preKeys.filter(id => !visible.preKeys.includes(id))).toHaveLength(1)
       expect(await bundle(peer, target)).toEqual(visible)
       const consumed = visible.preKeys.find((id) => !during.preKeys.includes(id))
       expect(consumed).toBeDefined()
       await target.rotationFault(null)
       await retry
+      // Wait for the independent PEP reader to see the exact refill. The
+      // earlier rotation acknowledgement alone only confirms the old pool.
+      const replenished = { ...visible, preKeys: during.preKeys }
+      await expect.poll(() => bundle(peer, target)).toEqual(replenished)
       await exactlyOnce(target, first)
       const final = await bundle(peer, target)
-      expect(final).toEqual({ ...visible, preKeys: during.preKeys })
+      expect(final).toEqual(replenished)
       expect(final.preKeys).toHaveLength(100)
       expect(final.preKeys).not.toContain(consumed)
       const state = await target.rotationSnapshot()
@@ -207,6 +215,9 @@ describe.runIf(ws)('desktop signed prekey rotation over ejabberd', () => {
     await send(stable, target, 'The reading group meets at the library.')
     await send(target, stable, 'I reserved the table by the window.')
     await target.decide({ peer: stable.jid, fingerprint: stable.fingerprint, decision: 'verified' })
+    // Select delayed starts only from the pool published after the warm-up.
+    const warmPool = (await target.rotationSnapshot()).preKeys
+    await expect.poll(async () => (await bundle(stable, target)).preKeys).toEqual(warmPool)
     const original = await bundle(stable, target)
     const legacyBefore = await bundle(legacy, target, 'legacy')
     expect(legacyBefore.preKeys).toHaveLength(100)
@@ -244,7 +255,8 @@ describe.runIf(ws)('desktop signed prekey rotation over ejabberd', () => {
     const persisted = await resumed.rotationSnapshot()
     expect(persisted).toMatchObject({ active: newBundle.signed, previous: original.signed, expiresAt: exactExpiry, originalSlot: false })
     expect(persisted.preKeys).toEqual(expect.arrayContaining([held.pkId, later.pkId, archived.pkId]))
-    const read = await resumed.archive({ peer: archivePeer.jid, expected: [archived] })
+    const { archiveIds, ...read } = await resumed.archive({ peer: archivePeer.jid, expected: [archived] })
+    expect(archiveIds).toEqual([expect.stringMatching(/\S/)])
     expect(read).toEqual({ readable: [1], wire: [1], earlierWire: [] })
     const afterArchive = await resumed.rotationSnapshot()
     const archiveSessionWrites = afterArchive.sessionWrites - persisted.sessionWrites
@@ -254,7 +266,10 @@ describe.runIf(ws)('desktop signed prekey rotation over ejabberd', () => {
 
     await delayed.releaseFirst(held.id)
     await exactlyOnce(resumed, held)
-    expect((await resumed.rotationSnapshot()).sessionWrites).toBeGreaterThan(persisted.sessionWrites)
+    const afterDelayed = await resumed.rotationSnapshot()
+    expect(afterDelayed.sessionWrites).toBeGreaterThan(persisted.sessionWrites)
+    expect(afterDelayed.preKeys).not.toContain(held.pkId)
+    expect(afterDelayed.preKeys).toEqual(expect.arrayContaining([later.pkId, archived.pkId]))
     await send(resumed, delayed, 'Thanks, I will use that entrance.')
     const fresh = await connect('rotationfresh')
     const freshFirst = await fresh.holdFirst({ to: target.jid, device: target.device, body: 'The library has confirmed our reservation.' })
@@ -268,6 +283,8 @@ describe.runIf(ws)('desktop signed prekey rotation over ejabberd', () => {
     expect(pruned.previous).toBe(newBundle.signed)
     expect(pruned.originalSlot).toBe(false)
     expect(pruned.preKeys).toContain(later.pkId)
+    const publishedAtExpiry = await bundle(stable, resumed)
+    expect(publishedAtExpiry.preKeys).toEqual(pruned.preKeys)
     const beforeTrust = await resumed.previousTrust({ jid: expired.jid, deviceId: String(expired.device), fingerprint: expired.fingerprint })
     const cursor = await resumed.sentCursor()
     await expired.releaseFirst(later.id)
@@ -280,6 +297,7 @@ describe.runIf(ws)('desktop signed prekey rotation over ejabberd', () => {
     const expiredSessionWrites = afterExpiry.sessionWrites - pruned.sessionWrites
     expect(expiredSessionWrites).toBe(0)
     expect(afterExpiry).toEqual(pruned)
+    expect(await bundle(stable, resumed)).toEqual(publishedAtExpiry)
     expect(await resumed.sentSince({ from: cursor, to: expired.jid, allow: '' })).toBe(0)
     expect(await resumed.previousTrust({ jid: expired.jid, deviceId: String(expired.device), fingerprint: expired.fingerprint })).toEqual(beforeTrust)
     const [stableCursor, resumedCursor] = await Promise.all([stable.sentCursor(), resumed.sentCursor()])
