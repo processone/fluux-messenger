@@ -366,7 +366,11 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
 
           // Counting needs a persisted message anchor; RSM cursors also name signals.
           const walkOldestId = extras?.walkOldestId ?? walkExtentBottomId(fetched)
-          const { coverage: newCoverage, transition } = syncCoverageAfterArchiveMerge({
+          // A mid-walk newest page shows the live edge early; its extent is not the
+          // walk's, so it must not become (or replace) the coverage record.
+          const { coverage: newCoverage, transition } = extras?.keepCoverage
+            ? { coverage: facts.coverage, transition: 'none' as const }
+            : syncCoverageAfterArchiveMerge({
             coverage: facts.coverage,
             id: entityId,
             direction,

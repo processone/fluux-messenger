@@ -321,6 +321,8 @@ export interface ChatEvents {
     walkOriginTs?: number
     /** FORWARD only: the walk may close gaps but not open one. */
     healGapsOnly?: boolean
+    /** Gaps update as usual; the coverage record stays as it was. */
+    keepCoverage?: boolean
   }
 
   /**
@@ -631,6 +633,8 @@ export interface RoomEvents {
     walkOriginTs?: number
     /** FORWARD only: the walk may close gaps but not open one. */
     healGapsOnly?: boolean
+    /** Gaps update as usual; the coverage record stays as it was. */
+    keepCoverage?: boolean
   }
 
   /**

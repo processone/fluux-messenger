@@ -98,6 +98,13 @@ export interface HistoryQueryOptions {
    * the walk does not start at the top of held history (a fixed-window repair).
    */
   healGapsOnly?: boolean
+  /**
+   * A newest-page query (`before: ''`) that records gaps as usual but leaves the
+   * coverage record alone. Catch-up sends it mid-walk to show the newest
+   * messages early; the walk's own completion then settles coverage exactly as
+   * without it.
+   */
+  keepCoverage?: boolean
 }
 
 /**
@@ -160,6 +167,13 @@ export interface RoomHistoryQueryOptions {
    * the walk does not start at the top of held history (a fixed-window repair).
    */
   healGapsOnly?: boolean
+  /**
+   * A newest-page query (`before: ''`) that records gaps as usual but leaves the
+   * coverage record alone. Catch-up sends it mid-walk to show the newest
+   * messages early; the walk's own completion then settles coverage exactly as
+   * without it.
+   */
+  keepCoverage?: boolean
   /**
    * Max auto-pagination pages for a forward catch-up. Defaults to the background
    * cap; user-initiated repair passes a higher value to paginate large gaps to
@@ -433,4 +447,6 @@ export interface MergeArchiveExtras {
   /** FORWARD only: the walk may close gaps but must not open one, because it
    *  did not start at the top of held history. */
   healGapsOnly?: boolean
+  /** The merge updates gaps as usual but keeps the coverage record as it was. */
+  keepCoverage?: boolean
 }

@@ -362,9 +362,9 @@ export function createStoreBindings(
     stores.chat.setMAMError(conversationId, error, requestId)
   })
 
-  on('chat:history-messages', ({ conversationId, messages, page, complete, direction, isFetchLatest, preserveGapMarker, initialBefore, fetchLatestTopId, sawCoverageTop, walkCarriedModifications, initialAfter, walkOldestId, walkOriginTs, healGapsOnly }) => {
+  on('chat:history-messages', ({ conversationId, messages, page, complete, direction, isFetchLatest, preserveGapMarker, initialBefore, fetchLatestTopId, sawCoverageTop, walkCarriedModifications, initialAfter, walkOldestId, walkOriginTs, healGapsOnly, keepCoverage }) => {
     const stores = getStores()
-    stores.chat.mergeMAMMessages(conversationId, messages, page, complete, direction, { isFetchLatest, preserveGapMarker, extras: { initialBefore, fetchLatestTopId, sawCoverageTop, walkCarriedModifications, initialAfter, walkOldestId, walkOriginTs, healGapsOnly } })
+    stores.chat.mergeMAMMessages(conversationId, messages, page, complete, direction, { isFetchLatest, preserveGapMarker, extras: { initialBefore, fetchLatestTopId, sawCoverageTop, walkCarriedModifications, initialAfter, walkOldestId, walkOriginTs, healGapsOnly, keepCoverage } })
   })
 
   // A purged id-exact anchor (item-not-found degrade): strip the matching
@@ -619,10 +619,10 @@ export function createStoreBindings(
     stores.room.setRoomMAMError(roomJid, error, requestId)
   })
 
-  on('room:history-messages', ({ roomJid, messages, page, complete, direction, preserveGapMarker, isFetchLatest, emptyRoomArchive, initialBefore, fetchLatestTopId, sawCoverageTop, walkCarriedModifications, initialAfter, walkOldestId, walkOriginTs, healGapsOnly }) => {
+  on('room:history-messages', ({ roomJid, messages, page, complete, direction, preserveGapMarker, isFetchLatest, emptyRoomArchive, initialBefore, fetchLatestTopId, sawCoverageTop, walkCarriedModifications, initialAfter, walkOldestId, walkOriginTs, healGapsOnly, keepCoverage }) => {
     flushOccupants(roomJid)
     const stores = getStores()
-    stores.room.mergeRoomMAMMessages(roomJid, messages, page, complete, direction, { isFetchLatest, preserveGapMarker, extras: { emptyRoomArchive, initialBefore, fetchLatestTopId, sawCoverageTop, walkCarriedModifications, initialAfter, walkOldestId, walkOriginTs, healGapsOnly } })
+    stores.room.mergeRoomMAMMessages(roomJid, messages, page, complete, direction, { isFetchLatest, preserveGapMarker, extras: { emptyRoomArchive, initialBefore, fetchLatestTopId, sawCoverageTop, walkCarriedModifications, initialAfter, walkOldestId, walkOriginTs, healGapsOnly, keepCoverage } })
   })
 
   // Room twin of chat:mam-anchor-purged (see above).

@@ -615,7 +615,7 @@ export class MAM extends BaseModule {
   ): Promise<HistoryResult> {
     const session = this.captureQuery()
     const requestId = generateUUID()
-    const { with: withJid, max = 50, before = '', start, end, after, preserveGapMarker, dateLookup, maxAutoPages: maxAutoPagesOpt, walkOriginTs, healGapsOnly } = options
+    const { with: withJid, max = 50, before = '', start, end, after, preserveGapMarker, dateLookup, maxAutoPages: maxAutoPagesOpt, walkOriginTs, healGapsOnly, keepCoverage } = options
     const conversationId = getBareJid(withJid)
     if (dateLookup && !start) throw new Error('Date lookup needs a start')
     const trace = readContext?.trace
@@ -947,6 +947,7 @@ export class MAM extends BaseModule {
         direction,
         preserveGapMarker,
         isFetchLatest: direction === 'backward' && !before,
+        keepCoverage,
         walkCarriedModifications,
         ...(direction === 'backward' ? {
           initialBefore: before,
@@ -1163,7 +1164,7 @@ export class MAM extends BaseModule {
     const replayCurrent = this.roomReplayOrigins.get(options) ?? this.captureRoomReplay()
     const session = this.captureQuery()
     const requestId = generateUUID()
-    const { roomJid, max = 50, before, after, start, end, dateLookup, maxAutoPages: maxAutoPagesOpt, walkOriginTs, healGapsOnly } = options
+    const { roomJid, max = 50, before, after, start, end, dateLookup, maxAutoPages: maxAutoPagesOpt, walkOriginTs, healGapsOnly, keepCoverage } = options
     const preserveGapMarker = end === undefined ? options.preserveGapMarker : true
     if (dateLookup && !start) throw new Error('Date lookup needs a start')
     const roomMamStart = Date.now()
@@ -1481,6 +1482,7 @@ export class MAM extends BaseModule {
           initialBefore: before ?? '',
           fetchLatestTopId,
           sawCoverageTop,
+          keepCoverage,
           walkCarriedModifications:
             backwardModifications.retractions.length + backwardModifications.corrections.length +
             backwardModifications.fastenings.length + backwardModifications.reactions.length > 0,
@@ -2329,7 +2331,8 @@ export class MAM extends BaseModule {
         start?: string
         maxAutoPages?: number
         walkOriginTs?: number
-      }) => Promise<{ complete: boolean; page: { first?: string }; messages: Array<{ timestamp?: Date }>; degradedToFetchLatest?: boolean }>
+        keepCoverage?: boolean
+      }) => Promise<{ complete: boolean; page: { first?: string; last?: string }; messages: Array<{ timestamp?: Date }>; degradedToFetchLatest?: boolean }>
     },
   ): Promise<void> {
     const { sessionStartTime, stitchReadPointer = false } = options
@@ -2348,11 +2351,28 @@ export class MAM extends BaseModule {
     // Phase A — align to live, anchored on the COVERAGE pointer (id-exact
     // when available; `after` here is the local downloaded edge, never the
     // XEP-0490 read pointer).
-    const initial = await io.query({
+    //
+    // An open entity is on screen, so it probes ONE forward page; when that leaves a stretch
+    // it shows the newest page before the rest of the walk, then resumes the same walk. The
+    // newest page records its gap but keeps the coverage record: the resumed walk, not that
+    // page, decides coverage, so the end state matches the walk-then-bail order.
+    const openAtStart = isForward && io.isActive()
+    let initial = await io.query({
       ...q,
       max: isForward ? MAM_CATCHUP_FORWARD_MAX : MAM_CATCHUP_BACKWARD_MAX,
-      ...(isForward ? { maxAutoPages: MAM_CATCHUP_FORWARD_BAIL_PAGES } : {}),
+      ...(isForward ? { maxAutoPages: openAtStart ? 1 : MAM_CATCHUP_FORWARD_BAIL_PAGES } : {}),
     })
+    if (openAtStart && !initial.complete && !initial.degradedToFetchLatest && initial.page.last) {
+      await io.query({ max: MAM_CATCHUP_BACKWARD_MAX, before: '', keepCoverage: true })
+      // The probe's last id is the resume cursor; the origin stays the held edge's so the
+      // resumed pages still heal the gaps at or above it.
+      initial = await io.query({
+        after: initial.page.last,
+        walkOriginTs: q.walkOriginTs,
+        max: MAM_CATCHUP_FORWARD_MAX,
+        maxAutoPages: MAM_CATCHUP_FORWARD_BAIL_PAGES - 1,
+      })
+    }
     let windowBottom: string | undefined
     let windowBottomDescendedFromLiveEdge = false
     // Whether the query that established `windowBottom` reported complete:
