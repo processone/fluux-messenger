@@ -34,6 +34,7 @@ export const changelog: ChangelogEntry[] = [
         'The Windows top bar no longer repeats the window title, even when no conversations are pinned. The title still appears in the taskbar and Alt+Tab',
         'On the web and iPhone, Fluux now asks before sending an unencrypted message in a one-to-one chat that contains OMEMO messages it cannot read',
         'When Fluux cannot confirm your OpenPGP trust decisions, Settings → Encryption → OpenPGP now shows how to compare contact fingerprints and asks you to confirm before it saves the current decisions as the new reference. Re-verify and continue is gone',
+        'Emoji suggestions while you type a message now find emoji by their names in your app language, such as :yeux in French, and show those names. English shortcodes such as :eyes: still work',
       ],
     }, {
       type: 'fixed',

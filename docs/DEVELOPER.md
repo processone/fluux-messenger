@@ -1602,13 +1602,19 @@ and native contract checks do not qualify signed-app appearance, clicks or Focus
 The picker retains the locked `@emoji-mart/data` English catalog. Local names and
 keywords come from the Unicode CLDR 49.0.0 full primary and derived annotation
 packages, joined on the base glyph (with a presentation-selector-only fallback).
-App locale `nb` uses `no`; `zh-CN` uses `zh`. The composer shortcode catalog is not
-part of this data. If a CLDR entry is missing, English search still works.
+App locale `nb` uses `no`; `zh-CN` uses `zh`. Composer emoji completion matches the
+same names and keywords besides the English shortcodes, and shows the local name; a
+closing colon still resolves only English shortcodes. If a CLDR entry is missing,
+English search still works.
 
 Localized ranking favors exact names and keywords, using name phrases and word
 prefixes as relevance signals without dropping substring matches. Exact English
 IDs still come first. In French, `anniversaire` and `anniv` put birthday emoji
-first and leave broader anniversary matches in the list.
+first and leave broader anniversary matches in the list. Composer completion shares
+these match tiers (`apps/fluux/src/emoji-search/localTerms.ts`) and orders them around
+its English ones: exact shortcode, exact local names and keywords, English shortcode
+and keyword prefixes, local word prefixes, English name substrings, then local
+substrings.
 
 From the repository root after `npm ci`, download the two pinned archives into a
 scratch directory and regenerate. The script checks each archive's SHA-256 before
@@ -1626,7 +1632,8 @@ node scripts/generate-emoji-search.mjs "$cldr_dir" --check
 
 The native frontend bundles the same hashed locale assets as the web build.
 Workbox excludes the JSON dictionaries from the startup precache. The picker
-requests the selected dictionary on open and Workbox caches successful requests
+requests the selected dictionary on open, and composer completion on its first
+shortcode; they share one download per language. Workbox caches successful requests
 on demand. A first page without a worker controller uses the same cache directly
 so that the first successful load also survives offline. The small Emoji Mart
 label tables travel with the picker code, with English for languages that lack a table. The redistribution notices ship as

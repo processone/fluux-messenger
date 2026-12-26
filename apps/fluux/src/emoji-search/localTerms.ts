@@ -1,0 +1,90 @@
+import type { EmojiSearchPack } from './cachePolicy'
+
+/** One emoji's app-language name and keywords, normalized for matching. */
+export interface LocalizedSearchTerm {
+  id: string
+  /** The CLDR name as written, for display. */
+  label: string
+  name: string
+  keywords: string[]
+  nameTokens: string[]
+  keywordTokens: string[][]
+}
+
+/** A pack's terms keyed by emoji ID, in pack order. */
+export type LocalizedSearchTerms = ReadonlyMap<string, LocalizedSearchTerm>
+
+/** How a term matched, strongest first. */
+export type LocalizedMatchTier =
+  | 'exactName' | 'namePhrase' | 'exactKeyword' | 'bothPrefix' | 'namePrefix' | 'keywordPrefix' | 'loose'
+
+export interface LocalizedQuery {
+  normalized: string
+  words: string[]
+  tokens: string[]
+}
+
+/** Case- and Latin-accent-insensitive; marks on other scripts, such as Arabic, keep their meaning. */
+export function normalizeLocalizedSearchText(value: string) {
+  return value.toLowerCase().normalize('NFD')
+    .replace(/(\p{Script=Latin})\p{M}+/gu, '$1')
+    .normalize('NFC').trim().replace(/\s+/gu, ' ')
+}
+
+function boundaryTokens(value: string) {
+  return value.split(/[\p{P}\s]+/u).filter(Boolean)
+}
+
+function phraseMatch(tokens: string[], query: string[]): 'whole' | 'prefix' | undefined {
+  const last = query.length - 1
+  let match: 'prefix' | undefined
+  for (let start = 0; start + query.length <= tokens.length; start++) {
+    if (!query.every((token, index) => index === last || token === tokens[start + index])) continue
+    if (tokens[start + last] === query[last]) return 'whole'
+    if (tokens[start + last].startsWith(query[last])) match = 'prefix'
+  }
+  return match
+}
+
+export function localizedSearchTerms(pack: EmojiSearchPack): LocalizedSearchTerms {
+  return new Map(Object.entries(pack.entries).map(([id, [label, ...keywords]]) => {
+    const name = normalizeLocalizedSearchText(label)
+    const normalizedKeywords = keywords.map(normalizeLocalizedSearchText)
+    return [id, {
+      id, label, name, keywords: normalizedKeywords,
+      nameTokens: boundaryTokens(name), keywordTokens: normalizedKeywords.map(boundaryTokens),
+    }]
+  }))
+}
+
+export function prepareLocalizedQuery(query: string): LocalizedQuery | undefined {
+  const normalized = normalizeLocalizedSearchText(query)
+  if (!normalized) return
+  return {
+    normalized,
+    words: normalized.split(' '),
+    // Boundaries affect rank only: older substring matches must stay eligible, including unsegmented scripts.
+    tokens: Array.from(normalized).length > 1 ? boundaryTokens(normalized) : [],
+  }
+}
+
+/**
+ * How `term` matches `query`, or undefined when it does not. Every word of the query must
+ * occur somewhere in the name or keywords; word boundaries only decide the tier.
+ */
+export function classifyLocalizedTerm(term: LocalizedSearchTerm, query: LocalizedQuery): LocalizedMatchTier | undefined {
+  const { normalized, words, tokens } = query
+  if (term.name === normalized) return 'exactName'
+  const exactKeyword = term.keywords.includes(normalized)
+  if (!exactKeyword
+    && !words.every(word => term.name.includes(word) || term.keywords.some(keyword => keyword.includes(word)))) return
+
+  const nameMatch = tokens.length ? phraseMatch(term.nameTokens, tokens) : undefined
+  if (nameMatch === 'whole' || (exactKeyword && nameMatch === 'prefix')) return 'namePhrase'
+  if (exactKeyword) return 'exactKeyword'
+  const keywordPrefix = tokens.length > 0 && term.keywordTokens.some(keywordTokens => phraseMatch(keywordTokens, tokens))
+  if (nameMatch && keywordPrefix) return 'bothPrefix'
+  if (nameMatch) return 'namePrefix'
+  if (keywordPrefix) return 'keywordPrefix'
+  return 'loose'
+}

@@ -52,6 +52,7 @@ vi.mock('./ContactSelector', () => ({
 }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({
   t: (key: string) => key === 'chat.encryption.omemoNoTrustedDevices' ? en.chat.encryption.omemoNoTrustedDevices : key,
+  i18n: { resolvedLanguage: 'en' },
 }) }))
 
 async function device(jid: string, network?: MockNetwork) {
