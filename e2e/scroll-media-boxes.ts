@@ -365,15 +365,21 @@ test('a row resized above the viewport during a trusted WebKit wheel burst is co
   for (let i = 0; i < 10; i++) await page.mouse.wheel(0, 40)
   const part2 = await growAboveReader(page, RESIZE_PX)
   await waitForDelivery(page, part2.growIndex, part2.resizeAt)
+  // The timing check and the click run in one browser call, so the hold cannot lapse between them.
   const atJump = await page.evaluate(({ resizeAt, delta }) => {
     const r = (window as any).__mediaScroll
     const lastWheel = Math.max(...r.wheel.filter((w: any) => w.phase === 'jump').map((w: any) => w.t))
-    const written = r.writes.filter((w: any) => w.t > resizeAt && Math.abs(w.after - w.before - delta) <= 2)
-    return { sinceWheel: performance.now() - lastWheel, written: written.length }
+    const clickAt = performance.now()
+    const writtenBeforeClick = r.writes.filter((w: any) => w.t > resizeAt && w.t < clickAt && Math.abs(w.after - w.before - delta) <= 2).length
+    const fab = document.querySelector('[data-fab="scroll-to-bottom"]') as HTMLElement
+    fab.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    return { clickAt, sinceWheel: clickAt - lastWheel, writtenBeforeClick }
   }, { resizeAt: part2.resizeAt, delta: RESIZE_PX })
-  expect(atJump.written, 'the correction was written before the jump started').toBe(0)
+  expect(atJump.writtenBeforeClick, 'the correction was written before the jump started').toBe(0)
   expect(atJump.sinceWheel, 'the jump did not start inside the wheel hold').toBeLessThan(HOLD_MS)
-  await page.locator('[data-fab="scroll-to-bottom"]').dispatchEvent('click')
+  // The held correction is written after the jump starts, once the wheel settles.
+  await page.waitForFunction(({ clickAt, delta }) => (window as any).__mediaScroll.writes.some(
+    (w: any) => w.t > clickAt && Math.abs(w.after - w.before - delta) <= 2), { clickAt: atJump.clickAt, delta: RESIZE_PX })
   await page.waitForTimeout(400)
   const landedAt = await getScrollTop(page)
   const bottom = await page.evaluate(() => {
