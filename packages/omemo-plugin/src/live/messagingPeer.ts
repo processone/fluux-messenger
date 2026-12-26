@@ -339,6 +339,8 @@ function activePlugin(): pluginExports.OmemoPlugin {
 
 async function enable(both: boolean): Promise<Identity> {
   const { OmemoPlugin } = await import(new URL('../../dist/index.js', import.meta.url).href) as typeof pluginExports
+  const legacyOnly = !both && options.formats.length === 1 && options.formats[0] === 'legacy'
+  let registeringLegacyOnly = legacyOnly
   const replacementId = reuseDeviceId
   class LivePlugin extends OmemoPlugin {
     override async init(ctx: PluginContext): Promise<void> {
@@ -357,6 +359,12 @@ async function enable(both: boolean): Promise<Identity> {
       // without any of those hints, keeping real IQ replies intact.
       const subscribe = ctx.xmpp.subscribePEP.bind(ctx.xmpp)
       const xmpp = Object.create(ctx.xmpp) as PluginContext['xmpp']
+      // A legacy-only installation must never momentarily advertise OMEMO 2.
+      // Keep real bundle publication, later dual publication and withdrawals.
+      xmpp.publishPEP = async (node, item, config) => {
+        if (registeringLegacyOnly && node === listNodes.omemo2) return
+        await ctx.xmpp.publishPEP(node, item, config)
+      }
       xmpp.subscribePEP = (owner, node, callback) => subscribe(owner, node, item => {
         if (owner !== missedPeer || !Object.values(listNodes).includes(node)) callback(item)
       })
@@ -376,9 +384,18 @@ async function enable(both: boolean): Promise<Identity> {
   client.e2ee.setSendPolicy(options.opportunistic ? 'opportunistic' : 'strict')
   async function register(): Promise<Identity> {
     const identity = await next.ensureIdentity()
+    registeringLegacyOnly = false
     const device = Number(identity.devices?.[0]?.deviceId)
     if (!Number.isSafeInteger(device) || device <= 0) throw new Error('No published device ID')
-    if (both) await client.barrier()
+    if (legacyOnly) {
+      // Read back both real PEP lists. Never silently remove a pre-existing
+      // modern entry when reopening an installation.
+      const lists = await handlers.publication([device])
+      if (lists.omemo2.listed.includes(device) || !lists.legacy.listed.includes(device)) {
+        throw new Error('Expected only a legacy device advertisement')
+      }
+    }
+    if (both || legacyOnly) await client.barrier()
     else await mask(device)
     registrationReady = true
     return { jid, device, fingerprint: identity.fingerprint }

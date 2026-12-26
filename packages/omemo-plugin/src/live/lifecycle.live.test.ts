@@ -75,7 +75,7 @@ describe.runIf(ws)('session 06: OMEMO lifecycle through ejabberd', () => {
 
     function summarizeTrust(list: Awaited<ReturnType<LivePeer['trust']>>, fingerprint: string) {
       const row = list.identities.find((identity) => identity.fingerprint === fingerprint)
-      return row && { trust: row.trust, used: row.usedForEncryption, reason: row.notUsedReason,
+      return row && { version: row.version, trust: row.trust, used: row.usedForEncryption, reason: row.notUsedReason,
         inactive: row.inactiveSince !== undefined }
     }
 
@@ -243,6 +243,36 @@ describe.runIf(ws)('session 06: OMEMO lifecycle through ejabberd', () => {
       await Promise.all([exactlyOnce(target, resident), exactlyOnce(sibling, resident)])
       expect(await target.observe(unread)).toMatchObject({ wire: [], events: 0 })
 
+      // These dual publications are intentional. A verified identity still
+      // needs separate consent each time its modern advertisement disappears.
+      const downgradeApprovals: number[] = []
+      async function restoreFormat(...peers: LivePeer[]) {
+        const to = peers[0].jid
+        const dual = await sender.trust(to)
+        expect(dual.listUnavailable).toBe(false)
+        for (const peer of peers) {
+          expect(summarizeTrust(dual, peer.fingerprint)).toMatchObject({
+            trust: 'verified', version: 'omemo2', used: true,
+          })
+          await peer.mask(peer.device)
+        }
+        if (protocol !== 'legacy') return
+
+        const from = await sender.sentCursor()
+        const blocked = await sender.send({ to, body: phrases[5] })
+        expect(blocked.code).toBe('omemo-protocol-downgrade')
+        expect(blocked.id).toBeUndefined()
+        expect(blocked.outgoing).toEqual([])
+        for (const peer of peers) {
+          expect(summarizeTrust(await sender.trust(to), peer.fingerprint)).toMatchObject({
+            trust: 'verified', version: 'legacy', reason: 'protocol-downgrade', used: false,
+          })
+          await sender.decide({ peer: to, fingerprint: peer.fingerprint, decision: 'accept-downgrade' })
+        }
+        expect(await sender.sentSince({ from, to, allow: '' })).toBe(0)
+        downgradeApprovals.push(peers.length)
+      }
+
       await target.publishBoth()
       await sibling.publishBoth()
       const devices = [target.device, sibling.device]
@@ -255,7 +285,7 @@ describe.runIf(ws)('session 06: OMEMO lifecycle through ejabberd', () => {
         trust: 'verified', inactive: true, used: false,
       })
       expect(await target.timeline({ peer: sender.jid, expected: [resident] })).toEqual([1])
-      await sibling.mask(sibling.device)
+      await restoreFormat(sibling)
       const during = await send(3, sibling)
       await exactlyOnce(sibling, during)
 
@@ -272,12 +302,11 @@ describe.runIf(ws)('session 06: OMEMO lifecycle through ejabberd', () => {
       expect(summarizeTrust(await sender.trust(target.jid), target.fingerprint)).toMatchObject({
         trust: 'verified', inactive: false, used: true,
       })
-      await target.mask(target.device)
-      await sibling.mask(sibling.device)
+      await restoreFormat(target, sibling)
       const after = await send(4, target, sibling)
       await Promise.all([exactlyOnce(target, after), exactlyOnce(sibling, after)])
       expect((await target.observe(during)).delivered).toBe(0)
-      return { publishedDevicesAndBundlesPerProtocol: [2, 1, 2], noEarlierArchiveCopy: true, readableHistoryWhileDisabled: 1,
+      return { downgradeApprovals, publishedDevicesAndBundlesPerProtocol: [2, 1, 2], noEarlierArchiveCopy: true, readableHistoryWhileDisabled: 1,
         previouslyUnreadArchiveDecrypted: true, localAndPeerVerificationRetained: true, siblingContinued: true }
     })
 
