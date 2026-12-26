@@ -18,8 +18,9 @@ import {
 } from './tanstackVirtualBridge'
 
 // The version lock (apps/fluux/package.json holds react-virtual at exactly this version, which
-// fixes virtual-core) and the private names in tanstackVirtualBridge.ts are one contract: a library
-// update is a deliberate change to both this file and the bridge, never a silent drift.
+// fixes virtual-core) and the private names in tanstackVirtualBridge.ts are one contract. This file
+// detects version and member drift, so a library update cannot land silently; a person still reads
+// what the library changed and edits the bridge only where a member's meaning changed.
 const LOCKED = { reactVirtual: '3.15.4', virtualCore: '3.22.2' } as const
 
 function liveVirtualizer() {
