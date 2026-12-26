@@ -1067,7 +1067,7 @@ import UniformTypeIdentifiers
             let (result, decisions) = try push(body, from: from, encrypted: encrypted, names: names, snapshot: snapshot)
             precondition(!isEmpty(result) && !decisions.contains { $0.hasPrefix("dropped") }, "\(why): \(decisions)")
             if !neutral {
-                precondition(result.title == "Team" && result.interruptionLevel != .passive && result.sound != nil,
+                precondition(result.title == (names.rooms[from] ?? names.contacts[from]) && result.interruptionLevel != .passive && result.sound != nil,
                              "\(why): a kept push shows the room's active alert, not a neutral or passive one")
             }
         }
