@@ -772,41 +772,64 @@ import UniformTypeIdentifiers
         print("muc_nick passed")
     }
 
-    /// A room set to Off arrives passively, without sound or badge, and stays out of the shared badge.
+    /// FLM-1970, the captain's tick "Rooms set to Off": the push of a room set to Off is dropped, recorded as its
+    /// own decision, and stays out of the shared badge and the unread widget list.
     static func quietRoom() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("quiet-room-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
         let json = #"{"account":"me@example.com","contacts":{"alice@example.com":"Alice"},"rooms":{"quiet@muc.example.com":"Quiet","team@muc.example.com":"Team"},"quietRooms":["quiet@muc.example.com","gone@muc.example.com"]}"#
         let names = try JSONDecoder().decode(SharedNames.self, from: Data(json.utf8))
         let badge = SharedBadge(unread: [], events: 2, notifyAllRooms: ["team@muc.example.com", "quiet@muc.example.com"], account: "me@example.com")
-        try badge.writeIfChanged(root: root)
-        func deliver(_ from: String, _ extra: [String: Any] = [:]) -> UNNotificationContent {
+        let list = UnreadList(account: "me@example.com", total: badge.count, rows: [], updated: 1)
+        struct Delivered { let content: UNNotificationContent; let decisions: [String]; let badge: SharedBadge?; let list: UnreadList? }
+        func deliver(_ from: String, _ extra: [String: Any] = [:], names: SharedNames = names) throws -> Delivered {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("quiet-room-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            try badge.writeIfChanged(root: root)
+            try list.write(root: root)
+            let journal = try NotificationDiagnostic(root: root)
+            try journal.activate()
             let content = UNMutableNotificationContent()
+            content.title = "Quiet"
             content.body = "Hello"
             content.sound = .default
             content.userInfo = ["from": from, "to": "me@example.com"].merging(extra) { $1 }
-            var output: UNNotificationContent?
+            var output: [UNNotificationContent] = []
             let service = NotificationService()
             service.loadNames = { names }
+            service.isSignedOut = { false }
             service.readSnapshot = { nil }
             service.ledgerRoot = { root }
-            service.didReceive(UNNotificationRequest(identifier: "quiet-room", content: content, trigger: nil)) { output = $0 }
-            return output!
+            service.didReceive(UNNotificationRequest(identifier: "quiet-room", content: content, trigger: nil)) { output.append($0) }
+            precondition(output.count == 1, "exactly one hand-off")
+            let raw = try JSONSerialization.jsonObject(with: journal.export()) as! [[String: Any]]
+            return Delivered(content: output[0], decisions: raw.map { $0["decision"] as! String }.filter { !$0.hasPrefix("widget") },
+                             badge: SharedBadge.load(root: root), list: UnreadList.load(root: root))
         }
-        let quiet = deliver("quiet@muc.example.com", ["muc_nick": "Alice"])
-        precondition(quiet.interruptionLevel == .passive && quiet.sound == nil && quiet.badge == nil,
-                     "An Off room arrives passively, without sound or badge value")
-        precondition(quiet.title == "Quiet" && quiet.subtitle == "Alice" && quiet.body == "Hello")
-        precondition(SharedBadge.load(root: root) == badge, "An Off room never joins the shared badge")
-        let occupant = deliver("quiet@muc.example.com/Alice")
-        precondition(occupant.interruptionLevel == .passive && occupant.badge == nil, "An occupant JID is the same room")
-        let loud = deliver("team@muc.example.com", ["muc_nick": "Alice"])
-        precondition(loud.interruptionLevel != .passive && loud.sound != nil, "Another room keeps its alert and sound")
-        let unknown = deliver("gone@muc.example.com", ["muc_nick": "Alice"])
-        precondition(unknown.interruptionLevel != .passive, "A quiet entry for a room the account does not know does nothing")
-        let direct = deliver("alice@example.com")
-        precondition(direct.interruptionLevel != .passive && direct.sound != nil, "A contact keeps its alert")
+        func isEmpty(_ c: UNNotificationContent) -> Bool {
+            c.title.isEmpty && c.subtitle.isEmpty && c.body.isEmpty && c.userInfo.isEmpty && c.sound == nil
+                && c.badge == nil && c.threadIdentifier.isEmpty && c.attachments.isEmpty
+        }
+        for from in ["quiet@muc.example.com", "quiet@muc.example.com/Alice"] {
+            let quiet = try deliver(from, from.contains("/") ? [:] : ["muc_nick": "Alice"])
+            precondition(isEmpty(quiet.content), "An Off room's push is dropped: \(from)")
+            precondition(quiet.decisions == ["received", "droppedQuietRoom"], "\(from): \(quiet.decisions)")
+            precondition(quiet.badge == badge, "An Off room never joins the shared badge")
+            precondition(quiet.list == list, "An Off room adds no unread widget row")
+        }
+        // The same push counts and alerts from a room at another level, so the checks above can see a write.
+        let loud = try deliver("team@muc.example.com", ["muc_nick": "Alice"])
+        precondition(!isEmpty(loud.content) && loud.content.sound != nil, "Another room keeps its alert and sound")
+        precondition(loud.badge != badge && loud.list != list && !loud.decisions.contains { $0.hasPrefix("dropped") })
+        let unknown = try deliver("gone@muc.example.com", ["muc_nick": "Alice"])
+        precondition(!isEmpty(unknown.content) && unknown.content.sound != nil,
+                     "An Off entry for a room the account does not know drops nothing")
+        let direct = try deliver("alice@example.com")
+        precondition(direct.content.title == "Alice" && direct.content.sound != nil, "A contact keeps its alert")
+        // Without a confirmed account the mirror's Off list proves nothing: today's neutral alert stays.
+        var unconfirmed = names; unconfirmed.account = nil
+        let neutral = try deliver("quiet@muc.example.com", ["muc_nick": "Alice"], names: unconfirmed)
+        precondition(neutral.content.title == "Fluux" && neutral.decisions.contains("wrongAccount")
+                     && !neutral.decisions.contains { $0.hasPrefix("dropped") }, "\(neutral.decisions)")
         print("quiet-room passed")
     }
 
@@ -847,8 +870,9 @@ import UniformTypeIdentifiers
     }
 
 
-    /// FLM-1970: the three ticked cases hand iOS empty content; every case where the mirror cannot say who is
-    /// signed in, and the deadline, keep delivering today's alert.
+    /// FLM-1970: own room messages, another account's pushes and pushes after logout hand iOS empty content
+    /// (Off rooms: `quietRoom`); every case where the mirror cannot say who is signed in, and the deadline, keep
+    /// delivering today's alert.
     static func filtering() throws {
         let account = "me@example.com", other = "tybalt@capulet.example", room = "team@muc.example.com"
         func isEmpty(_ c: UNNotificationContent) -> Bool {

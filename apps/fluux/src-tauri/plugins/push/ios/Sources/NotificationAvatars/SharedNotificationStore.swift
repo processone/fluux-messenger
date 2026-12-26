@@ -58,7 +58,7 @@ struct SharedNames: Codable {
     var rooms: [String: String] = [:]
     var avatars: [String: String] = [:]
     var roomParticipants: [String: SharedRoomParticipants] = [:]
-    /// Rooms whose notification level is Off: their pushes arrive passively and are never counted.
+    /// Rooms whose notification level is Off: the extension drops their pushes, so they are never shown or counted.
     var quietRooms: [String] = []
     var conversations: [ShortcutConversation] = []
     var account: String?
