@@ -81,6 +81,17 @@ cases, each recorded as its own diagnostic decision before the handoff:
 | The push's `to` names a valid account other than the signed-in one | `droppedOtherAccount` | A named signed-in account |
 | A push after an explicit logout | `droppedSignedOut` | The `NotificationSignedOut` marker, written only by the app's logout and removed by the next sign-in |
 | A push from a room set to Off | `droppedQuietRoom` | A named signed-in account and the room in both the mirror's `rooms` and `quietRooms` |
+| A readable room message at Mentions only that does not mention the user | `droppedNotMentioned` | The room in the mirror's `mentionsOnlyRooms`, a known own nick, and readable text (see below) |
+
+A Mentions-only room (the default level, `resolveNotifyLevel` of the app, shared next to the Off list) alerts only for a
+mention. The extension applies the SDK's `checkForMention` rule to the whole push body, quoted lines included, so a
+doubtful case alerts: `@nick` anywhere, `nick:` or `nick,` at the start, a bare `nick ` of five or more characters at the
+start, and `@all`, all matched case-insensitively against the room nick in `roomParticipants` (`ownNick`). `RoomMention` in
+`NotificationPresentation.swift` is the Swift twin; `tests/fixtures/mention-detection.json` holds the examples both the SDK
+and the Swift tests read. The push is kept when the extension cannot judge it: an encrypted push, a recognized or generic
+placeholder (`New message`, `New activity`), blank text, an unknown own nick, a room the mirror does not list at Mentions
+only (including a room at All messages) and a room at Off, which is dropped by its own rule. A message that mentions the user in a way
+the rule does not match, such as a different spelling of the nick, is dropped like any other.
 
 `SharedNames.load()` also returns an empty mirror when the file is missing or unreadable (before
 first unlock) and while an account switch is in flight, so an empty mirror alone never drops. Those

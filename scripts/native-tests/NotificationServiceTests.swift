@@ -1001,6 +1001,95 @@ import UniformTypeIdentifiers
         print("filtering passed")
     }
 
+    /// Intent (FLM-2115): in a Mentions-only room the extension drops a readable push that neither names the own
+    /// room nick by the app's rule nor contains @all, and keeps every push it cannot judge. The mention examples
+    /// are `tests/fixtures/mention-detection.json`, which the SDK's tests read too.
+    static func mentionsOnly(fixture: String) throws {
+        struct Case: Decodable { let id: String; let nick: String; let body: String; let mention: Bool; let all: Bool }
+        struct Fixture: Decodable { let cases: [Case] }
+        let cases = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: URL(fileURLWithPath: fixture))).cases
+        precondition(cases.count > 10)
+        for c in cases {
+            precondition(RoomMention.mentionsNick(c.body, nick: c.nick) == c.mention, "\(c.id): mention")
+            precondition(RoomMention.mentionsAll(c.body) == c.all, "\(c.id): all")
+        }
+
+        let account = "me@example.com", room = "team@muc.example.com"
+        func isEmpty(_ c: UNNotificationContent) -> Bool {
+            c.title.isEmpty && c.subtitle.isEmpty && c.body.isEmpty && c.userInfo.isEmpty && c.sound == nil
+        }
+        var names = SharedNames(contacts: ["alice@example.com": "Alice"], rooms: [room: "Team", "quiet@muc.example.com": "Quiet", "loud@muc.example.com": "Loud"], account: account)
+        names.roomParticipants = [room: SharedRoomParticipants(ownNick: "Me", nicks: ["Alice", "Me"]),
+                                  "quiet@muc.example.com": SharedRoomParticipants(ownNick: "Me", nicks: ["Me"]),
+                                  "loud@muc.example.com": SharedRoomParticipants(ownNick: "Me", nicks: ["Me"])]
+        names.mentionsOnlyRooms = [room]
+        names.quietRooms = ["quiet@muc.example.com"]
+        func push(_ body: String, from: String = room, encrypted: Bool? = nil, names: SharedNames = names) throws -> (UNNotificationContent, [String]) {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let journal = try NotificationDiagnostic(root: root)
+            try journal.activate()
+            let content = UNMutableNotificationContent()
+            content.body = body
+            content.sound = .default
+            content.userInfo = ["from": from, "muc_nick": "Alice", "to": account]
+            if let encrypted { content.userInfo["encrypted"] = encrypted }
+            let service = NotificationService()
+            service.loadNames = { names }
+            service.readSnapshot = { nil }
+            service.ledgerRoot = { root }
+            var delivered: [UNNotificationContent] = []
+            service.didReceive(UNNotificationRequest(identifier: "mentions-only", content: content, trigger: nil)) { delivered.append($0) }
+            precondition(delivered.count == 1, "exactly one hand-off")
+            let raw = try JSONSerialization.jsonObject(with: journal.export()) as! [[String: Any]]
+            return (delivered[0], raw.map { $0["decision"] as! String }.filter { !$0.hasPrefix("widget") })
+        }
+        func dropped(_ body: String, _ why: String, encrypted: Bool? = nil) throws {
+            let (result, decisions) = try push(body, encrypted: encrypted)
+            precondition(isEmpty(result) && decisions == ["received", "droppedNotMentioned"], "\(why): \(decisions)")
+        }
+        func kept(_ body: String, _ why: String, from: String = room, encrypted: Bool? = nil, names: SharedNames = names) throws {
+            let (result, decisions) = try push(body, from: from, encrypted: encrypted, names: names)
+            precondition(!isEmpty(result) && !decisions.contains { $0.hasPrefix("dropped") }, "\(why): \(decisions)")
+        }
+
+        // The five pushes of the real-iPhone proof.
+        try kept("@Me lunch?", "@nick")
+        try kept("me: lunch?", "nick at the start")
+        try kept("@all standup moved", "@all")
+        try dropped("Anyone up for lunch?", "a plain message")
+        try kept("[OpenPGP-encrypted message]", "an encrypted placeholder")
+        // The whole text counts, quoted lines included.
+        try kept("> @Me said hi\nsure", "a mention in a quoted line")
+        try dropped("> hello\nsure", "a quote without a mention")
+        // Text it cannot judge keeps alerting.
+        try kept("Anyone up for lunch?", "encrypted flag", encrypted: true)
+        try kept("  \n ", "blank text")
+        try kept("New message", "generic text")
+        try kept("This message is encrypted", "legacy placeholder")
+        var unknownNick = names; unknownNick.roomParticipants = [:]
+        try kept("Anyone up for lunch?", "unknown own nick", names: unknownNick)
+        var unlisted = names; unlisted.mentionsOnlyRooms = []
+        try kept("Anyone up for lunch?", "room not listed at Mentions only", names: unlisted)
+        try kept("Anyone up for lunch?", "room at All messages", from: "loud@muc.example.com")
+        try kept("Anyone up for lunch?", "a contact", from: "alice@example.com")
+        // An Off room stays passive and is never judged by its mentions.
+        let (off, offDecisions) = try push("Anyone up for lunch?", from: "quiet@muc.example.com")
+        precondition(off.interruptionLevel == .passive && offDecisions.contains("quietRoom"), "\(offDecisions)")
+        var offAlsoListed = names; offAlsoListed.mentionsOnlyRooms = [room, "quiet@muc.example.com"]
+        let (offListed, _) = try push("Anyone up for lunch?", from: "quiet@muc.example.com", names: offAlsoListed)
+        precondition(offListed.interruptionLevel == .passive, "Off wins over a stale Mentions-only entry")
+        // Publishing the mirror keeps only listed rooms, and never a room that is Off.
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var input = names; input.mentionsOnlyRooms = [room, "gone@muc.example.com", "quiet@muc.example.com"]
+        try NotificationMirror.writeNames(input, root: root)
+        precondition(SharedNames.load(root: root).mentionsOnlyRooms == [room])
+        print("mentions-only passed")
+    }
+
     static func main() {
         switch CommandLine.arguments[1] {
         case "room-first":
@@ -1013,6 +1102,8 @@ import UniformTypeIdentifiers
             try! roomParticipants()
         case "filtering":
             try! filtering()
+        case "mentions-only":
+            try! mentionsOnly(fixture: CommandLine.arguments[2])
         case "account-guard":
             accountGuard()
         case "widget-reload":

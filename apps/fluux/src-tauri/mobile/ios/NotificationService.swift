@@ -39,6 +39,7 @@ final class NotificationService: UNNotificationServiceExtension {
             case .otherAccount: diagnostic(.droppedOtherAccount, nil)
             case .signedOut: diagnostic(.droppedSignedOut, nil)
             case .quietRoom: diagnostic(.droppedQuietRoom, nil)
+            case .notMentioned: diagnostic(.droppedNotMentioned, nil)
             }
             PreviewTrace.note("push \(tag): dropped, \(drop)")
             contentHandler(UNNotificationContent())

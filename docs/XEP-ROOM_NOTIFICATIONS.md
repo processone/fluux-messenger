@@ -68,9 +68,10 @@ A client MAY let the user pick a level for the current session only. The session
 
 ### 3.4 Closed-app push
 
-Push notifications delivered while the client is closed are built by the platform, not by the client, and the server keeps sending them. What Fluux does with the push of an Off room depends on the platform:
+Push notifications delivered while the client is closed are built by the platform, not by the client, and the server keeps sending them. What Fluux does with the push of an Off room or of an unmentioned room message depends on the platform:
 
 - iOS: the notification service extension reads the list of Off rooms the app last shared with it. It drops a push from one of them, so nothing is shown, and leaves the app icon badge and the unread widget list as they were. It drops a user's own room messages too.
+- iOS, Mentions only: the extension also reads the list of rooms at Mentions only (the default). For a readable push from one of them whose text neither mentions the user's room nick by the app's mention rule (`@nick` anywhere, `nick:` or `nick,` at the start, a bare nick of five or more characters at the start) nor contains `@all`, it shows nothing. The whole push text counts, quoted lines included. It keeps the alert when it cannot judge the push: encrypted or generic placeholder text, blank text, an unknown nick in the room, a room the app did not list, and a room at All messages.
 - Web: the service worker reads the list of Off rooms the app last stored. For a push from one of them it shows the notification with `silent` set and does not raise the badge dot.
 - Android: not quieted yet. The push alerts as before.
 

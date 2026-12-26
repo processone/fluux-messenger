@@ -744,12 +744,15 @@ Every payload needs `"aps": {"alert": {"title": "x", "body": "hello"}, "mutable-
 | Own room message | `"from": "team@muc.example.com", "muc_nick": "<your nick there>", "to": "me@example.com"` | Nothing shown, `droppedOwnRoomMessage` |
 | Another account | `"from": "alice@example.com", "to": "someone-else@example.com"` | Nothing shown, `droppedOtherAccount` |
 | After logout | `"from": "alice@example.com"`, sent after signing out | Nothing shown, `droppedSignedOut` |
+| Mentions-only room, plain text | `"from": "team@muc.example.com", "muc_nick": "alice", "to": "me@example.com"`, body `Anyone for lunch?` | Nothing shown, `droppedNotMentioned` |
+| Mentions-only room, mention | Same, body `@<your nick> lunch?`, `<your nick>: lunch?` or `@all lunch?` | Normal alert |
+| Mentions-only room, encrypted | Same, body `[OpenPGP-encrypted message]` | Normal alert |
 | Room set to Off | `"from": "<a room set to Off>", "muc_nick": "Alice", "to": "me@example.com"`, after the app ran with that level | Nothing shown, `droppedQuietRoom` |
 | Control | `"from": "alice@example.com", "to": "me@example.com"` | Normal alert |
 | Before first unlock | Any payload, after a restart and before unlocking | Neutral `Fluux` alert, no drop |
 
-Read `droppedOwnRoomMessage`, `droppedOtherAccount`, `droppedSignedOut` and `droppedQuietRoom` in the notification
-diagnostic.
+The room cases need the room joined at Mentions only on the signed-in device, so the mirror lists it with your nick there.
+Read `droppedOwnRoomMessage`, `droppedOtherAccount`, `droppedSignedOut`, `droppedQuietRoom` and `droppedNotMentioned` in the notification diagnostic.
 
 ### Notification recipient ownership
 

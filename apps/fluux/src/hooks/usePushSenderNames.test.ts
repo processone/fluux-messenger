@@ -45,7 +45,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => mockInv
 import { clearAppleConversationMirror } from '@/platform/apple/conversationMirror'
 import { pushSenderNames, usePushSenderNames } from './usePushSenderNames'
 
-type Named = { jid: string; name: string; notifyOffPersistent?: boolean; notifyOff?: boolean; notifyAll?: boolean; avatar?: string; avatarHash?: string; joined?: boolean; nickname?: string; occupants?: Map<string, { nick: string }> }
+type Named = { jid: string; name: string; notifyOffPersistent?: boolean; notifyOff?: boolean; notifyAll?: boolean; notifyAllPersistent?: boolean; avatar?: string; avatarHash?: string; joined?: boolean; nickname?: string; occupants?: Map<string, { nick: string }> }
 const roster = (...contacts: Named[]) => ({ accountJid: 'me@example.com', isLoaded: true, contacts: new Map(contacts.map((c) => [c.jid, c])) })
 const rooms = (...list: Named[]) => ({ rooms: new Map(list.map((r) => [r.jid, r])) })
 
@@ -125,7 +125,7 @@ describe('usePushSenderNames', () => {
 
     expect(mockInvoke).toHaveBeenCalledTimes(1)
     expect(mockInvoke).toHaveBeenCalledWith('plugin:push|set_sender_names', {
-      names: { account: 'me@example.com', avatars: {}, contacts: { 'alice@example.com': 'Alice' }, rooms: { 'team@muc.example.com': 'Team' }, conversations: [{ account: 'me@example.com', id: 'team@muc.example.com', name: 'Team', kind: 'groupchat' }] },
+      names: { account: 'me@example.com', avatars: {}, contacts: { 'alice@example.com': 'Alice' }, rooms: { 'team@muc.example.com': 'Team' }, mentionsOnlyRooms: ['team@muc.example.com'], conversations: [{ account: 'me@example.com', id: 'team@muc.example.com', name: 'Team', kind: 'groupchat' }] },
     })
   })
 
@@ -145,6 +145,25 @@ describe('usePushSenderNames', () => {
     roomState.set(rooms({ jid: 'saved@muc.example.com', name: 'Saved' }))
     await vi.advanceTimersByTimeAsync(1000)
     expect(shared().at(-1)).not.toHaveProperty('quietRooms')
+  })
+
+  it('shares each named room at Mentions only, the default level, so the extension can drop pushes that do not name the user', async () => {
+    // Intent: a Mentions-only room alerts for a mention or @all only while Fluux is closed.
+    renderHook(() => usePushSenderNames())
+    rosterState.set(roster())
+    roomState.set(rooms(
+      { jid: 'plain@muc.example.com', name: 'Plain' },
+      { jid: 'explicit@muc.example.com', name: 'Explicit', notifyAll: false },
+      { jid: 'all@muc.example.com', name: 'All', notifyAllPersistent: true },
+      { jid: 'session-all@muc.example.com', name: 'Session all', notifyAll: true },
+      { jid: 'off@muc.example.com', name: 'Off', notifyOffPersistent: true },
+      { jid: 'unnamed@muc.example.com', name: ' ' },
+    ))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(shared().at(-1)).toMatchObject({
+      mentionsOnlyRooms: ['explicit@muc.example.com', 'plain@muc.example.com'],
+      quietRooms: ['off@muc.example.com'],
+    })
   })
 
   it('writes again only when a name changes', async () => {

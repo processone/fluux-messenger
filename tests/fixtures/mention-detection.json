@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "description": "Mentions in a room message body, read by the SDK's checkForMention/mentionsAll and by the iPhone notification extension. `mention` is checkForMention(body, nick); `all` is mentionsAll(body). A push alerts in a Mentions-only room when either is true.",
+  "cases": [
+    {"id": "at-nick-start", "nick": "alice", "body": "@alice check this", "mention": true, "all": false},
+    {"id": "at-nick-middle", "nick": "alice", "body": "hey @alice check this", "mention": true, "all": false},
+    {"id": "at-nick-end", "nick": "alice", "body": "hey @alice", "mention": true, "all": false},
+    {"id": "at-nick-punctuation", "nick": "alice", "body": "hey @alice, check", "mention": true, "all": false},
+    {"id": "at-nick-case", "nick": "Alice", "body": "hey @ALICE", "mention": true, "all": false},
+    {"id": "at-nick-in-longer-word", "nick": "alice", "body": "hey @alicexyz", "mention": false, "all": false},
+    {"id": "at-nick-quoted-line", "nick": "alice", "body": "> @alice said hi\nsure", "mention": true, "all": false},
+    {"id": "nick-colon-start", "nick": "alice", "body": "alice: check this", "mention": true, "all": false},
+    {"id": "nick-comma-start", "nick": "alice", "body": "Alice, check this", "mention": true, "all": false},
+    {"id": "nick-colon-not-start", "nick": "alice", "body": "hey alice: check this", "mention": false, "all": false},
+    {"id": "bare-nick-long", "nick": "alice", "body": "alice check this", "mention": true, "all": false},
+    {"id": "bare-nick-short", "nick": "bob", "body": "bob check this", "mention": false, "all": false},
+    {"id": "bare-nick-without-space", "nick": "alice", "body": "alicex check this", "mention": false, "all": false},
+    {"id": "nick-with-regex-characters", "nick": "a.b+c(d)", "body": "@a.b+c(d) hello", "mention": true, "all": false},
+    {"id": "nick-dot-is-literal", "nick": "a.b", "body": "@axb hello", "mention": false, "all": false},
+    {"id": "plain-message", "nick": "alice", "body": "Anyone up for lunch?", "mention": false, "all": false},
+    {"id": "other-nick", "nick": "alice", "body": "@bob lunch?", "mention": false, "all": false},
+    {"id": "all", "nick": "alice", "body": "@all standup moved to 3pm", "mention": false, "all": true},
+    {"id": "all-case-end", "nick": "alice", "body": "heads-up @ALL", "mention": false, "all": true},
+    {"id": "all-punctuation", "nick": "alice", "body": "heads-up @all!", "mention": false, "all": true},
+    {"id": "all-inside-word", "nick": "alice", "body": "hey @allison", "mention": false, "all": false},
+    {"id": "all-without-at", "nick": "alice", "body": "all hands at 3pm", "mention": false, "all": false},
+    {"id": "all-quoted-line", "nick": "alice", "body": "> @all lunch?\nyes", "mention": false, "all": true},
+    {"id": "empty-nick", "nick": "", "body": "@ hello", "mention": false, "all": false}
+  ]
+}

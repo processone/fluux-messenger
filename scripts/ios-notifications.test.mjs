@@ -106,9 +106,9 @@ test('iOS notification conversation grouping', { skip: process.platform !== 'dar
   const scratch = mkdtempSync(join(tmpdir(), 'fluux-notification-test-'))
   try {
     const binary = compileNotificationTests(scratch, 'NotificationServiceTests.swift')
-    for (const scenario of ['room-first', 'room-participants', 'signed-out', 'account-guard', 'filtering', 'stalled-mirror-cleanup', 'widget-reload', 'uncovered-body', 'skip-journal', 'transport-export', 'account-switch', 'server-plaintext', 'direct', 'room', 'existing', 'missing', 'mirror', 'intents', 'suggestion-launch', 'conversations', 'muc-nick', 'quiet-room']) {
+    for (const scenario of ['room-first', 'room-participants', 'signed-out', 'account-guard', 'filtering', 'stalled-mirror-cleanup', 'widget-reload', 'uncovered-body', 'skip-journal', 'transport-export', 'account-switch', 'server-plaintext', 'direct', 'room', 'existing', 'missing', 'mirror', 'intents', 'suggestion-launch', 'conversations', 'muc-nick', 'quiet-room', 'mentions-only']) {
       await t.test(scenario, () => {
-        const output = execFileSync(binary, [scenario], { timeout: 60000 }).toString()
+        const output = execFileSync(binary, scenario === 'mentions-only' ? [scenario, fileURLToPath(new URL('../tests/fixtures/mention-detection.json', import.meta.url))] : [scenario], { timeout: 60000 }).toString()
         assert.match(output, /passed/)
         if (scenario === 'room-first') console.log(output.trim())
       })

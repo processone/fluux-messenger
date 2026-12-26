@@ -1,5 +1,5 @@
 import { connectionStore, roomStore, rosterStore, chatStore } from '@fluux/sdk'
-import { quietRoomJids } from '@/utils/quietRoomJids'
+import { quietRoomJids, mentionsOnlyRoomJids } from '@/utils/quietRoomJids'
 import { platform } from '@/platform'
 import { shortcutConversations } from '@/utils/shortcutConversation'
 import { observeWidgetSupport, widgetSessionSupported, type WidgetWriteResult } from './widgetSupport'
@@ -110,6 +110,9 @@ export function startAppleConversationMirror(): () => void {
     const quietRooms = ownsRoster && platform().os === 'ios'
       ? quietRoomJids(rooms.filter(room => names.rooms[room.jid]))
       : []
+    const mentionsOnlyRooms = ownsRoster && platform().os === 'ios'
+      ? mentionsOnlyRoomJids(rooms.filter(room => names.rooms[room.jid]))
+      : []
     const conversations = ownsRoster
       ? shortcutConversations(owner, chatStore.getState().conversations.values(), rooms)
       : []
@@ -117,7 +120,7 @@ export function startAppleConversationMirror(): () => void {
       entity.avatar?.startsWith('blob:') || entity.avatar?.startsWith('data:image/'))
     const preserveIfEmpty = !ownsRoster
     const signature = JSON.stringify({
-      owner, names, roomParticipants, quietRooms, conversations, preserveIfEmpty,
+      owner, names, roomParticipants, quietRooms, mentionsOnlyRooms, conversations, preserveIfEmpty,
       sources: entries.map(({ jid, avatarHash, avatar }) => [jid, avatarHash, avatar]),
     })
     if (signature === shared) return
@@ -151,6 +154,7 @@ export function startAppleConversationMirror(): () => void {
       names: { ...names, account: owner, avatars, conversations,
         ...(Object.keys(roomParticipants).length ? { roomParticipants } : {}),
         ...(quietRooms.length ? { quietRooms } : {}),
+        ...(mentionsOnlyRooms.length ? { mentionsOnlyRooms } : {}),
         ...(preserveIfEmpty ? { preserveIfEmpty: true } : {}) },
     }, current)
     if (!current()) return
