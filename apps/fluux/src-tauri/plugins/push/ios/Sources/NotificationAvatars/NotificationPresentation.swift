@@ -71,16 +71,15 @@ enum NotificationPresentation {
         return nick == participants.ownNick
     }
 
-    /// A push from a room the user set to Off. The extension cannot drop a push, so it delivers it
-    /// passively and leaves the badge and unread list alone.
+    /// A push from a room the user set to Off. It is delivered passively, not dropped, and leaves the
+    /// badge and unread list alone.
     static func isQuietRoomMessage(_ content: UNNotificationContent, names: SharedNames) -> Bool {
         guard let from = sender(of: content.userInfo, names: names), let bare = bareJid(from) else { return false }
         return names.rooms[bare] != nil && names.quietRooms.contains(bare)
     }
 
-    /// A push delivered passively: no sound, badge value or banner. Used for the user's own room
-    /// messages and for pushes from rooms set to Off. Suppressing the alert entirely needs
-    /// Apple's notification-filtering entitlement.
+    /// A push delivered passively: no sound, badge value or banner. Used only for pushes from rooms set
+    /// to Off; the user's own room messages are dropped instead (`drop(for:names:signedOut:)`).
     static func passiveContent(_ original: UNNotificationContent, names: SharedNames) -> UNNotificationContent {
         guard let content = original.mutableCopy() as? UNMutableNotificationContent else { return original }
         if let from = sender(of: content.userInfo, names: names) {
