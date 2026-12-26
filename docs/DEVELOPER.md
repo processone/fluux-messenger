@@ -306,7 +306,7 @@ the static-target ring policy on keyboard entry. `MODAL_FOCUS_CAPTURE` names an
 external screenshot directory; native VoiceOver and real-phone assistive-technology
 checks remain separate evidence.
 
-#### Cached room switching
+#### Cached room and 1:1 switching
 
 Run `npm run bench:cached-rooms` from the repository root after `npm ci` and
 `npx playwright install chromium webkit`. Use a quiet machine on AC power.
@@ -315,7 +315,7 @@ serially with one worker, tracing disabled, a 1280 × 800 viewport and no CPU th
 Compare the same engine, browser version, build mode and host. Production
 profiling builds and native webviews have different costs.
 
-Each fresh browser context seeds two rooms with 600 messages and 1,000
+The room scenario seeds two rooms with 600 messages and 1,000
 simulated occupants each. After persistence, the fixture adds nine older
 edits per room outside the latest page. Six alternating warmups populate
 the row measurements and evict the full histories. The next 30 switches
@@ -328,7 +328,16 @@ animation frames so removing the probe can finish painting. This wait,
 scroll settling, navigation before SDK activation and fixture setup are
 outside the timer. Commit wait includes rendering and synchronous layout.
 
-The command prints the path to each `cached-room-switch.json` in
+Two more fresh contexts per engine exercise 1:1 switches. Each seeds two
+conversations under the demo account with 600 archived messages each.
+Clustered IDs are sequential. Scattered IDs use the permutation (197 × i)
+modulo 600, spreading the latest 100 across more than 150 archive entries.
+Both scenarios use the same warmups, sample count, frame waits and visibility
+probe as rooms. The first six switches include archive strategy discovery.
+Only the next 30 contribute to the reported steady-state percentiles.
+
+The command prints the paths to `cached-room-switch.json` and
+`cached-chat-switch-{clustered,scattered}.json` in
 `test-results/`. Save these before the next Playwright run. They contain
 the samples, engine version, P50/P90 per stage and peak work counts.
 CI runs the same command on one dedicated runner in the browser matrix.
@@ -344,7 +353,16 @@ and runs that fail a subsequent assertion. Treat retries as correlated samples.
   the post-commit `visibleFrameWaitMs`. Compare both metrics on the same
   engine and runner type. Activation is diagnostic while we collect baselines.
 
-The following checks apply in both environments.
+For 1:1 chats, each measured destination must start without resident rows.
+Require one bounded page read, all 100 newest IDs, bodies and scoped archive
+identities in order, the latest message in the list and at most 2 px bottom
+gap. Clustered IDs require a 151-key probe and a range read capped at 150.
+Scattered IDs require 100 exact reads and no repeated probe after warmup.
+These checks block CI. First-visible times use the room warning levels for
+observation until dedicated CI samples establish separate chat baselines.
+Even `FLUUX_STRICT_ROOM_TIMING=1` only makes **room** timings blocking.
+
+The following room checks apply in both environments.
 
 - Every measured switch must show the expected latest message, retain the
   correct 100-message page in order and finish within 2 CSS pixels of the bottom.

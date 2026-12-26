@@ -26,3 +26,6 @@ export { minutesAgo, hoursAgo, daysAgo } from './timeHelpers'
 // backlog (the demo gates the setter behind a `?window=` URL param). Not on
 // the product API — SDK internals read it via a relative import.
 export { getResidentWindowSize, setResidentWindowSize } from '../stores/shared/residentWindow'
+
+// The demo bypasses sign-in. Account-scoped cache fixtures opt in before seeding.
+export { setStorageScopeJid as setDemoStorageScope } from '../utils/storageScope'

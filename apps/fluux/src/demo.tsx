@@ -21,7 +21,7 @@ import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { HashRouter } from 'react-router'
 import { XMPPProvider, E2EEManager, InMemoryStorageBackend, pinnedStore, subscribeDiagnostics } from '@fluux/sdk'
-import { DemoClient, setResidentWindowSize } from '@fluux/sdk/demo'
+import { DemoClient, setDemoStorageScope, setResidentWindowSize } from '@fluux/sdk/demo'
 import { adminStore, cacheMigrationStore, chatStore, connectionStore, eventsStore, ignoreStore, roomStore, savedStore } from '@fluux/sdk/stores'
 import { DemoOpenPGPPlugin } from './demo/DemoOpenPGPPlugin'
 import { ThemeProvider } from './providers/ThemeProvider'
@@ -132,6 +132,7 @@ indexedDB.deleteDatabase('fluux-avatar-cache')
 const demoData = showcaseScene ? buildShowcaseData() : buildDemoData()
 const demoAnimation = showcaseScene ? [] : buildDemoAnimation()
 
+if (params.get('perf') === '1' && params.has('cachedChats')) setDemoStorageScope(demoData.self.jid)
 const demoClient = new DemoClient()
 demoClient.populateDemo(demoData)
 if (showcaseScene) {
