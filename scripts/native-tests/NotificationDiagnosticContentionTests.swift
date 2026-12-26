@@ -24,15 +24,15 @@ import SQLite3
             FileHandle.standardOutput.write(Data("ready\n".utf8))
             _ = FileHandle.standardInput.readData(ofLength: 1)
             let deadline = ProcessInfo.processInfo.systemUptime + DiagnosticBurst.allowance
-            var refused = 0
+            var unavailable = 0
             for _ in 0..<entriesPerWriter {
                 let value = entry(version: version, correlation: correlation)
-                refused += try DiagnosticBurst.land(by: deadline) {
+                unavailable += try DiagnosticBurst.land(by: deadline) {
                     let store = try NotificationDiagnostic(root: root)
                     try store.append(value, session: marker)
                 }
             }
-            FileHandle.standardOutput.write(Data("\(refused)\n".utf8))
+            FileHandle.standardOutput.write(Data("\(unavailable)\n".utf8))
             return
         }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -130,12 +130,12 @@ import SQLite3
         let statuses = children.map { $0.process.terminationStatus }
         try require(statuses.allSatisfy { $0 == 0 },
                     "concurrent app/extension writers must finish without a trap; exit statuses \(statuses)")
-        let refusals = children.compactMap {
+        let counts = children.compactMap {
             Int(String(decoding: $0.output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines))
         }
-        try require(refusals.count == writerCount, "each writer must report its refused attempts")
-        let refused = refusals.reduce(0, +)
+        try require(counts.count == writerCount, "each writer must report its unavailable attempts")
+        let burstUnavailable = counts.reduce(0, +)
         let entries = try exported()
         let runs = Dictionary(grouping: entries, by: { $0["correlation"] as! String })
         print("Exported \(entries.count) entries across \(runs.count) processing markers: \(runs.values.map { $0.count }.sorted())")
@@ -143,7 +143,7 @@ import SQLite3
                     runs.values.allSatisfy { $0.count == entriesPerWriter },
                     "all four processes must persist their 50 diagnostic entries")
         print("\(writerCount) processes exported \(entries.count) entries in \(burst) s: \(entriesPerWriter) per random processing marker; " +
-              "the store refused \(refused) attempts after its bounded lock wait")
+              "the store answered \(burstUnavailable) attempts as unavailable")
         print(String(data: try store.export(), encoding: .utf8)!)
         try store.reset(active: false)
         try store.append(entry(version: version), session: next)
