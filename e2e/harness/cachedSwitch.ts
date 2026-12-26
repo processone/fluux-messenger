@@ -85,6 +85,31 @@ export async function benchmarkSwitches<T extends Sample>(
   measure: (page: Page, index: number) => Promise<T>,
   validate: (sample: T, reason: string) => void,
 ) {
+  const { profile } = info.project.metadata
+  expect(['web', 'tauri-linux-css']).toContain(profile)
+  const linux = profile === 'tauri-linux-css'
+  // The theme reapplies platform().os on mount. Keep the web shell so the
+  // Linux CSS path never enables native APIs. Each test has a fresh page.
+  if (linux) {
+    await page.evaluate(() => {
+      const demo = window as unknown as {
+        __setPlatformForTesting(host: { shell: 'web'; os: 'linux' }): void
+      }
+      demo.__setPlatformForTesting({ shell: 'web', os: 'linux' })
+      document.documentElement.dataset.platform = 'linux'
+      document.documentElement.dataset.tauri = 'true'
+    })
+  }
+  const readPanel = () => page.locator('main.content-panel').evaluate(element => {
+    const style = getComputedStyle(element)
+    return {
+      cachedShadow: style.borderImageSource.startsWith('url('),
+      outerShadow: style.boxShadow !== 'none' && !style.boxShadow.startsWith('inset'),
+    }
+  })
+  const panel = await readPanel()
+  expect(panel).toEqual({ cachedShadow: linux, outerShadow: !linux })
+
   const samples: T[] = []
   for (let i = 0; i < warmups + SAMPLE_COUNT; i++) {
     if (i > 0) {
@@ -110,7 +135,7 @@ export async function benchmarkSwitches<T extends Sample>(
   const maxima = Object.fromEntries((['pages', 'requests', 'initialRows', 'rows', 'nodes', 'gap'] as const)
     .map(key => [key, Math.max(...samples.map(s => s[key]))]))
   const report = {
-    scenario, strict, browserName, version: browser.version(), retry: info.retry, workers: info.config.workers,
+    scenario, profile, panel, strict, browserName, version: browser.version(), retry: info.retry, workers: info.config.workers,
     trace: info.project.use.trace, viewport: page.viewportSize(), warmups,
     targetsMs: BUDGET_MS, budgetsMs, summary, maxima, warnings, samples,
   }
@@ -118,17 +143,18 @@ export async function benchmarkSwitches<T extends Sample>(
   const path = info.outputPath(`${name}.json`)
   await writeFile(path, json)
   await info.attach(`${name}.json`, { path, contentType: 'application/json' })
-  const line = `[${name}] ${browserName} n=${samples.length} ${JSON.stringify({ summary, maxima, budgetsMs }, (_, value) =>
+  const line = `[${name}] ${browserName} ${profile} n=${samples.length} ${JSON.stringify({ summary, maxima, budgetsMs }, (_, value) =>
     typeof value === 'number' ? Math.round(value * 10) / 10 : value)}`
   console.log(line, path)
   if (process.env.GITHUB_STEP_SUMMARY) {
-    await appendFile(process.env.GITHUB_STEP_SUMMARY, `### ${title} · ${browserName} ${browser.version()}\n\n` +
+    await appendFile(process.env.GITHUB_STEP_SUMMARY, `### ${title} · ${profile} · ${browserName} ${browser.version()}\n\n` +
       `First-visible P50 / P90 target ${BUDGET_MS.p50} / ${BUDGET_MS.p90} ms · warning limits ${budgetsMs.p50} / ${budgetsMs.p90} ms\n\n` +
       (warnings.length ? `**Repeated first-visible overruns** ${warnings.join(', ')}\n\n` : '') +
       `Peak counts: ${JSON.stringify(maxima)}\n\nMetric | P50 (ms) | P90 (ms)\n--- | ---: | ---:\n` +
       timings.map(key => `${key} | ${summary[key].p50.toFixed(1)} | ${summary[key].p90.toFixed(1)}`).join('\n') + '\n')
   }
 
+  expect(await readPanel()).toEqual(panel)
   for (const [i, sample] of samples.entries()) {
     const reason = `Switch ${i + 1}: ${JSON.stringify(sample)}`
     expect(sample, reason).toMatchObject({ active: true, fresh: true, latest: true, pages: 1, bounded: true })
@@ -136,7 +162,7 @@ export async function benchmarkSwitches<T extends Sample>(
     validate(sample, reason)
   }
   if (warnings.length) {
-    const message = `${browserName} ${name} first-visible time exceeded ${warnings.map(k => k + ' ' + budgetsMs[k] + ' ms').join(', ')} in at least two blocks`
+    const message = `${browserName} ${profile} ${name} first-visible time exceeded ${warnings.map(k => k + ' ' + budgetsMs[k] + ' ms').join(', ')} in at least two blocks`
     console.warn(process.env.GITHUB_ACTIONS ? '::warning::' + message : message)
     info.annotations.push({ type: 'warning', description: message })
     if (strict) throw new Error(message)

@@ -61,7 +61,6 @@ const SUITES = [
   { name: 'badge-diagnostics', testMatch: 'badge-diagnostics.ts' },
   { name: 'backup-recovery', testMatch: 'backup-recovery.ts' },
   { name: 'archiving', testMatch: 'archiving-preferences.ts' },
-  { name: 'cached-room-switch', testMatch: ['cached-room-switch.ts', 'cached-chat-switch.ts'] },
   { name: 'message-updates', testMatch: 'message-updates.ts' },
   { name: 'reaction-banner', testMatch: 'reaction-banner.ts' },
   { name: 'omemo-omitted-device', testMatch: 'omemo-omitted-device.ts' },
@@ -242,6 +241,13 @@ export default defineConfig({
       testMatch: ['scroll-native-pan.ts', 'scroll-native-pan-estimates.ts'],
       use: { ...devices['Desktop Chrome'], launchOptions: { args: ['--enable-blink-features=MiddleClickAutoscroll'] } },
     },
+    // Keep both CSS profiles on the dedicated single-worker command and out of regular shards.
+    ...ENGINES.flatMap(engine => ['web', 'tauri-linux-css'].map(profile => ({
+      name: `cached-room-switch-${profile === 'web' ? '' : profile + '-'}${engine.name}`,
+      testMatch: ['cached-room-switch.ts', 'cached-chat-switch.ts'],
+      metadata: { profile },
+      use: { ...engine.use },
+    }))),
     ...SUITES.flatMap(suite =>
       ENGINES.map(engine => ({
         name: `${suite.name}-${engine.name}`,

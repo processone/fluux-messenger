@@ -315,6 +315,15 @@ serially with one worker, tracing disabled, a 1280 × 800 viewport and no CPU th
 Compare the same engine, browser version, build mode and host. Production
 profiling builds and native webviews have different costs.
 
+Each engine runs the three scenarios twice, in fresh contexts. The web
+reference keeps the demo defaults. The `tauri-linux-css` profile selects
+Linux in the demo platform override, retains the web shell and sets
+`data-platform="linux"` and `data-tauri="true"` on the document before
+warmup to exercise the cached panel shadow. Both profiles verify the
+computed panel styles before and after the measurements. This isolates
+desktop CSS in Playwright. It does not launch Tauri or measure native IPC.
+The same structural checks, timing probes and warning thresholds apply.
+
 The room scenario seeds two rooms with 600 messages and 1,000
 simulated occupants each. After persistence, the fixture adds nine older
 edits per room outside the latest page. Six alternating warmups populate
@@ -328,7 +337,7 @@ animation frames so removing the probe can finish painting. This wait,
 scroll settling, navigation before SDK activation and fixture setup are
 outside the timer. Commit wait includes rendering and synchronous layout.
 
-Two more fresh contexts per engine exercise 1:1 switches. Each seeds two
+Two more fresh contexts per engine and profile exercise 1:1 switches. Each seeds two
 conversations under the demo account with 600 archived messages each.
 Clustered IDs are sequential. Scattered IDs use the permutation (197 × i)
 modulo 600, spreading the latest 100 across more than 150 archive entries.
@@ -339,9 +348,10 @@ Only the next 30 contribute to the reported steady-state percentiles.
 The command prints the paths to `cached-room-switch.json` and
 `cached-chat-switch-{clustered,scattered}.json` in
 `test-results/`. Save these before the next Playwright run. They contain
-the samples, engine version, P50/P90 per stage and peak work counts.
+the profile, panel shadow flags, samples, engine version, P50/P90 per stage
+and peak work counts. Each project has its own output directory.
 CI runs the same command on one dedicated runner in the browser matrix.
-The other shards exclude these two projects and retain their normal tracing.
+The other shards exclude these four projects and retain their normal tracing.
 The job summary shows both engines. The `cached-room-switch-<run attempt>`
 artifact retains each completed measurement for 30 days, including retries
 and runs that fail a subsequent assertion. Treat retries as correlated samples.
