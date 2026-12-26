@@ -1855,6 +1855,90 @@ describe('MAM Background Catch-Up', () => {
     })
   })
 
+  // GitHub #298: the entity on screen shows its newest page after the first forward page, then
+  // resumes the same walk; every other entity keeps the 3-page walk then the bail.
+  describe.each([
+    { kind: 'room', id: 'room1@conference.example.com', queryName: 'queryRoomArchive' as const },
+    { kind: 'chat', id: 'alice@example.com', queryName: 'queryArchive' as const },
+  ])('open $kind catch-up order', ({ kind, id, queryName }) => {
+    const heldEdge = new Date('2026-05-14T09:00:00.000Z')
+    const sessionStartTime = new Date('2026-06-14T12:00:00Z').getTime()
+    const probeLast = 'probe-last'
+
+    const setUp = async (options: { open: boolean; reply: (opts: any, calls: any[]) => any }) => {
+      await connectClient()
+      if (kind === 'room') {
+        vi.mocked(mockStores.room.getRoomPendingStanzaId!).mockReturnValue(undefined)
+        vi.mocked(mockStores.room.getRoom).mockReturnValue({ jid: id, nickname: 'me' } as any)
+        vi.mocked(mockStores.room.getActiveRoomJid).mockReturnValue(options.open ? id : null)
+      } else {
+        vi.mocked(mockStores.chat.getConversationPendingStanzaId!).mockReturnValue(undefined)
+        vi.mocked(mockStores.chat.getActiveConversationId!).mockReturnValue(options.open ? id : null)
+      }
+      const mam = getInternalSurfaceForTesting(xmppClient).mam
+      const calls: any[] = []
+      vi.spyOn(mam, queryName).mockImplementation(async (opts: any) => {
+        calls.push(opts)
+        return options.reply(opts, calls)
+      })
+      const run = () => kind === 'room'
+        ? mam.catchUpRoomHistory(id, [{ timestamp: heldEdge }], { sessionStartTime })
+        : mam.catchUpConversationHistory(id, [{ timestamp: heldEdge }], { sessionStartTime })
+      return { calls, run }
+    }
+    const longGap = (opts: any) => opts.before === ''
+      ? { messages: [], complete: false, page: { first: 'w-bottom' } }
+      : { messages: [], complete: false, page: { first: 'f', last: probeLast } }
+
+    it('long gap: probes one forward page, shows the newest page, resumes the walk, then bails', async () => {
+      const { calls, run } = await setUp({ open: true, reply: longGap })
+      await run()
+      expect(calls).toHaveLength(4)
+      expect(calls[0]).toMatchObject({ start: '2026-05-14T09:00:00.000Z', walkOriginTs: heldEdge.getTime(), maxAutoPages: 1, max: 100 })
+      expect(calls[1]).toMatchObject({ before: '', max: 50, keepCoverage: true })
+      expect(calls[2]).toMatchObject({ after: probeLast, walkOriginTs: heldEdge.getTime(), maxAutoPages: 2, max: 100 })
+      expect(calls[3]).toEqual(expect.objectContaining({ before: '', max: 50 }))
+      expect(calls[3].keepCoverage).toBeUndefined()
+    })
+
+    it('short gap: one forward request and nothing else', async () => {
+      const { calls, run } = await setUp({ open: true, reply: () => ({ messages: [], complete: true, page: { last: probeLast } }) })
+      await run()
+      expect(calls).toHaveLength(1)
+      expect(calls[0]).toMatchObject({ maxAutoPages: 1 })
+    })
+
+    it('background entity: keeps the 3-page walk, then the bail, with no early newest page', async () => {
+      const { calls, run } = await setUp({ open: false, reply: longGap })
+      await run()
+      expect(calls).toHaveLength(2)
+      expect(calls[0]).toMatchObject({ start: '2026-05-14T09:00:00.000Z', maxAutoPages: 3 })
+      expect(calls[1]).toMatchObject({ before: '' })
+      expect(calls.some(c => c.keepCoverage)).toBe(false)
+    })
+
+    it('purged edge: the fallback newest page is the only newest request', async () => {
+      const { calls, run } = await setUp({
+        open: true,
+        reply: () => ({ messages: [], complete: false, degradedToFetchLatest: true, page: { first: 'w-bottom', last: probeLast } }),
+      })
+      await run()
+      expect(calls).toHaveLength(1)
+    })
+
+    it('a session change on the newest page stops the walk', async () => {
+      const { calls, run } = await setUp({
+        open: true,
+        reply: (opts) => {
+          if (opts.before === '') throw new DOMException('History query cancelled', 'AbortError')
+          return longGap(opts)
+        },
+      })
+      await expect(run()).rejects.toMatchObject({ name: 'AbortError' })
+      expect(calls).toHaveLength(2)
+    })
+  })
+
   describe('catchUpRoom (per-room forward cursor policy)', () => {
     it('should query with forward start filter for rooms with cached messages', async () => {
       await connectClient()
