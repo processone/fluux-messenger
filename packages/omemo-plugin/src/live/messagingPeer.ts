@@ -22,6 +22,7 @@ export interface PeerOptions {
   user: string
   resource: string
   formats: Protocol[]
+  desktopOutbox?: boolean
   directory?: string
   reuseDeviceId?: number
   opportunistic?: boolean
@@ -72,6 +73,7 @@ export interface PeerRequests {
   importOutbox: { input: { to: string; rows: Sample[]; loseResponse?: boolean }; output: void }
   retireOutbox: { input: string; output: void }
   reconcile: { input: { to: string; readFault?: 'locked' | 'truncated'; messages?: Sample[]; pauseAt?: number; pauseBefore?: string; recoverArchiveGap?: boolean }; output: { archived: string[]; confirmed?: string[]; retried: string[]; wireIds: string[]; outgoing: Wire[] } }
+  keychain: { input: 'lock' | 'unlock' | 'status'; output: number }
   burst: { input: { to: string; bodies: string[]; persist?: boolean; cutAfter?: number }; output: { ids: string[]; wireIds: string[]; outgoing: Wire[] } }
   wait: { input: { id: string; body: string }; output: { received: true } }
   slot: { input: { name: string; size: number }; output: Awaited<ReturnType<XMPPClient['server']['requestUploadSlot']>> }
@@ -517,6 +519,8 @@ function matchingOrdinals(input: Message[], expected: Sample[]): number[] {
   })
 }
 
+let locked = false
+let blockedReads = 0
 // Faults apply only to this worker's disposable SDK outbox. Preserve the
 // committed bytes so a succeeding read can prove recovery without reseeding.
 let outboxFault: 'locked' | 'truncated' | 'lost-response' | undefined
@@ -526,6 +530,10 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
       const { PeerStorage } = await import(new URL('./peerStorage.ts', import.meta.url).href) as typeof import('./peerStorage')
       class ObservedStorage extends PeerStorage {
         override async get(key: string) {
+          if (locked) {
+            blockedReads++
+            throw new Error('e2ee-keychain-unavailable: fixture locked')
+          }
           if (!key.startsWith('fluux/outbox/')) return super.get(key)
           if (outboxFault === 'locked') throw new Error('Fixture keychain unavailable')
           const bytes = await super.get(key)
@@ -540,7 +548,9 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
           if (key.includes('\0session/')) sessionWrites++
         }
       }
-      client.setE2EEStorageBackend(new ObservedStorage(options.directory))
+      const storage = new ObservedStorage(options.directory)
+      client.setE2EEStorageBackend(storage)
+      if (options.desktopOutbox) client.setE2EEStorageBackend(storage, 'omemo:2')
     }
     await client.connect({ jid: `${jid}/${options.resource}`, password: `pw-${options.user}-1`, server: await endpoint(), skipDiscovery: true })
     return enable(false)
@@ -617,6 +627,11 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
       ...result, wireIds: sent.map(wireId),
       outgoing: sent.map(stanza => summarize(stanza, null, messages.find(row => row.id === wireId(stanza))!)),
     }
+  },
+  async keychain(action) {
+    if (action === 'lock') locked = true
+    if (action === 'unlock') locked = false
+    return blockedReads
   },
   async burst({ to, bodies, cutAfter, persist }) {
     if (cutAfter !== undefined) {

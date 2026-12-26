@@ -74,6 +74,110 @@ describe('explicit encrypted text recovery after stream expiry', () => {
     override readonly descriptor = { ...new DummyPlaintextPlugin().descriptor, id: 'omemo:2' }
   }
 
+  it.each(['read', 'write', 'verify', 'switch', 'policy'])(
+    'resumes queued desktop texts once in order after keychain unlock (%s)', async fault => {
+      const storage = new InMemoryStorageBackend()
+      const { chat, deps, mam } = setup([])
+      deps.getOmemoOutboxStorage = () => storage
+      const manager = await enableEncryption(deps, new DesktopPlugin())
+      let locked = true
+      let failures = 0
+      const unavailable = () => {
+        failures++
+        throw 'e2ee-keychain-unavailable: locked'
+      }
+      const get = storage.get.bind(storage)
+      const put = storage.put.bind(storage)
+      vi.spyOn(storage, 'get').mockImplementation(async key => {
+        const bytes = await get(key)
+        if (locked && (fault === 'read' || fault === 'switch' || (fault === 'verify' && bytes))) unavailable()
+        return bytes
+      })
+      vi.spyOn(storage, 'put').mockImplementation(async (key, bytes) => {
+        if (locked && (fault === 'write' || fault === 'policy')) unavailable()
+        return put(key, bytes)
+      })
+      vi.useFakeTimers()
+      try {
+        const bodies = ['one', 'two', 'three', 'four']
+        const first = chat.sendMessage(peer, bodies[0])
+        await vi.advanceTimersByTimeAsync(500)
+        const pending = Promise.allSettled([first, ...bodies.slice(1).map(body => chat.sendMessage(peer, body))])
+        await vi.advanceTimersByTimeAsync(2500)
+        expect(failures).toBeGreaterThan(1)
+        expect(deps.sendStanza).not.toHaveBeenCalled()
+        if (fault === 'switch') {
+          const replacement = new InMemoryStorageBackend()
+          deps.getOmemoOutboxStorage = () => replacement
+        }
+        if (fault === 'policy') manager.setForcedPlaintext({ kind: 'direct', peer }, true)
+        locked = false
+        if (fault === 'verify') expect(await mam.pendingTexts.cold(own, peer)).toEqual([])
+        await vi.advanceTimersByTimeAsync(60_000)
+        const results = await pending
+        if (fault === 'switch' || fault === 'policy') {
+          expect(results.every(result => result.status === 'rejected')).toBe(true)
+          expect(deps.sendStanza).not.toHaveBeenCalled()
+          return
+        }
+        const ids = results.map(result => result.status === 'fulfilled' && result.value)
+        expect(ids.every(Boolean)).toBe(true)
+        expect(new Set(ids).size).toBe(bodies.length)
+        expect(vi.mocked(deps.sendStanza).mock.calls.map(([stanza]) => stanza.attrs.id)).toEqual(ids)
+        const reopened = setup([])
+        reopened.deps.getOmemoOutboxStorage = () => storage
+        const rows = await reopened.mam.pendingTexts.cold(own, peer)
+        expect(rows.map(row => row.message.body)).toEqual(bodies)
+        expect(rows.map(row => row.message.id)).toEqual(ids)
+      } finally {
+        vi.useRealTimers()
+        await manager.shutdown()
+      }
+    })
+
+  it('orders a pending encrypted retry before new texts across unlock', async () => {
+    const storage = new InMemoryStorageBackend()
+    const { chat, deps, resend } = setup([])
+    resend.mockRestore()
+    deps.getOmemoOutboxStorage = () => storage
+    const manager = await enableEncryption(deps, new DesktopPlugin())
+    const get = storage.get.bind(storage)
+    let locked = true
+    vi.spyOn(storage, 'get').mockImplementation(async key => {
+      if (locked) throw new Error('e2ee-keychain-unavailable: locked')
+      return get(key)
+    })
+    vi.useFakeTimers()
+    try {
+      const first = chat.resendMessage(peer, 'one', 'original', undefined, undefined, undefined, true)
+      const second = chat.sendMessage(peer, 'two')
+      await vi.advanceTimersByTimeAsync(500)
+      expect(deps.sendStanza).not.toHaveBeenCalled()
+      locked = false
+      await vi.advanceTimersByTimeAsync(10_000)
+      await first
+      expect(vi.mocked(deps.sendStanza).mock.calls.map(([stanza]) => stanza.attrs.id)).toEqual(['original', await second])
+    } finally {
+      vi.useRealTimers()
+      await manager.shutdown()
+    }
+  })
+
+  it('never retries a refusal or a transport failure with the same error text', async () => {
+    const storage = new InMemoryStorageBackend()
+    const { chat, deps } = setup([])
+    deps.getOmemoOutboxStorage = () => storage
+    const manager = await enableEncryption(deps, new DesktopPlugin())
+    try {
+      vi.spyOn(storage, 'get').mockRejectedValueOnce('e2ee-keychain-refused: denied')
+      await expect(chat.sendMessage(peer, 'one')).rejects.toBe('e2ee-keychain-refused: denied')
+      expect(deps.sendStanza).not.toHaveBeenCalled()
+      vi.mocked(deps.sendStanza).mockRejectedValueOnce(new Error('e2ee-keychain-unavailable: transport'))
+      await expect(chat.sendMessage(peer, 'two')).rejects.toThrow('transport')
+      expect(deps.sendStanza).toHaveBeenCalledTimes(1)
+    } finally { await manager.shutdown() }
+  })
+
   it.each(['locked', 'truncated', 'commit then disconnect', 'switch during encryption', 'replace backend'])(
     'does not write an uncertain desktop send to the wire on %s', async fault => {
       const storage = new InMemoryStorageBackend()

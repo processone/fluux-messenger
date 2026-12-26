@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
-import { liveMessagingFixture, loopbackWebSocket, type LivePeer } from './messagingFixture'
+import { liveMessagingFixture, loopbackWebSocket, unlockBurst, type LivePeer } from './messagingFixture'
 import { desktopWindow } from './desktopWindow'
 import { download, upload } from './conversationsFiles'
 
@@ -69,6 +69,43 @@ async function exchange(fluux: LivePeer, first: boolean, options: { archived?: s
   }
   return identities[0]
 }
+
+it.runIf(ws && process.env.OMEMO_ANDROID === 'keychain-unlock')('resumes pending texts after keychain unlock without restarting', async () => {
+  const stateRoot = process.env.OMEMO_LIVE_STATE
+  if (!stateRoot) throw new Error('Missing disposable installation directory')
+  const fixture = liveMessagingFixture(ws!)
+  try {
+    const sender = await fixture.connect('sender', 'desktop', ['omemo2', 'legacy'], { stateRoot, desktopOutbox: true })
+    const android = await exchange(sender, true)
+    const online = () => deliveryIds(stateRoot)('online', 'legacy')
+    const before = await online()
+    const prefix = 'Unlock' + randomBytes(4).toString('hex')
+    const bodies = Array.from({ length: 8 }, (_, i) => prefix + i)
+    const { ids, outgoing } = await unlockBurst(sender, to, bodies, async () => {
+      expect(await online()).toEqual(before)
+    })
+    expect(outgoing).toMatchObject(bodies.map(() => ({
+      format: ['legacy'], hasClearContent: false,
+      recipients: { omemo2: [], legacy: [{ device: Number(android.deviceId) }] },
+    })))
+    await drive('check-burst', prefix, String(bodies.length))
+    expect((await online()).slice(before.length)).toEqual(ids)
+    // The chat is already open. Reply first so the next Fluux text cannot
+    // be merged into the last numbered bubble by Conversations.
+    const reply = 'Android' + randomUUID().replaceAll('-', '')
+    await drive('send', reply)
+    const incoming = () => sender.incomingId({ from: to, body: reply })
+    await expect.poll(incoming, { timeout: 15_000 }).toBeTruthy()
+    expect(await sender.observe({ id: (await incoming())!, body: reply })).toMatchObject({
+      delivered: 1, events: 1, wire: [{ format: ['legacy'], hasClearContent: false }],
+    })
+    const body = 'Fluux' + randomUUID().replaceAll('-', '')
+    const last = await sender.send({ to, body })
+    expect(last.outgoing).toMatchObject([{ format: ['legacy'], hasClearContent: false }])
+    await drive('check-message', body)
+    expect((await online()).slice(before.length)).toEqual([...ids, last.id])
+  } finally { await fixture.close() }
+}, 150_000)
 
 it.runIf(ws && process.env.OMEMO_ANDROID === '1')('resumes OMEMO after restart and MAM catch-up in both directions', async () => {
   const stateRoot = process.env.OMEMO_LIVE_STATE
