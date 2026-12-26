@@ -298,8 +298,9 @@ for (const mode of ['images-with-size', 'images-without-size', 'text-only'] as M
 // downward trusted wheel burst that grows a row above the reader, the resize must be delivered while
 // the hold is live, no compensation may be written before the wheel settles, exactly one may land
 // after it, and the reader's row must stay in place. A jump to the newest message clicked inside that
-// hold must find the correction still unwritten and must land at the bottom. This journey reads
-// where the jump lands, not which write its receipt settles on: the adapter test covers the receipt.
+// hold must flush the held correction as the first write of the click, before its navigation write,
+// rather than leave it to the quiet timer, and must land at the bottom. The adapter test covers which
+// write the receipt settles on.
 test('a row resized above the viewport during a trusted WebKit wheel burst is compensated once the wheel settles, and a jump to the newest message lands at the bottom', async ({ page, browserName }, testInfo) => {
   test.skip(browserName !== 'webkit', 'the WebKit wheel hold does not run in Chromium')
   const HOLD_MS = 150
@@ -365,29 +366,36 @@ test('a row resized above the viewport during a trusted WebKit wheel burst is co
   for (let i = 0; i < 10; i++) await page.mouse.wheel(0, 40)
   const part2 = await growAboveReader(page, RESIZE_PX)
   await waitForDelivery(page, part2.growIndex, part2.resizeAt)
-  // The timing check and the click run in one browser call, so the hold cannot lapse between them.
-  const atJump = await page.evaluate(({ resizeAt, delta }) => {
+  // The click is dispatched inside one browser call. Every scroll write made while the click runs is
+  // recorded synchronously, so the writes it caused are read before the wheel timer can run.
+  const jump = await page.evaluate(({ resizeAt, delta }) => {
     const r = (window as any).__mediaScroll
     const lastWheel = Math.max(...r.wheel.filter((w: any) => w.phase === 'jump').map((w: any) => w.t))
     const clickAt = performance.now()
     const writtenBeforeClick = r.writes.filter((w: any) => w.t > resizeAt && w.t < clickAt && Math.abs(w.after - w.before - delta) <= 2).length
+    const first = r.writes.length
     const fab = document.querySelector('[data-fab="scroll-to-bottom"]') as HTMLElement
     fab.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
-    return { clickAt, sinceWheel: clickAt - lastWheel, writtenBeforeClick }
+    const during = r.writes.slice(first).map((w: any) => ({ kind: w.kind, delta: w.after - w.before, after: w.after }))
+    return { clickAt, sinceWheel: clickAt - lastWheel, writtenBeforeClick, during }
   }, { resizeAt: part2.resizeAt, delta: RESIZE_PX })
-  expect(atJump.writtenBeforeClick, 'the correction was written before the jump started').toBe(0)
-  expect(atJump.sinceWheel, 'the jump did not start inside the wheel hold').toBeLessThan(HOLD_MS)
-  // The held correction is written after the jump starts, once the wheel settles.
-  await page.waitForFunction(({ clickAt, delta }) => (window as any).__mediaScroll.writes.some(
-    (w: any) => w.t > clickAt && Math.abs(w.after - w.before - delta) <= 2), { clickAt: atJump.clickAt, delta: RESIZE_PX })
+  expect(jump.writtenBeforeClick, 'the correction was written before the jump started').toBe(0)
+  expect(jump.sinceWheel, 'the jump did not start inside the wheel hold').toBeLessThan(HOLD_MS)
+  // The library flushes the held correction before it writes the jump, so the correction is the first
+  // write the click makes, and the navigation write follows it.
+  expect(jump.during.length, 'the click made no navigation write').toBeGreaterThanOrEqual(2)
+  expect(Math.abs(jump.during[0].delta - RESIZE_PX), 'the first write from the click was not the held correction').toBeLessThanOrEqual(2)
   await page.waitForTimeout(400)
+  const correctionWrites = await page.evaluate(({ clickAt, delta }) => (window as any).__mediaScroll.writes
+    .filter((w: any) => w.t > clickAt && Math.abs(w.after - w.before - delta) <= 2).length, { clickAt: jump.clickAt, delta: RESIZE_PX })
+  expect(correctionWrites, 'the held correction was written more than once after the jump').toBe(1)
   const landedAt = await getScrollTop(page)
   const bottom = await page.evaluate(() => {
     const s = document.querySelector('[data-message-list]') as HTMLElement
     return s.scrollHeight - s.clientHeight
   })
   await page.evaluate(() => { (window as any).__mediaScroll.on = false })
-  await testInfo.attach('wheel-hold-part2', { body: JSON.stringify({ bottom, landedAt, atJump }, null, 1), contentType: 'application/json' })
+  await testInfo.attach('wheel-hold-part2', { body: JSON.stringify({ bottom, landedAt, jump }, null, 1), contentType: 'application/json' })
   expect(Math.abs(landedAt - bottom), 'the jump to the newest message did not land at the bottom').toBeLessThan(1)
 })
 
