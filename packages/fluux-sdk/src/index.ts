@@ -502,6 +502,8 @@ export {
   splitSas,
 } from './core/e2ee'
 export type { SigncryptEnvelope } from './core/e2ee'
+export { SasExchangeError } from './core/e2ee'
+export type { SasSession, SasSessionState, SasEndReason } from './core/e2ee'
 export type {
   AccountInfo,
   ArchiveDecryptItem,

@@ -83,5 +83,13 @@ export {
   type SigncryptEnvelope,
 } from './payloadEnvelope'
 export { deriveSas, splitSas } from './sas'
+export {
+  SasExchangeError,
+  SAS_REQUEST_TTL_MS,
+  SAS_OPENING_TTL_MS,
+  type SasSession,
+  type SasSessionState,
+  type SasEndReason,
+} from './SasExchange'
 // DummyPlaintextPlugin is intentionally not re-exported here — see its file
 // for the rationale. Tests import it via relative path.

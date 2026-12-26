@@ -21,6 +21,8 @@ import { POLL_CLAIMS } from './modules/Poll'
 import { CHAT_CLAIMS } from './modules/Chat'
 import { MUC_CLAIMS } from './modules/MUC'
 import { ROSTER_CLAIMS } from './modules/Roster'
+import { SAS_CHECK_CLAIMS } from './modules/SasCheck'
+import { NS_SAS_MCA } from './namespaces'
 
 const NS_PUBSUB_EVENT = `${NS_PUBSUB}#event`
 
@@ -250,6 +252,7 @@ describe('the routed modules', () => {
     { name: 'PubSub', claims: PUBSUB_CLAIMS },
     { name: 'Blocking', claims: BLOCKING_CLAIMS },
     { name: 'Poll', claims: POLL_CLAIMS },
+    { name: 'SasCheck', claims: SAS_CHECK_CLAIMS },
     { name: 'Chat', claims: CHAT_CLAIMS },
     { name: 'MUC', claims: MUC_CLAIMS },
     { name: 'Roster', claims: ROSTER_CLAIMS },
@@ -277,5 +280,14 @@ describe('the routed modules', () => {
 
     expect(order(xml('message', {}, xml('event', { xmlns: NS_PUBSUB_EVENT })))).toEqual(['PubSub', 'Chat'])
     expect(order(xml('message', {}, xml('body', {}, 'hi')))).toEqual(['Chat'])
+  })
+
+  it('offer a live key check move to SasCheck before Chat, and ordinary messages to Chat alone', () => {
+    const order = (stanza: Element) =>
+      selectClaimants(stanza, REAL_CLAIMS.map((m) => ({ ...m, handle: () => false })))
+        .map((m) => (m as { name: string }).name)
+
+    expect(order(xml('message', { type: 'headline' }, xml('sas-mca', { xmlns: NS_SAS_MCA, type: 'cancel' })))).toEqual(['SasCheck', 'Chat'])
+    expect(order(xml('message', { type: 'chat' }, xml('body', {}, 'hi')))).toEqual(['Chat'])
   })
 })

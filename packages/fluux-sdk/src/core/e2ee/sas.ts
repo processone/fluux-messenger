@@ -34,6 +34,10 @@ async function digestToDigits(input: string): Promise<string> {
 /**
  * Derive a symmetric 8-digit SAS from two OpenPGP fingerprints.
  *
+ * @deprecated Both fingerprints are known in advance, so whoever controls both keys can search
+ * offline for a colliding code. Use the live check, {@link E2EEManager.startSasCheck}, whose
+ * code depends on secrets neither side reveals until the other has committed.
+ *
  * Both peers compute the same code regardless of which fingerprint they
  * pass first because the inputs are normalized then sorted before
  * hashing. The `:` separator prevents trivial collisions of the form

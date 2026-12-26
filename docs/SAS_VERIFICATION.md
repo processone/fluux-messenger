@@ -14,9 +14,10 @@ Fluux offers a short code first and layers stronger checks on top:
    both fingerprints; seconds to read out.
 2. **Full fingerprint comparison** (shipped): the precise check, behind a toggle
    in the same dialog. See [Fingerprint-only fallback](#fingerprint-only-fallback).
-3. **Commitment-based SAS, Pasini-Vaudenay** (planned): same short-code UX, but
-   strong against a targeted man-in-the-middle. See
-   [Appendix A](#appendix-a-planned-commitment-based-upgrade).
+3. **Live check, Pasini-Vaudenay SAS-MCA** (SDK exchange available, dialog
+   not yet using it): same short-code UX, but strong against a targeted
+   man-in-the-middle. See
+   [Appendix A](#appendix-a-live-short-code-check-sas-mca).
 
 Step 1 catches accidents and casual or passive attackers and gets people
 verifying. On its own it is not a defence against an attacker who controls your
@@ -334,35 +335,97 @@ control, and verified state is per fingerprint.
 | Cross-device sync (PEP)        | `packages/openpgp-plugin/src/verificationSync.ts`                    |
 | Web plugin (openpgp.js), loaded on demand | `packages/openpgp-plugin/src/WebOpenPGPPlugin.ts` (entry `@fluux/openpgp-plugin/web`) |
 
-## Appendix A: planned commitment-based upgrade
+## Appendix A: live short-code check (SAS-MCA)
 
-Not implemented today; recorded so the design is captured.
+The SDK implements this exchange (`E2EEManager.startSasCheck` and its siblings,
+`core/e2ee/sasMca.ts`, `core/e2ee/SasExchange.ts`). The shipped `deriveSas` is
+kept, marked deprecated: both fingerprints are known in advance, so whoever
+controls both keys can search offline for a colliding code (see
+[Security](#security)).
 
-The shipped SAS derives its digits from the fingerprints, so an attacker who
-controls both keys can search offline for a colliding code (see [Security](#security)).
-A commitment-based SAS removes that freedom: each side commits to a fresh random
-value before the peer's is revealed, so neither side nor a relay can adapt, and
-the only attack left is a blind 1-in-10^8 guess with no retries.
+The live check is the optimised Pasini-Vaudenay SAS-MCA construction (PKC 2006,
+as restated by Laur and Pasini 2009, Figure 7). Fluux's variant was derived from
+that restatement, not from Olvid's own formula. One side commits before it sees
+the other's number, so neither side nor a relay can adapt a key to a chosen code:
+the only attack left is a blind guess of 1 in 10^8 per check, with no retry
+inside a session.
 
-The recommended construction is **Pasini-Vaudenay (PV-SAS-MCA)**, the protocol
-Olvid uses, which has a published security proof:
+An earlier sketch of this appendix computed `SAS = N_A XOR N_B`. That is not
+safe: a relay forwards the commitment, `N_B` and the opening unchanged, swaps
+only the contact's key for its own, and both people see the same code. The code
+must depend on the responder's message, which carries the responder's key.
 
-1. A to B: Alice sends her identity plus a commitment to `(identity_A, N_A)`.
-2. B to A: Bob sends his identity plus a nonce `N_B` in the clear.
-3. A to B: Alice opens the commitment, revealing `N_A`.
+### Messages
 
-Both compute `SAS = N_A XOR N_B` and compare it out-of-band; one short SAS
-authenticates both identities. Only one side needs to commit (Alice is locked in
-before she sees `N_B`; Bob reveals `N_B` before `N_A` is known), so it is one
-commitment in three moves, fewer than a symmetric both-sides-commit design, with
-the same security. Prefer it over a hand-rolled ceremony: it is studied, proven,
-and shorter.
+Every field is encoded as a 2-byte big-endian length followed by its UTF-8
+bytes. A message is the field list
 
-References:
+    version, role, session id, initiator bare JID, responder bare JID, sender's fingerprint
 
-- Abdalla, *Security Analysis of Olvid's SAS-based Trust Establishment Protocol*,
-  IACR ePrint 2020/808: <https://eprint.iacr.org/2020/808> (also on
-  [Inria HAL](https://inria.hal.science/hal-03003687/)).
+with version `fluux-sas-mca/1`, role `initiator` or `responder`, a random 128-bit
+session id in lower-case hex, JIDs in lower case and the sender's fingerprint in
+canonical form (upper case, no separators). `m_A` is the initiator's message and
+`m_B` the responder's.
+
+### Moves
+
+1. **Request** (initiator A to the contact's bare JID): the initiator's
+   fingerprint and the commitment `c = SHA-256(enc([version + " commit"]) || m_A || N_A)`,
+   where `N_A` is 32 random bytes. The contact's devices all receive it.
+2. **Answer** (responder device B to A's full JID, after the user accepts): B's
+   fingerprint and `N_B`, a number drawn uniformly from [0, 10^8). Sent only in
+   reply to a request.
+3. **Opening** (A to the full JID of the first answering device): `N_A`. Sent
+   once. A second device that answers gets a cancel.
+4. **Cancel** (either side, full JID to full JID once a device is bound): ends
+   the session.
+
+Each side then computes the same 8 digits:
+
+    code = ( uint64_be(HMAC-SHA-256(key = N_A, enc([version + " code"]) || m_B)[0..8]) mod 10^8 + N_B ) mod 10^8
+
+Addition modulo 10^8 replaces XOR so every code is equally likely whatever the
+hash gives. The code is split into halves exactly as `splitSas` does for the
+shipped code: the account whose bare JID sorts first reads the first four digits.
+
+### Rules
+
+- Each side checks, before any code, that the fingerprint in the other side's
+  message is a key the contact announces now (a key the plugin lists for that
+  contact). A key that is not announced ends the session.
+- The responder checks the opening against the commitment, recomputing `m_A` from
+  the request's fields. A mismatch ends the session.
+- One session per contact per device. A request that arrives while another session
+  with that contact is open gets a cancel; two requests that cross keep the lower
+  session id.
+- A request expires after 2 minutes, an opening after 60 seconds. A derived code
+  stays available for 10 minutes. A request with a session id already seen is ignored.
+- Requests from accounts that are not contacts are dropped without an answer.
+- The request, and every later move, is a headline with the XEP-0334 hints
+  `no-store`, `no-permanent-store` and `no-copy`, so servers keep it out of the
+  archive. It is meant to be live: a request addressed to an offline contact is lost.
+- Any error ends the session and records nothing. The exchange never writes a
+  trust decision; the app records one through `E2EEManager.setIdentityTrust`
+  only after both people confirm the code.
+
+### Test vector
+
+Session id `0123456789abcdef0123456789abcdef`; `alice@example.com` with
+fingerprint `AAAA1111` repeated five times; `bob@example.com` with `BBBB2222`
+repeated five times; `N_A` the bytes `00` to `1f`; `N_B` = 12345678.
+
+    commitment  158d9efd0419e861e47fd74e44d1b96c964d00ab8dbe23a9930cb1ded2f31f19
+    code        72233847
+
+The vector is checked in `core/e2ee/sasMca.test.ts`.
+
+### References
+
 - Pasini and Vaudenay, *SAS-based Authenticated Key Agreement*, PKC 2006.
 - Laur and Pasini, *SAS-based group authentication and key agreement protocols*:
-  <https://kodu.ut.ee/~swen/publications/articles/laur-pasini-2009.pdf>.
+  <https://kodu.ut.ee/~swen/publications/articles/laur-pasini-2009.pdf>
+  (Figure 7 and Theorem 4 give the optimised protocol and its bound; Theorem 11
+  covers concurrent sessions, which multiply the guess probability).
+- Abdalla, *Security Analysis of Olvid's SAS-based Trust Establishment Protocol*,
+  IACR ePrint 2020/808: <https://eprint.iacr.org/2020/808>. Not used for the
+  formula above.

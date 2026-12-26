@@ -2,6 +2,8 @@ import { getDomain } from '../jid'
 import { CapabilityCache, type CapabilityCacheOptions } from './CapabilityCache'
 import { isE2EEPluginError, E2EEPluginError } from './errors'
 import { createPluginStorage, type StorageBackend } from './PluginStorage'
+import { SasExchange, type SasSession } from './SasExchange'
+import { buildSasStanza, parseSasStanza } from './sasWire'
 import type {
   AccountInfo,
   ArchiveDecryptItem,
@@ -61,6 +63,10 @@ export interface E2EEManagerOptions {
    * absent from this map fall back to `storage`.
    */
   storageByPlugin?: ReadonlyMap<string, StorageBackend>
+  /** This device's full JID, or `null` while disconnected. Needed for the live key check. */
+  getFullJid?: () => string | null
+  /** Whether `peer` is someone this account knows; the live key check ignores requests from anyone else. */
+  isContact?: (peer: BareJID) => boolean
 }
 
 /** Listener for plugin-driven security-context upgrades. See {@link E2EEManager.onSecurityContextUpdated}. */
@@ -168,6 +174,7 @@ export class E2EEManager {
   // comes online — otherwise its in-memory peer-key cache stays empty
   // until something else (encrypt path, conversation open) probes the peer.
   private readonly pendingPeerKeyChanges = new Map<string, Set<BareJID>>()
+  private readonly sasExchange: SasExchange
 
   constructor(options: E2EEManagerOptions) {
     this.storage = options.storage
@@ -182,6 +189,22 @@ export class E2EEManager {
     if (options.storageByPlugin) {
       for (const [id, backend] of options.storageByPlugin) this.storageByPlugin.set(id, backend)
     }
+    this.sasExchange = new SasExchange({
+      ownBareJid: this.account.jid,
+      ownFullJid: () => options.getFullJid?.() ?? null,
+      send: (to, message) => this.xmpp.sendStanza(buildSasStanza(to, globalThis.crypto.randomUUID(), message)),
+      ownFingerprint: (protocolId) => this.getOwnFingerprint(protocolId),
+      announcedKeys: async (peer) => {
+        const groups = await this.listPeerIdentities(peer)
+        return groups
+          .filter((g) => !g.listUnavailable)
+          .flatMap((g) => g.identities
+            .filter((i) => i.fingerprint)
+            .map((i) => ({ protocolId: g.protocolId, identityId: i.id, fingerprint: i.fingerprint })))
+      },
+      ...(options.isContact && { isContact: options.isContact }),
+      logger: this.logger,
+    })
   }
 
   /**
@@ -1226,6 +1249,64 @@ export class E2EEManager {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Live short-code check (docs/SAS_VERIFICATION.md, Appendix A)
+  //
+  // None of these record a trust decision. A session that reaches `code` hands
+  // the app the halves to compare; the app records the outcome itself through
+  // {@link setIdentityTrust}, using the session's `peerIdentityId`.
+  // ---------------------------------------------------------------------------
+
+  /** Ask `peer`'s devices for a live check of the keys `protocolId` holds for both accounts. */
+  startSasCheck(protocolId: string, peer: BareJID): Promise<SasSession> {
+    return this.sasExchange.start(protocolId, peer)
+  }
+
+  /** Answer a request announced through {@link onSasRequest}. */
+  acceptSasCheck(peer: BareJID, sessionId: string): Promise<void> {
+    return this.sasExchange.accept(peer, sessionId)
+  }
+
+  declineSasCheck(peer: BareJID, sessionId: string): Promise<void> {
+    return this.sasExchange.decline(peer, sessionId)
+  }
+
+  /** End a check and tell the contact. */
+  cancelSasCheck(peer: BareJID, sessionId: string): Promise<void> {
+    return this.sasExchange.cancel(peer, sessionId)
+  }
+
+  /** Close a check once the app has what it needs from it; the contact is not told. */
+  releaseSasCheck(peer: BareJID, sessionId: string): void {
+    this.sasExchange.release(peer, sessionId)
+  }
+
+  getSasCheck(peer: BareJID): SasSession | null {
+    return this.sasExchange.getSession(peer)
+  }
+
+  /** A contact asked for a live check and one of their announced keys matches. */
+  onSasRequest(cb: (session: SasSession) => void): () => void {
+    return this.sasExchange.onRequest(cb)
+  }
+
+  /** Every state change of every check, the final one with `endReason`. */
+  onSasSession(cb: (session: SasSession) => void): () => void {
+    return this.sasExchange.onSession(cb)
+  }
+
+  /**
+   * Feed a stanza from `from` (a full JID) to the live check. Returns true when it is one of its
+   * moves, malformed ones included, so the caller consumes it.
+   * @internal
+   */
+  receiveSasStanza(from: string, stanza: XMLElementData): boolean {
+    const message = parseSasStanza(stanza)
+    if (!message) return false
+    void this.sasExchange.receive(from, message)
+    return true
+  }
+
   /**
    * Subscribe to conversation-security changes. The listener gets the peer
    * whose identities changed, or `null` when every conversation may have
@@ -1276,6 +1357,7 @@ export class E2EEManager {
   }
 
   private async shutdownPlugins(): Promise<void> {
+    this.sasExchange.shutdown()
     const results = await Promise.allSettled([...this.registrations.keys()].map(id => this.unregister(id)))
     this.pins.clear()
     this.capabilitySession++

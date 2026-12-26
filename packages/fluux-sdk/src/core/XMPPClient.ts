@@ -135,6 +135,7 @@ import { EntityTime } from './modules/EntityTime'
 import { LastActivity } from './modules/LastActivity'
 import { MAM } from './modules/MAM'
 import { Poll } from './modules/Poll'
+import { SasCheck } from './modules/SasCheck'
 import { E2EEManager, InMemoryStorageBackend, type StorageBackend, type XMPPPrimitives, type PEPItem, type PEPPublishOptions } from './e2ee'
 import { DeferredDecryptEngine } from './e2ee/deferredDecrypt'
 import { SessionLifecycleEngine } from './sessionLifecycle'
@@ -371,6 +372,7 @@ export class XMPPClient {
    * Manages reaction-based polls in MUC rooms.
    */
   public poll!: Poll
+  private sasCheck!: SasCheck
 
 
 
@@ -820,6 +822,7 @@ export class XMPPClient {
     const mam = new MAM(moduleDeps)
     this.messages = new Chat(moduleDeps, mam)
     this.poll = new Poll(moduleDeps, this.messages)
+    this.sasCheck = new SasCheck(moduleDeps)
     const entityTime = new EntityTime(moduleDeps)
     const lastActivity = new LastActivity(moduleDeps)
     this.contacts = new Roster(moduleDeps, entityTime, lastActivity)
@@ -924,7 +927,7 @@ export class XMPPClient {
       // not from the position of a module in this list. See core/stanzaRouting.
       routeStanza(
         stanza,
-        [this.#internal.pubsub, this.blocking, this.poll, this.messages, this.rooms, this.contacts],
+        [this.#internal.pubsub, this.blocking, this.poll, this.sasCheck, this.messages, this.rooms, this.contacts],
         [this.#internal.lastActivity],
       )
     })
@@ -2073,6 +2076,8 @@ export class XMPPClient {
       xmpp: this.buildE2EEPrimitives(() => this.e2ee === manager && !!this.currentJid && getBareJid(this.currentJid) === bareJid),
       account: { jid: bareJid },
       logger: e2eeLogger,
+      getFullJid: () => this.currentJid ?? null,
+      isContact: (peer) => this.stores?.roster.hasContact(peer) ?? false,
       ...(this.e2eePlugins && { expectedPlugins: this.e2eePlugins }),
     })
     this.e2ee = manager
