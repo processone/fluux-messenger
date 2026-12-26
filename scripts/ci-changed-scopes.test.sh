@@ -87,12 +87,16 @@ expect "the CI workflow itself"      true  true true  .github/workflows/ci.yml
 
 # --- Desktop update contracts -------------------------------------------------
 expect "release notes"               false false true  RELEASE_NOTES.md
-expect "release notes source"        true  false true  apps/fluux/src/data/changelog.ts
+expect "changelog entry only"        true  false false apps/fluux/src/data/changelog.ts
 expect "release script"              true  true  true  scripts/recover-retained-stable.mjs
 expect "release identity"            true  false true  apps/fluux/desktop-release.json
 expect "release workflow action"     true  true  true  .github/actions/build-android-release/action.yml
 expect "updater native code"         false true  true  apps/fluux/src-tauri/src/update_channels.rs
 expect "updater native config"       false true  true  apps/fluux/src-tauri/tauri.conf.json
+expect "release TLS trust fixture"   false true  true  apps/fluux/src-tauri/nse-openpgp/tests/fixtures/ca.pem
+expect "release TLS cert fixture"    false true  true  apps/fluux/src-tauri/nse-openpgp/tests/fixtures/server.pem
+expect "release TLS key fixture"     false true  true  apps/fluux/src-tauri/nse-openpgp/tests/fixtures/server.key
+expect "packaging fixture image"     false true  true  apps/fluux/src-tauri/icons/icon.png
 expect "Windows signer"              false true  true  apps/fluux/src-tauri/sign-windows.ps1
 expect "updater app entrypoint"      true  false true  apps/fluux/src/App.tsx
 expect "updater UI"                  true  false true  apps/fluux/src/components/UpdateModal.tsx

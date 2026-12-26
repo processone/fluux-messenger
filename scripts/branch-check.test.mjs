@@ -69,11 +69,13 @@ test('Branch paths route app tests and updater contracts independently, and requ
   const updater = 'apps/fluux/src-tauri/src/update_channels.rs'
   const cases = [
     ['ordinary app', [message], true, false],
+    ['changelog entry only', ['apps/fluux/src/data/changelog.ts'], true, false],
     ['ordinary SDK', ['packages/fluux-sdk/src/core/XMPPClient.ts'], true, false],
     ['ordinary mixed', [message, native], true, false],
     ['ordinary Rust', [native], false, false],
     ['docs only', ['docs/BRANCH_PILOT.md'], false, false],
     ['native updater only', [updater], false, true],
+    ['release TLS fixture', ['apps/fluux/src-tauri/nse-openpgp/tests/fixtures/ca.pem'], false, true],
     ['native updater mixed with app', [message, updater], true, true],
     ['release identity', ['apps/fluux/desktop-release.json'], true, true],
     ['workflow', ['.github/workflows/branch-check.yml'], true, true],

@@ -48,6 +48,8 @@ while IFS= read -r path || [ -n "$path" ]; do
 
     # These inputs sit inside known product or metadata paths. Select the
     # branch contracts without widening the JS and Rust scopes the batch uses.
+    # The release tests supply their own changelog source, but use the native
+    # TLS fixtures for HTTPS and the native icon for the packaging fixtures.
     case "$path" in
         CHANGELOG.md | RELEASE_NOTES.md | apps/fluux/desktop-release.json | \
         apps/*/package.json | packages/*/package.json | apps/fluux/vite.config.* | \
@@ -58,8 +60,8 @@ while IFS= read -r path || [ -n "$path" ]; do
         apps/fluux/src-tauri/capabilities/* | apps/fluux/src-tauri/installer/* | \
         apps/fluux/src-tauri/sign-windows* | apps/fluux/src-tauri/verify-windows* | \
         apps/fluux/src-tauri/src/main.rs | apps/fluux/src-tauri/src/lib.rs | \
-        apps/fluux/src-tauri/src/update_channels* | \
-        apps/fluux/src/App.tsx | apps/fluux/src/data/changelog.ts | \
+        apps/fluux/src-tauri/src/update_channels* | apps/fluux/src-tauri/icons/icon.png | \
+        apps/fluux/src-tauri/nse-openpgp/tests/fixtures/* | apps/fluux/src/App.tsx | \
         apps/fluux/src/components/Update* | apps/fluux/src/components/settings-components/UpdatesSettings* | \
         apps/fluux/src/hooks/useAutoUpdate* | apps/fluux/src/hooks/downloadProgressTracker* | \
         apps/fluux/src/stores/appUpdateStore* | apps/fluux/src/stores/desktopUpdateStore* | \
