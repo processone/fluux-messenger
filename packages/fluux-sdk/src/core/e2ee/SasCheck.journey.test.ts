@@ -5,57 +5,13 @@ import { InMemoryStorageBackend } from './PluginStorage'
 import { dataToElement } from './stanzaAdapter'
 import { SasCheck } from '../modules/SasCheck'
 import type { ModuleDependencies } from '../modules/BaseModule'
-import type {
-  BareJID,
-  ConversationHandle,
-  ConversationTarget,
-  E2EEPlugin,
-  PeerIdentity,
-  PluginContext,
-  TrustState,
-  VerificationFlow,
-  XMLElementData,
-  XMPPPrimitives,
-} from './types'
+import type { XMLElementData, XMPPPrimitives } from './types'
 import type { SasSession } from './SasExchange'
 
 // Source: FLM-2145's plan, "a two-client SDK journey": two managers, each behind a SasCheck module,
 // exchanging real stanzas. The manager records nothing; the app records after the people agree.
 
-const FP_ALICE = 'AAAA1111'.repeat(5)
-const FP_BOB = 'BBBB2222'.repeat(5)
-
-class KeyPlugin implements E2EEPlugin {
-  readonly descriptor = {
-    id: 'openpgp',
-    displayName: 'OpenPGP',
-    securityLevel: 30,
-    features: { forwardSecrecy: false, postCompromiseSecurity: false, multiDevice: true, groupChat: false, asynchronous: true, deniability: false },
-  }
-  readonly decisions: Array<[string, string, string]> = []
-  constructor(private readonly own: string, private readonly peers: Record<string, { id: string; fingerprint: string }>) {}
-  async init(_ctx: PluginContext): Promise<void> {}
-  async shutdown(): Promise<void> {}
-  async ensureIdentity() { return { fingerprint: this.own } }
-  async getOwnFingerprint() { return this.own }
-  async probePeer() { return { supported: true, ttl: 60 } }
-  async openConversation(target: ConversationTarget): Promise<ConversationHandle> { return { protocolId: 'openpgp', state: { target } } }
-  async closeConversation(): Promise<void> {}
-  async encrypt(): Promise<never> { throw new Error('unused') }
-  async decrypt(): Promise<never> { throw new Error('unused') }
-  getVerificationMethods() { return [] }
-  async startVerification(): Promise<VerificationFlow> { throw new Error('unused') }
-  async getPeerTrust(): Promise<TrustState> { return 'unknown' }
-  async getDeviceTrust(): Promise<TrustState> { return 'unknown' }
-  tryClaimInbound(): null { return null }
-  async listPeerIdentities(peer: BareJID): Promise<PeerIdentity[]> {
-    const key = this.peers[peer]
-    return key
-      ? [{ id: key.id, fingerprint: key.fingerprint, trust: 'unknown', usedForEncryption: true, allowedDecisions: ['verified'] }]
-      : []
-  }
-  async setIdentityTrust(peer: BareJID, id: string, decision: string): Promise<void> { this.decisions.push([peer, id, decision]) }
-}
+import { FP_ALICE, FP_BOB, KeyPlugin } from './SasCheck.testHelpers'
 
 async function client(own: string, full: string, plugin: KeyPlugin, deliver: (from: string, data: XMLElementData) => void) {
   const xmpp: XMPPPrimitives = {
