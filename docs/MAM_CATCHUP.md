@@ -293,6 +293,17 @@ results refresh the sidebar previews as they arrive.
     edge has no archive id, such as the user's own last send, it falls back to
     an inclusive `start` timestamp.
   - If no cached messages exist: sends a **backward query** with `before=""`, `max=50` to fetch the latest messages.
+- **Open conversation, newest first.** The conversation on screen sends its first
+  forward request with a one-page cap. When that page is incomplete, it sends
+  the newest page (`before=""`, `max=50`) at once, then resumes the same forward
+  walk from the first page's last archive id, with the original walk origin, for
+  two more pages. The newest page records its gap as usual but passes
+  `keepCoverage`, so the coverage record stays as the walk leaves it; the
+  resumed walk, or today's bail after it, settles coverage. Held rows, gaps,
+  coverage and the caught-up flag end as they do when the walk runs first. A
+  background conversation, a manual repair and a purged edge that already fell
+  back to the newest page keep the three-page walk and send no early newest page.
+  See `packages/fluux-sdk/src/core/catchUpNewestFirst.integration.test.ts`.
 - A completed forward walk can seed a missing contiguous-coverage record. The
   resume cursor is the preferred bottom; a timestamp-resumed walk instead uses
   the oldest persistable archive id returned by that whole walk. An incomplete
@@ -419,6 +430,9 @@ Triggered 10 seconds after background sync starts, giving rooms time to finish j
 - Peeks at each room's cached messages and uses the same forward/backward query,
   coverage-bootstrap, durability, and unread-recount rules as conversation
   catch-up.
+- An open room uses the newest-first order described under
+  [Conversation Catch-Up](#2-conversation-catch-up-slow-background); background
+  rooms keep the three-page walk, since nobody sees their order.
 - Revalidates the session, membership, active room, and foreground ownership
   after cache hydration so an obsolete background attempt cannot query MAM.
 - Rooms that join or discover MAM after the initial pass are caught up once
@@ -484,7 +498,9 @@ therefore joins and is caught up as it becomes eligible, once per session.
 Triggered by side effects when the user opens a conversation or room.
 
 - If the conversation/room has cached messages: use the same id-exact forward
-  cursor or inclusive timestamp fallback as background catch-up.
+  cursor or inclusive timestamp fallback as background catch-up. The open entity
+  probes one forward page, shows the newest page at once when that page is
+  incomplete, then resumes the walk (see section 2).
 - If no cached messages: backward query for recent history.
 - On a fresh session, the active room may display hydrated cache immediately,
   but it waits for successful self-presence (`room:joined`) in that session

@@ -19,7 +19,9 @@ import { isStandaloneRoomReadMarker } from './RoomReadMarkers'
  *
  * - **Phase A — align to live**: forward, id-exact from the held coverage
  *   edge (the newest downloaded message's archive id), capped at
- *   `MAM_CATCHUP_FORWARD_BAIL_PAGES`. A long gap (incomplete within the cap,
+ *   `MAM_CATCHUP_FORWARD_BAIL_PAGES`. The open entity probes one page, then
+ *   sends the newest page (coverage record kept) and resumes the same walk for
+ *   the remaining pages, so its newest messages show after two requests. A long gap (incomplete within the cap,
  *   or an empty cache) bails to a `before:''` fetch-latest for recent archived
  *   messages. Resident-window placement follows docs/MAM_CATCHUP.md under
  *   "Resident windows away from the live edge".
