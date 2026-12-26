@@ -5,7 +5,7 @@ import { openDB } from 'idb'
 import type { StoredMessage, StoredRoomMessage } from '../core/types/message-internal'
 import { reconcileCachedCorrections, refreshCachedCorrections } from '../stores/shared/correctionHandoff'
 import * as cache from './messageCache'
-import { _resetStorageScopeForTesting } from './storageScope'
+import { _resetStorageScopeForTesting, setStorageScopeJid } from './storageScope'
 
 type Kind = 'chat' | 'room'
 type Row = StoredMessage | StoredRoomMessage
@@ -459,5 +459,148 @@ describe('adaptive room reconciliation', () => {
     expect(reads.mock.calls.filter(([key]) => typeof key === 'string' && key !== ROOM)).toHaveLength(200)
     expect(result[1].isRetracted).toBe(true)
     expect(result[95].isRetracted).toBe(true)
+  })
+})
+
+describe('adaptive chat archive reconciliation', () => {
+  const account = 'me@example.test'
+  const page = (count = 100): StoredMessage[] => Array.from({ length: count }, (_, i) => ({
+    ...(message('chat', i) as StoredMessage), ownArchiveId: 'id-' + (1000 + i), ownArchiveBy: account,
+  }))
+  beforeEach(() => { setStorageScopeJid(account) })
+
+  it('reads a complete interval once at the limit and sees subsequent retractions', async () => {
+    const history = page(150)
+    await save('chat', history)
+    const rows = [history[0], ...history.slice(-99)]
+    const probes = vi.spyOn(IDBIndex.prototype, 'getAllKeys')
+    const reads = vi.spyOn(IDBIndex.prototype, 'getAll')
+    const result = await reconcile('chat', rows)
+    expect(result.map(r => r.id)).toEqual(rows.map(r => r.id))
+    expect(probes).toHaveBeenCalledExactlyOnceWith(expect.any(IDBKeyRange), 151)
+    const range = probes.mock.calls[0][0] as IDBKeyRange
+    expect(range.lower).toEqual([rows[0].conversationId, rows[0].ownArchiveId])
+    expect(range.upper).toEqual([rows[99].conversationId, rows[99].ownArchiveId])
+    expect(reads).toHaveBeenCalledWith(range, 150)
+    expect(reads).toHaveBeenCalledTimes(2) // archive interval + pending signals
+    await save('chat', [{ ...rows[0], body: '', isRetracted: true }])
+    expect((await reconcile('chat', rows))[0]).toMatchObject({ isRetracted: true, body: '' })
+  })
+  it('probes overflow once per conversation and database and never reads a partial range', async () => {
+    const history = page(151)
+    await save('chat', history)
+    const rows = [history[0], ...history.slice(-99)]
+    const probes = vi.spyOn(IDBIndex.prototype, 'getAllKeys')
+    const reads = vi.spyOn(IDBIndex.prototype, 'getAll')
+    for (let visit = 0; visit < 2; visit++) {
+      expect((await reconcile('chat', rows)).map(r => r.id)).toEqual(rows.map(r => r.id))
+      expect(probes).toHaveBeenCalledTimes(1)
+      expect(reads).toHaveBeenCalledTimes(101)
+      expect(reads.mock.calls.every(([key]) => Array.isArray(key))).toBe(true)
+      reads.mockClear()
+    }
+    await reconcile('chat', rows.map(row => ({ ...row, conversationId: 'other@example.test' })))
+    expect(probes).toHaveBeenCalledTimes(2)
+    setStorageScopeJid('second@example.test')
+    await reconcile('chat', rows.map(row => ({ ...row, ownArchiveBy: 'second@example.test' })))
+    expect(probes).toHaveBeenCalledTimes(3)
+  })
+
+  it('keeps partial, mixed, unverified and unscoped pages on exact reads', async () => {
+    const rows = page()
+    await save('chat', rows)
+    const probes = vi.spyOn(IDBIndex.prototype, 'getAllKeys')
+    await reconcile('chat', rows.slice(1))
+    await reconcile('chat', page(101))
+    for (const change of [{ conversationId: 'other@example.test' }, { ownArchiveId: undefined },
+      { ownArchiveBy: undefined }, { ownArchiveBy: 'other@example.test' }]) {
+      await reconcile('chat', [{ ...rows[0], ...change }, ...rows.slice(1)])
+    }
+    setStorageScopeJid(null)
+    await reconcile('chat', rows)
+    expect(probes).not.toHaveBeenCalled()
+  })
+
+  it('matches exact reconciliation for encryption recovery, conflicting copies and legacy aliases', async () => {
+    const rows = page()
+    const held = rows.map(row => ({ ...row }))
+    rows[0].encryptedPayload = 'sealed'
+    rows[0].body = ''
+    held[1].encryptedPayload = 'late replay'
+    held[1].body = ''
+    rows[2].body = ''
+    rows[2].unsupportedEncryption = { namespace: 'test', name: 'unsupported' }
+    Object.assign(held[2], rows[2])
+    Object.assign(held[3], { ownArchiveBy: 'foreign@example.test', isRetracted: true, body: '' })
+    Object.assign(held[4], { from: 'another@example.test', isRetracted: true, body: '' })
+    Object.assign(held[5], { ownArchiveId: undefined, ownArchiveBy: undefined, isRetracted: true, body: '' })
+    await save('chat', [...held, { ...held[6], ownArchiveBy: 'foreign@example.test', isRetracted: true, body: '' }])
+    const exact = [...await reconcile('chat', rows.slice(0, 50)), ...await reconcile('chat', rows.slice(50))]
+    const probes = vi.spyOn(IDBIndex.prototype, 'getAllKeys')
+    const result = await reconcile('chat', rows)
+    expect(probes).toHaveBeenCalledTimes(1)
+    expect(result).toEqual(exact)
+    for (const row of result.slice(0, 2)) {
+      expect(row.body).toBe('original')
+      expect(row.encryptedPayload).toBeUndefined()
+    }
+    expect(result[2].unsupportedEncryption).toEqual(rows[2].unsupportedEncryption)
+    expect(result.slice(3, 7).map(row => !!row.isRetracted)).toEqual([false, false, true, false])
+  })
+
+  it('applies pending reactions and a fresh edit while leaving unrelated link previews intact', async () => {
+    const rows = page()
+    const target = rows[0]
+    rows[2].linkPreview = { title: 'Preview', url: 'https://example.test/' }
+    await cache.rememberArchiveSignal({
+      conversationId: target.conversationId, archiveId: 'signal', id: 'signal', from: target.from,
+      timestamp: +target.timestamp + 1000, stanza: '<message/>',
+      effect: { type: 'reactions', targetId: target.id, emojis: ['👍'] },
+    })
+    await save('chat', [{ ...rows[1], isEdited: true, body: 'edited' }, ...rows.slice(2)])
+    const result = await reconcile('chat', rows)
+    expect(result[0].reactions).toEqual({ '👍': [target.from] })
+    expect(result[1].body).toBe('edited')
+    expect(result[2].linkPreview).toEqual(rows[2].linkPreview)
+    const refreshed = await refreshCachedCorrections(rows, () => true)
+    expect(refreshed[1].body).toBe('edited')
+    expect(refreshed[2]).toBe(rows[2])
+  })
+
+  it('discards an interrupted refresh and reads the latest preview on re-entry', async () => {
+    const rows = page()
+    await save('chat', rows)
+    const { conversationId, id, from } = rows[99]
+    let current = true
+    const probe = IDBIndex.prototype.getAllKeys
+    vi.spyOn(IDBIndex.prototype, 'getAllKeys').mockImplementationOnce(function (this: IDBIndex, ...args) {
+      current = false
+      return probe.apply(this, args)
+    })
+    expect(await refreshCachedCorrections(rows, () => current)).toEqual([])
+    const linkPreview = { title: 'New preview', url: 'https://example.test/' }
+    await cache.updateMessage('chat', conversationId, id, { linkPreview }, from)
+    const latest = await cache.getMessages('chat', conversationId, { limit: 100, latest: true })
+    const refreshed = await refreshCachedCorrections(latest, () => true)
+    expect(refreshed[99].linkPreview).toEqual(linkPreview)
+  })
+
+  it.each(['ownArchive', 'pendingConversation'])('restarts with exact reads after %s aborts', async index => {
+    const rows = page()
+    await save('chat', rows.map(row => ({ ...row, isRetracted: true, body: '' })))
+    const original = IDBIndex.prototype.getAll
+    let aborted = false
+    const reads = vi.spyOn(IDBIndex.prototype, 'getAll').mockImplementation(function (this: IDBIndex, ...args) {
+      const request = original.apply(this, args)
+      if (!aborted && this.name === index) {
+        aborted = true
+        this.objectStore.transaction.abort()
+      }
+      return request
+    })
+    const result = await reconcile('chat', rows)
+    expect(aborted).toBe(true)
+    expect(reads.mock.calls.filter(([key]) => Array.isArray(key) && typeof key[1] === 'string')).toHaveLength(100)
+    expect(result.every(row => row.isRetracted && !row.body)).toBe(true)
   })
 })

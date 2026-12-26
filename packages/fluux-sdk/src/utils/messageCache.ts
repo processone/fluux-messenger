@@ -1274,12 +1274,15 @@ async function enforceChatRetractionDuringWrite(
  */
 async function findChatRowsByIdentity(
   store: ChatIdentityStore,
-  message: ChatIdentityFields
+  message: ChatIdentityFields,
+  archiveRows?: ReadonlyMap<string, StoredMessage[]>,
 ): Promise<StoredMessage[]> {
   const archive = chatArchivePair(message)
   if (archive) {
-    const matches = (await store.index('ownArchive').getAll([message.conversationId, archive.id]))
-      .filter(row => row.ownArchiveBy === archive.by)
+    const candidates = archiveRows
+      ? archiveRows.get(archive.id) ?? []
+      : await store.index('ownArchive').getAll([message.conversationId, archive.id])
+    const matches = candidates.filter(row => row.ownArchiveBy === archive.by)
     if (matches.length) return matches
   }
   for (const probe of identityProbes<StoredMessage>(message, 'archive-first')) {
@@ -1651,6 +1654,59 @@ async function reconcileHistoryCacheRows<T extends (StoredMessage | StoredRoomMe
   }
 }
 
+const MAX_ARCHIVE_RANGE = 150
+const MAX_SCATTERED_CHAT_HINTS = 128
+const scatteredChatsByDB = new WeakMap<CacheDB, Set<string>>()
+
+// Archive IDs need not follow message time. Probe only keys before reading
+// bodies, and never resolve identities from a truncated interval.
+async function archiveRangeFits(
+  index: { getAllKeys(range: IDBKeyRange, count: number): Promise<string[]> },
+  range: IDBKeyRange,
+): Promise<boolean> {
+  const keys = await index.getAllKeys(range, MAX_ARCHIVE_RANGE + 1)
+  return keys.length <= MAX_ARCHIVE_RANGE
+}
+
+function chatArchiveRange(db: CacheDB, rows: StoredMessage[], account: string | null) {
+  if (!account || rows.length !== MAM_CACHE_LOAD_LIMIT) return
+  const id = rows[0].conversationId
+  if (scatteredChatsByDB.get(db)?.has(id)) return
+  const ids: string[] = []
+  for (const row of rows) {
+    if (row.conversationId !== id || row.ownArchiveBy !== account || !row.ownArchiveId) return
+    ids.push(row.ownArchiveId)
+  }
+  ids.sort()
+  return IDBKeyRange.bound([id, ids[0]], [id, ids[ids.length - 1]])
+}
+
+type ChatHistoryStore = IDBPObjectStore<MessageCacheSchema,
+  [typeof MESSAGES_STORE, typeof ARCHIVE_SIGNALS_STORE], typeof MESSAGES_STORE, 'readonly'>
+
+async function readChatArchiveRange(db: CacheDB, store: ChatHistoryStore, id: string, range: IDBKeyRange) {
+  const index = store.index('ownArchive')
+  if (!await archiveRangeFits(index, range)) {
+    // Only the choice of read strategy survives this transaction.
+    const hints = scatteredChatsByDB.get(db) ?? new Set<string>()
+    if (hints.size >= MAX_SCATTERED_CHAT_HINTS) hints.delete(hints.values().next().value!)
+    hints.add(id)
+    scatteredChatsByDB.set(db, hints)
+    return
+  }
+
+  // The range and exact reads order equal keys by primary key. Keep every
+  // candidate for the existing authority, author and conflict checks.
+  const buckets = new Map<string, StoredMessage[]>()
+  for (const row of await index.getAll(range, MAX_ARCHIVE_RANGE)) {
+    if (row.conversationId !== id || !row.ownArchiveId) return
+    const bucket = buckets.get(row.ownArchiveId) ?? []
+    bucket.push(row)
+    buckets.set(row.ownArchiveId, bucket)
+  }
+  return buckets
+}
+
 async function chatReconcileHistoryMessages(
   messages: Message[],
   resident: () => readonly Message[],
@@ -1662,22 +1718,40 @@ async function chatReconcileHistoryMessages(
   if (rows.length && isIndexedDBAvailable()) {
     try {
       const db = await getDB(scopeJid)
-      const tx = db.transaction([MESSAGES_STORE, ARCHIVE_SIGNALS_STORE])
-      void tx.done.catch(() => {})
-      await reconcileHistoryCacheRows(rows, row => findChatRowsByIdentity(tx.objectStore(MESSAGES_STORE), row),
-        (row, cached) => !chatArchiveConflict(row, cached) && chatMessageAuthor(cached, { actorJid: row.from }))
-      for (const conversationId of new Set(rows.map(row => row.conversationId))) {
-        pending.push(...await tx.objectStore(ARCHIVE_SIGNALS_STORE).index('pendingConversation').getAll([conversationId, 0]))
+      const read = async (range?: IDBKeyRange) => {
+        const tx = db.transaction([MESSAGES_STORE, ARCHIVE_SIGNALS_STORE])
+        void tx.done.catch(() => {})
+        const store = tx.objectStore(MESSAGES_STORE)
+        const archive = range && await readChatArchiveRange(db, store, rows[0].conversationId, range)
+        await reconcileHistoryCacheRows(rows, row => findChatRowsByIdentity(store, row, archive),
+          (row, cached) => !chatArchiveConflict(row, cached) && chatMessageAuthor(cached, { actorJid: row.from }))
+        for (const conversationId of new Set(rows.map(row => row.conversationId))) {
+          pending.push(...await tx.objectStore(ARCHIVE_SIGNALS_STORE).index('pendingConversation').getAll([conversationId, 0]))
+        }
+        for (const signal of pending) {
+          if (signal.effect.type !== 'reactions') continue
+          const resolution = await findChatRowsByReference(store, signal.conversationId,
+            signal.effect.targetId, 'client-id-first')
+          if (resolution) resolvedTargets.set(signal.key, resolution.candidates[0] ?? null)
+        }
+        await tx.done
       }
-      for (const signal of pending) {
-        if (signal.effect.type !== 'reactions') continue
-        const resolution = await findChatRowsByReference(tx.objectStore(MESSAGES_STORE), signal.conversationId,
-          signal.effect.targetId, 'client-id-first')
-        if (resolution) resolvedTargets.set(signal.key, resolution.candidates[0] ?? null)
+      const range = chatArchiveRange(db, rows, scopeJid)
+      try {
+        await read(range)
+      } catch (error) {
+        if (!range) throw error
+        // Discard all partial merges and signal resolutions before retrying
+        // with exact reads in a fresh transaction.
+        rows = messages.map(serializeMessage)
+        pending.length = 0
+        resolvedTargets.clear()
+        await read()
       }
-      await tx.done
     } catch {
       rows = messages.map(serializeMessage)
+      pending.length = 0
+      resolvedTargets.clear()
     }
   }
   const current = resident()
@@ -1735,7 +1809,6 @@ const largeRoomsByDB = new WeakMap<IDBPDatabase<MessageCacheSchema>, Map<string,
 
 const MAX_LARGE_ROOM_HINTS = 128
 const MAX_ROOM_SNAPSHOT_ROWS = 200
-const MAX_ARCHIVE_RANGE = 150
 const MAX_UNCOVERED_ROWS = 16
 
 /** Only a fresh negative probe can rule out a correction since the latest-page read. */
@@ -1794,10 +1867,7 @@ async function archiveRangeIndex(
   }
   keys.sort()
   const range = IDBKeyRange.bound(keys[0], keys[keys.length - 1])
-  // Archive IDs need not follow message time. Probe only keys before reading
-  // bodies, and never resolve identities from a truncated interval.
-  const probe = await exact.getAllKeys(range, MAX_ARCHIVE_RANGE + 1)
-  if (probe.length > MAX_ARCHIVE_RANGE) {
+  if (!await archiveRangeFits(exact, range)) {
     if (hints.has(jid)) hints.set(jid, 'exact')
     return exact
   }
