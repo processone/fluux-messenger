@@ -60,7 +60,23 @@ async function prepareChats(page: Page, scattered: boolean) {
         request.onsuccess = () => resolve(request.result)
         request.onerror = () => reject(request.error)
       })))
-      return counts.every(n => n === 600)
+      if (!counts.every(n => n === 600)) return false
+
+      // Same destination and archive key, but only one transaction reconciles
+      // history. A concurrent marker lookup must remain visible separately.
+      const demo = window as unknown as Demo
+      const archive = { probes: 0, ranges: 0, exact: 0, unexpected: 0 }
+      const counter: ReadCounter = { target: peers[0], pages: 0, requests: 0, bounded: false, archive }
+      demo.__cacheReads = counter
+      try {
+        for (const stores of [['messages-canonical'], ['messages-canonical', 'archive-signals']]) {
+          db.transaction(stores).objectStore('messages-canonical').index('ownArchive').getAll([peers[0], 'arch-0-000'])
+        }
+        if (archive.exact !== 1 || counter.standaloneArchiveReads !== 1 || counter.requests !== 2) {
+          throw new Error('Chat read counter failed to isolate archive reconciliation')
+        }
+      } finally { delete demo.__cacheReads }
+      return true
     } finally { db.close() }
   }, { account, peers }, { timeout: 90_000, polling: 250 })
   await page.evaluate(ids => {

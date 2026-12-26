@@ -9,6 +9,7 @@ export type ReadCounter = {
   pages: number
   requests: number
   bounded: boolean
+  standaloneArchiveReads?: number
   archive?: { probes: number; ranges: number; exact: number; unexpected: number }
 }
 
@@ -44,8 +45,12 @@ export async function installCounters(page: Page) {
               const archive = reads.archive
               if (method === 'getAllKeys' && key instanceof IDBKeyRange && args[1] === 151) archive.probes++
               else if (method === 'getAll' && key instanceof IDBKeyRange && args[1] === 150) archive.ranges++
-              else if (method === 'getAll' && Array.isArray(key) && key[0] === reads.target) archive.exact++
-              else archive.unexpected++
+              else if (method === 'getAll' && Array.isArray(key) && key[0] === reads.target) {
+                // chatReconcileHistoryMessages also reads pending signals in
+                // this transaction. Standalone marker reads share the same key.
+                if (this.objectStore.transaction.objectStoreNames.contains('archive-signals')) archive.exact++
+                else reads.standaloneArchiveReads = (reads.standaloneArchiveReads ?? 0) + 1
+              } else archive.unexpected++
             }
             if (this.name === 'room_timestamp' || this.name === 'conv_timestamp') {
               reads.pages++
