@@ -45,19 +45,27 @@ import Foundation
         let next = try store.session()!
         assert(next != session)
         let concurrentEntry = entry(.appDuplicate)
-        let workers = DispatchGroup()
+        let workers = DispatchGroup(), tally = NSLock()
+        let burstStart = ProcessInfo.processInfo.systemUptime, deadline = burstStart + DiagnosticBurst.allowance
+        var refused = 0
         for _ in 0..<4 {
             workers.enter()
             DispatchQueue.global().async {
                 defer { workers.leave() }
+                var mine = 0
                 for _ in 0..<75 {
-                    let connection = try! NotificationDiagnostic(root: root)
-                    try! connection.append(concurrentEntry, session: next, now: now)
+                    mine += try! DiagnosticBurst.land(by: deadline) {
+                        let connection = try NotificationDiagnostic(root: root)
+                        try connection.append(concurrentEntry, session: next, now: now)
+                    }
                 }
+                tally.lock(); refused += mine; tally.unlock()
             }
         }
         workers.wait()
         check(try entries().count == NotificationDiagnostic.limit)
+        let burst = String(format: "%.1f", ProcessInfo.processInfo.systemUptime - burstStart)
+        print("Concurrent writers: 4 x 75 appends landed in \(burst) s; the store refused \(refused) attempts after its bounded lock wait")
         try store.reset(active: false)
         check(try entries().isEmpty)
         // Widget events keep the operation timestamps and share the push's marker in one append.

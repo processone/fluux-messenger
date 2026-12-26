@@ -177,6 +177,10 @@ source revision. Physical iPhone qualification remains separate.
   The unchanged lifecycle regression runs alongside controlled SQLite contention:
   recovery after a temporary writer lock, bounded failure under a sustained lock,
   and four independent processes retaining all 200 entries before logout.
+  On a busy disk a concurrent writer can outlast the two-second wait; the burst
+  writers repeat a refused entry until it lands or a two-minute deadline passes,
+  so the counts stay exact while the temporary and sustained lock steps prove the
+  wait and its bound.
 - `npm run test:ios-notifications`: existing delivery/presentation tests plus
   exported preview/widget decisions, including one decision per skipped push, read-before-publication/clear timing, and negative
   controls for retained read targets, verified-current native no-ops, body/identity leakage,

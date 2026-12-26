@@ -23,11 +23,16 @@ import SQLite3
             let correlation = UUID()
             FileHandle.standardOutput.write(Data("ready\n".utf8))
             _ = FileHandle.standardInput.readData(ofLength: 1)
+            let deadline = ProcessInfo.processInfo.systemUptime + DiagnosticBurst.allowance
+            var refused = 0
             for _ in 0..<entriesPerWriter {
-                let store = try NotificationDiagnostic(root: root)
                 let value = entry(version: version, correlation: correlation)
-                try store.append(value, session: marker)
+                refused += try DiagnosticBurst.land(by: deadline) {
+                    let store = try NotificationDiagnostic(root: root)
+                    try store.append(value, session: marker)
+                }
             }
+            FileHandle.standardOutput.write(Data("\(refused)\n".utf8))
             return
         }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -100,7 +105,13 @@ import SQLite3
 
         try store.reset(active: true)
         let next = try store.session()!
-        var children: [(Process, Pipe)] = []
+        var children: [(process: Process, input: Pipe, output: Pipe)] = []
+        // Runs before the scratch folder's removal above: a writer still running would write into a
+        // removed folder and add errors that hide the first failure.
+        defer {
+            for child in children where child.process.isRunning { child.process.terminate() }
+            for child in children { child.process.waitUntilExit() }
+        }
         for _ in 0..<writerCount {
             let process = Process(), input = Pipe(), output = Pipe()
             process.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
@@ -108,22 +119,31 @@ import SQLite3
             process.standardInput = input
             process.standardOutput = output
             try process.run()
+            children.append((process, input, output))
             let ready = output.fileHandleForReading.readData(ofLength: 6)
             try require(ready == Data("ready\n".utf8), "child writer must reach the shared start gate")
-            children.append((process, input))
         }
-        for (_, input) in children { input.fileHandleForWriting.write(Data([1])); try input.fileHandleForWriting.close() }
-        for (process, _) in children {
-            process.waitUntilExit()
-            try require(process.terminationStatus == 0, "concurrent app/extension writer must finish without a trap")
+        let burstStart = ProcessInfo.processInfo.systemUptime
+        for child in children { child.input.fileHandleForWriting.write(Data([1])); try child.input.fileHandleForWriting.close() }
+        for child in children { child.process.waitUntilExit() }
+        let burst = String(format: "%.1f", ProcessInfo.processInfo.systemUptime - burstStart)
+        let statuses = children.map { $0.process.terminationStatus }
+        try require(statuses.allSatisfy { $0 == 0 },
+                    "concurrent app/extension writers must finish without a trap; exit statuses \(statuses)")
+        let refusals = children.compactMap {
+            Int(String(decoding: $0.output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines))
         }
+        try require(refusals.count == writerCount, "each writer must report its refused attempts")
+        let refused = refusals.reduce(0, +)
         let entries = try exported()
         let runs = Dictionary(grouping: entries, by: { $0["correlation"] as! String })
         print("Exported \(entries.count) entries across \(runs.count) processing markers: \(runs.values.map { $0.count }.sorted())")
         try require(entries.count == writerCount * entriesPerWriter && runs.count == writerCount &&
                     runs.values.allSatisfy { $0.count == entriesPerWriter },
                     "all four processes must persist their 50 diagnostic entries")
-        print("\(writerCount) processes exported \(entries.count) entries: \(entriesPerWriter) per random processing marker")
+        print("\(writerCount) processes exported \(entries.count) entries in \(burst) s: \(entriesPerWriter) per random processing marker; " +
+              "the store refused \(refused) attempts after its bounded lock wait")
         print(String(data: try store.export(), encoding: .utf8)!)
         try store.reset(active: false)
         try store.append(entry(version: version), session: next)
