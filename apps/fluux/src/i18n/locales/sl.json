@@ -108,7 +108,10 @@
         "resizeHint": "Povlecite za spreminjanje velikosti, dvokliknite za ponastavitev",
         "dismiss": "Opusti",
         "search": "Iskanje",
-        "saved": "Shranjeno"
+        "saved": "Shranjeno",
+        "chats": "Klepeti",
+        "more": "Več",
+        "navigation": "Glavna navigacija"
     },
     "newMessage": {
         "title": "Novo sporočilo",

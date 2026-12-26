@@ -108,7 +108,10 @@
         "resizeHint": "Arrastra para redimensionar, doble clic para restablecer",
         "dismiss": "Descartar",
         "search": "Buscar",
-        "saved": "Guardados"
+        "saved": "Guardados",
+        "chats": "Chats",
+        "more": "Más",
+        "navigation": "Navegación principal"
     },
     "newMessage": {
         "title": "Nuevo mensaje",

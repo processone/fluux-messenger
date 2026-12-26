@@ -108,7 +108,10 @@
         "resizeHint": "Lohista suuruse muutmiseks, topeltklõps lähtestamiseks",
         "dismiss": "Loobu",
         "search": "Otsing",
-        "saved": "Salvestatud"
+        "saved": "Salvestatud",
+        "chats": "Vestlused",
+        "more": "Veel",
+        "navigation": "Peamine navigeerimine"
     },
     "newMessage": {
         "title": "Uus sõnum",

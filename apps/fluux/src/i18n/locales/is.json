@@ -108,7 +108,10 @@
         "resizeHint": "Dragðu til að breyta stærð, tvísmelltu til að endurstilla",
         "dismiss": "Hafna",
         "search": "Leita",
-        "saved": "Vistuð"
+        "saved": "Vistuð",
+        "chats": "Spjall",
+        "more": "Meira",
+        "navigation": "Aðalleiðsögn"
     },
     "newMessage": {
         "title": "Ný skilaboð",

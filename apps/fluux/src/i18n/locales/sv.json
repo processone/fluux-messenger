@@ -108,7 +108,10 @@
         "resizeHint": "Dra för att ändra storlek, dubbelklicka för att återställa",
         "dismiss": "Avfärda",
         "search": "Sök",
-        "saved": "Sparade"
+        "saved": "Sparade",
+        "chats": "Chattar",
+        "more": "Mer",
+        "navigation": "Huvudnavigering"
     },
     "newMessage": {
         "title": "Nytt meddelande",

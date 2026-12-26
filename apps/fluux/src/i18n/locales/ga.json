@@ -108,7 +108,10 @@
         "resizeHint": "Tarraing chun méid a athrú, cliceáil faoi dhó chun athshocrú",
         "dismiss": "Díbir",
         "search": "Cuardach",
-        "saved": "Sábháilte"
+        "saved": "Sábháilte",
+        "chats": "Comhráite",
+        "more": "Tuilleadh",
+        "navigation": "Príomhnascleanúint"
     },
     "newMessage": {
         "title": "Teachtaireacht nua",

@@ -108,7 +108,10 @@
         "resizeHint": "Przeciągnij, aby zmienić rozmiar, kliknij dwukrotnie, aby zresetować",
         "dismiss": "Odrzuć",
         "search": "Szukaj",
-        "saved": "Zapisane"
+        "saved": "Zapisane",
+        "chats": "Czaty",
+        "more": "Więcej",
+        "navigation": "Nawigacja główna"
     },
     "newMessage": {
         "title": "Nowa wiadomość",

@@ -108,7 +108,10 @@
         "resizeHint": "Tažením změníte velikost, dvojklikem obnovíte",
         "dismiss": "Zavřít",
         "search": "Hledat",
-        "saved": "Uložené"
+        "saved": "Uložené",
+        "chats": "Chaty",
+        "more": "Více",
+        "navigation": "Hlavní navigace"
     },
     "newMessage": {
         "title": "Nová zpráva",

@@ -46,6 +46,8 @@ vi.mock('@/components/sidebar-components', async () => ({
   ...await import('@/components/sidebar-components/IconRailNavLink'),
   ...await import('@/components/sidebar-components/SearchView'),
   IconRailButton: () => null,
+  BottomNav: () => null,
+  useBottomNav: () => false,
   ConversationList: () => null,
   ArchiveList: () => null,
   ContactList: () => null,

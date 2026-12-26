@@ -108,7 +108,10 @@
         "resizeHint": "Húzza az átméretezéshez, dupla kattintás a visszaállításhoz",
         "dismiss": "Elvetés",
         "search": "Keresés",
-        "saved": "Mentettek"
+        "saved": "Mentettek",
+        "chats": "Csevegések",
+        "more": "Továbbiak",
+        "navigation": "Főnavigáció"
     },
     "newMessage": {
         "title": "Új üzenet",

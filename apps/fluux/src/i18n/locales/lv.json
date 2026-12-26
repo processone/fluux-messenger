@@ -108,7 +108,10 @@
         "resizeHint": "Velciet, lai mainītu izmēru, dubultklikšķis, lai atiestatītu",
         "dismiss": "Noraidīt",
         "search": "Meklēt",
-        "saved": "Saglabātie"
+        "saved": "Saglabātie",
+        "chats": "Tērzēšanas",
+        "more": "Vairāk",
+        "navigation": "Galvenā navigācija"
     },
     "newMessage": {
         "title": "Jauna ziņa",

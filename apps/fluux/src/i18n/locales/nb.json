@@ -108,7 +108,10 @@
         "resizeHint": "Dra for å endre størrelse, dobbeltklikk for å tilbakestille",
         "dismiss": "Avvis",
         "search": "Søk",
-        "saved": "Lagrede"
+        "saved": "Lagrede",
+        "chats": "Samtaler",
+        "more": "Mer",
+        "navigation": "Hovednavigasjon"
     },
     "newMessage": {
         "title": "Ny melding",

@@ -49,6 +49,8 @@ import {
   SIDEBAR_WIDTH_KEY,
   IconRailNavLink,
   IconRailButton,
+  BottomNav,
+  useBottomNav,
   ConversationList,
   ArchiveList,
   ContactList,
@@ -168,6 +170,7 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
   const [isResizeHover, setIsResizeHover] = useState(false)
   const paneMode = usePaneMode()
   const isDesktop = paneMode === 'two'
+  const bottomNav = useBottomNav()
   const slide = paneMode === 'slide-over'
   const slideShown = slide && !!slideOver?.shown
   const slideModal = slide && !!slideOver?.modal
@@ -295,14 +298,14 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
   return (
     <aside
       ref={sidebarRef}
-      className={`relative bg-fluux-sidebar chrome-sidebar flex select-none flex-shrink-0${hingeColumns ? ' hinge-aside' : ''}${slideModal ? ' z-40' : ''}`}
+      className={`relative bg-fluux-sidebar chrome-sidebar flex ${bottomNav ? 'flex-col ' : ''}select-none flex-shrink-0${hingeColumns ? ' hinge-aside' : ''}${slideModal ? ' z-40' : ''}`}
       style={{ width: hingeColumns ? undefined : slide ? (slideShown && !slideModal ? `calc(${RAIL_WIDTH_PX}px + ${LIST_WIDTH_REM}rem)` : RAIL_WIDTH_PX) : isDesktop ? sidebarWidth : mobileRailOnly ? 'auto' : '100%' }}
       data-slide-over={slide ? (slideShown ? 'open' : 'closed') : undefined}
     >
       {/* Icon Rail — top clearance is now provided by the desktop AppBar
           (which hosts the macOS traffic lights), so the rail just needs a small
           top padding rather than the old traffic-light gap. */}
-      <div className="icon-rail edge-top flex flex-col items-center pt-3 pb-safe-3 gap-2">
+      <div className={`icon-rail edge-top flex-col items-center pt-3 pb-safe-3 gap-2 ${bottomNav ? 'hidden' : 'flex'}`}>
         {/* Fluux logo - enable with VITE_SHOW_LOGO=true */}
         {import.meta.env.VITE_SHOW_LOGO === 'true' && (
           <img
@@ -393,7 +396,7 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
       {/* Main Content */}
       <div
         data-testid="sidebar-list-column"
-        className={`${slide ? (slideModal ? 'flex absolute inset-y-0 z-40 bg-fluux-sidebar border-e border-fluux-bg shadow-xl' : slideShown ? 'flex' : 'hidden') : mobileRailOnly ? 'hidden multi-pane:flex' : 'flex'} edge-top flex-1 flex-col min-w-0`}
+        className={`${slide ? (slideModal ? 'flex absolute inset-y-0 z-40 bg-fluux-sidebar border-e border-fluux-bg shadow-xl' : slideShown ? 'flex' : 'hidden') : mobileRailOnly ? 'hidden multi-pane:flex' : 'flex'} edge-top flex-1 flex-col min-w-0${bottomNav ? ' min-h-0' : ''}`}
         style={slide ? (slideModal ? { insetInlineStart: RAIL_WIDTH_PX, width: `${LIST_WIDTH_REM}rem` } : { width: `${LIST_WIDTH_REM}rem` }) : undefined}
         onClick={closeSlideOnChoice}
       >
@@ -478,7 +481,7 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
         </div>
 
         {/* User panel: one account row; the menu holds presence, status, profile and the general items */}
-        <div className="sidebar-account-footer px-2 pt-2 pb-safe-2 bg-fluux-sidebar border-t border-fluux-bg">
+        <div className={`sidebar-account-footer px-2 pt-2 pb-safe-2 bg-fluux-sidebar border-t border-fluux-bg${bottomNav ? ' hidden' : ''}`}>
           <AccountMenu
             zoneRef={accountRef}
             onOpenProfile={() => navigateToSettings('profile')}
@@ -498,6 +501,16 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
           />
         </div>
       </div>
+
+      {bottomNav && (
+        <BottomNav
+          onNavigate={railNavigate}
+          isAdmin={isAdmin}
+          unreadChats={totalUnread > 0}
+          roomTone={roomTabTone}
+          pendingRequests={pendingRequestCount}
+        />
+      )}
 
       {/* Resize Handle - desktop only, and never on a hinge */}
       {!hingeColumns && <Tooltip content={t('sidebar.resizeHint')} position="right" delay={800}>

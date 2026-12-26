@@ -108,7 +108,10 @@
         "resizeHint": "Arrossega per redimensionar, doble clic per reiniciar",
         "dismiss": "Descarta",
         "search": "Cerca",
-        "saved": "Desats"
+        "saved": "Desats",
+        "chats": "Xats",
+        "more": "Més",
+        "navigation": "Navegació principal"
     },
     "newMessage": {
         "title": "Missatge nou",

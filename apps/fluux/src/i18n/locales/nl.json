@@ -108,7 +108,10 @@
         "resizeHint": "Sleep om te verkleinen, dubbelklik om te herstellen",
         "dismiss": "Sluiten",
         "search": "Zoeken",
-        "saved": "Bewaard"
+        "saved": "Bewaard",
+        "chats": "Chats",
+        "more": "Meer",
+        "navigation": "Hoofdnavigatie"
     },
     "newMessage": {
         "title": "Nieuw bericht",

@@ -108,7 +108,10 @@
         "resizeHint": "Glisser pour redimensionner, double-clic pour réinitialiser",
         "dismiss": "Ignorer",
         "search": "Recherche",
-        "saved": "Enregistrés"
+        "saved": "Enregistrés",
+        "chats": "Discussions",
+        "more": "Plus",
+        "navigation": "Navigation principale"
     },
     "newMessage": {
         "title": "Nouveau message",

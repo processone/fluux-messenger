@@ -19,6 +19,8 @@ vi.mock('./sidebar-components', () => ({
   SIDEBAR_DEFAULT_WIDTH: 280,
   SIDEBAR_WIDTH_KEY: 'sidebar-width',
   IconRailNavLink: () => null,
+  BottomNav: () => null,
+  useBottomNav: () => false,
   AccountMenu: ({ onLogout }: { onLogout: (clear: boolean) => void }) => (
     <button type="button" onClick={() => onLogout(true)}>Log out and clear data</button>
   ),

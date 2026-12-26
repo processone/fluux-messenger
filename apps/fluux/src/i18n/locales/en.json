@@ -108,7 +108,10 @@
         "resizeHint": "Drag to resize, double-click to reset",
         "dismiss": "Dismiss",
         "search": "Search",
-        "saved": "Saved"
+        "saved": "Saved",
+        "chats": "Chats",
+        "more": "More",
+        "navigation": "Main navigation"
     },
     "newMessage": {
         "title": "New message",

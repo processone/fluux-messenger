@@ -108,7 +108,10 @@
         "resizeHint": "拖动即可调整大小，双击即可重置",
         "dismiss": "关闭",
         "search": "搜索",
-        "saved": "已保存"
+        "saved": "已保存",
+        "chats": "聊天",
+        "more": "更多",
+        "navigation": "主导航"
     },
     "newMessage": {
         "title": "新消息",

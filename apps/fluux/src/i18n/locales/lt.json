@@ -108,7 +108,10 @@
         "resizeHint": "Vilkite, kad pakeistumėte dydį, dukart spustelėkite, kad atstatytumėte",
         "dismiss": "Atmesti",
         "search": "Paieška",
-        "saved": "Išsaugoti"
+        "saved": "Išsaugoti",
+        "chats": "Pokalbiai",
+        "more": "Daugiau",
+        "navigation": "Pagrindinė naršymo juosta"
     },
     "newMessage": {
         "title": "Naujas pranešimas",

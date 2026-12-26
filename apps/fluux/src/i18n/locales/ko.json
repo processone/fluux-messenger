@@ -108,7 +108,10 @@
         "resizeHint": "드래그하여 크기 조정, 더블클릭하여 초기화",
         "dismiss": "닫기",
         "search": "검색",
-        "saved": "저장됨"
+        "saved": "저장됨",
+        "chats": "채팅",
+        "more": "더보기",
+        "navigation": "기본 탐색"
     },
     "newMessage": {
         "title": "새 메시지",

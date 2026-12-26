@@ -108,7 +108,10 @@
         "resizeHint": "Træk for at ændre størrelse, dobbeltklik for at nulstille",
         "dismiss": "Afvis",
         "search": "Søg",
-        "saved": "Gemte"
+        "saved": "Gemte",
+        "chats": "Chats",
+        "more": "Mere",
+        "navigation": "Hovednavigation"
     },
     "newMessage": {
         "title": "Ny besked",

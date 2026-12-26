@@ -1407,6 +1407,16 @@ html, body {
   --bottom-safe-area: 0px;
 }
 
+/* Phone bottom navigation: 56px of targets above the system inset, which this bar consumes once. */
+.bottom-nav {
+  --bottom-safe-area: max(env(safe-area-inset-bottom, 0px), var(--android-navigation-inset-bottom, 0px));
+  box-sizing: content-box;
+  height: 56px;
+  padding-bottom: var(--bottom-safe-area);
+}
+/* A docked keyboard covers the inset; Search hides the bar so the field and results keep the room. */
+:root[data-keyboard-docked="true"] .bottom-nav[data-view="search"] { display: none; }
+
 /* Utility: extend padding-bottom by the iOS/Android safe-area inset. */
 /* Use on bottom-aligned bars (composer, action bars) so their background */
 /* extends into the home-indicator zone while content stays above it. */
