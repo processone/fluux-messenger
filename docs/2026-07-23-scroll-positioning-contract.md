@@ -198,7 +198,7 @@ marker visit, the jump-to-last-read visit and the handover to live edge. Entry's
 
 | Rule | What holds | Proof |
 | --- | --- | --- |
-| Library lock | `@tanstack/react-virtual` pinned to one exact version, updates without automerge; ten undeclared members reached only through `tanstackVirtualBridge.ts`, each run against the installed library | `tanstackVirtualBridge.test.ts` |
+| Library lock | `@tanstack/react-virtual` pinned to one exact version, updates without automerge; eleven undeclared members reached only through `tanstackVirtualBridge.ts`, each run against the installed library | `tanstackVirtualBridge.test.ts` |
 | Bench | `scrollBench/` runs the real list, controller, adapters and library over a scripted scroller; each replay is a past fix and fails when reverted; a scroll bug is reproduced there as a replay first | `scrollBench/replays*.test.tsx` |
 | Pending reconciler | The library arms a pending target for up to five seconds on every scroll write; cancelling a lease alone cannot retire it; the adapter reports before/after observations for navigation, measurement and reconcile writes and syncs its cached offset first | `tanstackMessageVirtualizer.*.test.tsx` |
 | Clamped compensation | A compensation the browser clamped (spacer not yet grown) counts as the position it meant for resized-row choice, estimate-refresh anchor and next compensation, until the reader leaves that max | `issue1601-measurement-write.test.tsx` |
