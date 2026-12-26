@@ -416,7 +416,10 @@ export function useTanstackMessageVirtualizer({
       const queuedWrite = queued !== null && command === queued
         && command.phase !== 'queued' && options.adjustments === undefined
       if (queuedWrite || (queued !== null && command !== queued)) queuedWriteRef.current = null
-      const source = currentWriteRef.current !== null || queuedWrite ? 'navigation'
+      // A navigation write is the one its command issued, so the library holds that command. A
+      // held wheel correction that virtual-core flushes inside `_startScroll` runs after the command
+      // was cleared and before the new one exists: it is a preparatory write and settles no receipt.
+      const source = (currentWriteRef.current !== null && command !== null) || queuedWrite ? 'navigation'
         : options.adjustments !== undefined ? 'measurement' : 'reconcile'
       // The write's authority: the destination generation, scroller and row set it was decided under.
       // The observer below can hand the pixels to the reader (cancelPendingScroll) before we write.

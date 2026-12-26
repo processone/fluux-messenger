@@ -38,7 +38,7 @@
       "rangeStrategy": "bump"
     },
     {
-      "description": "Held at exactly 3.14.28, which fixes @tanstack/virtual-core at 3.19.13. Fluux reads ten private virtual-core members, all in apps/fluux/src/components/conversation/tanstackVirtualBridge.ts, and a minor or patch release can rename or reshape them while every check stays green. Renovate may still open a pull request, but it is never merged automatically: a person updates react-virtual deliberately, runs the scroll bench (apps/fluux/src/components/conversation/scrollBench), updates the bridge and its contract test (tanstackVirtualBridge.test.ts, which also names the locked versions) and the browser journeys, all in the same change. As with the rule above, a package here holds its whole non-major group back from automatic merging.",
+      "description": "Held at exactly 3.15.4, which fixes @tanstack/virtual-core at 3.22.2. Fluux reads eleven private virtual-core members, all in apps/fluux/src/components/conversation/tanstackVirtualBridge.ts. Every version change must update the pin that tanstackVirtualBridge.test.ts checks (it also names the locked versions), so a pull request that moves the version without that edit fails its checks. Renovate may still open a pull request, but it is never merged automatically: a person updates react-virtual deliberately, runs the scroll bench (apps/fluux/src/components/conversation/scrollBench) and the browser journeys, and changes the bridge only for a compatibility difference, such as a renamed or reshaped member, all in the same change. As with the rule above, a package here holds its whole non-major group back from automatic merging.",
       "matchPackageNames": [
         "@tanstack/react-virtual",
         "@tanstack/virtual-core"

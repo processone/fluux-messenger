@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bootDemo } from './harness/demoBoot'
-import { activateChat, navigateToStressRoom, settle, STRESS_ROOM_JID } from './harness/scrollHarness'
+import { activateChat, getScrollTop, navigateToStressRoom, settle, STRESS_ROOM_JID } from './harness/scrollHarness'
 
 const FIXTURE_DIR = fileURLToPath(new URL('./fixtures/media', import.meta.url))
 const FIXTURES = [
@@ -132,6 +132,40 @@ async function installRecorder(page: Page) {
     }
     requestAnimationFrame(sample)
   })
+}
+
+// Grows the nearest rendered row above the reader and returns the reader row and the grown row.
+async function growAboveReader(page: Page, px: number) {
+  return page.evaluate((px) => {
+    const s = document.querySelector('[data-message-list]') as HTMLElement
+    const sr = s.getBoundingClientRect()
+    const rows = Array.from(s.querySelectorAll('[data-index]')) as HTMLElement[]
+    const inView = rows.filter(el => { const r = el.getBoundingClientRect(); return r.top >= sr.top + 20 && r.bottom <= sr.bottom - 20 })
+    const above = rows.filter(el => el.getBoundingClientRect().bottom <= sr.top)
+    const anchor = inView[0]
+    const grow = above[above.length - 1]
+    if (!anchor || !grow) throw new Error('no reader row or no row above the viewport')
+    const anchorBefore = anchor.getBoundingClientRect().top - sr.top
+    grow.style.height = `${grow.getBoundingClientRect().height + px}px`
+    const resizeAt = performance.now()
+    ;(window as any).__mediaScroll.resizeAt = resizeAt
+    return { anchorIndex: anchor.dataset.index!, anchorBefore, growIndex: grow.dataset.index!, resizeAt }
+  }, px)
+}
+
+async function offsetOf(page: Page, index: string) {
+  return page.evaluate((index) => {
+    const s = document.querySelector('[data-message-list]') as HTMLElement
+    const sr = s.getBoundingClientRect()
+    const el = s.querySelector(`[data-index="${index}"]`) as HTMLElement
+    return el.getBoundingClientRect().top - sr.top
+  }, index)
+}
+
+// Waits until ResizeObserver has delivered the grown row's entry after the resize.
+async function waitForDelivery(page: Page, index: string, after: number) {
+  await page.waitForFunction(({ index, after }) => (window as any).__roDeliveries.some((d: any) => d.index === index && d.t > after),
+    { index, after })
 }
 
 async function wheelPass(page: Page, phase: string, direction: -1 | 1, isWebKit: boolean) {
@@ -258,6 +292,112 @@ for (const mode of ['images-with-size', 'images-without-size', 'text-only'] as M
     }
   })
 }
+
+// The WebKit wheel hold (virtual-core's `_wheelTimer`) keeps a compensation for a row above the reader
+// pending while wheel input is live, and writes it once 150 ms pass without a wheel event. So after a
+// downward trusted wheel burst that grows a row above the reader, the resize must be delivered while
+// the hold is live, no compensation may be written before the wheel settles, exactly one may land
+// after it, and the reader's row must stay in place. A jump to the newest message clicked inside that
+// hold must flush the held correction as the first write of the click, before its navigation write,
+// rather than leave it to the quiet timer, and must land at the bottom. The adapter test covers which
+// write the receipt settles on.
+test('a row resized above the viewport during a trusted WebKit wheel burst is compensated once the wheel settles, and a jump to the newest message lands at the bottom', async ({ page, browserName }, testInfo) => {
+  test.skip(browserName !== 'webkit', 'the WebKit wheel hold does not run in Chromium')
+  const HOLD_MS = 150
+  const RESIZE_PX = 160
+  await serveImages(page)
+  await bootDemo(page, '/demo.html?tutorial=false&virt=1&stress=rooms:1,messages:40,msgStep:0')
+  // Record when ResizeObserver delivers each row's entry. Installed before the list mounts.
+  await page.evaluate(() => {
+    const Original = window.ResizeObserver
+    const deliveries: { t: number; index: string }[] = []
+    ;(window as any).__roDeliveries = deliveries
+    window.ResizeObserver = class extends Original {
+      constructor(callback: ResizeObserverCallback) {
+        super((entries, observer) => {
+          const t = performance.now()
+          for (const entry of entries) {
+            const index = (entry.target as HTMLElement).dataset.index
+            if (index !== undefined) deliveries.push({ t, index })
+          }
+          callback(entries, observer)
+        })
+      }
+    }
+  })
+  await seedRoom(page, 'text-only')
+  await navigateToStressRoom(page)
+  await settle(page)
+  await installRecorder(page)
+  await page.locator('[data-message-list]').first().hover()
+  await wheelPass(page, 'warm', -1, true)
+  await settle(page)
+
+  // Part 1: the resize is delivered while the wheel is live. The correction must wait for quiet.
+  await page.evaluate(() => { const r = (window as any).__mediaScroll; r.phase = 'burst'; r.on = true })
+  for (let i = 0; i < 20; i++) await page.mouse.wheel(0, 40)
+  const part1 = await growAboveReader(page, RESIZE_PX)
+  await waitForDelivery(page, part1.growIndex, part1.resizeAt)
+  await page.waitForTimeout(400)
+  const anchorQuiet = await offsetOf(page, part1.anchorIndex)
+  const part1Log = await page.evaluate(() => {
+    const r = (window as any).__mediaScroll
+    r.on = false
+    const wheels = r.wheel.filter((w: any) => w.phase === 'burst').map((w: any) => w.t)
+    return {
+      lastWheel: Math.max(...wheels),
+      writes: r.writes.map((w: any) => ({ t: w.t, delta: w.after - w.before })),
+      deliveries: (window as any).__roDeliveries,
+    }
+  })
+  const deliveredAt = part1Log.deliveries.find((d: any) => d.index === part1.growIndex && d.t > part1.resizeAt)!.t
+  const quietAt = part1Log.lastWheel + HOLD_MS
+  const compensations = part1Log.writes.filter((w: any) => w.t > part1.resizeAt && Math.abs(w.delta - RESIZE_PX) <= 2)
+  const beforeQuiet = compensations.filter((w: any) => w.t < quietAt)
+  const afterQuiet = compensations.filter((w: any) => w.t >= quietAt)
+  await testInfo.attach('wheel-hold-part1', { body: JSON.stringify({ deliveredAt, lastWheel: part1Log.lastWheel, quietAt, anchorBefore: part1.anchorBefore, anchorQuiet, compensations }, null, 1), contentType: 'application/json' })
+  expect(deliveredAt, 'the resize was not delivered inside the wheel hold').toBeLessThan(quietAt)
+  expect(beforeQuiet, 'a compensation was written before the wheel settled').toEqual([])
+  expect(afterQuiet.length, 'the held compensation did not land exactly once after the wheel settled').toBe(1)
+  expect(Math.abs(anchorQuiet - part1.anchorBefore), 'the reader row moved after the wheel settled').toBeLessThan(1)
+
+  // Part 2: the jump to the newest message, clicked inside a live hold, finds the correction unwritten.
+  await page.evaluate(() => { const r = (window as any).__mediaScroll; r.phase = 'jump'; r.on = true })
+  for (let i = 0; i < 10; i++) await page.mouse.wheel(0, 40)
+  const part2 = await growAboveReader(page, RESIZE_PX)
+  await waitForDelivery(page, part2.growIndex, part2.resizeAt)
+  // The click is dispatched inside one browser call. Every scroll write made while the click runs is
+  // recorded synchronously, so the writes it caused are read before the wheel timer can run.
+  const jump = await page.evaluate(({ resizeAt, delta }) => {
+    const r = (window as any).__mediaScroll
+    const lastWheel = Math.max(...r.wheel.filter((w: any) => w.phase === 'jump').map((w: any) => w.t))
+    const clickAt = performance.now()
+    const writtenBeforeClick = r.writes.filter((w: any) => w.t > resizeAt && w.t < clickAt && Math.abs(w.after - w.before - delta) <= 2).length
+    const first = r.writes.length
+    const fab = document.querySelector('[data-fab="scroll-to-bottom"]') as HTMLElement
+    fab.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    const during = r.writes.slice(first).map((w: any) => ({ kind: w.kind, delta: w.after - w.before, after: w.after }))
+    return { clickAt, sinceWheel: clickAt - lastWheel, writtenBeforeClick, during }
+  }, { resizeAt: part2.resizeAt, delta: RESIZE_PX })
+  expect(jump.writtenBeforeClick, 'the correction was written before the jump started').toBe(0)
+  expect(jump.sinceWheel, 'the jump did not start inside the wheel hold').toBeLessThan(HOLD_MS)
+  // The library flushes the held correction before it writes the jump, so the correction is the first
+  // write the click makes, and the navigation write follows it.
+  expect(jump.during.length, 'the click made no navigation write').toBeGreaterThanOrEqual(2)
+  expect(Math.abs(jump.during[0].delta - RESIZE_PX), 'the first write from the click was not the held correction').toBeLessThanOrEqual(2)
+  await page.waitForTimeout(400)
+  const correctionWrites = await page.evaluate(({ clickAt, delta }) => (window as any).__mediaScroll.writes
+    .filter((w: any) => w.t > clickAt && Math.abs(w.after - w.before - delta) <= 2).length, { clickAt: jump.clickAt, delta: RESIZE_PX })
+  expect(correctionWrites, 'the held correction was written more than once after the jump').toBe(1)
+  const landedAt = await getScrollTop(page)
+  const bottom = await page.evaluate(() => {
+    const s = document.querySelector('[data-message-list]') as HTMLElement
+    return s.scrollHeight - s.clientHeight
+  })
+  await page.evaluate(() => { (window as any).__mediaScroll.on = false })
+  await testInfo.attach('wheel-hold-part2', { body: JSON.stringify({ bottom, landedAt, jump }, null, 1), contentType: 'application/json' })
+  expect(Math.abs(landedAt - bottom), 'the jump to the newest message did not land at the bottom').toBeLessThan(1)
+})
 
 test('inline previews preserve photo limits and fit wide screenshots to the chat', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
