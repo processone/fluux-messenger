@@ -18,9 +18,10 @@ import {
 } from './tanstackVirtualBridge'
 
 // The version lock (apps/fluux/package.json holds react-virtual at exactly this version, which
-// fixes virtual-core) and the private names in tanstackVirtualBridge.ts are one contract: a library
-// update is a deliberate change to both this file and the bridge, never a silent drift.
-const LOCKED = { reactVirtual: '3.14.28', virtualCore: '3.19.13' } as const
+// fixes virtual-core) and the private names in tanstackVirtualBridge.ts are one contract. Every version
+// change must update the pin here, so a library update cannot land silently. The member checks catch a
+// renamed or reshaped member; a person changes the bridge only for such a compatibility difference.
+const LOCKED = { reactVirtual: '3.15.4', virtualCore: '3.22.2' } as const
 
 function liveVirtualizer() {
   const scroller = document.createElement('div')
