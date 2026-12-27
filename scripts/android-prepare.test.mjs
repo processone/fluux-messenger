@@ -76,6 +76,8 @@ test('Android preparation emits network and activity configuration and installs 
       ['AndroidPush.kt', 'java/com/processone/fluux/push/AndroidPush.kt'],
       ['AndroidPushPlugin.kt', 'java/com/processone/fluux/push/AndroidPushPlugin.kt'],
       ['push-strings.xml', 'res/values/fluux_push_strings.xml'],
+      ['ic_stat_fluux.xml', 'res/drawable/ic_stat_fluux.xml'],
+      ['notification-keep.xml', 'res/raw/fluux_notification_keep.xml'],
     ]
     const checkOverlays = () => {
       for (const [source, target] of overlays) {
@@ -88,6 +90,25 @@ test('Android preparation emits network and activity configuration and installs 
     assert.equal(readFileSync(manifest, 'utf8'), first)
     assert.ok(parseXml(readFileSync(policyPath, 'utf8')).documentElement.isEqualNode(policy.documentElement))
     checkOverlays()
+  } finally {
+    rmSync(project, { recursive: true, force: true })
+  }
+})
+
+test('Android preparation installs the notification icon as a vector drawable with a resource keep directive', () => {
+  const project = mkdtempSync(join(tmpdir(), 'fluux-android-'))
+  try {
+    const main = join(project, 'app/src/main')
+    mkdirSync(main, { recursive: true })
+    writeFileSync(join(main, 'AndroidManifest.xml'), `<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application><activity android:name=".MainActivity" /></application>
+    </manifest>`)
+    prepareAndroid(project)
+    const icon = parseXml(readFileSync(join(main, 'res/drawable/ic_stat_fluux.xml'), 'utf8'))
+    assert.equal(icon.documentElement.localName, 'vector')
+    assert.ok(icon.querySelectorAll('path').length > 0)
+    const keep = parseXml(readFileSync(join(main, 'res/raw/fluux_notification_keep.xml'), 'utf8')).documentElement
+    assert.equal(keep.getAttributeNS('http://schemas.android.com/tools', 'keep'), '@drawable/ic_stat_fluux')
   } finally {
     rmSync(project, { recursive: true, force: true })
   }

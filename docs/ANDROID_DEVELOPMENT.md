@@ -253,7 +253,14 @@ The ordinary build has no enabled push
 provider; see [Closed-app push bridge](#closed-app-push-bridge).
 
 While the app is connected, message and actionable-event notifications use the
-Tauri notification plugin. With sound disabled, Android 8 and later use a
+Tauri notification plugin. Each names `ic_stat_fluux` as its small icon, which the
+status bar and the notification header show. Preparation installs this
+white-on-transparent vector of the launcher's speech-bubble glyph from
+`apps/fluux/src-tauri/mobile/android/ic_stat_fluux.xml`, with a keep rule so
+release resource shrinking does not remove it. Without it the plugin falls back to
+Android's information icon. Do not set `plugins.notification` in the Tauri
+configuration instead: the plugin accepts no configuration there, and the app
+fails to start. With sound disabled, Android 8 and later use a
 low-importance channel without vibration. Below Android 8, this path uses the
 default notification behavior and cannot guarantee silent system notifications.
 The in-app sound preference still applies; see the [notification sound
@@ -360,7 +367,8 @@ and are not counted as an app result.
 
 The ordinary Android build includes the bridge but has no provider, creates no
 remote-alert channel, and keeps closed-app alerts off. It does not depend on
-Firebase. Local alerts use the existing notification path. iOS APNs is a
+Firebase. Local alerts use the existing notification path. A remote alert uses
+the same `ic_stat_fluux` small icon. iOS APNs is a
 separate capability. A qualified adapter build must declare the
 `com.processone.fluux.push.route` application metadata, install its matching
 `AndroidPushProvider` in the frontend before account startup, and implement
