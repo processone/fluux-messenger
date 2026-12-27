@@ -355,25 +355,31 @@ describe('keychain utilities', () => {
     })
 
     // FLM-2197 review: a kept record whose place cannot be read still marks
-    // an erase. It goes as asked for now, before the save that found it, and
-    // is kept again with that place, so it is sent at the same one until the
-    // app confirms it.
-    it('sends a kept erase whose place is unreadable as asked for before the save that found it', async () => {
+    // an erase, but nothing tells which saves it erases, so it cannot be sent
+    // without erasing bob, remembered after it. It stays: nothing is saved,
+    // read or erased, until a logout replaces it with a record of its own
+    // place that carries its accounts and its full wipe, and erases.
+    it('keeps a kept erase whose place is unreadable until a logout replaces it', async () => {
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      localStorage.setItem(STORAGE_KEY, 'true')
       localStorage.setItem(UNCONFIRMED_ERASE_KEY, JSON.stringify({ explicit: true, accounts: ['alice@example.com'], page: -1 }))
-      mockInvoke.mockImplementation((command: string) => command === 'record_credential_erase'
-        ? Promise.reject(new Error('Credential changes could not be kept'))
-        : Promise.resolve(true))
+      mockInvoke.mockImplementation((command: string) => Promise.resolve(command === 'save_credentials' ? true : undefined))
 
+      expect(await getCredentials()).toBeNull()
       await expect(saveCredentials('bob@example.org', 'bob-secret', null)).rejects.toThrow('earlier-erase-pending:')
-      await expect(saveCredentials('bob@example.org', 'bob-secret', null)).rejects.toThrow('earlier-erase-pending:')
+      expect(await deleteCredentials()).toBe(false)
+      expect(commands()).toEqual([])
 
-      const [first, again] = argsOf('record_credential_erase')
-      expect(first).toEqual({ explicit: true, accounts: ['alice@example.com'], page: expect.any(Number), seq: 1 })
-      expect(again).toEqual(first)
-      expect(JSON.parse(localStorage.getItem(UNCONFIRMED_ERASE_KEY)!)).toEqual(first)
-      expect(commands()).not.toContain('save_credentials')
+      const recorded = await markCredentialErasePending()
+      expect(await deleteCredentials({ recorded })).toBe(true)
+      expect(commands()).toEqual(['record_credential_erase', 'delete_credentials'])
+      expect(argsOf('record_credential_erase')).toEqual([
+        { explicit: true, accounts: ['alice@example.com'], page: expect.any(Number), seq: 2 },
+      ])
+      expect(localStorage.getItem(UNCONFIRMED_ERASE_KEY)).toBeNull()
       errors.mockRestore()
+      warnings.mockRestore()
     })
 
     // FLM-2197: account A's save is still running at logout, then B signs in
@@ -532,6 +538,39 @@ describe('keychain utilities', () => {
         await vi.advanceTimersByTimeAsync(1)
         await cleanup
         expect(completed).toBe(true)
+      } finally { errors.mockRestore(); vi.useRealTimers() }
+    })
+
+    // FLM-2197 review: the app holds back this page's number while the date
+    // is set back ten seconds. The logout's record and its erase still share
+    // the one keychain deadline, measured on a clock the date does not move.
+    it('holds a logout no longer than one keychain deadline when the date is set back during it', async () => {
+      vi.useFakeTimers()
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        mockInvoke.mockImplementation((command: string) => command === 'begin_credential_page' || command === 'delete_credentials'
+          ? new Promise<never>(() => {})
+          : Promise.resolve())
+        beginCredentialPage()
+
+        let completed = false
+        const cleanup = (async () => {
+          const recorded = await markCredentialErasePending()
+          await deleteCredentials({ recorded })
+        })().then(() => { completed = true })
+        await vi.dynamicImportSettled()
+        await vi.advanceTimersByTimeAsync(1000)
+        vi.setSystemTime(Date.now() - 10_000)
+        await vi.advanceTimersByTimeAsync(1499)
+        expect(completed).toBe(false)
+        // The deadline's last steps wait on the app's module, and fake timers
+        // run a zero delay set during a tick one millisecond later.
+        for (let step = 0; step < 3; step += 1) {
+          await vi.advanceTimersByTimeAsync(1)
+          await vi.dynamicImportSettled()
+        }
+        expect(completed).toBe(true)
+        await cleanup
       } finally { errors.mockRestore(); vi.useRealTimers() }
     })
 

@@ -109,7 +109,8 @@ export function resetKeychainLaunchStateForTesting(): void {
 /**
  * Asks the app, as the page starts, for this page's number: later than every
  * page's before it, also across restarts, and not below the clock in
- * milliseconds, so it stays later when the app loses what it kept. Every save
+ * milliseconds. The app also numbers it after the place in every saved
+ * sign-in it finds, so it stays later when the app loses what it kept. Every save
  * and erase record this page asks for carries it, with its place among this
  * page's requests, and nothing else orders them: a record a page keeps can
  * reach the app after a save asked for after it, whose entry that record then
@@ -230,24 +231,16 @@ function sendEraseRecord(record: EraseRecord, timeoutMs = KEYCHAIN_DELETE_TIMEOU
  * Has the app confirm the erase record left unconfirmed when this is called,
  * before anything else reaches the saved sign-in. True when the app confirmed
  * it, or none was left. A record sent again keeps its place, so it erases no
- * save asked for after it. One whose place is unreadable counts as asked for
- * now, before any request this page asks for after this call: it then erases
- * every save asked for before it.
+ * save asked for after it. One whose place is unreadable is not sent, since
+ * nothing else tells which saves it erases: it stays unconfirmed, so nothing
+ * is saved or read, until the next logout or unticked sign-in replaces it
+ * with a record of its own place that carries its accounts.
  */
 async function confirmUnconfirmedErase(timeoutMs = KEYCHAIN_DELETE_TIMEOUT_MS): Promise<boolean> {
-  const raw = localStorage.getItem(STORAGE_KEY_UNCONFIRMED_ERASE)
   const unconfirmed = unconfirmedErase()
   if (unconfirmed === null) return true
-  if (unconfirmed.page !== undefined && unconfirmed.seq !== undefined) {
-    return sendEraseRecord({ ...unconfirmed, page: unconfirmed.page, seq: unconfirmed.seq }, timeoutMs)
-  }
-  asked += 1
-  const seq = asked
-  const started = Date.now()
-  const record: EraseRecord = { ...unconfirmed, page: await pageWithin(timeoutMs), seq }
-  // Unless a newer record replaced it during the wait.
-  if (localStorage.getItem(STORAGE_KEY_UNCONFIRMED_ERASE) === raw) keepUnconfirmed(record)
-  return sendEraseRecord(record, Math.max(0, timeoutMs - (Date.now() - started)))
+  if (unconfirmed.page === undefined || unconfirmed.seq === undefined) return false
+  return sendEraseRecord({ ...unconfirmed, page: unconfirmed.page, seq: unconfirmed.seq }, timeoutMs)
 }
 
 function errorMessage(error: unknown): string {
@@ -316,8 +309,7 @@ async function writeCredentials(
 
   const erasesBefore = erasesAsked
   console.log('[Fluux] Keychain: saving credentials')
-  // Only an erase recorded before this save was asked for, and its place,
-  // when unreadable, taken before this save's own.
+  // Only an erase recorded before this save was asked for.
   const confirming = confirmUnconfirmedErase()
   asked += 1
   const seq = asked
@@ -404,14 +396,16 @@ export async function getCredentials(): Promise<StoredCredentials | null> {
  */
 export async function markCredentialErasePending(options: CredentialEraseOptions = {}): Promise<CredentialErase> {
   if (!platform().nativeKeychain) return { kept: true, waitedMs: 0 }
-  const started = Date.now()
+  // Elapsed time on a clock no correction of the date moves, so one deadline
+  // holds; the page number keeps the date's clock (see pageWithin).
+  const started = performance.now()
   asked += 1
   const seq = asked
   erasesAsked += 1
   // Nothing reads a password this erase removes, whatever the keychain answers.
   localStorage.removeItem(STORAGE_KEY_HAS_CREDENTIALS)
   const page = await pageWithin(KEYCHAIN_DELETE_TIMEOUT_MS)
-  const remainingMs = Math.max(0, KEYCHAIN_DELETE_TIMEOUT_MS - (Date.now() - started))
+  const remainingMs = Math.max(0, KEYCHAIN_DELETE_TIMEOUT_MS - (performance.now() - started))
   const unconfirmed = unconfirmedErase()
   const record: EraseRecord = {
     explicit: options.force === true || unconfirmed?.explicit === true,
@@ -428,7 +422,7 @@ export async function markCredentialErasePending(options: CredentialEraseOptions
   const stored = withinDeadline(storeNativeLocalWrites(localStorage), remainingMs, false)
   const kept = await eitherTrue(sendEraseRecord(record, remainingMs), stored)
   unkeptErase = kept ? null : placeOf(record)
-  return { kept, waitedMs: Date.now() - started }
+  return { kept, waitedMs: performance.now() - started }
 }
 
 /**

@@ -904,8 +904,11 @@ not confirmed in `xmpp-unconfirmed-credential-erase`, with its place, until the 
 place, so a late answer to an older record leaves a newer one in place; a newer record carries the
 accounts of the one it replaces. One the app rejects or does not answer in time is sent again, at
 the same place, before the next save, read or erase, and until the app confirms it nothing is saved
-or read. A kept record whose place cannot be read goes as asked for when the page finds it, and is
-kept again with that place. The Remember me message
+or read. A kept record whose place cannot be read is not sent, since nothing else tells which saves
+it erases: it stays, so nothing is saved or read, until the next logout or unticked sign-in replaces
+it with a record of its own place that carries its accounts and its full wipe. The keychain deadline
+is measured on `performance.now()`, which a correction of the date does not move; the page number
+keeps the date's clock. The Remember me message
 for a save refused this way shows whole, and tells the person to log out and reopen the app before
 trying again, since macOS keeps a refused authorization until the app quits. Unticking
 Remember me erases saved sign-ins even when the form did not load them, such as when a link chose
