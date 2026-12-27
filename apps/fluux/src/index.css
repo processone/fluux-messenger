@@ -1904,10 +1904,11 @@ input[type="range"]::-moz-range-thumb {
   inset: var(--fluux-window-titlebar-height) 0 0;
 }
 
-/* The Android app draws under the status bar, and so does a full-window viewer:
-   its top controls start below the same top inset as #root's padding, the larger
-   of the WebView's and the system bars' one, never their sum. In landscape the
-   WebView reports only the cutout, so the system bars' inset holds the bar. */
+/* The Android window extends under the status bar, and a full-window viewer
+   covers it: its top controls start below the same top inset as #root's padding,
+   the larger of the WebView's and the system bars' one, never their sum. In
+   landscape, Android System WebView 133 reports only the cutout, so there the
+   system bars' inset holds the bar. */
 :root[data-platform="android"] .viewer-top-controls {
   top: calc(1rem + max(env(safe-area-inset-top), var(--android-system-bars-inset-top, 0px)));
 }

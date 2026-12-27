@@ -150,7 +150,7 @@ async function postTallPicture(page: Page, name: string) {
   }, name)
 }
 
-/** Each button's touch box, which must stay out of the status bar for a tap to reach it. */
+/** Each button's top edge, once the whole button is inside the window. */
 async function buttonTops(buttons: Locator[]) {
   return Promise.all(buttons.map(async button => {
     await expect(button).toBeInViewport({ ratio: 1 })
@@ -163,8 +163,8 @@ test.describe('Android status bar inset in landscape viewers', () => {
 
   // The image and avatar viewers are fixed overlays over the status bar, outside #root's padding.
   test('keeps the image and avatar viewers’ buttons, and a tall picture, below the published status bar', async ({ page }) => {
-    // Their rules apply only in the Android app, whose <html> carries data-platform="android"; a
-    // browser reports Android as linux, so the page is marked as the app marks it.
+    // Their rules apply only in the Android app, whose <html> carries data-platform="android"; the
+    // web build reads an Android user agent as linux, so the page is marked as the app marks it.
     await page.evaluate(() => { document.documentElement.dataset.platform = 'android' })
     await postTallPicture(page, 'status-bar-tall.png')
     const imageViewer = page.locator('[data-lightbox="image"]')
@@ -189,7 +189,7 @@ test.describe('Android status bar inset in landscape viewers', () => {
     await expect(picture).toBeInViewport({ ratio: 1 })
     const closeBox = (await close.boundingBox())!
     expect((await picture.boundingBox())!.y).toBeGreaterThanOrEqual(closeBox.y + closeBox.height)
-    // A click lands only on the element on top at that point, so this also proves nothing covers Close.
+    // Playwright clicks Close's centre and fails if another element is on top at that point.
     await close.click()
     await expect(imageViewer).toBeHidden()
 

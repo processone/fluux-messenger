@@ -227,11 +227,12 @@ twice. A hidden status bar reports 0. Overlays that read `env(safe-area-inset-to
 themselves, such as touch menus, full-screen code and toasts, do not use the native
 value.
 
-Fluux draws its header under the transparent status bar. The generated activity
-picks the status bar's icon color once, from the system theme, when it is created.
-It handles dark mode changes itself without being recreated, so that color would
-stay as it was when the system switches to or from dark mode while Fluux is open.
-Fluux's own Light or Dark choice can also differ from the system.
+Fluux's background extends under the transparent status bar, and its headers
+start below it, so the status bar's icons sit over that background. The generated
+activity picks the status bar's icon color once, from the system theme, when it
+is created. It handles dark mode changes itself without being recreated, so that
+color would stay as it was when the system switches to or from dark mode while
+Fluux is open. Fluux's own Light or Dark choice can also differ from the system.
 
 The preparation script copies
 `apps/fluux/src-tauri/mobile/android/StatusBarAppearancePlugin.kt` into the
@@ -245,11 +246,11 @@ last appearance again when an activity resumes, since a recreated activity
 starts from the system's choice. The navigation bar keeps the scrim the activity
 chose at launch.
 
-The viewers draw under the status bar too. Their Close and Save buttons start
-below the same top inset as the app's top padding, the larger of
-`--android-system-bars-inset-top` and `env(safe-area-inset-top)`, in portrait
-and landscape. The image viewer's picture starts below those buttons, so a tall
-picture never covers them.
+The viewers' black backdrops cover the whole window, status bar included. Their
+Close and Save buttons start below the same top inset as the app's top padding,
+the larger of `--android-system-bars-inset-top` and `env(safe-area-inset-top)`,
+in portrait and landscape. The image viewer's picture starts below those
+buttons, so a tall picture never covers them.
 
 ## Proxy, generated configuration and limitations
 
