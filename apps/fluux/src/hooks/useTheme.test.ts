@@ -18,7 +18,7 @@ afterEach(() => {
   useSettingsStore.setState(useSettingsStore.getInitialState())
   useThemeStore.setState(useThemeStore.getInitialState())
   localStorage.clear()
-  for (const attr of ['class', 'style', 'data-theme', 'data-motion', 'data-platform', 'data-transparency', 'data-effects']) {
+  for (const attr of ['class', 'style', 'data-theme', 'data-motion', 'data-platform', 'data-cached-panel-shadow', 'data-transparency', 'data-effects']) {
     document.documentElement.removeAttribute(attr)
   }
 })

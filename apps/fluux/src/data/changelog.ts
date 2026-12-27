@@ -25,6 +25,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'changed',
       items: [
+        'Switching chats and rooms is faster in WebKit browsers on Linux.',
         'When you switch chats or rooms, the previous conversation stays visible briefly while the next one loads. Its controls are disabled and its message editor releases keyboard focus during the switch.',
         'On iPhone, Fluux no longer shows a notification for a room message you sent from another device or app, for a push meant for another account, or for a push that arrives after you sign out. The last two used to show a generic “New activity” alert.',
         'Opening a one-to-one chat loads recent messages in a single batch on supported browsers and checks for updates in batches when archive IDs are grouped together',

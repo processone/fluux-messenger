@@ -108,7 +108,8 @@ export async function benchmarkSwitches<T extends Sample>(
     }
   })
   const panel = await readPanel()
-  expect(panel).toEqual({ cachedShadow: linux, outerShadow: !linux })
+  const cachedShadow = linux || (browserName === 'webkit' && process.platform === 'linux')
+  expect(panel).toEqual({ cachedShadow, outerShadow: !cachedShadow })
 
   const samples: T[] = []
   for (let i = 0; i < warmups + SAMPLE_COUNT; i++) {
@@ -121,6 +122,45 @@ export async function benchmarkSwitches<T extends Sample>(
     }
     const sample = await measure(page, i % 2)
     if (i >= warmups) samples.push(sample)
+  }
+
+  // One-off, same-page comparison on the benchmark runner only.
+  const shadowBlocks = []
+  const proof: Record<string, string> = {}
+  if (!linux) {
+    const select = async (variant: 'before' | 'after') => {
+      const enabled = variant === 'after' && cachedShadow
+      await page.evaluate(on => document.documentElement.toggleAttribute('data-cached-panel-shadow', on), enabled)
+      expect(await readPanel()).toEqual({ cachedShadow: enabled, outerShadow: !enabled })
+    }
+    const order = ['before', 'after', 'after', 'before', 'before', 'after'] as const
+    for (const variant of order) {
+      await select(variant)
+      const rows = []
+      for (let i = 0; i < 12; i++) {
+        await page.evaluate(() => new Promise<void>(resolve => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        }))
+        const sample = await measure(page, i % 2)
+        if (i >= 2) rows.push(sample)
+      }
+      shadowBlocks.push({ variant, samples: rows })
+    }
+    if (scenario === 'room') {
+      await page.addStyleTag({ content: '* { animation: none !important; transition: none !important; caret-color: transparent !important; }' })
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme })
+        await expect.poll(() => page.evaluate(() => document.documentElement.classList.contains('light'))).toBe(theme === 'light')
+        for (const variant of ['before', 'after'] as const) {
+          await select(variant)
+          await page.evaluate(async () => {
+            await document.fonts.ready
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+          })
+          proof[theme + '-' + variant] = (await page.screenshot()).toString('base64')
+        }
+      }
+    }
   }
 
   const timings = ['activationMs', 'visibleMs', 'cacheMs', 'otherActivationMs', 'reactCommitWaitMs', 'visibleFrameWaitMs'] as const
@@ -137,7 +177,7 @@ export async function benchmarkSwitches<T extends Sample>(
   const report = {
     scenario, profile, panel, strict, browserName, version: browser.version(), retry: info.retry, workers: info.config.workers,
     trace: info.project.use.trace, viewport: page.viewportSize(), warmups,
-    targetsMs: BUDGET_MS, budgetsMs, summary, maxima, warnings, samples,
+    targetsMs: BUDGET_MS, budgetsMs, summary, maxima, warnings, samples, shadowBlocks, proof,
   }
   const json = JSON.stringify(report, null, 2)
   const path = info.outputPath(`${name}.json`)
@@ -155,7 +195,7 @@ export async function benchmarkSwitches<T extends Sample>(
   }
 
   expect(await readPanel()).toEqual(panel)
-  for (const [i, sample] of samples.entries()) {
+  for (const [i, sample] of [...samples, ...shadowBlocks.flatMap(block => block.samples)].entries()) {
     const reason = `Switch ${i + 1}: ${JSON.stringify(sample)}`
     expect(sample, reason).toMatchObject({ active: true, fresh: true, latest: true, pages: 1, bounded: true })
     expect(sample.gap, reason).toBeLessThanOrEqual(2)
