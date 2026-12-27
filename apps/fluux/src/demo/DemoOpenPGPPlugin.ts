@@ -177,8 +177,12 @@ export class DemoOpenPGPPlugin implements E2EEPlugin {
     }]
   }
 
-  async setIdentityTrust(peer: string, _id: string, decision: IdentityTrustDecision) {
-    if (peer !== 'ava@fluux.chat' || decision === 'accept-downgrade') return
+  async readCurrentPeerKeys(peer: string): Promise<Array<{ id: string; fingerprint: string }>> {
+    return peer === 'ava@fluux.chat' ? [{ id: DEMO_AVA_FINGERPRINT, fingerprint: DEMO_AVA_FINGERPRINT }] : []
+  }
+
+  async setIdentityTrust(peer: string, id: string, decision: IdentityTrustDecision) {
+    if (peer !== 'ava@fluux.chat' || id !== DEMO_AVA_FINGERPRINT || decision === 'accept-downgrade') throw new Error('Demo key is unavailable')
     this.avaDecisions = Object.freeze({ [DEMO_AVA_FINGERPRINT]: decision })
     for (const listener of [...this.trustListeners]) listener([peer])
     this.ctx?.reportPeerIdentitiesChanged?.(peer)
@@ -357,4 +361,4 @@ export class DemoOpenPGPPlugin implements E2EEPlugin {
   }
 }
 
-export { DEMO_AVA_FINGERPRINT }
+export { DEMO_AVA_FINGERPRINT, DEMO_FINGERPRINT }
