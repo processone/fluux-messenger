@@ -212,8 +212,10 @@ focus alone does not identify whether the keyboard is visible.
 
 The sidebar account footer also uses the larger value when the keyboard is closed,
 keeping the account button above the navigation area without widening the gap twice.
-When the keyboard is docked, the footer keeps its ordinary WebView spacing. The icon
-rail and other sidebar surfaces do not use the native fallback.
+The Search result preview's bottom strip does the same, so Go to message stays clear of
+the three-button navigation bar. When the keyboard is docked, both footers keep their
+ordinary WebView spacing. The icon rail and other sidebar surfaces do not use the native
+fallback.
 
 ## Status bar
 
