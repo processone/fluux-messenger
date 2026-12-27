@@ -199,9 +199,9 @@ height difference cannot identify the keyboard. The existing WebView padding and
 inset consumption are unchanged.
 
 Page-load completion requests a fresh inset dispatch, and activity resume follows
-the current content view. Conversation footers and the Search result preview's
-bottom strip alone omit their extra safe-area term while docked; focused narrow
-touch cards also remove Send's bottom margin.
+the current content view. Conversation footers and the bottom strips of the Search
+result, Saved message and message request previews alone omit their extra safe-area
+term while docked; focused narrow touch cards also remove Send's bottom margin.
 Base gaps, editor size and touch targets are preserved.
 
 The plugin also publishes the visible navigation-bar bottom inset in density-independent
