@@ -227,8 +227,10 @@ object AndroidPush {
         val tap = Intent(context, AndroidPushTapActivity::class.java).putExtra(NONCE, nonce)
         val pending = PendingIntent.getActivity(context, ID, tap, PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return try {
+            // Android refuses to post with icon 0, so a build without the drawable keeps the previous icon.
             val builder = NotificationCompat.Builder(context, channelId(sound))
-                .setSmallIcon(context.resources.getIdentifier("ic_stat_fluux", "drawable", context.packageName))
+                .setSmallIcon(context.resources.getIdentifier("ic_stat_fluux", "drawable", context.packageName)
+                    .takeIf { it != 0 } ?: android.R.drawable.ic_dialog_email)
                 .setContentTitle(text(context, "fluux_push_title"))
                 .setContentText(text(context, "fluux_push_body"))
                 .setContentIntent(pending).setAutoCancel(true).setOnlyAlertOnce(true)
