@@ -2458,9 +2458,10 @@ export class MAM extends BaseModule {
         // replacement session starting there would send the old cursor under its own name.
         io.assertSession()
         // The newest page goes out as soon as the probe returns: its seam starts at the held edge,
-        // which is stored, so it needs nothing from the probe's write.
+        // which is stored, so it needs nothing from the probe's write. It stores its whole page,
+        // overlap with the probe's unsaved rows included, because the seam ends at its oldest row.
         try {
-          await io.query({ max: MAM_CATCHUP_BACKWARD_MAX, before: '' }, { keepCoverage: { seamFloorTs: q.walkOriginTs, seamFloorId: q.after } })
+          await io.query({ max: MAM_CATCHUP_BACKWARD_MAX, before: '' }, { keepCoverage: { seamFloorTs: q.walkOriginTs, seamFloorId: q.after }, resaveFetched: true })
         } catch (error) {
           // The preview is optional: the walk below still catches up as it does on main.
           io.assertSession()

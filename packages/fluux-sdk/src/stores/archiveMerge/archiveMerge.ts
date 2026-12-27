@@ -349,8 +349,10 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
             healGapsOnly: extras?.healGapsOnly,
             merged: facts.merged,
             fetched,
-            newMessagesCount: facts.newMessages.length,
-            patchedCount: facts.patched.length,
+            // A resident duplicate proves nothing about the held edge below it, so the mid-walk
+            // newest page judges its seam from the stored floor alone.
+            newMessagesCount: extras?.keepCoverage ? fetched.length : facts.newMessages.length,
+            patchedCount: extras?.keepCoverage ? 0 : facts.patched.length,
             isFetchLatest,
             // ONLY a proven boundary (the resident extent) anchors a seam — never the preview
             // timestamp, which may be an unarchived row above the true archive newest and would
