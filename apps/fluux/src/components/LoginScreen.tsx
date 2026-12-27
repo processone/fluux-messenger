@@ -30,7 +30,7 @@ import { useAdvancedModeStore } from '@/stores/advancedModeStore'
 import { useLoginPrefillStore } from '@/stores/loginPrefillStore'
 import { useLoginPrefillDeepLink } from '@/hooks/useLoginPrefillDeepLink'
 import { useToastStore } from '@/stores/toastStore'
-import { normalizeWebSocketAddress } from '@/utils/webSocketAddress'
+import { isWebSocketAddress } from '@/utils/webSocketAddress'
 
 const STORAGE_KEY_SERVER = 'xmpp-last-server'
 const STORAGE_KEY_REMEMBER = 'xmpp-remember-me'
@@ -196,7 +196,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
       if (!hasLinkPrefill) {
         if (savedJid) setJid(savedJid.trim())
         // Native proxy hosts also restore TCP targets and bare domains.
-        if (savedServer && (platform().nativeXmppProxy || normalizeWebSocketAddress(savedServer) !== null)) {
+        if (savedServer && (platform().nativeXmppProxy || isWebSocketAddress(savedServer))) {
           setServer(savedServer)
         }
       }
@@ -373,7 +373,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   const accountMinimum = useSyncExternalStore(subscribeConnectionMinimum, () => nativeLogin ? loginMinimum(jid) : 0)
   const defaultLevel = accountMinimum === null && levels.includes(1) ? 1 : undefined
   const waitingForDefault = accountMinimum === null && discoveringLevels
-  const webSocketBlocked = (defaultLevel ?? accountMinimum ?? 0) > 0 && normalizeWebSocketAddress(server) !== null
+  const webSocketBlocked = (defaultLevel ?? accountMinimum ?? 0) > 0 && isWebSocketAddress(server)
   const advancedSwitchDisabled = isLoading || advancedModeHidesServerContent
 
   // Local JID shape validation (UX_REVIEW §1.4) — gates Connect and shows
@@ -400,7 +400,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
     }
     if (showUnreadableMinimum(currentMinimum)) return
     const applyDefault = currentMinimum === null && availableMinimumLevels().includes(1)
-    if ((applyDefault || (currentMinimum ?? 0) > 0) && normalizeWebSocketAddress(server) !== null) return
+    if ((applyDefault || (currentMinimum ?? 0) > 0) && isWebSocketAddress(server)) return
     acceptSavedMinimum(loginJid)
     const minimumSaved = holdForMinimumSaves(loginJid)
 
@@ -681,6 +681,9 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
               <TextInput
                 id="server"
                 type="text"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 value={server}
                 onChange={(e) => {
                   retireFormAttempt()

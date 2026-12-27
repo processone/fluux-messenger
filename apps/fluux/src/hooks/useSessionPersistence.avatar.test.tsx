@@ -14,11 +14,11 @@ import { useSessionPersistence } from './useSessionPersistence'
 import { saveSession } from '@/utils/sessionStorage'
 
 vi.mock('@fluux/sdk', async (importOriginal) => {
-  const { sessionStorageAdapter } = await importOriginal<typeof import('@fluux/sdk')>()
+  const { sessionStorageAdapter, normalizeServerScheme } = await importOriginal<typeof import('@fluux/sdk')>()
   const { connectionStore } = await import('@fluux/sdk/stores')
   const { useConnectionActions, useXMPPContext } = await import('@fluux/sdk/react')
   const { getBareJid, getDomain } = await import('@fluux/sdk/core')
-  return { connectionStore, sessionStorageAdapter, useConnectionActions, useXMPPContext, getBareJid, getDomain,
+  return { connectionStore, sessionStorageAdapter, normalizeServerScheme, useConnectionActions, useXMPPContext, getBareJid, getDomain,
     hasFastToken: () => false, deleteFastToken: vi.fn() }
 })
 vi.mock('@fluux/sdk/react', async importOriginal => {
