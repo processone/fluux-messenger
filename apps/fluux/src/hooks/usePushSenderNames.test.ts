@@ -42,7 +42,7 @@ vi.mock('@/platform/ios/notificationSounds', () => ({ startIOSNotificationSounds
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => mockInvoke(...args) }))
 
-import { clearAppleConversationMirror } from '@/platform/apple/conversationMirror'
+import { clearAppleConversationMirror, nextMirrorGeneration } from '@/platform/apple/conversationMirror'
 import { pushSenderNames, usePushSenderNames } from './usePushSenderNames'
 
 type Named = { jid: string; name: string; notifyOffPersistent?: boolean; notifyOff?: boolean; notifyAll?: boolean; notifyAllPersistent?: boolean; avatar?: string; avatarHash?: string; joined?: boolean; nickname?: string; occupants?: Map<string, { nick: string }> }
@@ -58,6 +58,23 @@ describe('pushSenderNames', () => {
       contacts: { 'alice@example.com': 'Alice' },
       rooms: { 'team@muc.example.com': 'Team' },
     })
+  })
+})
+
+describe('nextMirrorGeneration', () => {
+  // Intent: a reload takes a higher generation, and a store that cannot keep the count never leaves the native
+  // side with a larger generation than the one sent: it sends none.
+  it('counts up across reloads', () => {
+    const values = new Map<string, string>()
+    const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value) } }
+    expect([nextMirrorGeneration(storage), nextMirrorGeneration(storage), nextMirrorGeneration(storage)]).toEqual([1, 2, 3])
+  })
+
+  it('gives no generation when the count cannot be saved or read', () => {
+    const full = { getItem: () => '7', setItem: () => { throw new DOMException('full', 'QuotaExceededError') } }
+    const blocked = { getItem: () => { throw new DOMException('denied', 'SecurityError') }, setItem: () => {} }
+    expect(nextMirrorGeneration(full)).toBeNull()
+    expect(nextMirrorGeneration(blocked)).toBeNull()
   })
 })
 

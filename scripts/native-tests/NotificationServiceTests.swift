@@ -1041,6 +1041,15 @@ import UniformTypeIdentifiers
         // A WebView whose first write has not arrived yet is still older than the one that did.
         precondition(write(3, 1, signedIn: false, signedOut: true) == .refused, "a never-seen older generation is refused")
         precondition(SharedNames.load(root: root).account == account)
+        // Removing an unreferenced avatar can fail; the names are published all the same.
+        let avatars = root.appendingPathComponent("Avatars", isDirectory: true)
+        try FileManager.default.createDirectory(at: avatars, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: avatars.appendingPathComponent("stale.jpg"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: avatars.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: avatars.path) }
+        precondition(write(5, 2, filtered: true) == .published && SharedNames.load(root: root).mentionsOnlyRooms == [room],
+                     "a failed avatar cleanup does not make published names look unpublished")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: avatars.path)
         // A write without numbers (an older app build) applies.
         precondition(write(nil, nil, filtered: false) == .published && SharedNames.load(root: root).mentionsOnlyRooms.isEmpty)
     }

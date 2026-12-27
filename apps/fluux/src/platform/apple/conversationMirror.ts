@@ -46,22 +46,26 @@ async function avatarBytes(url: string, signal: AbortSignal): Promise<ArrayBuffe
 
 // Tauri runs each command in its own task, so two writes can reach the App Group in the opposite order to
 // the one they were made in. On iPhone every write is numbered within this WebView's lifetime, which has a
-// generation that grows with each reload (kept in session storage, so the clock never matters). The native
-// side refuses a write older than one it already admitted, including any write of an older generation.
+// generation that grows with each reload (kept in session storage, so the clock never matters; without storage it
+// sends no numbers at all). The native side refuses a write older than one it already admitted, including any write of an older generation.
 const KEY = 'fluux.mirror.generation'
-function nextGeneration(): number {
+/** Null when session storage cannot keep the count: writes then carry no numbers, which the native side always
+ * applies, so a failing store can never make it refuse an All-messages change or a logout. */
+export function nextMirrorGeneration(storage: Pick<Storage, 'getItem' | 'setItem'>): number | null {
   try {
-    const next = Number(sessionStorage.getItem(KEY) ?? 0) + 1
-    sessionStorage.setItem(KEY, String(next))
+    const next = Number(storage.getItem(KEY) ?? 0) + 1
+    storage.setItem(KEY, String(next))
     return next
   } catch {
-    return 1
+    return null
   }
 }
-const generation = nextGeneration()
+const generation = (() => {
+  try { return nextMirrorGeneration(globalThis.sessionStorage) } catch { return null }
+})()
 let lastSequence = 0
 function ordered<T extends Record<string, unknown>>(names: T): T | (T & { sequence: number; generation: number }) {
-  if (platform().os !== 'ios') return names
+  if (platform().os !== 'ios' || generation === null) return names
   return { ...names, sequence: ++lastSequence, generation }
 }
 

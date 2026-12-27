@@ -242,7 +242,9 @@ enum NotificationMirror {
                                              options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         let retained = Set(names.avatars.values.map { $0 + ".jpg" })
         for url in (try? files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [] {
-            if !retained.contains(url.lastPathComponent) { try files.removeItem(at: url) }
+            // The names are already published; a leftover image is unreferenced, so a failed removal must not
+            // make the write look like it failed.
+            if !retained.contains(url.lastPathComponent) { try? files.removeItem(at: url) }
         }
         confirm()
     }

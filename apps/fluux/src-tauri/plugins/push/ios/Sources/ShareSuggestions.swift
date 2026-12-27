@@ -28,8 +28,8 @@ enum ShareSuggestions {
     }
 
     /// What became of a names write. A refused one is older than a write already admitted and changed nothing,
-    /// leaving the saved names and the signed-out marker as they were. An admitted write that failed still
-    /// advances the ordering fence, so an older write cannot slip past it, but published nothing.
+    /// leaving the saved names and the signed-out marker as they were. An admitted write whose names
+    /// could not be saved still advances the ordering fence, so an older write cannot slip past it.
     enum Outcome { case refused, failed, published }
 
     @discardableResult
