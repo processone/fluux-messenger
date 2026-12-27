@@ -195,9 +195,10 @@ Engage with the XMPP MLS XEP effort. Implement once the wire format stabilises.
 
 ## Polish & Backlog
 
-- **Localized emoji completion**: use locale-specific Unicode/CLDR annotations for
-  emoji names and search terms in composer autocomplete, while preserving canonical
-  shortcodes and English aliases for compatibility and fallback search.
+- **Localized emoji completion** (implemented for the next release, not yet shipped):
+  composer autocomplete uses locale-specific Unicode/CLDR annotations for emoji names
+  and search terms, while preserving canonical shortcodes and English aliases for
+  compatibility and fallback search.
 
 - **Filter muted users from search results**: the per-room ignore (mute) list is
   applied in the room view (messages, mentions, typing indicators and reactions are

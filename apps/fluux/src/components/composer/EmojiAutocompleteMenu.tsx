@@ -73,8 +73,9 @@ export function EmojiAutocompleteMenu({ id, matches, selectedIndex, navSerial, o
             {match.native}
           </span>
           <span className="font-mono text-xs font-semibold">:{match.id}:</span>
+          {/* App-language names can be long, so the name wraps instead of being cut off. */}
           <span
-            className={`text-xs truncate ${
+            className={`text-xs min-w-0 break-words ${
               idx === selectedIndex ? 'text-fluux-text-on-accent/70' : 'text-fluux-muted'
             }`}
           >

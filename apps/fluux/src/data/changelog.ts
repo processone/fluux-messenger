@@ -34,11 +34,13 @@ export const changelog: ChangelogEntry[] = [
         'The Windows top bar no longer repeats the window title, even when no conversations are pinned. The title still appears in the taskbar and Alt+Tab',
         'On the web and iPhone, Fluux now asks before sending an unencrypted message in a one-to-one chat that contains OMEMO messages it cannot read',
         'When Fluux cannot confirm your OpenPGP trust decisions, Settings → Encryption → OpenPGP now shows how to compare contact fingerprints and asks you to confirm before it saves the current decisions as the new reference. Re-verify and continue is gone',
+        'Emoji suggestions while you type a message now find emoji by their names in your app language, such as :yeux in French, and show those names. English shortcodes such as :eyes: still work',
       ],
     }, {
       type: 'fixed',
       items: [
         'Removing a room while it is opening now cancels the jump to that room, even if you add it again right away.',
+        'In one-to-one chats and when sharing, Enter, Tab and the arrow keys stay with your input method while it is still composing text, such as Korean or Chinese, as they already did in rooms. They no longer send the message or pick an emoji suggestion before you finish.',
         'Fluux now fetches an automatic link preview in a one-to-one chat only after it confirms the message was sent without end-to-end encryption, whichever encryption method is on.',
         'In one-to-one chats, encrypted messages now ignore unencrypted link previews, reactions and deletions, because a server could have forged them. Reactions and deletions still work with contacts whose app supports only legacy OMEMO',
         'When you return to a chat or room you had scrolled up in, Fluux shows the messages exactly where you left them. They could be slightly off if messages above or on screen had changed height since you last scrolled',

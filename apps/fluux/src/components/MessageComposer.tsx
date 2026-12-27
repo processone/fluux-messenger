@@ -104,6 +104,14 @@ export interface ReplyInfo {
   senderColor?: string
 }
 
+/**
+ * A key that confirms or edits an input-method composition belongs to the input
+ * method: the composer's suggestions and Enter-to-send must not take it.
+ */
+function isInputMethodKey(e: React.KeyboardEvent): boolean {
+  return e.nativeEvent.isComposing || e.keyCode === 229
+}
+
 /** A forward's edited comment followed by its unchanged quote and link, as it is sent. */
 function withForwardQuote(comment: string, quote?: string): string {
   return quote ? (comment ? `${comment}\n${quote}` : quote) : comment
@@ -483,6 +491,17 @@ export function MessageComposer({
     if (!showEmojiPicker) keepDrawerOpenOnPress(event)
   }
   useClickOutside(emojiPickerRef, closeEmojiPicker, showEmojiPicker)
+  // Opening a drawer dismisses the token being typed, so suggestions that arrive late
+  // for it, such as app-language names, do not close the drawer. The next keystroke
+  // starts a new token and opens suggestions again.
+  const toggleAttachMenu = () => {
+    if (!showAttachMenu) emojiAutocomplete.dismiss()
+    setShowAttachMenu(!showAttachMenu)
+  }
+  const toggleEmojiPicker = () => {
+    if (!showEmojiPicker) emojiAutocomplete.dismiss()
+    setShowEmojiPicker(!showEmojiPicker)
+  }
 
   // Inline completion owns the composer overlay slot while active. Close the
   // toolbar drawers so only one popover can occupy the area above the composer.
@@ -860,7 +879,7 @@ export function MessageComposer({
   // A modal's focus trap listens on its panel and sees Tab before React's bubble handlers.
   // Accepting the suggestion in the capture phase marks the key as used before the trap runs.
   const handleKeyDownCapture = (e: React.KeyboardEvent<ComposerInputElement>) => {
-    if (e.key !== 'Tab' || !isEmojiAutocompleteActive) return
+    if (e.key !== 'Tab' || !isEmojiAutocompleteActive || isInputMethodKey(e)) return
     e.preventDefault()
     selectEmoji(emojiAutocomplete.state.selectedIndex)
   }
@@ -1020,7 +1039,10 @@ export function MessageComposer({
       value={text}
       onChange={handleTextChange}
       onKeyDownCapture={handleKeyDownCapture}
-      onKeyDown={handleKeyDown}
+      onKeyDown={(e) => {
+        // The room composer's editor drops these keys before they reach handleKeyDown.
+        if (!isInputMethodKey(e)) handleKeyDown(e)
+      }}
       onSelect={handleSelect}
       onPaste={handlePaste}
       placeholder={effectivePlaceholder}
@@ -1305,7 +1327,7 @@ export function MessageComposer({
           ) : (
             <button
               type="button"
-              onClick={() => setShowAttachMenu(!showAttachMenu)}
+              onClick={toggleAttachMenu}
               aria-label={t('upload.attachFile')}
               className={`p-3 transition-colors ${showAttachMenu ? 'text-fluux-brand' : 'text-fluux-muted hover:text-fluux-text'}`}
             >
@@ -1399,7 +1421,7 @@ export function MessageComposer({
           <button
             type="button"
             onMouseDown={handleEmojiMouseDown}
-            onClick={() => setShowEmojiPicker(!showEmojiPicker)}
+            onClick={toggleEmojiPicker}
             onMouseEnter={() => { void emojiPickerImport() }}
             className={`p-3 transition-colors ${showEmojiPicker ? 'text-fluux-brand' : 'text-fluux-muted hover:text-fluux-text'}`}
           >

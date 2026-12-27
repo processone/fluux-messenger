@@ -10,7 +10,7 @@ import { MessageComposer } from './MessageComposer'
 let mockStatus = 'online'
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: (key: string) => key, i18n: { resolvedLanguage: 'en' } }),
 }))
 
 vi.mock('@fluux/sdk/react', () => ({
