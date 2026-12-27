@@ -260,7 +260,11 @@ white-on-transparent vector of the launcher's speech-bubble glyph from
 release resource shrinking does not remove it. Without it the plugin falls back to
 Android's information icon. Do not set `plugins.notification` in the Tauri
 configuration instead: the plugin accepts no configuration there, and the app
-fails to start. With sound disabled, Android 8 and later use a
+fails to start. Fluux also sends the notification text as the
+plugin's large body, so Android shows it in the big text style both collapsed
+and expanded; Android expands the newest notification. Without it, the plugin
+uses an inbox style with no lines, and the expanded notification shows only its
+title. With sound disabled, Android 8 and later use a
 low-importance channel without vibration. Below Android 8, this path uses the
 default notification behavior and cannot guarantee silent system notifications.
 The in-app sound preference still applies; see the [notification sound

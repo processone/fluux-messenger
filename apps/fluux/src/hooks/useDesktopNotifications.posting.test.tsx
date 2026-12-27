@@ -613,6 +613,7 @@ describe('useDesktopNotifications posting + guard', () => {
       options: {
         title: 'Alice',
         body: 'body text',
+        largeBody: 'body text',
         attachments: undefined,
         extra: {
           navType: 'conversation',
@@ -642,6 +643,7 @@ describe('useDesktopNotifications posting + guard', () => {
       options: {
         title: 'bob @ Team',
         body: 'body text',
+        largeBody: 'body text',
         attachments: undefined,
         extra: {
           navType: 'room',
