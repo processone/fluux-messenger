@@ -31,13 +31,14 @@ class PushPlugin: Plugin {
     private let mirrorQueue = DispatchQueue(label: "fluux.notification-mirror")
     private let activeDocument = ActiveDocument()
     private var documentChannel: DocumentChannel?
-    private static let isDevelopmentBuild: Bool = {
-        #if DEBUG
-        return true
-        #else
-        return false
-        #endif
-    }()
+    /// Set by Rust's `configureOrigin` before the web view exists; read once when the channel is made.
+    private var developmentOrigin: String?
+
+    @objc public func configureOrigin(_ invoke: Invoke) {
+        struct Arguments: Decodable { let developmentOrigin: String? }
+        developmentOrigin = try? invoke.parseArgs(Arguments.self).developmentOrigin
+        invoke.resolve()
+    }
 
     private var diagnosticTimer: Timer?
     private var widgetDiagnosticObserver: NSObjectProtocol?
@@ -71,7 +72,7 @@ class PushPlugin: Plugin {
 
     override func load(webview: WKWebView) {
         PushPlugin.shared = self
-        let channel = DocumentChannel(activeDocument, owner: webview, allowsDevelopmentServer: PushPlugin.isDevelopmentBuild)
+        let channel = DocumentChannel(activeDocument, owner: webview, developmentOrigin: developmentOrigin)
         documentChannel = channel
         channel.install(on: webview)
         PushPlugin.installDelegateCallbacks()

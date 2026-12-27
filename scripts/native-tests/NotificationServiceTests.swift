@@ -1154,7 +1154,7 @@ import WebKit
             return WKWebView(frame: .zero, configuration: configuration)
         }
         let view = makeView()
-        DocumentChannel(gate, owner: view, allowsDevelopmentServer: true).install(on: view)
+        DocumentChannel(gate, owner: view, developmentOrigin: "http://127.0.0.1:1420").install(on: view)
         func spin(_ until: () -> Bool, _ what: String) {
             let limit = Date().addingTimeInterval(20)
             while !until() && Date() < limit { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
@@ -1224,11 +1224,24 @@ import WebKit
         registered(pageC)
         precondition(evaluate(view, "String(frames[0].__fluuxDocument)") == "undefined", "a frame inside the page gets no identity")
         let outsider = makeView()
-        DocumentChannel(gate, owner: view, allowsDevelopmentServer: true).install(on: outsider)
+        DocumentChannel(gate, owner: view, developmentOrigin: "http://127.0.0.1:1420").install(on: outsider)
         let foreign = load("page-D", in: outsider)
         idle()
         precondition(!foreign.isEmpty && gate.registered == pageC, "a message from another web view does not take ownership")
-        var release = AppOrigin(allowsDevelopmentServer: false)
+        // A stranger shown first cannot claim the configured server, which still registers and saves afterwards.
+        let firstGate = ActiveDocument()
+        let firstView = makeView()
+        DocumentChannel(firstGate, owner: firstView, developmentOrigin: "http://127.0.0.1:1420").install(on: firstView)
+        let first = load("page-stranger-first", in: firstView, server: "http://example.com")
+        precondition(!first.isEmpty)
+        idle()
+        precondition(firstGate.registered == nil, "a stranger seen first does not take ownership")
+        let real = load("page-real", in: firstView, server: "http://127.0.0.1:1420")
+        spin({ firstGate.registered == real }, "the configured server's page registers after a stranger")
+        var realNames = SharedNames()
+        realNames.document = real
+        precondition(firstGate.admit(realNames), "and its writes are admitted")
+        let release = AppOrigin(developmentOrigin: nil)
         precondition(release.trusts(scheme: "tauri", host: "localhost", port: 0) && !release.trusts(scheme: "http", host: "127.0.0.1", port: 1420),
                      "a release build trusts only the bundled app")
     }

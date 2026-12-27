@@ -6,22 +6,29 @@ import WebKit
 /// before any page code, for the bundled app and a live-reload server alike, so a page cannot skip it and no page
 /// has to register itself, and only the app's own document may report one (`AppOrigin`). WebKit delivers the messages in page-lifecycle order, which a Tauri command is not: a
 /// command from a retired page can still arrive after the new page's, and `ActiveDocument` refuses it.
-/// The origin of the app's own document: the bundle's `tauri://localhost` and, in a development build, the one
-/// live-reload server the web view first shows. Any other main-frame document, which Tauri gives no command access,
-/// must not take the mirror from the app's page.
+/// The origin of the app's own document: the bundle's `tauri://localhost` and, in a development run, exactly the
+/// live-reload server the app was configured to load (Rust reads it from the effective `devUrl`, which the Tauri CLI
+/// rewrites to the network address for a device). A bundled build, or a debug build with no server, trusts the bundle
+/// alone, and no document seen first can claim a server. Any other main-frame document, which Tauri gives no command
+/// access, must not take the mirror from the app's page.
 struct AppOrigin {
     static let bundled = (scheme: "tauri", host: "localhost")
-    private let allowsDevelopmentServer: Bool
-    private var development: String?
+    private let development: (scheme: String, host: String, port: Int)?
 
-    init(allowsDevelopmentServer: Bool) { self.allowsDevelopmentServer = allowsDevelopmentServer }
+    /// `developmentOrigin` is a full `scheme://host:port` URL; WebKit reports a scheme's default port as 0.
+    init(developmentOrigin: String?) {
+        if let text = developmentOrigin, let url = URL(string: text), let scheme = url.scheme?.lowercased(),
+           scheme == "http" || scheme == "https", let host = url.host?.lowercased() {
+            development = (scheme, host, url.port ?? 0)
+        } else {
+            development = nil
+        }
+    }
 
-    mutating func trusts(scheme: String, host: String, port: Int) -> Bool {
+    func trusts(scheme: String, host: String, port: Int) -> Bool {
         if (scheme, host) == Self.bundled { return true }
-        guard allowsDevelopmentServer, scheme == "http" || scheme == "https" else { return false }
-        let origin = "\(scheme)://\(host):\(port)"
-        if development == nil { development = origin }
-        return development == origin
+        guard let development else { return false }
+        return scheme.lowercased() == development.scheme && host.lowercased() == development.host && port == development.port
     }
 }
 
@@ -36,12 +43,12 @@ final class DocumentChannel: NSObject, WKScriptMessageHandler {
     """
     private let active: ActiveDocument
     private weak var owner: WKWebView?
-    private var origin: AppOrigin
+    private let origin: AppOrigin
 
-    init(_ active: ActiveDocument, owner: WKWebView, allowsDevelopmentServer: Bool) {
+    init(_ active: ActiveDocument, owner: WKWebView, developmentOrigin: String?) {
         self.active = active
         self.owner = owner
-        origin = AppOrigin(allowsDevelopmentServer: allowsDevelopmentServer)
+        origin = AppOrigin(developmentOrigin: developmentOrigin)
     }
 
     /// Replaces any earlier installation, and covers a document that began loading before the plugin loaded.
