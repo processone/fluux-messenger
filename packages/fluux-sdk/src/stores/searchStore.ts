@@ -591,19 +591,23 @@ function fetchedArchiveHits(): SearchResult[] {
   return owned ? archiveHits!.all : state.mamResults
 }
 
-/** The archive hits a retraction since their fetch has removed. */
-async function retractedArchiveHits(hits: SearchResult[]): Promise<Set<SearchResult>> {
+/**
+ * The fetched messages of `hits` a retraction since their fetch has removed. Keyed by
+ * message: a later archive page can replace a hit with a copy naming who it quotes,
+ * and that copy keeps the message.
+ */
+async function retractedArchiveMessages(hits: SearchResult[]): Promise<Set<Message | RoomMessage>> {
   const checked = hits.flatMap(hit => {
     const message = hit.canonicalMessage
     if (!message) return []
     const candidate: SearchMessageCandidate = message.type === 'groupchat'
       ? { kind: 'room', message, roomJid: hit.conversationId }
       : { kind: 'chat', message }
-    return [{ hit, candidate }]
+    return [candidate]
   })
   if (checked.length === 0) return new Set()
-  const retracted = await classifyRetractedCandidates(checked.map(({ candidate }) => candidate))
-  return new Set(checked.filter((_, index) => retracted[index]).map(({ hit }) => hit))
+  const retracted = await classifyRetractedCandidates(checked)
+  return new Set(checked.filter((_, index) => retracted[index]).map(({ message }) => message))
 }
 
 /**
@@ -1170,7 +1174,7 @@ async function executeMAMSearch(append: boolean): Promise<void> {
     // Deduplicate against local results
     const attribute = scope && fetchedRoomPage ? quoteAuthorsFromPage(scope, fetchedRoomPage.rows) : (hit: SearchResult) => hit
     const shownLocal = searchStore.getState().results
-    const localResults = shownLocal.map(attribute)
+    const localResults = withArchiveReplyTargets(shownLocal, newResults).map(attribute)
     const existingHits = append ? fetchedArchiveHits().map(attribute) : []
     let deduplicated = deduplicateMAMResults([...localResults, ...existingHits], newResults)
 
@@ -1190,7 +1194,8 @@ async function executeMAMSearch(append: boolean): Promise<void> {
     const keptLocal = localResults.filter((result, index) => !proved.has(result) && (result === shownLocal[index] || searchResultVisible(result)))
     const { previewResult } = searchStore.getState()
     const previewGone = !!previewResult && (
-      (previewResult.source === 'local' && [...proved].some(result => result.indexId === previewResult.indexId)) ||
+      (previewResult.source === 'local' && shownLocal.some(result => result.indexId === previewResult.indexId) &&
+        !keptLocal.some(result => result.indexId === previewResult.indexId)) ||
       (attribute(previewResult) !== previewResult && !searchResultVisible(attribute(previewResult))))
     searchStore.setState({
       isSearchingMAM: false,
@@ -1208,6 +1213,22 @@ async function executeMAMSearch(append: boolean): Promise<void> {
       mamError: err instanceof Error ? err.message : 'Server search failed',
     })
   }
+}
+
+/**
+ * Local room results given the reply target an archive copy of the same message
+ * names, when their index entry predates reply targets: the copy is then dropped as
+ * a duplicate, and a later page can only judge the reply by what it quotes through
+ * the result that stays.
+ */
+function withArchiveReplyTargets(localResults: SearchResult[], hits: SearchResult[]): SearchResult[] {
+  const replies = hits.filter(hit => hit.isRoom && hit.replyTo?.id)
+  if (replies.length === 0) return localResults
+  return localResults.map(local => {
+    if (!local.isRoom || local.replyTo) return local
+    const copy = replies.find(hit => deduplicateMAMResults([local], [hit]).length === 0)
+    return copy ? { ...local, replyTo: copy.replyTo, ...(copy.quotedAuthor ? { quotedAuthor: copy.quotedAuthor } : {}) } : local
+  })
 }
 
 /**
@@ -1483,10 +1504,10 @@ function refreshIgnoredResults(): void {
   void rerun.then(async (published) => {
     if (generation !== localSearchGeneration) return
     const shownNow = searchStore.getState().mamResults
-    const retracted = await retractedArchiveHits(fetchedArchiveHits().filter(hit => !shownNow.includes(hit) && searchResultVisible(hit)))
+    const retracted = await retractedArchiveMessages(fetchedArchiveHits().filter(hit => !shownNow.includes(hit) && searchResultVisible(hit)))
     if (generation !== localSearchGeneration) return
     const current = searchStore.getState()
-    const shown = showArchiveHits(fetchedArchiveHits().filter(hit => !retracted.has(hit)))
+    const shown = showArchiveHits(fetchedArchiveHits().filter(hit => !hit.canonicalMessage || !retracted.has(hit.canonicalMessage)))
     // A local preview whose entry predates reply targets leaves the results only here.
     const dropped = published && listed && current.previewResult === previewResult &&
       !current.results.some(result => result.indexId === previewResult.indexId)

@@ -62,6 +62,12 @@ const emmaDesign = designMessage('design-emma', 'Emma', 'Mockups for the standup
 const designReply = designMessage('design-reply', 'Olivia', 'Love the standup board', 22, {
   occupantId: 'Pq7rT2mXw9LcBe', replyTo: { id: emmaDesign.stanzaId!, to: `${design}/Emma` },
 })
+const designRecent = designMessage('design-recent', 'Olivia', 'Standup board review at noon', 24, { occupantId: 'Pq7rT2mXw9LcBe' })
+const designOlder = designMessage('design-older', 'Mia', 'Standup board sketches are in the drive', 15, { occupantId: 'Mi8aK2sLd5FgHj' })
+/** Archive search in Design Review: the recent page holds the reply, the older page what it quotes. */
+const designPages = () => vi.fn()
+  .mockResolvedValueOnce({ messages: [designReply, designRecent].map(row => ({ ...row, isDelayed: true })), complete: false, page: { first: 'page-2' } })
+  .mockResolvedValueOnce({ messages: [designOlder, emmaDesign].map(row => ({ ...row, isDelayed: true })), complete: true, page: {} })
 
 /** Design Review discloses no JID, and Emma, muted there by occupant id, has left it. */
 function joinDesignWithEmmaMuted() {
@@ -358,25 +364,43 @@ describe('search with an occupant ignored in the room', () => {
 
   it('takes an archive reply and its preview off screen once an older archive page shows it quotes them', async () => {
     joinDesignWithEmmaMuted()
-    const recentPlain = designMessage('design-recent', 'Olivia', 'Standup board review at noon', 24, { occupantId: 'Pq7rT2mXw9LcBe' })
-    const olderPlain = designMessage('design-older', 'Mia', 'Standup board sketches are in the drive', 15, { occupantId: 'Mi8aK2sLd5FgHj' })
-    const searchRoomMessages = vi.fn()
-      .mockResolvedValueOnce({ messages: [designReply, recentPlain].map(row => ({ ...row, isDelayed: true })), complete: false, page: { first: 'page-2' } })
-      .mockResolvedValueOnce({ messages: [olderPlain, emmaDesign].map(row => ({ ...row, isDelayed: true })), complete: true, page: {} })
+    const searchRoomMessages = designPages()
     setSearchClient({ messages: { searchRoomMessages } } as unknown as XMPPClient)
     connectionStore.getState().setMAMFulltextSearch(true)
     searchStore.setState({ query: 'standup' })
     searchStore.getState().searchMAM()
     await waitForState(() => !searchStore.getState().isSearchingMAM)
-    expect(shownBodies()).toEqual([designReply.body, recentPlain.body].sort())
+    expect(shownBodies()).toEqual([designReply.body, designRecent.body].sort())
     searchStore.getState().setPreviewResult(searchStore.getState().mamResults.find(hit => hit.body === designReply.body)!)
 
     searchStore.getState().loadMoreMAMResults()
     await waitForState(() => !searchStore.getState().isSearchingMAM)
 
     expect(searchRoomMessages).toHaveBeenLastCalledWith(expect.objectContaining({ before: 'page-2' }))
-    expect(shownBodies()).toEqual([olderPlain.body, recentPlain.body].sort())
+    expect(shownBodies()).toEqual([designOlder.body, designRecent.body].sort())
     expect(searchStore.getState().previewResult).toBeNull()
+  })
+
+  it('takes a reply indexed before reply targets were recorded, and its preview, off screen once an older archive page shows it quotes them', async () => {
+    joinDesignWithEmmaMuted()
+    await index.indexMessages([designReply], {}, scope)
+    await forgetReplyTargets()
+    setSearchClient({ messages: { searchRoomMessages: designPages() } } as unknown as XMPPClient)
+    connectionStore.getState().setMAMFulltextSearch(true)
+    await search('standup')
+    expect(shownBodies()).toEqual([designReply.body])
+    searchStore.getState().setPreviewResult(searchStore.getState().results[0])
+    searchStore.getState().searchMAM()
+    await waitForState(() => !searchStore.getState().isSearchingMAM)
+    expect(shownBodies()).toEqual([designReply.body, designRecent.body].sort())
+    const searches = vi.spyOn(index, 'search')
+
+    searchStore.getState().loadMoreMAMResults()
+    await waitForState(() => !searchStore.getState().isSearchingMAM)
+
+    expect(shownBodies()).toEqual([designOlder.body, designRecent.body].sort())
+    expect(searchStore.getState().previewResult).toBeNull()
+    expect(searches).not.toHaveBeenCalled()
   })
 
   it('takes a local reply and its preview off screen once archive search shows it quotes them', async () => {
@@ -536,6 +560,43 @@ describe('search with an occupant ignored in the room', () => {
     await settle()
 
     expect(shownBodies()).toEqual([oliviaPlain.body])
+  })
+
+  it('keeps a reply they retracted off screen on unmute when an older archive page names who it quotes meanwhile', async () => {
+    const jamesAgenda = { ...message('james-agenda', 'James', 'Standup agenda for Friday is in the doc', 1), occupantId: 'Jm4sP9wQe2RtYu', isDelayed: true }
+    const emmaReply = {
+      ...message('emma-reply', 'Emma', 'Standup agenda looks good to me', 8), occupantId: emmaOccupantId, isDelayed: true,
+      replyTo: { id: jamesAgenda.stanzaId!, to: `${room}/James` },
+    }
+    const oliviaArchived = { ...oliviaPlain, isDelayed: true }
+    setSearchClient({ messages: { searchRoomMessages: vi.fn()
+      .mockResolvedValueOnce({ messages: [emmaReply, oliviaArchived], complete: false, page: { first: 'page-2' } })
+      .mockResolvedValueOnce({ messages: [jamesAgenda], complete: true, page: {} }) } } as unknown as XMPPClient)
+    connectionStore.getState().setMAMFulltextSearch(true)
+    vi.mocked(index.indexMessages).mockRejectedValue(new Error('QuotaExceededError'))
+    searchStore.getState().setSearchScope(room)
+    muteEmma()
+    await search('standup')
+    searchStore.getState().searchMAM()
+    await waitForState(() => !searchStore.getState().isSearchingMAM)
+    expect(shownBodies()).toEqual([oliviaPlain.body])
+    roomStore.getState().recordPendingRetraction(room, emmaReply.stanzaId!, `${room}/Emma`, emmaOccupantId)
+    const read = cache.areRetractedInCache
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    const checks = vi.spyOn(cache, 'areRetractedInCache').mockImplementationOnce(async (...args) => {
+      await held
+      return read(...args)
+    })
+
+    ignoreStore.getState().removeIgnored(room, emmaOccupantId)
+    await vi.waitFor(() => expect(checks).toHaveBeenCalledTimes(1))
+    searchStore.getState().loadMoreMAMResults()
+    await waitForState(() => !searchStore.getState().isSearchingMAM)
+    release()
+    await settle()
+
+    expect(shownBodies()).toEqual([jamesAgenda.body, oliviaPlain.body].sort())
   })
 
   it('hides a reply indexed before reply targets were recorded once the archive returns it', async () => {
