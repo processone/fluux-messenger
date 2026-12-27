@@ -1,40 +1,18 @@
-import { getPaneMode } from '@/hooks/usePaneMode'
-import { platform } from '@/platform'
-
 /**
- * Where a phone user came from when a chat or room opened out of a Search result or a Saved
- * message. The origin belongs to that target: Back from the same target returns to the list, and
- * a different thread (a notification arriving meanwhile) or any other entry finds none and falls
- * back to the Chats or Rooms list. The list that mounts consumes the scroll position, so a
- * history Back restores it as well as the in-app Back.
+ * Scroll positions of the Search and Saved lists. Which list a conversation opened from lives in
+ * its router history entry; Back pops to that entry and the list that mounts again (a POP)
+ * restores its last scroll position here.
  */
-export type OriginView = 'search' | 'saved'
+type ListView = 'search' | 'saved'
 
-const tops: Record<OriginView, number> = { search: 0, saved: 0 }
-let origin: { view: OriginView; top: number; jid: string } | null = null
+const tops: Record<ListView, number> = { search: 0, saved: 0 }
 
 export function noteListScroll(view: string, top: number): void {
   if (view === 'search' || view === 'saved') tops[view] = top
 }
 
-export function captureListOrigin(view: OriginView, jid: string): void {
-  if (getPaneMode() !== 'one' || platform().shell !== 'mobile') return
-  origin = { view, top: tops[view], jid }
-}
-
-export function clearListOrigin(): void {
-  origin = null
-}
-
-/** The list that the given target opened from, or null for any other entry. */
-export function peekListOrigin(jid: string | null | undefined): OriginView | null {
-  return origin && origin.jid === jid ? origin.view : null
-}
-
-/** The scroll position the given list should start at; consumes the origin. */
-export function takeListRestore(view: string): number | null {
-  if (!origin || origin.view !== view) return null
-  const { top } = origin
-  origin = null
-  return top
+/** Where the given list starts: its last position after a history Back, the top otherwise. */
+export function listRestoreTop(view: string, navigationType: string): number | null {
+  if (navigationType !== 'POP' || (view !== 'search' && view !== 'saved')) return null
+  return tops[view]
 }

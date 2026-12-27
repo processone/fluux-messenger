@@ -10,7 +10,7 @@
  */
 import { roomStore, type MessageRowRef } from '@fluux/sdk'
 import { useRef, useEffect } from 'react'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { useChatStore, useRoomStore } from '@fluux/sdk/react'
 import { dismissNotification } from '@/utils/dismissNotification'
 import { isListFirst } from './usePaneMode'
@@ -19,8 +19,14 @@ import { isListFirst } from './usePaneMode'
  * Hook that provides navigation functions for switching to conversations and rooms.
  * Uses React Router for URL-based navigation.
  */
+/** The Search or Saved list a conversation was opened from, kept in its history entry's state. */
+export type FromList = 'search' | 'saved'
+export interface OpenOptions { fromList?: FromList }
+
 export function useNavigateToTarget() {
   const navigate = useNavigate()
+  const location = useLocation()
+  const locationRef = useRef(location)
   // NOTE: Use direct store subscriptions instead of useChat()/useRoom() hooks.
   // Those hooks subscribe to conversations/rooms which change during MAM loading,
   // causing unnecessary re-renders. We only need the activation actions here.
@@ -36,9 +42,19 @@ export function useNavigateToTarget() {
 
   useEffect(() => {
     navigateRef.current = navigate
+    locationRef.current = location
     activateConversationRef.current = activateConversation
     activateRoomRef.current = activateRoom
-  }, [navigate, activateConversation, activateRoom])
+  }, [navigate, location, activateConversation, activateRoom])
+
+  // A conversation opened from a list tags its history entry, so Back pops to that real list entry.
+  // Re-opening the same URL (a room join, then its message) replaces the entry and keeps the tag.
+  const open = (url: string, fromList?: FromList) => {
+    const here = locationRef.current
+    const same = here.pathname === url
+    const tag = fromList ?? (same ? (here.state as { fromList?: FromList } | null)?.fromList : undefined)
+    void navigateRef.current(url, { replace: same, state: tag ? { fromList: tag } : undefined })
+  }
 
   /**
    * Navigate to a 1:1 conversation.
@@ -46,8 +62,8 @@ export function useNavigateToTarget() {
    * Optionally scrolls to a specific message.
    * On Windows, the notification stays until the read is confirmed.
    */
-  const navigateToConversation = (conversationId: string, messageId?: string | MessageRowRef) => {
-    void navigateRef.current(`/messages/${encodeURIComponent(conversationId)}`)
+  const navigateToConversation = (conversationId: string, messageId?: string | MessageRowRef, options?: OpenOptions) => {
+    open(`/messages/${encodeURIComponent(conversationId)}`, options?.fromList)
     if (messageId) void activateConversationRef.current(conversationId, messageId)
     else void activateConversationRef.current(conversationId)
     void dismissNotification('conversation', conversationId)
@@ -95,8 +111,8 @@ export function useNavigateToTarget() {
    * Optionally scrolls to a specific message.
    * On Windows, the notification stays until the read is confirmed.
    */
-  const navigateToRoom = (roomJid: string, messageId?: string | MessageRowRef) => {
-    void navigateRef.current(`/rooms/${encodeURIComponent(roomJid)}`)
+  const navigateToRoom = (roomJid: string, messageId?: string | MessageRowRef, options?: OpenOptions) => {
+    open(`/rooms/${encodeURIComponent(roomJid)}`, options?.fromList)
     if (messageId) void activateRoomRef.current(roomJid, messageId)
     else void activateRoomRef.current(roomJid)
     void dismissNotification('room', roomJid)

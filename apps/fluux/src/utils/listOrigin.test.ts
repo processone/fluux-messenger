@@ -1,35 +1,17 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { noteListScroll, captureListOrigin, clearListOrigin, peekListOrigin, takeListRestore } from './listOrigin'
-import { setPlatformForTesting } from '@/platform'
-
-vi.mock('@/hooks/usePaneMode', () => ({ getPaneMode: () => 'one' }))
+import { describe, it, expect } from 'vitest'
+import { noteListScroll, listRestoreTop } from './listOrigin'
 
 // FLM-757: Back from a chat opened out of Search or Saved returns to that list at its scroll position.
-describe('list origin', () => {
-  let restore: () => void
-  beforeEach(() => { clearListOrigin(); restore = setPlatformForTesting({ shell: 'mobile', os: 'ios' }) })
-  afterEach(() => restore())
-
-  it('returns the list a target opened from, and its scroll position once', () => {
+describe('list scroll restore', () => {
+  it('restores the last position only when history Back brings the list back', () => {
     noteListScroll('saved', 480)
-    captureListOrigin('saved', 'a@example.org')
-    noteListScroll('saved', 0)
-    expect(peekListOrigin('a@example.org')).toBe('saved')
-    expect(takeListRestore('search')).toBeNull()
-    expect(takeListRestore('saved')).toBe(480)
-    expect(takeListRestore('saved')).toBeNull()
-    expect(peekListOrigin('a@example.org')).toBeNull()
+    expect(listRestoreTop('saved', 'POP')).toBe(480)
+    expect(listRestoreTop('saved', 'PUSH')).toBeNull()
+    expect(listRestoreTop('search', 'POP')).toBe(0)
   })
 
-  it('finds no origin for a different thread, so a notification falls back to the list', () => {
-    captureListOrigin('search', 'a@example.org')
-    expect(peekListOrigin('b@example.org')).toBeNull()
-    expect(peekListOrigin(null)).toBeNull()
-  })
-
-  it('records nothing outside the native phone shell', () => {
-    restore(); restore = setPlatformForTesting({ shell: 'web' })
-    captureListOrigin('search', 'a@example.org')
-    expect(peekListOrigin('a@example.org')).toBeNull()
+  it('ignores lists that are not Search or Saved', () => {
+    noteListScroll('messages', 99)
+    expect(listRestoreTop('messages', 'POP')).toBeNull()
   })
 })

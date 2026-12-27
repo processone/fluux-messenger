@@ -4,7 +4,9 @@ import { RegionErrorBoundary } from './RegionErrorBoundary'
 import { useTranslation } from 'react-i18next'
 import { useToastStore } from '@/stores/toastStore'
 import { detectRenderLoop, trackSelectorChange } from '@/utils/renderLoopDetector'
-import { clearListOrigin, noteListScroll, takeListRestore } from '@/utils/listOrigin'
+import { useNavigationType } from 'react-router'
+import { hasEligibleRoomMention } from '@/utils/roomMention'
+import { noteListScroll, listRestoreTop } from '@/utils/listOrigin'
 import { useWindowDrag, useRouteSync, useFollowUnarchivedActive } from '@/hooks'
 import { useHingePosture } from '@/hooks/useHingePosture'
 import { usePaneMode, RAIL_WIDTH_PX, LIST_WIDTH_REM } from '@/hooks/usePaneMode'
@@ -121,7 +123,7 @@ export function Sidebar({ onMoreBack, savedOpener, mobileRailOnly = false, slide
   })
   const pendingRequestCount = useEventsStore((s) => s.subscriptionRequests.length)
   const roomTabTone = useRoomStore((s) => s.roomTabIndicator())
-  const roomMention = useRoomStore((s) => s.totalMentionsCount() > 0)
+  const roomMention = useRoomStore((s) => hasEligibleRoomMention(s.roomEntities, s.roomMeta))
 
   // Diagnostic: track every selector value per render. Dev-only (guarded inside
   // trackSelectorChange). Helps pinpoint unstable selectors causing render loops.
@@ -184,10 +186,11 @@ export function Sidebar({ onMoreBack, savedOpener, mobileRailOnly = false, slide
   const slideModal = slide && !!slideOver?.modal
   const sidebarRef = useRef<HTMLElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const navigationType = useNavigationType()
   // Back from a chat that opened out of Search or Saved restores that list's scroll position.
   useLayoutEffect(() => {
     // Saved lists inside this scroller; Search's results scroll inside SearchView itself.
-    const top = sidebarView === 'saved' ? takeListRestore('saved') : null
+    const top = sidebarView === 'saved' ? listRestoreTop('saved', navigationType) : null
     if (top !== null && scrollRef.current) scrollRef.current.scrollTop = top
   }, [sidebarView])
 
@@ -441,6 +444,7 @@ export function Sidebar({ onMoreBack, savedOpener, mobileRailOnly = false, slide
             <button
               type="button"
               data-testid="more-back"
+              data-zone-free=""
               aria-label={t('common.back')}
               onClick={onMoreBack}
               className="focus-ring -ms-2 me-1 flex size-12 flex-shrink-0 items-center justify-center rounded-lg text-fluux-muted hover:bg-fluux-hover"
@@ -496,7 +500,7 @@ export function Sidebar({ onMoreBack, savedOpener, mobileRailOnly = false, slide
           tabIndex={0}
           className="focus-zone flex-1 min-h-0 p-0.5"
         >
-          <div ref={scrollRef} onScroll={(e) => { if (sidebarView === 'saved') noteListScroll('saved', e.currentTarget.scrollTop) }} className="sidebar-scroll h-full overflow-y-auto rounded-sm py-0.5 px-0.5">
+          <div ref={scrollRef} onScroll={(e) => { if (sidebarView === 'saved') noteListScroll('saved', e.currentTarget.scrollTop) }} className={`sidebar-scroll h-full overflow-y-auto rounded-sm py-0.5 px-0.5${moreChild ? ' sidebar-more-child pb-safe-2' : ''}`}>
             <SidebarZoneContext.Provider value={sidebarListRef}>
               <div key={sidebarView} className={sidebarView === 'contacts' ? 'h-full' : 'h-full multi-pane:h-auto'} style={{ animation: 'sidebar-view-enter var(--fluux-duration-fast) var(--fluux-ease-standard)' }}>
               <RegionErrorBoundary region="sidebar-list">
@@ -541,7 +545,7 @@ export function Sidebar({ onMoreBack, savedOpener, mobileRailOnly = false, slide
 
       {bottomNav && !moreChild && (
         <BottomNav
-          onNavigate={(view) => { clearListOrigin(); onViewChange(view, undefined, { listRoot: true }) }}
+          onNavigate={(view) => { onViewChange(view, undefined, { listRoot: true }) }}
           unreadChats={totalUnread > 0}
           roomTone={roomTabTone}
           roomMention={roomMention}

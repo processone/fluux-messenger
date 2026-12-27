@@ -77,11 +77,34 @@ describe('useFocusZones', () => {
       })
       afterEach(() => nav.remove())
 
+      // jsdom lays nothing out: a shown bar needs boxes, a CSS-hidden one has none.
+      const showBar = () => nav.querySelectorAll('button').forEach((b) => {
+        b.getClientRects = () => [{} as DOMRect] as unknown as DOMRectList
+      })
+
       it('moves from the list into the bar on Tab', () => {
+        showBar()
         renderHook(() => useFocusZones(refs))
         refs.sidebarList.current?.focus()
         act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' })) })
         expect(document.activeElement?.id).toBe('first')
+      })
+
+      it('does not trap Tab toward a bar that Search hides while its keyboard is docked', () => {
+        nav.querySelectorAll('button').forEach((b) => { b.getClientRects = () => [] as unknown as DOMRectList })
+        renderHook(() => useFocusZones(refs))
+        refs.sidebarList.current?.focus()
+        act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' })) })
+        expect(document.activeElement?.id).not.toBe('first')
+      })
+
+      it('leaves Tab on the More Back button to the browser', () => {
+        nav.innerHTML = '<button id="back" data-zone-free>Back</button>'
+        renderHook(() => useFocusZones(refs))
+        nav.querySelector<HTMLElement>('#back')!.focus()
+        const event = new KeyboardEvent('keydown', { key: 'Tab', cancelable: true })
+        act(() => { window.dispatchEvent(event) })
+        expect(event.defaultPrevented).toBe(false)
       })
 
       it('leaves Tab inside the bar to the browser', () => {

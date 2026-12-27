@@ -9,7 +9,8 @@ import { useRoomStore, useRosterStore } from '@fluux/sdk/react'
 import type { SearchResult, SearchResultContext, SearchFilterType, RoomMessage, SearchFilterToken } from '@fluux/sdk'
 import { Avatar } from '../Avatar'
 import { RoomAvatar } from '../RoomAvatar'
-import { captureListOrigin, noteListScroll, takeListRestore } from '@/utils/listOrigin'
+import { useNavigationType } from 'react-router'
+import { noteListScroll, listRestoreTop } from '@/utils/listOrigin'
 import { useNavigateToTarget } from '@/hooks/useNavigateToTarget'
 import { useListKeyboardNav } from '@/hooks'
 import { formatConversationTime } from '@/utils/dateFormat'
@@ -93,9 +94,10 @@ export function SearchView() {
   const inputRef = useRef<HTMLInputElement>(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
+  const navigationType = useNavigationType()
   // The results list owns Search's scroll: Back from a chat opened out of it returns here.
   useLayoutEffect(() => {
-    const top = takeListRestore('search')
+    const top = listRestoreTop('search', navigationType)
     if (top !== null && listRef.current) listRef.current.scrollTop = top
   }, [])
   const [inPrefixHighlight, setInPrefixHighlight] = useState(-1)
@@ -127,13 +129,12 @@ export function SearchView() {
       onSelect: (result) => latestRef.current.setPreviewResult(result),
       onGoToMessage: (e, result) => {
         e.stopPropagation()
-        captureListOrigin('search', result.conversationId)
         latestRef.current.setPreviewResult(null)
         if (result.isRoom) {
-          latestRef.current.navigateToRoom(result.conversationId, messageRowRef(searchResultMessageIdentity(result)))
+          latestRef.current.navigateToRoom(result.conversationId, messageRowRef(searchResultMessageIdentity(result)), { fromList: 'search' })
         } else {
           const target = chatArchivePair(result) ? messageRowRef(searchResultMessageIdentity(result)) : result.messageId
-          latestRef.current.navigateToConversation(result.conversationId, target)
+          latestRef.current.navigateToConversation(result.conversationId, target, { fromList: 'search' })
         }
       },
     }

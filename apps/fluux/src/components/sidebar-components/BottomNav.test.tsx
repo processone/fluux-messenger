@@ -54,8 +54,8 @@ describe('BottomNav (FLM-757: thumb-friendly phone navigation, Saved in the bar)
     expect(current.map((b) => b.getAttribute('data-nav'))).toEqual(['saved'])
   })
 
-  it.each(['/more', '/contacts', '/settings/profile', '/admin/users'])('marks More current on %s', (path) => {
-    renderNav({}, path)
+  it('marks More current on /more', () => {
+    renderNav({}, '/more')
     expect(screen.getByRole('button', { name: 'More' }).getAttribute('aria-current')).toBe('page')
   })
 

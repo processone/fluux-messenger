@@ -133,9 +133,11 @@ export function useFocusZones(refs: FocusZoneRefs, enabled: boolean = true) {
 
       // The phone's bottom navigation is outside the zones: Tab walks its buttons natively, and
       // leaving the list forward enters it first.
-      if (activeElement?.closest('[data-bottom-nav]')) return
+      if (activeElement?.closest('[data-bottom-nav], [data-zone-free]')) return
+      // Search's docked keyboard hides the bar by CSS while it stays mounted; only a shown bar is a stop.
       const bar = document.querySelector<HTMLElement>('[data-bottom-nav] button')
-      if (bar && !e.shiftKey && getCurrentZone() === 'sidebarList') {
+      const barShown = !!bar && bar.getClientRects().length > 0
+      if (bar && barShown && !e.shiftKey && getCurrentZone() === 'sidebarList') {
         e.preventDefault()
         bar.focus()
         return

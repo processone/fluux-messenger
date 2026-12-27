@@ -1398,6 +1398,7 @@ html, body {
 [data-conversation-tail] .composer-form,
 :root:not([data-keyboard-docked="true"]) .sidebar-account-footer,
 :root:not([data-keyboard-docked="true"]) .preview-footer,
+:root:not([data-keyboard-docked="true"]) .sidebar-more-child,
 :root:not([data-keyboard-docked="true"]) #fluux-render-loop-warning {
   --bottom-safe-area: max(env(safe-area-inset-bottom, 0px), var(--android-navigation-inset-bottom, 0px));
 }

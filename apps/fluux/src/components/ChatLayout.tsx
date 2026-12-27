@@ -63,7 +63,7 @@ import { useReactionNotifications } from '@/hooks/useReactionNotifications'
 import { reportStartupShell } from '@/utils/startupRecovery'
 import { useEasterEggNotifications } from '@/hooks/useEasterEggNotifications'
 import { useBottomNav } from '@/components/sidebar-components/BottomNav'
-import { peekListOrigin } from '@/utils/listOrigin'
+import { useLocation, useNavigate } from 'react-router'
 import { useFocusZones, useViewNavigation, usePaneMode, getPaneMode, occupantsCoverRoom, isMobileWeb, useWindowVisibility, useRouteSync, useDayBoundaryWatcher, type FocusZoneRefs } from '@/hooks'
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts'
 import { resolveEncryptionSubPage } from './settings-components/encryptionPages'
@@ -415,6 +415,8 @@ function ChatLayoutContent() {
 
   // Get URL-derived state for store sync and settings detection
   const { sidebarView: urlSidebarView, settingsCategory, settingsSubPage, activeJid } = useRouteSync()
+  const routerNavigate = useNavigate()
+  const routerLocation = useLocation()
 
   // Derive selectedContact from React state (selectedContactJid) with URL fallback (activeJid).
   // On mobile, React state and URL can briefly desync during navigation, causing the layout
@@ -821,10 +823,8 @@ function ChatLayoutContent() {
   }, [])
   const selectInSidebar = useCallback((view: SidebarView, jid?: string, options?: { listRoot?: boolean }) => {
     // A row selection must leave the Admin category intact for Forward navigation.
-    const fromMore = window.location.pathname.startsWith('/more')
     if (view === 'messages' && jid) sidebarNavigation.current.navigateToView('messages', jid)
     else sidebarNavigation.current.handleSidebarViewChange(view, jid, options)
-    openedFromMore.current = fromMore && (view === 'contacts' || view === 'settings' || view === 'admin')
   }, [])
   const openPinnedByIndex = (index: number) => {
     const pin = pinnedStore.getState().pins[index]
@@ -887,16 +887,27 @@ function ChatLayoutContent() {
 
   // Contacts, Settings and Admin opened from More have one parent: More. Back pops the entry
   // that opened them, so history holds no second More; entered any other way, it replaces.
+  // The router's own entries decide the parent (the app uses hash routing, so the window path is
+  // always "/"): arriving from More marks the page, and Back pops that entry.
   const openedFromMore = useRef(false)
+  const previousView = useRef(sidebarView)
+  useLayoutEffect(() => {
+    if (previousView.current === sidebarView) return
+    openedFromMore.current = previousView.current === 'more' &&
+      (sidebarView === 'contacts' || sidebarView === 'settings' || sidebarView === 'admin')
+    previousView.current = sidebarView
+  }, [sidebarView])
   const handleMoreBack = () => {
     setSelectedContactJid(null)
-    if (openedFromMore.current && (window.history.state?.idx ?? 0) > 0) window.history.back()
+    if (openedFromMore.current && (window.history.state?.idx ?? 0) > 0) void routerNavigate(-1)
     else navigateToMore({ replace: true })
     openedFromMore.current = false
   }
 
   // Handle mobile back from settings view - go back to settings sidebar (no category selected)
   const handleSettingsBack = () => {
+    // Profile opened from More's account row returns there; nested Settings Back is unchanged.
+    if (bottomNav && openedFromMore.current && settingsCategory === 'profile') { handleMoreBack(); return }
     navigateToSettings(undefined, { replace: true })
   }
   // An encryption method screen sits one level deeper: back goes to the Encryption overview.
@@ -946,24 +957,25 @@ function ChatLayoutContent() {
   }, [isConversationViewDisplayed, activeRoomJid, activeConversationId, markRoomRead, markChatRead])
 
   // Back from a chat or room that opened out of Search or Saved returns to that list.
-  const backToOrigin = (jid: string | null | undefined) => {
-    const view = peekListOrigin(jid)
-    if (!view) return false
-    if (view === 'search') navigateToSearch({ replace: true })
-    else navigateToSaved({ replace: true })
+  // The history entry that opened the conversation carries the list it came from, so Back pops to
+  // that real entry; a notification or deep link to the same thread has no such tag.
+  const backToOrigin = () => {
+    const fromList = (routerLocation.state as { fromList?: string } | null)?.fromList
+    if (!fromList || (window.history.state?.idx ?? 0) <= 0) return false
+    void routerNavigate(-1)
     return true
   }
 
   const handleChatBack = () => {
     hasAutoSelectedRef.current = true
-    const origin = backToOrigin(activeConversationId ?? openingChatId)
+    const origin = backToOrigin()
     void activateConversation(null)
     if (!origin) navigateToMessages(undefined, { replace: true })
   }
 
   const handleRoomBack = () => {
     hasAutoSelectedRoomRef.current = true
-    const origin = backToOrigin(activeRoomJid)
+    const origin = backToOrigin()
     void activateRoom(null)
     if (!origin) navigateToRooms(undefined, { replace: true })
   }
