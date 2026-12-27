@@ -50,8 +50,9 @@ export function useNavigateToTarget() {
 
   // Outside a phone this is a plain push. On a phone an open from a list tags its entry so Back pops
   // to it; its own room-join continuation replaces the join entry, keeping the tag. An external open
-  // (notification, deep link) never inherits that tag: it replaces a Search or Saved list, or the
-  // same detail, with the Chats or Rooms list first, so system Back lands on the matching list.
+  // (notification, deep link) never inherits that tag. From a Search or Saved list it replaces that
+  // list with the Chats or Rooms list before pushing the detail; re-opening the thread already on
+  // screen replaces that detail's entry; from anywhere else it pushes.
   const open = (url: string, fromList?: FromList) => {
     const here = locationRef.current
     const origin = originFor(fromList, here, url)

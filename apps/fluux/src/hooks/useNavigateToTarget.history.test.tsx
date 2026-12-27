@@ -45,10 +45,15 @@ describe('history of conversations opened from a list', () => {
     expect(h.result.current.location.state).toBeNull()
   })
 
-  it('does not tag an open that finishes after the user left the list', () => {
+  it('does not tag a Saved open that finishes after Back and a tap on Rooms reused its history index', async () => {
     const h = harness()
-    const source = sourceOf('saved')
-    act(() => h.result.current.nav.navigateToRoom('r@conference.example.org'))
+    act(() => { void h.result.current.go('/messages') })
+    act(() => { void h.result.current.go('/saved') })
+    const source = sourceOf('saved')!
+    act(() => { window.history.back() })
+    await vi.waitFor(() => expect(h.result.current.location.pathname).toBe('/messages'))
+    act(() => { void h.result.current.go('/rooms') })
+    expect(idx()).toBe(source.idx)
     act(() => h.result.current.nav.navigateToConversation('a@example.org', undefined, { fromList: source }))
     expect(h.result.current.location.state).toBeNull()
   })
