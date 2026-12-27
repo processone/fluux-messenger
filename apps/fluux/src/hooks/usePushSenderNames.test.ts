@@ -85,6 +85,7 @@ describe('usePushSenderNames', () => {
     } })
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ blob: async () => ({ size: 3, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer }) }))
     restorePlatform = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
+    vi.stubGlobal('__fluuxDocument', 'page-1')
   })
 
   afterEach(() => {
@@ -95,9 +96,11 @@ describe('usePushSenderNames', () => {
 
   const nameWrites = () => mockInvoke.mock.calls.filter(([command]) => command === 'plugin:push|set_sender_names')
   const shared = () => nameWrites().map(([, args]) => {
-    const { conversations: _conversations, ...names } = (args as { names: Record<string, unknown> }).names
+    const { conversations: _conversations, document: _document, ...names } = (args as { names: Record<string, unknown> }).names
     return names
   })
+  /** The page identity each names write carries to the native side, which refuses a write without the current one. */
+  const identities = () => nameWrites().map(([, args]) => (args as { names: { document?: string } }).names.document)
   /** Holds the next names write unacknowledged and returns the function that acknowledges it. */
   const holdNextWrite = () => {
     let release!: () => void
@@ -139,7 +142,7 @@ describe('usePushSenderNames', () => {
 
     expect(nameWrites()).toHaveLength(1)
     expect(mockInvoke).toHaveBeenCalledWith('plugin:push|set_sender_names', {
-      names: { account: 'me@example.com', avatars: {}, contacts: { 'alice@example.com': 'Alice' }, rooms: { 'team@muc.example.com': 'Team' }, conversations: [{ account: 'me@example.com', id: 'team@muc.example.com', name: 'Team', kind: 'groupchat' }] },
+      names: { account: 'me@example.com', document: 'page-1', avatars: {}, contacts: { 'alice@example.com': 'Alice' }, rooms: { 'team@muc.example.com': 'Team' }, conversations: [{ account: 'me@example.com', id: 'team@muc.example.com', name: 'Team', kind: 'groupchat' }] },
     })
   })
 
@@ -250,6 +253,7 @@ describe('usePushSenderNames', () => {
     await clearAppleConversationMirror()
     expect(shared().map(names => names.account === null ? 'logout' : 'mentionsOnlyRooms' in names ? 'filtered' : 'revoked'))
       .toEqual(['filtered', 'revoked', 'logout'])
+    expect(identities()).toEqual(['page-1', 'page-1', 'page-1'])
   })
 
   it('does not send a stopped session\'s queued snapshot', async () => {

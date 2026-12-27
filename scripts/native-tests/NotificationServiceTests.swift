@@ -1154,7 +1154,7 @@ import WebKit
             return WKWebView(frame: .zero, configuration: configuration)
         }
         let view = makeView()
-        DocumentChannel(gate, owner: view).install(on: view)
+        DocumentChannel(gate, owner: view, allowsDevelopmentServer: true).install(on: view)
         func spin(_ until: () -> Bool, _ what: String) {
             let limit = Date().addingTimeInterval(20)
             while !until() && Date() < limit { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
@@ -1167,14 +1167,24 @@ import WebKit
             spin({ answered }, "the page answers")
             return value
         }
-        /// Loads a new document and returns the identity WebKit gave it, once the plugin has recorded it.
-        func load(_ name: String, in web: WKWebView = view, scheme: String = "tauri", body: String = "") -> String {
-            let url = "\(scheme)://localhost/\(name)"
-            pages.html[url] = "<html><head><title>\(name)</title></head><body>\(body)</body></html>"
-            web.load(URLRequest(url: URL(string: url)!))
+        /// Loads a new document and returns the identity its first inline script saw, which only an injection at
+        /// document start can provide. `server` shows the page from an http origin, as a live-reload server does.
+        func load(_ name: String, in web: WKWebView = view, scheme: String = "tauri", server: String? = nil, body: String = "") -> String {
+            let html = "<html><head><title>\(name)</title><script>window.__seen = window.__fluuxDocument || ''</script></head><body>\(body)</body></html>"
+            if let server {
+                web.loadHTMLString(html, baseURL: URL(string: server))
+            } else {
+                let url = "\(scheme)://localhost/\(name)"
+                pages.html[url] = html
+                web.load(URLRequest(url: URL(string: url)!))
+            }
             spin({ evaluate(web, "document.title") == name }, "page \(name) loads")
-            return evaluate(web, "window.__fluuxDocument || ''")
+            let seen = evaluate(web, "window.__seen")
+            precondition(seen == evaluate(web, "window.__fluuxDocument || ''"), "the identity existed before the page's own code ran")
+            return seen
         }
+        /// Lets a page's message reach the plugin, for the cases where it must not register.
+        func idle() { RunLoop.main.run(until: Date().addingTimeInterval(0.5)) }
         func write(_ document: String, filtered: Bool, signedOut: Bool = false) -> Bool {
             var payload: [String: Any] = ["contacts": [:], "rooms": signedOut ? [:] : [room: "Team"], "avatars": [:],
                                           "account": signedOut ? NSNull() : account, "document": document]
@@ -1193,8 +1203,8 @@ import WebKit
         precondition(!pageA.isEmpty, "a document is given an identity before its own code runs")
         registered(pageA)
         precondition(write(pageA, filtered: true) && SharedNames.load(root: root).mentionsOnlyRooms == [room])
-        // The reload lands on another origin, as a live-reload server does.
-        let pageB = load("page-B", scheme: "other")
+        // The reload lands on a live-reload server's http origin.
+        let pageB = load("page-B", server: "http://127.0.0.1:1420")
         precondition(!pageB.isEmpty && pageB != pageA)
         registered(pageB)
         precondition(write(pageB, filtered: false) && SharedNames.load(root: root).mentionsOnlyRooms.isEmpty)
@@ -1202,13 +1212,25 @@ import WebKit
                      "the retired page's late write does not bring the filter back")
         precondition(write(pageB, filtered: false, signedOut: true) && NotificationMirror.isSignedOut(root: root))
         precondition(!write(pageA, filtered: true) && NotificationMirror.isSignedOut(root: root), "nor undo the logout")
-        let pageC = load("page-C", body: "<iframe srcdoc=\"<p>inner</p>\"></iframe>")
+        // A document outside the app's own origins cannot take the mirror, even when it is the web view's main frame.
+        for (name, server) in [("page-other-site", "http://example.com"), ("page-other-port", "http://127.0.0.1:9999")] {
+            let stranger = load(name, server: server)
+            precondition(!stranger.isEmpty)
+            idle()
+            precondition(gate.registered == pageB, "\(name) does not take ownership")
+        }
+        precondition(!write(load("page-private", scheme: "other"), filtered: true) && gate.registered == pageB, "another scheme does not either")
+        let pageC = load("page-C", server: "http://127.0.0.1:1420", body: "<iframe srcdoc=\"<p>inner</p>\"></iframe>")
         registered(pageC)
         precondition(evaluate(view, "String(frames[0].__fluuxDocument)") == "undefined", "a frame inside the page gets no identity")
         let outsider = makeView()
-        DocumentChannel(gate, owner: view).install(on: outsider)
+        DocumentChannel(gate, owner: view, allowsDevelopmentServer: true).install(on: outsider)
         let foreign = load("page-D", in: outsider)
+        idle()
         precondition(!foreign.isEmpty && gate.registered == pageC, "a message from another web view does not take ownership")
+        var release = AppOrigin(allowsDevelopmentServer: false)
+        precondition(release.trusts(scheme: "tauri", host: "localhost", port: 0) && !release.trusts(scheme: "http", host: "127.0.0.1", port: 1420),
+                     "a release build trusts only the bundled app")
     }
     #endif
 

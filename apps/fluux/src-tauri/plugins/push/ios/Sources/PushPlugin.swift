@@ -31,6 +31,13 @@ class PushPlugin: Plugin {
     private let mirrorQueue = DispatchQueue(label: "fluux.notification-mirror")
     private let activeDocument = ActiveDocument()
     private var documentChannel: DocumentChannel?
+    private static let isDevelopmentBuild: Bool = {
+        #if DEBUG
+        return true
+        #else
+        return false
+        #endif
+    }()
 
     private var diagnosticTimer: Timer?
     private var widgetDiagnosticObserver: NSObjectProtocol?
@@ -64,7 +71,7 @@ class PushPlugin: Plugin {
 
     override func load(webview: WKWebView) {
         PushPlugin.shared = self
-        let channel = DocumentChannel(activeDocument, owner: webview)
+        let channel = DocumentChannel(activeDocument, owner: webview, allowsDevelopmentServer: PushPlugin.isDevelopmentBuild)
         documentChannel = channel
         channel.install(on: webview)
         PushPlugin.installDelegateCallbacks()
