@@ -8,7 +8,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { chatStore, roomStore, hasFastToken, ROOM_READ_MARKERS_STORAGE_KEY } from '@fluux/sdk'
 import roomFixture from '../../../../packages/fluux-sdk/src/core/modules/fixtures/roomReadMarkers.json'
 import { PartialLogoutCleanupError, performLogout } from './performLogout'
-import { deleteCredentials } from '@/utils/keychain'
+import { deleteCredentials, markCredentialErasePending } from '@/utils/keychain'
 import { setPlatformForTesting } from '@/platform'
 import { AndroidPushInvalidationError, endAndroidPushAccount } from '@/platform/android/push'
 import { getReconnectIntent, logoutPreparation, markConnectActive } from './reconnectIntent'
@@ -36,6 +36,7 @@ vi.mock('@/platform/android/push', async (importOriginal) => ({
 }))
 vi.mock('@/utils/keychain', () => ({
   deleteCredentials: vi.fn().mockResolvedValue(undefined),
+  markCredentialErasePending: vi.fn(),
 }))
 
 const JID = 'user@example.com'
@@ -95,6 +96,7 @@ describe('performLogout', () => {
     localStorage.clear()
     sessionStorage.clear()
     mockReset.mockClear()
+    vi.mocked(markCredentialErasePending).mockClear()
     connection.status = 'online'
     previewCleanup.purge.mockReset().mockResolvedValue(undefined)
   })
@@ -331,6 +333,7 @@ describe('performLogout', () => {
     try {
       await expect(performLogout({ jid: JID, shouldCleanLocalData: true, disconnect })).rejects.toMatchObject({ name: 'AbortError' })
       expect(disconnect).not.toHaveBeenCalled()
+      expect(markCredentialErasePending).not.toHaveBeenCalled()
       expect(previewCleanup.purge).not.toHaveBeenCalled()
       expect(getReconnectIntent()).toBe('active')
       expect(await messageCache.getTotalMessageCount('chat')).toBe(1)
@@ -392,6 +395,16 @@ describe('performLogout', () => {
     expect(getReconnectIntent()).toBe('logged-out')
     expect(mockReset).toHaveBeenCalled()
   })
+  // FLM-2197: on desktop the login form's reload can end this page before
+  // its keychain erase; the form erases again in the mode recorded here.
+  it.each([false, true])('records the keychain erase before disconnect opens the login form (clear local data: %s)', async shouldCleanLocalData => {
+    const disconnect = vi.fn().mockResolvedValue(undefined)
+    await performLogout({ disconnect, jid: JID, shouldCleanLocalData })
+    expect(markCredentialErasePending).toHaveBeenCalledWith({ force: shouldCleanLocalData })
+    expect(vi.mocked(markCredentialErasePending).mock.invocationCallOrder[0])
+      .toBeLessThan(disconnect.mock.invocationCallOrder[0])
+  })
+
   // FLM-79 S2: do not abandon the longer keychain authorization window.
   it('lets credential authorization finish after the session has left ChatLayout', async () => {
     const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })

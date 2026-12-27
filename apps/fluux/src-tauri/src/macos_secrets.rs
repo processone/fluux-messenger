@@ -380,6 +380,19 @@ impl<S: Backend> SecretStore for Secrets<S> {
         }
         self.set_bundled_slot(account, secret)
     }
+    /// The combined item's slots, the fresh item's, and the per-account items
+    /// a release before the combined item wrote, which startup never imports.
+    fn names(&self) -> Result<Vec<String>, String> {
+        let keys = |bundle: &mut Bundle| Ok(bundle.items.keys().cloned().collect::<Vec<_>>());
+        let mut names: BTreeSet<String> = self
+            .access("list", keys)
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .collect();
+        names.extend(self.fresh_access(keys).map_err(|error| error.to_string())?);
+        names.extend(self.store.accounts().map_err(|error| error.to_string())?);
+        Ok(names.into_iter().collect())
+    }
     fn delete(&self, account: &str) -> Result<(), String> {
         // A restored account keeps a copy in the fresh item and may still have
         // old copies; a failed restore may have left a staged one. Try all, and
@@ -1200,13 +1213,15 @@ mod native {
                 .unwrap();
         }
         if action == "seed" {
-            // An earlier release's items: no remembered-accounts list.
-            raw.set(
-                "alice@example.com",
-                r#"{"jid":"alice@example.com","password":"test-password","server":null}"#,
+            crate::credentials::save(
+                &raw,
+                &crate::credentials::StoredCredentials {
+                    jid: "alice@example.com".into(),
+                    password: "test-password".into(),
+                    server: None,
+                },
             )
             .unwrap();
-            raw.set("last_user", "alice@example.com").unwrap();
             raw.set("openpgp_passphrase:alice@example.com", "dGVzdC1wYXNz")
                 .unwrap();
             raw.set("mcp-token", "test-token").unwrap();
@@ -1214,10 +1229,14 @@ mod native {
             return;
         }
         if action == "remembered-switch" {
-            // FLM-2197: switch remembered accounts in the production bundle,
-            // then erase from a process with an empty cache: keep-data logout,
-            // explicit wipe, and logout from a bundle saved before the list.
-            const NAMES: [&str; 4] = ["alice@example.com", "bob@example.org", "last_user", "remembered_accounts"];
+            // FLM-2197: two remembered accounts, then an erase from a process
+            // with an empty cache: keep-data logout and explicit wipe after a
+            // switch, logout from what an earlier version left (two bundled
+            // sign-ins and another account's own item), and an erase with
+            // nothing left. Another feature's secret beside them stays. Saves
+            // and erases take the ordered path the app's commands take.
+            const SIGN_INS: [&str; 4] = ["alice@example.com", "bob@example.org", "carol@example.net", "last_user"];
+            const KEPT: &str = "openpgp_passphrase:alice@example.com";
             let reopen = || {
                 Secrets::new(Keychain {
                     keychain: Some(SecKeychain::open(&path).unwrap()),
@@ -1225,7 +1244,15 @@ mod native {
                 })
             };
             let present = |store: &Secrets<Keychain>| -> Vec<&str> {
-                NAMES.into_iter().filter(|name| store.get(name).unwrap().is_some()).collect()
+                let names = store.names().unwrap();
+                SIGN_INS.into_iter().filter(|name| names.iter().any(|listed| listed == name)).collect()
+            };
+            let entry = |jid: &str| format!(r#"{{"jid":"{jid}","password":"fixture-password","server":null}}"#);
+            let changes = crate::credentials::Changes::new();
+            let clock = std::cell::Cell::new(0u64);
+            let asked = || {
+                clock.set(clock.get() + 1);
+                clock.get()
             };
             let sign_in = |store: &Secrets<Keychain>, jid: &str| {
                 let credentials = crate::credentials::StoredCredentials {
@@ -1233,34 +1260,43 @@ mod native {
                     password: "fixture-password".into(),
                     server: None,
                 };
-                crate::credentials::save(store, &credentials).unwrap();
+                assert!(changes.save(store, &credentials, asked()).unwrap());
             };
-            for pass in ["logout", "explicit wipe", "logout from the earlier layout"] {
+            reopen().set(KEPT, "fixture-passphrase").unwrap();
+            for pass in ["logout", "explicit wipe", "logout from what an earlier version left", "logout with nothing saved"] {
                 let store = reopen();
-                if pass == "logout from the earlier layout" {
-                    store
-                        .set("alice@example.com", r#"{"jid":"alice@example.com","password":"fixture-password","server":null}"#)
-                        .unwrap();
-                    store.set("last_user", "alice@example.com").unwrap();
-                } else {
-                    sign_in(&store, "alice@example.com");
+                match pass {
+                    "logout with nothing saved" => {}
+                    "logout from what an earlier version left" => {
+                        store.set("alice@example.com", &entry("alice@example.com")).unwrap();
+                        store.set("bob@example.org", &entry("bob@example.org")).unwrap();
+                        store.set("last_user", "bob@example.org").unwrap();
+                        raw.set("carol@example.net", &entry("carol@example.net")).unwrap();
+                    }
+                    _ => {
+                        sign_in(&store, "alice@example.com");
+                        sign_in(&store, "bob@example.org");
+                    }
                 }
-                sign_in(&store, "bob@example.org");
                 let before = reopen();
                 println!("{pass}: before the erase {:?}", present(&before));
-                assert_eq!(crate::credentials::load(&before).unwrap().unwrap().jid, "bob@example.org");
-                assert!(before.get("alice@example.com").unwrap().is_some());
+                if pass != "logout with nothing saved" {
+                    assert_eq!(crate::credentials::load(&before).unwrap().unwrap().jid, "bob@example.org");
+                    assert!(before.get("alice@example.com").unwrap().is_some());
+                }
                 if pass == "explicit wipe" {
-                    crate::credentials::delete_explicit(&reopen()).unwrap();
+                    changes.delete_explicit(&reopen(), asked()).unwrap();
                 } else {
-                    crate::credentials::delete(&reopen()).unwrap();
+                    changes.delete(&reopen(), asked()).unwrap();
                 }
                 let after = reopen();
                 println!("{pass}: after the erase {:?}", present(&after));
                 assert!(present(&after).is_empty());
                 assert!(crate::credentials::load(&after).unwrap().is_none());
+                assert_eq!(after.get(KEPT).unwrap().as_deref(), Some("fixture-passphrase"));
             }
-            println!("each erase after an account switch removed both remembered sign-ins");
+            reopen().delete(KEPT).unwrap();
+            println!("each erase removed every remembered sign-in and kept {KEPT}");
             return;
         }
         if action == "seed-bundle" {
@@ -1619,16 +1655,17 @@ mod tests {
             Ok(self.items.lock().unwrap().keys().cloned().collect())
         }
     }
-    /// The per-account items a release before the bundle wrote: a sign-in
-    /// entry and its pointer, with no remembered-accounts list.
     fn legacy() -> FakeStore {
         let raw = FakeStore::default();
-        raw.set(
-            "alice@example.com",
-            r#"{"jid":"alice@example.com","password":"test-password","server":"xmpp.example.com"}"#,
+        crate::credentials::save(
+            &raw,
+            &crate::credentials::StoredCredentials {
+                jid: "alice@example.com".into(),
+                password: "test-password".into(),
+                server: Some("xmpp.example.com".into()),
+            },
         )
         .unwrap();
-        raw.set("last_user", "alice@example.com").unwrap();
         raw.set("openpgp_passphrase:alice@example.com", "dGVzdC1wYXNz")
             .unwrap();
         raw.set("openpgp_passphrase:bob@example.org", "aW5hY3RpdmUta2V5")
@@ -1761,9 +1798,8 @@ mod tests {
             .unwrap()
             .is_some());
     }
-    // FLM-2197: a bundle saved before the remembered-accounts list existed,
-    // then a switch to another account: logout erases both sign-ins and the
-    // first account's retained copies.
+    // FLM-2197: a switch to another remembered account, then logout, erases
+    // both sign-ins and the first account's retained copies.
     #[test]
     fn logout_after_an_account_switch_erases_both_sign_ins() {
         let store = combined();
@@ -1776,12 +1812,31 @@ mod tests {
         crate::credentials::save(&store, &bob).unwrap();
         crate::credentials::delete(&store).unwrap();
         let restarted = Secrets::new(store.store);
-        for account in ["alice@example.com", "bob@example.org", "last_user", "remembered_accounts"] {
+        for account in ["alice@example.com", "bob@example.org", "last_user"] {
             assert!(restarted.get(account).unwrap().is_none(), "{account}");
         }
         let items = restarted.store.items.lock().unwrap();
         assert!(!items.contains_key("alice@example.com"));
         assert!(!items.contains_key("last_user"));
+    }
+    // FLM-2197: an earlier release kept each account in its own item, which
+    // the combined item never imported; logout erases another account's too
+    // and keeps the secrets of other features.
+    #[test]
+    fn logout_erases_another_accounts_item_an_earlier_release_left() {
+        let store = combined();
+        store
+            .store
+            .set("carol@example.net", r#"{"jid":"carol@example.net","password":"fixture","server":null}"#)
+            .unwrap();
+        crate::credentials::delete(&store).unwrap();
+        let items = store.store.items.lock().unwrap();
+        let mut left: Vec<&str> = items.keys().map(String::as_str).collect();
+        left.sort_unstable();
+        assert_eq!(
+            left,
+            ["mcp-token", "openpgp_passphrase:alice@example.com", "openpgp_passphrase:bob@example.org", "secrets-v1"]
+        );
     }
     fn pending() -> FakeStore {
         let raw = legacy();

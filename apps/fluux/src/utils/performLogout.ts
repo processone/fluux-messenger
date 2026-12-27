@@ -1,6 +1,6 @@
 import { prepareSearchLogout, chatStore, roomStore, connectionStore, getBareJid, getStorageScopeJid } from '@fluux/sdk'
 import { clearSession } from '@/utils/sessionStorage'
-import { deleteCredentials } from '@/utils/keychain'
+import { deleteCredentials, markCredentialErasePending } from '@/utils/keychain'
 import { clearLocalData, clearAutoReconnectCredentials } from '@/utils/clearLocalData'
 import { endPushSession, type PushRegistrar } from '@/hooks/useNativePush'
 import { captureLogoutIntent, logoutPreparation, markConnectActive, markLoggedOut } from '@/utils/reconnectIntent'
@@ -96,6 +96,9 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
     // for below only while this logout is still current.
     if (host.shell === 'mobile' && host.os === 'android') forgetting = deleteCredentials()
 
+    // Disconnect opens the login form, whose reload on desktop can end this
+    // page before the keychain erase below; the form erases in this mode.
+    markCredentialErasePending({ force: shouldCleanLocalData })
     // Disconnect removes the local FAST token synchronously. An automatic
     // reload must wait for that handoff, but not for the server round-trip.
     disconnecting = disconnect({ invalidateFastToken: true })

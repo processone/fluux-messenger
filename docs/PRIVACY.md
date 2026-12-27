@@ -140,9 +140,11 @@ warning. Web OpenPGP keys use IndexedDB. These local
 stores are not uploaded to ProcessOne's push service.
 
 Logout offers a choice to retain or clear local data. Either way, logout erases
-every remembered password from the system credential store, as does signing in
-with Remember me unticked. A password an earlier version saved for an account
-other than the last one you signed in with is not found. Clearing account data
+every remembered password from the system credential store, including those
+earlier versions saved, as does signing in with Remember me unticked. If the
+store refuses the erase or does not answer in time, Fluux stops filling in the
+saved password and asks the store again at the next erase, such as when the
+sign-in form opens after logout or at the next logout. Clearing account data
 does not erase every shared avatar/media cache or OpenPGP key; key deletion has
 its own encryption-settings controls. Copies on servers or recipients' devices
 are outside local cleanup.

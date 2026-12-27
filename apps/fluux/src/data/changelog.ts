@@ -26,7 +26,7 @@ export const changelog: ChangelogEntry[] = [
       items: [
         'After a restart or a brief connection loss, Fluux can fill several gaps in a chat even when newer encrypted messages are already saved and waiting to be decrypted.',
         'On Android, tapping a message notification that is still in the shade after Fluux has stopped opens that conversation once you are signed in.',
-        'On iPhone, macOS, Windows and Linux, signing out now erases every password saved with Remember me, including one saved for an account you used before switching to another, and one still being saved as you signed out. Signing in with Remember me unticked erases them too, and the sign-in form shown after you sign out no longer fills in a saved password. Passwords an earlier version left behind for an account that is no longer the last one you signed in with are not found',
+        'On iPhone, macOS, Windows and Linux, signing out now erases every password saved with Remember me, including one saved for an account you used before switching to another, one an earlier version left behind, and one still being saved as you signed out. Signing in with Remember me unticked erases them too, and the sign-in form shown after you sign out no longer fills in a saved password',
       ],
     }],
   },

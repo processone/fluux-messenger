@@ -791,20 +791,32 @@ platform keys the app's directories by identifier, including the webview's Index
   and only unfinished transfers are retried.
 
 Remembered sign-ins use one layout in `credentials.rs` on macOS, iOS, Windows and Linux: a JSON entry
-under the bare JID, `last_user` naming the latest one, and `remembered_accounts`, a JSON list of the
-accounts saved while `last_user` named another account or none. After a switch between remembered
-accounts the earlier entry stays listed, so logout and a Remember me opt-out erase every entry. An
-erase tries each account even after one fails, keeps a failed account listed for the next erase, and
-keeps `last_user` only while the entry it names survives. Saves and erases take one process-wide
-lock, so an erase that starts while a save runs also removes what that save wrote. Entries an
-earlier version wrote for an account that `last_user` no longer names are not found.
+under the bare JID and `last_user` naming the latest one. An erase lists the items the credential
+store holds for the app (`SecretStore::names`) and deletes every entry named by a bare JID, so it
+also removes the entry an earlier account left after a switch and entries earlier versions wrote.
+The other secrets beside them, such as OpenPGP passphrases, end-to-end encryption stores, FAST and
+MCP tokens and migration backups, stay. Windows lists the generic credentials `keyring` targets as
+`<jid>.<service>` with `CredEnumerateW`, Linux searches the Secret Service by its `service`
+attribute, macOS reads the combined item, the fresh item and per-item copies, and iOS lists the
+accounts of its service's generic passwords. A store that cannot list erases the account `last_user`
+names. An erase tries each account even after one fails, and keeps `last_user` only while the entry
+it names survives; the next erase finds a failed account again.
 
-In the webview, `deleteCredentials` waits up to its deadline for a save still running, and
-`saveCredentials` marks a save unconfirmed before the native call. An erase after a reload, or after
-a save that failed partway, therefore still reaches the keychain. On desktop the webview reload that
-follows logout can end the page before logout's own erase starts, so the sign-in form erases again
-when it opens after logout, and loads no saved password then. Unticking Remember me erases saved
-sign-ins even when the form did not load them, such as when a link chose the account.
+Each save and erase carries the time the webview asked for it (`requestedAt`), and
+`credentials::CHANGES` applies them in that order, whichever reaches the store first: a save asked
+for before the latest erase is dropped, an older save of an account a later save replaced is dropped,
+a save behind another account's later save writes its entry without moving `last_user`, and an erase
+spares the accounts saved after it was asked for. A reload or a deadline that leaves a native call
+running therefore cannot reorder them.
+
+In the webview, `saveCredentials` marks a save unconfirmed before the native call, and
+`deleteCredentials` keeps its erase pending, in the strongest mode asked for (`force` for a
+clear-data logout), until the store confirms it. A refusal, the deadline or a reload leaves the erase
+for the next one, while the autofill flag stays cleared. Logout records the pending erase before it
+disconnects, because on desktop the reload that follows can end the page before logout's own erase
+starts; the sign-in form then erases when it opens after logout, in the recorded mode, and loads no
+saved password. Unticking Remember me erases saved sign-ins even when the form did not load them,
+such as when a link chose the account, and the sign-in waits for that erase.
 
 The keychain service name stays `com.processone.fluux`. On macOS, `macos_secrets.rs` packs
 remembered credentials, `last_user`, OpenPGP passphrases (including inactive accounts), and the MCP token
@@ -837,10 +849,9 @@ Deterministic decode/version failures are never cleared by that retry.
 
 Retained originals are a compatibility snapshot, not a synchronization mechanism. Ordinary startup
 never imports later changes made by 0.18.0. New-version saves and token resets update the combined
-item only. Explicit logout removes every remembered JID, `last_user` and `remembered_accounts` from
-the combined item, and those JIDs and `last_user` from the old layout and their migration backups;
-OpenPGP forget does the same for its passphrase, including account-scoped recovery copies already
-inside the bundle.
+item only. Explicit logout removes every remembered JID and `last_user` from the combined item, the
+old layout and their migration backups; OpenPGP forget does the same for its passphrase, including
+account-scoped recovery copies already inside the bundle.
 Forget runs its locks, disk work and keychain
 authorization on the blocking pool, so the command does not freeze the window. Each account's unlock,
 backup import, subkey rotation and forget take turns, in request order: an unlock requested after a

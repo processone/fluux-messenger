@@ -1,35 +1,19 @@
 //! XMPP credentials and iOS session secrets, over a logical secret store.
 //!
-//! Credentials use a logical JSON entry under the JID, a `last_user` pointer
-//! and a `remembered_accounts` list. macOS packs these entries into one item;
-//! iOS, Windows and Linux keep separate keychain items.
+//! Credentials use a logical JSON entry under the JID and a `last_user`
+//! pointer. macOS packs these entries into one item; iOS, Windows and Linux
+//! keep separate keychain items.
 //! An iOS session secret is an item under `<kind>:<bare JID>`.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
-use std::sync::{Mutex, MutexGuard};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 // Only the macOS store answers about refused items; iOS builds this module too.
 #[cfg(any(target_os = "macos", test))]
 use crate::keychain_refusal::{RefusalState, RefusedRetry};
 
 const LAST_USER: &str = "last_user";
-/// JSON array of the accounts whose entry was written while `last_user` named
-/// another account or none. The pointer names only the latest account, so an
-/// erase needs this list to find an earlier one left by a switch between
-/// remembered accounts. Stores written before the list existed have none.
-const REMEMBERED: &str = "remembered_accounts";
-
-/// Each save and erase reads several entries, then writes several. Run
-/// together, an erase could drop the pointer and the list while a save's new
-/// entry remains, which nothing could then find or erase.
-static CHANGES: Mutex<()> = Mutex::new(());
-
-fn changing() -> MutexGuard<'static, ()> {
-    // The lock guards no data. After a panic in another change, its entries
-    // are still listed or pointed to, so the next change may go on.
-    CHANGES.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
 
 /// Credentials stored in the keychain.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -45,6 +29,11 @@ pub trait SecretStore {
     fn set(&self, account: &str, secret: &str) -> Result<(), String>;
     /// Succeeds when the item does not exist.
     fn delete(&self, account: &str) -> Result<(), String>;
+    /// The account names of every item in this store, read from item
+    /// attributes without decrypting a secret.
+    fn names(&self) -> Result<Vec<String>, String> {
+        Err("This store cannot list its items".into())
+    }
     /// Restore: stage an account's new secret in the fresh item only. It
     /// protects nothing until `commit_fresh`, so a failed restore changes no read.
     #[cfg(any(target_os = "macos", test))]
@@ -92,37 +81,26 @@ pub trait SecretStore {
     fn recovery_candidates(&self, _account: &str) -> Result<Vec<String>, String> { Ok(Vec::new()) }
 }
 
-fn remembered(store: &impl SecretStore) -> Result<Option<BTreeSet<String>>, String> {
-    let Some(json) = store.get(REMEMBERED)? else {
-        return Ok(None);
-    };
-    serde_json::from_str(&json)
-        .map(Some)
-        .map_err(|e| format!("Failed to parse remembered accounts: {e}"))
+/// Whether an item holds credentials: it is named by a bare JID. The other
+/// secrets kept beside them are named `<kind>:<JID>` or carry no JID, and an
+/// XMPP local part cannot contain ':' (RFC 7622), so none of them matches.
+fn holds_credentials(name: &str) -> bool {
+    name.split_once('@').is_some_and(|(local, domain)| {
+        !local.is_empty() && !local.contains(':') && !domain.is_empty() && !domain.contains('/')
+    })
 }
 
-fn list(accounts: &BTreeSet<String>) -> Result<String, String> {
-    serde_json::to_string(accounts).map_err(|e| format!("Failed to serialize remembered accounts: {e}"))
-}
-
+/// Saves outside `CHANGES`, for a fixture that sets up a store.
+#[cfg(test)]
 pub fn save(store: &impl SecretStore, credentials: &StoredCredentials) -> Result<(), String> {
+    write_entry(store, credentials)?;
+    store.set(LAST_USER, &credentials.jid)
+}
+
+fn write_entry(store: &impl SecretStore, credentials: &StoredCredentials) -> Result<(), String> {
     let json = serde_json::to_string(credentials)
         .map_err(|e| format!("Failed to serialize credentials: {e}"))?;
-    let _change = changing();
-    let pointer = store.get(LAST_USER)?;
-    if pointer.as_deref() != Some(credentials.jid.as_str()) {
-        // Listed before the entry is written and the pointer moves, so a
-        // failure between those writes still leaves both accounts findable.
-        let listed = remembered(store)?;
-        let mut accounts = listed.clone().unwrap_or_default();
-        accounts.extend(pointer);
-        accounts.insert(credentials.jid.clone());
-        if listed.as_ref() != Some(&accounts) {
-            store.set(REMEMBERED, &list(&accounts)?)?;
-        }
-    }
-    store.set(&credentials.jid, &json)?;
-    store.set(LAST_USER, &credentials.jid)
+    store.set(&credentials.jid, &json)
 }
 
 pub fn load(store: &impl SecretStore) -> Result<Option<StoredCredentials>, String> {
@@ -137,31 +115,35 @@ pub fn load(store: &impl SecretStore) -> Result<Option<StoredCredentials>, Strin
         .map_err(|e| format!("Failed to parse credentials: {e}"))
 }
 
-/// Erases the credentials of every remembered account, then `last_user` and
-/// the list, trying every account even after one fails. A failed account
-/// stays listed for a later erase, and the pointer stays while the entry it
-/// names survives. macOS may report an old-copy cleanup failure after it
-/// already erased the entry itself; the pointer then goes too.
+/// `Changes::delete` outside `CHANGES`, for a fixture.
+#[cfg(test)]
 pub fn delete(store: &impl SecretStore) -> Result<(), String> {
-    let _change = changing();
-    erase(store)
+    erase(store, |_| false)
 }
 
-/// Full wipe is an explicit erase, unlike keep-data logout: macOS retries a
-/// refusal of its combined item once.
-#[cfg(any(target_os = "macos", test))]
+/// `Changes::delete_explicit` outside `CHANGES`, for a fixture.
+#[cfg(test)]
 pub fn delete_explicit(store: &impl SecretStore) -> Result<(), String> {
-    let _change = changing();
     store.retry_denied_access(LAST_USER)?;
-    erase(store)
+    erase(store, |_| false)
 }
 
-fn erase(store: &impl SecretStore) -> Result<(), String> {
+/// Erases each item holding credentials, whichever account and app version
+/// saved it, and the pointer's account even when the store cannot list its
+/// items. Every account is tried after one fails; one that survives is found
+/// again by the next erase, and the pointer stays while the entry it names
+/// survives. macOS may report an old-copy cleanup failure after it already
+/// erased the entry itself; the pointer then goes too.
+fn erase(store: &impl SecretStore, keep: impl Fn(&str) -> bool) -> Result<(), String> {
     let pointer = store.get(LAST_USER)?;
-    let listed = remembered(store);
-    let mut accounts = listed.clone().ok().flatten().unwrap_or_default();
+    let listing = store.names();
+    let mut accounts: BTreeSet<String> = match &listing {
+        Ok(names) => names.iter().filter(|name| holds_credentials(name)).cloned().collect(),
+        Err(_) => BTreeSet::new(),
+    };
     accounts.extend(pointer.clone());
-    let mut first_error = None;
+    accounts.retain(|jid| !keep(jid));
+    let mut first_error = listing.err();
     let mut failed = BTreeSet::new();
     for jid in &accounts {
         if let Err(error) = store.delete(jid) {
@@ -170,25 +152,88 @@ fn erase(store: &impl SecretStore) -> Result<(), String> {
         }
     }
     if let Some(jid) = &pointer {
-        let entry_survives = failed.contains(jid) && !matches!(store.get(jid), Ok(None));
+        let entry_survives = keep(jid) || (failed.contains(jid) && !matches!(store.get(jid), Ok(None)));
         if !entry_survives {
             if let Err(error) = store.delete(LAST_USER) {
                 first_error.get_or_insert(error);
             }
         }
     }
-    let listing = match listed {
-        // An unreadable list may name accounts this erase could not see: keep it.
-        Err(error) => Err(error),
-        Ok(None) if failed.is_empty() => Ok(()),
-        Ok(Some(_)) if failed.is_empty() => store.delete(REMEMBERED),
-        Ok(listed) if listed.as_ref() == Some(&failed) => Ok(()),
-        Ok(_) => list(&failed).and_then(|json| store.set(REMEMBERED, &json)),
-    };
-    if let Err(error) = listing {
-        first_error.get_or_insert(error);
-    }
     first_error.map_or(Ok(()), Err)
+}
+
+/// The order in which the webview asked for saves and erases, by its clock
+/// in milliseconds. Each change reaches the store in its own task, and a
+/// change a reload or a deadline left behind can arrive after a later one.
+/// Applying them as asked keeps a logout from leaving a save that started
+/// before it, or erasing a sign-in saved after it.
+pub struct Changes(Mutex<Order>);
+
+struct Order {
+    /// When the latest erase was asked for.
+    erased_at: u64,
+    /// When each account's latest save was asked for, in this process.
+    saved_at: BTreeMap<String, u64>,
+}
+
+pub static CHANGES: Changes = Changes::new();
+
+impl Default for Changes {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Changes {
+    pub const fn new() -> Self {
+        Self(Mutex::new(Order { erased_at: 0, saved_at: BTreeMap::new() }))
+    }
+
+    fn order(&self) -> MutexGuard<'_, Order> {
+        // The order stays valid after a panic in another change.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Saves, unless an erase, or a save of the same account, asked for at
+    /// the same time or later already ran: then it writes nothing and answers
+    /// false. Behind another account's later save, it leaves `last_user` there.
+    pub fn save(
+        &self,
+        store: &impl SecretStore,
+        credentials: &StoredCredentials,
+        requested_at: u64,
+    ) -> Result<bool, String> {
+        let mut order = self.order();
+        let superseded = order.saved_at.get(&credentials.jid).is_some_and(|&at| at >= requested_at);
+        if requested_at <= order.erased_at || superseded {
+            return Ok(false);
+        }
+        let latest = order.saved_at.values().all(|&at| at < requested_at);
+        order.saved_at.insert(credentials.jid.clone(), requested_at);
+        write_entry(store, credentials)?;
+        if latest {
+            store.set(LAST_USER, &credentials.jid)?;
+        }
+        Ok(true)
+    }
+
+    /// Erases every saved sign-in, then `last_user`, except a sign-in saved
+    /// later than this erase was asked for.
+    pub fn delete(&self, store: &impl SecretStore, requested_at: u64) -> Result<(), String> {
+        let mut order = self.order();
+        order.erased_at = order.erased_at.max(requested_at);
+        erase(store, |jid| order.saved_at.get(jid).is_some_and(|&at| at > requested_at))
+    }
+
+    /// Full wipe is an explicit erase, unlike keep-data logout: macOS retries
+    /// a refusal of its combined item once.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn delete_explicit(&self, store: &impl SecretStore, requested_at: u64) -> Result<(), String> {
+        let mut order = self.order();
+        order.erased_at = order.erased_at.max(requested_at);
+        store.retry_denied_access(LAST_USER)?;
+        erase(store, |jid| order.saved_at.get(jid).is_some_and(|&at| at > requested_at))
+    }
 }
 
 /// The secrets, other than credentials, that the app keeps per account.
@@ -221,7 +266,7 @@ pub fn secret_account(kind: SecretKind, jid: &str) -> Result<String, String> {
 
 #[cfg(target_os = "ios")]
 pub mod commands {
-    use super::{secret_account, SecretKind, SecretStore, StoredCredentials};
+    use super::{secret_account, SecretKind, SecretStore, StoredCredentials, CHANGES};
     use crate::ios_keychain::IosKeychain;
 
     async fn blocking<T: Send + 'static>(
@@ -242,9 +287,10 @@ pub mod commands {
         jid: String,
         password: String,
         server: Option<String>,
-    ) -> Result<(), String> {
+        requested_at: u64,
+    ) -> Result<bool, String> {
         blocking("save", move || {
-            super::save(&IosKeychain, &StoredCredentials { jid, password, server })
+            CHANGES.save(&IosKeychain, &StoredCredentials { jid, password, server }, requested_at)
         })
         .await
     }
@@ -255,8 +301,8 @@ pub mod commands {
     }
 
     #[tauri::command]
-    pub async fn delete_credentials() -> Result<(), String> {
-        blocking("delete", || super::delete(&IosKeychain)).await
+    pub async fn delete_credentials(requested_at: u64) -> Result<(), String> {
+        blocking("delete", move || CHANGES.delete(&IosKeychain, requested_at)).await
     }
 
     #[tauri::command]
@@ -288,6 +334,7 @@ mod tests {
     struct FakeStore {
         items: RefCell<HashMap<String, String>>,
         failing_delete: Option<&'static str>,
+        unlisted: bool,
     }
 
     impl SecretStore for FakeStore {
@@ -307,6 +354,18 @@ mod tests {
             self.items.borrow_mut().remove(account);
             Ok(())
         }
+        fn names(&self) -> Result<Vec<String>, String> {
+            if self.unlisted {
+                return Err("listing refused".to_string());
+            }
+            Ok(self.items.borrow().keys().cloned().collect())
+        }
+    }
+
+    fn left(store: &FakeStore) -> Vec<String> {
+        let mut names: Vec<_> = store.items.borrow().keys().cloned().collect();
+        names.sort_unstable();
+        names
     }
 
     fn alice() -> StoredCredentials {
@@ -341,10 +400,6 @@ mod tests {
 
         let items = store.items.borrow();
         assert_eq!(items.get("last_user").map(String::as_str), Some("alice@example.com"));
-        assert_eq!(
-            items.get("remembered_accounts").map(String::as_str),
-            Some(r#"["alice@example.com"]"#)
-        );
         let json: serde_json::Value = serde_json::from_str(&items["alice@example.com"]).unwrap();
         assert_eq!(
             json,
@@ -412,6 +467,9 @@ mod tests {
             fn set(&self, a: &str, v: &str) -> Result<(), String> {
                 self.0.set(a, v)
             }
+            fn names(&self) -> Result<Vec<String>, String> {
+                self.0.names()
+            }
             fn delete(&self, a: &str) -> Result<(), String> {
                 self.0.delete(a)?;
                 if a == "alice@example.com" {
@@ -459,10 +517,10 @@ mod tests {
         assert!(store.items.borrow().is_empty(), "{:?}", store.items.borrow());
     }
 
-    // FLM-2197: a store saved by an earlier version holds only the pointer and
-    // its account's entry; a switch after the update still erases both.
+    // FLM-2197: passwords an earlier version saved stay after the update; a
+    // switch it made left the earlier account where no pointer names it.
     #[test]
-    fn erases_an_account_saved_before_the_list_existed() {
+    fn erases_sign_ins_an_earlier_version_left() {
         let store = FakeStore::default();
         store
             .set(
@@ -470,18 +528,44 @@ mod tests {
                 r#"{"jid":"alice@example.com","password":"secret","server":"xmpp.example.com"}"#,
             )
             .unwrap();
-        store.set("last_user", "alice@example.com").unwrap();
+        store
+            .set("bob@example.com", r#"{"jid":"bob@example.com","password":"other","server":null}"#)
+            .unwrap();
+        store.set("last_user", "bob@example.com").unwrap();
+
+        delete(&store).unwrap();
+
+        assert!(left(&store).is_empty(), "{:?}", left(&store));
+    }
+
+    // FLM-2197: logout erases sign-ins only; the other secrets kept under the
+    // same keychain service belong to their own features.
+    #[test]
+    fn keeps_the_other_secrets_beside_the_sign_ins() {
+        let store = FakeStore::default();
+        for other in [
+            "fast-token:alice@example.com",
+            "openpgp_passphrase:alice@example.com",
+            "e2ee-store-v1:0b5c3e1d",
+            "mcp-token",
+        ] {
+            store.set(other, "kept").unwrap();
+        }
+        save(&store, &alice()).unwrap();
         save(&store, &bob()).unwrap();
 
         delete(&store).unwrap();
 
-        assert!(store.items.borrow().is_empty(), "{:?}", store.items.borrow());
+        assert_eq!(
+            left(&store),
+            ["e2ee-store-v1:0b5c3e1d", "fast-token:alice@example.com", "mcp-token", "openpgp_passphrase:alice@example.com"]
+        );
     }
 
     // FLM-2197: an account whose erase failed must stay findable, or the
     // retry that the next logout makes could not reach it.
     #[test]
-    fn keeps_a_failed_account_listed_for_the_next_erase() {
+    fn finds_a_failed_account_again_at_the_next_erase() {
         let mut store = FakeStore {
             failing_delete: Some("alice@example.com"),
             ..FakeStore::default()
@@ -490,43 +574,97 @@ mod tests {
         save(&store, &bob()).unwrap();
 
         assert_eq!(delete(&store).unwrap_err(), "denied");
-        {
-            let items = store.items.borrow();
-            let mut left: Vec<_> = items.keys().map(String::as_str).collect();
-            left.sort_unstable();
-            assert_eq!(left, ["alice@example.com", "remembered_accounts"]);
-            assert_eq!(items["remembered_accounts"], r#"["alice@example.com"]"#);
-        }
+        assert_eq!(left(&store), ["alice@example.com"]);
 
         store.failing_delete = None;
         delete(&store).unwrap();
-        assert!(store.items.borrow().is_empty(), "{:?}", store.items.borrow());
+        assert!(left(&store).is_empty(), "{:?}", left(&store));
     }
 
-    // FLM-2197: a save and an erase run on separate threads; each keeps the
-    // other out while it touches the store.
+    // FLM-2197: a store that cannot list its items still loses the sign-in
+    // the pointer names, and the erase reports what it could not do.
     #[test]
-    fn saves_and_erases_hold_the_change_lock() {
-        struct Watched(FakeStore);
-        impl SecretStore for Watched {
-            fn get(&self, a: &str) -> Result<Option<String>, String> {
-                self.0.get(a)
+    fn erases_the_latest_sign_in_when_the_store_cannot_list() {
+        let store = FakeStore {
+            unlisted: true,
+            ..FakeStore::default()
+        };
+        save(&store, &alice()).unwrap();
+
+        assert_eq!(delete(&store).unwrap_err(), "listing refused");
+        assert!(left(&store).is_empty(), "{:?}", left(&store));
+    }
+
+    // FLM-2197: a save asked for before a logout, arriving after the logout's
+    // erase ran (a reload or a deadline left it behind), writes nothing.
+    #[test]
+    fn drops_a_save_asked_for_before_an_erase_that_already_ran() {
+        let changes = Changes::new();
+        let store = FakeStore::default();
+
+        changes.delete(&store, 20).unwrap();
+        assert!(!changes.save(&store, &alice(), 10).unwrap());
+
+        assert!(left(&store).is_empty(), "{:?}", left(&store));
+        assert!(changes.save(&store, &bob(), 30).unwrap());
+        assert_eq!(load(&store).unwrap().unwrap().jid, "bob@example.com");
+    }
+
+    // FLM-2197: A saved, logout, B saved — whatever order they reach the
+    // store in, A is erased and B stays the remembered sign-in.
+    #[test]
+    fn applies_saves_and_erases_in_the_order_they_were_asked_for() {
+        let arrivals: [[&str; 3]; 6] = [
+            ["save A", "erase", "save B"],
+            ["save A", "save B", "erase"],
+            ["erase", "save A", "save B"],
+            ["erase", "save B", "save A"],
+            ["save B", "save A", "erase"],
+            ["save B", "erase", "save A"],
+        ];
+        for arrival in arrivals {
+            let changes = Changes::new();
+            let store = FakeStore::default();
+            for change in arrival {
+                match change {
+                    "save A" => {
+                        changes.save(&store, &alice(), 10).unwrap();
+                    }
+                    "erase" => changes.delete(&store, 20).unwrap(),
+                    _ => {
+                        changes.save(&store, &bob(), 30).unwrap();
+                    }
+                }
             }
-            fn set(&self, a: &str, v: &str) -> Result<(), String> {
-                assert!(CHANGES.try_lock().is_err(), "unlocked write of {a}");
-                self.0.set(a, v)
-            }
-            fn delete(&self, a: &str) -> Result<(), String> {
-                assert!(CHANGES.try_lock().is_err(), "unlocked erase of {a}");
-                self.0.delete(a)
-            }
+            assert_eq!(left(&store), ["bob@example.com", "last_user"], "{arrival:?}");
+            assert_eq!(load(&store).unwrap().unwrap().jid, "bob@example.com", "{arrival:?}");
         }
-        let store = Watched(FakeStore::default());
-        save(&store, &alice()).unwrap();
-        save(&store, &bob()).unwrap();
-        delete(&store).unwrap();
-        save(&store, &alice()).unwrap();
-        delete_explicit(&store).unwrap();
-        assert!(store.0.items.borrow().is_empty());
+    }
+
+    // FLM-2197: a password changed while the sign-in's own save still runs
+    // must land last (ChangePasswordModal), whichever save arrives first.
+    #[test]
+    fn keeps_the_newer_password_of_an_account_saved_twice() {
+        let changes = Changes::new();
+        let store = FakeStore::default();
+        let changed = StoredCredentials { password: "changed".to_string(), ..alice() };
+
+        assert!(changes.save(&store, &changed, 30).unwrap());
+        assert!(!changes.save(&store, &alice(), 10).unwrap());
+
+        assert_eq!(load(&store).unwrap().unwrap().password, "changed");
+    }
+
+    // FLM-2197: a full wipe applies the same order as a logout.
+    #[test]
+    fn explicit_erase_applies_the_same_order() {
+        let changes = Changes::new();
+        let store = FakeStore::default();
+        changes.save(&store, &bob(), 30).unwrap();
+
+        changes.delete_explicit(&store, 20).unwrap();
+        assert!(!changes.save(&store, &alice(), 10).unwrap());
+
+        assert_eq!(left(&store), ["bob@example.com", "last_user"]);
     }
 }

@@ -138,12 +138,29 @@ const { mockHasSavedCredentials, mockGetCredentials, mockSaveCredentials, mockDe
     mockDeleteCredentials: vi.fn(),
 }))
 
-vi.mock('@/utils/keychain', () => ({
-    hasSavedCredentials: mockHasSavedCredentials,
-    getCredentials: mockGetCredentials,
-    saveCredentials: mockSaveCredentials,
-    deleteCredentials: mockDeleteCredentials,
-}))
+// The real keychain module, for a test that erases through its native call.
+const keychainModule = vi.hoisted(() => ({} as { actual?: typeof import('@/utils/keychain') }))
+vi.mock('@/utils/keychain', async (original) => {
+    keychainModule.actual = await original<typeof import('@/utils/keychain')>()
+    return {
+        hasSavedCredentials: mockHasSavedCredentials,
+        getCredentials: mockGetCredentials,
+        saveCredentials: mockSaveCredentials,
+        deleteCredentials: mockDeleteCredentials,
+    }
+})
+// Answers the native erase the real keychain module asks for. Other native
+// calls keep the real (absent) Tauri bridge.
+const mockNativeDelete = vi.hoisted(() => vi.fn())
+vi.mock('@tauri-apps/api/core', async (original) => {
+    const actual = await original<typeof import('@tauri-apps/api/core')>()
+    return {
+        ...actual,
+        invoke: (...params: Parameters<typeof actual.invoke>) => params[0] === 'delete_credentials'
+            ? mockNativeDelete(params[1])
+            : actual.invoke(...params),
+    }
+})
 
 import { setPlatformForTesting } from '@/platform'
 
@@ -1239,7 +1256,8 @@ describe('LoginScreen credential validation', () => {
         useToastStore.setState({ toasts: [] })
     })
     // FLM-2197: unticking Remember me erases a saved sign-in even when the
-    // form did not load it, here because a link chose the account.
+    // form did not load it, here because a link chose the account, and signs
+    // in only once the keychain has answered that erase.
     it.each([
         ['desktop', 'macos'],
         ['desktop', 'windows'],
@@ -1247,9 +1265,12 @@ describe('LoginScreen credential validation', () => {
         ['mobile', 'ios'],
     ] as const)('erases a saved sign-in the form did not load when Remember me is unticked on %s/%s', async (shell, os) => {
         setTestPlatform(shell, os)
+        localStorage.setItem('xmpp-has-saved-credentials', 'true')
         mockHasSavedCredentials.mockReturnValue(true)
         mockGetCredentials.mockResolvedValue({ jid: 'saved@example.invalid', password: 'saved-secret', server: null })
-        mockDeleteCredentials.mockResolvedValue(undefined)
+        mockDeleteCredentials.mockImplementationOnce(keychainModule.actual!.deleteCredentials)
+        let answerErase!: () => void
+        mockNativeDelete.mockImplementationOnce(() => new Promise<void>(resolve => { answerErase = resolve }))
         mockConnect.mockResolvedValue({ jid: 'fixture@example.invalid', authentication: { method: 'password', mechanism: 'PLAIN' } })
         useLoginPrefillStore.getState().setPrefill({ jid: 'fixture@example.invalid' })
         const { container } = render(<LoginScreen />)
@@ -1258,6 +1279,11 @@ describe('LoginScreen credential validation', () => {
         expect((container.querySelector('#remember') as HTMLInputElement).checked).toBe(false)
         fireEvent.change(container.querySelector('#password')!, { target: { value: 'typed-secret' } })
         fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
+        await waitFor(() => expect(mockNativeDelete).toHaveBeenCalledExactlyOnceWith({ requestedAt: expect.any(Number) }))
+        await act(() => new Promise(resolve => setTimeout(resolve, 0)))
+        expect(mockConnect).not.toHaveBeenCalled()
+
+        answerErase()
         await waitFor(() => expect(mockConnect).toHaveBeenCalledOnce())
         expect(mockGetCredentials).not.toHaveBeenCalled()
         expect(mockDeleteCredentials).toHaveBeenCalledOnce()

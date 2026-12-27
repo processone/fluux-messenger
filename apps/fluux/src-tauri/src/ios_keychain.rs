@@ -7,6 +7,7 @@
 use crate::credentials::SecretStore;
 use security_framework::access_control::{ProtectionMode, SecAccessControl};
 use security_framework::base::Error;
+use security_framework::item::{ItemClass, ItemSearchOptions, Limit};
 use security_framework::passwords::{
     delete_generic_password_options, generic_password, set_generic_password_options,
     PasswordOptions,
@@ -49,6 +50,27 @@ impl SecretStore for IosKeychain {
         match delete_generic_password_options(PasswordOptions::new_generic_password(SERVICE, account)) {
             Ok(()) => Ok(()),
             Err(e) if e.code() == errSecItemNotFound => Ok(()),
+            Err(e) => Err(describe(e)),
+        }
+    }
+
+    fn names(&self) -> Result<Vec<String>, String> {
+        let found = ItemSearchOptions::new()
+            .class(ItemClass::generic_password())
+            .service(SERVICE)
+            .load_attributes(true)
+            .limit(Limit::All)
+            .search();
+        match found {
+            Ok(items) => items
+                .iter()
+                .map(|item| {
+                    item.simplify_dict()
+                        .and_then(|mut attributes| attributes.remove("acct"))
+                        .ok_or_else(|| "Keychain item without an account".to_string())
+                })
+                .collect(),
+            Err(e) if e.code() == errSecItemNotFound => Ok(Vec::new()),
             Err(e) => Err(describe(e)),
         }
     }

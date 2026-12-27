@@ -17,10 +17,13 @@ vi.mock('@tauri-apps/api/core', () => ({
 }))
 
 // Import after mocking
-import { hasSavedCredentials, saveCredentials, getCredentials, deleteCredentials, resetKeychainLaunchStateForTesting } from './keychain'
-import { savedPasswordKept } from './savedPasswordNotice'
+import {
+  hasSavedCredentials, saveCredentials, getCredentials, deleteCredentials, markCredentialErasePending,
+  resetKeychainLaunchStateForTesting,
+} from './keychain'
 
 const STORAGE_KEY = 'xmpp-has-saved-credentials'
+const ERASE_PENDING_KEY = 'xmpp-credential-erase-pending'
 
 describe('keychain utilities', () => {
   beforeEach(() => {
@@ -49,14 +52,6 @@ describe('keychain utilities', () => {
       localStorage.setItem(STORAGE_KEY, 'true')
       expect(hasSavedCredentials()).toBe(true)
     })
-
-    // FLM-2167 review: Android's Remember me choice gates its saved password;
-    // desktop keeps counting it from the flag alone.
-    it('on desktop counts a saved password whatever the Remember me choice', () => {
-      localStorage.setItem(STORAGE_KEY, 'true')
-      localStorage.setItem('xmpp-remember-me', 'false')
-      expect(hasSavedCredentials()).toBe(true)
-    })
   })
 
   describe('saveCredentials', () => {
@@ -73,18 +68,24 @@ describe('keychain utilities', () => {
       warnSpy.mockRestore()
     })
 
-    // FLM-2167: Android keeps the Remember me password natively too, so it survives process death without FAST.
-    it.each(['ios', 'android'] as const)('saves to the native store on %s', async (os) => {
-      mockInvoke.mockResolvedValue(undefined)
+    it('saves to the iOS keychain but not on Android, which has none yet', async () => {
+      mockInvoke.mockResolvedValue(true)
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
-      usePlatform('mobile', os)
+      usePlatform('mobile', 'android')
       await saveCredentials('user@example.com', 'password', null)
+      expect(mockInvoke).not.toHaveBeenCalled()
 
-      expect(mockInvoke).toHaveBeenCalledWith('save_credentials', { jid: 'user@example.com', password: 'password', server: null })
+      usePlatform('mobile', 'ios')
+      await saveCredentials('user@example.com', 'password', null)
+      expect(mockInvoke).toHaveBeenCalledWith('save_credentials', {
+        jid: 'user@example.com', password: 'password', server: null, requestedAt: expect.any(Number),
+      })
+      warnSpy.mockRestore()
     })
 
     it('should call invoke with correct parameters when in Tauri', async () => {
-      mockInvoke.mockResolvedValue(undefined)
+      mockInvoke.mockResolvedValue(true)
 
       await saveCredentials('user@example.com', 'password', 'wss://example.com')
 
@@ -92,11 +93,12 @@ describe('keychain utilities', () => {
         jid: 'user@example.com',
         password: 'password',
         server: 'wss://example.com',
+        requestedAt: expect.any(Number),
       })
     })
 
     it('should set localStorage flag after successful save', async () => {
-      mockInvoke.mockResolvedValue(undefined)
+      mockInvoke.mockResolvedValue(true)
 
       await saveCredentials('user@example.com', 'password', null)
 
@@ -185,7 +187,7 @@ describe('keychain utilities', () => {
       expect(await getCredentials()).toBeNull()
       expect(mockInvoke).toHaveBeenCalledTimes(1)
 
-      mockInvoke.mockResolvedValueOnce(undefined).mockResolvedValueOnce(credentials)
+      mockInvoke.mockResolvedValueOnce(true).mockResolvedValueOnce(credentials)
       await saveCredentials('user@example.com', 'password', null)
       expect(await getCredentials()).toEqual(credentials)
       expect(mockInvoke).toHaveBeenLastCalledWith('get_credentials')
@@ -219,7 +221,7 @@ describe('keychain utilities', () => {
 
       await deleteCredentials()
 
-      expect(mockInvoke).toHaveBeenCalledWith('delete_credentials')
+      expect(mockInvoke).toHaveBeenCalledWith('delete_credentials', { requestedAt: expect.any(Number) })
       expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
     })
 
@@ -236,142 +238,8 @@ describe('keychain utilities', () => {
 
       await deleteCredentials({ force: true })
 
-      expect(mockInvoke).toHaveBeenCalledWith('delete_credentials', { force: true })
+      expect(mockInvoke).toHaveBeenCalledWith('delete_credentials', { force: true, requestedAt: expect.any(Number) })
       expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
-    })
-
-    // FLM-2167 review: Android's erase shows no prompt, so logout erases even
-    // after the webview lost the flag; desktop still skips (test above).
-    it('erases on Android without the saved-credentials flag', async () => {
-      usePlatform('mobile', 'android')
-      mockInvoke.mockResolvedValue(undefined)
-
-      await deleteCredentials()
-
-      expect(mockInvoke).toHaveBeenCalledWith('delete_credentials')
-    })
-
-    // FLM-2167 review: a Remember me save still running when logout erases
-    // must not land after the erase, and a sign-in saved after that logout
-    // must not be erased by it.
-    it('runs Android saves and erases one at a time, in the order asked', async () => {
-      usePlatform('mobile', 'android')
-      localStorage.setItem('xmpp-remember-me', 'true')
-      let releaseFirstSave!: () => void
-      mockInvoke.mockImplementation((command: string, args?: { jid?: string }) =>
-        command === 'save_credentials' && args?.jid === 'first@example.com'
-          ? new Promise<void>((resolve) => { releaseFirstSave = resolve })
-          : Promise.resolve())
-      const started = () => mockInvoke.mock.calls.map(([command, args]) => args?.jid ? `${command} ${args.jid}` : command)
-
-      const first = saveCredentials('first@example.com', 'first-password', null)
-      await vi.waitFor(() => expect(started()).toEqual(['save_credentials first@example.com']))
-      const erase = deleteCredentials()
-      const second = saveCredentials('second@example.com', 'second-password', null)
-      // Lets both calls run as far as they can while the first save is held.
-      await new Promise((resolve) => setTimeout(resolve, 0))
-      expect(started()).toEqual(['save_credentials first@example.com'])
-
-      releaseFirstSave()
-      await Promise.all([first, erase, second])
-
-      expect(started()).toEqual(['save_credentials first@example.com', 'delete_credentials', 'save_credentials second@example.com'])
-      expect(hasSavedCredentials()).toBe(true)
-    })
-
-    // FLM-2167 review: an unticked Remember me sign-in whose erase gave up
-    // waiting behind an earlier save must not have that save make the
-    // password usable again.
-    it('keeps a save that lands after an Android erase gave up from making the password usable', async () => {
-      usePlatform('mobile', 'android')
-      vi.useFakeTimers()
-      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
-      try {
-        localStorage.setItem('xmpp-remember-me', 'true')
-        let releaseSave!: () => void
-        mockInvoke.mockImplementation((command: string) => command === 'save_credentials'
-          ? new Promise<void>((resolve) => { releaseSave = resolve })
-          : new Promise(() => {}))
-        const save = saveCredentials('user@example.com', 'secret', null)
-        await vi.dynamicImportSettled()
-        // The unticked sign-in saves its choice, then erases (LoginScreen).
-        localStorage.setItem('xmpp-remember-me', 'false')
-        const erase = deleteCredentials()
-        await vi.advanceTimersByTimeAsync(2500)
-        await erase
-
-        releaseSave()
-        await save
-        expect(localStorage.getItem(STORAGE_KEY)).toBe('true')
-        expect(hasSavedCredentials()).toBe(false)
-      } finally { errors.mockRestore(); vi.useRealTimers() }
-    })
-
-    // FLM-2167 review: the sign-in form and the chat view show a saved
-    // password Android refused to erase, until a later erase (below) or save
-    // replaces the record; a refused erase is logged, not thrown, and clears
-    // the flag.
-    it('raises the notice for a refused Android erase until a later save replaces the record', async () => {
-      usePlatform('mobile', 'android')
-      localStorage.setItem(STORAGE_KEY, 'true')
-      localStorage.setItem('xmpp-remember-me', 'true')
-      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
-      try {
-        mockInvoke.mockRejectedValueOnce(new Error('Saved sign-in could not be erased (IOException)'))
-        await deleteCredentials()
-        expect(savedPasswordKept.getState()).toBe(true)
-        expect(hasSavedCredentials()).toBe(false)
-
-        mockInvoke.mockResolvedValueOnce(undefined)
-        await saveCredentials('user@example.com', 'secret', null)
-        expect(savedPasswordKept.getState()).toBe(false)
-      } finally { errors.mockRestore() }
-    })
-
-    // FLM-2167 review: the notice follows what the store did, in its order,
-    // not the deadline logout and sign-in stop waiting at, which an earlier
-    // save still running can outlast.
-    it('keeps the notice for a refused Android erase when an earlier save finishes after its deadline', async () => {
-      usePlatform('mobile', 'android')
-      vi.useFakeTimers()
-      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
-      try {
-        let releaseSave!: () => void
-        mockInvoke.mockImplementation((command: string) => command === 'save_credentials'
-          ? new Promise<void>((resolve) => { releaseSave = resolve })
-          : Promise.reject(new Error('Saved sign-in could not be erased (IOException)')))
-        const save = saveCredentials('user@example.com', 'secret', null)
-        await vi.dynamicImportSettled()
-        const erase = deleteCredentials()
-        await vi.advanceTimersByTimeAsync(2500)
-        await erase
-
-        releaseSave()
-        await save
-
-        await vi.waitFor(() => expect(savedPasswordKept.getState()).toBe(true))
-      } finally { errors.mockRestore(); vi.useRealTimers() }
-    })
-
-    it('removes the notice when an Android erase is confirmed after its deadline', async () => {
-      usePlatform('mobile', 'android')
-      vi.useFakeTimers()
-      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
-      try {
-        mockInvoke.mockRejectedValueOnce(new Error('Saved sign-in could not be erased (IOException)'))
-        await deleteCredentials()
-        expect(savedPasswordKept.getState()).toBe(true)
-        let confirmErase!: () => void
-        mockInvoke.mockReturnValueOnce(new Promise<void>((resolve) => { confirmErase = resolve }))
-        const erase = deleteCredentials()
-        await vi.advanceTimersByTimeAsync(2500)
-        await erase
-        expect(savedPasswordKept.getState()).toBe(true)
-
-        confirmErase()
-
-        await vi.waitFor(() => expect(savedPasswordKept.getState()).toBe(false))
-      } finally { errors.mockRestore(); vi.useRealTimers() }
     })
 
     // FLM-79 S2: a user can answer a native authorization dialog after 2.5 s.
@@ -385,11 +253,11 @@ describe('keychain utilities', () => {
         const deletion = deleteCredentials({ purpose: 'logout' }).then(() => { completed = true })
         await vi.advanceTimersByTimeAsync(6000)
         expect(completed).toBe(false)
-        expect(localStorage.getItem(STORAGE_KEY)).toBe('true')
+        expect(localStorage.getItem(ERASE_PENDING_KEY)).toBe('logout')
         answer()
         await deletion
         expect(completed).toBe(true)
-        expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
+        expect(localStorage.getItem(ERASE_PENDING_KEY)).toBeNull()
       } finally { vi.useRealTimers() }
     })
 
@@ -418,32 +286,63 @@ describe('keychain utilities', () => {
       } finally { errors.mockRestore(); vi.useRealTimers() }
     })
 
-    // FLM-2197: logging out while a Remember me save still runs must not let
-    // that save land after the erase, before or after the save sets the flag.
+    // FLM-2197: logging out while a Remember me save still runs. The erase
+    // reaches the keychain at once and carries a later request time than the
+    // save, so the native side drops or erases that save whichever lands
+    // first; the save never counts as remembered.
     it.each([
       ['desktop', 'macos', { purpose: 'logout' }],
       ['desktop', 'windows', { purpose: 'logout' }],
       ['desktop', 'linux', { purpose: 'logout' }],
       ['mobile', 'ios', { purpose: 'logout' }],
       ['desktop', 'macos', { force: true }],
-    ] as const)('erases after a save still running on %s/%s with %j', async (shell, os, options) => {
+    ] as const)('erases at once during a save still running on %s/%s with %j', async (shell, os, options) => {
       usePlatform(shell, os)
-      let saved!: () => void
+      let saved!: (written: boolean) => void
       mockInvoke.mockImplementation((command: string) => command === 'save_credentials'
-        ? new Promise<void>(resolve => { saved = resolve })
+        ? new Promise<boolean>(resolve => { saved = resolve })
         : Promise.resolve())
 
       const save = saveCredentials('user@example.com', 'password', null)
       await vi.dynamicImportSettled()
-      const deletion = deleteCredentials(options)
-      await vi.dynamicImportSettled()
-      expect(mockInvoke.mock.calls.map(([command]) => command)).toEqual(['save_credentials'])
-
-      saved()
-      await save
-      await deletion
+      await deleteCredentials(options)
+      const [[, saveArgs], [, eraseArgs]] = mockInvoke.mock.calls
       expect(mockInvoke.mock.calls.map(([command]) => command)).toEqual(['save_credentials', 'delete_credentials'])
+      expect(eraseArgs.requestedAt).toBeGreaterThan(saveArgs.requestedAt)
+
+      saved(true)
+      await save
       expect(hasSavedCredentials()).toBe(false)
+    })
+
+    // FLM-2197: account A's save is still running at logout, then B signs in
+    // with Remember me. The three requests keep the order they were asked in,
+    // and only B counts as remembered.
+    it('orders a save, a logout and the next account\'s save as they were asked', async () => {
+      let savedA!: (written: boolean) => void
+      mockInvoke.mockImplementation((command: string, args: { jid?: string }) => {
+        if (command === 'save_credentials' && args.jid === 'alice@example.com') {
+          return new Promise<boolean>(resolve => { savedA = resolve })
+        }
+        return Promise.resolve(command === 'save_credentials' ? true : undefined)
+      })
+
+      const saveA = saveCredentials('alice@example.com', 'alice-secret', null)
+      await vi.dynamicImportSettled()
+      await deleteCredentials({ purpose: 'logout' })
+      await saveCredentials('bob@example.org', 'bob-secret', null)
+      savedA(false)
+      await saveA
+
+      const times = mockInvoke.mock.calls.map(([command, args]) => [command, args.jid ?? null, args.requestedAt])
+      expect(times.map(([command, jid]) => [command, jid])).toEqual([
+        ['save_credentials', 'alice@example.com'],
+        ['delete_credentials', null],
+        ['save_credentials', 'bob@example.org'],
+      ])
+      expect(times[1][2]).toBeGreaterThan(times[0][2] as number)
+      expect(times[2][2]).toBeGreaterThan(times[1][2] as number)
+      expect(hasSavedCredentials()).toBe(true)
     })
 
     // FLM-2197: a reload ends the page that started a save, or the save fails
@@ -462,33 +361,70 @@ describe('keychain utilities', () => {
       mockInvoke.mockClear()
 
       await deleteCredentials()
-      expect(mockInvoke).toHaveBeenCalledWith('delete_credentials')
+      expect(mockInvoke).toHaveBeenCalledWith('delete_credentials', { requestedAt: expect.any(Number) })
 
       mockInvoke.mockClear()
       await deleteCredentials()
       expect(mockInvoke).not.toHaveBeenCalled()
     })
 
-    // FLM-2197: waiting for a save must not hold logout past the short bound.
-    it('stops waiting for a save at the deadline and still erases', async () => {
+    // FLM-2197: an erase the keychain refuses, or answers after the deadline,
+    // stays owed: the next erase reaches the keychain again, while the login
+    // form no longer reads the password.
+    it.each([
+      ['refused', () => Promise.reject(new Error('Keychain access denied'))],
+      ['still running at the deadline', () => new Promise<void>(() => {})],
+    ] as const)('asks the keychain again after an erase %s', async (_case, outcome) => {
       usePlatform('desktop', 'windows')
       vi.useFakeTimers()
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
       try {
-        mockInvoke.mockImplementation((command: string) => command === 'save_credentials'
-          ? new Promise<void>(() => {})
-          : Promise.resolve())
-        void saveCredentials('user@example.com', 'password', null)
+        localStorage.setItem(STORAGE_KEY, 'true')
+        mockInvoke.mockImplementationOnce(outcome)
+        const first = deleteCredentials()
         await vi.dynamicImportSettled()
-        let completed = false
-        const deletion = deleteCredentials().then(() => { completed = true })
-        await vi.advanceTimersByTimeAsync(2499)
-        expect(mockInvoke).not.toHaveBeenCalledWith('delete_credentials')
-        await vi.advanceTimersByTimeAsync(1)
-        await vi.dynamicImportSettled()
-        await deletion
-        expect(completed).toBe(true)
-        expect(mockInvoke).toHaveBeenCalledWith('delete_credentials')
-      } finally { vi.useRealTimers() }
+        await vi.advanceTimersByTimeAsync(2500)
+        await first
+        expect(hasSavedCredentials()).toBe(false)
+        expect(localStorage.getItem(ERASE_PENDING_KEY)).toBe('logout')
+
+        resetKeychainLaunchStateForTesting()
+        mockInvoke.mockClear()
+        mockInvoke.mockResolvedValueOnce(undefined)
+        await deleteCredentials()
+        expect(mockInvoke).toHaveBeenCalledWith('delete_credentials', { requestedAt: expect.any(Number) })
+        expect(localStorage.getItem(ERASE_PENDING_KEY)).toBeNull()
+
+        mockInvoke.mockClear()
+        await deleteCredentials()
+        expect(mockInvoke).not.toHaveBeenCalled()
+      } finally { errors.mockRestore(); vi.useRealTimers() }
+    })
+
+    // FLM-2197: a clear-data logout asks for the explicit erase. On desktop,
+    // the login form's reload can end the page before it runs; the form's own
+    // erase after the reload keeps the explicit mode, with nothing saved left
+    // for the form to read.
+    it('keeps a clear-data logout\'s explicit erase across a reload', async () => {
+      mockInvoke.mockResolvedValue(undefined)
+
+      markCredentialErasePending({ force: true })
+      resetKeychainLaunchStateForTesting()
+      expect(hasSavedCredentials()).toBe(false)
+      await deleteCredentials({ purpose: 'logout' })
+
+      expect(mockInvoke).toHaveBeenCalledWith('delete_credentials', { force: true, requestedAt: expect.any(Number) })
+      mockInvoke.mockClear()
+      await deleteCredentials({ purpose: 'logout' })
+      expect(mockInvoke).not.toHaveBeenCalled()
+    })
+
+    // The skip path spares a keychain dialog when nothing was saved; marking a
+    // keep-data logout must not defeat it.
+    it('records no erase for a keep-data logout with nothing saved', async () => {
+      markCredentialErasePending()
+      await deleteCredentials({ purpose: 'logout' })
+      expect(mockInvoke).not.toHaveBeenCalled()
     })
 
     it('should clear localStorage flag if keychain delete fails', async () => {
@@ -507,7 +443,7 @@ describe('keychain utilities', () => {
 
   describe('localStorage synchronization', () => {
     it('should stay in sync: save sets flag, delete clears it', async () => {
-      mockInvoke.mockResolvedValue(undefined)
+      mockInvoke.mockResolvedValue(true)
 
       // Initially no flag
       expect(hasSavedCredentials()).toBe(false)

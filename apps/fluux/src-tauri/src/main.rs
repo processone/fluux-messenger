@@ -529,6 +529,67 @@ impl credentials::SecretStore for DesktopKeyring {
             Err(e) => Err(credential_error(&e, "delete")),
         }
     }
+
+    /// The users of this service's generic credentials, which `keyring`
+    /// targets as `<user>.<service>`.
+    #[cfg(target_os = "windows")]
+    fn names(&self) -> Result<Vec<String>, String> {
+        use windows::core::HSTRING;
+        use windows::Win32::Foundation::ERROR_NOT_FOUND;
+        use windows::Win32::Security::Credentials::{
+            CredEnumerateW, CredFree, CREDENTIALW, CRED_TYPE_GENERIC,
+        };
+        let suffix = format!(".{}", self.0);
+        let filter = HSTRING::from(format!("*{suffix}"));
+        let mut count = 0u32;
+        let mut list: *mut *mut CREDENTIALW = std::ptr::null_mut();
+        // SAFETY: both out-pointers are valid; on success Windows hands back
+        // `count` credentials in one allocation, freed once below.
+        match unsafe { CredEnumerateW(&filter, None, &mut count, &mut list) } {
+            Ok(()) => {}
+            Err(e) if e.code() == ERROR_NOT_FOUND.to_hresult() => return Ok(Vec::new()),
+            Err(e) => return Err(format!("Keychain error during list: {e}")),
+        }
+        // SAFETY: as above; each entry stays valid until CredFree.
+        let names = unsafe { std::slice::from_raw_parts(list, count as usize) }
+            .iter()
+            .filter_map(|&credential| {
+                let credential = unsafe { &*credential };
+                if credential.Type != CRED_TYPE_GENERIC || credential.UserName.is_null() {
+                    return None;
+                }
+                let user = unsafe { credential.UserName.to_string() }.ok()?;
+                let target = unsafe { credential.TargetName.to_string() }.ok()?;
+                (target == format!("{user}{suffix}")).then_some(user)
+            })
+            .collect();
+        unsafe { CredFree(list as *const std::ffi::c_void) };
+        Ok(names)
+    }
+
+    /// The users of this service's Secret Service items, whatever collection
+    /// holds them. Attributes are readable while the collection is locked.
+    #[cfg(target_os = "linux")]
+    fn names(&self) -> Result<Vec<String>, String> {
+        use std::collections::HashMap;
+        use zbus::blocking::{Connection, Proxy};
+        use zbus::zvariant::OwnedObjectPath;
+        const BUS: &str = "org.freedesktop.secrets";
+        let list = || -> zbus::Result<Vec<String>> {
+            let connection = Connection::session()?;
+            let service = Proxy::new(&connection, BUS, "/org/freedesktop/secrets", "org.freedesktop.Secret.Service")?;
+            let (unlocked, locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) =
+                service.call("SearchItems", &(HashMap::from([("service", self.0)]),))?;
+            let mut names = Vec::new();
+            for path in unlocked.iter().chain(&locked) {
+                let item = Proxy::new(&connection, BUS, path.as_ref(), "org.freedesktop.Secret.Item")?;
+                let attributes: HashMap<String, String> = item.get_property("Attributes")?;
+                names.extend(attributes.get("username").cloned());
+            }
+            Ok(names)
+        };
+        list().map_err(|e| format!("Keychain error during list: {e}"))
+    }
 }
 
 /// Runs a credential change off the main thread, which a keyring unlock
@@ -553,9 +614,10 @@ async fn save_credentials(
     jid: String,
     password: String,
     server: Option<String>,
-) -> Result<(), String> {
+    requested_at: u64,
+) -> Result<bool, String> {
     keyring_task("save", move |keyring| {
-        credentials::save(keyring, &StoredCredentials { jid, password, server })
+        credentials::CHANGES.save(keyring, &StoredCredentials { jid, password, server }, requested_at)
     })
     .await
 }
@@ -568,8 +630,8 @@ async fn get_credentials() -> Result<Option<StoredCredentials>, String> {
 
 #[cfg(not(target_os = "macos"))]
 #[tauri::command]
-async fn delete_credentials() -> Result<(), String> {
-    keyring_task("delete", credentials::delete).await
+async fn delete_credentials(requested_at: u64) -> Result<(), String> {
+    keyring_task("delete", move |keyring| credentials::CHANGES.delete(keyring, requested_at)).await
 }
 
 // All macOS consumers use the same serialized cache, including prewarm and
@@ -580,15 +642,17 @@ async fn save_credentials(
     jid: String,
     password: String,
     server: Option<String>,
-) -> Result<(), String> {
+    requested_at: u64,
+) -> Result<bool, String> {
     tokio::task::spawn_blocking(move || {
-        credentials::save(
+        credentials::CHANGES.save(
             macos_secrets::secrets(),
             &credentials::StoredCredentials {
                 jid,
                 password,
                 server,
             },
+            requested_at,
         )
     })
     .await
@@ -605,12 +669,12 @@ async fn get_credentials() -> Result<Option<StoredCredentials>, String> {
 
 #[cfg(target_os = "macos")]
 #[tauri::command]
-async fn delete_credentials(force: Option<bool>) -> Result<(), String> {
+async fn delete_credentials(force: Option<bool>, requested_at: u64) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
         if force.unwrap_or(false) {
-            credentials::delete_explicit(macos_secrets::secrets())
+            credentials::CHANGES.delete_explicit(macos_secrets::secrets(), requested_at)
         } else {
-            credentials::delete(macos_secrets::secrets())
+            credentials::CHANGES.delete(macos_secrets::secrets(), requested_at)
         }
     })
         .await
@@ -2713,15 +2777,24 @@ mod tests {
 
     // FLM-2197: the real Windows Credential Manager or Linux Secret Service,
     // under a service of its own, so no sign-in the app saved is touched.
+    // Saves and erases take the ordered path the app's commands take.
     #[cfg(not(target_os = "macos"))]
     #[test]
     #[ignore = "writes to the keyring of the account running it; run on a disposable account"]
     fn desktop_keyring_probe() {
         use credentials::SecretStore;
-        const NAMES: [&str; 4] = ["alice@example.com", "bob@example.org", "last_user", "remembered_accounts"];
+        const SIGN_INS: [&str; 3] = ["alice@example.com", "bob@example.org", "last_user"];
+        const KEPT: &str = "openpgp_passphrase:alice@example.com";
         let keyring = DesktopKeyring("com.processone.fluux.keyring-probe");
         let present = || -> Vec<&str> {
-            NAMES.into_iter().filter(|name| keyring.get(name).unwrap().is_some()).collect()
+            let names = keyring.names().unwrap();
+            SIGN_INS.into_iter().filter(|name| names.iter().any(|listed| listed == name)).collect()
+        };
+        let changes = credentials::Changes::new();
+        let clock = std::cell::Cell::new(0u64);
+        let asked = || {
+            clock.set(clock.get() + 1);
+            clock.get()
         };
         let sign_in = |jid: &str| {
             let credentials = StoredCredentials {
@@ -2729,27 +2802,38 @@ mod tests {
                 password: "fixture-password".into(),
                 server: None,
             };
-            credentials::save(&keyring, &credentials).unwrap();
+            assert!(changes.save(&keyring, &credentials, asked()).unwrap());
         };
-        for pass in ["logout", "logout from the earlier layout"] {
-            if pass == "logout" {
-                sign_in("alice@example.com");
-            } else {
-                keyring
-                    .set("alice@example.com", r#"{"jid":"alice@example.com","password":"fixture-password","server":null}"#)
-                    .unwrap();
-                keyring.set("last_user", "alice@example.com").unwrap();
+        let entry = |jid: &str| format!(r#"{{"jid":"{jid}","password":"fixture-password","server":null}}"#);
+        keyring.set(KEPT, "fixture-passphrase").unwrap();
+        for pass in ["logout", "logout from what an earlier version left", "logout with nothing saved"] {
+            match pass {
+                "logout" => {
+                    sign_in("alice@example.com");
+                    sign_in("bob@example.org");
+                }
+                "logout from what an earlier version left" => {
+                    keyring.set("alice@example.com", &entry("alice@example.com")).unwrap();
+                    keyring.set("bob@example.org", &entry("bob@example.org")).unwrap();
+                    keyring.set("last_user", "bob@example.org").unwrap();
+                }
+                _ => {}
             }
-            sign_in("bob@example.org");
             println!("{pass}: before the erase {:?}", present());
-            assert_eq!(credentials::load(&keyring).unwrap().unwrap().jid, "bob@example.org");
-            assert!(keyring.get("alice@example.com").unwrap().is_some());
-            credentials::delete(&keyring).unwrap();
+            if pass != "logout with nothing saved" {
+                assert_eq!(present(), SIGN_INS);
+                assert_eq!(credentials::load(&keyring).unwrap().unwrap().jid, "bob@example.org");
+            }
+            changes.delete(&keyring, asked()).unwrap();
             println!("{pass}: after the erase {:?}", present());
             assert!(present().is_empty());
-            assert!(credentials::load(&keyring).unwrap().is_none());
+            for name in SIGN_INS {
+                assert!(keyring.get(name).unwrap().is_none(), "{name}");
+            }
+            assert_eq!(keyring.get(KEPT).unwrap().as_deref(), Some("fixture-passphrase"));
         }
-        println!("each erase after an account switch removed both remembered sign-ins");
+        keyring.delete(KEPT).unwrap();
+        println!("each erase removed every remembered sign-in and kept {KEPT}");
     }
 
     #[test]
