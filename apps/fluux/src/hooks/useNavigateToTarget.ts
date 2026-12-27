@@ -14,13 +14,14 @@ import { useLocation, useNavigate } from 'react-router'
 import { useChatStore, useRoomStore } from '@fluux/sdk/react'
 import { dismissNotification } from '@/utils/dismissNotification'
 import { isListFirst } from './usePaneMode'
+import { originFor, historyIndex, type ListSource } from '@/utils/listOrigin'
 
 /**
  * Hook that provides navigation functions for switching to conversations and rooms.
  * Uses React Router for URL-based navigation.
  */
-/** The Search or Saved list a conversation was opened from, kept in its history entry's state. */
-export type FromList = 'search' | 'saved'
+/** The Search or Saved list entry a conversation is opened from (phones), kept in its history entry. */
+export type FromList = ListSource
 export interface OpenOptions { fromList?: FromList }
 
 export function useNavigateToTarget() {
@@ -47,13 +48,13 @@ export function useNavigateToTarget() {
     activateRoomRef.current = activateRoom
   }, [navigate, location, activateConversation, activateRoom])
 
-  // A conversation opened from a list tags its history entry, so Back pops to that real list entry.
-  // Re-opening the same URL (a room join, then its message) replaces the entry and keeps the tag.
+  // Outside a phone's Search or Saved open this is a plain push. An open from a list tags its entry
+  // so Back pops to that entry; its own room-join continuation replaces the join entry, keeping the tag.
   const open = (url: string, fromList?: FromList) => {
     const here = locationRef.current
-    const same = here.pathname === url
-    const tag = fromList ?? (same ? (here.state as { fromList?: FromList } | null)?.fromList : undefined)
-    void navigateRef.current(url, { replace: same, state: tag ? { fromList: tag } : undefined })
+    const origin = originFor(fromList, here, url, historyIndex())
+    if (!origin) { void navigateRef.current(url); return }
+    void navigateRef.current(url, { replace: historyIndex() !== origin.idx, state: { fromList: origin } })
   }
 
   /**

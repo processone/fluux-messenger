@@ -64,6 +64,7 @@ import { reportStartupShell } from '@/utils/startupRecovery'
 import { useEasterEggNotifications } from '@/hooks/useEasterEggNotifications'
 import { useBottomNav } from '@/components/sidebar-components/BottomNav'
 import { useLocation, useNavigate } from 'react-router'
+import { canPopToSource, historyIndex, popToMore } from '@/utils/listOrigin'
 import { useFocusZones, useViewNavigation, usePaneMode, getPaneMode, occupantsCoverRoom, isMobileWeb, useWindowVisibility, useRouteSync, useDayBoundaryWatcher, type FocusZoneRefs } from '@/hooks'
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts'
 import { resolveEncryptionSubPage } from './settings-components/encryptionPages'
@@ -888,26 +889,30 @@ function ChatLayoutContent() {
   // Contacts, Settings and Admin opened from More have one parent: More. Back pops the entry
   // that opened them, so history holds no second More; entered any other way, it replaces.
   // The router's own entries decide the parent (the app uses hash routing, so the window path is
-  // always "/"): arriving from More marks the page, and Back pops that entry.
-  const openedFromMore = useRef(false)
+  // always "/"): arriving from More records that entry's index, and Back pops every page above it,
+  // however deep (More, Settings, Profile), so history never holds a second More.
+  const moreIndex = useRef<number | null>(null)
   const previousView = useRef(sidebarView)
   useLayoutEffect(() => {
     if (previousView.current === sidebarView) return
-    openedFromMore.current = previousView.current === 'more' &&
-      (sidebarView === 'contacts' || sidebarView === 'settings' || sidebarView === 'admin')
+    const child = sidebarView === 'contacts' || sidebarView === 'settings' || sidebarView === 'admin'
+    // The entry holding More sits just below the page it opened; deeper pages keep that index.
+    if (previousView.current === 'more' && child) moreIndex.current = historyIndex() - 1
+    else if (!child) moreIndex.current = null
     previousView.current = sidebarView
   }, [sidebarView])
   const handleMoreBack = () => {
     setSelectedContactJid(null)
-    if (openedFromMore.current && (window.history.state?.idx ?? 0) > 0) void routerNavigate(-1)
+    const steps = bottomNav ? popToMore(moreIndex.current, historyIndex()) : null
+    if (steps !== null) void routerNavigate(steps)
     else navigateToMore({ replace: true })
-    openedFromMore.current = false
+    moreIndex.current = null
   }
 
   // Handle mobile back from settings view - go back to settings sidebar (no category selected)
   const handleSettingsBack = () => {
     // Profile opened from More's account row returns there; nested Settings Back is unchanged.
-    if (bottomNav && openedFromMore.current && settingsCategory === 'profile') { handleMoreBack(); return }
+    if (bottomNav && moreIndex.current !== null && settingsCategory === 'profile') { handleMoreBack(); return }
     navigateToSettings(undefined, { replace: true })
   }
   // An encryption method screen sits one level deeper: back goes to the Encryption overview.
@@ -960,8 +965,7 @@ function ChatLayoutContent() {
   // The history entry that opened the conversation carries the list it came from, so Back pops to
   // that real entry; a notification or deep link to the same thread has no such tag.
   const backToOrigin = () => {
-    const fromList = (routerLocation.state as { fromList?: string } | null)?.fromList
-    if (!fromList || (window.history.state?.idx ?? 0) <= 0) return false
+    if (!canPopToSource(routerLocation.state, historyIndex())) return false
     void routerNavigate(-1)
     return true
   }

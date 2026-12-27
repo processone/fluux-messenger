@@ -50,6 +50,7 @@ import { useNavigateToTarget } from '@/hooks/useNavigateToTarget'
 import { useWindowDrag, useTimeFormat, useMode } from '@/hooks'
 import { auroraSenderColor, nickColorSeed } from '@/utils/senderColor'
 import { ArrowLeft, ExternalLink, Search } from 'lucide-react'
+import { sourceOf } from '@/utils/listOrigin'
 
 /** Number of messages to load on each side of the target */
 const CONTEXT_BATCH_SIZE = 50
@@ -291,9 +292,9 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
     if (!previewResult || !highlightedMessage) return
     setPreviewResult(null)
     if (previewResult.isRoom) {
-      navigateToRoom(previewResult.conversationId, messageRowRef(searchResultMessageIdentity(previewResult)), { fromList: 'search' })
+      navigateToRoom(previewResult.conversationId, messageRowRef(searchResultMessageIdentity(previewResult)), { fromList: sourceOf('search') })
     } else {
-      navigateToConversation(previewResult.conversationId, chatArchivePair(highlightedMessage) ? messageRowRef(highlightedMessage) : highlightedMessage.id, { fromList: 'search' })
+      navigateToConversation(previewResult.conversationId, chatArchivePair(highlightedMessage) ? messageRowRef(highlightedMessage) : highlightedMessage.id, { fromList: sourceOf('search') })
     }
   }, [previewResult, highlightedMessage, setPreviewResult, navigateToConversation, navigateToRoom])
 

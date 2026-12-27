@@ -4,7 +4,7 @@ import { RegionErrorBoundary } from './RegionErrorBoundary'
 import { useTranslation } from 'react-i18next'
 import { useToastStore } from '@/stores/toastStore'
 import { detectRenderLoop, trackSelectorChange } from '@/utils/renderLoopDetector'
-import { useNavigationType } from 'react-router'
+import { useLocation, useNavigationType } from 'react-router'
 import { hasEligibleRoomMention } from '@/utils/roomMention'
 import { noteListScroll, listRestoreTop } from '@/utils/listOrigin'
 import { useWindowDrag, useRouteSync, useFollowUnarchivedActive } from '@/hooks'
@@ -187,10 +187,18 @@ export function Sidebar({ onMoreBack, savedOpener, mobileRailOnly = false, slide
   const sidebarRef = useRef<HTMLElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const navigationType = useNavigationType()
+  // Back from a More page returns focus to the row that opened it.
+  const moreOpener = useRef<SidebarView | null>(null)
+  useEffect(() => {
+    if (sidebarView !== 'more' || !moreOpener.current) return
+    sidebarRef.current?.querySelector<HTMLElement>(`[data-more-row="${moreOpener.current}"]`)?.focus()
+    moreOpener.current = null
+  }, [sidebarView])
+  const entryKey = useLocation().key
   // Back from a chat that opened out of Search or Saved restores that list's scroll position.
   useLayoutEffect(() => {
     // Saved lists inside this scroller; Search's results scroll inside SearchView itself.
-    const top = sidebarView === 'saved' ? listRestoreTop('saved', navigationType) : null
+    const top = sidebarView === 'saved' ? listRestoreTop('saved', entryKey, navigationType) : null
     if (top !== null && scrollRef.current) scrollRef.current.scrollTop = top
   }, [sidebarView])
 
@@ -500,7 +508,7 @@ export function Sidebar({ onMoreBack, savedOpener, mobileRailOnly = false, slide
           tabIndex={0}
           className="focus-zone flex-1 min-h-0 p-0.5"
         >
-          <div ref={scrollRef} onScroll={(e) => { if (sidebarView === 'saved') noteListScroll('saved', e.currentTarget.scrollTop) }} className={`sidebar-scroll h-full overflow-y-auto rounded-sm py-0.5 px-0.5${moreChild ? ' sidebar-more-child pb-safe-2' : ''}`}>
+          <div ref={scrollRef} onScroll={(e) => { if (sidebarView === 'saved') noteListScroll('saved', entryKey, e.currentTarget.scrollTop) }} className={`sidebar-scroll h-full overflow-y-auto rounded-sm py-0.5 px-0.5${moreChild ? ' sidebar-more-child pb-safe-2' : ''}`}>
             <SidebarZoneContext.Provider value={sidebarListRef}>
               <div key={sidebarView} className={sidebarView === 'contacts' ? 'h-full' : 'h-full multi-pane:h-auto'} style={{ animation: 'sidebar-view-enter var(--fluux-duration-fast) var(--fluux-ease-standard)' }}>
               <RegionErrorBoundary region="sidebar-list">
@@ -518,7 +526,7 @@ export function Sidebar({ onMoreBack, savedOpener, mobileRailOnly = false, slide
               ) : sidebarView === 'search' ? (
                 <SearchView />
               ) : sidebarView === 'more' ? (
-                <MoreList onNavigate={(view) => onViewChange(view)} isAdmin={isAdmin} pendingRequests={pendingRequestCount} account={accountMenu} />
+                <MoreList onNavigate={(view) => { moreOpener.current = view; onViewChange(view) }} isAdmin={isAdmin} pendingRequests={pendingRequestCount} account={accountMenu} />
               ) : sidebarView === 'saved' ? (
                 <SavedView problems={savedOpener.problems} onOpen={savedOpener.open} />
               ) : sidebarView === 'settings' ? (

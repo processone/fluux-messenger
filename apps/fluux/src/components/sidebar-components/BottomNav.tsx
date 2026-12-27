@@ -7,8 +7,8 @@ import { usePaneMode } from '@/hooks/usePaneMode'
 import { platform } from '@/platform'
 import type { SidebarView } from './types'
 
-/** Views reached from More. The bar marks More as current while one of them is open. */
-const MORE_VIEWS: readonly SidebarView[] = ['more', 'contacts', 'settings', 'admin']
+/** The bar shows only on top-level lists, so More is current only on its own list. */
+const MORE_VIEWS: readonly SidebarView[] = ['more']
 
 /**
  * The thumb-reach bottom bar replaces the left rail only on a native phone in the one-pane
@@ -111,21 +111,21 @@ export function MoreList({ onNavigate, isAdmin, pendingRequests, account }: More
   const server = jid ? getDomain(jid) : ''
   const row = 'focus-ring-inset flex min-h-12 w-full items-center gap-3 rounded-lg px-3 py-3 text-start text-fluux-text hover:bg-fluux-hover'
   return (
-    <div data-testid="more-list" className="flex flex-col gap-1 p-1">
+    <div data-testid="more-list" data-more-list className="flex flex-col gap-1 p-1">
       <div className="px-1">{account}</div>
       {server && <p className="px-4 pb-2 text-xs text-fluux-muted truncate" data-testid="more-server">{server}</p>}
-      <button type="button" className={row} onClick={() => onNavigate('contacts')}>
+      <button type="button" className={row} data-more-row="contacts" onClick={() => onNavigate('contacts')}>
         <span className="relative"><Users className="size-5" aria-hidden="true" />{pendingRequests > 0 && <Dot tone="strong" inline />}</span>
         <span className="flex-1 truncate">{pendingRequests > 0 ? `${t('sidebar.contacts')} (${pendingRequests})` : t('sidebar.contacts')}</span>
         <ChevronRight className="size-4 text-fluux-muted rtl:rotate-180" aria-hidden="true" />
       </button>
-      <button type="button" className={row} onClick={() => onNavigate('settings')}>
+      <button type="button" className={row} data-more-row="settings" onClick={() => onNavigate('settings')}>
         <Settings className="size-5" aria-hidden="true" />
         <span className="flex-1 truncate">{t('sidebar.settings')}</span>
         <ChevronRight className="size-4 text-fluux-muted rtl:rotate-180" aria-hidden="true" />
       </button>
       {isAdmin && (
-        <button type="button" className={row} onClick={() => onNavigate('admin')}>
+        <button type="button" className={row} data-more-row="admin" onClick={() => onNavigate('admin')}>
           <Server className="size-5" aria-hidden="true" />
           <span className="flex-1 truncate">{t('sidebar.admin')}</span>
           <ChevronRight className="size-4 text-fluux-muted rtl:rotate-180" aria-hidden="true" />

@@ -9,8 +9,8 @@ import { useRoomStore, useRosterStore } from '@fluux/sdk/react'
 import type { SearchResult, SearchResultContext, SearchFilterType, RoomMessage, SearchFilterToken } from '@fluux/sdk'
 import { Avatar } from '../Avatar'
 import { RoomAvatar } from '../RoomAvatar'
-import { useNavigationType } from 'react-router'
-import { noteListScroll, listRestoreTop } from '@/utils/listOrigin'
+import { useLocation, useNavigationType } from 'react-router'
+import { noteListScroll, listRestoreTop, sourceOf } from '@/utils/listOrigin'
 import { useNavigateToTarget } from '@/hooks/useNavigateToTarget'
 import { useListKeyboardNav } from '@/hooks'
 import { formatConversationTime } from '@/utils/dateFormat'
@@ -95,9 +95,10 @@ export function SearchView() {
   const [filtersOpen, setFiltersOpen] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
   const navigationType = useNavigationType()
+  const entryKey = useLocation().key
   // The results list owns Search's scroll: Back from a chat opened out of it returns here.
   useLayoutEffect(() => {
-    const top = listRestoreTop('search', navigationType)
+    const top = listRestoreTop('search', entryKey, navigationType)
     if (top !== null && listRef.current) listRef.current.scrollTop = top
   }, [])
   const [inPrefixHighlight, setInPrefixHighlight] = useState(-1)
@@ -131,10 +132,10 @@ export function SearchView() {
         e.stopPropagation()
         latestRef.current.setPreviewResult(null)
         if (result.isRoom) {
-          latestRef.current.navigateToRoom(result.conversationId, messageRowRef(searchResultMessageIdentity(result)), { fromList: 'search' })
+          latestRef.current.navigateToRoom(result.conversationId, messageRowRef(searchResultMessageIdentity(result)), { fromList: sourceOf('search') })
         } else {
           const target = chatArchivePair(result) ? messageRowRef(searchResultMessageIdentity(result)) : result.messageId
-          latestRef.current.navigateToConversation(result.conversationId, target, { fromList: 'search' })
+          latestRef.current.navigateToConversation(result.conversationId, target, { fromList: sourceOf('search') })
         }
       },
     }
@@ -403,7 +404,7 @@ export function SearchView() {
       )}
 
       {/* Results area */}
-      <div ref={listRef} onScroll={(e) => noteListScroll('search', e.currentTarget.scrollTop)} className="flex-1 overflow-y-auto px-1" {...getContainerProps()}>
+      <div ref={listRef} onScroll={(e) => noteListScroll('search', entryKey, e.currentTarget.scrollTop)} className="flex-1 overflow-y-auto px-1" {...getContainerProps()}>
         {isSearching && (
           <div className="flex items-center justify-center gap-2 py-8 text-fluux-muted text-sm">
             <Loader2 className="size-4 animate-spin" />

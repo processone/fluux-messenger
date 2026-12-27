@@ -7,6 +7,7 @@ import {
 import { useNavigateToTarget } from './useNavigateToTarget'
 import { useRoomMessageLink } from './useRoomMessageLink'
 import { useToastStore } from '@/stores/toastStore'
+import { sourceOf } from '@/utils/listOrigin'
 
 /** What a failed open says about an entry: the message is gone, or the lookup failed. */
 export type SavedOpenProblem = 'absent' | 'failed'
@@ -75,9 +76,10 @@ export function useSavedOpener() {
 
   const open = useCallback(async (entry: SavedMessage) => {
     const { client, openRoomLink, addToast, t } = latest.current
-    // A phone's Back returns to Saved from a message opened here.
-    const navigateToConversation = (jid: string, target?: Parameters<typeof latest.current.navigateToConversation>[1]) => latest.current.navigateToConversation(jid, target, { fromList: 'saved' })
-    const navigateToRoom = (jid: string, target?: Parameters<typeof latest.current.navigateToRoom>[1]) => latest.current.navigateToRoom(jid, target, { fromList: 'saved' })
+    // A phone's Back returns to Saved from a message opened here, if Saved is still the entry on screen.
+    const source = sourceOf('saved')
+    const navigateToConversation = (jid: string, target?: Parameters<typeof latest.current.navigateToConversation>[1]) => latest.current.navigateToConversation(jid, target, { fromList: source })
+    const navigateToRoom = (jid: string, target?: Parameters<typeof latest.current.navigateToRoom>[1]) => latest.current.navigateToRoom(jid, target, { fromList: source })
     const mine = ++request.current
     const account = getBareJid(connectionStore.getState().jid ?? '')
     const stale = () => request.current !== mine || getBareJid(connectionStore.getState().jid ?? '') !== account
@@ -115,7 +117,7 @@ export function useSavedOpener() {
           }
         }
         if (stale()) return
-        openRoomLink({ roomJid: entry.conversationJid, stanzaId }, (kind) => { if (!stale()) fail(kind) }, () => !stale(), 'saved')
+        openRoomLink({ roomJid: entry.conversationJid, stanzaId }, (kind) => { if (!stale()) fail(kind) }, () => !stale(), source)
         return
       }
       const result = await client.messages.locateChatMessage(entry.conversationJid, {

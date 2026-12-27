@@ -67,7 +67,7 @@ it('stops offering Load earlier at 300 messages and says where the rest are', sl
 
   const gotoButtons = screen.getAllByRole('button', { name: 'search.goToMessage' })
   fireEvent.click(gotoButtons[0].closest('div')!.textContent?.includes('search.previewCapNotice') ? gotoButtons[0] : gotoButtons[1])
-  expect(navigation.navigateToConversation).toHaveBeenCalledExactlyOnceWith(conversationId, target.id, { fromList: 'search' })
+  expect(navigation.navigateToConversation).toHaveBeenCalledExactlyOnceWith(conversationId, target.id, { fromList: undefined })
 })
 
 const roomJid = 'cap@conference.example.com'

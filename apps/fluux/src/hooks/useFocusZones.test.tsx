@@ -99,12 +99,31 @@ describe('useFocusZones', () => {
       })
 
       it('leaves Tab on the More Back button to the browser', () => {
-        nav.innerHTML = '<button id="back" data-zone-free>Back</button>'
+        const back = document.createElement('button')
+        back.setAttribute('data-zone-free', '')
+        document.body.appendChild(back)
         renderHook(() => useFocusZones(refs))
-        nav.querySelector<HTMLElement>('#back')!.focus()
+        back.focus()
         const event = new KeyboardEvent('keydown', { key: 'Tab', cancelable: true })
         act(() => { window.dispatchEvent(event) })
+        back.remove()
         expect(event.defaultPrevented).toBe(false)
+      })
+
+      it('leaves Tab on a More row to the browser instead of jumping to the bar', () => {
+        showBar()
+        const list = document.createElement('div')
+        list.setAttribute('data-more-list', '')
+        list.innerHTML = '<button id="row">Contacts</button>'
+        document.body.appendChild(list)
+        renderHook(() => useFocusZones(refs))
+        list.querySelector<HTMLElement>('#row')!.focus()
+        const event = new KeyboardEvent('keydown', { key: 'Tab', cancelable: true })
+        act(() => { window.dispatchEvent(event) })
+        const stayed = document.activeElement?.id
+        list.remove()
+        expect(event.defaultPrevented).toBe(false)
+        expect(stayed).toBe('row')
       })
 
       it('leaves Tab inside the bar to the browser', () => {
