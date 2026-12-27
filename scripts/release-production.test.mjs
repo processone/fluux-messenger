@@ -78,6 +78,9 @@ function completedWindowsSigning(workflow, build) {
   return evaluateBinding(binding, 'needs', {'build-windows':{outputs:{installer_signing}}})
 }
 const protectedOptions = provider => ({enrollment:provider.enrollment, tagRulesetId:provider.tagRulesetId})
+// Release writers run only on Ubuntu, as the writer guard test asserts. Windows has no /bin/bash, and Git for Windows'
+// MSYS gpgv refuses any keyring path containing ':' (a drive letter), so writer-only checks skip there.
+const ubuntuWriterOnly = process.platform === 'win32' ? 'Release writers run only on Ubuntu' : false
 function context(provider, job = 'create-release', scope) {
   const args = provider.argumentsFor(scope)
   return { PATH: process.env.PATH, GITHUB_REPOSITORY: args.enrollment.repository,
@@ -193,7 +196,7 @@ test('actual production creator returns its owned draft and reruns without anoth
 
 // Intent: the reviewed dispatch input must reach the actual draft command without authorizing other mutations.
 test('Deleted Beta draft: workflow opt-in reaches the creator command and exports the new ID', {
-  skip: process.platform !== 'linux' && spawnSync('gpgv', ['--version']).status !== 0 ? 'GnuPG required for the captured signatures' : false,
+  skip: ubuntuWriterOnly || (process.platform !== 'linux' && spawnSync('gpgv', ['--version']).status !== 0 ? 'GnuPG required for the captured signatures' : false),
 }, async t => {
   const { scope: { tag, source }, request } = JSON.parse(deletedDraftHistory[0].commit.message.split('\n\n')[1])
   const { receipt } = JSON.parse(deletedDraftHistory.at(-1).commit.message.split('\n\n')[1])
@@ -1421,10 +1424,11 @@ test('Beta-first pilot continuation refuses a different digest or moved parent w
 })
 
 // Intent: source selection cannot substitute tag code for the token-bearing reviewed writer.
-test('each active writer guard executes against the actual checkout and rejects a different workflow revision', async t => {
+test('each active writer guard executes against the actual checkout and rejects a different workflow revision', {skip:ubuntuWriterOnly}, async t => {
   const provider = await releaseLedgerProvider(t)
   const workflow = releaseWorkflow()
   for (const [name, job] of Object.entries(workflow.jobs).filter(([, job]) => job.permissions?.contents === 'write')) {
+    assert.equal(job['runs-on'], 'ubuntu-latest', name)
     const guard = job.steps.find(step => step.name === 'Verify the reviewed writer checkout')
     assert.ok(guard, name)
     const env = {PATH:process.env.PATH,GITHUB_WORKFLOW_SHA:provider.scope.source}

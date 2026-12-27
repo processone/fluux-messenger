@@ -437,8 +437,11 @@ test('one remaining record cannot reserve an operation without room to claim and
 const retiredRow = JSON.parse(betaRecovery.rest.commit.message.split('\n\n')[1])
 const betaTag = retiredRow.scope.tag
 const betaNotes = betaRecovery.notes
-const withoutVerifier = process.platform !== 'linux' && spawnSync('gpgv', ['--version']).status !== 0
-const betaTest = (name, check) => test(name, { skip: withoutVerifier ? 'The Ubuntu writer gate requires GnuPG' : false }, check)
+// Git for Windows ships an MSYS gpgv, which refuses any keyring path containing ':' (a drive letter), and release
+// writers verify signatures only on Ubuntu (asserted with the writer guards in release-production.test.mjs).
+const verifierSkip = process.platform === 'win32' ? 'Release writers verify signatures only on Ubuntu'
+  : process.platform !== 'linux' && spawnSync('gpgv', ['--version']).status !== 0 ? 'The Ubuntu writer gate requires GnuPG' : false
+const betaTest = (name, check) => test(name, { skip: verifierSkip }, check)
 const betaProvider = (t, recoverySigning) => releaseLedgerProvider(t, { tag: betaTag, betaRecovery: true, recoverySigning })
 const createBeta = (f, notes = betaNotes) => createReleaseDraft(githubClient(f.token, repository,
   { journal: f.journal(), scope: f.scope }), betaTag, notes)
