@@ -1215,29 +1215,52 @@ mod native {
         }
         if action == "remembered-switch" {
             // FLM-2197: switch remembered accounts in the production bundle,
-            // then log out from a process with an empty cache.
-            let store = Secrets::new(raw);
-            for jid in ["alice@example.com", "bob@example.org"] {
-                let credentials = crate::credentials::StoredCredentials {
-                    jid: jid.into(),
-                    password: "fixture-password".into(),
-                    server: None,
-                };
-                crate::credentials::save(&store, &credentials).unwrap();
-            }
+            // then erase from a process with an empty cache: keep-data logout,
+            // explicit wipe, and logout from a bundle saved before the list.
+            const NAMES: [&str; 4] = ["alice@example.com", "bob@example.org", "last_user", "remembered_accounts"];
             let reopen = || {
                 Secrets::new(Keychain {
                     keychain: Some(SecKeychain::open(&path).unwrap()),
                     ..Keychain::default()
                 })
             };
-            crate::credentials::delete(&reopen()).unwrap();
-            let after = reopen();
-            assert!(crate::credentials::load(&after).unwrap().is_none());
-            for account in ["alice@example.com", "bob@example.org", "last_user", "remembered_accounts"] {
-                assert!(after.get(account).unwrap().is_none(), "{account}");
+            let present = |store: &Secrets<Keychain>| -> Vec<&str> {
+                NAMES.into_iter().filter(|name| store.get(name).unwrap().is_some()).collect()
+            };
+            let sign_in = |store: &Secrets<Keychain>, jid: &str| {
+                let credentials = crate::credentials::StoredCredentials {
+                    jid: jid.into(),
+                    password: "fixture-password".into(),
+                    server: None,
+                };
+                crate::credentials::save(store, &credentials).unwrap();
+            };
+            for pass in ["logout", "explicit wipe", "logout from the earlier layout"] {
+                let store = reopen();
+                if pass == "logout from the earlier layout" {
+                    store
+                        .set("alice@example.com", r#"{"jid":"alice@example.com","password":"fixture-password","server":null}"#)
+                        .unwrap();
+                    store.set("last_user", "alice@example.com").unwrap();
+                } else {
+                    sign_in(&store, "alice@example.com");
+                }
+                sign_in(&store, "bob@example.org");
+                let before = reopen();
+                println!("{pass}: before the erase {:?}", present(&before));
+                assert_eq!(crate::credentials::load(&before).unwrap().unwrap().jid, "bob@example.org");
+                assert!(before.get("alice@example.com").unwrap().is_some());
+                if pass == "explicit wipe" {
+                    crate::credentials::delete_explicit(&reopen()).unwrap();
+                } else {
+                    crate::credentials::delete(&reopen()).unwrap();
+                }
+                let after = reopen();
+                println!("{pass}: after the erase {:?}", present(&after));
+                assert!(present(&after).is_empty());
+                assert!(crate::credentials::load(&after).unwrap().is_none());
             }
-            println!("logout after an account switch erased both remembered sign-ins");
+            println!("each erase after an account switch removed both remembered sign-ins");
             return;
         }
         if action == "seed-bundle" {

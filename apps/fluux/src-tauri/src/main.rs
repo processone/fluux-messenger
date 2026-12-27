@@ -2718,22 +2718,38 @@ mod tests {
     #[ignore = "writes to the keyring of the account running it; run on a disposable account"]
     fn desktop_keyring_probe() {
         use credentials::SecretStore;
+        const NAMES: [&str; 4] = ["alice@example.com", "bob@example.org", "last_user", "remembered_accounts"];
         let keyring = DesktopKeyring("com.processone.fluux.keyring-probe");
-        for jid in ["alice@example.com", "bob@example.org"] {
+        let present = || -> Vec<&str> {
+            NAMES.into_iter().filter(|name| keyring.get(name).unwrap().is_some()).collect()
+        };
+        let sign_in = |jid: &str| {
             let credentials = StoredCredentials {
                 jid: jid.into(),
                 password: "fixture-password".into(),
                 server: None,
             };
             credentials::save(&keyring, &credentials).unwrap();
+        };
+        for pass in ["logout", "logout from the earlier layout"] {
+            if pass == "logout" {
+                sign_in("alice@example.com");
+            } else {
+                keyring
+                    .set("alice@example.com", r#"{"jid":"alice@example.com","password":"fixture-password","server":null}"#)
+                    .unwrap();
+                keyring.set("last_user", "alice@example.com").unwrap();
+            }
+            sign_in("bob@example.org");
+            println!("{pass}: before the erase {:?}", present());
+            assert_eq!(credentials::load(&keyring).unwrap().unwrap().jid, "bob@example.org");
+            assert!(keyring.get("alice@example.com").unwrap().is_some());
+            credentials::delete(&keyring).unwrap();
+            println!("{pass}: after the erase {:?}", present());
+            assert!(present().is_empty());
+            assert!(credentials::load(&keyring).unwrap().is_none());
         }
-        assert_eq!(credentials::load(&keyring).unwrap().unwrap().jid, "bob@example.org");
-        assert!(keyring.get("alice@example.com").unwrap().is_some());
-        credentials::delete(&keyring).unwrap();
-        for account in ["alice@example.com", "bob@example.org", "last_user", "remembered_accounts"] {
-            assert!(keyring.get(account).unwrap().is_none(), "{account}");
-        }
-        println!("logout after an account switch erased both remembered sign-ins");
+        println!("each erase after an account switch removed both remembered sign-ins");
     }
 
     #[test]
