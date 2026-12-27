@@ -81,6 +81,7 @@ export const changelog: ChangelogEntry[] = [
         'Emoji search in your app language now finds names written with œ or æ when you type oe or ae, such as coeur for the hearts in French, in the emoji picker and in suggestions while you type a message',
         'On Android, Fluux no longer crashes when Back closes its last screen, such as the sign-in screen or the conversation list.',
         'Phone keyboards no longer capitalize or autocorrect the Server field on the sign-in screen, and a server address that starts with Tcp:// or TLS:// now signs in like its lowercase form. Before, such an address failed with a connection error.',
+        'On Android, the clock and icons in the status bar are light over Fluux’s dark theme and dark over its light theme. They could stay dark over the dark theme after the system switched to dark mode while Fluux was open, or when Fluux’s theme differed from the system’s.',
       ],
     }],
   },

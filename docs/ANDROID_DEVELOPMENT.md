@@ -318,6 +318,23 @@ logout; the form drops it when either changes. A FAST token, when the server
 offers one, stays in WebView storage as on desktop. Re-run
 `npm run tauri:android:prepare -w @xmpp/fluux` after editing the plugin.
 
+## Status bar
+
+Fluux draws its header under the transparent status bar. The generated activity
+picks the status bar's icon color once, from the system theme, when it is created.
+It handles dark mode changes itself without being recreated, so that color would
+stay as it was when the system switches to or from dark mode while Fluux is open.
+Fluux's own Light or Dark choice can also differ from the system.
+
+The preparation script copies
+`apps/fluux/src-tauri/mobile/android/StatusBarAppearancePlugin.kt` into the
+generated app. Whenever the theme Fluux shows changes, the theme hook sends it
+through the `android_status_bar_theme` command. The plugin then draws light
+icons over the dark theme and dark icons over the light theme. It applies the
+last theme again when an activity resumes, since a recreated activity starts
+from the system's choice. The navigation bar keeps the scrim the activity chose
+at launch.
+
 ## Troubleshooting and validation
 
 - **Unsupported class file major version 69:** an older generated Gradle wrapper

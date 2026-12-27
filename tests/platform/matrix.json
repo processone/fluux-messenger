@@ -165,7 +165,8 @@
         "notificationsManagedByOS",
         "opensLinksInSystemBrowser",
         "scrollInputAlwaysObserved",
-        "suspendedInBackground"
+        "suspendedInBackground",
+        "syncsStatusBarAppearance"
       ]
     },
     {
@@ -280,6 +281,7 @@
       "hasWindowFullscreenEvents",
       "syncsNativeTitleBarTheme",
       "syncsNativeAppearance",
+      "syncsStatusBarAppearance",
       "hasNativeContextMenu",
       "hasMcpBridge",
       "scrollInputAlwaysObserved",

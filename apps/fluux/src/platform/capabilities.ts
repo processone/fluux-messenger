@@ -217,6 +217,8 @@ export interface PlatformCapabilities {
    * follow the app's light/dark theme once told, not only the system's.
    */
   readonly syncsNativeAppearance: boolean
+  /** The status bar's clock and icons follow the app's light/dark theme once told, not only the system's. */
+  readonly syncsStatusBarAppearance: boolean
   /** The unread count goes on a dock or taskbar badge. */
   readonly hasNativeAppBadge: boolean
   /**
@@ -317,6 +319,7 @@ export function deriveCapabilities(shell: PlatformShell, os: PlatformOS, osVersi
     hasWindowFullscreenEvents: desktop,
     syncsNativeTitleBarTheme: desktop,
     syncsNativeAppearance: ios,
+    syncsStatusBarAppearance: shell === 'mobile' && os === 'android',
     hasNativeAppBadge: desktop,
     scrollInputAlwaysObserved: shell === 'mobile',
     hasNativeContextMenu: desktop,

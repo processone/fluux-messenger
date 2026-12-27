@@ -5,6 +5,7 @@ import type { AccentPreset, ThemeDefinition } from '@/themes/types'
 import { resolveTransparency } from '@/themes/transparency'
 import { guardedFocusRing, paintedFocusSurfaces, type FocusRgba } from '@/themes/focusRing'
 import { needsCachedWebPanelShadow, platform } from '@/platform'
+import { setAndroidStatusBarTheme } from '@/platform/android/statusBar'
 import { setIosAppearance } from '@/platform/ios/appearance'
 import { syncKeyboardBackdrop } from '@/platform/ios/keyboardBackdrop'
 import { measureSystemBodySize, rootFontSize } from '@/utils/systemTextSize'
@@ -263,6 +264,7 @@ export function useTheme() {
     const resolved = resolveMode(mode)
     applyThemePalette(getActiveTheme(), resolved, accentPreset, previousVarsRef)
     updateThemeColorMeta(resolved)
+    setAndroidStatusBarTheme(resolved)
 
     // Sync Tauri native title bar
     if (platform().syncsNativeTitleBarTheme) {
@@ -289,6 +291,7 @@ export function useTheme() {
       const resolved = resolveMode(mode)
       applyThemePalette(getActiveTheme(), resolved, accentPreset, previousVarsRef)
       updateThemeColorMeta(resolved)
+      setAndroidStatusBarTheme(resolved)
       syncKeyboardBackdrop()
     }
 
