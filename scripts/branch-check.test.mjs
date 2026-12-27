@@ -9,9 +9,34 @@ const YAML = createRequire(require.resolve('patch-package/package.json'))('yaml'
 const { jobs } = YAML.parse(readFileSync('.github/workflows/branch-check.yml', 'utf8'))
 const join = jobs['javascript-result']
 const [gate] = join.steps
+// The flags of the classifier's one active invocation in a workflow's changes job.
+// Comment lines are skipped, so a commented-out command cannot pass for the real one.
+function classifierFlags(file) {
+  const steps = YAML.parse(readFileSync(file, 'utf8')).jobs.changes.steps.filter(step => step.id === 'classify')
+  assert.equal(steps.length, 1, `${file}: one classify step`)
+  const invocations = steps[0].run.split('\n')
+    .map(line => line.trim())
+    .filter(line => line && !line.startsWith('#'))
+    .map(line => /^scripts\/ci-changed-scopes\.sh((?: --[a-z-]+)*) </.exec(line))
+    .filter(Boolean)
+  assert.equal(invocations.length, 1, `${file}: one active classifier invocation`)
+  return invocations[0][1].trim().split(' ').filter(Boolean)
+}
+
+// The flags the branch check and the batch full suite pass; these cases route paths the way each one does.
+const branchFlags = classifierFlags('.github/workflows/branch-check.yml')
+const batchFlags = classifierFlags('.github/workflows/ci.yml')
+
+test('The branch check classifies with the branch-check mode', () => {
+  assert.deepEqual(branchFlags, ['--branch-check'], 'the changes job must pass --branch-check to the classifier')
+})
+
+test('The batch full suite classifies without the branch-check mode', () => {
+  assert.deepEqual(batchFlags, [], 'ci.yml must keep the fail-safe for batch pull requests')
+})
 
 function classify(paths) {
-  const result = spawnSync('bash', ['scripts/ci-changed-scopes.sh'], {
+  const result = spawnSync('bash', ['scripts/ci-changed-scopes.sh', ...branchFlags], {
     input: paths.join('\n'), encoding: 'utf8',
   })
   assert.ifError(result.error)
@@ -74,6 +99,9 @@ test('Branch paths route app tests and updater contracts independently, and requ
     ['ordinary mixed', [message, native], true, false],
     ['ordinary Rust', [native], false, false],
     ['docs only', ['docs/BRANCH_PILOT.md'], false, false],
+    ['iPhone test scripts only', ['scripts/ios-privacy-cover.test.mjs', 'scripts/native-tests/PrivacyCoverTests.swift', 'scripts/apns-test.mjs'], false, false],
+    ['iPhone test script with native updater', ['scripts/ios-privacy-cover.test.mjs', updater], false, true],
+    ['iPhone test script in a subfolder', ['scripts/native-tests/ios-share/Sender.swift'], true, true],
     ['native updater only', [updater], false, true],
     ['release TLS fixture', ['apps/fluux/src-tauri/nse-openpgp/tests/fixtures/ca.pem'], false, true],
     ['native updater mixed with app', [message, updater], true, true],

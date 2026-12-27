@@ -15,6 +15,7 @@
 # Usage:
 #   printf 'README.md\n' | scripts/ci-changed-scopes.sh
 #   git diff --name-only main... | scripts/ci-changed-scopes.sh
+#   git diff --name-only main... | scripts/ci-changed-scopes.sh --branch-check
 #
 # Two properties this file must keep:
 #
@@ -25,10 +26,52 @@
 #      apps/fluux/src-tauri/* must precede apps/fluux/* or Tauri source would
 #      select JS instead of Rust.
 #
+# --branch-check is passed only by the task branch check (branch-check.yml).
+# In that check, the iPhone test scripts and the iPhone Swift test files below
+# select no product scope, and the APNs push script selects none either. This
+# only skips the product jobs: the informational test change report still reads
+# changed scripts. Batch selection in ci.yml is unchanged: batch pull requests
+# run without the flag, so these paths still select the JavaScript and Rust
+# jobs there. The APNs push script is run by hand, not by any workflow.
+#
 # No git, no network — a pure stdin -> stdout function, so it is testable
 # locally and by scripts/ci-changed-scopes.test.sh.
 #
 set -euo pipefail
+
+branch_check=false
+case "${1:-}" in
+    --branch-check) branch_check=true ;;
+    "") ;;
+    *) echo "usage: ci-changed-scopes.sh [--branch-check] < changed-paths" >&2; exit 2 ;;
+esac
+
+# True for a file that no branch job runs: an iPhone test script under scripts/,
+# one of the iPhone Swift fixtures listed below, or the APNs push script. The
+# Swift names are explicit so the macOS fixtures (MacWidgetsTests.swift,
+# SharedURLTests.swift, the .m files) keep the fail-safe, and a new iPhone
+# fixture starts on the fail-safe until it is listed here. A file one folder
+# deeper is a helper that other suites read, so it keeps the fail-safe too.
+native_only_path() {
+    case "$1" in
+        scripts/native-tests/HingeLayoutTests.swift | scripts/native-tests/IOSAppIntentsTests.swift | \
+        scripts/native-tests/IOSQuickWinsTests.swift | scripts/native-tests/KeyboardLayoutTests.swift | \
+        scripts/native-tests/NotificationContentTests.swift | scripts/native-tests/NotificationDiagnosticBurst.swift | \
+        scripts/native-tests/NotificationDiagnosticContentionTests.swift | scripts/native-tests/NotificationDiagnosticTests.swift | \
+        scripts/native-tests/NotificationPreviewEngineStub.swift | scripts/native-tests/NotificationPreviewEngineTests.swift | \
+        scripts/native-tests/NotificationPreviewTests.swift | scripts/native-tests/NotificationServiceTests.swift | \
+        scripts/native-tests/NotificationTapPayloadTests.swift | scripts/native-tests/NotificationWidgetDiagnosticTests.swift | \
+        scripts/native-tests/PhotoPreparationTests.swift | scripts/native-tests/PreviewLedgerTests.swift | \
+        scripts/native-tests/PreviewTokenTests.swift | scripts/native-tests/PrivacyCoverTests.swift | \
+        scripts/native-tests/UnreadListTests.swift | scripts/native-tests/WidgetDiagnosticContextTests.swift | \
+        scripts/apns-test.mjs)
+            return 0 ;;
+        scripts/ios-*.test.mjs)
+            case "${1#scripts/}" in */*) return 1 ;; esac
+            return 0 ;;
+    esac
+    return 1
+}
 
 # GitHub's pulls/{n}/files endpoint returns at most 3000 entries. At that count
 # the list may be truncated, so we cannot trust it to be complete.
@@ -43,6 +86,10 @@ count=0
 while IFS= read -r path || [ -n "$path" ]; do
     [ -n "$path" ] || continue
     count=$((count + 1))
+
+    if [ "$branch_check" = true ] && native_only_path "$path"; then
+        continue
+    fi
 
     case "$path" in scripts/inspector/*) inspector=true ;; esac
 
