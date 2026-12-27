@@ -264,7 +264,7 @@ function scoreEnglish(candidate: EmojiCandidate, normalizedQuery: string): Emoji
 /** Within an app-language tier the shorter local name wins, as the query covers more of it. */
 function scoreLocalized(term: LocalizedSearchTerm, query: LocalizedQuery): EmojiScore | null {
   const tier = classifyLocalizedTerm(term, query)
-  return tier ? { rank: LOCALIZED_RANKS[tier], matchLength: term.name.length } : null
+  return tier ? { rank: LOCALIZED_RANKS[tier], matchLength: term.nameLength } : null
 }
 
 /** A candidate's better score of its English and app-language matches, or null if neither matches. */

@@ -13,6 +13,16 @@ const packDirectory = new URL('./packs/', import.meta.url)
 const loadPack = (locale: SupportedLanguage): EmojiSearchPack => JSON.parse(
   readFileSync(new URL(`emoji-search-${locale}.json`, packDirectory), 'utf8'),
 )
+const visibleIds = new Set(data.categories.flatMap(category => category.emojis))
+
+/** Visible emoji whose name or a keyword, as the pack writes it, contains one of `spellings`. */
+function packIdsContaining(locale: SupportedLanguage, spellings: string[]) {
+  return Object.entries(loadPack(locale).entries)
+    .filter(([id, terms]) => visibleIds.has(id)
+      && terms.some(term => spellings.some(spelling => term.toLowerCase().includes(spelling))))
+    .map(([id]) => id)
+    .sort()
+}
 
 beforeAll(async () => {
   // Use the whole native catalog without applying this test runner's font limitations.
@@ -74,6 +84,15 @@ it('preserves the catalog order of tied Chinese single-character matches', async
   ])
 })
 
+// The same safeguard holds for a letter that search spells with two, such as æ.
+it('preserves the Danish pack order for the one-letter query æ', async () => {
+  const search = createLocalizedEmojiSearch(loadPack('da'))
+  const results = await search('æ')
+  expect(results?.slice(0, 6).map(({ id }) => id)).toEqual([
+    'grin', 'rolling_on_the_floor_laughing', 'joy', 'smiling_face_with_3_hearts', 'heart_eyes', 'yum',
+  ])
+})
+
 it('ranks the exact English train ID ahead of the French name of a different emoji', async () => {
   const search = createLocalizedEmojiSearch(loadPack('fr'))
   const results = await search('train')
@@ -86,6 +105,18 @@ it('folds Latin accents but retains Arabic combining marks', async () => {
   const arabic = createLocalizedEmojiSearch(loadPack('ar'))
   expect((await arabic('وجه يقبّل'))?.[0]?.id).toBe('kissing')
   expect((await arabic('وجه يقبل'))?.some(({ id }) => id === 'kissing')).toBe(false)
+})
+
+// Most keyboards have no œ or æ key, so people type coeur for the CLDR name cœur.
+it.each(['coeur', 'CŒUR', 'cœur'])('finds every emoji the French pack tags cœur for %s', async query => {
+  const ids = (await createLocalizedEmojiSearch(loadPack('fr'))(query))?.map(({ id }) => id) ?? []
+  expect(ids).toContain('heart')
+  expect(ids.sort()).toEqual(packIdsContaining('fr', ['cœur', 'coeur']))
+})
+
+it.each(['kaerlighed', 'KÆRLIGHED'])('finds the Danish love emoji for %s', async query => {
+  const ids = (await createLocalizedEmojiSearch(loadPack('da'))(query))?.map(({ id }) => id) ?? []
+  expect(ids.sort()).toEqual(packIdsContaining('da', ['kærlighed']))
 })
 
 it('caps broad results and still finds an English ID missing from the local data', async () => {
