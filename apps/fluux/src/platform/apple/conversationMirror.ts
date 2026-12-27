@@ -44,7 +44,7 @@ async function avatarBytes(url: string, signal: AbortSignal): Promise<ArrayBuffe
   return blob.arrayBuffer()
 }
 
-// Tauri runs each command in its own task, so two names writes submitted together can reach the App Group in
+// On iPhone, Tauri runs each command in its own task, so two names writes submitted together can reach the App Group in
 // the opposite order and let a stale snapshot restore filtering or clear the logout marker. Every names write
 // therefore starts only after the previous one was acknowledged, which the native side does as soon as the
 // names are published, never after the share-suggestion work.
@@ -73,13 +73,16 @@ async function submitNames(
   isCurrent?: () => boolean,
 ): Promise<WidgetWriteResult | undefined> {
   const { invoke } = await import('@tauri-apps/api/core')
-  return sendInOrder(async () => {
+  const send = async () => {
     const tagged = platform().os === 'ios' && await registered
     if (isCurrent && !isCurrent()) return undefined
     return invoke<WidgetWriteResult | undefined>(mirrorCommand('set_sender_names'), {
       names: tagged ? { ...names, document: documentId } : names,
     })
-  })
+  }
+  // The macOS widget bridge acknowledges only after its own work, so queueing behind it would hold a logout
+  // wipe behind a stalled write; only the iPhone acknowledges at the save.
+  return platform().os === 'ios' ? sendInOrder(send) : send()
 }
 
 // Wipes and image writes remain ordered across session hook remounts.
