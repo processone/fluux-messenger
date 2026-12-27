@@ -67,6 +67,7 @@
         "credentialsLoaded": "Legitimationsoplysninger indlæst fra nøglering",
         "keychainSaveFailed": "Din adgangskode blev ikke gemt, fordi systemnøgleringen er låst eller utilgængelig.",
         "keychainEarlierErasePending": "Din adgangskode blev ikke gemt, fordi en tidligere gemt adgangskode endnu ikke kunne fjernes. Prøv igen ved at logge ud, afslutte og genåbne Fluux, tillade adgang hvis systemet spørger, og derefter logge ind med »Husk mig«.",
+        "keychainEraseNotKept": "Fluux kunne ikke sikre sig, at din gemte adgangskode blev fjernet, så den kan stadig ligge på denne enhed. Prøv igen ved at logge ud eller logge ind uden at markere »Husk mig«.",
         "connecting": "Opretter forbindelse...",
         "connect": "Opret forbindelse",
         "showPassword": "Vis adgangskode",

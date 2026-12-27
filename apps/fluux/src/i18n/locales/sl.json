@@ -67,6 +67,7 @@
         "credentialsLoaded": "Poverilnice naložene iz obeska za ključe",
         "keychainSaveFailed": "Geslo ni bilo shranjeno, ker je sistemska zbirka ključev zaklenjena ali nedosegljiva.",
         "keychainEarlierErasePending": "Geslo ni bilo shranjeno, ker prej shranjenega gesla še ni bilo mogoče odstraniti. Če želite poskusiti znova, se odjavite, zaprite in znova odprite Fluux, dovolite dostop, če ga sistem zahteva, in se nato prijavite z možnostjo »Zapomni si me«.",
+        "keychainEraseNotKept": "Fluux ni mogel preveriti, ali je bilo shranjeno geslo odstranjeno, zato je morda še vedno v tej napravi. Če želite poskusiti znova, se odjavite ali se prijavite, ne da bi označili »Zapomni si me«.",
         "connecting": "Povezovanje...",
         "connect": "Poveži se",
         "showPassword": "Prikaži geslo",

@@ -67,6 +67,7 @@
         "credentialsLoaded": "Hitelesítő adatok betöltve a Kulcskarikából",
         "keychainSaveFailed": "A jelszó nem lett elmentve, mert a rendszerkulcstartó zárolva van vagy nem érhető el.",
         "keychainEarlierErasePending": "A jelszó nem lett elmentve, mert egy korábban mentett jelszót még nem sikerült eltávolítani. Az újrapróbálkozáshoz jelentkezzen ki, lépjen ki a Fluuxból és nyissa meg újra, engedélyezze a hozzáférést, ha a rendszer kéri, majd jelentkezzen be az „Emlékezz rám” beállítással.",
+        "keychainEraseNotKept": "A Fluux nem tudta ellenőrizni, hogy a mentett jelszó törlődött-e, ezért lehet, hogy még ezen az eszközön van. Az újrapróbálkozáshoz jelentkezzen ki, vagy jelentkezzen be az „Emlékezz rám” bejelölése nélkül.",
         "connecting": "Csatlakozás...",
         "connect": "Csatlakozás",
         "showPassword": "Jelszó megjelenítése",

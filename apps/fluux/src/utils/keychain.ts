@@ -7,7 +7,7 @@
 
 import { platform } from '@/platform'
 import { knownLoginAccounts } from '@/utils/loginMinimum'
-import { storeNativeLocalWrites } from '@/utils/nativeLocalStorage'
+import { keepsNativeLocalWrites, storeNativeLocalWrites } from '@/utils/nativeLocalStorage'
 
 export interface StoredCredentials {
   jid: string
@@ -88,11 +88,16 @@ let keychainUnavailableThisLaunch = false
 // counts as remembered, even when its native answer arrives after the erase's.
 let erasesAsked = 0
 
+// The erase record this page asked for that neither the app confirmed nor
+// native storage stored (see CredentialErase), until the app confirms it.
+let unkeptErase: string | null = null
+
 /** Reset the per-launch keychain state between tests. */
 export function resetKeychainLaunchStateForTesting(): void {
   keychainUnavailableThisLaunch = false
   latestSave = Promise.resolve()
   erasesAsked = 0
+  unkeptErase = null
 }
 
 /**
@@ -189,6 +194,7 @@ function sendEraseRecord(record: EraseRecord, timeoutMs = KEYCHAIN_DELETE_TIMEOU
       if (unconfirmedErase()?.id === record.id) {
         localStorage.removeItem(STORAGE_KEY_UNCONFIRMED_ERASE)
       }
+      if (unkeptErase === record.id) unkeptErase = null
       return true
     },
     (error) => {
@@ -402,7 +408,17 @@ export async function markCredentialErasePending(options: CredentialEraseOptions
   const started = Date.now()
   const stored = withinDeadline(storeNativeLocalWrites(localStorage), KEYCHAIN_DELETE_TIMEOUT_MS, false)
   const kept = await eitherTrue(sendEraseRecord(record), stored)
+  unkeptErase = kept ? null : record.id
   return { kept, waitedMs: Date.now() - started }
+}
+
+/**
+ * Whether every erase this page asked for outlasts it: the app confirmed its
+ * record, or native storage keeps it (iPhone) and stored this page's copy.
+ */
+function erasesKept(): boolean {
+  if (localStorage.getItem(STORAGE_KEY_UNCONFIRMED_ERASE) === null) return true
+  return keepsNativeLocalWrites(localStorage) && unkeptErase === null
 }
 
 /** True as soon as either is true; false once both are false. */
@@ -426,9 +442,11 @@ function eitherTrue(first: Promise<boolean>, second: Promise<boolean>): Promise<
  * macOS auth dialogs; a save still running when it arrives finishes first.
  * An erase that fails or outlasts its deadline stays recorded: the next
  * erase, or the next read of the saved sign-in, runs it. Its native call goes
- * on after the deadline.
+ * on after the deadline. Resolves, once this attempt is over, to whether every
+ * erase this page asked for outlasts it (see CredentialErase); when one may
+ * not, a password it removes may stay until a later attempt.
  */
-export async function deleteCredentials(options: DeleteCredentialsOptions = {}): Promise<void> {
+export async function deleteCredentials(options: DeleteCredentialsOptions = {}): Promise<boolean> {
   const { purpose, recorded } = options
   const host = platform()
   const deadlineMs = purpose === 'logout' && host.shell === 'desktop' && host.os === 'macos'
@@ -439,7 +457,7 @@ export async function deleteCredentials(options: DeleteCredentialsOptions = {}):
   if (!host.nativeKeychain) {
     localStorage.removeItem(STORAGE_KEY_HAS_CREDENTIALS)
     console.log('[Fluux] Keychain: delete skipped (no native keychain)')
-    return
+    return true
   }
 
   try {
@@ -476,4 +494,5 @@ export async function deleteCredentials(options: DeleteCredentialsOptions = {}):
   } catch (error) {
     console.error('[Fluux] Keychain: failed to delete credentials; the next erase tries again:', error)
   }
+  return erasesKept()
 }

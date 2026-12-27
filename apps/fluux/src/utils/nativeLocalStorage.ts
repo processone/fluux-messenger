@@ -66,6 +66,11 @@ export async function persistNativeLocalItem(storage: Storage, key: string, valu
   await bridge.persist(key, value)
 }
 
+/** Whether native storage keeps this storage's writes across a restart. */
+export function keepsNativeLocalWrites(storage: Storage): boolean {
+  return installed.has(storage)
+}
+
 /**
  * Sends the writes made so far to native storage now; resolves to whether
  * native storage stored them, and to false where it is not installed.

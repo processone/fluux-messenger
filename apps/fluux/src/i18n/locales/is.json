@@ -67,6 +67,7 @@
         "credentialsLoaded": "Skilríki hlaðin úr lyklakippu",
         "keychainSaveFailed": "Lykilorðið þitt var ekki vistað því kerfislyklakippan er læst eða ekki tiltæk.",
         "keychainEarlierErasePending": "Lykilorðið þitt var ekki vistað því ekki tókst enn að fjarlægja lykilorð sem var vistað áður. Til að reyna aftur skaltu skrá þig út, hætta í Fluux og opna það aftur, leyfa aðgang ef kerfið biður um það og skrá þig svo inn með „Muna eftir mér“.",
+        "keychainEraseNotKept": "Fluux gat ekki gengið úr skugga um að vistaða lykilorðið þitt hafi verið fjarlægt, svo það gæti enn verið á þessu tæki. Til að reyna aftur skaltu skrá þig út eða skrá þig inn án þess að haka við „Muna eftir mér“.",
         "connecting": "Tengist...",
         "connect": "Tengjast",
         "showPassword": "Sýna lykilorð",

@@ -67,6 +67,7 @@
         "credentialsLoaded": "Credencials carregades del clauer",
         "keychainSaveFailed": "La contrasenya no s'ha desat perquè el clauer del sistema està bloquejat o no està disponible.",
         "keychainEarlierErasePending": "La contrasenya no s'ha desat perquè encara no s'ha pogut eliminar una contrasenya desada abans. Per tornar-ho a provar, tanca la sessió, surt del Fluux i torna'l a obrir, permet l'accés si el sistema ho demana i inicia la sessió amb «Recorda'm».",
+        "keychainEraseNotKept": "Fluux no ha pogut comprovar que s'hagi eliminat la contrasenya desada, de manera que encara pot ser en aquest dispositiu. Per tornar-ho a provar, tanca la sessió o inicia la sessió sense marcar «Recorda'm».",
         "connecting": "Connectant...",
         "connect": "Connecta",
         "showPassword": "Mostra el mot de pas",

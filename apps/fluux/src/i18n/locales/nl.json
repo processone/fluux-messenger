@@ -67,6 +67,7 @@
         "credentialsLoaded": "Inloggegevens geladen uit Sleutelhanger",
         "keychainSaveFailed": "Je wachtwoord is niet opgeslagen omdat de systeemsleutelbos vergrendeld of niet beschikbaar is.",
         "keychainEarlierErasePending": "Je wachtwoord is niet opgeslagen omdat een eerder opgeslagen wachtwoord nog niet kon worden verwijderd. Log uit om het opnieuw te proberen, sluit Fluux af en open het opnieuw, sta toegang toe als het systeem erom vraagt en log daarna in met ‘Onthoud mij’.",
+        "keychainEraseNotKept": "Fluux kon niet controleren of je opgeslagen wachtwoord is verwijderd, dus het kan nog op dit apparaat staan. Log uit om het opnieuw te proberen, of log in zonder ‘Onthoud mij’ aan te vinken.",
         "connecting": "Verbinden...",
         "connect": "Verbinden",
         "showPassword": "Wachtwoord tonen",

@@ -5,7 +5,7 @@ import { clearAutoReconnectCredentials, clearLocalData } from './clearLocalData'
 import { readConnectionMinimum, saveConnectionMinimum } from './connectionMinimum'
 import { LAST_LOGIN_JID, loginMinimum, retainPreviousLoginMinimum } from './loginMinimum'
 import { setPlatformForTesting } from '@/platform'
-import { markCredentialErasePending, resetKeychainLaunchStateForTesting, saveCredentials } from '@/utils/keychain'
+import { deleteCredentials, markCredentialErasePending, resetKeychainLaunchStateForTesting, saveCredentials } from '@/utils/keychain'
 
 const mockInvoke = vi.hoisted(() => vi.fn())
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mockInvoke }))
@@ -145,6 +145,34 @@ it('erases a password saved after a logout whose erase is still pending', async 
     ['record_credential_erase', false],
     ['save_credentials', 'bea@xmpp.fixture.test'],
     ['record_credential_erase', true],
+    ['delete_credentials', null],
+  ])
+})
+
+// FLM-2197 review: a full wipe goes on within its deadline when the app
+// keeps no record of its erase. The record, naming the accounts the wipe
+// forgets, stays for the next attempt, which erases their sign-ins.
+it('keeps a full wipe\'s erase and its accounts for another attempt when the app kept no record', async () => {
+  localStorage.clear()
+  resetKeychainLaunchStateForTesting()
+  mockInvoke.mockReset()
+  const restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'windows' })
+  mockInvoke.mockImplementation((command: string) => command === 'record_credential_erase'
+    ? Promise.reject('Credential changes could not be kept: no file for them')
+    : Promise.resolve(undefined))
+  localStorage.setItem(LAST_LOGIN_JID, 'bea@xmpp.fixture.test')
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    await clearLocalData({ allAccounts: true })
+    expect(localStorage.getItem(LAST_LOGIN_JID)).toBeNull()
+    expect(mockInvoke.mock.calls.map(([command]) => command)).not.toContain('delete_credentials')
+
+    mockInvoke.mockReset().mockResolvedValue(undefined)
+    expect(await deleteCredentials()).toBe(true)
+  } finally { errors.mockRestore(); restorePlatform() }
+
+  expect(mockInvoke.mock.calls.map(([command, args]) => [command, args?.accounts ?? null])).toEqual([
+    ['record_credential_erase', ['bea@xmpp.fixture.test']],
     ['delete_credentials', null],
   ])
 })

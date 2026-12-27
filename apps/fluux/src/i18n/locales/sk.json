@@ -67,6 +67,7 @@
         "credentialsLoaded": "Prihlasovacie údaje načítané z kľúčenky",
         "keychainSaveFailed": "Heslo sa neuložilo, pretože systémový zväzok kľúčov je zamknutý alebo nedostupný.",
         "keychainEarlierErasePending": "Heslo sa neuložilo, pretože skôr uložené heslo sa zatiaľ nepodarilo odstrániť. Ak to chcete skúsiť znova, odhláste sa, ukončite a znova otvorte Fluux, povoľte prístup, ak oň systém požiada, a potom sa prihláste s voľbou „Zapamätať si ma“.",
+        "keychainEraseNotKept": "Fluux nemohol overiť, že uložené heslo bolo odstránené, takže môže v tomto zariadení zostať. Ak to chcete skúsiť znova, odhláste sa alebo sa prihláste bez začiarknutia „Zapamätať si ma“.",
         "connecting": "Pripája sa...",
         "connect": "Pripojiť",
         "showPassword": "Zobraziť heslo",

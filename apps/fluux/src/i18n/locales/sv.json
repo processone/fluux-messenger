@@ -67,6 +67,7 @@
         "credentialsLoaded": "Inloggningsuppgifter laddade från nyckelringen",
         "keychainSaveFailed": "Lösenordet sparades inte eftersom systemnyckelringen är låst eller inte tillgänglig.",
         "keychainEarlierErasePending": "Lösenordet sparades inte eftersom ett tidigare sparat lösenord inte kunde tas bort än. Försök igen genom att logga ut, avsluta och öppna Fluux igen, tillåta åtkomst om systemet frågar och sedan logga in med ”Kom ihåg mig”.",
+        "keychainEraseNotKept": "Fluux kunde inte säkerställa att ditt sparade lösenord togs bort, så det kan fortfarande finnas på den här enheten. Försök igen genom att logga ut, eller logga in utan att markera ”Kom ihåg mig”.",
         "connecting": "Ansluter...",
         "connect": "Anslut",
         "showPassword": "Visa lösenord",

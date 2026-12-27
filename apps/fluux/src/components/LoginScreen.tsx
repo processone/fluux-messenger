@@ -12,7 +12,7 @@ import { useTranslation } from 'react-i18next'
 import { BrandMark } from './brand/BrandMark'
 import { detectRenderLoop } from '@/utils/renderLoopDetector'
 import { useConnectionStatus, useConnectionActions, useXMPPContext, deleteFastToken, classifyConnectionError, validateBareJid, connectionStore } from '@fluux/sdk'
-import { Loader2, KeyRound, Eye, EyeOff, Wrench } from 'lucide-react'
+import { Loader2, KeyRound, Eye, EyeOff, Wrench, AlertTriangle } from 'lucide-react'
 import { saveSession } from '@/utils/sessionStorage'
 import { onSignInAccepted } from '@/utils/signInAccepted'
 import { getResource } from '@/utils/xmppResource'
@@ -123,6 +123,9 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   const [showServerField, setShowServerField] = useState(false)
   const passwordInputRef = useRef<HTMLInputElement>(null)
   const [loadedFromKeychain, setLoadedFromKeychain] = useState(false)
+  // An erase of the saved sign-in, such as the logout's that opened this
+  // form, may not outlast this page (see deleteCredentials).
+  const [eraseNotKept, setEraseNotKept] = useState(false)
   const [credentialsModified, setCredentialsModified] = useState(false)
   const [usesKeychain, setUsesKeychain] = useState(false)
   const [isLoadingCredentials, setIsLoadingCredentials] = useState(true)
@@ -175,7 +178,9 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
       // ran. This runs any erase left recorded, whatever ended it, and asks
       // nothing of the keychain when none is left.
       if (usesKeychain) {
-        void deleteCredentials(getReconnectIntent() === 'logged-out' ? { purpose: 'logout' } : {})
+        void (async () => {
+          if (!(await deleteCredentials(getReconnectIntent() === 'logged-out' ? { purpose: 'logout' } : {}))) setEraseNotKept(true)
+        })()
       }
 
       // Load remember me preference
@@ -461,6 +466,8 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
           const recorded = await markCredentialErasePending()
           await deleteCredentials({ recorded })
           setLoadedFromKeychain(false)
+          // This form is gone once online, so the chat view's toasts say so.
+          if (!recorded.kept) useToastStore.getState().addToast('error', { text: t('login.keychainEraseNotKept'), wrap: true }, 0)
         } catch (err) {
           console.error('Failed to delete credentials from keychain:', err)
         }
@@ -734,6 +741,12 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
             <div className="flex items-center gap-2 text-xs text-fluux-green">
               <KeyRound className="size-3" />
               {t('login.credentialsLoaded')}
+            </div>
+          )}
+          {eraseNotKept && (
+            <div role="status" className="flex items-start gap-2 text-xs text-fluux-error">
+              <AlertTriangle className="size-3 mt-0.5 shrink-0" />
+              {t('login.keychainEraseNotKept')}
             </div>
           )}
 

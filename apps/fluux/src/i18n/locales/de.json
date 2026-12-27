@@ -67,6 +67,7 @@
         "credentialsLoaded": "Anmeldedaten aus Schlüsselbund geladen",
         "keychainSaveFailed": "Dein Passwort wurde nicht gespeichert, weil der System-Schlüsselbund gesperrt oder nicht verfügbar ist.",
         "keychainEarlierErasePending": "Dein Passwort wurde nicht gespeichert, weil ein früher gespeichertes Passwort noch nicht entfernt werden konnte. Melde dich ab, beende Fluux und öffne es erneut, erlaube den Zugriff, falls das System fragt, und melde dich dann mit „Angemeldet bleiben“ an.",
+        "keychainEraseNotKept": "Fluux konnte nicht sicherstellen, dass dein gespeichertes Passwort entfernt wurde, daher kann es noch auf diesem Gerät liegen. Melde dich ab, um es erneut zu versuchen, oder melde dich an, ohne „Angemeldet bleiben“ anzukreuzen.",
         "connecting": "Verbinden...",
         "connect": "Verbinden",
         "showPassword": "Passwort anzeigen",

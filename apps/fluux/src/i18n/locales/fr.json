@@ -67,6 +67,7 @@
         "credentialsLoaded": "Identifiants chargés depuis le Trousseau",
         "keychainSaveFailed": "Votre mot de passe n'a pas été enregistré, car le trousseau système est verrouillé ou indisponible.",
         "keychainEarlierErasePending": "Votre mot de passe n'a pas été enregistré, car un mot de passe enregistré auparavant n'a pas encore pu être supprimé. Pour réessayer, déconnectez-vous, quittez et rouvrez Fluux, autorisez l'accès si le système le demande, puis connectez-vous avec « Se souvenir de moi ».",
+        "keychainEraseNotKept": "Fluux n'a pas pu s'assurer que votre mot de passe enregistré a été supprimé, il se peut donc qu'il soit encore sur cet appareil. Pour réessayer, déconnectez-vous, ou connectez-vous sans cocher « Se souvenir de moi ».",
         "connecting": "Connexion...",
         "connect": "Se connecter",
         "showPassword": "Afficher le mot de passe",

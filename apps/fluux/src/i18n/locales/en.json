@@ -67,6 +67,7 @@
         "credentialsLoaded": "Credentials loaded from Keychain",
         "keychainSaveFailed": "Your password was not saved because the system keychain is locked or unavailable.",
         "keychainEarlierErasePending": "Your password was not saved because a password saved earlier could not be removed yet. To try again, log out, quit and reopen Fluux, allow access if your system asks, then sign in with Remember me.",
+        "keychainEraseNotKept": "Fluux could not make sure your saved password was removed, so it may still be on this device. To try again, log out, or sign in with Remember me unticked.",
         "connecting": "Connecting...",
         "connect": "Connect",
         "showPassword": "Show password",

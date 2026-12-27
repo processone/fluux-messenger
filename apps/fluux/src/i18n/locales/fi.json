@@ -67,6 +67,7 @@
         "credentialsLoaded": "Tunnukset ladattu avainnipusta",
         "keychainSaveFailed": "Salasanaasi ei tallennettu, koska järjestelmän avainnippu on lukittu tai ei käytettävissä.",
         "keychainEarlierErasePending": "Salasanaasi ei tallennettu, koska aiemmin tallennettua salasanaa ei vielä voitu poistaa. Yritä uudelleen kirjautumalla ulos, sulkemalla Fluux ja avaamalla se uudelleen, sallimalla käyttö, jos järjestelmä kysyy, ja kirjautumalla sitten sisään valinnalla ”Muista minut”.",
+        "keychainEraseNotKept": "Fluux ei voinut varmistaa, että tallennettu salasanasi poistettiin, joten se voi olla yhä tällä laitteella. Yritä uudelleen kirjautumalla ulos tai kirjautumalla sisään valitsematta kohtaa ”Muista minut”.",
         "connecting": "Yhdistetään...",
         "connect": "Yhdistä",
         "showPassword": "Näytä salasana",

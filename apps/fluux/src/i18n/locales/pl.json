@@ -67,6 +67,7 @@
         "credentialsLoaded": "Dane logowania załadowane z pęku kluczy",
         "keychainSaveFailed": "Hasło nie zostało zapisane, ponieważ systemowy pęk kluczy jest zablokowany lub niedostępny.",
         "keychainEarlierErasePending": "Hasło nie zostało zapisane, ponieważ nie udało się jeszcze usunąć wcześniej zapisanego hasła. Aby spróbować ponownie, wyloguj się, zamknij i ponownie otwórz Fluux, zezwól na dostęp, jeśli system o to poprosi, a potem zaloguj się z opcją „Zapamiętaj mnie”.",
+        "keychainEraseNotKept": "Fluux nie mógł upewnić się, że zapisane hasło zostało usunięte, więc może ono nadal znajdować się na tym urządzeniu. Aby spróbować ponownie, wyloguj się lub zaloguj się bez zaznaczania opcji „Zapamiętaj mnie”.",
         "connecting": "Łączenie...",
         "connect": "Połącz",
         "showPassword": "Pokaż hasło",

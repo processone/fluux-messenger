@@ -628,9 +628,9 @@ describe('keychain utilities', () => {
   })
 
   // FLM-2197 review: on iPhone a logout goes on once either the app or native
-  // storage keeps its erase, so a restart still runs it; with neither, it
-  // goes on after one deadline saying so, runs no erase the app has no record
-  // of, and keeps the record for this page to send again.
+  // storage keeps its erase, so a restart still runs it; with neither, its
+  // record and its erase go on after one deadline saying so, run no erase the
+  // app has no record of, and keep the record for this page to send again.
   describe('iPhone erase handoff', () => {
     it.each(['stored', 'failed', 'held'] as const)('with native storage %s and no answer from the app', async (outcome) => {
       usePlatform('mobile', 'ios')
@@ -658,9 +658,9 @@ describe('keychain utilities', () => {
         const recorded = await logout
         const deletion = deleteCredentials({ recorded })
         await vi.advanceTimersByTimeAsync(2500)
-        await deletion
 
         expect(recorded.kept).toBe(outcome === 'stored')
+        expect(await deletion).toBe(outcome === 'stored')
         expect(commands()).not.toContain('delete_credentials')
         const [{ id }] = argsOf('record_credential_erase')
         expect(JSON.parse(localStorage.getItem(UNCONFIRMED_ERASE_KEY)!).id).toBe(id)

@@ -454,7 +454,7 @@ describe('performLogout', () => {
     try {
       saveSession(JID, 'secret', SERVER)
       let answer!: () => void
-      vi.mocked(deleteCredentials).mockImplementationOnce(() => new Promise<void>(resolve => { answer = resolve }))
+      vi.mocked(deleteCredentials).mockImplementationOnce(() => new Promise<boolean>(resolve => { answer = () => resolve(true) }))
       let completed = false
       const logout = performLogout({ disconnect: vi.fn().mockResolvedValue(undefined), jid: JID, shouldCleanLocalData: false })
         .then(() => { completed = true })
@@ -507,7 +507,7 @@ describe('performLogout', () => {
     const restore = setPlatformForTesting({ shell: 'desktop', os: 'windows' })
     vi.useFakeTimers()
     try {
-      vi.mocked(deleteCredentials).mockImplementationOnce(() => new Promise<void>(() => {}))
+      vi.mocked(deleteCredentials).mockImplementationOnce(() => new Promise<boolean>(() => {}))
       const logout = performLogout({ disconnect: vi.fn().mockResolvedValue(undefined), jid: JID, shouldCleanLocalData: false })
       await vi.advanceTimersByTimeAsync(2500)
       await logout

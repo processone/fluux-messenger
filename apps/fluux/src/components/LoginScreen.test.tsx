@@ -1303,6 +1303,30 @@ describe('LoginScreen credential validation', () => {
         expect(mockNativeRecord.mock.invocationCallOrder[0]).toBeLessThan(mockNativeDelete.mock.invocationCallOrder[0])
         expect(mockGetCredentials).not.toHaveBeenCalled()
     })
+    // FLM-2197 review: logout opens this form with its erase record unconfirmed
+    // when the app did not keep it in time. The form sends it again, and while
+    // the app keeps nothing, says a saved password may remain.
+    it.each([
+        ['keeps', true],
+        ['refuses', false],
+    ] as const)('tells whether a saved password may remain when the app %s the erase record again', async (_, keeps) => {
+        setTestPlatform('desktop', 'windows')
+        localStorage.setItem('xmpp-unconfirmed-credential-erase', JSON.stringify({ id: 'logout', explicit: false, accounts: ['saved@example.invalid'] }))
+        mockDeleteCredentials.mockImplementation(keychainModule.actual!.deleteCredentials)
+        if (keeps) mockNativeRecord.mockResolvedValue(undefined)
+        else mockNativeRecord.mockRejectedValue('Credential changes could not be kept: no file for them')
+        mockNativeDelete.mockResolvedValue(undefined)
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+        try {
+            render(<LoginScreen />)
+            await waitFor(() => expect(mockDeleteCredentials.mock.results[0]?.value).toBeDefined())
+            await act(() => mockDeleteCredentials.mock.results[0].value)
+
+            expect(mockNativeRecord).toHaveBeenCalledWith({ id: 'logout', explicit: false, accounts: ['saved@example.invalid'], after: null })
+            expect(mockNativeDelete).toHaveBeenCalledTimes(keeps ? 1 : 0)
+            expect(screen.queryByText('login.keychainEraseNotKept') !== null).toBe(!keeps)
+        } finally { errors.mockRestore() }
+    })
     // FLM-2197 review: with nothing recorded, opening the form records no
     // erase and reads no saved sign-in; the app answers the erase it runs
     // without reaching the keychain.
@@ -1375,6 +1399,34 @@ describe('LoginScreen credential validation', () => {
         expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith({ id: expect.any(String), explicit: false, accounts: expect.any(Array), after: null })
         // The form's start ran one, with nothing recorded; the sign-in the other.
         expect(mockNativeDelete).toHaveBeenCalledTimes(2)
+    })
+    // FLM-2197 review: an unticked sign-in's erase that the app did not keep
+    // in time may not outlast this page. The sign-in goes on, and the chat
+    // view's toasts say a saved password may remain, whole.
+    it.each([
+        ['keeps', true],
+        ['refuses', false],
+    ] as const)('tells whether a saved password may remain when the app %s an unticked sign-in\'s erase record', async (_, keeps) => {
+        setTestPlatform('desktop', 'windows')
+        useToastStore.setState({ toasts: [] })
+        mockDeleteCredentials.mockImplementation(keychainModule.actual!.deleteCredentials)
+        if (keeps) mockNativeRecord.mockResolvedValue(undefined)
+        else mockNativeRecord.mockRejectedValue('Credential changes could not be kept: no file for them')
+        mockNativeDelete.mockResolvedValue(undefined)
+        mockConnect.mockResolvedValue({ jid: 'fixture@example.invalid', authentication: { method: 'password', mechanism: 'PLAIN' } })
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+        try {
+            const { container } = render(<LoginScreen />)
+            await screen.findByText('login.storedInKeychain')
+            fireEvent.change(container.querySelector('#jid')!, { target: { value: 'fixture@example.invalid' } })
+            fireEvent.change(container.querySelector('#password')!, { target: { value: 'typed-secret' } })
+            fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
+
+            await waitFor(() => expect(mockConnect).toHaveBeenCalledOnce())
+            expect(useToastStore.getState().toasts).toEqual(keeps ? [] : [
+                expect.objectContaining({ type: 'error', message: 'login.keychainEraseNotKept', wrap: true }),
+            ])
+        } finally { errors.mockRestore(); useToastStore.setState({ toasts: [] }) }
     })
     it('preserves a prefilled keychain password after FAST and replaces it only after password validation', async () => {
         mockHasSavedCredentials.mockReturnValue(true)

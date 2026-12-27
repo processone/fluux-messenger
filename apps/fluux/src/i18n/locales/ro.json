@@ -67,6 +67,7 @@
         "credentialsLoaded": "Credențiale încărcate din Keychain",
         "keychainSaveFailed": "Parola nu a fost salvată deoarece inelul de chei al sistemului este blocat sau indisponibil.",
         "keychainEarlierErasePending": "Parola nu a fost salvată deoarece o parolă salvată anterior nu a putut fi încă eliminată. Pentru a încerca din nou, deconectează-te, închide și redeschide Fluux, permite accesul dacă sistemul îl cere, apoi conectează-te cu „Ține-mă minte”.",
+        "keychainEraseNotKept": "Fluux nu s-a putut asigura că parola salvată a fost eliminată, așa că ar putea fi încă pe acest dispozitiv. Pentru a încerca din nou, deconectează-te sau conectează-te fără să bifezi „Ține-mă minte”.",
         "connecting": "Se conectează...",
         "connect": "Conectare",
         "showPassword": "Arată parola",
