@@ -1023,8 +1023,6 @@ import UniformTypeIdentifiers
         let stalled = write(stallSuggestions: true)
         precondition(stalled.published && !stalled.completed, "published is reported while the suggestion callback stalls")
         precondition(SharedNames.load(root: root).mentionsOnlyRooms == [room], "the names were saved by then")
-        let loggedOut = write(signedOut: true, stallSuggestions: true)
-        precondition(loggedOut.published && NotificationMirror.isSignedOut(root: root), "a logout is acknowledged without the suggestion callback")
         // Removing an unreferenced avatar can fail; the names are published all the same.
         let avatars = root.appendingPathComponent("Avatars", isDirectory: true)
         try FileManager.default.createDirectory(at: avatars, withIntermediateDirectories: true)
@@ -1033,6 +1031,9 @@ import UniformTypeIdentifiers
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: avatars.path) }
         precondition(write().published && SharedNames.load(root: root).mentionsOnlyRooms == [room],
                      "a failed avatar cleanup does not make published names look unpublished")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: avatars.path)
+        let loggedOut = write(signedOut: true, stallSuggestions: true)
+        precondition(loggedOut.published && NotificationMirror.isSignedOut(root: root), "a logout is acknowledged without the suggestion callback")
     }
 
     /// Intent (FLM-2115): in a Mentions-only room the extension drops a readable push that neither names the own
