@@ -20,10 +20,42 @@ export {
 
 /**
  * Race a promise against a timeout. Resolves with void if the timeout fires first.
- * Used to prevent hanging on xmpp.js stop() when the socket is already dead.
  */
 export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | void> {
   return raceDeadline(promise, ms, () => undefined)
+}
+
+// xmpp.js statuses between sending the stream header and starting to close it.
+const STREAM_OPEN_STATUSES = new Set(['opening', 'open', 'online'])
+
+/**
+ * Queue the stream's closing element on the transport now, without waiting for
+ * the server's reply: `<close/>` over WebSocket (the native proxy turns it into
+ * `</stream:stream>`), `</stream:stream>` over TCP.
+ *
+ * A server holds a Stream Management session for resumption when the transport
+ * merely drops, so contacts keep seeing the user online until it times out.
+ * Only this element makes it end the session at once. xmpp.js's stop() writes
+ * it after awaiting its close hooks, which is too late when forceDestroyClient()
+ * follows in the same tick or the page reloads. A WebSocket sends queued
+ * messages before its close frame, and a TCP socket flushes them before its FIN,
+ * so calling forceDestroyClient() right after keeps the element ahead of the
+ * close. Nothing confirms that it reached the server.
+ *
+ * The write happens before this returns. The promise settles later: xmpp.js's
+ * WebSocket catches a failed send and reports it only through the write
+ * callback, so the promise rejects with that error. Returns null when no stream
+ * is open.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function writeStreamClose(client: any): Promise<void> | null {
+  const socket = client?.socket
+  if (!socket || typeof socket.write !== 'function' || !STREAM_OPEN_STATUSES.has(client.status)) {
+    return null
+  }
+  return new Promise<void>((resolve, reject) => {
+    socket.write(client.footer(client.footerElement()), (err?: Error) => (err ? reject(err) : resolve()))
+  })
 }
 
 /**
@@ -35,8 +67,9 @@ export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | voi
  * 2. Strips all event listeners to prevent stale events from firing
  * 3. Force-closes the underlying WebSocket
  *
- * Use this during reconnection when the socket is already dead.
- * For user-initiated disconnect, use the graceful stop() instead.
+ * Use this during reconnection when the socket is already dead. A user-initiated
+ * disconnect calls writeStreamClose() first, queueing the stream's end ahead of
+ * this close so the server can end the session at once.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function forceDestroyClient(client: any): void {

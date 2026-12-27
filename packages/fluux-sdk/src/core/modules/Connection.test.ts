@@ -726,7 +726,7 @@ describe('XMPPClient Connection', () => {
   })
 
   describe('disconnect', () => {
-    it('should stop the client and update store', async () => {
+    it('should close the client and update store', async () => {
       // First connect
       const connectPromise = xmppClient.connect({
         jid: 'user@example.com',
@@ -740,7 +740,7 @@ describe('XMPPClient Connection', () => {
       // Then disconnect
       await xmppClient.disconnect()
 
-      expect(mockXmppClientInstance.stop).toHaveBeenCalled()
+      expect(mockXmppClientInstance.removeAllListeners).toHaveBeenCalled()
       expect(mockStores.connection.setStatus).toHaveBeenCalledWith('disconnected')
       expect(mockStores.connection.setJid).toHaveBeenCalledWith(null)
     })
@@ -928,7 +928,7 @@ describe('XMPPClient Connection', () => {
         xmppClient.disconnect({ invalidateFastToken: true })
       ).resolves.not.toThrow()
 
-      expect(mockXmppClientInstance.stop).toHaveBeenCalled()
+      expect(mockXmppClientInstance.removeAllListeners).toHaveBeenCalled()
       expect(mockStores.connection.setStatus).toHaveBeenCalledWith('disconnected')
       // Client-side token must be removed even when the server round-trip
       // failed — user intent is clear, and a lingering entry would re-enable
@@ -961,7 +961,7 @@ describe('XMPPClient Connection', () => {
         xmppClient.disconnect({ invalidateFastToken: true })
       ).rejects.toBeInstanceOf(FastTokenLogoutError)
 
-      expect(mockXmppClientInstance.stop).toHaveBeenCalled()
+      expect(mockXmppClientInstance.removeAllListeners).toHaveBeenCalled()
       expect(mockStores.connection.setStatus).toHaveBeenCalledWith('disconnected')
 
       mockFetchFastToken.mockReturnValue(null)
@@ -1021,7 +1021,7 @@ describe('XMPPClient Connection', () => {
       mockFetchFastToken.mockReturnValue(null)
     })
 
-    it('should resolve disconnect even when client.stop never settles', async () => {
+    it('should resolve disconnect without waiting for a client stop that never settles', async () => {
       // First connect
       const connectPromise = xmppClient.connect({
         jid: 'user@example.com',
@@ -1047,7 +1047,7 @@ describe('XMPPClient Connection', () => {
         await disconnectPromise
       }
 
-      expect(mockXmppClientInstance.stop).toHaveBeenCalled()
+      expect(mockXmppClientInstance.removeAllListeners).toHaveBeenCalled()
       expect(mockStores.connection.setStatus).toHaveBeenCalledWith('disconnected')
       expect(mockStores.connection.setJid).toHaveBeenCalledWith(null)
     })
@@ -2510,7 +2510,7 @@ describe('XMPPClient Connection', () => {
       expect(mockStores.connection.setStatus).toHaveBeenCalledWith('disconnected')
     })
 
-    it('should not reject disconnect when client.stop fails', async () => {
+    it('should not reject disconnect when writing the stream close fails', async () => {
       // Connect first
       const connectPromise = xmppClient.connect({
         jid: 'user@example.com',
@@ -2521,13 +2521,32 @@ describe('XMPPClient Connection', () => {
       mockXmppClientInstance._emit('online')
       await connectPromise
 
-      mockXmppClientInstance.stop.mockRejectedValue(new Error('stop failed'))
+      // An open xmpp.js stream whose WebSocket refuses the send, as one still connecting does.
+      // xmpp.js's WebSocket catches the send error and reports it to the write callback a microtask later.
+      const socketEnd = vi.fn()
+      Object.assign(mockXmppClientInstance, {
+        status: 'online',
+        footer: () => '<close xmlns="urn:ietf:params:xml:ns:xmpp-framing"/>',
+        footerElement: () => undefined,
+        socket: {
+          writable: true,
+          write: (_data: string, done: (err?: Error) => void) => {
+            void Promise.resolve().then(() => done(new Error('InvalidStateError')))
+          },
+          end: socketEnd,
+        },
+      })
 
       await expect(xmppClient.disconnect()).resolves.not.toThrow()
+      expect(socketEnd).toHaveBeenCalled()
       expect(mockStores.connection.setStatus).toHaveBeenCalledWith('disconnected')
+      expect(mockStores.console.addEvent).toHaveBeenCalledWith(
+        'Disconnect warning: stream close was not sent (InvalidStateError)',
+        'error',
+      )
     })
 
-    it('should force-close transport after disconnect cleanup', async () => {
+    it('should force-close transport on disconnect', async () => {
       // Connect first
       const connectPromise = xmppClient.connect({
         jid: 'user@example.com',
@@ -2550,7 +2569,7 @@ describe('XMPPClient Connection', () => {
       expect(socketEnd).toHaveBeenCalled()
     })
 
-    it('should set status before stopping client to prevent race conditions', async () => {
+    it('should set status before closing the client to prevent race conditions', async () => {
       // Connect first
       const connectPromise = xmppClient.connect({
         jid: 'user@example.com',
@@ -2566,17 +2585,19 @@ describe('XMPPClient Connection', () => {
       vi.mocked(mockStores.connection.setStatus).mockImplementation((status) => {
         callOrder.push(`setStatus:${status}`)
       })
-      mockXmppClientInstance.stop.mockImplementation(async () => {
-        callOrder.push('stop')
-      })
+      ;(mockXmppClientInstance as any).socket = {
+        writable: true,
+        end: () => { callOrder.push('socket:end') },
+      }
 
       // Disconnect
       await xmppClient.disconnect()
 
-      // Verify setStatus('disconnected') was called BEFORE stop()
+      // Verify setStatus('disconnected') was called BEFORE the transport was closed
       const disconnectedIndex = callOrder.indexOf('setStatus:disconnected')
-      const stopIndex = callOrder.indexOf('stop')
-      expect(disconnectedIndex).toBeLessThan(stopIndex)
+      const socketEndIndex = callOrder.indexOf('socket:end')
+      expect(socketEndIndex).toBeGreaterThan(-1)
+      expect(disconnectedIndex).toBeLessThan(socketEndIndex)
     })
   })
 
