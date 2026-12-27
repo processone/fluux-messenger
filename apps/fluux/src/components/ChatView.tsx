@@ -13,6 +13,7 @@ import { useChatActive, useContactIdentities, useRosterActions, useBlocking, use
 import { useToastStore } from '@/stores/toastStore'
 import { useConversationPlaintextOverrideStore } from '@/stores/conversationPlaintextOverrideStore'
 import { VerifyPeerDialog } from './VerifyPeerDialog'
+import { LiveVerifyPeerDialog } from './LiveVerifyPeerDialog'
 import { useChatStore, useConnectionStore, useBlockingStore } from '@fluux/sdk/react'
 import { useMessageHoverState, useConversationDraft, useTimeFormat } from '@/hooks'
 import { useConversationThread } from '@/hooks/useConversationThread'
@@ -167,8 +168,8 @@ export function ChatView({ onBack, onSwitchToMessages, onSearchInConversation, o
         peerIdentity?: PeerIdentity
       }
   >({ open: false })
-  // Hiding the prompt on a chat switch would let it reopen with an old fingerprint on return.
-  if (verifyDialogState.open && verifyDialogState.protocolId === OMEMO_ID && verifyDialogState.peerJid !== activeConversation?.id) {
+  // A dialog must not carry a previous contact's key into the newly selected chat.
+  if (verifyDialogState.open && verifyDialogState.peerJid !== activeConversation?.id) {
     setVerifyDialogState({ open: false })
   }
   const omemoIdentity = omemoVerificationIdentity(encryptionState)
@@ -321,7 +322,22 @@ export function ChatView({ onBack, onSwitchToMessages, onSearchInConversation, o
           )}
 
           {/* Verify-peer dialog — opened from the encryption icon in the header */}
-          {verifyDialogState.open && jid && (
+          {verifyDialogState.open && jid && verifyDialogState.protocolId === 'openpgp' && (
+            <LiveVerifyPeerDialog
+              key={`${verifyDialogState.peerJid}:${verifyDialogState.identityId}:${verifyDialogState.peerFingerprint}`}
+              manager={client.e2ee}
+              peerName={activeConversation.name}
+              peerJid={verifyDialogState.peerJid}
+              peerFingerprint={verifyDialogState.peerFingerprint}
+              peerIdentityId={verifyDialogState.identityId ?? ''}
+              ownFingerprint={verifyDialogState.ownFingerprint}
+              alreadyVerified={encryptionState.kind === 'encrypted' && encryptionState.trust === 'verified'}
+              onClose={() => { setVerifyDialogState({ open: false }); addToast('error', t('chat.verifyPeer.notCompleted')) }}
+              onSaved={() => { setVerifyDialogState({ open: false }); addToast('success', t('chat.verifyPeer.confirmSuccess')) }}
+              onRevoke={() => void decideTrust('tofu', 'contacts.encryption.removeVerificationSuccess')}
+            />
+          )}
+          {verifyDialogState.open && jid && verifyDialogState.protocolId !== 'openpgp' && (
             <VerifyPeerDialog
               protocolId={verifyDialogState.protocolId}
               peerIdentity={verifyDialogState.peerIdentity}

@@ -13,6 +13,7 @@ import { useContactSecurityRequestStore } from '@/stores/contactSecurityRequestS
 import { useConversationPlaintextOverrideStore } from '@/stores/conversationPlaintextOverrideStore'
 import { ConfirmDialog } from './ConfirmDialog'
 import { VerifyPeerDialog } from './VerifyPeerDialog'
+import { LiveVerifyPeerDialog } from './LiveVerifyPeerDialog'
 import { ContactActionsMenu } from './contact-profile/ContactActionsMenu'
 import { ContactProfileHero } from './contact-profile/ContactProfileHero'
 import { ContactProfileGrid } from './contact-profile/ContactProfileGrid'
@@ -336,7 +337,21 @@ export function ContactProfileView({
         />
       )}
 
-      {showVerifyDialog && trustTarget?.identity.fingerprint && ownJid && (
+      {showVerifyDialog && trustTarget?.identity.fingerprint && ownJid && trustTarget.protocolId === 'openpgp' && (
+        <LiveVerifyPeerDialog
+          key={`${contact.jid}:${trustTarget.identity.id}:${trustTarget.identity.fingerprint}`}
+          manager={client.e2ee}
+          peerName={contact.name}
+          peerJid={contact.jid}
+          peerFingerprint={trustTarget.identity.fingerprint}
+          peerIdentityId={trustTarget.identity.id}
+          ownFingerprint={ownFingerprint}
+          alreadyVerified={trustTarget.identity.trust === 'verified'}
+          onSaved={() => { setShowVerifyDialog(false); addToast('success', t('chat.verifyPeer.confirmSuccess')) }}
+          onClose={() => { setShowVerifyDialog(false); addToast('error', t('chat.verifyPeer.notCompleted')) }}
+        />
+      )}
+      {showVerifyDialog && trustTarget?.identity.fingerprint && ownJid && trustTarget.protocolId !== 'openpgp' && (
         <VerifyPeerDialog
           protocolId={trustTarget.protocolId}
           peerIdentity={trustTarget.identity}
