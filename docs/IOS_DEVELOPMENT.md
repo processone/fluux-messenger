@@ -759,7 +759,9 @@ once, and a nick changed while the room is not joined removes it until the room 
 Crafted pushes bypass the push gateway, so also send one real room message to the signed-in account's Mentions-only room
 through the development gateway (`pushdev.fluux.io`) while Fluux is closed, once without and once with a mention of your
 nick. The plain message must show nothing and record `droppedNotMentioned`; the mention must alert. If the plain one
-still shows, the gateway is not sending `apns-push-type: alert`.
+still shows, first check the room's eligibility (Mentions only level, nick confirmed this session) and that the push
+reached the extension. Suspect the gateway header only when the diagnostic holds no paired `droppedNotMentioned`
+decision and the crafted plain control above is dropped.
 Read `droppedOwnRoomMessage`, `droppedOtherAccount`, `droppedSignedOut`, `droppedQuietRoom` and `droppedNotMentioned` in the notification diagnostic.
 
 ### Notification recipient ownership
@@ -770,8 +772,8 @@ custom `to` field is not a usable JID. When `to` names another account while the
 one, and after an explicit logout (the `NotificationSignedOut` marker), it drops the push instead; the
 entitlement above is required. The optional field accepts a bare/full JID and lets
 the extension suppress mismatched pushes; it is not required for rich presentation.
-Signed-in delivery without `to` retains sender, body, grouping, sound and routing, except for the own-room and
-Off-room drops under [Notification filtering entitlement](#notification-filtering-entitlement).
+Signed-in delivery without `to` retains sender, body, grouping, sound and routing, except that a readable room message
+at Mentions only that neither mentions the user nor uses `@all` is dropped.
 Neutral alerts omit sender, message body, attachments, routing data, sound and badge.
 Logout writes the signed-out marker with the revoked names and revokes mirror ownership before any system suggestion-deletion callbacks,
 and the extension rechecks ownership at handoff.

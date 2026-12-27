@@ -150,7 +150,7 @@ describe('usePushSenderNames', () => {
   const occupied = (nick = 'Me') => ({ joined: true, nickname: nick, occupants: new Map([[nick, { nick }], ['Alice', { nick: 'Alice' }]]) })
 
   it('shares each named room at Mentions only whose own nick is confirmed, so the extension can drop pushes that do not name the user', async () => {
-    // Intent: a Mentions-only room alerts for a mention or @all only while Fluux is closed.
+    // Intent: a Mentions-only room is published to the extension, which then alerts only for a mention or @all while Fluux is closed.
     renderHook(() => usePushSenderNames())
     rosterState.set(roster())
     roomState.set(rooms(
@@ -200,6 +200,24 @@ describe('usePushSenderNames', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(shared()).toHaveLength(before + 1)
     expect(shared().at(-1)).toMatchObject({ mentionsOnlyRooms: ['other@muc.example.com'] })
+  })
+
+  it('stops filtering a room chosen as All messages while its first share is still unacknowledged', async () => {
+    // Intent: the native side may already hold a room's Mentions-only entry before it acknowledges the write.
+    let release!: () => void
+    mockInvoke.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve }))
+    renderHook(() => usePushSenderNames())
+    rosterState.set(roster())
+    roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', ...occupied() }))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(shared()).toHaveLength(1)
+    expect(shared()[0]).toMatchObject({ mentionsOnlyRooms: ['team@muc.example.com'] })
+
+    roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', notifyAll: true, ...occupied() }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(shared()).toHaveLength(2)
+    expect(shared()[1]).not.toHaveProperty('mentionsOnlyRooms')
+    release()
   })
 
   it('writes again only when a name changes', async () => {

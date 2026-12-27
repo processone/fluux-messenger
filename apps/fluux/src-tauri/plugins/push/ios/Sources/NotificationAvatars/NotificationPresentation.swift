@@ -25,8 +25,8 @@ struct SenderTitle {
     }
 }
 
-/// Twin of `checkForMention` and `mentionsAll` in the SDK (`mentionDetection.ts`); both read
-/// `tests/fixtures/mention-detection.json`. A match here keeps the alert, so a difference
+/// Twin of `checkForMention` and `mentionsAll` in the SDK (`mentionDetection.ts`); only their tests
+/// (the SDK vitest and the Swift `mentions-only` scenario) share `tests/fixtures/mention-detection.json`. A match here keeps the alert, so a difference
 /// between the engines may only err toward matching.
 enum RoomMention {
     /// Minimum nick length for a bare `nick ` at the start (UTF-16 units, as in JavaScript).
@@ -87,7 +87,7 @@ enum NotificationPresentation {
     /// A drop needs a readable fact, never an absence: `SharedNames.load` returns an empty mirror for a
     /// missing or unreadable file too. `signedOut` comes from the explicit logout marker alone.
     static func drop(for content: UNNotificationContent, names: SharedNames, signedOut: Bool,
-                     activity: String = PreviewWords.localized.activity) -> Drop? {
+                     activity: @autoclosure () -> String = PreviewWords.localized.activity) -> Drop? {
         guard let account = names.account, bareJid(account) == account else {
             return names.account == nil && signedOut ? .signedOut : nil
         }
@@ -96,7 +96,7 @@ enum NotificationPresentation {
         guard belongsToSignedInAccount(content, names: names) else { return nil }
         if isOwnRoomMessage(content, names: names) { return .ownRoomMessage }
         if isQuietRoomMessage(content, names: names) { return .quietRoom }
-        return isUnmentionedRoomMessage(content, names: names, activity: activity) ? .notMentioned : nil
+        return isUnmentionedRoomMessage(content, names: names, activity: activity()) ? .notMentioned : nil
     }
 
     /// Bodies the gateway or app writes in place of a message's text. They say nothing about a mention.
@@ -109,11 +109,11 @@ enum NotificationPresentation {
     /// `activity` is the generic wording the push would be shown with: the signed-in account's published wording,
     /// which can differ from the device language.
     static func isUnmentionedRoomMessage(_ content: UNNotificationContent, names: SharedNames,
-                                         activity: String = PreviewWords.localized.activity) -> Bool {
+                                         activity: @autoclosure () -> String = PreviewWords.localized.activity) -> Bool {
         guard let from = sender(of: content.userInfo, names: names), let bare = bareJid(from),
               names.rooms[bare] != nil, names.mentionsOnlyRooms.contains(bare), !names.quietRooms.contains(bare),
               let nick = names.roomParticipants[bare]?.ownNick, !nick.isEmpty else { return false }
-        let text = NotificationContent.transportBody(content.body, encrypted: content.userInfo["encrypted"] as? Bool, activity: activity)
+        let text = NotificationContent.transportBody(content.body, encrypted: content.userInfo["encrypted"] as? Bool, activity: activity())
         guard text.transport == .preservedText,
               !genericBodies.union([PreviewWords.localized.activity]).contains(content.body.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
         return !RoomMention.mentions(content.body, nick: nick)

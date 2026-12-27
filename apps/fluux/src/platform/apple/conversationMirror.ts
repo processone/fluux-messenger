@@ -163,9 +163,12 @@ export function startAppleConversationMirror(): () => void {
       ...(quietRooms.length ? { quietRooms } : {}),
       ...(mentionsOnlyRooms.length ? { mentionsOnlyRooms } : {}),
       ...(preserveIfEmpty ? { preserveIfEmpty: true } : {}) }
-    await invoke(mirrorCommand('set_sender_names'), { names: payload }, current)
+    // Recorded before the acknowledgement: a room leaving Mentions only while this write is pending must
+    // still be revoked, and the native side may already hold these names.
     if (!current()) return
     lastSent = payload
+    await invoke(mirrorCommand('set_sender_names'), { names: payload }, current)
+    if (!current()) return
     for (const [hash, url] of sources) {
       if (!current()) return
       if (sent.has(hash)) continue

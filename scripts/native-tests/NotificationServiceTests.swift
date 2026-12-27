@@ -1017,6 +1017,7 @@ import UniformTypeIdentifiers
         let account = "me@example.com", room = "team@muc.example.com"
         func isEmpty(_ c: UNNotificationContent) -> Bool {
             c.title.isEmpty && c.subtitle.isEmpty && c.body.isEmpty && c.userInfo.isEmpty && c.sound == nil
+                && c.badge == nil && c.threadIdentifier.isEmpty && c.attachments.isEmpty
         }
         var names = SharedNames(contacts: ["alice@example.com": "Alice"], rooms: [room: "Team", "quiet@muc.example.com": "Quiet", "loud@muc.example.com": "Loud"], account: account)
         names.roomParticipants = [room: SharedRoomParticipants(ownNick: "Me", nicks: ["Alice", "Me"]),
@@ -1058,7 +1059,7 @@ import UniformTypeIdentifiers
         }
         func dropped(_ body: String, _ why: String, encrypted: Bool? = nil) throws {
             let (result, decisions) = try push(body, encrypted: encrypted)
-            precondition(isEmpty(result) && result.interruptionLevel == .active, "\(why): a drop is fully empty content")
+            precondition(isEmpty(result), "\(why): a drop is fully empty content")
             precondition(decisions == ["received", "droppedNotMentioned"] && allDecisions == decisions, "\(why): \(allDecisions)")
             precondition(badgeBefore != nil && badgeAfter == badgeBefore, "\(why): a drop leaves the badge and widget list alone")
         }

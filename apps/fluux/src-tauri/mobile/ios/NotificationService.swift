@@ -31,17 +31,24 @@ final class NotificationService: UNNotificationServiceExtension {
         }
         diagnostic(.received, nil)
         let tag = String(request.identifier.prefix(8))
-        // Read before the drop: a Mentions-only room must treat the account's own generic wording as unjudgeable.
-        let snapshot = readSnapshot()
-        let values = snapshot.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
-        // Use only this signed-in account's published app wording. Device wording is
-        // the fallback when there is no matching capability, not a replacement for it.
-        let wordValue = values?["account"] as? String == names.account ? values?["words"] : nil
-        let words = wordValue.flatMap { JSONSerialization.isValidJSONObject($0) ? try? JSONSerialization.data(withJSONObject: $0) : nil }
-            .flatMap { try? JSONDecoder().decode(PreviewWords.self, from: $0) } ?? PreviewWords.localized
+        // Read once, and only when a push needs it: the drops for another account, sign-out and the user's own
+        // messages never touch preview storage.
+        var resolved: (snapshot: Data?, values: [String: Any]?, words: PreviewWords)?
+        func resolve() -> (snapshot: Data?, values: [String: Any]?, words: PreviewWords) {
+            if let resolved { return resolved }
+            let snapshot = readSnapshot()
+            let values = snapshot.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+            // Use only this signed-in account's published app wording. Device wording is
+            // the fallback when there is no matching capability, not a replacement for it.
+            let wordValue = values?["account"] as? String == names.account ? values?["words"] : nil
+            let words = wordValue.flatMap { JSONSerialization.isValidJSONObject($0) ? try? JSONSerialization.data(withJSONObject: $0) : nil }
+                .flatMap { try? JSONDecoder().decode(PreviewWords.self, from: $0) } ?? PreviewWords.localized
+            resolved = (snapshot, values, words)
+            return resolved!
+        }
         // Empty content is the drop (the filtering entitlement makes iOS show nothing). It is chosen only
         // here, from readable facts; the deadline, system expiry and every error path keep delivering.
-        if let drop = NotificationPresentation.drop(for: request.content, names: names, signedOut: signedOut, activity: words.activity) {
+        if let drop = NotificationPresentation.drop(for: request.content, names: names, signedOut: signedOut, activity: resolve().words.activity) {
             switch drop {
             case .ownRoomMessage: diagnostic(.droppedOwnRoomMessage, nil)
             case .otherAccount: diagnostic(.droppedOtherAccount, nil)
@@ -59,6 +66,13 @@ final class NotificationService: UNNotificationServiceExtension {
             contentHandler(NotificationPresentation.neutralContent())
             return
         }
+        guard !NotificationPresentation.isQuietRoomMessage(request.content, names: names) else {
+            diagnostic(.quietRoom, nil)
+            PreviewTrace.note("push \(tag): passive, room is Off")
+            contentHandler(NotificationPresentation.passiveContent(request.content, names: names))
+            return
+        }
+        let (snapshot, values, words) = resolve()
         delivery.trace = { PreviewTrace.note("push \(tag): \($0)") }
         let finish: (UNNotificationContent) -> Void = { [loadNames] content in
             // Recheck after asynchronous preview work and on system expiry.

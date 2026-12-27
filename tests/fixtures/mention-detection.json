@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Mentions in a room message body, read by the SDK's checkForMention/mentionsAll and by the iPhone notification extension. `mention` is checkForMention(body, nick); `all` is mentionsAll(body). A push alerts in a Mentions-only room when either is true.",
+  "description": "Mentions in a room message body, shared by the SDK vitest for checkForMention/mentionsAll and the Swift test of the iPhone notification extension's twin; production code does not read this file. `mention` is checkForMention(body, nick); `all` is mentionsAll(body). A push alerts in a Mentions-only room when either is true.",
   "cases": [
     {"id": "at-nick-start", "nick": "alice", "body": "@alice check this", "mention": true, "all": false},
     {"id": "at-nick-middle", "nick": "alice", "body": "hey @alice check this", "mention": true, "all": false},
