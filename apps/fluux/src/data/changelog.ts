@@ -84,7 +84,7 @@ export const changelog: ChangelogEntry[] = [
         'On Android, Fluux no longer crashes when Back closes its last screen, such as the sign-in screen or the conversation list.',
         'Phone keyboards no longer capitalize or autocorrect the Server field on the sign-in screen, and a server address that starts with Tcp:// or TLS:// now signs in like its lowercase form. Before, such an address failed with a connection error.',
         'On Android, the clock and icons in the status bar are light over Fluux’s dark theme and over the image and avatar viewers, and dark over its light theme. They could stay dark over the dark theme after the system switched to dark mode while Fluux was open, or when Fluux’s theme differed from the system’s. In the image and avatar viewers, the Close and Save buttons now sit below the status bar instead of under its icons, in portrait and landscape.',
-        'In the Android app with three-button navigation, the navigation bar no longer covers Fluux in landscape. Turned one way, it covered the icon rail; turned the other way, the edge of the Send button and a conversation’s More actions button.',
+        'In the Android app with three-button navigation, the navigation bar no longer covers the icon rail, the edge of the Send button or a conversation’s More actions button in landscape.',
       ],
     }],
   },

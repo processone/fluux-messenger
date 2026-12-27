@@ -1283,6 +1283,13 @@ html, body {
      side. Both sources describe the same edge, so take the larger, not their sum.
      Define it above #root so viewport-fixed overlays can use the same inset. */
   --fluux-safe-area-inset-top: max(env(safe-area-inset-top, 0px), var(--android-system-bars-inset-top, 0px));
+  /* The side insets content keeps clear of: #root's padding below and usePaneMode's probe, which
+     decides the landscape panes, both read them. With three-button navigation in landscape,
+     Android moves its navigation bar to a side, which the WebView leaves out of env().
+     KeyboardInsetsPlugin.kt publishes the bar's side insets; both values describe the same edge,
+     so the larger one applies, never their sum. */
+  --fluux-safe-area-left: max(env(safe-area-inset-left, 0px), var(--android-navigation-inset-left, 0px));
+  --fluux-safe-area-right: max(env(safe-area-inset-right, 0px), var(--android-navigation-inset-right, 0px));
 }
 
 /* Bottom inset is intentionally NOT applied to #root — instead, bottom-aligned */
@@ -1297,12 +1304,8 @@ html, body {
   :root:not([data-tauri]) #root {
     box-sizing: border-box;
     padding-top: var(--fluux-safe-area-inset-top);
-    /* With three-button navigation in landscape, Android moves its navigation bar to a side,
-       which the WebView leaves out of env(). KeyboardInsetsPlugin.kt publishes the bar's side
-       insets; both values describe the same edge, so the larger one applies, never their sum.
-       usePaneMode's probe reads the same pair: change both together. */
-    padding-left: max(env(safe-area-inset-left), var(--android-navigation-inset-left, 0px));
-    padding-right: max(env(safe-area-inset-right), var(--android-navigation-inset-right, 0px));
+    padding-left: var(--fluux-safe-area-left);
+    padding-right: var(--fluux-safe-area-right);
   }
 
   /* The native iPhone app (data-edge-top, set in main.tsx) lets every screen paint
