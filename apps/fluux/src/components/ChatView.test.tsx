@@ -559,7 +559,6 @@ describe('ChatView', () => {
     expect(mockAdvanceReadPointer).toHaveBeenLastCalledWith('alice@example.com', expect.objectContaining({ id: 'message', stanzaId: 'archive-one' }))
 
     await act(async () => composerCallbacks().onEncryptionClick?.())
-    fireEvent.click(screen.getByRole('button', { name: 'chat.verifyPeer.showFullFingerprints' }))
     expect(screen.getByText('AAAA')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
 
@@ -576,7 +575,6 @@ describe('ChatView', () => {
     expect(mockClearFirstNewMessageId).toHaveBeenLastCalledWith('bob@example.com')
     expect(mockAdvanceReadPointer).toHaveBeenLastCalledWith('bob@example.com', expect.objectContaining({ id: 'message', stanzaId: 'archive-one' }))
     await act(async () => composerCallbacks().onEncryptionClick?.())
-    fireEvent.click(screen.getByRole('button', { name: 'chat.verifyPeer.showFullFingerprints' }))
     expect(screen.getByText('BBBB')).toBeInTheDocument()
     expect(screen.queryByText('AAAA')).not.toBeInTheDocument()
 

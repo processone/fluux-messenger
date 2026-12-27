@@ -44,6 +44,8 @@ vi.mock('@fluux/sdk', () => ({
   useXMPPContext: () => ({
     client: {
       disconnect: vi.fn().mockResolvedValue(undefined),
+      subscribe: () => () => {},
+      e2ee: null,
     },
   }),
   hasFastToken: vi.fn(() => false),
