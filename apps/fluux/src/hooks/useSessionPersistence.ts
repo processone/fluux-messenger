@@ -2,7 +2,7 @@ import { prepareNativePushAccount } from '@/hooks/useNativePush'
 import { AndroidPushInvalidationError } from '@/platform/android/push'
 import { useEffect, useRef, useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ConnectionCancelledError, connectionStore, useXMPPContext, useConnectionActions, getBareJid, getDomain, deleteFastToken, classifyConnectionError } from '@fluux/sdk'
+import { ConnectionCancelledError, connectionStore, useXMPPContext, useConnectionActions, getDomain, deleteFastToken, classifyConnectionError } from '@fluux/sdk'
 import { useConnectionStore } from '@fluux/sdk/react'
 import type { ConnectOptions, LoginPrefill } from '@fluux/sdk'
 import { getResource } from '@/utils/xmppResource'
@@ -11,7 +11,7 @@ import { getCredentials, hasSavedCredentials } from '@/utils/keychain'
 import { isStartupReconnectAllowed } from '@/utils/reconnectIntent'
 import { isShuttingDown } from '@/utils/appShutdown'
 import { getConnectionServerOptions } from '@/config/wellKnownServers'
-import { standaloneStartupReconnect } from '@/utils/startupReconnect'
+import { savedSignInFits, standaloneStartupReconnect } from '@/utils/startupReconnect'
 import { buildStartupConnectionOptions } from '@/utils/startupConnectionOptions'
 import { prewarmOpenpgpUnlock } from '@/utils/openpgpPrewarm'
 import { ensureDeepLinkRouter, setStartupLoginHandler, clearQueuedDeepLinks } from '@/utils/deepLinkRouter'
@@ -210,7 +210,7 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
     if (platform().nativeKeychain && hasSavedCredentials()) {
       try {
         const creds = await getCredentials()
-        if (creds && getBareJid(creds.jid) === getBareJid(savedJid)) {
+        if (creds && savedSignInFits(creds, savedJid, effectiveServer)) {
           fallbackPassword = creds.password
         }
       } catch (err) {
@@ -251,7 +251,7 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
     }
   }, [claimConnection, i18n.language, startupConnect])
 
-  // ── Path C: native keychain password, no FAST token (desktop, iOS) ──
+  // ── Path C: native keychain password, no FAST token (desktop, iOS, Android) ──
   // The sign-in the login form used to run after painting itself. Running it
   // here, before any screen is chosen, is what keeps the form off the screen;
   // the form still loads and shows the credentials if this fails.
@@ -268,6 +268,12 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
     const loginJid = credentials?.jid.trim()
     // Nothing usable: the login form takes over, with no attempt spent.
     if (!credentials || !loginJid || !credentials.password) return
+    // Android keeps one record, which still holds an earlier account or server
+    // when saving the one chosen last failed: that earlier one is not restored.
+    const host = platform()
+    const lastJid = localStorage.getItem('xmpp-last-jid')
+    const lastServer = localStorage.getItem('xmpp-last-server') ?? ''
+    if (host.shell === 'mobile' && host.os === 'android' && lastJid && !savedSignInFits(credentials, lastJid, lastServer)) return
     const serverOptions = getConnectionServerOptions(loginJid, credentials.server || '')
     // Check if another tab already holds this JID
     if (claimConnection && !(await claimConnection(loginJid))) return
@@ -393,7 +399,7 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
     const retryWithKeychain = async () => {
       try {
         const creds = await getCredentials()
-        if (!creds || getBareJid(creds.jid) !== getBareJid(savedJid)) {
+        if (!creds || !savedSignInFits(creds, savedJid, effectiveServer)) {
           endStartup()
           return
         }

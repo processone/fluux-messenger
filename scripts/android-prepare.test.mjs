@@ -73,6 +73,8 @@ test('Android preparation emits network and activity configuration and installs 
     }])
     const overlays = [
       ['KeyboardInsetsPlugin.kt', 'java/com/processone/fluux/keyboard/KeyboardInsetsPlugin.kt'],
+      // android_credentials.rs registers this class by package and name at startup.
+      ['CredentialStorePlugin.kt', 'java/com/processone/fluux/credentials/CredentialStorePlugin.kt'],
       ['AndroidPush.kt', 'java/com/processone/fluux/push/AndroidPush.kt'],
       ['AndroidPushPlugin.kt', 'java/com/processone/fluux/push/AndroidPushPlugin.kt'],
       ['push-strings.xml', 'res/values/fluux_push_strings.xml'],

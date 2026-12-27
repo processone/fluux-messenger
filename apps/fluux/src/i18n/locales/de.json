@@ -66,6 +66,7 @@
         "staySignedIn": "(angemeldet bleiben)",
         "credentialsLoaded": "Anmeldedaten aus Schlüsselbund geladen",
         "keychainSaveFailed": "Dein Passwort wurde nicht gespeichert, weil der System-Schlüsselbund gesperrt oder nicht verfügbar ist.",
+        "savedPasswordNotErased": "Dein gespeichertes Passwort konnte nicht von diesem Telefon entfernt werden. Fluux verwendet es nicht und versucht es erneut, wenn du dich das nächste Mal abmeldest oder ohne „Angemeldet bleiben“ anmeldest. Als letzter Ausweg entfernt das Löschen des Fluux-Speichers in den Android-Einstellungen das Passwort, löscht aber auch alle Daten von Fluux auf diesem Telefon, auch Nachrichten, die du behalten wolltest.",
         "connecting": "Verbinden...",
         "connect": "Verbinden",
         "showPassword": "Passwort anzeigen",

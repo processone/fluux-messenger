@@ -57,6 +57,7 @@ import { useEventsDesktopNotifications } from '@/hooks/useEventsDesktopNotificat
 import { useSDKErrorToasts } from '@/hooks/useSDKErrorToasts'
 import { useSavedScopeStore, useSavedSelectionStore } from '@/stores/savedScopeStore'
 import { useSavedRefusalToast } from '@/hooks/useSavedRefusalToast'
+import { useSavedPasswordToast } from '@/hooks/useSavedPasswordToast'
 import { useSavedOpener } from '@/hooks/useSavedOpener'
 import { useReactionNotifications } from '@/hooks/useReactionNotifications'
 import { reportStartupShell } from '@/utils/startupRecovery'
@@ -137,6 +138,7 @@ function GlobalEffects() {
   // Surface SDK error events as toast notifications
   useSDKErrorToasts()
   useSavedRefusalToast()
+  useSavedPasswordToast()
 
   // Notify received reactions via toast (inactive conversation) or in-flow mention (active, off-screen)
   useReactionNotifications()

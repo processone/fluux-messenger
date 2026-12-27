@@ -20,15 +20,7 @@ pub(crate) async fn android_push_update<R: Runtime>(
     push: State<'_, AndroidPush<R>>,
     args: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    if window.label() != "main"
-        || !window.url().is_ok_and(|url| {
-            matches!(url.scheme(), "tauri" | "http" | "https")
-                && matches!(
-                    url.host_str(),
-                    Some("tauri.localhost" | "localhost" | "127.0.0.1")
-                )
-        })
-    {
+    if !crate::android_app_view::is_app_view(&window) {
         return Err("Android push bridge requires the app view".into());
     }
     push.0

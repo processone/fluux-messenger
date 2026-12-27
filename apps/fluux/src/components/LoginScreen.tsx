@@ -12,15 +12,17 @@ import { useTranslation } from 'react-i18next'
 import { BrandMark } from './brand/BrandMark'
 import { detectRenderLoop } from '@/utils/renderLoopDetector'
 import { useConnectionStatus, useConnectionActions, useXMPPContext, deleteFastToken, classifyConnectionError, validateBareJid, connectionStore } from '@fluux/sdk'
-import { Loader2, KeyRound, Eye, EyeOff, Wrench } from 'lucide-react'
+import { Loader2, KeyRound, Eye, EyeOff, Wrench, AlertTriangle } from 'lucide-react'
 import { saveSession } from '@/utils/sessionStorage'
 import { onSignInAccepted } from '@/utils/signInAccepted'
 import { getResource } from '@/utils/xmppResource'
-import { hasSavedCredentials, getCredentials, saveCredentials, deleteCredentials } from '@/utils/keychain'
+import { hasSavedCredentials, getCredentials, saveCredentials, deleteCredentials, type StoredCredentials } from '@/utils/keychain'
+import { savedPasswordKept } from '@/utils/savedPasswordNotice'
 import { platform } from '@/platform'
 import { getConnectionServerOptions } from '@/config/wellKnownServers'
 import { useWindowDrag } from '@/hooks'
-import { clearStartupReconnectCancellation, isStartupReconnectAllowed } from '@/utils/reconnectIntent'
+import { clearStartupReconnectCancellation, getReconnectIntent, isStartupReconnectAllowed } from '@/utils/reconnectIntent'
+import { savedSignInFits } from '@/utils/startupReconnect'
 import { isShuttingDown } from '@/utils/appShutdown'
 import { prewarmOpenpgpUnlock } from '@/utils/openpgpPrewarm'
 import { ensureDeepLinkRouter } from '@/utils/deepLinkRouter'
@@ -34,6 +36,13 @@ import { isWebSocketAddress } from '@/utils/webSocketAddress'
 
 const STORAGE_KEY_SERVER = 'xmpp-last-server'
 const STORAGE_KEY_REMEMBER = 'xmpp-remember-me'
+
+// Android keeps one remembered sign-in in its own store, and this form keeps
+// its rules for it to Android: the other platforms' keychains are unchanged.
+function usesAndroidSavedSignIn(): boolean {
+  const host = platform()
+  return host.shell === 'mobile' && host.os === 'android'
+}
 
 /**
  * Display label for a link-supplied custom server, shown in the calm note.
@@ -123,6 +132,17 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   const [showServerField, setShowServerField] = useState(false)
   const passwordInputRef = useRef<HTMLInputElement>(null)
   const [loadedFromKeychain, setLoadedFromKeychain] = useState(false)
+  const passwordKept = useSyncExternalStore(savedPasswordKept.subscribe, savedPasswordKept.getState)
+  // Android: the saved sign-in whose password fills the field, until the
+  // person types their own. Another account or server must not be sent it.
+  const autofilledFrom = useRef<{ jid: string; server: string | null } | null>(null)
+  const changeTarget = useCallback((next: { jid?: string; server?: string }) => {
+    const saved = autofilledFrom.current
+    if (!saved || savedSignInFits(saved, next.jid ?? saved.jid, next.server ?? saved.server ?? '')) return
+    autofilledFrom.current = null
+    setPassword('')
+    setLoadedFromKeychain(false)
+  }, [])
   const [credentialsModified, setCredentialsModified] = useState(false)
   const [usesKeychain, setUsesKeychain] = useState(false)
   const [isLoadingCredentials, setIsLoadingCredentials] = useState(true)
@@ -203,15 +223,24 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
 
       // Try to load credentials from keychain (Tauri only)
       // Only check keychain if we previously saved credentials (avoids prompt on first run)
-      if (usesKeychain && hasSavedCredentials() && !hasLinkPrefill) {
+      // Android: logout opens this form before its erase runs, and that erase
+      // can fail, so a password it leaves must not reach the form, where the
+      // eye button would show it. A link arriving during the read chooses the
+      // account too, and the record still holds an earlier account or server
+      // when saving the one chosen last failed: neither gets the saved password.
+      const android = usesAndroidSavedSignIn()
+      const keepSavedPasswordOut = () => android && (getReconnectIntent() === 'logged-out' || linkOwnsForm())
+      const chosenLast = (saved: StoredCredentials) => !android || !savedJid || savedSignInFits(saved, savedJid, savedServer ?? '')
+      if (usesKeychain && hasSavedCredentials() && !hasLinkPrefill && !keepSavedPasswordOut()) {
         // Wait for browser to paint the login screen before triggering keychain prompt
         // Double requestAnimationFrame ensures the paint has completed
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
 
         const credentials = await getCredentials()
-        if (credentials) {
+        if (credentials && !keepSavedPasswordOut() && chosenLast(credentials)) {
           setJid(credentials.jid.trim())
           setPassword(credentials.password)
+          if (android) autofilledFrom.current = { jid: credentials.jid, server: credentials.server }
           setServer(credentials.server || '')
           setLoadedFromKeychain(true)
           setRememberMe(true)
@@ -242,6 +271,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
     if (!prefill) return
     linkPrefillAppliedRef.current = true
     if (prefill.jid || prefill.server || prefill.resource) retireFormAttempt()
+    changeTarget({ jid: prefill.jid || undefined, server: prefill.server || undefined })
     if (prefill.jid) setJid(prefill.jid.trim())
     if (prefill.server) {
       setServer(prefill.server)
@@ -255,7 +285,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
     // saved-credentials auto-connect must not race with the prefilled JID.
     hasAutoConnected.current = true
     clearPrefill()
-  }, [prefill, clearPrefill, i18n, retireFormAttempt])
+  }, [prefill, clearPrefill, i18n, retireFormAttempt, changeTarget])
 
   // Handle authentication errors + auto-reveal server field on non-auth errors
   useEffect(() => {
@@ -442,7 +472,9 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
     const shouldSaveToKeychain = usesKeychain && rememberMe && (!loadedFromKeychain || credentialsModified)
 
     if (usesKeychain) {
-      if (!rememberMe && loadedFromKeychain) {
+      // Android erases whether or not this form loaded the password: its
+      // erase shows no prompt, and a password saved earlier may not be loaded.
+      if (!rememberMe && (loadedFromKeychain || usesAndroidSavedSignIn())) {
         // User unchecked "Remember me" - delete stored credentials
         try {
           await deleteCredentials()
@@ -555,6 +587,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
               value={jid}
               onChange={(e) => {
                 retireFormAttempt()
+                changeTarget({ jid: e.target.value })
                 setJid(e.target.value)
                 setCredentialsModified(true)
                 // Drop the link-supplied resource when the user edits the JID:
@@ -598,6 +631,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
                 value={password}
                 onChange={(e) => {
                   retireFormAttempt()
+                  autofilledFrom.current = null
                   setPassword(e.target.value)
                   setCredentialsModified(true)
                 }}
@@ -687,6 +721,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
                 value={server}
                 onChange={(e) => {
                   retireFormAttempt()
+                  changeTarget({ server: e.target.value })
                   setServer(e.target.value)
                   setCredentialsModified(true)
                 }}
@@ -717,6 +752,15 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
             <div className="flex items-center gap-2 text-xs text-fluux-green">
               <KeyRound className="size-3" />
               {t('login.credentialsLoaded')}
+            </div>
+          )}
+
+          {/* Android: the store refused to erase the saved password. Apart from
+              the connection error, which would also open the server field. */}
+          {passwordKept && (
+            <div role="alert" className="p-3 bg-fluux-red/20 border border-fluux-red/50 rounded-lg text-fluux-error text-sm flex gap-2">
+              <AlertTriangle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <p>{t('login.savedPasswordNotErased')}</p>
             </div>
           )}
 

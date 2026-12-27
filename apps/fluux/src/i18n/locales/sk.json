@@ -66,6 +66,7 @@
         "staySignedIn": "(zostať prihlásený)",
         "credentialsLoaded": "Prihlasovacie údaje načítané z kľúčenky",
         "keychainSaveFailed": "Heslo sa neuložilo, pretože systémový zväzok kľúčov je zamknutý alebo nedostupný.",
+        "savedPasswordNotErased": "Uložené heslo sa z tohto telefónu nepodarilo odstrániť. Fluux ho nebude používať a skúsi to znova, keď sa nabudúce odhlásite alebo prihlásite bez voľby „Zapamätať si ma“. Krajným riešením je vymazať úložisko aplikácie Fluux v nastaveniach Androidu, čím sa heslo odstráni, ale vymažú sa aj všetky údaje aplikácie Fluux v tomto telefóne vrátane správ, ktoré ste sa rozhodli ponechať.",
         "connecting": "Pripája sa...",
         "connect": "Pripojiť",
         "showPassword": "Zobraziť heslo",
