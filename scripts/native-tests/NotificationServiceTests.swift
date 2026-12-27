@@ -1002,61 +1002,37 @@ import UniformTypeIdentifiers
         print("filtering passed")
     }
 
-    /// FLM-2115: the production writer refuses a names write older than one it already admitted, so a late stale
-    /// write restores neither a removed Mentions-only filter nor the signed-in state after a logout, and a
-    /// reloaded WebView's higher generation wins even when the old one's first write arrives after it.
-    /// Payloads are decoded from the JSON the app sends, so a field the decoder loses breaks the ordering here.
-    static func namesOrder() throws {
+    /// FLM-2115: the app orders its names writes on the acknowledgement, so the production writer must report the
+    /// names as published once they are saved, even while a share-suggestion callback never returns, and must
+    /// not report them when the save fails or when only an unreferenced avatar could not be removed.
+    static func namesAcknowledgement() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let order = NamesWriteOrder()
         let account = "me@example.com", room = "team@muc.example.com"
-        func write(_ generation: Int?, _ sequence: Int?, signedIn: Bool = true, filtered: Bool = false, signedOut: Bool = false) -> ShareSuggestions.Outcome {
-            var payload: [String: Any] = ["contacts": [:], "rooms": signedIn ? [room: "Team"] : [:], "avatars": [:],
-                                          "account": signedIn ? account : NSNull()]
-            if filtered { payload["mentionsOnlyRooms"] = [room] }
-            if signedOut { payload["signedOut"] = true }
-            if let generation { payload["generation"] = generation }
-            if let sequence { payload["sequence"] = sequence }
+        func write(signedOut: Bool = false, stallSuggestions: Bool = false) -> (published: Bool, completed: Bool) {
+            var payload: [String: Any] = ["contacts": [:], "rooms": signedOut ? [:] : [room: "Team"], "avatars": [:],
+                                          "account": signedOut ? NSNull() : account]
+            if !signedOut { payload["mentionsOnlyRooms"] = [room] } else { payload["signedOut"] = true }
             let names = try! JSONDecoder().decode(SharedNames.self, from: JSONSerialization.data(withJSONObject: payload))
-            let done = DispatchSemaphore(value: 0)
-            let outcome = ShareSuggestions.update(names, root: root, order: order, deleteAll: { $0(nil) },
-                                                  delete: { $1(nil) }, accountChanged: {}) { _ in done.signal() }
-            precondition(done.wait(timeout: .now() + 10) == .success, "update completes")
-            return outcome
+            var published = false, completed = false
+            ShareSuggestions.update(names, root: root, deleteAll: { stallSuggestions ? () : $0(nil) },
+                                    delete: { $1(nil) }, accountChanged: {}, published: { published = true }) { _ in completed = true }
+            return (published, completed)
         }
-        precondition(write(4, 1, filtered: true) == .published && SharedNames.load(root: root).mentionsOnlyRooms == [room])
-        precondition(write(4, 3) == .published, "the All-messages revocation applies")
-        precondition(write(4, 2, filtered: true) == .refused, "a stale write is refused")
-        precondition(SharedNames.load(root: root).mentionsOnlyRooms.isEmpty, "a stale write does not restore the filter")
-        precondition(write(4, 5, signedIn: false, signedOut: true) == .published && NotificationMirror.isSignedOut(root: root))
-        precondition(write(4, 4, filtered: true) == .refused, "a stale signed-in write is refused")
-        precondition(NotificationMirror.isSignedOut(root: root) && SharedNames.load(root: root).account == nil,
-                     "a late signed-in write cannot clear the logout marker")
-        // A reload takes a higher generation and numbers from 1, whatever the clock did.
-        precondition(write(5, 1, filtered: true) == .published && SharedNames.load(root: root).account == account)
-        precondition(write(4, 9, signedIn: false, signedOut: true) == .refused, "the replaced WebView's late write is refused")
-        precondition(SharedNames.load(root: root).account == account && !NotificationMirror.isSignedOut(root: root))
-        // A WebView whose first write has not arrived yet is still older than the one that did.
-        precondition(write(3, 1, signedIn: false, signedOut: true) == .refused, "a never-seen older generation is refused")
-        precondition(SharedNames.load(root: root).account == account)
+        let stalled = write(stallSuggestions: true)
+        precondition(stalled.published && !stalled.completed, "published is reported while the suggestion callback stalls")
+        precondition(SharedNames.load(root: root).mentionsOnlyRooms == [room], "the names were saved by then")
+        let loggedOut = write(signedOut: true, stallSuggestions: true)
+        precondition(loggedOut.published && NotificationMirror.isSignedOut(root: root), "a logout is acknowledged without the suggestion callback")
         // Removing an unreferenced avatar can fail; the names are published all the same.
         let avatars = root.appendingPathComponent("Avatars", isDirectory: true)
         try FileManager.default.createDirectory(at: avatars, withIntermediateDirectories: true)
         try Data("x".utf8).write(to: avatars.appendingPathComponent("stale.jpg"))
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: avatars.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: avatars.path) }
-        precondition(write(5, 2, filtered: true) == .published && SharedNames.load(root: root).mentionsOnlyRooms == [room],
+        precondition(write().published && SharedNames.load(root: root).mentionsOnlyRooms == [room],
                      "a failed avatar cleanup does not make published names look unpublished")
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: avatars.path)
-        // A write without numbers (storage failed, or an older app build) applies and fences the numbered ones
-        // of the generations seen so far: a late snapshot cannot undo it, but a later reload still can write.
-        precondition(write(nil, nil, signedIn: false, signedOut: true) == .published && NotificationMirror.isSignedOut(root: root))
-        precondition(write(5, 3, filtered: true) == .refused, "a late numbered snapshot cannot overwrite the unnumbered logout")
-        precondition(NotificationMirror.isSignedOut(root: root) && SharedNames.load(root: root).account == nil)
-        precondition(write(6, 1, filtered: true) == .published && SharedNames.load(root: root).account == account,
-                     "the next reload, with a working store, writes again")
     }
 
     /// Intent (FLM-2115): in a Mentions-only room the extension drops a readable push that neither names the own
@@ -1130,7 +1106,7 @@ import UniformTypeIdentifiers
         let zeroBadge = UNMutableNotificationContent()
         zeroBadge.badge = 0
         precondition(!isEmpty(zeroBadge), "a drop that returns a badge of zero is not empty")
-        try namesOrder()
+        try namesAcknowledgement()
 
         // The five pushes of the real-iPhone proof.
         try kept("@Me lunch?", "@nick")

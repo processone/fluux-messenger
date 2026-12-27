@@ -44,44 +44,16 @@ async function avatarBytes(url: string, signal: AbortSignal): Promise<ArrayBuffe
   return blob.arrayBuffer()
 }
 
-// Tauri runs each command in its own task, so two writes can reach the App Group in the opposite order to
-// the one they were made in. On iPhone every write is numbered within this WebView's lifetime, which has a
-// generation that grows with each reload (kept in session storage, so the clock never matters; without storage it
-// sends no numbers at all). The native side refuses a write older than one it already admitted, including any write of an older generation.
-const KEY = 'fluux.mirror.generation'
-/** Null when session storage cannot keep the count: writes then carry no numbers, which the native side always
- * applies, so a failing store can never make it refuse an All-messages change or a logout. */
-export function nextMirrorGeneration(storage: Pick<Storage, 'getItem' | 'setItem'>): number | null {
-  try {
-    const next = Number(storage.getItem(KEY) ?? 0) + 1
-    storage.setItem(KEY, String(next))
-    return next
-  } catch {
-    return null
-  }
+// Tauri runs each command in its own task, so two names writes submitted together can reach the App Group in
+// the opposite order and let a stale snapshot restore filtering or clear the logout marker. Every names write
+// therefore starts only after the previous one was acknowledged, which the native side does as soon as the
+// names are published, never after the share-suggestion work.
+let namesTail: Promise<unknown> = Promise.resolve()
+function sendInOrder<T>(send: () => Promise<T>): Promise<T> {
+  const run = namesTail.then(send, send)
+  namesTail = run.catch(() => {})
+  return run
 }
-const generation = (() => {
-  try { return nextMirrorGeneration(globalThis.sessionStorage) } catch { return null }
-})()
-let lastSequence = 0
-function ordered<T extends Record<string, unknown>>(names: T): T | (T & { sequence: number; generation: number }) {
-  if (platform().os !== 'ios' || generation === null) return names
-  return { ...names, sequence: ++lastSequence, generation }
-}
-
-/** Sends one at a time, each after the previous one's acknowledgement or after `waitMs`, so a stalled
- * acknowledgement delays the next write briefly but never blocks it. */
-export function serializeWrites(waitMs = 3000): <T>(send: () => Promise<T>) => Promise<T> {
-  let tail: Promise<unknown> = Promise.resolve()
-  return <T>(send: () => Promise<T>) => {
-    const run = tail.then(send, send)
-    tail = Promise.race([run.catch(() => {}), new Promise(resolve => setTimeout(resolve, waitMs))])
-    return run
-  }
-}
-// Without a generation the writes carry no numbers, and the native side then refuses any older numbered write
-// but cannot order unnumbered ones, so this lifetime submits them one at a time instead.
-const inOrder = generation === null ? serializeWrites() : <T>(send: () => Promise<T>) => send()
 
 // Wipes and image writes remain ordered across session hook remounts.
 let writeQueue = Promise.resolve()
@@ -95,9 +67,9 @@ export async function clearAppleConversationMirror(): Promise<void> {
   const pending = writeQueue
   const revoke = async () => {
     const { invoke } = await import('@tauri-apps/api/core')
-    const result = await inOrder(() => invoke<WidgetWriteResult | undefined>(mirrorCommand('set_sender_names'), {
+    const result = await sendInOrder(() => invoke<WidgetWriteResult | undefined>(mirrorCommand('set_sender_names'), {
       // Only the iPhone extension reads the marker; the macOS widget bridge rejects unknown fields.
-      names: ordered({ account: null, contacts: {}, rooms: {}, avatars: {}, ...(platform().os === 'ios' ? { signedOut: true } : {}) }),
+      names: { account: null, contacts: {}, rooms: {}, avatars: {}, ...(platform().os === 'ios' ? { signedOut: true } : {}) },
     }))
     if (platform().os === 'macos') observeWidgetSupport(result)
   }
@@ -129,9 +101,13 @@ export function startAppleConversationMirror(): () => void {
 
   const invoke = async (command: string, args: Record<string, unknown>, isCurrent?: () => boolean) => {
     const { invoke: nativeInvoke } = await import('@tauri-apps/api/core')
-    if (isCurrent && !isCurrent()) return undefined
-    const send = () => nativeInvoke<WidgetWriteResult | undefined>(command, args)
-    const result = await (command === mirrorCommand('set_sender_names') ? inOrder(send) : send())
+    // The owner is checked when the send starts, so a write queued behind another cannot publish a stopped
+    // session's snapshot after logout or an account change.
+    const send = async () => {
+      if (isCurrent && !isCurrent()) return undefined
+      return nativeInvoke<WidgetWriteResult | undefined>(command, args)
+    }
+    const result = await (command === mirrorCommand('set_sender_names') ? sendInOrder(send) : send())
     if (platform().os === 'macos' && !observeWidgetSupport(result)) stopActive?.()
     return result
   }
@@ -207,7 +183,7 @@ export function startAppleConversationMirror(): () => void {
     // still be revoked, and the native side may already hold these names.
     if (!current()) return
     lastSent = payload
-    await invoke(mirrorCommand('set_sender_names'), { names: ordered(payload) }, current)
+    await invoke(mirrorCommand('set_sender_names'), { names: payload }, current)
     if (!current()) return
     for (const [hash, url] of sources) {
       if (!current()) return
@@ -256,7 +232,7 @@ export function startAppleConversationMirror(): () => void {
     reads = new AbortController()
     enqueue(async () => {
       await invoke(mirrorCommand('set_sender_names'), {
-        names: ordered({ account: null, contacts: {}, rooms: {}, avatars: {} }),
+        names: { account: null, contacts: {}, rooms: {}, avatars: {} },
       })
     })
     if (account) schedule()
@@ -283,7 +259,7 @@ export function startAppleConversationMirror(): () => void {
     lastSent = payload
     shared = null
     const owner = account
-    void invoke(mirrorCommand('set_sender_names'), { names: ordered(payload) }, () => account === owner && !stopped)
+    void invoke(mirrorCommand('set_sender_names'), { names: payload }, () => account === owner && !stopped)
       .catch((err) => console.warn('[NativePush] Notification mirror not shared:', err))
     schedule()
     return true

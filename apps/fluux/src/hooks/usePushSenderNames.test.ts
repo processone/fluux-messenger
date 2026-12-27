@@ -42,7 +42,7 @@ vi.mock('@/platform/ios/notificationSounds', () => ({ startIOSNotificationSounds
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => mockInvoke(...args) }))
 
-import { clearAppleConversationMirror, nextMirrorGeneration, serializeWrites } from '@/platform/apple/conversationMirror'
+import { clearAppleConversationMirror } from '@/platform/apple/conversationMirror'
 import { pushSenderNames, usePushSenderNames } from './usePushSenderNames'
 
 type Named = { jid: string; name: string; notifyOffPersistent?: boolean; notifyOff?: boolean; notifyAll?: boolean; notifyAllPersistent?: boolean; avatar?: string; avatarHash?: string; joined?: boolean; nickname?: string; occupants?: Map<string, { nick: string }> }
@@ -58,55 +58,6 @@ describe('pushSenderNames', () => {
       contacts: { 'alice@example.com': 'Alice' },
       rooms: { 'team@muc.example.com': 'Team' },
     })
-  })
-})
-
-describe('nextMirrorGeneration', () => {
-  // Intent: a reload takes a higher generation, and a store that cannot keep the count never leaves the native
-  // side with a larger generation than the one sent: it sends none.
-  it('counts up across reloads', () => {
-    const values = new Map<string, string>()
-    const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value) } }
-    expect([nextMirrorGeneration(storage), nextMirrorGeneration(storage), nextMirrorGeneration(storage)]).toEqual([1, 2, 3])
-  })
-
-  it('gives no generation when the count cannot be saved or read', () => {
-    const full = { getItem: () => '7', setItem: () => { throw new DOMException('full', 'QuotaExceededError') } }
-    const blocked = { getItem: () => { throw new DOMException('denied', 'SecurityError') }, setItem: () => {} }
-    expect(nextMirrorGeneration(full)).toBeNull()
-    expect(nextMirrorGeneration(blocked)).toBeNull()
-  })
-})
-
-describe('serializeWrites', () => {
-  // Intent: without a generation, two writes made in order must reach native in that order.
-  afterEach(() => { vi.useRealTimers() })
-
-  it('starts a write only after the previous one is acknowledged', async () => {
-    vi.useFakeTimers()
-    const started: string[] = []
-    let release!: () => void
-    const send = serializeWrites()
-    const first = send(() => { started.push('first'); return new Promise<void>(resolve => { release = resolve }) })
-    const second = send(async () => { started.push('second') })
-    await vi.advanceTimersByTimeAsync(0)
-    expect(started).toEqual(['first'])
-    release()
-    await Promise.all([first, second])
-    expect(started).toEqual(['first', 'second'])
-  })
-
-  it('lets the next write go after the wait when an acknowledgement stalls', async () => {
-    vi.useFakeTimers()
-    const started: string[] = []
-    const send = serializeWrites(3000)
-    void send(() => { started.push('stalled'); return new Promise<void>(() => {}) })
-    const second = send(async () => { started.push('logout') })
-    await vi.advanceTimersByTimeAsync(2999)
-    expect(started).toEqual(['stalled'])
-    await vi.advanceTimersByTimeAsync(1)
-    await second
-    expect(started).toEqual(['stalled', 'logout'])
   })
 })
 
@@ -145,21 +96,24 @@ describe('usePushSenderNames', () => {
   const shared = () => mockInvoke.mock.calls
     .filter(([command]) => command === 'plugin:push|set_sender_names')
     .map(([, args]) => {
-      const { conversations: _conversations, sequence: _sequence, generation: _generation, ...names } = (args as { names: Record<string, unknown> }).names
+      const { conversations: _conversations, ...names } = (args as { names: Record<string, unknown> }).names
       return names
     })
 
-  it('logout clears ownership without waiting for a stalled native acknowledgement', async () => {
+  it('logout wipe follows the pending write it must not overtake, then a final wipe repeats it', async () => {
+    // Intent: a stale snapshot cannot arrive after the logout marker, so the wipe starts once the pending write is acknowledged.
     let release!: () => void
     mockInvoke.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve }))
     const hook = renderHook(() => usePushSenderNames())
     await vi.advanceTimersByTimeAsync(1000)
     expect(shared()).toHaveLength(1)
-    await clearAppleConversationMirror()
-    expect(shared().at(-1)).toEqual({ account: null, contacts: {}, rooms: {}, avatars: {}, signedOut: true })
-    release()
+    const cleared = clearAppleConversationMirror()
     await vi.advanceTimersByTimeAsync(0)
-    // The prompt wipe is followed by a final wipe after the stalled write acknowledges.
+    expect(shared()).toHaveLength(1)
+    release()
+    await cleared
+    expect(shared().at(-1)).toEqual({ account: null, contacts: {}, rooms: {}, avatars: {}, signedOut: true })
+    await vi.advanceTimersByTimeAsync(0)
     expect(shared()).toHaveLength(3)
     expect(shared().at(-1)).toMatchObject({ account: null })
     hook.unmount()
@@ -174,7 +128,7 @@ describe('usePushSenderNames', () => {
 
     expect(mockInvoke).toHaveBeenCalledTimes(1)
     expect(mockInvoke).toHaveBeenCalledWith('plugin:push|set_sender_names', {
-      names: { account: 'me@example.com', avatars: {}, contacts: { 'alice@example.com': 'Alice' }, rooms: { 'team@muc.example.com': 'Team' }, conversations: [{ account: 'me@example.com', id: 'team@muc.example.com', name: 'Team', kind: 'groupchat' }], sequence: expect.any(Number), generation: expect.any(Number) },
+      names: { account: 'me@example.com', avatars: {}, contacts: { 'alice@example.com': 'Alice' }, rooms: { 'team@muc.example.com': 'Team' }, conversations: [{ account: 'me@example.com', id: 'team@muc.example.com', name: 'Team', kind: 'groupchat' }] },
     })
   })
 
@@ -251,7 +205,7 @@ describe('usePushSenderNames', () => {
     expect(shared().at(-1)).toMatchObject({ mentionsOnlyRooms: ['other@muc.example.com'] })
   })
 
-  it('stops filtering a room chosen as All messages while its first share is still unacknowledged', async () => {
+  it('revokes filtering for a room chosen as All messages as soon as its first share is acknowledged', async () => {
     // Intent: the native side may already hold a room's Mentions-only entry before it acknowledges the write.
     let release!: () => void
     mockInvoke.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve }))
@@ -264,13 +218,15 @@ describe('usePushSenderNames', () => {
 
     roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', notifyAll: true, ...occupied() }))
     await vi.advanceTimersByTimeAsync(0)
+    expect(shared()).toHaveLength(1)
+    release()
+    await vi.advanceTimersByTimeAsync(0)
     expect(shared()).toHaveLength(2)
     expect(shared()[1]).not.toHaveProperty('mentionsOnlyRooms')
-    release()
   })
 
-  it('numbers every iPhone write so the native side can refuse a stale one that arrives later', async () => {
-    // Intent: a write held back and delivered after the All-messages revocation must not restore the filter.
+  it('submits names writes one at a time in the order they were made', async () => {
+    // Intent: a held write must not reach the App Group after the All-messages revocation or the logout marker.
     let release!: () => void
     mockInvoke.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve }))
     renderHook(() => usePushSenderNames())
@@ -279,16 +235,29 @@ describe('usePushSenderNames', () => {
     await vi.advanceTimersByTimeAsync(1000)
     roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', notifyAll: true, ...occupied() }))
     await vi.advanceTimersByTimeAsync(0)
-    await clearAppleConversationMirror()
+    expect(shared()).toHaveLength(1)
     release()
-    const sequences = mockInvoke.mock.calls
-      .filter(([command]) => command === 'plugin:push|set_sender_names')
-      .map(([, args]) => (args as { names: { sequence?: number; generation?: number } }).names)
-    expect(new Set(sequences.map(names => names.generation)).size).toBe(1)
-    const numbers = sequences.map(names => names.sequence)
-    expect(sequences.length).toBeGreaterThanOrEqual(3)
-    expect(numbers.every(value => typeof value === 'number')).toBe(true)
-    expect(numbers).toEqual(numbers.map((_, index) => (numbers[0] as number) + index))
+    await vi.advanceTimersByTimeAsync(0)
+    await clearAppleConversationMirror()
+    expect(shared().map(names => names.account === null ? 'logout' : 'mentionsOnlyRooms' in names ? 'filtered' : 'revoked'))
+      .toEqual(['filtered', 'revoked', 'logout'])
+  })
+
+  it('does not send a stopped session\'s queued snapshot', async () => {
+    // Intent: the owner is checked when the send starts, so a revocation queued behind a held write is not
+    // published after the session was stopped.
+    let release!: () => void
+    mockInvoke.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve }))
+    const hook = renderHook(() => usePushSenderNames())
+    rosterState.set(roster())
+    roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', ...occupied() }))
+    await vi.advanceTimersByTimeAsync(1000)
+    roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', notifyAll: true, ...occupied() }))
+    await vi.advanceTimersByTimeAsync(0)
+    hook.unmount()
+    release()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(shared()).toHaveLength(1)
   })
 
   it('writes again only when a name changes', async () => {

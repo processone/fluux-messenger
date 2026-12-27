@@ -22,12 +22,6 @@ pub struct SenderNames {
     /// showing a neutral alert, which it cannot do for an empty mirror alone.
     #[serde(default, rename = "signedOut", skip_serializing_if = "std::ops::Not::not")]
     signed_out: bool,
-    /// Grows with every write of one generation; the native side ignores one older than it already applied.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    sequence: Option<u64>,
-    /// Orders WebView lifetimes: a reload takes a higher one than the WebView it replaces.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    generation: Option<u64>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -83,23 +77,6 @@ mod tests {
         .unwrap();
         let forwarded = serde_json::to_value(names).unwrap();
         assert_eq!(forwarded["mentionsOnlyRooms"], serde_json::json!(["team@muc.example.com"]));
-    }
-
-    #[test]
-    fn bridge_forwards_the_write_sequence_only_when_set() {
-        let numbered: SenderNames = serde_json::from_value(serde_json::json!({
-            "contacts": {}, "rooms": {}, "account": null, "sequence": 7, "generation": 3
-        }))
-        .unwrap();
-        let forwarded = serde_json::to_value(numbered).unwrap();
-        assert_eq!(forwarded["sequence"], serde_json::json!(7));
-        assert_eq!(forwarded["generation"], serde_json::json!(3));
-        let plain: SenderNames = serde_json::from_value(serde_json::json!({
-            "contacts": {}, "rooms": {}, "account": null
-        }))
-        .unwrap();
-        let plain = serde_json::to_value(plain).unwrap();
-        assert!(plain.get("sequence").is_none() && plain.get("generation").is_none());
     }
 
     #[test]

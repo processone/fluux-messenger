@@ -27,24 +27,21 @@ enum ShareSuggestions {
         #endif
     }
 
-    /// What became of a names write. A refused one is older than a write already admitted and changed nothing,
-    /// leaving the saved names and the signed-out marker as they were. An admitted write whose names
-    /// could not be saved still advances the ordering fence, so an older write cannot slip past it.
-    enum Outcome { case refused, failed, published }
-
-    @discardableResult
-    static func update(_ input: SharedNames, root: URL, order: NamesWriteOrder? = nil,
+    /// `published` runs as soon as the names are saved, before any suggestion work, so the app can order its
+    /// next write on it; `completion` runs after the suggestions, or with the error of a failed save.
+    static func update(_ input: SharedNames, root: URL,
                        deleteAll: @escaping (@escaping (Error?) -> Void) -> Void = INInteraction.deleteAll,
                        delete: @escaping (String, @escaping (Error?) -> Void) -> Void = { INInteraction.delete(with: $0, completion: $1) },
                        accountChanged: @escaping () -> Void = ShareSuggestions.reloadWidgets,
-                       completion: @escaping (Error?) -> Void) -> Outcome {
-        if let order, !order.accepts(generation: input.generation, sequence: input.sequence) { completion(nil); return .refused }
+                       published: @escaping () -> Void = {},
+                       completion: @escaping (Error?) -> Void) {
         let old = SharedNames.load(root: root)
         // App Group ownership must change before any potentially stalled system callback.
         do { try NotificationMirror.writeNames(input, root: root) }
-        catch { completion(error); return .failed }
+        catch { completion(error); return }
         // The home-screen widget shows its list only for the account these names confirm.
         if old.account != input.account { accountChanged() }
+        published()
         enqueue { finished in
             let retained = input.preserveIfEmpty && old.account == input.account && input.contacts.isEmpty && input.rooms.isEmpty
                 ? old : input
@@ -70,7 +67,6 @@ enum ShareSuggestions {
                 }
             } else { remove(removed[...]) }
         }
-        return .published
     }
 
     static func remove(_ destination: ConversationDestination, completion: @escaping (Error?) -> Void) {

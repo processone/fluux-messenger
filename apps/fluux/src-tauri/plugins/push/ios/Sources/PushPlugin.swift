@@ -29,8 +29,6 @@ class PushPlugin: Plugin {
     private let probe = ProcessInfo.processInfo.environment["FLUUX_PUSH_PROBE"] == "1"
 
     private let mirrorQueue = DispatchQueue(label: "fluux.notification-mirror")
-    /// Only touched on `mirrorQueue`.
-    private let namesOrder = NamesWriteOrder()
 
     private var diagnosticTimer: Timer?
     private var widgetDiagnosticObserver: NSObjectProtocol?
@@ -103,13 +101,16 @@ class PushPlugin: Plugin {
                 do {
                     guard let root = NotificationMirror.root else { throw PushError.sharedContainerUnavailable }
                     let accountChanged = SharedNames.load(root: root).account != names.account || names.account == nil
-                    // A write older than one already admitted would restore what the newer one removed, so a refused
-                    // write changes nothing: not the names, the marker, the widget caches nor the journal. Those
-                    // follow only a write that reached disk.
-                    let outcome = ShareSuggestions.update(names, root: root, order: self.namesOrder) { error in
-                        if let error { invoke.reject(error.localizedDescription) } else { invoke.resolve() }
+                    // The app sends its next names write only after this one is acknowledged, so the acknowledgement
+                    // follows the saved names and never a share-suggestion callback that may stall.
+                    var acknowledged = false
+                    ShareSuggestions.update(names, root: root, published: {
+                        acknowledged = true
+                        invoke.resolve()
+                    }) { error in
+                        if let error, !acknowledged { invoke.reject(error.localizedDescription) }
                     }
-                    guard outcome == .published else { return }
+                    guard acknowledged else { return }
                     if accountChanged { self.widgetReads.clear(); self.widgetBadgeWrites.clear() }
                     // After publishing: a journal session belongs to the names it was opened under.
                     NotificationDiagnostic.published(root: root, account: names.account, changed: accountChanged)
