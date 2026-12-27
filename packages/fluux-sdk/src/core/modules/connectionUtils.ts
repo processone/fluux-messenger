@@ -39,7 +39,8 @@ const STREAM_OPEN_STATUSES = new Set(['opening', 'open', 'online'])
  * it after awaiting its close hooks, which is too late when forceDestroyClient()
  * follows in the same tick or the page reloads. A WebSocket sends queued
  * messages before its close frame, and a TCP socket flushes them before its FIN,
- * so calling forceDestroyClient() right after still delivers it.
+ * so calling forceDestroyClient() right after keeps the element ahead of the
+ * close. Nothing confirms that it reached the server.
  *
  * The write happens before this returns. The promise settles later: xmpp.js's
  * WebSocket catches a failed send and reports it only through the write
@@ -67,7 +68,8 @@ export function writeStreamClose(client: any): Promise<void> | null {
  * 3. Force-closes the underlying WebSocket
  *
  * Use this during reconnection when the socket is already dead. A user-initiated
- * disconnect calls writeStreamClose() first, so the server ends the session.
+ * disconnect calls writeStreamClose() first, queueing the stream's end ahead of
+ * this close so the server can end the session at once.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function forceDestroyClient(client: any): void {

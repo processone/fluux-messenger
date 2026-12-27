@@ -1061,8 +1061,8 @@ export class Connection extends BaseModule {
    *
    * @param options.invalidateFastToken - When true and a FAST token
    *   (XEP-0484) is stored for this account, open a separate short-lived
-   *   SASL2 session to invalidate the token on the server, after the active
-   *   transport has closed.
+   *   SASL2 session to invalidate the token on the server. It starts once
+   *   closing the active transport has begun, without waiting for it to close.
    *   Server invalidation counts only after verification of the responder
    *   proof. After disconnecting, this rejects if neither local deletion nor
    *   server invalidation could be confirmed.
