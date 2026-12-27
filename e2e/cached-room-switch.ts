@@ -20,7 +20,8 @@ type Demo = Window & {
 async function prepareCache(page: Page) {
   await bootDemo(page, '/demo.html?tutorial=false&virt=1&perf=1&stress=rooms:2,messages:600,occupants:1000,msgStep:0')
   await page.evaluate(() => (window as unknown as Demo).__demoClient.stopAnimation())
-  await page.waitForFunction(async jids => {
+  // waitForFunction treats the promise itself as truthy, even if it resolves to false.
+  await expect.poll(() => page.evaluate(async jids => {
     const databases = await indexedDB.databases()
     const cachePrefix = 'fluux-message-cache'
     const name = databases.find(db => db.name?.startsWith(cachePrefix))?.name
@@ -88,7 +89,7 @@ async function prepareCache(page: Page) {
       })
       return true
     } finally { db.close() }
-  }, rooms, { polling: 250, timeout: 90_000 })
+  }, rooms), { message: 'both stress rooms are cached and indexed', intervals: [250], timeout: 90_000 }).toBe(true)
 }
 
 async function switchRoom(page: Page, room: number) {
