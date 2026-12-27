@@ -812,13 +812,21 @@ before a clear-data logout, stays. A store whose listing fails still erases the 
 names and reports the failure. An erase tries each account even after one fails, and keeps
 `last_user` only while the entry it names survives; the next erase finds a failed account again. An
 unreadable `last_user`, such as duplicate Linux items that `keyring` refuses as ambiguous, stops no
-erase: it goes, and the latest sign-in saved after the erase was asked for names itself again.
+erase where the store's listing names it, and so every entry it could name: it goes, and the latest
+sign-in saved after the erase was asked for names itself again. On Windows, which lists nothing, an
+unreadable `last_user` may hold the only exact name of an entry, so a save writes nothing and an
+erase keeps it and fails, to try again.
 
 `credentials::COORDINATOR` orders every save and erase of a sign-in, and keeps what resuming them
 needs in `credential-changes.json` in the app data directory, so neither a page reload nor an app
 restart reorders them. Each change takes its place when its message reaches the app, before it
-waits for the store. Messages in flight together can reach the app in either order, so the webview
-sends saves, erase records and erases one at a time, each once the app answered the one before.
+waits for the store. Messages in flight together can reach the app in either order, so each save
+and erase record carries an id the webview gave it and names the earlier saves it has no answer to
+and the unconfirmed erase record it replaces: one of those reaching the app after it saves or
+erases nothing, and a save that arrives twice saves once. The app remembers these ids for the
+launch, since no message outlives it, and the latest in the file for a record sent again after a
+restart. An erase record therefore leaves at once, without waiting for a save's answer that may
+never come.
 Tauri starts an async command's body later, on a task of its own, so `credentials::admitting_saves`
 wraps the handler and takes a `save_credentials` message's place as it arrives;
 `record_credential_erase` is synchronous for the same reason. A save asked for before the latest erase is dropped, an older save
@@ -834,9 +842,9 @@ an erase after a quit or a failed file write still finds both on Windows. A save
 later save of the account is not dropped behind one that failed. An erase is recorded
 (`record_credential_erase`, which touches no store) and then run (`delete_credentials`): the file
 holds it, with its mode (explicit for a full wipe) and the accounts the webview remembered when it
-was asked, until a run succeeds. Each record carries an id the webview gave it, and the file keeps
-the latest ids after their erase ran, so a record sent again, even after a restart and a later save,
-changes nothing and grants no new full-wipe retry. A run with nothing recorded asks nothing of the store, so it shows
+was asked, until a run succeeds. The file keeps the latest record ids after their erase ran, so a
+record sent again, or first arriving after the record that replaced it, even after a restart and a
+later save, changes nothing and grants no new full-wipe retry. A run with nothing recorded asks nothing of the store, so it shows
 no macOS authorization dialog; an erase recorded while one runs stays for its own run. Reading the
 saved sign-in (`get_credentials`) runs a recorded erase first, so a password a logout meant to
 remove is never loaded, also after a restart that came before its erase ran. A file that cannot be
@@ -854,11 +862,14 @@ loads no saved password. An earlier version can leave a password with no webview
 explicit erase reaches the store even when the webview knows of no save. The `--clear-storage` full
 wipe records an erase of its own, later than every save before it, while local data still names the
 accounts. A refusal or the deadline leaves the erase recorded for the next run or read. Recording
-returns without waiting for the app: the erase that follows waits for the record's answer within its
-own deadline. A record stays in local storage (`xmpp-unconfirmed-credential-erase`), with its id,
+sends the record at once and returns without waiting for the app: the erase that follows waits for
+the record's answer within its own deadline. A record stays in local storage (`xmpp-unconfirmed-credential-erase`), with its id,
 until the app confirms that id, so a late answer to an older record leaves a newer one in place. One
 the app rejects or does not answer in time is sent again, under the same id, before the next save,
-read or erase, and until the app confirms it nothing is saved or read. Unticking
+read or erase, and until the app confirms it nothing is saved or read. A save sends only the record
+left when it was asked for: a record asked for after it names it instead. The Remember me message
+for a save refused this way shows whole, and tells the person to log out and reopen the app before
+trying again, since macOS keeps a refused authorization until the app quits. Unticking
 Remember me erases saved sign-ins even when the form did not load them, such as when a link chose
 the account, and the sign-in waits for that erase.
 
