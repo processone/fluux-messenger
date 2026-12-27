@@ -484,10 +484,18 @@ for (const entry of ['link', 'reaction notification'] as const) {
     }, { room: ROOM, source: SOURCE, targetId, link, entry })
     const collision = thread.locator(`[data-message-id="${targetId}"][data-message-body]`)
     await expect(collision).toBeVisible()
+    // Keep the source mounted for the collision check even on a busy runner.
+    // The loading fallback intentionally replaces it at 150 ms.
+    const start = new Date()
+    await page.clock.install({ time: start })
+    await page.clock.pauseAt(new Date(start.getTime() + 1000))
     if (entry === 'link') await collision.getByRole('link', { name: link, exact: true }).click()
     else await page.getByRole('button', { name: /RaceTester/ }).click()
-    await page.waitForFunction(() => !!(window as PendingRoomWindow).releaseRoomRead)
-    await stableFrames(page, targetId, 2)
+    await expect.poll(() => page.evaluate(() => !!(window as PendingRoomWindow).releaseRoomRead)).toBe(true)
+    await expect(thread).toBeVisible()
+    const stable = stableFrames(page, targetId, 2)
+    await page.clock.runFor(100)
+    await stable
     await expect.soft(thread.locator('.message-highlight')).toHaveCount(0)
     expect.soft(await page.evaluate(() => {
       const scope = window as PendingRoomWindow
@@ -495,6 +503,7 @@ for (const entry of ['link', 'reaction notification'] as const) {
       scope.releaseRoomRead!()
       return { active, leaked: !!scope.exposedToSource }
     })).toEqual({ active: SOURCE, leaked: false })
+    await page.clock.resume()
     await expect(page.locator(`[data-conversation-thread="${ROOM}"] [data-message-id="${targetId}"].message-highlight`)).toBeInViewport()
     await expect.poll(() => page.evaluate(() => (window as PendingRoomWindow).__roomStore.getState().targetMessageId)).toBeNull()
   })

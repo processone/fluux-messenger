@@ -1,4 +1,4 @@
-import { test, expect, devices, type Locator } from '@playwright/test'
+import { test, expect, devices, type Locator, type Page } from '@playwright/test'
 import { bootDemo } from './harness/demoBoot'
 import type { cacheMigrationStore, chatStore, roomStore } from '@fluux/sdk'
 
@@ -68,6 +68,99 @@ for (const kind of ['chat', 'room'] as const) {
   })
 }
 
+async function holdHistory(page: Page, kind: 'chat' | 'room') {
+  // Hold the actual SDK activation at its cache boundary; retain the real
+  // token cancellation, routing, store subscriptions and mobile layout.
+  await page.evaluate((entity) => {
+    const w = window as unknown as DemoWindow
+    let release: () => void = () => {}
+    const gate = new Promise<void>(resolve => { release = resolve })
+    if (entity === 'chat') {
+      const read = w.__chatStore.getState().loadMessagesFromCache
+      const activate = w.__chatStore.getState().activateConversation
+      w.__chatStore.setState({
+        loadMessagesFromCache: async (...args) => { await gate; return read(...args) },
+        activateConversation: id => {
+          const opening = activate(id)
+          if (id) w.__historyOpening = opening
+          return opening
+        },
+      })
+      w.__releaseHistoryRead = () => { w.__chatStore.setState({ loadMessagesFromCache: read, activateConversation: activate }); release() }
+    } else {
+      const read = w.__roomStore.getState().loadMessagesFromCache
+      const activate = w.__roomStore.getState().activateRoom
+      w.__roomStore.setState({
+        loadMessagesFromCache: async (...args) => { await gate; return read(...args) },
+        activateRoom: id => {
+          const opening = activate(id)
+          if (id) w.__historyOpening = opening
+          return opening
+        },
+      })
+      w.__releaseHistoryRead = () => { w.__roomStore.setState({ loadMessagesFromCache: read, activateRoom: activate }); release() }
+    }
+  }, kind)
+}
+
+for (const kind of ['chat', 'room'] as const) {
+  for (const speed of ['fast', 'slow'] as const) {
+    test(`${kind}: switching keeps the old draft inert during a ${speed} read`, async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 800 })
+      const chat = kind === 'chat'
+      const view = chat ? 'messages' : 'rooms'
+      const first = chat ? 'james@fluux.chat' : 'team@conference.fluux.chat'
+      const second = chat ? 'emma@fluux.chat' : 'design@conference.fluux.chat'
+      const route = (id: string) => `#/${view}/${encodeURIComponent(id)}`
+      await bootDemo(page, '/demo.html?tutorial=false')
+      await page.locator(`[data-nav="${view}"]`).click()
+      await page.getByTestId('sidebar-pane').getByText(chat ? 'James Chen' : 'Team Chat', { exact: true }).click()
+      const main = page.locator('main.content-panel')
+      const thread = (id: string) => main.locator(`[data-conversation-thread="${id}"]`)
+      const editor = thread(first).locator('textarea, [contenteditable="true"]').last()
+      await expect(editor).toBeVisible()
+      await editor.fill('draft for first only')
+      await holdHistory(page, kind)
+      const start = new Date()
+      await page.clock.install({ time: start })
+      await page.clock.pauseAt(new Date(start.getTime() + 1000))
+      await page.evaluate(hash => { location.hash = hash }, route(second))
+      await expect(main).toHaveAttribute('inert', '')
+      await expect(thread(first)).toBeVisible()
+      await expect(thread(second)).toHaveCount(0)
+      const row = page.locator(`[${chat ? 'data-conv-id' : 'data-room-jid'}="${second}"]`)
+      await expect(row).toHaveClass(/bg-fluux-sidebar-item-active/)
+      expect(await editor.evaluate(el => { el.focus(); return document.activeElement === el })).toBe(false)
+      await page.keyboard.press('Enter')
+      // A queued submission can still target a form after it becomes inert.
+      await editor.evaluate(el => el.closest('form')!.requestSubmit())
+      await expect(thread(first).locator('[data-message-list]')).not.toContainText('draft for first only')
+      await page.clock.runFor(149)
+      await expect(thread(first)).toBeVisible()
+      if (speed === 'slow') {
+        await page.clock.runFor(1)
+        await expect(thread(first)).toHaveCount(0)
+        await expect(historyStatus(main)).toHaveText('Loading messages...')
+        await expect(main).not.toHaveAttribute('inert')
+      }
+      await page.evaluate(async () => {
+        const w = window as unknown as DemoWindow
+        w.__releaseHistoryRead?.()
+        await w.__historyOpening
+      })
+      await expect(thread(second)).toBeVisible()
+      await expect(main).not.toHaveAttribute('inert')
+      await page.clock.runFor(200)
+      await expect(thread(second)).toBeVisible()
+      await page.clock.resume()
+      await expect(thread(second).locator('textarea, [contenteditable="true"]').last()).toBeEmpty()
+      await page.evaluate(hash => { location.hash = hash }, route(first))
+      await expect(editor).toBeVisible()
+      await expect.poll(() => editor.evaluate(el => el instanceof HTMLTextAreaElement ? el.value : el.textContent)).toContain('draft for first only')
+    })
+  }
+}
+
 test.use({
   viewport: devices['iPhone 13'].viewport,
   userAgent: devices['iPhone 13'].userAgent,
@@ -84,38 +177,7 @@ for (const kind of ['chat', 'room'] as const) {
       const sidebar = page.getByTestId('sidebar-pane')
       await expect(sidebar).toBeVisible()
 
-      // Hold the actual SDK activation at its cache boundary; retain the real
-      // token cancellation, routing, store subscriptions and mobile layout.
-      await page.evaluate((entity) => {
-        const w = window as unknown as DemoWindow
-        let release: () => void = () => {}
-        const gate = new Promise<void>(resolve => { release = resolve })
-        if (entity === 'chat') {
-          const read = w.__chatStore.getState().loadMessagesFromCache
-          const activate = w.__chatStore.getState().activateConversation
-          w.__chatStore.setState({
-            loadMessagesFromCache: async (...args) => { await gate; return read(...args) },
-            activateConversation: id => {
-              const opening = activate(id)
-              if (id) w.__historyOpening = opening
-              return opening
-            },
-          })
-          w.__releaseHistoryRead = () => { w.__chatStore.setState({ loadMessagesFromCache: read, activateConversation: activate }); release() }
-        } else {
-          const read = w.__roomStore.getState().loadMessagesFromCache
-          const activate = w.__roomStore.getState().activateRoom
-          w.__roomStore.setState({
-            loadMessagesFromCache: async (...args) => { await gate; return read(...args) },
-            activateRoom: id => {
-              const opening = activate(id)
-              if (id) w.__historyOpening = opening
-              return opening
-            },
-          })
-          w.__releaseHistoryRead = () => { w.__roomStore.setState({ loadMessagesFromCache: read, activateRoom: activate }); release() }
-        }
-      }, kind)
+      await holdHistory(page, kind)
 
       await sidebar.getByText(kind === 'chat' ? 'Ava Martinez' : 'Team Chat', { exact: true }).click()
       const main = page.getByRole('main')
