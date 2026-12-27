@@ -1060,8 +1060,9 @@ export class Connection extends BaseModule {
    * Disconnect from XMPP server.
    *
    * @param options.invalidateFastToken - When true and a FAST token
-   *   (XEP-0484) is stored for this account, open a short-lived SASL2
-   *   session to invalidate the token on the server before teardown.
+   *   (XEP-0484) is stored for this account, open a separate short-lived
+   *   SASL2 session to invalidate the token on the server, after the active
+   *   transport has closed.
    *   Server invalidation counts only after verification of the responder
    *   proof. After disconnecting, this rejects if neither local deletion nor
    *   server invalidation could be confirmed.
@@ -1135,11 +1136,17 @@ export class Connection extends BaseModule {
     // for the server's reply, which can stall on proxy paths.
     if (clientToStop) {
       flushSmAckDebounce(this.smPatchState, clientToStop)
-      const streamCloseWritten = writeStreamClose(clientToStop)
+      const streamClose = writeStreamClose(clientToStop)
       forceDestroyClient(clientToStop)
-      logDisconnect(streamCloseWritten
-        ? 'stream close written; force-closed xmpp client transport'
+      logDisconnect(streamClose
+        ? 'stream close queued; force-closed xmpp client transport'
         : 'force-closed xmpp client transport (stream was not open)')
+      streamClose?.catch((err) => {
+        const message = redactWebSocketUrls(err instanceof Error ? err.message : String(err), serverForInvalidation)
+        logWarn(`Disconnect: stream close was not sent (${message})`)
+        this.stores.console.addEvent(`Disconnect warning: stream close was not sent (${message})`, 'error')
+        logDisconnect(`stream close write failed (${message})`)
+      })
     }
     logDisconnect('sync phase complete (store transitioned to disconnected)')
 

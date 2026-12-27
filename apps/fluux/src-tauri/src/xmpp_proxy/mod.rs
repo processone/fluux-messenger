@@ -109,6 +109,16 @@ const INITIAL_CLIENT_STANZA_TIMEOUT: std::time::Duration = std::time::Duration::
 /// connection is definitively dead, not just quiet.
 const BRIDGE_INACTIVITY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
+/// Bound on flushing client data upstream when the client's WebSocket ends.
+///
+/// tokio-rustls reports a write done once rustls holds the plaintext, keeping
+/// ciphertext the socket could not take yet until a later write or a flush.
+/// Without a flush, tearing the bridge down would discard it, such as the
+/// `</stream:stream>` written at logout, and the server would then hold the
+/// session for resumption. The bound keeps a server that stopped reading from
+/// holding up teardown, which the proxy's stop and a page reload wait for.
+const UPSTREAM_FLUSH_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// How often the watchdog checks for inactivity.
 /// Checking every 30 seconds is lightweight and provides reasonable granularity.
 const WATCHDOG_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
@@ -1439,6 +1449,7 @@ where
     // Task 1: WebSocket -> TLS (translate RFC 7395 WebSocket framing to traditional XMPP)
     let activity_ws = last_activity.clone();
     let ws_to_tls = async move {
+        let mut reason = BridgeEndReason::WebSocketClosedByClient;
         while let Some(msg) = ws_read.next().await {
             match msg {
                 Ok(Message::Text(text)) => {
@@ -1457,16 +1468,23 @@ where
                 }
                 Ok(Message::Close(_)) => {
                     info!("WebSocket closed by client");
-                    return BridgeEndReason::WebSocketClosedByClient;
+                    break;
                 }
                 Err(e) => {
                     error!(error = %e, "WebSocket read error");
-                    return BridgeEndReason::WebSocketReadError;
+                    reason = BridgeEndReason::WebSocketReadError;
+                    break;
                 }
                 _ => {}
             }
         }
-        BridgeEndReason::WebSocketClosedByClient
+        // Covers frames buffered before the bridge started too: they share this writer.
+        match tokio::time::timeout(UPSTREAM_FLUSH_TIMEOUT, tls_write.flush()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => warn!(error = %e, "Failed to flush client data upstream"),
+            Err(_) => warn!("Flushing client data upstream timed out"),
+        }
+        reason
     };
 
     // Task 2: TLS -> WebSocket (requires stanza boundary detection)
@@ -2140,6 +2158,95 @@ mod tests {
             let (_replacement_peer, _) = server.accept().await.unwrap();
             drop(replacement);
         }
+    }
+
+    /// Upstream stand-in for a TLS stream under backpressure: like tokio-rustls,
+    /// it accepts writes into a buffer and sends them only when flushed.
+    struct FlushGatedUpstream {
+        buffered: Vec<u8>,
+        sent: Arc<std::sync::Mutex<Vec<u8>>>,
+    }
+
+    impl tokio::io::AsyncRead for FlushGatedUpstream {
+        fn poll_read(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            _: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Pending
+        }
+    }
+
+    impl tokio::io::AsyncWrite for FlushGatedUpstream {
+        fn poll_write(
+            mut self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            buf: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            self.buffered.extend_from_slice(buf);
+            std::task::Poll::Ready(Ok(buf.len()))
+        }
+
+        fn poll_flush(
+            mut self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            let data = std::mem::take(&mut self.buffered);
+            self.sent.lock().unwrap().extend(data);
+            std::task::Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(
+            self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            self.poll_flush(cx)
+        }
+    }
+
+    // Logging out must end the server's session: the client's <close/> has to reach the
+    // server as </stream:stream>, or the server holds the session for resumption and
+    // contacts keep seeing the user online.
+    #[tokio::test]
+    async fn client_stream_close_reaches_server_when_tls_holds_it_buffered() {
+        let local = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = local.local_addr().unwrap();
+        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let upstream = FlushGatedUpstream {
+            buffered: Vec::new(),
+            sent: sent.clone(),
+        };
+        let (stop, _) = tokio::sync::broadcast::channel(1);
+        let receiver = stop.subscribe();
+        let bridge = tokio::spawn(async move {
+            let (socket, _) = local.accept().await.unwrap();
+            let ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+            bridge_websocket_tls(ws, upstream, receiver, None,
+                vec!["<open xmlns='urn:ietf:params:xml:ns:xmpp-framing' to='example.org' version='1.0'/>".into()], 1, None).await
+        });
+        let (mut document, _) = tokio_tungstenite::connect_async(format!("ws://{address}"))
+            .await
+            .unwrap();
+        document
+            .send(Message::Text(
+                r#"<close xmlns="urn:ietf:params:xml:ns:xmpp-framing"/>"#.into(),
+            ))
+            .await
+            .unwrap();
+        document.close(None).await.unwrap();
+
+        tokio::time::timeout(std::time::Duration::from_secs(3), bridge)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let sent = String::from_utf8(sent.lock().unwrap().clone()).unwrap();
+        assert!(sent.starts_with("<?xml"), "upstream received: {sent}");
+        assert!(
+            sent.ends_with("</stream:stream>"),
+            "upstream received: {sent}"
+        );
+        drop(stop);
     }
 
     // FLM-403 F29: the fallback must not wait on page scripts, even during STARTTLS setup.

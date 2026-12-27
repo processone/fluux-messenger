@@ -2521,21 +2521,32 @@ describe('XMPPClient Connection', () => {
       mockXmppClientInstance._emit('online')
       await connectPromise
 
-      // An open xmpp.js stream whose socket refuses the write, as a WebSocket still connecting does.
+      // An open xmpp.js stream whose WebSocket refuses the send, as one still connecting does.
+      // xmpp.js's WebSocket catches the send error and reports it to the write callback a microtask later.
       const socketEnd = vi.fn()
       Object.assign(mockXmppClientInstance, {
         status: 'online',
         footer: () => '<close xmlns="urn:ietf:params:xml:ns:xmpp-framing"/>',
         footerElement: () => undefined,
-        socket: { writable: true, write: () => { throw new Error('InvalidStateError') }, end: socketEnd },
+        socket: {
+          writable: true,
+          write: (_data: string, done: (err?: Error) => void) => {
+            void Promise.resolve().then(() => done(new Error('InvalidStateError')))
+          },
+          end: socketEnd,
+        },
       })
 
       await expect(xmppClient.disconnect()).resolves.not.toThrow()
       expect(socketEnd).toHaveBeenCalled()
       expect(mockStores.connection.setStatus).toHaveBeenCalledWith('disconnected')
+      expect(mockStores.console.addEvent).toHaveBeenCalledWith(
+        'Disconnect warning: stream close was not sent (InvalidStateError)',
+        'error',
+      )
     })
 
-    it('should force-close transport after disconnect cleanup', async () => {
+    it('should force-close transport on disconnect', async () => {
       // Connect first
       const connectPromise = xmppClient.connect({
         jid: 'user@example.com',
@@ -2574,18 +2585,19 @@ describe('XMPPClient Connection', () => {
       vi.mocked(mockStores.connection.setStatus).mockImplementation((status) => {
         callOrder.push(`setStatus:${status}`)
       })
-      mockXmppClientInstance.removeAllListeners.mockImplementation(() => {
-        callOrder.push('close')
-      })
+      ;(mockXmppClientInstance as any).socket = {
+        writable: true,
+        end: () => { callOrder.push('socket:end') },
+      }
 
       // Disconnect
       await xmppClient.disconnect()
 
-      // Verify setStatus('disconnected') was called BEFORE the client was closed
+      // Verify setStatus('disconnected') was called BEFORE the transport was closed
       const disconnectedIndex = callOrder.indexOf('setStatus:disconnected')
-      const closeIndex = callOrder.indexOf('close')
-      expect(closeIndex).toBeGreaterThan(-1)
-      expect(disconnectedIndex).toBeLessThan(closeIndex)
+      const socketEndIndex = callOrder.indexOf('socket:end')
+      expect(socketEndIndex).toBeGreaterThan(-1)
+      expect(disconnectedIndex).toBeLessThan(socketEndIndex)
     })
   })
 

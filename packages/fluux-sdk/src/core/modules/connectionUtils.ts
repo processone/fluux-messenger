@@ -41,20 +41,20 @@ const STREAM_OPEN_STATUSES = new Set(['opening', 'open', 'online'])
  * messages before its close frame, and a TCP socket flushes them before its FIN,
  * so calling forceDestroyClient() right after still delivers it.
  *
- * Returns whether the element was handed to the transport.
+ * The write happens before this returns. The promise settles later: xmpp.js's
+ * WebSocket catches a failed send and reports it only through the write
+ * callback, so the promise rejects with that error. Returns null when no stream
+ * is open.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function writeStreamClose(client: any): boolean {
+export function writeStreamClose(client: any): Promise<void> | null {
   const socket = client?.socket
   if (!socket || typeof socket.write !== 'function' || !STREAM_OPEN_STATUSES.has(client.status)) {
-    return false
+    return null
   }
-  try {
-    socket.write(client.footer(client.footerElement()))
-    return true
-  } catch {
-    return false
-  }
+  return new Promise<void>((resolve, reject) => {
+    socket.write(client.footer(client.footerElement()), (err?: Error) => (err ? reject(err) : resolve()))
+  })
 }
 
 /**
