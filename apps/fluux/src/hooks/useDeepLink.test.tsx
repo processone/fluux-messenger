@@ -384,7 +384,8 @@ describe('useDeepLink', () => {
       connectionState.status = 'online'
       rerender()
       await waitFor(() => expect(mockJoinRoom).toHaveBeenCalledTimes(1))
-      expect(currentLocation.current.pathname).toBe('/rooms/team%40example.org')
+      // The room opens after the join resolves, one await after the call this waits for.
+      await waitFor(() => expect(currentLocation.current.pathname).toBe('/rooms/team%40example.org'))
     })
 
     test('handles initial URIs on cold start', async () => {
