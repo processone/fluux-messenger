@@ -39,7 +39,7 @@ import {
   type ContactIdentity,
 } from '@fluux/sdk'
 import { getMessages } from '@fluux/sdk/cache'
-import { getSearchClient, type IgnoredUser } from '@fluux/sdk/stores'
+import { findQuotedAuthors, getSearchClient, type IgnoredUser, type QuotedAuthor } from '@fluux/sdk/stores'
 import { useConnectionStore, useIgnoreStore, useRoomStore } from '@fluux/sdk/react'
 import { MessageBubble, MessageList, shouldShowAvatar, buildReplyContext } from './conversation'
 import { messageRowId, messageRowKey } from './conversation/messageRowIdentity'
@@ -56,6 +56,11 @@ const CONTEXT_BATCH_SIZE = 50
 
 /** One empty list for every room nobody is ignored in: the ignore store selector compares by identity. */
 const NO_IGNORED_USERS: IgnoredUser[] = []
+const NO_QUOTED_AUTHORS: ReadonlyMap<string, QuotedAuthor> = new Map()
+
+function roomRows(messages: (Message | RoomMessage)[]): RoomMessage[] {
+  return messages.filter((message): message is RoomMessage => message.type === 'groupchat')
+}
 
 export function chatSearchContextRowId(message: Parameters<typeof messageRowRef>[0] & { from: string }): string {
   const archive = chatArchivePair(message)
@@ -107,6 +112,7 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
 
   // Message state (loaded from IndexedDB cache, not from stores)
   const [messages, setMessages] = useState<(Message | RoomMessage)[]>([])
+  const [quotedAuthors, setQuotedAuthors] = useState(NO_QUOTED_AUTHORS)
   const [isLoading, setIsLoading] = useState(true)
   const [isLoadingOlder, setIsLoadingOlder] = useState(false)
   const [isHistoryComplete, setIsHistoryComplete] = useState(false)
@@ -197,9 +203,12 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
         }
 
         const merged = mergeContextMessages(before, after, previewResult.conversationId, previewResult.isRoom)
+        // Resolved before the rows show, so a reply quoting someone ignored never appears first.
+        const quoted = previewResult.isRoom ? await findQuotedAuthors(previewResult.conversationId, roomRows(merged)) : NO_QUOTED_AUTHORS
 
         if (!cancelled) {
           setMessages(merged)
+          setQuotedAuthors(quoted)
           setIsHistoryComplete(before.length < CONTEXT_BATCH_SIZE)
         }
       } catch (err) {
@@ -246,6 +255,8 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
       }
 
       if (older.length > 0) {
+        const quoted = previewResult.isRoom ? await findQuotedAuthors(previewResult.conversationId, roomRows(older)) : NO_QUOTED_AUTHORS
+        if (quoted.size > 0) setQuotedAuthors((prev) => new Map([...prev, ...quoted]))
         setMessages((prev) => [...older, ...prev])
       }
     } catch (err) {
@@ -350,6 +361,7 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
           isHistoryComplete={isHistoryComplete}
           isLoading={isLoading}
           hideIgnored
+          quotedAuthors={quotedAuthors}
         />
       </div>
 
@@ -396,6 +408,7 @@ export const SearchContextMessageList = memo(function SearchContextMessageList({
   isHistoryComplete,
   isLoading,
   hideIgnored = false,
+  quotedAuthors = NO_QUOTED_AUTHORS,
 }: {
   messages: (Message | RoomMessage)[]
   conversationId: string
@@ -417,6 +430,8 @@ export const SearchContextMessageList = memo(function SearchContextMessageList({
   isLoading?: boolean
   /** Leave out what the room's ignore list hides, as the room view does. Saved items keep the message the user saved. */
   hideIgnored?: boolean
+  /** Who wrote the messages that replies quote, by reply reference, so a reply quoting someone ignored is hidden as well. */
+  quotedAuthors?: ReadonlyMap<string, QuotedAuthor>
 }) {
   const { t } = useTranslation()
   const { formatTime, effectiveTimeFormat } = useTimeFormat()
@@ -430,10 +445,10 @@ export const SearchContextMessageList = memo(function SearchContextMessageList({
     isRoom && message.type === 'groupchat'), [isRoom, messages])
   const resolvedRoomMessages = useRoomMessageSnapshots(roomJid, roomSnapshots)
   const nickToJidCache = room?.nickToJidCache
-  const occupantIdToNick = room?.occupantIdToNick
   const displayMessages = useMemo<(Message | RoomMessage)[]>(() => isRoom
-    ? hideIgnoredRoomMessages(resolvedRoomMessages.filter(message => !isSpamModerated(message)), ignoredForRoom, nickToJidCache, occupantIdToNick)
-    : messages.filter(message => !isSpamModerated(message)), [isRoom, resolvedRoomMessages, messages, ignoredForRoom, nickToJidCache, occupantIdToNick])
+    ? hideIgnoredRoomMessages(resolvedRoomMessages.filter(message => !isSpamModerated(message)), ignoredForRoom, nickToJidCache,
+      reference => quotedAuthors.get(reference))
+    : messages.filter(message => !isSpamModerated(message)), [isRoom, resolvedRoomMessages, messages, ignoredForRoom, nickToJidCache, quotedAuthors])
 
   // Build message lookup for reply context
   const messagesById = useMemo(() => isRoom ? undefined : createMessageLookup(messages), [isRoom, messages])

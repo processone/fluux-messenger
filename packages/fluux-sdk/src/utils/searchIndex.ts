@@ -158,10 +158,11 @@ interface DocEntry {
   /** Derived room-scoped lookup keys; older room documents receive them on upgrade. */
   identityKeys?: string[]
   /**
-   * Room documents: the occupant address a reply quotes (XEP-0461 `to`), or null
-   * when it quotes none. Absent on documents written before it was recorded.
+   * Room documents: the message a reply quotes (XEP-0461 `id`) and the occupant
+   * address it names (`to`), or null when it quotes none. Absent on documents
+   * written before it was recorded.
    */
-  replyTo?: string | null
+  replyTo?: { id: string; to?: string } | null
   /**
    * Reserved tokens for `from:`, `is:mine` and `has:` ({@link messageFilterTokens}).
    * They get time-sorted rows like words but stay out of the old token lists.
@@ -233,10 +234,10 @@ export interface SearchIndexResult {
   isOutgoing?: boolean
   receivedAt?: number
   /**
-   * Room results: the occupant address the message quotes as a reply, or null when
-   * it quotes none. Absent when the document predates the field.
+   * Room results: the message a reply quotes and the occupant address it names, or
+   * null when it quotes none. Absent when the document predates the field.
    */
-  replyTo?: string | null
+  replyTo?: { id: string; to?: string } | null
 }
 
 // =============================================================================
@@ -719,7 +720,7 @@ function createDocEntry(
     doc.nick = message.nick
     if (message.occupantId) doc.occupantId = message.occupantId
     if (message.receivedAt) doc.receivedAt = message.receivedAt.getTime()
-    doc.replyTo = message.replyTo?.to ?? null
+    doc.replyTo = message.replyTo ? { id: message.replyTo.id, ...(message.replyTo.to ? { to: message.replyTo.to } : {}) } : null
     doc.identityKeys = roomDocumentIdentityKeys(doc)
   }
   doc.filterTokens = messageFilterTokens(message)

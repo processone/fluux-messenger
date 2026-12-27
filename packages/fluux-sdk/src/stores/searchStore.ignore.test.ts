@@ -5,7 +5,9 @@
  * The muted occupant is ignored the way the members panel records it: by the
  * XEP-0421 occupant id the room stamps, with the real JID beside it. Older
  * history carries no occupant id, so it matches through the room's nick-to-JID
- * cache that occupant presence fills.
+ * cache that occupant presence fills. A reply is judged by who wrote the message
+ * it quotes when that message is known (the reviewed choice "use verified authors;
+ * keep items from unknown authors visible").
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import 'fake-indexeddb/auto'
@@ -50,6 +52,22 @@ function waitForState(predicate: () => boolean): Promise<void> {
       if (predicate()) { unsubscribe(); resolve() }
     })
   })
+}
+
+const design = 'design@conference.example.test'
+const emmaDesignId = 'Vb2nQ8rLx4TzMe'
+const designMessage = (id: string, nick: string, body: string, minute: number, extra: Partial<RoomMessage> = {}) =>
+  ({ ...message(id, nick, body, minute, extra), roomJid: design, from: `${design}/${nick}` })
+const emmaDesign = designMessage('design-emma', 'Emma', 'Mockups for the standup board are ready', 20, { occupantId: emmaDesignId })
+const designReply = designMessage('design-reply', 'Olivia', 'Love the standup board', 22, {
+  occupantId: 'Pq7rT2mXw9LcBe', replyTo: { id: emmaDesign.stanzaId!, to: `${design}/Emma` },
+})
+
+/** Design Review discloses no JID, and Emma, muted there by occupant id, has left it. */
+function joinDesignWithEmmaMuted() {
+  roomStore.getState().addRoom(createRoom(design, { name: 'Design Review', joined: true }))
+  ignoreStore.getState().addIgnored(design, { identifier: emmaDesignId, displayName: 'Emma' })
+  searchStore.getState().setSearchScope(design)
 }
 
 const shownBodies = () => {
@@ -210,25 +228,51 @@ describe('search with an occupant ignored in the room', () => {
     expect(searchStore.getState().previewResult).toBeNull()
   })
 
-  it('leaves out nick-only references to an occupant muted in a room that discloses no JID', async () => {
-    const design = 'design@conference.example.test'
-    const emmaDesignId = 'Vb2nQ8rLx4TzMe'
-    const designMessage = (id: string, nick: string, body: string, minute: number, extra: Partial<RoomMessage> = {}) =>
-      ({ ...message(id, nick, body, minute, extra), roomJid: design, from: `${design}/${nick}` })
-    roomStore.getState().addRoom(createRoom(design, { name: 'Design Review', joined: true }))
-    roomStore.getState().addOccupant(design, { nick: 'Emma', occupantId: emmaDesignId, affiliation: 'member', role: 'participant' })
-    ignoreStore.getState().addIgnored(design, { identifier: emmaDesignId, displayName: 'Emma' })
-    const history = designMessage('design-emma', 'Emma', 'Mockups for the standup board are ready', 20)
-    const reply = designMessage('design-reply', 'Olivia', 'Love the standup board', 22, {
-      replyTo: { id: 'archive-design-emma', to: `${design}/Emma` },
+  it('hides replies to what they wrote after they left a room that discloses no JID, and keeps their nick-only history', async () => {
+    joinDesignWithEmmaMuted()
+    const nickOnly = designMessage('design-emma-old', 'Emma', 'Standup board colours are a first draft', 18)
+    const nickOnlyReply = designMessage('design-reply-old', 'Olivia', 'The standup board draft works for me', 19, {
+      replyTo: { id: nickOnly.stanzaId!, to: `${design}/Emma` },
     })
     const plain = designMessage('design-plain', 'Olivia', 'Standup board review at noon', 24)
-    await keep([history, reply, plain])
-    searchStore.getState().setSearchScope(design)
+    await keep([nickOnly, nickOnlyReply, emmaDesign, designReply, plain])
 
     await search('standup')
 
-    expect(shownBodies()).toEqual([plain.body])
+    expect(shownBodies()).toEqual([nickOnly.body, nickOnlyReply.body, plain.body].sort())
+  })
+
+  it('keeps a reply to someone else whose nick they now use', async () => {
+    joinDesignWithEmmaMuted()
+    roomStore.getState().addOccupant(design, { nick: 'Sam', occupantId: emmaDesignId, affiliation: 'member', role: 'participant' })
+    const sam = designMessage('design-sam', 'Sam', 'Standup board copy is final', 20, { occupantId: 'Rt5yU8iOp2AsDf' })
+    const reply = designMessage('design-reply', 'Olivia', 'Thanks for the standup board copy', 22, {
+      replyTo: { id: sam.stanzaId!, to: `${design}/Sam` },
+    })
+    await keep([sam, reply])
+
+    await search('standup')
+
+    expect(shownBodies()).toEqual([reply.body, sam.body].sort())
+  })
+
+  it('takes a local reply and its preview off screen once archive search shows it quotes them', async () => {
+    joinDesignWithEmmaMuted()
+    await index.indexMessages([designReply], {}, scope)
+    const archived = [emmaDesign, designReply].map(row => ({ ...row, isDelayed: true }))
+    setSearchClient({ messages: { searchRoomMessages: vi.fn().mockResolvedValue({ messages: archived, complete: true, page: {} }) } } as unknown as XMPPClient)
+    connectionStore.getState().setMAMFulltextSearch(true)
+    await search('standup')
+    expect(shownBodies()).toEqual([designReply.body])
+    searchStore.getState().setPreviewResult(searchStore.getState().results[0])
+    const searches = vi.spyOn(index, 'search')
+
+    searchStore.getState().searchMAM()
+    await waitForState(() => !searchStore.getState().isSearchingMAM)
+
+    expect(shownBodies()).toEqual([])
+    expect(searchStore.getState().previewResult).toBeNull()
+    expect(searches).not.toHaveBeenCalled()
   })
 
   it('drops their context lines when no visible neighbor is left', async () => {
@@ -353,6 +397,36 @@ describe('search with an occupant ignored in the room', () => {
     roomStore.getState().recordPendingRetraction(room, emmaArchiveOnly.stanzaId!, `${room}/Emma`, emmaOccupantId)
 
     ignoreStore.getState().removeIgnored(room, emmaOccupantId)
+    await settle()
+
+    expect(shownBodies()).toEqual([oliviaPlain.body])
+  })
+
+  it('keeps an archive hit they retracted while unmute searched again off screen', async () => {
+    const emmaArchiveOnly = { ...message('emma-archive', 'Emma', 'Standup is cancelled on Friday', 0), occupantId: emmaOccupantId, isDelayed: true }
+    const oliviaArchived = { ...oliviaPlain, isDelayed: true }
+    setSearchClient({ messages: { searchRoomMessages: vi.fn().mockResolvedValue({ messages: [emmaArchiveOnly, oliviaArchived], complete: true, page: {} }) } } as unknown as XMPPClient)
+    connectionStore.getState().setMAMFulltextSearch(true)
+    vi.mocked(index.indexMessages).mockRejectedValue(new Error('QuotaExceededError'))
+    searchStore.getState().setSearchScope(room)
+    muteEmma()
+    await search('standup')
+    searchStore.getState().searchMAM()
+    await waitForState(() => !searchStore.getState().isSearchingMAM)
+    const read = index.search
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    const searches = vi.spyOn(index, 'search').mockImplementationOnce(async (...args) => {
+      const found = await read(...args)
+      await held
+      return found
+    })
+
+    ignoreStore.getState().removeIgnored(room, emmaOccupantId)
+    await vi.waitFor(() => expect(searches).toHaveBeenCalledTimes(1))
+    await settle()
+    roomStore.getState().recordPendingRetraction(room, emmaArchiveOnly.stanzaId!, `${room}/Emma`, emmaOccupantId)
+    release()
     await settle()
 
     expect(shownBodies()).toEqual([oliviaPlain.body])

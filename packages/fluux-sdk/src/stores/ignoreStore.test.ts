@@ -330,24 +330,6 @@ describe('ignoreStore', () => {
 
       expect(isReplyToIgnoredUser(ignored, { to: `${ROOM}/Alice` })).toBe(false)
     })
-
-    // A room that stamps occupant ids but discloses no JID: replies and reactions name only the nick.
-    it('matches the nick an ignored occupant id uses now', () => {
-      const ignored = [{ identifier: 'occ-alice', displayName: 'Alice' }]
-      const occupantIdToNick = new Map([['occ-alice', 'Alice'], ['occ-bob', 'Bob']])
-
-      expect(isReplyToIgnoredUser(ignored, { to: `${ROOM}/Alice` }, undefined, occupantIdToNick)).toBe(true)
-      expect(isReplyToIgnoredUser(ignored, { to: `${ROOM}/Bob` }, undefined, occupantIdToNick)).toBe(false)
-      expect(filterIgnoredReactions({ '👍': ['Alice', 'Bob'] }, ignored, undefined, occupantIdToNick)).toEqual({ '👍': ['Bob'] })
-    })
-
-    it('does not match a nick someone else uses after the ignored occupant left', () => {
-      const ignored = [{ identifier: 'occ-alice', displayName: 'Alice' }]
-
-      expect(isReplyToIgnoredUser(ignored, { to: `${ROOM}/Alice` }, undefined, new Map([['occ-carol', 'Alice']]))).toBe(false)
-      expect(isMessageFromIgnoredUser(ignored, { occupantId: 'occ-carol', nick: 'Alice' }, undefined,
-        new Map([['occ-alice', 'Alice']]))).toBe(false)
-    })
   })
 
   describe('filterIgnoredReactions', () => {

@@ -481,18 +481,15 @@ async function withFloorPointerRow(roomJid: string, marker: RoomMessage): Promis
 
 function matchesRoomVisibility(
   message: Pick<notifState.NotificationMessage, 'from' | 'nick' | 'occupantId' | 'replyTo'>,
-  users: IgnoredUser[], runtime?: Pick<RoomRuntime, 'nickToJidCache' | 'occupantIdToNick'>,
+  users: IgnoredUser[], cache?: Map<string, string>,
 ): boolean {
-  const cache = runtime?.nickToJidCache
-  const occupants = runtime?.occupantIdToNick
-  return !isMessageFromIgnoredUser(users, { ...message, nick: message.nick ?? getResource(message.from ?? '') ?? '' }, cache, occupants)
-    && !isReplyToIgnoredUser(users, message.replyTo, cache, occupants)
+  return !isMessageFromIgnoredUser(users, { ...message, nick: message.nick ?? getResource(message.from ?? '') ?? '' }, cache)
+    && !isReplyToIgnoredUser(users, message.replyTo, cache)
 }
 
-/** @internal Whether the room's current ignore list leaves this message visible: neither its sender nor the user it quotes is ignored. */
-export function roomMessageVisible(roomJid: string, message: Parameters<typeof matchesRoomVisibility>[0]): boolean {
+function roomMessageVisible(roomJid: string, message: Parameters<typeof matchesRoomVisibility>[0]): boolean {
   return matchesRoomVisibility(message, ignoreStore.getState().getIgnoredForRoom(roomJid),
-    roomStore.getState().roomRuntime.get(roomJid))
+    roomStore.getState().roomRuntime.get(roomJid)?.nickToJidCache)
 }
 
 export const roomReadTracker = createReadTracker('room', {
@@ -566,9 +563,9 @@ export const roomReadTracker = createReadTracker('room', {
   }),
   countUnreadFromArchive: (roomJid, range) => {
     const users = ignoreStore.getState().getIgnoredForRoom(roomJid)
-    const runtime = roomStore.getState().roomRuntime.get(roomJid)
+    const cache = roomStore.getState().roomRuntime.get(roomJid)?.nickToJidCache
     return messageCache.countUnreadInArchive('room', roomJid, range,
-      users.length ? (message => matchesRoomVisibility(message, users, runtime)) : undefined)
+      users.length ? (message => matchesRoomVisibility(message, users, cache)) : undefined)
   },
   archiveReadyForCounting: (roomJid) => {
     const mam = mamState.getMAMQueryState(roomStore.getState().mamQueryStates, roomJid)
@@ -4300,40 +4297,6 @@ ignoreStore.subscribe((state, previous) => {
   }
 })
 
-/** Whether any key now or formerly mapping to one of `values` maps differently. */
-function mappingMovedFor(values: Set<string>, current?: Map<string, string>, previous?: Map<string, string>): boolean {
-  if (current === previous) return false
-  for (const [key, value] of current ?? []) {
-    const before = previous?.get(key)
-    if (before !== value && (values.has(value) || (before !== undefined && values.has(before)))) return true
-  }
-  for (const [key, value] of previous ?? []) {
-    if (!current?.has(key) && values.has(value)) return true
-  }
-  return false
-}
-
-/**
- * @internal Rooms where presence moved an identity their ignore list names: a nick
- * that resolves, or resolved, to an ignored JID, or the nick an ignored occupant ID
- * uses. Such a move can hide or show history without occupant IDs, replies and
- * reactions; presence of anyone else changes nothing the ignore check reads.
- */
-export function roomsWithMovedIgnoredIdentities(state: RoomState, previous: RoomState): string[] {
-  if (state.roomRuntime === previous.roomRuntime) return []
-  const moved: string[] = []
-  for (const [roomJid, runtime] of state.roomRuntime) {
-    const before = previous.roomRuntime.get(roomJid)
-    if (!before || (runtime.nickToJidCache === before.nickToJidCache && runtime.occupantIdToNick === before.occupantIdToNick)) continue
-    const users = ignoreStore.getState().getIgnoredForRoom(roomJid)
-    if (users.length === 0) continue
-    const names = new Set(users.flatMap(user => user.jid ? [user.identifier, user.jid] : [user.identifier]))
-    if (users.some(user => runtime.occupantIdToNick?.get(user.identifier) !== before.occupantIdToNick?.get(user.identifier)) ||
-      mappingMovedFor(names, runtime.nickToJidCache, before.nickToJidCache)) moved.push(roomJid)
-  }
-  return moved
-}
-
 function sameNickToJidMappings(current?: Map<string, string>, previous?: Map<string, string>): boolean {
   if (current === previous) return true
   if ((current?.size ?? 0) !== (previous?.size ?? 0)) return false
@@ -4343,14 +4306,12 @@ function sameNickToJidMappings(current?: Map<string, string>, previous?: Map<str
   return true
 }
 
-// Presence can supply a real JID for cached history that has no occupant ID, or the
-// nick an ignored occupant ID uses.
+// Presence can supply a real JID for cached history that has no occupant ID.
 roomStore.subscribe((state, previous) => {
   if (state.roomRuntime === previous.roomRuntime) return
-  const moved = new Set(roomsWithMovedIgnoredIdentities(state, previous))
   for (const [roomJid, runtime] of state.roomRuntime) {
     const before = previous.roomRuntime.get(roomJid)
-    if (!before || (!moved.has(roomJid) && sameNickToJidMappings(runtime.nickToJidCache, before.nickToJidCache))) continue
+    if (!before || sameNickToJidMappings(runtime.nickToJidCache, before.nickToJidCache)) continue
     const users = ignoreStore.getState().getIgnoredForRoom(roomJid)
     if (users.length) refreshRoomVisibility(roomJid)
   }

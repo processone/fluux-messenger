@@ -529,12 +529,11 @@ export function createStoreBindings(
     flushOccupants(roomJid)
     const stores = getStores()
     const ignoredUsers = stores.ignore.getIgnoredForRoom(roomJid)
-    const room = stores.room.getRoom(roomJid)
-    const nickToJidCache = room?.nickToJidCache
+    const nickToJidCache = stores.room.getRoom(roomJid)?.nickToJidCache
     // Suppress notifications for ignored users and replies quoting them
     const doNotNotify =
-      isMessageFromIgnoredUser(ignoredUsers, message, nickToJidCache, room?.occupantIdToNick) ||
-      isReplyToIgnoredUser(ignoredUsers, message.replyTo, nickToJidCache, room?.occupantIdToNick)
+      isMessageFromIgnoredUser(ignoredUsers, message, nickToJidCache) ||
+      isReplyToIgnoredUser(ignoredUsers, message.replyTo, nickToJidCache)
     stores.room.addMessage(roomJid, message, {
       onAccepted: () => recordMessageIngress('room', roomJid),
       isLiveArrival,
@@ -548,12 +547,11 @@ export function createStoreBindings(
     flushOccupants(roomJid)
     const stores = getStores()
     const ignoredUsers = stores.ignore.getIgnoredForRoom(roomJid)
-    const room = stores.room.getRoom(roomJid)
-    const nickToJidCache = room?.nickToJidCache
+    const nickToJidCache = stores.room.getRoom(roomJid)?.nickToJidCache
     // Suppress notifications for ignored occupants and replies quoting them
     const doNotNotify =
-      isMessageFromIgnoredUser(ignoredUsers, message, nickToJidCache, room?.occupantIdToNick) ||
-      isReplyToIgnoredUser(ignoredUsers, message.replyTo, nickToJidCache, room?.occupantIdToNick)
+      isMessageFromIgnoredUser(ignoredUsers, message, nickToJidCache) ||
+      isReplyToIgnoredUser(ignoredUsers, message.replyTo, nickToJidCache)
     // Whispers are locally durable: addMessage persists + indexes them like any message.
     stores.room.addMessage(roomJid, message, {
       onAccepted: () => recordMessageIngress('room', roomJid),

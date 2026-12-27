@@ -202,18 +202,17 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
   const displayMessages = useMemo(() => {
     const visibleMessages = activeMessages.some(isSpamModerated)
       ? activeMessages.filter(message => !isSpamModerated(message)) : activeMessages
-    return hideIgnoredRoomMessages(visibleMessages, ignoredForRoom, activeRoom?.nickToJidCache, activeRoom?.occupantIdToNick)
-  }, [activeMessages, ignoredForRoom, activeRoom?.nickToJidCache, activeRoom?.occupantIdToNick])
+    return hideIgnoredRoomMessages(visibleMessages, ignoredForRoom, activeRoom?.nickToJidCache)
+  }, [activeMessages, ignoredForRoom, activeRoom?.nickToJidCache])
 
   // Filter typing indicators from ignored users
   const filteredTypingUsers = useMemo(() => {
     if (ignoredForRoom.length === 0) return activeTypingUsers
     const cache = activeRoom?.nickToJidCache
-    const occupants = activeRoom?.occupantIdToNick
     return activeTypingUsers.filter(
-      nick => !isMessageFromIgnoredUser(ignoredForRoom, { nick }, cache, occupants)
+      nick => !isMessageFromIgnoredUser(ignoredForRoom, { nick }, cache)
     )
-  }, [activeTypingUsers, ignoredForRoom, activeRoom?.nickToJidCache, activeRoom?.occupantIdToNick])
+  }, [activeTypingUsers, ignoredForRoom, activeRoom?.nickToJidCache])
 
 
 

@@ -5,16 +5,19 @@
  * The muted occupant is ignored the way the members panel records it: by the
  * XEP-0421 occupant id, with the real JID beside it. Older history carries no
  * occupant id and matches through the nick-to-JID cache occupant presence fills.
+ * A reply is judged by who wrote the message it quotes when that message is known
+ * (the reviewed choice "use verified authors; keep items from unknown authors visible").
  */
 import 'fake-indexeddb/auto'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import type { ComponentProps, ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ignoreStore, roomStore } from '@fluux/sdk/stores'
-import type { RoomMessage } from '@fluux/sdk'
+import { clearAllMessages, saveMessages } from '@fluux/sdk/cache'
+import { findQuotedAuthors, ignoreStore, roomStore } from '@fluux/sdk/stores'
+import { useSearch, type RoomMessage } from '@fluux/sdk'
 import { roomMessageFixture } from '@/test-utils/roomMessages'
 import { messageRowId } from './conversation/messageRowIdentity'
-import { SearchContextMessageList } from './SearchContextView'
+import { SearchContextMessageList, SearchContextView } from './SearchContextView'
 
 vi.unmock('@fluux/sdk/stores')
 vi.unmock('@fluux/sdk/react')
@@ -60,8 +63,17 @@ const props: Omit<ComponentProps<typeof SearchContextMessageList>, 'messages'> =
 
 const thumbsUpCount = () => within(screen.getByTestId('row-olivia-plain')).getByText('👍').nextElementSibling?.textContent
 
+/** A room that discloses no JID, which Emma, muted there by occupant id, has left. */
+function joinWithEmmaGone() {
+  roomStore.getState().reset()
+  roomStore.getState().addRoom({ jid: room, name: 'Team', joined: true, nickname: 'Me', isBookmarked: true, unreadCount: 0,
+    mentionsCount: 0, typingUsers: new Set(), occupants: new Map() })
+  ignoreStore.getState().addIgnored(room, { identifier: emmaOccupantId, displayName: 'Emma' })
+}
+
 describe('search preview with an occupant ignored in the room', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await clearAllMessages()
     ignoreStore.getState().reset()
     roomStore.getState().reset()
     roomStore.getState().addRoom({ jid: room, name: 'Team', joined: true, nickname: 'Me', isBookmarked: true, unreadCount: 0,
@@ -88,18 +100,39 @@ describe('search preview with an occupant ignored in the room', () => {
     expect(thumbsUpCount()).toBe('2')
   })
 
-  it('leaves out nick-only replies and reactions of an occupant muted where no JID is disclosed', () => {
-    roomStore.getState().reset()
-    roomStore.getState().addRoom({ jid: room, name: 'Team', joined: true, nickname: 'Me', isBookmarked: true, unreadCount: 0,
-      mentionsCount: 0, typingUsers: new Set(), occupants: new Map() })
-    roomStore.getState().addOccupant(room, { nick: 'Emma', occupantId: emmaOccupantId, affiliation: 'member', role: 'participant' })
-    ignoreStore.getState().addIgnored(room, { identifier: emmaOccupantId, displayName: 'Emma' })
+  it('hides a reply by who wrote the message it quotes after they left a room that discloses no JID, keeping their nick-only history and reactions', async () => {
+    joinWithEmmaGone()
+    const rows = [emmaHistory, emmaLive, oliviaReply, oliviaPlain]
 
-    render(<SearchContextMessageList {...props} hideIgnored messages={[emmaHistory, oliviaReply, oliviaPlain]} />)
+    render(<SearchContextMessageList {...props} hideIgnored messages={rows} quotedAuthors={await findQuotedAuthors(room, rows)} />)
 
-    expect(screen.queryByTestId('row-emma-history')).not.toBeInTheDocument()
+    expect(screen.getByTestId('row-emma-history')).toHaveTextContent('Standup notes are in the shared doc')
+    expect(screen.queryByTestId('row-emma-live')).not.toBeInTheDocument()
     expect(screen.queryByTestId('row-olivia-reply')).not.toBeInTheDocument()
-    expect(thumbsUpCount()).toBe('1')
+    expect(thumbsUpCount()).toBe('2')
+  })
+
+  it('hides a reply whose quoted message lies outside the rows it opened with', async () => {
+    joinWithEmmaGone()
+    const quoted = message('emma-quoted', 'Emma', 'Retro moves to Thursday', 0, { occupantId: emmaOccupantId })
+    const between = Array.from({ length: 50 }, (_, index) => message(`olivia-${index}`, 'Olivia', `Agenda item ${index}`, 1 + index))
+    const reply = message('olivia-reply-late', 'Olivia', 'Thursday works', 51, {
+      replyTo: { id: quoted.stanzaId!, to: `${room}/Emma`, fallbackBody: quoted.body },
+    })
+    const target = message('olivia-target', 'Olivia', 'Retro notes are up', 52)
+    await saveMessages('room', [quoted, ...between, reply, target])
+    const search = vi.mocked(useSearch).getMockImplementation()!()
+    vi.mocked(useSearch).mockReturnValue({ ...search, query: '', setPreviewResult: vi.fn(), previewResult: {
+      indexId: target.id, messageId: target.id, isRoom: true, conversationId: room, conversationName: 'Team',
+      from: target.from, stanzaId: target.stanzaId, body: target.body, timestamp: +target.timestamp, source: 'local', matchSnippet: null,
+    } })
+
+    render(<SearchContextView />)
+
+    await waitFor(() => expect(screen.getByTestId('row-olivia-target')).toBeInTheDocument())
+    expect(screen.queryByTestId('row-emma-quoted')).not.toBeInTheDocument()
+    expect(screen.getByTestId('row-olivia-1')).toHaveTextContent('Agenda item 1')
+    expect(screen.queryByTestId('row-olivia-reply-late')).not.toBeInTheDocument()
   })
 
   it('keeps every row in Saved, which does not ask to hide ignored people', () => {

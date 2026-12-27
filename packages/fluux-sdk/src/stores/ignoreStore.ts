@@ -187,18 +187,11 @@ export const ignoreStore = createStore<IgnoreState>()(
  * Also cross-matches the stored `jid` field against `nickToJidCache` so that
  * messages without occupantId (e.g., MAM history) are still caught when the
  * identifier is an occupantId.
- *
- * A reference that names only a nick (a reply target, a reactor, a typing user)
- * also matches an ignored occupant id through `occupantIdToNick`, the room's live
- * occupant-id-to-nick index. It holds current occupants only, so a nick someone
- * else takes later never resolves to the ignored occupant; this covers rooms that
- * stamp occupant ids but disclose no real JID.
  */
 export function isMessageFromIgnoredUser(
   ignoredUsers: IgnoredUser[],
   msg: { occupantId?: string; nick: string },
   nickToJidCache?: Map<string, string>,
-  occupantIdToNick?: Map<string, string>,
 ): boolean {
   if (ignoredUsers.length === 0) return false
   const ignoredIds = new Set(ignoredUsers.map(u => u.identifier))
@@ -211,8 +204,6 @@ export function isMessageFromIgnoredUser(
     const jid = nickToJidCache.get(msg.nick)
     if (jid && (ignoredIds.has(jid) || ignoredJids.has(jid))) return true
   }
-  if (!msg.occupantId && occupantIdToNick &&
-    ignoredUsers.some(u => occupantIdToNick.get(u.identifier) === msg.nick)) return true
   // Check by nick (least reliable, last resort)
   if (ignoredIds.has(msg.nick)) return true
   return false
@@ -229,14 +220,13 @@ export function isReplyToIgnoredUser(
   ignoredUsers: IgnoredUser[],
   replyTo: { to?: string } | undefined,
   nickToJidCache?: Map<string, string>,
-  occupantIdToNick?: Map<string, string>,
 ): boolean {
   if (!replyTo?.to || ignoredUsers.length === 0) return false
 
   const nick = getResource(replyTo.to)
   if (!nick) return false
 
-  return isMessageFromIgnoredUser(ignoredUsers, { nick }, nickToJidCache, occupantIdToNick)
+  return isMessageFromIgnoredUser(ignoredUsers, { nick }, nickToJidCache)
 }
 
 /**
@@ -246,8 +236,7 @@ export function isReplyToIgnoredUser(
  * the target is usually authored by a non-ignored user, the message survives
  * the message-level ignore filter — so an ignored user's emoji would still be
  * shown unless its reactor entry is removed here. Reactors are matched by nick
- * with the same logic used for messages (JID via nickToJidCache, occupant id via
- * occupantIdToNick, then nick).
+ * with the same logic used for messages (nick > JID via nickToJidCache).
  *
  * Returns the original `reactions` reference when nothing is removed, so
  * callers can rely on referential equality to skip re-renders. Returns
@@ -257,7 +246,6 @@ export function filterIgnoredReactions(
   reactions: Record<string, string[]> | undefined,
   ignoredUsers: IgnoredUser[],
   nickToJidCache?: Map<string, string>,
-  occupantIdToNick?: Map<string, string>,
 ): Record<string, string[]> | undefined {
   if (!reactions || ignoredUsers.length === 0) return reactions
 
@@ -265,7 +253,7 @@ export function filterIgnoredReactions(
   const result: Record<string, string[]> = {}
   for (const [emoji, reactors] of Object.entries(reactions)) {
     const kept = reactors.filter(
-      nick => !isMessageFromIgnoredUser(ignoredUsers, { nick }, nickToJidCache, occupantIdToNick),
+      nick => !isMessageFromIgnoredUser(ignoredUsers, { nick }, nickToJidCache),
     )
     if (kept.length !== reactors.length) changed = true
     if (kept.length > 0) result[emoji] = kept
@@ -275,9 +263,36 @@ export function filterIgnoredReactions(
   return Object.keys(result).length > 0 ? result : undefined
 }
 
+/** The author of a quoted message, as its row records them. */
+export interface QuotedAuthor {
+  occupantId?: string
+  nick: string
+}
+
+/**
+ * Check whether a room reply quotes an ignored user, by the author of the quoted
+ * message when it is known: its occupant id still names them after they leave or
+ * another occupant takes their nick. Without the quoted message, the occupant
+ * address the reply names decides, as in {@link isReplyToIgnoredUser}.
+ */
+export function isReplyToIgnoredAuthor(
+  ignoredUsers: IgnoredUser[],
+  replyTo: { to?: string } | undefined,
+  quoted: QuotedAuthor | undefined,
+  nickToJidCache?: Map<string, string>,
+): boolean {
+  return quoted
+    ? isMessageFromIgnoredUser(ignoredUsers, quoted, nickToJidCache)
+    : isReplyToIgnoredUser(ignoredUsers, replyTo, nickToJidCache)
+}
+
 /**
  * Room messages as a room's ignore list leaves them: without the messages ignored
  * users sent or the replies quoting them, and without their reactions on the rest.
+ * `findQuoted` names the author of a quoted message by its reference when the
+ * caller holds that message; replies it cannot place are judged by the address
+ * they name. Reactions name only a nick, so they are matched as the room view
+ * matches them.
  *
  * A message that loses no reaction is kept as the same object, so memoized rows
  * skip re-rendering.
@@ -285,21 +300,22 @@ export function filterIgnoredReactions(
 export function hideIgnoredRoomMessages<T extends {
   occupantId?: string
   nick: string
-  replyTo?: { to?: string }
+  replyTo?: { id?: string; to?: string }
   reactions?: Record<string, string[]>
 }>(
   messages: T[],
   ignoredUsers: IgnoredUser[],
   nickToJidCache?: Map<string, string>,
-  occupantIdToNick?: Map<string, string>,
+  findQuoted?: (reference: string) => QuotedAuthor | undefined,
 ): T[] {
   if (ignoredUsers.length === 0) return messages
   return messages
     .filter(message =>
-      !isMessageFromIgnoredUser(ignoredUsers, message, nickToJidCache, occupantIdToNick) &&
-      !isReplyToIgnoredUser(ignoredUsers, message.replyTo, nickToJidCache, occupantIdToNick))
+      !isMessageFromIgnoredUser(ignoredUsers, message, nickToJidCache) &&
+      !isReplyToIgnoredAuthor(ignoredUsers, message.replyTo,
+        message.replyTo?.id ? findQuoted?.(message.replyTo.id) : undefined, nickToJidCache))
     .map(message => {
-      const reactions = filterIgnoredReactions(message.reactions, ignoredUsers, nickToJidCache, occupantIdToNick)
+      const reactions = filterIgnoredReactions(message.reactions, ignoredUsers, nickToJidCache)
       return reactions === message.reactions ? message : { ...message, reactions }
     })
 }
