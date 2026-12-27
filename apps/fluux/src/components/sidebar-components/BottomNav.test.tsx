@@ -92,6 +92,19 @@ describe('BottomNav (FLM-757: thumb-friendly phone navigation, Saved in the bar)
     expect(rooms.querySelector('svg + span svg')).toBeNull()
   })
 
+  // FLM-760 proof at 320 px with Greek labels and doubled text: a dot anchored to the full-width
+  // pill of the last tab reached past the screen edge. It must hang off the icon, which stays inside the column.
+  it('anchors each dot to the icon, not to the full-width selected pill', () => {
+    renderNav({ unreadChats: true, roomTone: 'accent', pendingRequests: 1 })
+    const dots = screen.getAllByTestId('bottom-nav-dot')
+    expect(dots).toHaveLength(3)
+    for (const dot of dots) {
+      const anchor = dot.parentElement as HTMLElement
+      expect(anchor.querySelector(':scope > svg')).not.toBeNull()
+      expect(anchor.className).not.toMatch(/w-full/)
+    }
+  })
+
   it('is used only on a native phone in the one-pane layout', () => {
     restore = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
     expect(renderHook(() => useBottomNav()).result.current).toBe(true)

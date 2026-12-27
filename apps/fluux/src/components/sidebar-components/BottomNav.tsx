@@ -67,8 +67,10 @@ export function BottomNav({ current, onNavigate, unreadChats, roomTone, roomMent
       className={`relative flex min-h-[48px] min-w-0 flex-1 basis-0 flex-col items-center justify-center gap-0.5 px-0.5 py-1 text-center text-xs leading-4 transition-colors ${active ? 'text-fluux-brand font-medium' : 'text-fluux-muted'}`}
     >
       <span className={`relative flex h-8 w-full max-w-14 items-center justify-center rounded-full transition-colors ${active ? 'bg-fluux-brand/15' : ''}`}>
-        <Icon className="size-6" aria-hidden="true" />
-        {opts.badge && <Dot tone={opts.badge.tone} mention={opts.badge.mention} inline />}
+        <span className="relative flex">
+          <Icon className="size-6" aria-hidden="true" />
+          {opts.badge && <Dot tone={opts.badge.tone} mention={opts.badge.mention} inline />}
+        </span>
       </span>
       <span className="max-w-full min-w-0 [overflow-wrap:anywhere]" aria-hidden="true">{label}</span>
     </button>
