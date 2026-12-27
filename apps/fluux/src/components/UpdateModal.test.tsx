@@ -6,7 +6,7 @@ import App from '../App'
 import { setPlatformForTesting } from '@/platform'
 
 const { invoke, client } = vi.hoisted(() => ({
-  invoke: vi.fn(), client: { disconnect: vi.fn().mockResolvedValue(undefined) },
+  invoke: vi.fn(), client: { disconnect: vi.fn().mockResolvedValue(undefined), subscribe: () => () => {}, e2ee: null },
 }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke, Channel: class { onmessage = () => {} }, transformCallback: vi.fn() }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }))

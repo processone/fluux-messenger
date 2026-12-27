@@ -5,23 +5,16 @@ client can interoperate, and how to fall back to fingerprint comparison. OMEMO
 compares the full fingerprint of the selected device without a short code; see
 [OMEMO device trust](ENCRYPTION.md#omemo-device-trust).
 
-## OpenPGP verification roadmap
+## OpenPGP verification methods
 
-People skip verification when it means comparing long fingerprints. For OpenPGP,
-Fluux offers a short code first and layers stronger checks on top:
+To start a live short-code check, open an OpenPGP key's verification dialog and
+choose **Start check**. Both people need Fluux open and online. The exchange is described in
+[Appendix A](#appendix-a-live-short-code-check-sas-mca).
 
-1. **Short code (SAS), fingerprint-only** (shipped, legacy, specified below): an 8-digit code derived from
-   both fingerprints; seconds to read out.
-2. **Full fingerprint comparison** (shipped): the precise check, behind a toggle
-   in the same dialog. See [Fingerprint-only fallback](#fingerprint-only-fallback).
-3. **Live check, Pasini-Vaudenay SAS-MCA** (SDK exchange available, dialog
-   not yet using it): same short-code UX, but strong against a targeted
-   man-in-the-middle. See
-   [Appendix A](#appendix-a-live-short-code-check-sas-mca).
-
-Step 1 catches accidents and casual or passive attackers and gets people
-verifying. On its own it is not a defence against an attacker who controls your
-key lookups; steps 2 and 3 close that gap (see [Security](#security)).
+Full fingerprint comparison remains available at any time. It is the only
+fallback when the live exchange cannot run. Fluux no longer offers the legacy
+fingerprint-only short code in the dialog; its SDK export remains for existing
+consumers.
 
 ## Background
 
@@ -66,13 +59,27 @@ peer's. A client that just shows all 8 digits still interoperates.
 
 ## OpenPGP verification flow
 
-For an OpenPGP key, `apps/fluux/src/components/VerifyPeerDialog.tsx` follows this flow:
+For an OpenPGP key, `apps/fluux/src/components/LiveVerifyPeerDialog.tsx`
+uses this flow:
 
-1. Both sides have exchanged a message, so each holds the other's PEP key.
-2. The dialog shows "your code" (read aloud) and an input for "their code".
-3. The typed half is checked against the expected half; a match enables confirm.
-4. On confirm, that key is recorded as verified. Each key of a contact is
-   verified on its own: verifying one key says nothing about another.
+1. Open the contact's verification dialog and choose **Start check**. Fluux
+   starts the live exchange and waits for the contact. Only a roster contact
+   can raise an incoming prompt.
+2. The contact accepts the prompt on an open device. Either person can decline
+   or cancel without recording a decision.
+3. Each person reads their four digits over a trusted second channel and types
+   the other person's four digits. Each also ticks that the other person
+   confirmed their code before confirming.
+4. Fluux saves `verified` for the exact key authenticated by the exchange. A
+   mismatch, timeout, cancellation, decline or refused save does not complete
+   the check or record a verification.
+5. If the contact uses an older or different client, is offline, or does not
+   answer within two minutes, compare the complete fingerprints instead.
+   Full fingerprint comparison is also available while the exchange is open.
+
+Each key of a contact is verified on its own: verifying one key says nothing
+about another. Existing verified decisions are kept. Consider re-checking
+important contacts that you verified using an earlier short-code check.
 
 ## Trust storage and lifecycle
 
@@ -276,7 +283,11 @@ that in its sealed trust records and never reads `:0` again. If `:1` later goes
 missing, it publishes its own verified keys to `:1` instead, as an empty list
 when it has none. A third-party client can verify locally without either node.
 
-## Implementing in another client
+## Implementing the legacy code in another client
+
+This section describes the older fingerprint-only code for compatibility. It
+is not the live exchange and is not offered as a fallback in Fluux. For the
+current exchange, see [Appendix A](#appendix-a-live-short-code-check-sas-mca).
 
 1. Get the full canonical fingerprint of your own and the peer's key from their
    XEP-0373 PEP key (40 hex for v4, 64 for v6; do not truncate).
@@ -289,18 +300,19 @@ Nothing here is bound to Fluux internals: the SAS is two fingerprints plus SHA-2
 
 ## Fingerprint-only fallback
 
-When the other client shows an OpenPGP fingerprint but does not support this
-short code, compare the **full fingerprint** out-of-band. In the OpenPGP verify
-dialog, choose **Compare full fingerprints instead**. This records the same
-verified fingerprint as the short-code path.
+When a live check cannot run, compare the **full fingerprint** out-of-band.
+In the OpenPGP verify dialog, choose **Compare full fingerprints instead**.
+The same option is available before or during a live check. Confirm only after
+comparing every character on both sides; Fluux saves the selected key.
 
-Compare the **entire** fingerprint, ignoring case and whitespace: the native
-(Sequoia) backend emits upper-case, openpgp.js lower-case, and clients may insert
-spaces. Fluux uses `fingerprintsEqual` for this. Never compare only a prefix.
+Compare the **entire** fingerprint yourself, ignoring case and whitespace: the
+native (Sequoia) backend emits upper-case, openpgp.js lower-case, and clients may
+insert spaces. Never compare only a prefix.
 
 ## Security
 
-What the short SAS is for, and what it is not:
+The following describes the legacy fingerprint-only short code, not the live
+check now used by the dialog:
 
 - **Catches** accidental key confusion, a passive or honest-but-curious server,
   and an opportunistic MitM who substitutes an arbitrary key (it matches the 8
@@ -315,7 +327,7 @@ What the short SAS is for, and what it is not:
 For a high-value contact, use the full fingerprint (a preimage on 160+ bits, not
 a birthday), especially if you do not control your own server: the attacker able
 to mount the collision is essentially whoever runs your XMPP service or its
-federation path, so a third-party provider is exactly that party. The planned
+federation path, so a third-party provider is exactly that party. The
 [live check](#appendix-a-live-short-code-check-sas-mca) removes the
 birthday shortcut so a short code is sufficient on its own.
 
@@ -328,7 +340,7 @@ control, and verified state is per fingerprint.
 | ------------------------------ | ------------------------------------------------------------ |
 | SAS derivation and split       | `packages/fluux-sdk/src/core/e2ee/sas.ts`                    |
 | Trust state type               | `packages/fluux-sdk/src/core/e2ee/types.ts` (`TrustState`)   |
-| Verify dialog (SAS + fallback) | `apps/fluux/src/components/VerifyPeerDialog.tsx`             |
+| Verify dialog (SAS + fallback) | `apps/fluux/src/components/LiveVerifyPeerDialog.tsx`         |
 | Per-key trust decisions        | `packages/openpgp-plugin/src/trustRecords.ts`                 |
 | Upgrade from earlier versions  | `packages/openpgp-plugin/src/legacyTrustMigration.ts`         |
 | Fingerprint normalisation      | `packages/openpgp-plugin/src/fingerprintCompare.ts`                  |

@@ -13,6 +13,7 @@ import { useContactSecurityRequestStore } from '@/stores/contactSecurityRequestS
 import { useConversationPlaintextOverrideStore } from '@/stores/conversationPlaintextOverrideStore'
 import { ConfirmDialog } from './ConfirmDialog'
 import { VerifyPeerDialog } from './VerifyPeerDialog'
+import { LiveVerifyPeerDialog } from './LiveVerifyPeerDialog'
 import { ContactActionsMenu } from './contact-profile/ContactActionsMenu'
 import { ContactProfileHero } from './contact-profile/ContactProfileHero'
 import { ContactProfileGrid } from './contact-profile/ContactProfileGrid'
@@ -86,11 +87,13 @@ export function ContactProfileView({
     decision: IdentityTrustDecision,
     target: TrustTarget | null = trustTarget,
   ) => {
-    if (!target) return
+    if (!target || !client.e2ee) return false
     try {
-      await client.e2ee?.setIdentityTrust(target.protocolId, contact.jid, target.identity.id, decision)
+      await client.e2ee.setIdentityTrust(target.protocolId, contact.jid, target.identity.id, decision)
+      return true
     } catch (err) {
       addToast('error', err instanceof Error ? err.message : String(err))
+      return false
     }
   }
 
@@ -334,18 +337,29 @@ export function ContactProfileView({
         />
       )}
 
-      {showVerifyDialog && trustTarget?.identity.fingerprint && ownJid && (
-        <VerifyPeerDialog
-          protocolId={trustTarget.protocolId}
-          peerIdentity={trustTarget.identity}
+      {showVerifyDialog && trustTarget?.identity.fingerprint && ownJid && trustTarget.protocolId === 'openpgp' && (
+        <LiveVerifyPeerDialog
+          key={`${contact.jid}:${trustTarget.identity.id}:${trustTarget.identity.fingerprint}`}
+          manager={client.e2ee}
           peerName={contact.name}
           peerJid={contact.jid}
           peerFingerprint={trustTarget.identity.fingerprint}
-          ownJid={ownJid}
+          peerIdentityId={trustTarget.identity.id}
           ownFingerprint={ownFingerprint}
+          alreadyVerified={trustTarget.identity.trust === 'verified'}
+          onSaved={() => { setShowVerifyDialog(false); addToast('success', t('chat.verifyPeer.confirmSuccess')) }}
+          onClose={(reason) => { setShowVerifyDialog(false); if (!reason) addToast('error', t('chat.verifyPeer.notCompleted')) }}
+        />
+      )}
+      {showVerifyDialog && trustTarget?.identity.fingerprint && ownJid && trustTarget.protocolId !== 'openpgp' && (
+        <VerifyPeerDialog
+          peerIdentity={trustTarget.identity}
+          peerName={contact.name}
+          peerFingerprint={trustTarget.identity.fingerprint}
+          ownJid={ownJid}
           omemoFingerprintSource={client.e2ee}
           onConfirm={() => {
-            void decideTrust('verified').then(() => setShowVerifyDialog(false))
+            void decideTrust('verified').then((saved) => { if (saved) setShowVerifyDialog(false) })
           }}
           onCancel={() => setShowVerifyDialog(false)}
         />
