@@ -9,17 +9,34 @@ const YAML = createRequire(require.resolve('patch-package/package.json'))('yaml'
 const { jobs } = YAML.parse(readFileSync('.github/workflows/branch-check.yml', 'utf8'))
 const join = jobs['javascript-result']
 const [gate] = join.steps
-// The classifier flags the workflow passes, so these cases route paths the way the branch check does.
-const classifyRun = jobs.changes.steps.find(step => step.id === 'classify').run
-const classifierFlags = /scripts\/ci-changed-scopes\.sh((?: --[a-z-]+)*) </.exec(classifyRun)?.[1].trim().split(' ').filter(Boolean) ?? null
+// The flags of the classifier's one active invocation in a workflow's changes job.
+// Comment lines are skipped, so a commented-out command cannot pass for the real one.
+function classifierFlags(file) {
+  const steps = YAML.parse(readFileSync(file, 'utf8')).jobs.changes.steps.filter(step => step.id === 'classify')
+  assert.equal(steps.length, 1, `${file}: one classify step`)
+  const invocations = steps[0].run.split('\n')
+    .map(line => line.trim())
+    .filter(line => line && !line.startsWith('#'))
+    .map(line => /^scripts\/ci-changed-scopes\.sh((?: --[a-z-]+)*) </.exec(line))
+    .filter(Boolean)
+  assert.equal(invocations.length, 1, `${file}: one active classifier invocation`)
+  return invocations[0][1].trim().split(' ').filter(Boolean)
+}
+
+// The flags the branch check and the batch full suite pass; these cases route paths the way each one does.
+const branchFlags = classifierFlags('.github/workflows/branch-check.yml')
+const batchFlags = classifierFlags('.github/workflows/ci.yml')
 
 test('The branch check classifies with the branch-check mode', () => {
-  assert.deepEqual(classifierFlags, ['--branch-check'], 'the changes job must pass --branch-check to the classifier')
+  assert.deepEqual(branchFlags, ['--branch-check'], 'the changes job must pass --branch-check to the classifier')
+})
+
+test('The batch full suite classifies without the branch-check mode', () => {
+  assert.deepEqual(batchFlags, [], 'ci.yml must keep the fail-safe for batch pull requests')
 })
 
 function classify(paths) {
-  assert.ok(classifierFlags, 'the changes job must invoke the classifier')
-  const result = spawnSync('bash', ['scripts/ci-changed-scopes.sh', ...classifierFlags], {
+  const result = spawnSync('bash', ['scripts/ci-changed-scopes.sh', ...branchFlags], {
     input: paths.join('\n'), encoding: 'utf8',
   })
   assert.ifError(result.error)

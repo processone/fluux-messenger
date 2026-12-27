@@ -27,10 +27,13 @@
 #      select JS instead of Rust.
 #
 # --branch-check is passed only by the task branch check (branch-check.yml).
-# It lets iPhone test scripts, flat Swift and Objective-C test files and the
-# APNs push test script select no product scope, because no branch job reads
-# them; those tests run in the batch full suite. Without the flag, and in
-# ci.yml on batch pull requests, those paths keep the fail-safe.
+# In that check, the iPhone test scripts and the iPhone Swift test files below
+# select no product scope, and the APNs push script selects none either. This
+# only skips the product jobs: the informational test change report still reads
+# changed scripts. Batch selection in ci.yml is unchanged: batch pull requests
+# run without the flag, so these paths still select every scope there. The
+# batch's product jobs do not execute these files: the iPhone tests run in the
+# native workflow (platform-native.yml), and the APNs script only by hand.
 #
 # No git, no network — a pure stdin -> stdout function, so it is testable
 # locally and by scripts/ci-changed-scopes.test.sh.
@@ -44,19 +47,31 @@ case "${1:-}" in
     *) echo "usage: ci-changed-scopes.sh [--branch-check] < changed-paths" >&2; exit 2 ;;
 esac
 
-# True for a file no branch job reads: an iPhone test script under scripts/,
-# a flat Swift or Objective-C test file under scripts/native-tests/, or the
-# APNs push script. Files one folder deeper are fixtures and helpers that other
-# suites read, so they keep the fail-safe.
+# True for a file that no branch job runs: an iPhone test script under scripts/,
+# one of the iPhone Swift fixtures listed below, or the APNs push script. The
+# Swift names are explicit so the macOS fixtures (MacWidgetsTests.swift,
+# SharedURLTests.swift, the .m files) keep the fail-safe, and a new iPhone
+# fixture starts on the fail-safe until it is listed here. A file one folder
+# deeper is a helper that other suites read, so it keeps the fail-safe too.
 native_only_path() {
-    local name
     case "$1" in
-        scripts/native-tests/*.swift | scripts/native-tests/*.m) name="${1#scripts/native-tests/}" ;;
-        scripts/ios-*.test.mjs | scripts/apns-test.mjs) name="${1#scripts/}" ;;
-        *) return 1 ;;
+        scripts/native-tests/HingeLayoutTests.swift | scripts/native-tests/IOSAppIntentsTests.swift | \
+        scripts/native-tests/IOSQuickWinsTests.swift | scripts/native-tests/KeyboardLayoutTests.swift | \
+        scripts/native-tests/NotificationContentTests.swift | scripts/native-tests/NotificationDiagnosticBurst.swift | \
+        scripts/native-tests/NotificationDiagnosticContentionTests.swift | scripts/native-tests/NotificationDiagnosticTests.swift | \
+        scripts/native-tests/NotificationPreviewEngineStub.swift | scripts/native-tests/NotificationPreviewEngineTests.swift | \
+        scripts/native-tests/NotificationPreviewTests.swift | scripts/native-tests/NotificationServiceTests.swift | \
+        scripts/native-tests/NotificationTapPayloadTests.swift | scripts/native-tests/NotificationWidgetDiagnosticTests.swift | \
+        scripts/native-tests/PhotoPreparationTests.swift | scripts/native-tests/PreviewLedgerTests.swift | \
+        scripts/native-tests/PreviewTokenTests.swift | scripts/native-tests/PrivacyCoverTests.swift | \
+        scripts/native-tests/UnreadListTests.swift | scripts/native-tests/WidgetDiagnosticContextTests.swift | \
+        scripts/apns-test.mjs)
+            return 0 ;;
+        scripts/ios-*.test.mjs)
+            case "${1#scripts/}" in */*) return 1 ;; esac
+            return 0 ;;
     esac
-    case "$name" in */*) return 1 ;; esac
-    return 0
+    return 1
 }
 
 # GitHub's pulls/{n}/files endpoint returns at most 3000 entries. At that count

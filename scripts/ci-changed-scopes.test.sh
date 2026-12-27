@@ -138,7 +138,7 @@ expect_branch() {
 expect_branch "iPhone test script"         false false false scripts/ios-privacy-cover.test.mjs
 expect_branch "iPhone test scripts together" false false false scripts/ios-notifications.test.mjs scripts/ios-hinge-layout.test.mjs
 expect_branch "top-level Swift test"       false false false scripts/native-tests/PrivacyCoverTests.swift
-expect_branch "top-level Objective-C test" false false false scripts/native-tests/MacCommunicationTests.m
+expect_branch "iPhone Swift fixture with rust"  false true  false scripts/native-tests/PreviewLedgerTests.swift apps/fluux/src-tauri/src/ios/notification_previews.rs
 expect_branch "APNs push test script"      false false false scripts/apns-test.mjs
 expect_branch "iPhone-only branch"         false false false scripts/ios-share-schemes.test.mjs scripts/native-tests/IOSQuickWinsTests.swift scripts/apns-test.mjs
 expect_branch "iPhone tests with Rust"     false true  false scripts/ios-hinge-layout.test.mjs apps/fluux/src-tauri/src/ios/notification_previews.rs
@@ -151,6 +151,11 @@ expect_branch "Swift helper in a subfolder"   true true true scripts/native-test
 expect_branch "Swift under desktop updates"   true true true scripts/native-tests/desktop-updates/mac-ui/ProofDriver.swift
 expect_branch "iOS test in a subfolder"       true true true scripts/ios-folder/check.test.mjs
 expect_branch "native-tests module"           true true true scripts/native-tests/NotificationSwiftModules.mjs
+expect_branch "macOS Objective-C fixture"     true true true scripts/native-tests/MacCommunicationTests.m
+expect_branch "macOS Objective-C loader"      true true true scripts/native-tests/MacWidgetLoaderLink.m
+expect_branch "macOS widgets Swift fixture"   true true true scripts/native-tests/MacWidgetsTests.swift
+expect_branch "macOS share Swift fixture"     true true true scripts/native-tests/SharedURLTests.swift
+expect_branch "new iPhone fixture not listed" true true true scripts/native-tests/NotNamedYetTests.swift
 expect_branch "APNs script sibling"           true true true scripts/apns-test.mjs.bak
 expect_branch "unknown with iPhone test"      true true true scripts/ios-hinge-layout.test.mjs services/gateway/main.go
 expect_branch "empty input"                   true true true
