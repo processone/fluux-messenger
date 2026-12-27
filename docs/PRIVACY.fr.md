@@ -144,13 +144,21 @@ certains paramètres de confiance du chiffrement sont également synchronisés
 via votre serveur XMPP.
 
 Sur iOS et les ordinateurs compatibles, les identifiants de connexion mémorisés
-utilisent le gestionnaire d'identifiants du système. Les identifiants de session
-utilisent aussi le stockage de session. Les clés OpenPGP natives utilisent les
-fichiers de l'application et la protection du trousseau lorsqu'elle est
-disponible ; certains ordinateurs sans trousseau fonctionnel utilisent un fichier
-local de secours, avec un avertissement dans l'application. Les clés OpenPGP
-sur le web utilisent IndexedDB. Ces stockages locaux ne sont pas envoyés au
-service push de ProcessOne.
+utilisent le gestionnaire d'identifiants du système. Sur Android, Fluux conserve
+l'unique connexion mémorisée dans un fichier de son stockage privé, chiffré avec
+une clé que le Keystore Android génère et n'exporte jamais. Ce fichier est exclu
+des sauvegardes dans le cloud et des transferts d'appareil. La déconnexion ou
+une connexion sans « Se souvenir de moi » le supprime ; si Android signale
+l'échec de la suppression, l'application le signale et n'utilise plus le mot de
+passe. Effacer le stockage de Fluux dans les paramètres Android le supprime avec
+toutes les autres données locales de Fluux. Les identifiants de session
+utilisent aussi le stockage de session.
+Les clés OpenPGP natives utilisent les fichiers de l'application et la
+protection du trousseau lorsqu'elle est disponible ; certains ordinateurs sans
+trousseau fonctionnel utilisent un fichier local de secours, avec un
+avertissement dans l'application. Les clés OpenPGP sur le web utilisent
+IndexedDB. Ces stockages locaux ne sont pas envoyés au service push de
+ProcessOne.
 
 À la déconnexion, vous pouvez conserver ou effacer les données locales.
 L'effacement des données du compte ne supprime pas tous les caches partagés

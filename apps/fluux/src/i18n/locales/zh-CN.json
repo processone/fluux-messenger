@@ -66,6 +66,7 @@
         "staySignedIn": "（保持登录）",
         "credentialsLoaded": "从密钥链加载凭据",
         "keychainSaveFailed": "系统密钥串已锁定或不可用，因此未保存您的密码。",
+        "savedPasswordNotErased": "无法从此手机中移除已保存的密码。Fluux 不会使用它，并会在您下次退出登录或不勾选“记住我”登录时再次尝试移除。万不得已时，可在 Android 设置中清除 Fluux 的存储空间来移除密码，但这也会删除此手机上 Fluux 的所有数据，包括您选择保留的消息。",
         "connecting": "正在连接…",
         "connect": "连接",
         "showPassword": "显示密码",

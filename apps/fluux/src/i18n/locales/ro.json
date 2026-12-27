@@ -66,6 +66,7 @@
         "staySignedIn": "(rămâi conectat)",
         "credentialsLoaded": "Credențiale încărcate din Keychain",
         "keychainSaveFailed": "Parola nu a fost salvată deoarece inelul de chei al sistemului este blocat sau indisponibil.",
+        "savedPasswordNotErased": "Parola salvată nu a putut fi eliminată de pe acest telefon. Fluux nu o va folosi și va încerca din nou data viitoare când te deconectezi sau te conectezi fără „Ține-mă minte”. Ca ultimă soluție, ștergerea spațiului de stocare al Fluux din setările Android elimină parola, dar șterge și toate datele Fluux de pe acest telefon, inclusiv mesajele pe care ai ales să le păstrezi.",
         "connecting": "Se conectează...",
         "connect": "Conectare",
         "showPassword": "Arată parola",

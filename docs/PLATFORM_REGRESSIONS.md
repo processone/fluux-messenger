@@ -144,8 +144,9 @@ the build intended for release, not a development build with different TLS flags
 Each scenario is a contract shared by all environments. Where a capability is
 unavailable, verify the documented fallback or absence of the UI action. That is
 a passing *behavioral* test, not a skipped test. Do not claim unsupported features
-work. In particular, the current native mobile shell has no native keychain,
-desktop keepalive or tray. For notification support and limitations, see the
+work. In particular, the native mobile shells have no desktop keepalive or
+tray, and the Android shell keeps only the remembered sign-in in native secure
+storage. For notification support and limitations, see the
 [Android](ANDROID_DEVELOPMENT.md#proxy-generated-configuration-and-limitations)
 and [iOS](IOS_DEVELOPMENT.md) host guides.
 

@@ -288,6 +288,36 @@ and switches dialogs to their keyboard scrolling mode, so the whole dialog,
 including the Browse rooms list, can be scrolled in portrait and landscape. Re-run
 `npm run tauri:android:prepare -w @xmpp/fluux` after editing the plugin.
 
+## Remembered sign-in
+
+With **Remember me** ticked, the Android app keeps the password as the desktop
+and iPhone apps do in the system keychain, so it signs in again after Android
+ends its process, whether or not the server offers FAST tokens. The preparation
+script copies `apps/fluux/src-tauri/mobile/android/CredentialStorePlugin.kt`
+into the generated app. It seals the one saved sign-in with an AES-GCM key that
+the Android Keystore generates and never exports, and writes the result to
+`credentials-v1.bin` in the app's `no_backup` folder, which Android leaves out of
+cloud backups and device transfers. Each save replaces the whole record, and is
+reported saved only once the plugin reads the new record back. Like the iPhone
+keychain item, the file is readable after the phone's first unlock. Logging out
+and signing in with Remember me unticked delete the file without decrypting it,
+and the plugin confirms it is gone; saves and deletions run one at a time in the
+order asked, so a deletion lands after every earlier save and before every later
+one. Logout asks for its deletion before it disconnects, so a sign-in made on the
+form that opens saves after it. When the plugin reports that a deletion failed,
+the sign-in form and the chat view say so for the rest of that launch, or until a
+later deletion or save replaces the record. The notice is kept in memory only, so
+it is gone once Android ends the app, although the app still leaves the kept
+password unused. Clearing Fluux's storage in Android settings is the last resort,
+and also deletes all other local Fluux data. Only a read that finds no file, or
+one the key cannot open, clears the web app's saved-sign-in flag; any other read
+failure keeps it, so the next launch tries again. Startup and the login form use
+the saved password only while the Remember me choice saved at the last sign-in is
+on, and only for the account and server last entered in the form, not after
+logout; the form drops it when either changes. A FAST token, when the server
+offers one, stays in WebView storage as on desktop. Re-run
+`npm run tauri:android:prepare -w @xmpp/fluux` after editing the plugin.
+
 ## Troubleshooting and validation
 
 - **Unsupported class file major version 69:** an older generated Gradle wrapper
@@ -353,7 +383,7 @@ Both binaries installed, launched and behaved the same except where noted:
 | `files` | Partial. Attaching a file through the system picker uploaded bytes matching the fixture, and the contact received the link once. The upload went over cleartext HTTP to `localhost` on the emulator, forwarded to the host server with `adb reverse`; an ordinary HTTPS upload service was not tried. Download, cancelled saves, denied permission, paste and cached media were not tried. |
 | `notifications` | Failed. Alerts appear while connected and a tap brings the app forward, but the expanded alert hides the message text, the status bar shows a generic system icon, and a tap opens the conversation list instead of the conversation. On the debug build, sign-in continued after the permission was denied, and the prompt returned after relaunch. Whether a denied permission suppresses alerts was not checked. |
 | `shell` | Failed. Pressing Back on the root screen aborts the process (`FORTIFY: pthread_mutex_lock called on a destroyed mutex`), and in landscape the status bar overlaps the header. The composer stays above the keyboard, Back closes the keyboard before navigating, and an external link opens the browser and returns. Once, the keyboard capitalized the typed `tcp://` server address, which then failed to connect; four later attempts did not reproduce it. |
-| `secrets` | Passed, with a limitation. With Remember me, reopening after the process is killed restored the session through FAST. Without FAST the sign-in form returns with an empty password. That is the expected fallback: the Android app keeps the password only in WebView session storage for reloads, so nothing persists it after process death. The Remember me option does not tell the user so. After logout, relaunch shows the sign-in form. |
+| `secrets` | Passed, with a limitation. With Remember me, reopening after the process is killed restored the session through FAST. Without FAST the sign-in form returns with an empty password. That is the expected fallback: the Android app keeps the password only in WebView session storage for reloads, so nothing persists it after process death. The Remember me option does not tell the user so. After logout, relaunch shows the sign-in form. The [remembered sign-in](#remembered-sign-in) store, added after this run, keeps the password across process death. |
 
 On the debug build, whose console reaches logcat, the SDK logged `platform: desktop`
 for every session. The same value sets the XMPP client identity in discovery replies,

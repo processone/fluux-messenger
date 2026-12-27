@@ -66,6 +66,7 @@
         "staySignedIn": "(pozostań zalogowany)",
         "credentialsLoaded": "Dane logowania załadowane z pęku kluczy",
         "keychainSaveFailed": "Hasło nie zostało zapisane, ponieważ systemowy pęk kluczy jest zablokowany lub niedostępny.",
+        "savedPasswordNotErased": "Nie udało się usunąć zapisanego hasła z tego telefonu. Fluux nie będzie go używać i spróbuje ponownie, gdy następnym razem się wylogujesz lub zalogujesz bez opcji „Zapamiętaj mnie”. W ostateczności wyczyszczenie pamięci aplikacji Fluux w ustawieniach Androida usuwa hasło, ale usuwa też wszystkie dane Fluux na tym telefonie, w tym wiadomości, które miały zostać zachowane.",
         "connecting": "Łączenie...",
         "connect": "Połącz",
         "showPassword": "Pokaż hasło",
