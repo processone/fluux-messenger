@@ -132,6 +132,10 @@ pub trait Backend: SecretStore {
     fn mark_fresh_account(&self, _account: &str) -> StoreResult<()> {
         Err("Fresh start is unavailable for this store".into())
     }
+    /// `SecretStore::delete`, keeping the status of a refusal.
+    fn delete_item(&self, account: &str) -> StoreResult<()> {
+        self.delete(account).map_err(StoreError::from)
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -158,6 +162,10 @@ pub struct Secrets<S> {
     // The fresh item is independent of the old one: a refusal of the old items
     // is cached above and never reaches it.
     fresh_cache: Mutex<Option<StoreResult<Bundle>>>,
+    // The user's refusals of deleting an old per-account item, shared for this
+    // launch as a refused read is: one logout asks its erase several times,
+    // and the user is asked once. Only an explicit erase asks again.
+    refused_deletes: Mutex<BTreeMap<String, StoreError>>,
 }
 impl<S: Backend> Secrets<S> {
     pub fn new(store: S) -> Self {
@@ -165,6 +173,7 @@ impl<S: Backend> Secrets<S> {
             store,
             cache: Mutex::new(None),
             fresh_cache: Mutex::new(None),
+            refused_deletes: Mutex::new(BTreeMap::new()),
         }
     }
     fn is_fresh(&self, account: &str) -> StoreResult<bool> {
@@ -354,6 +363,10 @@ impl<S: Backend> SecretStore for Secrets<S> {
                 *cache = None;
             }
         }
+        self.refused_deletes
+            .lock()
+            .map_err(|_| "macOS secrets lock poisoned".to_string())?
+            .clear();
         Ok(())
     }
     fn refused_access(&self, account: &str) -> Result<RefusalState, String> {
@@ -520,6 +533,25 @@ impl<S: Backend> Secrets<S> {
         .map_err(|error| error.to_string())
     }
 
+    /// Deletes one old item, unless the user refused that in this launch
+    /// (see `refused_deletes`).
+    fn delete_old_item(&self, name: &str) -> StoreResult<()> {
+        let mut refused = self
+            .refused_deletes
+            .lock()
+            .map_err(|_| StoreError::from("macOS secrets lock poisoned"))?;
+        if let Some(error) = refused.get(name) {
+            return Err(error.clone());
+        }
+        let deleted = self.store.delete_item(name);
+        if let Err(error) = &deleted {
+            if error.user_denial() {
+                refused.insert(name.to_string(), error.clone());
+            }
+        }
+        deleted
+    }
+
     fn delete_old(&self, account: &str) -> Result<(), String> {
         self.access("delete", |bundle| {
             let prefix = recovery_prefix(account);
@@ -551,9 +583,9 @@ impl<S: Backend> Secrets<S> {
                 Err(error) => failure = Some(error),
             }
             for name in copies {
-                if let Err(error) = self.store.delete(&name) {
+                if let Err(error) = self.delete_old_item(&name) {
                     if failure.is_none() {
-                        failure = Some(error.into());
+                        failure = Some(error);
                     }
                 }
             }
@@ -800,6 +832,11 @@ mod native {
         }
 
         fn delete(&self, account: &str) -> Result<(), String> {
+            self.delete_item(account).map_err(|error| error.to_string())
+        }
+    }
+    impl Backend for Keychain {
+        fn delete_item(&self, account: &str) -> StoreResult<()> {
             let _access = super::AccessScope::begin();
             let _revision = if is_bundle(account) {
                 Some(self.begin_write(account)?)
@@ -809,11 +846,9 @@ mod native {
             match self.query(Some(account)).delete() {
                 Ok(()) => Ok(()),
                 Err(e) if e.code() == -25300 => Ok(()),
-                Err(e) => Err(format!("Delete macOS keychain ({}): {e}", e.code())),
+                Err(e) => Err(StoreError::native(e.code(), format!("Delete macOS keychain: {e}"))),
             }
         }
-    }
-    impl Backend for Keychain {
         fn verify_bundle_revision(&self) -> StoreResult<()> {
             let (_lock, _, revision) = self.revision(false)?;
             let observed = self
@@ -1576,7 +1611,7 @@ mod tests {
         fail_write: Mutex<bool>,
         fail_delete: Mutex<bool>,
         // Refusals of deletes of one named item, and how many remain.
-        delete_refusals: Mutex<BTreeMap<String, usize>>,
+        delete_refusals: Mutex<BTreeMap<String, (StoreError, usize)>>,
         fresh: Mutex<Vec<String>>,
         fresh_unreadable: Mutex<bool>,
         // Publish the record, then fail (a directory sync that errors).
@@ -1603,21 +1638,24 @@ mod tests {
             Ok(())
         }
         fn delete(&self, account: &str) -> Result<(), String> {
+            self.delete_item(account).map_err(|error| error.to_string())
+        }
+    }
+    impl Backend for FakeStore {
+        fn delete_item(&self, account: &str) -> StoreResult<()> {
             self.deletes.lock().unwrap().push(account.into());
             if *self.fail_delete.lock().unwrap() {
                 return Err("delete failed".into());
             }
-            if let Some(remaining) = self.delete_refusals.lock().unwrap().get_mut(account) {
+            if let Some((error, remaining)) = self.delete_refusals.lock().unwrap().get_mut(account) {
                 if *remaining > 0 {
                     *remaining -= 1;
-                    return Err("delete refused".into());
+                    return Err(error.clone());
                 }
             }
             self.items.lock().unwrap().remove(account);
             Ok(())
         }
-    }
-    impl Backend for FakeStore {
         fn fresh_accounts(&self) -> StoreResult<Vec<String>> {
             if *self.fresh_unreadable.lock().unwrap() {
                 return Err("marker unreadable".into());
@@ -1860,7 +1898,7 @@ mod tests {
         for copy in [format!("{BACKUP_PREFIX}{alice}"), format!("{}uuid", recovery_prefix(alice))] {
             let store = combined();
             store.store.set(&copy, "Zml4dHVyZQ==").unwrap();
-            store.store.delete_refusals.lock().unwrap().insert(copy.clone(), 1);
+            store.store.delete_refusals.lock().unwrap().insert(copy.clone(), (StoreError::from("delete refused"), 1));
 
             assert!(crate::credentials::delete(&store).is_err(), "{copy}");
             assert!(store.get("last_user").unwrap().is_none(), "{copy}");
@@ -1872,6 +1910,30 @@ mod tests {
             assert!(!items.contains_key(&copy), "{copy}");
             assert!(items.contains_key("openpgp_passphrase:alice@example.com"), "{copy}");
         }
+    }
+    // FLM-2197 review: one logout asks its erase several times (its record
+    // starts it, then the logout and the login form ask). The user's refusal to
+    // delete an old copy, like a refused read, is asked once in a launch, and
+    // a clear-data logout's explicit erase asks again; a refusal that is not
+    // the user's is tried again by the next erase (above).
+    #[test]
+    fn asks_once_in_a_launch_for_a_delete_the_user_refused() {
+        let alice = "alice@example.com";
+        let copy = format!("{BACKUP_PREFIX}{alice}");
+        let store = combined();
+        store.store.set(&copy, "Zml4dHVyZQ==").unwrap();
+        store.store.delete_refusals.lock().unwrap().insert(copy.clone(), (StoreError::denied(), 2));
+        let asked = || store.store.deletes.lock().unwrap().iter().filter(|name| **name == copy).count();
+
+        for _ in 0..3 {
+            assert!(crate::credentials::delete(&store).is_err());
+        }
+        assert_eq!(asked(), 1);
+        assert!(crate::credentials::delete_explicit(&store).is_err());
+        assert_eq!(asked(), 2);
+        crate::credentials::delete_explicit(&store).unwrap();
+        assert_eq!(asked(), 3);
+        assert!(!store.store.items.lock().unwrap().contains_key(&copy));
     }
     // FLM-2197 review: the current layout lists, but cannot read, a pointer
     // an earlier release kept in its own item, or an old copy of it. Logout
@@ -1888,7 +1950,7 @@ mod tests {
         let store = Secrets::new(legacy());
         store.store.items.lock().unwrap().remove("last_user");
         store.store.set(&copy, "Zml4dHVyZQ==").unwrap();
-        store.store.delete_refusals.lock().unwrap().insert(copy.clone(), 1);
+        store.store.delete_refusals.lock().unwrap().insert(copy.clone(), (StoreError::from("delete refused"), 1));
         assert!(crate::credentials::delete(&store).is_err());
         assert!(store.store.items.lock().unwrap().contains_key(&copy));
         crate::credentials::delete(&store).unwrap();

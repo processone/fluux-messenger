@@ -239,13 +239,6 @@ struct State {
     /// this needs no limit; after a restart, [`Kept::recorded`] covers the
     /// erase request a page sends again.
     seen: BTreeSet<String>,
-    /// The ticket of a pending erase whose attempt failed in this launch,
-    /// with its error. The page asks one logout's erase several times (its
-    /// record starts it, then the logout and the login form ask again): those
-    /// requests answer this error instead of asking the store again, where a
-    /// macOS refusal would be asked for again. A later save or read tries it
-    /// again, and so does an erase a later record moves.
-    failed: Option<(u64, String)>,
     kept: Kept,
 }
 
@@ -354,7 +347,6 @@ impl Coordinator {
                 erased_at: 0,
                 saved_at: BTreeMap::new(),
                 seen: BTreeSet::new(),
-                failed: None,
                 kept: Kept { saved: BTreeSet::new(), erase: None, unknown: false, recorded: Vec::new(), latest: None },
             }),
             file: OnceLock::new(),
@@ -595,21 +587,10 @@ impl Coordinator {
 
     /// Runs the pending erase, if any; without one it touches no store. It
     /// stays pending until it succeeds, and one recorded while it ran stays
-    /// for its own caller. Once an attempt at it failed, this answers that
-    /// attempt's error without asking the store (see [`State::failed`]).
+    /// for its own caller.
     pub fn erase(&self, store: &impl SecretStore) -> Result<(), String> {
         let _store = lock(&self.store);
-        let failed = {
-            let state = lock(&self.state);
-            match (&state.failed, &state.kept.erase) {
-                (Some((ticket, error)), Some(pending)) if *ticket == pending.ticket => Some(error.clone()),
-                _ => None,
-            }
-        };
-        match failed {
-            Some(error) => Err(error),
-            None => self.run_erase(store),
-        }
+        self.run_erase(store)
     }
 
     /// `erase`, with the store already held.
@@ -624,16 +605,13 @@ impl Coordinator {
             (pending.ticket, known, std::mem::take(&mut pending.explicit))
         };
         #[cfg(any(target_os = "macos", test))]
-        let erased = if retry { store.retry_denied_access(LAST_USER) } else { Ok(()) }.and_then(|()| erase(store, &known));
-        #[cfg(not(any(target_os = "macos", test)))]
-        let erased = {
-            let _ = retry;
-            erase(store, &known)
-        };
-        let mut state = lock(&self.state);
-        if let Err(error) = &erased {
-            state.failed = Some((ticket, error.clone()));
+        if retry {
+            store.retry_denied_access(LAST_USER)?;
         }
+        #[cfg(not(any(target_os = "macos", test)))]
+        let _ = retry;
+        let erased = erase(store, &known);
+        let mut state = lock(&self.state);
         if erased.is_err() || state.kept.erase.as_ref().is_none_or(|still| still.ticket != ticket) {
             return erased;
         }
@@ -648,10 +626,7 @@ impl Coordinator {
     /// restart that came before a logout's erase, the password it removes
     /// is never loaded.
     pub fn load(&self, store: &impl SecretStore) -> Result<Option<StoredCredentials>, String> {
-        {
-            let _store = lock(&self.store);
-            self.run_erase(store)?;
-        }
+        self.erase(store)?;
         if lock(&self.state).kept.unknown {
             return Ok(None);
         }
@@ -1297,17 +1272,17 @@ mod tests {
         assert!(left(&store).is_empty(), "{:?}", left(&store));
     }
 
-    // FLM-2197 review: one logout asks its erase several times (its record
-    // starts it, then the logout and the login form ask), and a delete the
-    // keychain refused, such as a macOS authorization, is asked for once in
-    // them; it stays pending, and the next sign-in's save asks again.
+    // FLM-2197 review: an erase that failed for a reason that passes, such as
+    // a Secret Service that was not running yet, reaches the store again on
+    // the next request, such as the login form's after a reload
+    // (docs/PRIVACY.md, "Logout").
     #[test]
-    fn asks_a_refused_delete_once_per_logout() {
-        struct Refusing {
+    fn a_later_request_retries_an_erase_that_failed() {
+        struct Recovering {
             store: FakeStore,
-            asked: RefCell<usize>,
+            failures: std::cell::Cell<usize>,
         }
-        impl SecretStore for Refusing {
+        impl SecretStore for Recovering {
             fn get(&self, a: &str) -> Result<Option<String>, String> {
                 self.store.get(a)
             }
@@ -1315,8 +1290,9 @@ mod tests {
                 self.store.set(a, v)
             }
             fn delete(&self, a: &str) -> Result<(), String> {
-                if a == "alice@example.com" {
-                    *self.asked.borrow_mut() += 1;
+                if a == "alice@example.com" && self.failures.get() > 0 {
+                    self.failures.set(self.failures.get() - 1);
+                    return Err("Secret Service is not running".to_string());
                 }
                 self.store.delete(a)
             }
@@ -1325,21 +1301,14 @@ mod tests {
             }
         }
         let coordinator = Coordinator::new();
-        let store = Refusing {
-            store: FakeStore { failing_delete: Some("alice@example.com"), ..FakeStore::default() },
-            asked: RefCell::new(0),
-        };
+        let store = Recovering { store: FakeStore::default(), failures: std::cell::Cell::new(1) };
         assert!(saved(&coordinator, &store, &alice()));
         coordinator.record_requested_erase("logout", false, &[], None).ok();
-        for _ in 0..3 {
-            assert_eq!(coordinator.erase(&store).unwrap_err(), "denied");
-        }
-        assert_eq!(*store.asked.borrow(), 1);
-
-        let ticket = coordinator.admit_save(None, Some("logout")).unwrap().unwrap();
-        assert!(coordinator.save(&store, &bob(), ticket).is_err());
-        assert_eq!(*store.asked.borrow(), 2);
+        assert!(coordinator.erase(&store).is_err());
         assert_eq!(left(&store.store), ["alice@example.com", "last_user"]);
+
+        coordinator.erase(&store).unwrap();
+        assert!(left(&store.store).is_empty(), "{:?}", left(&store.store));
     }
 
     // FLM-2197 review: a clear-data logout's erase may retry a read macOS
@@ -1912,8 +1881,7 @@ mod tests {
     // FLM-2197 review: Windows lists nothing, so the pointer an earlier
     // version left may hold the only exact name of its sign-in. While that
     // pointer cannot be read, a save writes nothing and an erase keeps it and
-    // fails, to try again; once it reads, the next read's erase reaches that
-    // sign-in.
+    // fails, to try again; once it reads, the erase reaches that sign-in.
     #[test]
     fn keeps_an_unreadable_pointer_a_store_does_not_list() {
         struct Unreadable {
@@ -1945,7 +1913,7 @@ mod tests {
         assert_eq!(left(&store.store), ["alex@bücher.example", "last_user"]);
 
         store.unreadable.set(false);
-        assert_eq!(coordinator.load(&store).unwrap(), None);
+        coordinator.erase(&store).unwrap();
         assert!(left(&store.store).is_empty(), "{:?}", left(&store.store));
     }
 
