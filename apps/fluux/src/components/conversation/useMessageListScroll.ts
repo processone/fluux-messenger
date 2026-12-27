@@ -2594,6 +2594,8 @@ export function useMessageListScroll({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      // Window shortcuts bypass the browser's inert subtree event targeting.
+      if (scrollerRef.current?.closest('[inert]')) return
       const target = e.target as HTMLElement
       if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return
 
