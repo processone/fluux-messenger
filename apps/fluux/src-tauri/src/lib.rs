@@ -97,9 +97,10 @@ fn setup_openpgp(app: &mut tauri::App) {
     });
 }
 
-/// Keeps the localStorage keys the webview may lose in the app data
-/// directory. Without a data directory the commands stay unmanaged and the
-/// app keeps those keys in the webview.
+/// Keeps the localStorage keys the webview may lose, and the order of
+/// credential changes, in the app data directory. Without a data directory
+/// the commands stay unmanaged and the app keeps those keys in the webview;
+/// credential changes then last one launch.
 #[cfg(target_os = "ios")]
 fn setup_native_storage(app: &mut tauri::App) {
     use std::sync::Arc;
@@ -107,6 +108,9 @@ fn setup_native_storage(app: &mut tauri::App) {
 
     match app.path().app_data_dir() {
         Ok(dir) => {
+            // Before any credential command: resumes an erase a logout
+            // recorded before the app last quit.
+            credentials::COORDINATOR.keep_in(dir.join(credentials::COORDINATOR_FILE_NAME));
             app.manage(Arc::new(native_storage::NativeStorage::open(
                 dir.join(native_storage::FILE_NAME),
             )));
@@ -154,6 +158,7 @@ pub fn run() {
             xmpp_proxy::commands::stop_xmpp_proxy,
             credentials::commands::save_credentials,
             credentials::commands::get_credentials,
+            credentials::commands::record_credential_erase,
             credentials::commands::delete_credentials,
             credentials::commands::get_secret,
             credentials::commands::set_secret,

@@ -1259,19 +1259,15 @@ mod native {
                 SIGN_INS.into_iter().filter(|name| names.iter().any(|listed| listed == name)).collect()
             };
             let entry = |jid: &str| format!(r#"{{"jid":"{jid}","password":"fixture-password","server":null}}"#);
-            let changes = crate::credentials::Changes::new();
-            let clock = std::cell::Cell::new(0u64);
-            let asked = || {
-                clock.set(clock.get() + 1);
-                clock.get()
-            };
+            let changes = crate::credentials::Coordinator::new();
             let sign_in = |store: &Secrets<Keychain>, jid: &str| {
                 let credentials = crate::credentials::StoredCredentials {
                     jid: jid.into(),
                     password: "fixture-password".into(),
                     server: None,
                 };
-                assert!(changes.save(store, &credentials, asked()).unwrap());
+                let ticket = changes.ticket();
+                assert!(changes.save(store, &credentials, ticket).unwrap());
             };
             reopen().set(KEPT, "fixture-passphrase").unwrap();
             for pass in ["logout", "explicit wipe", "logout from what an earlier version left", "logout with nothing saved"] {
@@ -1297,11 +1293,8 @@ mod native {
                 if !saved.is_empty() {
                     assert_eq!(crate::credentials::load(&before).unwrap().unwrap().jid, "bob@example.org");
                 }
-                if pass == "explicit wipe" {
-                    changes.delete_explicit(&reopen(), asked(), &[]).unwrap();
-                } else {
-                    changes.delete(&reopen(), asked(), &[]).unwrap();
-                }
+                changes.record_erase(pass == "explicit wipe", &[]).unwrap();
+                changes.erase(&reopen()).unwrap();
                 let after = reopen();
                 println!("{pass}: after the erase {:?}", present(&after));
                 assert!(present(&after).is_empty());

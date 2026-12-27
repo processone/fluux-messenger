@@ -595,16 +595,14 @@ async fn keyring_task<T: Send + 'static>(
     result
 }
 
+// Each credential command takes its place in `credentials::COORDINATOR`
+// when it reaches the app, before it waits for the keychain.
 #[cfg(not(target_os = "macos"))]
 #[tauri::command]
-async fn save_credentials(
-    jid: String,
-    password: String,
-    server: Option<String>,
-    requested_at: u64,
-) -> Result<bool, String> {
+async fn save_credentials(jid: String, password: String, server: Option<String>) -> Result<bool, String> {
+    let ticket = credentials::COORDINATOR.ticket();
     keyring_task("save", move |keyring| {
-        credentials::CHANGES.save(keyring, &StoredCredentials { jid, password, server }, requested_at)
+        credentials::COORDINATOR.save(keyring, &StoredCredentials { jid, password, server }, ticket)
     })
     .await
 }
@@ -612,34 +610,37 @@ async fn save_credentials(
 #[cfg(not(target_os = "macos"))]
 #[tauri::command]
 async fn get_credentials() -> Result<Option<StoredCredentials>, String> {
-    keyring_task("read", credentials::load).await
+    keyring_task("read", |keyring| credentials::COORDINATOR.load(keyring)).await
 }
 
 #[cfg(not(target_os = "macos"))]
 #[tauri::command]
-async fn delete_credentials(requested_at: u64, accounts: Vec<String>) -> Result<(), String> {
-    keyring_task("delete", move |keyring| credentials::CHANGES.delete(keyring, requested_at, &accounts)).await
+async fn delete_credentials() -> Result<(), String> {
+    keyring_task("delete", |keyring| credentials::COORDINATOR.erase(keyring)).await
+}
+
+/// Records a logout's erase without waiting for the keychain, so a reload
+/// or a quit right after it cannot lose it; `delete_credentials` runs it.
+#[tauri::command]
+async fn record_credential_erase(explicit: bool, accounts: Vec<String>) -> Result<(), String> {
+    credentials::COORDINATOR.record_erase(explicit, &accounts)
 }
 
 // All macOS consumers use the same serialized cache, including prewarm and
 // OpenPGP. The logical layout is shared with iOS without changing its backend.
 #[cfg(target_os = "macos")]
 #[tauri::command]
-async fn save_credentials(
-    jid: String,
-    password: String,
-    server: Option<String>,
-    requested_at: u64,
-) -> Result<bool, String> {
+async fn save_credentials(jid: String, password: String, server: Option<String>) -> Result<bool, String> {
+    let ticket = credentials::COORDINATOR.ticket();
     tokio::task::spawn_blocking(move || {
-        credentials::CHANGES.save(
+        credentials::COORDINATOR.save(
             macos_secrets::secrets(),
             &credentials::StoredCredentials {
                 jid,
                 password,
                 server,
             },
-            requested_at,
+            ticket,
         )
     })
     .await
@@ -649,21 +650,15 @@ async fn save_credentials(
 #[cfg(target_os = "macos")]
 #[tauri::command]
 async fn get_credentials() -> Result<Option<StoredCredentials>, String> {
-    tokio::task::spawn_blocking(|| credentials::load(macos_secrets::secrets()))
+    tokio::task::spawn_blocking(|| credentials::COORDINATOR.load(macos_secrets::secrets()))
         .await
         .map_err(|e| format!("Keychain task panicked: {e}"))?
 }
 
 #[cfg(target_os = "macos")]
 #[tauri::command]
-async fn delete_credentials(force: Option<bool>, requested_at: u64, accounts: Vec<String>) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || {
-        if force.unwrap_or(false) {
-            credentials::CHANGES.delete_explicit(macos_secrets::secrets(), requested_at, &accounts)
-        } else {
-            credentials::CHANGES.delete(macos_secrets::secrets(), requested_at, &accounts)
-        }
-    })
+async fn delete_credentials() -> Result<(), String> {
+    tokio::task::spawn_blocking(|| credentials::COORDINATOR.erase(macos_secrets::secrets()))
         .await
         .map_err(|e| format!("Keychain task panicked: {e}"))?
 }
@@ -1610,6 +1605,7 @@ fn main() {
             get_idle_time,
             save_credentials,
             get_credentials,
+            record_credential_erase,
             delete_credentials,
             exit_app,
             link_preview::fetch_url_metadata,
@@ -1828,6 +1824,12 @@ fn main() {
             // Wire up native notification backends (macOS: request auth now;
             // the delegate / click routing lands in a later task).
             notifications::setup(app.handle());
+            // Before any credential command: resumes an erase a logout
+            // recorded before the app last quit.
+            match app.path().app_data_dir() {
+                Ok(dir) => credentials::COORDINATOR.keep_in(dir.join(credentials::COORDINATOR_FILE_NAME)),
+                Err(e) => tracing::warn!("credentials: could not resolve app data dir ({e}); a pending erase lasts this launch only"),
+            }
 
             // OpenPGP key storage needs the per-user app data dir. Resolve
             // it here (inside setup, where `app.path()` is available) and
@@ -2805,19 +2807,15 @@ mod tests {
         // Armed only once the store holds nothing of the probe's, so a failed
         // check leaves entries it did not write.
         let _cleanup = ProbeCleanup(keyring);
-        let changes = credentials::Changes::new();
-        let clock = std::cell::Cell::new(0u64);
-        let asked = || {
-            clock.set(clock.get() + 1);
-            clock.get()
-        };
+        let changes = credentials::Coordinator::new();
         let sign_in = |jid: &str| {
             let credentials = StoredCredentials {
                 jid: jid.into(),
                 password: "fixture-password".into(),
                 server: None,
             };
-            assert!(changes.save(keyring, &credentials, asked()).unwrap());
+            let ticket = changes.ticket();
+            assert!(changes.save(keyring, &credentials, ticket).unwrap());
         };
         let entry = |jid: &str| format!(r#"{{"jid":"{jid}","password":"fixture-password","server":null}}"#);
         keyring.set(PROBE_KEPT, "fixture-passphrase").unwrap();
@@ -2845,7 +2843,8 @@ mod tests {
             if !saved.is_empty() {
                 assert_eq!(credentials::load(keyring).unwrap().unwrap().jid, "bob@example.org");
             }
-            changes.delete(keyring, asked(), known).unwrap();
+            changes.record_erase(false, known).unwrap();
+            changes.erase(keyring).unwrap();
             println!("{pass}: after the erase {:?}", present());
             assert!(present().is_empty());
             assert_eq!(keyring.get(PROBE_KEPT).unwrap().as_deref(), Some("fixture-passphrase"));
@@ -2932,11 +2931,45 @@ mod tests {
             assert_eq!(secret_service_count(PROBE_SERVICE, "alice@example.com"), 2);
             assert_eq!(secret_service_count(PROBE_SERVICE, "carol@example.net"), 1);
             assert_ne!(fail_after.as_deref(), Some("duplicates"), "failure injected after duplicates");
-            credentials::Changes::new().delete(&keyring, 1, &[]).unwrap();
+            let erase_all = || {
+                let changes = credentials::Coordinator::new();
+                changes.record_erase(false, &[]).unwrap();
+                changes.erase(&keyring).unwrap();
+            };
+            erase_all();
             assert_eq!(secret_service_count(PROBE_SERVICE, "alice@example.com"), 0);
             assert_eq!(secret_service_count(PROBE_SERVICE, "carol@example.net"), 0);
             assert_eq!(secret_service_count(OTHER_SERVICE, "alice@example.com"), 1);
             println!("the erase removed duplicate and targetless items and kept {OTHER_SERVICE}");
+            // A duplicated pointer, which keyring refuses to read as
+            // ambiguous, stops no erase; a sign-in saved after the logout
+            // stays, named by the one pointer left.
+            for save_after_logout in [false, true] {
+                let changes = credentials::Coordinator::new();
+                let sign_in = |jid: &str| {
+                    let credentials = StoredCredentials { jid: jid.into(), password: "fixture-password".into(), server: None };
+                    let ticket = changes.ticket();
+                    assert!(changes.save(&keyring, &credentials, ticket).unwrap());
+                };
+                sign_in("alice@example.com");
+                changes.record_erase(false, &[]).unwrap();
+                if save_after_logout {
+                    sign_in("bob@example.org");
+                }
+                secret_service_add(PROBE_SERVICE, "last_user", Some("default"));
+                assert_eq!(secret_service_count(PROBE_SERVICE, "last_user"), 2);
+                changes.erase(&keyring).unwrap();
+                assert_eq!(secret_service_count(PROBE_SERVICE, "alice@example.com"), 0);
+                if save_after_logout {
+                    assert_eq!(secret_service_count(PROBE_SERVICE, "last_user"), 1);
+                    assert_eq!(credentials::load(&keyring).unwrap().unwrap().jid, "bob@example.org");
+                    erase_all();
+                } else {
+                    assert_eq!(secret_service_count(PROBE_SERVICE, "last_user"), 0);
+                }
+                assert_eq!(secret_service_count(PROBE_SERVICE, "bob@example.org"), 0);
+                println!("duplicated pointer, sign-in saved after the logout {save_after_logout}: erased, next sign-in kept");
+            }
         }
     }
 
