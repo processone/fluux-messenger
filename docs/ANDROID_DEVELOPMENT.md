@@ -328,12 +328,14 @@ Fluux's own Light or Dark choice can also differ from the system.
 
 The preparation script copies
 `apps/fluux/src-tauri/mobile/android/StatusBarAppearancePlugin.kt` into the
-generated app. Whenever the theme Fluux shows changes, the theme hook sends it
-through the `android_status_bar_theme` command. The plugin then draws light
-icons over the dark theme and dark icons over the light theme. It applies the
-last theme again when an activity resumes, since a recreated activity starts
-from the system's choice. The navigation bar keeps the scrim the activity chose
-at launch.
+generated app. Whenever the theme Fluux shows changes, `ThemeProvider` sends it
+through the `android_status_bar_theme` command; other callers of the theme hook
+send nothing. The plugin then draws light icons over the dark theme and dark
+icons over the light theme. The image and avatar viewers cover the status bar
+with a black backdrop, so while one is open the icons stay light, and closing it
+restores the theme's icons. The plugin applies the last appearance again when
+an activity resumes, since a recreated activity starts from the system's choice.
+The navigation bar keeps the scrim the activity chose at launch.
 
 ## Troubleshooting and validation
 

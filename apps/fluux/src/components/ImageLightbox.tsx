@@ -2,7 +2,7 @@
  * Full-screen lightbox overlay for viewing image attachments.
  * Triggered by clicking on an image attachment in chat/room views.
  */
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { useFocusTrap } from '@/hooks/useFocusTrap'
 import { useCloseOnEscape } from '@/hooks/useCloseOnEscape'
@@ -15,6 +15,7 @@ import { useContextMenu } from '@/hooks/useContextMenu'
 import { downloadFile, downloadAttachment } from '@/utils/download'
 import { ImageContextMenu } from './ImageContextMenu'
 import { saveActionLabelKey, SaveActionIcon } from '@/utils/saveAction'
+import { holdDarkStatusBar } from '@/platform/android/statusBar'
 
 interface ImageLightboxProps {
   /** Original full-resolution image URL (proxied/decrypted internally for display) */
@@ -43,6 +44,8 @@ export function ImageLightbox({ src, alt, downloadUrl, filename, encryption, pla
   const overlayRef = useRef<HTMLDivElement>(null)
   useFocusTrap(overlayRef)
   useCloseOnEscape(onClose, true, overlayRef)
+  // The dark backdrop covers the Android status bar, so its clock and icons stay light.
+  useEffect(() => holdDarkStatusBar(), [])
 
   const displaySrc = proxiedSrc ?? cachedFullRes ?? placeholderSrc
   // Already-resolved (decrypted or plaintext-proxied) full-res bytes, or null.

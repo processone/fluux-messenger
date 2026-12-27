@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { setPlatformForTesting } from '@/platform'
-import { setAndroidStatusBarTheme } from './statusBar'
+import { holdDarkStatusBar, setAndroidStatusBarTheme } from './statusBar'
 
 const invoke = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
 vi.mock('@tauri-apps/api/core', () => ({ invoke }))
@@ -44,9 +44,27 @@ describe('Android status bar theme boundary', () => {
     expect(invoke).toHaveBeenLastCalledWith('android_status_bar_theme', { theme: 'light' })
   })
 
+  // Review finding: the image and avatar viewers' black backdrops cover the status bar whatever the theme.
+  it('keeps light icons until every dark backdrop is released, then restores the theme', async () => {
+    restore = setPlatformForTesting({ shell: 'mobile', os: 'android' })
+    const lastTheme = () => (invoke.mock.lastCall?.[1] as { theme: string } | undefined)?.theme
+    setAndroidStatusBarTheme('light')
+    await vi.waitFor(() => expect(lastTheme()).toBe('light'))
+    const releaseImage = holdDarkStatusBar()
+    await vi.waitFor(() => expect(lastTheme()).toBe('dark'))
+    const releaseAvatar = holdDarkStatusBar()
+    releaseImage()
+    setAndroidStatusBarTheme('light')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(lastTheme()).toBe('dark')
+    releaseAvatar()
+    await vi.waitFor(() => expect(lastTheme()).toBe('light'))
+  })
+
   it.each([{ shell: 'web', os: 'android' }, { shell: 'mobile', os: 'ios' }, { shell: 'desktop', os: 'windows' }] as const)('does nothing on $shell/$os', async host => {
     restore = setPlatformForTesting(host)
     setAndroidStatusBarTheme('dark')
+    holdDarkStatusBar()()
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(invoke).not.toHaveBeenCalled()
   })

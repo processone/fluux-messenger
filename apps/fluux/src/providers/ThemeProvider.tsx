@@ -13,7 +13,7 @@ interface ThemeProviderProps {
  * Applies the display-density attribute to the document root (via useDensity).
  */
 export function ThemeProvider({ children }: ThemeProviderProps) {
-  useTheme()
+  useTheme({ syncsAndroidStatusBar: true })
   useAppearanceSync()
   useDensity()
   return <>{children}</>

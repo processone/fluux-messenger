@@ -1,14 +1,18 @@
-import { act, cleanup, renderHook } from '@testing-library/react'
+import { createElement } from 'react'
+import { act, cleanup, render, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { setPlatformForTesting } from '@/platform'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useThemeStore } from '@/stores/themeStore'
 import { pureTheme } from '@/themes/builtins/pure'
 import { DEFAULT_ACCENT_PRESETS } from '@/themes/defaultAccents'
+import { ThemeProvider } from '@/providers/ThemeProvider'
 import { useTheme } from './useTheme'
 
 const invoke = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
 vi.mock('@tauri-apps/api/core', () => ({ invoke }))
+// Its PEP sync needs a connected client; these tests read only what the theme hook sends.
+vi.mock('@/hooks/useAppearanceSync', () => ({ useAppearanceSync: () => {} }))
 
 const accentProperties = ['--fluux-accent-h', '--fluux-accent-s', '--fluux-accent-l']
 
@@ -73,7 +77,7 @@ describe('useTheme visual effects', () => {
 
 // The Android status bar's clock and icons must be light over Fluux's dark theme and dark over its
 // light theme, also when the system switches while Fluux is open.
-describe('useTheme Android status bar', () => {
+describe('Android status bar theme from ThemeProvider', () => {
   let systemLight = true
   let systemChange: (() => void) | undefined
   let restorePlatform = () => {}
@@ -103,9 +107,11 @@ describe('useTheme Android status bar', () => {
     invoke.mockClear()
   })
 
+  const renderThemeProvider = () => render(createElement(ThemeProvider, null, null))
+
   it('follows a system switch to dark and back while the theme is on System', async () => {
     onAndroid()
-    renderHook(() => useTheme())
+    renderThemeProvider()
     await vi.waitFor(() => expect(statusBarThemes().at(-1)).toBe('light'))
 
     systemLight = false
@@ -119,7 +125,7 @@ describe('useTheme Android status bar', () => {
 
   it('follows Fluux’s own Light or Dark choice over the system theme', async () => {
     onAndroid()
-    renderHook(() => useTheme())
+    renderThemeProvider()
     await vi.waitFor(() => expect(statusBarThemes().at(-1)).toBe('light'))
 
     act(() => useSettingsStore.getState().setThemeMode('dark'))
@@ -128,5 +134,17 @@ describe('useTheme Android status bar', () => {
     systemLight = false
     act(() => useSettingsStore.getState().setThemeMode('light'))
     await vi.waitFor(() => expect(statusBarThemes().at(-1)).toBe('light'))
+  })
+
+  // Review finding: theme readers such as the chat views must not each send the window a command.
+  it('sends nothing from a theme reader other than ThemeProvider', async () => {
+    onAndroid()
+    renderHook(() => useTheme())
+    act(() => useSettingsStore.getState().setThemeMode('dark'))
+    systemLight = false
+    act(() => useSettingsStore.getState().setThemeMode('system'))
+    act(() => systemChange?.())
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(statusBarThemes()).toEqual([])
   })
 })
