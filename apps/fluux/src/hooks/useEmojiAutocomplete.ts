@@ -481,12 +481,15 @@ export function useEmojiAutocomplete(
   const selectedIndex = Math.max(0, matches.findIndex((match) => match.id === selectedId))
 
   // A changed token represents a new completion interaction, even at the same position.
+  // Coming back to an earlier token, by typing a character and deleting it, starts at
+  // the first match too rather than reviving the emoji chosen before.
   useEffect(() => {
     setDismissedTriggerIdentity((dismissedIdentity) =>
       dismissedIdentity !== null && dismissedIdentity !== triggerIdentity
         ? null
         : dismissedIdentity
     )
+    setSelection((current) => (current !== null && current.identity !== triggerIdentity ? null : current))
   }, [triggerIdentity])
 
   const selectMatch = (index: number): { newText: string; newCursorPosition: number } => {

@@ -105,12 +105,13 @@ describe('English shortcodes in a localized app', () => {
 })
 
 describe('incremental narrowing with app-language terms', () => {
-  // "loco" also finds the snow emoji through the French "flocon" (snowflake).
-  it('keeps every French match while narrowing loco to locomotive', () => {
+  // No English name, shortcode or keyword contains "chou": the French terms are chou
+  // (broccoli, leafy green), chouette (owl), atchoum (sneezing) and tchou tchou (steam locomotive).
+  it('keeps every French-only match while narrowing chou to chouette', () => {
     const expected: Array<[string, string[]]> = [
-      ['loco', ['snow_cloud', 'snowflake', 'snowman', 'snowman_without_snow', 'steam_locomotive']],
-      ['locom', ['steam_locomotive']],
-      ['locomotive', ['steam_locomotive']],
+      ['chou', ['broccoli', 'leafy_green', 'owl', 'sneezing_face', 'steam_locomotive']],
+      ['chouet', ['owl']],
+      ['chouette', ['owl']],
     ]
     let pool: EmojiCandidatePool | undefined
     for (const [query, candidates] of expected) {
@@ -235,6 +236,19 @@ describe('useEmojiAutocomplete in the app language', () => {
     expect(selectedIndex).toBe(7)
     expect(matches[7]?.id).toBe('cactus')
     expect(result.current.selectMatch(selectedIndex).newText).toBe('Look 🌵')
+  })
+
+  // Typing a character and deleting it leaves the token, as on the default branch.
+  it('starts at the first match after leaving the token and coming back', async () => {
+    const { result, rerender } = await renderLoaded('Look :act')
+    await waitFor(() => expect(result.current.state.matches[0]?.id).toBe('performing_arts'))
+    act(() => result.current.moveSelection('down'))
+    expect(result.current.state.selectedIndex).toBe(1)
+
+    rerender({ value: 'Look :acti' })
+    rerender({ value: 'Look :act' })
+    expect(result.current.state.selectedIndex).toBe(0)
+    expect(result.current.selectMatch(0).newText).toBe('Look 🎭')
   })
 
   it('completes English while the pack is unavailable and tries again on the next trigger', async () => {

@@ -491,6 +491,17 @@ export function MessageComposer({
     if (!showEmojiPicker) keepDrawerOpenOnPress(event)
   }
   useClickOutside(emojiPickerRef, closeEmojiPicker, showEmojiPicker)
+  // Opening a drawer dismisses the token being typed, so suggestions that arrive late
+  // for it, such as app-language names, do not close the drawer. The next keystroke
+  // starts a new token and opens suggestions again.
+  const toggleAttachMenu = () => {
+    if (!showAttachMenu) emojiAutocomplete.dismiss()
+    setShowAttachMenu(!showAttachMenu)
+  }
+  const toggleEmojiPicker = () => {
+    if (!showEmojiPicker) emojiAutocomplete.dismiss()
+    setShowEmojiPicker(!showEmojiPicker)
+  }
 
   // Inline completion owns the composer overlay slot while active. Close the
   // toolbar drawers so only one popover can occupy the area above the composer.
@@ -1316,7 +1327,7 @@ export function MessageComposer({
           ) : (
             <button
               type="button"
-              onClick={() => setShowAttachMenu(!showAttachMenu)}
+              onClick={toggleAttachMenu}
               aria-label={t('upload.attachFile')}
               className={`p-3 transition-colors ${showAttachMenu ? 'text-fluux-brand' : 'text-fluux-muted hover:text-fluux-text'}`}
             >
@@ -1410,7 +1421,7 @@ export function MessageComposer({
           <button
             type="button"
             onMouseDown={handleEmojiMouseDown}
-            onClick={() => setShowEmojiPicker(!showEmojiPicker)}
+            onClick={toggleEmojiPicker}
             onMouseEnter={() => { void emojiPickerImport() }}
             className={`p-3 transition-colors ${showEmojiPicker ? 'text-fluux-brand' : 'text-fluux-muted hover:text-fluux-text'}`}
           >
