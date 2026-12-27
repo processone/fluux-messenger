@@ -6,7 +6,7 @@ import { useToastStore } from '@/stores/toastStore'
 import { detectRenderLoop, trackSelectorChange } from '@/utils/renderLoopDetector'
 import { useLocation, useNavigationType } from 'react-router'
 import { hasEligibleRoomMention } from '@/utils/roomMention'
-import { noteListScroll, listRestoreTop } from '@/utils/listOrigin'
+import { noteListScroll, listRestoreTop, restoreScroll } from '@/utils/listOrigin'
 import { useWindowDrag, useRouteSync, useFollowUnarchivedActive } from '@/hooks'
 import { useHingePosture } from '@/hooks/useHingePosture'
 import { usePaneMode, RAIL_WIDTH_PX, LIST_WIDTH_REM } from '@/hooks/usePaneMode'
@@ -189,17 +189,22 @@ export function Sidebar({ onMoreBack, savedOpener, mobileRailOnly = false, slide
   const navigationType = useNavigationType()
   // Back from a More page returns focus to the row that opened it.
   const moreOpener = useRef<SidebarView | null>(null)
+  const settingsCategoryRef = useRef<string | null>(settingsCategory ?? null)
   useEffect(() => {
-    if (sidebarView !== 'more' || !moreOpener.current) return
-    sidebarRef.current?.querySelector<HTMLElement>(`[data-more-row="${moreOpener.current}"]`)?.focus()
+    if (sidebarView === 'settings') settingsCategoryRef.current = settingsCategory ?? null
+    if (sidebarView !== 'more') return
+    // The account row opens Profile through the account menu, not a More row.
+    const opener = moreOpener.current ?? (settingsCategoryRef.current === 'profile' ? 'account' : null)
+    if (opener) sidebarRef.current?.querySelector<HTMLElement>(`button[data-more-row="${opener}"], [data-more-row="${opener}"] button`)?.focus()
     moreOpener.current = null
-  }, [sidebarView])
+    settingsCategoryRef.current = null
+  }, [sidebarView, settingsCategory])
   const entryKey = useLocation().key
   // Back from a chat that opened out of Search or Saved restores that list's scroll position.
   useLayoutEffect(() => {
     // Saved lists inside this scroller; Search's results scroll inside SearchView itself.
     const top = sidebarView === 'saved' ? listRestoreTop('saved', entryKey, navigationType) : null
-    if (top !== null && scrollRef.current) scrollRef.current.scrollTop = top
+    if (top !== null && scrollRef.current) return restoreScroll(scrollRef.current, top)
   }, [sidebarView])
 
   // A half-open foldable iPhone in landscape splits the window at the hinge: the rail and the

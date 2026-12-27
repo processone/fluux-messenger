@@ -1,27 +1,28 @@
 import { describe, it, expect, vi } from 'vitest'
-import { noteListScroll, listRestoreTop, originFor, canPopToSource, popToMore } from './listOrigin'
+import { noteListScroll, listRestoreTop, originFor, canPopToSource, popToMore, restoreScroll } from './listOrigin'
 
 vi.mock('@/hooks/usePaneMode', () => ({ getPaneMode: () => 'one' }))
 vi.mock('@/platform', () => ({ platform: () => ({ shell: 'mobile' }) }))
 
-const search = { list: 'search', idx: 3 } as const
-const at = (pathname: string, state: unknown = null) => ({ pathname, state })
+const search = { list: 'search', idx: 3, key: 'k-search' } as const
+const at = (pathname: string, key: string, state: unknown = null) => ({ pathname, key, state })
 
 // FLM-757: Back from a chat opened out of Search or Saved returns to that list entry at its position.
 describe('Back origin of a conversation opened from a list', () => {
   it('is recorded when opened from the source entry itself', () => {
-    expect(originFor(search, at('/search'), '/messages/a', 3)).toEqual(search)
+    expect(originFor(search, at('/search', 'k-search'), '/messages/a')).toEqual(search)
   })
 
-  it('is not recorded for a navigation that arrives after the user left the list', () => {
-    expect(originFor(search, at('/messages/a'), '/messages/a', 4)).toBeUndefined()
+  it('is not recorded for an open that finishes after the user left the list, even into its reused index', () => {
+    // Back from Search, then Rooms is pushed into the vacated index: the entry differs by key.
+    expect(originFor(search, at('/rooms', 'k-rooms'), '/messages/a')).toBeUndefined()
   })
 
   it('carries over to the same target only for the open that recorded it', () => {
-    const recorded = at('/rooms/r', { fromList: search })
-    expect(originFor(search, recorded, '/rooms/r', 4)).toEqual(search)
-    expect(originFor(search, recorded, '/rooms/other', 4)).toBeUndefined()
-    expect(originFor({ list: 'search', idx: 9 }, recorded, '/rooms/r', 10)).toBeUndefined()
+    const recorded = at('/rooms/r', 'k-join', { fromList: search })
+    expect(originFor(search, recorded, '/rooms/r')).toEqual(search)
+    expect(originFor(search, recorded, '/rooms/other')).toBeUndefined()
+    expect(originFor({ ...search, key: 'k-other' }, recorded, '/rooms/r')).toBeUndefined()
   })
 
   it('pops only when the entry below is the recorded source', () => {
@@ -51,5 +52,19 @@ describe('list scroll restore', () => {
     expect(listRestoreTop('search', 'newer', 'POP')).toBe(640)
     expect(listRestoreTop('search', 'newer', 'PUSH')).toBeNull()
     expect(listRestoreTop('search', 'unseen', 'POP')).toBeNull()
+  })
+})
+
+describe('restoring scroll under a hidden list', () => {
+  it('applies the offset once the list gets a height, as Android history Back shows it late', () => {
+    let notify: () => void = () => {}
+    vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { notify = cb } observe() {} disconnect() {} })
+    const el = { clientHeight: 0, scrollTop: 0 }
+    restoreScroll(el as HTMLElement, 480)
+    el.scrollTop = 0 // a hidden element ignores the assignment
+    el.clientHeight = 600
+    notify()
+    vi.unstubAllGlobals()
+    expect(el.scrollTop).toBe(480)
   })
 })

@@ -112,7 +112,7 @@ export function MoreList({ onNavigate, isAdmin, pendingRequests, account }: More
   const row = 'focus-ring-inset flex min-h-12 w-full items-center gap-3 rounded-lg px-3 py-3 text-start text-fluux-text hover:bg-fluux-hover'
   return (
     <div data-testid="more-list" data-more-list className="flex flex-col gap-1 p-1">
-      <div className="px-1">{account}</div>
+      <div className="px-1" data-more-row="account">{account}</div>
       {server && <p className="px-4 pb-2 text-xs text-fluux-muted truncate" data-testid="more-server">{server}</p>}
       <button type="button" className={row} data-more-row="contacts" onClick={() => onNavigate('contacts')}>
         <span className="relative"><Users className="size-5" aria-hidden="true" />{pendingRequests > 0 && <Dot tone="strong" inline />}</span>

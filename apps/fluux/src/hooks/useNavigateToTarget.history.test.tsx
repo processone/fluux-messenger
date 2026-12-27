@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
-import { HashRouter, useLocation, useNavigationType } from 'react-router'
+import { HashRouter, useLocation, useNavigate, useNavigationType } from 'react-router'
 import type { ReactNode } from 'react'
 import { useNavigateToTarget } from './useNavigateToTarget'
 import { sourceOf } from '@/utils/listOrigin'
@@ -15,7 +15,12 @@ vi.mock('@fluux/sdk/react', () => ({
 }))
 
 const wrapper = ({ children }: { children: ReactNode }) => <HashRouter>{children}</HashRouter>
-const harness = () => renderHook(() => ({ nav: useNavigateToTarget(), location: useLocation(), type: useNavigationType() }), { wrapper })
+const harness = () => {
+  const h = renderHook(() => ({ nav: useNavigateToTarget(), location: useLocation(), type: useNavigationType(), go: useNavigate() }), { wrapper })
+  // Search is a real router entry, so its history key and index exist as they do in the app.
+  act(() => { void h.result.current.go('/search') })
+  return h
+}
 const idx = () => (window.history.state as { idx: number }).idx
 
 // FLM-757: on a phone, Back from a chat opened out of Search or Saved pops to that list entry; no
@@ -64,5 +69,24 @@ describe('history of conversations opened from a list', () => {
     expect(sourceOf('search')).toBeUndefined()
     act(() => h.result.current.nav.navigateToConversation('a@example.org', undefined, { fromList: sourceOf('search') }))
     expect(h.result.current.location.state).toBeNull()
+  })
+
+  it('lets system Back from an external open return to the matching list, not to Search', () => {
+    const h = harness()
+    const before = idx()
+    act(() => h.result.current.nav.navigateToConversation('a@example.org'))
+    expect(h.result.current.location.pathname).toBe('/messages/a%40example.org')
+    expect(h.result.current.location.state).toBeNull()
+    // The Search entry became the Chats list, so the entry below the detail is Chats.
+    act(() => { window.history.back() })
+    return vi.waitFor(() => expect(h.result.current.location.pathname).toBe('/messages')).then(() => expect(idx()).toBe(before))
+  })
+
+  it('replaces an external re-open of the same thread instead of stacking it', () => {
+    const h = harness()
+    act(() => h.result.current.nav.navigateToRoom('r@conference.example.org'))
+    const at = idx()
+    act(() => h.result.current.nav.navigateToRoom('r@conference.example.org'))
+    expect(idx()).toBe(at)
   })
 })

@@ -10,7 +10,7 @@ import type { SearchResult, SearchResultContext, SearchFilterType, RoomMessage, 
 import { Avatar } from '../Avatar'
 import { RoomAvatar } from '../RoomAvatar'
 import { useLocation, useNavigationType } from 'react-router'
-import { noteListScroll, listRestoreTop, sourceOf } from '@/utils/listOrigin'
+import { noteListScroll, listRestoreTop, restoreScroll, sourceOf } from '@/utils/listOrigin'
 import { useNavigateToTarget } from '@/hooks/useNavigateToTarget'
 import { useListKeyboardNav } from '@/hooks'
 import { formatConversationTime } from '@/utils/dateFormat'
@@ -99,7 +99,7 @@ export function SearchView() {
   // The results list owns Search's scroll: Back from a chat opened out of it returns here.
   useLayoutEffect(() => {
     const top = listRestoreTop('search', entryKey, navigationType)
-    if (top !== null && listRef.current) listRef.current.scrollTop = top
+    if (top !== null && listRef.current) return restoreScroll(listRef.current, top)
   }, [])
   const [inPrefixHighlight, setInPrefixHighlight] = useState(-1)
   // The query whose operator suggestions Escape dismissed; typing brings them back

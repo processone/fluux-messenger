@@ -63,7 +63,7 @@ import { useReactionNotifications } from '@/hooks/useReactionNotifications'
 import { reportStartupShell } from '@/utils/startupRecovery'
 import { useEasterEggNotifications } from '@/hooks/useEasterEggNotifications'
 import { useBottomNav } from '@/components/sidebar-components/BottomNav'
-import { useLocation, useNavigate } from 'react-router'
+import { useLocation, useNavigate, useNavigationType } from 'react-router'
 import { canPopToSource, historyIndex, popToMore } from '@/utils/listOrigin'
 import { useFocusZones, useViewNavigation, usePaneMode, getPaneMode, occupantsCoverRoom, isMobileWeb, useWindowVisibility, useRouteSync, useDayBoundaryWatcher, type FocusZoneRefs } from '@/hooks'
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts'
@@ -871,6 +871,7 @@ function ChatLayoutContent() {
   // Handler for closing contact profile (used by keyboard shortcuts and back button)
   const handleContactBack = () => {
     setSelectedContactJid(null)
+    if (popToSectionList()) return
     navigateToContacts(undefined, { replace: true })
   }
 
@@ -886,33 +887,45 @@ function ChatLayoutContent() {
     else navigateToMessages(undefined, { replace: true })
   }
 
-  // Contacts, Settings and Admin opened from More have one parent: More. Back pops the entry
-  // that opened them, so history holds no second More; entered any other way, it replaces.
-  // The router's own entries decide the parent (the app uses hash routing, so the window path is
-  // always "/"): arriving from More records that entry's index, and Back pops every page above it,
-  // however deep (More, Settings, Profile), so history never holds a second More.
-  const moreIndex = useRef<number | null>(null)
-  const previousView = useRef(sidebarView)
+  // Pages opened from More have one parent, More, and a detail opened from its section list pops
+  // back to that list. Both are recorded per history entry (router key), so they survive leaving and
+  // returning through history, and a reused index never matches. Entered any other way, Back
+  // replaces with the parent as before.
+  const navigationType = useNavigationType()
+  const moreIndexByEntry = useRef(new Map<string, number>())
+  const listIndexByEntry = useRef(new Map<string, number>())
+  const lastEntry = useRef({ key: routerLocation.key, idx: historyIndex(), pathname: routerLocation.pathname, view: sidebarView })
   useLayoutEffect(() => {
-    if (previousView.current === sidebarView) return
+    const last = lastEntry.current
+    if (last.key === routerLocation.key) return
     const child = sidebarView === 'contacts' || sidebarView === 'settings' || sidebarView === 'admin'
-    // The entry holding More sits just below the page it opened; deeper pages keep that index.
-    if (previousView.current === 'more' && child) moreIndex.current = historyIndex() - 1
-    else if (!child) moreIndex.current = null
-    previousView.current = sidebarView
-  }, [sidebarView])
+    const more = moreIndexByEntry.current
+    if (child) {
+      const below = last.view === 'more' ? last.idx : more.get(last.key)
+      if (below !== undefined) more.set(routerLocation.key, below)
+    }
+    if (navigationType === 'PUSH' && (last.pathname === '/settings' || last.pathname === '/contacts') &&
+      routerLocation.pathname.startsWith(`${last.pathname}/`)) listIndexByEntry.current.set(routerLocation.key, last.idx)
+    lastEntry.current = { key: routerLocation.key, idx: historyIndex(), pathname: routerLocation.pathname, view: sidebarView }
+  }, [routerLocation.key, routerLocation.pathname, sidebarView, navigationType])
   const handleMoreBack = () => {
     setSelectedContactJid(null)
-    const steps = bottomNav ? popToMore(moreIndex.current, historyIndex()) : null
+    const steps = bottomNav ? popToMore(moreIndexByEntry.current.get(routerLocation.key) ?? null, historyIndex()) : null
     if (steps !== null) void routerNavigate(steps)
     else navigateToMore({ replace: true })
-    moreIndex.current = null
+  }
+  // True when the entry just below is the section list this detail was opened from.
+  const popToSectionList = () => {
+    if (!bottomNav || listIndexByEntry.current.get(routerLocation.key) !== historyIndex() - 1) return false
+    void routerNavigate(-1)
+    return true
   }
 
   // Handle mobile back from settings view - go back to settings sidebar (no category selected)
   const handleSettingsBack = () => {
-    // Profile opened from More's account row returns there; nested Settings Back is unchanged.
-    if (bottomNav && moreIndex.current !== null && settingsCategory === 'profile') { handleMoreBack(); return }
+    // Profile opened from More returns there; other categories return to the Settings list.
+    if (bottomNav && moreIndexByEntry.current.has(routerLocation.key) && settingsCategory === 'profile') { handleMoreBack(); return }
+    if (popToSectionList()) return
     navigateToSettings(undefined, { replace: true })
   }
   // An encryption method screen sits one level deeper: back goes to the Encryption overview.

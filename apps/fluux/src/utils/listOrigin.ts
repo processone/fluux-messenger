@@ -8,8 +8,8 @@ import { platform } from '@/platform'
  * Scroll positions are kept per history entry, so a visit restores its own position.
  */
 export type ListName = 'search' | 'saved'
-export interface ListSource { list: ListName; idx: number }
-interface Here { pathname: string; state: unknown }
+export interface ListSource { list: ListName; idx: number; key: string }
+interface Here { pathname: string; key: string; state: unknown }
 
 /** The native phone layout, where this behavior applies; wider layouts keep their history as before. */
 export function isCompactPhone(): boolean {
@@ -21,8 +21,13 @@ export function historyIndex(): number {
   return (window.history.state as { idx?: number } | null)?.idx ?? 0
 }
 
+/** The router's key of the current history entry; unlike its index it is never reused. */
+export function historyKey(): string {
+  return (window.history.state as { key?: string } | null)?.key ?? ''
+}
+
 export function sourceOf(list: ListName): ListSource | undefined {
-  return isCompactPhone() ? { list, idx: historyIndex() } : undefined
+  return isCompactPhone() ? { list, idx: historyIndex(), key: historyKey() } : undefined
 }
 
 const sourceIn = (state: unknown): ListSource | undefined => (state as { fromList?: ListSource } | null)?.fromList
@@ -32,11 +37,11 @@ const sourceIn = (state: unknown): ListSource | undefined => (state as { fromLis
  * of an open that already recorded it (a room join, then its message). Anything else, such as a
  * notification arriving after the user left the list, records none.
  */
-export function originFor(source: ListSource | undefined, here: Here, url: string, idx: number): ListSource | undefined {
+export function originFor(source: ListSource | undefined, here: Here, url: string): ListSource | undefined {
   if (!source || !isCompactPhone()) return undefined
-  if (idx === source.idx) return source
+  if (here.key === source.key) return source
   const recorded = sourceIn(here.state)
-  return here.pathname === url && recorded?.list === source.list && recorded.idx === source.idx ? source : undefined
+  return here.pathname === url && recorded?.key === source.key ? source : undefined
 }
 
 /** True when the entry below the current one is the source list this entry recorded. */
@@ -65,4 +70,20 @@ export function noteListScroll(view: string, entryKey: string, top: number): voi
 export function listRestoreTop(view: string, entryKey: string, navigationType: string): number | null {
   if (navigationType !== 'POP' || !isCompactPhone()) return null
   return tops.get(`${view}|${entryKey}`) ?? null
+}
+
+/**
+ * Applies a saved scroll offset once the list is visible. Android history Back mounts the list
+ * while the chat still hides the sidebar, and a hidden element ignores scrollTop.
+ */
+export function restoreScroll(el: HTMLElement, top: number): () => void {
+  el.scrollTop = top
+  if (el.clientHeight > 0 || typeof ResizeObserver === 'undefined') return () => {}
+  const observer = new ResizeObserver(() => {
+    if (el.clientHeight === 0) return
+    el.scrollTop = top
+    observer.disconnect()
+  })
+  observer.observe(el)
+  return () => observer.disconnect()
 }

@@ -14,7 +14,7 @@ import { useLocation, useNavigate } from 'react-router'
 import { useChatStore, useRoomStore } from '@fluux/sdk/react'
 import { dismissNotification } from '@/utils/dismissNotification'
 import { isListFirst } from './usePaneMode'
-import { originFor, historyIndex, type ListSource } from '@/utils/listOrigin'
+import { originFor, isCompactPhone, type ListSource } from '@/utils/listOrigin'
 
 /**
  * Hook that provides navigation functions for switching to conversations and rooms.
@@ -48,13 +48,23 @@ export function useNavigateToTarget() {
     activateRoomRef.current = activateRoom
   }, [navigate, location, activateConversation, activateRoom])
 
-  // Outside a phone's Search or Saved open this is a plain push. An open from a list tags its entry
-  // so Back pops to that entry; its own room-join continuation replaces the join entry, keeping the tag.
+  // Outside a phone this is a plain push. On a phone an open from a list tags its entry so Back pops
+  // to it; its own room-join continuation replaces the join entry, keeping the tag. An external open
+  // (notification, deep link) never inherits that tag: it replaces a Search or Saved list, or the
+  // same detail, with the Chats or Rooms list first, so system Back lands on the matching list.
   const open = (url: string, fromList?: FromList) => {
     const here = locationRef.current
-    const origin = originFor(fromList, here, url, historyIndex())
-    if (!origin) { void navigateRef.current(url); return }
-    void navigateRef.current(url, { replace: historyIndex() !== origin.idx, state: { fromList: origin } })
+    const origin = originFor(fromList, here, url)
+    if (origin) {
+      void navigateRef.current(url, { replace: here.key !== origin.key, state: { fromList: origin } })
+      return
+    }
+    if (!isCompactPhone()) { void navigateRef.current(url); return }
+    if (here.pathname === url) { void navigateRef.current(url, { replace: true }); return }
+    if (here.pathname === '/search' || here.pathname === '/saved') {
+      void navigateRef.current(url.startsWith('/rooms') ? '/rooms' : '/messages', { replace: true })
+    }
+    void navigateRef.current(url)
   }
 
   /**
