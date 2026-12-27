@@ -149,8 +149,9 @@ addresses of the accounts it saved passwords for, and of the accounts an erase
 still owes, in a file in its app data folder, also after clearing local data,
 until the erase succeeds. If the store refuses the erase, does not answer in
 time, or the app quits first, Fluux stops filling in the saved password and
-asks the store again before it next reads a saved password, when the sign-in
-form opens after logout, or at the next logout. Clearing account data
+asks the store again before it next saves or reads a saved password, when the
+sign-in form opens after logout, or at the next logout; until then it saves no
+new password. Clearing account data
 does not erase every shared avatar/media cache or OpenPGP key; key deletion has
 its own encryption-settings controls. Copies on servers or recipients' devices
 are outside local cleanup.
