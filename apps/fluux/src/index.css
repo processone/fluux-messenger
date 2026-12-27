@@ -1326,6 +1326,13 @@ html, body {
   :root[data-edge-top] .icon-rail.edge-top {
     padding-top: calc(0.75rem + env(safe-area-inset-top));
   }
+  /* The image and avatar viewers pin their corner controls with top, which the
+     viewer's own padding does not move, so those controls take the inset as
+     their offset; --edge-top-min is the offset they keep where the inset is
+     smaller. */
+  :root[data-edge-top] .edge-top-offset {
+    top: max(var(--edge-top-min, 0px), env(safe-area-inset-top));
+  }
 
   /* Sign-in: the glow is part of the screen's own background rather than a fixed
      layer inside the scroller (on iPhone WebKit that layer stops at the inset

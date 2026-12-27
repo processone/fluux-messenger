@@ -68,7 +68,7 @@ export function ImageLightbox({ src, alt, downloadUrl, filename, encryption, pla
       ref={overlayRef}
       data-modal="true"
       data-lightbox="image"
-      className="viewer-media-below-controls fixed-below-titlebar bg-black/90 flex flex-col items-center justify-center z-50"
+      className="viewer-media-below-controls fixed-below-titlebar edge-top bg-black/90 flex flex-col items-center justify-center z-50"
     >
       {/* Click-outside-to-close backdrop (Escape also closes; see effect above) */}
       <button
@@ -78,8 +78,8 @@ export function ImageLightbox({ src, alt, downloadUrl, filename, encryption, pla
         onClick={onClose}
         className="absolute inset-0 cursor-default"
       />
-      {/* Top-right controls */}
-      <div className="viewer-top-controls absolute top-4 end-4 z-10 flex items-center gap-2">
+      {/* Top-right controls, above the picture: a tall one reaches their corner. */}
+      <div className="viewer-top-controls absolute top-4 edge-top-offset [--edge-top-min:1rem] end-4 z-20 flex items-center gap-2">
         <button
           type="button"
           onClick={handleDownload}
