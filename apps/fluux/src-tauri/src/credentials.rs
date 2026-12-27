@@ -252,10 +252,13 @@ impl State {
     /// page asked for it before that erase, or no longer knows of it. Its
     /// error names that erase, so a page that asked for the request itself,
     /// and for no erase since, which then came after that erase, can ask
-    /// again naming it.
-    fn boundary(&self, after: Option<&str>) -> Result<(), String> {
+    /// again naming it: a save as the erase it comes after, an erase request
+    /// as the erase it `follows`, keeping the `after` it was asked with.
+    fn boundary(&self, after: Option<&str>, follows: Option<&str>) -> Result<(), String> {
         match &self.kept.latest {
-            Some(latest) if after != Some(latest.as_str()) => Err(format!("{LATER_ERASE_PREFIX}{latest}")),
+            Some(latest) if after != Some(latest.as_str()) && follows != Some(latest.as_str()) => {
+                Err(format!("{LATER_ERASE_PREFIX}{latest}"))
+            }
             _ => Ok(()),
         }
     }
@@ -415,7 +418,7 @@ impl Coordinator {
         if id.is_some_and(|id| state.seen.contains(id)) {
             return Ok(None);
         }
-        state.boundary(after)?;
+        state.boundary(after, None)?;
         state.seen.extend(id.map(String::from));
         state.next += 1;
         Ok(Some(Ticket(state.next)))
@@ -515,22 +518,31 @@ impl Coordinator {
     /// these accounts and this place, and a full wipe's retry.
     #[cfg(test)]
     pub fn record_erase(&self, explicit: bool, accounts: &[String]) -> Result<(), String> {
-        self.record(None, explicit, accounts, None)
+        self.record(None, explicit, accounts, None, None)
     }
 
     /// Records the erase a page asked for under `id`, naming the latest erase
-    /// its page knew of, `after`, which this one becomes. The page sends it
-    /// again until it sees the app confirm it, also after a reload or a
-    /// restart, so it may arrive after a later save: arriving again, it
+    /// its page knew of, `after`, which this one becomes, and the one the app
+    /// named when it refused it, `follows`, if its page asked again. The page
+    /// sends it again until it sees the app confirm it, also after a reload
+    /// or a restart, so it may arrive after a later save: arriving again, it
     /// changes nothing, erasing no later save and granting no new full-wipe
-    /// retry. Refused, changing nothing, when it does not name the latest
-    /// erase (see [`State::boundary`]), and an error, though recorded for this
-    /// launch, when no file keeps it: its page keeps its own copy then.
-    pub fn record_requested_erase(&self, id: &str, explicit: bool, accounts: &[String], after: Option<&str>) -> Result<(), String> {
-        if !valid_id(id) || !after.is_none_or(valid_id) {
+    /// retry; so does `after`, which came before it, arriving after it.
+    /// Refused, changing nothing, when it does not name the latest erase (see
+    /// [`State::boundary`]), and an error, though recorded for this launch,
+    /// when no file keeps it: its page keeps its own copy then.
+    pub fn record_requested_erase(
+        &self,
+        id: &str,
+        explicit: bool,
+        accounts: &[String],
+        after: Option<&str>,
+        follows: Option<&str>,
+    ) -> Result<(), String> {
+        if !valid_id(id) || !after.is_none_or(valid_id) || !follows.is_none_or(valid_id) {
             return Err("Invalid erase request id".to_string());
         }
-        self.record(Some(id), explicit, accounts, after)?;
+        self.record(Some(id), explicit, accounts, after, follows)?;
         if self.file.get().is_none() {
             return Err("Credential changes could not be kept: no file for them".to_string());
         }
@@ -547,9 +559,10 @@ impl Coordinator {
         explicit: bool,
         accounts: &[String],
         after: Option<&str>,
+        follows: Option<&str>,
         erase: impl FnOnce(&'static Coordinator) -> Result<(), String> + Send + 'static,
     ) -> (Result<(), String>, tauri::async_runtime::JoinHandle<()>) {
-        let recorded = self.record_requested_erase(id, explicit, accounts, after);
+        let recorded = self.record_requested_erase(id, explicit, accounts, after, follows);
         let erasing = tauri::async_runtime::spawn_blocking(move || {
             if let Err(e) = erase(self) {
                 tracing::error!("Keychain: erase failed: {e}");
@@ -558,12 +571,25 @@ impl Coordinator {
         (recorded, erasing)
     }
 
-    fn record(&self, id: Option<&str>, explicit: bool, accounts: &[String], after: Option<&str>) -> Result<(), String> {
+    fn record(
+        &self,
+        id: Option<&str>,
+        explicit: bool,
+        accounts: &[String],
+        after: Option<&str>,
+        follows: Option<&str>,
+    ) -> Result<(), String> {
         let mut state = lock(&self.state);
         if let Some(id) = id {
             let known = state.known(id);
             if !known {
-                state.boundary(after)?;
+                state.boundary(after, follows)?;
+                // Kept before a reload or restart, the request its page knew
+                // of when asking for this one may still arrive: this one
+                // removed what that one would, and a sign-in saved since stays.
+                if let Some(after) = after.filter(|after| !state.kept.recorded.iter().any(|recorded| recorded == after)) {
+                    state.kept.recorded.push(after.to_string());
+                }
             }
             state.seen.insert(id.to_string());
             state.kept.recorded.retain(|recorded| recorded != id);
@@ -732,8 +758,18 @@ pub mod commands {
     /// Synchronous, so its place is taken as its message arrives; then starts
     /// the erase, which a delete that reached the app first did not find.
     #[tauri::command]
-    pub fn record_credential_erase(id: String, explicit: bool, accounts: Vec<String>, after: Option<String>) -> Result<(), String> {
-        COORDINATOR.record_and_start(&id, explicit, &accounts, after.as_deref(), |coordinator| coordinator.erase(&IosKeychain)).0
+    pub fn record_credential_erase(
+        id: String,
+        explicit: bool,
+        accounts: Vec<String>,
+        after: Option<String>,
+        follows: Option<String>,
+    ) -> Result<(), String> {
+        COORDINATOR
+            .record_and_start(&id, explicit, &accounts, after.as_deref(), follows.as_deref(), |coordinator| {
+                coordinator.erase(&IosKeychain)
+            })
+            .0
     }
 
     #[tauri::command]
@@ -1303,7 +1339,7 @@ mod tests {
         let coordinator = Coordinator::new();
         let store = Recovering { store: FakeStore::default(), failures: std::cell::Cell::new(1) };
         assert!(saved(&coordinator, &store, &alice()));
-        coordinator.record_requested_erase("logout", false, &[], None).ok();
+        coordinator.record_requested_erase("logout", false, &[], None, None).ok();
         assert!(coordinator.erase(&store).is_err());
         assert_eq!(left(&store.store), ["alice@example.com", "last_user"]);
 
@@ -1677,7 +1713,7 @@ mod tests {
         let coordinator = scratch.launch();
         let store = Refusing { store: FakeStore::default(), retried: 0.into() };
         assert!(saved(&coordinator, &store, &alice()));
-        coordinator.record_requested_erase("wipe-1", true, &[], None).unwrap();
+        coordinator.record_requested_erase("wipe-1", true, &[], None, None).unwrap();
         assert_eq!(coordinator.erase(&store).unwrap_err(), "refused");
         assert_eq!(store.retried.get(), 1);
 
@@ -1685,11 +1721,11 @@ mod tests {
         assert_eq!(store.retried.get(), 1);
 
         // The page sends a request again until it sees it confirmed.
-        coordinator.record_requested_erase("wipe-1", true, &[], None).unwrap();
+        coordinator.record_requested_erase("wipe-1", true, &[], None, None).unwrap();
         assert_eq!(coordinator.erase(&store).unwrap_err(), "refused");
         assert_eq!(store.retried.get(), 1);
 
-        coordinator.record_requested_erase("wipe-2", true, &[], Some("wipe-1")).unwrap();
+        coordinator.record_requested_erase("wipe-2", true, &[], Some("wipe-1"), None).unwrap();
         assert_eq!(coordinator.erase(&store).unwrap_err(), "refused");
         assert_eq!(store.retried.get(), 2);
     }
@@ -1704,20 +1740,20 @@ mod tests {
         let store = FakeStore::default();
         let first = scratch.launch();
         assert!(saved(&first, &store, &alice()));
-        first.record_requested_erase("logout-1", false, &[], None).unwrap();
+        first.record_requested_erase("logout-1", false, &[], None, None).unwrap();
         first.erase(&store).unwrap();
         assert!(saved(&first, &store, &bob()));
 
-        first.record_requested_erase("logout-1", false, &[], None).unwrap();
+        first.record_requested_erase("logout-1", false, &[], None, None).unwrap();
         first.erase(&store).unwrap();
         assert_eq!(left(&store), ["bob@example.com", "last_user"]);
         drop(first);
 
         let second = scratch.launch();
-        second.record_requested_erase("logout-1", false, &[], None).unwrap();
+        second.record_requested_erase("logout-1", false, &[], None, None).unwrap();
         assert_eq!(second.load(&store).unwrap().unwrap().jid, "bob@example.com");
 
-        second.record_requested_erase("logout-2", false, &[], Some("logout-1")).unwrap();
+        second.record_requested_erase("logout-2", false, &[], Some("logout-1"), None).unwrap();
         second.erase(&store).unwrap();
         assert!(left(&store).is_empty(), "{:?}", left(&store));
     }
@@ -1741,7 +1777,7 @@ mod tests {
         let scratch = Scratch::new("save-before-erase");
         let coordinator = scratch.launch();
         let store = FakeStore::default();
-        coordinator.record_requested_erase("logout", false, &[], None).unwrap();
+        coordinator.record_requested_erase("logout", false, &[], None, None).unwrap();
         coordinator.erase(&store).unwrap();
 
         assert_eq!(deliver_save(&coordinator, &store, "save-a", None, &alice()).unwrap_err(), format!("{LATER_ERASE_PREFIX}logout"));
@@ -1762,7 +1798,7 @@ mod tests {
         let store = FakeStore::default();
         let first = scratch.launch();
         assert_eq!(deliver_save(&first, &store, "save-a", None, &alice()), Ok(Some(true)));
-        first.record_requested_erase("logout", false, &[], None).unwrap();
+        first.record_requested_erase("logout", false, &[], None, None).unwrap();
         drop(first);
 
         let second = scratch.launch();
@@ -1771,26 +1807,26 @@ mod tests {
     }
 
     // FLM-2197 review: a logout's erase request that missed its deadline is
-    // replaced by the next logout's, which reaches the app first. Reaching
-    // the app after the next sign-in was saved, the earlier request erases
-    // nothing, also after a restart.
+    // replaced by the next logout's, which names it and reaches the app
+    // first. Reaching the app after the next sign-in was saved, the earlier
+    // request erases nothing, also after a restart.
     #[test]
     fn takes_no_erase_from_a_request_a_later_one_replaced() {
         let scratch = Scratch::new("erase-request-replaced");
         let store = FakeStore::default();
         let first = scratch.launch();
         assert!(saved(&first, &store, &alice()));
-        first.record_requested_erase("logout-2", false, &[], Some("logout-1")).unwrap();
+        first.record_requested_erase("logout-2", false, &[], Some("logout-1"), None).unwrap();
         first.erase(&store).unwrap();
         assert!(saved(&first, &store, &bob()));
 
-        assert_eq!(first.record_requested_erase("logout-1", false, &[], None).unwrap_err(), format!("{LATER_ERASE_PREFIX}logout-2"));
+        first.record_requested_erase("logout-1", false, &[], None, None).unwrap();
         first.erase(&store).unwrap();
         assert_eq!(left(&store), ["bob@example.com", "last_user"]);
         drop(first);
 
         let second = scratch.launch();
-        assert!(second.record_requested_erase("logout-1", false, &[], None).is_err());
+        second.record_requested_erase("logout-1", false, &[], None, None).unwrap();
         assert_eq!(second.load(&store).unwrap().unwrap().jid, "bob@example.com");
     }
 
@@ -1803,16 +1839,58 @@ mod tests {
         let scratch = Scratch::new("erase-not-known");
         let store = FakeStore::default();
         let coordinator = scratch.launch();
-        coordinator.record_requested_erase("logout-1", false, &[], None).unwrap();
+        coordinator.record_requested_erase("logout-1", false, &[], None, None).unwrap();
         assert!(saved(&coordinator, &store, &bob()));
 
-        let refused = coordinator.record_requested_erase("logout-2", false, &[], None).unwrap_err();
+        let refused = coordinator.record_requested_erase("logout-2", false, &[], None, None).unwrap_err();
         assert_eq!(refused, format!("{LATER_ERASE_PREFIX}logout-1"));
         coordinator.erase(&store).unwrap();
         assert_eq!(left(&store), ["bob@example.com", "last_user"]);
 
-        coordinator.record_requested_erase("logout-2", false, &[], Some("logout-1")).unwrap();
+        coordinator.record_requested_erase("logout-2", false, &[], None, Some("logout-1")).unwrap();
         coordinator.erase(&store).unwrap();
+        assert!(left(&store).is_empty(), "{:?}", left(&store));
+    }
+
+    // FLM-2197 review: on iPhone, native storage writes in batches, and a
+    // failed one loses what a page asked for after its last stored batch.
+    // After a restart, the page sends again the erase request it kept, which
+    // the app may refuse naming an erase that page lost; the page then asks
+    // again, following that erase. A request a later one named, which the app
+    // recorded, erases nothing; one kept after every erase the app recorded
+    // erases the sign-in saved since.
+    #[test]
+    fn erases_for_a_request_kept_over_a_restart_only_when_none_named_it() {
+        let store = FakeStore::default();
+        let scratch = Scratch::new("kept-request-named");
+        let first = scratch.launch();
+        first.record_requested_erase("logout-0", false, &[], None, None).unwrap();
+        let refused = first.record_requested_erase("logout-2", false, &[], Some("logout-1"), None).unwrap_err();
+        assert_eq!(refused, format!("{LATER_ERASE_PREFIX}logout-0"));
+        first.record_requested_erase("logout-2", false, &[], Some("logout-1"), Some("logout-0")).unwrap();
+        first.erase(&store).unwrap();
+        assert!(saved(&first, &store, &bob()));
+        drop(first);
+
+        let second = scratch.launch();
+        second.record_requested_erase("logout-1", false, &[], Some("logout-0"), None).unwrap();
+        second.erase(&store).unwrap();
+        assert_eq!(left(&store), ["bob@example.com", "last_user"]);
+
+        let store = FakeStore::default();
+        let scratch = Scratch::new("kept-request-later");
+        let first = scratch.launch();
+        first.record_requested_erase("logout-0", false, &[], None, None).unwrap();
+        first.record_requested_erase("logout-1", false, &[], Some("logout-0"), None).unwrap();
+        first.erase(&store).unwrap();
+        assert!(saved(&first, &store, &bob()));
+        drop(first);
+
+        let second = scratch.launch();
+        let refused = second.record_requested_erase("logout-2", false, &[], Some("logout-0"), None).unwrap_err();
+        assert_eq!(refused, format!("{LATER_ERASE_PREFIX}logout-1"));
+        second.record_requested_erase("logout-2", false, &[], Some("logout-0"), Some("logout-1")).unwrap();
+        second.erase(&store).unwrap();
         assert!(left(&store).is_empty(), "{:?}", left(&store));
     }
 
@@ -1828,7 +1906,7 @@ mod tests {
         let ids: Vec<String> = (0..=RECORDED_ERASE_IDS).map(|n| format!("logout-{n}")).collect();
         let mut after = None;
         for id in &ids {
-            first.record_requested_erase(id, false, &[], after).unwrap();
+            first.record_requested_erase(id, false, &[], after, None).unwrap();
             after = Some(id.as_str());
         }
         first.erase(&store).unwrap();
@@ -1837,8 +1915,8 @@ mod tests {
 
         let second = scratch.launch();
         let latest = ids.len() - 1;
-        second.record_requested_erase(&ids[latest], false, &[], Some(&ids[latest - 1])).unwrap();
-        assert!(second.record_requested_erase(&ids[0], false, &[], None).is_err());
+        second.record_requested_erase(&ids[latest], false, &[], Some(&ids[latest - 1]), None).unwrap();
+        assert!(second.record_requested_erase(&ids[0], false, &[], None, None).is_err());
         second.erase(&store).unwrap();
         assert_eq!(second.load(&store).unwrap().unwrap().jid, "bob@example.com");
     }
@@ -1853,7 +1931,7 @@ mod tests {
         assert!(saved(&coordinator, &store, &alice()));
 
         for _ in 0..2 {
-            assert!(coordinator.record_requested_erase("logout", false, &[], None).unwrap_err().contains("no file"));
+            assert!(coordinator.record_requested_erase("logout", false, &[], None, None).unwrap_err().contains("no file"));
         }
         coordinator.erase(&store).unwrap();
         assert!(left(&store).is_empty(), "{:?}", left(&store));
@@ -1871,7 +1949,7 @@ mod tests {
         coordinator.erase(&*lock(&store)).unwrap();
 
         let shared = store.clone();
-        let (recorded, erasing) = coordinator.record_and_start("logout", false, &[], None, move |coordinator| coordinator.erase(&*lock(&shared)));
+        let (recorded, erasing) = coordinator.record_and_start("logout", false, &[], None, None, move |coordinator| coordinator.erase(&*lock(&shared)));
         recorded.unwrap();
         tauri::async_runtime::block_on(erasing).unwrap();
 
@@ -1943,7 +2021,7 @@ mod tests {
 
         assert!(saved(&scratch.launch(), &store, &bob()));
         let after_restart = scratch.launch();
-        after_restart.record_requested_erase("logout", false, &["alex@xn--bcher-kva.example".into()], None).unwrap();
+        after_restart.record_requested_erase("logout", false, &["alex@xn--bcher-kva.example".into()], None, None).unwrap();
         after_restart.erase(&store).unwrap();
 
         assert!(left(&store.0).is_empty(), "{:?}", left(&store.0));

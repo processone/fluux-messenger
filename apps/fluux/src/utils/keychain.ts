@@ -84,17 +84,15 @@ const LATER_ERASE_PREFIX = 'later-erase:'
 // the keychain clears it.
 let keychainUnavailableThisLaunch = false
 
-// The id of each erase this page asked for. A save asked for before one of
-// them never counts as remembered, even when its native answer arrives after
-// the erase's. Only these follow an erase the app names when it refuses them
-// (see sendEraseRecord).
-const erasesAsked = new Set<string>()
+// Erases this page asked for. A save asked for before one of them never
+// counts as remembered, even when its native answer arrives after the erase's.
+let erasesAsked = 0
 
 /** Reset the per-launch keychain state between tests. */
 export function resetKeychainLaunchStateForTesting(): void {
   keychainUnavailableThisLaunch = false
   latestSave = Promise.resolve()
-  erasesAsked.clear()
+  erasesAsked = 0
 }
 
 /**
@@ -108,6 +106,8 @@ interface EraseRecord {
   accounts: string[]
   /** The latest erase this page knew of when it asked for this one. */
   after: string | null
+  /** The erase the app named when it refused this record, which came before it. */
+  follows?: string
 }
 
 function keepUnconfirmed(record: EraseRecord): void {
@@ -141,6 +141,7 @@ function unconfirmedErase(): EraseRecord | null {
     explicit: parsed.explicit === true,
     accounts: Array.isArray(parsed.accounts) ? parsed.accounts.filter((account) => typeof account === 'string') : [],
     after: keptId === null ? latestErase() : typeof parsed.after === 'string' ? parsed.after : null,
+    ...(keptId !== null && typeof parsed.follows === 'string' ? { follows: parsed.follows } : {}),
   }
   if (keptId === null) {
     // Kept with the id it is sent under, so sending it again repeats that id,
@@ -159,8 +160,7 @@ function withinDeadline<T>(work: Promise<T>, timeoutMs: number, late: T): Promis
 
 /**
  * Sends an erase record, kept as unconfirmed beforehand, to the app; true once
- * the app confirms it kept it, or kept a later erase that removed what it
- * would (see below), within the deadline. A failure, or an answer
+ * the app confirms it kept it within the deadline. A failure, or an answer
  * after the deadline, leaves it unconfirmed for the next save, read or erase
  * to send again; a confirmation after the deadline still settles it, unless a
  * newer record, with an id of its own, replaced it.
@@ -175,18 +175,12 @@ function sendEraseRecord(record: EraseRecord, timeoutMs = KEYCHAIN_DELETE_TIMEOU
       // Another failure; or a newer record of this page, carrying its
       // accounts, replaced this one.
       if (later === null || latestErase() !== record.id) throw error
-      if (!erasesAsked.has(record.id)) {
-        // Kept before a reload or restart, this record may be older than the
-        // erase the app names: on iPhone, native storage writes in batches,
-        // and a failed one can lose the record that replaced this one. That
-        // erase then removed what this one would; sending this one after it
-        // would remove a sign-in saved since.
-        localStorage.setItem(STORAGE_KEY_LATEST_ERASE, later)
-        return
-      }
-      // Asked for by this page, and still the latest it asked for, this record
-      // came after an erase a page before a reload or restart asked for.
-      const following: EraseRecord = { ...record, after: later }
+      // Still the latest this page knows of, this record came after an erase
+      // a page before a reload or restart asked for, which this page lost.
+      // One a later record replaced, still kept where native storage lost
+      // that later one (iPhone writes it in batches), is not refused: the app
+      // recorded it as the later one's `after`.
+      const following: EraseRecord = { ...record, follows: later }
       if (unconfirmedErase()?.id === record.id) keepUnconfirmed(following)
       await invoke('record_credential_erase', { ...following })
     }
@@ -281,7 +275,7 @@ async function writeCredentials(
     return
   }
 
-  const erasesBefore = erasesAsked.size
+  const erasesBefore = erasesAsked
   console.log('[Fluux] Keychain: saving credentials')
   // Only an erase recorded before this save was asked for. Reading the
   // unconfirmed record, before its first wait, settles which erase is latest.
@@ -311,7 +305,7 @@ async function writeCredentials(
     }
   }
   // Set flag so we know to check keychain on next launch
-  if (saved && erasesAsked.size === erasesBefore) localStorage.setItem(STORAGE_KEY_HAS_CREDENTIALS, 'true')
+  if (saved && erasesAsked === erasesBefore) localStorage.setItem(STORAGE_KEY_HAS_CREDENTIALS, 'true')
   keychainUnavailableThisLaunch = false
   console.log(saved ? '[Fluux] Keychain: credentials saved' : '[Fluux] Keychain: save overtaken by a later change')
 }
@@ -404,7 +398,7 @@ export async function markCredentialErasePending(options: CredentialEraseOptions
   // it is kept.
   keepUnconfirmed(record)
   localStorage.setItem(STORAGE_KEY_LATEST_ERASE, record.id)
-  erasesAsked.add(record.id)
+  erasesAsked += 1
   const started = Date.now()
   const stored = withinDeadline(storeNativeLocalWrites(localStorage), KEYCHAIN_DELETE_TIMEOUT_MS, false)
   const kept = await eitherTrue(sendEraseRecord(record), stored)

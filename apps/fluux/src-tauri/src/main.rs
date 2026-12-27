@@ -624,8 +624,16 @@ fn erase_credentials(coordinator: &credentials::Coordinator) -> Result<(), Strin
 /// or a quit right after it cannot lose it, then starts it: a
 /// `delete_credentials` that reached the app first found nothing to erase.
 #[tauri::command]
-fn record_credential_erase(id: String, explicit: bool, accounts: Vec<String>, after: Option<String>) -> Result<(), String> {
-    credentials::COORDINATOR.record_and_start(&id, explicit, &accounts, after.as_deref(), erase_credentials).0
+fn record_credential_erase(
+    id: String,
+    explicit: bool,
+    accounts: Vec<String>,
+    after: Option<String>,
+    follows: Option<String>,
+) -> Result<(), String> {
+    credentials::COORDINATOR
+        .record_and_start(&id, explicit, &accounts, after.as_deref(), follows.as_deref(), erase_credentials)
+        .0
 }
 
 // All macOS consumers use the same serialized cache, including prewarm and

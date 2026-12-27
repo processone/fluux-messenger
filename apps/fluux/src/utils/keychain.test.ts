@@ -359,8 +359,8 @@ describe('keychain utilities', () => {
     })
 
     // FLM-2197 review: the same for a logout: its erase, refused for an
-    // erase this page did not know of, is recorded naming it, under the same
-    // id, before the erase runs.
+    // erase this page did not know of, is recorded following it, under the
+    // same id and naming the erase it was asked after, before the erase runs.
     it('records a logout naming an erase this page did not know of', async () => {
       mockInvoke.mockRejectedValueOnce('later-erase:before-reload').mockResolvedValue(undefined)
 
@@ -369,7 +369,7 @@ describe('keychain utilities', () => {
 
       const [first, again] = argsOf('record_credential_erase')
       expect(commands()).toEqual(['record_credential_erase', 'record_credential_erase', 'delete_credentials'])
-      expect(again).toEqual({ ...first, after: 'before-reload' })
+      expect(again).toEqual({ ...first, follows: 'before-reload' })
       expect(localStorage.getItem(UNCONFIRMED_ERASE_KEY)).toBeNull()
     })
 
@@ -674,36 +674,65 @@ describe('keychain utilities', () => {
       } finally { native.uninstall(); vi.unstubAllGlobals(); errors.mockRestore(); vi.useRealTimers() }
     })
 
-    // FLM-2197 review: iPhone storage kept a logout's erase record, then lost
-    // the batch with the record of a second logout, which the app recorded
-    // before saving B. After a restart, the page sends the first record; the
-    // app refuses it, naming the second, which already removed what the first
-    // would. The page does not ask again after it, which would remove B.
-    it('sends no erase kept before a restart after a later one the app recorded', async () => {
-      usePlatform('mobile', 'ios')
-      localStorage.setItem(UNCONFIRMED_ERASE_KEY, JSON.stringify({ id: 'first-logout', explicit: false, accounts: ['alice@example.com'], after: null }))
-      localStorage.setItem(LATEST_ERASE_KEY, 'first-logout')
-      // The coordinator's order (credentials.rs, State::boundary): a request
-      // naming another erase than the latest it recorded is refused.
-      const app = { latest: 'second-logout', recorded: new Set(['second-logout']), saved: ['bob@example.org'] }
-      mockInvoke.mockImplementation((command: string, args: { id: string; after: string | null; jid: string }) => {
-        if (command === 'record_credential_erase' && !app.recorded.has(args.id)) {
-          if (args.after !== app.latest) return Promise.reject(`later-erase:${app.latest}`)
-          app.recorded.add(args.id)
-          app.latest = args.id
-          app.saved = []
-        }
+    // FLM-2197 review: iPhone storage writes in batches, and a failed one
+    // loses what the page asked for after its last stored batch. After a
+    // restart the page sends the erase record it kept; the app may have
+    // recorded an erase the page lost, then saved B.
+    describe('erase record kept over a restart', () => {
+      interface App { latest: string; recorded: Set<string>; saved: string[] }
+      // The coordinator's order (credentials.rs, Coordinator::record): a
+      // record it knows, by its id or as the `after` of one it recorded, is
+      // answered at once; one naming the latest erase neither as its `after`
+      // nor as the erase it `follows` is refused.
+      const answer = (app: App) => (command: string, args: { id: string; after: string | null; follows?: string }) => {
+        if (command !== 'record_credential_erase' || app.recorded.has(args.id)) return Promise.resolve(undefined)
+        if (args.after !== app.latest && args.follows !== app.latest) return Promise.reject(`later-erase:${app.latest}`)
+        if (args.after !== null) app.recorded.add(args.after)
+        app.recorded.add(args.id)
+        app.latest = args.id
+        app.saved = []
         return Promise.resolve(undefined)
+      }
+      const kept = (id: string) => {
+        localStorage.setItem(UNCONFIRMED_ERASE_KEY, JSON.stringify({ id, explicit: false, accounts: [], after: 'logout-0' }))
+        localStorage.setItem(LATEST_ERASE_KEY, id)
+      }
+
+      // The page lost a second logout, which named the kept one and which
+      // the app recorded before saving B: the kept one erases nothing.
+      it('erases no sign-in saved after a later erase that named it', async () => {
+        usePlatform('mobile', 'ios')
+        kept('logout-1')
+        const app: App = { latest: 'logout-2', recorded: new Set(['logout-0', 'logout-1', 'logout-2']), saved: ['bob@example.org'] }
+        mockInvoke.mockImplementation(answer(app))
+
+        await deleteCredentials()
+
+        expect(app.saved).toEqual(['bob@example.org'])
+        expect(argsOf('record_credential_erase')).toEqual([{ id: 'logout-1', explicit: false, accounts: [], after: 'logout-0' }])
+        expect(localStorage.getItem(UNCONFIRMED_ERASE_KEY)).toBeNull()
+
+        await markCredentialErasePending()
+        expect(app.saved).toEqual([])
       })
 
-      await deleteCredentials({ purpose: 'logout' })
+      // The page lost a logout the app recorded before saving B, then a
+      // sign-in with Remember me unticked kept its erase, which quit before
+      // reaching the app: that erase removes B.
+      it('erases a sign-in saved before an erase the app did not receive', async () => {
+        usePlatform('mobile', 'ios')
+        kept('unticked-sign-in')
+        const app: App = { latest: 'logout-1', recorded: new Set(['logout-0', 'logout-1']), saved: ['bob@example.org'] }
+        mockInvoke.mockImplementation(answer(app))
 
-      expect(app.saved).toEqual(['bob@example.org'])
-      expect(argsOf('record_credential_erase')).toEqual([expect.objectContaining({ id: 'first-logout', after: null })])
-      expect(localStorage.getItem(UNCONFIRMED_ERASE_KEY)).toBeNull()
+        await deleteCredentials()
 
-      await markCredentialErasePending()
-      expect(app.saved).toEqual([])
+        expect(app.saved).toEqual([])
+        const record = { id: 'unticked-sign-in', explicit: false, accounts: [], after: 'logout-0' }
+        expect(argsOf('record_credential_erase')).toEqual([record, { ...record, follows: 'logout-1' }])
+        expect(commands()).toContain('delete_credentials')
+        expect(localStorage.getItem(UNCONFIRMED_ERASE_KEY)).toBeNull()
+      })
     })
   })
 
