@@ -615,11 +615,17 @@ async fn delete_credentials() -> Result<(), String> {
     keyring_task("delete", |keyring| credentials::COORDINATOR.erase(keyring)).await
 }
 
+#[cfg(not(target_os = "macos"))]
+fn erase_credentials(coordinator: &credentials::Coordinator) -> Result<(), String> {
+    coordinator.erase(&DesktopKeyring(KEYRING_SERVICE))
+}
+
 /// Records a logout's erase without waiting for the keychain, so a reload
-/// or a quit right after it cannot lose it; `delete_credentials` runs it.
+/// or a quit right after it cannot lose it, then starts it: a
+/// `delete_credentials` that reached the app first found nothing to erase.
 #[tauri::command]
-fn record_credential_erase(id: String, explicit: bool, accounts: Vec<String>, overtakes: Vec<String>) -> Result<(), String> {
-    credentials::COORDINATOR.record_requested_erase(&id, explicit, &accounts, &overtakes)
+fn record_credential_erase(id: String, explicit: bool, accounts: Vec<String>, after: Option<String>) -> Result<(), String> {
+    credentials::COORDINATOR.record_and_start(&id, explicit, &accounts, after.as_deref(), erase_credentials).0
 }
 
 // All macOS consumers use the same serialized cache, including prewarm and
@@ -645,6 +651,11 @@ async fn delete_credentials() -> Result<(), String> {
     tokio::task::spawn_blocking(|| credentials::COORDINATOR.erase(macos_secrets::secrets()))
         .await
         .map_err(|e| format!("Keychain task panicked: {e}"))?
+}
+
+#[cfg(target_os = "macos")]
+fn erase_credentials(coordinator: &credentials::Coordinator) -> Result<(), String> {
+    coordinator.erase(macos_secrets::secrets())
 }
 
 /// Exit the app (called by frontend after graceful disconnect)

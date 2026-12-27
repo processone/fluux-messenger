@@ -25,6 +25,7 @@ import { LAST_LOGIN_JID, retainPreviousLoginMinimum } from './loginMinimum'
 
 const STORAGE_KEY = 'xmpp-has-saved-credentials'
 const UNCONFIRMED_ERASE_KEY = 'xmpp-unconfirmed-credential-erase'
+const LATEST_ERASE_KEY = 'xmpp-latest-credential-erase'
 
 function commands(): string[] {
   return mockInvoke.mock.calls.map(([command]) => command)
@@ -88,7 +89,7 @@ describe('keychain utilities', () => {
       usePlatform('mobile', 'ios')
       await saveCredentials('user@example.com', 'password', null)
       expect(mockInvoke).toHaveBeenCalledWith('save_credentials', {
-        id: expect.any(String), overtakes: [], jid: 'user@example.com', password: 'password', server: null,
+        id: expect.any(String), after: null, jid: 'user@example.com', password: 'password', server: null,
       })
       warnSpy.mockRestore()
     })
@@ -100,7 +101,7 @@ describe('keychain utilities', () => {
 
       expect(mockInvoke).toHaveBeenCalledWith('save_credentials', {
         id: expect.any(String),
-        overtakes: [],
+        after: null,
         jid: 'user@example.com',
         password: 'password',
         server: 'wss://example.com',
@@ -233,7 +234,7 @@ describe('keychain utilities', () => {
       await deleteCredentials()
 
       expect(mockInvoke.mock.calls).toEqual([
-        ['record_credential_erase', { id: expect.any(String), explicit: false, accounts: [], overtakes: [] }],
+        ['record_credential_erase', { id: expect.any(String), explicit: false, accounts: [], after: null }],
         ['delete_credentials'],
       ])
       expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
@@ -244,7 +245,7 @@ describe('keychain utilities', () => {
 
       await markCredentialErasePending({ force: true })
 
-      await vi.waitFor(() => expect(mockInvoke).toHaveBeenCalledExactlyOnceWith('record_credential_erase', { id: expect.any(String), explicit: true, accounts: [], overtakes: [] }))
+      expect(mockInvoke).toHaveBeenCalledExactlyOnceWith('record_credential_erase', { id: expect.any(String), explicit: true, accounts: [], after: null })
       expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
     })
 
@@ -291,16 +292,15 @@ describe('keychain utilities', () => {
 
     // FLM-2197 review: logging out while a Remember me save still runs, its
     // password maybe already written and its answer maybe never coming. The
-    // app orders saves and erases as their messages arrive, which can be in
-    // either order, so the erase record and the erase leave without waiting
-    // for that answer, and the record names the save: arriving after it, the
-    // save writes nothing. The save never counts as remembered.
+    // logout's erase leaves without waiting for that answer; the save and the
+    // erase name the same earlier erase, so the app refuses the save if it
+    // arrives after the erase. The save never counts as remembered.
     it.each([
       ['desktop', 'macos', true],
       ['desktop', 'windows', false],
       ['desktop', 'linux', false],
       ['mobile', 'ios', false],
-    ] as const)('sends a logout\'s erase at once, naming the unanswered save before it, on %s/%s (full wipe: %s)', async (shell, os, force) => {
+    ] as const)('sends a logout\'s erase without waiting for an unanswered save before it, on %s/%s (full wipe: %s)', async (shell, os, force) => {
       usePlatform(shell, os)
       let saved!: (written: boolean) => void
       mockInvoke.mockImplementation((command: string) => command === 'save_credentials'
@@ -312,20 +312,72 @@ describe('keychain utilities', () => {
       await deleteCredentials({ purpose: 'logout' })
 
       expect([...commands()].sort()).toEqual(['delete_credentials', 'record_credential_erase', 'save_credentials'])
-      const [saveArgs] = argsOf('save_credentials')
-      expect(argsOf('record_credential_erase')).toEqual([{ id: expect.any(String), explicit: force, accounts: [], overtakes: [saveArgs.id] }])
+      expect(argsOf('save_credentials')).toEqual([expect.objectContaining({ after: null })])
+      expect(argsOf('record_credential_erase')).toEqual([{ id: expect.any(String), explicit: force, accounts: [], after: null }])
 
       saved(true)
       await save
       expect(hasSavedCredentials()).toBe(false)
     })
 
+    // FLM-2197 review: a save asked for before a logout reaches the app after
+    // the logout's erase, which refuses it. This page asked for that erase
+    // itself, so it does not ask the save again.
+    it('asks no save again that its own logout overtook', async () => {
+      let refuse!: (error: string) => void
+      mockInvoke.mockImplementation((command: string) => command === 'save_credentials'
+        ? new Promise<boolean>((_, reject) => { refuse = reject })
+        : Promise.resolve())
+
+      const save = saveCredentials('user@example.com', 'password', null)
+      await markCredentialErasePending()
+      const [record] = argsOf('record_credential_erase')
+      refuse(`later-erase:${record.id}`)
+      await save
+
+      expect(commands().filter((command) => command === 'save_credentials')).toHaveLength(1)
+      expect(localStorage.getItem(LATEST_ERASE_KEY)).toBe(record.id)
+      expect(hasSavedCredentials()).toBe(false)
+    })
+
+    // FLM-2197 review: a page can miss the latest erase: a page before a
+    // reload asked for it, or on iPhone a quit lost the page's storage. A
+    // save asked for after it is refused once, then asked again naming it.
+    it('asks a save again naming an erase this page did not know of', async () => {
+      mockInvoke.mockRejectedValueOnce('later-erase:before-reload').mockResolvedValue(true)
+
+      await saveCredentials('bob@example.org', 'bob-secret', null)
+
+      const [first, again] = argsOf('save_credentials')
+      expect(first.after).toBeNull()
+      expect(again).toEqual({ ...first, id: expect.any(String), after: 'before-reload' })
+      expect(again.id).not.toBe(first.id)
+      expect(localStorage.getItem(LATEST_ERASE_KEY)).toBe('before-reload')
+      expect(hasSavedCredentials()).toBe(true)
+    })
+
+    // FLM-2197 review: the same for a logout: its erase, refused for an
+    // erase this page did not know of, is recorded naming it, under the same
+    // id, before the erase runs.
+    it('records a logout naming an erase this page did not know of', async () => {
+      mockInvoke.mockRejectedValueOnce('later-erase:before-reload').mockResolvedValue(undefined)
+
+      await markCredentialErasePending()
+      await deleteCredentials({ purpose: 'logout' })
+
+      const [first, again] = argsOf('record_credential_erase')
+      expect(commands()).toEqual(['record_credential_erase', 'record_credential_erase', 'delete_credentials'])
+      expect(again).toEqual({ ...first, after: 'before-reload' })
+      expect(localStorage.getItem(UNCONFIRMED_ERASE_KEY)).toBeNull()
+    })
+
     // FLM-2197 review: a save waits for the app to confirm an erase an
-    // earlier page recorded, and a logout is asked right after it, without a
-    // pause. The save sends only that earlier record before itself; the
-    // logout's record leaves at once, naming both.
-    it('keeps a save asked before a logout behind only the erase recorded before it', async () => {
-      localStorage.setItem(UNCONFIRMED_ERASE_KEY, JSON.stringify({ id: 'earlier-page', explicit: false, accounts: ['alice@example.com'] }))
+    // earlier page recorded, and a logout is asked right after it. The save
+    // and the logout's erase both name that earlier erase, which the logout's
+    // erase replaces and so carries the accounts of.
+    it('names the erase an earlier page recorded in a save and a logout asked right after', async () => {
+      localStorage.setItem(UNCONFIRMED_ERASE_KEY, JSON.stringify({ id: 'earlier-page', explicit: false, accounts: ['alice@example.com'], after: null }))
+      localStorage.setItem(LATEST_ERASE_KEY, 'earlier-page')
       let confirmEarlier!: () => void
       mockInvoke.mockImplementation((command: string, args?: { id?: string }) => {
         if (command === 'record_credential_erase' && args?.id === 'earlier-page') {
@@ -335,25 +387,24 @@ describe('keychain utilities', () => {
       })
 
       const save = saveCredentials('bob@example.org', 'bob-secret', null)
-      void markCredentialErasePending()
-      const erase = deleteCredentials()
+      const logout = markCredentialErasePending()
       await vi.dynamicImportSettled()
-      expect(commands()).toEqual(['record_credential_erase', 'record_credential_erase', 'delete_credentials'])
       confirmEarlier()
-      await save
-      await erase
+      await Promise.all([save, logout])
+      await deleteCredentials()
 
       const [saveArgs] = argsOf('save_credentials')
-      const [earlier, logout] = argsOf('record_credential_erase')
+      const [earlier, ownErase] = argsOf('record_credential_erase')
       expect(earlier.id).toBe('earlier-page')
-      expect(logout.overtakes).toEqual([saveArgs.id, 'earlier-page'])
-      expect(logout.accounts).toContain('alice@example.com')
-      expect(saveArgs.overtakes).toEqual([])
+      expect(saveArgs.after).toBe('earlier-page')
+      expect(ownErase.after).toBe('earlier-page')
+      expect(ownErase.accounts).toContain('alice@example.com')
       expect(hasSavedCredentials()).toBe(false)
     })
 
     // FLM-2197: account A's save is still running at logout, then B signs in
-    // with Remember me. Only B counts as remembered, whichever save answers last.
+    // with Remember me. Only B counts as remembered, whichever save answers
+    // last, and only B's save names the logout's erase.
     it('remembers only the account saved after a logout', async () => {
       let savedA!: (written: boolean) => void
       mockInvoke.mockImplementation((command: string, args: { jid?: string }) => {
@@ -375,9 +426,8 @@ describe('keychain utilities', () => {
       const [a, b] = argsOf('save_credentials')
       const [record] = argsOf('record_credential_erase')
       expect([a.jid, b.jid]).toEqual(['alice@example.com', 'bob@example.org'])
-      expect(record.overtakes).toEqual([a.id])
-      expect(b.overtakes).toEqual([a.id])
-      expect(commands().indexOf('record_credential_erase')).toBeLessThan(commands().lastIndexOf('save_credentials'))
+      expect(a.after).toBeNull()
+      expect(b.after).toBe(record.id)
       expect(hasSavedCredentials()).toBe(true)
     })
 
@@ -455,14 +505,13 @@ describe('keychain utilities', () => {
         const [first, again] = mockInvoke.mock.calls
         expect(commands()).toEqual(['record_credential_erase', 'record_credential_erase', 'delete_credentials', 'delete_credentials'])
         expect(again).toEqual(first)
-        expect(first[1]).toEqual({ id: expect.any(String), explicit: true, accounts: [], overtakes: [] })
+        expect(first[1]).toEqual({ id: expect.any(String), explicit: true, accounts: [], after: null })
       } finally { errors.mockRestore() }
     })
 
     // FLM-2197 review: two logouts with the same accounts are two erases. An
     // answer to the first, arriving late, confirms only the first. The second
-    // names the first, so the app takes nothing from the first if it reaches
-    // the app only after the second.
+    // names the first as the erase before it.
     it('keeps a newer erase unconfirmed when the app confirms an older one late', async () => {
       vi.useFakeTimers()
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -470,18 +519,44 @@ describe('keychain utilities', () => {
         const answers: Array<() => void> = []
         mockInvoke.mockImplementation(() => new Promise<void>(resolve => { answers.push(resolve) }))
 
-        await markCredentialErasePending()
+        const firstLogout = markCredentialErasePending()
         await vi.dynamicImportSettled()
         await vi.advanceTimersByTimeAsync(2500)
-        await markCredentialErasePending()
+        await firstLogout
+        void markCredentialErasePending()
         await vi.advanceTimersByTimeAsync(0)
         const [[, first], [, second]] = mockInvoke.mock.calls
         answers[0]()
         await vi.advanceTimersByTimeAsync(0)
 
         expect(second.id).not.toBe(first.id)
-        expect(second.overtakes).toEqual([first.id])
+        expect(second.after).toBe(first.id)
         expect(JSON.parse(localStorage.getItem(UNCONFIRMED_ERASE_KEY) ?? 'null')).toEqual(second)
+      } finally { errors.mockRestore(); vi.useRealTimers() }
+    })
+
+    // FLM-2197 review: the first of two logouts reaches the app after the
+    // second, which the app recorded first, and is refused for it. This page
+    // asked for the second, so it does not record the first again.
+    it('does not record again an erase its own later logout replaced', async () => {
+      vi.useFakeTimers()
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        let refuseFirst!: (error: string) => void
+        mockInvoke
+          .mockImplementationOnce(() => new Promise<void>((_, reject) => { refuseFirst = reject }))
+          .mockResolvedValue(undefined)
+
+        const firstLogout = markCredentialErasePending()
+        await vi.dynamicImportSettled()
+        await vi.advanceTimersByTimeAsync(2500)
+        await firstLogout
+        await markCredentialErasePending()
+        const [first, second] = argsOf('record_credential_erase')
+        refuseFirst(`later-erase:${second.id}`)
+        await vi.advanceTimersByTimeAsync(0)
+
+        expect(argsOf('record_credential_erase').map((args) => args.id)).toEqual([first.id, second.id])
       } finally { errors.mockRestore(); vi.useRealTimers() }
     })
 
@@ -510,11 +585,11 @@ describe('keychain utilities', () => {
       } finally { errors.mockRestore(); vi.useRealTimers() }
     })
 
-    // FLM-2197 review: an erase record the app holds unanswered does not hold
-    // the logout. Until the app confirms it, a save or a read sends it again
-    // once its earlier send gave up, and goes no further, a save saying it
-    // waits for that erase; a late answer confirms it.
-    it('goes on past a held erase record, saving and reading nothing until the app confirms it', async () => {
+    // FLM-2197 review: an erase record the app holds unanswered holds the
+    // logout no longer than one keychain deadline. Until the app confirms
+    // it, a save or a read sends it again and goes no further, a save saying
+    // it waits for that erase; a late answer confirms it.
+    it('goes on past a held erase record after one deadline, saving and reading nothing until the app confirms it', async () => {
       vi.useFakeTimers()
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
       const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -524,12 +599,14 @@ describe('keychain utilities', () => {
           ? new Promise<void>(resolve => { answers.push(resolve) })
           : Promise.resolve(command === 'save_credentials' ? true : null))
 
-        await markCredentialErasePending()
+        const logout = markCredentialErasePending()
+        await vi.dynamicImportSettled()
+        await vi.advanceTimersByTimeAsync(2500)
+        await logout
 
         const save = saveCredentials('bob@example.org', 'bob-secret', null)
         const refused = save.then(() => null, (error: unknown) => error)
-        await vi.dynamicImportSettled()
-        await vi.advanceTimersByTimeAsync(5000)
+        await vi.advanceTimersByTimeAsync(2500)
         expect(isEarlierErasePending(await refused)).toBe(true)
         const read = getCredentials()
         await vi.advanceTimersByTimeAsync(2500)

@@ -38,6 +38,9 @@ vi.mock('@/utils/keychain', () => ({
   deleteCredentials: vi.fn().mockResolvedValue(undefined),
   markCredentialErasePending: vi.fn().mockResolvedValue(undefined),
 }))
+// The native bridge the real keychain module calls, for tests that use it.
+const nativeInvoke = vi.hoisted(() => vi.fn())
+vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => nativeInvoke(...args) }))
 
 const JID = 'user@example.com'
 const SERVER = 'example.com'
@@ -395,19 +398,32 @@ describe('performLogout', () => {
     expect(getReconnectIntent()).toBe('logged-out')
     expect(mockReset).toHaveBeenCalled()
   })
-  // FLM-2197: on desktop the login form's reload can end this page before
-  // its keychain erase; the app has the erase recorded before disconnect.
-  it.each([false, true])('records the keychain erase before disconnect opens the login form (clear local data: %s)', async shouldCleanLocalData => {
-    const disconnect = vi.fn().mockResolvedValue(undefined)
-    let recorded!: () => void
-    vi.mocked(markCredentialErasePending).mockImplementationOnce(() => new Promise<void>(resolve => { recorded = resolve }))
-    const logout = performLogout({ disconnect, jid: JID, shouldCleanLocalData })
-    await vi.waitFor(() => expect(markCredentialErasePending).toHaveBeenCalledWith({ force: shouldCleanLocalData }))
-    await new Promise(resolve => setTimeout(resolve, 0))
-    expect(disconnect).not.toHaveBeenCalled()
-    recorded()
-    await logout
-    expect(disconnect).toHaveBeenCalledOnce()
+  // FLM-2197 review: on desktop the login form's reload can end this page
+  // before its keychain erase, and on iPhone the page's own storage may not
+  // be written yet. Disconnect, which opens the login form, waits until the
+  // app confirms it kept the erase record.
+  it.each([
+    ['desktop', 'linux', false],
+    ['mobile', 'ios', true],
+  ] as const)('waits for the app to keep the erase record before disconnect on %s/%s (clear local data: %s)', async (shell, os, shouldCleanLocalData) => {
+    const restore = setPlatformForTesting({ shell, os })
+    try {
+      const keychain = await vi.importActual<typeof import('@/utils/keychain')>('@/utils/keychain')
+      vi.mocked(markCredentialErasePending).mockImplementationOnce(keychain.markCredentialErasePending)
+      let kept!: () => void
+      nativeInvoke.mockImplementation((command: string) => command === 'record_credential_erase'
+        ? new Promise<void>(resolve => { kept = resolve })
+        : Promise.resolve())
+      const disconnect = vi.fn().mockResolvedValue(undefined)
+
+      const logout = performLogout({ disconnect, jid: JID, shouldCleanLocalData })
+      await vi.waitFor(() => expect(nativeInvoke).toHaveBeenCalledWith('record_credential_erase', expect.objectContaining({ explicit: shouldCleanLocalData })))
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(disconnect).not.toHaveBeenCalled()
+      kept()
+      await logout
+      expect(disconnect).toHaveBeenCalledOnce()
+    } finally { restore(); nativeInvoke.mockReset() }
   })
 
   // FLM-79 S2: do not abandon the longer keychain authorization window.
