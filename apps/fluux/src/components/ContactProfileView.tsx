@@ -86,11 +86,13 @@ export function ContactProfileView({
     decision: IdentityTrustDecision,
     target: TrustTarget | null = trustTarget,
   ) => {
-    if (!target) return
+    if (!target || !client.e2ee) return false
     try {
-      await client.e2ee?.setIdentityTrust(target.protocolId, contact.jid, target.identity.id, decision)
+      await client.e2ee.setIdentityTrust(target.protocolId, contact.jid, target.identity.id, decision)
+      return true
     } catch (err) {
       addToast('error', err instanceof Error ? err.message : String(err))
+      return false
     }
   }
 
@@ -345,7 +347,7 @@ export function ContactProfileView({
           ownFingerprint={ownFingerprint}
           omemoFingerprintSource={client.e2ee}
           onConfirm={() => {
-            void decideTrust('verified').then(() => setShowVerifyDialog(false))
+            void decideTrust('verified').then((saved) => { if (saved) setShowVerifyDialog(false) })
           }}
           onCancel={() => setShowVerifyDialog(false)}
         />
