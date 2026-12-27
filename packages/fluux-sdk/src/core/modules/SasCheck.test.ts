@@ -36,6 +36,13 @@ describe('SasCheck', () => {
     expect(module.handle(move('bob@example.com/laptop'))).toBe(true)
   })
 
+  it.each(['chat', 'normal', 'error', 'groupchat'])('leaves a %s message that carries the element to the chat path', (type) => {
+    const { module, receiveSasStanza } = setup()
+    const stanza = xml('message', { type, from: 'bob@example.com/laptop' }, xml('sas-mca', { xmlns: NS_SAS_MCA, type: 'cancel', sid }), xml('body', {}, 'hi'))
+    expect(module.handle(stanza)).toBe(false)
+    expect(receiveSasStanza).not.toHaveBeenCalled()
+  })
+
   it('leaves ordinary messages to the chat path', () => {
     const { module, receiveSasStanza } = setup()
     expect(module.handle(xml('message', { type: 'chat', from: 'bob@example.com/laptop' }, xml('body', {}, 'hi')))).toBe(false)

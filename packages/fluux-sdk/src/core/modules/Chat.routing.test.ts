@@ -104,6 +104,25 @@ describe('Message Routing', () => {
       expect(emitSDKSpy).not.toHaveBeenCalledWith('room:message', expect.anything())
     })
 
+    // Source: FLM-2145's plan, "older routers drop it silently": a bodyless key-check headline
+    // must never show up as a conversation message, whichever module ends up holding it.
+    it('shows no message for a bodyless key-check headline', async () => {
+      await connectClient()
+
+      mockXmppClientInstance._emit('stanza', createMockElement('message', {
+        from: 'contact@example.com/resource',
+        to: 'user@example.com/me',
+        type: 'headline',
+        id: 'sas-1',
+      }, [
+        { name: 'sas-mca', attrs: { xmlns: 'urn:xmpp:fluux:sas-mca:0', type: 'cancel', sid: 'a'.repeat(32) } },
+        { name: 'no-store', attrs: { xmlns: 'urn:xmpp:hints' } },
+      ]))
+
+      expect(emitSDKSpy).not.toHaveBeenCalledWith('chat:message', expect.anything())
+      expect(emitSDKSpy).not.toHaveBeenCalledWith('room:message', expect.anything())
+    })
+
     it('should route chat message without explicit type to chatStore', async () => {
       await connectClient()
 

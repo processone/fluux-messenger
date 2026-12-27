@@ -10,7 +10,7 @@ compares the full fingerprint of the selected device without a short code; see
 People skip verification when it means comparing long fingerprints. For OpenPGP,
 Fluux offers a short code first and layers stronger checks on top:
 
-1. **Short code (SAS)** (shipped, specified below): an 8-digit code derived from
+1. **Short code (SAS), fingerprint-only** (shipped, legacy, specified below): an 8-digit code derived from
    both fingerprints; seconds to read out.
 2. **Full fingerprint comparison** (shipped): the precise check, behind a toggle
    in the same dialog. See [Fingerprint-only fallback](#fingerprint-only-fallback).
@@ -36,9 +36,10 @@ Trust states (`packages/fluux-sdk/src/core/e2ee/types.ts`, `TrustState`):
 `unknown` < `tofu` < `introduced` < `verified`, plus `untrusted` for a new,
 changed, or failed key.
 
-## How the SAS is computed
+## How the SAS is computed (legacy, fingerprint-only)
 
-A pure, symmetric function of the two fingerprints, so both sides get the same
+This is the code older clients show, and the one the live check replaces where
+both sides support it. A pure, symmetric function of the two fingerprints, so both sides get the same
 digits. Reference: `packages/fluux-sdk/src/core/e2ee/sas.ts`.
 
 1. Normalise each fingerprint: `fp.replace(/[\s:_-]/g, '').toLowerCase()`.
@@ -315,7 +316,7 @@ For a high-value contact, use the full fingerprint (a preimage on 160+ bits, not
 a birthday), especially if you do not control your own server: the attacker able
 to mount the collision is essentially whoever runs your XMPP service or its
 federation path, so a third-party provider is exactly that party. The planned
-[PV-SAS-MCA upgrade](#appendix-a-planned-commitment-based-upgrade) removes the
+[live check](#appendix-a-live-short-code-check-sas-mca) removes the
 birthday shortcut so a short code is sufficient on its own.
 
 Either way: the comparison must use an out-of-band channel the attacker does not
@@ -377,8 +378,9 @@ canonical form (upper case, no separators). `m_A` is the initiator's message and
    reply to a request.
 3. **Opening** (A to the full JID of the first answering device): `N_A`. Sent
    once. A second device that answers gets a cancel.
-4. **Cancel** (either side, full JID to full JID once a device is bound): ends
-   the session.
+4. **Cancel** (full JID to full JID, only to a device that has sent a move): ends
+   the session. A side that ends before any device answered sends nothing to
+   the bare address; the other devices' prompts expire on their own.
 
 Each side then computes the same 8 digits:
 
@@ -390,21 +392,36 @@ shipped code: the account whose bare JID sorts first reads the first four digits
 
 ### Rules
 
+- Wire inventory: namespace `urn:xmpp:fluux:sas-mca:0`, element `sas-mca` with
+  attributes `type` (`request`, `answer`, `open`, `cancel`), `sid`, and per move
+  `fingerprint`, `commitment`, `number` (8 digits), `secret` (64 hex), `reason`.
+  Hints use `urn:xmpp:hints`. Only a live `headline` message counts: a chat,
+  normal, error or groupchat message carrying the element, or a headline with a
+  delay (`urn:xmpp:delay`) child, is not a move.
 - Each side checks, before any code, that the fingerprint in the other side's
-  message is a key the contact announces now (a key the plugin lists for that
-  contact). A key that is not announced ends the session.
+  message is a current OpenPGP key the contact announces: not retired, not
+  rejected, and not only cached after an incomplete lookup. Keys of other
+  protocols never count. A key that is not announced ends the session.
 - The responder checks the opening against the commitment, recomputing `m_A` from
   the request's fields. A mismatch ends the session.
 - One session per contact per device. A request that arrives while another session
   with that contact is open gets a cancel; two requests that cross keep the lower
-  session id.
+  session id, including when the crossing is only visible after the key lookup.
+- A session lives on one stream. A reconnect that opens a fresh
+  stream ends every open check without a decision.
 - A request expires after 2 minutes, an opening after 60 seconds. A derived code
-  stays available for 10 minutes. A request with a session id already seen is ignored.
+  stays available for 10 minutes. A request counts from its arrival, not from
+  when it reaches the front of the queue. Each contact has its own queue.
+- Session ids of requests seen from a contact are remembered for 10 minutes,
+  including those refused as busy or crossed; a repeat is ignored. The memory
+  does not outlive the app.
 - Requests from accounts that are not contacts are dropped without an answer.
 - The request, and every later move, is a headline with the XEP-0334 hints
   `no-store`, `no-permanent-store` and `no-copy`, so servers keep it out of the
   archive. It is meant to be live: a request addressed to an offline contact is lost.
-- Any error ends the session and records nothing. The exchange never writes a
+  The live-server run checks this against a real server.
+- A code is shown only after the opening was written successfully. Any error,
+  including a failed cryptographic step, ends the session and records nothing. The exchange never writes a
   trust decision; the app records one through `E2EEManager.setIdentityTrust`
   only after both people confirm the code.
 

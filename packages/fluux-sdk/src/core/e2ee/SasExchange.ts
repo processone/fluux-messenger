@@ -20,6 +20,8 @@ export const SAS_REQUEST_TTL_MS = 2 * 60_000
 export const SAS_OPENING_TTL_MS = 60_000
 /** A derived code stays available this long for the people to compare it. */
 export const SAS_CODE_TTL_MS = 10 * 60_000
+/** A request's session id is remembered this long, which outlasts every session the exchange can hold. */
+export const SAS_REPLAY_MS = 10 * 60_000
 
 export type SasSessionState = 'requested' | 'incoming' | 'answered' | 'code' | 'ended'
 
@@ -35,6 +37,7 @@ export type SasEndReason =
   | 'bad-opening'
   | 'crossed'
   | 'send-failed'
+  | 'stream-changed'
   | 'shutdown'
 
 /** What the app may know about a session. Never holds `N_A`, `N_B` or the commitment. */
@@ -59,7 +62,7 @@ export interface SasSession {
 
 export class SasExchangeError extends Error {
   constructor(
-    public readonly code: 'session-exists' | 'no-own-key' | 'not-connected' | 'self' | 'no-session' | 'wrong-state',
+    public readonly code: 'session-exists' | 'unsupported-protocol' | 'no-own-key' | 'not-connected' | 'self' | 'no-session' | 'wrong-state',
     message: string,
   ) {
     super(message)
@@ -91,6 +94,8 @@ export interface SasExchangeDeps {
 interface Internal extends SasSession {
   peerFull?: string
   timer?: ReturnType<typeof setTimeout>
+  /** This device's full address when the session began; a different one means the stream changed. */
+  ownFull: string
   secret?: Uint8Array
   commitment?: string
   number?: number
@@ -107,16 +112,19 @@ const sameFingerprint = (a: string, b: string): boolean => canonicalFingerprint(
  * wire moves from the contact and calls from the app. It records no trust decision; a session
  * that reaches `code` hands the people their halves, and any error ends it with nothing recorded.
  *
- * Moves are processed one at a time in arrival order, so a replay or a crossed pair of requests
- * meets the state the earlier move left.
+ * Moves for one contact are processed one at a time in arrival order, so a replay or a crossed pair
+ * of requests meets the state the earlier move left; contacts do not wait for each other. Work that
+ * was under way when the stream changed or the exchange was shut down is dropped when it resumes.
  */
 export class SasExchange {
   private readonly sessions = new Map<BareJID, Internal>()
   private readonly requestListeners = new Set<(session: SasSession) => void>()
   private readonly sessionListeners = new Set<(session: SasSession) => void>()
-  private queue: Promise<void> = Promise.resolve()
-  // Session ids of recent sessions, so a replayed request cannot reopen a finished one.
-  private readonly seenSids: string[] = []
+  private readonly queues = new Map<BareJID, Promise<unknown>>()
+  // Request ids by contact, with the time each stops counting as a replay.
+  private readonly seen = new Map<BareJID, Map<string, number>>()
+  // Advanced by shutdown: every handler checks it after each await.
+  private generation = 0
 
   constructor(private readonly deps: SasExchangeDeps) {}
 
@@ -139,11 +147,13 @@ export class SasExchange {
   async start(protocolId: string, peer: BareJID): Promise<SasSession> {
     const contact = bare(peer)
     if (contact === this.deps.ownBareJid.toLowerCase()) throw new SasExchangeError('self', 'A key check needs another account')
-    if (!this.deps.ownFullJid()) throw new SasExchangeError('not-connected', 'Not connected')
-    if (this.sessions.has(contact)) throw new SasExchangeError('session-exists', 'A key check with this contact is already open')
+    const ownFull = this.deps.ownFullJid()
+    if (!ownFull) throw new SasExchangeError('not-connected', 'Not connected')
+    const generation = this.generation
+    const busy = () => new SasExchangeError('session-exists', 'A key check with this contact is already open')
+    if (this.sessions.has(contact)) throw busy()
     const ownFingerprint = await this.deps.ownFingerprint(protocolId)
     if (!ownFingerprint) throw new SasExchangeError('no-own-key', 'This account has no key to check')
-    if (this.sessions.has(contact)) throw new SasExchangeError('session-exists', 'A key check with this contact is already open')
     const id = generateSasMcaSessionId()
     const secret = generateSasMcaSecret()
     const message = encodeSasMcaMessage('initiator', {
@@ -153,7 +163,8 @@ export class SasExchange {
       fingerprint: ownFingerprint,
     })
     const commitment = await sasMcaCommitment(message, secret)
-    if (this.sessions.has(contact)) throw new SasExchangeError('session-exists', 'A key check with this contact is already open')
+    if (generation !== this.generation || this.deps.ownFullJid() !== ownFull) throw new SasExchangeError('not-connected', 'The connection changed')
+    if (this.sessions.has(contact)) throw busy()
     const session: Internal = {
       id,
       peer: contact,
@@ -165,9 +176,10 @@ export class SasExchange {
       peerIdentityId: '',
       secret,
       commitment,
+      ownFull,
     }
     this.sessions.set(contact, session)
-    this.remember(id)
+    this.remember(contact, id)
     this.arm(session, SAS_REQUEST_TTL_MS)
     this.emitSession(session)
     try {
@@ -180,36 +192,45 @@ export class SasExchange {
   }
 
   /** Answer an incoming request: this reveals `N_B` and starts the wait for the opening. */
-  async accept(peer: BareJID, sid: string): Promise<void> {
-    const session = this.require(peer, sid, 'incoming')
-    session.number = generateSasMcaNumber()
-    session.responderMessage = encodeSasMcaMessage('responder', {
-      sessionId: session.id,
-      initiatorJid: session.peer,
-      responderJid: this.deps.ownBareJid.toLowerCase(),
-      fingerprint: session.ownFingerprint,
-    })
-    session.state = 'answered'
-    this.arm(session, SAS_OPENING_TTL_MS)
-    this.emitSession(session)
-    await this.sendOrEnd(session, session.peerFull!, {
-      type: 'answer',
-      sid: session.id,
-      fingerprint: session.ownFingerprint,
-      number: session.number,
+  accept(peer: BareJID, sid: string): Promise<void> {
+    return this.enqueue(bare(peer), async () => {
+      const session = this.require(peer, sid, 'incoming')
+      try {
+        session.number = generateSasMcaNumber()
+        session.responderMessage = encodeSasMcaMessage('responder', {
+          sessionId: session.id,
+          initiatorJid: session.peer,
+          responderJid: this.deps.ownBareJid.toLowerCase(),
+          fingerprint: session.ownFingerprint,
+        })
+      } catch (err) {
+        await this.finish(session, 'protocol-error', true)
+        throw err
+      }
+      session.state = 'answered'
+      this.arm(session, SAS_OPENING_TTL_MS)
+      this.emitSession(session)
+      await this.sendOrEnd(session, session.peerFull!, {
+        type: 'answer',
+        sid: session.id,
+        fingerprint: session.ownFingerprint,
+        number: session.number,
+      })
     })
   }
 
-  async decline(peer: BareJID, sid: string): Promise<void> {
-    const session = this.require(peer, sid, 'incoming')
-    await this.finish(session, 'declined', true)
+  decline(peer: BareJID, sid: string): Promise<void> {
+    return this.enqueue(bare(peer), async () => {
+      await this.finish(this.require(peer, sid, 'incoming'), 'declined', true)
+    })
   }
 
-  /** End a session at the app's request, telling the contact. */
-  async cancel(peer: BareJID, sid: string): Promise<void> {
-    const session = this.sessions.get(bare(peer))
-    if (!session || session.id !== sid) return
-    await this.finish(session, 'cancelled', true)
+  /** End a session at the app's request. The contact's bound device is told; a request no device answered just lapses there. */
+  cancel(peer: BareJID, sid: string): Promise<void> {
+    return this.enqueue(bare(peer), async () => {
+      const session = this.sessions.get(bare(peer))
+      if (session?.id === sid) await this.finish(session, 'cancelled', true)
+    })
   }
 
   /** The app is done with a session, such as after recording the outcome; the contact is not told. */
@@ -218,32 +239,53 @@ export class SasExchange {
     if (session?.id === sid) this.end(session, 'finished')
   }
 
-  shutdown(): void {
-    for (const session of [...this.sessions.values()]) this.end(session, 'shutdown')
+  /** End every session and drop work still under way, for a closed or replaced stream. */
+  shutdown(reason: SasEndReason = 'shutdown'): void {
+    this.generation++
+    for (const session of [...this.sessions.values()]) this.end(session, reason)
   }
 
   /** A move from `fromFull`, a full JID the server stamped. Never throws. */
-  receive(fromFull: string, message: SasWireMessage): Promise<void> {
-    this.queue = this.queue.then(() => this.process(fromFull, message)).catch((err: unknown) => {
+  receive(fromFull: string, message: SasWireMessage, receivedAt = Date.now()): Promise<void> {
+    // The generation is read now, not when the move reaches the front of its queue.
+    const generation = this.generation
+    return this.enqueue(bare(fromFull), () => this.process(fromFull, message, receivedAt, generation)).catch((err: unknown) => {
       this.deps.logger?.warn('SAS check move failed', err)
     })
-    return this.queue
   }
 
   // ---------------------------------------------------------------------------
 
-  private async process(fromFull: string, message: SasWireMessage): Promise<void> {
+  private enqueue<T>(peer: BareJID, task: () => Promise<T>): Promise<T> {
+    const run = (this.queues.get(peer) ?? Promise.resolve()).then(task)
+    const tail = run.catch(() => {})
+    this.queues.set(peer, tail)
+    void tail.then(() => { if (this.queues.get(peer) === tail) this.queues.delete(peer) })
+    return run
+  }
+
+  private async process(fromFull: string, message: SasWireMessage, receivedAt: number, generation: number): Promise<void> {
+    if (generation !== this.generation) return
     const peer = bare(fromFull)
     if (peer === this.deps.ownBareJid.toLowerCase() || !fromFull.includes('/')) return
-    switch (message.type) {
-      case 'request':
-        return this.onRequestMove(peer, fromFull, message)
-      case 'answer':
-        return this.onAnswer(peer, fromFull, message)
-      case 'open':
-        return this.onOpen(peer, fromFull, message)
-      case 'cancel':
-        return this.onCancel(peer, fromFull, message)
+    const current = this.sessions.get(peer)
+    if (current && this.deps.ownFullJid() !== current.ownFull) this.end(current, 'stream-changed')
+    try {
+      switch (message.type) {
+        case 'request':
+          return await this.onRequestMove(peer, fromFull, message, receivedAt, generation)
+        case 'answer':
+          return await this.onAnswer(peer, fromFull, message, generation)
+        case 'open':
+          return await this.onOpen(peer, fromFull, message, generation)
+        case 'cancel':
+          return this.onCancel(peer, fromFull, message)
+      }
+    } catch (err) {
+      // A move that fails half way leaves nothing to retry: the session it belonged to ends.
+      const session = this.sessions.get(peer)
+      if (generation === this.generation && session?.id === message.sid) await this.finish(session, 'protocol-error', true)
+      throw err
     }
   }
 
@@ -251,26 +293,15 @@ export class SasExchange {
     peer: BareJID,
     fromFull: string,
     message: Extract<SasWireMessage, { type: 'request' }>,
+    receivedAt: number,
+    generation: number,
   ): Promise<void> {
     if (this.deps.isContact && !this.deps.isContact(peer)) return
-    if (this.seenSids.includes(message.sid)) return
-    const existing = this.sessions.get(peer)
-    let crossed = false
-    if (existing) {
-      if (existing.id === message.sid) return
-      if (existing.role === 'initiator' && existing.state === 'requested') {
-        if (message.sid > existing.id) {
-          await this.deps.send(fromFull, { type: 'cancel', sid: message.sid, reason: 'crossed' }).catch(() => {})
-          return
-        }
-        await this.finish(existing, 'crossed', true)
-        crossed = true
-      } else {
-        await this.deps.send(fromFull, { type: 'cancel', sid: message.sid, reason: 'busy' }).catch(() => {})
-        return
-      }
-    }
-    if (!this.deps.ownFullJid()) return
+    if (this.wasSeen(peer, message.sid)) return
+    this.remember(peer, message.sid)
+    const ownFull = this.deps.ownFullJid()
+    if (!ownFull) return
+    const reject = (reason: string) => this.deps.send(fromFull, { type: 'cancel', sid: message.sid, reason }).catch(() => {})
     const matches = (await this.deps.announcedKeys(peer)).filter((k) => sameFingerprint(k.fingerprint, message.fingerprint))
     let chosen: { key: SasAnnouncedKey; own: string } | null = null
     for (const key of matches) {
@@ -280,9 +311,19 @@ export class SasExchange {
         break
       }
     }
-    if (!chosen || this.sessions.has(peer)) {
-      await this.deps.send(fromFull, { type: 'cancel', sid: message.sid, reason: chosen ? 'busy' : 'unannounced-key' }).catch(() => {})
-      return
+    if (generation !== this.generation || this.deps.ownFullJid() !== ownFull) return
+    // The request kept waiting for the lookups counts against its two minutes.
+    const waited = Date.now() - receivedAt
+    if (waited >= SAS_REQUEST_TTL_MS) return reject('expired')
+    if (!chosen) return reject('unannounced-key')
+    // Settled here, after the lookups: a check the user started meanwhile is in `sessions` by now.
+    const existing = this.sessions.get(peer)
+    let crossed = false
+    if (existing) {
+      if (existing.role !== 'initiator' || existing.state !== 'requested') return reject('busy')
+      if (message.sid > existing.id) return reject('crossed')
+      this.end(existing, 'crossed')
+      crossed = true
     }
     const session: Internal = {
       id: message.sid,
@@ -295,11 +336,11 @@ export class SasExchange {
       peerIdentityId: chosen.key.identityId,
       peerFull: fromFull,
       commitment: message.commitment,
+      ownFull,
       ...(crossed && { crossed: true as const }),
     }
     this.sessions.set(peer, session)
-    this.remember(session.id)
-    this.arm(session, SAS_REQUEST_TTL_MS)
+    this.arm(session, SAS_REQUEST_TTL_MS - waited)
     this.emitSession(session)
     for (const cb of this.requestListeners) cb(this.snapshot(session))
   }
@@ -308,6 +349,7 @@ export class SasExchange {
     peer: BareJID,
     fromFull: string,
     message: Extract<SasWireMessage, { type: 'answer' }>,
+    generation: number,
   ): Promise<void> {
     const session = this.sessions.get(peer)
     if (!session || session.id !== message.sid || session.role !== 'initiator') return
@@ -320,28 +362,40 @@ export class SasExchange {
     const key = (await this.deps.announcedKeys(peer)).find(
       (k) => k.protocolId === session.protocolId && sameFingerprint(k.fingerprint, message.fingerprint),
     )
-    if (this.sessions.get(peer) !== session || session.state !== 'requested') return
+    if (generation !== this.generation || this.sessions.get(peer) !== session || session.state !== 'requested') return
     if (!key || sameFingerprint(message.fingerprint, session.ownFingerprint)) {
       return this.finish(session, 'unannounced-key', true, fromFull)
     }
-    session.peerFull = fromFull
-    session.peerFingerprint = canonicalFingerprint(message.fingerprint)
-    session.peerIdentityId = key.identityId
-    session.number = message.number
+    const peerFingerprint = canonicalFingerprint(message.fingerprint)
     const responderMessage = encodeSasMcaMessage('responder', {
       sessionId: session.id,
       initiatorJid: this.deps.ownBareJid.toLowerCase(),
       responderJid: peer,
-      fingerprint: session.peerFingerprint,
+      fingerprint: peerFingerprint,
     })
-    const digits = await sasMcaCode(session.secret!, responderMessage, message.number)
-    if (this.sessions.get(peer) !== session) return
-    const opening = toHex(session.secret!)
+    const secret = session.secret!
+    const digits = await sasMcaCode(secret, responderMessage, message.number)
+    if (generation !== this.generation || this.sessions.get(peer) !== session) return
+    // The code is shown only once the opening is on the wire: before that the contact cannot derive it.
+    session.peerFull = fromFull
+    try {
+      await this.deps.send(fromFull, { type: 'open', sid: session.id, secret: toHex(secret) })
+    } catch (err) {
+      this.end(session, 'send-failed')
+      throw err
+    }
+    if (generation !== this.generation || this.sessions.get(peer) !== session) return
+    session.peerFingerprint = peerFingerprint
+    session.peerIdentityId = key.identityId
     this.setCode(session, digits)
-    await this.sendOrEnd(session, fromFull, { type: 'open', sid: session.id, secret: opening })
   }
 
-  private async onOpen(peer: BareJID, fromFull: string, message: Extract<SasWireMessage, { type: 'open' }>): Promise<void> {
+  private async onOpen(
+    peer: BareJID,
+    fromFull: string,
+    message: Extract<SasWireMessage, { type: 'open' }>,
+    generation: number,
+  ): Promise<void> {
     const session = this.sessions.get(peer)
     if (!session || session.id !== message.sid || session.role !== 'responder' || fromFull !== session.peerFull) return
     if (session.state !== 'answered') return this.finish(session, 'protocol-error', true)
@@ -353,20 +407,20 @@ export class SasExchange {
       fingerprint: session.peerFingerprint,
     })
     if (!secret || !(await openSasMcaCommitment(session.commitment!, initiatorMessage, secret))) {
-      if (this.sessions.get(peer) === session) await this.finish(session, 'bad-opening', true)
+      if (generation === this.generation && this.sessions.get(peer) === session) await this.finish(session, 'bad-opening', true)
       return
     }
     const stillAnnounced = (await this.deps.announcedKeys(peer)).some(
       (k) => k.protocolId === session.protocolId && sameFingerprint(k.fingerprint, session.peerFingerprint),
     )
-    if (this.sessions.get(peer) !== session || session.state !== 'answered') return
+    if (generation !== this.generation || this.sessions.get(peer) !== session || session.state !== 'answered') return
     if (!stillAnnounced) return this.finish(session, 'unannounced-key', true)
     const digits = await sasMcaCode(secret, session.responderMessage!, session.number!)
-    if (this.sessions.get(peer) !== session) return
+    if (generation !== this.generation || this.sessions.get(peer) !== session) return
     this.setCode(session, digits)
   }
 
-  private async onCancel(peer: BareJID, fromFull: string, message: Extract<SasWireMessage, { type: 'cancel' }>): Promise<void> {
+  private onCancel(peer: BareJID, fromFull: string, message: Extract<SasWireMessage, { type: 'cancel' }>): void {
     const session = this.sessions.get(peer)
     if (!session || session.id !== message.sid) return
     if (session.peerFull && fromFull !== session.peerFull) return
@@ -385,9 +439,17 @@ export class SasExchange {
     this.emitSession(session)
   }
 
-  private remember(sid: string): void {
-    this.seenSids.push(sid)
-    if (this.seenSids.length > 64) this.seenSids.shift()
+  private remember(peer: BareJID, sid: string): void {
+    const now = Date.now()
+    let ids = this.seen.get(peer)
+    if (!ids) this.seen.set(peer, (ids = new Map()))
+    for (const [id, until] of ids) if (until <= now) ids.delete(id)
+    ids.set(sid, now + SAS_REPLAY_MS)
+  }
+
+  private wasSeen(peer: BareJID, sid: string): boolean {
+    const until = this.seen.get(peer)?.get(sid)
+    return until !== undefined && until > Date.now()
   }
 
   private require(peer: BareJID, sid: string, state: SasSessionState): Internal {
@@ -401,9 +463,8 @@ export class SasExchange {
     clearTimeout(session.timer)
     session.timer = setTimeout(() => {
       if (this.sessions.get(session.peer) !== session) return
-      // The contact is told, so a device still showing the request closes it.
       void this.finish(session, 'expired', session.state !== 'code')
-    }, ms)
+    }, Math.max(0, ms))
   }
 
   private async sendOrEnd(session: Internal, to: string, message: SasWireMessage): Promise<void> {
@@ -415,9 +476,12 @@ export class SasExchange {
     }
   }
 
-  /** End the session, optionally telling the contact first. */
+  /**
+   * End the session and, when a device is bound or named, tell it. A request no device has answered
+   * is never cancelled by bare address: the contact's devices let their prompts lapse.
+   */
   private async finish(session: Internal, reason: SasEndReason, notify: boolean, to?: string): Promise<void> {
-    const target = to ?? session.peerFull ?? (session.role === 'initiator' ? session.peer : undefined)
+    const target = to ?? session.peerFull
     this.end(session, reason)
     if (notify && target) {
       await this.deps.send(target, { type: 'cancel', sid: session.id, ...(reason !== 'cancelled' && { reason }) }).catch(() => {})
@@ -432,6 +496,7 @@ export class SasExchange {
     session.endReason = reason
     session.secret = undefined
     session.number = undefined
+    session.code = undefined
     this.emitSession(session)
   }
 

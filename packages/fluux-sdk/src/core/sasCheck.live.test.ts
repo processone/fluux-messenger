@@ -38,7 +38,7 @@ interface Account { jid: string; password: string }
 interface Accounts { ws: string; alice: Account; bob: Account }
 
 describe.skipIf(!accountsPath)('live key check against a live server', () => {
-  it('reaches every device of the contact, gives both people one code, and leaves nothing in the archive or the offline store', async () => {
+  it('delivers the request to every device of the contact, the opening only to the answering one, and leaves no move in the archive or the offline store', async () => {
     const accounts = JSON.parse(readFileSync(accountsPath!, 'utf8')) as Accounts
     const t0 = Date.now()
     const timeline: Array<Record<string, unknown>> = []
@@ -68,10 +68,24 @@ describe.skipIf(!accountsPath)('live key check against a live server', () => {
 
     const { client: xmppClient, xml } = await import('@xmpp/client')
     const [bobLocal, bobDomain] = accounts.bob.jid.split('@')
+    // Every connection is registered here the moment it exists, so the final cleanup stops all of them.
+    const opened: Array<{ stop: () => Promise<unknown> }> = []
     const plain = (local: string, domain: string, password: string, resource: string) => {
       const c = xmppClient({ service: accounts.ws, username: local, domain, password, resource })
       c.on('error', () => {})
+      opened.push(c)
       return c
+    }
+    // Ordinary chat sent straight on an authenticated stream of Alice's account, so the control
+    // proves archive and offline storage work without going through the stand-in encryption plugin.
+    const [aliceLocal, aliceDomain] = accounts.alice.jid.split('@')
+    let aliceControl: ReturnType<typeof plain> | undefined
+    const sendControl = async (text: string) => {
+      if (!aliceControl) {
+        aliceControl = plain(aliceLocal, aliceDomain, accounts.alice.password, 'control')
+        await aliceControl.start()
+      }
+      await aliceControl.send(xml('message', { type: 'chat', to: accounts.bob.jid, id: `control-${Date.now()}` }, xml('body', {}, text)))
     }
 
     // One Bob device: a plain client behind a manager and the SasCheck module, like the SDK client.
@@ -119,10 +133,12 @@ describe.skipIf(!accountsPath)('live key check against a live server', () => {
       probe.on('stanza', (s: Element) => { if (s.is('message') && s.getChild('result', 'urn:xmpp:mam:2')) collected.push(s.toString()) })
       await probe.start()
       await probe.iqCaller.request(xml('iq', { type: 'set' }, xml('query', { xmlns: 'urn:xmpp:mam:2' })), 20_000)
-      await probe.stop()
+      await probe.stop().catch(() => {})
       return collected
     }
 
+    const sdkClients: Array<{ disconnect: () => Promise<unknown> }> = []
+    try {
     const laptop = await bobDevice('laptop')
     const tablet = await bobDevice('tablet')
 
@@ -130,6 +146,7 @@ describe.skipIf(!accountsPath)('live key check against a live server', () => {
     const { connectionStore } = await import('../stores/connectionStore')
     const { rosterStore } = await import('../stores/rosterStore')
     const alice = new XMPPClient({ debug: false })
+    sdkClients.push(alice)
     alice.subscribe('e2ee:manager-ready', () => {
       const manager = alice.e2ee
       if (manager && !manager.getPlugin('openpgp')) {
@@ -137,7 +154,6 @@ describe.skipIf(!accountsPath)('live key check against a live server', () => {
       }
     })
 
-    try {
       await alice.connect({ jid: accounts.alice.jid, password: accounts.alice.password, server: accounts.ws, resource: 'live-check' })
       await waitFor(() => connectionStore.getState().status === 'online', 20_000, 'Alice online')
       await waitFor(() => rosterStore.getState().hasContact(accounts.bob.jid), 20_000, 'Bob on Alice\'s roster')
@@ -161,6 +177,14 @@ describe.skipIf(!accountsPath)('live key check against a live server', () => {
       expect(a.code!.mine).toBe(b.code!.theirs)
       expect(a.code!.theirs).toBe(b.code!.mine)
       expect(tablet.sessions.at(-1)?.state).toBe('incoming')
+      // Delivery fence: a normal message reaches both devices after the opening, so what the tablet
+      // saw by then is all it will see. Only the answering device may have received the opening.
+      await sendControl(`fence ${t0}`)
+      await waitFor(() => ['laptop', 'tablet'].every((d) => seenOnWire.some((m) => m.device === d && m.stanza.includes(`fence ${t0}`))), 10_000, 'the fence on both devices')
+      const movesAt = (device: string) => seenOnWire.filter((m) => m.device === device && m.stanza.includes(NS_SAS)).map((m) => /type="(\w+)"/.exec(m.stanza.slice(m.stanza.indexOf('<sas-mca')))?.[1])
+      note('moves-seen', { laptop: movesAt('laptop'), tablet: movesAt('tablet') })
+      expect(movesAt('laptop')).toEqual(['request', 'open'])
+      expect(movesAt('tablet')).toEqual(['request'])
 
       // 3. Nothing was recorded by the exchange.
       expect(laptop.plugin.decisions).toEqual([])
@@ -170,7 +194,7 @@ describe.skipIf(!accountsPath)('live key check against a live server', () => {
 
       // 4. Control: a chat message from Alice to Bob is archived, so a missing headline means something.
       const controlText = `control ${t0}`
-      await alice.messages.sendMessage(accounts.bob.jid, controlText)
+      await sendControl(controlText)
       await new Promise((r) => setTimeout(r, 1_500))
 
       // 5. Bob goes offline; Alice asks again and sends another control message.
@@ -180,7 +204,7 @@ describe.skipIf(!accountsPath)('live key check against a live server', () => {
       const offlineStart = await alice.e2ee!.startSasCheck('openpgp', accounts.bob.jid)
       note('started-offline', { id: offlineStart.id })
       const offlineControl = `offline control ${t0}`
-      await alice.messages.sendMessage(accounts.bob.jid, offlineControl)
+      await sendControl(offlineControl)
       await new Promise((r) => setTimeout(r, 1_500))
       await alice.e2ee!.cancelSasCheck(accounts.bob.jid, offlineStart.id)
 
@@ -201,11 +225,9 @@ describe.skipIf(!accountsPath)('live key check against a live server', () => {
       expect(bobArchive.some((s) => s.includes(controlText))).toBe(true)
       expect(aliceArchive.filter((s) => s.includes(NS_SAS))).toEqual([])
       expect(bobArchive.filter((s) => s.includes(NS_SAS))).toEqual([])
-      await returning.c.stop()
     } finally {
-      await alice.disconnect().catch(() => {})
-      await laptop.c.stop().catch(() => {})
-      await tablet.c.stop().catch(() => {})
+      for (const c of sdkClients) await c.disconnect().catch(() => {})
+      for (const c of opened) await c.stop().catch(() => {})
       if (process.env.FLUUX_LIVE_TRANSCRIPT) writeFileSync(process.env.FLUUX_LIVE_TRANSCRIPT, JSON.stringify(timeline, null, 2))
     }
   }, 120_000)

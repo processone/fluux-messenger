@@ -289,5 +289,7 @@ describe('the routed modules', () => {
 
     expect(order(xml('message', { type: 'headline' }, xml('sas-mca', { xmlns: NS_SAS_MCA, type: 'cancel' })))).toEqual(['SasCheck', 'Chat'])
     expect(order(xml('message', { type: 'chat' }, xml('body', {}, 'hi')))).toEqual(['Chat'])
+    // Only a headline is a move: a chat message carrying the element is chat.
+    expect(order(xml('message', { type: 'chat' }, xml('sas-mca', { xmlns: NS_SAS_MCA, type: 'cancel' })))).toEqual(['Chat'])
   })
 })

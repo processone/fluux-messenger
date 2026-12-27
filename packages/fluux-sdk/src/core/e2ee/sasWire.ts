@@ -44,9 +44,21 @@ export function buildSasStanza(to: string, id: string, message: SasWireMessage):
   }
 }
 
-/** The move a stanza carries, or `null` for anything that is not a well-formed one. */
+const NS_DELAY = 'urn:xmpp:delay'
+
+/**
+ * Whether a stanza may carry a move: a live headline. Chat, normal and error messages, and anything a
+ * server replays from a store (it carries a delay stamp), are never moves.
+ */
+export function isLiveSasHeadline(stanza: XMLElementData): boolean {
+  return stanza.name === 'message'
+    && stanza.attrs.type === 'headline'
+    && !stanza.children.some((c) => typeof c !== 'string' && c.name === 'delay' && c.attrs.xmlns === NS_DELAY)
+}
+
+/** The move a stanza carries, or `null` for anything that is not a well-formed one in a live headline. */
 export function parseSasStanza(stanza: XMLElementData): SasWireMessage | null {
-  if (stanza.name !== 'message') return null
+  if (!isLiveSasHeadline(stanza)) return null
   const el = stanza.children.find(
     (c): c is XMLElementData => typeof c !== 'string' && c.name === 'sas-mca' && c.attrs.xmlns === NS_SAS_MCA,
   )

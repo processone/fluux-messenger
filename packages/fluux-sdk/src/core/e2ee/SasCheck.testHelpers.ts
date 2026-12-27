@@ -16,21 +16,34 @@ import type {
 export const FP_ALICE = 'AAAA1111'.repeat(5)
 export const FP_BOB = 'BBBB2222'.repeat(5)
 
+export interface ListedKey {
+  id: string
+  fingerprint: string
+  notUsedReason?: PeerIdentity['notUsedReason']
+  problem?: PeerIdentity['problem']
+}
+
 export class KeyPlugin implements E2EEPlugin {
-  readonly descriptor = {
-    id: 'openpgp',
-    displayName: 'OpenPGP',
-    securityLevel: 30,
-    features: { forwardSecrecy: false, postCompromiseSecurity: false, multiDevice: true, groupChat: false, asynchronous: true, deniability: false },
+  get descriptor() {
+    return {
+      id: this.protocolId,
+      displayName: this.protocolId,
+      securityLevel: 30,
+      features: { forwardSecrecy: false, postCompromiseSecurity: false, multiDevice: true, groupChat: false, asynchronous: true, deniability: false },
+    }
   }
   readonly decisions: Array<[string, string, string]> = []
-  constructor(private readonly own: string, private readonly peers: Record<string, { id: string; fingerprint: string }>) {}
+  constructor(
+    private readonly own: string,
+    private readonly peers: Record<string, ListedKey>,
+    private readonly protocolId = 'openpgp',
+  ) {}
   async init(_ctx: PluginContext): Promise<void> {}
   async shutdown(): Promise<void> {}
   async ensureIdentity() { return { fingerprint: this.own } }
   async getOwnFingerprint() { return this.own }
   async probePeer() { return { supported: true, ttl: 60 } }
-  async openConversation(target: ConversationTarget): Promise<ConversationHandle> { return { protocolId: 'openpgp', state: { target } } }
+  async openConversation(target: ConversationTarget): Promise<ConversationHandle> { return { protocolId: this.protocolId, state: { target } } }
   async closeConversation(): Promise<void> {}
   async encrypt(): Promise<never> { throw new Error('unused') }
   async decrypt(): Promise<never> { throw new Error('unused') }
@@ -42,7 +55,15 @@ export class KeyPlugin implements E2EEPlugin {
   async listPeerIdentities(peer: BareJID): Promise<PeerIdentity[]> {
     const key = this.peers[peer]
     return key
-      ? [{ id: key.id, fingerprint: key.fingerprint, trust: 'unknown', usedForEncryption: true, allowedDecisions: ['verified'] }]
+      ? [{
+          id: key.id,
+          fingerprint: key.fingerprint,
+          trust: 'unknown',
+          usedForEncryption: !key.notUsedReason && !key.problem,
+          ...(key.notUsedReason && { notUsedReason: key.notUsedReason }),
+          ...(key.problem && { problem: key.problem }),
+          allowedDecisions: ['verified'],
+        }]
       : []
   }
   async setIdentityTrust(peer: BareJID, id: string, decision: string): Promise<void> { this.decisions.push([peer, id, decision]) }

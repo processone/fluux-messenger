@@ -908,6 +908,7 @@ export class XMPPClient {
       void this.roomReadMarkers.invalidateSession()
       const manager = this.e2ee
       if (!manager || !this.currentJid || manager.getAccountJid() !== getBareJid(this.currentJid)) return
+      if (!isResumption) manager.resetSasChecks()
       manager.notifyReconnected({ resumed: isResumption })
     })
 
@@ -2076,7 +2077,7 @@ export class XMPPClient {
       xmpp: this.buildE2EEPrimitives(() => this.e2ee === manager && !!this.currentJid && getBareJid(this.currentJid) === bareJid),
       account: { jid: bareJid },
       logger: e2eeLogger,
-      getFullJid: () => this.currentJid ?? null,
+      getFullJid: () => this.getXmpp()?.jid?.toString() ?? null,
       isContact: (peer) => this.stores?.roster.hasContact(peer) ?? false,
       ...(this.e2eePlugins && { expectedPlugins: this.e2eePlugins }),
     })

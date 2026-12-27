@@ -25,9 +25,18 @@ describe('SAS-MCA math', () => {
     expect(await sasMcaCode(nA, mB, nB)).toBe('72233847')
   })
 
-  it('encodes each field with a two-byte length so field boundaries cannot shift', () => {
-    const a = encodeSasMcaMessage('initiator', { sessionId, initiatorJid: 'ab@x', responderJid: 'c@x', fingerprint: fpAlice })
-    const b = encodeSasMcaMessage('initiator', { sessionId, initiatorJid: 'a@x', responderJid: 'bc@x', fingerprint: fpAlice })
+  it('frames each field with a two-byte big-endian length', () => {
+    const bytes = encodeSasMcaMessage('initiator', { sessionId: 's', initiatorJid: 'a', responderJid: 'b', fingerprint: 'ff' })
+    const hex = (text: string) => toHex(new TextEncoder().encode(text))
+    expect(toHex(bytes)).toBe(
+      `000f${hex('fluux-sas-mca/1')}` + `0009${hex('initiator')}` + `0001${hex('s')}` + `0001${hex('a')}` + `0001${hex('b')}` + `0002${hex('FF')}`,
+    )
+  })
+
+  it('keeps field boundaries: the same text split between the two JIDs differently gives another message', () => {
+    // Without the length prefixes both would be the bytes of "...abc...".
+    const a = encodeSasMcaMessage('initiator', { sessionId, initiatorJid: 'ab', responderJid: 'c', fingerprint: fpAlice })
+    const b = encodeSasMcaMessage('initiator', { sessionId, initiatorJid: 'a', responderJid: 'bc', fingerprint: fpAlice })
     expect(toHex(a)).not.toBe(toHex(b))
   })
 

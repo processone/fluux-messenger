@@ -1,12 +1,15 @@
 /**
- * Short Authentication String (SAS) for peer fingerprint verification.
+ * Fingerprint-only Short Authentication String (SAS), kept for contacts whose
+ * client cannot run the live check (see `docs/SAS_VERIFICATION.md`).
  *
  * The SAS reduces an OpenPGP fingerprint pair to 8 decimal digits split
  * in two halves of 4. The intended UX is "cross-spoken": each peer reads
  * one half aloud while the other types it in. Both halves match only
- * when both clients see the same fingerprint pair — i.e. there is no
- * MITM swapping keys in transit. 8 digits give ~26.5 bits of entropy,
- * which makes a successful active attack a ~1-in-10^8 event per try.
+ * when both clients see the same fingerprint pair. Because both
+ * fingerprints are known before the code exists, an attacker who controls
+ * both keys can search for a colliding code offline (about 10^4 hashes), so
+ * this code does not defend against a prepared man-in-the-middle; the live
+ * check does.
  *
  * The derivation is symmetric: the inputs are sorted lexicographically
  * before hashing so both peers compute the same code regardless of who

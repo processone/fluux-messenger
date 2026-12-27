@@ -32,7 +32,7 @@ describe('sasWire', () => {
   })
 
   const wrap = (attrs: Record<string, string>) => ({
-    name: 'message', attrs: {}, children: [{ name: 'sas-mca', attrs: { xmlns: NS_SAS_MCA, ...attrs }, children: [] }],
+    name: 'message', attrs: { type: 'headline' }, children: [{ name: 'sas-mca', attrs: { xmlns: NS_SAS_MCA, ...attrs }, children: [] }],
   })
 
   it.each([
@@ -44,6 +44,22 @@ describe('sasWire', () => {
     ['an opening of the wrong length', { type: 'open', sid, secret: '00' }],
   ])('refuses %s', (_name, attrs) => {
     expect(parseSasStanza(wrap(attrs as Record<string, string>))).toBeNull()
+  })
+
+  it.each([
+    ['a chat message', { type: 'chat' }],
+    ['a normal message', {}],
+    ['an error reply', { type: 'error' }],
+  ])('refuses a well-formed move carried by %s', (_name, attrs) => {
+    const stanza = { ...wrap({ type: 'cancel', sid }), attrs }
+    expect(parseSasStanza(stanza)).toBeNull()
+  })
+
+  it('refuses a headline a server replayed from a store', () => {
+    const live = { ...wrap({ type: 'cancel', sid }), attrs: { type: 'headline' } }
+    expect(parseSasStanza(live)).toEqual({ type: 'cancel', sid })
+    const replayed = { ...live, children: [...live.children, { name: 'delay', attrs: { xmlns: 'urn:xmpp:delay', stamp: '2026-12-27T00:00:00Z' }, children: [] }] }
+    expect(parseSasStanza(replayed)).toBeNull()
   })
 
   it('ignores a stanza without the element', () => {

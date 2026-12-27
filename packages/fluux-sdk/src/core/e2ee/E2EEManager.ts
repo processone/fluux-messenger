@@ -2,7 +2,7 @@ import { getDomain } from '../jid'
 import { CapabilityCache, type CapabilityCacheOptions } from './CapabilityCache'
 import { isE2EEPluginError, E2EEPluginError } from './errors'
 import { createPluginStorage, type StorageBackend } from './PluginStorage'
-import { SasExchange, type SasSession } from './SasExchange'
+import { SasExchange, SasExchangeError, type SasSession } from './SasExchange'
 import { buildSasStanza, parseSasStanza } from './sasWire'
 import type {
   AccountInfo,
@@ -120,6 +120,9 @@ export class E2EEEncryptionRequiredError extends Error {
 
 const STRATEGY_UNAVAILABLE = 'strategy-unavailable'
 
+/** The only protocol whose keys the live short-code check compares. */
+const SAS_PROTOCOL_ID = 'openpgp'
+
 interface PluginRegistration {
   plugin: E2EEPlugin
   capabilities: CapabilityCache
@@ -197,9 +200,10 @@ export class E2EEManager {
       announcedKeys: async (peer) => {
         const groups = await this.listPeerIdentities(peer)
         return groups
-          .filter((g) => !g.listUnavailable)
+          .filter((g) => g.protocolId === SAS_PROTOCOL_ID && !g.listUnavailable)
           .flatMap((g) => g.identities
-            .filter((i) => i.fingerprint)
+            // A key the contact no longer publishes or one that failed validation is not an announcement.
+            .filter((i) => i.fingerprint && !i.problem && i.notUsedReason !== 'no-key' && i.notUsedReason !== 'invalid-key')
             .map((i) => ({ protocolId: g.protocolId, identityId: i.id, fingerprint: i.fingerprint })))
       },
       ...(options.isContact && { isContact: options.isContact }),
@@ -1259,6 +1263,9 @@ export class E2EEManager {
 
   /** Ask `peer`'s devices for a live check of the keys `protocolId` holds for both accounts. */
   startSasCheck(protocolId: string, peer: BareJID): Promise<SasSession> {
+    if (protocolId !== SAS_PROTOCOL_ID) {
+      return Promise.reject(new SasExchangeError('unsupported-protocol', `The live key check supports ${SAS_PROTOCOL_ID} only`))
+    }
     return this.sasExchange.start(protocolId, peer)
   }
 
@@ -1279,6 +1286,11 @@ export class E2EEManager {
   /** Close a check once the app has what it needs from it; the contact is not told. */
   releaseSasCheck(peer: BareJID, sessionId: string): void {
     this.sasExchange.release(peer, sessionId)
+  }
+
+  /** End every live check, for a new stream: moves in flight belong to a connection that is gone. */
+  resetSasChecks(): void {
+    this.sasExchange.shutdown('stream-changed')
   }
 
   getSasCheck(peer: BareJID): SasSession | null {
