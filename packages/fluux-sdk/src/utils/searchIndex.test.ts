@@ -1622,8 +1622,11 @@ describe('searchIndex', () => {
         // Read two real IndexedDB pages without indexing a full production-size page just to reach the next lookup.
         const pageSize = 2
         const iterate = messageCache.iterateAllMessages
-        const paging = vi.spyOn(messageCache, 'iterateAllMessages').mockImplementation((archiveKind, _size, onPage) =>
-          iterate(archiveKind, pageSize, onPage))
+        const withShortPages: typeof iterate = (archiveKind, ...page) => {
+          page[0] = pageSize
+          return iterate(archiveKind, ...page)
+        }
+        const paging = vi.spyOn(messageCache, 'iterateAllMessages').mockImplementation(withShortPages)
         const resolve = messageCache.resolveMessagesForIndex
         let failOnId: string | undefined = rows[(failAt - 1) * pageSize].id
         const fault = vi.spyOn(messageCache, 'resolveMessagesForIndex').mockImplementation(async (messages, scope) => {
