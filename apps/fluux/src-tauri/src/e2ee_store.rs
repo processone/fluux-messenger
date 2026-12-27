@@ -690,6 +690,8 @@ fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
         file.write_all(data)?;
         file.sync_all()?;
         drop(file);
+        #[cfg(all(test, target_os = "macos"))]
+        tests::interrupt_rotation_write();
         fs::rename(&temporary, path)?;
         sync_dir(path.parent().context("No sealed store directory")?)
     })();
@@ -787,4 +789,4 @@ fn secret_service_absent(connection: zbus::Result<zbus::blocking::Connection>) -
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

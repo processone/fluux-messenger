@@ -413,6 +413,41 @@ describe('performLogout', () => {
     } finally { vi.useRealTimers(); restore() }
   })
 
+  // FLM-2167 review: clearing local data waits for the erase logout started
+  // instead of erasing again, which could remove a sign-in saved since.
+  it('asks Android to erase once when a logout clearing local data stays current', async () => {
+    const restore = setPlatformForTesting({ shell: 'mobile', os: 'android' })
+    try {
+      saveSession(JID, 'secret', SERVER)
+      vi.mocked(deleteCredentials).mockClear()
+
+      await performLogout({ disconnect: vi.fn().mockResolvedValue(undefined), jid: JID, shouldCleanLocalData: true })
+
+      expect(deleteCredentials).toHaveBeenCalledOnce()
+      expect(getSession()).toBeNull()
+    } finally { restore() }
+  })
+
+  // FLM-2167 review: logout opens the sign-in form when it disconnects, and a
+  // sign-in made there must neither cancel Android's erase nor be erased by it.
+  it.each([false, true])('asks Android to erase once, before disconnecting, even when a new sign-in starts meanwhile (clear local data: %s)', async shouldCleanLocalData => {
+    const restore = setPlatformForTesting({ shell: 'mobile', os: 'android' })
+    try {
+      saveSession(JID, 'secret', SERVER)
+      vi.mocked(deleteCredentials).mockClear()
+      const disconnect = vi.fn(async () => {
+        markConnectActive()
+        saveSession('other@example.com', 'second-fixture', SERVER)
+      })
+
+      await performLogout({ disconnect, jid: JID, shouldCleanLocalData })
+
+      expect(deleteCredentials).toHaveBeenCalledOnce()
+      expect(vi.mocked(deleteCredentials).mock.invocationCallOrder[0]).toBeLessThan(disconnect.mock.invocationCallOrder[0])
+      expect(getSession()?.jid).toBe('other@example.com')
+    } finally { restore() }
+  })
+
   it('keeps the previous outer logout bound on Windows', async () => {
     const restore = setPlatformForTesting({ shell: 'desktop', os: 'windows' })
     vi.useFakeTimers()

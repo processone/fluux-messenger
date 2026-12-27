@@ -14,6 +14,10 @@ CLASSIFY="$ROOT/scripts/ci-changed-scopes.sh"
 
 failures=0
 
+# Flags passed to the classifier. expect_branch sets them for the task branch
+# check; expect (the batch and ci.yml mode) leaves them empty.
+CLASSIFY_ARGS=()
+
 # expect <description> <expected js> <expected rust> <expected desktop_updates> <path>...
 expect() {
     local desc="$1" want_js="$2" want_rust="$3" want_updates="$4"
@@ -25,7 +29,7 @@ expect() {
 
     local got want
     # scripts/inspector/ci-scope.test.mjs exercises the inspector output separately.
-    got="$(printf '%s' "$input" | bash "$CLASSIFY" | grep -E '^(js|rust|desktop_updates)=')"
+    got="$(printf '%s' "$input" | bash "$CLASSIFY" ${CLASSIFY_ARGS[@]+"${CLASSIFY_ARGS[@]}"} | grep -E '^(js|rust|desktop_updates)=')"
     want="js=$want_js"$'\n'"rust=$want_rust"$'\n'"desktop_updates=$want_updates"
 
     if [ "$got" = "$want" ]; then
@@ -121,6 +125,46 @@ docs_at_limit=()
 for ((i = 1; i < 3000; i++)); do docs_at_limit+=("docs/example-$i.md"); done
 expect "complete docs list"          false false false "${docs_at_limit[@]}"
 expect "possibly truncated list"     true  true  true  "${docs_at_limit[@]}" docs/example-3000.md
+
+# --- Task branch check: iPhone, Swift and push test scripts --------------------
+# Only the task branch check passes --branch-check. The batch full suite (ci.yml)
+# runs the same paths in default mode and must keep the full scopes.
+expect_branch() {
+    CLASSIFY_ARGS=(--branch-check)
+    expect "$@"
+    CLASSIFY_ARGS=()
+}
+
+expect_branch "iPhone test script"         false false false scripts/ios-privacy-cover.test.mjs
+expect_branch "iPhone test scripts together" false false false scripts/ios-notifications.test.mjs scripts/ios-hinge-layout.test.mjs
+expect_branch "top-level Swift test"       false false false scripts/native-tests/PrivacyCoverTests.swift
+expect_branch "iPhone Swift fixture with rust"  false true  false scripts/native-tests/PreviewLedgerTests.swift apps/fluux/src-tauri/src/ios/notification_previews.rs
+expect_branch "APNs push test script"      false false false scripts/apns-test.mjs
+expect_branch "iPhone-only branch"         false false false scripts/ios-share-schemes.test.mjs scripts/native-tests/IOSQuickWinsTests.swift scripts/apns-test.mjs
+expect_branch "iPhone tests with Rust"     false true  false scripts/ios-hinge-layout.test.mjs apps/fluux/src-tauri/src/ios/notification_previews.rs
+expect_branch "iPhone tests with app"      true  false false scripts/ios-hinge-layout.test.mjs apps/fluux/src/components/conversation/MessageBubble.tsx
+expect_branch "iPhone tests with docs"     false false false scripts/ios-hinge-layout.test.mjs docs/IOS_DEVELOPMENT.md
+
+# Unknown or deeper files keep the fail-safe even with the flag.
+expect_branch "iOS script that is not a test" true true true scripts/ios-helper.mjs
+expect_branch "Swift helper in a subfolder"   true true true scripts/native-tests/ios-share/Sender.swift
+expect_branch "Swift under desktop updates"   true true true scripts/native-tests/desktop-updates/mac-ui/ProofDriver.swift
+expect_branch "iOS test in a subfolder"       true true true scripts/ios-folder/check.test.mjs
+expect_branch "native-tests module"           true true true scripts/native-tests/NotificationSwiftModules.mjs
+expect_branch "macOS Objective-C fixture"     true true true scripts/native-tests/MacCommunicationTests.m
+expect_branch "macOS Objective-C loader"      true true true scripts/native-tests/MacWidgetLoaderLink.m
+expect_branch "macOS widgets Swift fixture"   true true true scripts/native-tests/MacWidgetsTests.swift
+expect_branch "macOS share Swift fixture"     true true true scripts/native-tests/SharedURLTests.swift
+expect_branch "new iPhone fixture not listed" true true true scripts/native-tests/NotNamedYetTests.swift
+expect_branch "APNs script sibling"           true true true scripts/apns-test.mjs.bak
+expect_branch "unknown with iPhone test"      true true true scripts/ios-hinge-layout.test.mjs services/gateway/main.go
+expect_branch "empty input"                   true true true
+
+# The batch full suite (ci.yml) classifies the same paths without the flag.
+expect "batch: iPhone test script"           true  true  true  scripts/ios-privacy-cover.test.mjs
+expect "batch: Swift test file"              true  true  true  scripts/native-tests/PrivacyCoverTests.swift
+expect "batch: APNs push test script"        true  true  true  scripts/apns-test.mjs
+expect "batch: iPhone-only branch"           true  true  true  scripts/ios-share-schemes.test.mjs scripts/native-tests/IOSQuickWinsTests.swift scripts/apns-test.mjs
 
 echo ""
 if [ "$failures" -ne 0 ]; then

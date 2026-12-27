@@ -14,6 +14,16 @@ export interface ChangelogEntry {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: '0.21.0',
+    date: 'Unreleased',
+    sections: [{
+      type: 'added',
+      items: [
+        'Verify an OpenPGP key with a live short-code check while both contacts have Fluux open. If the check cannot run, compare full fingerprints instead. Existing verifications stay in place; consider re-checking important contacts verified with an earlier short code.',
+      ],
+    }],
+  },
+  {
     version: '0.20.0',
     date: 'Unreleased',
     sections: [{
@@ -26,6 +36,7 @@ export const changelog: ChangelogEntry[] = [
       type: 'changed',
       items: [
         'Switching chats and rooms is faster in WebKit browsers on Linux.',
+        'If macOS refuses keychain access when OMEMO starts, choose Ask macOS again in Settings → Encryption → OMEMO to retry without restarting Fluux. Fluux also retries encrypted messages that arrived from the archive while the keychain was locked.',
         'When you switch chats or rooms, the previous conversation stays visible briefly while the next one loads. Its controls are disabled and its message editor releases keyboard focus during the switch.',
         'On iPhone, Fluux no longer shows a notification for a room message you sent from another device or app, for a push meant for another account, or for a push that arrives after you sign out. The last two used to show a generic “New activity” alert.',
         'Opening a one-to-one chat loads recent messages in a single batch on supported browsers and checks for updates in batches when archive IDs are grouped together',
@@ -42,6 +53,13 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
+        'Search now leaves out messages and mentions from people you ignore in a room, and the replies quoting them, in the results and the search preview. Older messages and reactions that carry only a nickname stay visible in Search, because Fluux cannot confirm who wrote them, unless you ignored that person in a room that knows people only by nickname.',
+        'On Android, tapping a message notification while Fluux is still running in the background now opens that chat or room. Fluux used to come forward on the screen it was showing',
+        'In the Android app held in landscape, the clock and status icons no longer cover the Messages header or the More actions button at the top of a conversation.',
+        'Signing out now ends your session on the server right away, so your contacts see you go offline. Depending on the server, they could see you online for several minutes after you signed out.',
+        'On Android, notifications show the Fluux speech bubble in the status bar and the notification header instead of a generic information icon.',
+        'On Android, notifications for messages, requests and invitations show their text when expanded, which is how Android shows the newest one. Expanded, they showed only the sender or title.',
+        'On Android, Remember me now keeps you signed in after Android closes Fluux in the background, even if your server does not offer FAST sign-in tokens. Fluux stores your password on the phone, encrypted with a key that never leaves the Android Keystore, and uses it only for the account and server you signed in to. Logging out or signing in without Remember me removes it, and Fluux tells you if Android reports that it could not.',
         'Removing a room while it is opening now cancels the jump to that room, even if you add it again right away.',
         'In one-to-one chats and when sharing, Enter, Tab and the arrow keys stay with your input method while it is still composing text, such as Korean or Chinese, as they already did in rooms. They no longer send the message or pick an emoji suggestion before you finish.',
         'Fluux now fetches an automatic link preview in a one-to-one chat only after it confirms the message was sent without end-to-end encryption, whichever encryption method is on.',
@@ -62,6 +80,7 @@ export const changelog: ChangelogEntry[] = [
         'If this device cannot save an OpenPGP trust decision, such as verifying or refusing a contact’s key, Fluux now shows an error and keeps the key’s previous decision. It could report success, lose the decision at the next start and then warn that the trust data had been changed',
         'Emoji search in your app language now finds names written with œ or æ when you type oe or ae, such as coeur for the hearts in French, in the emoji picker and in suggestions while you type a message',
         'On Android, Fluux no longer crashes when Back closes its last screen, such as the sign-in screen or the conversation list.',
+        'Phone keyboards no longer capitalize or autocorrect the Server field on the sign-in screen, and a server address that starts with Tcp:// or TLS:// now signs in like its lowercase form. Before, such an address failed with a connection error.',
       ],
     }],
   },

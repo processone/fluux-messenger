@@ -45,6 +45,13 @@ xcrun swiftc scripts/native-tests/macos-keychain/Fixture.swift -o "$LAB/fixture"
 codesign -s - -i net.processone.fluux "$LAB/owner"
 codesign -s - -i net.processone.fluux.dev "$LAB/reader"
 export FLUUX_PROBE_KEYCHAIN="$HOME/fixture.keychain-db" FLUUX_PROBE_READER="$LAB/reader"
+if [[ "${1:-}" == "rotation" ]]; then
+  export FLUUX_PROBE_KEYCHAIN="$HOME/rotation.keychain-db" FLUUX_PROBE_ACTION=rotation
+  "$LAB/fixture" create "$FLUUX_PROBE_KEYCHAIN" "$HOME/password"
+  cd apps/fluux
+  FLUUX_ROTATION_LAB="$LAB" ../../node_modules/.bin/vitest run src/e2ee/nativeRotation.test.ts
+  exit
+fi
 probe() {
   FLUUX_PROBE_ACTION="$2" python3 - "$LAB/$1" <<'PYPROBE'
 import subprocess, sys

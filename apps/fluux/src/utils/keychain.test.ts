@@ -18,6 +18,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 // Import after mocking
 import { hasSavedCredentials, saveCredentials, getCredentials, deleteCredentials, resetKeychainLaunchStateForTesting } from './keychain'
+import { savedPasswordKept } from './savedPasswordNotice'
 
 const STORAGE_KEY = 'xmpp-has-saved-credentials'
 
@@ -48,6 +49,14 @@ describe('keychain utilities', () => {
       localStorage.setItem(STORAGE_KEY, 'true')
       expect(hasSavedCredentials()).toBe(true)
     })
+
+    // FLM-2167 review: Android's Remember me choice gates its saved password;
+    // desktop keeps counting it from the flag alone.
+    it('on desktop counts a saved password whatever the Remember me choice', () => {
+      localStorage.setItem(STORAGE_KEY, 'true')
+      localStorage.setItem('xmpp-remember-me', 'false')
+      expect(hasSavedCredentials()).toBe(true)
+    })
   })
 
   describe('saveCredentials', () => {
@@ -64,18 +73,14 @@ describe('keychain utilities', () => {
       warnSpy.mockRestore()
     })
 
-    it('saves to the iOS keychain but not on Android, which has none yet', async () => {
+    // FLM-2167: Android keeps the Remember me password natively too, so it survives process death without FAST.
+    it.each(['ios', 'android'] as const)('saves to the native store on %s', async (os) => {
       mockInvoke.mockResolvedValue(undefined)
-      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
-      usePlatform('mobile', 'android')
+      usePlatform('mobile', os)
       await saveCredentials('user@example.com', 'password', null)
-      expect(mockInvoke).not.toHaveBeenCalled()
 
-      usePlatform('mobile', 'ios')
-      await saveCredentials('user@example.com', 'password', null)
       expect(mockInvoke).toHaveBeenCalledWith('save_credentials', { jid: 'user@example.com', password: 'password', server: null })
-      warnSpy.mockRestore()
     })
 
     it('should call invoke with correct parameters when in Tauri', async () => {
@@ -233,6 +238,140 @@ describe('keychain utilities', () => {
 
       expect(mockInvoke).toHaveBeenCalledWith('delete_credentials', { force: true })
       expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
+    })
+
+    // FLM-2167 review: Android's erase shows no prompt, so logout erases even
+    // after the webview lost the flag; desktop still skips (test above).
+    it('erases on Android without the saved-credentials flag', async () => {
+      usePlatform('mobile', 'android')
+      mockInvoke.mockResolvedValue(undefined)
+
+      await deleteCredentials()
+
+      expect(mockInvoke).toHaveBeenCalledWith('delete_credentials')
+    })
+
+    // FLM-2167 review: a Remember me save still running when logout erases
+    // must not land after the erase, and a sign-in saved after that logout
+    // must not be erased by it.
+    it('runs Android saves and erases one at a time, in the order asked', async () => {
+      usePlatform('mobile', 'android')
+      localStorage.setItem('xmpp-remember-me', 'true')
+      let releaseFirstSave!: () => void
+      mockInvoke.mockImplementation((command: string, args?: { jid?: string }) =>
+        command === 'save_credentials' && args?.jid === 'first@example.com'
+          ? new Promise<void>((resolve) => { releaseFirstSave = resolve })
+          : Promise.resolve())
+      const started = () => mockInvoke.mock.calls.map(([command, args]) => args?.jid ? `${command} ${args.jid}` : command)
+
+      const first = saveCredentials('first@example.com', 'first-password', null)
+      await vi.waitFor(() => expect(started()).toEqual(['save_credentials first@example.com']))
+      const erase = deleteCredentials()
+      const second = saveCredentials('second@example.com', 'second-password', null)
+      // Lets both calls run as far as they can while the first save is held.
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(started()).toEqual(['save_credentials first@example.com'])
+
+      releaseFirstSave()
+      await Promise.all([first, erase, second])
+
+      expect(started()).toEqual(['save_credentials first@example.com', 'delete_credentials', 'save_credentials second@example.com'])
+      expect(hasSavedCredentials()).toBe(true)
+    })
+
+    // FLM-2167 review: an unticked Remember me sign-in whose erase gave up
+    // waiting behind an earlier save must not have that save make the
+    // password usable again.
+    it('keeps a save that lands after an Android erase gave up from making the password usable', async () => {
+      usePlatform('mobile', 'android')
+      vi.useFakeTimers()
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        localStorage.setItem('xmpp-remember-me', 'true')
+        let releaseSave!: () => void
+        mockInvoke.mockImplementation((command: string) => command === 'save_credentials'
+          ? new Promise<void>((resolve) => { releaseSave = resolve })
+          : new Promise(() => {}))
+        const save = saveCredentials('user@example.com', 'secret', null)
+        await vi.dynamicImportSettled()
+        // The unticked sign-in saves its choice, then erases (LoginScreen).
+        localStorage.setItem('xmpp-remember-me', 'false')
+        const erase = deleteCredentials()
+        await vi.advanceTimersByTimeAsync(2500)
+        await erase
+
+        releaseSave()
+        await save
+        expect(localStorage.getItem(STORAGE_KEY)).toBe('true')
+        expect(hasSavedCredentials()).toBe(false)
+      } finally { errors.mockRestore(); vi.useRealTimers() }
+    })
+
+    // FLM-2167 review: the sign-in form and the chat view show a saved
+    // password Android refused to erase, until a later erase (below) or save
+    // replaces the record; a refused erase is logged, not thrown, and clears
+    // the flag.
+    it('raises the notice for a refused Android erase until a later save replaces the record', async () => {
+      usePlatform('mobile', 'android')
+      localStorage.setItem(STORAGE_KEY, 'true')
+      localStorage.setItem('xmpp-remember-me', 'true')
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        mockInvoke.mockRejectedValueOnce(new Error('Saved sign-in could not be erased (IOException)'))
+        await deleteCredentials()
+        expect(savedPasswordKept.getState()).toBe(true)
+        expect(hasSavedCredentials()).toBe(false)
+
+        mockInvoke.mockResolvedValueOnce(undefined)
+        await saveCredentials('user@example.com', 'secret', null)
+        expect(savedPasswordKept.getState()).toBe(false)
+      } finally { errors.mockRestore() }
+    })
+
+    // FLM-2167 review: the notice follows what the store did, in its order,
+    // not the deadline logout and sign-in stop waiting at, which an earlier
+    // save still running can outlast.
+    it('keeps the notice for a refused Android erase when an earlier save finishes after its deadline', async () => {
+      usePlatform('mobile', 'android')
+      vi.useFakeTimers()
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        let releaseSave!: () => void
+        mockInvoke.mockImplementation((command: string) => command === 'save_credentials'
+          ? new Promise<void>((resolve) => { releaseSave = resolve })
+          : Promise.reject(new Error('Saved sign-in could not be erased (IOException)')))
+        const save = saveCredentials('user@example.com', 'secret', null)
+        await vi.dynamicImportSettled()
+        const erase = deleteCredentials()
+        await vi.advanceTimersByTimeAsync(2500)
+        await erase
+
+        releaseSave()
+        await save
+
+        await vi.waitFor(() => expect(savedPasswordKept.getState()).toBe(true))
+      } finally { errors.mockRestore(); vi.useRealTimers() }
+    })
+
+    it('removes the notice when an Android erase is confirmed after its deadline', async () => {
+      usePlatform('mobile', 'android')
+      vi.useFakeTimers()
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        mockInvoke.mockRejectedValueOnce(new Error('Saved sign-in could not be erased (IOException)'))
+        await deleteCredentials()
+        expect(savedPasswordKept.getState()).toBe(true)
+        let confirmErase!: () => void
+        mockInvoke.mockReturnValueOnce(new Promise<void>((resolve) => { confirmErase = resolve }))
+        const erase = deleteCredentials()
+        await vi.advanceTimersByTimeAsync(2500)
+        await erase
+        expect(savedPasswordKept.getState()).toBe(true)
+
+        confirmErase()
+
+        await vi.waitFor(() => expect(savedPasswordKept.getState()).toBe(false))
+      } finally { errors.mockRestore(); vi.useRealTimers() }
     })
 
     // FLM-79 S2: a user can answer a native authorization dialog after 2.5 s.

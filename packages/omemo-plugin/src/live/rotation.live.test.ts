@@ -73,6 +73,37 @@ describe.runIf(ws)('desktop signed prekey rotation over ejabberd', () => {
   const bundle = (observer: LivePeer, owner: LivePeer, version: Protocol = 'omemo2') =>
     observer.bundle({ owner: owner.jid, device: owner.device, version })
 
+  scenario('recovers the same legacy key after rejection, lost acknowledgement and restart', async ({ fixture, root, connect }) => {
+    const peer = await connect('legacyobserver', undefined, ['legacy'])
+    const open = (rotationClock: number) => fixture.connect('legacyreceiver', 'desktop', ['legacy'], {
+      stateRoot: root, manualArchive: true, legacyRotation: true, rotationClock, opportunistic: true,
+    })
+    const target = await open(start)
+    const original = await bundle(peer, target, 'legacy')
+    await target.rotationFault('reject')
+    await target.rotateAt(start + period)
+    expect(await target.rotationSnapshot()).toMatchObject({ active: 1, pending: 2, originalSlot: false })
+    expect(await bundle(peer, target, 'legacy')).toEqual(original)
+    await target.rotationFault('lose-ack')
+    await target.rotateAt(start + period + 1)
+    const visible = await bundle(peer, target, 'legacy')
+    expect(visible).toMatchObject({ signed: 2, item: 'current', preKeys: original.preKeys })
+    expect((await target.rotationSnapshot()).expiresAt).toBeUndefined()
+    await target.logout()
+    const confirmedAt = start + period + day
+    const resumed = await open(confirmedAt)
+    expect(resumed.device).toBe(target.device)
+    expect(await bundle(peer, resumed, 'legacy')).toEqual(visible)
+    expect(await resumed.rotationSnapshot()).toMatchObject({ active: 2, previous: 1, confirmedAt, expiresAt: confirmedAt + period })
+    await exactlyOnce(resumed, await protectedSend(peer, resumed, 'The library opens at noon.', 'legacy'))
+    await resumed.rotateAt(confirmedAt + period)
+    expect(await resumed.rotationSnapshot()).toMatchObject({ active: 3, previous: 2 })
+    const reply = await protectedSend(resumed, peer, 'I will see you there.', 'legacy')
+    expect(reply.wire.recipients.legacy).toContainEqual({ device: peer.device, keyExchange: false })
+    await exactlyOnce(peer, reply)
+    return { original: original.signed, recovered: visible.signed, confirmedAt, expiresAt: confirmedAt + period }
+  })
+
   // FLM-2002: a rejected or ambiguous write never starts grace. An inbound
   // first exchange must work with a visible candidate even without its ack.
   scenario('keeps both keys across rejection and lost acknowledgement, and republishes a concurrent refill', async ({ connect }) => {

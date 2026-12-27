@@ -36,6 +36,8 @@ vi.mock('@fluux/sdk', () => ({
   useXMPPContext: vi.fn(() => ({
     client: {
       disconnect: vi.fn().mockResolvedValue(undefined),
+      subscribe: () => () => {},
+      e2ee: null,
     },
   })),
   // Consumed at module load by packages/openpgp-plugin/src/verificationSync.ts (VERIFICATIONS_NODE).

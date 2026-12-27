@@ -215,6 +215,18 @@ keeping the account button above the navigation area without widening the gap tw
 When the keyboard is docked, the footer keeps its ordinary WebView spacing. The icon
 rail and other sidebar surfaces do not use the native fallback.
 
+## Status bar
+
+The plugin also publishes the system bars' top inset, in density-independent pixels,
+as `--android-system-bars-inset-top`. The app's top padding uses the larger of that
+value and `env(safe-area-inset-top)`. Android System WebView 133 fills the CSS top
+inset from the display cutout alone. In landscape the cutout is on a side, so that
+inset reads 0 and the status bar would cover the header. A WebView that does count
+the status bar reports the same edge, and the larger value keeps it from being added
+twice. A hidden status bar reports 0. Overlays that read `env(safe-area-inset-top)`
+themselves, such as touch menus, full-screen code and toasts, do not use the native
+value.
+
 ## Proxy, generated configuration and limitations
 
 The proxy supports STARTTLS, direct TLS and SRV discovery using Android's active
@@ -241,7 +253,18 @@ The ordinary build has no enabled push
 provider; see [Closed-app push bridge](#closed-app-push-bridge).
 
 While the app is connected, message and actionable-event notifications use the
-Tauri notification plugin. With sound disabled, Android 8 and later use a
+Tauri notification plugin. Each names `ic_stat_fluux` as its small icon, which the
+status bar and the notification header show. Preparation installs this
+white-on-transparent vector of the launcher's speech-bubble glyph from
+`apps/fluux/src-tauri/mobile/android/ic_stat_fluux.xml`, with a keep rule so
+release resource shrinking does not remove it. Without it the plugin falls back to
+Android's information icon. Do not set `plugins.notification` in the Tauri
+configuration instead: the plugin accepts no configuration there, and the app
+fails to start. Fluux also sends the notification text as the
+plugin's large body, so Android shows it in the big text style both collapsed
+and expanded; Android expands the newest notification. Without it, the plugin
+uses an inbox style with no lines, and the expanded notification shows only its
+title. With sound disabled, Android 8 and later use a
 low-importance channel without vibration. Below Android 8, this path uses the
 default notification behavior and cannot guarantee silent system notifications.
 The in-app sound preference still applies; see the [notification sound
@@ -263,6 +286,36 @@ both the layout and visual viewports to the area above the keyboard. The shared
 modal viewport hook detects this reduction against the screen height on Android
 and switches dialogs to their keyboard scrolling mode, so the whole dialog,
 including the Browse rooms list, can be scrolled in portrait and landscape. Re-run
+`npm run tauri:android:prepare -w @xmpp/fluux` after editing the plugin.
+
+## Remembered sign-in
+
+With **Remember me** ticked, the Android app keeps the password as the desktop
+and iPhone apps do in the system keychain, so it signs in again after Android
+ends its process, whether or not the server offers FAST tokens. The preparation
+script copies `apps/fluux/src-tauri/mobile/android/CredentialStorePlugin.kt`
+into the generated app. It seals the one saved sign-in with an AES-GCM key that
+the Android Keystore generates and never exports, and writes the result to
+`credentials-v1.bin` in the app's `no_backup` folder, which Android leaves out of
+cloud backups and device transfers. Each save replaces the whole record, and is
+reported saved only once the plugin reads the new record back. Like the iPhone
+keychain item, the file is readable after the phone's first unlock. Logging out
+and signing in with Remember me unticked delete the file without decrypting it,
+and the plugin confirms it is gone; saves and deletions run one at a time in the
+order asked, so a deletion lands after every earlier save and before every later
+one. Logout asks for its deletion before it disconnects, so a sign-in made on the
+form that opens saves after it. When the plugin reports that a deletion failed,
+the sign-in form and the chat view say so for the rest of that launch, or until a
+later deletion or save replaces the record. The notice is kept in memory only, so
+it is gone once Android ends the app, although the app still leaves the kept
+password unused. Clearing Fluux's storage in Android settings is the last resort,
+and also deletes all other local Fluux data. Only a read that finds no file, or
+one the key cannot open, clears the web app's saved-sign-in flag; any other read
+failure keeps it, so the next launch tries again. Startup and the login form use
+the saved password only while the Remember me choice saved at the last sign-in is
+on, and only for the account and server last entered in the form, not after
+logout; the form drops it when either changes. A FAST token, when the server
+offers one, stays in WebView storage as on desktop. Re-run
 `npm run tauri:android:prepare -w @xmpp/fluux` after editing the plugin.
 
 ## Troubleshooting and validation
@@ -330,7 +383,7 @@ Both binaries installed, launched and behaved the same except where noted:
 | `files` | Partial. Attaching a file through the system picker uploaded bytes matching the fixture, and the contact received the link once. The upload went over cleartext HTTP to `localhost` on the emulator, forwarded to the host server with `adb reverse`; an ordinary HTTPS upload service was not tried. Download, cancelled saves, denied permission, paste and cached media were not tried. |
 | `notifications` | Failed. Alerts appear while connected and a tap brings the app forward, but the expanded alert hides the message text, the status bar shows a generic system icon, and a tap opens the conversation list instead of the conversation. On the debug build, sign-in continued after the permission was denied, and the prompt returned after relaunch. Whether a denied permission suppresses alerts was not checked. |
 | `shell` | Failed. Pressing Back on the root screen aborts the process (`FORTIFY: pthread_mutex_lock called on a destroyed mutex`), and in landscape the status bar overlaps the header. The composer stays above the keyboard, Back closes the keyboard before navigating, and an external link opens the browser and returns. Once, the keyboard capitalized the typed `tcp://` server address, which then failed to connect; four later attempts did not reproduce it. |
-| `secrets` | Passed, with a limitation. With Remember me, reopening after the process is killed restored the session through FAST. Without FAST the sign-in form returns with an empty password. That is the expected fallback: the Android app keeps the password only in WebView session storage for reloads, so nothing persists it after process death. The Remember me option does not tell the user so. After logout, relaunch shows the sign-in form. |
+| `secrets` | Passed, with a limitation. With Remember me, reopening after the process is killed restored the session through FAST. Without FAST the sign-in form returns with an empty password. That is the expected fallback: the Android app keeps the password only in WebView session storage for reloads, so nothing persists it after process death. The Remember me option does not tell the user so. After logout, relaunch shows the sign-in form. The [remembered sign-in](#remembered-sign-in) store, added after this run, keeps the password across process death. |
 
 On the debug build, whose console reaches logcat, the SDK logged `platform: desktop`
 for every session. The same value sets the XMPP client identity in discovery replies,
@@ -348,7 +401,8 @@ and are not counted as an app result.
 
 The ordinary Android build includes the bridge but has no provider, creates no
 remote-alert channel, and keeps closed-app alerts off. It does not depend on
-Firebase. Local alerts use the existing notification path. iOS APNs is a
+Firebase. Local alerts use the existing notification path. A remote alert uses
+the same `ic_stat_fluux` small icon. iOS APNs is a
 separate capability. A qualified adapter build must declare the
 `com.processone.fluux.push.route` application metadata, install its matching
 `AndroidPushProvider` in the frontend before account startup, and implement

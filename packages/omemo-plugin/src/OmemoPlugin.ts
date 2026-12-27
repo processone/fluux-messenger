@@ -159,11 +159,12 @@ export class OmemoPlugin implements E2EEPlugin {
   private maintenanceRun?: Promise<void>
   private registrationRecovery?: () => void
   private allowRotation = false
+  private legacyPublicationDenied = false
   private retryDelay = 1_000
   private readonly rng: (n: number) => Uint8Array = (n) => crypto.getRandomValues(new Uint8Array(n))
   private readonly now: () => number
 
-  constructor(private readonly options: { rotationGuard?: () => void; now?: () => number } = {}) {
+  constructor(private readonly options: { rotationGuard?: () => void; now?: () => number; legacyRotation?: boolean } = {}) {
     this.now = options.now ?? Date.now
   }
 
@@ -213,7 +214,10 @@ export class OmemoPlugin implements E2EEPlugin {
     const myDeviceId = acc.publishableDeviceId()
     await this.enqueuePublication(async () => {
       check()
-      if (this.options.rotationGuard) await acc.prepareInitialSignedPreKey(check)
+      if (this.options.rotationGuard) {
+        await acc.prepareInitialSignedPreKey(check)
+        await acc.prepareLegacyRotation(check, this.options.legacyRotation === true)
+      }
       await this.publishBundles(acc, VERSIONS, check, true)
       if (this.options.rotationGuard) await acc.confirmSignedPreKeyRegistration(this.now(), check)
     })
@@ -1045,6 +1049,7 @@ export class OmemoPlugin implements E2EEPlugin {
   private async publishBundles(acc: OmemoAccount, versions: readonly OmemoProtocol[], check: () => void,
     register = false, pending = false): Promise<void> {
     for (const version of versions) {
+      if (!register && version === 'legacy' && this.legacyPublicationDenied) continue
       if (!register && !pending && !acc.isBundleDirty(version)) continue
       check()
       if (register) await acc.replenishPreKeys(version)
@@ -1053,7 +1058,18 @@ export class OmemoPlugin implements E2EEPlugin {
         (await acc.hasPendingSignedPreKey()) || !acc.hasAcknowledgedBundle(version)) {
         const { bundle, revision } = await acc.bundleForPublication(version)
         check()
-        await publishBundle(this.ctx.xmpp, id, bundle, version)
+        try {
+          await publishBundle(this.ctx.xmpp, id, bundle, version)
+        } catch (error) {
+          check()
+          const condition = (error as { condition?: string } | null)?.condition
+          if (version === 'legacy' && this.options.rotationGuard && condition &&
+              ['forbidden', 'not-authorized', 'not-allowed', 'feature-not-implemented'].includes(condition)) {
+            this.legacyPublicationDenied = true
+            this.ctx.logger.warn('OMEMO: legacy publication suspended until reconnect', condition)
+          }
+          throw error
+        }
         const promoted = await acc.confirmBundlePublication(version, bundle.spkId, revision, this.now(), check)
         if (promoted && this.registrationRecovery) {
           check()
@@ -1091,6 +1107,7 @@ export class OmemoPlugin implements E2EEPlugin {
     this.maintenanceRun = undefined
     this.registrationRecovery = undefined
     this.allowRotation = false
+    this.legacyPublicationDenied = false
     this.retryDelay = 1_000
   }
 
@@ -1125,18 +1142,35 @@ export class OmemoPlugin implements E2EEPlugin {
     const run = this.enqueuePublication(async () => {
       check()
       const acc = await this.ensureAccount()
-      const { pending } = await acc.maintainSignedPreKeys(check, allowRotation)
-      if (allowRotation || pending) await this.publishBundles(acc, ['omemo2'], check, false, pending)
-      const next = await acc.maintainSignedPreKeys(check, allowRotation)
+      let delay = Infinity
+      let failed = false
+      for (const version of VERSIONS) {
+        check()
+        try {
+          // Turning off creation still allows pending publication and expiry.
+          const blocked = version === 'legacy' && this.legacyPublicationDenied
+          const create = !blocked && allowRotation && (version === 'omemo2' || this.options.legacyRotation === true)
+          let next = await acc.maintainSignedPreKeys(check, create, version)
+          if (!blocked && (next.pending || (create && acc.isBundleDirty(version)))) {
+            await this.publishBundles(acc, [version], check, false, next.pending)
+            next = await acc.maintainSignedPreKeys(check, create, version)
+          }
+          if (!blocked && (next.pending || (create && acc.isBundleDirty(version)))) delay = 0
+          else if (next.dueAt !== null) delay = Math.min(delay, next.dueAt - this.now())
+        } catch {
+          // A failed legacy publication must not starve OMEMO 2 or vice versa.
+          if (version !== 'legacy' || !this.legacyPublicationDenied) failed = true
+        }
+      }
       check()
+      if (failed) throw new Error('Signed prekey maintenance failed')
       this.retryDelay = 1_000
-      if (next.pending || (allowRotation && acc.isBundleDirty('omemo2'))) reschedule(0)
-      else if (next.dueAt !== null) reschedule(next.dueAt - this.now())
-    }).catch((error: unknown) => {
+      if (Number.isFinite(delay)) reschedule(delay)
+    }).catch(() => {
       if (epoch !== this.publicationEpoch) return
       // An offline or changed account must be explicitly resumed by its host.
       try { check() } catch { return }
-      this.ctx.logger.warn('OMEMO: signed prekey maintenance will retry', error)
+      this.ctx.logger.warn('OMEMO: signed prekey maintenance will retry')
       reschedule(this.retryDelay)
       this.retryDelay = Math.min(60_000, this.retryDelay * 2)
     }).finally(() => {

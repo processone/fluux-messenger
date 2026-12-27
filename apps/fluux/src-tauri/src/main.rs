@@ -1390,6 +1390,9 @@ fn main() {
     let identifier = context.config().identifier.clone();
     #[cfg(all(target_os = "macos", feature = "startup-recovery-lab"))]
     startup_recovery::lab::assert_identity(&identifier);
+    #[cfg(all(target_os = "macos", feature = "omemo-rotation-lab"))]
+    let _no_dialogs = security_framework::os::macos::keychain::SecKeychain::disable_user_interaction()
+        .expect("rotation lab requires noninteractive keychain access");
     // Must run before anything opens the app's directories: the log file
     // below, the plugins, and the webview's storage.
     #[cfg(feature = "windows-gui-test")]

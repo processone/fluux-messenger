@@ -1076,6 +1076,9 @@ mod native {
             return;
         }
         let _no_dialogs = SecKeychain::disable_user_interaction().unwrap();
+        if action == "rotation" {
+            return crate::e2ee_store::tests::rotation_probe(home, Secrets::new(raw));
+        }
         // Saving must not wait for the other copy's access prompt (R1).
         // The launcher releases this barrier only after the writer has finished.
         // Native operations still target the explicit disposable keychain.
@@ -1429,15 +1432,28 @@ mod native {
 
     pub fn secrets() -> &'static Secrets<Keychain> {
         static SECRETS: OnceLock<Secrets<Keychain>> = OnceLock::new();
+        #[cfg(feature = "omemo-rotation-lab")]
+        return SECRETS.get_or_init(|| {
+            let home = std::path::PathBuf::from(std::env::var_os("FLUUX_STARTUP_LAB_HOME").unwrap());
+            assert!(home.join(".fluux-keychain-test-home").is_file());
+            let path = home.join("rotation.keychain-db");
+            assert_eq!(path.canonicalize().unwrap(), home.canonicalize().unwrap().join("rotation.keychain-db"));
+            assert_eq!(std::env::var_os("FLUUX_PROBE_KEYCHAIN").as_deref(), Some(path.as_os_str()));
+            Secrets::new(Keychain {
+                keychain: Some(SecKeychain::open(path).expect("missing disposable keychain")),
+                ..Keychain::default()
+            })
+        });
+        #[cfg(not(feature = "omemo-rotation-lab"))]
         SECRETS.get_or_init(|| Secrets::new(Keychain::default()))
     }
 }
-#[cfg(all(target_os = "macos", not(feature = "startup-recovery-lab")))]
+#[cfg(all(target_os = "macos", any(not(feature = "startup-recovery-lab"), feature = "omemo-rotation-lab")))]
 pub use native::secrets;
-#[cfg(all(target_os = "macos", feature = "startup-recovery-lab"))]
+#[cfg(all(target_os = "macos", feature = "startup-recovery-lab", not(feature = "omemo-rotation-lab")))]
 #[path = "macos_secrets/lab.rs"]
 mod lab;
-#[cfg(all(target_os = "macos", feature = "startup-recovery-lab"))]
+#[cfg(all(target_os = "macos", feature = "startup-recovery-lab", not(feature = "omemo-rotation-lab")))]
 pub use lab::secrets;
 
 #[cfg(test)]

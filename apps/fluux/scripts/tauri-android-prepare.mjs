@@ -54,6 +54,9 @@ export function prepareAndroid(project) {
   const pluginPath = join(main, 'java/com/processone/fluux/keyboard/KeyboardInsetsPlugin.kt')
   mkdirSync(dirname(pluginPath), { recursive: true })
   copyFileSync(mobileSource('KeyboardInsetsPlugin.kt'), pluginPath)
+  const credentialsPath = join(main, 'java/com/processone/fluux/credentials/CredentialStorePlugin.kt')
+  mkdirSync(dirname(credentialsPath), { recursive: true })
+  copyFileSync(mobileSource('CredentialStorePlugin.kt'), credentialsPath)
   const pushSources = join(main, 'java/com/processone/fluux/push')
   mkdirSync(pushSources, { recursive: true })
   for (const source of ['AndroidPush.kt', 'AndroidPushPlugin.kt']) {
@@ -62,6 +65,13 @@ export function prepareAndroid(project) {
   const values = join(main, 'res/values')
   mkdirSync(values, { recursive: true })
   copyFileSync(mobileSource('push-strings.xml'), join(values, 'fluux_push_strings.xml'))
+  // Without this drawable the notification plugin falls back to Android's information icon.
+  const drawables = join(main, 'res/drawable')
+  mkdirSync(drawables, { recursive: true })
+  copyFileSync(mobileSource('ic_stat_fluux.xml'), join(drawables, 'ic_stat_fluux.xml'))
+  const raw = join(main, 'res/raw')
+  mkdirSync(raw, { recursive: true })
+  copyFileSync(mobileSource('notification-keep.xml'), join(raw, 'fluux_notification_keep.xml'))
   const policyPath = join(main, 'res/xml/fluux_network_security_config.xml')
   mkdirSync(dirname(policyPath), { recursive: true })
   writeFileSync(policyPath, `<?xml version="1.0" encoding="utf-8"?>

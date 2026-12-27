@@ -245,7 +245,7 @@ export type { IgnoredUser } from './stores/ignoreStore'
 
 // Conversation sync types
 export type { SyncedConversation } from './core/modules/ConversationSync'
-export { isMessageFromIgnoredUser, isReplyToIgnoredUser, filterIgnoredReactions } from './stores/ignoreStore'
+export { isMessageFromIgnoredUser, isReplyToIgnoredUser, filterIgnoredReactions, hideIgnoredRoomMessages } from './stores/ignoreStore'
 
 // Notification state utilities (pure functions for badge computation, etc.)
 export type { NotifyLevel } from './core/notifyLevel'
@@ -736,6 +736,8 @@ export { canSetAffiliation, canSetRole, canKick, canBan, canModerate, getAvailab
 // XEP-0156: Discovering Alternative XMPP Connection Methods
 export { discoverWebSocket, discoverXmppEndpoints } from './utils/websocketDiscovery'
 export type { DiscoveryResult, DiscoveryAttempt, DiscoveryDiagnostics } from './utils/websocketDiscovery'
+// The `server` connect option in the form connect() uses, so an app can save the same address.
+export { normalizeServerScheme } from './core/modules/connectionSession'
 
 // =============================================================================
 // PLATFORM UTILITIES

@@ -107,6 +107,7 @@ export function liveMessagingFixture(ws: string) {
   return {
     async connect(user: string, resource: string, formats: Protocol[], options: {
       stateRoot?: string; desktopOutbox?: boolean; reuseDeviceId?: number; opportunistic?: boolean; manualArchive?: boolean; rotationClock?: number
+      legacyRotation?: boolean
       rejectInitialRotationPublish?: boolean
     } = {}): Promise<LivePeer> {
       const key = `${user}/${resource}`
@@ -121,7 +122,7 @@ export function liveMessagingFixture(ws: string) {
       if (installation?.peer) throw new Error('Log out before reopening an installation')
       const worker = new PeerWorker({ ws, user, resource, formats, directory: installation?.directory, desktopOutbox: options.desktopOutbox,
         reuseDeviceId: options.reuseDeviceId, opportunistic: options.opportunistic, manualArchive: options.manualArchive,
-        rotationClock: options.rotationClock, rejectInitialRotationPublish: options.rejectInitialRotationPublish })
+        legacyRotation: options.legacyRotation, rotationClock: options.rotationClock, rejectInitialRotationPublish: options.rejectInitialRotationPublish })
       workers.add(worker)
       if (installation) installation.peer = worker
       const identity = await worker.request('connect', undefined)
@@ -157,6 +158,8 @@ export function liveMessagingFixture(ws: string) {
         publication: (input) => worker.request('publication', input),
         mask: (input) => worker.request('mask', input),
         bundle: (input) => worker.request('bundle', input),
+        legacyRotation: (input) => worker.request('legacyRotation', input),
+        legacyExchange: (input) => worker.request('legacyExchange', input),
         rotationFault: (input) => worker.request('rotationFault', input),
         rotationSnapshot: () => worker.request('rotationSnapshot', undefined),
         rotateAt: (input) => worker.request('rotateAt', input),

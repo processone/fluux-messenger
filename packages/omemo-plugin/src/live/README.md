@@ -86,8 +86,8 @@ A restart terminates the previous Node worker and starts another with fresh SDK 
 fixture and advances a test clock without changing the host clock. For a
 non-native server, register `rotationtarget` paired with `rotationstable`,
 `rotationdelayed`, `rotationexpired`, `rotationarchive`, `rotationfresh`, and
-`rotationlegacy`; also register the pairs `publishreceiver` / `publishsender`
-and `retryreceiver` / `retryobserver`. Give each pair reciprocal `both` roster
+`rotationlegacy`; also register the pairs `publishreceiver` / `publishsender`,
+`retryreceiver` / `retryobserver` and `legacyreceiver` / `legacyobserver`. Give each pair reciprocal `both` roster
 subscriptions and use the same fixture password pattern.
 
 The suite injects a rejection before forwarding an IQ and simulates a dropped
@@ -107,8 +107,10 @@ bundle, local keys, session writes or trust, and no response. The test
 compares the legacy `current` item's signed public key before and after rotation. It records
 sanitized IDs and outcomes in `omemo-rotation-observations.json` when
 `OMEMO_LIVE_EVIDENCE` is set. It uses the SDK and plugin against real PEP and MAM
-with disposable file storage; it does not exercise the native sealed store or
-qualify legacy signed-prekey rotation.
+with disposable file storage. The separate legacy pair exercises rejected
+and unacknowledged writes, restart recovery of the same key and a second
+rotation with an established session. Native keychain storage is outside
+this suite.
 
 The [desktop interoperability report](../../../../docs/OMEMO_INTEROP.md#live-compatibility-results) records earlier real-server exchanges with Python reference peers, Gajim and Dino. Those are versioned external-client observations, not results from these simulated capability profiles.
 
@@ -189,6 +191,69 @@ The temporary observation file is deleted with the server state.
 
 Exactly-once checks count visible Android text and readable SDK messages.
 They do not measure internal decryption calls or inspect the Android database.
+
+### Legacy signed-prekey rotation
+
+Run this scenario separately with the same prerequisites and pinned APK.
+
+```bash
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --legacy-rotation
+```
+
+Conversations initiates one chat with four legacy-only Fluux installations.
+The disposable server holds the first payload in memory before routing it.
+The test reads each device's signed and one-time prekey IDs from that message
+and compares them with the published bundles.
+
+- One device establishes a session before rotation and continues after expiry.
+- One publishes the replacement before Conversations starts the session.
+- Two rotate while the message is held and reopen their original profiles.
+  One retains the key until one millisecond before expiry. The other reaches
+  expiry and must expose no plaintext, consume no prekey and write no session.
+
+The 28-day overlap uses a simulated elapsed time from confirmed publication.
+The workers opt in to the production plugin's legacy rotation and call
+maintenance with a controlled clock. The devices publish IDs 1, 2 and 3.
+Only receipt of the actual publish acknowledgement starts each overlap.
+The host and Android clocks stay unchanged. No desktop build flag is needed.
+
+#### Python Oldmemo, Gajim and Dino
+
+Use the same arm64 macOS build, bottles and OTP as above. Run each peer
+separately with ports 45281–45283 free. The APK and Android SDK are only
+needed for Conversations. For Oldmemo, create a Python 3.14 environment.
+
+```bash
+python3.14 -m venv "$LAB/rotation-python"
+export OMEMO_INTEROP_PYTHON="$LAB/rotation-python/bin/python"
+"$OMEMO_INTEROP_PYTHON" -m pip install 'OMEMO==2.1.0' 'twomemo[xml]==2.1.0' 'oldmemo[xml]==2.1.0' 'slixmpp==1.18.0'
+bash packages/omemo-plugin/src/live/legacy-peers.sh "$LAB/bottles" oldmemo
+```
+
+For the Linux clients, create a new dedicated Lima VM named
+`fluux-rotation`. The driver uses its SSH config, an isolated D-Bus session,
+Xvfb and fresh profiles. It forwards guest loopback port 5222 to the
+disposable server and supplies its public certificate per process.
+
+```bash
+limactl start -y --name=fluux-rotation --plain --cpus=3 --memory=4 --disk=20 template:ubuntu-26.04
+ssh -F "$HOME/.lima/fluux-rotation/ssh.config" lima-fluux-rotation \
+  'sudo apt-get update && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gajim=2.4.3-1 dino-im=0.5.1-1build2 xvfb xauth xdotool dbus-x11 fonts-dejavu-core python3-gi bubblewrap gstreamer1.0-plugins-base gstreamer1.0-plugins-good'
+bash packages/omemo-plugin/src/live/legacy-peers.sh "$LAB/bottles" gajim
+bash packages/omemo-plugin/src/live/legacy-peers.sh "$LAB/bottles" dino
+limactl stop fluux-rotation
+limactl delete fluux-rotation
+```
+
+Oldmemo uses Slixmpp for STARTTLS, real PEP discovery and stanza delivery.
+Gajim runs its GTK application and sends through the client API. Gajim
+immediately sends key transport when it discovers each bundle. Only in
+this case, the server simulates loss of those initial payload-free controls
+so the first text carries a real prekey exchange. Dino creates its profile
+schema, then the driver seeds the account and encrypted chat preference
+and types into the chat with xdotool. The driver checks the decrypted text
+and encryption markers in both Linux clients' local message databases.
+It never seeds sessions or modifies their OMEMO databases.
 
 ### Encrypted attachments
 
@@ -1066,3 +1131,141 @@ stanza from MAM without showing its plaintext. The driver reopens the
 contact’s security details and checks that the replacement fingerprint
 is still verified. The plugin tests additionally control the order of query replies and cover unavailable lists, duplicate
 notifications and retained trust after reopening storage.
+
+### Packaged macOS rotation and explicit keychain retry
+
+Use the Android prerequisites above, including the verified Conversations APK,
+Homebrew bottles, SDK and loopback ports. Build from the repository root on
+macOS with the SDK and OMEMO packages compiled.
+
+```sh
+bash scripts/native-tests/omemo/build.sh rotation
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --desktop-rotation
+```
+
+The build produces an ad hoc signed Fluux Rotation Lab.app with bundled
+frontend assets. The lab-only Cargo feature requires the startup lab identity
+and disposable HOME. It directs the macOS secrets backend to an explicit
+temporary keychain and disables interactive system dialogs. The test driver
+uses rendered controls for login, OMEMO activation, fingerprint verification,
+keychain retry and messaging. Only this build opts into legacy rotation and
+advances the plugin clock by 29 days after the initial exchange.
+
+The WebSocket proxy on 127.0.0.1:45285 forwards traffic to ejabberd on 45281.
+It withholds the first successful result for the replacement legacy bundle.
+The driver kills the process, locks the test keychain, checks that registration
+is blocked, unlocks it externally and clicks **Ask macOS again** in Settings.
+It compares the acknowledged public keys and inspects the legacy message
+headers before and after a further forced restart. The Android driver checks
+the decrypted text in Conversations and sends a fresh reply in the same chat.
+
+### Delayed Conversations starts in MAM during keychain recovery
+
+Use the same macOS and Android prerequisites and rebuild the packaged lab.
+
+```sh
+bash scripts/native-tests/omemo/build.sh rotation
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --desktop-rotation-mam
+```
+
+Two installations of the packaged app register on the same account, each
+with a separate home and macOS keychain. Conversations encrypts a single
+first message for both. The disposable ejabberd fixture holds the stanza
+before routing until both installations have rotated and gone offline.
+The proxy suppresses direct offline copies. The driver matches the offline
+ID to the server's MAM log, inspects the forwarded key exchange for each
+device and requires the original signed prekey ID.
+
+Each installation opens the archived chat while locked, then retries access
+through Settings. The plugin clock is advanced relative to the first
+rotation. At 29 days the old key has expired and the row must show a
+terminal decryption failure. At 27 days it must open exactly once. Neither
+archive read spends the one-time prekey. An archived start cannot establish
+a live session. Fluux starts one on its first live send, then reuses it
+after a forced restart and the next rotation. The driver checks plaintext
+in both UIs and checks encrypted headers and absence of test plaintext on
+the wire.
+
+### Mixed MAM backlog across a desktop crash
+
+Use the same isolated macOS keychain, Android emulator and ejabberd prerequisites.
+
+```sh
+bash scripts/native-tests/omemo/build.sh rotation
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --mixed-mam
+```
+
+Conversations establishes a verified session with Fluux. Two independent
+Fluux OMEMO senders on the Android account then use previously published
+bundles to generate delayed first messages. The lab advances only the
+rotation clock on the desktop, rotating on days 29 and 58. The driver
+checks the five MAM results in order against ejabberd's offline IDs and
+inspects each encrypted header.
+
+| Position | Sender and expected outcome | At crash |
+| --- | --- | --- |
+| 1 | Conversations session, readable | Recorded at interruption |
+| 2 | Expired first key, terminal failure | Saved |
+| 3 | Retained second key, readable | Saved |
+| 4–5 | Conversations session, readable | Pending |
+
+After **Ask macOS again**, the private build pauses before the fourth
+row’s deferred read. The driver records which IDs are complete in IndexedDB
+and sends SIGKILL. Completion order can differ from display order. On relaunch,
+the proxy suppresses all five messages, including MAM replays. With the
+keychain locked, both the chat and cache must retain the partial result.
+After another retry, both must contain exactly five rows in order. The
+expired row must remain unreadable and the other four texts must each
+appear once. A live exchange in both directions must reuse the session.
+
+### Live Conversations traffic during a second recovery crash
+
+Run the extended variant with the same lab prerequisites.
+
+```sh
+bash scripts/native-tests/omemo/build.sh rotation
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --mixed-mam-live
+```
+
+The first crash follows two durable archive outcomes. Fluux restores the
+five rows and unlocks. After one more outcome is saved, the lab pauses
+deferred decryption with two archive rows still pending. The checkpoints
+use actual saved IDs because the pending index can differ from display order.
+
+Conversations sends two new messages on the established session while the
+proxy blocks MAM copies. The driver compares their direct encrypted stanza
+IDs with ejabberd's online deliveries. Both new texts must be durable with
+the same two archive rows still pending before the driver kills Fluux again.
+
+On the next launch, the proxy blocks redelivery of all seven messages.
+Before unlock, the cache and chat must match the second crash checkpoint.
+After unlock, both must show the five archived rows followed by the two live
+rows, with six unique plaintexts and one terminal failure. A final round trip
+checks that the session still works without a new key exchange.
+
+### Overlapping MAM replay and live delivery during recovery
+
+Use the same packaged lab and disposable accounts as the two-crash test.
+
+```sh
+bash scripts/native-tests/omemo/build.sh rotation
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --mixed-mam-overlap
+```
+
+With two deferred rows pending after the first crash, Conversations sends
+one live message. Fluux must save it before Conversations sends the next.
+The proxy holds the second direct stanza while the desktop requests the
+latest page using the SDK's normal chat MAM query. The test checks the
+following order for the seven message IDs on the desktop connection.
+
+1. The five original archive results, including the saved outcomes.
+2. The archive copy of the first live message.
+3. The second live message delivered directly.
+4. The archive copy of that second message.
+
+The replay can resolve pending rows. It must preserve every saved outcome
+and leave both live messages readable. The driver kills Fluux again and
+blocks further copies on restart. The cache and chat must restore exactly
+the recorded progress, then show all seven rows in order with six readable
+texts and one terminal failure. A final encrypted round trip must reuse the
+existing session.

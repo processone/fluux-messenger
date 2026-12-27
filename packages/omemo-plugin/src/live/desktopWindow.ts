@@ -1,22 +1,52 @@
-import { spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, open, readFile, unlink } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, readFile, unlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
-const bundle = fileURLToPath(new URL('../../../../apps/fluux/src-tauri/target/omemo-ui/', import.meta.url))
+const standard = fileURLToPath(new URL('../../../../apps/fluux/src-tauri/target/omemo-ui/', import.meta.url))
+
+export type MixedBacklog = {
+  items: { id: string; body: string; expired?: boolean }[]
+  completed: string[]
+  cut: number
+  byCount?: boolean
+  interrupt: boolean
+}
 
 export async function desktopWindow(root: string, scenario:
+  | { kind: 'rotation'; phone: number; fingerprint: string
+      archive?: { profile: 'early' | 'late' | 'mixed'; mixed?: MixedBacklog; days: number; id?: string; body?: string; expired?: boolean } }
   | { kind: 'remove'; stale: number; fingerprint: string }
   | { kind: 'recovery'; phone: number; fingerprint: string }
   | { kind: 'approve'; persistent?: boolean; phone: number; fingerprint: string }) {
+  const rotation = scenario.kind === 'rotation'
+  const bundle = rotation ? join(standard, '../omemo-rotation-ui') : standard
   const token = await readFile(join(bundle, 'token'), 'utf8')
-  const home = await mkdtemp(join(root, 'desktop-'))
+  const archive = scenario.kind === 'rotation' ? scenario.archive : undefined
+  const home = archive ? join(root, 'desktop-' + archive.profile) : await mkdtemp(join(root, 'desktop-'))
+  let resumed = !!archive?.days
+  if (archive && !resumed) await mkdir(home, { mode: 0o700 })
+  const env = { ...process.env, HOME: home, CFFIXED_USER_HOME: home, FLUUX_STARTUP_LAB_HOME: home }
+  const keychain = join(home, 'rotation.keychain-db')
+  const password = join(home, 'password')
+  let locked = false
+  function fixture(action: 'create' | 'lock' | 'unlock') {
+    if (!rotation) throw new Error('Requires disposable native keychain')
+    execFileSync(join(bundle, 'fixture'), [action, keychain, password], { env, timeout: 15_000 })
+    locked = action === 'lock'
+  }
+  if (rotation && !resumed) {
+    await writeFile(join(home, '.fluux-keychain-test-home'), '', { flag: 'wx' })
+    await writeFile(password, randomBytes(24).toString('hex'), { mode: 0o600, flag: 'wx' })
+    fixture('create')
+  }
   let failure: Error | undefined
   let stage = 'starting'
-  let resumed = false
+  if (archive?.id || archive?.mixed) fixture('lock')
   let stopping = false
   let device = 0
   let ids: string[] = []
@@ -33,9 +63,9 @@ export async function desktopWindow(root: string, scenario:
       for await (const chunk of req) body += chunk
       const report = JSON.parse(body)
       stage = report.stage
-      if (process.env.OMEMO_ANDROID === 'desktop-crash') console.info('Desktop checkpoint', stage)
+      if (rotation || process.env.OMEMO_ANDROID === 'desktop-crash') console.info('Desktop checkpoint', stage)
       ids = report.ids ?? []
-      if (stage === 'boot') respond({ ...scenario, resumed })
+      if (stage === 'boot') respond({ ...scenario, resumed, locked })
       else if (stage === 'failed') {
         failure = new Error('Desktop UI failed at ' + report.current + ' ' + JSON.stringify(report.controls))
         respond({})
@@ -53,10 +83,11 @@ export async function desktopWindow(root: string, scenario:
   const store = scenario.kind === 'recovery' || (scenario.kind === 'approve' && scenario.persistent) ? await open(path, 'wx+', 0o600) : undefined
   if (store) await unlink(path)
   function launch() {
-    const child = spawn(join(bundle, 'fluux'), [], {
+    const binary = rotation ? 'Fluux Rotation Lab.app/Contents/MacOS/Fluux Startup Lab' : 'fluux'
+    const child = spawn(join(bundle, binary), [], {
       cwd: home, stdio: store ? ['ignore', 'ignore', 'ignore', store.fd] : 'ignore',
       env: {
-        ...process.env, HOME: home, CFFIXED_USER_HOME: home, FLUUX_STARTUP_LAB_HOME: home,
+        ...env, FLUUX_PROBE_KEYCHAIN: rotation ? keychain : undefined,
         FLUUX_STARTUP_LAB_RESTART: store ? '1' : undefined,
       },
     })
@@ -73,9 +104,17 @@ export async function desktopWindow(root: string, scenario:
     server.closeAllConnections()
   }
   return {
+    lock() {
+      if (stage !== 'crashed') throw new Error('Lock requires cold restart')
+      fixture('lock')
+    },
+    unlock() {
+      if (stage !== 'locked') throw new Error('Expected refusal in Settings')
+      fixture('unlock')
+    },
     messageIds: () => ids,
     async crash() {
-      if (scenario.kind !== 'recovery' || !['written', 'submitted'].includes(stage) || failure) {
+      if (failure || !(rotation || (scenario.kind === 'recovery' && ['written', 'submitted'].includes(stage)))) {
         throw failure ?? new Error('Desktop not at crash boundary')
       }
       await stop('SIGKILL')
@@ -84,7 +123,7 @@ export async function desktopWindow(root: string, scenario:
       reply = undefined
     },
     async restart() {
-      if (!store || !['done', 'crashed'].includes(stage) || failure) throw failure ?? new Error('Desktop not ready for restart')
+      if ((!store && !rotation) || !['done', 'crashed'].includes(stage) || failure) throw failure ?? new Error('Desktop not ready for restart')
       await stop()
       reply = undefined
       stage = 'restarting'
@@ -96,7 +135,7 @@ export async function desktopWindow(root: string, scenario:
     async wait(expected: string) {
       // A new native process must load the webview, reconnect and reopen
       // its OMEMO store before the registration screen becomes available.
-      const attempts = expected === 'registered' && resumed ? 1200 : 600
+      const attempts = archive || (expected === 'registered' && resumed) ? 1200 : 600
       for (let i = 0; i < attempts; i++) {
         if (failure) throw failure
         if (stage === expected && reply) return device

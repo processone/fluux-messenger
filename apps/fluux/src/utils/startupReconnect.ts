@@ -1,5 +1,6 @@
-import { getDomain, hasFastToken } from '@fluux/sdk'
+import { getBareJid, getDomain, hasFastToken } from '@fluux/sdk'
 import { platform } from '@/platform'
+import { getConnectionServerOptions } from '@/config/wellKnownServers'
 import { hasSavedCredentials } from '@/utils/keychain'
 
 /**
@@ -24,7 +25,20 @@ export function standaloneStartupReconnect(): StandaloneStartupReconnect | null 
   if (rememberMe && savedJid && effectiveServer && hasFastToken(savedJid)) {
     return { kind: 'fast-token', jid: savedJid, server: effectiveServer }
   }
-  // Password saved in the OS keychain (desktop, iOS), no FAST token.
+  // Password saved in the OS keychain (desktop, iOS, Android), no FAST token.
   if (platform().nativeKeychain && hasSavedCredentials()) return { kind: 'keychain' }
   return null
+}
+
+/**
+ * Whether a saved sign-in may sign in to the account and server given. Android
+ * binds the saved password to the server it was saved for as well, compared as
+ * the connection targets both resolve to, so changing the server asks for the
+ * password again; the other platforms match the account only.
+ */
+export function savedSignInFits(saved: { jid: string; server: string | null }, jid: string, server: string): boolean {
+  if (getBareJid(saved.jid.trim()) !== getBareJid(jid.trim())) return false
+  const host = platform()
+  if (host.shell !== 'mobile' || host.os !== 'android') return true
+  return getConnectionServerOptions(saved.jid.trim(), saved.server || '').server === getConnectionServerOptions(jid.trim(), server).server
 }

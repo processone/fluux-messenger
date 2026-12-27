@@ -160,6 +160,7 @@
         "hasStableInstallIdentity",
         "interceptsInAppNavigation",
         "keyNeedsSessionPassphrase",
+        "nativeKeychain",
         "nativeXmppProxy",
         "notificationsManagedByOS",
         "opensLinksInSystemBrowser",

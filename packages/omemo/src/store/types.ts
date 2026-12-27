@@ -4,6 +4,8 @@ export interface IdentityRecord {
   deviceId: number
   /** Distinguishes a new rotation-capable identity from a migrated one before rotation state exists. */
   trackInitialSignedPreKey?: true
+  /** Once migrated, absence of the legacy rotation record is a storage error. */
+  legacyRotationMigrated?: true
 }
 export interface SignedPreKeyRecord {
   id: number
@@ -14,6 +16,7 @@ export interface SignedPreKeyRecord {
 export interface SignedPreKeyRotationState {
   active: SignedPreKeyRecord
   confirmedAt: number | null
+  observedAt?: number
   pending?: SignedPreKeyRecord
   previous?: { key: SignedPreKeyRecord; expiresAt: number }
 }
@@ -49,6 +52,7 @@ export interface OmemoStore {
   loadSignedPreKey(id: number): Promise<SignedPreKeyRecord | null>
   saveSignedPreKey(id: number, r: SignedPreKeyRecord): Promise<void>
   signedPreKeyRotation?: SignedPreKeyRotationStore
+  legacySignedPreKeyRotation?: SignedPreKeyRotationStore
 
   loadPreKey(id: number): Promise<PreKeyRecord | null>
   savePreKey(id: number, r: PreKeyRecord): Promise<void>

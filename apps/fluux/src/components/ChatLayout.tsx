@@ -57,6 +57,7 @@ import { useEventsDesktopNotifications } from '@/hooks/useEventsDesktopNotificat
 import { useSDKErrorToasts } from '@/hooks/useSDKErrorToasts'
 import { useSavedScopeStore, useSavedSelectionStore } from '@/stores/savedScopeStore'
 import { useSavedRefusalToast } from '@/hooks/useSavedRefusalToast'
+import { useSavedPasswordToast } from '@/hooks/useSavedPasswordToast'
 import { useSavedOpener } from '@/hooks/useSavedOpener'
 import { useReactionNotifications } from '@/hooks/useReactionNotifications'
 import { reportStartupShell } from '@/utils/startupRecovery'
@@ -137,6 +138,7 @@ function GlobalEffects() {
   // Surface SDK error events as toast notifications
   useSDKErrorToasts()
   useSavedRefusalToast()
+  useSavedPasswordToast()
 
   // Notify received reactions via toast (inactive conversation) or in-flow mention (active, off-screen)
   useReactionNotifications()
@@ -768,14 +770,15 @@ function ChatLayoutContent() {
   // to a category-less Settings/Admin view they never selected.
   // Matching a store flag against sidebarView relies on the shared synchronous
   // router policy; see config/routerTransitions for the ordering contract.
-  const activationHoldsMainPane =
-    (sidebarView === 'messages' && chatActivationPending) ||
-    (sidebarView === 'rooms' && roomActivationPending)
   const roomLanding = useRoomStore(selectedRoomJid)
+  // Reopening the same room keeps its thread interactive while the cache read finishes.
+  const roomActivationHoldsMainPane = sidebarView === 'rooms' && roomActivationPending &&
+    (!activeRoomJid || roomLanding !== activeRoomJid)
+  const activationHoldsMainPane =
+    (sidebarView === 'messages' && chatActivationPending) || roomActivationHoldsMainPane
   const switchingChat = sidebarView === 'messages' && !!openingChatId && !!activeConversationId &&
     openingChatId !== activeConversationId && !activeRoomJid
-  const switchingRoom = sidebarView === 'rooms' && roomActivationPending && !!roomLanding &&
-    !!activeRoomJid && roomLanding !== activeRoomJid
+  const switchingRoom = roomActivationHoldsMainPane && !!roomLanding && !!activeRoomJid
   const retainingThread = useRetainedThread(!previewJid && (switchingChat || switchingRoom))
   const hasActiveContent = !!(activeConversationId || activeRoomJid || selectedContact || adminHasMainContent || settingsHasContent || searchPreviewResult || previewJid || activationHoldsMainPane)
 

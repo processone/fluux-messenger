@@ -613,6 +613,7 @@ describe('useDesktopNotifications posting + guard', () => {
       options: {
         title: 'Alice',
         body: 'body text',
+        largeBody: 'body text',
         attachments: undefined,
         extra: {
           navType: 'conversation',
@@ -620,6 +621,7 @@ describe('useDesktopNotifications posting + guard', () => {
           messageId: 'message-1',
           accountId: 'me@example.com',
         },
+        icon: 'ic_stat_fluux',
       },
     })
     expect(sendNotification).not.toHaveBeenCalled()
@@ -641,6 +643,7 @@ describe('useDesktopNotifications posting + guard', () => {
       options: {
         title: 'bob @ Team',
         body: 'body text',
+        largeBody: 'body text',
         attachments: undefined,
         extra: {
           navType: 'room',
@@ -648,6 +651,7 @@ describe('useDesktopNotifications posting + guard', () => {
           messageId: 'room-message-1',
           accountId: 'me@example.com',
         },
+        icon: 'ic_stat_fluux',
       },
     })
     expect(sendNotification).not.toHaveBeenCalled()
