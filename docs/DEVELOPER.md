@@ -826,9 +826,12 @@ in any order, so the latest erase record is a boundary: each save and erase reco
 `after`, the latest erase record its page knew of when it was asked for, and the app refuses one
 that does not name the latest it recorded, with an error starting `later-erase:` and that record's
 id. Such a save, or record, was asked for before that erase, or its page lost track of it: on iPhone
-a quit can lose the page's latest writes to local storage. While the refused request is still the
-page's latest, nothing it asked for came after that erase, so it asks again naming it; otherwise its
-own later erase replaced it. A save or record that arrives twice changes nothing the second time:
+a quit can lose the page's latest writes to local storage. A save, and a record the same page asked
+for, while still the page's latest, came after that erase, so it asks again naming it; otherwise its
+own later erase replaced it. A record kept before a reload or restart is not asked again: native
+storage on iPhone writes in batches, any of which can fail, so a later record that replaced it may
+be the erase the app names, and asking again would erase a sign-in saved since. That erase already
+removed what the kept record would, so the page settles it. A save or record that arrives twice changes nothing the second time:
 the app remembers save ids for the launch, since no message outlives it, and the latest 32 record
 ids in the file, newest last, for a record sent again after a restart. An erase record therefore
 leaves at once, without waiting for a save's answer that may never come.
@@ -843,12 +846,16 @@ erase has a later sign-in to spare, and a quit right after a save's write leaves
 erase it. That failure starts with `earlier-erase-pending:`, and the sign-in form then says that a
 password saved earlier could not be removed yet and how to try again, rather than that the keychain
 is locked. Before it writes anything, a save keeps in the file its account as spelled and the
-account the `last_user` it replaces names, and writes nothing while the file cannot be written, so
-an erase after a quit or a failed file write still finds both on Windows. A save counts only once its entry is written, so a
+account the `last_user` it replaces names, and writes nothing while the file cannot be written, or,
+where the store lists nothing (Windows) and that account differs, while the app has no file, so an
+erase after a quit or a failed file write still finds both on Windows. A save counts only once its entry is written, so a
 later save of the account is not dropped behind one that failed. An erase is recorded
 (`record_credential_erase`, which touches no store before it answers) and run: the app starts it as
 soon as it is recorded, since a `delete_credentials` from the same page can arrive first and find
-nothing, and `delete_credentials` runs it too. The file holds it, with its mode (explicit for a full
+nothing, and `delete_credentials` runs it too. Those runs, of one logout, share an attempt that
+failed, answering its error without asking the store again, so a macOS authorization refused once is
+not asked for again in the same logout; the erase stays recorded, and the next save or read of the
+saved sign-in, or a later erase record, tries again. The file holds it, with its mode (explicit for a full
 wipe) and the accounts the webview remembered when it was asked, until a run succeeds; without a
 file, recording answers an error, so the page keeps its own copy. A record sent again, even after a
 restart and a later save, changes nothing and grants no new full-wipe retry. A run with nothing recorded asks nothing of the store, so it shows
@@ -869,9 +876,13 @@ loads no saved password. An earlier version can leave a password with no webview
 explicit erase reaches the store even when the webview knows of no save. The `--clear-storage` full
 wipe records an erase of its own, later than every save before it, while local data still names the
 accounts. A refusal or the deadline leaves the erase recorded for the next run or read. Recording
-waits, within the keychain deadline, for the app to confirm it kept the record, since local storage
-is not yet written to disk when the page answers, and the erase that follows takes that wait off its
-own deadline, so the two hold a logout no longer than the erase alone did. The page keeps the latest
+waits, within the keychain deadline, until the erase outlasts the page: the app confirms it kept the
+record or, on iPhone, native storage confirms it stored the page's copy, which the page sends again
+after a restart, since local storage is not yet written to disk when the page answers. Recording
+says whether either happened; with neither, the action goes on after the deadline, its erase asks
+nothing of the app, which has no record to run, and the page keeps its copy to send again. The
+action's own erase, and not one the sign-in form starts meanwhile, takes that wait off its deadline,
+so the two hold a logout no longer than the erase alone did. The page keeps the latest
 erase record's id in local storage (`xmpp-latest-credential-erase`), and a record in
 `xmpp-unconfirmed-credential-erase`, with its id, until the app confirms that id, so a late answer
 to an older record leaves a newer one in place. One the app rejects or does not answer in time is
