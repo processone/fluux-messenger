@@ -72,7 +72,7 @@ The web SW cannot inspect SDK message state or keys. It must surface an alert fo
 a received push; lookup/show failures retain its existing generic fallback.
 
 The NSE checks the signed-in account before presentation and again before handoff.
-It drops a push, by handing iOS an empty `UNNotificationContent`, in exactly four
+It drops a push, by handing iOS an empty `UNNotificationContent`, in exactly five
 cases, each recorded as its own diagnostic decision before the handoff:
 
 | Case | Decision | Needs |

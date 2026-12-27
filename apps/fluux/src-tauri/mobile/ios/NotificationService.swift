@@ -66,12 +66,6 @@ final class NotificationService: UNNotificationServiceExtension {
             contentHandler(NotificationPresentation.neutralContent())
             return
         }
-        guard !NotificationPresentation.isQuietRoomMessage(request.content, names: names) else {
-            diagnostic(.quietRoom, nil)
-            PreviewTrace.note("push \(tag): passive, room is Off")
-            contentHandler(NotificationPresentation.passiveContent(request.content, names: names))
-            return
-        }
         let (snapshot, values, words) = resolve()
         delivery.trace = { PreviewTrace.note("push \(tag): \($0)") }
         let finish: (UNNotificationContent) -> Void = { [loadNames] content in

@@ -733,7 +733,7 @@ capability); profiles created afterwards include it. The demo identifier
 build's extension entitlements.
 
 An unentitled build still installs and still shows every push, including the ones the extension asked to
-drop (own-room messages, other-account and signed-out pushes and, while Fluux is closed, readable non-mention messages in
+drop (own-room messages, other-account and signed-out pushes, Off-room pushes and, while Fluux is closed, readable non-mention messages in
 Mentions-only rooms), so `npm run tauri:ios:install` and `npm run tauri:ios:testflight` refuse a build whose extension
 signature or embedded provisioning profile lacks the key. To qualify a drop on a device, install a development
 build and send crafted sandbox pushes with `scripts/apns-test.mjs`, passing a payload file as its last argument
@@ -774,8 +774,8 @@ custom `to` field is not a usable JID. When `to` names another account while the
 one, and after an explicit logout (the `NotificationSignedOut` marker), it drops the push instead; the
 entitlement above is required. The optional field accepts a bare/full JID and lets
 the extension suppress mismatched pushes; it is not required for rich presentation.
-Signed-in delivery without `to` retains sender, body, grouping, sound and routing, except that a readable room message
-at Mentions only that neither mentions the user nor uses `@all` is dropped.
+Signed-in delivery without `to` retains sender, body, grouping, sound and routing, except for the own-room, Off-room and
+Mentions-only drops under [Notification filtering entitlement](#notification-filtering-entitlement).
 Neutral alerts omit sender, message body, attachments, routing data, sound and badge.
 Logout writes the signed-out marker with the revoked names and revokes mirror ownership before any system suggestion-deletion callbacks,
 and the extension rechecks ownership at handoff.
