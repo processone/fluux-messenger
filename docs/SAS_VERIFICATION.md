@@ -404,6 +404,10 @@ shipped code: the account whose bare JID sorts first reads the first four digits
   protocols never count. A key that is not announced ends the session.
 - The responder checks the opening against the commitment, recomputing `m_A` from
   the request's fields. A mismatch ends the session.
+- Before any device has answered, only a cancel with reason `declined` (a person's
+  decline) ends the initiator's request. A device's automatic refusal (`busy`,
+  `unannounced-key`, `crossed`, `expired`) is ignored, so another device of the
+  contact can still answer; if none does, the request expires after 2 minutes.
 - One session per contact per device. A request that arrives while another session
   with that contact is open gets a cancel; two requests that cross keep the lower
   session id, including when the crossing is only visible after the key lookup.

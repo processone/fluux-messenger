@@ -332,6 +332,19 @@ describe('SasExchange', () => {
       expect(last(seen.alice)).toMatchObject({ state: 'ended', endReason: 'peer-declined' })
     })
 
+    // Source: the captain's choice on FLM-2152's review card: stop on a person's decline, not on an
+    // automatic rejection, so one busy device cannot stop another from answering.
+    it.each(['busy', 'unannounced-key', 'crossed', 'expired'])('keeps waiting when a device refuses automatically (%s) before any answer', async (reason) => {
+      const { net, alice, bob, seen } = setup()
+      const { id } = await alice.start('openpgp', BOB)
+      await net.settle()
+      await alice.receive(LAPTOP, { type: 'cancel', sid: id, reason })
+      expect(last(seen.alice)).toMatchObject({ state: 'requested' })
+      await bob.accept(ALICE, id)
+      await net.settle()
+      expect(last(seen.alice)).toMatchObject({ state: 'code' })
+    })
+
     it('drops requests from anyone who is not a contact, without an answer', async () => {
       const net = new Net()
       net.add(PHONE, { fingerprint: FP_ALICE, contacts: { [BOB]: bobKey() } })

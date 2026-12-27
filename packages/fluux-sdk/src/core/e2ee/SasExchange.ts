@@ -424,6 +424,9 @@ export class SasExchange {
     const session = this.sessions.get(peer)
     if (!session || session.id !== message.sid) return
     if (session.peerFull && fromFull !== session.peerFull) return
+    // Before a device answers, only a person's decline ends the request: another device's automatic
+    // refusal (busy, key not announced, crossed) must not stop a device that may still answer.
+    if (!session.peerFull && message.reason !== 'declined') return
     this.end(session, message.reason === 'declined' ? 'peer-declined' : 'peer-cancelled')
   }
 

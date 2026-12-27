@@ -111,10 +111,11 @@ describe('live key check between two clients', () => {
     it('is refused by Bob before any code when it puts a key in the request he does not see announced', async () => {
       const { alice, bob, wire } = await twoClients({ relay: swapFingerprint('request', FP_RELAY) })
       await alice.manager.startSasCheck('openpgp', BOB)
-      await vi.waitFor(() => expect(alice.sessions.at(-1)?.state).toBe('ended'))
+      await vi.waitFor(() => expect(wire).toHaveLength(2))
       expect(wire[1].attrs.to).toBe(`${ALICE}/phone`)
       expect((wire[1].children[0] as XMLElementData).attrs).toMatchObject({ type: 'cancel', reason: 'unannounced-key' })
-      expect(alice.sessions.at(-1)?.endReason).toBe('peer-cancelled')
+      // Bob's refusal is automatic, so Alice keeps waiting for another device of his.
+      expect(alice.sessions.at(-1)).toMatchObject({ state: 'requested' })
       expect(bob.requests).toEqual([])
       expect(bob.sessions).toEqual([])
       expect(alice.plugin.decisions).toEqual([])
@@ -158,17 +159,17 @@ describe('live key check between two clients', () => {
       ['a key that failed validation', { id: 'alice-key', fingerprint: FP_ALICE, notUsedReason: 'invalid-key' as const }],
       ['a key with a problem', { id: 'alice-key', fingerprint: FP_ALICE, problem: { code: 'rejected', detail: '' } }],
     ])('does not surface a request for %s', async (_name, listed) => {
-      const { alice, bob } = await twoClients({ bobListsAlice: listed })
+      const { alice, bob, wire } = await twoClients({ bobListsAlice: listed })
       await alice.manager.startSasCheck('openpgp', BOB)
-      await vi.waitFor(() => expect(alice.sessions.at(-1)?.state).toBe('ended'))
+      await vi.waitFor(() => expect(moveTypes(wire)).toEqual(['request', 'cancel']))
       expect(bob.requests).toEqual([])
     })
 
     it('does not count a device key of another protocol that happens to match', async () => {
       const omemoOnly = new KeyPlugin(FP_BOB, { [ALICE]: { id: 'alice-device', fingerprint: FP_ALICE } }, 'omemo:2')
-      const { alice, bob } = await twoClients({ bobListsAlice: { id: 'other', fingerprint: FP_RELAY }, bobExtraPlugins: [omemoOnly] })
+      const { alice, bob, wire } = await twoClients({ bobListsAlice: { id: 'other', fingerprint: FP_RELAY }, bobExtraPlugins: [omemoOnly] })
       await alice.manager.startSasCheck('openpgp', BOB)
-      await vi.waitFor(() => expect(alice.sessions.at(-1)?.state).toBe('ended'))
+      await vi.waitFor(() => expect(moveTypes(wire)).toEqual(['request', 'cancel']))
       expect(bob.requests).toEqual([])
     })
   })
