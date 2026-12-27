@@ -42,7 +42,7 @@ test('shared browser helpers select their real importing projects', async () => 
 
 // settingsStore.ts imports '../platform', a directory, so browser tests reach
 // platform/index.ts only through that import. Reading the directory as a file
-// throws EISDIR and stops every selection.
+// throws EISDIR in any selection that walks through settingsStore.ts.
 test('a directory import selects the projects reaching its index module', async () => {
   const selected = await selectProjects(['e2e/scroll-header-edge-window.ts', 'apps/fluux/src/platform/index.ts'], projects)
   assert.ok(selected.includes('message-hover-chromium'))
