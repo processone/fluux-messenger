@@ -34,6 +34,7 @@ const readPack = (locale: SupportedLanguage): EmojiSearchPack => JSON.parse(
 )
 const french = localizedSearchTerms(readPack('fr'))
 const russian = localizedSearchTerms(readPack('ru'))
+const danish = localizedSearchTerms(readPack('da'))
 const ids = (matches: Array<{ id: string }>) => matches.map(({ id }) => id)
 
 function deferredPack() {
@@ -76,6 +77,19 @@ describe('matching in the app language', () => {
   it('suggests the French hearts, red heart included, for coeur typed without the œ ligature', () => {
     expect(ids(matchEmojiAutocomplete(data, 'coeur', french))).toEqual([
       'anatomical_heart', 'black_heart', 'blue_heart', 'green_heart', 'grey_heart', 'pink_heart', 'broken_heart', 'heart',
+    ])
+  })
+
+  // Spelling œ out must not reorder names: cœur rouge has 10 letters as written, pomme rouge 11,
+  // so the red heart stays the suggestion Enter picks.
+  it('keeps the red heart ahead of the red apple for rouge', () => {
+    expect(ids(matchEmojiAutocomplete(data, 'rouge', french)).slice(0, 2)).toEqual(['heart', 'apple'])
+  })
+
+  // æ folds to ae as œ does. These emoji have the keyword kærlighed, shortest Danish name first.
+  it.each(['kærlighed', 'kaerlighed', 'KÆRLIGHED'])('suggests the Danish love emoji for %s', (query) => {
+    expect(ids(matchEmojiAutocomplete(data, query, danish))).toEqual([
+      'couplekiss', 'rose', 'wedding', 'two_hearts', 'heart', 'broken_heart', 'heart_hands', 'couple_with_heart',
     ])
   })
 

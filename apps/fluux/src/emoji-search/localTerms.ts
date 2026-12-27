@@ -6,6 +6,8 @@ export interface LocalizedSearchTerm {
   /** The CLDR name as written, for display. */
   label: string
   name: string
+  /** The name's length before œ and æ are spelled out, so ranking by length orders names as written. */
+  nameLength: number
   keywords: string[]
   nameTokens: string[]
   keywordTokens: string[][]
@@ -65,10 +67,11 @@ export function localizedSearchTerms(pack: EmojiSearchPack): LocalizedSearchTerm
   let terms = termsByPack.get(pack)
   if (!terms) {
     terms = new Map(Object.entries(pack.entries).map(([id, [label, ...keywords]]) => {
-      const name = normalizeLocalizedSearchText(label)
+      const typedName = foldCaseAndLatinAccents(label)
+      const name = foldLigatures(typedName)
       const normalizedKeywords = keywords.map(normalizeLocalizedSearchText)
       return [id, {
-        id, label, name, keywords: normalizedKeywords,
+        id, label, name, nameLength: typedName.length, keywords: normalizedKeywords,
         nameTokens: boundaryTokens(name), keywordTokens: normalizedKeywords.map(boundaryTokens),
       }]
     }))
