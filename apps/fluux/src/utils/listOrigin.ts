@@ -2,13 +2,15 @@ import { getPaneMode } from '@/hooks/usePaneMode'
 import { platform } from '@/platform'
 
 /**
- * Back from a conversation opened out of Search or Saved on a phone. The opening history entry
- * carries the list and the index of the entry it opened from; Back pops only when the entry just
- * below is that source, so a notification, deep link or late lookup never inherits the origin.
- * Scroll positions are kept per history entry, so a visit restores its own position.
+ * One Back rule on a phone. Every push made from a screen records that screen as its parent in the
+ * new entry's state (`back`: the parent's history index and router key, plus the list for a Search
+ * or Saved open). Back, whether the app button, the iOS edge swipe or Android system Back, then
+ * pops when the entry just below is that parent and otherwise replaces with the matching list. No
+ * other history entry is rewritten. Scroll positions and focus openers are kept per history entry.
  */
 export type ListName = 'search' | 'saved'
-export interface ListSource { list: ListName; idx: number; key: string }
+export interface BackIntent { idx: number; key: string; list?: ListName }
+export type ListSource = BackIntent & { list: ListName }
 interface Here { pathname: string; key: string; state: unknown }
 
 /** The native phone layout, where this behavior applies; wider layouts keep their history as before. */
@@ -26,11 +28,16 @@ export function historyKey(): string {
   return (window.history.state as { key?: string } | null)?.key ?? ''
 }
 
+/** The state a push made from the current entry carries, or none outside the phone layout. */
+export function parentState(): { back: BackIntent } | undefined {
+  return isCompactPhone() ? { back: { idx: historyIndex(), key: historyKey() } } : undefined
+}
+
 export function sourceOf(list: ListName): ListSource | undefined {
   return isCompactPhone() ? { list, idx: historyIndex(), key: historyKey() } : undefined
 }
 
-const sourceIn = (state: unknown): ListSource | undefined => (state as { fromList?: ListSource } | null)?.fromList
+const backIn = (state: unknown): BackIntent | undefined => (state as { back?: BackIntent } | null)?.back
 
 /**
  * The origin a navigation to `url` may record: from the source entry itself, or the continuation
@@ -40,19 +47,14 @@ const sourceIn = (state: unknown): ListSource | undefined => (state as { fromLis
 export function originFor(source: ListSource | undefined, here: Here, url: string): ListSource | undefined {
   if (!source || !isCompactPhone()) return undefined
   if (here.key === source.key) return source
-  const recorded = sourceIn(here.state)
+  const recorded = backIn(here.state)
   return here.pathname === url && recorded?.key === source.key ? source : undefined
 }
 
-/** True when the entry below the current one is the source list this entry recorded. */
-export function canPopToSource(state: unknown, idx: number): boolean {
-  const source = sourceIn(state)
-  return isCompactPhone() && !!source && source.idx === idx - 1
-}
-
-/** How many entries pop back to More from a page opened out of it, or null when none is known. */
-export function popToMore(moreIdx: number | null, idx: number): number | null {
-  return moreIdx !== null && idx > moreIdx ? moreIdx - idx : null
+/** True when the entry just below the current one is the parent this entry recorded. */
+export function canPopToParent(state: unknown, idx: number): boolean {
+  const parent = backIn(state)
+  return isCompactPhone() && !!parent && parent.idx === idx - 1
 }
 
 const MAX_ENTRIES = 40
@@ -86,4 +88,18 @@ export function restoreScroll(el: HTMLElement, top: number): () => void {
   })
   observer.observe(el)
   return () => observer.disconnect()
+}
+
+const openers = new Map<string, string>()
+
+/** Remembers which More row opened a page from the More entry `entryKey`. */
+export function noteOpener(entryKey: string, row: string): void {
+  openers.delete(entryKey)
+  openers.set(entryKey, row)
+  if (openers.size > MAX_ENTRIES) openers.delete(openers.keys().next().value as string)
+}
+
+/** The row that opened a page from this More visit; a new visit has a new key and none. */
+export function openerFor(entryKey: string): string | undefined {
+  return openers.get(entryKey)
 }

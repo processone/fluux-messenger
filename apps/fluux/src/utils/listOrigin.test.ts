@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { noteListScroll, listRestoreTop, originFor, canPopToSource, popToMore, restoreScroll } from './listOrigin'
+import { noteListScroll, listRestoreTop, originFor, canPopToParent, noteOpener, openerFor, restoreScroll } from './listOrigin'
 
 vi.mock('@/hooks/usePaneMode', () => ({ getPaneMode: () => 'one' }))
 vi.mock('@/platform', () => ({ platform: () => ({ shell: 'mobile' }) }))
@@ -19,28 +19,24 @@ describe('Back origin of a conversation opened from a list', () => {
   })
 
   it('carries over to the same target only for the open that recorded it', () => {
-    const recorded = at('/rooms/r', 'k-join', { fromList: search })
+    const recorded = at('/rooms/r', 'k-join', { back: search })
     expect(originFor(search, recorded, '/rooms/r')).toEqual(search)
     expect(originFor(search, recorded, '/rooms/other')).toBeUndefined()
     expect(originFor({ ...search, key: 'k-other' }, recorded, '/rooms/r')).toBeUndefined()
   })
 
-  it('pops only when the entry below is the recorded source', () => {
-    expect(canPopToSource({ fromList: search }, 4)).toBe(true)
-    expect(canPopToSource({ fromList: search }, 6)).toBe(false)
-    expect(canPopToSource(null, 4)).toBe(false)
+  it('pops only when the entry below is the recorded parent', () => {
+    expect(canPopToParent({ back: search }, 4)).toBe(true)
+    expect(canPopToParent({ back: search }, 6)).toBe(false)
+    expect(canPopToParent(null, 4)).toBe(false)
   })
 })
 
-describe('Back from pages opened out of More', () => {
-  it('pops every page above the More entry, however deep', () => {
-    expect(popToMore(2, 3)).toBe(-1)
-    expect(popToMore(2, 4)).toBe(-2)
-  })
-
-  it('knows no entry to pop to when none was recorded or More is not below', () => {
-    expect(popToMore(null, 4)).toBeNull()
-    expect(popToMore(4, 4)).toBeNull()
+describe('More opener per visit', () => {
+  it('is remembered for the visit that opened the page and unknown to a later visit', () => {
+    noteOpener('more-visit-1', 'settings')
+    expect(openerFor('more-visit-1')).toBe('settings')
+    expect(openerFor('more-visit-2')).toBeUndefined()
   })
 })
 

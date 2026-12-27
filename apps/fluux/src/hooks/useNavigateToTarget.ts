@@ -14,7 +14,7 @@ import { useLocation, useNavigate } from 'react-router'
 import { useChatStore, useRoomStore } from '@fluux/sdk/react'
 import { dismissNotification } from '@/utils/dismissNotification'
 import { isListFirst } from './usePaneMode'
-import { originFor, isCompactPhone, type ListSource } from '@/utils/listOrigin'
+import { originFor, isCompactPhone, parentState, type ListSource } from '@/utils/listOrigin'
 
 /**
  * Hook that provides navigation functions for switching to conversations and rooms.
@@ -48,24 +48,23 @@ export function useNavigateToTarget() {
     activateRoomRef.current = activateRoom
   }, [navigate, location, activateConversation, activateRoom])
 
-  // Outside a phone this is a plain push. On a phone an open from a list tags its entry so Back pops
-  // to it; its own room-join continuation replaces the join entry, keeping the tag. An external open
-  // (notification, deep link) never inherits that tag. From a Search or Saved list it replaces that
-  // list with the Chats or Rooms list before pushing the detail; re-opening the thread already on
-  // screen replaces that detail's entry; from anywhere else it pushes.
+  // Outside a phone this is a plain push. On a phone every open records its parent, so Back pops
+  // to it; no earlier entry is rewritten. From a Search or Saved list the parent is that list (its
+  // own room-join continuation replaces the join entry); anything else, such as a notification or
+  // deep link, first pushes the matching Chats or Rooms list, so Back lands there, and does nothing
+  // when that thread is already on screen.
   const open = (url: string, fromList?: FromList) => {
     const here = locationRef.current
     const origin = originFor(fromList, here, url)
     if (origin) {
-      void navigateRef.current(url, { replace: here.key !== origin.key, state: { fromList: origin } })
+      void navigateRef.current(url, { replace: here.key !== origin.key, state: { back: origin } })
       return
     }
     if (!isCompactPhone()) { void navigateRef.current(url); return }
-    if (here.pathname === url) { void navigateRef.current(url, { replace: true }); return }
-    if (here.pathname === '/search' || here.pathname === '/saved') {
-      void navigateRef.current(url.startsWith('/rooms') ? '/rooms' : '/messages', { replace: true })
-    }
-    void navigateRef.current(url)
+    if (here.pathname === url) return
+    const root = url.startsWith('/rooms') ? '/rooms' : '/messages'
+    if (here.pathname !== root) void navigateRef.current(root, { state: parentState() })
+    void navigateRef.current(url, { state: parentState() })
   }
 
   /**

@@ -6,7 +6,7 @@ import { useToastStore } from '@/stores/toastStore'
 import { detectRenderLoop, trackSelectorChange } from '@/utils/renderLoopDetector'
 import { useLocation, useNavigationType } from 'react-router'
 import { hasEligibleRoomMention } from '@/utils/roomMention'
-import { noteListScroll, listRestoreTop, restoreScroll } from '@/utils/listOrigin'
+import { noteListScroll, listRestoreTop, restoreScroll, noteOpener, openerFor, type ListName } from '@/utils/listOrigin'
 import { useWindowDrag, useRouteSync, useFollowUnarchivedActive } from '@/hooks'
 import { useHingePosture } from '@/hooks/useHingePosture'
 import { usePaneMode, RAIL_WIDTH_PX, LIST_WIDTH_REM } from '@/hooks/usePaneMode'
@@ -73,6 +73,8 @@ export type { SidebarView }
 
 interface SidebarProps {
   mobileRailOnly?: boolean
+  /** An iOS edge swipe is revealing this Search or Saved entry under the conversation. */
+  previewList?: { list: ListName; key: string }
   /**
    * Slide-over layout only: the list is shown over the conversation (`modal`, dimming it and
    * holding focus) or docked beside the main pane because no conversation is open. `onChange` opens and closes it.
@@ -98,11 +100,12 @@ interface SidebarProps {
   savedOpener: SavedOpener
 }
 
-export function Sidebar({ onMoreBack, savedOpener, mobileRailOnly = false, slideOver, onSelectContact, onStartChat, onStartChatWithJid, onManageUser, adminCategory, onAdminCategoryChange, sidebarListRef, accountRef, activeContactJid, onViewChange }: SidebarProps) {
+export function Sidebar({ onMoreBack, savedOpener, mobileRailOnly = false, previewList, slideOver, onSelectContact, onStartChat, onStartChatWithJid, onManageUser, adminCategory, onAdminCategoryChange, sidebarListRef, accountRef, activeContactJid, onViewChange }: SidebarProps) {
   detectRenderLoop('Sidebar')
   const { t } = useTranslation()
   // Get current view from URL
-  const { sidebarView, settingsCategory, navigateToSettings, navigateToContacts } = useRouteSync()
+  const { sidebarView: routedView, settingsCategory, navigateToSettings, navigateToContacts } = useRouteSync()
+  const sidebarView: SidebarView = previewList?.list ?? routedView
   const openConversation = useCallback((jid: string) => onViewChange('messages', jid), [onViewChange])
   // Use focused selectors instead of useConnection() to avoid re-renders when unrelated values change
   // (e.g., ownResources updates shouldn't re-render the entire sidebar)
@@ -186,20 +189,18 @@ export function Sidebar({ onMoreBack, savedOpener, mobileRailOnly = false, slide
   const slideModal = slide && !!slideOver?.modal
   const sidebarRef = useRef<HTMLElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
-  const navigationType = useNavigationType()
-  // Back from a More page returns focus to the row that opened it.
-  const moreOpener = useRef<SidebarView | null>(null)
-  const settingsCategoryRef = useRef<string | null>(settingsCategory ?? null)
+  const location = useLocation()
+  // While an edge swipe reveals a Search or Saved list, it is shown at the position it was left.
+  const routedNavigationType = useNavigationType()
+  const navigationType = previewList ? 'POP' : routedNavigationType
+  const entryKey = previewList?.key ?? location.key
+  // Back from a More page returns focus to the row that opened it from this More visit; a new visit
+  // has a new history key, so an earlier visit's opener never applies.
   useEffect(() => {
-    if (sidebarView === 'settings') settingsCategoryRef.current = settingsCategory ?? null
-    if (sidebarView !== 'more') return
-    // The account row opens Profile through the account menu, not a More row.
-    const opener = moreOpener.current ?? (settingsCategoryRef.current === 'profile' ? 'account' : null)
-    if (opener) sidebarRef.current?.querySelector<HTMLElement>(`button[data-more-row="${opener}"], [data-more-row="${opener}"] button`)?.focus()
-    moreOpener.current = null
-    settingsCategoryRef.current = null
-  }, [sidebarView, settingsCategory])
-  const entryKey = useLocation().key
+    if (sidebarView !== 'more' || navigationType !== 'POP') return
+    const row = openerFor(entryKey)
+    if (row) sidebarRef.current?.querySelector<HTMLElement>(`button[data-more-row="${row}"], [data-more-row="${row}"] button`)?.focus()
+  }, [sidebarView, entryKey, navigationType])
   // Back from a chat that opened out of Search or Saved restores that list's scroll position.
   useLayoutEffect(() => {
     // Saved lists inside this scroller; Search's results scroll inside SearchView itself.
@@ -529,9 +530,9 @@ export function Sidebar({ onMoreBack, savedOpener, mobileRailOnly = false, slide
                   onCategoryChange={onAdminCategoryChange ?? (() => {})}
                 />
               ) : sidebarView === 'search' ? (
-                <SearchView />
+                <SearchView restore={previewList?.list === 'search' ? { key: previewList.key } : undefined} />
               ) : sidebarView === 'more' ? (
-                <MoreList onNavigate={(view) => { moreOpener.current = view; onViewChange(view) }} isAdmin={isAdmin} pendingRequests={pendingRequestCount} account={accountMenu} />
+                <MoreList onNavigate={(view) => { noteOpener(entryKey, view); onViewChange(view) }} isAdmin={isAdmin} pendingRequests={pendingRequestCount} account={<div onClickCapture={() => noteOpener(entryKey, 'account')}>{accountMenu}</div>} />
               ) : sidebarView === 'saved' ? (
                 <SavedView problems={savedOpener.problems} onOpen={savedOpener.open} />
               ) : sidebarView === 'settings' ? (

@@ -80,7 +80,8 @@ function getConversationName(conversationId: string): string {
   return entity?.name || conversationId
 }
 
-export function SearchView() {
+/** `restore` shows the results at the position of that history entry, as an edge swipe reveals them. */
+export function SearchView({ restore }: { restore?: { key: string } } = {}) {
   detectRenderLoop('SearchView')
   const { t, i18n } = useTranslation()
   const {
@@ -94,8 +95,10 @@ export function SearchView() {
   const inputRef = useRef<HTMLInputElement>(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
-  const navigationType = useNavigationType()
-  const entryKey = useLocation().key
+  const routedType = useNavigationType()
+  const navigationType = restore ? 'POP' : routedType
+  const routedKey = useLocation().key
+  const entryKey = restore?.key ?? routedKey
   // The results list owns Search's scroll: Back from a chat opened out of it returns here.
   useLayoutEffect(() => {
     const top = listRestoreTop('search', entryKey, navigationType)

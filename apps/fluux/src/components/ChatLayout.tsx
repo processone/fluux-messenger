@@ -63,8 +63,8 @@ import { useReactionNotifications } from '@/hooks/useReactionNotifications'
 import { reportStartupShell } from '@/utils/startupRecovery'
 import { useEasterEggNotifications } from '@/hooks/useEasterEggNotifications'
 import { useBottomNav } from '@/components/sidebar-components/BottomNav'
-import { useLocation, useNavigate, useNavigationType } from 'react-router'
-import { canPopToSource, historyIndex, popToMore } from '@/utils/listOrigin'
+import { useLocation, useNavigate } from 'react-router'
+import { canPopToParent, historyIndex } from '@/utils/listOrigin'
 import { useFocusZones, useViewNavigation, usePaneMode, getPaneMode, occupantsCoverRoom, isMobileWeb, useWindowVisibility, useRouteSync, useDayBoundaryWatcher, type FocusZoneRefs } from '@/hooks'
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts'
 import { resolveEncryptionSubPage } from './settings-components/encryptionPages'
@@ -868,10 +868,19 @@ function ChatLayoutContent() {
     void requestQuit()
   }
 
+  // The one Back rule on a phone: pop when the entry below is the parent this entry recorded at its
+  // push, so app Back, the iOS swipe and Android system Back agree; otherwise the caller replaces
+  // with its list.
+  const popToParent = () => {
+    if (!canPopToParent(routerLocation.state, historyIndex())) return false
+    void routerNavigate(-1)
+    return true
+  }
+
   // Handler for closing contact profile (used by keyboard shortcuts and back button)
   const handleContactBack = () => {
     setSelectedContactJid(null)
-    if (popToSectionList()) return
+    if (popToParent()) return
     navigateToContacts(undefined, { replace: true })
   }
 
@@ -887,49 +896,20 @@ function ChatLayoutContent() {
     else navigateToMessages(undefined, { replace: true })
   }
 
-  // Pages opened from More have one parent, More, and a detail opened from its section list pops
-  // back to that list. Both are recorded per history entry (router key), so they survive leaving and
-  // returning through history, and a reused index never matches. Entered any other way, Back
-  // replaces with the parent as before.
-  const navigationType = useNavigationType()
-  const moreIndexByEntry = useRef(new Map<string, number>())
-  const listIndexByEntry = useRef(new Map<string, number>())
-  const lastEntry = useRef({ key: routerLocation.key, idx: historyIndex(), pathname: routerLocation.pathname, view: sidebarView })
-  useLayoutEffect(() => {
-    const last = lastEntry.current
-    if (last.key === routerLocation.key) return
-    const child = sidebarView === 'contacts' || sidebarView === 'settings' || sidebarView === 'admin'
-    const more = moreIndexByEntry.current
-    if (child) {
-      const below = last.view === 'more' ? last.idx : more.get(last.key)
-      if (below !== undefined) more.set(routerLocation.key, below)
-    }
-    if (navigationType === 'PUSH' && (last.pathname === '/settings' || last.pathname === '/contacts') &&
-      routerLocation.pathname.startsWith(`${last.pathname}/`)) listIndexByEntry.current.set(routerLocation.key, last.idx)
-    lastEntry.current = { key: routerLocation.key, idx: historyIndex(), pathname: routerLocation.pathname, view: sidebarView }
-  }, [routerLocation.key, routerLocation.pathname, sidebarView, navigationType])
   const handleMoreBack = () => {
     setSelectedContactJid(null)
-    const steps = bottomNav ? popToMore(moreIndexByEntry.current.get(routerLocation.key) ?? null, historyIndex()) : null
-    if (steps !== null) void routerNavigate(steps)
-    else navigateToMore({ replace: true })
-  }
-  // True when the entry just below is the section list this detail was opened from.
-  const popToSectionList = () => {
-    if (!bottomNav || listIndexByEntry.current.get(routerLocation.key) !== historyIndex() - 1) return false
-    void routerNavigate(-1)
-    return true
+    if (popToParent()) return
+    navigateToMore({ replace: true })
   }
 
   // Handle mobile back from settings view - go back to settings sidebar (no category selected)
   const handleSettingsBack = () => {
-    // Profile opened from More returns there; other categories return to the Settings list.
-    if (bottomNav && moreIndexByEntry.current.has(routerLocation.key) && settingsCategory === 'profile') { handleMoreBack(); return }
-    if (popToSectionList()) return
+    if (popToParent()) return
     navigateToSettings(undefined, { replace: true })
   }
   // An encryption method screen sits one level deeper: back goes to the Encryption overview.
   const handleEncryptionMethodBack = () => {
+    if (popToParent()) return
     navigateToSettings('encryption', { replace: true })
   }
 
@@ -974,25 +954,16 @@ function ChatLayoutContent() {
     return true
   }, [isConversationViewDisplayed, activeRoomJid, activeConversationId, markRoomRead, markChatRead])
 
-  // Back from a chat or room that opened out of Search or Saved returns to that list.
-  // The history entry that opened the conversation carries the list it came from, so Back pops to
-  // that real entry; a notification or deep link to the same thread has no such tag.
-  const backToOrigin = () => {
-    if (!canPopToSource(routerLocation.state, historyIndex())) return false
-    void routerNavigate(-1)
-    return true
-  }
-
   const handleChatBack = () => {
     hasAutoSelectedRef.current = true
-    const origin = backToOrigin()
+    const origin = popToParent()
     void activateConversation(null)
     if (!origin) navigateToMessages(undefined, { replace: true })
   }
 
   const handleRoomBack = () => {
     hasAutoSelectedRoomRef.current = true
-    const origin = backToOrigin()
+    const origin = popToParent()
     void activateRoom(null)
     if (!origin) navigateToRooms(undefined, { replace: true })
   }
@@ -1135,6 +1106,9 @@ function ChatLayoutContent() {
     },
   )
   const previewBack = mainPane.preview
+  // An edge swipe off a conversation opened from Search or Saved reveals that list, not Chats or Rooms.
+  const backIntent = (routerLocation.state as { back?: { key: string; list?: 'search' | 'saved' } } | null)?.back
+  const previewBackList = backIntent?.list && canPopToParent(routerLocation.state, historyIndex()) ? { list: backIntent.list, key: backIntent.key } : undefined
   // The list shows over the conversation while chosen; with no conversation open it stays docked.
   const slideListModal = paneMode === 'slide-over' && hasActiveContent && slideListOpen
   const slideListShown = paneMode === 'slide-over' && (slideListModal || !hasActiveContent)
@@ -1405,6 +1379,7 @@ function ChatLayoutContent() {
           <RegionErrorBoundary region="sidebar" variant="panel" resetKey={sidebarView}>
           <Sidebar
             mobileRailOnly={!!adminHasMainContent}
+            previewList={previewBack && previewBackList ? previewBackList : undefined}
             slideOver={{ shown: slideListShown, modal: slideListModal, onChange: setSlideListOpen }}
             onSelectContact={handleSelectContact}
             onStartChat={handleStartConversation}

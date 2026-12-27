@@ -23,29 +23,42 @@ const harness = () => {
 }
 const idx = () => (window.history.state as { idx: number }).idx
 
-// FLM-757: on a phone, Back from a chat opened out of Search or Saved pops to that list entry; no
-// other entry, and no other layout, inherits that origin.
-describe('history of conversations opened from a list', () => {
+// FLM-757: on a phone every open records its parent in its history entry, so Back (app, iOS swipe
+// or Android) pops to it and no earlier entry is rewritten; other layouts keep a plain push.
+describe('history of conversations opened on a phone', () => {
   beforeEach(() => { pane.mode = 'one'; window.location.hash = '#/search' })
   afterEach(() => { window.location.hash = '' })
 
-  it('tags the entry opened from the list and records the list entry below it', () => {
+  it('records the list entry as the parent of a conversation opened from it', () => {
     const h = harness()
-    const source = sourceOf('search')
+    const source = sourceOf('search')!
     act(() => h.result.current.nav.navigateToConversation('a@example.org', undefined, { fromList: source }))
     expect(h.result.current.location.pathname).toBe('/messages/a%40example.org')
-    expect(h.result.current.location.state).toEqual({ fromList: source })
-    expect(source!.idx).toBe(idx() - 1)
+    expect(h.result.current.location.state).toEqual({ back: source })
+    expect(source.idx).toBe(idx() - 1)
   })
 
-  it('does not tag a notification or deep link for the thread already open from a list', () => {
+  it('puts the Chats list below a notification, keeping the Search entry underneath it', async () => {
     const h = harness()
-    act(() => h.result.current.nav.navigateToConversation('a@example.org', undefined, { fromList: sourceOf('search') }))
+    const searchIdx = idx()
     act(() => h.result.current.nav.navigateToConversation('a@example.org'))
-    expect(h.result.current.location.state).toBeNull()
+    expect(idx()).toBe(searchIdx + 2)
+    expect((h.result.current.location.state as { back: { idx: number } }).back.idx).toBe(searchIdx + 1)
+    act(() => { window.history.back() })
+    await vi.waitFor(() => expect(h.result.current.location.pathname).toBe('/messages'))
+    act(() => { window.history.back() })
+    await vi.waitFor(() => expect(h.result.current.location.pathname).toBe('/search'))
   })
 
-  it('does not tag a Saved open that finishes after Back and a tap on Rooms reused its history index', async () => {
+  it('does nothing for a notification about the thread already on screen', () => {
+    const h = harness()
+    act(() => h.result.current.nav.navigateToRoom('r@conference.example.org'))
+    const at = idx()
+    act(() => h.result.current.nav.navigateToRoom('r@conference.example.org'))
+    expect(idx()).toBe(at)
+  })
+
+  it('does not record a Saved source for an open that finishes after Back and a tap on Rooms reused its index', async () => {
     const h = harness()
     act(() => { void h.result.current.go('/messages') })
     act(() => { void h.result.current.go('/saved') })
@@ -55,43 +68,25 @@ describe('history of conversations opened from a list', () => {
     act(() => { void h.result.current.go('/rooms') })
     expect(idx()).toBe(source.idx)
     act(() => h.result.current.nav.navigateToConversation('a@example.org', undefined, { fromList: source }))
-    expect(h.result.current.location.state).toBeNull()
+    expect((h.result.current.location.state as { back: { list?: string } }).back.list).toBeUndefined()
   })
 
-  it('replaces the join entry when a room open continues, keeping the same origin', () => {
+  it('replaces the join entry when a room open continues, keeping the same parent', () => {
     const h = harness()
-    const source = sourceOf('saved')
+    const source = sourceOf('saved')!
     act(() => h.result.current.nav.navigateToRoom('r@conference.example.org', undefined, { fromList: source }))
     const joinIdx = idx()
     act(() => h.result.current.nav.navigateToRoom('r@conference.example.org', undefined, { fromList: source }))
     expect(idx()).toBe(joinIdx)
-    expect(h.result.current.location.state).toEqual({ fromList: source })
+    expect(h.result.current.location.state).toEqual({ back: source })
   })
 
-  it('records nothing outside the phone layout', () => {
+  it('is a plain push outside the phone layout', () => {
     pane.mode = 'two'
     const h = harness()
-    expect(sourceOf('search')).toBeUndefined()
-    act(() => h.result.current.nav.navigateToConversation('a@example.org', undefined, { fromList: sourceOf('search') }))
-    expect(h.result.current.location.state).toBeNull()
-  })
-
-  it('lets system Back from an external open return to the matching list, not to Search', () => {
-    const h = harness()
     const before = idx()
-    act(() => h.result.current.nav.navigateToConversation('a@example.org'))
-    expect(h.result.current.location.pathname).toBe('/messages/a%40example.org')
+    act(() => h.result.current.nav.navigateToConversation('a@example.org', undefined, { fromList: sourceOf('search') }))
+    expect(idx()).toBe(before + 1)
     expect(h.result.current.location.state).toBeNull()
-    // The Search entry became the Chats list, so the entry below the detail is Chats.
-    act(() => { window.history.back() })
-    return vi.waitFor(() => expect(h.result.current.location.pathname).toBe('/messages')).then(() => expect(idx()).toBe(before))
-  })
-
-  it('replaces an external re-open of the same thread instead of stacking it', () => {
-    const h = harness()
-    act(() => h.result.current.nav.navigateToRoom('r@conference.example.org'))
-    const at = idx()
-    act(() => h.result.current.nav.navigateToRoom('r@conference.example.org'))
-    expect(idx()).toBe(at)
   })
 })
