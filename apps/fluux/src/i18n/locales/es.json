@@ -66,7 +66,7 @@
         "staySignedIn": "(mantener sesión iniciada)",
         "credentialsLoaded": "Credenciales cargadas del Llavero",
         "keychainSaveFailed": "Tu contraseña no se guardó porque el llavero del sistema está bloqueado o no está disponible.",
-        "keychainEarlierErasePending": "Tu contraseña no se guardó porque aún no se pudo eliminar una contraseña guardada antes. Para volver a intentarlo, cierra sesión, permite el acceso si el sistema lo pide e inicia sesión con «Recordarme».",
+        "keychainEarlierErasePending": "Tu contraseña no se guardó porque aún no se pudo eliminar una contraseña guardada antes. Para volver a intentarlo, cierra sesión, sal de Fluux y vuelve a abrirlo, permite el acceso si el sistema lo pide e inicia sesión con «Recordarme».",
         "connecting": "Conectando...",
         "connect": "Conectar",
         "showPassword": "Mostrar contraseña",

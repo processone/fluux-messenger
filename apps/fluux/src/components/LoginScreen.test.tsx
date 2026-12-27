@@ -1267,7 +1267,8 @@ describe('LoginScreen credential validation', () => {
     })
     // FLM-2197 review, captain's choice: no password is saved while an older
     // one could not be erased, as when macOS refuses to remove a copy an
-    // earlier version left. The message says so, not that the keychain is locked.
+    // earlier version left. The message says so, not that the keychain is
+    // locked, and shows its steps to try again whole.
     it('tells the user Remember me waits until a password saved earlier is erased', async () => {
         setTestPlatform('desktop', 'macos')
         useToastStore.setState({ toasts: [] })
@@ -1281,7 +1282,7 @@ describe('LoginScreen credential validation', () => {
         fireEvent.click(container.querySelector('#remember')!)
         fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
         await waitFor(() => expect(useToastStore.getState().toasts).toEqual([
-            expect.objectContaining({ type: 'error', message: 'login.keychainEarlierErasePending' }),
+            expect.objectContaining({ type: 'error', message: 'login.keychainEarlierErasePending', wrap: true }),
         ]))
         errors.mockRestore()
         useToastStore.setState({ toasts: [] })

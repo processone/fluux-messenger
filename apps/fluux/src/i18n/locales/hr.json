@@ -66,7 +66,7 @@
         "staySignedIn": "(ostani prijavljen)",
         "credentialsLoaded": "Vjerodajnice učitane iz privjeska",
         "keychainSaveFailed": "Vaša lozinka nije spremljena jer je sustavski svežanj ključeva zaključan ili nedostupan.",
-        "keychainEarlierErasePending": "Vaša lozinka nije spremljena jer ranije spremljenu lozinku još nije bilo moguće ukloniti. Za ponovni pokušaj odjavite se, dopustite pristup ako ga sustav zatraži, a zatim se prijavite s opcijom „Zapamti me”.",
+        "keychainEarlierErasePending": "Vaša lozinka nije spremljena jer ranije spremljenu lozinku još nije bilo moguće ukloniti. Za ponovni pokušaj odjavite se, zatvorite i ponovno otvorite Fluux, dopustite pristup ako ga sustav zatraži, a zatim se prijavite s opcijom „Zapamti me”.",
         "connecting": "Povezivanje...",
         "connect": "Poveži se",
         "showPassword": "Prikaži lozinku",

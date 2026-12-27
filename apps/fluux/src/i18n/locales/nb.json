@@ -66,7 +66,7 @@
         "staySignedIn": "(forbli innlogget)",
         "credentialsLoaded": "Legitimasjon lastet fra nøkkelring",
         "keychainSaveFailed": "Passordet ble ikke lagret fordi systemnøkkelringen er låst eller utilgjengelig.",
-        "keychainEarlierErasePending": "Passordet ble ikke lagret fordi et tidligere lagret passord ikke kunne fjernes ennå. Prøv igjen ved å logge ut, gi tilgang hvis systemet spør, og deretter logge inn med «Husk meg».",
+        "keychainEarlierErasePending": "Passordet ble ikke lagret fordi et tidligere lagret passord ikke kunne fjernes ennå. Prøv igjen ved å logge ut, avslutte og åpne Fluux på nytt, gi tilgang hvis systemet spør, og deretter logge inn med «Husk meg».",
         "connecting": "Kobler til...",
         "connect": "Koble til",
         "showPassword": "Vis passord",

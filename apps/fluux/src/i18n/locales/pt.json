@@ -66,7 +66,7 @@
         "staySignedIn": "(manter sessão)",
         "credentialsLoaded": "Credenciais carregadas do Keychain",
         "keychainSaveFailed": "A sua palavra-passe não foi guardada porque o porta-chaves do sistema está bloqueado ou indisponível.",
-        "keychainEarlierErasePending": "A sua palavra-passe não foi guardada porque ainda não foi possível remover uma palavra-passe guardada anteriormente. Para tentar novamente, termine a sessão, permita o acesso se o sistema o pedir e inicie sessão com «Lembrar-me».",
+        "keychainEarlierErasePending": "A sua palavra-passe não foi guardada porque ainda não foi possível remover uma palavra-passe guardada anteriormente. Para tentar novamente, termine a sessão, feche e volte a abrir o Fluux, permita o acesso se o sistema o pedir e inicie sessão com «Lembrar-me».",
         "connecting": "A ligar...",
         "connect": "Ligar",
         "showPassword": "Mostrar palavra-passe",

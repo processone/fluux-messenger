@@ -66,7 +66,7 @@
         "staySignedIn": "(forbliv logget ind)",
         "credentialsLoaded": "Legitimationsoplysninger indlæst fra nøglering",
         "keychainSaveFailed": "Din adgangskode blev ikke gemt, fordi systemnøgleringen er låst eller utilgængelig.",
-        "keychainEarlierErasePending": "Din adgangskode blev ikke gemt, fordi en tidligere gemt adgangskode endnu ikke kunne fjernes. Prøv igen ved at logge ud, tillade adgang hvis systemet spørger, og derefter logge ind med »Husk mig«.",
+        "keychainEarlierErasePending": "Din adgangskode blev ikke gemt, fordi en tidligere gemt adgangskode endnu ikke kunne fjernes. Prøv igen ved at logge ud, lukke og genåbne Fluux, tillade adgang hvis systemet spørger, og derefter logge ind med »Husk mig«.",
         "connecting": "Opretter forbindelse...",
         "connect": "Opret forbindelse",
         "showPassword": "Vis adgangskode",

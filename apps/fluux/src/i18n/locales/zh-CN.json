@@ -66,7 +66,7 @@
         "staySignedIn": "（保持登录）",
         "credentialsLoaded": "从密钥链加载凭据",
         "keychainSaveFailed": "系统密钥串已锁定或不可用，因此未保存您的密码。",
-        "keychainEarlierErasePending": "之前保存的密码尚未能删除，因此未保存您的密码。要重试，请退出登录，在系统询问时允许访问，然后勾选“记住我”重新登录。",
+        "keychainEarlierErasePending": "之前保存的密码尚未能删除，因此未保存您的密码。要重试，请退出登录，关闭并重新打开 Fluux，在系统询问时允许访问，然后勾选“记住我”重新登录。",
         "connecting": "正在连接…",
         "connect": "连接",
         "showPassword": "显示密码",

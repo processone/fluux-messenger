@@ -66,7 +66,7 @@
         "staySignedIn": "(palikt pieslēgtam)",
         "credentialsLoaded": "Akreditācijas dati ielādēti no Keychain",
         "keychainSaveFailed": "Parole netika saglabāta, jo sistēmas atslēgu saišķis ir bloķēts vai nav pieejams.",
-        "keychainEarlierErasePending": "Parole netika saglabāta, jo agrāk saglabātu paroli vēl neizdevās noņemt. Lai mēģinātu vēlreiz, izrakstieties, atļaujiet piekļuvi, ja sistēma to prasa, un pēc tam pierakstieties ar “Atcerēties mani”.",
+        "keychainEarlierErasePending": "Parole netika saglabāta, jo agrāk saglabātu paroli vēl neizdevās noņemt. Lai mēģinātu vēlreiz, izrakstieties, aizveriet Fluux un atveriet to no jauna, atļaujiet piekļuvi, ja sistēma to prasa, un pēc tam pierakstieties ar “Atcerēties mani”.",
         "connecting": "Savienojas...",
         "connect": "Savienoties",
         "showPassword": "Rādīt paroli",

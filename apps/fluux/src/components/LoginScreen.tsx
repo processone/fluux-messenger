@@ -492,8 +492,11 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
           // rather than let Remember me look like it worked. This form is gone
           // once online, so the chat view's toasts show it until dismissed.
           // No password is saved while an older one waits to be erased, which
-          // a locked keychain does not explain.
-          const message = isEarlierErasePending(err) ? t('login.keychainEarlierErasePending') : t('login.keychainSaveFailed')
+          // a locked keychain does not explain; its steps to try again are
+          // shown whole, not cut to three lines.
+          const message = isEarlierErasePending(err)
+            ? { text: t('login.keychainEarlierErasePending'), wrap: true as const }
+            : t('login.keychainSaveFailed')
           useToastStore.getState().addToast('error', message, 0)
         }
       }

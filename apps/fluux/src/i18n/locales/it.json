@@ -66,7 +66,7 @@
         "staySignedIn": "(resta connesso)",
         "credentialsLoaded": "Credenziali caricate dal portachiavi",
         "keychainSaveFailed": "La password non è stata salvata perché il portachiavi di sistema è bloccato o non disponibile.",
-        "keychainEarlierErasePending": "La password non è stata salvata perché non è stato ancora possibile rimuovere una password salvata in precedenza. Per riprovare, esci, consenti l'accesso se il sistema lo chiede, poi accedi con «Ricordami».",
+        "keychainEarlierErasePending": "La password non è stata salvata perché non è stato ancora possibile rimuovere una password salvata in precedenza. Per riprovare, esci, chiudi e riapri Fluux, consenti l'accesso se il sistema lo chiede, poi accedi con «Ricordami».",
         "connecting": "Connessione...",
         "connect": "Connetti",
         "showPassword": "Mostra password",
