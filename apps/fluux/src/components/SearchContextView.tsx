@@ -32,14 +32,15 @@ import {
   isMessageRow,
   messageRowRef,
   useContactIdentities,
+  hideIgnoredRoomMessages,
   type Message,
   type RoomMessage,
   type BaseMessage,
   type ContactIdentity,
 } from '@fluux/sdk'
 import { getMessages } from '@fluux/sdk/cache'
-import { getSearchClient } from '@fluux/sdk/stores'
-import { useConnectionStore, useRoomStore } from '@fluux/sdk/react'
+import { getSearchClient, type IgnoredUser } from '@fluux/sdk/stores'
+import { useConnectionStore, useIgnoreStore, useRoomStore } from '@fluux/sdk/react'
 import { MessageBubble, MessageList, shouldShowAvatar, buildReplyContext } from './conversation'
 import { messageRowId, messageRowKey } from './conversation/messageRowIdentity'
 import type { StaticRows } from './conversation/messageListBoundary'
@@ -52,6 +53,9 @@ import { ArrowLeft, ExternalLink, Search } from 'lucide-react'
 
 /** Number of messages to load on each side of the target */
 const CONTEXT_BATCH_SIZE = 50
+
+/** One empty list for every room nobody is ignored in: the ignore store selector compares by identity. */
+const NO_IGNORED_USERS: IgnoredUser[] = []
 
 export function chatSearchContextRowId(message: Parameters<typeof messageRowRef>[0] & { from: string }): string {
   const archive = chatArchivePair(message)
@@ -416,12 +420,15 @@ export const SearchContextMessageList = memo(function SearchContextMessageList({
     ? messages.find((message): message is RoomMessage => message.type === 'groupchat')?.roomJid
     : undefined
   const room = useRoomStore((state) => roomJid ? state.rooms.get(roomJid) : undefined)
+  const ignoredForRoom = useIgnoreStore((state) => roomJid ? state.ignoredUsers[roomJid] ?? NO_IGNORED_USERS : NO_IGNORED_USERS)
 
   const roomSnapshots = useMemo(() => messages.filter((message): message is RoomMessage =>
     isRoom && message.type === 'groupchat'), [isRoom, messages])
   const resolvedRoomMessages = useRoomMessageSnapshots(roomJid, roomSnapshots)
-  const currentMessages = isRoom ? resolvedRoomMessages : messages
-  const displayMessages = useMemo(() => currentMessages.filter(message => !isSpamModerated(message)), [currentMessages])
+  const nickToJidCache = room?.nickToJidCache
+  const displayMessages = useMemo<(Message | RoomMessage)[]>(() => isRoom
+    ? hideIgnoredRoomMessages(resolvedRoomMessages.filter(message => !isSpamModerated(message)), ignoredForRoom, nickToJidCache)
+    : messages.filter(message => !isSpamModerated(message)), [isRoom, resolvedRoomMessages, messages, ignoredForRoom, nickToJidCache])
 
   // Build message lookup for reply context
   const messagesById = useMemo(() => isRoom ? undefined : createMessageLookup(messages), [isRoom, messages])

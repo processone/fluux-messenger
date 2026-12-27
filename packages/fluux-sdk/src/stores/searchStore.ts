@@ -18,9 +18,10 @@ import { parseSearchQuery } from '../utils/searchIndex'
 import { filterToken, parseRoomSender, matchesFilterTokens, parseSearchFilters, type ParsedSearchInput } from '../utils/searchFilters'
 import { generateMatchSnippet, type MatchSnippet } from '../utils/searchUtils'
 import { chatStore } from './chatStore'
-import { roomStore } from './roomStore'
+import { roomStore, roomMessageVisible } from './roomStore'
 import { connectionStore } from './connectionStore'
-import { areRetractedInCache, getMessages } from '../utils/messageCache'
+import { ignoreStore } from './ignoreStore'
+import { areRetractedInCache, getMessages, getRoomMessageCandidates } from '../utils/messageCache'
 import type { XMPPClient } from '../core/XMPPClient'
 import type { Message, RoomMessage } from '../core/types'
 import { moderationMetadata, roomRetractionAuthorized } from '../utils/moderation'
@@ -210,6 +211,9 @@ export interface SearchState {
 /** Debounce timer for search input */
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
 const DEBOUNCE_MS = 300
+
+/** Rows read on each side of a room result for its context line when the room has an ignore list. */
+const IGNORED_CONTEXT_REACH = 5
 
 /** Client reference for MAM queries (set by provider, not in store state) */
 let clientRef: XMPPClient | null = null
@@ -436,6 +440,33 @@ async function classifyRetractedCandidates(candidates: SearchMessageCandidate[])
   return verdicts.map(verdict => verdict ?? false)
 }
 
+/**
+ * Which candidates the room view hides for their room's ignore list. The index keeps
+ * no reply target, so a candidate whose sender is not ignored is checked against its
+ * full row, resident or cached. Rooms without an ignore list read nothing.
+ */
+async function classifyIgnoredCandidates(candidates: SearchMessageCandidate[]): Promise<boolean[]> {
+  return Promise.all(candidates.map(async (candidate) => {
+    if (candidate.kind !== 'room') return false
+    const { message, roomJid } = candidate
+    if (ignoreStore.getState().getIgnoredForRoom(roomJid).length === 0) return false
+    if (!roomMessageVisible(roomJid, message)) return true
+    const row = findResidentRoomMessage(message, roomJid) ??
+      selectRoomSearchTarget(message, await getRoomMessageCandidates(roomJid, message.id) ?? [])
+    return !!row && !roomMessageVisible(roomJid, row)
+  }))
+}
+
+/**
+ * Whether a result's room ignore list leaves it visible. Only archive results carry
+ * the reply target; a local result's reply is checked when the search runs.
+ */
+function searchResultVisible(result: SearchResult): boolean {
+  if (!result.isRoom) return true
+  const message = result.canonicalMessage?.type === 'groupchat' ? result.canonicalMessage : result
+  return roomMessageVisible(result.conversationId, message)
+}
+
 function indexResultToCandidate(result: searchIndex.SearchIndexResult): SearchMessageCandidate {
   if (result.isRoom) {
     return {
@@ -645,17 +676,21 @@ async function fetchResultContexts(results: SearchResult[], query: string): Prom
         let after: ContextMessage[] = []
 
         if (result.isRoom) {
+          // The room view skips ignored rows, so a room with an ignore list reads further for a visible neighbor.
+          const reach = ignoreStore.getState().getIgnoredForRoom(result.conversationId).length > 0 ? IGNORED_CONTEXT_REACH : 1
           const [beforeMsgs, afterMsgs] = await Promise.all([
-            getMessages('room', result.conversationId, { before: ts, limit: 1 }),
-            getMessages('room', result.conversationId, { after: ts, limit: 2 }),
+            getMessages('room', result.conversationId, { before: ts, limit: reach }),
+            getMessages('room', result.conversationId, { after: ts, limit: reach + 1 }),
           ])
           const selected = selectRoomSearchTarget(
             { ...searchResultIdentity(result), roomJid: result.conversationId }, [...beforeMsgs, ...afterMsgs])
+          const shown = (m: RoomMessage) => m !== selected && roomMessageVisible(result.conversationId, m)
           before = beforeMsgs
-            .filter(m => m !== selected)
+            .filter(shown)
+            .slice(-1)
             .map(m => roomContextMessage(m, result.conversationId))
           after = afterMsgs
-            .filter(m => m !== selected)
+            .filter(shown)
             .slice(0, 1)
             .map(m => roomContextMessage(m, result.conversationId))
         } else {
@@ -771,9 +806,13 @@ async function executeSearch(rawQuery: string): Promise<void> {
       ...(input.before !== undefined ? { before: input.before } : {}),
     })
 
-    const retracted = await classifyRetractedCandidates(indexResults.map(indexResultToCandidate))
+    const candidates = indexResults.map(indexResultToCandidate)
+    const [retracted, ignored] = await Promise.all([
+      classifyRetractedCandidates(candidates),
+      classifyIgnoredCandidates(candidates),
+    ])
     const projected = indexResults.map((r, index): SearchResult | null => {
-      if (retracted[index]) return null
+      if (retracted[index] || ignored[index]) return null
       return {
         indexId: r.indexId,
         messageId: r.messageId,
@@ -952,8 +991,9 @@ async function executeMAMSearch(append: boolean): Promise<void> {
     } else if (currentFilter === 'rooms') {
       deduplicated = deduplicated.filter(r => r.isRoom)
     }
+    deduplicated = deduplicated.filter(searchResultVisible)
 
-    // Index fetched messages locally for future searches
+    // Index every fetched message, ignored senders included, as live messages are
     void indexMAMResults(newResults)
 
     searchStore.setState({
@@ -1195,6 +1235,26 @@ export const searchStore = createStore<SearchState>((set, get) => ({
 searchIndex.subscribeFilterIndex(() => {
   const state = searchStore.getState()
   if (state.filtersBuilding || state.filtersUnavailable || state.filtersIncomplete) void executeSearch(state.query)
+})
+
+// Results kept on screen follow ignore list edits, as the room view does. Archive
+// results drop newly ignored senders at once. Local results are searched again,
+// which re-reads their replies and context lines; archive pages were indexed when
+// fetched, so someone no longer ignored comes back through the local results.
+ignoreStore.subscribe((state, previous) => {
+  if (state.ignoredUsers === previous.ignoredUsers) return
+  const search = searchStore.getState()
+  const mamResults = search.mamResults.filter(searchResultVisible)
+  const previewResult = search.previewResult && !searchResultVisible(search.previewResult) ? null : search.previewResult
+  if (mamResults.length !== search.mamResults.length || previewResult !== search.previewResult) {
+    searchStore.setState({ mamResults, previewResult })
+  }
+  if (debounceTimer || search.isInPrefixActive || (!search.query.trim() && !search.pickedFilters.length)) return
+  void executeSearch(search.query).then(() => {
+    const current = searchStore.getState()
+    const archiveOnly = deduplicateMAMResults(current.results, current.mamResults)
+    if (archiveOnly.length !== current.mamResults.length) searchStore.setState({ mamResults: archiveOnly })
+  })
 })
 
 connectionStore.subscribe((state, previous) => {

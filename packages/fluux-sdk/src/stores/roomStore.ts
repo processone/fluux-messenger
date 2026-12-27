@@ -487,7 +487,8 @@ function matchesRoomVisibility(
     && !isReplyToIgnoredUser(users, message.replyTo, cache)
 }
 
-function roomMessageVisible(roomJid: string, message: Parameters<typeof matchesRoomVisibility>[0]): boolean {
+/** @internal Whether the room's current ignore list leaves this message visible: neither its sender nor the user it quotes is ignored. */
+export function roomMessageVisible(roomJid: string, message: Parameters<typeof matchesRoomVisibility>[0]): boolean {
   return matchesRoomVisibility(message, ignoreStore.getState().getIgnoredForRoom(roomJid),
     roomStore.getState().roomRuntime.get(roomJid)?.nickToJidCache)
 }

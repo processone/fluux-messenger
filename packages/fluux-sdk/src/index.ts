@@ -245,7 +245,7 @@ export type { IgnoredUser } from './stores/ignoreStore'
 
 // Conversation sync types
 export type { SyncedConversation } from './core/modules/ConversationSync'
-export { isMessageFromIgnoredUser, isReplyToIgnoredUser, filterIgnoredReactions } from './stores/ignoreStore'
+export { isMessageFromIgnoredUser, isReplyToIgnoredUser, filterIgnoredReactions, hideIgnoredRoomMessages } from './stores/ignoreStore'
 
 // Notification state utilities (pure functions for badge computation, etc.)
 export type { NotifyLevel } from './core/notifyLevel'

@@ -54,7 +54,7 @@ export function subscribeIgnoreEdits(listener: IgnoreEditListener): () => void {
 /**
  * Ignore state for managing per-room ignored users.
  *
- * Ignored users' messages are hidden client-side in the room view.
+ * Ignored users' messages are hidden client-side in the room view and in search.
  * State is persisted to localStorage so it survives page reloads.
  *
  * @category Stores
@@ -261,6 +261,34 @@ export function filterIgnoredReactions(
 
   if (!changed) return reactions
   return Object.keys(result).length > 0 ? result : undefined
+}
+
+/**
+ * Room messages as a room's ignore list leaves them: without the messages ignored
+ * users sent or the replies quoting them, and without their reactions on the rest.
+ *
+ * A message that loses no reaction is kept as the same object, so memoized rows
+ * skip re-rendering.
+ */
+export function hideIgnoredRoomMessages<T extends {
+  occupantId?: string
+  nick: string
+  replyTo?: { to?: string }
+  reactions?: Record<string, string[]>
+}>(
+  messages: T[],
+  ignoredUsers: IgnoredUser[],
+  nickToJidCache?: Map<string, string>,
+): T[] {
+  if (ignoredUsers.length === 0) return messages
+  return messages
+    .filter(message =>
+      !isMessageFromIgnoredUser(ignoredUsers, message, nickToJidCache) &&
+      !isReplyToIgnoredUser(ignoredUsers, message.replyTo, nickToJidCache))
+    .map(message => {
+      const reactions = filterIgnoredReactions(message.reactions, ignoredUsers, nickToJidCache)
+      return reactions === message.reactions ? message : { ...message, reactions }
+    })
 }
 
 export type { IgnoreState }
