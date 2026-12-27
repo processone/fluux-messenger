@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { bootDemo } from './harness/demoBoot'
+import { expectIndexedBody } from './harness/searchIndex'
 
 // Regression intent: on an Android phone with three-button navigation, Search preview's
 // Go to message drew under the navigation bar, so a finger tap opened Recents. The Android 16
@@ -10,11 +11,14 @@ const NAVIGATION_INSET = 48
 const GESTURE_INSET = 24
 // The strip's own bottom padding (0.75rem at the 16 px root size).
 const STRIP_GAP = 12
+// A word from one of the demo's seeded messages, so its result opens a preview.
+const QUERY = 'transforms'
 
 async function openPreview(page: Page) {
   await bootDemo(page, '/demo.html?tutorial=false')
+  await expectIndexedBody(page, QUERY)
   await page.locator('[data-nav="search"]').click()
-  await page.getByPlaceholder(/^Search/).first().fill('transforms')
+  await page.getByPlaceholder(/^Search/).first().fill(QUERY)
   await page.locator('[data-search-result-id]').first().click()
   const go = page.getByRole('button', { name: 'Go to message' }).last()
   await expect(go).toBeVisible()
