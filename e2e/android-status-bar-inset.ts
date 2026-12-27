@@ -5,8 +5,9 @@
  * KeyboardInsetsPlugin.kt publishes the system bars' top inset as --android-system-bars-inset-top.
  * This owns the page's use of that value; its native delivery needs an Android device or emulator.
  *
- * The Android 16 emulator measured a 48 px status bar at density 2 in an 800 x 360 CSS px
- * landscape window: 24 CSS px.
+ * The Android 16 emulator measured a 48 px status bar at density 2 in landscape: 24 CSS px. Its
+ * 720 x 1600 px screen gives an 800 x 360 CSS px window with two panes; a 720 x 1280 px screen gives
+ * 640 x 360, where the list slides over the conversation.
  *
  * Run:
  *   npx playwright test --config e2e/playwright.e2e.config.ts --project=android-status-bar-chromium --project=android-status-bar-webkit
@@ -18,21 +19,38 @@ import { activateChat } from './harness/scrollHarness'
 const STATUS_BAR = 24
 
 /**
- * The header controls the report named, with the top edge of what is drawn, in CSS px. Icon
+ * The header controls the report named, each measured by the top edge of what is drawn. Icon
  * buttons are measured by their icon: a header button's touch box overhangs its bar by half a pixel.
  */
-const headerControlTops = (page: Page) => page.evaluate(() => {
-  const named: [string, string][] = [
-    ['Messages rail button', '[data-nav="messages"]'],
-    ['Messages title', '[data-testid="sidebar-header"] h1'],
-    ['Messages header buttons', '[data-testid="sidebar-header"] button svg'],
-    ['More actions', '[data-conversation-column] header [data-header-overflow-trigger] svg'],
-  ]
-  return named.flatMap(([name, selector]) => [...document.querySelectorAll(selector)]
-    .map(element => element.getBoundingClientRect())
-    .filter(box => box.width > 0 && box.height > 0)
-    .map(box => ({ name, top: box.top })))
-})
+const CONTROLS = {
+  'Messages rail button': (page: Page) => page.locator('[data-nav="messages"]'),
+  'Messages title': (page: Page) => page.getByTestId('sidebar-header').locator('h1'),
+  'Show archived': (page: Page) =>
+    page.getByTestId('sidebar-header').getByRole('button', { name: 'Show archived' }).locator('svg'),
+  'New message': (page: Page) =>
+    page.getByTestId('sidebar-header').getByRole('button', { name: 'New message' }).locator('svg'),
+  'More actions': (page: Page) => page.locator('[data-conversation-column] header [data-header-overflow-trigger] svg'),
+} as const
+type Control = keyof typeof CONTROLS
+const ALL_CONTROLS = Object.keys(CONTROLS) as Control[]
+
+/** The top edge of each control, in CSS px, after requiring that each is drawn once and whole on screen. */
+async function controlTops(page: Page, names: Control[]): Promise<Record<string, number>> {
+  const tops: Record<string, number> = {}
+  for (const name of names) {
+    const control = CONTROLS[name](page)
+    await expect(control, name).toBeVisible()
+    await expect(control, name).toBeInViewport({ ratio: 1 })
+    tops[name] = (await control.boundingBox())!.y
+  }
+  return tops
+}
+
+async function expectBelow(page: Page, names: Control[], inset: number) {
+  for (const [name, top] of Object.entries(await controlTops(page, names))) {
+    expect.soft(top, name).toBeGreaterThanOrEqual(inset)
+  }
+}
 
 const rootPaddingTop = (page: Page) =>
   page.evaluate(() => getComputedStyle(document.getElementById('root')!).paddingTop)
@@ -43,39 +61,38 @@ const publishNativeInset = (page: Page, inset: number | null) => page.evaluate(v
   else style.setProperty('--android-system-bars-inset-top', `${value}px`)
 }, inset)
 
-test.describe('Android status bar inset in landscape', () => {
-  test.use({
-    viewport: { width: 800, height: 360 },
-    deviceScaleFactor: 2,
-    hasTouch: true,
-    isMobile: true,
-    userAgent: devices['Pixel 7'].userAgent,
-  })
+const androidLandscape = (width: number) => ({
+  viewport: { width, height: 360 },
+  deviceScaleFactor: 2,
+  hasTouch: true,
+  isMobile: true,
+  userAgent: devices['Pixel 7'].userAgent,
+})
 
-  test.beforeEach(async ({ page }) => {
-    await page.emulateMedia({ reducedMotion: 'reduce' })
-    await bootDemo(page, '/demo.html?tutorial=false')
-    await activateChat(page, 'emma@fluux.chat')
-  })
+test.beforeEach(async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await bootDemo(page, '/demo.html?tutorial=false')
+  await activateChat(page, 'emma@fluux.chat')
+})
+
+test.describe('Android status bar inset in landscape', () => {
+  test.use(androidLandscape(800))
 
   test('keeps the Messages header and More actions below the published status bar', async ({ page }) => {
     // Without the native value, this window has no top inset: the headers start at the top edge,
     // where the status bar was drawn over them.
     expect(await rootPaddingTop(page)).toBe('0px')
-    const before = await headerControlTops(page)
-    expect(new Set(before.map(control => control.name)).size).toBe(4)
-    expect(Math.min(...before.map(control => control.top))).toBeLessThan(STATUS_BAR)
+    const before = await controlTops(page, ALL_CONTROLS)
+    expect(Math.min(...Object.values(before))).toBeLessThan(STATUS_BAR)
 
     await publishNativeInset(page, STATUS_BAR)
     await expect.poll(() => rootPaddingTop(page)).toBe(`${STATUS_BAR}px`)
-    for (const control of await headerControlTops(page)) {
-      expect.soft(control.top, control.name).toBeGreaterThanOrEqual(STATUS_BAR)
-    }
+    await expectBelow(page, ALL_CONTROLS, STATUS_BAR)
 
     // Web, iPhone and desktop never publish the value; removing it restores their layout.
     await publishNativeInset(page, null)
     await expect.poll(() => rootPaddingTop(page)).toBe('0px')
-    expect(await headerControlTops(page)).toEqual(before)
+    expect(await controlTops(page, ALL_CONTROLS)).toEqual(before)
   })
 
   // Chromium only: Emulation.setSafeAreaInsetsOverride is a CDP command; WebKit cannot emulate insets.
@@ -99,13 +116,42 @@ test.describe('Android status bar inset in landscape', () => {
     // A WebView that counts the status bar reports the same 24 px edge: one inset, not two.
     await webViewTop(STATUS_BAR)
     await expect.poll(() => rootPaddingTop(page)).toBe(`${STATUS_BAR}px`)
-    for (const control of await headerControlTops(page)) {
-      expect.soft(control.top, control.name).toBeGreaterThanOrEqual(STATUS_BAR)
-    }
+    await expectBelow(page, ALL_CONTROLS, STATUS_BAR)
 
     // A WebView inset deeper than the status bar, such as a cutout band, still wins.
     await webViewTop(2 * STATUS_BAR)
     await expect.poll(() => rootPaddingTop(page)).toBe(`${2 * STATUS_BAR}px`)
+    await expectBelow(page, ALL_CONTROLS, 2 * STATUS_BAR)
     await cdp.detach()
+  })
+})
+
+test.describe('Android status bar inset in narrow landscape', () => {
+  test.use(androidLandscape(640))
+
+  test('keeps the slide-over Messages header and More actions below the published status bar', async ({ page }) => {
+    expect(await page.evaluate(() => document.documentElement.dataset.panes)).toBe('slide')
+    const list = page.getByTestId('sidebar-list-column')
+    const openList = async () => {
+      await CONTROLS['Messages rail button'](page).click()
+      await expect(list).toBeVisible()
+    }
+    const closeList = async () => {
+      await page.keyboard.press('Escape')
+      await expect(list).toBeHidden()
+    }
+    const listControls: Control[] = ['Messages rail button', 'Messages title', 'Show archived', 'New message']
+
+    // Without the native value the slide-over's header starts at the top edge too.
+    await openList()
+    expect(Math.min(...Object.values(await controlTops(page, listControls)))).toBeLessThan(STATUS_BAR)
+    await closeList()
+
+    await publishNativeInset(page, STATUS_BAR)
+    await expect.poll(() => rootPaddingTop(page)).toBe(`${STATUS_BAR}px`)
+    await openList()
+    await expectBelow(page, listControls, STATUS_BAR)
+    await closeList()
+    await expectBelow(page, ['More actions'], STATUS_BAR)
   })
 })

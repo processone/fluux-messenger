@@ -224,7 +224,8 @@ inset from the display cutout alone. In landscape the cutout is on a side, so th
 inset reads 0 and the status bar would cover the header. A WebView that does count
 the status bar reports the same edge, and the larger value keeps it from being added
 twice. A hidden status bar reports 0. Overlays that read `env(safe-area-inset-top)`
-themselves, such as touch menus and toasts, do not use the native value.
+themselves, such as touch menus, full-screen code and toasts, do not use the native
+value.
 
 ## Proxy, generated configuration and limitations
 
