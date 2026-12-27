@@ -221,14 +221,14 @@ rail and other sidebar surfaces do not use the native fallback.
 ## Status bar
 
 The plugin also publishes the system bars' top inset, in density-independent pixels,
-as `--android-system-bars-inset-top`. The app's top padding uses the larger of that
-value and `env(safe-area-inset-top)`. Android System WebView 133 fills the CSS top
+as `--android-system-bars-inset-top`. Android System WebView 133 fills the CSS top
 inset from the display cutout alone. In landscape the cutout is on a side, so that
-inset reads 0 and the status bar would cover the header. A WebView that does count
-the status bar reports the same edge, and the larger value keeps it from being added
-twice. A hidden status bar reports 0. Overlays that read `env(safe-area-inset-top)`
-themselves, such as touch menus, full-screen code and toasts, do not use the native
-value.
+inset reads 0. The shared `--fluux-safe-area-inset-top` uses the larger of the native
+and WebView values because both describe the same edge. A hidden status bar reports 0.
+
+The app root, touch menu bounds and full-screen code use the shared inset. Toasts
+without a conversation header use it in their fixed top offset. Conversation toasts
+follow the already-inset header without adding the inset again.
 
 Fluux's background extends under the transparent status bar, and its headers
 start below it, so the status bar's icons sit over that background. The generated

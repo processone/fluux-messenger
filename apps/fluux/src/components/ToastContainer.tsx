@@ -101,7 +101,7 @@ export function ToastContainer() {
     <div aria-live="polite" className="sr-only">{announced}</div>
     {hasToasts && <div
       ref={stackRef}
-      className="fixed top-[calc(env(safe-area-inset-top)+4.5rem)] end-4 z-[9999] flex flex-col gap-2 overflow-y-auto overscroll-contain pointer-events-none transition-none"
+      className="fixed top-[calc(var(--fluux-safe-area-inset-top)+4.5rem)] end-4 z-[9999] flex flex-col gap-2 overflow-y-auto overscroll-contain pointer-events-none transition-none"
       data-toast-stack
     >
       {toasts.map((toast) => {
