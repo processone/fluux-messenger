@@ -36,8 +36,9 @@ export function normalizeServerScheme(server: string): string {
   return scheme ? scheme.toLowerCase() + server.slice(scheme.length) : server
 }
 
+/** `server` has already passed through {@link normalizeServerScheme}, once, in Connection.connect. */
 export function createServerRequest(server: string, domain: string): RequestedServer {
-  const address = normalizeServerScheme(server) || domain
+  const address = server || domain
   const kind = address.startsWith('ws://') || address.startsWith('wss://') ? 'websocket'
     : address.startsWith('tcp://') || address.startsWith('tls://') ? 'tcp' : 'host'
   return { address, kind }

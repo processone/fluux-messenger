@@ -540,7 +540,7 @@ describe('LoginScreen', () => {
             expect(localStorage.getItem('xmpp-last-server')).toBe('process-one.net')
         })
 
-        it('should store explicit server input as-is', async () => {
+        it('should store an explicit lowercase WebSocket address unchanged', async () => {
             mockGetDomainFromJid.mockReturnValue('example.com')
             mockGetFallbackWebsocketUrlForDomain.mockReturnValue(null)
 
@@ -839,8 +839,8 @@ describe('LoginScreen — advanced-mode toggle', () => {
     expect(order).toEqual([remember, sw, server])
   })
 
-  // The field used to ask for sentence capitals and autocorrect, and a phone keyboard turned a
-  // typed tcp:// into Tcp://. The attributes are what the browser passes on to the keyboard.
+  // The ask: no keyboard capitalization or autocorrect in the Server field. These attributes are
+  // what the browser hands the keyboard; how a phone keyboard honours them is checked on devices.
   it('asks the keyboard for no capitals or corrections in the server field', () => {
     useAdvancedModeStore.setState({ advancedMode: true })
     render(<LoginScreen />)

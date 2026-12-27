@@ -405,8 +405,8 @@ describe('XMPPClient Connection', () => {
       )
     })
 
-    // URI schemes are case-insensitive (RFC 3986), and a phone keyboard can capitalize
-    // the first letter of a typed Server address.
+    // The ask: the SDK accepts ws:// and wss:// in any letter case; URI schemes are
+    // case-insensitive (RFC 3986).
     it.each([
       ['WSS://custom.example.com/xmpp', 'wss://custom.example.com/xmpp'],
       ['Ws://127.0.0.1:5280/ws', 'ws://127.0.0.1:5280/ws'],
@@ -1563,9 +1563,8 @@ describe('XMPPClient Connection', () => {
       proxyClient.cancelReconnect()
     })
 
-    // A phone keyboard turned a typed tcp:// into Tcp://, and sign-in treated the address as a
-    // host name: it ran WebSocket discovery and handed the raw text to the proxy, which never
-    // reached the server. URI schemes are case-insensitive (RFC 3986).
+    // The ask: the SDK accepts tcp:// and tls:// in any letter case; URI schemes are
+    // case-insensitive (RFC 3986).
     it.each([
       ['Tcp://10.0.2.2:25222', 'tcp://10.0.2.2:25222'],
       ['TLS://chat.example.com:5223', 'tls://chat.example.com:5223'],
