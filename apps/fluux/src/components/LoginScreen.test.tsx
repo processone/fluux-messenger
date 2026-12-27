@@ -839,6 +839,17 @@ describe('LoginScreen — advanced-mode toggle', () => {
     expect(order).toEqual([remember, sw, server])
   })
 
+  // The field used to ask for sentence capitals and autocorrect, and a phone keyboard turned a
+  // typed tcp:// into Tcp://. The attributes are what the browser passes on to the keyboard.
+  it('asks the keyboard for no capitals or corrections in the server field', () => {
+    useAdvancedModeStore.setState({ advancedMode: true })
+    render(<LoginScreen />)
+    const server = document.querySelector('#server') as HTMLElement
+    expect(server).toHaveAttribute('autocapitalize', 'none')
+    expect(server).toHaveAttribute('autocorrect', 'off')
+    expect(server).toHaveAttribute('spellcheck', 'false')
+  })
+
   it('has no legacy pressed button for Advanced mode', () => {
     render(<LoginScreen />)
     expect(screen.queryByRole('button', { name: 'login.advancedMode' })).toBeNull()

@@ -74,6 +74,7 @@ export const changelog: ChangelogEntry[] = [
         'If this device cannot save an OpenPGP trust decision, such as verifying or refusing a contact’s key, Fluux now shows an error and keeps the key’s previous decision. It could report success, lose the decision at the next start and then warn that the trust data had been changed',
         'Emoji search in your app language now finds names written with œ or æ when you type oe or ae, such as coeur for the hearts in French, in the emoji picker and in suggestions while you type a message',
         'On Android, Fluux no longer crashes when Back closes its last screen, such as the sign-in screen or the conversation list.',
+        'Phone keyboards no longer capitalize or autocorrect the Server field on the sign-in screen. An address that starts with Tcp://, TLS:// or WSS:// now signs in like its lowercase form. Before, a capitalized tcp:// or tls:// address could fail with a connection error.',
       ],
     }],
   },

@@ -736,6 +736,8 @@ export { canSetAffiliation, canSetRole, canKick, canBan, canModerate, getAvailab
 // XEP-0156: Discovering Alternative XMPP Connection Methods
 export { discoverWebSocket, discoverXmppEndpoints } from './utils/websocketDiscovery'
 export type { DiscoveryResult, DiscoveryAttempt, DiscoveryDiagnostics } from './utils/websocketDiscovery'
+// The `server` connect option in the form connect() uses, so an app can save the same address.
+export { normalizeServerScheme } from './core/modules/connectionSession'
 
 // =============================================================================
 // PLATFORM UTILITIES

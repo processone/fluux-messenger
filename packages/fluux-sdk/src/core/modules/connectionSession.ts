@@ -21,8 +21,23 @@ export interface ConnectionSession {
   transport: ResolvedTransport
 }
 
+const EXPLICIT_SCHEME = /^(?:tcp|tls|wss?):\/\//i
+
+/**
+ * The server address with a leading `tcp://`, `tls://`, `ws://` or `wss://`
+ * scheme in lowercase; any other text is returned unchanged.
+ *
+ * URI schemes are case-insensitive (RFC 3986, section 3.1), and a phone keyboard
+ * may capitalize the first letter of a typed address. Every later check of the
+ * scheme, here and in the native proxy, compares lowercase text.
+ */
+export function normalizeServerScheme(server: string): string {
+  const scheme = EXPLICIT_SCHEME.exec(server)?.[0]
+  return scheme ? scheme.toLowerCase() + server.slice(scheme.length) : server
+}
+
 export function createServerRequest(server: string, domain: string): RequestedServer {
-  const address = server || domain
+  const address = normalizeServerScheme(server) || domain
   const kind = address.startsWith('ws://') || address.startsWith('wss://') ? 'websocket'
     : address.startsWith('tcp://') || address.startsWith('tls://') ? 'tcp' : 'host'
   return { address, kind }

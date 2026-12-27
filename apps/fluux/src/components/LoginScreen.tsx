@@ -681,6 +681,9 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
               <TextInput
                 id="server"
                 type="text"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 value={server}
                 onChange={(e) => {
                   retireFormAttempt()
