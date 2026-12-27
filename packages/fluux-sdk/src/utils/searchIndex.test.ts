@@ -1513,41 +1513,46 @@ describe('searchIndex', () => {
   // ===========================================================================
 
   describe.each(['chat', 'room'] as const)('%s coalesced posting mutations', kind => {
-    afterEach(() => { vi.restoreAllMocks() })
     it.each(['unfinished-v6', 'v7'] as const)('bounds IDB writes for insertion, replay and replacement (%s)', async layout => {
       const legacy = layout === 'unfinished-v6'
       if (legacy) await seedUnfinishedSearch()
       else await migrateSearchPostings()
-      const rows = Array.from({ length: 50 }, (_, i) => kind === 'chat'
+      // Shared terms expose redundant legacy posting-list writes with just a few documents.
+      const rows = Array.from({ length: 3 }, (_, i) => kind === 'chat'
         ? createChatMessage('peer@example.com', { id: `m-${i}`, body: 'shared original', timestamp: new Date(i) })
         : createRoomMessage('room@example.com', { id: `m-${i}`, stanzaId: `archive-${i}`, body: 'shared original', timestamp: new Date(i) }))
       const saveRows = async (messages: typeof rows) => {
-        if (kind === 'chat') await messageCache.saveMessages('chat', messages as StoredMessage[])
-        else await messageCache.saveMessages('room', messages as RoomMessage[])
+        const saved = kind === 'chat'
+          ? await messageCache.saveMessages('chat', messages as StoredMessage[])
+          : await messageCache.saveMessages('room', messages as RoomMessage[])
+        expect(saved).toBe(true)
       }
       await saveRows(rows)
       const get = IDBObjectStore.prototype.get, put = IDBObjectStore.prototype.put, remove = IDBObjectStore.prototype.delete
       let failToken: string | undefined
       const operations: Array<{ store: string; kind: string; key: unknown }> = []
-      vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (this: IDBObjectStore, ...args) {
-        operations.push({ store: this.name, kind: 'get', key: args[0] }); return get.apply(this, args)
+      const reads = vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (this: IDBObjectStore, ...args) {
+        operations.push({ store: this.name, kind: 'get', key: args[0] })
+        return get.apply(this, args)
       })
-      vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
+      const writes = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
         operations.push({ store: this.name, kind: 'put', key: this.name === 'search-tokens' ? args[0].token : args[1] })
         if (this.name === 'search-postings' && failToken && Array.isArray(args[1]) && args[1][0] === failToken) throw new Error('posting write failed')
         return put.apply(this, args)
       })
-      vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementation(function (this: IDBObjectStore, ...args) {
-        operations.push({ store: this.name, kind: 'delete', key: args[0] }); return remove.apply(this, args)
+      const deletes = vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementation(function (this: IDBObjectStore, ...args) {
+        operations.push({ store: this.name, kind: 'delete', key: args[0] })
+        return remove.apply(this, args)
       })
+      onTestFinished(() => { reads.mockRestore(); writes.mockRestore(); deletes.mockRestore() })
       await indexMessages(rows)
       const postings = (kind: string, word: string) => operations.filter(op => op.store === 'search-postings' && op.kind === kind && Array.isArray(op.key) && op.key[0] === word)
       const lists = (kind: string) => operations.filter(op => op.store === 'search-tokens' && op.kind === kind).map(op => op.key).sort()
       expect(lists('get')).toEqual(legacy ? ['original', 'shared'] : [])
       expect(lists('put')).toEqual(legacy ? ['original', 'shared'] : [])
-      expect(postings('put', 'shared')).toHaveLength(50)
-      expect(postings('put', 'original')).toHaveLength(50)
-      expect(await search('original', { limit: 100 })).toHaveLength(50)
+      expect(postings('put', 'shared')).toHaveLength(rows.length)
+      expect(postings('put', 'original')).toHaveLength(rows.length)
+      expect(await search('original')).toHaveLength(rows.length)
       operations.length = 0
       await indexMessages(rows); await indexMessages(rows)
       expect(operations.filter(op => op.store.startsWith('search-') && op.kind !== 'get')).toEqual([])
@@ -1558,20 +1563,20 @@ describe('searchIndex', () => {
       expect(lists('get')).toEqual(legacy ? ['original', 'replacement', 'shared'] : [])
       expect(lists('delete')).toEqual(legacy ? ['original'] : [])
       expect(lists('put')).toEqual(legacy ? ['replacement'] : [])
-      expect(postings('delete', 'original')).toHaveLength(50)
-      expect(postings('put', 'replacement')).toHaveLength(50)
+      expect(postings('delete', 'original')).toHaveLength(rows.length)
+      expect(postings('put', 'replacement')).toHaveLength(rows.length)
       expect(await search('original')).toEqual([])
-      expect(await search('replacement', { limit: 100 })).toHaveLength(50)
+      expect(await search('replacement')).toHaveLength(rows.length)
       const failedRows = edited.map(row => ({ ...row, body: 'shared failure' }))
       await saveRows(failedRows)
       failToken = 'failure'
       await expect(indexMessages(failedRows)).rejects.toThrow('posting write failed')
-      expect(await search('replacement', { limit: 100 })).toHaveLength(50)
+      expect(await search('replacement')).toHaveLength(rows.length)
       expect(await search('failure')).toEqual([])
       failToken = undefined
       await indexMessages(failedRows)
       expect(await search('replacement')).toEqual([])
-      expect(await search('failure', { limit: 100 })).toHaveLength(50)
+      expect(await search('failure')).toHaveLength(rows.length)
     })
   })
 
@@ -1604,33 +1609,51 @@ describe('searchIndex', () => {
     // Vitest's existing hook timeout bounds the wait and reports a body that never settles.
     afterEach(async () => { await pending?.catch(() => {}) })
 
-    it.each(['backfill', 'rebuild'].flatMap(mode => [1, 11].map(failAt => ({ mode, failAt }))))('retries $mode after lookup batch $failAt fails', ({ mode, failAt }) => {
+    it.each(['backfill', 'rebuild'].flatMap(mode => [1, 2].map(failAt => ({ mode, failAt }))))('backfills after $mode lookup fails on cache page $failAt', ({ mode, failAt }) => {
       pending = (async () => {
-        const rows = Array.from({ length: 552 }, (_, i) => kind === 'chat'
-          ? createChatMessage('peer@example.com', { id: `m-${String(i).padStart(3, '0')}`, body: 'searchable fixture', timestamp: new Date(i) })
-          : createRoomMessage('room@example.com', { id: `m-${String(i).padStart(3, '0')}`, body: 'searchable fixture', timestamp: new Date(i) }))
-        if (kind === 'chat') await messageCache.saveMessages('chat', rows as StoredMessage[])
-        else await messageCache.saveMessages('room', rows as RoomMessage[])
+        const rows = ['Workshop slides are ready', 'Workshop moved to Friday', 'Workshop room confirmed'].map((body, i) => ({
+          id: `workshop-${i + 1}`, body, timestamp: new Date(Date.UTC(2026, 0, 12, 9, i)),
+        }))
+        const saved = kind === 'chat'
+          ? await messageCache.saveMessages('chat', rows.map(row => createChatMessage('peer@example.com', row)))
+          : await messageCache.saveMessages('room', rows.map(row => createRoomMessage('room@example.com', row)))
+        expect(saved).toBe(true)
+
+        // Read two real IndexedDB pages without indexing a full production-size page just to reach the next lookup.
+        const pageSize = 2
+        const iterate = messageCache.iterateAllMessages
+        const paging = vi.spyOn(messageCache, 'iterateAllMessages').mockImplementation((archiveKind, _size, onPage) =>
+          iterate(archiveKind, pageSize, onPage))
         const resolve = messageCache.resolveMessagesForIndex
-        let calls = 0
-        const fault = vi.spyOn(messageCache, 'resolveMessagesForIndex').mockImplementation((...args) => {
-          if (++calls === failAt) return Promise.reject(new Error('transient lookup failure'))
-          return resolve(...args)
+        let failOnId: string | undefined = rows[(failAt - 1) * pageSize].id
+        const fault = vi.spyOn(messageCache, 'resolveMessagesForIndex').mockImplementation(async (messages, scope) => {
+          if (messages.some(message => message.id === failOnId)) {
+            failOnId = undefined
+            throw new Error('transient lookup failure')
+          }
+          return resolve(messages, scope)
         })
-        onTestFinished(() => { fault.mockRestore() })
-        const progress: number[] = []
-        const operation = mode === 'backfill' ? backfillFromMessageCache() : rebuildSearchIndex(p => progress.push(p.indexed))
-        await expect(operation).rejects.toThrow('transient lookup failure')
-        expect(progress).toEqual(mode === 'rebuild' && failAt === 11 ? [500] : [])
-        const db = await openDB('fluux-search-index:test@example.com')
-        try { expect(await db.get('search-meta', 'backfill-complete')).toBeUndefined() }
-        finally { db.close() }
-        expect(await search('searchable', { limit: 1000 })).toHaveLength(failAt === 11 ? 500 : 0)
-        await closeSearchIndex(); _resetMessageCacheDB()
-        await backfillFromMessageCache()
-        expect(await search('searchable', { limit: 1000 })).toHaveLength(552)
-        setStorageScopeJid('other@example.com')
-        expect(await search('searchable')).toEqual([])
+        try {
+          const progress: number[] = []
+          const operation = mode === 'backfill' ? backfillFromMessageCache() : rebuildSearchIndex(p => progress.push(p.indexed))
+          await expect(operation).rejects.toThrow('transient lookup failure')
+          expect(progress).toEqual(mode === 'rebuild' && failAt === 2 ? [pageSize] : [])
+          const db = await openDB('fluux-search-index:test@example.com')
+          try { expect(await db.get('search-meta', 'backfill-complete')).toBeUndefined() }
+          finally { db.close() }
+          const indexedIds = async () => (await search('workshop')).map(hit => hit.messageId).sort()
+          const ids = rows.map(row => row.id)
+          expect(await indexedIds()).toEqual(failAt === 2 ? ids.slice(0, pageSize) : [])
+          await closeSearchIndex()
+          _resetMessageCacheDB()
+          await backfillFromMessageCache()
+          expect(await indexedIds()).toEqual(ids)
+          setStorageScopeJid('other@example.com')
+          expect(await indexedIds()).toEqual([])
+        } finally {
+          fault.mockRestore()
+          paging.mockRestore()
+        }
       })()
       return pending
     })
