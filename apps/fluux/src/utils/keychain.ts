@@ -58,23 +58,26 @@ let keychainUnavailableThisLaunch = false
 // counts as remembered, even when its native answer arrives after the erase's.
 let erasesAsked = 0
 
-// The end of the latest save, erase record or erase sent to the app. Each
-// waits for the one before to be answered: separate messages can reach the app
-// out of order, and the app orders saves and erases as their messages arrive,
-// so a save asked for before a logout must reach it first.
-let credentialChanges: Promise<unknown> = Promise.resolve()
+// The ids of the saves asked for that the app has not answered yet. The app
+// orders saves and erases as their messages arrive, and separate messages can
+// arrive in any order, so a later save or erase record names these: one of
+// them arriving after it saves nothing.
+const unansweredSaves = new Set<string>()
 
-function afterEarlierChanges<T>(change: () => Promise<T>): Promise<T> {
-  const turn = credentialChanges.then(change)
-  credentialChanges = turn.catch(() => {})
-  return turn
-}
+// The most ids one message names as overtaken (`OVERTAKEN_IDS` in
+// `src-tauri/src/credentials.rs`).
+const OVERTAKEN_IDS = 32
+
+// The send of the latest erase record, while it runs: confirming that record
+// waits for it, and sends the record again only if it failed.
+let recordSending: { id: string; confirmed: Promise<boolean> } | null = null
 
 /** Reset the per-launch keychain state between tests. */
 export function resetKeychainLaunchStateForTesting(): void {
   keychainUnavailableThisLaunch = false
   latestSave = Promise.resolve()
-  credentialChanges = Promise.resolve()
+  unansweredSaves.clear()
+  recordSending = null
   erasesAsked = 0
 }
 
@@ -82,11 +85,15 @@ export function resetKeychainLaunchStateForTesting(): void {
  * The arguments of `record_credential_erase`. The app records each id once:
  * this page sends a record again until it sees it confirmed, also after a
  * reload or a restart, by which time a later save may have landed.
+ * `overtakes` names the saves asked for before it that had no answer yet and
+ * the unconfirmed record it replaces, with what that one named: the app
+ * takes nothing from one of them that reaches it after this one.
  */
 interface EraseRecord {
   id: string
   explicit: boolean
   accounts: string[]
+  overtakes: string[]
 }
 
 function keepUnconfirmed(record: EraseRecord): void {
@@ -108,6 +115,7 @@ function unconfirmedErase(): EraseRecord | null {
     id: typeof parsed.id === 'string' && parsed.id !== '' ? parsed.id : crypto.randomUUID(),
     explicit: parsed.explicit === true,
     accounts: Array.isArray(parsed.accounts) ? parsed.accounts.filter((account) => typeof account === 'string') : [],
+    overtakes: Array.isArray(parsed.overtakes) ? parsed.overtakes.filter((id) => typeof id === 'string').slice(0, OVERTAKEN_IDS) : [],
   }
   // Kept with the id it is sent under, so sending it again repeats that id.
   if (record.id !== parsed.id) keepUnconfirmed(record)
@@ -127,7 +135,7 @@ function withinDeadline<T>(work: Promise<T>, timeoutMs: number, late: T): Promis
  * to send again; a confirmation after the deadline still settles it, unless a
  * newer record, with an id of its own, replaced it.
  */
-async function sendEraseRecord(record: EraseRecord): Promise<boolean> {
+function sendEraseRecord(record: EraseRecord): Promise<boolean> {
   const recording = (async () => {
     const { invoke } = await import('@tauri-apps/api/core')
     await invoke('record_credential_erase', { ...record })
@@ -143,17 +151,24 @@ async function sendEraseRecord(record: EraseRecord): Promise<boolean> {
       return false
     },
   )
-  return withinDeadline(recording, KEYCHAIN_DELETE_TIMEOUT_MS, false)
+  const confirmed = withinDeadline(recording, KEYCHAIN_DELETE_TIMEOUT_MS, false)
+  const sending = { id: record.id, confirmed }
+  recordSending = sending
+  void confirmed.finally(() => { if (recordSending === sending) recordSending = null })
+  return confirmed
 }
 
 /**
- * Sends again an erase the app has not confirmed, before anything else reaches
- * the saved sign-in: the app orders a save after it only if it arrives first.
- * True when the app confirmed it, or none was left.
+ * Has the app confirm the erase record left unconfirmed when this is called,
+ * before anything else reaches the saved sign-in: the app orders a save after
+ * it only if it arrives first. Waits for its send if one still runs, and
+ * sends it again unless that send confirmed it. True when the app confirmed
+ * it, or none was left.
  */
 async function confirmUnconfirmedErase(): Promise<boolean> {
   const unconfirmed = unconfirmedErase()
   if (unconfirmed === null) return true
+  if (recordSending?.id === unconfirmed.id && (await recordSending.confirmed)) return true
   return sendEraseRecord(unconfirmed)
 }
 
@@ -222,21 +237,28 @@ async function writeCredentials(
   }
 
   const erasesBefore = erasesAsked
+  const id = crypto.randomUUID()
+  const overtakes = [...unansweredSaves].slice(-OVERTAKEN_IDS)
+  unansweredSaves.add(id)
   console.log('[Fluux] Keychain: saving credentials')
-  await afterEarlierChanges(async () => {
+  try {
+    // Only an erase recorded before this save was asked for: one asked for
+    // after it names it, and removes it.
     if (!(await confirmUnconfirmedErase())) {
       throw new Error(`${EARLIER_ERASE_PENDING_PREFIX}the app has not confirmed an earlier erase of the saved sign-in`)
     }
     const { invoke } = await import('@tauri-apps/api/core')
     // The app orders this save after every erase asked for before it, and an
     // erase asked for after it removes it: false when that erase, or a later
-    // save of this account, already took its place.
-    const saved = await invoke<boolean>('save_credentials', { jid, password, server })
+    // save, already took its place.
+    const saved = await invoke<boolean>('save_credentials', { id, overtakes, jid, password, server })
     // Set flag so we know to check keychain on next launch
     if (saved && erasesAsked === erasesBefore) localStorage.setItem(STORAGE_KEY_HAS_CREDENTIALS, 'true')
     keychainUnavailableThisLaunch = false
     console.log(saved ? '[Fluux] Keychain: credentials saved' : '[Fluux] Keychain: save overtaken by a later change')
-  })
+  } finally {
+    unansweredSaves.delete(id)
+  }
 }
 
 /**
@@ -299,12 +321,13 @@ export async function getCredentials(): Promise<StoredCredentials | null> {
  * Record an erase of every saved sign-in (logout, or a sign-in with Remember
  * me unticked) before this page reaches the keychain: the app keeps it,
  * across a reload or a restart, until an erase runs it, and orders it after
- * every save asked for before it. The keychain is reached even when this page
- * knows of no save, since an earlier version may have left one. Returns
- * without waiting for the app, whose answer counts against the deadline of
- * the deleteCredentials that follows; an erase the app does not confirm is
- * sent again before the next save, read or erase, and until the app confirms
- * it, nothing is saved or read.
+ * every save asked for before it, even one whose answer never comes. The
+ * keychain is reached even when this page knows of no save, since an earlier
+ * version may have left one. Sends it at once and returns without waiting for
+ * the app, whose answer counts against the deadline of the deleteCredentials
+ * that follows; an erase the app does not confirm is sent again before the
+ * next save, read or erase, and until the app confirms it, nothing is saved
+ * or read.
  */
 export async function markCredentialErasePending(options: CredentialEraseOptions = {}): Promise<void> {
   if (!platform().nativeKeychain) return
@@ -318,20 +341,24 @@ export async function markCredentialErasePending(options: CredentialEraseOptions
     // A keychain that cannot list its items (Windows) finds the sign-ins of
     // these accounts, which a full wipe removes from local data next.
     accounts: [...new Set([...(unconfirmed?.accounts ?? []), ...knownLoginAccounts()])],
+    overtakes: [...new Set([
+      ...unansweredSaves,
+      ...(unconfirmed ? [unconfirmed.id, ...unconfirmed.overtakes] : []),
+    ])].slice(0, OVERTAKEN_IDS),
   }
   // Kept before it is sent: a page that ends before the answer leaves it too.
   keepUnconfirmed(record)
-  void afterEarlierChanges(() => sendEraseRecord(record))
+  void sendEraseRecord(record)
 }
 
 /**
  * Run the erase markCredentialErasePending recorded (native apps only), once
- * every save and record asked for before it was answered, sending its record
- * again first if the app did not confirm it. Without one, the app asks
- * nothing of the keychain, avoiding unnecessary macOS auth dialogs. An erase
- * that fails or outlasts its deadline stays recorded: the next erase, or the
- * next read of the saved sign-in, runs it. Its native call goes on after the
- * deadline.
+ * the app confirmed its record, sending the record again first if needed.
+ * Without one, the app asks nothing of the keychain, avoiding unnecessary
+ * macOS auth dialogs; a save still running when it arrives finishes first.
+ * An erase that fails or outlasts its deadline stays recorded: the next
+ * erase, or the next read of the saved sign-in, runs it. Its native call goes
+ * on after the deadline.
  */
 export async function deleteCredentials(options: DeleteCredentialsOptions = {}): Promise<void> {
   const { purpose } = options
@@ -348,12 +375,12 @@ export async function deleteCredentials(options: DeleteCredentialsOptions = {}):
 
   try {
     console.log('[Fluux] Keychain: deleting credentials')
-    // Takes its place now, behind every change asked for before it.
-    const deleteOp = afterEarlierChanges(async () => {
-      await confirmUnconfirmedErase()
+    const confirmed = confirmUnconfirmedErase()
+    const deleteOp = (async () => {
+      await confirmed
       const { invoke } = await import('@tauri-apps/api/core')
       await invoke('delete_credentials')
-    }).then(
+    })().then(
       () => ({ ok: true as const }),
       (error) => ({ ok: false as const, error })
     )

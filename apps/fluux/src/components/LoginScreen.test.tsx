@@ -1298,7 +1298,7 @@ describe('LoginScreen credential validation', () => {
         render(<LoginScreen />)
 
         await waitFor(() => expect(mockNativeDelete).toHaveBeenCalledOnce())
-        expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith({ id: 'unticked-sign-in', explicit: false, accounts: ['saved@example.invalid'] })
+        expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith({ id: 'unticked-sign-in', explicit: false, accounts: ['saved@example.invalid'], overtakes: [] })
         expect(mockNativeRecord.mock.invocationCallOrder[0]).toBeLessThan(mockNativeDelete.mock.invocationCallOrder[0])
         expect(mockGetCredentials).not.toHaveBeenCalled()
     })
@@ -1342,7 +1342,7 @@ describe('LoginScreen credential validation', () => {
         fireEvent.change(container.querySelector('#password')!, { target: { value: 'typed-secret' } })
         fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
         await waitFor(() => expect(mockNativeDelete).toHaveBeenCalledTimes(2))
-        expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith({ id: expect.any(String), explicit: false, accounts: expect.any(Array) })
+        expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith({ id: expect.any(String), explicit: false, accounts: expect.any(Array), overtakes: [] })
         expect(mockNativeRecord.mock.invocationCallOrder[0]).toBeLessThan(mockNativeDelete.mock.invocationCallOrder[1])
         await act(() => new Promise(resolve => setTimeout(resolve, 0)))
         expect(mockConnect).not.toHaveBeenCalled()
@@ -1371,7 +1371,7 @@ describe('LoginScreen credential validation', () => {
         fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
 
         await waitFor(() => expect(mockConnect).toHaveBeenCalledOnce())
-        expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith({ id: expect.any(String), explicit: false, accounts: expect.any(Array) })
+        expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith({ id: expect.any(String), explicit: false, accounts: expect.any(Array), overtakes: [] })
         // The form's start ran one, with nothing recorded; the sign-in the other.
         expect(mockNativeDelete).toHaveBeenCalledTimes(2)
     })

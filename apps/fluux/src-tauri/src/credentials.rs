@@ -186,10 +186,12 @@ fn same_account(jid: &str) -> String {
 /// saved after it.
 ///
 /// Each change takes its place when its message reaches the app (a
-/// [`Ticket`]; see [`admitting_saves`]), before it waits for the store, and
-/// the page sends these messages one at a time, each once the app answered
-/// the one before: a save asked for before a logout cannot land after it,
-/// even when a reload or a deadline left that save running. Recording an erase touches no store, so logout can record it
+/// [`Ticket`]; see [`admitting_saves`]), before it waits for the store.
+/// Messages in flight can reach the app in any order, so each names, by the
+/// ids its page gave them, the earlier saves it had no answer to and the
+/// erase requests it replaces: one of those reaching the app after it changes
+/// nothing. A save asked for before a logout therefore cannot land after it,
+/// even when its answer never came. Recording an erase touches no store, so logout can record it
 /// before the page goes, and every later caller resumes that same erase. A
 /// save that comes after a recorded erase runs it before writing, so no erase
 /// ever has a newer sign-in to spare, and a restart after the write finds
@@ -214,7 +216,21 @@ struct State {
     /// The ticket of each account's latest save in this launch, by
     /// [`same_account`].
     saved_at: BTreeMap<String, u64>,
+    /// The id of every save and erase request that reached the app in this
+    /// launch, or that one reaching it named as overtaken. A message cannot
+    /// reach the app after the launch that sent it ends, so this needs no
+    /// limit; after a restart, [`Kept::recorded`] covers the request a page
+    /// sends again.
+    seen: BTreeSet<String>,
     kept: Kept,
+}
+
+impl State {
+    /// Whether a request with this id reached the app already, or a later one
+    /// overtook it.
+    fn known(&self, id: &str) -> bool {
+        self.seen.contains(id) || self.kept.recorded.iter().any(|recorded| recorded == id)
+    }
 }
 
 /// What the file keeps across restarts: no password, only account names.
@@ -236,16 +252,23 @@ struct Kept {
     #[serde(default)]
     unknown: bool,
     /// The latest erase requests recorded, by the id their page gave them,
-    /// kept after their erase ran: a page sends a request again until the
-    /// app confirms it, even after a reload or a restart, and one recorded
-    /// before must not erase a later save.
+    /// with the requests and saves each overtook, kept after their erase ran:
+    /// a page sends a request again until the app confirms it, even after a
+    /// reload or a restart, and one recorded before must not erase a later save.
     #[serde(default)]
     recorded: Vec<String>,
 }
 
-/// How many erase request ids [`Kept`] remembers: a page sends again only
-/// its latest request, merged with any it did not see confirmed.
-const RECORDED_ERASE_IDS: usize = 16;
+/// How many ids [`Kept::recorded`] remembers across a restart: a page sends
+/// again only its latest request, which names those it replaced.
+const RECORDED_ERASE_IDS: usize = 32;
+
+/// The most ids one message may name as overtaken.
+const OVERTAKEN_IDS: usize = 32;
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64
+}
 
 /// Starts the error of a save refused because an erase recorded before it
 /// failed: the app saves no password until every older one is erased, and the
@@ -288,6 +311,7 @@ impl Coordinator {
                 next: 0,
                 erased_at: 0,
                 saved_at: BTreeMap::new(),
+                seen: BTreeSet::new(),
                 kept: Kept { saved: BTreeSet::new(), erase: None, unknown: false, recorded: Vec::new() },
             }),
             file: OnceLock::new(),
@@ -341,31 +365,55 @@ impl Coordinator {
     }
 
     /// The place of a change whose message just reached the app.
+    #[cfg(test)]
     pub fn ticket(&self) -> Ticket {
+        self.admit_save(None, &[]).expect("a save without an id is never overtaken")
+    }
+
+    /// The place of a save whose message just reached the app, under the id
+    /// its page gave it; none when a message that reached the app before
+    /// named it as overtaken, or when it arrives again: it saves nothing
+    /// then. An earlier save it names that arrives after it saves nothing.
+    pub fn admit_save(&self, id: Option<&str>, overtakes: &[String]) -> Option<Ticket> {
         let mut state = lock(&self.state);
+        if let Some(id) = id {
+            if state.known(id) {
+                return None;
+            }
+            state.seen.insert(id.to_string());
+        }
+        state.seen.extend(overtakes.iter().cloned());
         state.next += 1;
-        Ticket(state.next)
+        Some(Ticket(state.next))
     }
 
     /// For a `save_credentials` message, `save` of the sign-in it asks for at
-    /// the place it takes now, as it reaches the app; None for any other.
+    /// the place it takes now, as it reaches the app, or none when a later
+    /// change overtook it; None for any other message.
     fn admit<F>(
         &self,
         command: &str,
         payload: &tauri::ipc::InvokeBody,
         save: impl FnOnce(StoredCredentials, Ticket) -> F,
-    ) -> Option<Result<F, String>> {
+    ) -> Option<Result<Option<F>, String>> {
         if command != "save_credentials" {
             return None;
         }
         let tauri::ipc::InvokeBody::Json(arguments) = payload else {
             return Some(Err("Invalid save_credentials arguments: expected JSON".to_string()));
         };
-        Some(
-            StoredCredentials::deserialize(arguments)
-                .map_err(|error| format!("Invalid save_credentials arguments: {error}"))
-                .map(|credentials| save(credentials, self.ticket())),
-        )
+        let request = StoredCredentials::deserialize(arguments)
+            .and_then(|credentials| Ok((credentials, SaveOrder::deserialize(arguments)?)))
+            .map_err(|error| format!("Invalid save_credentials arguments: {error}"))
+            .and_then(|(credentials, order)| {
+                let valid = order.id.as_deref().is_none_or(valid_id)
+                    && order.overtakes.len() <= OVERTAKEN_IDS
+                    && order.overtakes.iter().all(|id| valid_id(id));
+                if valid { Ok((credentials, order)) } else { Err("Invalid save_credentials arguments: id".to_string()) }
+            });
+        Some(request.map(|(credentials, order)| {
+            self.admit_save(order.id.as_deref(), &order.overtakes).map(|ticket| save(credentials, ticket))
+        }))
     }
 
     /// Saves, unless an erase, or a save of the same account, that took a
@@ -423,30 +471,38 @@ impl Coordinator {
     /// these accounts and this place, and a full wipe's retry.
     #[cfg(test)]
     pub fn record_erase(&self, explicit: bool, accounts: &[String]) -> Result<(), String> {
-        self.record(None, explicit, accounts)
+        self.record(None, explicit, accounts, &[])
     }
 
     /// Records the erase a page asked for under `id`, once: the page sends it
     /// again until the app confirms it, also after a reload or a restart, so
-    /// it may arrive after a later save. Arriving again, it changes nothing,
-    /// erasing no later save and granting no new full-wipe retry, and answers
-    /// whether the file keeps it.
-    pub fn record_requested_erase(&self, id: &str, explicit: bool, accounts: &[String]) -> Result<(), String> {
-        if id.is_empty() || id.len() > 64 {
+    /// it may arrive after a later save. Arriving again, or after a request
+    /// that overtook it, it changes nothing, erasing no later save and
+    /// granting no new full-wipe retry, and answers whether the file keeps it.
+    /// `overtakes` names the saves asked for before it that its page had no
+    /// answer to, and the requests it replaces, which carry no more than it.
+    pub fn record_requested_erase(&self, id: &str, explicit: bool, accounts: &[String], overtakes: &[String]) -> Result<(), String> {
+        if !valid_id(id) || overtakes.len() > OVERTAKEN_IDS || !overtakes.iter().all(|id| valid_id(id)) {
             return Err("Invalid erase request id".to_string());
         }
-        self.record(Some(id), explicit, accounts)
+        self.record(Some(id), explicit, accounts, overtakes)
     }
 
-    fn record(&self, id: Option<&str>, explicit: bool, accounts: &[String]) -> Result<(), String> {
+    fn record(&self, id: Option<&str>, explicit: bool, accounts: &[String], overtakes: &[String]) -> Result<(), String> {
         let mut state = lock(&self.state);
         if let Some(id) = id {
-            if state.kept.recorded.iter().any(|seen| seen == id) {
-                return self.persist(&state);
+            let known = state.known(id);
+            for name in std::iter::once(id).chain(overtakes.iter().map(String::as_str)) {
+                state.seen.insert(name.to_string());
+                if !state.kept.recorded.iter().any(|recorded| recorded == name) {
+                    state.kept.recorded.push(name.to_string());
+                }
             }
-            state.kept.recorded.push(id.to_string());
             let excess = state.kept.recorded.len().saturating_sub(RECORDED_ERASE_IDS);
             state.kept.recorded.drain(..excess);
+            if known {
+                return self.persist(&state);
+            }
         }
         state.next += 1;
         let at = state.next;
@@ -507,6 +563,17 @@ impl Coordinator {
     }
 }
 
+/// What a `save_credentials` message carries beside the sign-in.
+#[derive(Deserialize)]
+struct SaveOrder {
+    /// The id its page gave it.
+    #[serde(default)]
+    id: Option<String>,
+    /// The saves its page asked for before it and had no answer to.
+    #[serde(default)]
+    overtakes: Vec<String>,
+}
+
 /// Wraps the app's command handler so a `save_credentials` message takes its
 /// place in `COORDINATOR` as it arrives, and `save` runs it. Tauri calls this
 /// handler for each message in the order the webview sent them, then starts
@@ -524,9 +591,10 @@ where
     move |invoke| {
         match COORDINATOR.admit(invoke.message.command(), invoke.message.payload(), &save) {
             None => return commands(invoke),
-            Some(Ok(saving)) => {
+            Some(Ok(Some(saving))) => {
                 invoke.resolver.respond_async(async move { saving.await.map_err(tauri::ipc::InvokeError::from) });
             }
+            Some(Ok(None)) => invoke.resolver.resolve(false),
             Some(Err(error)) => invoke.resolver.reject(error),
         }
         true
@@ -591,8 +659,8 @@ pub mod commands {
 
     /// Synchronous, so its place is taken as its message arrives.
     #[tauri::command]
-    pub fn record_credential_erase(id: String, explicit: bool, accounts: Vec<String>) -> Result<(), String> {
-        COORDINATOR.record_requested_erase(&id, explicit, &accounts)
+    pub fn record_credential_erase(id: String, explicit: bool, accounts: Vec<String>, overtakes: Vec<String>) -> Result<(), String> {
+        COORDINATOR.record_requested_erase(&id, explicit, &accounts, &overtakes)
     }
 
     #[tauri::command]
@@ -1341,13 +1409,14 @@ mod tests {
         let coordinator = Coordinator::new();
         let store = FakeStore::default();
         let message = tauri::ipc::InvokeBody::Json(serde_json::json!({
-            "jid": "alice@example.com", "password": "secret", "server": "xmpp.example.com"
+            "id": "save-a", "overtakes": [], "jid": "alice@example.com", "password": "secret", "server": "xmpp.example.com"
         }));
         let saving = coordinator
             .admit("save_credentials", &message, |credentials, ticket| {
                 let (coordinator, store) = (&coordinator, &store);
                 async move { coordinator.save(store, &credentials, ticket) }
             })
+            .unwrap()
             .unwrap()
             .unwrap();
         coordinator.record_erase(false, &[]).unwrap();
@@ -1495,7 +1564,7 @@ mod tests {
         let coordinator = Coordinator::new();
         let store = Refusing { store: FakeStore::default(), retried: 0.into() };
         assert!(saved(&coordinator, &store, &alice()));
-        coordinator.record_requested_erase("wipe-1", true, &[]).unwrap();
+        coordinator.record_requested_erase("wipe-1", true, &[], &[]).unwrap();
         assert_eq!(coordinator.erase(&store).unwrap_err(), "refused");
         assert_eq!(store.retried.get(), 1);
 
@@ -1503,11 +1572,11 @@ mod tests {
         assert_eq!(store.retried.get(), 1);
 
         // The page sends a request again until it sees it confirmed.
-        coordinator.record_requested_erase("wipe-1", true, &[]).unwrap();
+        coordinator.record_requested_erase("wipe-1", true, &[], &[]).unwrap();
         assert_eq!(coordinator.erase(&store).unwrap_err(), "refused");
         assert_eq!(store.retried.get(), 1);
 
-        coordinator.record_requested_erase("wipe-2", true, &[]).unwrap();
+        coordinator.record_requested_erase("wipe-2", true, &[], &[]).unwrap();
         assert_eq!(coordinator.erase(&store).unwrap_err(), "refused");
         assert_eq!(store.retried.get(), 2);
     }
@@ -1522,22 +1591,93 @@ mod tests {
         let store = FakeStore::default();
         let first = scratch.launch();
         assert!(saved(&first, &store, &alice()));
-        first.record_requested_erase("logout-1", false, &[]).unwrap();
+        first.record_requested_erase("logout-1", false, &[], &[]).unwrap();
         first.erase(&store).unwrap();
         assert!(saved(&first, &store, &bob()));
 
-        first.record_requested_erase("logout-1", false, &[]).unwrap();
+        first.record_requested_erase("logout-1", false, &[], &[]).unwrap();
         first.erase(&store).unwrap();
         assert_eq!(left(&store), ["bob@example.com", "last_user"]);
         drop(first);
 
         let second = scratch.launch();
-        second.record_requested_erase("logout-1", false, &[]).unwrap();
+        second.record_requested_erase("logout-1", false, &[], &[]).unwrap();
         assert_eq!(second.load(&store).unwrap().unwrap().jid, "bob@example.com");
 
-        second.record_requested_erase("logout-2", false, &[]).unwrap();
+        second.record_requested_erase("logout-2", false, &[], &[]).unwrap();
         second.erase(&store).unwrap();
         assert!(left(&store).is_empty(), "{:?}", left(&store));
+    }
+
+    /// A `save_credentials` message as the page sends it, admitted and run.
+    fn deliver_save(coordinator: &Coordinator, store: &FakeStore, id: &str, overtakes: &[&str], credentials: &StoredCredentials) -> Option<bool> {
+        let message = tauri::ipc::InvokeBody::Json(serde_json::json!({
+            "id": id, "overtakes": overtakes, "jid": credentials.jid, "password": credentials.password, "server": credentials.server
+        }));
+        coordinator
+            .admit("save_credentials", &message, |credentials, ticket| coordinator.save(store, &credentials, ticket).unwrap())
+            .unwrap()
+            .unwrap()
+    }
+
+    // FLM-2197 review: messages in flight can reach the app in any order. A
+    // logout names the save asked for before it that its page had no answer
+    // to; that save, reaching the app after the logout, or twice, saves nothing.
+    #[test]
+    fn saves_nothing_from_a_save_a_logout_reached_the_app_before() {
+        let coordinator = Coordinator::new();
+        let store = FakeStore::default();
+        coordinator.record_requested_erase("logout", false, &[], &["save-a".into()]).unwrap();
+        coordinator.erase(&store).unwrap();
+
+        assert_eq!(deliver_save(&coordinator, &store, "save-a", &[], &alice()), None);
+        assert!(left(&store).is_empty(), "{:?}", left(&store));
+
+        assert_eq!(deliver_save(&coordinator, &store, "save-b", &["save-a"], &bob()), Some(true));
+        assert_eq!(deliver_save(&coordinator, &store, "save-b", &["save-a"], &bob()), None);
+        assert_eq!(coordinator.load(&store).unwrap().unwrap().jid, "bob@example.com");
+    }
+
+    // FLM-2197 review: a save wrote its password, but its answer never
+    // reached the page, which logs out and quits. The logout names that save,
+    // which reached the app first and so stays before it: the restarted app
+    // still erases it.
+    #[test]
+    fn erases_a_save_whose_answer_never_came_after_a_restart() {
+        let scratch = Scratch::new("save-answer-lost");
+        let store = FakeStore::default();
+        let first = scratch.launch();
+        assert_eq!(deliver_save(&first, &store, "save-a", &[], &alice()), Some(true));
+        first.record_requested_erase("logout", false, &[], &["save-a".into()]).unwrap();
+        drop(first);
+
+        let second = scratch.launch();
+        assert_eq!(second.load(&store).unwrap(), None);
+        assert!(left(&store).is_empty(), "{:?}", left(&store));
+    }
+
+    // FLM-2197 review: a logout's erase request that missed its deadline is
+    // replaced by the next logout's, which names it. Reaching the app for the
+    // first time after the next sign-in was saved, it erases nothing, also
+    // after a restart.
+    #[test]
+    fn takes_no_erase_from_a_request_a_later_one_replaced() {
+        let scratch = Scratch::new("erase-request-replaced");
+        let store = FakeStore::default();
+        let first = scratch.launch();
+        assert!(saved(&first, &store, &alice()));
+        first.record_requested_erase("logout-2", false, &[], &["logout-1".into()]).unwrap();
+        first.erase(&store).unwrap();
+        assert!(saved(&first, &store, &bob()));
+
+        first.record_requested_erase("logout-1", false, &[], &[]).unwrap();
+        first.erase(&store).unwrap();
+        assert_eq!(left(&store), ["bob@example.com", "last_user"]);
+        drop(first);
+
+        let second = scratch.launch();
+        second.record_requested_erase("logout-1", false, &[], &[]).unwrap();
+        assert_eq!(second.load(&store).unwrap().unwrap().jid, "bob@example.com");
     }
 
     // FLM-2197 review: on Windows, the pointer an earlier version left is
@@ -1562,7 +1702,7 @@ mod tests {
 
         assert!(saved(&scratch.launch(), &store, &bob()));
         let after_restart = scratch.launch();
-        after_restart.record_requested_erase("logout", false, &["alex@xn--bcher-kva.example".into()]).unwrap();
+        after_restart.record_requested_erase("logout", false, &["alex@xn--bcher-kva.example".into()], &[]).unwrap();
         after_restart.erase(&store).unwrap();
 
         assert!(left(&store.0).is_empty(), "{:?}", left(&store.0));
