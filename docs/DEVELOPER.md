@@ -817,20 +817,26 @@ erase: it goes, and the latest sign-in saved after the erase was asked for names
 `credentials::COORDINATOR` orders every save and erase of a sign-in, and keeps what resuming them
 needs in `credential-changes.json` in the app data directory, so neither a page reload nor an app
 restart reorders them. Each change takes its place when its message reaches the app, before it
-waits for the store. Tauri calls the command handler in the order the webview sent its messages, but
-starts an async command's body later, on a task of its own, so `credentials::admitting_saves` wraps
-the handler and takes a `save_credentials` message's place there; `record_credential_erase` is
-synchronous for the same reason. A save asked for before the latest erase is dropped, an older save
+waits for the store. Messages in flight together can reach the app in either order, so the webview
+sends saves, erase records and erases one at a time, each once the app answered the one before.
+Tauri starts an async command's body later, on a task of its own, so `credentials::admitting_saves`
+wraps the handler and takes a `save_credentials` message's place as it arrives;
+`record_credential_erase` is synchronous for the same reason. A save asked for before the latest erase is dropped, an older save
 of an account a later save replaced is dropped (accounts compare without case, as Windows compares
 credential names), and a save behind another account's later save writes its entry without moving
 `last_user`. A save first runs an erase recorded before it, and fails while that erase fails, so no
 erase has a later sign-in to spare, and a quit right after a save's write leaves nothing that would
-erase it. A save keeps its account, as spelled, in the file before it writes the entry, so an erase
-after a quit in between still finds it on Windows. A save counts only once its entry is written, so a
+erase it. That failure starts with `earlier-erase-pending:`, and the sign-in form then says that a
+password saved earlier could not be removed yet and how to try again, rather than that the keychain
+is locked. Before it writes anything, a save keeps in the file its account as spelled and the
+account the `last_user` it replaces names, and writes nothing while the file cannot be written, so
+an erase after a quit or a failed file write still finds both on Windows. A save counts only once its entry is written, so a
 later save of the account is not dropped behind one that failed. An erase is recorded
 (`record_credential_erase`, which touches no store) and then run (`delete_credentials`): the file
 holds it, with its mode (explicit for a full wipe) and the accounts the webview remembered when it
-was asked, until a run succeeds. A run with nothing recorded asks nothing of the store, so it shows
+was asked, until a run succeeds. Each record carries an id the webview gave it, and the file keeps
+the latest ids after their erase ran, so a record sent again, even after a restart and a later save,
+changes nothing and grants no new full-wipe retry. A run with nothing recorded asks nothing of the store, so it shows
 no macOS authorization dialog; an erase recorded while one runs stays for its own run. Reading the
 saved sign-in (`get_credentials`) runs a recorded erase first, so a password a logout meant to
 remove is never loaded, also after a restart that came before its erase ran. A file that cannot be
@@ -841,14 +847,18 @@ In the webview, an explicit erase (logout, or a sign-in with Remember me unticke
 `markCredentialErasePending` before it runs, with `force` for a clear-data logout or a full wipe;
 recording clears the autofill flag, and a save asked for before it never sets that flag again.
 Logout records its erase before it disconnects, because on desktop the reload that follows can end
-the page before logout's own erase starts; the sign-in form then runs it when it opens after logout
-and loads no saved password. An earlier version can leave a password with no webview flag, so an
+the page before logout's own erase starts. The sign-in form runs any recorded erase whenever it
+opens, so one a quit interrupted, such as that of a sign-in with Remember me unticked, still runs at
+the next start, and with nothing recorded the app asks nothing of the store; after logout, the form
+loads no saved password. An earlier version can leave a password with no webview flag, so an
 explicit erase reaches the store even when the webview knows of no save. The `--clear-storage` full
 wipe records an erase of its own, later than every save before it, while local data still names the
 accounts. A refusal or the deadline leaves the erase recorded for the next run or read. Recording
-waits no longer than the 2.5-second keychain deadline: a record the app rejects or does not answer
-in time stays in local storage (`xmpp-unconfirmed-credential-erase`) and is sent again before the
-next save, read or erase, and until the app confirms it nothing is saved or read. Unticking
+returns without waiting for the app: the erase that follows waits for the record's answer within its
+own deadline. A record stays in local storage (`xmpp-unconfirmed-credential-erase`), with its id,
+until the app confirms that id, so a late answer to an older record leaves a newer one in place. One
+the app rejects or does not answer in time is sent again, under the same id, before the next save,
+read or erase, and until the app confirms it nothing is saved or read. Unticking
 Remember me erases saved sign-ins even when the form did not load them, such as when a link chose
 the account, and the sign-in waits for that erase.
 
@@ -904,7 +914,8 @@ refused old copies can remain. Explicit logout/forget permit prompts to erase ev
 On untrusted identities, logout may ask once
 per old item, including backups. Only explicit macOS keep-data logout allows two minutes for
 credential authorization, without a competing shorter deadline. Login with Remember me unchecked,
-full wipes, `--clear-storage`, and other platforms retain their previous 2.5-second bounded wait.
+full wipes, `--clear-storage`, and other platforms retain their previous 2.5-second bounded wait,
+which covers both recording the erase and running it.
 The session is cleared before waiting, so the UI can leave ChatLayout. Only macOS OpenPGP forget uses
 the two-minute key-material deadline; forget on other platforms retains its routine deadline.
 Actual authorization dialogs have not been exercised.
