@@ -620,6 +620,7 @@ describe('useDesktopNotifications posting + guard', () => {
           messageId: 'message-1',
           accountId: 'me@example.com',
         },
+        icon: 'ic_stat_fluux',
       },
     })
     expect(sendNotification).not.toHaveBeenCalled()
@@ -648,6 +649,7 @@ describe('useDesktopNotifications posting + guard', () => {
           messageId: 'room-message-1',
           accountId: 'me@example.com',
         },
+        icon: 'ic_stat_fluux',
       },
     })
     expect(sendNotification).not.toHaveBeenCalled()
