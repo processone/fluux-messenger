@@ -322,6 +322,15 @@ describe.each<ArchiveMergeKind>(['chat', 'room'])('archive merge durable commit 
       expect(resumed).toEqual([])
     })
 
+    it('keeps the rows of a failed newest page in the overlay although the walk goes on', async () => {
+      saveOutcome = false
+      const merge = make().begin(ENTITY, merged, PAGE, true, 'backward', { isFetchLatest: true, extras: { keepCoverage: { seamFloorTs: 500 } } })
+      merge.storePage(facts())
+      merge.settled({ merged, recount: false })
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(dropped).toEqual([])
+    })
+
     it('stops the follow-up once the account it read has been switched away', async () => {
       const merge = make().begin(ENTITY, merged, PAGE, true, 'backward')
       merge.storePage(facts())

@@ -228,7 +228,6 @@ describe.each<ArchiveKind>(['room', 'chat'])('open %s catch-up walk evidence', (
   })
 })
 
-/** Fails the first write of a page whose newest row is `newestIndex`, as a full or locked cache would. */
 /** The gaps a reload would read back from storage. */
 function persistedGaps(kind: ArchiveKind): Array<{ end?: number }> {
   const store = (localStorage as unknown as { _store: Record<string, string> })._store
@@ -239,6 +238,7 @@ function persistedGaps(kind: ArchiveKind): Array<{ end?: number }> {
   return entries.flatMap(([, list]) => list)
 }
 
+/** Fails the first write of a page whose newest row is `newestIndex`, as a full or locked cache would. */
 function failSaveOfPageEndingAt(newestIndex: number, minRows = 1): { fired: () => boolean } {
   const save = cache.saveMessages
   let failed = false

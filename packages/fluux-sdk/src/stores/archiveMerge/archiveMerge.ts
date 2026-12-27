@@ -291,6 +291,8 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
 
       let ownArchiveWrite: Promise<boolean> | undefined
       let commitGate: Promise<boolean> | undefined
+      // Whether this page's own rows are stored. Unlike the chain, it does not forgive the optional newest page.
+      let rowsStored: Promise<boolean> | undefined
       let durableRows: M[] = []
       let coverageChanged = false
 
@@ -442,6 +444,7 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
             const previewDurable = extras?.keepCoverage
               ? Promise.all([commitGate, ownArchiveWrite]).then(([chained, own]) => chained && own)
               : commitGate
+            rowsStored = previewDurable
             durable.commitWhenDurable(previewDurable)
             if (seamAdded) {
               void previewDurable.then((committed) => {
@@ -476,8 +479,9 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
         settled({ merged, recount }): void {
           reportArchiveMergeWhenDurable(kind, entityId, direction, complete, diagnostics, ownArchiveWrite, commitGate)
 
-          if (commitGate) {
-            void commitGate.then((committed) => {
+          const unreadGate = rowsStored ?? commitGate
+          if (unreadGate) {
+            void unreadGate.then((committed) => {
               if (!committed || !stillCurrent()) return
               // Stored rows are countable from the archive now, so they leave the overlay.
               for (const message of durableRows) {
