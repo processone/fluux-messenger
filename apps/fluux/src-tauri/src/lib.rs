@@ -190,11 +190,27 @@ pub fn run() {
         xmpp_proxy::commands::forget_trusted_certificate,
         xmpp_proxy::commands::stop_xmpp_proxy
     ]);
-    builder
+    let app = builder
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_share_inbox::init())
         .plugin(tauri_plugin_opener::init())
-        .run(tauri::generate_context!())
-        .expect("error while running the mobile application");
+        .build(tauri::generate_context!())
+        .expect("error while building the mobile application");
+    #[cfg(target_os = "ios")]
+    app.run(|_, _| {});
+    #[cfg(target_os = "android")]
+    {
+        // When the last activity is destroyed, as when Back closes the root screen, tao's
+        // Android `run` ends the process with `std::process::exit`. `exit` runs the process's
+        // atexit handlers and static destructors while WebView and runtime threads keep
+        // running; one destroys a mutex those threads still lock, and bionic aborts
+        // ("FORTIFY: pthread_mutex_lock called on a destroyed mutex"). `run_return` still
+        // delivers Tauri's exit event and cleanup; `_exit` then ends the process without the
+        // destructors, as the system does when it reclaims a cached app. Return to `run` once
+        // tao no longer calls `exit` there.
+        let code = app.run_return(|_, _| {});
+        // SAFETY: `_exit` has no preconditions; it only ends the process.
+        unsafe { libc::_exit(code) }
+    }
 }
