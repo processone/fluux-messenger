@@ -1660,6 +1660,28 @@ describe('SequoiaPgpPlugin', () => {
       ).rejects.toMatchObject({ code: 'peer-keyset-incomplete' })
     })
 
+    // Source: FLM-2145's plan, the live key check accepts only keys the contact announces now.
+    it('reads no current keys after an incomplete refresh, though the cached key is still listed', async () => {
+      const built1 = makeContext('me@example.com')
+      await plugin.init(built1.ctx)
+      const pep1 = installPeerPep(built1, PEER)
+      const key = validKey('AAAA000000000000000000000000000000000001')
+      pep1.announce([key])
+      await plugin.probePeer(PEER)
+      expect(await plugin.readCurrentPeerKeys(PEER)).toEqual([
+        { id: expect.any(String), fingerprint: expect.any(String) },
+      ])
+
+      await plugin.shutdown()
+      const built2 = makeContext('me@example.com')
+      const pep2 = installPeerPep(built2, PEER)
+      pep2.failMetadata(true)
+      await plugin.init(built2.ctx)
+
+      expect(await plugin.readCurrentPeerKeys(PEER)).toBeNull()
+      expect((await plugin.listPeerIdentities(PEER)).length).toBeGreaterThan(0)
+    })
+
     it('a transient data-node failure on a fp we already hold does NOT mark incomplete', async () => {
       const built = makeContext('me@example.com')
       await plugin.init(built.ctx)

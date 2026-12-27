@@ -1,12 +1,16 @@
 /**
- * Short Authentication String (SAS) for peer fingerprint verification.
+ * Legacy fingerprint-only Short Authentication String (SAS), deprecated. Contacts whose client
+ * cannot run the live check compare full fingerprints instead (see `docs/SAS_VERIFICATION.md`);
+ * this derivation stays only so the code older clients show can still be computed.
  *
  * The SAS reduces an OpenPGP fingerprint pair to 8 decimal digits split
  * in two halves of 4. The intended UX is "cross-spoken": each peer reads
  * one half aloud while the other types it in. Both halves match only
- * when both clients see the same fingerprint pair — i.e. there is no
- * MITM swapping keys in transit. 8 digits give ~26.5 bits of entropy,
- * which makes a successful active attack a ~1-in-10^8 event per try.
+ * when both clients see the same fingerprint pair. Because both
+ * fingerprints are known before the code exists, an attacker who controls
+ * both keys can search for a colliding code offline (about 10^4 hashes), so
+ * this code does not defend against a prepared man-in-the-middle; the live
+ * check does.
  *
  * The derivation is symmetric: the inputs are sorted lexicographically
  * before hashing so both peers compute the same code regardless of who
@@ -33,6 +37,10 @@ async function digestToDigits(input: string): Promise<string> {
 
 /**
  * Derive a symmetric 8-digit SAS from two OpenPGP fingerprints.
+ *
+ * @deprecated Both fingerprints are known in advance, so whoever controls both keys can search
+ * offline for a colliding code. Use the live check, {@link E2EEManager.startSasCheck}, whose
+ * code depends on secrets neither side reveals until the other has committed.
  *
  * Both peers compute the same code regardless of which fingerprint they
  * pass first because the inputs are normalized then sorted before

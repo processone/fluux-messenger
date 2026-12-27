@@ -143,6 +143,9 @@ export const NS_PINNED_CONVERSATIONS_NOTIFY = 'urn:xmpp:fluux:pinned-conversatio
 // XEP-0334: Message Processing Hints
 export const NS_HINTS = 'urn:xmpp:hints'
 
+// Custom: Fluux live short-code check for key verification (docs/SAS_VERIFICATION.md, Appendix A).
+export const NS_SAS_MCA = 'urn:xmpp:fluux:sas-mca:0'
+
 // XEP-0380: Explicit Message Encryption
 export const NS_EME = 'urn:xmpp:eme:0'
 

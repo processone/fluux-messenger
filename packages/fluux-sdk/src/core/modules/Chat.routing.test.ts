@@ -104,6 +104,30 @@ describe('Message Routing', () => {
       expect(emitSDKSpy).not.toHaveBeenCalledWith('room:message', expect.anything())
     })
 
+    // Source: FLM-2145's plan, "older routers drop it silently". The old route is the chat module
+    // alone, without SasCheck, so the stanza goes to it directly: a bodyless headline request
+    // must leave no conversation message, while a chat message through the same call does.
+    it('shows no message for a bodyless key-check request on the chat route alone', async () => {
+      await connectClient()
+      const request = createMockElement('message', {
+        from: 'contact@example.com/resource',
+        to: 'user@example.com/me',
+        type: 'headline',
+        id: 'sas-1',
+      }, [
+        { name: 'sas-mca', attrs: { xmlns: 'urn:xmpp:fluux:sas-mca:0', type: 'request', sid: 'a'.repeat(32), fingerprint: 'AAAA1111'.repeat(5), commitment: 'b'.repeat(64) } },
+        { name: 'no-store', attrs: { xmlns: 'urn:xmpp:hints' } },
+      ])
+      xmppClient.messages.handle(request)
+      expect(emitSDKSpy).not.toHaveBeenCalledWith('chat:message', expect.anything())
+      expect(emitSDKSpy).not.toHaveBeenCalledWith('room:message', expect.anything())
+
+      xmppClient.messages.handle(createMockElement('message', {
+        from: 'contact@example.com/resource', to: 'user@example.com', type: 'chat', id: 'control-1',
+      }, [{ name: 'body', text: 'control' }]))
+      expect(emitSDKSpy).toHaveBeenCalledWith('chat:message', expect.anything())
+    })
+
     it('should route chat message without explicit type to chatStore', async () => {
       await connectClient()
 

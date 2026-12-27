@@ -12,6 +12,12 @@ describe('deriveSas', () => {
     expect(ab).toEqual(ba)
   })
 
+  // Source: FLM-2145 keeps the fingerprint-only code for contacts on older clients, so its value
+  // for fixed fingerprints is pinned to what older clients compute.
+  it('keeps the code older clients compute for fixed fingerprints', async () => {
+    expect(await deriveSas(FP_A, FP_B)).toEqual({ firstHalf: '3606', secondHalf: '1722' })
+  })
+
   it('is deterministic', async () => {
     const x1 = await deriveSas(FP_A, FP_B)
     const x2 = await deriveSas(FP_A, FP_B)
