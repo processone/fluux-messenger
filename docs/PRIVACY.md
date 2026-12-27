@@ -151,9 +151,14 @@ until the erase succeeds. If the store refuses the erase, does not answer in
 time, or the app quits first, Fluux stops filling in the saved password and
 asks the store again before it next saves or reads a saved password, whenever
 the sign-in form opens, or at the next logout; until then it saves no new
-password, and says so when you sign in with Remember me. Clearing account data
-does not erase every shared avatar/media cache or OpenPGP key; key deletion has
-its own encryption-settings controls. Copies on servers or recipients' devices
+password, and says so when you sign in with Remember me. On macOS, if you
+refuse the system's request to remove a password an earlier version saved,
+Fluux asks again only after it restarts or when you clear local data. If Fluux
+cannot keep the erase it owes until it runs, the sign-in form, or the chat view
+after you sign in with Remember me unticked, says a saved password may remain
+and how to try again. Clearing account data does not erase every shared
+avatar/media cache or OpenPGP key; key deletion has its own encryption-settings
+controls. Copies on servers or recipients' devices
 are outside local cleanup.
 
 The local minimum connection preference, including its bare-account address key,

@@ -826,12 +826,14 @@ in any order, so the latest erase record is a boundary: each save and erase reco
 `after`, the latest erase record its page knew of when it was asked for, and the app refuses one
 that does not name the latest it recorded, with an error starting `later-erase:` and that record's
 id. Such a save, or record, was asked for before that erase, or its page lost track of it: on iPhone
-a quit can lose the page's latest writes to local storage. A save, and a record the same page asked
-for, while still the page's latest, came after that erase, so it asks again naming it; otherwise its
-own later erase replaced it. A record kept before a reload or restart is not asked again: native
-storage on iPhone writes in batches, any of which can fail, so a later record that replaced it may
-be the erase the app names, and asking again would erase a sign-in saved since. That erase already
-removed what the kept record would, so the page settles it. A save or record that arrives twice changes nothing the second time:
+a quit can lose the page's latest writes to local storage. A save, or a record, while still the
+page's latest, came after that erase, so it asks again naming it: a save as its `after`, a record as
+the erase it `follows`, keeping its own `after`; otherwise its own later erase replaced it. The app
+keeps a record's `after` among the records it recorded: native storage on iPhone writes in batches,
+any of which can fail, so after a restart a page can send a record that a later one replaced, and
+the later one, recorded, named it. The app answers it as recorded, and it erases no sign-in saved
+since; a record kept after every erase the app recorded follows the one the app names and erases
+the sign-ins saved before it. A save or record that arrives twice changes nothing the second time:
 the app remembers save ids for the launch, since no message outlives it, and the latest 32 record
 ids in the file, newest last, for a record sent again after a restart. An erase record therefore
 leaves at once, without waiting for a save's answer that may never come.
@@ -852,10 +854,12 @@ erase after a quit or a failed file write still finds both on Windows. A save co
 later save of the account is not dropped behind one that failed. An erase is recorded
 (`record_credential_erase`, which touches no store before it answers) and run: the app starts it as
 soon as it is recorded, since a `delete_credentials` from the same page can arrive first and find
-nothing, and `delete_credentials` runs it too. Those runs, of one logout, share an attempt that
-failed, answering its error without asking the store again, so a macOS authorization refused once is
-not asked for again in the same logout; the erase stays recorded, and the next save or read of the
-saved sign-in, or a later erase record, tries again. The file holds it, with its mode (explicit for a full
+nothing, and `delete_credentials` runs it too. Each run reaches the store, so one that failed for a
+reason that passes, such as a Secret Service not yet running, succeeds on the next. On macOS the
+user's refusal to delete an item an earlier release left, told by its status code, is shared for
+the launch as a refused read is, so one logout's several runs ask once; an explicit (clear-data)
+erase asks again. The erase stays recorded, and the next save or read of the saved sign-in, or a
+later erase record, tries again. The file holds it, with its mode (explicit for a full
 wipe) and the accounts the webview remembered when it was asked, until a run succeeds; without a
 file, recording answers an error, so the page keeps its own copy. A record sent again, even after a
 restart and a later save, changes nothing and grants no new full-wipe retry. A run with nothing recorded asks nothing of the store, so it shows
@@ -881,6 +885,10 @@ record or, on iPhone, native storage confirms it stored the page's copy, which t
 after a restart, since local storage is not yet written to disk when the page answers. Recording
 says whether either happened; with neither, the action goes on after the deadline, its erase asks
 nothing of the app, which has no record to run, and the page keeps its copy to send again. The
+person is then told a saved password may remain and how to try again: `deleteCredentials` answers
+whether every erase the page asked for outlasts it, the sign-in form that logout opens sends the
+record again and says so while that is not the case, and a sign-in with Remember me unticked says so
+in the chat view's toasts. The
 action's own erase, and not one the sign-in form starts meanwhile, takes that wait off its deadline,
 so the two hold a logout no longer than the erase alone did. The page keeps the latest
 erase record's id in local storage (`xmpp-latest-credential-erase`), and a record in
