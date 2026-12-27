@@ -64,9 +64,9 @@ jobs:
           echo "Changed files ($(wc -l < changed-files.txt)):"
           sed 's/^/  /' changed-files.txt
           # --branch-check: iPhone test scripts, iPhone Swift fixtures and the APNs
-          # push script select no product scope here. ci.yml keeps selecting every
-          # scope for batch pull requests, and the informational report still reads
-          # changed scripts.
+          # push script select no product scope here. ci.yml still selects the
+          # JavaScript and Rust jobs for these paths on batch pull requests, and the
+          # informational report still reads changed scripts.
           scripts/ci-changed-scopes.sh --branch-check < changed-files.txt | tee -a "$GITHUB_OUTPUT"
 
   light:

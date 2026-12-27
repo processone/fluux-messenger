@@ -31,9 +31,8 @@
 # select no product scope, and the APNs push script selects none either. This
 # only skips the product jobs: the informational test change report still reads
 # changed scripts. Batch selection in ci.yml is unchanged: batch pull requests
-# run without the flag, so these paths still select every scope there. The
-# batch's product jobs do not execute these files: the iPhone tests run in the
-# native workflow (platform-native.yml), and the APNs script only by hand.
+# run without the flag, so these paths still select the JavaScript and Rust
+# jobs there. The APNs push script is run by hand, not by any workflow.
 #
 # No git, no network — a pure stdin -> stdout function, so it is testable
 # locally and by scripts/ci-changed-scopes.test.sh.
