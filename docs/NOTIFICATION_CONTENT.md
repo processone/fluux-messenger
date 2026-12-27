@@ -72,7 +72,7 @@ The web SW cannot inspect SDK message state or keys. It must surface an alert fo
 a received push; lookup/show failures retain its existing generic fallback.
 
 The NSE checks the signed-in account before presentation and again before handoff.
-It drops a push, by handing iOS an empty `UNNotificationContent`, in exactly three
+It drops a push, by handing iOS an empty `UNNotificationContent`, in exactly four
 cases, each recorded as its own diagnostic decision before the handoff:
 
 | Case | Decision | Needs |
@@ -80,6 +80,7 @@ cases, each recorded as its own diagnostic decision before the handoff:
 | A room message the user sent from another client (the push's occupant nick is the room's last-known own nick) | `droppedOwnRoomMessage` | A named signed-in account and a known own nick |
 | The push's `to` names a valid account other than the signed-in one | `droppedOtherAccount` | A named signed-in account |
 | A push after an explicit logout | `droppedSignedOut` | The `NotificationSignedOut` marker, written only by the app's logout and removed by the next sign-in |
+| A push from a room set to Off | `droppedQuietRoom` | A named signed-in account and the room in both the mirror's `rooms` and `quietRooms` |
 
 `SharedNames.load()` also returns an empty mirror when the file is missing or unreadable (before
 first unlock) and while an account switch is in flight, so an empty mirror alone never drops. Those

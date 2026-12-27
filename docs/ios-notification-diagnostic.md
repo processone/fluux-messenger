@@ -117,7 +117,7 @@ carries `transport`, which says what that step did with the pushed body:
 With a `preview` decision, the archive text then replaced that body. A server's
 generic wording in another language than the one used for the push counts as
 `preservedText`. `received`, `wrongAccount`, `ownRoomMessage`, `quietRoom`, the drops `droppedOwnRoomMessage`,
-`droppedOtherAccount` and `droppedSignedOut`, and widget entries
+`droppedOtherAccount`, `droppedSignedOut` and `droppedQuietRoom`, and widget entries
 carry no category: no fallback applies to them. Entries recorded by an earlier
 version have none either, so past alerts stay unexplained.
 

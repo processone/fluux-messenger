@@ -38,6 +38,7 @@ final class NotificationService: UNNotificationServiceExtension {
             case .ownRoomMessage: diagnostic(.droppedOwnRoomMessage, nil)
             case .otherAccount: diagnostic(.droppedOtherAccount, nil)
             case .signedOut: diagnostic(.droppedSignedOut, nil)
+            case .quietRoom: diagnostic(.droppedQuietRoom, nil)
             }
             PreviewTrace.note("push \(tag): dropped, \(drop)")
             contentHandler(UNNotificationContent())
@@ -47,12 +48,6 @@ final class NotificationService: UNNotificationServiceExtension {
             diagnostic(.wrongAccount, nil)
             PreviewTrace.note("push \(tag): neutral, mirror cannot confirm the signed-in account")
             contentHandler(NotificationPresentation.neutralContent())
-            return
-        }
-        guard !NotificationPresentation.isQuietRoomMessage(request.content, names: names) else {
-            diagnostic(.quietRoom, nil)
-            PreviewTrace.note("push \(tag): passive, room is Off")
-            contentHandler(NotificationPresentation.passiveContent(request.content, names: names))
             return
         }
         delivery.trace = { PreviewTrace.note("push \(tag): \($0)") }

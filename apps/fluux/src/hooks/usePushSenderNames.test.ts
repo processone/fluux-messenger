@@ -129,8 +129,8 @@ describe('usePushSenderNames', () => {
     })
   })
 
-  it('shares the rooms set to Off so the notification extension can deliver them quietly', async () => {
-    // Intent: pushes from Off rooms arrive silently and uncounted while Fluux is closed.
+  it('shares the rooms set to Off so the notification extension can drop their pushes', async () => {
+    // Intent (FLM-1970): pushes from Off rooms show nothing on iPhone and stay uncounted while Fluux is closed.
     renderHook(() => usePushSenderNames())
     rosterState.set(roster())
     roomState.set(rooms(

@@ -68,13 +68,13 @@ A client MAY let the user pick a level for the current session only. The session
 
 ### 3.4 Closed-app push
 
-Push notifications delivered while the client is closed are built by the platform, not by the client, and the server keeps sending them. On iOS the extension drops a user's own room messages; Fluux makes the push of an Off room arrive quietly and uncounted:
+Push notifications delivered while the client is closed are built by the platform, not by the client, and the server keeps sending them. What Fluux does with the push of an Off room depends on the platform:
 
-- iOS: the notification service extension reads the list of Off rooms the app last shared with it. For a push from one of them it delivers the alert passively, with no sound, and leaves the app icon badge and the unread widget list as they were.
+- iOS: the notification service extension reads the list of Off rooms the app last shared with it. It drops a push from one of them, so nothing is shown, and leaves the app icon badge and the unread widget list as they were. It drops a user's own room messages too.
 - Web: the service worker reads the list of Off rooms the app last stored. For a push from one of them it shows the notification with `silent` set and does not raise the badge dot.
 - Android: not quieted yet. The push alerts as before.
 
-The lists reflect the level in effect when the app last ran, session choice included. A level changed in another Fluux session reaches a device once that device runs Fluux and reads the bookmark; until then its closed-app pushes follow the previous level. A device that has not received a list yet quiets no room: on iOS the extension keeps counting by the shared badge, and the web worker alerts as before.
+The lists reflect the level in effect when the app last ran, session choice included. A level changed in another Fluux session reaches a device once that device runs Fluux and reads the bookmark; until then its closed-app pushes follow the previous level. A device that has not received a list yet drops or quiets no room: on iOS the extension keeps counting by the shared badge, and the web worker alerts as before.
 
 ---
 
