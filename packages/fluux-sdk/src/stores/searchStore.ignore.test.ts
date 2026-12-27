@@ -492,8 +492,12 @@ describe('search with an occupant ignored in the room', () => {
     expect(searchStore.getState().previewResult).toBeNull()
   })
 
-  it('takes an archive reply to their edited message and its preview off screen once an older archive page shows the edit is theirs, and keeps it out of a later local search', async () => {
+  it.each([
+    ['nothing of theirs indexed yet', []],
+    ['their original message, unedited and not cached, already indexed by an earlier archive search', [{ ...emmaDesign, isDelayed: true }]],
+  ])('takes an archive reply to their edited message and its preview off screen once an older archive page shows the edit is theirs, and keeps it out of a later local search, with %s', async (_, indexed: RoomMessage[]) => {
     joinDesignWithEmmaMuted()
+    await index.indexMessages(indexed, {}, scope)
     // The reply names the archive id the room gave Emma's edit, which the older page lists on the message it corrected.
     const editReply = designMessage('design-edit-reply', 'Olivia', 'The updated standup board looks right', 23, {
       occupantId: 'Pq7rT2mXw9LcBe', replyTo: { id: 'archive-design-emma-fix', to: `${design}/Emma` },
@@ -518,6 +522,8 @@ describe('search with an occupant ignored in the room', () => {
     await search('mockups')
     await search('standup')
     expect(shownBodies()).toEqual([designOlder.body, designRecent.body].sort())
+    // A reply naming the message's own archive id still finds her after the index learned the edit's.
+    expect(await index.getRoomSendersByStanzaId(design, emmaDesign.stanzaId!, scope)).toEqual([{ occupantId: emmaDesignId, nick: 'Emma' }])
   })
 
   it('drops a reply quoting them from the context lines of another match once an older archive page shows what it quotes, keeping that match in the preview', async () => {

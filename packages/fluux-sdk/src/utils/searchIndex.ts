@@ -1150,11 +1150,17 @@ async function commitIndexBatch(
         const staleFilters = existing.filterContentUnknown || existing.filterBuild !== FILTERS_BUILD
         // A document indexed before reply targets were recorded learns its target from a later copy.
         const learnsReply = existing.replyTo === undefined && doc.replyTo !== undefined
-        if (sameOwner && existing.body === doc.body && (staleFilters || learnsReply)) {
+        const sameBody = existing.body === doc.body
+        // A later copy can list the archive ids of edits; the same message keeps them as lookup
+        // keys even when that copy carries the edited body, which this write leaves unchanged.
+        const editKeys = message.type === 'groupchat'
+          ? correctionReferenceKeys(roomScope(message.roomJid), message).filter(key => !existing.identityKeys?.includes(key)) : []
+        if (sameOwner && ((sameBody && (staleFilters || learnsReply)) || editKeys.length > 0)) {
           await writer.put({
             ...existing,
-            ...(staleFilters ? { filterTokens: doc.filterTokens, filterBuild: FILTERS_BUILD, filterContentUnknown: false } : {}),
-            ...(learnsReply ? { replyTo: doc.replyTo } : {}),
+            ...(sameBody && staleFilters ? { filterTokens: doc.filterTokens, filterBuild: FILTERS_BUILD, filterContentUnknown: false } : {}),
+            ...(sameBody && learnsReply ? { replyTo: doc.replyTo } : {}),
+            ...(editKeys.length > 0 ? { identityKeys: [...existing.identityKeys ?? roomDocumentIdentityKeys(existing), ...editKeys] } : {}),
           })
         }
         continue
