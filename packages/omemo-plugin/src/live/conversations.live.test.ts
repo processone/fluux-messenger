@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
 import { liveMessagingFixture, loopbackWebSocket, unlockBurst, type LivePeer } from './messagingFixture'
-import { desktopWindow } from './desktopWindow'
+import { desktopWindow, type MixedBacklog } from './desktopWindow'
 import { download, upload } from './conversationsFiles'
 
 const ws = loopbackWebSocket(process.env.OMEMO_LIVE_WS)
@@ -1740,3 +1740,589 @@ async function checkSurvivors(sender: LivePeer, device: number, phone: number, r
   expect(observed.wire[0].recipients.legacy.map(key => key.device).sort()).toEqual([sender.device, device].sort())
   await desktop.carbon(sample)
 }
+
+const rotationPeer = process.env.OMEMO_ROTATION_PEER ??
+  (process.env.OMEMO_ANDROID === 'legacy-rotation' ? 'Conversations' : undefined)
+
+it.runIf(ws && rotationPeer)(`qualifies legacy signed-prekey replacement against ${rotationPeer}`, async () => {
+  const stateRoot = process.env.OMEMO_LIVE_STATE
+  if (!stateRoot) throw new Error('Missing disposable installation directory')
+  const fixture = liveMessagingFixture(ws!)
+  const connect = (name: string) => fixture.connect('sender', name, ['legacy'], {
+    stateRoot, manualArchive: true, legacyRotation: true,
+  })
+  let external: ReturnType<typeof import('./rotationDriver').startPeer> | undefined
+  const nonce = () => (external ? 'Peer' : 'Android') + randomBytes(16).toString('hex')
+  try {
+    const stable = await connect('stable')
+    let delayed = await connect('delayed')
+    let expired = await connect('expired')
+    const fresh = await connect('fresh')
+    const peers = [stable, delayed, expired, fresh]
+    const bundle = (peer: LivePeer) => stable.bundle({ owner: peer.jid, device: peer.device, version: 'legacy' })
+    const modern = (peer: LivePeer) => stable.bundle({ owner: peer.jid, device: peer.device, version: 'omemo2' })
+    const before = new Map<number, { pool: number[]; modern: Awaited<ReturnType<typeof modern>> }>()
+    for (const peer of peers) {
+      const initial = await bundle(peer)
+      expect(initial).toMatchObject({ item: 'current', signed: 1 })
+      expect(new Set(initial.preKeys).size).toBe(100)
+      const independent = await modern(peer)
+      expect(independent.preKeys).toHaveLength(100)
+      before.set(peer.device, { pool: initial.preKeys, modern: independent })
+    }
+    const overlap = 28 * 86_400_000
+    async function rotate(peer: LivePeer) {
+      const current = await bundle(peer)
+      await peer.legacyRotation('rotate')
+      const next = await bundle(peer)
+      expect(next).toMatchObject({ item: 'current', signed: 2, preKeys: current.preKeys })
+      expect((await modern(peer)).preKeys).toEqual(before.get(peer.device)!.modern.preKeys)
+      expect(next.signedDigest).not.toBe(current.signedDigest)
+    }
+    await rotate(fresh)
+    if (rotationPeer !== 'Conversations') {
+      const { startPeer } = await import('./rotationDriver')
+      external = startPeer(rotationPeer!, stateRoot)
+      await external.command('ready')
+    }
+    const contact = async () => (await stable.trust(to)).identities
+    await expect.poll(contact, { timeout: 20_000 }).toMatchObject([{ fingerprint: expect.stringMatching(/.+/) }])
+    const [{ deviceId, fingerprint }] = await contact()
+    const device = Number(deviceId)
+    const verify = async (peer: LivePeer) => {
+      expect((await peer.trust(to)).identities).toMatchObject([{ fingerprint, trust: 'verified' }])
+    }
+    for (const peer of peers) {
+      await expect.poll(async () => (await peer.trust(to)).identities, { timeout: 10_000 })
+        .toMatchObject([{ fingerprint }])
+      await peer.decide({ peer: to, fingerprint, decision: 'verified' })
+      await verify(peer)
+    }
+    const first = nonce()
+    try {
+      if (external) await external.command(first)
+      else await drive('send-first', first)
+      await expect.poll(() => readFile(join(stateRoot, 'legacy.held')).then(() => true, () => false),
+        { timeout: 15_000 }).toBe(true)
+      async function restart(peer: LivePeer, name: string, elapsed: number) {
+        await rotate(peer)
+        const published = await bundle(peer)
+        await peer.logout()
+        const reopened = await connect(name)
+        expect(reopened).toMatchObject({ device: peer.device, fingerprint: peer.fingerprint })
+        expect(await bundle(reopened)).toEqual(published)
+        await verify(reopened)
+        expect(await reopened.legacyRotation(elapsed)).toMatchObject({
+          retained: elapsed < overlap, sessionWrites: 0, preKeys: published.preKeys,
+        })
+        return reopened
+      }
+      delayed = await restart(delayed, 'delayed', overlap - 1)
+      expired = await restart(expired, 'expired', overlap)
+      // Let the server's one-second stream resume window close on both old resources.
+      await sleep(1200)
+    } finally {
+      await writeFile(join(stateRoot, 'legacy.release'), '')
+    }
+    await expect.poll(() => stable.incomingId({ from: to, body: first }), { timeout: 15_000 }).toBeTruthy()
+    const id = (await stable.incomingId({ from: to, body: first }))!
+    const { decodeLegacyKeyExchange } = await import(new URL('../../../omemo/src/legacy/wire.ts', import.meta.url).href)
+    for (const peer of [stable, delayed, fresh, expired]) {
+      await expect.poll(() => peer.receivedIds(to), { timeout: 15_000 }).toEqual([id])
+      const observation = await peer.observe({ id, body: first, inspectExchange: true })
+      expect(observation.wire).toMatchObject([{ format: ['legacy'], hasClearContent: false }])
+      const encoded = await peer.legacyExchange({ id, device: peer.device })
+      const { spkId, pkId } = decodeLegacyKeyExchange(Buffer.from(encoded, 'base64'))
+      expect(spkId).toBe(peer === fresh ? 2 : 1)
+      const { pool, modern: originalModern } = before.get(peer.device)!
+      expect((await modern(peer)).preKeys).toEqual(originalModern.preKeys)
+      expect(pool).toContain(pkId)
+      const status = await peer.legacyRotation('status')
+      if (peer === expired) {
+        expect(observation).toMatchObject({ delivered: 0, exposed: 0 })
+        expect(status).toEqual({ retained: false, sessionWrites: 0, preKeys: pool })
+      } else {
+        expect(observation).toMatchObject({ delivered: 1, events: 1 })
+        expect(status.preKeys).not.toContain(pkId)
+        expect(new Set(status.preKeys).size).toBe(100)
+        expect(status.preKeys).toEqual(expect.arrayContaining(pool.filter(key => key !== pkId)))
+        await expect.poll(async () => (await bundle(peer)).preKeys, { timeout: 10_000 }).toEqual(status.preKeys)
+      }
+      await verify(peer)
+    }
+    await expired.logout()
+    await sleep(1200)
+    async function roundTrip(peer: LivePeer) {
+      const body = 'Fluux' + randomBytes(16).toString('hex')
+      const sent = await peer.send({ to, body, inspectExchange: true })
+      expect(sent.code).toBeUndefined()
+      expect(sent.outgoing).toMatchObject([{ format: ['legacy'], hasClearContent: false }])
+      expect(sent.outgoing[0].recipients.legacy).toContainEqual({ device, keyExchange: false })
+      const reply = nonce()
+      if (external) await external.command(body, reply)
+      else await drive('reply', body, reply, '--in-chat')
+      const incoming = () => peer.incomingId({ from: to, body: reply })
+      await expect.poll(incoming, { timeout: 15_000 }).toBeTruthy()
+      const seen = await peer.observe({ id: (await incoming())!, body: reply, inspectExchange: true })
+      expect(seen).toMatchObject({ delivered: 1, events: 1, wire: [{ format: ['legacy'], hasClearContent: false }] })
+      expect(seen.wire[0].recipients.legacy).toContainEqual({ device: peer.device, keyExchange: false })
+      await verify(peer)
+    }
+    await roundTrip(stable)
+    await rotate(stable)
+    await verify(stable)
+    for (const peer of [stable, delayed, fresh]) {
+      expect((await peer.legacyRotation(overlap)).retained).toBe(false)
+      expect((await bundle(peer)).signed).toBe(3)
+      await roundTrip(peer)
+    }
+  } finally {
+    external?.close()
+    await fixture.close()
+  }
+}, 300_000)
+
+const overlap = process.env.OMEMO_ANDROID === 'mixed-mam-overlap'
+const mixedLive = overlap || process.env.OMEMO_ANDROID === 'mixed-mam-live'
+const mixedMam = mixedLive || process.env.OMEMO_ANDROID === 'mixed-mam'
+const rotationMam = process.env.OMEMO_ANDROID === 'desktop-rotation-mam'
+it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'desktop-rotation'))(
+  overlap ? 'deduplicates saved MAM and live rows during an overlapping recovery query' :
+  mixedLive ? 'preserves new live messages across a second crash during mixed MAM recovery' :
+  mixedMam ? 'recovers mixed deferred MAM rows in order after killing the desktop' :
+  rotationMam ? 'opens only retained legacy starts from MAM after a native unlock' : 'recovers a published legacy rotation via macOS Settings after a desktop crash', async () => {
+    const root = process.env.OMEMO_LIVE_STATE!
+    const { phone, fingerprint } = await phoneIdentity()
+    const proxy = new WebSocketServer({ host: '127.0.0.1', port: 45285, handleProtocols: () => 'xmpp' })
+    type Publication = { id: number; digest: string; identity: string; preKeys: number[] }
+    const published: Publication[] = []
+    const messages: { outgoing: boolean; sid: number; rid: number; exchange: boolean }[] = []
+    const digest = (value: string) => createHash('sha256').update(value).digest('hex')
+    const bundles = new Map<number, string>()
+    const backlog = new Set<string>()
+    const forwardedIds: string[] = []
+    let suppressReplay = false
+    let liveIds: string[] | undefined
+    let replaying = false
+    let heldLive: string | undefined
+    const replayOrder: string[] = []
+    let delayedId = ''
+    const archiveFrames: string[] = []
+    let withheld = false
+    const plaintext = new Set<string>()
+    let exposed = false
+    let desktop = 0
+    function observe(frame: string, outgoing: boolean) {
+      for (const body of plaintext) if (frame.includes(body)) exposed = true
+      if (!frame.startsWith('<message')) return
+      const stanza = parse(frame)
+      const encrypted = stanza.getChild('encrypted', 'eu.siacs.conversations.axolotl')
+      if (!encrypted?.getChild('payload')) return
+      if (!outgoing && liveIds) liveIds.push(stanza.attrs.id)
+      const header = encrypted.getChild('header')!
+      const key = header.getChildren('key').find(k => Number(k.attrs.rid) === (outgoing ? phone : desktop))
+      if (key) messages.push({ outgoing, sid: Number(header.attrs.sid), rid: Number(key.attrs.rid),
+        exchange: ['true', '1'].includes(key.attrs.prekey) })
+    }
+    proxy.on('connection', socket => {
+      const upstream = new WebSocket(ws!, 'xmpp')
+      const queue: string[] = []
+      const attempts = new Map<string, typeof published[number]>()
+      upstream.once('open', () => queue.splice(0).forEach(frame => upstream.send(frame)))
+      for (const [source, target] of [[socket, upstream], [upstream, socket]]) {
+        source.on('error', () => target.terminate())
+        source.on('close', () => target.terminate())
+      }
+      socket.on('message', data => {
+        const frame = data.toString()
+        observe(frame, true)
+        if (frame.startsWith('<iq') && frame.includes('signedPreKeyPublic')) {
+          const iq = parse(frame)
+          const bundle = iq.getChild('pubsub')?.getChild('publish')?.getChild('item')?.getChild('bundle')
+          const key = bundle?.getChild('signedPreKeyPublic')
+          if (mixedMam && key) bundles.set(Number(key.attrs.signedPreKeyId), bundle!.toString())
+          if (key) attempts.set(iq.attrs.id, { id: Number(key.attrs.signedPreKeyId),
+            digest: digest(key.getText()), identity: digest(bundle!.getChildText('identityKey')!),
+            preKeys: bundle!.getChild('prekeys')!.getChildren('preKeyPublic').map(item => Number(item.attrs.preKeyId)) })
+        }
+        if (upstream.readyState === WebSocket.OPEN) upstream.send(frame)
+        else queue.push(frame)
+      })
+      upstream.on('message', data => {
+        const frame = data.toString()
+        let releaseLive = false
+        if ((delayedId || backlog.size) && frame.startsWith('<message')) {
+          const message = parse(frame)
+          // Suppress any offline queue copy. Only a MAM result can reach the app.
+          if (message.attrs.id === delayedId || backlog.has(message.attrs.id)) return
+          const forwarded = message.getChild('result', 'urn:xmpp:mam:2')?.getChild('forwarded')?.getChild('message')
+          if (replaying && forwarded && liveIds) {
+            const id = forwarded.attrs.id
+            if (backlog.has(id) || liveIds.includes(id)) {
+              replayOrder.push(id)
+              releaseLive = id === liveIds[0]
+            }
+          } else if (forwarded && liveIds) return
+          else if (forwarded && backlog.has(forwarded.attrs.id)) {
+            if (suppressReplay) return
+            forwardedIds.push(forwarded.attrs.id)
+            archiveFrames.push(frame)
+          } else if (delayedId && forwarded?.attrs.id === delayedId) archiveFrames.push(frame)
+        }
+        const hold = overlap && liveIds?.length === 1
+        observe(frame, false)
+        if (hold && liveIds?.length === 2) {
+          heldLive = frame
+          return
+        }
+        if (frame.startsWith('<iq')) {
+          const iq = parse(frame)
+          const key = attempts.get(iq.attrs.id)
+          if (key && iq.attrs.type === 'result') {
+            attempts.delete(iq.attrs.id)
+            published.push(key)
+            if (!rotationMam && !mixedMam && key.id === 2 && !withheld) {
+              withheld = true
+              return
+            }
+          }
+        }
+        if (socket.readyState !== WebSocket.OPEN) return
+        socket.send(frame)
+        if (releaseLive && heldLive) {
+          // Deliver the original second direct stanza between the two
+          // matching archive copies, without rewriting either MAM result.
+          socket.send(heldLive)
+          heldLive = undefined
+          replayOrder.push('direct')
+        }
+      })
+    })
+    await once(proxy, 'listening')
+    let ui: Awaited<ReturnType<typeof desktopWindow>> | undefined
+    try {
+      if (mixedMam) {
+        const { MemoryStore, OmemoAccount } = await import('@fluux/omemo')
+        const { XMPPClient } = await import('@fluux/sdk/core')
+        const { parseLegacyBundle, buildLegacyEncrypted } = await import('../legacyWire')
+        const { xml } = await import('@xmpp/client')
+        const { decodeLegacyKeyExchange } = await import(new URL('../../../omemo/src/legacy/wire.ts', import.meta.url).href)
+        const owner = 'sender@localhost'
+        const items: MixedBacklog['items'] = []
+        const nonce = (prefix: string) => {
+          const value = prefix + randomBytes(16).toString('hex')
+          plaintext.add(value)
+          return value
+        }
+        const launch = async (days: number, mixed?: MixedBacklog) => {
+          await ui?.close()
+          published.length = 0
+          return ui = await desktopWindow(root, { kind: 'rotation', phone, fingerprint,
+            archive: { profile: 'mixed', days, mixed } })
+        }
+        const roundTrip = async (app: Awaited<ReturnType<typeof desktopWindow>>, first: boolean) => {
+          const body = nonce('Fluux')
+          const reply = nonce('Android')
+          app.proceed({ body, fingerprint })
+          if (!first) {
+            await app.wait('mixed-checked')
+            app.proceed()
+          }
+          await app.wait(first ? 'original' : 'sent')
+          await drive('reply', body, reply, ...(first ? [] : ['--in-chat']))
+          app.proceed({ reply })
+          await app.wait(first ? 'verified' : 'done')
+          expect(messages.splice(0)).toEqual([
+            { outgoing: true, sid: desktop, rid: phone, exchange: first },
+            { outgoing: false, sid: phone, rid: desktop, exchange: false },
+          ])
+          expect(exposed).toBe(false)
+        }
+        const initial = await launch(0)
+        desktop = await initial.wait('registered')
+        const identity = published[0].identity
+        await roundTrip(initial, true)
+        await initial.crash()
+        const rotation = await launch(29)
+        expect(await rotation.wait('registered')).toBe(desktop)
+        await expect.poll(() => published.at(-1)?.id, { timeout: 20_000 }).toBe(2)
+        await sleep(1500)
+        await rotation.crash()
+        await sleep(2000)
+
+        // Two independent first sends use previously advertised bundles.
+        // Conversations supplies the interleaved, established ratchet traffic.
+        const ids = deliveryIds(root)
+        const offline = () => ids('offline', 'sender')
+        const injector = new XMPPClient()
+        const starts = new Map<string, number>()
+        try {
+          await injector.connect({ jid: to + '/held-starts', password: 'pw-legacy-1', server: ws!, skipDiscovery: true })
+          for (const signed of [0, 1, 2, 0, 0]) {
+            const body = nonce('Android')
+            let id: string | undefined
+            if (signed) {
+              const sender = await OmemoAccount.create(new MemoryStore(), n => randomBytes(n))
+              const bundle = parseLegacyBundle(parse(bundles.get(signed)!))
+              await sender.processBundle(owner, desktop, { ...bundle, preKeys: [bundle.preKeys[signed]] }, { protocol: 'legacy' })
+              const encrypted = await sender.encrypt([{ jid: owner, deviceIds: [desktop] }],
+                new TextEncoder().encode(body), { protocol: 'legacy' })
+              id = randomUUID()
+              starts.set(id, signed)
+              const stanza = xml('message', { xmlns: 'jabber:client', type: 'chat', id, to: owner },
+                buildLegacyEncrypted(encrypted), xml('body', {}, 'Encrypted message'),
+                xml('encryption', { xmlns: 'urn:xmpp:eme:0', namespace: 'eu.siacs.conversations.axolotl' }),
+                xml('store', { xmlns: 'urn:xmpp:hints' }), xml('origin-id', { xmlns: 'urn:xmpp:sid:0', id }))
+              await injector.sendRawXml(stanza.toString())
+            } else await drive('send', body)
+            await expect.poll(offline, { timeout: 15_000 }).toHaveLength(items.length + 1)
+            const actual = (await offline()).at(-1)!
+            if (id) expect(actual).toBe(id)
+            backlog.add(actual)
+            items.push({ id: actual, body, expired: signed === 1 })
+          }
+        } finally {
+          try { await injector.disconnect({ invalidateFastToken: true }) } finally { injector.destroy() }
+        }
+        expect(backlog.size).toBe(items.length)
+        const cut = mixedLive ? 2 : 3
+        const first = await launch(58, { items, cut, byCount: mixedLive, completed: [], interrupt: true })
+        await first.wait('locked')
+        expect(forwardedIds).toEqual([...backlog])
+        expect(await ids('mam', 'sender')).toEqual(expect.arrayContaining([...backlog]))
+        for (const frame of archiveFrames) {
+          const inner = parse(frame).getChild('result')!.getChild('forwarded')!.getChild('message')!
+          const header = inner.getChild('encrypted', 'eu.siacs.conversations.axolotl')!.getChild('header')!
+          const key = header.getChildren('key').find(k => Number(k.attrs.rid) === desktop)!
+          const signed = starts.get(inner.attrs.id)
+          expect(['true', '1'].includes(key.attrs.prekey)).toBe(!!signed)
+          if (signed) expect(decodeLegacyKeyExchange(Buffer.from(key.getText(), 'base64')).spkId).toBe(signed)
+          else expect(Number(header.attrs.sid)).toBe(phone)
+        }
+        first.unlock()
+        first.proceed()
+        await first.wait('partial')
+        let completed = first.messageIds()
+        if (mixedLive) {
+          expect(completed).toHaveLength(cut)
+        } else {
+          expect(completed).toEqual(expect.arrayContaining([items[1].id, items[2].id]))
+          for (const item of items.slice(cut)) expect(completed).not.toContain(item.id)
+        }
+        await first.crash()
+        suppressReplay = true
+        if (mixedLive) {
+          const middle = await launch(58, { items, cut: cut + 1, byCount: true, completed, interrupt: true })
+          await middle.wait('locked')
+          middle.unlock()
+          middle.proceed()
+          await middle.wait('partial')
+          const saved = middle.messageIds()
+          expect(saved).toHaveLength(cut + 1)
+          expect(saved).toEqual(expect.arrayContaining(completed))
+
+          // Match direct payloads to ejabberd's online deliveries. The
+          // overlap variant saves the first before sending the second.
+          liveIds = []
+          const online = () => ids('online', 'sender')
+          const before = (await online()).length
+          const live: MixedBacklog['items'] = []
+          for (let n = 0; n < 2; n++) {
+            const body = nonce('Android')
+            await drive('send', body)
+            await expect.poll(() => liveIds, { timeout: 15_000 }).toHaveLength(n + 1)
+            const id = liveIds[n]
+            expect(id).toBeTruthy()
+            expect(backlog.has(id)).toBe(false)
+            expect(live.some(item => item.id === id)).toBe(false)
+            live.push({ id, body })
+            if (overlap && n === 0) {
+              middle.proceed({ live, overlap })
+              await middle.wait('first-live-saved')
+            }
+          }
+          expect((await online()).slice(before)).toEqual(liveIds)
+          expect(messages.splice(0)).toEqual(live.map(() =>
+            ({ outgoing: false, sid: phone, rid: desktop, exchange: false })))
+          if (overlap) {
+            expect(!!heldLive).toBe(true)
+            replaying = true
+            middle.proceed({ second: live[1] })
+          } else middle.proceed({ live })
+          await middle.wait('live-saved')
+          replaying = false
+          completed = middle.messageIds()
+          if (overlap) {
+            expect(replayOrder).toEqual([...backlog, liveIds[0], 'direct', liveIds[1]])
+            expect(completed).toEqual(expect.arrayContaining([...saved, ...liveIds]))
+          } else expect(completed).toEqual([...saved, ...liveIds])
+          await middle.crash()
+          for (const id of liveIds) backlog.add(id)
+          liveIds = undefined
+          items.push(...live)
+        }
+        const recovered = await launch(58, { items, cut, completed, interrupt: false })
+        await recovered.wait('locked')
+        recovered.unlock()
+        recovered.proceed()
+        expect(await recovered.wait('registered')).toBe(desktop)
+        await expect.poll(() => published.at(-1)?.id, { timeout: 15_000 }).toBe(3)
+        expect(published.at(-1)?.identity).toBe(identity)
+        await roundTrip(recovered, false)
+        return
+      }
+      if (rotationMam) {
+        const { decodeLegacyKeyExchange } = await import(new URL('../../../omemo/src/legacy/wire.ts', import.meta.url).href)
+        type Profile = 'early' | 'late'
+        const profiles = ['late', 'early'] as const
+        let archivedPreKey = 0
+        const installations = new Map<Profile, { device: number; identity: string; digest: string }>()
+        const delayed = 'Android' + randomBytes(16).toString('hex')
+        const firstResponse = 'Fluux' + randomBytes(16).toString('hex')
+        plaintext.add(delayed)
+        plaintext.add(firstResponse)
+        const launch = async (profile: Profile, days: number, locked = false) => {
+          await ui?.close()
+          published.length = 0
+          archiveFrames.length = 0
+          desktop = installations.get(profile)?.device ?? 0
+          return ui = await desktopWindow(root, { kind: 'rotation', phone, fingerprint,
+            archive: { profile, days, ...(locked && { id: delayedId, body: delayed, expired: profile === 'late' }) } })
+        }
+        for (const profile of profiles) {
+          const app = await launch(profile, 0)
+          const device = await app.wait('registered')
+          expect(published.at(-1)?.id).toBe(1)
+          installations.set(profile, { device, identity: published[0].identity, digest: published[0].digest })
+          await app.crash()
+        }
+        expect(new Set([...installations.values()].map(item => item.device)).size).toBe(2)
+        try {
+          await drive('send-first', delayed)
+          await expect.poll(() => readFile(join(root, 'legacy.held')).then(() => true, () => false),
+            { timeout: 15_000 }).toBe(true)
+          for (const profile of profiles) {
+            const app = await launch(profile, 29)
+            expect(await app.wait('registered')).toBe(desktop)
+            await expect.poll(() => published.at(-1)?.id, { timeout: 20_000 }).toBe(2)
+            const original = installations.get(profile)!
+            expect(published.at(-1)?.identity).toBe(original.identity)
+            expect(published.at(-1)?.digest).not.toBe(original.digest)
+            original.digest = published.at(-1)!.digest
+            // Let the acknowledgement reach the sealed store before killing the app.
+            await sleep(1500)
+            await app.crash()
+          }
+          await sleep(2000)
+        } finally {
+          await writeFile(join(root, 'legacy.release'), '')
+        }
+        const ids = deliveryIds(root)
+        await expect.poll(() => ids('offline', 'sender'), { timeout: 15_000 }).toHaveLength(1)
+        delayedId = (await ids('offline', 'sender'))[0]
+        expect(delayedId).toBeTruthy()
+        for (const profile of profiles) {
+          const app = await launch(profile, profile === 'late' ? 58 : 56, true)
+          await app.wait('locked')
+          expect(published).toHaveLength(0)
+          expect(await ids('mam', 'sender')).toContain(delayedId)
+          expect(archiveFrames.length).toBeGreaterThan(0)
+          const forwarded = parse(archiveFrames[0]).getChild('result')!.getChild('forwarded')!.getChild('message')!
+          const header = forwarded.getChild('encrypted', 'eu.siacs.conversations.axolotl')!.getChild('header')!
+          expect(Number(header.attrs.sid)).toBe(phone)
+          const key = header.getChildren('key').find(k => Number(k.attrs.rid) === desktop)!
+          expect(['true', '1']).toContain(key.attrs.prekey)
+          const { spkId, pkId } = decodeLegacyKeyExchange(Buffer.from(key.getText(), 'base64'))
+          expect(spkId).toBe(1)
+          app.unlock()
+          app.proceed()
+          expect(await app.wait('registered')).toBe(desktop)
+          expect(published[0].digest).toBe(installations.get(profile)!.digest)
+          app.proceed({ fingerprint, body: firstResponse })
+          await app.wait('archive-checked')
+          expect(published[0].preKeys).toContain(pkId)
+          if (profile === 'late') {
+            await expect.poll(() => published.at(-1)?.id, { timeout: 15_000 }).toBe(3)
+            expect(published.at(-1)!.preKeys).toContain(pkId)
+            await app.crash()
+          } else {
+            expect(published.at(-1)?.id).toBe(2)
+            archivedPreKey = pkId
+          }
+        }
+        const exchange = async (resumed: boolean) => {
+          const body = resumed ? 'Fluux' + randomBytes(16).toString('hex') : firstResponse
+          const reply = 'Android' + randomBytes(16).toString('hex')
+          plaintext.add(body)
+          plaintext.add(reply)
+          ui!.proceed({ body, fingerprint })
+          await ui!.wait(resumed ? 'sent' : 'original')
+          await drive('reply', body, reply, '--in-chat')
+          ui!.proceed({ reply })
+          await ui!.wait(resumed ? 'done' : 'verified')
+          // Archive starts are read-only. Only the first live send starts a
+          // session, which must then survive rotation and a cold restart.
+          expect(messages.splice(0)).toEqual([
+            { outgoing: true, sid: desktop, rid: phone, exchange: !resumed },
+            { outgoing: false, sid: phone, rid: desktop, exchange: false },
+          ])
+          expect(exposed).toBe(false)
+        }
+        await exchange(false)
+        await ui!.crash()
+        const resumed = await launch('early', 58)
+        expect(await resumed.wait('registered')).toBe(desktop)
+        await expect.poll(() => published.at(-1)?.id, { timeout: 15_000 }).toBe(3)
+        expect(published.at(-1)!.preKeys).toContain(archivedPreKey)
+        await exchange(true)
+        return
+      }
+      const app = ui = await desktopWindow(root, { kind: 'rotation', phone, fingerprint })
+      desktop = await app.wait('registered')
+      expect(desktop).toBeGreaterThan(0)
+      expect(published.at(-1)?.id).toBe(1)
+      async function exchange(first: boolean) {
+        const body = 'Fluux' + randomBytes(16).toString('hex')
+        const reply = 'Android' + randomBytes(16).toString('hex')
+        plaintext.add(body)
+        plaintext.add(reply)
+        app.proceed({ body, fingerprint })
+        await app.wait(first ? 'original' : 'sent')
+        await drive('reply', body, reply, ...(first ? [] : ['--in-chat']))
+        app.proceed({ reply })
+        await app.wait(first ? 'verified' : 'done')
+        expect(exposed).toBe(false)
+        expect(messages.splice(0)).toEqual([
+          { outgoing: true, sid: desktop, rid: phone, exchange: first },
+          { outgoing: false, sid: phone, rid: desktop, exchange: false },
+        ])
+      }
+      await exchange(true)
+      await app.crash()
+      await app.restart()
+      await expect.poll(() => withheld, { timeout: 60_000 }).toBe(true)
+      await app.crash()
+      const candidate = published.at(-1)!
+      expect(candidate.identity).toBe(published[0].identity)
+      expect(candidate.digest).not.toBe(published[0].digest)
+      const count = published.length
+      app.lock()
+      await app.restart()
+      await app.wait('locked')
+      expect(published).toHaveLength(count)
+      app.unlock()
+      app.proceed()
+      expect(await app.wait('registered')).toBe(desktop)
+      await expect.poll(() => published.length).toBeGreaterThan(count)
+      expect(published.slice(count)).toEqual([candidate])
+      await exchange(false)
+      await app.crash()
+      await app.restart()
+      expect(await app.wait('registered')).toBe(desktop)
+      await exchange(false)
+      expect(published.slice(count)).toEqual([candidate, candidate])
+    } finally {
+      await ui?.close()
+      proxy.close()
+    }
+  }, mixedLive ? 480_000 : 360_000)

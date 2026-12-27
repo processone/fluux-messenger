@@ -66,7 +66,10 @@ export function registerOmemoWhenReady(client: XMPPClient): void {
 
 export function resumeOmemoMaintenance(client: XMPPClient): void {
   const manager = client.e2ee
-  if (!manager || !readyForMaintenance(client, manager)) return
+  // Only the explicit Settings retry should resume a refused registration.
+  // A background retry can otherwise race the click and publish the pending key twice.
+  if (!manager || !readyForMaintenance(client, manager) ||
+      settings().omemoRegistrationError?.code === 'e2ee-keychain-refused') return
   const attempt = pending.get(manager)
   if (attempt) {
     if (attempt.interrupted) attempt.readyAgain = true
@@ -101,12 +104,15 @@ async function getOrRegisterOmemo(client: XMPPClient, manager: Manager, checkAcc
   checkAccount()
   // The native namespace accepts lowercase ASCII names; the SDK ID also versions the plugin’s record prefix.
   client.setE2EEStorageBackend(new TauriKeychainStorageBackend(manager.getAccountJid(), 'omemo'), OMEMO_ID)
-  const plugin = new OmemoPlugin({ rotationGuard: () => {
-    accountGuard(client, manager)()
-    if (sleeping.has(client) || !settings().omemoEnabled || publicationPaused(manager.getAccountJid())) {
-      throw new E2EEPluginError('transient', 'omemo-publication-paused', 'OMEMO publication is paused for this account')
-    }
-  } })
+  const plugin = new OmemoPlugin({
+    legacyRotation: import.meta.env.VITE_OMEMO_LEGACY_ROTATION === 'true',
+    rotationGuard: () => {
+      accountGuard(client, manager)()
+      if (sleeping.has(client) || !settings().omemoEnabled || publicationPaused(manager.getAccountJid())) {
+        throw new E2EEPluginError('transient', 'omemo-publication-paused', 'OMEMO publication is paused for this account')
+      }
+    },
+  })
   await manager.register(plugin)
   return plugin
 }
@@ -144,7 +150,10 @@ export function registerOmemo(client: XMPPClient): Promise<void> {
     } catch (error) {
       if (sleeping.has(client) || publicationPaused(account) || withdrawing.has(manager) || !belongsToSession(client, manager) ||
         (attempt.readyAgain && readyForMaintenance(client, manager))) return
-      const failure = error instanceof E2EEPluginError ? error : { kind: 'transient' as const, code: 'omemo-publication-failed' }
+      const message = error instanceof Error ? error.message : String(error)
+      const failure = message.startsWith('e2ee-keychain-refused:')
+        ? { kind: 'transient' as const, code: 'e2ee-keychain-refused' }
+        : error instanceof E2EEPluginError ? error : { kind: 'transient' as const, code: 'omemo-publication-failed' }
       settings().setOmemoRegistration(false, { kind: failure.kind, code: failure.code })
     }
   })().finally(() => {

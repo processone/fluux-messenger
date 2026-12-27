@@ -58,21 +58,33 @@ export function OmemoSettings() {
     return () => { cancelled = true }
   }, [desktop])
 
+  const refused = os === 'macos' && enabled && failure?.code === 'e2ee-keychain-refused'
   const setEnabled = async (value: boolean) => {
     if (busy || !online || (value && availability !== 'available')) return
     setBusy(true)
     try {
       if (value) {
         const manager = client.e2ee
+        if (refused) {
+          const { invoke } = await import('@tauri-apps/api/core')
+          if (!manager || client.e2ee !== manager || getStorageScopeJid() !== account) return
+          await invoke('e2ee_store_retry_keychain_access', { account })
+          if (client.e2ee !== manager || getStorageScopeJid() !== account || !useEncryptionSettingsStore.getState().omemoEnabled) return
+        }
         await resolveOmemoSendPolicy(account)
         if (!manager || client.e2ee !== manager || getStorageScopeJid() !== account) return
         useEncryptionSettingsStore.getState().setOmemoEnabled(true)
         await registerOmemo(client)
+        // The plugin was already registered when the keychain refused the
+        // first read, so there is no new plugin event to wake deferred MAM.
+        if (refused && client.e2ee === manager && getStorageScopeJid() === account &&
+            useEncryptionSettingsStore.getState().omemoEnabled) client.notifyE2EEKeyUnlocked()
       } else {
         await turnOffOmemo(client)
       }
     } catch (error) {
       const code = error instanceof E2EEPluginError ? error.code : undefined
+      if (value && refused) return addToast('error', t('settings.encryption.keychainRetry.failed'))
       addToast('error', t(`${key}.failure.${code}`, { defaultValue: t(`${key}.${value ? 'activateFailed' : 'turnOffFailed'}`) }))
     } finally {
       setBusy(false)
@@ -130,9 +142,9 @@ export function OmemoSettings() {
           </div>
           {enabled && !registered && failure && availability === 'available' && (
             <div className="mt-2 text-sm text-fluux-error" role="status">
-              {t(`${key}.failure.${failure.code}`, { defaultValue: t(`${key}.activateFailed`) })}{' '}
+              {refused ? t('settings.encryption.keychainRetry.failed') : t(`${key}.failure.${failure.code}`, { defaultValue: t(`${key}.activateFailed`) })}{' '}
               <button type="button" className="underline" disabled={busy || !online} onClick={() => void setEnabled(true)}>
-                {t('settings.encryption.omemoDevices.retry')}
+                {refused ? t('settings.encryption.keychainRetry.action') : t('settings.encryption.omemoDevices.retry')}
               </button>
             </div>
           )}

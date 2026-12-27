@@ -1001,10 +1001,18 @@ replacement is durable before publication on the existing device bundle item.
 After a rejection or an uncertain result, retry the same ID with the current
 pool. Only its acknowledged publication commits promotion and the 28-day grace
 period in one write. Maintenance does not write device lists, run from archive
-reads, or change legacy keys. To suspend new rotations, keep the rotation-aware
+reads, or change legacy keys by default. To suspend new rotations, keep the rotation-aware
 reader and publication path: an unacknowledged candidate might already be on the
 server, and an older build that only reads the original slot cannot safely read
 such profiles.
+
+Legacy rotation is a separate **off-by-default** desktop build flag.
+Set `VITE_OMEMO_LEGACY_ROTATION=true` only for an opted-in test build. The
+desktop guard still requires an eligible OMEMO account. Enabling this flag
+migrates the existing legacy key to the sealed `legacy/signed-prekeys` record.
+Turning the flag off stops new candidates while preserving pending recovery
+and expiry. Do not downgrade a migrated profile to a slot-only reader.
+See the [rotation policy and rollout checks](OMEMO_LEGACY_ROTATION.md).
 
 ### Server backup status and backup identity
 

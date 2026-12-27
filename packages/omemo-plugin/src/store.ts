@@ -1,6 +1,6 @@
 import type { PluginStorage } from '@fluux/sdk'
 import type { OmemoStore, IdentityRecord, SignedPreKeyRecord, SignedPreKeyRotationState, SignedPreKeyRotationStore, PreKeyRecord, SessionRecord, TrustRecord } from '@fluux/omemo'
-import { b64encode, b64decode } from '@fluux/omemo'
+import { b64encode, b64decode, SIGNED_PREKEY_PERIOD_MS } from '@fluux/omemo'
 
 const enc = new TextEncoder()
 const dec = new TextDecoder()
@@ -22,6 +22,29 @@ const fromBytes = <T>(b: Uint8Array): T =>
 
 const spkKey = (id: number) => `spk/${id}`
 const rotationKey = 'omemo2/signed-prekeys'
+const legacyRotationKey = 'legacy/signed-prekeys'
+const legacySlot = spkKey(0x1_0000_0000 + 1)
+type LegacyRecord = SignedPreKeyRotationState & { version: 1; deviceId: number; identity: string }
+
+function validKey(key: SignedPreKeyRecord): boolean {
+  return Number.isInteger(key?.id) && key.id > 0 && key.id <= 0x7fff_ffff &&
+    key.priv instanceof Uint8Array && key.priv.length === 32 &&
+    key.pub instanceof Uint8Array && key.pub.length === 32 &&
+    key.signature instanceof Uint8Array && key.signature.length === 64
+}
+
+function validateLegacy(state: SignedPreKeyRotationState): void {
+  const { active, pending, previous, confirmedAt, observedAt } = state
+  const time = (n: number) => Number.isSafeInteger(n) && n >= 0
+  if (!validKey(active) || (confirmedAt !== null && !time(confirmedAt)) ||
+      (observedAt !== undefined && (!time(observedAt) || observedAt < (confirmedAt ?? 0))) ||
+      (pending !== undefined && (!validKey(pending) || pending.id !== active.id + 1 || confirmedAt === null)) ||
+      (previous !== undefined && (pending || !validKey(previous?.key) || previous.key.id !== active.id - 1 ||
+        confirmedAt === null || !time(previous.expiresAt) || previous.expiresAt !== confirmedAt + SIGNED_PREKEY_PERIOD_MS))) {
+    throw new Error('Invalid legacy signed prekey state')
+  }
+}
+
 const pkKey = (id: number) => `pk/${id}`
 const sessKey = (peer: string, deviceId: number) => `session/${peer}/${deviceId}`
 const trustKey = (peer: string, deviceId: number) => `trust/${peer}/${deviceId}`
@@ -71,6 +94,40 @@ export class PluginStorageOmemoStore implements OmemoStore {
       if (!(await this.storage.get(spkKey(1)))) return
       check()
       await this.storage.delete(spkKey(1))
+    },
+  }
+
+  readonly legacySignedPreKeyRotation: SignedPreKeyRotationStore = {
+    load: async () => {
+      const bytes = await this.storage.get(legacyRotationKey)
+      const identity = await this.loadIdentity()
+      if (!bytes && !identity?.legacyRotationMigrated) return null
+      if (!bytes || !identity) throw new Error('Missing legacy signed prekey state')
+      const record = fromBytes<LegacyRecord>(bytes)
+      if (record.version !== 1 || record.deviceId !== identity.deviceId || record.identity !== b64encode(identity.edPub)) {
+        throw new Error('Legacy signed prekey identity mismatch')
+      }
+      validateLegacy(record)
+      return record
+    },
+    save: async state => {
+      validateLegacy(state)
+      const identity = await this.loadIdentity()
+      if (!identity) throw new Error('Missing legacy identity')
+      await this.saveRecord(legacyRotationKey, { ...state, version: 1, deviceId: identity.deviceId, identity: b64encode(identity.edPub) })
+    },
+    removeOriginal: async check => {
+      // A crash between these writes must leave at least one readable copy.
+      const identity = await this.loadIdentity()
+      if (!identity || !await this.legacySignedPreKeyRotation.load()) throw new Error('Incomplete legacy migration')
+      if (!identity.legacyRotationMigrated) {
+        check()
+        await this.saveIdentity({ ...identity, legacyRotationMigrated: true })
+      }
+      if (await this.storage.get(legacySlot)) {
+        check()
+        await this.storage.delete(legacySlot)
+      }
     },
   }
 

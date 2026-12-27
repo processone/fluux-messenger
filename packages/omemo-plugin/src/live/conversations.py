@@ -46,6 +46,10 @@ def find(tree, name, text=None):
 
 def login_screen():
     tree = screen()
+    if find(tree, "com.google.android.apps.nexuslauncher:id/launcher") is not None:
+        check_device()
+        adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.ui.ConversationActivity")
+        return screen()
     # Android can offer to close a busy app on first boot. Give it one
     # more chance to respond without restarting it or dismissing permissions.
     wait = find(tree, "android:id/aerr_wait")
@@ -82,7 +86,7 @@ def login(cert):
     adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.ui.ConversationActivity")
     tap(control("use_existing", during_login=True))
     # A slow first boot can leave the welcome screen visible after the first tap.
-    for _ in range(8):
+    for _ in range(16):
         tree = login_screen()
         field = find(tree, PACKAGE + ":id/account_jid")
         if field is not None:
@@ -92,10 +96,26 @@ def login(cert):
             tap(welcome)
     else:
         raise RuntimeError("Conversations did not open the account form")
-    tap(field)
-    adb("shell", "input", "text", "legacy@localhost")
-    tap(control("account_password", during_login=True))
-    adb("shell", "input", "text", "pw-legacy-1")
+    def enter(name, value):
+        # On busy emulators an input event can arrive before focus changes.
+        # Verify the JID and only the masked length of the disposable password.
+        for _ in range(4):
+            node = control(name, during_login=True)
+            if node.get("focused") != "true":
+                tap(node)
+                node = control(name, during_login=True)
+                if node.get("focused") != "true":
+                    continue
+            adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
+            adb("shell", "input", "keyevent", *(["KEYCODE_DEL"] * 32))
+            adb("shell", "input", "text", value)
+            shown = control(name, during_login=True).get("text", "")
+            if (shown == value if name == "account_jid" else len(shown) == len(value)):
+                return
+            print("Retrying disposable field", name, "length", len(shown), flush=True)
+        raise RuntimeError("Could not fill " + name)
+    enter("account_jid", "legacy@localhost")
+    enter("account_password", "pw-legacy-1")
     tap(control("save_button", during_login=True))
 
     # Only trust the certificate generated for this disposable server.
@@ -111,7 +131,7 @@ def login(cert):
         return False
 
     retries = 0
-    for _ in range(14):
+    for _ in range(20):
         tree = login_screen()
         details = find(tree, "android:id/message")
         if details is not None:
@@ -119,9 +139,12 @@ def login(cert):
                 raise RuntimeError("Unexpected server certificate or login dialog")
             tap(find(tree, "android:id/button1", "Always"))
             break
-        if retries < 2 and retry_form(tree):
+        if retries < 4 and retry_form(tree):
             retries += 1
     else:
+        error = find(tree, PACKAGE + ":id/textinput_error")
+        if error is not None:
+            print("Account form error:", error.get("text"), flush=True)
         controls = [n.get("resource-id") for n in tree.iter("node") if n.get("resource-id")]
         raise RuntimeError("No test certificate prompt, visible controls " + str(controls[:20]))
     # On a slow emulator the connection may time out before or during the
@@ -130,7 +153,7 @@ def login(cert):
         tree = login_screen()
         if find(tree, PACKAGE + ":id/fab") is not None:
             return
-        if retries < 2 and retry_form(tree):
+        if retries < 4 and retry_form(tree):
             retries += 1
             continue
         for name, text in [(PACKAGE + ":id/cancel_button", "Skip"),
@@ -171,7 +194,7 @@ def chat_screen():
     tree = screen()
     # A busy emulator can return to the launcher during recovery. Reopen
     # the existing conversation without repeating a send.
-    recovery = os.environ.get("OMEMO_ANDROID") in ("desktop-mam", "desktop-retry", "desktop-crash", "receipt-restart")
+    recovery = os.environ.get("OMEMO_ANDROID") in ("mixed-mam-overlap", "mixed-mam-live", "mixed-mam", "desktop-rotation-mam", "desktop-rotation", "desktop-mam", "desktop-retry", "desktop-crash", "receipt-restart")
     if recovery and find(tree, "com.google.android.apps.nexuslauncher:id/launcher") is not None:
         check_device()
         adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.ui.ConversationActivity")
@@ -311,7 +334,7 @@ def run(root, apk, bottles, scenario):
     avd = root / (AVD + ".avd")
     avd.mkdir()
     (root / (AVD + ".ini")).write_text(f"path={avd}\ntarget=android-34\n")
-    (avd / "config.ini").write_text("""AvdId=fluux_interop
+    config = """AvdId=fluux_interop
 abi.type=arm64-v8a
 hw.cpu.arch=arm64
 hw.cpu.ncore=4
@@ -323,7 +346,11 @@ hw.lcd.density=280
 image.sysdir.1=system-images/android-34/google_apis/arm64-v8a/
 tag.id=google_apis
 disk.dataPartition.size=3G
-""")
+"""
+    if scenario in ("mixed-mam-overlap", "mixed-mam-live", "mixed-mam", "desktop-rotation", "desktop-rotation-mam"):
+        # Preserve the logical viewport with fewer pixels for software rendering.
+        config = config.replace("width=720", "width=540").replace("height=1280", "height=960").replace("density=280", "density=210")
+    (avd / "config.ini").write_text(config)
     state = root / "server"
     server = subprocess.Popen(["bash", HERE / "ejabberd-native.sh", "run", state,
                                "45281", bottles.resolve(), "conversations"],
@@ -332,18 +359,24 @@ disk.dataPartition.size=3G
     try:
         emulator = subprocess.Popen([
             sdk / "emulator/emulator", "-avd", AVD, "-port", "5580", "-no-window",
-            "-no-snapshot", "-no-audio", "-gpu", "swiftshader_indirect",
+            "-no-snapshot", "-no-audio", "-no-boot-anim", "-gpu", "swiftshader_indirect",
         ], env=dict(os.environ, ANDROID_AVD_HOME=str(root)), stdout=subprocess.DEVNULL)
-        for _ in range(240):
+        boot_limit = 600 if scenario in ("mixed-mam-overlap", "mixed-mam-live", "mixed-mam", "desktop-rotation", "desktop-rotation-mam") else 240
+        deadline = time.monotonic() + boot_limit
+        while time.monotonic() < deadline:
             if server.poll() is not None or emulator.poll() is not None:
-                raise RuntimeError("Server or emulator exited during startup")
-            if (state / "ready").exists() and adb("wait-for-device", "shell", "getprop", "sys.boot_completed") == "1":
-                break
+                raise RuntimeError(f"Startup failed: server={server.poll()}, emulator={emulator.poll()}")
+            try:
+                if (state / "ready").exists() and adb("wait-for-device", "shell", "getprop", "sys.boot_completed") == "1":
+                    break
+            except subprocess.TimeoutExpired:
+                # A cold boot can outlast one adb call. Keep the overall deadline.
+                continue
             time.sleep(1)
         else:
             raise TimeoutError("Android or ejabberd boot timed out")
         check_device()
-        if scenario in ("persistence", "withdrawal", "notifications", "reconnect", "partial-sync", "keychain-unlock", "concurrent", "burst-loss", "burst-expiry", "burst-mam", "dual-recovery", "owner-crash", "owner-reconnect", "competing-takeover", "cascading-crash", "cascading-reconnect", "server-restart", "server-crash", "receipt-restart", "desktop-mam", "desktop-retry", "desktop-crash"):
+        if scenario in ("mixed-mam-overlap", "mixed-mam-live", "mixed-mam", "desktop-rotation-mam", "desktop-rotation", "legacy-rotation", "persistence", "withdrawal", "notifications", "reconnect", "partial-sync", "keychain-unlock", "concurrent", "burst-loss", "burst-expiry", "burst-mam", "dual-recovery", "owner-crash", "owner-reconnect", "competing-takeover", "cascading-crash", "cascading-reconnect", "server-restart", "server-crash", "receipt-restart", "desktop-mam", "desktop-retry", "desktop-crash"):
             adb("shell", "settings", "put", "system", "screen_off_timeout", "900000")
         for setting in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
             adb("shell", "settings", "put", "global", setting, "0")
@@ -356,7 +389,9 @@ disk.dataPartition.size=3G
         adb("install", str(apk.resolve()))
         login(state / "cert.pem")
         # Start the file and device scenarios from a normal cold launch.
-        if scenario != "1":
+        if scenario in ("legacy-rotation", "desktop-rotation-mam"):
+            stop()
+        elif scenario != "1":
             start(stop(), empty=True)
         print("Conversations logged in to disposable ejabberd", flush=True)
         subprocess.run(["npm", "run", "test:run", "-w", "@fluux/omemo-plugin", "--",
@@ -388,6 +423,12 @@ if __name__ == "__main__":
     live.add_argument("apk", type=Path)
     live.add_argument("bottles", type=Path)
     scenarios = live.add_mutually_exclusive_group()
+    scenarios.add_argument("--mixed-mam-overlap", dest="scenario", action="store_const", const="mixed-mam-overlap")
+    scenarios.add_argument("--mixed-mam-live", dest="scenario", action="store_const", const="mixed-mam-live")
+    scenarios.add_argument("--mixed-mam", dest="scenario", action="store_const", const="mixed-mam")
+    scenarios.add_argument("--desktop-rotation-mam", dest="scenario", action="store_const", const="desktop-rotation-mam")
+    scenarios.add_argument("--desktop-rotation", dest="scenario", action="store_const", const="desktop-rotation")
+    scenarios.add_argument("--legacy-rotation", dest="scenario", action="store_const", const="legacy-rotation")
     scenarios.add_argument("--attachments", dest="scenario", action="store_const", const="files")
     scenarios.add_argument("--desktop-retry", dest="scenario", action="store_const", const="desktop-retry")
     scenarios.add_argument("--desktop-crash", dest="scenario", action="store_const", const="desktop-crash")
@@ -439,6 +480,7 @@ if __name__ == "__main__":
     commands.add_parser("stop")
     commands.add_parser("recover").add_argument("body")
     commands.add_parser("send").add_argument("response")
+    commands.add_parser("send-first").add_argument("response")
     android = commands.add_parser("reply")
     android.add_argument("body")
     android.add_argument("response")
@@ -468,6 +510,13 @@ if __name__ == "__main__":
         if args.open:
             tap(control("conversation_name", "sender"))
         exactly_once(args.body)
+    elif args.command == "send-first":
+        check_device()
+        # Launch directly into the roster chat. An empty chat list may never
+        # appear on cold start. send() checks the OMEMO indicator before typing.
+        adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",
+            "-d", "xmpp:sender@localhost?message", "-p", PACKAGE)
+        send(args.response)
     elif args.command == "reply":
         check_device()
         if not args.archived and not args.in_chat:

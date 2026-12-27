@@ -333,7 +333,7 @@ export class OmemoAccount {
   /** Restores missing key material after interrupted setup, without changing the identity. */
   private async completeKeyMaterial(protocol: OmemoProtocol = 'omemo2'): Promise<void> {
     const storedId = SPK_ID + keyOffset(protocol)
-    const rotation = protocol === 'omemo2' && await this.store.signedPreKeyRotation?.load()
+    const rotation = await this.rotationStore(protocol)?.load()
     if (!rotation && !(await this.store.loadSignedPreKey(storedId))) {
       await this.store.saveSignedPreKey(storedId, generateSignedPreKey(this.rng, 0, this.id.edSeed, SPK_ID))
       this.bundles[protocol].current++
@@ -438,27 +438,85 @@ export class OmemoAccount {
     await rotation.removeOriginal(check)
   }
 
-  async hasPendingSignedPreKey(): Promise<boolean> {
-    return !!(await this.store.signedPreKeyRotation?.load())?.pending
+  private rotationStore(protocol: OmemoProtocol) {
+    return protocol === 'legacy' ? this.store.legacySignedPreKeyRotation : this.store.signedPreKeyRotation
   }
 
-  maintainSignedPreKeys(check: () => void, allowRotation = true): Promise<{ pending: boolean; dueAt: number | null }> {
+  /** Import the legacy slot before publication. Retry interrupted cleanup even with creation disabled. */
+  prepareLegacyRotation(check: () => void, enable: boolean): Promise<void> {
     return this.serialize(async () => {
-      const rotation = this.store.signedPreKeyRotation
+      const rotation = this.store.legacySignedPreKeyRotation
+      if (!rotation) return
+      const existing = await rotation.load()
+      if (!existing) {
+        if (!enable) return
+        await this.completeKeyMaterial('legacy')
+        const active = await this.store.loadSignedPreKey(LEGACY_KEY_OFFSET + SPK_ID)
+        if (!active) throw new Error('Missing original legacy signed prekey')
+        check()
+        await rotation.save({ active, confirmedAt: null })
+      }
+      await rotation.removeOriginal(check)
+    })
+  }
+
+  async hasPendingSignedPreKey(protocol: OmemoProtocol = 'omemo2'): Promise<boolean> {
+    return !!(await this.rotationStore(protocol)?.load())?.pending
+  }
+
+  private legacyHighWater = 0
+  private legacyAnchor?: { wall: number; elapsed: number }
+
+  private legacyTime(state: { observedAt?: number; confirmedAt: number | null }, now: number): number {
+    const floor = Math.max(this.legacyHighWater, state.observedAt ?? 0, state.confirmedAt ?? 0)
+    if (!Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(now + SIGNED_PREKEY_PERIOD_MS)) {
+      throw new Error('Unreliable legacy rotation clock')
+    }
+    // An injected clock controls both time sources in deterministic hosts.
+    // On desktop, a slow system clock must not extend an existing overlap.
+    if (this.now === Date.now && typeof performance !== 'undefined') {
+      const elapsed = performance.now()
+      this.legacyAnchor ??= { wall: now, elapsed }
+      const monotonic = this.legacyAnchor.wall + Math.floor(elapsed - this.legacyAnchor.elapsed)
+      if (now > monotonic) this.legacyAnchor = { wall: now, elapsed }
+      now = Math.max(now, monotonic)
+    }
+    if (now < floor) throw new Error('Legacy rotation clock moved backwards')
+    this.legacyHighWater = now
+    return now
+  }
+
+  maintainSignedPreKeys(check: () => void, allowRotation = true, protocol: OmemoProtocol = 'omemo2'): Promise<{ pending: boolean; dueAt: number | null }> {
+    return this.serialize(async () => {
+      const rotation = this.rotationStore(protocol)
       const state = await rotation?.load()
       if (!rotation || !state) return { pending: false, dueAt: null }
-      return maintainSignedPreKeys(rotation, state, this.now(),
+      const now = protocol === 'legacy' ? this.legacyTime(state, this.now()) : this.now()
+      let current = state
+      if (protocol === 'legacy' && state.previous && now > (state.observedAt ?? 0)) {
+        // Commit expiry before allocating the next ID, even at ID exhaustion.
+        current = { ...state, observedAt: now }
+        if (now >= state.previous.expiresAt) delete current.previous
+        check()
+        await rotation.save(current)
+      }
+      const result = await maintainSignedPreKeys(rotation, current, now,
         allowRotation ? (id) => generateSignedPreKey(this.rng, 0, this.id.edSeed, id) : undefined, check)
+      if (protocol === 'legacy' && !state.pending && result.pending) this.bundles.legacy.current++
+      return result
     })
   }
 
   confirmBundlePublication(protocol: OmemoProtocol, id: number, revision: number, confirmedAt: number, check: () => void): Promise<boolean> {
     return this.serialize(async () => {
-      const rotation = protocol === 'omemo2' ? this.store.signedPreKeyRotation : undefined
+      const rotation = this.rotationStore(protocol)
       const state = await rotation?.load()
       check()
       if (rotation && state) {
         if ((state.pending ?? state.active).id !== id) return false
+        if (protocol === 'legacy' && (state.pending || state.confirmedAt === null)) {
+          confirmedAt = this.legacyTime(state, confirmedAt)
+        }
         if (state.pending) {
           await rotation.save({ active: state.pending, confirmedAt,
             previous: { key: state.active, expiresAt: confirmedAt + SIGNED_PREKEY_PERIOD_MS } })
@@ -472,15 +530,28 @@ export class OmemoAccount {
   }
 
   private async signedPreKey(id: number, protocol: OmemoProtocol = 'omemo2'): Promise<SignedPreKeyRecord | null> {
-    const state = protocol === 'omemo2' && await this.store.signedPreKeyRotation?.load()
-    if (!state) return this.store.loadSignedPreKey(id + keyOffset(protocol))
-    return [state.active, state.pending, state.previous?.key].find((key) => key?.id === id) ?? null
+    const rotation = this.rotationStore(protocol)
+    const state = await rotation?.load()
+    if (!state || !rotation) return this.store.loadSignedPreKey(id + keyOffset(protocol))
+    if (state.active.id === id) return state.active
+    if (state.pending?.id === id) return state.pending
+    if (state.previous?.key.id !== id) return null
+    if (protocol === 'legacy') {
+      // Timers can be paused while offline. Enforce eligibility on every
+      // exchange, including MAM, before consulting the one-time key pool.
+      const now = this.legacyTime(state, this.now())
+      if (now >= state.previous.expiresAt) {
+        await rotation.save({ active: state.active, confirmedAt: state.confirmedAt, observedAt: now })
+        return null
+      }
+    }
+    return state.previous.key
   }
 
   private async readBundle(protocol: OmemoProtocol): Promise<Bundle> {
     const legacy = protocol === 'legacy'
     const offset = keyOffset(protocol)
-    const state = !legacy && await this.store.signedPreKeyRotation?.load()
+    const state = await this.rotationStore(protocol)?.load()
     const spk = state ? state.pending ?? state.active : await this.store.loadSignedPreKey(SPK_ID + offset)
     if (!spk) throw new Error('signed prekey missing')
     const preKeys: Bundle['preKeys'] = []

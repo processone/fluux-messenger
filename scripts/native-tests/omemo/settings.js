@@ -15,8 +15,9 @@ window.addEventListener('DOMContentLoaded', async () => {
   let current = 'boot'
   async function wait(stage, find) {
     current = stage
-    for (let n = 0; n < 200; n++) {
-      const result = find()
+    const deadline = Date.now() + 30000
+    for (let n = 0; n < 200 && Date.now() < deadline; n++) {
+      const result = await find()
       if (result) return result
       await sleep(120)
     }
@@ -41,15 +42,51 @@ window.addEventListener('DOMContentLoaded', async () => {
   try {
     const scenario = await step('boot')
     const { stale, fingerprint } = scenario
+    const rotation = scenario.kind === 'rotation'
+    const archive = scenario.archive
+    const mixed = archive?.mixed
+    const probe = mixed && (window.__mixedArchive = {})
+    const terminal = '[Encrypted message: could not decrypt]'
+    const matchesId = (row, item) => row.id === item.id || row.originId === item.id
+    if (mixed) probe.snapshot = async () => (await probe.read()).map(row => ({
+      index: mixed.items.findIndex(item => matchesId(row, item)),
+      pending: !!row.encryptedPayload,
+      terminal: row.body === terminal,
+      readable: mixed.items.findIndex(item => item.body === row.body),
+      state: row.contentAvailability?.state,
+    })).filter(row => row.index >= 0)
+    async function durable(completed) {
+      if (!probe.read) return false
+      const rows = (await probe.read()).filter(row => mixed.items.some(item => matchesId(row, item)))
+      return rows.length === mixed.items.length && rows.every((row, i) => {
+        const item = mixed.items[i]
+        if (!matchesId(row, item)) return false
+        if (!completed.includes(item.id)) return !!row.encryptedPayload && row.body !== item.body
+        return !row.encryptedPayload && row.body === (item.expired ? terminal : item.body)
+      })
+    }
+    function timeline(completed) {
+      const rows = [...document.querySelectorAll('[data-conversation-messages] [data-message-row-id]')]
+        .filter(row => mixed.items.some(item => row.dataset.messageId === item.id || row.dataset.originId === item.id))
+      const thread = get('[data-conversation-messages]')?.innerText || ''
+      return rows.length === mixed.items.length && rows.every((row, i) => {
+        const item = mixed.items[i]
+        const copies = thread.split(item.body).length - 1
+        return (row.dataset.messageId === item.id || row.dataset.originId === item.id) &&
+          (!completed.includes(item.id) ? copies === 0 : item.expired ? copies === 0 && row.innerText.includes(terminal)
+            : copies === 1 && row.innerText.includes(item.body))
+      })
+    }
+    if (archive) localStorage.setItem('lab-rotation-days', String(archive.days))
     const recovery = scenario.kind === 'recovery'
-    const approval = scenario.kind === 'approve' || recovery
+    const approval = scenario.kind === 'approve' || recovery || rotation
     await wait('startup', () => visible(get('#jid')) || visible(get('[data-nav=settings]')))
     if (!get('[data-nav=settings]')) {
       await fill('#jid', approval ? 'sender@localhost' : 'legacy@localhost')
       await fill('#password', approval ? 'pw-sender-1' : 'pw-legacy-1')
       if (get('#remember')?.checked) get('#remember').click()
       if (!get('#server')) await click('advanced', () => get('#login-advanced-mode'))
-      await fill('#server', recovery ? 'ws://127.0.0.1:45285/ws' : 'ws://127.0.0.1:45281/ws')
+      await fill('#server', recovery || rotation ? 'ws://127.0.0.1:45285/ws' : 'ws://127.0.0.1:45281/ws')
       const minimum = await wait('local websocket', () => get('form[name=login] select'))
       minimum.value = '0'
       minimum.dispatchEvent(new Event('change', { bubbles: true }))
@@ -62,12 +99,94 @@ window.addEventListener('DOMContentLoaded', async () => {
         await click('omemo', () => [...document.querySelectorAll('button')].find(el => el.textContent.trim().startsWith('OMEMO')))
       }
     }
+    async function openPhone() {
+      await click('contacts', () => get('[data-nav=contacts]'))
+      await click('phone', () => [...document.querySelectorAll('.sidebar-row')].find(el => /legacy/i.test(el.innerText)))
+    }
+    const archivedRows = () => [...document.querySelectorAll('[data-conversation-messages] [data-message-row-id]')]
+      .filter(el => el.dataset.messageId === archive.id || el.dataset.originId === archive.id)
     await openDevices()
     if (scenario.resumed) {
       await wait('restored OMEMO', () => get('[role=switch][aria-describedby=omemo-availability][aria-checked=true]'))
     } else {
       if (recovery) await wait('initial device list', () => get('[data-testid=omemo-list-legacy]'))
       await click('enable', () => get('[role=switch][aria-describedby=omemo-availability][aria-checked=false]'))
+    }
+    if (rotation && scenario.locked) {
+      const ask = () => button('Ask macOS again')
+      await wait('keychain refusal', ask)
+      if (archive) {
+        await openPhone()
+        await click('open locked conversation', () => button('Start Conversation'))
+        if (mixed) {
+          const completed = mixed.completed
+          await wait('locked timeline', () => timeline(completed))
+          await wait('locked durable backlog', () => durable(completed))
+        } else {
+          await wait('archived while locked', () => archivedRows().length === 1)
+          if (archivedRows()[0].innerText.includes(archive.body)) throw new Error('opened before unlock')
+        }
+        await openDevices()
+        await wait('return to refusal', ask)
+      }
+      await step('locked')
+      if (mixed?.interrupt) {
+        async function savedIds() {
+          const rows = await probe.read()
+          return mixed.items.filter(item => rows.some(entry =>
+            matchesId(entry, item) && !entry.encryptedPayload)).map(item => item.id)
+        }
+        let paused = false
+        probe.before = async row => {
+          if (!row || !mixed.items.some(item => matchesId(row, item))) return
+          if (!paused) {
+            try {
+              // The sparse cache index can visit rows in a different order
+              // from the timeline. Stop on committed progress in either pass.
+              let ids
+              if (mixed.byCount) {
+                ids = await savedIds()
+                if (ids.length < mixed.cut) return
+              } else {
+                if (!matchesId(row, mixed.items[mixed.cut])) return
+                ids = await wait('saved key outcomes', async () => {
+                  const saved = await savedIds()
+                  return saved.includes(mixed.items[1].id) && saved.includes(mixed.items[2].id) && saved
+                })
+              }
+              paused = true
+              await wait('durable partial backlog', () => durable(ids))
+              const { live, overlap } = await step('partial', { ids })
+              // Keep the archive retry suspended while normal inbound
+              // processing decrypts and commits the new Conversations rows.
+              mixed.items.push(...live)
+              const completed = ids.concat(live.map(item => item.id))
+              await wait('live cache commit', () => durable(completed))
+              if (overlap) {
+                const { second } = await step('first-live-saved')
+                mixed.items.push(second)
+                current = 'overlapping archive query'
+                await probe.replay()
+                // MAM itself may repair pending rows. No saved result may regress.
+                const committed = await wait('merged live and archive rows', async () => {
+                  const now = await savedIds()
+                  return [...completed, second.id].every(id => now.includes(id)) && await durable(now) && now
+                })
+                await step('live-saved', { ids: committed })
+                return
+              }
+              await step('live-saved', { ids: completed })
+            } catch {
+              const controls = await probe.snapshot()
+              await step('failed', { current, controls })
+            }
+          }
+          await new Promise(() => {})
+        }
+      }
+      await click('retry keychain', ask)
+      if (mixed?.interrupt) return
+      await wait('keychain accepted', () => !ask())
     }
     const rows = () => [...document.querySelectorAll('[data-testid=omemo-list-legacy] li')]
     const id = row => Number(row.querySelector('p')?.textContent.match(/^Device ID (\d+)$/)?.[1])
@@ -77,7 +196,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     }
     // A settings read can finish before the local device has published.
     // Reopen the panel once to request fresh lists through the UI.
-    if (recovery) {
+    if (recovery || rotation) {
       for (let n = 0; n < 30 && !localDevice(); n++) await sleep(200)
       if (!localDevice()) {
         await click('leave devices', () => get('[data-nav=contacts]'))
@@ -112,10 +231,6 @@ window.addEventListener('DOMContentLoaded', async () => {
       async function send(body) {
         await fill('textarea.message-input', body)
         await click('send', () => get('button[aria-label=Send]'))
-      }
-      async function openPhone() {
-        await click('contacts', () => get('[data-nav=contacts]'))
-        await click('phone', () => [...document.querySelectorAll('.sidebar-row')].find(el => /legacy/i.test(el.innerText)))
       }
       async function checkVerified() {
         await click('verified contact', () => button('Verified and encrypted'))
@@ -185,7 +300,25 @@ window.addEventListener('DOMContentLoaded', async () => {
         await step('done', { ids: ids() })
       }
       await openPhone()
-      if (scenario.resumed) {
+      if (mixed) {
+        await click('open mixed conversation', () => button('Start Conversation'))
+        await wait('recovered durable backlog', () => durable(mixed.items.map(item => item.id)))
+        await wait('recovered timeline', () => timeline(mixed.items.map(item => item.id)))
+        await step('mixed-checked')
+        await openPhone()
+      }
+      if (archive?.id) {
+        await click('open recovered conversation', () => button('Start Conversation'))
+        await wait('archive outcome', () => {
+          const rows = archivedRows()
+          return rows.length === 1 && (archive.expired
+            ? rows[0].innerText.includes('[Encrypted message: could not decrypt]') && !thread().includes(archive.body)
+            : rows[0].innerText.includes(archive.body) && thread().split(archive.body).length === 2)
+        })
+        await step('archive-checked')
+        await openPhone()
+      }
+      if (scenario.resumed && !archive?.id) {
         await checkVerified()
         await chat()
         if (recovery) return await recover(first)
@@ -223,6 +356,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       await wait('original sent', () => thread().includes(first.body))
       const { reply } = await step('original')
       await wait('original reply', () => thread().includes(reply))
+      if (rotation) localStorage.setItem('lab-rotation-days', '29')
       const next = await step('verified')
       if (recovery) return await recover(next)
       if (next.fingerprint === fingerprint) throw new Error('Unchanged key')
@@ -293,6 +427,10 @@ window.addEventListener('DOMContentLoaded', async () => {
       devices: document.querySelectorAll('[data-testid=omemo-list-legacy] li').length,
       chats: document.querySelectorAll('.sidebar-row').length,
       thread: !!get('[data-conversation-messages]'),
+      cache: await window.__mixedArchive?.snapshot?.(),
+      terminal: document.body.innerText.includes('[Encrypted message: could not decrypt]'),
+      unreadable: document.body.innerText.includes('This message could not be read'),
+      waiting: document.body.innerText.includes('Encrypted message'),
       composer: !!get('textarea.message-input'),
       send: !!get('button[aria-label=Send]'),
     } })
