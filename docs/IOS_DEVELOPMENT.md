@@ -743,10 +743,12 @@ Every payload needs `"aps": {"alert": {"title": "x", "body": "hello"}, "mutable-
 | Own room message | `"from": "team@muc.example.com", "muc_nick": "<your nick there>", "to": "me@example.com"` | Nothing shown, `droppedOwnRoomMessage` |
 | Another account | `"from": "alice@example.com", "to": "someone-else@example.com"` | Nothing shown, `droppedOtherAccount` |
 | After logout | `"from": "alice@example.com"`, sent after signing out | Nothing shown, `droppedSignedOut` |
+| Room set to Off | `"from": "<a room set to Off>", "muc_nick": "Alice", "to": "me@example.com"`, after the app ran with that level | Nothing shown, `droppedQuietRoom` |
 | Control | `"from": "alice@example.com", "to": "me@example.com"` | Normal alert |
 | Before first unlock | Any payload, after a restart and before unlocking | Neutral `Fluux` alert, no drop |
 
-Read `droppedOwnRoomMessage`, `droppedOtherAccount` and `droppedSignedOut` in the notification diagnostic.
+Read `droppedOwnRoomMessage`, `droppedOtherAccount`, `droppedSignedOut` and `droppedQuietRoom` in the notification
+diagnostic.
 
 ### Notification recipient ownership
 
@@ -756,7 +758,8 @@ custom `to` field is not a usable JID. When `to` names another account while the
 one, and after an explicit logout (the `NotificationSignedOut` marker), it drops the push instead; the
 entitlement above is required. The optional field accepts a bare/full JID and lets
 the extension suppress mismatched pushes; it is not required for rich presentation.
-Signed-in delivery without `to` retains sender, body, grouping, sound and routing.
+Signed-in delivery without `to` retains sender, body, grouping, sound and routing, except for the own-room and
+Off-room drops under [Notification filtering entitlement](#notification-filtering-entitlement).
 Neutral alerts omit sender, message body, attachments, routing data, sound and badge.
 Logout writes the signed-out marker with the revoked names and revokes mirror ownership before any system suggestion-deletion callbacks,
 and the extension rechecks ownership at handoff.
@@ -832,8 +835,9 @@ an existing mirror only when it belongs to the same account; a restored or
 fetched empty roster prunes removed contacts.
 
 The mirror also carries `quietRooms`: the bare JIDs of mirrored rooms whose notification
-level is Off, a session choice included. A push from one of them is delivered passively
-(no sound, no badge value) and never joins the shared badge or the unread widget list.
+level is Off, a session choice included. The extension drops a push from one of them (see
+[Notification filtering entitlement](#notification-filtering-entitlement)), so it is never shown and
+never joins the shared badge or the unread widget list.
 Only rooms listed in `rooms` can be quiet; logout and account changes clear the list.
 It is written on iOS only.
 

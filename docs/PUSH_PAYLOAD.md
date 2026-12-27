@@ -12,8 +12,8 @@ reads and what it does with each. For registration and deletion, see the
 ## APNs headers
 
 The gateway must send every push with `apns-push-type: alert`. iOS applies the notification extension's
-filtering, which is how Fluux drops pushes for another account, after logout or for the user's own room
-messages, only to alert pushes; a push of another type is shown or delivered as sent.
+filtering, which is how Fluux drops pushes for another account, after logout, for the user's own room
+messages or from rooms set to Off, only to alert pushes; a push of another type is shown or delivered as sent.
 
 ## Fields
 

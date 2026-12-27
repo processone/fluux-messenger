@@ -36,7 +36,7 @@ enum NotificationPresentation {
 
     /// Why a push is handed back empty. The entitlement turns empty content into no notification;
     /// without it the push shows anyway, so nothing here may depend on the drop succeeding.
-    enum Drop: Equatable { case ownRoomMessage, otherAccount, signedOut }
+    enum Drop: Equatable { case ownRoomMessage, otherAccount, signedOut, quietRoom }
 
     /// XMPP addresses are case-insensitive, so a `to` that differs from the mirrored account only in letter case
     /// is the same account and keeps today's alert.
@@ -49,7 +49,8 @@ enum NotificationPresentation {
         if let value = content.userInfo["to"], let recipient = value as? String,
            let bare = bareJid(recipient), bare.lowercased() != account.lowercased() { return .otherAccount }
         guard belongsToSignedInAccount(content, names: names) else { return nil }
-        return isOwnRoomMessage(content, names: names) ? .ownRoomMessage : nil
+        if isOwnRoomMessage(content, names: names) { return .ownRoomMessage }
+        return isQuietRoomMessage(content, names: names) ? .quietRoom : nil
     }
 
     /// The sender as `from`, with a known room's occupant nick taken from `muc_nick` when the
@@ -71,29 +72,11 @@ enum NotificationPresentation {
         return nick == participants.ownNick
     }
 
-    /// A push from a room the user set to Off. It is delivered passively, not dropped, and leaves the
-    /// badge and unread list alone.
+    /// A push from a room the user set to Off. Only a room the mirror also lists counts, so an Off entry left
+    /// for a room the account no longer knows drops nothing.
     static func isQuietRoomMessage(_ content: UNNotificationContent, names: SharedNames) -> Bool {
         guard let from = sender(of: content.userInfo, names: names), let bare = bareJid(from) else { return false }
         return names.rooms[bare] != nil && names.quietRooms.contains(bare)
-    }
-
-    /// A push delivered passively: no sound, badge value or banner. Used only for pushes from rooms set
-    /// to Off; the user's own room messages are dropped instead (`drop(for:names:signedOut:)`).
-    static func passiveContent(_ original: UNNotificationContent, names: SharedNames) -> UNNotificationContent {
-        guard let content = original.mutableCopy() as? UNMutableNotificationContent else { return original }
-        if let from = sender(of: content.userInfo, names: names) {
-            let sender = SenderTitle(from: from, names: names)
-            content.title = sender.title
-            if let subtitle = sender.subtitle { content.subtitle = subtitle }
-            if content.threadIdentifier.isEmpty, let bare = bareJid(from) { content.threadIdentifier = bare }
-        }
-        content.body = NotificationContent.previewText(content.body)
-        content.sound = nil
-        content.badge = nil
-        content.interruptionLevel = .passive
-        content.relevanceScore = 0
-        return content
     }
 
     static func neutralContent() -> UNNotificationContent {
