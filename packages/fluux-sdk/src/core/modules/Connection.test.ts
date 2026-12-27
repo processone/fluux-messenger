@@ -405,6 +405,22 @@ describe('XMPPClient Connection', () => {
       )
     })
 
+    // The ask: the SDK accepts ws:// and wss:// in any letter case; URI schemes are
+    // case-insensitive (RFC 3986).
+    it.each([
+      ['WSS://custom.example.com/xmpp', 'wss://custom.example.com/xmpp'],
+      ['Ws://127.0.0.1:5280/ws', 'ws://127.0.0.1:5280/ws'],
+    ])('should use the WebSocket URL %s directly, with its scheme in lowercase', async (server, service) => {
+      const connectPromise = xmppClient.connect({ jid: 'user@example.com', password: 'secret', server })
+
+      await vi.advanceTimersByTimeAsync(0)
+      mockXmppClientInstance._emit('online')
+      await connectPromise
+
+      expect(mockDiscoverWebSocket).not.toHaveBeenCalled()
+      expect(mockClientFactory).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ service }))
+    })
+
     it('should pass resource and lang options to xmpp client', async () => {
       const connectPromise = xmppClient.connect({
         jid: 'user@example.com',
@@ -1543,6 +1559,32 @@ describe('XMPPClient Connection', () => {
       )
       expect(mockProxyAdapter.startProxy).toHaveBeenCalledTimes(1)
       expect(mockStores.connection.setConnectionMethod).toHaveBeenCalledWith('proxy')
+
+      proxyClient.cancelReconnect()
+    })
+
+    // The ask: the SDK accepts tcp:// and tls:// in any letter case; URI schemes are
+    // case-insensitive (RFC 3986).
+    it.each([
+      ['Tcp://10.0.2.2:25222', 'tcp://10.0.2.2:25222'],
+      ['TLS://chat.example.com:5223', 'tls://chat.example.com:5223'],
+    ])('should hand the explicit address %s to the proxy with its scheme in lowercase, without discovery', async (server, target) => {
+      const mockProxyAdapter = {
+        startProxy: vi.fn().mockResolvedValue({ url: 'ws://127.0.0.1:12345' }),
+        stopProxy: vi.fn().mockResolvedValue(undefined),
+      }
+      const proxyClient = new XMPPClient({ debug: false, proxyAdapter: mockProxyAdapter })
+      bindStoresForTesting(proxyClient, mockStores)
+
+      const connectPromise = proxyClient.connect({ jid: 'user@example.com', password: 'secret', server })
+
+      await vi.advanceTimersByTimeAsync(0)
+      mockXmppClientInstance._emit('online')
+      await connectPromise
+
+      expect(mockDiscoverWebSocket).not.toHaveBeenCalled()
+      expect(mockProxyAdapter.startProxy).toHaveBeenCalledExactlyOnceWith(target)
+      expect(mockClientFactory).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ service: 'ws://127.0.0.1:12345' }))
 
       proxyClient.cancelReconnect()
     })

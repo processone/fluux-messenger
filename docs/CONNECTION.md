@@ -38,6 +38,7 @@ The server field in the login screen accepts several formats. Native endpoint pa
 - **`tcp://`**: Plain TCP connection with STARTTLS upgrade (the connection starts unencrypted, then upgrades to TLS via the XMPP STARTTLS mechanism). Default port: 5222.
 - **`host:port`** (no scheme). Port 5223 is treated as direct TLS, any other port as STARTTLS. This is a convenience shorthand when you know the port but don't want to type a scheme.
 - **`wss://`** or **`ws://`**. WebSocket URL passed directly to xmpp.js; sign-in does not use the TCP proxy. Useful when the server exposes a native WebSocket endpoint. With No minimum, a native app whose reconnect over this URL fails with a non-terminal error can fall back to the proxy for the JID domain (see [Reconnection](#reconnection)).
+- Schemes are case-insensitive: `Tcp://`, `TLS://` or `WSS://` behave like their lowercase forms. The SDK's `connect` lowercases these four schemes before choosing a transport (`normalizeServerScheme()`), and the login screen saves the address in that form. The login field also turns off keyboard capitalization and autocorrect.
 
 ### Port heuristic for bare `host:port`
 

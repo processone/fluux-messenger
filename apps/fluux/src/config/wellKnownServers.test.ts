@@ -53,6 +53,19 @@ describe('getConnectionServerOptions', () => {
       fallbackWebSocketUrl: undefined,
     })
   })
+
+  // The address returned here is both connected to and saved (keychain, last server), so a
+  // keyboard-capitalized scheme is stored lowercase for readers that compare it as text.
+  it.each([
+    ['Tcp://chat.custom.net:5222', 'tcp://chat.custom.net:5222'],
+    ['TLS://chat.custom.net:5223', 'tls://chat.custom.net:5223'],
+    ['WSS://chat.custom.net/ws', 'wss://chat.custom.net/ws'],
+  ])('returns %s with its scheme in lowercase', (server, target) => {
+    expect(getConnectionServerOptions('alice@process-one.net', server)).toEqual({
+      server: target,
+      fallbackWebSocketUrl: undefined,
+    })
+  })
 })
 
 describe('getDomainFromJid', () => {

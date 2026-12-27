@@ -540,7 +540,7 @@ describe('LoginScreen', () => {
             expect(localStorage.getItem('xmpp-last-server')).toBe('process-one.net')
         })
 
-        it('should store explicit server input as-is', async () => {
+        it('should store an explicit lowercase WebSocket address unchanged', async () => {
             mockGetDomainFromJid.mockReturnValue('example.com')
             mockGetFallbackWebsocketUrlForDomain.mockReturnValue(null)
 
@@ -837,6 +837,17 @@ describe('LoginScreen — advanced-mode toggle', () => {
     const server = document.querySelector('#server') as HTMLElement
     const order = Array.from(document.querySelectorAll('#remember, #login-advanced-mode, #server'))
     expect(order).toEqual([remember, sw, server])
+  })
+
+  // The ask: no keyboard capitalization or autocorrect in the Server field. These attributes are
+  // what the browser hands the keyboard; how a phone keyboard honours them is checked on devices.
+  it('asks the keyboard for no capitals or corrections in the server field', () => {
+    useAdvancedModeStore.setState({ advancedMode: true })
+    render(<LoginScreen />)
+    const server = document.querySelector('#server') as HTMLElement
+    expect(server).toHaveAttribute('autocapitalize', 'none')
+    expect(server).toHaveAttribute('autocorrect', 'off')
+    expect(server).toHaveAttribute('spellcheck', 'false')
   })
 
   it('has no legacy pressed button for Advanced mode', () => {
