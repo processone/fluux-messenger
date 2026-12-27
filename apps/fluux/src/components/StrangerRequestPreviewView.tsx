@@ -137,7 +137,7 @@ export function StrangerRequestPreviewView({
       </div>
 
       {/* Bottom action banner */}
-      <div className="p-3 border-t border-fluux-hover flex items-center justify-end gap-2">
+      <div className="preview-footer px-3 pt-3 pb-safe-3 border-t border-fluux-hover flex items-center justify-end gap-2">
         <button
           type="button"
           onClick={onBlock}
