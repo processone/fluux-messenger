@@ -595,16 +595,12 @@ async fn keyring_task<T: Send + 'static>(
     result
 }
 
-// Each credential command takes its place in `credentials::COORDINATOR`
-// when it reaches the app, before it waits for the keychain.
+// Each credential change takes its place in `credentials::COORDINATOR` when
+// its message reaches the app, before it waits for the keychain: saves
+// through `credentials::admitting_saves`, erases as a synchronous command.
 #[cfg(not(target_os = "macos"))]
-#[tauri::command]
-async fn save_credentials(jid: String, password: String, server: Option<String>) -> Result<bool, String> {
-    let ticket = credentials::COORDINATOR.ticket();
-    keyring_task("save", move |keyring| {
-        credentials::COORDINATOR.save(keyring, &StoredCredentials { jid, password, server }, ticket)
-    })
-    .await
+async fn save_credentials(credentials: StoredCredentials, ticket: credentials::Ticket) -> Result<bool, String> {
+    keyring_task("save", move |keyring| credentials::COORDINATOR.save(keyring, &credentials, ticket)).await
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -622,29 +618,17 @@ async fn delete_credentials() -> Result<(), String> {
 /// Records a logout's erase without waiting for the keychain, so a reload
 /// or a quit right after it cannot lose it; `delete_credentials` runs it.
 #[tauri::command]
-async fn record_credential_erase(explicit: bool, accounts: Vec<String>) -> Result<(), String> {
+fn record_credential_erase(explicit: bool, accounts: Vec<String>) -> Result<(), String> {
     credentials::COORDINATOR.record_erase(explicit, &accounts)
 }
 
 // All macOS consumers use the same serialized cache, including prewarm and
 // OpenPGP. The logical layout is shared with iOS without changing its backend.
 #[cfg(target_os = "macos")]
-#[tauri::command]
-async fn save_credentials(jid: String, password: String, server: Option<String>) -> Result<bool, String> {
-    let ticket = credentials::COORDINATOR.ticket();
-    tokio::task::spawn_blocking(move || {
-        credentials::COORDINATOR.save(
-            macos_secrets::secrets(),
-            &credentials::StoredCredentials {
-                jid,
-                password,
-                server,
-            },
-            ticket,
-        )
-    })
-    .await
-    .map_err(|e| format!("Keychain task panicked: {e}"))?
+async fn save_credentials(credentials: StoredCredentials, ticket: credentials::Ticket) -> Result<bool, String> {
+    tokio::task::spawn_blocking(move || credentials::COORDINATOR.save(macos_secrets::secrets(), &credentials, ticket))
+        .await
+        .map_err(|e| format!("Keychain task panicked: {e}"))?
 }
 
 #[cfg(target_os = "macos")]
@@ -1597,13 +1581,12 @@ fn main() {
         // call decorum's per-window APIs — see the note in the macOS setup
         // block. Cross-platform-safe to register everywhere.
         .plugin(tauri_plugin_decorum::init())
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(credentials::admitting_saves(tauri::generate_handler![
             update_channels::desktop_update_state,
             update_channels::desktop_update_channel,
             update_channels::desktop_update_check,
             update_channels::desktop_update_install,
             get_idle_time,
-            save_credentials,
             get_credentials,
             record_credential_erase,
             delete_credentials,
@@ -1697,7 +1680,7 @@ fn main() {
             startup_recovery::macos::startup_shell_ready,
             #[cfg(target_os = "macos")]
             startup_recovery::macos::startup_cleanup_complete
-        ])
+        ], save_credentials))
         .on_page_load(move |webview, payload| {
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
@@ -2954,8 +2937,9 @@ mod tests {
             assert_eq!(secret_service_count(OTHER_SERVICE, "alice@example.com"), 1);
             println!("the erase removed duplicate and targetless items and kept {OTHER_SERVICE}");
             // A duplicated pointer, which keyring refuses to read as
-            // ambiguous, stops no erase; a sign-in saved after the logout
-            // stays, named by the one pointer left.
+            // ambiguous, stops no erase, whether the logout's own erase or a
+            // sign-in saved after the logout runs it; that sign-in stays,
+            // named by the one pointer it writes.
             for save_after_logout in [false, true] {
                 let changes = credentials::Coordinator::new();
                 let sign_in = |jid: &str| {
@@ -2964,12 +2948,12 @@ mod tests {
                     assert!(changes.save(&keyring, &credentials, ticket).unwrap());
                 };
                 sign_in("alice@example.com");
+                secret_service_add(PROBE_SERVICE, "last_user", Some("default"));
+                assert_eq!(secret_service_count(PROBE_SERVICE, "last_user"), 2);
                 changes.record_erase(false, &[]).unwrap();
                 if save_after_logout {
                     sign_in("bob@example.org");
                 }
-                secret_service_add(PROBE_SERVICE, "last_user", Some("default"));
-                assert_eq!(secret_service_count(PROBE_SERVICE, "last_user"), 2);
                 changes.erase(&keyring).unwrap();
                 assert_eq!(secret_service_count(PROBE_SERVICE, "alice@example.com"), 0);
                 if save_after_logout {

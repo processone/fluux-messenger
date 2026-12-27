@@ -145,7 +145,7 @@ pub fn run() {
             setup_openpgp(app);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(credentials::admitting_saves(tauri::generate_handler![
             xmpp_proxy::commands::start_xmpp_proxy,
             xmpp_proxy::commands::get_xmpp_tls_status,
             xmpp_proxy::commands::get_xmpp_minimum_levels,
@@ -156,7 +156,6 @@ pub fn run() {
             xmpp_proxy::commands::withdraw_certificate_review,
             xmpp_proxy::commands::forget_trusted_certificate,
             xmpp_proxy::commands::stop_xmpp_proxy,
-            credentials::commands::save_credentials,
             credentials::commands::get_credentials,
             credentials::commands::record_credential_erase,
             credentials::commands::delete_credentials,
@@ -190,7 +189,7 @@ pub fn run() {
             upload::cancel_upload,
             download::download_file,
             link_preview::fetch_url_metadata
-        ]);
+        ], credentials::commands::save));
     #[cfg(target_os = "android")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         android_push::android_push_update,
