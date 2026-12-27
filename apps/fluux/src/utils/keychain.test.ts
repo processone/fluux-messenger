@@ -19,7 +19,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 // Import after mocking
 import {
   hasSavedCredentials, saveCredentials, getCredentials, deleteCredentials, markCredentialErasePending,
-  isEarlierErasePending, resetKeychainLaunchStateForTesting,
+  isEarlierErasePending, resetKeychainLaunchStateForTesting, beginCredentialPage,
 } from './keychain'
 import { LAST_LOGIN_JID, retainPreviousLoginMinimum } from './loginMinimum'
 import { installNativeLocalStorage, type StorageChange } from './nativeLocalStorage'
@@ -732,6 +732,35 @@ describe('keychain utilities', () => {
         expect(argsOf('record_credential_erase')).toEqual([record, { ...record, follows: 'logout-1' }])
         expect(commands()).toContain('delete_credentials')
         expect(localStorage.getItem(UNCONFIRMED_ERASE_KEY)).toBeNull()
+      })
+
+      // FLM-2197 review, your choice "Protect the next password": the app
+      // gives each page a number, and an erase removes only what pages up to
+      // its own saved. The kept record goes again with the number of the page
+      // that asked for it, also when it follows the erase the app named; the
+      // save after it carries this page's.
+      it('sends the kept record again with the number of the page that asked for it', async () => {
+        usePlatform('mobile', 'ios')
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+        mockInvoke.mockImplementation((command: string) =>
+          command === 'begin_credential_page' ? Promise.resolve(1) : Promise.reject(new Error('unavailable')))
+        beginCredentialPage()
+        await markCredentialErasePending()
+        const [{ id }] = argsOf('record_credential_erase')
+
+        resetKeychainLaunchStateForTesting()
+        mockInvoke.mockReset().mockImplementation((command: string, args: { follows?: string }) => {
+          if (command === 'begin_credential_page') return Promise.resolve(2)
+          if (command === 'record_credential_erase' && args.follows === undefined) return Promise.reject('later-erase:logout-2')
+          return Promise.resolve(true)
+        })
+        beginCredentialPage()
+        await saveCredentials('bob@example.org', 'secret', null)
+
+        const record = { id, explicit: false, accounts: [], after: null, page: 1 }
+        expect(argsOf('record_credential_erase')).toEqual([record, { ...record, follows: 'logout-2' }])
+        expect(argsOf('save_credentials')).toEqual([expect.objectContaining({ after: id, page: 2 })])
+        errors.mockRestore()
       })
     })
   })

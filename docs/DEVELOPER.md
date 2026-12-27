@@ -831,9 +831,15 @@ page's latest, came after that erase, so it asks again naming it: a save as its 
 the erase it `follows`, keeping its own `after`; otherwise its own later erase replaced it. The app
 keeps a record's `after` among the records it recorded: native storage on iPhone writes in batches,
 any of which can fail, so after a restart a page can send a record that a later one replaced, and
-the later one, recorded, named it. The app answers it as recorded, and it erases no sign-in saved
-since; a record kept after every erase the app recorded follows the one the app names and erases
-the sign-ins saved before it. A save or record that arrives twice changes nothing the second time:
+the later one, recorded, named it. The app answers it as recorded. Ids alone cannot order a record
+kept over a restart that no later record named, such as one an iPhone launch that could not read
+native storage missed before it saved another sign-in, so each page takes a number as the app
+starts (`begin_credential_page`, counted in the file, so later than every page's before it, also
+across restarts), and every save and erase record carries it. An erase removes only the sign-ins
+that pages up to its own saved, and keeps `last_user` while it names one a later page saved; the
+file keeps the page of each account's latest written save. A record kept over a restart, whether
+the app admits it at once or after it follows the record the app names, therefore erases what was
+saved before it was asked for and leaves what a later page saved. A save or record that arrives twice changes nothing the second time:
 the app remembers save ids for the launch, since no message outlives it, and the latest 32 record
 ids in the file, newest last, for a record sent again after a restart. An erase record therefore
 leaves at once, without waiting for a save's answer that may never come.
@@ -843,9 +849,9 @@ sent them in, and starts an async command's body later, on a task of its own, so
 arrives; `record_credential_erase` is synchronous for the same reason. An older save
 of an account a later save replaced is dropped (accounts compare without case, as Windows compares
 credential names), and a save behind another account's later save writes its entry without moving
-`last_user`. A save first runs an erase recorded before it, and fails while that erase fails, so no
-erase has a later sign-in to spare, and a quit right after a save's write leaves nothing that would
-erase it. That failure starts with `earlier-erase-pending:`, and the sign-in form then says that a
+`last_user`. A save first runs an erase recorded before it, and fails while that erase fails, and
+an erase an earlier page asked for that arrives after it, even while it waits for the store, leaves
+it by its page. That failure starts with `earlier-erase-pending:`, and the sign-in form then says that a
 password saved earlier could not be removed yet and how to try again, rather than that the keychain
 is locked. Before it writes anything, a save keeps in the file its account as spelled and the
 account the `last_user` it replaces names, and writes nothing while the file cannot be written, or,
@@ -892,7 +898,8 @@ in the chat view's toasts. The
 action's own erase, and not one the sign-in form starts meanwhile, takes that wait off its deadline,
 so the two hold a logout no longer than the erase alone did. The page keeps the latest
 erase record's id in local storage (`xmpp-latest-credential-erase`), and a record in
-`xmpp-unconfirmed-credential-erase`, with its id, until the app confirms that id, so a late answer
+`xmpp-unconfirmed-credential-erase`, with its id and its page's number (`beginCredentialPage`,
+which `main.tsx` calls as the app starts), until the app confirms that id, so a late answer
 to an older record leaves a newer one in place. One the app rejects or does not answer in time is
 sent again, under the same id, before the next save, read or erase, and until the app confirms it
 nothing is saved or read. The Remember me message

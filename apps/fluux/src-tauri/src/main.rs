@@ -630,9 +630,10 @@ fn record_credential_erase(
     accounts: Vec<String>,
     after: Option<String>,
     follows: Option<String>,
+    page: Option<u64>,
 ) -> Result<(), String> {
     credentials::COORDINATOR
-        .record_and_start(&id, explicit, &accounts, after.as_deref(), follows.as_deref(), erase_credentials)
+        .record_and_start(&id, explicit, &accounts, after.as_deref(), follows.as_deref(), page, erase_credentials)
         .0
 }
 
@@ -1607,6 +1608,7 @@ fn main() {
             update_channels::desktop_update_install,
             get_idle_time,
             get_credentials,
+            credentials::begin_credential_page,
             record_credential_erase,
             delete_credentials,
             exit_app,

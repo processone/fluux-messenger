@@ -45,6 +45,7 @@ import { installPaneMode } from './hooks/usePaneMode'
 import { installScrollbarReveal } from './utils/scrollbarReveal'
 import { installFocusRings } from './utils/focusRings'
 import { installKeychainFastTokens } from './utils/keychainFastTokenStorage'
+import { beginCredentialPage } from './utils/keychain'
 
 
 // Mark the desktop app on <html> (synchronously, before first paint) so CSS can
@@ -63,6 +64,7 @@ installMobileViewport()
 installScrollbarReveal()
 installFocusRings()
 startBadgeDiagnostics()
+beginCredentialPage()
 
 // Enable native TCP/TLS proxy in Tauri unless explicitly disabled
 const disableTcpProxy = localStorage.getItem('fluux:disable-tcp-proxy') === 'true'

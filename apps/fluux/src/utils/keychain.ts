@@ -92,12 +92,33 @@ let erasesAsked = 0
 // native storage stored (see CredentialErase), until the app confirms it.
 let unkeptErase: string | null = null
 
+// This page's number, once asked for (see beginCredentialPage).
+let pageNumber: Promise<number | undefined> | undefined
+
 /** Reset the per-launch keychain state between tests. */
 export function resetKeychainLaunchStateForTesting(): void {
   keychainUnavailableThisLaunch = false
   latestSave = Promise.resolve()
   erasesAsked = 0
   unkeptErase = null
+  pageNumber = undefined
+}
+
+/**
+ * Asks the app for this page's number, later than every page's before it,
+ * also across restarts, as the app starts: every save and erase record this
+ * page asks for carries it. A record a page keeps can reach the app after a
+ * later page saved a sign-in, which that record then leaves. A request asked
+ * without one takes the latest page's.
+ */
+export function beginCredentialPage(): void {
+  if (!platform().nativeKeychain || pageNumber !== undefined) return
+  pageNumber = import('@tauri-apps/api/core')
+    .then(({ invoke }) => invoke<number>('begin_credential_page'))
+    .catch((error: unknown) => {
+      console.error('[Fluux] Keychain: the app gave this page no number:', error)
+      return undefined
+    })
 }
 
 /**
@@ -113,6 +134,8 @@ interface EraseRecord {
   after: string | null
   /** The erase the app named when it refused this record, which came before it. */
   follows?: string
+  /** The number of the page that asked for it (see beginCredentialPage). */
+  page?: number
 }
 
 function keepUnconfirmed(record: EraseRecord): void {
@@ -147,6 +170,7 @@ function unconfirmedErase(): EraseRecord | null {
     accounts: Array.isArray(parsed.accounts) ? parsed.accounts.filter((account) => typeof account === 'string') : [],
     after: keptId === null ? latestErase() : typeof parsed.after === 'string' ? parsed.after : null,
     ...(keptId !== null && typeof parsed.follows === 'string' ? { follows: parsed.follows } : {}),
+    page: keptId !== null && typeof parsed.page === 'number' ? parsed.page : undefined,
   }
   if (keptId === null) {
     // Kept with the id it is sent under, so sending it again repeats that id,
@@ -292,12 +316,13 @@ async function writeCredentials(
   if (!(await confirming)) {
     throw new Error(`${EARLIER_ERASE_PENDING_PREFIX}the app has not confirmed an earlier erase of the saved sign-in`)
   }
+  const page = pageNumber === undefined ? undefined : await pageNumber
   const { invoke } = await import('@tauri-apps/api/core')
   let saved = false
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       // False when this message arrives a second time.
-      saved = await invoke<boolean>('save_credentials', { id: crypto.randomUUID(), after, jid, password, server })
+      saved = await invoke<boolean>('save_credentials', { id: crypto.randomUUID(), after, page, jid, password, server })
       break
     } catch (error) {
       const later = laterErase(error)
@@ -386,6 +411,8 @@ export async function getCredentials(): Promise<StoredCredentials | null> {
  */
 export async function markCredentialErasePending(options: CredentialEraseOptions = {}): Promise<CredentialErase> {
   if (!platform().nativeKeychain) return { kept: true, waitedMs: 0 }
+  const started = Date.now()
+  const page = pageNumber === undefined ? undefined : await pageNumber
   // Nothing reads a password this erase removes, whatever the keychain answers.
   localStorage.removeItem(STORAGE_KEY_HAS_CREDENTIALS)
   const unconfirmed = unconfirmedErase()
@@ -398,6 +425,7 @@ export async function markCredentialErasePending(options: CredentialEraseOptions
     // accounts too.
     accounts: [...new Set([...(unconfirmed?.accounts ?? []), ...knownLoginAccounts()])],
     after: latestErase(),
+    page,
   }
   // Kept before it is sent: a page that ends before the answer leaves it too.
   // Both keys are set in one step, so the record is the latest erase whenever
@@ -405,7 +433,6 @@ export async function markCredentialErasePending(options: CredentialEraseOptions
   keepUnconfirmed(record)
   localStorage.setItem(STORAGE_KEY_LATEST_ERASE, record.id)
   erasesAsked += 1
-  const started = Date.now()
   const stored = withinDeadline(storeNativeLocalWrites(localStorage), KEYCHAIN_DELETE_TIMEOUT_MS, false)
   const kept = await eitherTrue(sendEraseRecord(record), stored)
   unkeptErase = kept ? null : record.id

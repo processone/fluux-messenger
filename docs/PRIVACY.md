@@ -145,9 +145,11 @@ earlier versions saved, as does signing in with Remember me unticked. Windows
 cannot list one app's saved passwords, so there Fluux erases those of the
 accounts it saved or this device remembers using; a password an earlier version
 saved for an account Fluux no longer remembers can remain. Fluux keeps the
-addresses of the accounts it saved passwords for, and of the accounts an erase
-still owes, in a file in its app data folder, also after clearing local data,
-until the erase succeeds. If the store refuses the erase, does not answer in
+addresses of the accounts it saved passwords for, each with a number telling
+which start or reload of the app saved it, and of the accounts an erase still
+owes, in a file in its app data folder, also after clearing local data, until
+the erase succeeds. An erase that waits across a restart removes only the
+passwords saved before you asked for it, never one you saved since. If the store refuses the erase, does not answer in
 time, or the app quits first, Fluux stops filling in the saved password and
 asks the store again before it next saves or reads a saved password, whenever
 the sign-in form opens, or at the next logout; until then it saves no new
