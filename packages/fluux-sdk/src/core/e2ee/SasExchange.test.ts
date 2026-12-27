@@ -334,15 +334,36 @@ describe('SasExchange', () => {
 
     // Source: the captain's choice on FLM-2152's review card: stop on a person's decline, not on an
     // automatic rejection, so one busy device cannot stop another from answering.
-    it.each(['busy', 'unannounced-key', 'crossed', 'expired'])('keeps waiting when a device refuses automatically (%s) before any answer', async (reason) => {
-      const { net, alice, bob, seen } = setup()
+    it.each(['busy', 'unannounced-key', 'crossed', 'expired'])('keeps waiting when the laptop refuses automatically (%s), and the tablet can still answer', async (reason) => {
+      const { net, alice, tablet, seen } = setup({ secondBobDevice: true })
       const { id } = await alice.start('openpgp', BOB)
       await net.settle()
       await alice.receive(LAPTOP, { type: 'cancel', sid: id, reason })
       expect(last(seen.alice)).toMatchObject({ state: 'requested' })
-      await bob.accept(ALICE, id)
+      await tablet!.accept(ALICE, id)
       await net.settle()
       expect(last(seen.alice)).toMatchObject({ state: 'code' })
+      expect(net.of('open').map((s) => s.to)).toEqual([TABLET])
+    })
+
+    it('ends the request when the laptop declines, even though the tablet has not answered', async () => {
+      const { net, alice, seen } = setup({ secondBobDevice: true })
+      const { id } = await alice.start('openpgp', BOB)
+      await net.settle()
+      await alice.receive(LAPTOP, { type: 'cancel', sid: id, reason: 'declined' })
+      expect(last(seen.alice)).toMatchObject({ state: 'ended', endReason: 'peer-declined' })
+    })
+
+    it('expires after two minutes when every device refused automatically and none answered', async () => {
+      const { net, alice, seen } = setup({ secondBobDevice: true })
+      const { id } = await alice.start('openpgp', BOB)
+      await net.settle()
+      await alice.receive(LAPTOP, { type: 'cancel', sid: id, reason: 'busy' })
+      await alice.receive(TABLET, { type: 'cancel', sid: id, reason: 'busy' })
+      expect(last(seen.alice)).toMatchObject({ state: 'requested' })
+      await vi.advanceTimersByTimeAsync(2 * 60_000)
+      expect(last(seen.alice)).toMatchObject({ state: 'ended', endReason: 'expired' })
+      expect(last(seen.alice).code).toBeUndefined()
     })
 
     it('drops requests from anyone who is not a contact, without an answer', async () => {
