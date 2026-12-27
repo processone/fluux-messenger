@@ -1,3 +1,4 @@
+import { readPanelShadow } from './panelShadow'
 import { appendFile, writeFile } from 'node:fs/promises'
 import { expect, type Browser, type Page, type TestInfo } from '@playwright/test'
 import type { RoomOpenDetails } from '../../apps/fluux/src/utils/roomOpenTiming'
@@ -100,13 +101,10 @@ export async function benchmarkSwitches<T extends Sample>(
       document.documentElement.dataset.tauri = 'true'
     })
   }
-  const readPanel = () => page.locator('main.content-panel').evaluate(element => {
-    const style = getComputedStyle(element)
-    return {
-      cachedShadow: style.borderImageSource.startsWith('url('),
-      outerShadow: style.boxShadow !== 'none' && !style.boxShadow.startsWith('inset'),
-    }
-  })
+  const readPanel = async () => {
+    const { cachedShadow, outerShadow } = await readPanelShadow(page.locator('main.content-panel'))
+    return { cachedShadow, outerShadow }
+  }
   const panel = await readPanel()
   const cachedShadow = linux || (browserName === 'webkit' && process.platform === 'linux')
   expect(panel).toEqual({ cachedShadow, outerShadow: !cachedShadow })
@@ -128,9 +126,18 @@ export async function benchmarkSwitches<T extends Sample>(
   const shadowBlocks = []
   const proof: Record<string, string> = {}
   if (!linux) {
+    const control = await page.addStyleTag({ content: '' })
     const select = async (variant: 'before' | 'after') => {
       const enabled = variant === 'after' && cachedShadow
-      await page.evaluate(on => document.documentElement.toggleAttribute('data-cached-panel-shadow', on), enabled)
+      await control.evaluate((sheet, useOriginal) => {
+        sheet.textContent = useOriginal ? `
+          main.content-panel {
+            box-shadow: var(--fluux-shadow-panel) !important;
+            border-image: none !important;
+            outline: none !important;
+          }
+        ` : ''
+      }, variant === 'before' && cachedShadow)
       expect(await readPanel()).toEqual({ cachedShadow: enabled, outerShadow: !enabled })
     }
     const order = ['before', 'after', 'after', 'before', 'before', 'after'] as const
@@ -144,7 +151,10 @@ export async function benchmarkSwitches<T extends Sample>(
         const sample = await measure(page, i % 2)
         if (i >= 2) rows.push(sample)
       }
-      shadowBlocks.push({ variant, samples: rows })
+      const observed = await readPanel()
+      const enabled = variant === 'after' && cachedShadow
+      expect(observed).toEqual({ cachedShadow: enabled, outerShadow: !enabled })
+      shadowBlocks.push({ variant, observed, samples: rows })
     }
     if (scenario === 'room') {
       await page.addStyleTag({ content: '* { animation: none !important; transition: none !important; caret-color: transparent !important; }' })

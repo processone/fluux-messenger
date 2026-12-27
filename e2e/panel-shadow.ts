@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { readPanelShadow } from './harness/panelShadow'
 import { bootDemo } from './harness/demoBoot'
 
 test.use({ viewport: { width: 1280, height: 800 } })
@@ -14,24 +15,15 @@ test('Linux panel follows the engine, theme and reduced effects', async ({ page,
   await expect(root).toHaveAttribute('data-platform', 'linux')
   await expect(root).not.toHaveAttribute('data-tauri', 'true')
   await expect(panel).toBeVisible()
-  const read = () => panel.evaluate(el => {
-    const css = getComputedStyle(el)
-    return {
-      image: css.borderImageSource.startsWith('url('),
-      outer: css.boxShadow !== 'none' && css.boxShadow.replace(/\([^)]*\)/g, '').split(',').some(s => !s.includes('inset')),
-      shadow: css.boxShadow,
-      source: css.borderImageSource,
-      size: [el.clientWidth, el.clientHeight],
-    }
-  })
+  const read = () => readPanelShadow(panel)
   const cached = browserName === 'webkit'
   const original = await read()
   for (const colorScheme of ['dark', 'light'] as const) {
     await page.emulateMedia({ colorScheme })
     await expect.poll(() => root.evaluate(el => el.classList.contains('light'))).toBe(colorScheme === 'light')
     const style = await read()
-    expect(style.image).toBe(cached)
-    expect(style.outer).toBe(!cached)
+    expect(style.cachedShadow).toBe(cached)
+    expect(style.outerShadow).toBe(!cached)
     expect(style.size).toEqual(original.size)
     if (cached && colorScheme === 'light') {
       expect(style.source).not.toEqual(original.source)
