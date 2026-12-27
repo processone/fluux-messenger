@@ -471,7 +471,7 @@ async function classifyRetractedCandidates(candidates: SearchMessageCandidate[])
  * Whether a room's ignore list leaves a message visible in search: neither its
  * sender nor the author of the message it quotes is ignored, as search verifies
  * authors. `quoted` is that author when search found the quoted message; without
- * it the address the reply names decides, as in the room view.
+ * it only a nick the list names matches the address the reply names.
  */
 function roomResultVisible(
   roomJid: string,
@@ -480,11 +480,10 @@ function roomResultVisible(
 ): boolean {
   const users = ignoreStore.getState().getIgnoredForRoom(roomJid)
   if (users.length === 0) return true
-  const runtime = roomStore.getState().roomRuntime.get(roomJid)
-  const identities = { nickToJidCache: runtime?.nickToJidCache, occupantIdToJidCache: runtime?.occupantIdToJidCache }
+  const occupantJids = roomStore.getState().roomRuntime.get(roomJid)?.occupantIdToJidCache
   const nick = message.nick ?? getResource(message.from ?? '') ?? ''
-  return !isVerifiedAuthorIgnored(users, { occupantId: message.occupantId, nick }, identities) &&
-    !isReplyToIgnoredAuthor(users, message.replyTo, quoted, identities)
+  return !isVerifiedAuthorIgnored(users, { occupantId: message.occupantId, nick }, occupantJids) &&
+    !isReplyToIgnoredAuthor(users, message.replyTo, quoted, occupantJids)
 }
 
 /**
@@ -1083,7 +1082,7 @@ async function executeMAMSearch(append: boolean): Promise<void> {
   const previousCursor = append ? mamRsmCursor : undefined
   try {
     let newResults: SearchResult[] = []
-    let fetchedRoomRows: RoomMessage[] | undefined
+    let fetchedRoomPage: { rows: RoomMessage[]; unretracted: RoomMessage[] } | undefined
     let hasMore = false
     let nextCursor: string | undefined
 
@@ -1104,7 +1103,7 @@ async function executeMAMSearch(append: boolean): Promise<void> {
           const fetched = await roomPageToSearchResults(result.messages, scope, text, phrases,
             filterGroups.length ? message => matchesFilterTokens(message, filterGroups) : undefined)
           newResults = fetched.results
-          fetchedRoomRows = fetched.unretracted
+          fetchedRoomPage = { rows: result.messages, unretracted: fetched.unretracted }
           hasMore = !result.complete
           nextCursor = result.page.first
         } else {
@@ -1169,8 +1168,10 @@ async function executeMAMSearch(append: boolean): Promise<void> {
     mamRsmCursor = nextCursor
 
     // Deduplicate against local results
-    const localResults = searchStore.getState().results
-    const existingHits = append ? fetchedArchiveHits() : []
+    const attribute = scope && fetchedRoomPage ? quoteAuthorsFromPage(scope, fetchedRoomPage.rows) : (hit: SearchResult) => hit
+    const shownLocal = searchStore.getState().results
+    const localResults = shownLocal.map(attribute)
+    const existingHits = append ? fetchedArchiveHits().map(attribute) : []
     let deduplicated = deduplicateMAMResults([...localResults, ...existingHits], newResults)
 
     // Apply type filter to MAM results
@@ -1183,17 +1184,20 @@ async function executeMAMSearch(append: boolean): Promise<void> {
 
     // Index every fetched message, ignored senders and rows a filter left out included, as live messages are:
     // later searches read from them who a reply quotes.
-    void indexMAMResults(newResults, fetchedRoomRows)
+    void indexMAMResults(newResults, fetchedRoomPage?.unretracted)
 
     const proved = provedHidden(localResults, newResults)
+    const keptLocal = localResults.filter((result, index) => !proved.has(result) && (result === shownLocal[index] || searchResultVisible(result)))
     const { previewResult } = searchStore.getState()
-    const previewProved = previewResult?.source === 'local' && [...proved].some(result => result.indexId === previewResult.indexId)
+    const previewGone = !!previewResult && (
+      (previewResult.source === 'local' && [...proved].some(result => result.indexId === previewResult.indexId)) ||
+      (attribute(previewResult) !== previewResult && !searchResultVisible(attribute(previewResult))))
     searchStore.setState({
       isSearchingMAM: false,
-      ...(proved.size ? { results: localResults.filter(result => !proved.has(result)) } : {}),
-      ...(previewProved ? { previewResult: null } : {}),
+      ...(keptLocal.length !== shownLocal.length || keptLocal.some((result, index) => result !== shownLocal[index]) ? { results: keptLocal } : {}),
+      ...(previewGone ? { previewResult: null } : {}),
       // Hidden hits a mute left out come back only through refreshIgnoredResults, which rechecks retractions.
-      mamResults: showArchiveHits([...existingHits, ...deduplicated], [...(append ? searchStore.getState().mamResults : []), ...deduplicated]),
+      mamResults: showArchiveHits([...existingHits, ...deduplicated], [...(append ? searchStore.getState().mamResults.map(attribute) : []), ...deduplicated]),
       hasMoreMAMResults: hasMore && !!mamRsmCursor && mamRsmCursor !== previousCursor,
       mamError: null,
     })
@@ -1203,6 +1207,28 @@ async function executeMAMSearch(append: boolean): Promise<void> {
       isSearchingMAM: false,
       mamError: err instanceof Error ? err.message : 'Server search failed',
     })
+  }
+}
+
+/**
+ * Gives replies in `roomJid` that lack a quoted author the one a fetched archive
+ * `page` names, as `findQuotedAuthor` reads a page: a reply shown before an older
+ * page brought the message it quotes is then judged by that message. Each hit maps
+ * to one object across the lists it sits in, and a hit the page names nothing for
+ * stays the same object.
+ */
+function quoteAuthorsFromPage(roomJid: string, page: RoomMessage[]): (hit: SearchResult) => SearchResult {
+  const mapped = new Map<SearchResult, SearchResult>()
+  return hit => {
+    const replyTo = hit.replyTo
+    if (!hit.isRoom || hit.conversationId !== roomJid || !replyTo?.id || hit.quotedAuthor) return hit
+    let next = mapped.get(hit)
+    if (!next) {
+      const quoted = selectRoomReference(resolveMessageReference(page, replyTo.id, 'archive-first'), replyTo.to, true)
+      next = quoted ? { ...hit, quotedAuthor: { occupantId: quoted.occupantId, nick: quoted.nick } } : hit
+      mapped.set(hit, next)
+    }
+    return next
   }
 }
 
@@ -1486,17 +1512,16 @@ function mappingMovedFor(values: Set<string>, current?: Map<string, string>, pre
   return false
 }
 
-// Presence that ties a nick or an occupant id to a JID an ignore list names, or unties it,
-// changes what search shows; anyone else's presence does not.
+// Presence that ties an occupant id to a JID an ignore list names, or unties it, changes
+// what search shows; anyone else's presence does not.
 roomStore.subscribe((state, previous) => {
   if (state.roomRuntime === previous.roomRuntime) return
   for (const [roomJid, runtime] of state.roomRuntime) {
     const before = previous.roomRuntime.get(roomJid)
-    if (!before || (runtime.nickToJidCache === before.nickToJidCache && runtime.occupantIdToJidCache === before.occupantIdToJidCache)) continue
+    if (!before || runtime.occupantIdToJidCache === before.occupantIdToJidCache) continue
     const users = ignoreStore.getState().getIgnoredForRoom(roomJid)
     const names = new Set(users.flatMap(user => user.jid ? [user.identifier, user.jid] : [user.identifier]))
-    if (users.length && (mappingMovedFor(names, runtime.nickToJidCache, before.nickToJidCache) ||
-      mappingMovedFor(names, runtime.occupantIdToJidCache, before.occupantIdToJidCache))) {
+    if (users.length && mappingMovedFor(names, runtime.occupantIdToJidCache, before.occupantIdToJidCache)) {
       refreshIgnoredResults()
       return
     }

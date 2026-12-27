@@ -3,10 +3,11 @@
  * Polish: filter muted users from search results).
  *
  * The muted occupant is ignored the way the members panel records it: by the
- * XEP-0421 occupant id, with the real JID beside it. Older history carries no
- * occupant id and matches through the nick-to-JID cache occupant presence fills.
- * A reply is judged by who wrote the message it quotes when that message is known
- * (the reviewed choice "use verified authors; keep items from unknown authors visible").
+ * XEP-0421 occupant id, with the real JID beside it. A reply is judged by who wrote
+ * the message it quotes when that message is known. Older history without an
+ * occupant id and reactions, which name only a nick, stay visible unless the
+ * ignore list names that nick (the reviewed choice "use verified authors; keep
+ * items from unknown authors visible").
  */
 import 'fake-indexeddb/auto'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
@@ -82,15 +83,16 @@ describe('search preview with an occupant ignored in the room', () => {
     roomStore.getState().addOccupant(room, { nick: 'Olivia', jid: 'olivia@example.test/laptop', occupantId: 'Pq7rT2mXw9LcBe', affiliation: 'member', role: 'participant' })
   })
 
-  it('leaves out their messages, replies quoting them and their reactions, and brings them back when unmuted', () => {
+  it('leaves out their messages and replies quoting them, keeps what only names their nick, and brings everything back when unmuted', async () => {
     ignoreStore.getState().addIgnored(room, { identifier: emmaOccupantId, displayName: 'Emma', jid: emmaJid })
-    render(<SearchContextMessageList {...props} hideIgnored messages={[emmaHistory, emmaLive, oliviaReply, oliviaPlain]} />)
+    const rows = [emmaHistory, emmaLive, oliviaReply, oliviaPlain]
+    render(<SearchContextMessageList {...props} hideIgnored messages={rows} quotedAuthors={await findQuotedAuthors(room, rows)} />)
 
-    expect(screen.queryByTestId('row-emma-history')).not.toBeInTheDocument()
+    expect(screen.getByTestId('row-emma-history')).toHaveTextContent('Standup notes are in the shared doc')
     expect(screen.queryByTestId('row-emma-live')).not.toBeInTheDocument()
     expect(screen.queryByTestId('row-olivia-reply')).not.toBeInTheDocument()
     expect(screen.getByTestId('row-olivia-plain')).toHaveTextContent('I missed the standup yesterday')
-    expect(thumbsUpCount()).toBe('1')
+    expect(thumbsUpCount()).toBe('2')
 
     act(() => ignoreStore.getState().removeIgnored(room, emmaOccupantId))
 
@@ -110,6 +112,42 @@ describe('search preview with an occupant ignored in the room', () => {
     expect(screen.queryByTestId('row-emma-live')).not.toBeInTheDocument()
     expect(screen.queryByTestId('row-olivia-reply')).not.toBeInTheDocument()
     expect(thumbsUpCount()).toBe('2')
+  })
+
+  it('keeps older history, a reply quoting it and a reaction under a nick they took later, in a room that shows JIDs', async () => {
+    roomStore.getState().addOccupant(room, { nick: 'Sam', jid: 'sam@example.test/desk', occupantId: 'Rt5yU8iOp2AsDf', affiliation: 'member', role: 'participant' })
+    roomStore.getState().removeOccupant(room, 'Sam')
+    roomStore.getState().removeOccupant(room, 'Emma')
+    roomStore.getState().addOccupant(room, { nick: 'Sam', jid: `${emmaJid}/phone`, occupantId: emmaOccupantId, affiliation: 'member', role: 'participant' })
+    ignoreStore.getState().addIgnored(room, { identifier: emmaOccupantId, displayName: 'Emma', jid: emmaJid })
+    const samOld = message('sam-old', 'Sam', 'Standup notes template is pinned', 1)
+    const replyOld = message('olivia-template', 'Olivia', 'The standup template helps', 3, {
+      occupantId: 'Pq7rT2mXw9LcBe', replyTo: { id: samOld.stanzaId!, to: `${room}/Sam` },
+    })
+    const reactedBySam = { ...oliviaPlain, reactions: { '👍': ['James', 'Sam'] } }
+    const rows = [samOld, replyOld, emmaLive, oliviaReply, reactedBySam]
+
+    render(<SearchContextMessageList {...props} hideIgnored messages={rows} quotedAuthors={await findQuotedAuthors(room, rows)} />)
+
+    expect(screen.getByTestId('row-sam-old')).toHaveTextContent('Standup notes template is pinned')
+    expect(screen.getByTestId('row-olivia-template')).toHaveTextContent('The standup template helps')
+    expect(thumbsUpCount()).toBe('2')
+    expect(screen.queryByTestId('row-emma-live')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('row-olivia-reply')).not.toBeInTheDocument()
+  })
+
+  it('leaves out messages and reactions of someone ignored by nick in a room that shows neither occupant ids nor JIDs', () => {
+    roomStore.getState().reset()
+    roomStore.getState().addRoom({ jid: room, name: 'Team', joined: true, nickname: 'Me', isBookmarked: true, unreadCount: 0,
+      mentionsCount: 0, typingUsers: new Set(), occupants: new Map() })
+    ignoreStore.getState().addIgnored(room, { identifier: 'Emma', displayName: 'Emma' })
+    const oliviaNickOnly = { ...oliviaPlain, occupantId: undefined }
+
+    render(<SearchContextMessageList {...props} hideIgnored messages={[emmaHistory, oliviaNickOnly]} />)
+
+    expect(screen.queryByTestId('row-emma-history')).not.toBeInTheDocument()
+    expect(screen.getByTestId('row-olivia-plain')).toHaveTextContent('I missed the standup yesterday')
+    expect(thumbsUpCount()).toBe('1')
   })
 
   it('judges replies naming the same reused message id by the address each one names', async () => {

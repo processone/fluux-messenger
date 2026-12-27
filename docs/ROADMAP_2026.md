@@ -203,9 +203,10 @@ Engage with the XMPP MLS XEP effort. Implement once the wire format stabilises.
 - **Filter muted users from search results** (implemented for the next release, not
   yet shipped): cross-room search applies the per-room ignore (mute) list. Search
   results, their context lines and the `SearchContextView` preview leave out messages
-  from muted users, mentions included, and replies quoting them; the preview also
-  hides their reactions. Older messages and reactions whose author cannot be verified
-  stay visible.
+  from muted users, mentions included, and replies quoting them, when the author is
+  verified: by the occupant id a message carries, or by the nick the mute itself
+  names. Messages without an occupant id and reactions, which carry only a nick,
+  otherwise stay visible in search; the room view still hides them by nick.
 
 ---
 

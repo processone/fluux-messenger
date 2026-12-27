@@ -444,12 +444,11 @@ export const SearchContextMessageList = memo(function SearchContextMessageList({
   const roomSnapshots = useMemo(() => messages.filter((message): message is RoomMessage =>
     isRoom && message.type === 'groupchat'), [isRoom, messages])
   const resolvedRoomMessages = useRoomMessageSnapshots(roomJid, roomSnapshots)
-  const nickToJidCache = room?.nickToJidCache
   const occupantIdToJidCache = room?.occupantIdToJidCache
   const displayMessages = useMemo<(Message | RoomMessage)[]>(() => isRoom
     ? hideIgnoredRoomMessages(resolvedRoomMessages.filter(message => !isSpamModerated(message)), ignoredForRoom,
-      { nickToJidCache, occupantIdToJidCache }, quotedAuthors)
-    : messages.filter(message => !isSpamModerated(message)), [isRoom, resolvedRoomMessages, messages, ignoredForRoom, nickToJidCache, occupantIdToJidCache, quotedAuthors])
+      occupantIdToJidCache, quotedAuthors)
+    : messages.filter(message => !isSpamModerated(message)), [isRoom, resolvedRoomMessages, messages, ignoredForRoom, occupantIdToJidCache, quotedAuthors])
 
   // Build message lookup for reply context
   const messagesById = useMemo(() => isRoom ? undefined : createMessageLookup(messages), [isRoom, messages])
