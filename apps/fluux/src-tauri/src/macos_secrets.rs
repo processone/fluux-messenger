@@ -1231,9 +1231,9 @@ mod native {
         if action == "remembered-switch" {
             // FLM-2197: two remembered accounts, then an erase from a process
             // with an empty cache: keep-data logout and explicit wipe after a
-            // switch, logout from what an earlier version left (two bundled
-            // sign-ins and another account's own item), and an erase with
-            // nothing left. Another feature's secret beside them stays. Saves
+            // switch, logout after an update (A's entry and pointer in the
+            // earlier layout, plus a third account's own item an earlier
+            // release left, then B saved), and an erase with nothing left. Another feature's secret beside them stays. Saves
             // and erases take the ordered path the app's commands take.
             const SIGN_INS: [&str; 4] = ["alice@example.com", "bob@example.org", "carol@example.net", "last_user"];
             const KEPT: &str = "openpgp_passphrase:alice@example.com";
@@ -1265,24 +1265,26 @@ mod native {
             reopen().set(KEPT, "fixture-passphrase").unwrap();
             for pass in ["logout", "explicit wipe", "logout from what an earlier version left", "logout with nothing saved"] {
                 let store = reopen();
-                match pass {
-                    "logout with nothing saved" => {}
+                let saved: &[&str] = match pass {
+                    "logout with nothing saved" => &[],
                     "logout from what an earlier version left" => {
                         store.set("alice@example.com", &entry("alice@example.com")).unwrap();
-                        store.set("bob@example.org", &entry("bob@example.org")).unwrap();
-                        store.set("last_user", "bob@example.org").unwrap();
+                        store.set("last_user", "alice@example.com").unwrap();
                         raw.set("carol@example.net", &entry("carol@example.net")).unwrap();
+                        sign_in(&store, "bob@example.org");
+                        &SIGN_INS
                     }
                     _ => {
                         sign_in(&store, "alice@example.com");
                         sign_in(&store, "bob@example.org");
+                        &["alice@example.com", "bob@example.org", "last_user"]
                     }
-                }
+                };
                 let before = reopen();
                 println!("{pass}: before the erase {:?}", present(&before));
-                if pass != "logout with nothing saved" {
+                assert_eq!(present(&before), saved);
+                if !saved.is_empty() {
                     assert_eq!(crate::credentials::load(&before).unwrap().unwrap().jid, "bob@example.org");
-                    assert!(before.get("alice@example.com").unwrap().is_some());
                 }
                 if pass == "explicit wipe" {
                     changes.delete_explicit(&reopen(), asked()).unwrap();

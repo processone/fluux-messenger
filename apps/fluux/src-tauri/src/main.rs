@@ -2783,7 +2783,7 @@ mod tests {
     #[ignore = "writes to the keyring of the account running it; run on a disposable account"]
     fn desktop_keyring_probe() {
         use credentials::SecretStore;
-        const SIGN_INS: [&str; 3] = ["alice@example.com", "bob@example.org", "last_user"];
+        const SIGN_INS: [&str; 4] = ["alice@example.com", "bob@example.org", "carol@example.net", "last_user"];
         const KEPT: &str = "openpgp_passphrase:alice@example.com";
         let keyring = DesktopKeyring("com.processone.fluux.keyring-probe");
         let present = || -> Vec<&str> {
@@ -2806,22 +2806,27 @@ mod tests {
         };
         let entry = |jid: &str| format!(r#"{{"jid":"{jid}","password":"fixture-password","server":null}}"#);
         keyring.set(KEPT, "fixture-passphrase").unwrap();
+        // After an update: A's entry and pointer in the earlier layout, and a
+        // third account's entry an earlier version left, then B saved.
         for pass in ["logout", "logout from what an earlier version left", "logout with nothing saved"] {
-            match pass {
+            let saved: &[&str] = match pass {
                 "logout" => {
                     sign_in("alice@example.com");
                     sign_in("bob@example.org");
+                    &["alice@example.com", "bob@example.org", "last_user"]
                 }
                 "logout from what an earlier version left" => {
+                    keyring.set("carol@example.net", &entry("carol@example.net")).unwrap();
                     keyring.set("alice@example.com", &entry("alice@example.com")).unwrap();
-                    keyring.set("bob@example.org", &entry("bob@example.org")).unwrap();
-                    keyring.set("last_user", "bob@example.org").unwrap();
+                    keyring.set("last_user", "alice@example.com").unwrap();
+                    sign_in("bob@example.org");
+                    &SIGN_INS
                 }
-                _ => {}
-            }
+                _ => &[],
+            };
             println!("{pass}: before the erase {:?}", present());
-            if pass != "logout with nothing saved" {
-                assert_eq!(present(), SIGN_INS);
+            assert_eq!(present(), saved);
+            if !saved.is_empty() {
                 assert_eq!(credentials::load(&keyring).unwrap().unwrap().jid, "bob@example.org");
             }
             changes.delete(&keyring, asked()).unwrap();
