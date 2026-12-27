@@ -296,8 +296,51 @@ Despite the `universal` filename, this build contains only the requested ARM64 A
 
 That result verifies cross-compilation and packaging for the earlier toolchain,
 including compilation of the Android JNI bridge; it does not validate the
-current CLI/JDK migration. Installation, JNI execution and a live phone connection
-remain unverified. Record those device results separately when running this guide.
+current CLI/JDK migration. Installation, JNI execution and a live connection were
+later exercised on an emulator (below); a physical phone remains unverified.
+Record device results separately when running this guide.
+
+### Emulator smoke record (2026-12-27)
+
+An emulator run is not device proof. It leaves the `android` cells of
+[release qualification](PLATFORM_REGRESSIONS.md#release-qualification) unqualified,
+since they require a physical phone, but it shows installation, JNI execution and
+a live connection through the native proxy.
+
+The run used an Android 16 (API 36) Google APIs arm64 emulator image (build
+BE2A.250530.026.F3) with Android System WebView 133.0.6943.137 and Gboard, on an
+Apple silicon Mac. The server was a disposable local ejabberd with a self-signed
+certificate, message archive, stream management, HTTP upload and FAST, and a
+second account sent and received messages from the host. Two binaries were tested:
+
+- the published 0.19.3 release APK, whose signer matches the release policy and
+  whose checksum matches `SHA512SUMS`;
+- the debug APK built by CI from main at commit `9b7a2b7e`
+  (`net.processone.fluux.debug`), since the local machine had no JDK 25.
+
+Both binaries installed, launched and behaved the same except where noted:
+
+| Scenario | Result |
+| --- | --- |
+| `session` | Failed. Sign-in, a unique message round trip, logout and a second sign-in in the same process worked with one copy of each message. Logout does not close the XMPP stream, so the server holds the session for resumption and contacts see the user online for up to five minutes. |
+| `tls` | Partial. STARTTLS through an address other than the XMPP domain verified the certificate against the domain, and an untrusted certificate is refused until reviewed. Review on 0.19.3 requires typing the fingerprint; main accepts a blank field. A direct TLS endpoint presenting a wrong-name certificate was refused without a review offer by each build: 0.19.3 with a pinned account reported Certificate changed, and the debug build with an unpinned account rejected it as an unknown authority. Neither refusal isolates the name check. Expired and public-CA certificates and a direct TLS sign-in were not tried. |
+| `resume` | Partial. Returning from the home screen and losing the network while a message arrived delivered it exactly once through stream resumption. Screen lock was not tried. |
+| `files` | Partial. Attaching a file through the system picker uploaded bytes matching the fixture, and the contact received the link once. The upload went over cleartext HTTP to `localhost` on the emulator, forwarded to the host server with `adb reverse`; an ordinary HTTPS upload service was not tried. Download, cancelled saves, denied permission, paste and cached media were not tried. |
+| `notifications` | Failed. Alerts appear while connected and a tap brings the app forward, but the expanded alert hides the message text, the status bar shows a generic system icon, and a tap opens the conversation list instead of the conversation. On the debug build, sign-in continued after the permission was denied, and the prompt returned after relaunch. Whether a denied permission suppresses alerts was not checked. |
+| `shell` | Failed. Pressing Back on the root screen aborts the process (`FORTIFY: pthread_mutex_lock called on a destroyed mutex`), and in landscape the status bar overlaps the header. The composer stays above the keyboard, Back closes the keyboard before navigating, and an external link opens the browser and returns. Once, the keyboard capitalized the typed `tcp://` server address, which then failed to connect; four later attempts did not reproduce it. |
+| `secrets` | Passed, with a limitation. With Remember me, reopening after the process is killed restored the session through FAST. Without FAST the sign-in form returns with an empty password. That is the expected fallback: the Android app keeps the password only in WebView session storage for reloads, so nothing persists it after process death. The Remember me option does not tell the user so. After logout, relaunch shows the sign-in form. |
+
+On the debug build, whose console reaches logcat, the SDK logged `platform: desktop`
+for every session. The same value sets the XMPP client identity in discovery replies,
+the capability node sent with presence and the default device name, so other clients
+see the phone as a desktop. The release build does not log this, but shares the code.
+
+The run also confirmed documented behavior. The connection closes about 20 seconds
+after the app leaves the foreground and resumes on return, including while the file
+picker covers the app. Read conversations keep their Android notifications. "Application
+not responding" dialogs for the app and the system appeared while the host was
+overloaded; they stopped after force-stopping the app and browser, did not return,
+and are not counted as an app result.
 
 ## Closed-app push bridge
 
