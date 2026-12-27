@@ -232,7 +232,8 @@ let localSearchGeneration = 0
 /**
  * Every archive hit the current search fetched, before the ignore lists hide any,
  * beside the list shown from them, so an unmute shows them again without fetching.
- * Any other write to `mamResults` replaces the shown list and retires these hits.
+ * Any other write to `mamResults`, or a new search clearing `mamSearched`, retires
+ * these hits.
  */
 let archiveHits: { all: SearchResult[]; shown: SearchResult[] } | null = null
 
@@ -487,12 +488,13 @@ function searchResultVisible(result: SearchResult): boolean {
 }
 
 /**
- * The archive hits to show: those local results do not already list, without the
- * ones the ignore lists hide. Keeps the shown list when it would not change.
+ * The archive hits to show from `candidates`, a part of `all` (all of it by default):
+ * those local results do not already list, without the ones the ignore lists hide.
+ * Keeps the shown list when it would not change.
  */
-function showArchiveHits(all: SearchResult[]): SearchResult[] {
+function showArchiveHits(all: SearchResult[], candidates = all): SearchResult[] {
   const state = searchStore.getState()
-  const next = deduplicateMAMResults(state.results, all).filter(searchResultVisible)
+  const next = deduplicateMAMResults(state.results, candidates).filter(searchResultVisible)
   const current = state.mamResults
   const shown = next.length === current.length && next.every((hit, index) => hit === current[index]) ? current : next
   archiveHits = { all, shown }
@@ -501,8 +503,45 @@ function showArchiveHits(all: SearchResult[]): SearchResult[] {
 
 /** The archive hits fetched for the results on screen, hidden ones included. */
 function fetchedArchiveHits(): SearchResult[] {
-  const shown = searchStore.getState().mamResults
-  return archiveHits?.shown === shown ? archiveHits.all : shown
+  const { mamResults, mamSearched } = searchStore.getState()
+  // A new search keeps an empty list as it is, so only `mamSearched` tells it apart.
+  return mamSearched && archiveHits?.shown === mamResults ? archiveHits.all : mamResults
+}
+
+/** The archive hits a retraction since their fetch has removed. */
+async function retractedArchiveHits(hits: SearchResult[]): Promise<Set<SearchResult>> {
+  const checked = hits.flatMap(hit => {
+    const message = hit.canonicalMessage
+    if (!message) return []
+    const candidate: SearchMessageCandidate = message.type === 'groupchat'
+      ? { kind: 'room', message, roomJid: hit.conversationId }
+      : { kind: 'chat', message }
+    return [{ hit, candidate }]
+  })
+  if (checked.length === 0) return new Set()
+  const retracted = await classifyRetractedCandidates(checked.map(({ candidate }) => candidate))
+  return new Set(checked.filter((_, index) => retracted[index]).map(({ hit }) => hit))
+}
+
+/**
+ * The context lines the room ignore lists still leave visible, or `context` itself
+ * when they hide none.
+ */
+function visibleContext(context: Map<string, SearchResultContext>, results: SearchResult[]): Map<string, SearchResultContext> {
+  const rooms = new Map(results.flatMap(result => result.isRoom ? [[result.indexId, result.conversationId] as const] : []))
+  let next: Map<string, SearchResultContext> | null = null
+  for (const [indexId, entry] of context) {
+    const roomJid = rooms.get(indexId)
+    if (!roomJid) continue
+    const shown = (line: ContextMessage) => !line.roomMessage || roomMessageVisible(roomJid, line.roomMessage)
+    if (entry.before.every(shown) && entry.after.every(shown)) continue
+    next ??= new Map(context)
+    const before = entry.before.filter(shown)
+    const after = entry.after.filter(shown)
+    if (before.length || after.length) next.set(indexId, { before, after })
+    else next.delete(indexId)
+  }
+  return next ?? context
 }
 
 function indexResultToCandidate(result: searchIndex.SearchIndexResult): SearchMessageCandidate {
@@ -1043,7 +1082,8 @@ async function executeMAMSearch(append: boolean): Promise<void> {
 
     searchStore.setState({
       isSearchingMAM: false,
-      mamResults: showArchiveHits([...existingHits, ...deduplicated]),
+      // Hidden hits a mute left out come back only through refreshIgnoredResults, which rechecks retractions.
+      mamResults: showArchiveHits([...existingHits, ...deduplicated], [...(append ? searchStore.getState().mamResults : []), ...deduplicated]),
       hasMoreMAMResults: hasMore && !!mamRsmCursor && mamRsmCursor !== previousCursor,
       mamError: null,
     })
@@ -1284,25 +1324,34 @@ searchIndex.subscribeFilterIndex(() => {
 
 /**
  * Brings results kept on screen in line with what the ignore lists now hide, as the
- * room view does. Archive hits and the preview change at once; local results are
- * searched again, which re-reads their replies and context lines.
+ * room view does. Results, context lines, archive hits and the preview the lists now
+ * hide leave at once. Local results are then searched again, which re-reads their
+ * replies and context lines; archive hits they hid come back once rechecked for a
+ * retraction that arrived since.
  */
 function refreshIgnoredResults(): void {
-  localSearchGeneration++
+  const generation = ++localSearchGeneration
   const search = searchStore.getState()
-  const mamResults = showArchiveHits(fetchedArchiveHits())
+  const fetched = fetchedArchiveHits()
+  const mamResults = showArchiveHits(fetched, search.mamResults)
+  const visible = search.results.filter(searchResultVisible)
+  const results = visible.length === search.results.length ? search.results : visible
+  const resultContext = visibleContext(search.resultContext, search.results)
   const previewResult = search.previewResult && !searchResultVisible(search.previewResult) ? null : search.previewResult
-  if (mamResults !== search.mamResults || previewResult !== search.previewResult) {
-    searchStore.setState({ mamResults, previewResult })
+  if (mamResults !== search.mamResults || results !== search.results || resultContext !== search.resultContext ||
+    previewResult !== search.previewResult) {
+    searchStore.setState({ mamResults, results, resultContext, previewResult })
   }
-  if (debounceTimer || search.isInPrefixActive || (!search.query.trim() && !search.pickedFilters.length)) return
-  const listed = previewResult?.source === 'local' && search.results.some(result => result.indexId === previewResult.indexId)
-  void executeSearch(search.query).then((published) => {
-    if (!published) return
+  const rerun = debounceTimer || search.isInPrefixActive || (!search.query.trim() && !search.pickedFilters.length)
+    ? Promise.resolve(false) : executeSearch(search.query)
+  const listed = previewResult?.source === 'local' && results.some(result => result.indexId === previewResult.indexId)
+  const hidden = fetched.filter(hit => !search.mamResults.includes(hit))
+  void Promise.all([rerun, retractedArchiveHits(hidden)]).then(([published, retracted]) => {
+    if (generation !== localSearchGeneration) return
     const current = searchStore.getState()
-    const shown = showArchiveHits(fetchedArchiveHits())
+    const shown = showArchiveHits(fetchedArchiveHits().filter(hit => !retracted.has(hit)))
     // A local preview whose entry predates reply targets leaves the results only here.
-    const dropped = listed && current.previewResult === previewResult &&
+    const dropped = published && listed && current.previewResult === previewResult &&
       !current.results.some(result => result.indexId === previewResult.indexId)
     if (shown !== current.mamResults || dropped) {
       searchStore.setState({ mamResults: shown, ...(dropped ? { previewResult: null } : {}) })

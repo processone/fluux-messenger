@@ -1142,9 +1142,15 @@ async function commitIndexBatch(
       const existing = await docsStore.get(indexId)
       if (existing) {
         const sameOwner = message.type === 'groupchat' ? docBelongsToRoom(existing, message) : docBelongsToChat(existing, message)
-        if (sameOwner && existing.body === doc.body &&
-          (existing.filterContentUnknown || existing.filterBuild !== FILTERS_BUILD)) {
-          await writer.put({ ...existing, filterTokens: doc.filterTokens, filterBuild: FILTERS_BUILD, filterContentUnknown: false })
+        const staleFilters = existing.filterContentUnknown || existing.filterBuild !== FILTERS_BUILD
+        // A document indexed before reply targets were recorded learns its target from a later copy.
+        const learnsReply = existing.replyTo === undefined && doc.replyTo !== undefined
+        if (sameOwner && existing.body === doc.body && (staleFilters || learnsReply)) {
+          await writer.put({
+            ...existing,
+            ...(staleFilters ? { filterTokens: doc.filterTokens, filterBuild: FILTERS_BUILD, filterContentUnknown: false } : {}),
+            ...(learnsReply ? { replyTo: doc.replyTo } : {}),
+          })
         }
         continue
       }

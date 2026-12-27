@@ -10,6 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
+import { openDB } from 'idb'
 import type { RoomMessage } from '../core/types'
 import type { XMPPClient } from '../core/XMPPClient'
 import { setStorageScopeJid } from '../utils/storageScope'
@@ -59,6 +60,23 @@ const shownBodies = () => {
 async function keep(messages: RoomMessage[]) {
   await cache.saveMessages('room', messages)
   await index.indexMessages(messages, {}, scope)
+}
+
+/** Lets fake IndexedDB finish the reads a refresh started. */
+async function settle() {
+  for (let turn = 0; turn < 50; turn++) await new Promise(resolve => setImmediate(resolve))
+}
+
+/** Rewrites index documents in the shape written before reply targets were recorded. */
+async function forgetReplyTargets() {
+  const db = await openDB(`fluux-search-index:${scope}`)
+  const tx = db.transaction('search-docs', 'readwrite')
+  for (const doc of await tx.store.getAll()) {
+    delete doc.replyTo
+    await tx.store.put(doc)
+  }
+  await tx.done
+  db.close()
 }
 
 async function search(query: string) {
@@ -300,5 +318,75 @@ describe('search with an occupant ignored in the room', () => {
 
     await waitForState(() => shownBodies().length === 2)
     expect(shownBodies()).toEqual([emmaArchiveOnly.body, oliviaPlain.body].sort())
+  })
+
+  it('never brings back archive hits of an earlier search on unmute', async () => {
+    const emmaArchiveOnly = { ...message('emma-archive', 'Emma', 'Standup is cancelled on Friday', 0), occupantId: emmaOccupantId, isDelayed: true }
+    setSearchClient({ messages: { searchRoomMessages: vi.fn().mockResolvedValue({ messages: [emmaArchiveOnly], complete: true, page: {} }) } } as unknown as XMPPClient)
+    connectionStore.getState().setMAMFulltextSearch(true)
+    vi.mocked(index.indexMessages).mockRejectedValue(new Error('QuotaExceededError'))
+    searchStore.getState().setSearchScope(room)
+    muteEmma()
+    await search('standup')
+    searchStore.getState().searchMAM()
+    await waitForState(() => !searchStore.getState().isSearchingMAM)
+    expect(shownBodies()).toEqual([])
+    await search('lunch')
+
+    ignoreStore.getState().removeIgnored(room, emmaOccupantId)
+    await settle()
+
+    expect(shownBodies()).toEqual([])
+  })
+
+  it('keeps an archive hit they retracted while muted off screen on unmute', async () => {
+    const emmaArchiveOnly = { ...message('emma-archive', 'Emma', 'Standup is cancelled on Friday', 0), occupantId: emmaOccupantId, isDelayed: true }
+    const oliviaArchived = { ...oliviaPlain, isDelayed: true }
+    setSearchClient({ messages: { searchRoomMessages: vi.fn().mockResolvedValue({ messages: [emmaArchiveOnly, oliviaArchived], complete: true, page: {} }) } } as unknown as XMPPClient)
+    connectionStore.getState().setMAMFulltextSearch(true)
+    vi.mocked(index.indexMessages).mockRejectedValue(new Error('QuotaExceededError'))
+    searchStore.getState().setSearchScope(room)
+    muteEmma()
+    await search('standup')
+    searchStore.getState().searchMAM()
+    await waitForState(() => !searchStore.getState().isSearchingMAM)
+    roomStore.getState().recordPendingRetraction(room, emmaArchiveOnly.stanzaId!, `${room}/Emma`, emmaOccupantId)
+
+    ignoreStore.getState().removeIgnored(room, emmaOccupantId)
+    await settle()
+
+    expect(shownBodies()).toEqual([oliviaPlain.body])
+  })
+
+  it('hides a reply indexed before reply targets were recorded once the archive returns it', async () => {
+    await index.indexMessages([oliviaReply, oliviaPlain], {}, scope)
+    await forgetReplyTargets()
+    setSearchClient({ messages: { searchRoomMessages: vi.fn().mockResolvedValue({ messages: [{ ...oliviaReply, isDelayed: true }], complete: true, page: {} }) } } as unknown as XMPPClient)
+    connectionStore.getState().setMAMFulltextSearch(true)
+    searchStore.getState().setSearchScope(room)
+    muteEmma()
+    await search('standup')
+    expect(shownBodies()).toEqual([oliviaPlain.body, oliviaReply.body].sort())
+    searchStore.getState().searchMAM()
+    await waitForState(() => !searchStore.getState().isSearchingMAM)
+    for (const pending of writes) await pending
+
+    await search('standup')
+
+    expect(shownBodies()).toEqual([oliviaPlain.body])
+  })
+
+  it('takes their results and context lines off screen as soon as they are muted', async () => {
+    const match = message('james-match', 'James', 'Who is taking standup notes?', 5)
+    const emmaAfter = message('emma-after', 'Emma', 'Me, notes by noon', 6, { occupantId: emmaOccupantId })
+    await keep([match, emmaAfter])
+    await search('notes')
+    await vi.waitFor(() => expect(searchStore.getState().resultContext.size).toBe(2))
+
+    muteEmma()
+
+    const { results, resultContext } = searchStore.getState()
+    expect(results.map(result => result.body)).toEqual([match.body])
+    expect(resultContext.get(results[0].indexId)).toBeUndefined()
   })
 })
