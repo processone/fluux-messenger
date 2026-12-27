@@ -261,18 +261,17 @@ describe.each(['chat', 'room'] as const)('%s activation contract', kind => {
     expect(changes).toEqual([{ active: C, jump: 'winner' }])
   })
 
-  it.skipIf(chat)('leaves a new open intact when a subscriber starts it during publication', async () => {
+  it('leaves a new open intact when a subscriber starts it during publication', async () => {
     holdReads()
-    onTestFinished(roomStore.subscribe(
-      state => state.activeRoomJid,
-      id => { if (id === B) start(C, 'winner') },
-    ))
+    const switchAgain = (id: string | null) => { if (id === B) start(C, 'winner') }
+    onTestFinished(chat
+      ? chatStore.subscribe(state => state.activeConversationId, switchAgain)
+      : roomStore.subscribe(state => state.activeRoomJid, switchAgain))
     start(B, target)
     await finish(0)
     expect(changes).toEqual([{ active: B, jump: target }])
-    expect(roomStore.getState()).toMatchObject({
-      activationPending: true, activationTarget: C, pendingActivation: { roomJid: C },
-    })
+    expect(store.getState()).toMatchObject({ activationPending: true, activationTarget: C })
+    if (!chat) expect(roomStore.getState().pendingActivation).toMatchObject({ roomJid: C })
     await finish(1)
     expect(changes).toEqual([{ active: B, jump: target }, { active: C, jump: 'winner' }])
   })

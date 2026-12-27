@@ -51,6 +51,7 @@ import {
 } from './shared/correctionHandoff'
 import { createArchiveSaveChain } from './shared/archiveSaveChain'
 import * as draftState from './shared/draftState'
+import { decideActivation } from './shared/activationDecision'
 import * as timeline from './shared/messageTimeline'
 import { isPreviewableMessage, findLastPreviewableMessage, shouldReplaceLastMessage, isResolvedSamePreview } from './shared/lastMessageUtils'
 import { derivePreviewAfterMerge } from './shared/previewState'
@@ -215,7 +216,7 @@ function conversationIdsByActivity(
 // Monotonic token so a slow cache read from a superseded activateConversation
 // call can't overwrite a newer activation when it finally resolves
 let activationToken = 0
-let openingChat: { id: string; deadline: AbortController; targetMessageId?: string | MessageRowRef } | undefined
+let openingChat: { destination: string; deadline: AbortController; target?: string | MessageRowRef } | undefined
 
 function cancelOpeningChat() {
   const opening = openingChat
@@ -226,7 +227,7 @@ function cancelOpeningChat() {
 // A jump must reach the list in the same snapshot as its conversation.
 // The archive deadline can expire while the local landing is still valid.
 function chatActivationJump(id: string | null) {
-  return openingChat?.id === id ? openingChat.targetMessageId ?? null : null
+  return openingChat?.destination === id ? openingChat.target ?? null : null
 }
 
 type ChatOpenStage = ChatOpenStageDiagnostic['stage']
@@ -2558,9 +2559,9 @@ export const chatStore = createStore<ChatState>()(
       },
 
       activateConversation: timedActivation('roomOpen:chat', async (id, targetMessageId?: string | MessageRowRef) => {
-        if (id && get().activationPending && openingChat?.id === id) {
+        if (id && get().activationPending && openingChat?.destination === id) {
           // A route echo without a target must not erase a notification jump.
-          if (targetMessageId) openingChat.targetMessageId = targetMessageId
+          if (targetMessageId) openingChat.target = targetMessageId
           return
         }
         const token = ++activationToken
@@ -2581,7 +2582,8 @@ export const chatStore = createStore<ChatState>()(
         const currentEntity = captureChatCacheRead(id)
         const current = () => token === activationToken && currentEntity()
         const deadline = new AbortController()
-        openingChat = { id, deadline, targetMessageId }
+        const activation = { destination: id, deadline, target: targetMessageId }
+        openingChat = activation
         chatReadTracker.beginChatOpening(id)
         set({ activationTarget: id, activationPending: true })
         reportStage?.('start')
@@ -2634,7 +2636,11 @@ export const chatStore = createStore<ChatState>()(
               ? getGapList(get().conversationGaps, id).find(gap => (gap.end ?? Infinity) > boundary.order.timestamp)
               : undefined
             reportStage?.('activate')
-            get().setActiveConversation(id, gap && anchor ? { anchor, through: gap.start } : undefined)
+            // The archive deadline only bounds the wait. The tracker and fallback
+            // read the latest jump from this same operation during the active write.
+            const decision = decideActivation(activation, openingChat ?? null, current())
+            if (decision.kind === 'discard') return
+            get().setActiveConversation(decision.destination, gap && anchor ? { anchor, through: gap.start } : undefined)
             // The tracker commits staged marker evidence only when the landing is active.
             if (reportStage && syncedOpening && current()) {
               const remaining = pending()
@@ -2652,7 +2658,7 @@ export const chatStore = createStore<ChatState>()(
         } finally {
           clearTimeout(timer)
           deadline.abort()
-          if (openingChat?.deadline === deadline) openingChat = undefined
+          if (openingChat === activation) openingChat = undefined
           if (token === activationToken) {
             chatReadTracker.cancelChatOpening()
             if (get().activationPending) set({ activationPending: false, ...(current() ? {} : { activationTarget: null }) })
