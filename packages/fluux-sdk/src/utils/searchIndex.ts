@@ -34,6 +34,7 @@ import {
   CHAT_SCOPE,
   chatArchivePair,
   chatArchiveConflict,
+  correctionReferenceKeys,
   firstDeliveryConflict,
   identityKeys,
   isFirstDelivery,
@@ -722,7 +723,9 @@ function createDocEntry(
     if (message.occupantId) doc.occupantId = message.occupantId
     if (message.receivedAt) doc.receivedAt = message.receivedAt.getTime()
     doc.replyTo = message.replyTo ? { id: message.replyTo.id, ...(message.replyTo.to ? { to: message.replyTo.to } : {}) } : null
-    doc.identityKeys = roomDocumentIdentityKeys(doc)
+    // The archive ids the room gave this message's edits name it in a reply too. They are
+    // lookup keys only: ownership and removal read roomDocumentIdentityKeys, which omits them.
+    doc.identityKeys = [...roomDocumentIdentityKeys(doc), ...correctionReferenceKeys(roomScope(message.roomJid), message)]
   }
   doc.filterTokens = messageFilterTokens(message)
   doc.filterBuild = FILTERS_BUILD
@@ -2004,16 +2007,23 @@ export async function isPostingsReady(scopeJid: string | null = getStorageScopeJ
 
 /**
  * Who sent the room messages the index holds under a server stanza id, as their
- * documents recorded it, one entry per document.
+ * documents recorded it, one entry per document: the messages holding it as their
+ * own id or, when none does, as the id the room gave one of their edits. A reply
+ * reference resolves in that order too.
  */
 export async function getRoomSendersByStanzaId(
   roomJid: string,
   stanzaId: string,
   scopeJid: string | null = getStorageScopeJid(),
 ): Promise<{ occupantId?: string; nick: string }[]> {
-  const docs = await startSearchRequest(scopeJid, db =>
-    db.getAllFromIndex(DOCS_STORE, 'identityKeys', tierKey(roomScope(roomJid), 'stanzaId', stanzaId)))
-  return docs.filter(doc => doc.isRoom && doc.conversationId === roomJid).map(doc => {
+  const scope = roomScope(roomJid)
+  const [own, edits] = await startSearchRequest(scopeJid, db => {
+    const keys = db.transaction(DOCS_STORE).store.index('identityKeys')
+    return Promise.all([keys.getAll(tierKey(scope, 'stanzaId', stanzaId)), keys.getAll(tierKey(scope, 'correctionStanzaId', stanzaId))])
+  })
+  const inRoom = (docs: DocEntry[]) => docs.filter(doc => doc.isRoom && doc.conversationId === roomJid)
+  const docs = inRoom(own).length > 0 ? inRoom(own) : inRoom(edits)
+  return docs.map(doc => {
     const message = docToMessage(doc) as RoomMessage
     return { ...(message.occupantId ? { occupantId: message.occupantId } : {}), nick: message.nick }
   })

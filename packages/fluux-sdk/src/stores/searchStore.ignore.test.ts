@@ -492,7 +492,7 @@ describe('search with an occupant ignored in the room', () => {
     expect(searchStore.getState().previewResult).toBeNull()
   })
 
-  it('takes an archive reply to their edited message and its preview off screen once an older archive page shows the edit is theirs', async () => {
+  it('takes an archive reply to their edited message and its preview off screen once an older archive page shows the edit is theirs, and keeps it out of a later local search', async () => {
     joinDesignWithEmmaMuted()
     // The reply names the archive id the room gave Emma's edit, which the older page lists on the message it corrected.
     const editReply = designMessage('design-edit-reply', 'Olivia', 'The updated standup board looks right', 23, {
@@ -514,6 +514,10 @@ describe('search with an occupant ignored in the room', () => {
 
     expect(shownBodies()).toEqual([designOlder.body, designRecent.body].sort())
     expect(searchStore.getState().previewResult).toBeNull()
+    for (const pending of writes) await pending
+    await search('mockups')
+    await search('standup')
+    expect(shownBodies()).toEqual([designOlder.body, designRecent.body].sort())
   })
 
   it('drops a reply quoting them from the context lines of another match once an older archive page shows what it quotes, keeping that match in the preview', async () => {
