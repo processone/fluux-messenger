@@ -111,7 +111,11 @@
         "saved": "Mentettek",
         "chats": "Csevegések",
         "more": "Továbbiak",
-        "navigation": "Főnavigáció"
+        "navigation": "Főnavigáció",
+        "badgeUnread": "{{name}}, olvasatlan üzenetek",
+        "badgeActivity": "{{name}}, új tevékenység",
+        "badgeMention": "{{name}}, megemlítettek",
+        "badgeRequests": "{{name}}, kapcsolatkérések: {{requests}}"
     },
     "newMessage": {
         "title": "Új üzenet",

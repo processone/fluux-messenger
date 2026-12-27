@@ -53,8 +53,10 @@ for navigation and the command palette.
 
 Settings is intentionally **not** in the bar, it already lives in the sidebar
 rail, so duplicating it would be redundant. The account/identity panel likewise
-stays at the **bottom of the sidebar** (`Sidebar.tsx`) on all platforms; moving
-it to the bar would strand it on mobile, where the bar doesn't render.
+stays at the **bottom of the sidebar** (`Sidebar.tsx`) on desktop, web and wider
+layouts, where the rail also stays. On a native phone in the one-pane layout the
+rail and that footer give way to a bottom navigation bar, and the same account row
+moves to the top of its **More** list (`BottomNav.tsx`).
 
 On macOS the bar reserves `TRAFFIC_LIGHT_INSET` (84px) at its start so the back
 arrow never overlaps the native traffic lights.

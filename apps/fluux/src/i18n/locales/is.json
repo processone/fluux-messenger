@@ -111,7 +111,11 @@
         "saved": "Vistuð",
         "chats": "Spjall",
         "more": "Meira",
-        "navigation": "Aðalleiðsögn"
+        "navigation": "Aðalleiðsögn",
+        "badgeUnread": "{{name}}, ólesin skilaboð",
+        "badgeActivity": "{{name}}, ný virkni",
+        "badgeMention": "{{name}}, þín var getið",
+        "badgeRequests": "{{name}}, tengiliðabeiðnir: {{requests}}"
     },
     "newMessage": {
         "title": "Ný skilaboð",

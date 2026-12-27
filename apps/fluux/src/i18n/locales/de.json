@@ -111,7 +111,11 @@
         "saved": "Gespeichert",
         "chats": "Chats",
         "more": "Mehr",
-        "navigation": "Hauptnavigation"
+        "navigation": "Hauptnavigation",
+        "badgeUnread": "{{name}}, ungelesene Nachrichten",
+        "badgeActivity": "{{name}}, neue Aktivität",
+        "badgeMention": "{{name}}, du wurdest erwähnt",
+        "badgeRequests": "{{name}}, Kontaktanfragen: {{requests}}"
     },
     "newMessage": {
         "title": "Neue Nachricht",

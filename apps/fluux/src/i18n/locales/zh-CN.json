@@ -111,7 +111,11 @@
         "saved": "已保存",
         "chats": "聊天",
         "more": "更多",
-        "navigation": "主导航"
+        "navigation": "主导航",
+        "badgeUnread": "{{name}}，未读消息",
+        "badgeActivity": "{{name}}，有新动态",
+        "badgeMention": "{{name}}，有人提到了你",
+        "badgeRequests": "{{name}}，联系人请求：{{requests}}"
     },
     "newMessage": {
         "title": "新消息",

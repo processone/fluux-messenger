@@ -111,7 +111,11 @@
         "saved": "Lagrede",
         "chats": "Samtaler",
         "more": "Mer",
-        "navigation": "Hovednavigasjon"
+        "navigation": "Hovednavigasjon",
+        "badgeUnread": "{{name}}, uleste meldinger",
+        "badgeActivity": "{{name}}, ny aktivitet",
+        "badgeMention": "{{name}}, du ble nevnt",
+        "badgeRequests": "{{name}}, kontaktforespørsler: {{requests}}"
     },
     "newMessage": {
         "title": "Ny melding",

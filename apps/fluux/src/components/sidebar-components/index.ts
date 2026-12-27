@@ -1,7 +1,7 @@
 // Sidebar subcomponents
 export { IconRailButton } from './IconRailButton'
 export { IconRailNavLink } from './IconRailNavLink'
-export { BottomNav, useBottomNav } from './BottomNav'
+export { BottomNav, MoreList, useBottomNav } from './BottomNav'
 export { AccountMenu } from './AccountMenu'
 export { ConversationList, ArchiveList, ConversationItem } from './ConversationList'
 export { ContactList } from './ContactList'

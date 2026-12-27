@@ -111,7 +111,11 @@
         "saved": "Sparade",
         "chats": "Chattar",
         "more": "Mer",
-        "navigation": "Huvudnavigering"
+        "navigation": "Huvudnavigering",
+        "badgeUnread": "{{name}}, olästa meddelanden",
+        "badgeActivity": "{{name}}, ny aktivitet",
+        "badgeMention": "{{name}}, du nämndes",
+        "badgeRequests": "{{name}}, kontaktförfrågningar: {{requests}}"
     },
     "newMessage": {
         "title": "Nytt meddelande",

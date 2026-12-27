@@ -111,7 +111,11 @@
         "saved": "Αποθηκευμένα",
         "chats": "Συνομιλίες",
         "more": "Περισσότερα",
-        "navigation": "Κύρια πλοήγηση"
+        "navigation": "Κύρια πλοήγηση",
+        "badgeUnread": "{{name}}, μη αναγνωσμένα μηνύματα",
+        "badgeActivity": "{{name}}, νέα δραστηριότητα",
+        "badgeMention": "{{name}}, σας ανέφεραν",
+        "badgeRequests": "{{name}}, αιτήματα επαφής: {{requests}}"
     },
     "newMessage": {
         "title": "Νέο μήνυμα",

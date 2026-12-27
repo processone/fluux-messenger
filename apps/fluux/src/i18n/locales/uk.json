@@ -111,7 +111,11 @@
         "saved": "Збережені",
         "chats": "Чати",
         "more": "Ще",
-        "navigation": "Основна навігація"
+        "navigation": "Основна навігація",
+        "badgeUnread": "{{name}}, непрочитані повідомлення",
+        "badgeActivity": "{{name}}, нова активність",
+        "badgeMention": "{{name}}, вас згадали",
+        "badgeRequests": "{{name}}, запити контактів: {{requests}}"
     },
     "newMessage": {
         "title": "Нове повідомлення",

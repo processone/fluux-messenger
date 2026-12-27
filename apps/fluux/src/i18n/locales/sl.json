@@ -111,7 +111,11 @@
         "saved": "Shranjeno",
         "chats": "Klepeti",
         "more": "Več",
-        "navigation": "Glavna navigacija"
+        "navigation": "Glavna navigacija",
+        "badgeUnread": "{{name}}, neprebrana sporočila",
+        "badgeActivity": "{{name}}, nova dejavnost",
+        "badgeMention": "{{name}}, omenjeni ste bili",
+        "badgeRequests": "{{name}}, prošnje za stik: {{requests}}"
     },
     "newMessage": {
         "title": "Novo sporočilo",

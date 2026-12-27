@@ -111,7 +111,11 @@
         "saved": "Sábháilte",
         "chats": "Comhráite",
         "more": "Tuilleadh",
-        "navigation": "Príomhnascleanúint"
+        "navigation": "Príomhnascleanúint",
+        "badgeUnread": "{{name}}, teachtaireachtaí gan léamh",
+        "badgeActivity": "{{name}}, gníomhaíocht nua",
+        "badgeMention": "{{name}}, luadh thú",
+        "badgeRequests": "{{name}}, iarratais teagmhála: {{requests}}"
     },
     "newMessage": {
         "title": "Teachtaireacht nua",

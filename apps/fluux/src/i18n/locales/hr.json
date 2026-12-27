@@ -111,7 +111,11 @@
         "saved": "Spremljeno",
         "chats": "Razgovori",
         "more": "Više",
-        "navigation": "Glavna navigacija"
+        "navigation": "Glavna navigacija",
+        "badgeUnread": "{{name}}, nepročitane poruke",
+        "badgeActivity": "{{name}}, nova aktivnost",
+        "badgeMention": "{{name}}, spomenuti ste",
+        "badgeRequests": "{{name}}, zahtjevi za kontakt: {{requests}}"
     },
     "newMessage": {
         "title": "Nova poruka",

@@ -36,7 +36,7 @@ export interface ViewNavigationResult {
   perTabMemory: PerTabMemory
 
   // Navigation actions (with side effects)
-  navigateToView: (view: SidebarView, targetJid?: string, options?: { preserveUnread?: boolean }) => void
+  navigateToView: (view: SidebarView, targetJid?: string, options?: { preserveUnread?: boolean; listRoot?: boolean }) => void
 
   // Direct navigation functions (for session restore, without side effects)
   navigateToMessages: (jid?: string, options?: NavigateOptions) => void
@@ -46,6 +46,7 @@ export interface ViewNavigationResult {
   navigateToSettings: (category?: string, options?: SettingsNavigateOptions) => void
   navigateToSearch: (options?: NavigateOptions) => void
   navigateToSaved: (options?: NavigateOptions) => void
+  navigateToMore: (options?: NavigateOptions) => void
 }
 
 /**
@@ -79,6 +80,7 @@ export function useViewNavigation(selectedContact: Contact | null): ViewNavigati
     navigateToSettings,
     navigateToSearch,
     navigateToSaved,
+    navigateToMore,
   } = useRouteSync()
 
   // Per-tab memory state
@@ -127,6 +129,7 @@ export function useViewNavigation(selectedContact: Contact | null): ViewNavigati
         if (currentConversationId) setActiveConversation(null)
         if (currentRoomJid) setActiveRoom(null)
         break
+      case 'more':
       case 'saved':
         // On a wide window a conversation's Saved button opens the tab beside that conversation,
         // which stays open (choosing the Saved tab itself closes it, see navigateToView). On a
@@ -186,7 +189,7 @@ export function useViewNavigation(selectedContact: Contact | null): ViewNavigati
         else setActiveRoom(null)
         // Use per-tab memory, or fall back to first non-archived conversation (sorted by most recent)
         // On small screens, skip auto-selection so user sees the sidebar first
-        const targetConversation = targetJid ?? (skipAutoSelect ? lastMessagesConversation : (lastMessagesConversation ?? (() => {
+        const targetConversation = targetJid ?? (options?.listRoot ? undefined : skipAutoSelect ? lastMessagesConversation : (lastMessagesConversation ?? (() => {
           const chatState = chatStore.getState()
           const conversations = chatState.conversations
           if (!conversations || typeof conversations.values !== 'function') return undefined
@@ -214,7 +217,7 @@ export function useViewNavigation(selectedContact: Contact | null): ViewNavigati
         else setActiveConversation(null)
         // Use per-tab memory, or fall back to first joined room
         // On small screens, skip auto-selection so user sees the sidebar first
-        const targetRoom = targetJid ?? (skipAutoSelect ? lastRoomsRoom : (lastRoomsRoom ?? (() => {
+        const targetRoom = targetJid ?? (options?.listRoot ? undefined : skipAutoSelect ? lastRoomsRoom : (lastRoomsRoom ?? (() => {
           const roomState = roomStore.getState()
           const joinedRooms = typeof roomState.joinedRooms === 'function' ? roomState.joinedRooms() : []
           const firstRoom = joinedRooms[0]
@@ -254,11 +257,16 @@ export function useViewNavigation(selectedContact: Contact | null): ViewNavigati
         setActiveRoom(null)
         navigateToSaved()
         break
+      case 'more':
+        setActiveConversation(null)
+        setActiveRoom(null)
+        navigateToMore()
+        break
     }
   }, [sidebarView, activeJid, selectedContact, lastMessagesConversation, lastRoomsRoom, lastDirectoryContact,
       setActiveConversation, setActiveRoom, activateConversation, activateRoom,
       navigateToMessages, navigateToRooms, navigateToContacts,
-      navigateToAdmin, navigateToSettings, navigateToSearch, navigateToSaved])
+      navigateToAdmin, navigateToSettings, navigateToSearch, navigateToSaved, navigateToMore])
 
   const perTabMemory: PerTabMemory = {
     lastMessagesConversation,
@@ -282,5 +290,6 @@ export function useViewNavigation(selectedContact: Contact | null): ViewNavigati
     navigateToSettings,
     navigateToSearch,
     navigateToSaved,
+    navigateToMore,
   }
 }

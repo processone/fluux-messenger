@@ -111,7 +111,11 @@
         "saved": "Saglabātie",
         "chats": "Tērzēšanas",
         "more": "Vairāk",
-        "navigation": "Galvenā navigācija"
+        "navigation": "Galvenā navigācija",
+        "badgeUnread": "{{name}}, nelasītas ziņas",
+        "badgeActivity": "{{name}}, jauna darbība",
+        "badgeMention": "{{name}}, jūs pieminēja",
+        "badgeRequests": "{{name}}, kontaktpersonu pieprasījumi: {{requests}}"
     },
     "newMessage": {
         "title": "Jauna ziņa",

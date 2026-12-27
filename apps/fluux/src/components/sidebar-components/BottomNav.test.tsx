@@ -1,10 +1,9 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, renderHook } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
-import { renderHook } from '@testing-library/react'
-import { BottomNav, useBottomNav } from './BottomNav'
+import type { ComponentProps } from 'react'
+import { BottomNav, MoreList, useBottomNav } from './BottomNav'
 import { setPlatformForTesting } from '@/platform'
-import { useModalStore } from '@/stores/modalStore'
 
 const paneMode = vi.hoisted(() => ({ value: 'one' as 'one' | 'two' | 'slide-over' }))
 const LABELS: Record<string, string> = {
@@ -12,16 +11,28 @@ const LABELS: Record<string, string> = {
   'sidebar.more': 'More', 'sidebar.contacts': 'Contacts', 'sidebar.settings': 'Settings', 'sidebar.admin': 'Admin',
   'sidebar.navigation': 'Main navigation',
 }
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => LABELS[key] ?? key, i18n: { language: 'en' } }) }))
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, vars?: Record<string, string | number>) => {
+      const templates: Record<string, string> = {
+        'sidebar.badgeUnread': '{{name}}, unread messages', 'sidebar.badgeActivity': '{{name}}, new activity',
+        'sidebar.badgeMention': '{{name}}, you were mentioned', 'sidebar.badgeRequests': '{{name}}, contact requests: {{requests}}',
+      }
+      const template = templates[key]
+      return template ? template.replace(/{{(\w+)}}/g, (_, k) => String(vars?.[k])) : LABELS[key] ?? key
+    },
+    i18n: { language: 'en' },
+  }),
+}))
 vi.mock('@/hooks/usePaneMode', () => ({ usePaneMode: () => paneMode.value }))
+vi.mock('@fluux/sdk/react', () => ({ useConnectionStore: (select: (s: { jid: string }) => unknown) => select({ jid: 'me@example.org/phone' }) }))
+vi.mock('@fluux/sdk', () => ({ getDomain: (jid: string) => jid.split('@')[1].split('/')[0] }))
 
-function renderNav(props: Partial<React.ComponentProps<typeof BottomNav>> = {}, path = '/messages') {
+const QUIET = { unreadChats: false, roomTone: 'none' as const, pendingRequests: 0 }
+
+function renderNav(props: Partial<ComponentProps<typeof BottomNav>> = {}, path = '/messages') {
   const onNavigate = vi.fn()
-  render(
-    <MemoryRouter initialEntries={[path]}>
-      <BottomNav onNavigate={onNavigate} isAdmin={false} unreadChats={false} roomTone="none" pendingRequests={0} {...props} />
-    </MemoryRouter>,
-  )
+  render(<MemoryRouter initialEntries={[path]}><BottomNav onNavigate={onNavigate} {...QUIET} {...props} /></MemoryRouter>)
   return onNavigate
 }
 
@@ -29,68 +40,49 @@ describe('BottomNav (FLM-757: thumb-friendly phone navigation, Saved in the bar)
   let restore: (() => void) | undefined
   afterEach(() => { restore?.(); restore = undefined; paneMode.value = 'one' })
 
-  it('shows the five targets and marks the open section', () => {
-    renderNav({}, '/saved')
-    const labels = ['Chats', 'Rooms', 'Search', 'Saved', 'More']
-    for (const l of labels) expect(screen.getByRole('button', { name: l })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Saved' }).getAttribute('aria-current')).toBe('page')
-    expect(screen.getByRole('button', { name: 'Chats' }).getAttribute('aria-current')).toBeNull()
-  })
-
-  it('navigates from a tab', () => {
+  it.each([
+    ['Chats', 'messages'], ['Rooms', 'rooms'], ['Search', 'search'], ['Saved', 'saved'], ['More', 'more'],
+  ])('%s opens the %s view', (label, view) => {
     const onNavigate = renderNav()
-    fireEvent.click(screen.getByRole('button', { name: 'Rooms' }))
-    expect(onNavigate).toHaveBeenCalledWith('rooms')
+    fireEvent.click(screen.getByRole('button', { name: label }))
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith(view)
   })
 
-  it('marks More current while Settings is open', () => {
-    renderNav({}, '/settings/profile')
+  it('marks the open section as current and no other', () => {
+    renderNav({}, '/saved')
+    const current = screen.getAllByRole('button').filter((b) => b.getAttribute('aria-current') === 'page')
+    expect(current.map((b) => b.getAttribute('data-nav'))).toEqual(['saved'])
+  })
+
+  it.each(['/more', '/contacts', '/settings/profile', '/admin/users'])('marks More current on %s', (path) => {
+    renderNav({}, path)
     expect(screen.getByRole('button', { name: 'More' }).getAttribute('aria-current')).toBe('page')
   })
 
-  it('opens More with Contacts and Settings, and Admin only for administrators', () => {
-    const onNavigate = renderNav()
-    fireEvent.click(screen.getByRole('button', { name: 'More' }))
-    expect(screen.queryByRole('button', { name: 'Admin' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
-    expect(onNavigate).toHaveBeenCalledWith('settings')
-    expect(screen.queryByTestId('more-sheet')).toBeNull()
-  })
-
-  it('lists Admin for administrators', () => {
-    renderNav({ isAdmin: true })
-    fireEvent.click(screen.getByRole('button', { name: 'More' }))
-    expect(screen.getByRole('button', { name: 'Admin' })).toBeTruthy()
-  })
-
-  it('opens the account menu from the top row of More', () => {
+  it('shows no dot and plain names when nothing is pending', () => {
     renderNav()
-    fireEvent.click(screen.getByRole('button', { name: 'More' }))
-    fireEvent.click(screen.getByTestId('more-account'))
-    expect(useModalStore.getState().presenceMenu).toBe(true)
-    useModalStore.getState().close('presenceMenu')
+    expect(screen.queryAllByTestId('bottom-nav-dot')).toHaveLength(0)
+    expect(screen.getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Chats', 'Rooms', 'Search', 'Saved', 'More'])
   })
 
-  it('shows a red dot for unread chats, a neutral dot for quiet room activity and red for a mention', () => {
+  it('tells assistive technology what each dot means', () => {
     renderNav({ unreadChats: true, roomTone: 'neutral', pendingRequests: 2 })
-    const dot = (name: string) => screen.getByRole('button', { name }).querySelector('[data-testid="bottom-nav-dot"]')?.getAttribute('data-tone')
-    expect(dot('Chats')).toBe('strong')
-    expect(dot('Rooms')).toBe('neutral')
-    expect(dot('More (2)')).toBe('strong')
-    expect(dot('Search')).toBeUndefined()
+    const names = screen.getAllByRole('button').map((b) => b.getAttribute('aria-label'))
+    expect(names).toEqual(['Chats, unread messages', 'Rooms, new activity', 'Search', 'Saved', 'More, contact requests: 2'])
+    expect(screen.getByRole('button', { name: 'Rooms, new activity' }).querySelector('[data-tone="neutral"]')).not.toBeNull()
   })
 
-  it('shows no dot when nothing is pending, and a red one for a room mention', () => {
-    const { unmount } = render(<div />)
-    unmount()
+  it('shows a red @ dot and a mention name for a room mention', () => {
     renderNav({ roomTone: 'accent' })
-    expect(screen.getByRole('button', { name: 'Rooms' }).querySelector('[data-tone="strong"]')).not.toBeNull()
-    expect(screen.getByRole('button', { name: 'Chats' }).querySelector('[data-testid="bottom-nav-dot"]')).toBeNull()
+    const rooms = screen.getByRole('button', { name: 'Rooms, you were mentioned' })
+    expect(rooms.querySelector('[data-tone="strong"] svg')).not.toBeNull()
   })
 
-  it('is used only on a native phone below the two-pane width', () => {
+  it('is used only on a native phone in the one-pane layout', () => {
     restore = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
     expect(renderHook(() => useBottomNav()).result.current).toBe(true)
+    paneMode.value = 'slide-over'
+    expect(renderHook(() => useBottomNav()).result.current).toBe(false)
     paneMode.value = 'two'
     expect(renderHook(() => useBottomNav()).result.current).toBe(false)
     paneMode.value = 'one'
@@ -100,5 +92,34 @@ describe('BottomNav (FLM-757: thumb-friendly phone navigation, Saved in the bar)
     restore()
     restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
     expect(renderHook(() => useBottomNav()).result.current).toBe(false)
+  })
+})
+
+describe('MoreList', () => {
+  const renderMore = (props: Partial<ComponentProps<typeof MoreList>> = {}) => {
+    const onNavigate = vi.fn()
+    render(<MoreList onNavigate={onNavigate} isAdmin={false} pendingRequests={0} account={<button>Account row</button>} {...props} />)
+    return onNavigate
+  }
+
+  it('shows the account row and the server, then Contacts and Settings', () => {
+    const onNavigate = renderMore()
+    expect(screen.getByRole('button', { name: 'Account row' })).toBeTruthy()
+    expect(screen.getByTestId('more-server').textContent).toBe('example.org')
+    fireEvent.click(screen.getByRole('button', { name: 'Contacts' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(onNavigate.mock.calls).toEqual([['contacts'], ['settings']])
+  })
+
+  it('lists Admin only for administrators', () => {
+    renderMore()
+    expect(screen.queryByRole('button', { name: 'Admin' })).toBeNull()
+  })
+
+  it('opens Admin for an administrator and shows pending contact requests', () => {
+    const onNavigate = renderMore({ isAdmin: true, pendingRequests: 3 })
+    expect(screen.getByRole('button', { name: 'Contacts (3)' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Admin' }))
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith('admin')
   })
 })

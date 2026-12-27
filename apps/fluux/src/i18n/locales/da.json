@@ -111,7 +111,11 @@
         "saved": "Gemte",
         "chats": "Chats",
         "more": "Mere",
-        "navigation": "Hovednavigation"
+        "navigation": "Hovednavigation",
+        "badgeUnread": "{{name}}, ulæste beskeder",
+        "badgeActivity": "{{name}}, ny aktivitet",
+        "badgeMention": "{{name}}, du blev nævnt",
+        "badgeRequests": "{{name}}, kontaktanmodninger: {{requests}}"
     },
     "newMessage": {
         "title": "Ny besked",

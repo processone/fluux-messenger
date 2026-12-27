@@ -111,7 +111,11 @@
         "saved": "Enregistrés",
         "chats": "Discussions",
         "more": "Plus",
-        "navigation": "Navigation principale"
+        "navigation": "Navigation principale",
+        "badgeUnread": "{{name}}, messages non lus",
+        "badgeActivity": "{{name}}, nouvelle activité",
+        "badgeMention": "{{name}}, vous avez été mentionné",
+        "badgeRequests": "{{name}}, demandes de contact : {{requests}}"
     },
     "newMessage": {
         "title": "Nouveau message",

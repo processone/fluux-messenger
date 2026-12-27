@@ -1,9 +1,10 @@
 import { AndroidPushInvalidationError } from '@/platform/android/push'
-import React, { useState, useRef, useEffect, useCallback, type RefObject } from 'react'
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, type RefObject } from 'react'
 import { RegionErrorBoundary } from './RegionErrorBoundary'
 import { useTranslation } from 'react-i18next'
 import { useToastStore } from '@/stores/toastStore'
 import { detectRenderLoop, trackSelectorChange } from '@/utils/renderLoopDetector'
+import { noteListScroll, takeListRestore } from '@/utils/listOrigin'
 import { useWindowDrag, useRouteSync, useFollowUnarchivedActive } from '@/hooks'
 import { useHingePosture } from '@/hooks/useHingePosture'
 import { usePaneMode, RAIL_WIDTH_PX, LIST_WIDTH_REM } from '@/hooks/usePaneMode'
@@ -50,6 +51,7 @@ import {
   IconRailNavLink,
   IconRailButton,
   BottomNav,
+  MoreList,
   useBottomNav,
   ConversationList,
   ArchiveList,
@@ -86,7 +88,7 @@ interface SidebarProps {
   // Active contact JID for highlighting in directory view
   activeContactJid?: string | null
   // Handler for view changes - ensures all state cleanup happens in one place
-  onViewChange: (view: SidebarView, targetJid?: string) => void
+  onViewChange: (view: SidebarView, targetJid?: string, options?: { listRoot?: boolean }) => void
   /** Opens saved messages. Owned above the sidebar and the Saved pane, so a pending room join outlives both. */
   savedOpener: SavedOpener
 }
@@ -175,6 +177,12 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
   const slideShown = slide && !!slideOver?.shown
   const slideModal = slide && !!slideOver?.modal
   const sidebarRef = useRef<HTMLElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  // Back from a chat that opened out of Search or Saved restores that list's scroll position.
+  useLayoutEffect(() => {
+    const top = takeListRestore(sidebarView)
+    if (top !== null && scrollRef.current) scrollRef.current.scrollTop = top
+  }, [sidebarView])
 
   // A half-open foldable iPhone in landscape splits the window at the hinge: the rail and the
   // list end there, and the width follows the hinge rather than the saved width (.hinge-aside).
@@ -295,6 +303,26 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
 
   // totalUnread is computed directly via useChatStore selector above
 
+  const accountMenu = (
+    <AccountMenu
+      zoneRef={accountRef}
+      onOpenProfile={() => navigateToSettings('profile')}
+      onOpenAbout={() => openSettingsCategory('about')}
+      onLogout={(shouldCleanLocalData) =>
+        performLogout({ disconnect, push: client.push, jid, shouldCleanLocalData }).catch(error => {
+          if (error instanceof AndroidPushInvalidationError) {
+            useToastStore.getState().addToast('error', t('settings.androidPush.logoutBlocked'), 0)
+            return
+          }
+          console.warn('[Fluux] Logout could not confirm local data erasure:', error)
+          useToastStore.getState().addToast('error', error instanceof PartialLogoutCleanupError
+            ? t('menu.partialLogoutCleanup', { defaultValue: 'Cached messages cleared. Search index remains. Retry with Clear local data.' })
+            : `${t('menu.cleanLocalData')}: ${t('contacts.error')}`)
+        })
+      }
+    />
+  )
+
   return (
     <aside
       ref={sidebarRef}
@@ -410,6 +438,7 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
                 : sidebarView === 'admin' ? t('sidebar.admin')
                 : sidebarView === 'settings' ? t('sidebar.settings')
                 : sidebarView === 'saved' ? t('saved.title')
+                : sidebarView === 'more' ? t('sidebar.more')
                 : t('sidebar.search')}</h1>
             </ConnectionStepSlot>
           </div>
@@ -449,7 +478,7 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
           tabIndex={0}
           className="focus-zone flex-1 min-h-0 p-0.5"
         >
-          <div className="sidebar-scroll h-full overflow-y-auto rounded-sm py-0.5 px-0.5">
+          <div ref={scrollRef} onScroll={(e) => noteListScroll(sidebarView, e.currentTarget.scrollTop)} className="sidebar-scroll h-full overflow-y-auto rounded-sm py-0.5 px-0.5">
             <SidebarZoneContext.Provider value={sidebarListRef}>
               <div key={sidebarView} className={sidebarView === 'contacts' ? 'h-full' : 'h-full multi-pane:h-auto'} style={{ animation: 'sidebar-view-enter var(--fluux-duration-fast) var(--fluux-ease-standard)' }}>
               <RegionErrorBoundary region="sidebar-list">
@@ -466,6 +495,8 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
                 />
               ) : sidebarView === 'search' ? (
                 <SearchView />
+              ) : sidebarView === 'more' ? (
+                <MoreList onNavigate={(view) => onViewChange(view)} isAdmin={isAdmin} pendingRequests={pendingRequestCount} account={accountMenu} />
               ) : sidebarView === 'saved' ? (
                 <SavedView problems={savedOpener.problems} onOpen={savedOpener.open} />
               ) : sidebarView === 'settings' ? (
@@ -480,32 +511,19 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
           </div>
         </div>
 
+        {!bottomNav && (
+        <>
         {/* User panel: one account row; the menu holds presence, status, profile and the general items */}
-        <div className={`sidebar-account-footer px-2 pt-2 pb-safe-2 bg-fluux-sidebar border-t border-fluux-bg${bottomNav ? ' hidden' : ''}`}>
-          <AccountMenu
-            zoneRef={accountRef}
-            onOpenProfile={() => navigateToSettings('profile')}
-            onOpenAbout={() => openSettingsCategory('about')}
-            onLogout={(shouldCleanLocalData) =>
-              performLogout({ disconnect, push: client.push, jid, shouldCleanLocalData }).catch(error => {
-                if (error instanceof AndroidPushInvalidationError) {
-                  useToastStore.getState().addToast('error', t('settings.androidPush.logoutBlocked'), 0)
-                  return
-                }
-                console.warn('[Fluux] Logout could not confirm local data erasure:', error)
-                useToastStore.getState().addToast('error', error instanceof PartialLogoutCleanupError
-                  ? t('menu.partialLogoutCleanup', { defaultValue: 'Cached messages cleared. Search index remains. Retry with Clear local data.' })
-                  : `${t('menu.cleanLocalData')}: ${t('contacts.error')}`)
-              })
-            }
-          />
+        <div className={`sidebar-account-footer px-2 pt-2 pb-safe-2 bg-fluux-sidebar border-t border-fluux-bg`}>
+          {accountMenu}
         </div>
+        </>
+        )}
       </div>
 
       {bottomNav && (
         <BottomNav
-          onNavigate={railNavigate}
-          isAdmin={isAdmin}
+          onNavigate={(view) => onViewChange(view, undefined, { listRoot: true })}
           unreadChats={totalUnread > 0}
           roomTone={roomTabTone}
           pendingRequests={pendingRequestCount}

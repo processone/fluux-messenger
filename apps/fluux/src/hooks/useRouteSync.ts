@@ -69,6 +69,8 @@ export interface RouteActions {
   navigateToSearch: (options?: NavigateOptions) => void
   /** Navigate to the saved messages view */
   navigateToSaved: (options?: NavigateOptions) => void
+  /** Navigate to the phone More list */
+  navigateToMore: (options?: NavigateOptions) => void
   /** Deterministic "go up" within current tab (detail → list, or list → messages) */
   navigateUp: () => void
 }
@@ -95,6 +97,9 @@ function parseRoute(pathname: string): SidebarView {
   }
   if (pathname.startsWith('/saved')) {
     return 'saved'
+  }
+  if (pathname.startsWith('/more')) {
+    return 'more'
   }
 
   // Default to messages
@@ -270,6 +275,11 @@ export function useRouteSync(): RouteState & RouteActions {
     void navigate('/saved', opts)
   }, [navigate])
 
+  const navigateToMore = useCallback((options?: NavigateOptions) => {
+    const opts = options?.replace ? { replace: true } : undefined
+    void navigate('/more', opts)
+  }, [navigate])
+
   // Deterministic "go up" - navigates from detail to list within current tab.
   // Uses replace to keep the history stack clean.
   const navigateUp = useCallback(() => {
@@ -302,6 +312,7 @@ export function useRouteSync(): RouteState & RouteActions {
     navigateToSettings,
     navigateToSearch,
     navigateToSaved,
+    navigateToMore,
     navigateUp,
   }
 }

@@ -651,6 +651,46 @@ describe('useViewNavigation', () => {
       setMockState({ isSmallScreen: true })
     })
 
+    // FLM-757: on a phone, tapping the Chats or Rooms tab shows the list, even when a thread was
+    // open before the window narrowed. Opening it would also mark it read.
+    it('shows the Chats list on a tab tap with a remembered thread, and reads nothing', () => {
+      setMockState({ activeConversationId: 'user2@example.com' })
+      const { result } = renderHook(() => useViewNavigation(null), { wrapper: createWrapper('/messages/user2@example.com') })
+      act(() => { result.current.navigateToView('rooms', undefined, { listRoot: true }) })
+      setMockState({ activeConversationId: null })
+      mockActivateConversation.mockClear()
+      mockMarkChatAsRead.mockClear()
+      act(() => { result.current.navigateToView('messages', undefined, { listRoot: true }) })
+      expect(getDecodedPath()).toBe('/messages')
+      expect(mockActivateConversation).toHaveBeenCalledWith(null)
+      expect(mockMarkChatAsRead).not.toHaveBeenCalled()
+    })
+
+    it('shows the Rooms list on a tab tap with a remembered room', () => {
+      setMockState({ activeRoomJid: 'room@conference.example.com' })
+      const { result } = renderHook(() => useViewNavigation(null), { wrapper: createWrapper('/rooms/room@conference.example.com') })
+      act(() => { result.current.navigateToView('messages', undefined, { listRoot: true }) })
+      setMockState({ activeRoomJid: null })
+      act(() => { result.current.navigateToView('rooms', undefined, { listRoot: true }) })
+      expect(getDecodedPath()).toBe('/rooms')
+      expect(mockActivateRoom).toHaveBeenLastCalledWith(null)
+    })
+
+    it('still restores the remembered thread without the list-root intent', () => {
+      setMockState({ activeConversationId: 'user2@example.com' })
+      const { result } = renderHook(() => useViewNavigation(null), { wrapper: createWrapper('/messages/user2@example.com') })
+      act(() => { result.current.navigateToView('rooms') })
+      setMockState({ activeConversationId: null })
+      act(() => { result.current.navigateToView('messages') })
+      expect(getDecodedPath()).toBe('/messages/user2@example.com')
+    })
+
+    it('opens the phone More list', () => {
+      const { result } = renderHook(() => useViewNavigation(null), { wrapper: createWrapper('/messages') })
+      act(() => { result.current.navigateToView('more') })
+      expect(getDecodedPath()).toBe('/more')
+    })
+
     it('should skip auto-selection when navigating to messages on small screen', () => {
       setMockState({
         conversations: new Map([

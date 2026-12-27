@@ -62,6 +62,8 @@ import { useSavedOpener } from '@/hooks/useSavedOpener'
 import { useReactionNotifications } from '@/hooks/useReactionNotifications'
 import { reportStartupShell } from '@/utils/startupRecovery'
 import { useEasterEggNotifications } from '@/hooks/useEasterEggNotifications'
+import { useBottomNav } from '@/components/sidebar-components/BottomNav'
+import { captureListOrigin, clearListOrigin, takeListOrigin } from '@/utils/listOrigin'
 import { useFocusZones, useViewNavigation, usePaneMode, getPaneMode, occupantsCoverRoom, isMobileWeb, useWindowVisibility, useRouteSync, useDayBoundaryWatcher, type FocusZoneRefs } from '@/hooks'
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts'
 import { resolveEncryptionSubPage } from './settings-components/encryptionPages'
@@ -345,6 +347,7 @@ function ChatLayoutContent() {
   const roomActivationPending = useRoomStore((s) => s.activationPending)
   const searchPreviewResult = useSearchStore((s) => s.previewResult)
   const paneMode = usePaneMode()
+  const bottomNav = useBottomNav()
   const isSmallViewport = paneMode === 'one'
   // Slide-over layout: the list slides over the conversation, opened from the rail.
   const [slideListOpen, setSlideListOpen] = useState(false)
@@ -438,6 +441,7 @@ function ChatLayoutContent() {
     navigateToSettings,
     navigateToSearch,
     navigateToSaved,
+    navigateToMore,
   } = useViewNavigation(selectedContact)
 
   // ── Scroll-debug: SCREEN navigation trace ────────────────────────────────
@@ -555,8 +559,9 @@ function ChatLayoutContent() {
   useEffect(() => {
     if (status !== 'online') return
 
+    // More exists only as a phone list, so a restored session opens Chats instead.
     const viewState: ViewStateData = {
-      sidebarView,
+      sidebarView: sidebarView === 'more' ? 'messages' : sidebarView,
       activeConversationId: activeConversationId ?? null,
       activeRoomJid: activeRoomJid ?? null,
       selectedContactJid: selectedContactJid,
@@ -794,12 +799,12 @@ function ChatLayoutContent() {
 
   // Handle sidebar view changes - delegates to useViewNavigation hook
   // Per-tab memory and side effects now handled by the hook
-  const handleSidebarViewChange = (newView: SidebarView, targetJid?: string) => {
+  const handleSidebarViewChange = (newView: SidebarView, targetJid?: string, options?: { listRoot?: boolean }) => {
     // Clear selected contact when switching views
     setSelectedContactJid(null)
 
     // Navigate using the hook (handles per-tab memory and mark-as-read)
-    navigateToView(newView, targetJid)
+    navigateToView(newView, targetJid, options)
 
     // When switching to a non-admin view, close the admin panel
     if (newView !== 'admin') {
@@ -814,10 +819,10 @@ function ChatLayoutContent() {
   const openPinned = useCallback((view: 'messages' | 'rooms', jid: string) => {
     sidebarNavigation.current.handleSidebarViewChange(view, jid)
   }, [])
-  const selectInSidebar = useCallback((view: SidebarView, jid?: string) => {
+  const selectInSidebar = useCallback((view: SidebarView, jid?: string, options?: { listRoot?: boolean }) => {
     // A row selection must leave the Admin category intact for Forward navigation.
     if (view === 'messages' && jid) sidebarNavigation.current.navigateToView('messages', jid)
-    else sidebarNavigation.current.handleSidebarViewChange(view, jid)
+    else sidebarNavigation.current.handleSidebarViewChange(view, jid, options)
   }, [])
   const openPinnedByIndex = (index: number) => {
     const pin = pinnedStore.getState().pins[index]
@@ -874,7 +879,8 @@ function ChatLayoutContent() {
   const handleAdminBack = () => {
     clearAdminSession()
     setAdminCategory(null)
-    navigateToMessages(undefined, { replace: true })
+    if (bottomNav) navigateToMore({ replace: true })
+    else navigateToMessages(undefined, { replace: true })
   }
 
   // Handle mobile back from settings view - go back to settings sidebar (no category selected)
@@ -927,17 +933,45 @@ function ChatLayoutContent() {
     return true
   }, [isConversationViewDisplayed, activeRoomJid, activeConversationId, markRoomRead, markChatRead])
 
+  // Back from a chat or room that opened out of Search or Saved returns to that list.
+  const backToOrigin = () => {
+    const view = takeListOrigin()
+    if (!view) return false
+    if (view === 'search') navigateToSearch({ replace: true })
+    else navigateToSaved({ replace: true })
+    return true
+  }
+
   const handleChatBack = () => {
     hasAutoSelectedRef.current = true
     void activateConversation(null)
-    navigateToMessages(undefined, { replace: true })
+    if (!backToOrigin()) navigateToMessages(undefined, { replace: true })
   }
 
   const handleRoomBack = () => {
     hasAutoSelectedRoomRef.current = true
     void activateRoom(null)
-    navigateToRooms(undefined, { replace: true })
+    if (!backToOrigin()) navigateToRooms(undefined, { replace: true })
   }
+
+  // Remember which list a conversation opened from on a phone, and forget it once the user
+  // moves anywhere that is not a conversation.
+  const prevViewRef = useRef(sidebarView)
+  const conversationOpening = !!(activeConversationId || activeRoomJid || chatActivationPending || roomActivationPending)
+  useEffect(() => {
+    const prev = prevViewRef.current
+    if (prev === sidebarView) return
+    prevViewRef.current = sidebarView
+    if (sidebarView === 'messages' || sidebarView === 'rooms') {
+      // A tab tap lands on the bare list; only a row that opened a conversation is an origin.
+      if (bottomNav && conversationOpening && (prev === 'search' || prev === 'saved')) captureListOrigin(prev)
+    } else clearListOrigin()
+  }, [sidebarView, bottomNav, conversationOpening])
+
+  // More exists only on a phone; widening shows Chats instead.
+  useEffect(() => {
+    if (sidebarView === 'more' && !bottomNav) navigateToMessages(undefined, { replace: true })
+  }, [sidebarView, bottomNav, navigateToMessages])
 
   const focusListAfterClose = useRef<'messages' | 'rooms' | null>(null)
   const closeConversation = () => {
@@ -1338,7 +1372,7 @@ function ChatLayoutContent() {
       <div className={`chrome-frame flex flex-1 min-h-0 ${previewBack ? 'relative overflow-hidden' : ''}`}>
         {/* Left Sidebar - Conversations */}
         {/* Hidden on mobile when conversation or room is active, full width on mobile */}
-        <div className={`${previewBack ? 'absolute inset-0 flex w-full' : adminHasMainContent ? 'flex w-auto' : hasActiveContent ? 'hidden multi-pane:flex w-full' : 'flex w-full'} multi-pane:w-auto`} inert={previewBack || undefined} aria-hidden={previewBack || undefined} data-testid="sidebar-pane">
+        <div className={`${previewBack ? 'absolute inset-0 flex w-full' : adminHasMainContent && !bottomNav ? 'flex w-auto' : hasActiveContent ? 'hidden multi-pane:flex w-full' : 'flex w-full'} multi-pane:w-auto`} inert={previewBack || undefined} aria-hidden={previewBack || undefined} data-testid="sidebar-pane">
           <RegionErrorBoundary region="sidebar" variant="panel" resetKey={sidebarView}>
           <Sidebar
             mobileRailOnly={!!adminHasMainContent}

@@ -111,7 +111,11 @@
         "saved": "שמורות",
         "chats": "צ'אטים",
         "more": "עוד",
-        "navigation": "ניווט ראשי"
+        "navigation": "ניווט ראשי",
+        "badgeUnread": "{{name}}, הודעות שלא נקראו",
+        "badgeActivity": "{{name}}, פעילות חדשה",
+        "badgeMention": "{{name}}, הוזכרת",
+        "badgeRequests": "{{name}}, בקשות איש קשר: {{requests}}"
     },
     "newMessage": {
         "title": "הודעה חדשה",

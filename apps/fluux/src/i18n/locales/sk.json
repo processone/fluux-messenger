@@ -111,7 +111,11 @@
         "saved": "Uložené",
         "chats": "Čety",
         "more": "Viac",
-        "navigation": "Hlavná navigácia"
+        "navigation": "Hlavná navigácia",
+        "badgeUnread": "{{name}}, neprečítané správy",
+        "badgeActivity": "{{name}}, nová aktivita",
+        "badgeMention": "{{name}}, boli ste spomenutý",
+        "badgeRequests": "{{name}}, žiadosti o kontakt: {{requests}}"
     },
     "newMessage": {
         "title": "Nová správa",
