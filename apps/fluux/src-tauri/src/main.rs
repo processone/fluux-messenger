@@ -2776,9 +2776,14 @@ mod tests {
 
     #[cfg(not(target_os = "macos"))]
     const PROBE_SERVICE: &str = "com.processone.fluux.keyring-probe";
-    const PROBE_SIGN_INS: [&str; 4] = ["alice@example.com", "bob@example.org", "carol@example.net", "last_user"];
+    const PROBE_SIGN_INS: [&str; 5] = ["alice@example.com", "bob@example.org", "carol@example.net", "alex@bücher.example", "last_user"];
     const PROBE_KEPT: &str = "openpgp_passphrase:alice@example.com";
-    const PROBE_PASSES: [&str; 3] = ["logout", "logout from what an earlier version left", "logout with nothing saved"];
+    const PROBE_PASSES: [&str; 4] = [
+        "logout",
+        "logout from what an earlier version left",
+        "logout after a switch from an internationalized address",
+        "logout with nothing saved",
+    ];
 
     /// Erases what the keyring probe wrote, also when an assertion fails
     /// first, so a failed run leaves no test credentials in a real keyring.
@@ -2795,8 +2800,10 @@ mod tests {
     }
 
     /// Saves and erases on the ordered path the app's commands take: a
-    /// switch, what an earlier version left, and nothing saved. `known`
-    /// stands for the accounts the app remembers using on the device.
+    /// switch, what an earlier version left, a switch from an address whose
+    /// entry Windows finds only under the spelling it was saved with, which
+    /// `known` leaves out, and nothing saved. `known` stands for the accounts
+    /// the app remembers using on the device.
     /// `fail_after` fails the probe once that pass has saved.
     fn keyring_probe(keyring: &impl credentials::SecretStore, known: &[String], fail_after: Option<&str>) {
         let present = || -> Vec<&str> {
@@ -2833,7 +2840,12 @@ mod tests {
                     keyring.set("alice@example.com", &entry("alice@example.com")).unwrap();
                     keyring.set("last_user", "alice@example.com").unwrap();
                     sign_in("bob@example.org");
-                    &PROBE_SIGN_INS
+                    &["alice@example.com", "bob@example.org", "carol@example.net", "last_user"]
+                }
+                "logout after a switch from an internationalized address" => {
+                    sign_in("alex@bücher.example");
+                    sign_in("bob@example.org");
+                    &["bob@example.org", "alex@bücher.example", "last_user"]
                 }
                 _ => &[],
             };
