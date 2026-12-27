@@ -877,6 +877,7 @@
             "deviceNotIncludedHelp": "Preberite sporočilo na napravi, ki ga že lahko odpre, ali prosite pošiljatelja, naj preveri to napravo ter sporočilo znova šifrira in pošlje."
         },
         "verifyPeer": {
+            "startCheck": "Začni preverjanje",
             "liveBody": "Prosite {{name}}, naj odpre Fluux.",
             "waiting": "Čakanje na {{name}}…",
             "notCompleted": "Preverjanje ni bilo dokončano.",

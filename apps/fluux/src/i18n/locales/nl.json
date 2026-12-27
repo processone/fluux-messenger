@@ -871,6 +871,7 @@
             "deviceNotIncludedHelp": "Lees het bericht op een apparaat dat het al kan openen, of vraag de afzender dit apparaat te verifiëren en het bericht opnieuw te versleutelen en te versturen."
         },
         "verifyPeer": {
+            "startCheck": "Controle starten",
             "liveBody": "Vraag {{name}} om Fluux te openen.",
             "waiting": "Wachten op {{name}}…",
             "notCompleted": "De controle is niet voltooid.",

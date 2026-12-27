@@ -876,6 +876,7 @@
             "deviceNotIncludedHelp": "Leia a mensagem num dispositivo que já a pode abrir ou peça ao remetente para verificar este dispositivo e reenviar a mensagem com uma nova encriptação."
         },
         "verifyPeer": {
+            "startCheck": "Iniciar verificação",
             "liveBody": "Peça a {{name}} para abrir o Fluux.",
             "waiting": "À espera de {{name}}…",
             "notCompleted": "A verificação não foi concluída.",

@@ -877,6 +877,7 @@
             "deviceNotIncludedHelp": "Přečtěte si zprávu na zařízení, které ji už může otevřít, nebo požádejte odesílatele, aby toto zařízení ověřil a zprávu znovu zašifroval a odeslal."
         },
         "verifyPeer": {
+            "startCheck": "Zahájit ověření",
             "liveBody": "Požádejte {{name}}, aby otevřel(a) Fluux.",
             "waiting": "Čeká se na {{name}}…",
             "notCompleted": "Ověření nebylo dokončeno.",

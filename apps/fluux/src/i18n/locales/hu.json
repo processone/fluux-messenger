@@ -871,6 +871,7 @@
             "deviceNotIncludedHelp": "Olvasd el az üzenetet egy olyan eszközön, amely már meg tudja nyitni, vagy kérd meg a küldőt, hogy ellenőrizze ezt az eszközt, majd új titkosítással küldje el újra az üzenetet."
         },
         "verifyPeer": {
+            "startCheck": "Ellenőrzés indítása",
             "liveBody": "Kérje meg {{name}} felhasználót, hogy nyissa meg a Fluuxot.",
             "waiting": "Várakozás rá: {{name}}…",
             "notCompleted": "Az ellenőrzés nem fejeződött be.",

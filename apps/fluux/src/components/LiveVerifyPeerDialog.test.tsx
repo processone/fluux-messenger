@@ -29,6 +29,7 @@ function setup() {
   const onClose = vi.fn()
   const onSaved = vi.fn()
   const view = render(<LiveVerifyPeerDialog manager={manager as unknown as E2EEManager} peerJid={request.peer} peerName="Bob" peerFingerprint={fingerprint} peerIdentityId={fingerprint} ownFingerprint={request.ownFingerprint} onClose={onClose} onSaved={onSaved} />)
+  fireEvent.click(screen.getByRole('button', { name: 'chat.verifyPeer.startCheck' }))
   const emit = (session: SasSession) => act(() => { current = session.state === 'ended' ? null : session; listener?.(session) })
   return { manager, emit, onClose, onSaved, view }
 }
@@ -60,6 +61,8 @@ describe('live verification dialog', () => {
       cancelSasCheck: vi.fn(async () => {}),
     }
     render(<StrictMode><LiveVerifyPeerDialog manager={manager as unknown as E2EEManager} peerJid={request.peer} peerName="Bob" peerFingerprint={fingerprint} peerIdentityId={fingerprint} ownFingerprint={request.ownFingerprint} onClose={() => {}} onSaved={() => {}} /></StrictMode>)
+    expect(manager.startSasCheck).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'chat.verifyPeer.startCheck' }))
     await screen.findByText('chat.verifyPeer.waiting')
     expect(manager.startSasCheck).toHaveBeenCalledOnce()
     expect(manager.cancelSasCheck).not.toHaveBeenCalled()
@@ -82,8 +85,7 @@ describe('live verification dialog', () => {
     h.emit({ ...request, state: 'ended', endReason: 'expired' })
     expect(screen.getByRole('alert')).toHaveTextContent('chat.verifyPeer.notCompleted')
     expect(screen.queryByRole('textbox')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'chat.verifyPeer.showFullFingerprints' }))
-    expect(screen.getByText('A1B2 C3D4 E5F6 A1B2 C3D4 E5F6 A1B2 C3D4 E5F6 A1B2')).toBeVisible()
+    expect(await screen.findByText('A1B2 C3D4 E5F6 A1B2 C3D4 E5F6 A1B2 C3D4 E5F6 A1B2')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'chat.verifyPeer.confirmByFingerprint' }))
     await waitFor(() => expect(h.onSaved).toHaveBeenCalledOnce())
     expect(h.manager.setIdentityTrust).toHaveBeenCalledExactlyOnceWith('openpgp', request.peer, fingerprint, 'verified')
@@ -108,6 +110,15 @@ describe('live verification dialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'chat.verifyPeer.confirmAction' }))
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('chat.verifyPeer.notCompleted'))
     expect(h.onSaved).not.toHaveBeenCalled()
+  })
+
+  it('closes quietly when an incoming crossed request replaces this attempt', async () => {
+    const h = setup()
+    await screen.findByText('chat.verifyPeer.waiting')
+    h.emit({ ...request, state: 'ended', endReason: 'crossed' })
+    await waitFor(() => expect(h.onClose).toHaveBeenCalledExactlyOnceWith('crossed'))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(h.manager.setIdentityTrust).not.toHaveBeenCalled()
   })
 
   it('cancels the current attempt immediately when the dialog is closed', async () => {

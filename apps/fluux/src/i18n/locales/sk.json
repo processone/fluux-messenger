@@ -876,6 +876,7 @@
             "deviceNotIncludedHelp": "Prečítajte si správu na zariadení, ktoré ju už môže otvoriť, alebo požiadajte odosielateľa, aby toto zariadenie overil a správu znovu zašifroval a odoslal."
         },
         "verifyPeer": {
+            "startCheck": "Spustiť overenie",
             "liveBody": "Požiadajte {{name}}, aby otvoril(a) Fluux.",
             "waiting": "Čaká sa na {{name}}…",
             "notCompleted": "Overenie sa nedokončilo.",

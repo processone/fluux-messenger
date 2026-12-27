@@ -871,6 +871,7 @@
             "deviceNotIncludedHelp": "Read this message on a device that can already open it, or ask the sender to verify this device and resend the message with fresh encryption."
         },
         "verifyPeer": {
+            "startCheck": "Start check",
             "liveBody": "Ask {{name}} to open Fluux.",
             "waiting": "Waiting for {{name}}…",
             "notCompleted": "The check did not complete.",

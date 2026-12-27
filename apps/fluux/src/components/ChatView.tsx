@@ -332,20 +332,17 @@ export function ChatView({ onBack, onSwitchToMessages, onSearchInConversation, o
               peerIdentityId={verifyDialogState.identityId ?? ''}
               ownFingerprint={verifyDialogState.ownFingerprint}
               alreadyVerified={encryptionState.kind === 'encrypted' && encryptionState.trust === 'verified'}
-              onClose={() => { setVerifyDialogState({ open: false }); addToast('error', t('chat.verifyPeer.notCompleted')) }}
+              onClose={(reason) => { setVerifyDialogState({ open: false }); if (!reason) addToast('error', t('chat.verifyPeer.notCompleted')) }}
               onSaved={() => { setVerifyDialogState({ open: false }); addToast('success', t('chat.verifyPeer.confirmSuccess')) }}
               onRevoke={() => void decideTrust('tofu', 'contacts.encryption.removeVerificationSuccess')}
             />
           )}
           {verifyDialogState.open && jid && verifyDialogState.protocolId !== 'openpgp' && (
             <VerifyPeerDialog
-              protocolId={verifyDialogState.protocolId}
               peerIdentity={verifyDialogState.peerIdentity}
               peerName={activeConversation.name}
-              peerJid={verifyDialogState.peerJid}
               peerFingerprint={verifyDialogState.peerFingerprint}
               ownJid={jid}
-              ownFingerprint={verifyDialogState.ownFingerprint}
               omemoFingerprintSource={client.e2ee}
               alreadyVerified={verifyDialogState.protocolId === OMEMO_ID
                 ? verifyDialogState.peerIdentity?.trust === 'verified'

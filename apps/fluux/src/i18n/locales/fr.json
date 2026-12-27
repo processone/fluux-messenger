@@ -874,6 +874,7 @@
             "deviceNotIncludedHelp": "Lisez ce message sur un appareil qui peut déjà l’ouvrir, ou demandez à l’expéditeur de vérifier cet appareil et de renvoyer le message avec un nouveau chiffrement."
         },
         "verifyPeer": {
+            "startCheck": "Démarrer la vérification",
             "liveBody": "Demandez à {{name}} d’ouvrir Fluux.",
             "waiting": "En attente de {{name}}…",
             "notCompleted": "La vérification n’a pas abouti.",

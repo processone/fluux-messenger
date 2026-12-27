@@ -871,6 +871,7 @@
             "deviceNotIncludedHelp": "Les meldingen på en enhet som allerede kan åpne den, eller be avsenderen bekrefte denne enheten og sende meldingen på nytt med ny kryptering."
         },
         "verifyPeer": {
+            "startCheck": "Start kontroll",
             "liveBody": "Be {{name}} åpne Fluux.",
             "waiting": "Venter på {{name}}…",
             "notCompleted": "Kontrollen ble ikke fullført.",

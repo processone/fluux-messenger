@@ -874,6 +874,7 @@
             "deviceNotIncludedHelp": "Izlasiet ziņojumu ierīcē, kas to jau var atvērt, vai lūdziet sūtītājam pārbaudīt šo ierīci un nosūtīt ziņojumu vēlreiz ar jaunu šifrējumu."
         },
         "verifyPeer": {
+            "startCheck": "Sākt pārbaudi",
             "liveBody": "Lūdziet {{name}} atvērt Fluux.",
             "waiting": "Gaida {{name}}…",
             "notCompleted": "Pārbaude netika pabeigta.",

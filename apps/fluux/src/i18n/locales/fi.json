@@ -871,6 +871,7 @@
             "deviceNotIncludedHelp": "Lue viesti laitteella, joka voi jo avata sen, tai pyydä lähettäjää vahvistamaan tämä laite sekä salaamaan ja lähettämään viesti uudelleen."
         },
         "verifyPeer": {
+            "startCheck": "Aloita tarkistus",
             "liveBody": "Pyydä käyttäjää {{name}} avaamaan Fluux.",
             "waiting": "Odotetaan käyttäjää {{name}}…",
             "notCompleted": "Tarkistus ei valmistunut.",

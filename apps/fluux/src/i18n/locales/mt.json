@@ -879,6 +879,7 @@
             "deviceNotIncludedHelp": "Aqra l-messaġġ fuq apparat li diġà jista’ jiftħu, jew itlob lill-mittent jivverifika dan l-apparat u jerġa’ jibgħat il-messaġġ b’kriptaġġ ġdid."
         },
         "verifyPeer": {
+            "startCheck": "Ibda l-verifika",
             "liveBody": "Staqsi lil {{name}} biex jiftaħ Fluux.",
             "waiting": "Qed nistennew lil {{name}}…",
             "notCompleted": "Il-verifika ma tlestietx.",

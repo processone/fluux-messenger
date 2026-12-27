@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useXMPPContext, type E2EEManager, type SasSession } from '@fluux/sdk'
+import { useRosterStore } from '@fluux/sdk/react'
 import { LiveSasController } from '@/e2ee/liveSasController'
 import { useToastStore } from '@/stores/toastStore'
 import { LiveVerifyPeerDialog } from './LiveVerifyPeerDialog'
@@ -31,6 +32,8 @@ export function IncomingSasCheck() {
   }, [manager])
 
   const request = requests[0]
+  const peer = selected?.session.peer ?? request?.peer
+  const peerName = useRosterStore((state) => peer ? state.contacts.get(peer)?.name : undefined) || peer || ''
   const remove = (session: SasSession) => setRequests((current) => current.filter((item) => item.id !== session.id || item.peer !== session.peer))
   const decline = () => {
     if (!manager || !request) return
@@ -49,17 +52,17 @@ export function IncomingSasCheck() {
   }
 
   if (selected && manager === selected.manager) return <LiveVerifyPeerDialog
-    manager={manager} controller={selected.controller} peerJid={selected.session.peer} peerName={selected.session.peer}
+    manager={manager} controller={selected.controller} peerJid={selected.session.peer} peerName={peerName}
     peerFingerprint={selected.session.peerFingerprint} peerIdentityId={selected.session.peerIdentityId}
     ownFingerprint={selected.session.ownFingerprint} incomingFailed={selected.failed}
-    onClose={() => { setSelected(null); addToast('error', t('chat.verifyPeer.notCompleted')) }}
+    onClose={(reason) => { setSelected(null); if (!reason) addToast('error', t('chat.verifyPeer.notCompleted')) }}
     onSaved={() => { setSelected(null); addToast('success', t('chat.verifyPeer.confirmSuccess')) }}
   />
   if (selected || !request || !manager || manager.getSasCheck(request.peer)?.id !== request.id) return null
   return <ModalOverlay onClose={decline} width="max-w-sm" panelProps={{ role: 'dialog', 'aria-modal': true, 'aria-label': t('chat.verifyPeer.incomingTitle') }}>
     <div className="p-5">
       <h3 className="text-lg font-semibold text-fluux-text">{t('chat.verifyPeer.incomingTitle')}</h3>
-      <p className="text-sm text-fluux-muted mt-2">{t('chat.verifyPeer.incomingBody', { name: request.peer })}</p>
+      <p className="text-sm text-fluux-muted mt-2">{t('chat.verifyPeer.incomingBody', { name: peerName })}</p>
       <div className="flex justify-end gap-2 mt-5">
         <button type="button" onClick={decline} className="px-4 py-2 text-sm bg-fluux-hover rounded-lg">{t('events.decline')}</button>
         <button type="button" onClick={accept} className="px-4 py-2 text-sm bg-fluux-brand text-white rounded-lg">{t('common.accept')}</button>

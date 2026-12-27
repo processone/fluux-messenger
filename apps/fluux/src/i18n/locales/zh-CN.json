@@ -871,6 +871,7 @@
             "deviceNotIncludedHelp": "请在已能打开这条消息的设备上阅读，或请发送者验证此设备后，重新加密并发送这条消息。"
         },
         "verifyPeer": {
+            "startCheck": "开始验证",
             "liveBody": "请让 {{name}} 打开 Fluux。",
             "waiting": "正在等待 {{name}}…",
             "notCompleted": "验证未完成。",

@@ -874,6 +874,7 @@
             "deviceNotIncludedHelp": "Lies die Nachricht auf einem Gerät, das sie bereits öffnen kann, oder bitte den Absender, dieses Gerät zu verifizieren und die Nachricht erneut zu verschlüsseln und zu senden."
         },
         "verifyPeer": {
+            "startCheck": "Überprüfung starten",
             "liveBody": "Bitte {{name}}, Fluux zu öffnen.",
             "waiting": "Warten auf {{name}}…",
             "notCompleted": "Die Überprüfung wurde nicht abgeschlossen.",

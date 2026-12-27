@@ -873,6 +873,7 @@
             "deviceNotIncludedHelp": "Loe sõnumit seadmes, mis saab selle juba avada, või palu saatjal see seade kinnitada ja sõnum uuesti krüpteerida ning saata."
         },
         "verifyPeer": {
+            "startCheck": "Alusta kontrolli",
             "liveBody": "Palu kasutajal {{name}} Fluux avada.",
             "waiting": "Ootan kasutajat {{name}}…",
             "notCompleted": "Kontroll ei lõppenud.",

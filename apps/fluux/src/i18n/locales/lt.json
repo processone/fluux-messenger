@@ -875,6 +875,7 @@
             "deviceNotIncludedHelp": "Perskaitykite žinutę įrenginyje, kuris jau gali ją atverti, arba paprašykite siuntėjo patvirtinti šį įrenginį ir iš naujo užšifruoti bei išsiųsti žinutę."
         },
         "verifyPeer": {
+            "startCheck": "Pradėti patikrą",
             "liveBody": "Paprašykite {{name}} atverti „Fluux“.",
             "waiting": "Laukiama {{name}}…",
             "notCompleted": "Patikra nebaigta.",

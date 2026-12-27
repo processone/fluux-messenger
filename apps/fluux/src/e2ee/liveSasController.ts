@@ -7,7 +7,6 @@ export class LiveSasController {
   private state: LiveSasState = initialLiveSasState
   private unsubscribe: (() => void) | null = null
   private listeners = new Set<(state: LiveSasState) => void>()
-  private saving = false
 
   constructor(private readonly manager: Manager, private readonly peer: string, private readonly fingerprint: string) {}
 
@@ -79,18 +78,13 @@ export class LiveSasController {
     const id = authenticatedSasIdentity(this.state)
     const shown = this.state.session
     const current = this.manager.getSasCheck(this.peer)
-    if (this.saving || !id || !shown?.code || theirCode !== shown.code.theirs || !theyConfirmed || !current?.code || current.state !== 'code' || current.id !== shown.id || current.peerIdentityId !== id || current.peerFingerprint !== shown.peerFingerprint || current.code.mine !== shown.code.mine || current.code.theirs !== shown.code.theirs) {
+    if (!id || !shown?.code || theirCode !== shown.code.theirs || !theyConfirmed || !current?.code || current.state !== 'code' || current.id !== shown.id || current.peerIdentityId !== id || current.peerFingerprint !== shown.peerFingerprint || current.code.mine !== shown.code.mine || current.code.theirs !== shown.code.theirs) {
       throw new Error('The key check did not complete')
     }
-    this.saving = true
     this.unsubscribe?.()
     this.unsubscribe = null
     this.manager.releaseSasCheck(current.peer, current.id)
     this.apply({ type: 'close' })
-    try {
-      await this.manager.setIdentityTrust('openpgp', current.peer, id, 'verified')
-    } finally {
-      this.saving = false
-    }
+    await this.manager.setIdentityTrust('openpgp', current.peer, id, 'verified')
   }
 }

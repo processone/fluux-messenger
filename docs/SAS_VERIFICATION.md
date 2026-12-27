@@ -7,8 +7,8 @@ compares the full fingerprint of the selected device without a short code; see
 
 ## OpenPGP verification methods
 
-Fluux starts a live short-code check when you verify an OpenPGP key. Both people
-need Fluux open and online. The exchange is described in
+To start a live short-code check, open an OpenPGP key's verification dialog and
+choose **Start check**. Both people need Fluux open and online. The exchange is described in
 [Appendix A](#appendix-a-live-short-code-check-sas-mca).
 
 Full fingerprint comparison remains available at any time. It is the only
@@ -62,8 +62,9 @@ peer's. A client that just shows all 8 digits still interoperates.
 For an OpenPGP key, `apps/fluux/src/components/LiveVerifyPeerDialog.tsx`
 uses this flow:
 
-1. Open the contact's verification dialog. Fluux starts the live exchange and
-   waits for the contact. Only a roster contact can raise an incoming prompt.
+1. Open the contact's verification dialog and choose **Start check**. Fluux
+   starts the live exchange and waits for the contact. Only a roster contact
+   can raise an incoming prompt.
 2. The contact accepts the prompt on an open device. Either person can decline
    or cancel without recording a decision.
 3. Each person reads their four digits over a trusted second channel and types

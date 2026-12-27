@@ -871,6 +871,7 @@
             "deviceNotIncludedHelp": "Lestu skilaboðin í tæki sem getur þegar opnað þau eða biddu sendandann að staðfesta þetta tæki og senda skilaboðin aftur með nýrri dulkóðun."
         },
         "verifyPeer": {
+            "startCheck": "Hefja staðfestingu",
             "liveBody": "Biddu {{name}} að opna Fluux.",
             "waiting": "Bíð eftir {{name}}…",
             "notCompleted": "Staðfestingunni lauk ekki.",

@@ -68,6 +68,7 @@ test('two roster contacts verify their OpenPGP keys over a live exchange', async
   await aliceChip.click()
   await alice.getByRole('button', { name: /^Verify .*OpenPGP key$/ }).click()
   const aliceDialog = alice.getByRole('dialog', { name: /^Verify .*OpenPGP key$/ })
+  await aliceDialog.getByRole('button', { name: 'Start check' }).click()
   await expect(aliceDialog.getByText(/^Waiting for/)).toBeVisible()
   await alice.screenshot({ path: `${evidence}/verify-live-waiting.png` })
 

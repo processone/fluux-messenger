@@ -348,18 +348,15 @@ export function ContactProfileView({
           ownFingerprint={ownFingerprint}
           alreadyVerified={trustTarget.identity.trust === 'verified'}
           onSaved={() => { setShowVerifyDialog(false); addToast('success', t('chat.verifyPeer.confirmSuccess')) }}
-          onClose={() => { setShowVerifyDialog(false); addToast('error', t('chat.verifyPeer.notCompleted')) }}
+          onClose={(reason) => { setShowVerifyDialog(false); if (!reason) addToast('error', t('chat.verifyPeer.notCompleted')) }}
         />
       )}
       {showVerifyDialog && trustTarget?.identity.fingerprint && ownJid && trustTarget.protocolId !== 'openpgp' && (
         <VerifyPeerDialog
-          protocolId={trustTarget.protocolId}
           peerIdentity={trustTarget.identity}
           peerName={contact.name}
-          peerJid={contact.jid}
           peerFingerprint={trustTarget.identity.fingerprint}
           ownJid={ownJid}
-          ownFingerprint={ownFingerprint}
           omemoFingerprintSource={client.e2ee}
           onConfirm={() => {
             void decideTrust('verified').then((saved) => { if (saved) setShowVerifyDialog(false) })

@@ -871,6 +871,7 @@
             "deviceNotIncludedHelp": "이미 메시지를 열 수 있는 기기에서 읽거나, 보낸 사람에게 이 기기를 확인한 뒤 메시지를 새로 암호화해 다시 보내 달라고 요청하세요."
         },
         "verifyPeer": {
+            "startCheck": "확인 시작",
             "liveBody": "{{name}}님에게 Fluux를 열어 달라고 요청하세요.",
             "waiting": "{{name}}님을 기다리는 중…",
             "notCompleted": "확인이 완료되지 않았습니다.",

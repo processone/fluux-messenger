@@ -875,6 +875,7 @@
             "deviceNotIncludedHelp": "Llegiu el missatge en un dispositiu que ja el pugui obrir, o demaneu al remitent que verifiqui aquest dispositiu i torni a enviar el missatge amb un xifratge nou."
         },
         "verifyPeer": {
+            "startCheck": "Inicia la comprovació",
             "liveBody": "Demana a {{name}} que obri Fluux.",
             "waiting": "Esperant {{name}}…",
             "notCompleted": "La comprovació no s’ha completat.",
