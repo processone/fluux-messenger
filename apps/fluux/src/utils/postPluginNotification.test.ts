@@ -17,6 +17,8 @@ import { Importance } from '@tauri-apps/plugin-notification'
 import { setPlatformForTesting } from '@/platform'
 import { useSettingsStore } from '@/stores/settingsStore'
 
+const statusBarIcon = 'ic_stat_fluux'
+
 describe('postPluginNotification', () => {
   let errorSpy: ReturnType<typeof vi.spyOn>
   let restorePlatform: () => void
@@ -35,7 +37,7 @@ describe('postPluginNotification', () => {
     restorePlatform()
   })
 
-  it('invokes the plugin notify command with the options verbatim', async () => {
+  it('invokes the plugin notify command with the caller options and the Fluux status bar icon', async () => {
     invoke.mockResolvedValue(null)
 
     await postPluginNotification({
@@ -49,6 +51,7 @@ describe('postPluginNotification', () => {
         title: 'Alice',
         body: 'hello',
         extra: { navType: 'conversation', navTarget: 'alice@example.com' },
+        icon: statusBarIcon,
       },
     })
     expect(createChannel).not.toHaveBeenCalled()
@@ -68,9 +71,10 @@ describe('postPluginNotification', () => {
         vibration: false,
       })
       expect(invoke).toHaveBeenCalledWith('plugin:notification|notify', {
-        options: { ...options, channelId: 'fluux-silent' },
+        options: { ...options, icon: statusBarIcon, channelId: 'fluux-silent' },
       })
       expect(options).not.toHaveProperty('channelId')
+      expect(options).not.toHaveProperty('icon')
     },
   )
 
@@ -95,7 +99,7 @@ describe('postPluginNotification', () => {
 
     expect(createChannel).toHaveBeenCalledTimes(1)
     expect(invoke).toHaveBeenLastCalledWith('plugin:notification|notify', {
-      options: { title: 'Audible' },
+      options: { title: 'Audible', icon: statusBarIcon },
     })
   })
 
@@ -116,7 +120,7 @@ describe('postPluginNotification', () => {
     await postPluginNotification({ title: 'Alice' })
 
     expect(createChannel).not.toHaveBeenCalled()
-    expect(invoke).toHaveBeenCalledWith('plugin:notification|notify', { options: { title: 'Alice' } })
+    expect(invoke).toHaveBeenCalledWith('plugin:notification|notify', { options: { title: 'Alice', icon: statusBarIcon } })
   })
 
   it('attempts silent delivery when the Android release cannot be identified', async () => {
@@ -127,11 +131,11 @@ describe('postPluginNotification', () => {
 
     expect(createChannel).toHaveBeenCalledTimes(1)
     expect(invoke).toHaveBeenCalledWith('plugin:notification|notify', {
-      options: { title: 'Alice', channelId: 'fluux-silent' },
+      options: { title: 'Alice', icon: statusBarIcon, channelId: 'fluux-silent' },
     })
   })
 
-  it('does not create an Android channel on iOS', async () => {
+  it('does not create an Android channel or name an Android icon on iOS', async () => {
     useSettingsStore.setState({ soundEnabled: false })
     const restoreIOS = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
     try {
