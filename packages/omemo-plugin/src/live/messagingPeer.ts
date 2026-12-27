@@ -27,6 +27,7 @@ export interface PeerOptions {
   reuseDeviceId?: number
   opportunistic?: boolean
   manualArchive?: boolean
+  legacyRotation?: boolean
   rotationClock?: number
   rejectInitialRotationPublish?: boolean
 }
@@ -95,6 +96,8 @@ export interface PeerRequests {
   publication: { input: number[]; output: Record<Protocol, { listed: number[]; bundles: boolean[] }> }
   mask: { input: number; output: void }
   bundle: { input: { owner: string; device: number; version: Protocol }; output: { item: string; signed: number; signedDigest: string; preKeys: number[] } }
+  legacyRotation: { input: 'rotate' | 'status' | number; output: { retained: boolean; sessionWrites: number; preKeys: number[] } }
+  legacyExchange: { input: { id: string; device: number }; output: string }
   rotationFault: { input: PublishFault; output: void }
   rotationSnapshot: { input: undefined; output: RotationSnapshot }
   rotateAt: { input: number; output: void }
@@ -126,6 +129,9 @@ const modernBundles = `${protocols.omemo2}:bundles`
 const held = new Map<string, Element>()
 const holding = new AsyncLocalStorage<{ to: string; select?: number[]; stanza?: Element }>()
 let rotationClock = options.rotationClock
+const legacyPeriod = 28 * 86_400_000
+const legacyStart = Date.UTC(2026, 9, 1)
+let legacyNow = legacyStart
 let pluginStorage: PluginContext['storage'] | undefined
 
 class LiveClient extends XMPPClient {
@@ -149,8 +155,9 @@ class LiveClient extends XMPPClient {
     const item = publish?.getChild('item')
     if (rotationClock !== undefined && node && item) {
       attempts.push({ node, item: item.attrs.id,
-        signed: Number(item.getChild('bundle')?.getChild('spk')?.attrs.id ?? 0) })
-      if (node === modernBundles) {
+        signed: Number(item.getChild('bundle')?.getChild('spk')?.attrs.id ??
+          item.getChild('bundle')?.getChild('signedPreKeyPublic')?.attrs.signedPreKeyId ?? 0) })
+      if (options.legacyRotation ? node.startsWith(protocols.legacy + '.bundles:') : node === modernBundles) {
         const fault = publishFault
         if (fault === 'reject') throw new Error('Fixture rejected publish before forwarding')
         if (fault === 'lose-ack') {
@@ -354,6 +361,14 @@ async function enable(both: boolean): Promise<Identity> {
         if (!identity) throw new Error('No replacement identity created')
         await replacement.saveIdentity({ ...identity, deviceId: replacementId })
       }
+      if (options.legacyRotation) {
+        if (!legacyOnly || !options.directory) {
+          throw new Error('Legacy candidate requires the disposable legacy rotation fixture')
+        }
+        const { PluginStorageOmemoStore } = await import(new URL('../store.ts', import.meta.url).href) as typeof import('../store')
+        const state = await new PluginStorageOmemoStore(ctx.storage).legacySignedPreKeyRotation.load()
+        legacyNow = state?.confirmedAt ?? legacyStart
+      }
       pluginStorage = ctx.storage
       // A stream resume can replay queued PEP events. Exercise recovery
       // without any of those hints, keeping real IQ replies intact.
@@ -362,7 +377,7 @@ async function enable(both: boolean): Promise<Identity> {
       // A legacy-only installation must never momentarily advertise OMEMO 2.
       // Keep real bundle publication, later dual publication and withdrawals.
       xmpp.publishPEP = async (node, item, config) => {
-        if (registeringLegacyOnly && node === listNodes.omemo2) return
+        if ((registeringLegacyOnly || options.legacyRotation) && node === listNodes.omemo2) return
         await ctx.xmpp.publishPEP(node, item, config)
       }
       xmpp.subscribePEP = (owner, node, callback) => subscribe(owner, node, item => {
@@ -371,8 +386,8 @@ async function enable(both: boolean): Promise<Identity> {
       await super.init({ ...ctx, xmpp })
     }
   }
-  const next = new LivePlugin(rotationClock === undefined ? undefined : {
-    now: () => rotationClock!, rotationGuard: () => {
+  const next = new LivePlugin(rotationClock === undefined && !options.legacyRotation ? undefined : {
+    legacyRotation: options.legacyRotation, now: () => rotationClock ?? legacyNow, rotationGuard: () => {
       if (!client.isConnected()) throw new Error('Fixture connection is not online')
     },
   })
@@ -805,6 +820,27 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
   },
   mask,
   async bundle(input) { return client.readBundle(input) },
+  async legacyRotation(action) {
+    if (!options.legacyRotation || !pluginStorage) throw new Error('Legacy rotation fixture is disabled')
+    if (action !== 'status') {
+      legacyNow = legacyStart + legacyPeriod + (action === 'rotate' ? 0 : action)
+      await activePlugin().resumeSignedPreKeyMaintenance()
+    }
+    const { PluginStorageOmemoStore } = await import(new URL('../store.ts', import.meta.url).href) as typeof import('../store')
+    const store = new PluginStorageOmemoStore(pluginStorage)
+    const state = await store.legacySignedPreKeyRotation.load()
+    if (!state || state.pending) throw new Error('Legacy rotation did not commit')
+    const offset = 0x1_0000_0000
+    return { retained: state.previous?.key.id === 1, sessionWrites,
+      preKeys: (await store.listPreKeyIds()).filter(id => id >= offset).map(id => id - offset).sort((a, b) => a - b) }
+  },
+  async legacyExchange({ id, device }) {
+    const key = received.find(({ stanza }) => wireId(stanza) === id)?.stanza
+      .getChild('encrypted', protocols.legacy)?.getChild('header')?.getChildren('key')
+      .find(entry => Number(entry.attrs.rid) === device)
+    if (!key || !['true', '1'].includes(key.attrs.prekey)) throw new Error('Missing legacy first exchange')
+    return key.text()
+  },
   async rotationFault(fault) {
     publishFault = fault
     releaseAcknowledgement?.()
@@ -813,13 +849,14 @@ const handlers: { [K in keyof PeerRequests]: (input: PeerRequests[K]['input']) =
   async rotationSnapshot() {
     if (registrationFailure) throw registrationFailure
     if (!pluginStorage) throw new Error('Fixture plugin storage is unavailable')
-    const raw = await pluginStorage.get('omemo2/signed-prekeys')
+    const offset = options.legacyRotation ? 0x1_0000_0000 : 0
+    const raw = await pluginStorage.get(options.legacyRotation ? 'legacy/signed-prekeys' : 'omemo2/signed-prekeys')
     const state = raw && JSON.parse(new TextDecoder().decode(raw)) as import('@fluux/omemo').SignedPreKeyRotationState
     return { active: state ? state.active.id : undefined, pending: state ? state.pending?.id : undefined,
       confirmedAt: state ? state.confirmedAt : undefined, previous: state ? state.previous?.key.id : undefined,
       expiresAt: state ? state.previous?.expiresAt : undefined, attempts,
-      originalSlot: !!(await pluginStorage.get('spk/1')), awaitingAcknowledgement, registrationReady, sessionWrites,
-      preKeys: (await pluginStorage.list('pk/')).map((key) => Number(key.slice(3))).filter((id) => id < 0x1_0000_0000).sort((a, b) => a - b) }
+      originalSlot: !!(await pluginStorage.get('spk/' + (offset + 1))), awaitingAcknowledgement, registrationReady, sessionWrites,
+      preKeys: (await pluginStorage.list('pk/')).map((key) => Number(key.slice(3)) - offset).filter((id) => id >= 0 && id < 0x1_0000_0000).sort((a, b) => a - b) }
   },
   async rotateAt(time) {
     if (rotationClock === undefined) throw new Error('Fixture clock was not enabled')

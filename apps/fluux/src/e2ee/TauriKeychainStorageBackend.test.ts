@@ -33,6 +33,13 @@ describe('TauriKeychainStorageBackend command contract', () => {
     expect(native).toHaveBeenLastCalledWith('e2ee_store_get', { ...scope, key: name })
   })
 
+  it('keeps archived OMEMO ciphertext retryable while the keychain is locked', async () => {
+    const account = 'locked@example.org'
+    const backend = new TauriKeychainStorageBackend(account, 'omemo')
+    native.mockResolvedValueOnce(account).mockRejectedValueOnce('e2ee-keychain-refused: denied')
+    await expect(backend.get('e2ee/omemo:2\0identity')).rejects.toMatchObject({ kind: 'transient', code: 'key-locked' })
+  })
+
   it('uses the native list and delete commands without exposing account erasure', async () => {
     const prefix = 'omemo\0pk/'
     const key = `${prefix}7`

@@ -1,3 +1,4 @@
+export { SIGNED_PREKEY_PERIOD_MS } from './account/signedPreKeyRotation'
 export type { Rng } from './primitives/bytes'
 export { concatBytes, bytesEqual, u32be } from './primitives/bytes'
 export { OmemoAccount, authenticatedPart, CROSSED_START_WINDOW_MS, type OmemoAccountOptions } from './account/OmemoAccount'

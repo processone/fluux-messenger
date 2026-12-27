@@ -26,7 +26,7 @@ const defaultManager = {
   unregister,
 }
 let manager: E2EEManager | typeof defaultManager = defaultManager
-const client = { getJid: () => `${owner}/laptop`, get e2ee() { return manager }, subscribe: () => () => {} }
+const client = { notifyE2EEKeyUnlocked: vi.fn(), getJid: () => `${owner}/laptop`, get e2ee() { return manager }, subscribe: () => () => {} }
 const { invoke, listen } = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke }))
 vi.mock('@tauri-apps/api/event', () => ({ listen }))
@@ -254,4 +254,31 @@ it('withdraws without publishing when canonical identity first resolves during c
     registration.unmount()
     localStorage.removeItem(optIn)
   }
+})
+
+it('retries held macOS access only on an explicit OMEMO retry', async () => {
+  useEncryptionSettingsStore.getState().setOmemoEnabled(true)
+  useEncryptionSettingsStore.getState().setOmemoRegistration(false, { kind: 'transient', code: 'e2ee-keychain-refused' })
+  render(<OmemoSettings />)
+  const retry = await screen.findByRole('button', { name: 'settings.encryption.keychainRetry.action' })
+  expect(invoke).not.toHaveBeenCalledWith('e2ee_store_retry_keychain_access', expect.anything())
+  invoke.mockRejectedValueOnce('e2ee-keychain-refused: still locked')
+  fireEvent.click(retry)
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('e2ee_store_retry_keychain_access', { account }))
+  await waitFor(() => expect(retry).toBeEnabled())
+  expect(useEncryptionSettingsStore.getState().omemoRegistered).toBe(false)
+})
+
+it('retries deferred messages once after the explicit keychain unlock', async () => {
+  const settings = useEncryptionSettingsStore.getState()
+  settings.setOmemoEnabled(true)
+  settings.setOmemoRegistration(false, { kind: 'transient', code: 'e2ee-keychain-refused' })
+  const identity = vi.spyOn(installed, 'ensureIdentity').mockResolvedValue({ fingerprint: 'test' })
+  try {
+    render(<OmemoSettings />)
+    const retry = await screen.findByRole('button', { name: 'settings.encryption.keychainRetry.action' })
+    invoke.mockResolvedValueOnce(true)
+    fireEvent.click(retry)
+    await waitFor(() => expect(client.notifyE2EEKeyUnlocked).toHaveBeenCalledTimes(1))
+  } finally { identity.mockRestore() }
 })

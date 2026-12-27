@@ -21,6 +21,19 @@ for path in [args[2], args[3]] {
 check(SecKeychainSetUserInteractionAllowed(false))
 let password = try String(contentsOfFile: args[3], encoding: .utf8)
 var keychain: SecKeychain?
+if args[1] == "lock" || args[1] == "unlock" {
+    let path = URL(fileURLWithPath: args[2])
+    guard path.lastPathComponent == "rotation.keychain-db",
+          path.resolvingSymlinksInPath().deletingLastPathComponent().path == root else { die("rotation fixture required") }
+    check(SecKeychainOpen(args[2], &keychain))
+    guard let scratch = keychain else { die("missing keychain") }
+    if args[1] == "lock" {
+        check(SecKeychainLock(scratch))
+    } else {
+        check(SecKeychainUnlock(scratch, UInt32(password.utf8.count), password, true))
+    }
+    exit(0)
+}
 check(SecKeychainCreate(args[2], UInt32(password.utf8.count), password, false, nil, &keychain))
 if args[1] == "approved" || args[1] == "pending-approved" || args[1] == "prompt-approved" || args[1] == "legacy-approved" || args[1].hasPrefix("partial-") {
     guard args.count == 6 else { die("two test identities required") }

@@ -1,4 +1,4 @@
-import type { StorageBackend } from '@fluux/sdk'
+import { E2EEPluginError, type StorageBackend } from '@fluux/sdk'
 import { resolveSealedAccountIdentity } from './sealedAccountIdentity'
 
 function encode(bytes: Uint8Array): string {
@@ -104,6 +104,14 @@ export class TauriKeychainStorageBackend implements StorageBackend {
     fence.pending.add(operation)
     try {
       return await operation
+    } catch (error) {
+      // The SDK keeps waiting ciphertext for retry. An untyped rejection
+      // would make a deferred MAM pass mark it permanently unreadable.
+      const message = error instanceof Error ? error.message : String(error)
+      if (this.namespace === 'omemo' && /^e2ee-keychain-(refused|unavailable):/.test(message)) {
+        throw new E2EEPluginError('transient', 'key-locked', message, error)
+      }
+      throw error
     } finally {
       fence.pending.delete(operation)
     }

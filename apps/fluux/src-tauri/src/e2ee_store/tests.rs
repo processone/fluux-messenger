@@ -495,6 +495,9 @@ fn with_desktop_ipc(store: Store, actions: impl FnOnce(&Invoke, &std::sync::atom
         .manage(store)
         .manage(StorageModes::default())
         .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "macos")]
+            commands::e2ee_store_retry_keychain_access,
+            commands::e2ee_store_account_key,
             commands::e2ee_store_get,
             commands::e2ee_store_put,
             commands::e2ee_store_list,
@@ -762,3 +765,8 @@ fn pending_text_survives_keychain_outage_interrupted_retirement_and_account_swit
         b"independent"
     );
 }
+
+#[cfg(target_os = "macos")]
+mod rotation;
+#[cfg(target_os = "macos")]
+pub(crate) use rotation::{interrupt_rotation_write, rotation_probe};

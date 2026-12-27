@@ -56,6 +56,24 @@ afterEach(() => {
 })
 
 describe('Desktop OMEMO opt-in (FLM-1201 part 3)', () => {
+  it.each([undefined, 'false', 'true'])('gates only legacy rotation storage with flag %s', async flag => {
+    vi.stubEnv('VITE_OMEMO_LEGACY_ROTATION', flag)
+    const { client, manager, records, restore } = setup({ shell: 'desktop', os: 'macos' })
+    try {
+      setStorageScopeJid(account)
+      await prepareAccountEncryption(account)
+      await registerOmemo(client)
+      expect(records.has('e2ee/omemo:2\0omemo2/signed-prekeys')).toBe(true)
+      expect(records.has('e2ee/omemo:2\0legacy/signed-prekeys')).toBe(flag === 'true')
+      expect(records.has('e2ee/omemo:2\0spk/4294967297')).toBe(flag !== 'true')
+    } finally {
+      vi.unstubAllEnvs()
+      await manager.unregister(OMEMO_ID)
+      setStorageScopeJid(null)
+      restore()
+    }
+  })
+
   it('uses the account’s sealed adapter and leaves the other registered method alone when withdrawn', async () => {
     const { client, manager, ctx, records, restore } = setup({ shell: 'desktop', os: 'macos' })
     const other = new DummyPlaintextPlugin()
@@ -285,6 +303,33 @@ it.each([true, false])('recovers account policy without assuming opt-in=%s on a 
     } finally { hook.unmount() }
   } finally {
     localStorage.removeItem(preference)
+    setStorageScopeJid(null)
+    restore()
+  }
+})
+
+it('preserves a native refusal without publishing or automatically requesting keychain access', async () => {
+  const { client, manager, ctx, restore } = setup({ shell: 'desktop', os: 'macos' })
+  const status = connectionStore.getState().status
+  try {
+    setStorageScopeJid(account)
+    await prepareAccountEncryption(account)
+    connectionStore.getState().setStatus('online')
+    const invoke = native.invoke.getMockImplementation()!
+    native.invoke.mockImplementation((command, args) => command === 'e2ee_store_get'
+      ? Promise.reject('e2ee-keychain-refused: access to protected items was refused')
+      : invoke(command, args))
+    await registerOmemo(client)
+    expect(useEncryptionSettingsStore.getState().omemoRegistrationError?.code).toBe('e2ee-keychain-refused')
+    expect(await ctx.xmpp.queryPEP(account, NS_BUNDLES)).toEqual([])
+    const plugin = manager.getPlugin(OMEMO_ID) as OmemoPlugin
+    const maintenance = vi.spyOn(plugin, 'resumeSignedPreKeyMaintenance')
+    resumeOmemoMaintenance(client)
+    expect(maintenance).not.toHaveBeenCalled()
+    expect(native.invoke).not.toHaveBeenCalledWith('e2ee_store_retry_keychain_access', expect.anything())
+  } finally {
+    connectionStore.getState().setStatus(status)
+    await manager.unregister(OMEMO_ID)
     setStorageScopeJid(null)
     restore()
   }

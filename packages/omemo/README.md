@@ -52,7 +52,11 @@ after the first successful post-upgrade registration. The host schedules
 `maintainSignedPreKeys`, serializes publication, and calls `confirmBundlePublication`
 with the signed ID and revision from the acknowledged `bundleForPublication` snapshot. Reading a rotated account does not require the
 host to schedule new rotations. Do not remove the storage adapter while a
-published key may still be read from it. Legacy key storage is unchanged.
+published key may still be read from it. For legacy, provide a separate
+`legacySignedPreKeyRotation` adapter, call `prepareLegacyRotation(check, enabled)`
+during registration and pass `'legacy'` as the third argument to
+`maintainSignedPreKeys`. Continue maintenance with creation disabled after
+rollout is suspended. See the [desktop policy](../../docs/OMEMO_LEGACY_ROTATION.md).
 
 The library uses only permissively licensed runtime primitives. Protocol references include
 [archived XEP-0384](https://xmpp.org/extensions/attic/xep-0384-0.3.0.html),

@@ -69,6 +69,8 @@ EOF
   esac
   # Offline/MAM cases require rapid expiry. The burst replay case needs a
   # live XEP-0198 session while the sender replaces its WebSocket.
+  if [[ ${OMEMO_ANDROID:-} = legacy-rotation || ${OMEMO_ANDROID:-} = desktop-rotation-mam || -n ${OMEMO_ROTATION_PEER:-} ]]; then touch legacy.hold; fi
+  if [[ ${OMEMO_ROTATION_PEER:-} = gajim ]]; then touch legacy.transport; fi
   resume=1
   if [[ ${OMEMO_ANDROID:-} = burst-loss ]]; then resume=60; fi
   sed -e '/^listen:/r listener.yml' -e "s/mod_stream_mgmt: {}/mod_stream_mgmt: {resume_timeout: $resume}/" ejabberd.yml > android.yml
@@ -100,7 +102,8 @@ run_node() {
           Format <- [<<"m">>, <<"l">>]] ++
         [{<<"rotationtarget">>, B} || B <- [<<"rotationstable">>, <<"rotationdelayed">>, <<"rotationexpired">>,
           <<"rotationarchive">>, <<"rotationfresh">>, <<"rotationlegacy">>]] ++
-        [{<<"publishreceiver">>, <<"publishsender">>}, {<<"retryreceiver">>, <<"retryobserver">>}],
+        [{<<"publishreceiver">>, <<"publishsender">>}, {<<"retryreceiver">>, <<"retryobserver">>},
+         {<<"legacyreceiver">>, <<"legacyobserver">>}],
       UsersToRegister = lists:usort(Users ++ lists:flatmap(fun({A, B}) -> [A, B] end, Pairs)),
       lists:foreach(fun(U) -> ok = ejabberd_auth:try_register(U, Host, <<"pw-", U/binary, "-1">>) end, UsersToRegister),
       lists:foreach(fun({A, B}) ->

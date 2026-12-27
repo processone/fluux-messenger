@@ -9,12 +9,36 @@ Record = fun(Kind, User, Message) ->
             ok = file:write_file("delivery.ids", [Kind, " ", User, " ", Id, "\n"], [append])
     end
 end,
+%% Delay only the peer's first protected text, before routing or archiving.
+Hold = fun(<<"sender">>, Message) ->
+    case filelib:is_regular("legacy.hold") andalso
+         fxml:get_subtag_with_xmlns(Message, <<"encrypted">>, <<"eu.siacs.conversations.axolotl">>) of
+        false -> ok;
+        Encrypted ->
+            case fxml:get_subtag(Encrypted, <<"payload">>) of
+                false -> ok;
+                _ ->
+                    ok = file:rename("legacy.hold", "legacy.held"),
+                    Wait = fun Loop(0) -> error(legacy_release_timeout);
+                               Loop(N) ->
+                                   case filelib:is_regular("legacy.release") of
+                                       true -> ok;
+                                       false -> timer:sleep(50), Loop(N - 1)
+                                   end
+                           end,
+                    %% Two packaged desktops may need to relaunch and rotate.
+                    Wait(4800)
+            end
+    end;
+    (_, _) -> ok
+end,
 Delivery = fun({Pkt, _} = Acc) when element(1, Pkt) =:= message ->
                   case xmpp:get_to(Pkt) of
                       undefined -> ok;
                       To ->
                           {User, _, _} = jid:tolower(To),
                           Encoded = xmpp:encode(Pkt),
+                          Hold(User, Encoded),
                           case fxml:get_subtag(Encoded, <<"body">>) =/= false orelse
                                fxml:get_subtag(Encoded, <<"encrypted">>) =/= false of
                               true -> ok = file:write_file("delivery.ids", [<<"content ">>, User, <<" 1\n">>], [append]);
@@ -43,6 +67,24 @@ Delivery = fun({Pkt, _} = Acc) when element(1, Pkt) =:= message ->
                   Acc;
              (Acc) -> Acc
           end,
+%% Gajim sends key transport immediately after bundle discovery.
+%% Simulate loss of these controls so the first text still uses a prekey.
+Transport = fun({Pkt, #{user := <<"sender">>}} = Acc) when element(1, Pkt) =:= message ->
+                    case filelib:is_regular("legacy.hold") andalso
+                         fxml:get_subtag_with_xmlns(xmpp:encode(Pkt), <<"encrypted">>, <<"eu.siacs.conversations.axolotl">>) of
+                        false -> Acc;
+                        Encrypted ->
+                            case fxml:get_subtag(Encrypted, <<"payload">>) of
+                                false -> {drop, element(2, Acc)};
+                                _ -> Acc
+                            end
+                    end;
+               (Acc) -> Acc
+            end,
+case filelib:is_regular("legacy.transport") of
+    true -> ok = ejabberd_hooks:add(c2s_filter_send, Host, Transport, 80);
+    false -> ok
+end,
 Archive = fun({Pkt, #{user := User}} = Acc) when element(1, Pkt) =:= message ->
                   case {User, fxml:get_tag_attr_s(<<"id">>, xmpp:encode(Pkt))} of
                       {<<"sender">>, <<"list-event-", _/binary>> = EventId} ->

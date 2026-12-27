@@ -17,6 +17,8 @@ default = []
 macos-communication = []
 # Disposable unsigned qualification only: no real secrets or notifications.
 startup-recovery-lab = []
+# Requires the startup lab's identity and HOME checks. No default keychain.
+omemo-rotation-lab = ["startup-recovery-lab"]
 # Disposable Windows GUI qualification; never enabled by release configuration.
 windows-gui-test = []
 # Lists Levels 1 and 2 on a mobile build after classical qualification.

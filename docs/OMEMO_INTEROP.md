@@ -83,31 +83,37 @@ The native Settings check separately showed the signed OMEMO 2 fixture name only
 
 ## Separate legacy signed-prekey qualification
 
-The compatibility results above do not test signed-prekey rotation. Production
-Fluux rotates OMEMO 2 signed prekeys only. The
+The compatibility results above do not test signed-prekey rotation. Default desktop builds
+rotate OMEMO 2 signed prekeys only. The
 [archived legacy specification](https://xmpp.org/extensions/attic/xep-0384-0.3.0.html)
 does not prescribe rotation or retention intervals.
 
-To qualify a separate, test-only legacy rotation candidate, reuse the disposable
-server and client procedure below. Run the existing protected legacy exchange as
-a baseline. Then force each required peer onto `eu.siacs.conversations.axolotl`
-and inspect the same device's `current` item on its legacy bundle node. Use the
-versioned matrix as the starting point: Python Oldmemo 2.1.0, Gajim 2.4.3-1, and
-Dino 0.5.1-1build2. Record the exact versions actually run, the wire namespace,
-and the observed key IDs; do not infer a result for a client or version.
+The [opt-in rotation scenario](../packages/omemo-plugin/src/live/README.md#legacy-signed-prekey-rotation)
+ran independently against each peer on disposable ejabberd 26.09. Each
+`eu.siacs.conversations.axolotl` first message addressed four Fluux SDK
+devices. The IDs below come from the peer's actual prekey exchanges.
+The workers used the production rotation path with the legacy flag on.
 
-| Required per peer | What to observe |
-| --- | --- |
-| Established session | Send protected messages before and after the replacement without resetting the session. |
-| Fresh start | Start without a stored session after publishing the replacement. Verify the first encrypted exchange uses the new signed prekey on the same legacy item. |
-| Delayed first message | Capture a first exchange using the old signed key and an unused one-time prekey. Restart the recipient with the same profile, deliver the held message during the candidate's overlap, and verify protected delivery and follow-up. |
+| Peer | Existing session across 1 → 2 → 3 | Fresh start on 2 | Delayed 1 before expiry | Expired 1 |
+| --- | --- | --- | --- | --- |
+| Conversations 2.21.5+free, Android 14 ARM64 | Continued | Decrypted | Decrypted once | Rejected |
+| python-omemo and Oldmemo 2.1.0, macOS | Continued | Decrypted | Decrypted once | Rejected |
+| Gajim 2.4.3-1, Ubuntu 26.04 ARM64 | Continued | Decrypted | Decrypted once | Rejected |
+| Dino 0.5.1-1build2, Ubuntu 26.04 ARM64 | Continued | Decrypted | Decrypted once | Rejected |
 
-For every case, keep the same device ID, fingerprint and trust decision, the
-independent 100-key pool behavior, and no plaintext fallback. Record Monal and
-Conversations as untested unless they actually run. Any missing or failed result
-for a required peer keeps legacy rotation off. Passing all required cases
-supports a separate legacy policy decision; it does not enable legacy rotation
-or establish a production interval.
+Two devices rotated and restarted while a fixture hook held the first text.
+One decrypted it at 28 simulated days minus 1 ms. At 28 days the other
+exposed no plaintext, wrote no session and kept its one-time prekey.
+The established device exchanged protected messages before rotation.
+All three successful devices exchanged protected follow-ups after expiry
+without a new key exchange. Trust persisted and each replaced only its
+consumed one-time prekey, restoring the published pool to 100. The independent
+OMEMO 2 one-time prekey pools stayed unchanged.
+
+For Gajim alone, the fixture simulated loss of its initial payload-free
+key transports so the first text used an unused one-time prekey. The test
+rotates Fluux keys only. Monal remains untested for rotation. The [rotation policy](OMEMO_LEGACY_ROTATION.md)
+defines the timing, recovery rules and remaining release checks.
 
 ## Live client check
 
