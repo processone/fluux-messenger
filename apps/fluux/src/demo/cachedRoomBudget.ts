@@ -27,3 +27,9 @@ export function timingWarnings(values: number[], budget = BUDGET_MS) {
   for (let i = 0; i < values.length; i += BLOCK_SIZE) blocks.push(percentiles(values.slice(i, i + BLOCK_SIZE)))
   return (['p50', 'p90'] as const).filter(key => blocks.filter(block => block[key] > budget[key]).length >= 2)
 }
+
+// Chats borrow the room warning levels until enough CI samples exist to calibrate them.
+export function switchTimingPolicy(kind: 'room' | 'chat', browser: string, options: { ci: boolean; strictRooms: boolean }) {
+  const strict = kind === 'room' && options.strictRooms
+  return { strict, budgetsMs: timingBudget(browser, { ci: options.ci, strict }) }
+}

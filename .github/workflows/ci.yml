@@ -636,16 +636,19 @@ jobs:
           FLUUX_E2E_EXCLUDE_WEBKIT_SCROLL_READING: ${{ matrix.group == 'webkit-rest' && '1' || '' }}
         run: npm run test:e2e -- --project="$PLAYWRIGHT_PROJECT" --shard=${{ matrix.shard }}/${{ matrix.shards }}
 
-      - name: Benchmark cached room switches (Chromium and WebKit)
+      - name: Benchmark cached room and 1:1 switches (Chromium and WebKit)
         if: matrix.group == 'cached-room-switch'
         run: npm run bench:cached-rooms
 
-      - name: Retain raw cached room samples including retries
+      - name: Retain raw cached room and 1:1 samples including retries
         if: always() && matrix.group == 'cached-room-switch'
         uses: actions/upload-artifact@v7
         with:
           name: cached-room-switch-${{ github.run_attempt }}
-          path: test-results/**/cached-room-switch.json
+          path: |
+            test-results/**/cached-room-switch.json
+            test-results/**/cached-chat-switch-clustered.json
+            test-results/**/cached-chat-switch-scattered.json
           if-no-files-found: error
           retention-days: 30
 
