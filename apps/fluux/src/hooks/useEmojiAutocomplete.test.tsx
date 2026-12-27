@@ -340,13 +340,19 @@ describe('useEmojiAutocomplete', () => {
       expect(narrowed.candidates.map((c) => c.id).sort()).toEqual(['heart', 'heart_eyes'])
     })
 
-    it('produces exactly what a full scan produces, at every prefix length', () => {
+    // Worked out from DATA by hand, not from a second scan, so a matcher bug shared by
+    // narrowing and full scans still fails: headphones drops out at "hear" and fire never matches.
+    it('narrows to the emojis matching every prefix length', () => {
+      const expected: Array<[string, string[]]> = [
+        ['he', ['headphones', 'heart', 'heart_eyes']],
+        ['hea', ['headphones', 'heart', 'heart_eyes']],
+        ['hear', ['heart', 'heart_eyes']],
+        ['heart', ['heart', 'heart_eyes']],
+      ]
       let pool: EmojiCandidatePool | undefined
-      for (const query of ['he', 'hea', 'hear', 'heart']) {
+      for (const [query, candidates] of expected) {
         pool = emojiCandidatePool(DATA, query, pool)
-        expect(pool.candidates.map((c) => c.id).sort()).toEqual(
-          emojiCandidatePool(DATA, query).candidates.map((c) => c.id).sort()
-        )
+        expect(pool.candidates.map((c) => c.id).sort(), query).toEqual(candidates)
       }
     })
 
