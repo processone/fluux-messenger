@@ -165,7 +165,9 @@ fn erase(store: &impl SecretStore, known: &[String]) -> Result<(), String> {
     }
     let pointer_stays = match pointer {
         Ok(Some(jid)) => failed.contains(&jid) && !matches!(store.get(&jid), Ok(None)),
-        Ok(None) => true,
+        // macOS reads only its current layout but lists a pointer an earlier
+        // release left, or an old copy of it, which then goes too.
+        Ok(None) => !pointer_listed,
         // An unreadable pointer (on Linux, duplicate items that keyring
         // refuses to read as ambiguous) must not stop the erase: it goes too,
         // where the listing finds every entry it could name.

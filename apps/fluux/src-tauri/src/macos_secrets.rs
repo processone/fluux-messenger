@@ -1873,6 +1873,27 @@ mod tests {
             assert!(items.contains_key("openpgp_passphrase:alice@example.com"), "{copy}");
         }
     }
+    // FLM-2197 review: the current layout lists, but cannot read, a pointer
+    // an earlier release kept in its own item, or an old copy of it. Logout
+    // erases that pointer with the sign-ins, on its next try if the copy
+    // refused the first.
+    #[test]
+    fn logout_erases_a_pointer_only_an_earlier_release_or_a_copy_holds() {
+        let store = Secrets::new(legacy());
+        crate::credentials::delete(&store).unwrap();
+        let left: BTreeSet<String> = store.store.items.lock().unwrap().keys().cloned().collect();
+        assert!(!left.contains("last_user") && !left.contains("alice@example.com"), "{left:?}");
+
+        let copy = format!("{BACKUP_PREFIX}last_user");
+        let store = Secrets::new(legacy());
+        store.store.items.lock().unwrap().remove("last_user");
+        store.store.set(&copy, "Zml4dHVyZQ==").unwrap();
+        store.store.delete_refusals.lock().unwrap().insert(copy.clone(), 1);
+        assert!(crate::credentials::delete(&store).is_err());
+        assert!(store.store.items.lock().unwrap().contains_key(&copy));
+        crate::credentials::delete(&store).unwrap();
+        assert!(!store.store.items.lock().unwrap().contains_key(&copy));
+    }
     fn pending() -> FakeStore {
         let raw = legacy();
         let items = raw.items.lock().unwrap().clone();
