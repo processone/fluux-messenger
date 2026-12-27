@@ -21,6 +21,7 @@ vi.mock('../stores/settingsStore', () => ({
 const mockState = {
   conversations: [] as Array<{ id: string; unreadCount: number; lastMessage?: { timestamp: Date } }>,
   pendingChatId: null as string | null,
+  pendingRoomJid: null as string | null,
   activeConversationId: null as string | null,
   joinedRooms: [] as Array<{ jid: string; mentionsCount: number; unreadCount: number }>,
   // Room activity is read from the resident message window, not the room summary.
@@ -49,6 +50,8 @@ vi.mock('@fluux/sdk', () => ({
       roomSidebarJids: () => mockState.joinedRooms.map(({ jid }) => `joined ${jid}`),
       getRoom: (jid: string) => mockState.joinedRooms.find((r) => r.jid === jid) && { joined: true },
       activeRoomJid: mockState.activeRoomJid,
+      activationPending: mockState.pendingRoomJid !== null,
+      activationTarget: mockState.pendingRoomJid,
       messages: mockState.roomMessages,
     }),
   },
@@ -60,6 +63,7 @@ describe('useKeyboardShortcuts', () => {
     mockState.conversations = []
     mockState.activeConversationId = null
     mockState.pendingChatId = null
+    mockState.pendingRoomJid = null
     mockState.joinedRooms = []
     mockState.roomMessages = new Map()
     mockState.activeRoomJid = null
@@ -667,6 +671,18 @@ describe('useKeyboardShortcuts', () => {
       nextShortcut!.action()
 
       expect(options.onOpenConversation).toHaveBeenCalledExactlyOnceWith('messages', 'user1@example.com')
+    })
+
+    it('advances from the pending room while the previous thread is still displayed', () => {
+      mockState.joinedRooms = ['one', 'two', 'three'].map(name => ({
+        jid: `${name}@conference.example.com`, mentionsCount: 0, unreadCount: 0,
+      }))
+      mockState.activeRoomJid = mockState.joinedRooms[0].jid
+      mockState.pendingRoomJid = mockState.joinedRooms[1].jid
+      const options = { ...createDefaultOptions(), sidebarView: 'rooms' as const }
+      const { result } = renderHook(() => useKeyboardShortcuts(options))
+      result.current.find(s => s.key === 'ArrowDown' && s.modifiers?.includes('alt'))!.action()
+      expect(options.onOpenConversation).toHaveBeenCalledExactlyOnceWith('rooms', mockState.joinedRooms[2].jid)
     })
 
     it('should stop at first room when pressing Alt+Up in rooms view (no wrap)', () => {

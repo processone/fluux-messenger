@@ -235,7 +235,9 @@ Check preparation with `npm run test:android`, and native changes with
 `cargo test --locked` and `cargo clippy --locked -- -D warnings` from
 `apps/fluux/src-tauri`. A desktop test run does not validate the Android JNI
 bridge, APK installation or a live connection on a phone. The app does not keep a
-persistent background connection. The ordinary build has no enabled push
+persistent background connection. When its main activity closes, as Back on the
+root screen can do, the app ends its process, so the next launch starts it again.
+The ordinary build has no enabled push
 provider; see [Closed-app push bridge](#closed-app-push-bridge).
 
 While the app is connected, message and actionable-event notifications use the

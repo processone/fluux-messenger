@@ -67,7 +67,7 @@ export function RoomsList() {
   const pins = usePinnedStore(useShallow((s) => s.pins.filter((pin) => pin.kind === 'room')))
   const sidebarEntries = useRoomStore(useShallow((s) => roomSidebarEntries(s, pins)))
   const { ids: flatJids, quick, joined, bookmarked } = useMemo(() => roomSidebarOrder(sidebarEntries, pins), [sidebarEntries, pins])
-  const activeRoomJid = useRoomStore((s) => s.activeRoomJid)
+  const selectedRoomJid = useRoomStore((s) => s.activationPending ? s.activationTarget : s.activeRoomJid)
   const { leaveRoom, setBookmark, removeBookmark, setActiveRoom } = useRoomActions()
   const { joinRoomWithPassword, passwordDialog } = useRoomPasswordPrompt()
   const setActiveConversation = useChatStore((s) => s.setActiveConversation)
@@ -80,7 +80,7 @@ export function RoomsList() {
 
   // Diagnostic: track the subscription value per render (dev-only).
   trackSelectorChange('RoomsList', 'sidebarEntries', sidebarEntries)
-  trackSelectorChange('RoomsList', 'activeRoomJid', activeRoomJid)
+  trackSelectorChange('RoomsList', 'selectedRoomJid', selectedRoomJid)
 
   const jidToIndex = new Map(flatJids.map((jid, i) => [jid, i]))
 
@@ -174,7 +174,7 @@ export function RoomsList() {
     itemAttribute: 'data-room-jid',
     zoneRef,
     enableBounce: true,
-    activeItemId: activeRoomJid,
+    activeItemId: selectedRoomJid,
     focusRows: true,
   })
 
@@ -203,7 +203,7 @@ export function RoomsList() {
       <RoomItem
         key={jid}
         roomJid={jid}
-        isActive={jid === activeRoomJid}
+        isActive={jid === selectedRoomJid}
         isSelected={flatIndex === selectedIndex}
         isKeyboardNav={isKeyboardNav}
         isQuickChat={isQuickChat}

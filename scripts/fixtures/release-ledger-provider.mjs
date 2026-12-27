@@ -613,9 +613,10 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
     async invoke(body, overrides = {}, { inspect = false, readOwned = false, creatorEnv, publisherEnv, withTagRules = false } = {}) {
       const config = join(scratch, `invocation-${randomBytes(8).toString('hex')}.json`)
       writeFileSync(config, JSON.stringify({ ...argumentsFor(overrides), port: server.address().port, body: body.toString('base64'), inspect, readOwned, releaseCommand:!!(creatorEnv || publisherEnv), tagRulesetId:withTagRules ? tagRulesetId : null }), { flag: 'wx' })
-      const invocation = fileURLToPath(new URL('./release-ledger-invocation.mjs', import.meta.url))
+      const invocation = new URL('./release-ledger-invocation.mjs', import.meta.url)
       const command = creatorEnv ? '../create-release-draft.mjs' : publisherEnv ? '../rename-release-assets.js' : undefined
-      const args = command ? ['--import', invocation, fileURLToPath(new URL(command, import.meta.url)), publisherEnv?.RELEASE_TAG ?? config] : [invocation, config]
+      // --import takes a module specifier, not a path: Node rejects a Windows drive path there as an unknown URL scheme.
+      const args = command ? ['--import', invocation.href, fileURLToPath(new URL(command, import.meta.url)), publisherEnv?.RELEASE_TAG ?? config] : [fileURLToPath(invocation), config]
       const child = spawn(process.execPath, args, {
         ...(publisherEnv && {cwd:scratch}),
         env: { PATH: process.env.PATH, HOME:process.env.HOME, TMPDIR:process.env.TMPDIR,

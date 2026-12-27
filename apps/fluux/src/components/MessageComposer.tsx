@@ -785,6 +785,8 @@ export function MessageComposer({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    // A queued requestSubmit can still reach the outgoing conversation.
+    if (e.currentTarget instanceof Element && e.currentTarget.closest('[inert]')) return
 
     const trimmed = text.trim()
 

@@ -1969,6 +1969,7 @@ dependencies = [
  "icu_normalizer",
  "idna",
  "keyring",
+ "libc",
  "notify-rust",
  "objc2",
  "objc2-app-kit",

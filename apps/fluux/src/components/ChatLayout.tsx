@@ -174,8 +174,26 @@ function HistoryLoadingStatus() {
   )
 }
 
+// One deadline per uninterrupted wait. A second selection must neither
+// extend the old thread's lifetime nor bring it back over a loading pane.
+function useRetainedThread(switching: boolean) {
+  const [expired, setExpired] = useState(false)
+  if (!switching && expired) setExpired(false)
+  useLayoutEffect(() => {
+    if (!switching) return
+    const timer = window.setTimeout(() => setExpired(true), 150)
+    return () => window.clearTimeout(timer)
+  }, [switching])
+  return switching && !expired
+}
+
+function OpeningRoomName({ jid }: { jid: string }) {
+  const name = useRoomStore(state => state.roomEntities.get(jid)?.name)
+  return <h2 className="truncate font-semibold" dir="auto">{name || jid}</h2>
+}
+
 /** Lightweight skeleton fallback for lazy-loaded views to prevent layout shift */
-function ViewLoadingFallback({ onBack }: { onBack?: () => void }) {
+function ViewLoadingFallback({ onBack, roomJid }: { onBack?: () => void; roomJid?: string | null }) {
   const { t } = useTranslation()
   return (
     <div className="h-full flex flex-col bg-fluux-chat" data-testid="view-loading-fallback">
@@ -186,6 +204,7 @@ function ViewLoadingFallback({ onBack }: { onBack?: () => void }) {
             <ArrowLeft className="size-5 rtl-mirror" aria-hidden="true" />
           </button>
         )}
+        {roomJid && <OpeningRoomName jid={roomJid} />}
       </div>
       {onBack ? <HistoryLoadingStatus /> : <div className="flex-1" />}
     </div>
@@ -731,6 +750,12 @@ function ChatLayoutContent() {
   const activationHoldsMainPane =
     (sidebarView === 'messages' && chatActivationPending) ||
     (sidebarView === 'rooms' && roomActivationPending)
+  const roomLanding = useRoomStore(selectedRoomJid)
+  const switchingChat = sidebarView === 'messages' && !!openingChatId && !!activeConversationId &&
+    openingChatId !== activeConversationId && !activeRoomJid
+  const switchingRoom = sidebarView === 'rooms' && roomActivationPending && !!roomLanding &&
+    !!activeRoomJid && roomLanding !== activeRoomJid
+  const retainingThread = useRetainedThread(!previewJid && (switchingChat || switchingRoom))
   const hasActiveContent = !!(activeConversationId || activeRoomJid || selectedContact || adminHasMainContent || settingsHasContent || searchPreviewResult || previewJid || activationHoldsMainPane)
 
   // Toggle shortcut help overlay
@@ -851,8 +876,7 @@ function ChatLayoutContent() {
   // priority over the active room/conversation) so Escape doesn't mark a
   // backgrounded conversation read while Settings or a stranger-request preview
   // is what's actually displayed.
-  const isConversationViewDisplayed = sidebarView !== 'settings' && !previewJid &&
-    !(sidebarView === 'messages' && chatActivationPending)
+  const isConversationViewDisplayed = sidebarView !== 'settings' && !previewJid && !activationHoldsMainPane
   // Alt+P pins or unpins the conversation on screen: the room, else the chat, when a conversation view is displayed.
   const appBarShown = useAppBarShown()
   const togglePinOfDisplayedConversation = () => {
@@ -932,6 +956,7 @@ function ChatLayoutContent() {
     // Explicit keyboard opens leave unread messages and Admin history intact.
     onOpenConversation: (view, jid) => navigateToView(view, jid, { preserveUnread: true }),
     onFindOnPage: () => {
+      if (activationHoldsMainPane) return
       const handle = findOnPageRef.current
       if (handle?.isOpen) {
         handle.close()
@@ -939,8 +964,8 @@ function ChatLayoutContent() {
         handle?.open()
       }
     },
-    onFindNext: () => findOnPageRef.current?.goToNext(),
-    onFindPrev: () => findOnPageRef.current?.goToPrev(),
+    onFindNext: () => { if (!activationHoldsMainPane) findOnPageRef.current?.goToNext() },
+    onFindPrev: () => { if (!activationHoldsMainPane) findOnPageRef.current?.goToPrev() },
     // Modals (command palette, shortcut help, presence menu, quick chat) are handled
     // inside handleEscape via the modalStore — only the non-modal escape targets are
     // passed here, so ChatLayout doesn't subscribe to modal state for Escape.
@@ -963,7 +988,6 @@ function ChatLayoutContent() {
   // switches the view. A rail switch restores the remembered conversation or room asynchronously,
   // so a pending activation counts as its target already landing.
   const chatLanding = useChatStore(selectedDirectChatId)
-  const roomLanding = useRoomStore(selectedRoomJid)
   const slideKey = [
     settingsCategory, previewJid, roomLanding, chatLanding, selectedContact?.jid, adminCategory, searchPreviewResult?.indexId,
   ].join('|')
@@ -1318,7 +1342,7 @@ function ChatLayoutContent() {
 
         {/* Main Content Area */}
         {/* Hidden on mobile when no conversation/room selected */}
-        <main ref={mobileMainRef} inert={slideListModal || undefined} className={`${hasActiveContent ? 'flex' : 'hidden multi-pane:flex'} ${previewBack ? 'relative z-10 shadow-[-8px_0_24px_rgba(0,0,0,0.18)]' : mobileOccupants ? 'relative' : ''} content-panel edge-top flex-1 flex-col bg-fluux-chat min-w-0 min-h-0`}>
+        <main ref={mobileMainRef} inert={slideListModal || retainingThread || undefined} className={`${hasActiveContent ? 'flex' : 'hidden multi-pane:flex'} ${previewBack ? 'relative z-10 shadow-[-8px_0_24px_rgba(0,0,0,0.18)]' : mobileOccupants ? 'relative' : ''} content-panel edge-top flex-1 flex-col bg-fluux-chat min-w-0 min-h-0`}>
           <RegionErrorBoundary region="main" resetKey={mainViewKey} onBack={mainViewBack}>
           {sidebarView === 'settings' ? (
             // One stable tree for every settings screen, so crossing the breakpoint or opening a
@@ -1356,7 +1380,9 @@ function ChatLayoutContent() {
                 onBack={() => setPreviewJid(null)}
               />
             </Suspense>
-          ) : sidebarView === 'messages' && openingChatId ? (
+          ) : switchingRoom && !retainingThread ? (
+            <ViewLoadingFallback roomJid={roomLanding} onBack={handleRoomBack} />
+          ) : sidebarView === 'messages' && openingChatId && !retainingThread ? (
             <OpeningChatPane id={openingChatId} onBack={() => mainPane.back(handleChatBack)} />
           ) : activeRoomJid ? (
             <RoomView
@@ -1380,7 +1406,7 @@ function ChatLayoutContent() {
               ) : undefined}
             />
           ) : activeConversationId ? (
-            <ChatView onRegisterDraftResume={registerDraftResume} onBack={() => mainPane.back(handleChatBack)} onSwitchToMessages={(conversationId) => navigateToMessages(conversationId)} mainContentRef={focusZoneRefs.mainContent} composerRef={focusZoneRefs.composer} findOnPageRef={findOnPageRef} onSearchInConversation={handleSearchInConversation} onShowSavedInConversation={handleShowSavedInConversation} onShowProfile={handleShowProfileFromRoom} />
+            <ChatView key={activeConversationId} onRegisterDraftResume={registerDraftResume} onBack={() => mainPane.back(handleChatBack)} onSwitchToMessages={(conversationId) => navigateToMessages(conversationId)} mainContentRef={focusZoneRefs.mainContent} composerRef={focusZoneRefs.composer} findOnPageRef={findOnPageRef} onSearchInConversation={handleSearchInConversation} onShowSavedInConversation={handleShowSavedInConversation} onShowProfile={handleShowProfileFromRoom} />
           ) : selectedContact ? (
             <Suspense fallback={<ViewLoadingFallback />}>
               <ContactProfileView
@@ -1412,7 +1438,7 @@ function ChatLayoutContent() {
               <SavedPane onOpen={savedOpener.open} />
             </Suspense>
           ) : activationHoldsMainPane ? (
-            <ViewLoadingFallback onBack={sidebarView === 'rooms' ? handleRoomBack : handleChatBack} />
+            <ViewLoadingFallback roomJid={sidebarView === 'rooms' ? roomLanding : null} onBack={sidebarView === 'rooms' ? handleRoomBack : handleChatBack} />
           ) : (
             <EmptyState
               sidebarView={sidebarView}
