@@ -16,15 +16,12 @@ export function createDemoSasResponder(plugin: DemoOpenPGPPlugin) {
     publishPEP: async () => {}, retractPEP: async () => {}, deletePEP: async () => {},
     queryPEP: async () => [], subscribePEP: () => ({ unsubscribe: () => {} }),
   }
-  let local: E2EEManager
-  let remote: E2EEManager
-  let ready: Promise<void>
-  local = new E2EEManager({
+  const local = new E2EEManager({
     storage: new InMemoryStorageBackend(), account: { jid: 'you@fluux.chat' },
     getFullJid: () => 'you@fluux.chat/demo', isContact: (peer) => peer === 'ava@fluux.chat',
     xmpp: { ...base, sendStanza: async (stanza) => { await ready; remote.receiveSasStanza('you@fluux.chat/demo', stanza) } },
   })
-  remote = new E2EEManager({
+  const remote = new E2EEManager({
     storage: new InMemoryStorageBackend(), account: { jid: 'ava@fluux.chat' },
     getFullJid: () => 'ava@fluux.chat/demo', isContact: (peer) => peer === 'you@fluux.chat',
     xmpp: { ...base, sendStanza: async (stanza) => { await ready; local.receiveSasStanza('ava@fluux.chat/demo', stanza) } },
@@ -32,6 +29,6 @@ export function createDemoSasResponder(plugin: DemoOpenPGPPlugin) {
   remote.onSasRequest((session) => {
     void remote.acceptSasCheck(session.peer, session.id).catch((error: unknown) => console.warn('Demo key check failed', error))
   })
-  ready = Promise.all([local.register(plugin), remote.register(new ResponderPlugin())]).then(() => {})
+  const ready = Promise.all([local.register(plugin), remote.register(new ResponderPlugin())]).then(() => {})
   return { local, remote, ready, close: async () => { await Promise.all([local.shutdown(), remote.shutdown()]) } }
 }
