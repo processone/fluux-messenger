@@ -1,6 +1,7 @@
 /**
  * Regression intent: in the Android app held in landscape, the status bar covered the Messages
- * header and the conversation's More actions. Android System WebView 133 fills
+ * header and the conversation's More actions, and the image and avatar viewers' Close and Save
+ * buttons. Android System WebView 133 fills
  * env(safe-area-inset-top) from the display cutout alone, and in landscape the cutout is on a side.
  * KeyboardInsetsPlugin.kt publishes the system bars' top inset as --android-system-bars-inset-top.
  * This owns the page's use of that value; its native delivery needs an Android device or emulator.
@@ -12,7 +13,8 @@
  * Run:
  *   npx playwright test --config e2e/playwright.e2e.config.ts --project=android-status-bar-chromium --project=android-status-bar-webkit
  */
-import { test, expect, devices, type Page } from '@playwright/test'
+import { test, expect, devices, type Locator, type Page } from '@playwright/test'
+import type { DemoClient } from '@fluux/sdk/demo'
 import { bootDemo } from './harness/demoBoot'
 import { activateChat } from './harness/scrollHarness'
 
@@ -123,6 +125,80 @@ test.describe('Android status bar inset in landscape', () => {
     await expect.poll(() => rootPaddingTop(page)).toBe(`${2 * STATUS_BAR}px`)
     await expectBelow(page, ALL_CONTROLS, 2 * STATUS_BAR)
     await cdp.detach()
+  })
+})
+
+/** A picture far taller than the landscape window, so the viewer limits it by height. */
+async function postTallPicture(page: Page, name: string) {
+  await page.evaluate((name) => {
+    const demo = window as unknown as { __demoClient: DemoClient }
+    const canvas = document.createElement('canvas')
+    canvas.width = 240
+    canvas.height = 1600
+    const context = canvas.getContext('2d')!
+    context.fillStyle = '#5274a0'
+    context.fillRect(0, 0, canvas.width, canvas.height)
+    demo.__demoClient.emitSDK('chat:message', {
+      message: {
+        type: 'chat', id: 'status-bar-tall-picture', conversationId: 'emma@fluux.chat',
+        stanzaId: undefined, originId: undefined, from: 'you@fluux.chat',
+        body: '', isOutgoing: true, timestamp: new Date(),
+        attachment: { url: canvas.toDataURL(), name, mediaType: 'image/png', width: 240, height: 1600 },
+      },
+      isLiveArrival: true,
+    })
+  }, name)
+}
+
+/** Each button's touch box, which must stay out of the status bar for a tap to reach it. */
+async function buttonTops(buttons: Locator[]) {
+  return Promise.all(buttons.map(async button => {
+    await expect(button).toBeInViewport({ ratio: 1 })
+    return (await button.boundingBox())!.y
+  }))
+}
+
+test.describe('Android status bar inset in landscape viewers', () => {
+  test.use(androidLandscape(800))
+
+  // The image and avatar viewers are fixed overlays over the status bar, outside #root's padding.
+  test('keeps the image and avatar viewers’ buttons, and a tall picture, below the published status bar', async ({ page }) => {
+    // Their rules apply only in the Android app, whose <html> carries data-platform="android"; a
+    // browser reports Android as linux, so the page is marked as the app marks it.
+    await page.evaluate(() => { document.documentElement.dataset.platform = 'android' })
+    await postTallPicture(page, 'status-bar-tall.png')
+    const imageViewer = page.locator('[data-lightbox="image"]')
+    const close = imageViewer.getByRole('button', { name: 'Close', exact: true })
+    const save = imageViewer.getByRole('button', { name: /^(Download|Share)$/ })
+    const openImage = async () => {
+      await page.getByRole('img', { name: 'status-bar-tall.png', exact: true }).click()
+      await expect(imageViewer).toBeVisible()
+    }
+
+    // Without the native value, the viewer's buttons start inside the status bar.
+    await openImage()
+    expect(Math.min(...await buttonTops([close, save]))).toBeLessThan(STATUS_BAR)
+    await close.click()
+    await expect(imageViewer).toBeHidden()
+
+    await publishNativeInset(page, STATUS_BAR)
+    await openImage()
+    for (const top of await buttonTops([close, save])) expect.soft(top).toBeGreaterThanOrEqual(STATUS_BAR)
+    // The picture is drawn after the buttons: it must start below them and stay whole on screen.
+    const picture = imageViewer.getByRole('img', { name: 'status-bar-tall.png', exact: true })
+    await expect(picture).toBeInViewport({ ratio: 1 })
+    const closeBox = (await close.boundingBox())!
+    expect((await picture.boundingBox())!.y).toBeGreaterThanOrEqual(closeBox.y + closeBox.height)
+    // A click lands only on the element on top at that point, so this also proves nothing covers Close.
+    await close.click()
+    await expect(imageViewer).toBeHidden()
+
+    await page.locator('[data-msg-avatar-column] [role="button"]').last().click()
+    const avatarViewer = page.getByRole('dialog')
+    const avatarClose = avatarViewer.getByRole('button', { name: 'Close', exact: true })
+    for (const top of await buttonTops([avatarClose])) expect.soft(top).toBeGreaterThanOrEqual(STATUS_BAR)
+    await avatarClose.click()
+    await expect(avatarViewer).toBeHidden()
   })
 })
 

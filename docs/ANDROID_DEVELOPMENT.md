@@ -227,6 +227,30 @@ twice. A hidden status bar reports 0. Overlays that read `env(safe-area-inset-to
 themselves, such as touch menus, full-screen code and toasts, do not use the native
 value.
 
+Fluux draws its header under the transparent status bar. The generated activity
+picks the status bar's icon color once, from the system theme, when it is created.
+It handles dark mode changes itself without being recreated, so that color would
+stay as it was when the system switches to or from dark mode while Fluux is open.
+Fluux's own Light or Dark choice can also differ from the system.
+
+The preparation script copies
+`apps/fluux/src-tauri/mobile/android/StatusBarAppearancePlugin.kt` into the
+generated app. Whenever the theme Fluux shows changes, `ThemeProvider` sends it
+through the `android_status_bar_theme` command; other callers of the theme hook
+send nothing. The plugin then draws light icons over the dark theme and dark
+icons over the light theme. The image and avatar viewers cover the status bar
+with a black backdrop, so the icons stay light while any viewer is open and
+return to the theme's icons only once the last one closes. The plugin applies the
+last appearance again when an activity resumes, since a recreated activity
+starts from the system's choice. The navigation bar keeps the scrim the activity
+chose at launch.
+
+The viewers draw under the status bar too. Their Close and Save buttons start
+below the same top inset as the app's top padding, the larger of
+`--android-system-bars-inset-top` and `env(safe-area-inset-top)`, in portrait
+and landscape. The image viewer's picture starts below those buttons, so a tall
+picture never covers them.
+
 ## Proxy, generated configuration and limitations
 
 The proxy supports STARTTLS, direct TLS and SRV discovery using Android's active
@@ -317,29 +341,6 @@ on, and only for the account and server last entered in the form, not after
 logout; the form drops it when either changes. A FAST token, when the server
 offers one, stays in WebView storage as on desktop. Re-run
 `npm run tauri:android:prepare -w @xmpp/fluux` after editing the plugin.
-
-## Status bar
-
-Fluux draws its header under the transparent status bar. The generated activity
-picks the status bar's icon color once, from the system theme, when it is created.
-It handles dark mode changes itself without being recreated, so that color would
-stay as it was when the system switches to or from dark mode while Fluux is open.
-Fluux's own Light or Dark choice can also differ from the system.
-
-The preparation script copies
-`apps/fluux/src-tauri/mobile/android/StatusBarAppearancePlugin.kt` into the
-generated app. Whenever the theme Fluux shows changes, `ThemeProvider` sends it
-through the `android_status_bar_theme` command; other callers of the theme hook
-send nothing. The plugin then draws light icons over the dark theme and dark
-icons over the light theme. The image and avatar viewers cover the status bar
-with a black backdrop, so the icons stay light while any viewer is open and
-return to the theme's icons only once the last one closes. The viewers' Close
-and Save buttons start below the top inset the WebView reports, and the image
-viewer's picture starts below those buttons. Where the WebView reports no top
-inset, as it can in landscape, the buttons keep their usual offset. The plugin
-applies the last appearance again when an activity resumes, since a recreated
-activity starts from the system's choice. The navigation bar keeps the scrim the
-activity chose at launch.
 
 ## Troubleshooting and validation
 

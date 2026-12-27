@@ -1905,17 +1905,17 @@ input[type="range"]::-moz-range-thumb {
 }
 
 /* The Android app draws under the status bar, and so does a full-window viewer:
-   its top controls start below the top inset the WebView reports. In portrait
-   that inset holds the status bar; where the WebView reports none, as it can in
-   landscape, the controls keep their usual offset. */
+   its top controls start below the same top inset as #root's padding, the larger
+   of the WebView's and the system bars' one, never their sum. In landscape the
+   WebView reports only the cutout, so the system bars' inset holds the bar. */
 :root[data-platform="android"] .viewer-top-controls {
-  top: calc(1rem + env(safe-area-inset-top));
+  top: calc(1rem + max(env(safe-area-inset-top), var(--android-system-bars-inset-top, 0px)));
 }
 /* The image viewer paints its picture after those controls, so a tall one would
    cover them: the picture starts below the controls (1rem offset, 2.5rem
    buttons) and its 85% limit applies to the height left under them. */
 :root[data-platform="android"] .viewer-media-below-controls {
-  padding-top: calc(3.5rem + env(safe-area-inset-top));
+  padding-top: calc(3.5rem + max(env(safe-area-inset-top), var(--android-system-bars-inset-top, 0px)));
 }
 :root[data-platform="android"] .viewer-media-below-controls > img {
   max-height: 85%;
