@@ -755,6 +755,8 @@ Every payload needs `"aps": {"alert": {"title": "x", "body": "hello"}, "mutable-
 The room cases need the room at Mentions only on the signed-in device, joined at least once this session so the mirror
 lists it with your confirmed nick there. The list is rebuilt from the app: choosing All messages or Off removes the room at
 once, and a nick changed while the room is not joined removes it until the room is joined again.
+The app's web view gives each page an identity at document start and the plugin refuses a names write from any page but
+the latest, so a reload, including a live-reload one, cannot bring back a removed filter or undo a logout.
 
 Crafted pushes bypass the push gateway, so also send one real room message to the signed-in account's Mentions-only room
 through the development gateway (`pushdev.fluux.io`) while Fluux is closed, once without and once with a mention of your
