@@ -1903,9 +1903,8 @@ mod tests {
         let backup = format!("{BACKUP_PREFIX}alice@example.com");
         store.store.set(&backup, "older-copy").unwrap();
         let alice = crate::credentials::load(&store).unwrap().unwrap();
-        let ticket = coordinator.admit_save(None, None, Some((2, 1))).unwrap().unwrap();
-        assert!(coordinator.save(&store, &alice, ticket).unwrap());
-        coordinator.record_requested_erase("logout-1", false, &[], None, None, Some((1, 1))).unwrap();
+        assert!(coordinator.save(&store, &alice, (2, 1)).unwrap());
+        coordinator.record(false, &[], (1, 1)).unwrap();
         let erased = coordinator.erase(&store);
         let _ = std::fs::remove_dir_all(&dir);
         erased.unwrap();

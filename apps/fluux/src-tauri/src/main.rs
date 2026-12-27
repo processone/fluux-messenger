@@ -595,12 +595,13 @@ async fn keyring_task<T: Send + 'static>(
     result
 }
 
-// Each credential change takes its place in `credentials::COORDINATOR` when
-// its message reaches the app, before it waits for the keychain: saves
-// through `credentials::admitting_saves`, erases as a synchronous command.
+/// Saves a Remember me sign-in at the place `seq` on page `page` (see
+/// [`credentials::Order`]).
 #[cfg(not(target_os = "macos"))]
-async fn save_credentials(credentials: StoredCredentials, ticket: credentials::Ticket) -> Result<bool, String> {
-    keyring_task("save", move |keyring| credentials::COORDINATOR.save(keyring, &credentials, ticket)).await
+#[tauri::command]
+async fn save_credentials(jid: String, password: String, server: Option<String>, page: u64, seq: u64) -> Result<bool, String> {
+    let credentials = StoredCredentials { jid, password, server };
+    keyring_task("save", move |keyring| credentials::COORDINATOR.save(keyring, &credentials, (page, seq))).await
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -624,26 +625,17 @@ fn erase_credentials(coordinator: &credentials::Coordinator) -> Result<(), Strin
 /// or a quit right after it cannot lose it, then starts it: a
 /// `delete_credentials` that reached the app first found nothing to erase.
 #[tauri::command]
-fn record_credential_erase(
-    id: String,
-    explicit: bool,
-    accounts: Vec<String>,
-    after: Option<String>,
-    follows: Option<String>,
-    page: Option<u64>,
-    seq: Option<u64>,
-) -> Result<(), String> {
-    let order = credentials::order_of(page, seq);
-    credentials::COORDINATOR
-        .record_and_start(&id, explicit, &accounts, after.as_deref(), follows.as_deref(), order, erase_credentials)
-        .0
+fn record_credential_erase(explicit: bool, accounts: Vec<String>, page: u64, seq: u64) -> Result<(), String> {
+    credentials::COORDINATOR.record_and_start(explicit, &accounts, (page, seq), erase_credentials).0
 }
 
 // All macOS consumers use the same serialized cache, including prewarm and
 // OpenPGP. The logical layout is shared with iOS without changing its backend.
 #[cfg(target_os = "macos")]
-async fn save_credentials(credentials: StoredCredentials, ticket: credentials::Ticket) -> Result<bool, String> {
-    tokio::task::spawn_blocking(move || credentials::COORDINATOR.save(macos_secrets::secrets(), &credentials, ticket))
+#[tauri::command]
+async fn save_credentials(jid: String, password: String, server: Option<String>, page: u64, seq: u64) -> Result<bool, String> {
+    let credentials = StoredCredentials { jid, password, server };
+    tokio::task::spawn_blocking(move || credentials::COORDINATOR.save(macos_secrets::secrets(), &credentials, (page, seq)))
         .await
         .map_err(|e| format!("Keychain task panicked: {e}"))?
 }
@@ -1603,12 +1595,13 @@ fn main() {
         // call decorum's per-window APIs — see the note in the macOS setup
         // block. Cross-platform-safe to register everywhere.
         .plugin(tauri_plugin_decorum::init())
-        .invoke_handler(credentials::admitting_saves(tauri::generate_handler![
+        .invoke_handler(tauri::generate_handler![
             update_channels::desktop_update_state,
             update_channels::desktop_update_channel,
             update_channels::desktop_update_check,
             update_channels::desktop_update_install,
             get_idle_time,
+            save_credentials,
             get_credentials,
             credentials::begin_credential_page,
             record_credential_erase,
@@ -1703,7 +1696,7 @@ fn main() {
             startup_recovery::macos::startup_shell_ready,
             #[cfg(target_os = "macos")]
             startup_recovery::macos::startup_cleanup_complete
-        ], save_credentials))
+        ])
         .on_page_load(move |webview, payload| {
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {

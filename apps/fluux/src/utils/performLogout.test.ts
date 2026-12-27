@@ -427,8 +427,8 @@ describe('performLogout', () => {
   })
 
   // FLM-2197 review: the app's answer giving this page its number may never
-  // come. Logout still disconnects within the keychain deadline, sending its
-  // erase record without a number, as asked for now.
+  // come. Logout still disconnects within the keychain deadline, numbering
+  // its erase record by the clock, as the app numbers a page itself.
   it('disconnects within the keychain deadline when the page number never comes', async () => {
     const restore = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -441,6 +441,7 @@ describe('performLogout', () => {
         : Promise.resolve())
       keychain.beginCredentialPage()
       const disconnect = vi.fn().mockResolvedValue(undefined)
+      const asked = Date.now()
 
       const logout = performLogout({ disconnect, jid: JID, shouldCleanLocalData: false })
       await vi.advanceTimersByTimeAsync(2500)
@@ -448,7 +449,8 @@ describe('performLogout', () => {
       expect(disconnect).toHaveBeenCalledOnce()
       await logout
       const [, record] = nativeInvoke.mock.calls.find(([command]) => command === 'record_credential_erase')!
-      expect(record).not.toHaveProperty('page')
+      expect(record).toEqual(expect.objectContaining({ seq: 1 }))
+      expect(record.page).toBeGreaterThanOrEqual(asked)
     } finally { vi.useRealTimers(); restore(); nativeInvoke.mockReset() }
   })
 

@@ -820,52 +820,38 @@ lists one an earlier release kept in its own item, or a copy of it: an erase del
 
 `credentials::COORDINATOR` orders every save and erase of a sign-in, and keeps what resuming them
 needs in `credential-changes.json` in the app data directory, so neither a page reload nor an app
-restart reorders them. Each change takes its place when its message reaches the app, before it
-waits for the store. Messages in flight, also those of a page a reload replaced, can reach the app
-in any order, so the latest erase record is a boundary: each save and erase record names, as
-`after`, the latest erase record its page knew of when it was asked for, and the app refuses one
-that does not name the latest it recorded, with an error starting `later-erase:` and that record's
-id. Such a save, or record, was asked for before that erase, or its page lost track of it: on iPhone
-a quit can lose the page's latest writes to local storage. A save, or a record, while still the
-page's latest, came after that erase, so it asks again naming it: a save as its `after`, a record as
-the erase it `follows`, keeping its own `after`; otherwise its own later erase replaced it. The app
-keeps a record's `after` among the records it recorded: native storage on iPhone writes in batches,
-any of which can fail, so after a restart a page can send a record that a later one replaced, and
-the later one, recorded, named it. The app answers it as recorded. Ids alone cannot order a record
-kept over a restart that no later record named, such as one an iPhone launch that could not read
-native storage missed before it saved another sign-in, or one whose page lost the record after it
-before that reached the app, so each page takes a number as the app starts
-(`begin_credential_page`, counted in the file, so later than every page's before it, also across
-restarts; refused when the app has no file to count in), and every save and erase record carries it
-and its place among its page's requests (`page` and `seq`), in the order its callers asked. A save
-writes its own into the entry it saves, in the same keychain write, so a quit or a failed write
-never separates the two. An erase reads each entry it finds and leaves one a save asked for after it
-wrote, as spelled, but erases an older entry or copy beside it (macOS keeps old copies of a
-sign-in, which `delete_copies` erases while the current one stays); `last_user` then names the
-latest entry left, also when a save quit before writing it or an erase removed it as unreadable. A
-record kept over a restart, whether the app admits it at once or after it follows the record the
-app names, therefore erases what was saved before it was asked for and leaves what was saved after.
-A page waits for its number within the action's keychain deadline. Without one, a save writes no
-place, and any erase removes it; a record is ordered when it arrives, and the copy its page keeps
-does not count as outlasting the page: a later page sends it as page 0, before every numbered page,
-so it erases no entry a numbered page saved. A save or record that arrives twice changes nothing the second time:
-the app remembers save ids for the launch, since no message outlives it, and the latest 32 record
-ids in the file, newest last, for a record sent again after a restart. An erase record therefore
-leaves at once, without waiting for a save's answer that may never come.
-Tauri calls the command handler as each message arrives, which need not be the order the webview
-sent them in, and starts an async command's body later, on a task of its own, so
-`credentials::admitting_saves` wraps the handler and takes a `save_credentials` message's place as it
-arrives; `record_credential_erase` is synchronous for the same reason. An older save
-of an account a later save replaced is dropped (accounts compare without case, as Windows compares
-credential names), and a save behind another account's later save writes its entry without moving
-`last_user`. A save first runs an erase recorded before it, and fails while that erase fails, and
-an erase asked for before it that arrives after it, even while it waits for the store, leaves it by
-its place. That failure starts with `earlier-erase-pending:`, and the sign-in form then says that a
-password saved earlier could not be removed yet and how to try again, rather than that the keychain
-is locked. Before it writes anything, a save keeps in the file its account as spelled and the
-account the `last_user` it replaces names, and writes nothing while the file cannot be written, or,
-where the store lists nothing (Windows) and that account differs, while the app has no file, so an
-erase after a quit or a failed file write still finds both on Windows. A save counts only once its entry is written, so a
+restart reorders them. Messages in flight, also those of a page a reload replaced, can reach the app
+in any order, and Tauri starts an async command's body on a task of its own, so the arrival order
+says nothing: every save and erase record carries the place it was asked for at, and nothing else
+orders them. A place is the page's number and its place among that page's requests (`page` and
+`seq`), in the order its callers asked. Each page asks the app for its number as it starts
+(`begin_credential_page`, which `main.tsx` calls through `beginCredentialPage`): later than every
+number the file kept or a request carried, and never below the clock in milliseconds, so it stays
+later than every earlier page's when the file is lost, without reading the store, which on Windows
+lists nothing. The page waits for it within the action's keychain deadline; without it in time, or
+refused, the page takes the clock itself, after the last number it used (kept in local storage as
+`xmpp-credential-page`), and the app learns that number from the page's requests. A save writes
+its place into the entry it saves, in the same keychain write, so a quit or a failed write never
+separates the two, and writes nothing once an erase asked for after it was recorded (it answers
+false), or a save of the same account asked for after it was written. An erase reads each entry it
+finds and leaves one a save asked for after it wrote, as spelled, but erases an older entry or
+copy beside it (macOS keeps old copies of a sign-in, which `delete_copies` erases while the current
+one stays). An entry the store cannot read, such as duplicate Linux items that `keyring` refuses as
+ambiguous though its delete removes them all, stays only when the place the file kept for its
+account's latest save comes after the erase; otherwise it goes, so the erase still finishes.
+`last_user` then names the latest entry left, also when a save quit or failed before moving it, or
+an erase removed it as unreadable. A record kept over a restart therefore erases what was saved
+before it was asked for and leaves what was saved after, and one that arrives twice erases nothing
+saved since. An erase record leaves at once, without waiting for a save's answer that may never
+come. A save behind another account's later save writes its entry without moving `last_user`
+(accounts compare without case, as Windows compares credential names). A save first runs an erase
+recorded before it, and fails while that erase fails. That failure starts with
+`earlier-erase-pending:`, and the sign-in form then says that a password saved earlier could not be
+removed yet and how to try again, rather than that the keychain is locked. Before it writes
+anything, a save keeps in the file its account as spelled and the account the `last_user` it
+replaces names, and writes nothing while the file cannot be written, or, where the store lists
+nothing (Windows) and that account differs, while the app has no file, so an erase after a quit or a
+failed file write still finds both on Windows. A save counts only once its entry is written, so a
 later save of the account is not dropped behind one that failed. An erase is recorded
 (`record_credential_erase`, which touches no store before it answers) and run: the app starts it as
 soon as it is recorded, since a `delete_credentials` from the same page can arrive first and find
@@ -874,15 +860,16 @@ reason that passes, such as a Secret Service not yet running, succeeds on the ne
 user's refusal to delete an item an earlier release left, told by its status code, is shared for
 the launch as a refused read is, so one logout's several runs ask once; an explicit (clear-data)
 erase asks again. The erase stays recorded, and the next save or read of the saved sign-in, or a
-later erase record, tries again. The file holds it, with its mode (explicit for a full
-wipe) and the accounts the webview remembered when it was asked, until a run succeeds; without a
-file, recording answers an error, so the page keeps its own copy. A record sent again, even after a
-restart and a later save, changes nothing and grants no new full-wipe retry. A run with nothing recorded asks nothing of the store, so it shows
-no macOS authorization dialog; an erase recorded while one runs stays for its own run. Reading the
-saved sign-in (`get_credentials`) runs a recorded erase first, so a password a logout meant to
-remove is never loaded, also after a restart that came before its erase ran. A file that cannot be
-read may have held an erase: the app loads no saved sign-in, and erases nothing unasked, until an
-erase succeeds or a save moves `last_user`. The file holds account addresses and no password.
+later erase record, tries again. The file holds it, with its mode (explicit for a full wipe), the
+accounts the webview remembered when it was asked, and its latest place, until a run succeeds;
+without a file, recording answers an error, so the page keeps its own copy. A record sent again,
+even after a restart and a later save, grants no new full-wipe retry. A run with nothing recorded
+asks nothing of the store, so it shows no macOS authorization dialog; an erase recorded while one
+runs stays for its own run. Reading the saved sign-in (`get_credentials`) runs a recorded erase
+first, so a password a logout meant to remove is never loaded, also after a restart that came before
+its erase ran. A file that cannot be read may have held an erase: the app loads no saved sign-in,
+and erases nothing unasked, until an erase succeeds or a save moves `last_user`. The file holds
+account addresses and places, and no password.
 
 In the webview, an explicit erase (logout, or a sign-in with Remember me unticked) is recorded with
 `markCredentialErasePending` before it runs, with `force` for a clear-data logout or a full wipe;
@@ -905,13 +892,13 @@ whether every erase the page asked for outlasts it, the sign-in form that logout
 record again and says so while that is not the case, and a sign-in with Remember me unticked says so
 in the chat view's toasts. The
 action's own erase, and not one the sign-in form starts meanwhile, takes that wait off its deadline,
-so the two hold a logout no longer than the erase alone did. The page keeps the latest
-erase record's id in local storage (`xmpp-latest-credential-erase`), and a record in
-`xmpp-unconfirmed-credential-erase`, with its id, its page's number and its place
-(`beginCredentialPage`, which `main.tsx` calls as the app starts), until the app confirms that id, so a late answer
-to an older record leaves a newer one in place. One the app rejects or does not answer in time is
-sent again, under the same id, before the next save, read or erase, and until the app confirms it
-nothing is saved or read. The Remember me message
+so the two hold a logout no longer than the erase alone did. The page keeps a record the app has
+not confirmed in `xmpp-unconfirmed-credential-erase`, with its place, until the app confirms that
+place, so a late answer to an older record leaves a newer one in place; a newer record carries the
+accounts of the one it replaces. One the app rejects or does not answer in time is sent again, at
+the same place, before the next save, read or erase, and until the app confirms it nothing is saved
+or read. A kept record whose place cannot be read goes as asked for when the page finds it, and is
+kept again with that place. The Remember me message
 for a save refused this way shows whole, and tells the person to log out and reopen the app before
 trying again, since macOS keeps a refused authorization until the app quits. Unticking
 Remember me erases saved sign-ins even when the form did not load them, such as when a link chose

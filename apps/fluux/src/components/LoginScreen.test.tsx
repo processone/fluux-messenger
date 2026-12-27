@@ -1292,14 +1292,15 @@ describe('LoginScreen credential validation', () => {
     // again and runs it, though nothing marks the start as after a logout.
     it('runs an erase a quit left unconfirmed on the next start, whatever the reconnect intent', async () => {
         setTestPlatform('desktop', 'windows')
-        localStorage.setItem('xmpp-unconfirmed-credential-erase', JSON.stringify({ id: 'unticked-sign-in', explicit: false, accounts: ['saved@example.invalid'] }))
+        const kept = { explicit: false, accounts: ['saved@example.invalid'], page: 1_798_000_000_000, seq: 2 }
+        localStorage.setItem('xmpp-unconfirmed-credential-erase', JSON.stringify(kept))
         mockDeleteCredentials.mockImplementation(keychainModule.actual!.deleteCredentials)
         mockNativeRecord.mockResolvedValue(undefined)
         mockNativeDelete.mockResolvedValue(undefined)
         render(<LoginScreen />)
 
         await waitFor(() => expect(mockNativeDelete).toHaveBeenCalledOnce())
-        expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith({ id: 'unticked-sign-in', explicit: false, accounts: ['saved@example.invalid'], after: null })
+        expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith(kept)
         expect(mockNativeRecord.mock.invocationCallOrder[0]).toBeLessThan(mockNativeDelete.mock.invocationCallOrder[0])
         expect(mockGetCredentials).not.toHaveBeenCalled()
     })
@@ -1311,7 +1312,8 @@ describe('LoginScreen credential validation', () => {
         ['refuses', false],
     ] as const)('tells whether a saved password may remain when the app %s the erase record again', async (_, keeps) => {
         setTestPlatform('desktop', 'windows')
-        localStorage.setItem('xmpp-unconfirmed-credential-erase', JSON.stringify({ id: 'logout', explicit: false, accounts: ['saved@example.invalid'] }))
+        const kept = { explicit: false, accounts: ['saved@example.invalid'], page: 1_798_000_000_000, seq: 1 }
+        localStorage.setItem('xmpp-unconfirmed-credential-erase', JSON.stringify(kept))
         mockDeleteCredentials.mockImplementation(keychainModule.actual!.deleteCredentials)
         if (keeps) mockNativeRecord.mockResolvedValue(undefined)
         else mockNativeRecord.mockRejectedValue('Credential changes could not be kept: no file for them')
@@ -1322,7 +1324,7 @@ describe('LoginScreen credential validation', () => {
             await waitFor(() => expect(mockDeleteCredentials.mock.results[0]?.value).toBeDefined())
             await act(() => mockDeleteCredentials.mock.results[0].value)
 
-            expect(mockNativeRecord).toHaveBeenCalledWith({ id: 'logout', explicit: false, accounts: ['saved@example.invalid'], after: null })
+            expect(mockNativeRecord).toHaveBeenCalledWith(kept)
             expect(mockNativeDelete).toHaveBeenCalledTimes(keeps ? 1 : 0)
             expect(screen.queryByText('login.keychainEraseNotKept') !== null).toBe(!keeps)
         } finally { errors.mockRestore() }
@@ -1367,7 +1369,7 @@ describe('LoginScreen credential validation', () => {
         fireEvent.change(container.querySelector('#password')!, { target: { value: 'typed-secret' } })
         fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
         await waitFor(() => expect(mockNativeDelete).toHaveBeenCalledTimes(2))
-        expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith({ id: expect.any(String), explicit: false, accounts: expect.any(Array), after: null })
+        expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith({ explicit: false, accounts: expect.any(Array), page: expect.any(Number), seq: expect.any(Number) })
         expect(mockNativeRecord.mock.invocationCallOrder[0]).toBeLessThan(mockNativeDelete.mock.invocationCallOrder[1])
         await act(() => new Promise(resolve => setTimeout(resolve, 0)))
         expect(mockConnect).not.toHaveBeenCalled()
@@ -1396,7 +1398,7 @@ describe('LoginScreen credential validation', () => {
         fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
 
         await waitFor(() => expect(mockConnect).toHaveBeenCalledOnce())
-        expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith({ id: expect.any(String), explicit: false, accounts: expect.any(Array), after: null })
+        expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith({ explicit: false, accounts: expect.any(Array), page: expect.any(Number), seq: expect.any(Number) })
         // The form's start ran one, with nothing recorded; the sign-in the other.
         expect(mockNativeDelete).toHaveBeenCalledTimes(2)
     })
