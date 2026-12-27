@@ -144,12 +144,23 @@ for (const theme of ['light', 'dark'] as const) {
       await expect.poll(() => viewer.locator('img').evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true)
       return viewer
     }
-    const topsOf = (viewer: Locator) => viewer.locator('button:not([aria-hidden="true"])')
-      .evaluateAll(els => els.map(el => el.getBoundingClientRect().top))
+    const controlsOf = (viewer: Locator) => viewer.locator('button:not([aria-hidden="true"])')
+    const topsOf = (viewer: Locator) => controlsOf(viewer).evaluateAll(els => els.map(el => el.getBoundingClientRect().top))
+    const iconFiltersOf = (viewer: Locator) => controlsOf(viewer).locator('svg').evaluateAll(els => els.map(el => getComputedStyle(el).filter))
+    // An iPhone screenshot is the tallest picture people commonly send, and the one that reaches the controls.
+    const sendTallScreenshot = (page: Page) =>
+      page.route('**/demo/screenshot-contacts.png', route => route.fulfill({ path: TALL_SCREENSHOT, contentType: 'image/png' }))
+    /** In viewport coordinates, as boundingBox and elementFromPoint both read them. */
+    const overlapCentre = async (control: Locator, picture: Locator) => {
+      const c = (await control.boundingBox())!
+      const p = (await picture.boundingBox())!
+      const left = Math.max(c.x, p.x), right = Math.min(c.x + c.width, p.x + p.width)
+      const top = Math.max(c.y, p.y), bottom = Math.min(c.y + c.height, p.y + p.height)
+      return right > left && bottom > top ? { x: (left + right) / 2, y: (top + bottom) / 2 } : null
+    }
 
     test('image viewer: controls and a tall phone screenshot clear the inset', async ({ page }) => {
-      // An iPhone screenshot is the tallest picture people commonly send, and the one that reaches the top.
-      await page.route('**/demo/screenshot-contacts.png', route => route.fulfill({ path: TALL_SCREENSHOT, contentType: 'image/png' }))
+      await sendTallScreenshot(page)
       await boot(page, '#/messages/emma%40fluux.chat')
       const viewer = await openImageViewer(page)
       expect(await viewer.locator('img').evaluate((el: HTMLImageElement) => [el.naturalWidth, el.naturalHeight])).toEqual([1206, 2622])
@@ -160,15 +171,14 @@ for (const theme of ['light', 'dark'] as const) {
       expect(tops).toHaveLength(2)
       for (const top of tops) expect.soft(top).toBeGreaterThanOrEqual(INSET)
       expect(await viewer.locator('img').evaluate(el => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(INSET)
-      // The picture reaches under the controls' corner; a tap where they overlap must still land on Close.
+      // The picture reaches under the controls' corner: their icons keep a dark outline over it, and a
+      // tap where they overlap must still land on Close.
+      for (const filter of await iconFiltersOf(viewer)) expect.soft(filter).toContain('drop-shadow')
       const close = viewer.getByRole('button', { name: 'Close' })
+      const shared = await overlapCentre(close, viewer.locator('img'))
+      expect(shared).not.toBeNull()
       const c = (await close.boundingBox())!
-      const p = (await viewer.locator('img').boundingBox())!
-      const left = Math.max(c.x, p.x), right = Math.min(c.x + c.width, p.x + p.width)
-      const top = Math.max(c.y, p.y), bottom = Math.min(c.y + c.height, p.y + p.height)
-      expect(right).toBeGreaterThan(left)
-      expect(bottom).toBeGreaterThan(top)
-      await close.click({ position: { x: (left + right) / 2 - c.x, y: (top + bottom) / 2 - c.y }, timeout: 5000 })
+      await close.click({ position: { x: shared!.x - c.x, y: shared!.y - c.y }, timeout: 5000 })
       await expect(viewer).toBeHidden()
     })
 
@@ -184,10 +194,21 @@ for (const theme of ['light', 'dark'] as const) {
     })
 
     test('without the native flag the image viewer keeps today\'s layout', async ({ page }) => {
+      await sendTallScreenshot(page)
+      // Short enough for the tall picture to reach a control without the inset.
+      await page.setViewportSize({ width: 440, height: 800 })
       await boot(page, '#/messages/emma%40fluux.chat', false)
       const viewer = await openImageViewer(page)
       await expect(viewer).toHaveCSS('padding-top', '0px')
       expect(await topsOf(viewer)).toEqual([16, 16])
+      expect(await iconFiltersOf(viewer)).toEqual(['none', 'none'])
+      // Where the picture meets a control, the picture is still what a click there reaches.
+      const picture = viewer.locator('img')
+      const shared = (await Promise.all((await controlsOf(viewer).all()).map(control => overlapCentre(control, picture)))).filter(Boolean)
+      expect(shared.length).toBeGreaterThan(0)
+      for (const point of shared) {
+        expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName, point!)).toBe('IMG')
+      }
     })
 
     test('room with the member list open: its back button and title clear the inset', async ({ page }) => {
