@@ -18,7 +18,7 @@ import { parseSearchQuery } from '../utils/searchIndex'
 import { filterToken, parseRoomSender, matchesFilterTokens, parseSearchFilters, type ParsedSearchInput } from '../utils/searchFilters'
 import { generateMatchSnippet, type MatchSnippet } from '../utils/searchUtils'
 import { chatStore } from './chatStore'
-import { roomStore, roomMessageVisible } from './roomStore'
+import { roomStore, roomMessageVisible, roomsWithMovedIgnoredIdentities } from './roomStore'
 import { connectionStore } from './connectionStore'
 import { ignoreStore } from './ignoreStore'
 import { areRetractedInCache, getMessages, getRoomMessageCandidates } from '../utils/messageCache'
@@ -101,6 +101,11 @@ export interface SearchResult {
   originId?: string
   /** XEP-0421 occupant id (room results only), when the room stamps them. */
   occupantId?: string
+  /**
+   * The occupant a room result quotes as a reply (XEP-0461), when known: always for
+   * archive results, and for local results whose index entry recorded it.
+   */
+  replyTo?: { to?: string }
   /** Whether the message reached the client delayed (XEP-0203): an archive or history copy. */
   isDelayed?: boolean
   /** Whether the message is the user's own. */
@@ -217,6 +222,19 @@ const IGNORED_CONTEXT_REACH = 5
 
 /** Client reference for MAM queries (set by provider, not in store state) */
 let clientRef: XMPPClient | null = null
+
+/**
+ * Bumped when what the ignore lists hide changes: a local search or context read
+ * started before then must not publish what it found.
+ */
+let localSearchGeneration = 0
+
+/**
+ * Every archive hit the current search fetched, before the ignore lists hide any,
+ * beside the list shown from them, so an unmute shows them again without fetching.
+ * Any other write to `mamResults` replaces the shown list and retires these hits.
+ */
+let archiveHits: { all: SearchResult[]; shown: SearchResult[] } | null = null
 
 /** Generation counter for cancelling stale MAM searches */
 let mamSearchGeneration = 0
@@ -441,16 +459,19 @@ async function classifyRetractedCandidates(candidates: SearchMessageCandidate[])
 }
 
 /**
- * Which candidates the room view hides for their room's ignore list. The index keeps
- * no reply target, so a candidate whose sender is not ignored is checked against its
- * full row, resident or cached. Rooms without an ignore list read nothing.
+ * Which index matches the room view hides for their room's ignore list. An entry
+ * records the occupant its reply quotes; one indexed before that is checked against
+ * its full row, resident or cached. Rooms without an ignore list read nothing.
  */
-async function classifyIgnoredCandidates(candidates: SearchMessageCandidate[]): Promise<boolean[]> {
-  return Promise.all(candidates.map(async (candidate) => {
+async function hideIgnoredMatches(results: searchIndex.SearchIndexResult[]): Promise<boolean[]> {
+  return Promise.all(results.map(async (result) => {
+    const candidate = indexResultToCandidate(result)
     if (candidate.kind !== 'room') return false
     const { message, roomJid } = candidate
     if (ignoreStore.getState().getIgnoredForRoom(roomJid).length === 0) return false
-    if (!roomMessageVisible(roomJid, message)) return true
+    const replyTo = result.replyTo ? { to: result.replyTo } : undefined
+    if (!roomMessageVisible(roomJid, { from: message.from, nick: message.nick, occupantId: message.occupantId, replyTo })) return true
+    if (result.replyTo !== undefined) return false
     const row = findResidentRoomMessage(message, roomJid) ??
       selectRoomSearchTarget(message, await getRoomMessageCandidates(roomJid, message.id) ?? [])
     return !!row && !roomMessageVisible(roomJid, row)
@@ -458,13 +479,30 @@ async function classifyIgnoredCandidates(candidates: SearchMessageCandidate[]): 
 }
 
 /**
- * Whether a result's room ignore list leaves it visible. Only archive results carry
- * the reply target; a local result's reply is checked when the search runs.
+ * Whether a result's room ignore list leaves it visible. A local result whose index
+ * entry predates reply targets is checked for its reply when the search runs.
  */
 function searchResultVisible(result: SearchResult): boolean {
-  if (!result.isRoom) return true
-  const message = result.canonicalMessage?.type === 'groupchat' ? result.canonicalMessage : result
-  return roomMessageVisible(result.conversationId, message)
+  return !result.isRoom || roomMessageVisible(result.conversationId, result)
+}
+
+/**
+ * The archive hits to show: those local results do not already list, without the
+ * ones the ignore lists hide. Keeps the shown list when it would not change.
+ */
+function showArchiveHits(all: SearchResult[]): SearchResult[] {
+  const state = searchStore.getState()
+  const next = deduplicateMAMResults(state.results, all).filter(searchResultVisible)
+  const current = state.mamResults
+  const shown = next.length === current.length && next.every((hit, index) => hit === current[index]) ? current : next
+  archiveHits = { all, shown }
+  return shown
+}
+
+/** The archive hits fetched for the results on screen, hidden ones included. */
+function fetchedArchiveHits(): SearchResult[] {
+  const shown = searchStore.getState().mamResults
+  return archiveHits?.shown === shown ? archiveHits.all : shown
 }
 
 function indexResultToCandidate(result: searchIndex.SearchIndexResult): SearchMessageCandidate {
@@ -561,6 +599,7 @@ function roomMessageToSearchResult(msg: RoomMessage, roomJid: string, query: str
     ...(msg.isDelayed ? { isDelayed: true } : {}),
     ...(msg.isOutgoing ? { isOutgoing: true } : {}),
     ...(msg.receivedAt ? { receivedAt: msg.receivedAt.getTime() } : {}),
+    ...(msg.replyTo?.to ? { replyTo: { to: msg.replyTo.to } } : {}),
   }
 }
 
@@ -662,6 +701,7 @@ function roomContextMessage(message: RoomMessage, roomJid: string): ContextMessa
  */
 async function fetchResultContexts(results: SearchResult[], query: string): Promise<void> {
   const isCurrent = searchSnapshot()
+  const generation = localSearchGeneration
   const localResults = results.filter(r => r.source === 'local')
   if (localResults.length === 0) return
 
@@ -716,8 +756,10 @@ async function fetchResultContexts(results: SearchResult[], query: string): Prom
     })
   )
 
-  // Guard against stale query
-  if (isCurrent() && searchStore.getState().query.trim() === query && contextMap.size > 0) {
+  // Guard against stale query. An empty map still replaces context lines an ignore edit left without a visible neighbor.
+  const state = searchStore.getState()
+  if (isCurrent() && generation === localSearchGeneration && state.query.trim() === query &&
+    (contextMap.size > 0 || state.resultContext.size > 0)) {
     searchStore.setState({ resultContext: contextMap })
   }
 }
@@ -767,13 +809,16 @@ export function getInPrefixSuggestions(term: string): InPrefixSuggestion[] {
 }
 
 /**
- * Perform the actual local search and update the store.
+ * Perform the actual local search and update the store. Resolves whether it
+ * published its results.
  */
-async function executeSearch(rawQuery: string): Promise<void> {
+async function executeSearch(rawQuery: string): Promise<boolean> {
   // The field may end with a space (a completed suggestion adds one); the store keeps it as typed
   const query = rawQuery.trim()
   const state = searchStore.getState()
-  const isCurrent = searchSnapshot()
+  const snapshot = searchSnapshot()
+  const generation = localSearchGeneration
+  const isCurrent = () => snapshot() && generation === localSearchGeneration
   const scope = state.searchScope
   const filter = state.searchFilter
   const input = parseSearchInput(query, state.pickedFilters)
@@ -783,18 +828,18 @@ async function executeSearch(rawQuery: string): Promise<void> {
   const filterGroups = filterGroupsFor(input, scope)
   if (invalidInput(input)) {
     searchStore.setState({ results: [], isSearching: false, error: 'Invalid search filters', filtersBuilding: false, filtersIncomplete: false, filtersUnavailable: null })
-    return
+    return false
   }
   try {
     const readiness = filterGroups.length ? await searchIndex.getFilterIndexState() : undefined
-    if (!isCurrent()) return
+    if (!isCurrent()) return false
     searchStore.setState({ filtersIncomplete: input.has.length > 0 && readiness?.status === 'incomplete',
       filtersUnavailable: readiness?.status === 'unavailable' ? readiness.reason ?? 'Search filter index unavailable' : null })
     if (readiness?.status === 'preparing' || readiness?.status === 'unavailable') {
       if (isCurrent() && searchStore.getState().query.trim() === query) {
         searchStore.setState({ results: [], isSearching: false, error: null, filtersBuilding: readiness?.status === 'preparing' })
       }
-      return
+      return false
     }
     const indexResults = await searchIndex.search(text, {
       ...(filterGroups.length > 0 ? { filterGroups } : {}),
@@ -804,15 +849,12 @@ async function executeSearch(rawQuery: string): Promise<void> {
       ...(filter === 'rooms' ? { isRoom: true } : {}),
       ...(input.after !== undefined ? { after: input.after } : {}),
       ...(input.before !== undefined ? { before: input.before } : {}),
+      ...(Object.values(ignoreStore.getState().ignoredUsers).some(users => users.length > 0) ? { hide: hideIgnoredMatches } : {}),
     })
 
-    const candidates = indexResults.map(indexResultToCandidate)
-    const [retracted, ignored] = await Promise.all([
-      classifyRetractedCandidates(candidates),
-      classifyIgnoredCandidates(candidates),
-    ])
+    const retracted = await classifyRetractedCandidates(indexResults.map(indexResultToCandidate))
     const projected = indexResults.map((r, index): SearchResult | null => {
-      if (retracted[index] || ignored[index]) return null
+      if (retracted[index]) return null
       return {
         indexId: r.indexId,
         messageId: r.messageId,
@@ -830,6 +872,7 @@ async function executeSearch(rawQuery: string): Promise<void> {
         ...(r.isDelayed ? { isDelayed: true } : {}),
         ...(r.isOutgoing ? { isOutgoing: true } : {}),
         ...(r.receivedAt !== undefined ? { receivedAt: r.receivedAt } : {}),
+        ...(r.isRoom && r.replyTo ? { replyTo: { to: r.replyTo } } : {}),
         matchSnippet: text ? generateMatchSnippet(r.body, text, 60, phrases) : leadSnippet(r.body),
         source: 'local' as const,
       }
@@ -845,7 +888,9 @@ async function executeSearch(rawQuery: string): Promise<void> {
       searchStore.setState({ results: nextResults, isSearching: false, error: null, filtersBuilding: false })
       // Fire-and-forget: load context messages for results
       void fetchResultContexts(results, query)
+      return true
     }
+    return false
   } catch (err) {
     if (isCurrent() && searchStore.getState().query.trim() === query) {
       searchStore.setState({
@@ -853,6 +898,7 @@ async function executeSearch(rawQuery: string): Promise<void> {
         error: err instanceof Error ? err.message : 'Search failed',
       })
     }
+    return false
   }
 }
 
@@ -981,8 +1027,8 @@ async function executeMAMSearch(append: boolean): Promise<void> {
 
     // Deduplicate against local results
     const localResults = searchStore.getState().results
-    const existingMAM = append ? searchStore.getState().mamResults : []
-    let deduplicated = deduplicateMAMResults([...localResults, ...existingMAM], newResults)
+    const existingHits = append ? fetchedArchiveHits() : []
+    let deduplicated = deduplicateMAMResults([...localResults, ...existingHits], newResults)
 
     // Apply type filter to MAM results
     const currentFilter = searchStore.getState().searchFilter
@@ -991,14 +1037,13 @@ async function executeMAMSearch(append: boolean): Promise<void> {
     } else if (currentFilter === 'rooms') {
       deduplicated = deduplicated.filter(r => r.isRoom)
     }
-    deduplicated = deduplicated.filter(searchResultVisible)
 
     // Index every fetched message, ignored senders included, as live messages are
     void indexMAMResults(newResults)
 
     searchStore.setState({
       isSearchingMAM: false,
-      mamResults: [...existingMAM, ...deduplicated],
+      mamResults: showArchiveHits([...existingHits, ...deduplicated]),
       hasMoreMAMResults: hasMore && !!mamRsmCursor && mamRsmCursor !== previousCursor,
       mamError: null,
     })
@@ -1237,24 +1282,41 @@ searchIndex.subscribeFilterIndex(() => {
   if (state.filtersBuilding || state.filtersUnavailable || state.filtersIncomplete) void executeSearch(state.query)
 })
 
-// Results kept on screen follow ignore list edits, as the room view does. Archive
-// results drop newly ignored senders at once. Local results are searched again,
-// which re-reads their replies and context lines; archive pages were indexed when
-// fetched, so someone no longer ignored comes back through the local results.
-ignoreStore.subscribe((state, previous) => {
-  if (state.ignoredUsers === previous.ignoredUsers) return
+/**
+ * Brings results kept on screen in line with what the ignore lists now hide, as the
+ * room view does. Archive hits and the preview change at once; local results are
+ * searched again, which re-reads their replies and context lines.
+ */
+function refreshIgnoredResults(): void {
+  localSearchGeneration++
   const search = searchStore.getState()
-  const mamResults = search.mamResults.filter(searchResultVisible)
+  const mamResults = showArchiveHits(fetchedArchiveHits())
   const previewResult = search.previewResult && !searchResultVisible(search.previewResult) ? null : search.previewResult
-  if (mamResults.length !== search.mamResults.length || previewResult !== search.previewResult) {
+  if (mamResults !== search.mamResults || previewResult !== search.previewResult) {
     searchStore.setState({ mamResults, previewResult })
   }
   if (debounceTimer || search.isInPrefixActive || (!search.query.trim() && !search.pickedFilters.length)) return
-  void executeSearch(search.query).then(() => {
+  const listed = previewResult?.source === 'local' && search.results.some(result => result.indexId === previewResult.indexId)
+  void executeSearch(search.query).then((published) => {
+    if (!published) return
     const current = searchStore.getState()
-    const archiveOnly = deduplicateMAMResults(current.results, current.mamResults)
-    if (archiveOnly.length !== current.mamResults.length) searchStore.setState({ mamResults: archiveOnly })
+    const shown = showArchiveHits(fetchedArchiveHits())
+    // A local preview whose entry predates reply targets leaves the results only here.
+    const dropped = listed && current.previewResult === previewResult &&
+      !current.results.some(result => result.indexId === previewResult.indexId)
+    if (shown !== current.mamResults || dropped) {
+      searchStore.setState({ mamResults: shown, ...(dropped ? { previewResult: null } : {}) })
+    }
   })
+}
+
+ignoreStore.subscribe((state, previous) => {
+  if (state.ignoredUsers !== previous.ignoredUsers) refreshIgnoredResults()
+})
+
+// Presence that reveals who a muted person is can hide results already shown.
+roomStore.subscribe((state, previous) => {
+  if (roomsWithMovedIgnoredIdentities(state, previous).length > 0) refreshIgnoredResults()
 })
 
 connectionStore.subscribe((state, previous) => {

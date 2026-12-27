@@ -349,6 +349,7 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
           isLoadingOlder={isLoadingOlder}
           isHistoryComplete={isHistoryComplete}
           isLoading={isLoading}
+          hideIgnored
         />
       </div>
 
@@ -394,6 +395,7 @@ export const SearchContextMessageList = memo(function SearchContextMessageList({
   isLoadingOlder,
   isHistoryComplete,
   isLoading,
+  hideIgnored = false,
 }: {
   messages: (Message | RoomMessage)[]
   conversationId: string
@@ -413,6 +415,8 @@ export const SearchContextMessageList = memo(function SearchContextMessageList({
   isLoadingOlder?: boolean
   isHistoryComplete?: boolean
   isLoading?: boolean
+  /** Leave out what the room's ignore list hides, as the room view does. Saved items keep the message the user saved. */
+  hideIgnored?: boolean
 }) {
   const { t } = useTranslation()
   const { formatTime, effectiveTimeFormat } = useTimeFormat()
@@ -420,15 +424,16 @@ export const SearchContextMessageList = memo(function SearchContextMessageList({
     ? messages.find((message): message is RoomMessage => message.type === 'groupchat')?.roomJid
     : undefined
   const room = useRoomStore((state) => roomJid ? state.rooms.get(roomJid) : undefined)
-  const ignoredForRoom = useIgnoreStore((state) => roomJid ? state.ignoredUsers[roomJid] ?? NO_IGNORED_USERS : NO_IGNORED_USERS)
+  const ignoredForRoom = useIgnoreStore((state) => hideIgnored && roomJid ? state.ignoredUsers[roomJid] ?? NO_IGNORED_USERS : NO_IGNORED_USERS)
 
   const roomSnapshots = useMemo(() => messages.filter((message): message is RoomMessage =>
     isRoom && message.type === 'groupchat'), [isRoom, messages])
   const resolvedRoomMessages = useRoomMessageSnapshots(roomJid, roomSnapshots)
   const nickToJidCache = room?.nickToJidCache
+  const occupantIdToNick = room?.occupantIdToNick
   const displayMessages = useMemo<(Message | RoomMessage)[]>(() => isRoom
-    ? hideIgnoredRoomMessages(resolvedRoomMessages.filter(message => !isSpamModerated(message)), ignoredForRoom, nickToJidCache)
-    : messages.filter(message => !isSpamModerated(message)), [isRoom, resolvedRoomMessages, messages, ignoredForRoom, nickToJidCache])
+    ? hideIgnoredRoomMessages(resolvedRoomMessages.filter(message => !isSpamModerated(message)), ignoredForRoom, nickToJidCache, occupantIdToNick)
+    : messages.filter(message => !isSpamModerated(message)), [isRoom, resolvedRoomMessages, messages, ignoredForRoom, nickToJidCache, occupantIdToNick])
 
   // Build message lookup for reply context
   const messagesById = useMemo(() => isRoom ? undefined : createMessageLookup(messages), [isRoom, messages])

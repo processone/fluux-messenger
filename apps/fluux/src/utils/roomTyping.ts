@@ -15,6 +15,6 @@ export function visibleRoomTypingNicks(room: Room, ignoredForRoom: IgnoredUser[]
   const own = room.nickname
   const cache = room.nickToJidCache
   return Array.from(room.typingUsers).filter(
-    (nick) => nick !== own && !isMessageFromIgnoredUser(ignoredForRoom, { nick }, cache),
+    (nick) => nick !== own && !isMessageFromIgnoredUser(ignoredForRoom, { nick }, cache, room.occupantIdToNick),
   )
 }

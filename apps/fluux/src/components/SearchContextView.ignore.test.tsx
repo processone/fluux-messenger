@@ -72,7 +72,7 @@ describe('search preview with an occupant ignored in the room', () => {
 
   it('leaves out their messages, replies quoting them and their reactions, and brings them back when unmuted', () => {
     ignoreStore.getState().addIgnored(room, { identifier: emmaOccupantId, displayName: 'Emma', jid: emmaJid })
-    render(<SearchContextMessageList {...props} messages={[emmaHistory, emmaLive, oliviaReply, oliviaPlain]} />)
+    render(<SearchContextMessageList {...props} hideIgnored messages={[emmaHistory, emmaLive, oliviaReply, oliviaPlain]} />)
 
     expect(screen.queryByTestId('row-emma-history')).not.toBeInTheDocument()
     expect(screen.queryByTestId('row-emma-live')).not.toBeInTheDocument()
@@ -85,6 +85,29 @@ describe('search preview with an occupant ignored in the room', () => {
     expect(screen.getByTestId('row-emma-history')).toHaveTextContent('Standup notes are in the shared doc')
     expect(screen.getByTestId('row-emma-live')).toHaveTextContent('Standup moves to 3pm today')
     expect(screen.getByTestId('row-olivia-reply')).toHaveTextContent('Fine by me for standup')
+    expect(thumbsUpCount()).toBe('2')
+  })
+
+  it('leaves out nick-only replies and reactions of an occupant muted where no JID is disclosed', () => {
+    roomStore.getState().reset()
+    roomStore.getState().addRoom({ jid: room, name: 'Team', joined: true, nickname: 'Me', isBookmarked: true, unreadCount: 0,
+      mentionsCount: 0, typingUsers: new Set(), occupants: new Map() })
+    roomStore.getState().addOccupant(room, { nick: 'Emma', occupantId: emmaOccupantId, affiliation: 'member', role: 'participant' })
+    ignoreStore.getState().addIgnored(room, { identifier: emmaOccupantId, displayName: 'Emma' })
+
+    render(<SearchContextMessageList {...props} hideIgnored messages={[emmaHistory, oliviaReply, oliviaPlain]} />)
+
+    expect(screen.queryByTestId('row-emma-history')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('row-olivia-reply')).not.toBeInTheDocument()
+    expect(thumbsUpCount()).toBe('1')
+  })
+
+  it('keeps every row in Saved, which does not ask to hide ignored people', () => {
+    ignoreStore.getState().addIgnored(room, { identifier: emmaOccupantId, displayName: 'Emma', jid: emmaJid })
+
+    render(<SearchContextMessageList {...props} highlightedMessage={emmaLive} messages={[emmaLive, oliviaPlain]} />)
+
+    expect(screen.getByTestId('row-emma-live')).toHaveTextContent('Standup moves to 3pm today')
     expect(thumbsUpCount()).toBe('2')
   })
 })

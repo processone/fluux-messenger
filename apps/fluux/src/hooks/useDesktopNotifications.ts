@@ -256,8 +256,8 @@ export function useDesktopNotifications(): void {
       const entity = state.rooms.get(target.entity.jid)
       if (!entity?.joined || !isNotificationMessageUnread(message, entity.readPointer)) return undefined
       const ignored = ignoreStore.getState().getIgnoredForRoom(entity.jid)
-      if (isMessageFromIgnoredUser(ignored, message, entity.nickToJidCache) ||
-        isReplyToIgnoredUser(ignored, message.replyTo, entity.nickToJidCache)) return undefined
+      if (isMessageFromIgnoredUser(ignored, message, entity.nickToJidCache, entity.occupantIdToNick) ||
+        isReplyToIgnoredUser(ignored, message.replyTo, entity.nickToJidCache, entity.occupantIdToNick)) return undefined
       const isMention = message.isMentionAll || checkForMention(message.body, entity.nickname) || /@all\b/i.test(message.body)
       const current = { ...message, isMention }
       if (!shouldNotifyRoom(current, { isActive: entity.jid === state.activeRoomJid, windowVisible }, resolveNotifyLevel(entity)).shouldNotify) return undefined

@@ -158,6 +158,11 @@ interface DocEntry {
   /** Derived room-scoped lookup keys; older room documents receive them on upgrade. */
   identityKeys?: string[]
   /**
+   * Room documents: the occupant address a reply quotes (XEP-0461 `to`), or null
+   * when it quotes none. Absent on documents written before it was recorded.
+   */
+  replyTo?: string | null
+  /**
    * Reserved tokens for `from:`, `is:mine` and `has:` ({@link messageFilterTokens}).
    * They get time-sorted rows like words but stay out of the old token lists.
    * Absent on a document the version 6 copy has not reached yet.
@@ -227,6 +232,11 @@ export interface SearchIndexResult {
   isDelayed?: boolean
   isOutgoing?: boolean
   receivedAt?: number
+  /**
+   * Room results: the occupant address the message quotes as a reply, or null when
+   * it quotes none. Absent when the document predates the field.
+   */
+  replyTo?: string | null
 }
 
 // =============================================================================
@@ -709,6 +719,7 @@ function createDocEntry(
     doc.nick = message.nick
     if (message.occupantId) doc.occupantId = message.occupantId
     if (message.receivedAt) doc.receivedAt = message.receivedAt.getTime()
+    doc.replyTo = message.replyTo?.to ?? null
     doc.identityKeys = roomDocumentIdentityKeys(doc)
   }
   doc.filterTokens = messageFilterTokens(message)
@@ -1335,6 +1346,12 @@ export interface SearchOptions {
    * may name several). Answered only once {@link isFilterIndexReady}.
    */
   filterGroups?: string[][]
+  /**
+   * Which of a batch of matches, newest first, the caller leaves out, such as
+   * messages from people ignored in a room. Left-out matches stay indexed and do
+   * not count against `limit`.
+   */
+  hide?: (results: SearchIndexResult[]) => Promise<boolean[]>
 }
 
 /** Whether a document's time falls in the asked span; a malformed time counts as the oldest. */
@@ -1502,15 +1519,15 @@ export async function search(
   // is read for the documents that can appear, not for every match.
   const limited: DocEntry[] = []
   const retracted: (Message | RoomMessage)[] = []
-  await takeUnretracted(scoped, limited, retracted, limit, scopeJid)
+  await takeUnretracted(scoped, limited, retracted, limit, scopeJid, options?.hide)
   await removeRetracted(retracted, scopeJid)
   return finish(limited.map(docToResult))
 }
 
 /**
  * Take documents newest first until the limit is filled, setting aside the ones a
- * retraction says are gone. The cache is read for the documents that can appear,
- * not for every match.
+ * retraction says are gone and skipping the ones the caller hides. The cache is
+ * read for the documents that can appear, not for every match.
  */
 async function takeUnretracted(
   candidates: DocEntry[],
@@ -1518,18 +1535,22 @@ async function takeUnretracted(
   retracted: (Message | RoomMessage)[],
   limit: number,
   scopeJid: string | null,
+  hide?: SearchOptions['hide'],
 ): Promise<void> {
   const CHUNK_MIN = 25
   for (let start = 0; start < candidates.length && limited.length < limit;) {
     const chunk = candidates.slice(start, start + Math.max(limit - limited.length, CHUNK_MIN))
     start += chunk.length
     const messages = chunk.map(docToMessage)
-    const cachedRetractions = await messageCache.areRetractedInCache(messages, scopeJid)
+    const [cachedRetractions, hidden] = await Promise.all([
+      messageCache.areRetractedInCache(messages, scopeJid),
+      hide?.(chunk.map(docToResult)),
+    ])
     for (const [index, doc] of chunk.entries()) {
       const message = messages[index]
       if (isKnownRetracted(message, scopeJid, true) || cachedRetractions[index]) {
         retracted.push(message)
-      } else if (limited.length < limit) {
+      } else if (limited.length < limit && !hidden?.[index]) {
         limited.push(doc)
       }
     }
@@ -1599,7 +1620,7 @@ async function searchTimeSorted(
 
   const limited: DocEntry[] = []
   const retracted: (Message | RoomMessage)[] = []
-  const judge = (docs: DocEntry[]) => takeUnretracted(docs, limited, retracted, limit, scopeJid)
+  const judge = (docs: DocEntry[]) => takeUnretracted(docs, limited, retracted, limit, scopeJid, options?.hide)
 
   // A small conversation is cheaper to read whole than to walk word by word.
   let small: DocEntry[] | undefined
@@ -1758,6 +1779,7 @@ function docToResult(doc: DocEntry): SearchIndexResult {
     ...(doc.isDelayed ? { isDelayed: true } : {}),
     ...(doc.isOutgoing ? { isOutgoing: true } : {}),
     ...(doc.receivedAt !== undefined ? { receivedAt: doc.receivedAt } : {}),
+    ...(doc.replyTo !== undefined ? { replyTo: doc.replyTo } : {}),
   }
 }
 

@@ -69,8 +69,8 @@ function isVisibleRoomMessage(room: Room, msg: RoomMessage, resident: RoomMessag
   if (checkContent && !msg.systemEvent && !isPreviewableMessage(msg)) return false
   const ignored = ignoreStore.getState().getIgnoredForRoom(room.jid)
   return !(
-    isMessageFromIgnoredUser(ignored, msg, room.nickToJidCache) ||
-    isReplyToIgnoredUser(ignored, msg.replyTo, room.nickToJidCache)
+    isMessageFromIgnoredUser(ignored, msg, room.nickToJidCache, room.occupantIdToNick) ||
+    isReplyToIgnoredUser(ignored, msg.replyTo, room.nickToJidCache, room.occupantIdToNick)
   )
 }
 
