@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 
 @main struct LedgerChecks {
     static func require(_ value: Bool, _ message: String = "", line: UInt = #line) { precondition(value, "line \(line): " + message) }
@@ -21,12 +22,17 @@ import Foundation
         let corpus = try JSONDecoder().decode(Corpus.self, from: input)
         require(corpus.version == 1)
         let fixtures = corpus.cases
+        // The corpus checks identity decisions, not storage. On disk each ledger transaction creates, writes and
+        // deletes a rollback journal; on a busy disk those calls took the generated corpus's ~1,600 transactions
+        // past the harness's 60 s limit. While SQLite's in-process memdb VFS is the default, a path starting with
+        // "/" names a memory store shared within this process and freed at its last close, so a fresh name per
+        // case keeps cases apart. Nothing exists under that root on disk: a fall back to files fails to open.
+        let disk = sqlite3_vfs_find(nil)
+        guard let memory = sqlite3_vfs_find("memdb") else { fatalError("this SQLite has no memdb VFS") }
+        require(sqlite3_vfs_register(memory, 1) == SQLITE_OK)
         for fixture in fixtures {
             if let batches = fixture.batches, let steps = fixture.steps {
-                let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                defer { try? FileManager.default.removeItem(at: directory) }
-                let db = try PreviewLedger(root: directory)
+                let db = try PreviewLedger(root: URL(fileURLWithPath: "/fluux-ledger-oracle").appendingPathComponent(UUID().uuidString))
                 let bound = try db.capability(account: "me@example.com", purge: false, now: 100)!
                 var selections: [PreviewSelection] = []
                 for (index, events) in batches.enumerated() {
@@ -47,6 +53,8 @@ import Foundation
             let resolved = PreviewLedger.resolveTarget(fixture.target, facts: facts)
             require(resolved.first?.key == fixture.resolved.map(PreviewLedger.archiveKey))
         }
+        // The lifecycle checks below scan the ledger file's bytes and share it between connections, so they use the disk.
+        require(sqlite3_vfs_register(disk, 1) == SQLITE_OK)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
