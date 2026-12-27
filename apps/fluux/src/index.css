@@ -1909,6 +1909,15 @@ input[type="range"]::-moz-range-thumb {
 :root[data-platform="android"] .viewer-top-controls {
   top: calc(1rem + env(safe-area-inset-top));
 }
+/* The image viewer paints its picture after those controls, so a tall one would
+   cover them: the picture starts below the controls (1rem offset, 2.5rem
+   buttons) and its 85% limit applies to the height left under them. */
+:root[data-platform="android"] .viewer-media-below-controls {
+  padding-top: calc(3.5rem + env(safe-area-inset-top));
+}
+:root[data-platform="android"] .viewer-media-below-controls > img {
+  max-height: 85%;
+}
 
 /* Reserve the diagnostic row for app drawers without changing viewport-positioned menus. */
 .app-drawer-bottom {
