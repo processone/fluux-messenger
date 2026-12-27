@@ -1,7 +1,7 @@
 import { appendFile, writeFile } from 'node:fs/promises'
 import { expect, type Browser, type Page, type TestInfo } from '@playwright/test'
 import type { RoomOpenDetails } from '../../apps/fluux/src/utils/roomOpenTiming'
-import { BUDGET_MS, percentiles, SAMPLE_COUNT, switchTimingPolicy, timingWarnings } from '../../apps/fluux/src/demo/cachedRoomBudget'
+import { BLOCK_SIZE, BUDGET_MS, percentiles, SAMPLE_COUNT, switchTimingPolicy, timingWarnings } from '../../apps/fluux/src/demo/cachedRoomBudget'
 
 const warmups = 6
 export type ReadCounter = {
@@ -110,21 +110,68 @@ export async function benchmarkSwitches<T extends Sample>(
   const panel = await readPanel()
   expect(panel).toEqual({ cachedShadow: linux, outerShadow: !linux })
 
-  const samples: T[] = []
-  for (let i = 0; i < warmups + SAMPLE_COUNT; i++) {
-    if (i > 0) {
-      // Let WebKit finish painting the previous settle() probe's removal
-      // before starting the next activation, including the first timed one.
-      await page.evaluate(() => new Promise<void>(resolve => {
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-      }))
+  // Every block has an even number of switches, so the first target always
+  // differs from the previous block's final target. Keep the two-frame gap.
+  let started = false
+  async function collect(skip: number, count: number) {
+    const rows: T[] = []
+    for (let i = 0; i < skip + count; i++) {
+      if (started) {
+        await page.evaluate(() => new Promise<void>(resolve => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        }))
+      }
+      started = true
+      const sample = await measure(page, i % 2)
+      if (i >= skip) rows.push(sample)
     }
-    const sample = await measure(page, i % 2)
-    if (i >= warmups) samples.push(sample)
+    return rows
   }
 
+  const samples = await collect(warmups, SAMPLE_COUNT)
   const timings = ['activationMs', 'visibleMs', 'cacheMs', 'otherActivationMs', 'reactCommitWaitMs', 'visibleFrameWaitMs'] as const
-  const summary = Object.fromEntries(timings.map(key => [key, percentiles(samples.map(s => s[key]))]))
+  const summarize = (rows: T[]) => Object.fromEntries(timings.map(key => [key, percentiles(rows.map(s => s[key]))]))
+  const variants = {
+    original: '',
+    flat: 'box-shadow: var(--fluux-panel-highlight) !important;',
+    cached: `
+      box-shadow: var(--fluux-panel-highlight) !important;
+      border-image: var(--fluux-panel-shadow-image) 144 / 144px / 72px stretch !important;
+      outline: 1px solid var(--fluux-panel-border) !important;
+      outline-offset: -1px !important;
+    `,
+  }
+  type Variant = keyof typeof variants
+  const order: Variant[] = ['original', 'flat', 'cached', 'flat', 'cached', 'original', 'cached', 'original', 'flat']
+  const shadowBlocks = []
+  if (!linux) {
+    const inspect = () => page.locator('main.content-panel').evaluate(element => {
+      const css = getComputedStyle(element)
+      return {
+        box: css.boxShadow, image: css.borderImageSource.startsWith('url('),
+        width: element.clientWidth, height: element.clientHeight,
+      }
+    })
+    const original = await inspect()
+    // Each variant occupies each position once in three rounds. Keep the same
+    // browser, web platform, viewport, seed and alternating conversation pair.
+    for (const variant of order) {
+      const sheet = await page.addStyleTag({ content: `main.content-panel { ${variants[variant]} }` })
+      try {
+        const style = await inspect()
+        expect([style.width, style.height]).toEqual([original.width, original.height])
+        expect(style.image).toBe(variant === 'cached')
+        expect(style.box === original.box).toBe(variant === 'original')
+        if (variant !== 'original') expect(style.box === 'none' || style.box.includes('inset')).toBe(true)
+        const rows = await collect(2, BLOCK_SIZE)
+        expect(await inspect()).toEqual(style)
+        shadowBlocks.push({ variant, style, warmups: 2, summary: summarize(rows), samples: rows })
+      } finally {
+        await sheet.evaluate(node => { node.parentNode?.removeChild(node) })
+      }
+    }
+  }
+  const summary = summarize(samples)
   const strictRooms = process.env.FLUUX_STRICT_ROOM_TIMING === '1'
   const ci = process.env.CI === 'true' || process.env.CI === '1'
   const room = scenario === 'room'
@@ -137,7 +184,7 @@ export async function benchmarkSwitches<T extends Sample>(
   const report = {
     scenario, profile, panel, strict, browserName, version: browser.version(), retry: info.retry, workers: info.config.workers,
     trace: info.project.use.trace, viewport: page.viewportSize(), warmups,
-    targetsMs: BUDGET_MS, budgetsMs, summary, maxima, warnings, samples,
+    targetsMs: BUDGET_MS, budgetsMs, summary, maxima, warnings, samples, shadowBlocks,
   }
   const json = JSON.stringify(report, null, 2)
   const path = info.outputPath(`${name}.json`)
@@ -155,7 +202,7 @@ export async function benchmarkSwitches<T extends Sample>(
   }
 
   expect(await readPanel()).toEqual(panel)
-  for (const [i, sample] of samples.entries()) {
+  for (const [i, sample] of [...samples, ...shadowBlocks.flatMap(block => block.samples)].entries()) {
     const reason = `Switch ${i + 1}: ${JSON.stringify(sample)}`
     expect(sample, reason).toMatchObject({ active: true, fresh: true, latest: true, pages: 1, bounded: true })
     expect(sample.gap, reason).toBeLessThanOrEqual(2)
