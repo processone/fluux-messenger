@@ -56,6 +56,7 @@ const entitlements = {
     'TESTTEAM.' + id, 'TESTTEAM.net.processone.fluux.notification-preview',
   ],
   ...(name === 'app' ? { 'aps-environment': options.aps || 'development' } : {}),
+  ...(name === 'notification' && !options.noFilteringSignature ? { 'com.apple.developer.usernotifications.filtering': true } : {}),
 }
 if (command === 'tauri') {
   fs.writeFileSync(process.env.BUILD_ENV, JSON.stringify(Object.fromEntries(
@@ -80,7 +81,8 @@ if (command === 'codesign') {
   if (args.includes('--entitlements')) process.stdout.write(JSON.stringify(entitlements))
 }
 if (command === 'security') {
-  const profile = { TeamIdentifier: ['TESTTEAM'], ProvisionedDevices: ['fixture-hardware-udid'], Entitlements: entitlements }
+  const profile = { TeamIdentifier: ['TESTTEAM'], ProvisionedDevices: ['fixture-hardware-udid'], Entitlements: { ...entitlements } }
+  if (options.noFilteringProfile) delete profile.Entitlements['com.apple.developer.usernotifications.filtering']
   if (affected && options.distributionProfile) profile.Entitlements['get-task-allow'] = false
   if (affected && options.wrongProfile) profile.Entitlements['application-identifier'] = 'TESTTEAM.another.app'
   process.stdout.write(JSON.stringify(profile))
@@ -186,6 +188,17 @@ for (const target of ['app', 'notification']) {
       assert.doesNotMatch(readFileSync(log, 'utf8'), /device install app/)
     })
   }
+}
+// Apple drops a push only when the extension is signed and provisioned for filtering; an unentitled
+// build still shows it, so a build lacking either must not be installed.
+for (const signing of [{ noFilteringSignature: true }, { noFilteringProfile: true }]) {
+  test(`rejects a notification extension missing the filtering entitlement (${Object.keys(signing)[0]})`, t => {
+    const { invoke, log } = fixture(t, { signing })
+    const result = invoke(['iphone-udid'])
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /FluuxNotification\.appex lacks com\.apple\.developer\.usernotifications\.filtering/)
+    assert.doesNotMatch(readFileSync(log, 'utf8'), /device install app/)
+  })
 }
 test('rejects production push entitlements', t => {
   const { invoke, log } = fixture(t, { signing: { aps: 'production' } })

@@ -107,7 +107,7 @@ describe('usePushSenderNames', () => {
     await vi.advanceTimersByTimeAsync(1000)
     expect(shared()).toHaveLength(1)
     await clearAppleConversationMirror()
-    expect(shared().at(-1)).toEqual({ account: null, contacts: {}, rooms: {}, avatars: {} })
+    expect(shared().at(-1)).toEqual({ account: null, contacts: {}, rooms: {}, avatars: {}, signedOut: true })
     release()
     await vi.advanceTimersByTimeAsync(0)
     // The prompt wipe is followed by a final wipe after the stalled write acknowledges.

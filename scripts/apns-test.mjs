@@ -1,16 +1,20 @@
 // Sends one test notification straight to APNs, bypassing ejabberd.
 //
 // Usage:
-//   node scripts/apns-test.mjs <AuthKey_XXXXXXXXXX.p8> <KEY_ID> <DEVICE_TOKEN> [development|production]
+//   node scripts/apns-test.mjs <AuthKey_XXXXXXXXXX.p8> <KEY_ID> <DEVICE_TOKEN> [development|production] [payload.json]
+//
+// Without a payload file it sends a plain alert that never reaches the notification extension. To exercise the
+// extension (docs/IOS_DEVELOPMENT.md, "Notification filtering entitlement"), pass a payload with
+// `aps.mutable-content: 1` and the `from`, `to`, `muc_nick` and `encrypted` fields of docs/PUSH_PAYLOAD.md.
 //
 // Team 8L55BDM864, topic net.processone.fluux. The key never leaves this machine.
 import { readFileSync } from 'node:fs'
 import { sign } from 'node:crypto'
 import http2 from 'node:http2'
 
-const [keyPath, keyId, token, environment = 'development'] = process.argv.slice(2)
+const [keyPath, keyId, token, environment = 'development', payloadPath] = process.argv.slice(2)
 if (!keyPath || !keyId || !token) {
-  console.error('usage: node scripts/apns-test.mjs <key.p8> <KEY_ID> <DEVICE_TOKEN> [development|production]')
+  console.error('usage: node scripts/apns-test.mjs <key.p8> <KEY_ID> <DEVICE_TOKEN> [development|production] [payload.json]')
   process.exit(1)
 }
 
@@ -39,4 +43,7 @@ request.on('end', () => {
   if (body) console.log(body)
   client.close()
 })
-request.end(JSON.stringify({ aps: { alert: { title: 'Fluux', body: 'Test push via APNs' }, sound: 'default' } }))
+const payload = payloadPath
+  ? JSON.parse(readFileSync(payloadPath, 'utf8'))
+  : { aps: { alert: { title: 'Fluux', body: 'Test push via APNs' }, sound: 'default' } }
+request.end(JSON.stringify(payload))

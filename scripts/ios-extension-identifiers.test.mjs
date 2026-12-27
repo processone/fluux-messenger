@@ -104,6 +104,27 @@ test('retargets all four targets during a build and restores their original meta
   assertRestored(saved)
 })
 
+// The filtering grant covers only the regular notification App ID; a demo extension built with the key
+// cannot be provisioned.
+test('removes the filtering entitlement from the demo notification extension only, and restores it', t => {
+  const { dir, pbx } = fixture(t)
+  const key = 'com.apple.developer.usernotifications.filtering'
+  const entitlements = target => join(dir, target, `${target}.entitlements`)
+  for (const target of ['FluuxNotification', 'FluuxShare']) {
+    writeFileSync(entitlements(target), readFileSync(entitlements(target), 'utf8')
+      .replace('</array>', `</array><key>${key}</key><true/>`))
+  }
+  const original = readFileSync(entitlements('FluuxNotification'))
+  withExtensionsUnder(pbx, prod, demo, () => {
+    assert.doesNotMatch(readFileSync(entitlements('FluuxNotification'), 'utf8'), /usernotifications\.filtering/)
+    assert.match(readFileSync(entitlements('FluuxShare'), 'utf8'), /usernotifications\.filtering/)
+  })
+  assert.deepEqual(readFileSync(entitlements('FluuxNotification')), original)
+  withExtensionsUnder(pbx, prod, prod, () => {
+    assert.match(readFileSync(entitlements('FluuxNotification'), 'utf8'), /usernotifications\.filtering/)
+  })
+})
+
 test('restores all metadata after a failed build, then supports demo and regular builds again', t => {
   const { pbx, saved } = fixture(t)
   assert.throws(() => withExtensionsUnder(pbx, prod, demo, () => {

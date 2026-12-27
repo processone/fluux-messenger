@@ -311,6 +311,9 @@ targets:
         keychain-access-groups:
           - $(AppIdentifierPrefix){{app.identifier}}.notification
           - $(AppIdentifierPrefix){{app.identifier}}.notification-preview
+        # Managed capability granted for net.processone.fluux.notification only. The demo build's App ID has
+        # no grant, so withExtensionsUnder removes this key from its generated entitlements.
+        com.apple.developer.usernotifications.filtering: true
 
   # Lists the conversations with unread messages, from the file the app writes into the shared folder.
   # Its own App ID (<identifier>.widgets) joins the same App Group; it needs no push or keychain access.

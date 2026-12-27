@@ -30,6 +30,10 @@ function retargetMetadata(contents, from, to) {
     values.has(value) ? `<string>${values.get(value)}</string>` : element)
 }
 
+// Apple granted the filtering capability to the regular notification App ID only. A demo App ID without
+// the grant cannot be provisioned for it, so the key leaves the demo extension's entitlements.
+const FILTERING_ENTITLEMENT = /\s*<key>com\.apple\.developer\.usernotifications\.filtering<\/key>\s*<(?:true|false)\/>/
+
 /**
  * Runs `build` with the app extensions and all four targets' shared metadata under `identifier`.
  * Tauri retargets the app target only; its custom plist values and the extensions keep the
@@ -51,7 +55,9 @@ export function withExtensionsUnder(pbxprojPath, projectIdentifier, identifier, 
   try {
     writeFileSync(pbxprojPath, retargetExtensions(project, projectIdentifier, identifier))
     for (const [path, contents] of saved) {
-      writeFileSync(path, retargetMetadata(contents.toString('utf8'), projectIdentifier, identifier))
+      const retargeted = retargetMetadata(contents.toString('utf8'), projectIdentifier, identifier)
+      writeFileSync(path, basename(path) === 'FluuxNotification.entitlements'
+        ? retargeted.replace(FILTERING_ENTITLEMENT, '') : retargeted)
     }
     return build()
   } finally {
