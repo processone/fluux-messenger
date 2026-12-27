@@ -1297,32 +1297,6 @@ function afterChatMetadataSaved(
  * done, with the archive copies `check` found. Dropped when the account or
  * conversation changed.
  */
-/**
- * Archive pages handed to mergeMAMMessages whose merge has not run yet: a page waits behind an
- * earlier arrival, a retraction lookup or a replay check, and only its merge registers its write.
- */
-const chatMergesQueued = new Map<string, { count: number; idle: Promise<void>; release: () => void }>()
-
-function trackQueuedChatMerge(conversationId: string): () => void {
-  let entry = chatMergesQueued.get(conversationId)
-  if (!entry) {
-    let release!: () => void
-    entry = { count: 0, idle: new Promise<void>(resolve => { release = resolve }), release }
-    chatMergesQueued.set(conversationId, entry)
-  }
-  const queued = entry
-  queued.count++
-  let done = false
-  return () => {
-    if (done) return
-    done = true
-    if (--queued.count === 0) {
-      chatMergesQueued.delete(conversationId)
-      queued.release()
-    }
-  }
-}
-
 function commitChatArrivalInOrder(
   conversationId: string,
   check: (() => Promise<Message[] | null>) | undefined,
@@ -3106,11 +3080,7 @@ export const chatStore = createStore<ChatState>()(
         return true
       },
 
-      pendingArchiveWrite: (conversationId) => {
-        const queued = chatMergesQueued.get(conversationId)
-        if (!queued) return conversationArchiveSaves.pending(conversationId)
-        return queued.idle.then(() => conversationArchiveSaves.pending(conversationId) ?? true)
-      },
+      pendingArchiveWrite: (conversationId) => conversationArchiveSaves.pending(conversationId),
 
       verifyConversationCoverageBottom: async (conversationId) => {
         const record = get().conversationCoverage.get(conversationId)
@@ -4223,7 +4193,6 @@ export const chatStore = createStore<ChatState>()(
           ?.some(record => needsChatRetractionLookup(record, archivePage, true))
         const checkReplay = archivePage.some(message => message.securityContext?.legacyReplayKey)
         let visible = prepared
-        const mergeRan = trackQueuedChatMerge(conversationId)
         commitChatArrivalInOrder(conversationId, needsCheck || checkReplay || chatMessageArrivals.has(conversationId) ? async () => {
           const checked = await prepareChatRetractionRows(get(), conversationId, archivePage)
           if (checked === null) return null
@@ -4231,7 +4200,7 @@ export const chatStore = createStore<ChatState>()(
           if (checkReplay) await waitForChatReplayWrites(conversationId)
           visible = checkReplay ? await get().filterLegacyChatReplays(prepared) : prepared
           return []
-        } : undefined, () => { try { merge(visible) } finally { mergeRan() } }, undefined, mergeRan)
+        } : undefined, () => merge(visible))
       },
 
       clearConversationGapAnchor: (conversationId, purgedStartId) => {

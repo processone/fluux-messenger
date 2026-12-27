@@ -2469,10 +2469,11 @@ export class MAM extends BaseModule {
         }
         io.assertSession()
         // A page's gap and coverage changes apply once its rows are stored, each guarded by the
-        // state it was computed from: wait for the stores so the probe's and newest page's late
-        // writes cannot invalidate the resumed walk's changes. A failed write leaves memory ahead
-        // of disk, so the pages that repeat those rows store them again.
-        resaveFetched = (await io.settleWrites?.()) === false
+        // state it was computed from: wait for the stores so the probe's late write cannot
+        // invalidate the resumed walk's changes. The newest page's write may have failed, leaving
+        // memory ahead of disk, so the pages that repeat its rows store them again.
+        await io.settleWrites?.()
+        resaveFetched = true
         io.assertSession()
         // The probe's last id is the resume cursor; the origin stays the held edge's so the
         // resumed pages still heal the gaps at or above it.

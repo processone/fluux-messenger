@@ -41,9 +41,11 @@ export interface MergePageFacts<M> {
   patched: M[]
 }
 
+const sameGap = (a: GapList[number], b: GapList[number]): boolean =>
+  a.start === b.start && a.end === b.end && a.startId === b.startId && a.endId === b.endId
+
 function keepsEveryGap(before: GapList, after: GapList): boolean {
-  return before.every(gap => after.some(next =>
-    next.start === gap.start && next.end === gap.end && next.startId === gap.startId && next.endId === gap.endId))
+  return before.every(gap => after.some(next => sameGap(gap, next)))
 }
 
 /** What a merge computed, against what it computed it from. */
@@ -423,8 +425,24 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
 
           if (durableRows.length > 0) {
             ownArchiveWrite = ports.saveRows(durableRows)
-            commitGate = ports.saves.chain(entityId, ownArchiveWrite)
-            durable.commitWhenDurable(commitGate)
+            // The mid-walk newest page is optional: its failed write must not freeze the walk's
+            // proven progress, because the walk stores the rows it repeats again.
+            commitGate = ports.saves.chain(entityId, extras?.keepCoverage ? ownArchiveWrite.then(() => true) : ownArchiveWrite)
+            // Its own transitions still wait for its own write; only the shared chain forgives it.
+            durable.commitWhenDurable(extras?.keepCoverage
+              ? Promise.all([commitGate, ownArchiveWrite]).then(([chained, own]) => chained && own)
+              : commitGate)
+            if (extras?.keepCoverage && newGaps !== facts.gaps) {
+              // The seam shows with its rows, but its upper edge is only true once they are stored.
+              const before = getGapList(facts.gaps, entityId)
+              const shown = getGapList(newGaps, entityId)
+              void ownArchiveWrite.then((committed) => {
+                if (committed || !stillCurrent()) return
+                ports.applyDeferred(entityId, {
+                  gaps: shown.map(gap => before.some(known => sameGap(known, gap)) ? gap : { start: gap.start, ...(gap.startId ? { startId: gap.startId } : {}) }),
+                }, { gap: newGaps.get(entityId), coverage: facts.coverage.get(entityId) }, 'none')
+              })
+            }
             void ownArchiveWrite.then((committed) => {
               if (committed && stillCurrent()) return searchIndex.indexMessages(durableRows, {}, scopeAtMerge.jid)
             }).catch((e) => console.warn('[searchIndex] indexMessages failed:', e))

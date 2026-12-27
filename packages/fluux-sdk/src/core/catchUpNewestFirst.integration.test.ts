@@ -4,7 +4,7 @@
  * Expected end states are main's: the order of requests changes, the held rows, gap list, coverage
  * record and caught-up flag do not. Archive ids are s-<n>; 20 rows (s-0..s-19) are held.
  */
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { localStorageMock } from './sideEffects.testHelpers'
 import {
   createArchiveHarness, archiveRow, archiveIndex, settle, stretchIsMarked, ROOM_JID, OWN_JID,
@@ -229,12 +229,12 @@ describe.each<ArchiveKind>(['room', 'chat'])('open %s catch-up walk evidence', (
 })
 
 /** Fails the first write of a page whose newest row is `newestIndex`, as a full or locked cache would. */
-function failSaveOfPageEndingAt(newestIndex: number): { fired: () => boolean } {
+function failSaveOfPageEndingAt(newestIndex: number, minRows = 1): { fired: () => boolean } {
   const save = cache.saveMessages
   let failed = false
   vi.spyOn(cache, 'saveMessages').mockImplementation(async (...args: Parameters<typeof cache.saveMessages>) => {
     const rows = args[1] as Array<{ stanzaId?: string }>
-    if (!failed && Math.max(...rows.map(row => archiveIndex(row.stanzaId))) === newestIndex) { failed = true; return false }
+    if (!failed && rows.length >= minRows && Math.max(...rows.map(row => archiveIndex(row.stanzaId))) === newestIndex) { failed = true; return false }
     return (save as (...a: unknown[]) => Promise<boolean>)(...args)
   })
   return { fired: () => failed }
@@ -244,9 +244,35 @@ describe.each<ArchiveKind>(['room', 'chat'])('open %s catch-up with a failed wri
   it('stores the rows of a failed preview write when the walk repeats them', async () => {
     harness = await createArchiveHarness(kind)
     await harness.seed(HELD, 140)
-    failSaveOfPageEndingAt(159)
+    const failure = failSaveOfPageEndingAt(159)
     await harness.catchUp(true)
-    expect(ranges(await harness.cachedStanzaIds())).toBe('s-0..s-159')
+    expect(failure.fired()).toBe(true)
+    // Main has no early write to fail: the completed walk ends with its rows, no gap and its record.
+    expect(await endState(harness)).toMatchObject({ cached: 's-0..s-159', gaps: [], coverage: FULL_COVERAGE, caughtUp: true })
+  })
+
+  it('persists an open seam until the newest page is stored', async () => {
+    harness = await createArchiveHarness(kind)
+    await harness.seed(HELD, 250)
+    const h = harness
+    const failure = failSaveOfPageEndingAt(269, 40)
+    let seamAtResume: Array<{ end?: number }> = []
+    h.onRequest = async (_request, index) => {
+      if (index === 1) {
+        // A live copy of the newest archived row is cached before the page lands.
+        const live = archiveRow(kind, 269)
+        if (kind === 'room') roomStore.getState().addMessage(ROOM_JID, { ...live, from: `${ROOM_JID}/alice` } as RoomMessage)
+        else chatStore.getState().addMessage({ ...live, isOutgoing: false } as Message)
+      }
+      if (index === 2) {
+        seamAtResume = [...h.gaps()]
+        await expectEveryMissingStretchMarked(h)
+      }
+    }
+    await h.catchUp(true)
+    expect(failure.fired()).toBe(true)
+    expect(seamAtResume.length).toBeGreaterThan(0)
+    expect(seamAtResume.every(gap => gap.end === undefined)).toBe(true)
   })
 
   it('keeps every stretch missing from the cache marked when the newest page write fails', async () => {
@@ -275,34 +301,6 @@ describe.each<ArchiveKind>(['room', 'chat'])('open %s catch-up with a failed wri
     await h.catchUp(true)
     expect(failure.fired()).toBe(true)
     expect(ranges(await h.cachedStanzaIds())).toBe('s-0..s-159')
-  })
-})
-
-describe('open chat archive merge queued behind an arrival', () => {
-  it('counts the queued merge as pending until it has registered its write', async () => {
-    harness = await createArchiveHarness('chat')
-    await harness.seed(HELD, 0)
-    const h = harness
-    // An arrival whose replay check is still open holds every later page's merge behind it.
-    let release!: () => void
-    const gate = new Promise<void>(resolve => { release = resolve })
-    const filterReplays = chatStore.getState().filterLegacyChatReplays
-    onTestFinished(() => { chatStore.setState({ filterLegacyChatReplays: filterReplays }) })
-    chatStore.setState({ filterLegacyChatReplays: async (rows: Message[]) => { await gate; return rows } })
-    chatStore.getState().addMessage({ ...archiveRow('chat', 500), id: 'live-500', stanzaId: undefined, securityContext: { legacyReplayKey: 'replay-500' } } as unknown as Message)
-    const statesBefore = chatStore.getState().mamQueryStates
-    chatStore.getState().mergeMAMMessages(h.jid, [archiveRow('chat', 600) as Message], { first: 's-600', last: 's-600' }, true, 'backward', { isFetchLatest: true })
-    expect(chatStore.getState().mamQueryStates).toBe(statesBefore)
-    const pending = chatStore.getState().pendingArchiveWrite(h.jid)
-    expect(pending).toBeDefined()
-    let mergedWhenSettled: boolean | undefined
-    void pending!.then(() => { mergedWhenSettled = chatStore.getState().mamQueryStates !== statesBefore })
-    await settle(500)
-    expect(mergedWhenSettled).toBeUndefined()
-    release()
-    await settle(3000)
-    expect(mergedWhenSettled).toBe(true)
-    expect((await h.cachedStanzaIds()).has('s-600')).toBe(true)
   })
 })
 
