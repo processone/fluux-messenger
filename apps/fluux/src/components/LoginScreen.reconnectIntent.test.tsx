@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, waitFor } from '@testing-library/react'
 import { LoginScreen } from './LoginScreen'
 import { markLoggedOut, markConnectActive } from '@/utils/reconnectIntent'
-import { deleteCredentials, getCredentials } from '@/utils/keychain'
+import { deleteCredentials, getCredentials, markCredentialErasePending } from '@/utils/keychain'
 
 const mockConnect = vi.fn().mockResolvedValue(undefined)
 
@@ -56,6 +56,7 @@ describe('LoginScreen — keychain auto-connect respects reconnect intent', () =
     sessionStorage.clear()
     mockConnect.mockClear()
     vi.mocked(deleteCredentials).mockClear()
+    vi.mocked(markCredentialErasePending).mockClear()
     vi.mocked(getCredentials).mockClear()
   })
 
@@ -67,8 +68,9 @@ describe('LoginScreen — keychain auto-connect respects reconnect intent', () =
     render(<LoginScreen />)
 
     await waitFor(() => expect(mockConnect).toHaveBeenCalled())
-    // FLM-2197: only a form opened after logout erases the saved sign-in.
-    expect(deleteCredentials).not.toHaveBeenCalled()
+    // FLM-2197: a form opened on an active start records no erase of the
+    // saved sign-in; it only runs one a logout or quit left recorded.
+    expect(markCredentialErasePending).not.toHaveBeenCalled()
   })
 
   // ★ After an explicit logout, the keychain must not silently log the user back
