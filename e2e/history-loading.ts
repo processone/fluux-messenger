@@ -16,6 +16,7 @@ type DemoWindow = Window & {
   __i18n: { changeLanguage(language: string): Promise<unknown> }
   __releaseHistoryRead?: () => void
   __historyOpening?: Promise<void>
+  __oldDraftFocusedWhenInert?: boolean
   __setPlatformForTesting(host: { shell: 'mobile'; os: 'ios' }): void
 }
 
@@ -124,12 +125,30 @@ for (const kind of ['chat', 'room'] as const) {
       const start = new Date()
       await page.clock.install({ time: start })
       await page.clock.pauseAt(new Date(start.getTime() + 1000))
-      await page.evaluate(hash => { location.hash = hash }, route(second))
+      // WebKit blurs a newly inert subtree only at its next rendering update, which a slow
+      // runner can paint after any later step, so the old draft is read in the commit itself.
+      const focusedAtSwitch = await editor.evaluate((el, hash) => {
+        const pane = el.closest('main')!
+        new MutationObserver((_, observer) => {
+          if (!pane.hasAttribute('inert')) return
+          observer.disconnect()
+          el.focus()
+          ;(window as unknown as DemoWindow).__oldDraftFocusedWhenInert = document.activeElement === el
+        }).observe(pane, { attributes: true, attributeFilter: ['inert'] })
+        // The shell takes focus from its mount timer and on visibilitychange events, so the
+        // draft is focused in the same task that starts the switch.
+        el.focus()
+        const focused = document.activeElement === el
+        location.hash = hash
+        return focused
+      }, route(second))
+      expect(focusedAtSwitch).toBe(true)
       await expect(main).toHaveAttribute('inert', '')
       await expect(thread(first)).toBeVisible()
       await expect(thread(second)).toHaveCount(0)
       const row = page.locator(`[${chat ? 'data-conv-id' : 'data-room-jid'}="${second}"]`)
       await expect(row).toHaveClass(/bg-fluux-sidebar-item-active/)
+      expect(await page.evaluate(() => (window as unknown as DemoWindow).__oldDraftFocusedWhenInert)).toBe(false)
       expect(await editor.evaluate(el => { el.focus(); return document.activeElement === el })).toBe(false)
       await page.keyboard.press('Enter')
       // A queued submission can still target a form after it becomes inert.
