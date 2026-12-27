@@ -108,7 +108,7 @@ describe('BottomNav (FLM-757: thumb-friendly phone navigation, Saved in the bar)
 
   // FLM-760 native proof at the largest text on iPhone SE: rem-sized icons and dots outgrew the
   // 75 px tab column and pushed the More and Chats dots past the screen edge.
-  it('sizes the icon, dots and pill in CSS pixels so a larger root text size cannot push them out of the column', () => {
+  it('class guard: icon, dots and pill carry fixed CSS pixel size classes, not rem-based ones', () => {
     renderNav({ unreadChats: true, roomTone: 'accent', pendingRequests: 1 })
     const dots = screen.getAllByTestId('bottom-nav-dot')
     for (const dot of dots) {
@@ -164,7 +164,16 @@ describe('MoreList', () => {
   })
 
   // FLM-760 native proof at 200% text in Greek and Arabic: truncated labels hid the destination name.
-  it('lets the destination labels and the server line wrap instead of truncating', () => {
+  // Class guard: jsdom cannot measure layout, so this reads the class that releases the account row's fixed height
+  // inside More only. The 200 percent Greek and Arabic overflow is observed in the native After captures.
+  it('releases the account row fixed height inside More through a wrapper override', () => {
+    renderMore()
+    const wrapper = document.querySelector('[data-more-row="account"]') as HTMLElement
+    expect(wrapper.className).toContain('[&_[data-testid=account-row]]:h-auto')
+    expect(wrapper.className).toContain('[&_[data-testid=account-row]]:min-h-12')
+  })
+
+  it('class guard: Contacts, Settings, Admin labels and the server line carry no truncate class', () => {
     renderMore({ isAdmin: true })
     for (const name of ['Contacts', 'Settings', 'Admin']) {
       const label = screen.getByRole('button', { name }).querySelector('span.flex-1') as HTMLElement

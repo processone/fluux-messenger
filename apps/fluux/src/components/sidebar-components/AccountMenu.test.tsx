@@ -153,13 +153,6 @@ describe('AccountMenu row and menu', () => {
     expect(row().textContent).toContain('presence.online')
   })
 
-  // FLM-760 native proof at 200% text in Greek and Arabic: a fixed 48 px row let the status line spill onto the line below.
-  it('grows past 48 px instead of clipping its text at large text sizes', () => {
-    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
-    expect(row().className).toMatch(/\bmin-h-12\b/)
-    expect(row().className).not.toMatch(/(^|\s)h-12\b/)
-  })
-
   it('shows the status message in place of the presence label', () => {
     statusMessage = 'In a meeting'
     render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
