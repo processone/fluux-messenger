@@ -14,7 +14,9 @@ export function useSavedPasswordToast() {
   useEffect(() => {
     if (!kept) return
     const { addToast, removeToast } = useToastStore.getState()
-    const id = addToast('error', t('login.savedPasswordNotErased'), 0)
+    // Unwrapped toasts stop at three lines, which on a phone cuts off the
+    // closing warning that clearing storage deletes all local data.
+    const id = addToast('error', { text: t('login.savedPasswordNotErased'), wrap: true }, 0)
     return () => removeToast(id)
   }, [kept, t])
 }
