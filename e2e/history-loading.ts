@@ -135,8 +135,8 @@ for (const kind of ['chat', 'room'] as const) {
           el.focus()
           ;(window as unknown as DemoWindow).__oldDraftFocusedWhenInert = document.activeElement === el
         }).observe(pane, { attributes: true, attributeFilter: ['inert'] })
-        // The shell takes focus on its own mount and visibility timers, so the draft is
-        // focused in the same task that starts the switch.
+        // The shell takes focus from its mount timer and on visibilitychange events, so the
+        // draft is focused in the same task that starts the switch.
         el.focus()
         const focused = document.activeElement === el
         location.hash = hash
