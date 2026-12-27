@@ -71,6 +71,14 @@ describe('matching in the app language', () => {
     for (const { name } of smiles) expect(name).toMatch(/улыб/)
   })
 
+  // Most keyboards have no œ key, so people type :coeur for the CLDR name cœur. 🫀 is named
+  // exactly cœur; the other names start with the word cœur, shortest first, then by shortcode.
+  it('suggests the French hearts, red heart included, for coeur typed without the œ ligature', () => {
+    expect(ids(matchEmojiAutocomplete(data, 'coeur', french))).toEqual([
+      'anatomical_heart', 'black_heart', 'blue_heart', 'green_heart', 'grey_heart', 'pink_heart', 'broken_heart', 'heart',
+    ])
+  })
+
   // Accent folding is for Latin letters only: й is its own letter, not и with a mark.
   it('keeps й distinct from и in Russian', () => {
     expect(matchEmojiAutocomplete(data, 'Поцелуй', russian)[0]).toEqual({ id: 'couplekiss', name: 'поцелуй', native: '💏' })

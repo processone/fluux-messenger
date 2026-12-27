@@ -57,6 +57,7 @@ export const changelog: ChangelogEntry[] = [
         'On iPhone, notifications of encrypted messages show their text again in long conversations, and after Fluux was closed or suspended while it was starting. They could say only that there was new activity',
         'After closing What’s New opened from Settings → About, keyboard focus returns to the What’s New button, even when you opened it right as About appeared. It could land on the About heading instead',
         'If this device cannot save an OpenPGP trust decision, such as verifying or refusing a contact’s key, Fluux now shows an error and keeps the key’s previous decision. It could report success, lose the decision at the next start and then warn that the trust data had been changed',
+        'Emoji search in your app language now finds names written with œ or æ when you type oe or ae, such as coeur for the hearts in French, in the emoji picker and in suggestions while you type a message',
       ],
     }],
   },
