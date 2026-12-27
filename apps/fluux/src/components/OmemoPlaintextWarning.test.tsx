@@ -9,7 +9,9 @@ import { setPlatformForTesting } from '@/platform'
 import { MessageInput } from './ChatView'
 import type { MessageComposerHandle } from './MessageComposer'
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (key: string) => key, i18n: { resolvedLanguage: 'en' } }),
+}))
 vi.mock('@fluux/sdk', async original => ({
   ...await original<typeof import('@fluux/sdk')>(),
   chatStore: (await vi.importActual<typeof import('@fluux/sdk/stores')>('@fluux/sdk/stores')).chatStore,

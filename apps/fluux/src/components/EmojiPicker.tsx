@@ -7,7 +7,8 @@ import { useSettingsStore, type ThemeMode } from '@/stores/settingsStore'
 import data from '@emoji-mart/data'
 import { Picker } from 'emoji-mart'
 import { pickerLabels } from '@/emoji-search/labels'
-import { loadLocalizedEmojiSearch, resolveEmojiSearchLocale } from '@/emoji-search/search'
+import { resolveEmojiSearchLocale } from '@/emoji-search/packLoader'
+import { loadLocalizedEmojiSearch } from '@/emoji-search/search'
 
 interface EmojiPickerProps {
   onSelect: (emoji: string) => void

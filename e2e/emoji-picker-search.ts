@@ -147,6 +147,78 @@ test('shows the exact French keyword matches for cou first', async ({ page }) =>
   }
 })
 
+const completion = (page: Page) => page.locator('[role="listbox"][id$="-emoji-autocomplete"]')
+const completionOption = (page: Page, shortcode: string) =>
+  completion(page).getByRole('option').filter({ hasText: `:${shortcode}:` })
+
+// Composer completion uses the same packs in the app language, and English shortcodes keep working.
+test('completes French and Russian names in the composer and keeps English shortcodes', async ({ page }) => {
+  const requests: string[] = []
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (/\/emoji-search-.*\.json$/.test(path)) requests.push(path)
+  })
+  await bootFrenchDemo(page)
+  await editor(page).click()
+  await editor(page).pressSequentially('Super')
+  expect(requests).toEqual([])
+  await editor(page).pressSequentially(' :yeux')
+  await expect(completion(page).getByRole('option').first()).toHaveText(/:eyes:\s*yeux$/)
+  expect(requests).toEqual([expect.stringMatching(frenchPack)])
+  await editor(page).press('Enter')
+  await expect(editor(page)).toHaveValue('Super 👀')
+
+  await editor(page).fill(':singe')
+  await expect(completion(page).getByRole('option').first()).toHaveText(/:monkey:\s*singe$/)
+  await editor(page).fill(':heart')
+  await expect(completion(page).getByRole('option').first()).toHaveText(/:heart:\s*cœur rouge$/)
+  await editor(page).press(':')
+  await expect(editor(page)).toHaveValue('❤️')
+
+  await selectLanguage(page, 'ru')
+  await page.evaluate((hash) => { location.hash = hash }, conversation)
+  await editor(page).fill(':глаза')
+  await expect(completion(page).getByRole('option').first()).toHaveText(/:eyes:\s*глаза$/)
+  await editor(page).fill(':Улыб')
+  await completionOption(page, 'grinning').filter({ hasText: /широко улыбается$/ }).click()
+  await expect(editor(page)).toHaveValue('😀')
+  expect(requests).toEqual([expect.stringMatching(frenchPack), expect.stringMatching(/\/emoji-search-ru[^/]*\.json$/)])
+
+  await selectLanguage(page, 'en')
+  await page.evaluate((hash) => { location.hash = hash }, conversation)
+  await editor(page).fill(':heart')
+  await expect(completion(page).getByRole('option').first()).toHaveText(/:heart:\s*Red Heart$/)
+  await editor(page).fill(':yeux')
+  await expect(completion(page)).toHaveCount(0)
+})
+
+// A long French name wraps in a narrow composer instead of being cut off.
+test('shows a long French suggestion name whole in a narrow composer', async ({ page }) => {
+  await page.setViewportSize({ width: 402, height: 714 })
+  await bootFrenchDemo(page)
+  await editor(page).fill(':heart')
+  const name = completionOption(page, 'heart_eyes').getByText('visage souriant avec yeux en forme de cœur', { exact: true })
+  await expect(name).toBeVisible()
+  expect(await name.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0)
+})
+
+test('keeps the highlighted completion when the French pack arrives', async ({ page }) => {
+  const release = await holdFrenchPack(page)
+  try {
+    await bootFrenchDemo(page)
+    await editor(page).fill(':wow')
+    await expect(completion(page).getByRole('option')).toHaveCount(3)
+    await editor(page).press('ArrowDown')
+    await expect(completionOption(page, 'grey_exclamation')).toHaveAttribute('aria-selected', 'true')
+  } finally {
+    release()
+  }
+  await expect(completion(page).getByRole('option').first()).toHaveText(/:star-struck:/)
+  await expect(completionOption(page, 'grey_exclamation')).toHaveAttribute('aria-selected', 'true')
+  await editor(page).press('Enter')
+  await expect(editor(page)).toHaveValue('❕')
+})
+
 test('ignores a French download that completes after switching to English', async ({ page }) => {
   const release = await holdFrenchPack(page)
   try {
