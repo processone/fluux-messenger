@@ -757,10 +757,71 @@ describe('keychain utilities', () => {
         beginCredentialPage()
         await saveCredentials('bob@example.org', 'secret', null)
 
-        const record = { id, explicit: false, accounts: [], after: null, page: 1 }
+        const record = { id, explicit: false, accounts: [], after: null, page: 1, seq: 1 }
         expect(argsOf('record_credential_erase')).toEqual([record, { ...record, follows: 'logout-2' }])
-        expect(argsOf('save_credentials')).toEqual([expect.objectContaining({ after: id, page: 2 })])
+        expect(argsOf('save_credentials')).toEqual([expect.objectContaining({ after: id, page: 2, seq: 1 })])
         errors.mockRestore()
+      })
+
+      // FLM-2197 review: two requests a page asks for without yielding take
+      // their places in the order their callers asked, whichever reaches
+      // the app first.
+      it('numbers a save and an erase in the order their callers asked', async () => {
+        usePlatform('mobile', 'ios')
+        mockInvoke.mockImplementation((command: string) => Promise.resolve(command === 'begin_credential_page' ? 3 : true))
+        beginCredentialPage()
+        const save = saveCredentials('alice@example.com', 'secret', null)
+        const logout = markCredentialErasePending()
+        await Promise.all([save, logout])
+
+        expect(argsOf('save_credentials')).toEqual([expect.objectContaining({ page: 3, seq: 1 })])
+        expect(argsOf('record_credential_erase')).toEqual([expect.objectContaining({ page: 3, seq: 2 })])
+      })
+
+      // FLM-2197 review: a page the app gave no number keeps its erase
+      // record, but that copy is no safe handoff, so logout says the erase
+      // may not outlast the page; after a restart the copy goes as page 0,
+      // before every numbered page, and leaves what a numbered page saved.
+      it('counts a record kept without a number as unkept and sends it again as page 0', async () => {
+        usePlatform('mobile', 'ios')
+        vi.useFakeTimers()
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+        const disk: Record<string, string> = {}
+        const launch = (initial: Record<string, string>) => {
+          const [storage] = storagePair()
+          vi.stubGlobal('localStorage', storage)
+          return installNativeLocalStorage(storage, initial, {
+            load: async () => ({ ...disk }),
+            apply: async (change: StorageChange) => {
+              for (const key of change.remove) delete disk[key]
+              Object.assign(disk, change.set)
+            },
+          })
+        }
+        let native = launch({})
+        try {
+          mockInvoke.mockImplementation((command: string) => command === 'begin_credential_page'
+            ? Promise.reject(new Error('Credential changes could not be kept'))
+            : new Promise<void>(() => {}))
+          beginCredentialPage()
+          const logout = markCredentialErasePending()
+          await vi.dynamicImportSettled()
+          await vi.advanceTimersByTimeAsync(2500)
+          expect((await logout).kept).toBe(false)
+          const [{ id }] = argsOf('record_credential_erase')
+          expect(JSON.parse(disk[UNCONFIRMED_ERASE_KEY]).id).toBe(id)
+
+          native.uninstall()
+          resetKeychainLaunchStateForTesting()
+          native = launch({ ...disk })
+          mockInvoke.mockReset().mockImplementation((command: string) =>
+            Promise.resolve(command === 'begin_credential_page' ? 2 : true))
+          beginCredentialPage()
+          await saveCredentials('bob@example.org', 'secret', null)
+
+          expect(argsOf('record_credential_erase')).toEqual([{ id, explicit: false, accounts: [], after: null, page: 0 }])
+          expect(argsOf('save_credentials')).toEqual([expect.objectContaining({ after: id, page: 2, seq: 1 })])
+        } finally { native.uninstall(); vi.unstubAllGlobals(); errors.mockRestore(); vi.useRealTimers() }
       })
     })
   })

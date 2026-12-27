@@ -431,7 +431,7 @@ impl<S: Backend> SecretStore for Secrets<S> {
             }
             Ok(())
         });
-        let old = self.delete_old(account);
+        let old = self.delete_old(account, false);
         match (fresh, old) {
             (Ok(()), old) if !restored => old,
             (fresh, old) => {
@@ -449,6 +449,22 @@ impl<S: Backend> SecretStore for Secrets<S> {
                 }
             }
         }
+    }
+    /// What `delete` erases but the slot `get` reads: the combined item's
+    /// slot stays unless the account was restored into the fresh item.
+    fn delete_copies(&self, account: &str) -> Result<(), String> {
+        let restored = self.is_fresh(account).map_err(|e| e.to_string())?;
+        self.fresh_access(|bundle| {
+            let mut updated = bundle.clone();
+            updated.items.remove(&format!("{PENDING_PREFIX}{account}"));
+            if updated.items != bundle.items {
+                self.store.set(FRESH_ACCOUNT, &Self::encode(&updated)?)?;
+                *bundle = updated;
+            }
+            Ok(())
+        })
+        .map_err(|error| error.to_string())?;
+        self.delete_old(account, !restored)
     }
 }
 impl<S: Backend> Secrets<S> {
@@ -552,7 +568,9 @@ impl<S: Backend> Secrets<S> {
         deleted
     }
 
-    fn delete_old(&self, account: &str) -> Result<(), String> {
+    /// Erases the account's slot in the combined item, unless `keep_slot`,
+    /// and its old items, migration backup and recovery copies.
+    fn delete_old(&self, account: &str, keep_slot: bool) -> Result<(), String> {
         self.access("delete", |bundle| {
             let prefix = recovery_prefix(account);
             let backup = format!("{BACKUP_PREFIX}{account}");
@@ -566,7 +584,7 @@ impl<S: Backend> Secrets<S> {
             );
             let mut updated = bundle.clone();
             let mut changed = false;
-            for name in &copies {
+            for name in copies.iter().filter(|name| !(keep_slot && *name == account)) {
                 changed |= updated.items.remove(name).is_some();
             }
             if changed {
@@ -1870,6 +1888,32 @@ mod tests {
         let items = restarted.store.items.lock().unwrap();
         assert!(!items.contains_key("alice@example.com"));
         assert!(!items.contains_key("last_user"));
+    }
+    // FLM-2197 review: an erase asked for before alice's latest save, arriving
+    // after it, leaves that save's entry in the combined item but erases the
+    // older copies beside it: her own item from an earlier release and a
+    // migration backup.
+    #[test]
+    fn an_earlier_erase_leaves_a_later_sign_in_but_not_its_older_copies() {
+        let dir = std::env::temp_dir().join(format!("fluux-macos-older-copies-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let coordinator = crate::credentials::Coordinator::new();
+        coordinator.keep_in(dir.join(crate::credentials::COORDINATOR_FILE_NAME));
+        let store = combined();
+        let backup = format!("{BACKUP_PREFIX}alice@example.com");
+        store.store.set(&backup, "older-copy").unwrap();
+        let alice = crate::credentials::load(&store).unwrap().unwrap();
+        let ticket = coordinator.admit_save(None, None, Some((2, 1))).unwrap().unwrap();
+        assert!(coordinator.save(&store, &alice, ticket).unwrap());
+        coordinator.record_requested_erase("logout-1", false, &[], None, None, Some((1, 1))).unwrap();
+        let erased = coordinator.erase(&store);
+        let _ = std::fs::remove_dir_all(&dir);
+        erased.unwrap();
+        assert_eq!(crate::credentials::load(&store).unwrap(), Some(alice));
+        let items = store.store.items.lock().unwrap();
+        assert!(!items.contains_key("alice@example.com"));
+        assert!(!items.contains_key(&backup));
+        assert!(items.contains_key("mcp-token"));
     }
     // FLM-2197: an earlier release kept each account in its own item, which
     // the combined item never imported; logout erases another account's too

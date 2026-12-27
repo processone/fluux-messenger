@@ -631,9 +631,11 @@ fn record_credential_erase(
     after: Option<String>,
     follows: Option<String>,
     page: Option<u64>,
+    seq: Option<u64>,
 ) -> Result<(), String> {
+    let order = credentials::order_of(page, seq);
     credentials::COORDINATOR
-        .record_and_start(&id, explicit, &accounts, after.as_deref(), follows.as_deref(), page, erase_credentials)
+        .record_and_start(&id, explicit, &accounts, after.as_deref(), follows.as_deref(), order, erase_credentials)
         .0
 }
 

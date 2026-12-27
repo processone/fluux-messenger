@@ -426,6 +426,32 @@ describe('performLogout', () => {
     } finally { restore(); nativeInvoke.mockReset() }
   })
 
+  // FLM-2197 review: the app's answer giving this page its number may never
+  // come. Logout still disconnects within the keychain deadline, sending its
+  // erase record without a number, as asked for now.
+  it('disconnects within the keychain deadline when the page number never comes', async () => {
+    const restore = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const keychain = await vi.importActual<typeof import('@/utils/keychain')>('@/utils/keychain')
+      keychain.resetKeychainLaunchStateForTesting()
+      vi.mocked(markCredentialErasePending).mockImplementationOnce(keychain.markCredentialErasePending)
+      nativeInvoke.mockImplementation((command: string) => command === 'begin_credential_page'
+        ? new Promise<number>(() => {})
+        : Promise.resolve())
+      keychain.beginCredentialPage()
+      const disconnect = vi.fn().mockResolvedValue(undefined)
+
+      const logout = performLogout({ disconnect, jid: JID, shouldCleanLocalData: false })
+      await vi.advanceTimersByTimeAsync(2500)
+
+      expect(disconnect).toHaveBeenCalledOnce()
+      await logout
+      const [, record] = nativeInvoke.mock.calls.find(([command]) => command === 'record_credential_erase')!
+      expect(record).not.toHaveProperty('page')
+    } finally { vi.useRealTimers(); restore(); nativeInvoke.mockReset() }
+  })
+
   // FLM-2197 review: disconnect opens the login form, whose own erase can
   // run before the logout's (on iPhone). The logout's erase, not the form's,
   // takes off its deadline the time the logout's record took.

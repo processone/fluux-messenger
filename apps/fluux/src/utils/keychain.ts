@@ -95,6 +95,15 @@ let unkeptErase: string | null = null
 // This page's number, once asked for (see beginCredentialPage).
 let pageNumber: Promise<number | undefined> | undefined
 
+// The place of the latest save or erase this page asked for among its own,
+// in the order its callers asked: an erase leaves an entry a save asked for
+// after it wrote.
+let asked = 0
+
+// The erase record this page asked for without a number, which it sends
+// again without one, as asked for now.
+let askedWithoutNumber: string | null = null
+
 /** Reset the per-launch keychain state between tests. */
 export function resetKeychainLaunchStateForTesting(): void {
   keychainUnavailableThisLaunch = false
@@ -102,14 +111,18 @@ export function resetKeychainLaunchStateForTesting(): void {
   erasesAsked = 0
   unkeptErase = null
   pageNumber = undefined
+  asked = 0
+  askedWithoutNumber = null
 }
 
 /**
  * Asks the app for this page's number, later than every page's before it,
  * also across restarts, as the app starts: every save and erase record this
- * page asks for carries it. A record a page keeps can reach the app after a
- * later page saved a sign-in, which that record then leaves. A request asked
- * without one takes the latest page's.
+ * page asks for carries it, with its place among this page's requests. A
+ * record a page keeps can reach the app after a save asked for after it,
+ * whose entry that record then leaves. Without a number, which the app
+ * cannot give when it cannot keep it, a request is ordered when it arrives,
+ * and an erase this page keeps is no safe handoff across a restart.
  */
 export function beginCredentialPage(): void {
   if (!platform().nativeKeychain || pageNumber !== undefined) return
@@ -134,8 +147,19 @@ interface EraseRecord {
   after: string | null
   /** The erase the app named when it refused this record, which came before it. */
   follows?: string
-  /** The number of the page that asked for it (see beginCredentialPage). */
+  /**
+   * The number of the page that asked for it (see beginCredentialPage); 0
+   * for one sent again from a page without a number, which leaves every
+   * entry a numbered page saved.
+   */
   page?: number
+  /** Its place among its page's requests. */
+  seq?: number
+}
+
+/** The number of this page, waiting for it at most `timeoutMs`. */
+function pageWithin(timeoutMs: number): Promise<number | undefined> {
+  return pageNumber === undefined ? Promise.resolve(undefined) : withinDeadline(pageNumber, timeoutMs, undefined)
 }
 
 function keepUnconfirmed(record: EraseRecord): void {
@@ -170,7 +194,7 @@ function unconfirmedErase(): EraseRecord | null {
     accounts: Array.isArray(parsed.accounts) ? parsed.accounts.filter((account) => typeof account === 'string') : [],
     after: keptId === null ? latestErase() : typeof parsed.after === 'string' ? parsed.after : null,
     ...(keptId !== null && typeof parsed.follows === 'string' ? { follows: parsed.follows } : {}),
-    page: keptId !== null && typeof parsed.page === 'number' ? parsed.page : undefined,
+    ...keptPlace(keptId, parsed),
   }
   if (keptId === null) {
     // Kept with the id it is sent under, so sending it again repeats that id,
@@ -179,6 +203,20 @@ function unconfirmedErase(): EraseRecord | null {
     localStorage.setItem(STORAGE_KEY_LATEST_ERASE, record.id)
   }
   return record
+}
+
+/**
+ * Where a kept record was asked for. One without a number, from a page that
+ * had none or unreadable, came before this page; when this page has asked
+ * for its own number, it goes as page 0, before every numbered page, rather
+ * than as asked for now, which would erase a later save.
+ */
+function keptPlace(keptId: string | null, parsed: Partial<EraseRecord>): Pick<EraseRecord, 'page' | 'seq'> {
+  if (keptId !== null && typeof parsed.page === 'number') {
+    return { page: parsed.page, seq: typeof parsed.seq === 'number' ? parsed.seq : undefined }
+  }
+  const sentAsAskedNow = pageNumber === undefined || (keptId !== null && keptId === askedWithoutNumber)
+  return { page: sentAsAskedNow ? undefined : 0, seq: undefined }
 }
 
 function withinDeadline<T>(work: Promise<T>, timeoutMs: number, late: T): Promise<T> {
@@ -306,6 +344,8 @@ async function writeCredentials(
   }
 
   const erasesBefore = erasesAsked
+  asked += 1
+  const seq = asked
   console.log('[Fluux] Keychain: saving credentials')
   // Only an erase recorded before this save was asked for. Reading the
   // unconfirmed record, before its first wait, settles which erase is latest.
@@ -316,13 +356,14 @@ async function writeCredentials(
   if (!(await confirming)) {
     throw new Error(`${EARLIER_ERASE_PENDING_PREFIX}the app has not confirmed an earlier erase of the saved sign-in`)
   }
-  const page = pageNumber === undefined ? undefined : await pageNumber
+  const page = await pageWithin(KEYCHAIN_DELETE_TIMEOUT_MS)
+  const place = page === undefined ? {} : { page, seq }
   const { invoke } = await import('@tauri-apps/api/core')
   let saved = false
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       // False when this message arrives a second time.
-      saved = await invoke<boolean>('save_credentials', { id: crypto.randomUUID(), after, page, jid, password, server })
+      saved = await invoke<boolean>('save_credentials', { id: crypto.randomUUID(), after, ...place, jid, password, server })
       break
     } catch (error) {
       const later = laterErase(error)
@@ -412,7 +453,10 @@ export async function getCredentials(): Promise<StoredCredentials | null> {
 export async function markCredentialErasePending(options: CredentialEraseOptions = {}): Promise<CredentialErase> {
   if (!platform().nativeKeychain) return { kept: true, waitedMs: 0 }
   const started = Date.now()
-  const page = pageNumber === undefined ? undefined : await pageNumber
+  asked += 1
+  const seq = asked
+  const page = await pageWithin(KEYCHAIN_DELETE_TIMEOUT_MS)
+  const remainingMs = Math.max(0, KEYCHAIN_DELETE_TIMEOUT_MS - (Date.now() - started))
   // Nothing reads a password this erase removes, whatever the keychain answers.
   localStorage.removeItem(STORAGE_KEY_HAS_CREDENTIALS)
   const unconfirmed = unconfirmedErase()
@@ -425,7 +469,7 @@ export async function markCredentialErasePending(options: CredentialEraseOptions
     // accounts too.
     accounts: [...new Set([...(unconfirmed?.accounts ?? []), ...knownLoginAccounts()])],
     after: latestErase(),
-    page,
+    ...(page === undefined ? {} : { page, seq }),
   }
   // Kept before it is sent: a page that ends before the answer leaves it too.
   // Both keys are set in one step, so the record is the latest erase whenever
@@ -433,8 +477,14 @@ export async function markCredentialErasePending(options: CredentialEraseOptions
   keepUnconfirmed(record)
   localStorage.setItem(STORAGE_KEY_LATEST_ERASE, record.id)
   erasesAsked += 1
-  const stored = withinDeadline(storeNativeLocalWrites(localStorage), KEYCHAIN_DELETE_TIMEOUT_MS, false)
-  const kept = await eitherTrue(sendEraseRecord(record), stored)
+  // This page asked for a number and got none in time.
+  const unnumbered = pageNumber !== undefined && page === undefined
+  askedWithoutNumber = unnumbered ? record.id : null
+  const storing = withinDeadline(storeNativeLocalWrites(localStorage), remainingMs, false)
+  // A copy without a number goes as page 0 after a restart: it may leave
+  // passwords saved before it, so only the app's own record keeps it.
+  const stored = unnumbered ? storing.then(() => false) : storing
+  const kept = await eitherTrue(sendEraseRecord(record, remainingMs), stored)
   unkeptErase = kept ? null : record.id
   return { kept, waitedMs: Date.now() - started }
 }
