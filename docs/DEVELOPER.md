@@ -794,29 +794,46 @@ Remembered sign-ins use one layout in `credentials.rs` on macOS, iOS, Windows an
 under the bare JID and `last_user` naming the latest one. An erase lists the items the credential
 store holds for the app (`SecretStore::names`) and deletes every entry named by a bare JID, so it
 also removes the entry an earlier account left after a switch and entries earlier versions wrote.
-The other secrets beside them, such as OpenPGP passphrases, end-to-end encryption stores, FAST and
-MCP tokens and migration backups, stay. Windows lists the generic credentials `keyring` targets as
-`<jid>.<service>` with `CredEnumerateW`, Linux searches the Secret Service by its `service`
-attribute, macOS reads the combined item, the fresh item and per-item copies, and iOS lists the
-accounts of its service's generic passwords. A store that cannot list erases the account `last_user`
-names. An erase tries each account even after one fails, and keeps `last_user` only while the entry
-it names survives; the next erase finds a failed account again.
+The other secrets beside them, such as OpenPGP passphrases, end-to-end encryption stores and FAST
+and MCP tokens, stay. Linux searches the Secret Service by its `service` attribute and deletes every
+item of the service and account, in any collection and with or without the `target` attribute that
+keyring 1 left out, so a duplicate does not stop the erase. macOS reads the combined item, the fresh
+item and per-item copies, and lists a migration backup, recovery copy or staged restore under the
+account it copies: erasing that account erases its copies, so an erase that left only a copy finds
+it again. iOS lists the accounts of its service's generic passwords. Windows Credential Manager
+offers no listing of one service's items, since `CredEnumerateW` filters only by a target prefix
+and `keyring` targets are `<jid>.<service>`. There the erase deletes the account `last_user` names
+and the accounts the webview passes in (`knownLoginAccounts` in `loginMinimum.ts`: the login prefill,
+a login another account replaced, saved minimums, and per-account local and session data); a
+sign-in of an account no local data names, such as one an earlier version saved before a clear-data
+logout, stays. A store whose listing fails still erases the account `last_user` names and reports
+the failure. An erase tries each account even after one fails, and keeps `last_user` only while the
+entry it names survives; the next erase finds a failed account again.
 
 Each save and erase carries the time the webview asked for it (`requestedAt`), and
 `credentials::CHANGES` applies them in that order, whichever reaches the store first: a save asked
 for before the latest erase is dropped, an older save of an account a later save replaced is dropped,
 a save behind another account's later save writes its entry without moving `last_user`, and an erase
 spares the accounts saved after it was asked for. A reload or a deadline that leaves a native call
-running therefore cannot reorder them.
+running therefore cannot reorder them. The native side outlives a desktop page reload, so the
+webview keeps the latest request time in `xmpp-credential-order`: a page after a reload, or a clock
+set back, never asks earlier than before.
 
-In the webview, `saveCredentials` marks a save unconfirmed before the native call, and
-`deleteCredentials` keeps its erase pending, in the strongest mode asked for (`force` for a
-clear-data logout), until the store confirms it. A refusal, the deadline or a reload leaves the erase
-for the next one, while the autofill flag stays cleared. Logout records the pending erase before it
-disconnects, because on desktop the reload that follows can end the page before logout's own erase
-starts; the sign-in form then erases when it opens after logout, in the recorded mode, and loads no
-saved password. Unticking Remember me erases saved sign-ins even when the form did not load them,
-such as when a link chose the account, and the sign-in waits for that erase.
+In the webview, `saveCredentials` marks a save unconfirmed before the native call. An explicit erase
+(logout, or a sign-in with Remember me unticked) is committed with `markCredentialErasePending`
+before it starts: the pending erase holds its mode (`force` for a clear-data logout), its request
+time and the accounts the device remembered then, which a clear-data logout removes from local data
+before its erase runs. Every call that asks for it again (logout's own erase, the sign-in form after
+a reload, a full wipe) reuses that request time, so a retry spares a sign-in saved after the logout,
+and the erase stays pending, in the strongest mode asked for, until the store confirms it. A refusal,
+the deadline or a reload leaves the erase for the next one, while the autofill flag stays cleared
+unless a save was asked for after the erase. An earlier version can leave a password with no
+webview flag, so an explicit erase reaches the store even when the webview knows of no save; the
+sign-in form's erase on opening skips the store when neither an erase nor a save was started.
+Logout records the pending erase before it disconnects, because on desktop the reload that follows
+can end the page before logout's own erase starts; the sign-in form then erases when it opens after
+logout and loads no saved password. Unticking Remember me erases saved sign-ins even when the form
+did not load them, such as when a link chose the account, and the sign-in waits for that erase.
 
 The keychain service name stays `com.processone.fluux`. On macOS, `macos_secrets.rs` packs
 remembered credentials, `last_user`, OpenPGP passphrases (including inactive accounts), and the MCP token
