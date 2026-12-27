@@ -192,6 +192,16 @@ test('completes French and Russian names in the composer and keeps English short
   await expect(completion(page)).toHaveCount(0)
 })
 
+// A long French name wraps in a narrow composer instead of being cut off.
+test('shows a long French suggestion name whole in a narrow composer', async ({ page }) => {
+  await page.setViewportSize({ width: 402, height: 714 })
+  await bootFrenchDemo(page)
+  await editor(page).fill(':heart')
+  const name = completionOption(page, 'heart_eyes').getByText('visage souriant avec yeux en forme de cœur', { exact: true })
+  await expect(name).toBeVisible()
+  expect(await name.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0)
+})
+
 test('keeps the highlighted completion when the French pack arrives', async ({ page }) => {
   const release = await holdFrenchPack(page)
   try {
