@@ -37,6 +37,10 @@ tls-trust-policy = { path = "tls-trust-policy", features = ["certificate-pin", "
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-opener = "2"
 tauri-plugin-os = "2"
+# Exact while [patch.crates-io] selects the vendored 2.8.1: a newer registry
+# release would otherwise satisfy the range and leave the patch unused, with
+# only a Cargo warning.
+tauri-plugin-notification = "=2.8.1"
 serde_json = "1"
 semver = "1"
 
@@ -100,7 +104,6 @@ scraper = "0.29"
 [target.'cfg(target_os = "ios")'.dependencies]
 rustls-platform-verifier = { version = "0.7", default-features = false }
 core-foundation = "0.10"
-tauri-plugin-notification = "2"
 # Keychain items with an explicit accessibility, which `keyring` does not expose.
 security-framework = "3"
 security-framework-sys = "2"
@@ -115,14 +118,12 @@ fluux-nse-openpgp = { path = "nse-openpgp" }
 
 [target.'cfg(target_os = "android")'.dependencies]
 webpki-roots = "1"
-tauri-plugin-notification = "2"
 # `_exit` for the mobile entry point's process exit; already in the dependency graph.
 libc = "0.2"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-shell = "2"
-tauri-plugin-notification = "2"
 tauri-plugin-window-state = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-dialog = "2"
@@ -271,6 +272,13 @@ strip = "debuginfo"  # Use debuginfo instead of true to keep symbols needed by T
 # the host no longer needs the custom callback registration, and native regression proof passes.
 # For the crate-local lint allowances, see vendor/wry/FLUUX_PATCH.md.
 wry = { path = "vendor/wry" }
+# tauri-plugin-notification 2.8.1 carries the Android half of
+# tauri-apps/plugins-workspace#3728 (vendor/tauri-plugin-notification/FLUUX_PATCH.md):
+# without it a tapped notification reaches onAction with no notification, so
+# Fluux cannot open the conversation. Remove this vendor and the exact pin in
+# [dependencies] once a crates.io release includes #3728 and a tap on an Android
+# emulator still opens the conversation.
+tauri-plugin-notification = { path = "vendor/tauri-plugin-notification" }
 
 # FLM-343: opt-in native journey with injected stores, never an installed app.
 [[test]]
