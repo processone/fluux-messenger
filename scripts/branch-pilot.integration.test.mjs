@@ -40,6 +40,18 @@ test('shared browser helpers select their real importing projects', async () => 
   }
 })
 
+// settingsStore.ts imports '../platform', a directory, so browser tests reach
+// platform/index.ts only through that import. Reading the directory as a file
+// throws EISDIR and stops every selection.
+test('a directory import selects the projects reaching its index module', async () => {
+  const selected = await selectProjects(['e2e/scroll-header-edge-window.ts', 'apps/fluux/src/platform/index.ts'], projects)
+  assert.ok(selected.includes('message-hover-chromium'))
+  assert.ok(selected.includes('message-hover-webkit'))
+  for (const unrelated of ['archiving-chromium', 'room-read-markers-webkit', 'modal-keyboard-chromium']) {
+    assert.ok(!selected.includes(unrelated), unrelated)
+  }
+})
+
 test('production composer code resolves only the explicit composer contracts', async () => {
   const selected = await selectProjects(['apps/fluux/src/components/MessageComposer.tsx'], projects)
   assert.deepEqual(selected, [
