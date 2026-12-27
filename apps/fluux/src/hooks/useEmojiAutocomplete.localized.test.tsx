@@ -70,6 +70,17 @@ describe('matching in the app language', () => {
     expect(smiles).toHaveLength(8)
     for (const { name } of smiles) expect(name).toMatch(/улыб/)
   })
+
+  // Accent folding is for Latin letters only: й is its own letter, not и with a mark.
+  it('keeps й distinct from и in Russian', () => {
+    expect(matchEmojiAutocomplete(data, 'Поцелуй', russian)[0]).toEqual({ id: 'couplekiss', name: 'поцелуй', native: '💏' })
+    expect(matchEmojiAutocomplete(data, 'Поцелуи', russian)).toEqual([])
+  })
+
+  it('builds the terms of a pack once for the picker and every composer', () => {
+    const pack = readPack('fr')
+    expect(localizedSearchTerms(pack)).toBe(localizedSearchTerms(pack))
+  })
 })
 
 // English shortcodes keep working in every app language.
@@ -84,17 +95,39 @@ describe('English shortcodes in a localized app', () => {
   it('keeps English keyword prefixes that no French term matches', () => {
     expect(ids(matchEmojiAutocomplete(data, 'thumbs', french))).toEqual(['+1', '-1'])
   })
+
+  // French names the TGV, the station and the locomotive with the exact keyword "train".
+  it('keeps the exact shortcode :train ahead of the French train keyword', () => {
+    const trains = ids(matchEmojiAutocomplete(data, 'train', french, Infinity))
+    expect(trains.slice(0, 2)).toEqual(['train', 'train2'])
+    expect(trains).toContain('steam_locomotive')
+  })
 })
 
 describe('incremental narrowing with app-language terms', () => {
-  it.each([
-    ['French', french, ['ye', 'yeu', 'yeux']],
-    ['Russian', russian, ['гл', 'гла', 'глаз', 'глаза']],
-  ])('produces what a full scan produces at every %s prefix', (_, terms, queries) => {
+  // "loco" also finds the snow emoji through the French "flocon" (snowflake).
+  it('keeps every French match while narrowing loco to locomotive', () => {
+    const expected: Array<[string, string[]]> = [
+      ['loco', ['snow_cloud', 'snowflake', 'snowman', 'snowman_without_snow', 'steam_locomotive']],
+      ['locom', ['steam_locomotive']],
+      ['locomotive', ['steam_locomotive']],
+    ]
     let pool: EmojiCandidatePool | undefined
-    for (const query of queries) {
-      pool = emojiCandidatePool(data, query, pool, terms)
-      expect(ids(pool.candidates).sort(), query).toEqual(ids(emojiCandidatePool(data, query, undefined, terms).candidates).sort())
+    for (const [query, candidates] of expected) {
+      pool = emojiCandidatePool(data, query, pool, french)
+      expect(ids(pool.candidates).sort(), query).toEqual(candidates)
+    }
+  })
+
+  it('keeps every Russian match while narrowing поцел to поцелуй', () => {
+    const kisses = [
+      'couplekiss', 'kiss', 'kissing', 'kissing_cat', 'kissing_closed_eyes', 'kissing_heart',
+      'kissing_smiling_eyes', 'man-kiss-man', 'woman-kiss-man', 'woman-kiss-woman',
+    ]
+    let pool: EmojiCandidatePool | undefined
+    for (const query of ['поцел', 'поцелу', 'поцелуй']) {
+      pool = emojiCandidatePool(data, query, pool, russian)
+      expect(ids(pool.candidates).sort(), query).toEqual(kisses)
     }
   })
 
@@ -136,13 +169,39 @@ describe('useEmojiAutocomplete in the app language', () => {
     expect(loadEmojiSearchPack).toHaveBeenCalledWith('ru')
   })
 
-  // A closing colon resolves only English shortcodes; a local name stays as typed.
+  // A closing colon resolves only English shortcodes; a local name stays as typed and
+  // offers nothing, so Enter still sends it.
   it('resolves :eyes: but leaves :yeux: as typed', async () => {
-    const { result } = await renderLoaded(':yeux')
+    const { result, rerender } = await renderLoaded(':yeux')
     await waitFor(() => expect(result.current.state.matches[0]?.id).toBe('eyes'))
 
     expect(result.current.completeClosedShortcode(':yeux:', 6)).toBeNull()
     expect(result.current.completeClosedShortcode(':eyes:', 6)).toEqual({ newText: '👀', newCursorPosition: '👀'.length })
+
+    rerender({ value: ':yeux:' })
+    expect(result.current.state.isActive).toBe(false)
+  })
+
+  // One character is a whole Chinese name such as 猫, but an emoticon in ASCII; a
+  // closed one-character token keeps its English suggestions.
+  it('completes a one-character Chinese name only when it is a whole name', async () => {
+    appLanguage.current = 'zh-CN'
+    const { result, rerender } = await renderLoaded(':猫')
+    await waitFor(() => expect(result.current.state.matches).toEqual([{ id: 'cat2', name: '猫', native: '🐈' }]))
+
+    for (const token of [':！', ':Ｄ', ':D']) {
+      rerender({ value: token })
+      expect(result.current.state.isActive, token).toBe(false)
+    }
+    rerender({ value: ':q:' })
+    expect(result.current.state.matches[0]?.id).toBe('question')
+  })
+
+  // NFKC would turn the fullwidth ！！ of the Chinese annotation into !!, which it no longer matches.
+  it('completes a Chinese keyword typed in fullwidth punctuation', async () => {
+    appLanguage.current = 'zh-CN'
+    const { result } = await renderLoaded(':！！')
+    await waitFor(() => expect(result.current.state.matches[0]?.id).toBe('bangbang'))
   })
 
   it('keeps the highlighted emoji when the French results arrive', async () => {
@@ -159,6 +218,23 @@ describe('useEmojiAutocomplete in the app language', () => {
     const { matches, selectedIndex } = result.current.state
     expect(matches[selectedIndex]?.id).toBe('grey_exclamation')
     expect(result.current.selectMatch(selectedIndex).newText).toBe('Wait ❕')
+  })
+
+  // French ranks eight other emoji above the cactus for "act", which would push it off the list.
+  it('keeps the highlighted emoji on the list when the French results push it below the cut', async () => {
+    const pack = deferredPack()
+    loadEmojiSearchPack.mockReturnValueOnce(pack.promise)
+    const { result } = await renderLoaded('Look :act')
+    await waitFor(() => expect(result.current.state.matches[1]?.id).toBe('cactus'))
+    act(() => result.current.moveSelection('down'))
+
+    await act(async () => pack.resolve(readPack('fr')))
+    await waitFor(() => expect(result.current.state.matches[0]?.id).toBe('performing_arts'))
+    const { matches, selectedIndex } = result.current.state
+    expect(matches).toHaveLength(8)
+    expect(selectedIndex).toBe(7)
+    expect(matches[7]?.id).toBe('cactus')
+    expect(result.current.selectMatch(selectedIndex).newText).toBe('Look 🌵')
   })
 
   it('completes English while the pack is unavailable and tries again on the next trigger', async () => {

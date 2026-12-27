@@ -46,15 +46,23 @@ function phraseMatch(tokens: string[], query: string[]): 'whole' | 'prefix' | un
   return match
 }
 
+const termsByPack = new WeakMap<EmojiSearchPack, LocalizedSearchTerms>()
+
+/** Built once per loaded pack and shared by the picker and every composer. */
 export function localizedSearchTerms(pack: EmojiSearchPack): LocalizedSearchTerms {
-  return new Map(Object.entries(pack.entries).map(([id, [label, ...keywords]]) => {
-    const name = normalizeLocalizedSearchText(label)
-    const normalizedKeywords = keywords.map(normalizeLocalizedSearchText)
-    return [id, {
-      id, label, name, keywords: normalizedKeywords,
-      nameTokens: boundaryTokens(name), keywordTokens: normalizedKeywords.map(boundaryTokens),
-    }]
-  }))
+  let terms = termsByPack.get(pack)
+  if (!terms) {
+    terms = new Map(Object.entries(pack.entries).map(([id, [label, ...keywords]]) => {
+      const name = normalizeLocalizedSearchText(label)
+      const normalizedKeywords = keywords.map(normalizeLocalizedSearchText)
+      return [id, {
+        id, label, name, keywords: normalizedKeywords,
+        nameTokens: boundaryTokens(name), keywordTokens: normalizedKeywords.map(boundaryTokens),
+      }]
+    }))
+    termsByPack.set(pack, terms)
+  }
+  return terms
 }
 
 export function prepareLocalizedQuery(query: string): LocalizedQuery | undefined {

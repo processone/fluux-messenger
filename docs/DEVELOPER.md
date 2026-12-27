@@ -1603,9 +1603,12 @@ The picker retains the locked `@emoji-mart/data` English catalog. Local names an
 keywords come from the Unicode CLDR 49.0.0 full primary and derived annotation
 packages, joined on the base glyph (with a presentation-selector-only fallback).
 App locale `nb` uses `no`; `zh-CN` uses `zh`. Composer emoji completion matches the
-same names and keywords besides the English shortcodes, and shows the local name; a
-closing colon still resolves only English shortcodes. If a CLDR entry is missing,
-English search still works.
+same names and keywords besides the English shortcodes, and shows the local name. It
+normalizes the typed token the way the picker does, so fullwidth keywords such as
+`！！` still match. A closing colon resolves only English shortcodes, and a closed
+token such as `:yeux:` offers no local matches, so it sends as typed. One character
+after the colon completes only an exact local name, such as `猫`, and never in ASCII,
+where `:D` stays an emoticon. If a CLDR entry is missing, English search still works.
 
 Localized ranking favors exact names and keywords, using name phrases and word
 prefixes as relevance signals without dropping substring matches. Exact English
