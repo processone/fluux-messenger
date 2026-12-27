@@ -76,6 +76,8 @@ test('Android preparation emits network and activity configuration and installs 
       ['AndroidPush.kt', 'java/com/processone/fluux/push/AndroidPush.kt'],
       ['AndroidPushPlugin.kt', 'java/com/processone/fluux/push/AndroidPushPlugin.kt'],
       ['push-strings.xml', 'res/values/fluux_push_strings.xml'],
+      ['ic_stat_fluux.xml', 'res/drawable/ic_stat_fluux.xml'],
+      ['notification-keep.xml', 'res/raw/fluux_notification_keep.xml'],
     ]
     const checkOverlays = () => {
       for (const [source, target] of overlays) {
@@ -88,6 +90,31 @@ test('Android preparation emits network and activity configuration and installs 
     assert.equal(readFileSync(manifest, 'utf8'), first)
     assert.ok(parseXml(readFileSync(policyPath, 'utf8')).documentElement.isEqualNode(policy.documentElement))
     checkOverlays()
+  } finally {
+    rmSync(project, { recursive: true, force: true })
+  }
+})
+
+// Android draws a status bar icon from its alpha channel alone: any opaque color would become a white blob.
+test('Android preparation installs a white-on-transparent notification icon that release shrinking keeps', () => {
+  const project = mkdtempSync(join(tmpdir(), 'fluux-android-'))
+  try {
+    const main = join(project, 'app/src/main')
+    mkdirSync(main, { recursive: true })
+    writeFileSync(join(main, 'AndroidManifest.xml'), `<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application><activity android:name=".MainActivity" /></application>
+    </manifest>`)
+    prepareAndroid(project)
+    const icon = parseXml(readFileSync(join(main, 'res/drawable/ic_stat_fluux.xml'), 'utf8'))
+    assert.equal(icon.documentElement.localName, 'vector')
+    const paths = Array.from(icon.querySelectorAll('path'))
+    assert.ok(paths.length > 0)
+    const colors = paths.flatMap(path => ['fillColor', 'strokeColor'].map(name => androidAttribute(path, name)).filter(Boolean))
+    assert.ok(colors.length > 0)
+    for (const color of colors) assert.match(color, /^#(?:(?:[0-9A-F]{2})?FFFFFF|00[0-9A-F]{6})$/i, color)
+    assert.ok(colors.some(color => /^#(?:FF)?FFFFFF$/i.test(color)))
+    const keep = parseXml(readFileSync(join(main, 'res/raw/fluux_notification_keep.xml'), 'utf8')).documentElement
+    assert.equal(keep.getAttributeNS('http://schemas.android.com/tools', 'keep'), '@drawable/ic_stat_fluux')
   } finally {
     rmSync(project, { recursive: true, force: true })
   }

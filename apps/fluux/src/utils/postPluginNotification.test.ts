@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { existsSync } from 'node:fs'
+import { resolve } from 'node:path'
 
 const { invoke, createChannel, version } = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -16,6 +18,10 @@ import { postPluginNotification } from './postPluginNotification'
 import { Importance } from '@tauri-apps/plugin-notification'
 import { setPlatformForTesting } from '@/platform'
 import { useSettingsStore } from '@/stores/settingsStore'
+
+// The Android emulator smoke test found notifications showing the system information icon, the
+// plugin's fallback when a notification names no drawable of the app.
+const statusBarIcon = 'ic_stat_fluux'
 
 describe('postPluginNotification', () => {
   let errorSpy: ReturnType<typeof vi.spyOn>
@@ -35,7 +41,7 @@ describe('postPluginNotification', () => {
     restorePlatform()
   })
 
-  it('invokes the plugin notify command with the options verbatim', async () => {
+  it('invokes the plugin notify command with the caller options and the Fluux status bar icon', async () => {
     invoke.mockResolvedValue(null)
 
     await postPluginNotification({
@@ -49,9 +55,17 @@ describe('postPluginNotification', () => {
         title: 'Alice',
         body: 'hello',
         extra: { navType: 'conversation', navTarget: 'alice@example.com' },
+        icon: statusBarIcon,
       },
     })
     expect(createChannel).not.toHaveBeenCalled()
+  })
+
+  it('names a status bar icon that the Android preparation step installs as a drawable', async () => {
+    await postPluginNotification({ title: 'Alice' })
+
+    const icon = invoke.mock.calls[0][1].options.icon
+    expect(existsSync(resolve(__dirname, '../../src-tauri/mobile/android', `${icon}.xml`))).toBe(true)
   })
 
   it.each(['conversation', 'room', 'contact-request', 'room-invitation', 'voice-request'])(
@@ -68,9 +82,10 @@ describe('postPluginNotification', () => {
         vibration: false,
       })
       expect(invoke).toHaveBeenCalledWith('plugin:notification|notify', {
-        options: { ...options, channelId: 'fluux-silent' },
+        options: { ...options, icon: statusBarIcon, channelId: 'fluux-silent' },
       })
       expect(options).not.toHaveProperty('channelId')
+      expect(options).not.toHaveProperty('icon')
     },
   )
 
@@ -95,7 +110,7 @@ describe('postPluginNotification', () => {
 
     expect(createChannel).toHaveBeenCalledTimes(1)
     expect(invoke).toHaveBeenLastCalledWith('plugin:notification|notify', {
-      options: { title: 'Audible' },
+      options: { title: 'Audible', icon: statusBarIcon },
     })
   })
 
@@ -116,7 +131,7 @@ describe('postPluginNotification', () => {
     await postPluginNotification({ title: 'Alice' })
 
     expect(createChannel).not.toHaveBeenCalled()
-    expect(invoke).toHaveBeenCalledWith('plugin:notification|notify', { options: { title: 'Alice' } })
+    expect(invoke).toHaveBeenCalledWith('plugin:notification|notify', { options: { title: 'Alice', icon: statusBarIcon } })
   })
 
   it('attempts silent delivery when the Android release cannot be identified', async () => {
@@ -127,11 +142,11 @@ describe('postPluginNotification', () => {
 
     expect(createChannel).toHaveBeenCalledTimes(1)
     expect(invoke).toHaveBeenCalledWith('plugin:notification|notify', {
-      options: { title: 'Alice', channelId: 'fluux-silent' },
+      options: { title: 'Alice', icon: statusBarIcon, channelId: 'fluux-silent' },
     })
   })
 
-  it('does not create an Android channel on iOS', async () => {
+  it('does not create an Android channel or name an Android icon on iOS', async () => {
     useSettingsStore.setState({ soundEnabled: false })
     const restoreIOS = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
     try {

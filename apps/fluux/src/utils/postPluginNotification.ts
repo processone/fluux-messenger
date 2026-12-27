@@ -8,6 +8,10 @@ import { osNotificationSilent } from './notificationSound'
 import { reserveIOSNotification, isIOSNotificationCurrent } from '@/platform/ios/previewReadLedger'
 
 const SILENT_CHANNEL_ID = 'fluux-silent'
+// A drawable that apps/fluux/scripts/tauri-android-prepare.mjs installs. Without it the plugin
+// shows Android's information icon. Naming it in plugins.notification.icon instead stops the app
+// starting: the plugin's Rust side takes no configuration, so Tauri refuses any object there.
+const ANDROID_STATUS_BAR_ICON = 'ic_stat_fluux'
 
 /**
  * Post a notification through the Tauri notification plugin on mobile.
@@ -34,6 +38,7 @@ const SILENT_CHANNEL_ID = 'fluux-silent'
  */
 export async function postPluginNotification(options: Options, selected?: MessageRowRef, superseded: () => boolean | Promise<boolean> = () => false): Promise<void> {
   try {
+    if (platform().os === 'android') options = { ...options, icon: ANDROID_STATUS_BAR_ICON }
     if (platform().os === 'android' && osNotificationSilent() && !(Number.parseInt(version(), 10) < 8)) {
       await createChannel({
         id: SILENT_CHANNEL_ID,

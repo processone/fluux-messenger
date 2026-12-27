@@ -228,7 +228,7 @@ object AndroidPush {
         val pending = PendingIntent.getActivity(context, ID, tap, PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return try {
             val builder = NotificationCompat.Builder(context, channelId(sound))
-                .setSmallIcon(android.R.drawable.ic_dialog_email)
+                .setSmallIcon(context.resources.getIdentifier("ic_stat_fluux", "drawable", context.packageName))
                 .setContentTitle(text(context, "fluux_push_title"))
                 .setContentText(text(context, "fluux_push_body"))
                 .setContentIntent(pending).setAutoCancel(true).setOnlyAlertOnce(true)
