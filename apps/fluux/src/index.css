@@ -1905,7 +1905,9 @@ input[type="range"]::-moz-range-thumb {
 }
 
 /* The Android app draws under the status bar, and so does a full-window viewer:
-   its top controls start below the clock and icons instead of under them. */
+   its top controls start below the top inset the WebView reports. In portrait
+   that inset holds the status bar; where the WebView reports none, as it can in
+   landscape, the controls keep their usual offset. */
 :root[data-platform="android"] .viewer-top-controls {
   top: calc(1rem + env(safe-area-inset-top));
 }

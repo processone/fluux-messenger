@@ -335,11 +335,11 @@ icons over the light theme. The image and avatar viewers cover the status bar
 with a black backdrop, so the icons stay light while any viewer is open and
 return to the theme's icons only once the last one closes. The viewers' Close
 and Save buttons start below the top inset the WebView reports, and the image
-viewer's picture starts below those buttons. In landscape the WebView reports no
-top inset, so the buttons keep their usual offset there. The plugin applies the
-last appearance again when an activity resumes, since a recreated activity
-starts from the system's choice. The navigation bar keeps the scrim the activity
-chose at launch.
+viewer's picture starts below those buttons. Where the WebView reports no top
+inset, as it can in landscape, the buttons keep their usual offset. The plugin
+applies the last appearance again when an activity resumes, since a recreated
+activity starts from the system's choice. The navigation bar keeps the scrim the
+activity chose at launch.
 
 ## Troubleshooting and validation
 
