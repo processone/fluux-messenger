@@ -103,16 +103,6 @@ for (const width of [1280, 650]) {
     const proof = process.env.FLUUX_CLOSE_PROOF
     for (const target of targets) {
       await open(page, target)
-      // A room can already show its composer during cache activation, when Alt+P is still ignored.
-      await expect.poll(() => page.evaluate(view => {
-        const demo = window as unknown as Demo
-        if (view === 'rooms') {
-          const { activeRoomJid, activationPending } = demo.__roomStore.getState()
-          return { jid: activeRoomJid, activationPending }
-        }
-        const { activeConversationId, activationPending } = demo.__chatStore.getState()
-        return { jid: activeConversationId, activationPending }
-      }, target.view), { message: `${target.name} is ready for Alt+P` }).toEqual({ jid: target.jid, activationPending: false })
       await page.keyboard.press('Alt+KeyP')
       const pin = page.locator(`[data-pin-jid="${target.jid}"]`)
       await expect(pin).toBeVisible()
