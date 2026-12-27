@@ -481,7 +481,14 @@ impl Coordinator {
             // attempt: after a restart, or a failed write of the file, a store
             // that lists nothing still finds each entry by its exact name.
             state.kept.saved.insert(credentials.jid.clone());
-            state.kept.saved.extend(replaced.filter(|jid| holds_credentials(jid)));
+            let replaced = replaced.filter(|jid| holds_credentials(jid));
+            // Kept only in memory, a replaced name is lost to a restart before
+            // the next erase, so such a store writes nothing without the file.
+            let loses = replaced.as_ref().is_some_and(|jid| *jid != credentials.jid);
+            if loses && self.file.get().is_none() && !lists_pointer(&store.names()) {
+                return Err("Credential changes could not be kept: no file for them".to_string());
+            }
+            state.kept.saved.extend(replaced);
             self.persist(&state)?;
         }
         // Counted only once written: a save that failed left the older
@@ -1880,6 +1887,10 @@ mod tests {
         let store = Unlisted(FakeStore::default());
         let earlier = StoredCredentials { jid: "alex@bücher.example".into(), password: "old".into(), server: None };
         save(&store, &earlier).unwrap();
+        // No path for the file at all.
+        let fileless = Coordinator::new();
+        assert!(fileless.save(&store, &bob(), fileless.ticket()).is_err());
+        assert_eq!(left(&store.0), ["alex@bücher.example", "last_user"]);
         let first = scratch.launch();
         // A file where its folder belongs: the coordinator's file cannot be written.
         std::fs::write(&scratch.0, b"").unwrap();

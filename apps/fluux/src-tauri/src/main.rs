@@ -2808,7 +2808,18 @@ mod tests {
         // Armed only once the store holds nothing of the probe's, so a failed
         // check leaves entries it did not write.
         let _cleanup = ProbeCleanup(keyring);
+        // As in the app, a file keeps the names a switch replaces, without
+        // which a store that lists nothing (Windows) saves no switch.
+        struct ProbeFile(std::path::PathBuf);
+        impl Drop for ProbeFile {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let folder = ProbeFile(std::env::temp_dir().join(format!("fluux-keyring-probe-{}", std::process::id())));
+        let _ = std::fs::remove_dir_all(&folder.0);
         let changes = credentials::Coordinator::new();
+        changes.keep_in(folder.0.join(credentials::COORDINATOR_FILE_NAME));
         let sign_in = |jid: &str| {
             let credentials = StoredCredentials {
                 jid: jid.into(),
