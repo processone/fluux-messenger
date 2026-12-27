@@ -54,7 +54,7 @@ export function subscribeIgnoreEdits(listener: IgnoreEditListener): () => void {
 /**
  * Ignore state for managing per-room ignored users.
  *
- * Ignored users' messages are hidden client-side in the room view.
+ * Ignored users' messages are hidden client-side in the room view and in search.
  * State is persisted to localStorage so it survives page reloads.
  *
  * @category Stores
@@ -261,6 +261,102 @@ export function filterIgnoredReactions(
 
   if (!changed) return reactions
   return Object.keys(result).length > 0 ? result : undefined
+}
+
+/** The author of a room message, as its row records them. */
+export interface QuotedAuthor {
+  occupantId?: string
+  nick: string
+  /**
+   * The row holds the reference a reply names as a server archive id, its own or an
+   * edit's, so it is the quoted message; a weaker id may belong to another message.
+   */
+  exact?: boolean
+}
+
+/**
+ * Whether `next` names who wrote a quoted message on better evidence than `prev`:
+ * a row matching the reply's reference as a server archive id outranks one matching
+ * a weaker id, and among rows matched alike an occupant id outranks a nick. A lookup
+ * that finds no better evidence leaves the earlier author in place.
+ */
+export function improvesQuotedAuthor(prev: QuotedAuthor | undefined, next: QuotedAuthor): boolean {
+  if (!prev) return true
+  if (!!next.exact !== !!prev.exact) return !!next.exact
+  return !!next.occupantId && !prev.occupantId
+}
+
+/** One key per quoted message as the reply names it: a reference and the address it qualifies it with. */
+export function quotedMessageKey(replyTo: { id: string; to?: string }): string {
+  return JSON.stringify([replyTo.id, replyTo.to ?? null])
+}
+
+/**
+ * Check whether an ignore list names the author of a room message as search
+ * verifies authors. A message stamped with an occupant id is matched by that id
+ * and by the JID the room tied to it (`occupantIdToJidCache`). A message without
+ * one is matched only by a nick the list itself names: the room's nick-to-JID map
+ * tells who holds a nick now, not who held it when the message was sent.
+ */
+export function isVerifiedAuthorIgnored(
+  ignoredUsers: IgnoredUser[],
+  author: QuotedAuthor,
+  occupantIdToJidCache?: Map<string, string>,
+): boolean {
+  if (!author.occupantId) return ignoredUsers.some(user => user.identifier === author.nick)
+  const jid = occupantIdToJidCache?.get(author.occupantId)
+  return ignoredUsers.some(user =>
+    user.identifier === author.occupantId || (!!jid && (user.identifier === jid || user.jid === jid)))
+}
+
+/**
+ * Check whether a room reply quotes an ignored user, by the verified author of the
+ * quoted message when it is known: that still names them after they leave or
+ * another occupant takes their nick. Without the quoted message, only a nick the
+ * list names matches the address the reply names.
+ */
+export function isReplyToIgnoredAuthor(
+  ignoredUsers: IgnoredUser[],
+  replyTo: { to?: string } | undefined,
+  quoted: QuotedAuthor | undefined,
+  occupantIdToJidCache?: Map<string, string>,
+): boolean {
+  return quoted
+    ? isVerifiedAuthorIgnored(ignoredUsers, quoted, occupantIdToJidCache)
+    : isReplyToIgnoredUser(ignoredUsers, replyTo)
+}
+
+/**
+ * Room messages as search shows them under a room's ignore list: without the
+ * messages ignored users sent or the replies quoting them, matched by verified
+ * authors, and without their reactions on the rest. `quotedAuthors` holds the
+ * authors of the quoted messages the caller found, by {@link quotedMessageKey}.
+ * Reactions name only a nick, so only a nick the list names removes one.
+ *
+ * A message that loses no reaction is kept as the same object, so memoized rows
+ * skip re-rendering.
+ */
+export function hideIgnoredRoomMessages<T extends {
+  occupantId?: string
+  nick: string
+  replyTo?: { id: string; to?: string }
+  reactions?: Record<string, string[]>
+}>(
+  messages: T[],
+  ignoredUsers: IgnoredUser[],
+  occupantIdToJidCache?: Map<string, string>,
+  quotedAuthors?: ReadonlyMap<string, QuotedAuthor>,
+): T[] {
+  if (ignoredUsers.length === 0) return messages
+  return messages
+    .filter(message =>
+      !isVerifiedAuthorIgnored(ignoredUsers, message, occupantIdToJidCache) &&
+      !isReplyToIgnoredAuthor(ignoredUsers, message.replyTo,
+        message.replyTo?.id ? quotedAuthors?.get(quotedMessageKey(message.replyTo)) : undefined, occupantIdToJidCache))
+    .map(message => {
+      const reactions = filterIgnoredReactions(message.reactions, ignoredUsers)
+      return reactions === message.reactions ? message : { ...message, reactions }
+    })
 }
 
 export type { IgnoreState }

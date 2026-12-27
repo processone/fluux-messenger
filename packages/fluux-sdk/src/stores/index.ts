@@ -75,13 +75,13 @@ export type { AdminState, AdminCommand, AdminSession, DataForm, DataFormField, A
 export { blockingStore } from './blockingStore'
 export type { BlockingState } from './blockingStore'
 
-export { ignoreStore, isMessageFromIgnoredUser, isReplyToIgnoredUser } from './ignoreStore'
-export type { IgnoreState, IgnoredUser } from './ignoreStore'
+export { ignoreStore, isMessageFromIgnoredUser, isReplyToIgnoredUser, improvesQuotedAuthor } from './ignoreStore'
+export type { IgnoreState, IgnoredUser, QuotedAuthor } from './ignoreStore'
 
 export { savedStore, findSavedEntry, selectSavedInConversation, clearSavedLocalData } from './savedStore'
 export type { SavedState } from './savedStore'
 
-export { searchStore, setSearchClient, getSearchClient, setSearchLocale } from './searchStore'
+export { searchStore, setSearchClient, getSearchClient, setSearchLocale, findQuotedAuthors } from './searchStore'
 export type { SearchState, SearchResult, ContextMessage, SearchResultContext, SearchFilterType, InPrefixSuggestion } from './searchStore'
 
 // =============================================================================
