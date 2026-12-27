@@ -39,7 +39,7 @@ import {
   type ContactIdentity,
 } from '@fluux/sdk'
 import { getMessages } from '@fluux/sdk/cache'
-import { findQuotedAuthors, getSearchClient, type IgnoredUser, type QuotedAuthor } from '@fluux/sdk/stores'
+import { findQuotedAuthors, getSearchClient, improvesQuotedAuthor, type IgnoredUser, type QuotedAuthor } from '@fluux/sdk/stores'
 import { useConnectionStore, useIgnoreStore, useRoomStore } from '@fluux/sdk/react'
 import { MessageBubble, MessageList, shouldShowAvatar, buildReplyContext } from './conversation'
 import { messageRowId, messageRowKey } from './conversation/messageRowIdentity'
@@ -57,6 +57,16 @@ const CONTEXT_BATCH_SIZE = 50
 /** One empty list for every room nobody is ignored in: the ignore store selector compares by identity. */
 const NO_IGNORED_USERS: IgnoredUser[] = []
 const NO_QUOTED_AUTHORS: ReadonlyMap<string, QuotedAuthor> = new Map()
+
+/**
+ * `known` with each author in `found` that names who wrote a quoted message on better
+ * evidence. Authors are never dropped: a lookup that finds less now must not show a
+ * reply already known to quote someone ignored.
+ */
+function withBetterQuotedAuthors(known: ReadonlyMap<string, QuotedAuthor>, found: ReadonlyMap<string, QuotedAuthor>): ReadonlyMap<string, QuotedAuthor> {
+  const better = [...found].filter(([key, author]) => improvesQuotedAuthor(known.get(key), author))
+  return better.length > 0 ? new Map([...known, ...better]) : known
+}
 
 function roomRows(messages: (Message | RoomMessage)[]): RoomMessage[] {
   return messages.filter((message): message is RoomMessage => message.type === 'groupchat')
@@ -226,18 +236,12 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
     return () => { cancelled = true }
   }, [previewResult])
 
-  // An archive page can bring the message a reply in view quotes. Authors are added,
-  // or replace one known only by nick, never dropped: a lookup that fails now must not
-  // show a reply already known to quote someone ignored.
+  // An archive page can bring the message a reply in view quotes.
   useEffect(() => {
     if (isSearchingMAM || !previewResult?.isRoom || loadedResult !== previewResult) return
     let cancelled = false
     void findQuotedAuthors(previewResult.conversationId, roomRows(messages)).then((quoted) => {
-      if (cancelled) return
-      setQuotedAuthors((prev) => {
-        const added = [...quoted].filter(([key, author]) => !prev.has(key) || (!prev.get(key)!.occupantId && !!author.occupantId))
-        return added.length > 0 ? new Map([...prev, ...added]) : prev
-      })
+      if (!cancelled) setQuotedAuthors((prev) => withBetterQuotedAuthors(prev, quoted))
     })
     return () => { cancelled = true }
   }, [isSearchingMAM, previewResult, loadedResult, messages])
@@ -272,7 +276,7 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
 
       if (older.length > 0) {
         const quoted = previewResult.isRoom ? await findQuotedAuthors(previewResult.conversationId, roomRows(older)) : NO_QUOTED_AUTHORS
-        if (quoted.size > 0) setQuotedAuthors((prev) => new Map([...prev, ...quoted]))
+        if (quoted.size > 0) setQuotedAuthors((prev) => withBetterQuotedAuthors(prev, quoted))
         setMessages((prev) => [...older, ...prev])
       }
     } catch (err) {

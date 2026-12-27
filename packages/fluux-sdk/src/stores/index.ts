@@ -75,7 +75,7 @@ export type { AdminState, AdminCommand, AdminSession, DataForm, DataFormField, A
 export { blockingStore } from './blockingStore'
 export type { BlockingState } from './blockingStore'
 
-export { ignoreStore, isMessageFromIgnoredUser, isReplyToIgnoredUser } from './ignoreStore'
+export { ignoreStore, isMessageFromIgnoredUser, isReplyToIgnoredUser, improvesQuotedAuthor } from './ignoreStore'
 export type { IgnoreState, IgnoredUser, QuotedAuthor } from './ignoreStore'
 
 export { savedStore, findSavedEntry, selectSavedInConversation, clearSavedLocalData } from './savedStore'

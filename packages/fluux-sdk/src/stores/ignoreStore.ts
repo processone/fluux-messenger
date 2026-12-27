@@ -267,6 +267,23 @@ export function filterIgnoredReactions(
 export interface QuotedAuthor {
   occupantId?: string
   nick: string
+  /**
+   * The row holds the reference a reply names as a server archive id, its own or an
+   * edit's, so it is the quoted message; a weaker id may belong to another message.
+   */
+  exact?: boolean
+}
+
+/**
+ * Whether `next` names who wrote a quoted message on better evidence than `prev`:
+ * a row matching the reply's reference as a server archive id outranks one matching
+ * a weaker id, and among rows matched alike an occupant id outranks a nick. A lookup
+ * that finds no better evidence leaves the earlier author in place.
+ */
+export function improvesQuotedAuthor(prev: QuotedAuthor | undefined, next: QuotedAuthor): boolean {
+  if (!prev) return true
+  if (!!next.exact !== !!prev.exact) return !!next.exact
+  return !!next.occupantId && !prev.occupantId
 }
 
 /** One key per quoted message as the reply names it: a reference and the address it qualifies it with. */

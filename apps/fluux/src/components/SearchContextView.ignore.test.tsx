@@ -226,6 +226,48 @@ describe('search preview with an occupant ignored in the room', () => {
     }
   })
 
+  it('hides a reply beside the previewed match once an archive page shows the message it names is theirs, over a cached message of someone else carrying that id as its own', async () => {
+    joinWithEmmaGone()
+    const quoted = message('emma-plan', 'Emma', 'Retro plan is ready', 0, { occupantId: emmaOccupantId })
+    // Another occupant once used the nick Emma; their client chose the archive id of Emma's message as its own id.
+    const otherEmma = message('other-emma', 'Emma', 'Board colors are picked', 1, {
+      occupantId: 'Rt5yU8iOp1AsDf', id: quoted.stanzaId!, originId: quoted.stanzaId!,
+    })
+    const reply = message('olivia-plan-reply', 'Olivia', 'Nice retro plan', 2, {
+      occupantId: 'Pq7rT2mXw9LcBe', replyTo: { id: quoted.stanzaId!, to: `${room}/Emma`, fallbackBody: quoted.body },
+    })
+    const target = message('olivia-plan-target', 'Olivia', 'Retro starts at four', 3, { occupantId: 'Pq7rT2mXw9LcBe' })
+    await saveMessages('room', [otherEmma, reply, target])
+    const previewResult = {
+      indexId: target.id, messageId: target.id, isRoom: true, conversationId: room, conversationName: 'Team', from: target.from,
+      stanzaId: target.stanzaId, body: target.body, timestamp: +target.timestamp, source: 'local' as const, matchSnippet: null,
+    }
+    const search = vi.mocked(useSearch).getMockImplementation()!()
+    const showSearch = (isSearchingMAM: boolean) =>
+      vi.mocked(useSearch).mockReturnValue({ ...search, query: 'retro', setPreviewResult: vi.fn(), previewResult, isSearchingMAM })
+    showSearch(false)
+    const { rerender } = render(<SearchContextView />)
+    await waitFor(() => expect(screen.getByTestId('row-olivia-plan-reply')).toHaveTextContent('Nice retro plan'))
+    setSearchClient({ messages: { searchRoomMessages: vi.fn().mockResolvedValue({ messages: [{ ...quoted, isDelayed: true }], complete: true, page: {} }) } } as unknown as Parameters<typeof setSearchClient>[0])
+    connectionStore.getState().setMAMFulltextSearch(true)
+    searchStore.setState({ query: 'retro', searchScope: room })
+
+    try {
+      showSearch(true)
+      rerender(<SearchContextView />)
+      searchStore.getState().searchMAM()
+      await waitFor(() => expect(searchStore.getState().isSearchingMAM).toBe(false))
+      showSearch(false)
+      rerender(<SearchContextView />)
+
+      await waitFor(() => expect(screen.queryByTestId('row-olivia-plan-reply')).not.toBeInTheDocument())
+      expect(screen.getByTestId('row-olivia-plan-target')).toHaveTextContent('Retro starts at four')
+    } finally {
+      searchStore.getState().clearSearch()
+      setSearchClient(null)
+    }
+  })
+
   it('keeps every row in Saved, which does not ask to hide ignored people', () => {
     ignoreStore.getState().addIgnored(room, { identifier: emmaOccupantId, displayName: 'Emma', jid: emmaJid })
 

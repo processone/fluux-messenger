@@ -472,6 +472,50 @@ describe('search with an occupant ignored in the room', () => {
     expect(shownBodies()).toEqual([designOld.body, oldReply.body].sort())
   })
 
+  it('takes a reply and its preview off screen once the archive shows the message it names is theirs, over a cached message of someone else carrying that id as its own', async () => {
+    joinDesignWithEmmaMuted()
+    // Another occupant once used the nick Emma; their client chose the later message's archive id as its own id.
+    const otherEmma = designMessage('design-other-emma', 'Emma', 'Board colors are picked', 5, {
+      occupantId: 'Rt5yU8iOp1AsDf', id: emmaDesign.stanzaId!, originId: emmaDesign.stanzaId!,
+    })
+    await keep([otherEmma, designReply])
+    setSearchClient({ messages: { searchRoomMessages: vi.fn().mockResolvedValue({ messages: [{ ...emmaDesign, isDelayed: true }], complete: true, page: {} }) } } as unknown as XMPPClient)
+    connectionStore.getState().setMAMFulltextSearch(true)
+    await search('standup')
+    expect(shownBodies()).toEqual([designReply.body])
+    searchStore.getState().setPreviewResult(searchStore.getState().results[0])
+
+    searchStore.getState().searchMAM()
+    await waitForState(() => !searchStore.getState().isSearchingMAM)
+
+    expect(shownBodies()).toEqual([])
+    expect(searchStore.getState().previewResult).toBeNull()
+  })
+
+  it('takes an archive reply to their edited message and its preview off screen once an older archive page shows the edit is theirs', async () => {
+    joinDesignWithEmmaMuted()
+    // The reply names the archive id the room gave Emma's edit, which the older page lists on the message it corrected.
+    const editReply = designMessage('design-edit-reply', 'Olivia', 'The updated standup board looks right', 23, {
+      occupantId: 'Pq7rT2mXw9LcBe', replyTo: { id: 'archive-design-emma-fix', to: `${design}/Emma` },
+    })
+    const emmaEdited = { ...emmaDesign, body: 'Mockups for the standup board are updated', isEdited: true, correctionStanzaIds: ['archive-design-emma-fix'] }
+    setSearchClient({ messages: { searchRoomMessages: vi.fn()
+      .mockResolvedValueOnce({ messages: [editReply, designRecent].map(row => ({ ...row, isDelayed: true })), complete: false, page: { first: 'page-2' } })
+      .mockResolvedValueOnce({ messages: [designOlder, emmaEdited].map(row => ({ ...row, isDelayed: true })), complete: true, page: {} }) } } as unknown as XMPPClient)
+    connectionStore.getState().setMAMFulltextSearch(true)
+    searchStore.setState({ query: 'standup' })
+    searchStore.getState().searchMAM()
+    await waitForState(() => !searchStore.getState().isSearchingMAM)
+    expect(shownBodies()).toEqual([editReply.body, designRecent.body].sort())
+    searchStore.getState().setPreviewResult(searchStore.getState().mamResults.find(hit => hit.body === editReply.body)!)
+
+    searchStore.getState().loadMoreMAMResults()
+    await waitForState(() => !searchStore.getState().isSearchingMAM)
+
+    expect(shownBodies()).toEqual([designOlder.body, designRecent.body].sort())
+    expect(searchStore.getState().previewResult).toBeNull()
+  })
+
   it('drops a reply quoting them from the context lines of another match once an older archive page shows what it quotes, keeping that match in the preview', async () => {
     joinDesignWithEmmaMuted()
     await keep([designReply, designRecent])
