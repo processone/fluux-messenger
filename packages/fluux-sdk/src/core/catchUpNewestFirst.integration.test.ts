@@ -4,7 +4,7 @@
  * Expected end states are main's: the order of requests changes, the held rows, gap list, coverage
  * record and caught-up flag do not. Archive ids are s-<n>; 20 rows (s-0..s-19) are held.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { localStorageMock } from './sideEffects.testHelpers'
 import {
   createArchiveHarness, archiveRow, archiveIndex, settle, stretchIsMarked, ROOM_JID, OWN_JID,
