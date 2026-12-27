@@ -218,14 +218,21 @@ describe.skipIf(!accountsPath)('live key check against a live server', () => {
       const returning = await bobDevice('laptop-again')
       await waitFor(() => seenOnWire.some((m) => m.stanza.includes(offlineControl)), 15_000, 'the offline control message')
       await new Promise((r) => setTimeout(r, 1_500))
-      note('offline-queue', { stanzas: seenOnWire.map((m) => m.stanza.slice(0, 160)) })
+      note('offline-queue', {
+        stanzas: seenOnWire.length,
+        controlSeen: seenOnWire.some((m) => m.stanza.includes(offlineControl)),
+        sasMoves: seenOnWire.filter((m) => m.stanza.includes(NS_SAS)).length,
+      })
       expect(seenOnWire.filter((m) => m.stanza.includes(NS_SAS))).toEqual([])
       expect(returning.requests).toEqual([])
 
       // 7. Neither account's archive holds any move of the check, and both hold the control.
       const aliceArchive = await archiveOf(accounts.alice)
       const bobArchive = await archiveOf(accounts.bob)
-      note('archives', { alice: aliceArchive.length, bob: bobArchive.length })
+      note('archives', {
+        alice: { messages: aliceArchive.length, controlFound: aliceArchive.some((s) => s.includes(controlText)), sasMoves: aliceArchive.filter((s) => s.includes(NS_SAS)).length },
+        bob: { messages: bobArchive.length, controlFound: bobArchive.some((s) => s.includes(controlText)), sasMoves: bobArchive.filter((s) => s.includes(NS_SAS)).length },
+      })
       expect(aliceArchive.some((s) => s.includes(controlText))).toBe(true)
       expect(bobArchive.some((s) => s.includes(controlText))).toBe(true)
       expect(aliceArchive.filter((s) => s.includes(NS_SAS))).toEqual([])
