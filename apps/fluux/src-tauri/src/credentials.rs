@@ -30,9 +30,10 @@ pub trait SecretStore {
     /// Succeeds when the item does not exist.
     fn delete(&self, account: &str) -> Result<(), String>;
     /// The account names of every item in this store, read from item
-    /// attributes without decrypting a secret.
+    /// attributes without decrypting a secret. A store that offers no listing
+    /// of this app's items alone answers none.
     fn names(&self) -> Result<Vec<String>, String> {
-        Err("This store cannot list its items".into())
+        Ok(Vec::new())
     }
     /// Restore: stage an account's new secret in the fresh item only. It
     /// protects nothing until `commit_fresh`, so a failed restore changes no read.
@@ -118,29 +119,33 @@ pub fn load(store: &impl SecretStore) -> Result<Option<StoredCredentials>, Strin
 /// `Changes::delete` outside `CHANGES`, for a fixture.
 #[cfg(test)]
 pub fn delete(store: &impl SecretStore) -> Result<(), String> {
-    erase(store, |_| false)
+    erase(store, &[], |_| false)
 }
 
 /// `Changes::delete_explicit` outside `CHANGES`, for a fixture.
 #[cfg(test)]
 pub fn delete_explicit(store: &impl SecretStore) -> Result<(), String> {
     store.retry_denied_access(LAST_USER)?;
-    erase(store, |_| false)
+    erase(store, &[], |_| false)
 }
 
 /// Erases each item holding credentials, whichever account and app version
 /// saved it, and the pointer's account even when the store cannot list its
-/// items. Every account is tried after one fails; one that survives is found
-/// again by the next erase, and the pointer stays while the entry it names
-/// survives. macOS may report an old-copy cleanup failure after it already
-/// erased the entry itself; the pointer then goes too.
-fn erase(store: &impl SecretStore, keep: impl Fn(&str) -> bool) -> Result<(), String> {
+/// items. `known` adds the accounts the app remembers using on this device,
+/// for a store that cannot list its items (Windows); it can name only an
+/// item holding credentials. Every account is tried after one fails; one that
+/// survives is found again by the next erase, and the pointer stays while the
+/// entry it names survives. macOS may report an old-copy cleanup failure after
+/// it already erased the entry itself; the pointer then goes too.
+fn erase(store: &impl SecretStore, known: &[String], keep: impl Fn(&str) -> bool) -> Result<(), String> {
     let pointer = store.get(LAST_USER)?;
     let listing = store.names();
     let mut accounts: BTreeSet<String> = match &listing {
-        Ok(names) => names.iter().filter(|name| holds_credentials(name)).cloned().collect(),
+        Ok(names) => names.iter().cloned().collect(),
         Err(_) => BTreeSet::new(),
     };
+    accounts.extend(known.iter().cloned());
+    accounts.retain(|name| holds_credentials(name));
     accounts.extend(pointer.clone());
     accounts.retain(|jid| !keep(jid));
     let mut first_error = listing.err();
@@ -219,20 +224,25 @@ impl Changes {
 
     /// Erases every saved sign-in, then `last_user`, except a sign-in saved
     /// later than this erase was asked for.
-    pub fn delete(&self, store: &impl SecretStore, requested_at: u64) -> Result<(), String> {
+    pub fn delete(&self, store: &impl SecretStore, requested_at: u64, known: &[String]) -> Result<(), String> {
         let mut order = self.order();
         order.erased_at = order.erased_at.max(requested_at);
-        erase(store, |jid| order.saved_at.get(jid).is_some_and(|&at| at > requested_at))
+        erase(store, known, |jid| order.saved_at.get(jid).is_some_and(|&at| at > requested_at))
     }
 
     /// Full wipe is an explicit erase, unlike keep-data logout: macOS retries
     /// a refusal of its combined item once.
     #[cfg(any(target_os = "macos", test))]
-    pub fn delete_explicit(&self, store: &impl SecretStore, requested_at: u64) -> Result<(), String> {
+    pub fn delete_explicit(
+        &self,
+        store: &impl SecretStore,
+        requested_at: u64,
+        known: &[String],
+    ) -> Result<(), String> {
         let mut order = self.order();
         order.erased_at = order.erased_at.max(requested_at);
         store.retry_denied_access(LAST_USER)?;
-        erase(store, |jid| order.saved_at.get(jid).is_some_and(|&at| at > requested_at))
+        erase(store, known, |jid| order.saved_at.get(jid).is_some_and(|&at| at > requested_at))
     }
 }
 
@@ -301,8 +311,8 @@ pub mod commands {
     }
 
     #[tauri::command]
-    pub async fn delete_credentials(requested_at: u64) -> Result<(), String> {
-        blocking("delete", move || CHANGES.delete(&IosKeychain, requested_at)).await
+    pub async fn delete_credentials(requested_at: u64, accounts: Vec<String>) -> Result<(), String> {
+        blocking("delete", move || CHANGES.delete(&IosKeychain, requested_at, &accounts)).await
     }
 
     #[tauri::command]
@@ -595,6 +605,34 @@ mod tests {
         assert!(left(&store).is_empty(), "{:?}", left(&store));
     }
 
+    // FLM-2197: Windows lists no items of this app alone. The accounts the
+    // app remembers using on the device reach the sign-in a switch left
+    // behind, and they can name no other secret.
+    #[test]
+    fn erases_the_accounts_the_app_remembers_when_the_store_offers_no_listing() {
+        struct Unlisted(FakeStore);
+        impl SecretStore for Unlisted {
+            fn get(&self, a: &str) -> Result<Option<String>, String> {
+                self.0.get(a)
+            }
+            fn set(&self, a: &str, v: &str) -> Result<(), String> {
+                self.0.set(a, v)
+            }
+            fn delete(&self, a: &str) -> Result<(), String> {
+                self.0.delete(a)
+            }
+        }
+        let store = Unlisted(FakeStore::default());
+        store.set("fast-token:alice@example.com", "kept").unwrap();
+        save(&store, &alice()).unwrap();
+        save(&store, &bob()).unwrap();
+        let known = ["alice@example.com", "fast-token:alice@example.com", "last_user"].map(String::from);
+
+        Changes::new().delete(&store, 20, &known).unwrap();
+
+        assert_eq!(left(&store.0), ["fast-token:alice@example.com"]);
+    }
+
     // FLM-2197: a save asked for before a logout, arriving after the logout's
     // erase ran (a reload or a deadline left it behind), writes nothing.
     #[test]
@@ -602,7 +640,7 @@ mod tests {
         let changes = Changes::new();
         let store = FakeStore::default();
 
-        changes.delete(&store, 20).unwrap();
+        changes.delete(&store, 20, &[]).unwrap();
         assert!(!changes.save(&store, &alice(), 10).unwrap());
 
         assert!(left(&store).is_empty(), "{:?}", left(&store));
@@ -630,7 +668,7 @@ mod tests {
                     "save A" => {
                         changes.save(&store, &alice(), 10).unwrap();
                     }
-                    "erase" => changes.delete(&store, 20).unwrap(),
+                    "erase" => changes.delete(&store, 20, &[]).unwrap(),
                     _ => {
                         changes.save(&store, &bob(), 30).unwrap();
                     }
@@ -662,7 +700,7 @@ mod tests {
         let store = FakeStore::default();
         changes.save(&store, &bob(), 30).unwrap();
 
-        changes.delete_explicit(&store, 20).unwrap();
+        changes.delete_explicit(&store, 20, &[]).unwrap();
         assert!(!changes.save(&store, &alice(), 10).unwrap());
 
         assert_eq!(left(&store), ["bob@example.com", "last_user"]);

@@ -22,6 +22,7 @@ vi.mock('@/utils/keychain', () => ({
   }),
   saveCredentials: vi.fn(),
   deleteCredentials: vi.fn(),
+  markCredentialErasePending: vi.fn(),
 }))
 vi.mock('@/stores/encryptionSettingsStore', () => ({ isOpenpgpEnabled: () => false }))
 

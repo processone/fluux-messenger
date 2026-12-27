@@ -147,6 +147,7 @@ vi.mock('@/utils/keychain', async (original) => {
         getCredentials: mockGetCredentials,
         saveCredentials: mockSaveCredentials,
         deleteCredentials: mockDeleteCredentials,
+        markCredentialErasePending: keychainModule.actual.markCredentialErasePending,
     }
 })
 // Answers the native erase the real keychain module asks for. Other native
@@ -1279,7 +1280,7 @@ describe('LoginScreen credential validation', () => {
         expect((container.querySelector('#remember') as HTMLInputElement).checked).toBe(false)
         fireEvent.change(container.querySelector('#password')!, { target: { value: 'typed-secret' } })
         fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
-        await waitFor(() => expect(mockNativeDelete).toHaveBeenCalledExactlyOnceWith({ requestedAt: expect.any(Number) }))
+        await waitFor(() => expect(mockNativeDelete).toHaveBeenCalledExactlyOnceWith({ requestedAt: expect.any(Number), accounts: expect.any(Array) }))
         await act(() => new Promise(resolve => setTimeout(resolve, 0)))
         expect(mockConnect).not.toHaveBeenCalled()
 
@@ -1288,6 +1289,25 @@ describe('LoginScreen credential validation', () => {
         expect(mockGetCredentials).not.toHaveBeenCalled()
         expect(mockDeleteCredentials).toHaveBeenCalledOnce()
         expect(mockSaveCredentials).not.toHaveBeenCalled()
+    })
+    // FLM-2197: an earlier version can leave a saved password while the
+    // webview's saved-credentials flag is gone; unticking Remember me still
+    // asks the keychain to erase it before signing in.
+    it('erases a password an earlier version left when Remember me is unticked', async () => {
+        setTestPlatform('desktop', 'windows')
+        mockHasSavedCredentials.mockReturnValue(false)
+        mockDeleteCredentials.mockImplementationOnce(keychainModule.actual!.deleteCredentials)
+        mockNativeDelete.mockResolvedValueOnce(undefined)
+        mockConnect.mockResolvedValue({ jid: 'fixture@example.invalid', authentication: { method: 'password', mechanism: 'PLAIN' } })
+        const { container } = render(<LoginScreen />)
+        await screen.findByText('login.storedInKeychain')
+        expect((container.querySelector('#remember') as HTMLInputElement).checked).toBe(false)
+        fireEvent.change(container.querySelector('#jid')!, { target: { value: 'fixture@example.invalid' } })
+        fireEvent.change(container.querySelector('#password')!, { target: { value: 'typed-secret' } })
+        fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
+
+        await waitFor(() => expect(mockConnect).toHaveBeenCalledOnce())
+        expect(mockNativeDelete).toHaveBeenCalledExactlyOnceWith({ requestedAt: expect.any(Number), accounts: expect.any(Array) })
     })
     it('preserves a prefilled keychain password after FAST and replaces it only after password validation', async () => {
         mockHasSavedCredentials.mockReturnValue(true)

@@ -1,4 +1,4 @@
-import { canonicalAccount, minimumReadFailure, readStoredConnectionMinimum } from './connectionMinimum'
+import { MINIMUM_KEY_PREFIX, canonicalAccount, minimumReadFailure, readStoredConnectionMinimum } from './connectionMinimum'
 import { storageKeys } from './nativeLocalStorage'
 
 export const LAST_LOGIN_JID = 'xmpp-last-jid'
@@ -19,6 +19,37 @@ function hasAccountScope(keys: string[], prefixes: string[], account: string): b
     const prefix = prefixes.find(prefix => key.startsWith(prefix))
     return prefix !== undefined && accountOrNull(key.slice(prefix.length)) === account
   })
+}
+
+function decodedOrNull(encoded: string): string | null {
+  try { return decodeURIComponent(encoded) } catch { return null }
+}
+
+/**
+ * Every account this device's stored data names: the login prefill, a login
+ * another account replaced, a saved minimum, and the per-account local and
+ * session data. A keychain that cannot list its items (Windows) erases the
+ * sign-ins of these accounts.
+ */
+export function knownLoginAccounts(): string[] {
+  const accounts = new Set<string>()
+  const add = (jid: string | null) => {
+    const account = accountOrNull(jid)
+    if (account) accounts.add(account)
+  }
+  add(localStorage.getItem(LAST_LOGIN_JID))
+  for (const key of storageKeys(localStorage)) {
+    if (key.startsWith(legacyPrefix)) add(decodedOrNull(key.slice(legacyPrefix.length)))
+    else if (key.startsWith(MINIMUM_KEY_PREFIX)) add(decodedOrNull(key.slice(MINIMUM_KEY_PREFIX.length)))
+    else {
+      const prefix = legacyLocalScopes.find(prefix => key.startsWith(prefix))
+      if (prefix) add(key.slice(prefix.length))
+    }
+  }
+  for (const key of storageKeys(sessionStorage)) {
+    if (key.startsWith(legacySessionScope)) add(key.slice(legacySessionScope.length))
+  }
+  return [...accounts]
 }
 
 /** A null result is an unrecognized account, not the legacy No minimum or a saved zero. */

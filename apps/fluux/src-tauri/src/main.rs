@@ -497,6 +497,9 @@ fn credential_error(e: &keyring::Error, operation: &str) -> String {
 
 /// The Windows Credential Manager or Linux Secret Service entries of one
 /// keyring service, holding the credential layout of `credentials.rs`.
+/// Windows lists none of them: `CredEnumerateW` filters only by a target
+/// prefix, and `keyring` puts the account first in the target, so no filter
+/// selects this service alone. Its erase reaches the accounts the app names.
 #[cfg(not(target_os = "macos"))]
 struct DesktopKeyring(&'static str);
 
@@ -523,6 +526,7 @@ impl credentials::SecretStore for DesktopKeyring {
             .map_err(|e| credential_error(&e, "save"))
     }
 
+    #[cfg(not(target_os = "linux"))]
     fn delete(&self, account: &str) -> Result<(), String> {
         match self.entry(account)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
@@ -530,66 +534,49 @@ impl credentials::SecretStore for DesktopKeyring {
         }
     }
 
-    /// The users of this service's generic credentials, which `keyring`
-    /// targets as `<user>.<service>`.
-    #[cfg(target_os = "windows")]
-    fn names(&self) -> Result<Vec<String>, String> {
-        use windows::core::HSTRING;
-        use windows::Win32::Foundation::ERROR_NOT_FOUND;
-        use windows::Win32::Security::Credentials::{
-            CredEnumerateW, CredFree, CREDENTIALW, CRED_TYPE_GENERIC,
-        };
-        let suffix = format!(".{}", self.0);
-        let filter = HSTRING::from(format!("*{suffix}"));
-        let mut count = 0u32;
-        let mut list: *mut *mut CREDENTIALW = std::ptr::null_mut();
-        // SAFETY: both out-pointers are valid; on success Windows hands back
-        // `count` credentials in one allocation, freed once below.
-        match unsafe { CredEnumerateW(&filter, None, &mut count, &mut list) } {
-            Ok(()) => {}
-            Err(e) if e.code() == ERROR_NOT_FOUND.to_hresult() => return Ok(Vec::new()),
-            Err(e) => return Err(format!("Keychain error during list: {e}")),
-        }
-        // SAFETY: as above; each entry stays valid until CredFree.
-        let names = unsafe { std::slice::from_raw_parts(list, count as usize) }
-            .iter()
-            .filter_map(|&credential| {
-                let credential = unsafe { &*credential };
-                if credential.Type != CRED_TYPE_GENERIC || credential.UserName.is_null() {
-                    return None;
-                }
-                let user = unsafe { credential.UserName.to_string() }.ok()?;
-                let target = unsafe { credential.TargetName.to_string() }.ok()?;
-                (target == format!("{user}{suffix}")).then_some(user)
-            })
-            .collect();
-        unsafe { CredFree(list as *const std::ffi::c_void) };
-        Ok(names)
+    /// Every item of this service and account, whatever collection holds it
+    /// and with or without the target attribute an earlier keyring layout
+    /// left out. An exact lookup would refuse duplicates as ambiguous and
+    /// miss the earlier layout's items.
+    #[cfg(target_os = "linux")]
+    fn delete(&self, account: &str) -> Result<(), String> {
+        keyring::secret_service::SsCredential::new_with_no_target(self.0, account)
+            .and_then(|item| item.delete_all_passwords())
+            .map_err(|e| credential_error(&e, "delete"))
     }
 
-    /// The users of this service's Secret Service items, whatever collection
-    /// holds them. Attributes are readable while the collection is locked.
     #[cfg(target_os = "linux")]
     fn names(&self) -> Result<Vec<String>, String> {
-        use std::collections::HashMap;
-        use zbus::blocking::{Connection, Proxy};
-        use zbus::zvariant::OwnedObjectPath;
-        const BUS: &str = "org.freedesktop.secrets";
-        let list = || -> zbus::Result<Vec<String>> {
-            let connection = Connection::session()?;
-            let service = Proxy::new(&connection, BUS, "/org/freedesktop/secrets", "org.freedesktop.Secret.Service")?;
-            let (unlocked, locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) =
-                service.call("SearchItems", &(HashMap::from([("service", self.0)]),))?;
-            let mut names = Vec::new();
-            for path in unlocked.iter().chain(&locked) {
-                let item = Proxy::new(&connection, BUS, path.as_ref(), "org.freedesktop.Secret.Item")?;
-                let attributes: HashMap<String, String> = item.get_property("Attributes")?;
-                names.extend(attributes.get("username").cloned());
-            }
-            Ok(names)
-        };
-        list().map_err(|e| format!("Keychain error during list: {e}"))
+        secret_service_names(self.0, zbus::blocking::Connection::session)
     }
+}
+
+/// The users of a service's Secret Service items, whatever collection holds
+/// them. Attributes are readable while the collection is locked. Failing to
+/// list is failing to reach the keyring, as for the other credential errors.
+#[cfg(target_os = "linux")]
+fn secret_service_names(
+    service: &str,
+    connect: impl FnOnce() -> zbus::Result<zbus::blocking::Connection>,
+) -> Result<Vec<String>, String> {
+    use std::collections::HashMap;
+    use zbus::blocking::Proxy;
+    use zbus::zvariant::OwnedObjectPath;
+    const BUS: &str = "org.freedesktop.secrets";
+    let list = || -> zbus::Result<Vec<String>> {
+        let connection = connect()?;
+        let secrets = Proxy::new(&connection, BUS, "/org/freedesktop/secrets", "org.freedesktop.Secret.Service")?;
+        let (unlocked, locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) =
+            secrets.call("SearchItems", &(HashMap::from([("service", service)]),))?;
+        let mut names = Vec::new();
+        for path in unlocked.iter().chain(&locked) {
+            let item = Proxy::new(&connection, BUS, path.as_ref(), "org.freedesktop.Secret.Item")?;
+            let attributes: HashMap<String, String> = item.get_property("Attributes")?;
+            names.extend(attributes.get("username").cloned());
+        }
+        Ok(names)
+    };
+    list().map_err(|e| credential_error(&keyring::Error::PlatformFailure(Box::new(e)), "list"))
 }
 
 /// Runs a credential change off the main thread, which a keyring unlock
@@ -630,8 +617,8 @@ async fn get_credentials() -> Result<Option<StoredCredentials>, String> {
 
 #[cfg(not(target_os = "macos"))]
 #[tauri::command]
-async fn delete_credentials(requested_at: u64) -> Result<(), String> {
-    keyring_task("delete", move |keyring| credentials::CHANGES.delete(keyring, requested_at)).await
+async fn delete_credentials(requested_at: u64, accounts: Vec<String>) -> Result<(), String> {
+    keyring_task("delete", move |keyring| credentials::CHANGES.delete(keyring, requested_at, &accounts)).await
 }
 
 // All macOS consumers use the same serialized cache, including prewarm and
@@ -669,12 +656,12 @@ async fn get_credentials() -> Result<Option<StoredCredentials>, String> {
 
 #[cfg(target_os = "macos")]
 #[tauri::command]
-async fn delete_credentials(force: Option<bool>, requested_at: u64) -> Result<(), String> {
+async fn delete_credentials(force: Option<bool>, requested_at: u64, accounts: Vec<String>) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
         if force.unwrap_or(false) {
-            credentials::CHANGES.delete_explicit(macos_secrets::secrets(), requested_at)
+            credentials::CHANGES.delete_explicit(macos_secrets::secrets(), requested_at, &accounts)
         } else {
-            credentials::CHANGES.delete(macos_secrets::secrets(), requested_at)
+            credentials::CHANGES.delete(macos_secrets::secrets(), requested_at, &accounts)
         }
     })
         .await
@@ -2775,21 +2762,47 @@ mod tests {
         }
     }
 
-    // FLM-2197: the real Windows Credential Manager or Linux Secret Service,
-    // under a service of its own, so no sign-in the app saved is touched.
-    // Saves and erases take the ordered path the app's commands take.
-    #[cfg(not(target_os = "macos"))]
+    // FLM-2197: a listing that cannot reach the Secret Service is an
+    // unreachable keyring, as for the other credential errors.
+    #[cfg(target_os = "linux")]
     #[test]
-    #[ignore = "writes to the keyring of the account running it; run on a disposable account"]
-    fn desktop_keyring_probe() {
-        use credentials::SecretStore;
-        const SIGN_INS: [&str; 4] = ["alice@example.com", "bob@example.org", "carol@example.net", "last_user"];
-        const KEPT: &str = "openpgp_passphrase:alice@example.com";
-        let keyring = DesktopKeyring("com.processone.fluux.keyring-probe");
+    fn a_failed_listing_marks_an_unreachable_keyring() {
+        let error = secret_service_names(KEYRING_SERVICE, || Err(zbus::Error::Address("no session bus".into())))
+            .unwrap_err();
+        assert!(error.starts_with(KEYCHAIN_UNAVAILABLE_PREFIX), "{error}");
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    const PROBE_SERVICE: &str = "com.processone.fluux.keyring-probe";
+    const PROBE_SIGN_INS: [&str; 4] = ["alice@example.com", "bob@example.org", "carol@example.net", "last_user"];
+    const PROBE_KEPT: &str = "openpgp_passphrase:alice@example.com";
+    const PROBE_PASSES: [&str; 3] = ["logout", "logout from what an earlier version left", "logout with nothing saved"];
+
+    /// Erases what the keyring probe wrote, also when an assertion fails
+    /// first, so a failed run leaves no test credentials in a real keyring.
+    struct ProbeCleanup<'a, S: credentials::SecretStore>(&'a S);
+
+    impl<S: credentials::SecretStore> Drop for ProbeCleanup<'_, S> {
+        fn drop(&mut self) {
+            for name in PROBE_SIGN_INS.into_iter().chain([PROBE_KEPT]) {
+                if let Err(error) = self.0.delete(name) {
+                    eprintln!("probe cleanup could not erase {name}: {error}");
+                }
+            }
+        }
+    }
+
+    /// Saves and erases on the ordered path the app's commands take: a
+    /// switch, what an earlier version left, and nothing saved. `known`
+    /// stands for the accounts the app remembers using on the device.
+    /// `fail_after` fails the probe once that pass has saved.
+    fn keyring_probe(keyring: &impl credentials::SecretStore, known: &[String], fail_after: Option<&str>) {
+        let _cleanup = ProbeCleanup(keyring);
         let present = || -> Vec<&str> {
-            let names = keyring.names().unwrap();
-            SIGN_INS.into_iter().filter(|name| names.iter().any(|listed| listed == name)).collect()
+            PROBE_SIGN_INS.into_iter().filter(|name| keyring.get(name).unwrap().is_some()).collect()
         };
+        assert!(present().is_empty(), "the probe service already holds {:?}", present());
+        assert!(keyring.get(PROBE_KEPT).unwrap().is_none(), "the probe service already holds {PROBE_KEPT}");
         let changes = credentials::Changes::new();
         let clock = std::cell::Cell::new(0u64);
         let asked = || {
@@ -2802,13 +2815,13 @@ mod tests {
                 password: "fixture-password".into(),
                 server: None,
             };
-            assert!(changes.save(&keyring, &credentials, asked()).unwrap());
+            assert!(changes.save(keyring, &credentials, asked()).unwrap());
         };
         let entry = |jid: &str| format!(r#"{{"jid":"{jid}","password":"fixture-password","server":null}}"#);
-        keyring.set(KEPT, "fixture-passphrase").unwrap();
+        keyring.set(PROBE_KEPT, "fixture-passphrase").unwrap();
         // After an update: A's entry and pointer in the earlier layout, and a
         // third account's entry an earlier version left, then B saved.
-        for pass in ["logout", "logout from what an earlier version left", "logout with nothing saved"] {
+        for pass in PROBE_PASSES {
             let saved: &[&str] = match pass {
                 "logout" => {
                     sign_in("alice@example.com");
@@ -2820,25 +2833,132 @@ mod tests {
                     keyring.set("alice@example.com", &entry("alice@example.com")).unwrap();
                     keyring.set("last_user", "alice@example.com").unwrap();
                     sign_in("bob@example.org");
-                    &SIGN_INS
+                    &PROBE_SIGN_INS
                 }
                 _ => &[],
             };
             println!("{pass}: before the erase {:?}", present());
+            assert_ne!(fail_after, Some(pass), "failure injected after {pass}");
             assert_eq!(present(), saved);
             if !saved.is_empty() {
-                assert_eq!(credentials::load(&keyring).unwrap().unwrap().jid, "bob@example.org");
+                assert_eq!(credentials::load(keyring).unwrap().unwrap().jid, "bob@example.org");
             }
-            changes.delete(&keyring, asked()).unwrap();
+            changes.delete(keyring, asked(), known).unwrap();
             println!("{pass}: after the erase {:?}", present());
             assert!(present().is_empty());
-            for name in SIGN_INS {
-                assert!(keyring.get(name).unwrap().is_none(), "{name}");
-            }
-            assert_eq!(keyring.get(KEPT).unwrap().as_deref(), Some("fixture-passphrase"));
+            assert_eq!(keyring.get(PROBE_KEPT).unwrap().as_deref(), Some("fixture-passphrase"));
         }
-        keyring.delete(KEPT).unwrap();
-        println!("each erase removed every remembered sign-in and kept {KEPT}");
+        println!("each erase removed every remembered sign-in and kept {PROBE_KEPT}");
+    }
+
+    /// Items of one service and account counted straight from the Secret
+    /// Service, which `keyring` would refuse to read as ambiguous.
+    #[cfg(target_os = "linux")]
+    fn secret_service_count(service: &str, account: &str) -> usize {
+        use std::collections::HashMap;
+        use zbus::blocking::{Connection, Proxy};
+        use zbus::zvariant::OwnedObjectPath;
+        let connection = Connection::session().unwrap();
+        let secrets = Proxy::new(&connection, "org.freedesktop.secrets", "/org/freedesktop/secrets", "org.freedesktop.Secret.Service").unwrap();
+        let (unlocked, locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) = secrets
+            .call("SearchItems", &(HashMap::from([("service", service), ("username", account)]),))
+            .unwrap();
+        unlocked.len() + locked.len()
+    }
+
+    /// Writes an item the way `keyring` lays it out, without replacing a
+    /// matching one: a duplicate, or with no target as keyring 1 wrote it.
+    #[cfg(target_os = "linux")]
+    fn secret_service_add(service: &str, account: &str, target: Option<&str>) {
+        use std::collections::HashMap;
+        use zbus::blocking::{Connection, Proxy};
+        use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
+        const BUS: &str = "org.freedesktop.secrets";
+        let connection = Connection::session().unwrap();
+        let secrets = Proxy::new(&connection, BUS, "/org/freedesktop/secrets", "org.freedesktop.Secret.Service").unwrap();
+        let (_, session): (OwnedValue, OwnedObjectPath) = secrets.call("OpenSession", &("plain", Value::from(""))).unwrap();
+        let mut attributes = HashMap::from([("service", service), ("username", account), ("application", "rust-keyring")]);
+        attributes.extend(target.map(|target| ("target", target)));
+        let properties = HashMap::from([
+            ("org.freedesktop.Secret.Item.Label", Value::from("Fluux keyring probe")),
+            ("org.freedesktop.Secret.Item.Attributes", Value::from(attributes)),
+        ]);
+        let secret: (ObjectPath, Vec<u8>, Vec<u8>, &str) =
+            (session.as_ref(), Vec::new(), b"fixture-password".to_vec(), "text/plain");
+        let collection = Proxy::new(&connection, BUS, "/org/freedesktop/secrets/aliases/default", "org.freedesktop.Secret.Collection").unwrap();
+        let (_, prompt): (OwnedObjectPath, OwnedObjectPath) =
+            collection.call("CreateItem", &(properties, secret, false)).unwrap();
+        assert_eq!(prompt.as_str(), "/", "the probe keyring asked to unlock");
+    }
+
+    // FLM-2197: the real Windows Credential Manager or Linux Secret Service,
+    // under a service of its own, so no sign-in the app saved is touched.
+    // FLUUX_KEYRING_PROBE_FAIL names a pass (or "duplicates") to fail after,
+    // and the next run's first check shows the failed run left nothing.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    #[ignore = "writes to the keyring of the account running it; run on a disposable account"]
+    fn desktop_keyring_probe() {
+        let fail_after = std::env::var("FLUUX_KEYRING_PROBE_FAIL").ok();
+        let keyring = DesktopKeyring(PROBE_SERVICE);
+        // Windows lists nothing; the app names the accounts it used there.
+        let known: Vec<String> = if cfg!(target_os = "windows") {
+            vec!["alice@example.com".into(), "carol@example.net".into()]
+        } else {
+            Vec::new()
+        };
+        keyring_probe(&keyring, &known, fail_after.as_deref());
+        // Duplicates, an item keyring 1 wrote without a target, and another
+        // service's item under the same account, which stays.
+        #[cfg(target_os = "linux")]
+        {
+            const OTHER_SERVICE: &str = "com.processone.fluux.keyring-probe-other";
+            let other = DesktopKeyring(OTHER_SERVICE);
+            let _cleanup = (ProbeCleanup(&keyring), ProbeCleanup(&other));
+            secret_service_add(PROBE_SERVICE, "alice@example.com", Some("default"));
+            secret_service_add(PROBE_SERVICE, "alice@example.com", Some("default"));
+            secret_service_add(PROBE_SERVICE, "carol@example.net", None);
+            secret_service_add(OTHER_SERVICE, "alice@example.com", Some("default"));
+            assert_eq!(secret_service_count(PROBE_SERVICE, "alice@example.com"), 2);
+            assert_eq!(secret_service_count(PROBE_SERVICE, "carol@example.net"), 1);
+            assert_ne!(fail_after.as_deref(), Some("duplicates"), "failure injected after duplicates");
+            credentials::Changes::new().delete(&keyring, 1, &[]).unwrap();
+            assert_eq!(secret_service_count(PROBE_SERVICE, "alice@example.com"), 0);
+            assert_eq!(secret_service_count(PROBE_SERVICE, "carol@example.net"), 0);
+            assert_eq!(secret_service_count(OTHER_SERVICE, "alice@example.com"), 1);
+            println!("the erase removed duplicate and targetless items and kept {OTHER_SERVICE}");
+        }
+    }
+
+    #[derive(Default)]
+    struct MemoryStore(std::cell::RefCell<std::collections::BTreeMap<String, String>>);
+
+    impl credentials::SecretStore for MemoryStore {
+        fn get(&self, account: &str) -> Result<Option<String>, String> {
+            Ok(self.0.borrow().get(account).cloned())
+        }
+        fn set(&self, account: &str, secret: &str) -> Result<(), String> {
+            self.0.borrow_mut().insert(account.into(), secret.into());
+            Ok(())
+        }
+        fn delete(&self, account: &str) -> Result<(), String> {
+            self.0.borrow_mut().remove(account);
+            Ok(())
+        }
+    }
+
+    // FLM-2197: a keyring probe that fails part way still erases what it
+    // wrote, so a failed run on a real keyring leaves no test credentials.
+    #[test]
+    fn keyring_probe_erases_what_it_wrote_when_it_fails() {
+        let store = MemoryStore::default();
+        let known = ["alice@example.com", "carol@example.net"].map(String::from);
+        keyring_probe(&store, &known, None);
+        for pass in PROBE_PASSES {
+            let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| keyring_probe(&store, &known, Some(pass))));
+            assert!(run.is_err(), "{pass}");
+            assert!(store.0.borrow().is_empty(), "{pass}: {:?}", store.0.borrow());
+        }
     }
 
     #[test]

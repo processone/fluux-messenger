@@ -47,6 +47,16 @@ const RECOVERY_PREFIX: &str = "keychain-recovery:";
 pub(crate) fn recovery_prefix(account: &str) -> String {
     format!("{RECOVERY_PREFIX}{}:{account}:", account.len())
 }
+/// The account whose migration backup, recovery copy or staged restore this
+/// item holds.
+fn copied_account(name: &str) -> Option<String> {
+    if let Some(account) = name.strip_prefix(BACKUP_PREFIX).or_else(|| name.strip_prefix(PENDING_PREFIX)) {
+        return Some(account.to_string());
+    }
+    let (length, rest) = name.strip_prefix(RECOVERY_PREFIX)?.split_once(':')?;
+    let account = rest.get(..length.parse::<usize>().ok()?)?;
+    rest[account.len()..].starts_with(':').then(|| account.to_string())
+}
 /// Preserve platform status independently of localized/display error text.
 #[derive(Debug, Clone)]
 pub struct StoreError {
@@ -382,16 +392,16 @@ impl<S: Backend> SecretStore for Secrets<S> {
     }
     /// The combined item's slots, the fresh item's, and the per-account items
     /// a release before the combined item wrote, which startup never imports.
+    /// A copy that `delete` erases with its account is named by that account,
+    /// so an erase that left only the copy finds it again.
     fn names(&self) -> Result<Vec<String>, String> {
         let keys = |bundle: &mut Bundle| Ok(bundle.items.keys().cloned().collect::<Vec<_>>());
-        let mut names: BTreeSet<String> = self
-            .access("list", keys)
-            .map_err(|error| error.to_string())?
-            .into_iter()
-            .collect();
+        let mut names: Vec<String> = self.access("list", keys).map_err(|error| error.to_string())?;
         names.extend(self.fresh_access(keys).map_err(|error| error.to_string())?);
         names.extend(self.store.accounts().map_err(|error| error.to_string())?);
-        Ok(names.into_iter().collect())
+        let accounts: BTreeSet<String> =
+            names.into_iter().map(|name| copied_account(&name).unwrap_or(name)).collect();
+        Ok(accounts.into_iter().collect())
     }
     fn delete(&self, account: &str) -> Result<(), String> {
         // A restored account keeps a copy in the fresh item and may still have
@@ -1233,8 +1243,9 @@ mod native {
             // with an empty cache: keep-data logout and explicit wipe after a
             // switch, logout after an update (A's entry and pointer in the
             // earlier layout, plus a third account's own item an earlier
-            // release left, then B saved), and an erase with nothing left. Another feature's secret beside them stays. Saves
-            // and erases take the ordered path the app's commands take.
+            // release left, then B saved), and an erase with nothing left.
+            // Another feature's secret beside them stays. Saves and erases
+            // take the ordered path the app's commands take.
             const SIGN_INS: [&str; 4] = ["alice@example.com", "bob@example.org", "carol@example.net", "last_user"];
             const KEPT: &str = "openpgp_passphrase:alice@example.com";
             let reopen = || {
@@ -1287,9 +1298,9 @@ mod native {
                     assert_eq!(crate::credentials::load(&before).unwrap().unwrap().jid, "bob@example.org");
                 }
                 if pass == "explicit wipe" {
-                    changes.delete_explicit(&reopen(), asked()).unwrap();
+                    changes.delete_explicit(&reopen(), asked(), &[]).unwrap();
                 } else {
-                    changes.delete(&reopen(), asked()).unwrap();
+                    changes.delete(&reopen(), asked(), &[]).unwrap();
                 }
                 let after = reopen();
                 println!("{pass}: after the erase {:?}", present(&after));
@@ -1571,6 +1582,8 @@ mod tests {
         fresh_read_error: Mutex<Option<(StoreError, usize)>>,
         fail_write: Mutex<bool>,
         fail_delete: Mutex<bool>,
+        // Refusals of deletes of one named item, and how many remain.
+        delete_refusals: Mutex<BTreeMap<String, usize>>,
         fresh: Mutex<Vec<String>>,
         fresh_unreadable: Mutex<bool>,
         // Publish the record, then fail (a directory sync that errors).
@@ -1600,6 +1613,12 @@ mod tests {
             self.deletes.lock().unwrap().push(account.into());
             if *self.fail_delete.lock().unwrap() {
                 return Err("delete failed".into());
+            }
+            if let Some(remaining) = self.delete_refusals.lock().unwrap().get_mut(account) {
+                if *remaining > 0 {
+                    *remaining -= 1;
+                    return Err("delete refused".into());
+                }
             }
             self.items.lock().unwrap().remove(account);
             Ok(())
@@ -1839,6 +1858,27 @@ mod tests {
             left,
             ["mcp-token", "openpgp_passphrase:alice@example.com", "openpgp_passphrase:bob@example.org", "secrets-v1"]
         );
+    }
+    // FLM-2197: when a copy of a sign-in refuses its erase after the sign-in
+    // and its pointer are gone, the next erase finds the copy again.
+    #[test]
+    fn logout_retries_a_copy_of_a_sign_in_that_refused_its_erase() {
+        let alice = "alice@example.com";
+        for copy in [format!("{BACKUP_PREFIX}{alice}"), format!("{}uuid", recovery_prefix(alice))] {
+            let store = combined();
+            store.store.set(&copy, "Zml4dHVyZQ==").unwrap();
+            store.store.delete_refusals.lock().unwrap().insert(copy.clone(), 1);
+
+            assert!(crate::credentials::delete(&store).is_err(), "{copy}");
+            assert!(store.get("last_user").unwrap().is_none(), "{copy}");
+            assert!(store.get(alice).unwrap().is_none(), "{copy}");
+            assert!(store.store.items.lock().unwrap().contains_key(&copy), "{copy}");
+
+            crate::credentials::delete(&store).unwrap();
+            let items = store.store.items.lock().unwrap();
+            assert!(!items.contains_key(&copy), "{copy}");
+            assert!(items.contains_key("openpgp_passphrase:alice@example.com"), "{copy}");
+        }
     }
     fn pending() -> FakeStore {
         let raw = legacy();

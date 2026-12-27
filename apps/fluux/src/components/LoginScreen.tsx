@@ -16,7 +16,7 @@ import { Loader2, KeyRound, Eye, EyeOff, Wrench } from 'lucide-react'
 import { saveSession } from '@/utils/sessionStorage'
 import { onSignInAccepted } from '@/utils/signInAccepted'
 import { getResource } from '@/utils/xmppResource'
-import { hasSavedCredentials, getCredentials, saveCredentials, deleteCredentials } from '@/utils/keychain'
+import { hasSavedCredentials, getCredentials, saveCredentials, deleteCredentials, markCredentialErasePending } from '@/utils/keychain'
 import { platform } from '@/platform'
 import { getConnectionServerOptions } from '@/config/wellKnownServers'
 import { useWindowDrag } from '@/hooks'
@@ -171,7 +171,8 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
       setUsesKeychain(usesKeychain)
       // Logout opens this form before its keychain erase runs, and on desktop
       // the reload above can end the page before that erase starts. Erasing
-      // again here skips the keychain when no save was started.
+      // again here finishes the erase the logout recorded, and skips the
+      // keychain when neither an erase nor a save was started.
       if (usesKeychain && getReconnectIntent() === 'logged-out') {
         void deleteCredentials({ purpose: 'logout' })
       }
@@ -456,6 +457,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
         // User unchecked "Remember me" - delete stored credentials, also those
         // the form did not load (a link chose the account, or logout hid them)
         try {
+          markCredentialErasePending()
           await deleteCredentials()
           setLoadedFromKeychain(false)
         } catch (err) {

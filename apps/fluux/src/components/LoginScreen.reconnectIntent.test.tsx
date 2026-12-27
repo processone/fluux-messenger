@@ -40,6 +40,7 @@ vi.mock('@/utils/keychain', () => ({
   }),
   saveCredentials: vi.fn(),
   deleteCredentials: vi.fn(),
+  markCredentialErasePending: vi.fn(),
 }))
 vi.mock('@/config/wellKnownServers', () => ({
   getConnectionServerOptions: (jid: string, server: string) => ({

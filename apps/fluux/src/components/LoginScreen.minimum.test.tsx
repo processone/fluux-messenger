@@ -29,6 +29,7 @@ vi.mock('@/utils/keychain', () => ({
   getCredentials: async () => ({ jid: 'alex@xmpp.fixture.test', password: 'fixture-password', server: 'tls://127.0.0.1:5223' }),
   saveCredentials: credentials.save,
   deleteCredentials: credentials.remove,
+  markCredentialErasePending: vi.fn(),
 }))
 
 // A server that refuses every connection: the browser socket reports an error, then closes unclean.
