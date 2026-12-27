@@ -396,7 +396,10 @@ test.describe('account row (desktop)', () => {
     await boot(page)
     await row(page).click()
     await page.getByRole('menuitem', { name: 'About', exact: true }).click()
+    // Settings is a lazy chunk: until it loads, the pane is a loading fallback with no scroll container.
+    await expect(page.getByRole('heading', { name: 'About', exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Profile', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Profile', exact: true })).toBeVisible()
     // The Settings pane keeps one scroll container across pages, so Back must reset it for About.
     await page.setViewportSize({ width: 1280, height: 300 })
     const scrolled = await page.evaluate(() => {
