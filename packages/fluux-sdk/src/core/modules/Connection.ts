@@ -28,8 +28,8 @@ import {
   type ConnectionStateValue,
 } from '../connectionMachine'
 import {
-  withTimeout,
   forceDestroyClient,
+  writeStreamClose,
   isDeadSocketError,
   computeNetworkSettleMs,
   computePostWakeSettleMs,
@@ -37,7 +37,6 @@ import {
 } from './connectionUtils'
 import {
   DIRECT_WEBSOCKET_PRECHECK_TIMEOUT_MS,
-  CLIENT_STOP_TIMEOUT_MS,
   DISCONNECT_CLEANUP_TIMEOUT_MS,
   NETWORK_READY_TIMEOUT_MS,
   RECONNECT_ATTEMPT_TIMEOUT_MS,
@@ -1061,8 +1060,9 @@ export class Connection extends BaseModule {
    * Disconnect from XMPP server.
    *
    * @param options.invalidateFastToken - When true and a FAST token
-   *   (XEP-0484) is stored for this account, open a short-lived SASL2
-   *   session to invalidate the token on the server before teardown.
+   *   (XEP-0484) is stored for this account, open a separate short-lived
+   *   SASL2 session to invalidate the token on the server. It starts once
+   *   closing the active transport has begun, without waiting for it to close.
    *   Server invalidation counts only after verification of the responder
    *   proof. After disconnecting, this rejects if neither local deletion nor
    *   server invalidation could be confirmed.
@@ -1128,17 +1128,36 @@ export class Connection extends BaseModule {
     this.stores.connection.setAuthMechanism(null)
     this.stores.console.addEvent('Disconnected', 'connection')
     this.deps.emitSDK('connection:status', { status: 'offline' })
+
+    // End the stream before the first await: a reload of the page that the
+    // status change above can trigger (the sign-in screen's macOS reload) would
+    // otherwise drop the transport first, and the server would hold the session
+    // for resumption, showing the user online until it timed out. Nothing waits
+    // for the server's reply, which can stall on proxy paths.
+    if (clientToStop) {
+      flushSmAckDebounce(this.smPatchState, clientToStop)
+      const streamClose = writeStreamClose(clientToStop)
+      forceDestroyClient(clientToStop)
+      logDisconnect(streamClose
+        ? 'stream close queued; force-closed xmpp client transport'
+        : 'force-closed xmpp client transport (stream was not open)')
+      streamClose?.catch((err) => {
+        const message = redactWebSocketUrls(err instanceof Error ? err.message : String(err), serverForInvalidation)
+        logWarn(`Disconnect: stream close was not sent (${message})`)
+        this.stores.console.addEvent(`Disconnect warning: stream close was not sent (${message})`, 'error')
+        logDisconnect(`stream close write failed (${message})`)
+      })
+    }
     logDisconnect('sync phase complete (store transitioned to disconnected)')
 
     // ── Async cleanup phase ──
-    // SM persistence, room message flush, and XMPP stream close.
+    // FAST token invalidation and SM persistence.
     // Safe to run after UI has transitioned.
 
-    // Best-effort server-side FAST token invalidation (XEP-0484 §6). Runs
-    // before the transport is torn down so the short-lived invalidation
-    // session can reach the server while we still have a network path. The
-    // local deletion was already attempted synchronously above; pass the
-    // captured token regardless of whether local deletion succeeded.
+    // Best-effort server-side FAST token invalidation (XEP-0484 §6), on its own
+    // short-lived session. The local deletion was already attempted
+    // synchronously above; pass the captured token regardless of whether local
+    // deletion succeeded.
     let serverFastTokenInvalidated = false
     // The invalidation session is its own socket on the earlier endpoint, outside the native
     // TLS gate, so only an account without a minimum level may authenticate on it.
@@ -1205,40 +1224,6 @@ export class Connection extends BaseModule {
 
     // Room messages are written to IDB directly on arrival; no buffer to
     // flush on disconnect.
-
-    if (clientToStop) {
-      logDisconnect('stopping xmpp client (non-blocking)')
-      flushSmAckDebounce(this.smPatchState, clientToStop)
-
-      // Start graceful stop in background but never block disconnect() completion on it.
-      // On Linux/proxy paths, xmpp.js stop can stall even after the machine is already
-      // in disconnected state, which leaves UI flows waiting on a promise that should
-      // only be best-effort cleanup.
-      try {
-        const stopPromise = clientToStop.stop()
-        void withTimeout(stopPromise, CLIENT_STOP_TIMEOUT_MS)
-          .then(() => {
-            logDisconnect('xmpp client stop completed in background (or timed out safely)')
-          })
-          .catch((err) => {
-            const message = redactWebSocketUrls(err instanceof Error ? err.message : String(err), serverForInvalidation)
-            logWarn(`Disconnect cleanup: client stop failed: ${message}`)
-            this.stores.console.addEvent(`Disconnect cleanup warning: socket close failed (${message})`, 'error')
-            logDisconnect(`xmpp client stop failed in background (${message})`)
-          })
-      } catch (err) {
-        const message = redactWebSocketUrls(err instanceof Error ? err.message : String(err), serverForInvalidation)
-        logWarn(`Disconnect cleanup: client stop failed: ${message}`)
-        this.stores.console.addEvent(`Disconnect cleanup warning: socket close failed (${message})`, 'error')
-        logDisconnect(`xmpp client stop failed to start (${message})`)
-      }
-
-      // Ensure the old transport is really closed immediately. A graceful stop can
-      // return late or never, and keeping this synchronous prevents disconnect() from
-      // wedging UI flows.
-      forceDestroyClient(clientToStop)
-      logDisconnect('force-destroyed xmpp client transport')
-    }
 
     logDisconnect('complete')
 

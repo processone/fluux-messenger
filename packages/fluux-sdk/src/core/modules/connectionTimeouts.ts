@@ -7,7 +7,7 @@
 
 /**
  * Best-effort cleanup budget during manual disconnect.
- * Applies to storage/cache cleanup phases before socket teardown.
+ * Applies to the storage/cache cleanup phases that follow socket teardown.
  */
 export const DISCONNECT_CLEANUP_TIMEOUT_MS = 2_000
 
@@ -22,7 +22,6 @@ export const XMPP_STREAM_OPEN_TIMEOUT_MS = 15_000
 
 /**
  * Timeout for graceful client stop (stream close + socket close).
- * Used as a safety bound when xmpp.js stop() hangs on dead transports.
  */
 export const CLIENT_STOP_TIMEOUT_MS = 2_000
 

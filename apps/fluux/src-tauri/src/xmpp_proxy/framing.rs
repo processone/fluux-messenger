@@ -12,6 +12,9 @@ use quick_xml::Reader;
 use std::borrow::Cow;
 use tracing::error;
 
+/// TCP framing of the stream end that an RFC 7395 `<close/>` becomes.
+pub const STREAM_CLOSE: &str = "</stream:stream>";
+
 /// Translate RFC 7395 WebSocket framing to traditional XMPP
 /// - `<open/>` → `<stream:stream>`
 /// - `<close/>` → `</stream:stream>`
@@ -76,7 +79,7 @@ pub fn translate_ws_to_tcp<'a>(text: &'a str) -> Cow<'a, str> {
 
     // Check if this is a <close/> tag
     if trimmed.starts_with("<close") {
-        return Cow::Borrowed("</stream:stream>");
+        return Cow::Borrowed(STREAM_CLOSE);
     }
 
     // Regular stanza - pass through unchanged (zero-copy)
