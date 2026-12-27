@@ -52,6 +52,17 @@ struct SharedRoomParticipants: Codable {
     let nicks: [String]
 }
 
+/// Refuses a names write numbered below one already applied. A write without a number is always applied.
+struct NamesWriteOrder {
+    private var latest: UInt64 = 0
+    mutating func accepts(_ sequence: UInt64?) -> Bool {
+        guard let sequence else { return true }
+        guard sequence >= latest else { return false }
+        latest = sequence
+        return true
+    }
+}
+
 /// App Group schema shared by the push plugin, notification extension and App Intents.
 struct SharedNames: Codable {
     var contacts: [String: String] = [:]
@@ -71,6 +82,8 @@ struct SharedNames: Codable {
     /// Input only, from an explicit logout. It is never stored in the names file: the extension reads
     /// `NotificationMirror.isSignedOut` instead, because an unreadable names file also loads as empty.
     var signedOut = false
+    /// Input only: the app numbers its writes so the plugin can ignore one that arrives after a newer write.
+    var sequence: UInt64?
 
     init(contacts: [String: String] = [:], rooms: [String: String] = [:],
          avatars: [String: String] = [:], account: String? = nil) {
@@ -80,7 +93,7 @@ struct SharedNames: Codable {
         self.account = account
     }
 
-    enum CodingKeys: String, CodingKey { case contacts, rooms, avatars, roomParticipants, quietRooms, mentionsOnlyRooms, conversations, account, publication, preserveIfEmpty, signedOut }
+    enum CodingKeys: String, CodingKey { case contacts, rooms, avatars, roomParticipants, quietRooms, mentionsOnlyRooms, conversations, account, publication, preserveIfEmpty, signedOut, sequence }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -95,6 +108,7 @@ struct SharedNames: Codable {
         publication = try values.decodeIfPresent(String.self, forKey: .publication)
         preserveIfEmpty = try values.decodeIfPresent(Bool.self, forKey: .preserveIfEmpty) ?? false
         signedOut = try values.decodeIfPresent(Bool.self, forKey: .signedOut) ?? false
+        sequence = try values.decodeIfPresent(UInt64.self, forKey: .sequence)
     }
 
     func encode(to encoder: Encoder) throws {

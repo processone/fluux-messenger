@@ -876,15 +876,16 @@ import UniformTypeIdentifiers
     }
 
 
-    /// FLM-1970: own room messages, another account's pushes and pushes after logout hand iOS empty content
-    /// (Off rooms: `quietRoom`); every case where the mirror cannot say who is signed in, and the deadline, keep
-    /// delivering today's alert.
+    /// FLM-1970: the three ticked cases hand iOS empty content; every case where the mirror cannot say who is
+    /// signed in, and the deadline, keep delivering today's alert.
+    /// What iOS shows nothing for: every field a notification could carry is absent, a zero badge included.
+    static func isEmpty(_ c: UNNotificationContent) -> Bool {
+        c.title.isEmpty && c.subtitle.isEmpty && c.body.isEmpty && c.userInfo.isEmpty && c.sound == nil
+            && c.badge == nil && c.threadIdentifier.isEmpty && c.attachments.isEmpty
+    }
+
     static func filtering() throws {
         let account = "me@example.com", other = "tybalt@capulet.example", room = "team@muc.example.com"
-        func isEmpty(_ c: UNNotificationContent) -> Bool {
-            c.title.isEmpty && c.subtitle.isEmpty && c.body.isEmpty && c.userInfo.isEmpty && c.sound == nil
-                && c.badge == nil && c.threadIdentifier.isEmpty && c.attachments.isEmpty
-        }
         func scratch() throws -> URL {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -1015,10 +1016,6 @@ import UniformTypeIdentifiers
         }
 
         let account = "me@example.com", room = "team@muc.example.com"
-        func isEmpty(_ c: UNNotificationContent) -> Bool {
-            c.title.isEmpty && c.subtitle.isEmpty && c.body.isEmpty && c.userInfo.isEmpty && c.sound == nil
-                && c.badge == nil && c.threadIdentifier.isEmpty && c.attachments.isEmpty
-        }
         var names = SharedNames(contacts: ["alice@example.com": "Alice"], rooms: [room: "Team", "quiet@muc.example.com": "Quiet", "loud@muc.example.com": "Loud"], account: account)
         names.roomParticipants = [room: SharedRoomParticipants(ownNick: "Me", nicks: ["Alice", "Me"]),
                                   "quiet@muc.example.com": SharedRoomParticipants(ownNick: "Me", nicks: ["Me"]),
@@ -1072,6 +1069,14 @@ import UniformTypeIdentifiers
                              "\(why): a kept push shows the room's active alert, not a neutral or passive one")
             }
         }
+
+        let zeroBadge = UNMutableNotificationContent()
+        zeroBadge.badge = 0
+        precondition(!isEmpty(zeroBadge), "a drop that returns a badge of zero is not empty")
+        var order = NamesWriteOrder()
+        precondition(order.accepts(10) && order.accepts(12), "newer writes apply")
+        precondition(!order.accepts(11), "a write older than one applied is refused")
+        precondition(order.accepts(12) && order.accepts(nil), "an equal or unnumbered write applies")
 
         // The five pushes of the real-iPhone proof.
         try kept("@Me lunch?", "@nick")

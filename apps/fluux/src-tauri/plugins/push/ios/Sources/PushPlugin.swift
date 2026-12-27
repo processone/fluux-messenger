@@ -29,6 +29,8 @@ class PushPlugin: Plugin {
     private let probe = ProcessInfo.processInfo.environment["FLUUX_PUSH_PROBE"] == "1"
 
     private let mirrorQueue = DispatchQueue(label: "fluux.notification-mirror")
+    /// Only touched on `mirrorQueue`.
+    private var namesOrder = NamesWriteOrder()
 
     private var diagnosticTimer: Timer?
     private var widgetDiagnosticObserver: NSObjectProtocol?
@@ -99,6 +101,8 @@ class PushPlugin: Plugin {
             let names = try invoke.parseArgs(SharedNames.self)
             mirrorQueue.async {
                 do {
+                    // A write older than one already applied would restore what the newer one removed.
+                    guard self.namesOrder.accepts(names.sequence) else { invoke.resolve(); return }
                     guard let root = NotificationMirror.root else { throw PushError.sharedContainerUnavailable }
                     let accountChanged = SharedNames.load(root: root).account != names.account || names.account == nil
                     if accountChanged { self.widgetReads.clear(); self.widgetBadgeWrites.clear() }

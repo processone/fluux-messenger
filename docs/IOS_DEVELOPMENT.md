@@ -759,9 +759,11 @@ once, and a nick changed while the room is not joined removes it until the room 
 Crafted pushes bypass the push gateway, so also send one real room message to the signed-in account's Mentions-only room
 through the development gateway (`pushdev.fluux.io`) while Fluux is closed, once without and once with a mention of your
 nick. The plain message must show nothing and record `droppedNotMentioned`; the mention must alert. If the plain one
-still shows, first check the room's eligibility (Mentions only level, nick confirmed this session) and that the push
-reached the extension. Suspect the gateway header only when the diagnostic holds no paired `droppedNotMentioned`
-decision and the crafted plain control above is dropped.
+still shows and the diagnostic holds the paired `droppedNotMentioned` decision while the crafted plain control above is
+dropped, check the gateway's `apns-push-type: alert` header and the extension's filtering entitlement. Without that
+decision the extension did not judge the push as a drop: first check that it received an eligible payload (the room
+at Mentions only, its nick confirmed this session, readable text), and do not read the missing decision as iOS
+ignoring a drop.
 Read `droppedOwnRoomMessage`, `droppedOtherAccount`, `droppedSignedOut`, `droppedQuietRoom` and `droppedNotMentioned` in the notification diagnostic.
 
 ### Notification recipient ownership

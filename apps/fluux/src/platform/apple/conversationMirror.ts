@@ -44,6 +44,17 @@ async function avatarBytes(url: string, signal: AbortSignal): Promise<ArrayBuffe
   return blob.arrayBuffer()
 }
 
+// Tauri runs each command in its own task, so two writes can reach the App Group in the opposite order to
+// the one they were made in. On iPhone every write carries a number that only grows, and the native side
+// ignores a write older than one it already applied: a late stale snapshot can never restore a filter that
+// a newer write removed. The clock keeps it growing across app launches.
+let lastSequence = 0
+function ordered<T extends Record<string, unknown>>(names: T): T | (T & { sequence: number }) {
+  if (platform().os !== 'ios') return names
+  lastSequence = Math.max(lastSequence + 1, Date.now())
+  return { ...names, sequence: lastSequence }
+}
+
 // Wipes and image writes remain ordered across session hook remounts.
 let writeQueue = Promise.resolve()
 let stopActive: (() => void) | undefined
@@ -58,7 +69,7 @@ export async function clearAppleConversationMirror(): Promise<void> {
     const { invoke } = await import('@tauri-apps/api/core')
     const result = await invoke<WidgetWriteResult | undefined>(mirrorCommand('set_sender_names'), {
       // Only the iPhone extension reads the marker; the macOS widget bridge rejects unknown fields.
-      names: { account: null, contacts: {}, rooms: {}, avatars: {}, ...(platform().os === 'ios' ? { signedOut: true } : {}) },
+      names: ordered({ account: null, contacts: {}, rooms: {}, avatars: {}, ...(platform().os === 'ios' ? { signedOut: true } : {}) }),
     })
     if (platform().os === 'macos') observeWidgetSupport(result)
   }
@@ -167,7 +178,7 @@ export function startAppleConversationMirror(): () => void {
     // still be revoked, and the native side may already hold these names.
     if (!current()) return
     lastSent = payload
-    await invoke(mirrorCommand('set_sender_names'), { names: payload }, current)
+    await invoke(mirrorCommand('set_sender_names'), { names: ordered(payload) }, current)
     if (!current()) return
     for (const [hash, url] of sources) {
       if (!current()) return
@@ -216,7 +227,7 @@ export function startAppleConversationMirror(): () => void {
     reads = new AbortController()
     enqueue(async () => {
       await invoke(mirrorCommand('set_sender_names'), {
-        names: { account: null, contacts: {}, rooms: {}, avatars: {} },
+        names: ordered({ account: null, contacts: {}, rooms: {}, avatars: {} }),
       })
     })
     if (account) schedule()
@@ -243,7 +254,7 @@ export function startAppleConversationMirror(): () => void {
     lastSent = payload
     shared = null
     const owner = account
-    void invoke(mirrorCommand('set_sender_names'), { names: payload }, () => account === owner && !stopped)
+    void invoke(mirrorCommand('set_sender_names'), { names: ordered(payload) }, () => account === owner && !stopped)
       .catch((err) => console.warn('[NativePush] Notification mirror not shared:', err))
     schedule()
     return true

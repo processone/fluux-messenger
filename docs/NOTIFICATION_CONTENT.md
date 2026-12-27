@@ -109,7 +109,7 @@ earlier lookup claimed every message in a burst. The extension does not infer an
 push-to-message identity from a standard push. The Mentions-only drop applies only to pushes received while Fluux is closed: an open app still notifies by its own rules. A drop takes effect only when the extension is signed
 with Apple's notification-filtering entitlement (`com.apple.developer.usernotifications.filtering`) and the
 gateway sends the push with `apns-push-type: alert`; otherwise iOS shows the push as sent. Duplicate, read and
-ignored-sender pushes are not dropped, and a readable room message at Mentions only is dropped only when the room is listed with a confirmed nick.
+ignored-sender status is not a drop criterion, and a readable room message at Mentions only is dropped only when the room is listed with a confirmed nick.
 
 When the server has no archive, the transport-safe push is the only content
 source: apply the transport fallback rules above. The catch-up ledger still owns identity, read/notification claims,

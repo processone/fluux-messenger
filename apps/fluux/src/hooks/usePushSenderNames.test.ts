@@ -96,7 +96,7 @@ describe('usePushSenderNames', () => {
   const shared = () => mockInvoke.mock.calls
     .filter(([command]) => command === 'plugin:push|set_sender_names')
     .map(([, args]) => {
-      const { conversations: _conversations, ...names } = (args as { names: Record<string, unknown> }).names
+      const { conversations: _conversations, sequence: _sequence, ...names } = (args as { names: Record<string, unknown> }).names
       return names
     })
 
@@ -125,7 +125,7 @@ describe('usePushSenderNames', () => {
 
     expect(mockInvoke).toHaveBeenCalledTimes(1)
     expect(mockInvoke).toHaveBeenCalledWith('plugin:push|set_sender_names', {
-      names: { account: 'me@example.com', avatars: {}, contacts: { 'alice@example.com': 'Alice' }, rooms: { 'team@muc.example.com': 'Team' }, conversations: [{ account: 'me@example.com', id: 'team@muc.example.com', name: 'Team', kind: 'groupchat' }] },
+      names: { account: 'me@example.com', avatars: {}, contacts: { 'alice@example.com': 'Alice' }, rooms: { 'team@muc.example.com': 'Team' }, conversations: [{ account: 'me@example.com', id: 'team@muc.example.com', name: 'Team', kind: 'groupchat' }], sequence: expect.any(Number) },
     })
   })
 
@@ -150,7 +150,7 @@ describe('usePushSenderNames', () => {
   const occupied = (nick = 'Me') => ({ joined: true, nickname: nick, occupants: new Map([[nick, { nick }], ['Alice', { nick: 'Alice' }]]) })
 
   it('shares each named room at Mentions only whose own nick is confirmed, so the extension can drop pushes that do not name the user', async () => {
-    // Intent: a Mentions-only room is published to the extension, which then alerts only for a mention or @all while Fluux is closed.
+    // Intent: a Mentions-only room is listed for the extension. Whether a push then alerts is decided by the extension, tested apart.
     renderHook(() => usePushSenderNames())
     rosterState.set(roster())
     roomState.set(rooms(
@@ -218,6 +218,27 @@ describe('usePushSenderNames', () => {
     expect(shared()).toHaveLength(2)
     expect(shared()[1]).not.toHaveProperty('mentionsOnlyRooms')
     release()
+  })
+
+  it('numbers every iPhone write so the native side can refuse a stale one that arrives later', async () => {
+    // Intent: a write held back and delivered after the All-messages revocation must not restore the filter.
+    let release!: () => void
+    mockInvoke.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve }))
+    renderHook(() => usePushSenderNames())
+    rosterState.set(roster())
+    roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', ...occupied() }))
+    await vi.advanceTimersByTimeAsync(1000)
+    roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', notifyAll: true, ...occupied() }))
+    await vi.advanceTimersByTimeAsync(0)
+    await clearAppleConversationMirror()
+    release()
+    const sequences = mockInvoke.mock.calls
+      .filter(([command]) => command === 'plugin:push|set_sender_names')
+      .map(([, args]) => (args as { names: { sequence?: number } }).names.sequence)
+    expect(sequences.length).toBeGreaterThanOrEqual(3)
+    expect(sequences.every(value => typeof value === 'number')).toBe(true)
+    expect(sequences).toEqual([...sequences].sort((a, b) => (a as number) - (b as number)))
+    expect(new Set(sequences).size).toBe(sequences.length)
   })
 
   it('writes again only when a name changes', async () => {
