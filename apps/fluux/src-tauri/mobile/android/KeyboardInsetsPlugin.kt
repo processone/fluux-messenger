@@ -14,7 +14,8 @@ import app.tauri.plugin.Plugin
 import java.lang.ref.WeakReference
 
 /**
- * Keeps the WebView above the soft keyboard.
+ * Keeps the WebView above the soft keyboard, and tells the page where the system
+ * bars are.
  *
  * An edge-to-edge window is not resized for the keyboard: Android reports it as
  * a window inset and leaves the layout to the app. Padding the content view by
@@ -46,10 +47,14 @@ class KeyboardInsetsPlugin(private val activity: Activity) : Plugin(activity) {
             val docked = insets.isVisible(WindowInsetsCompat.Type.ime()) && keyboard > 0
             // WebView can expose a zero CSS safe area despite a visible native navigation bar.
             // Publish dp, not physical pixels; the page reconciles this with env() rather than adding both.
-            val navigation = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom /
-                view.resources.displayMetrics.density
+            val density = view.resources.displayMetrics.density
+            val navigation = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom / density
+            // WebView 133 fills env(safe-area-inset-top) from the display cutout alone, so in landscape,
+            // where the cutout is on a side, the status bar covers the page's header. A hidden bar reports 0.
+            val systemBarsTop = insets.getInsets(WindowInsetsCompat.Type.systemBars()).top / density
             findWebView(view)?.evaluateJavascript(
                 "document.documentElement.style.setProperty('--android-navigation-inset-bottom', '${navigation}px');" +
+                    "document.documentElement.style.setProperty('--android-system-bars-inset-top', '${systemBarsTop}px');" +
                     "document.documentElement.dataset.keyboardDocked = '$docked';", null
             )
             view.setPadding(0, 0, 0, keyboard)
