@@ -52,11 +52,23 @@ struct SharedRoomParticipants: Codable {
     let nicks: [String]
 }
 
-/// Refuses a names write numbered below one already applied. A write without a number is always applied.
-struct NamesWriteOrder {
+/// Orders the app's names writes. Tauri runs each command in its own task, so a write can arrive after a
+/// newer one. A WebView lifetime (an epoch) numbers its writes from 1; a reload starts a new epoch, which
+/// replaces the old one for good, so a write the old WebView still has in flight is refused too. Nothing here
+/// depends on the clock, which can move backwards. A write without a number always applies.
+final class NamesWriteOrder {
+    private var epoch: String?
+    private var retired = Set<String>()
     private var latest: UInt64 = 0
-    mutating func accepts(_ sequence: UInt64?) -> Bool {
-        guard let sequence else { return true }
+
+    func accepts(epoch: String?, sequence: UInt64?) -> Bool {
+        guard let epoch, let sequence else { return true }
+        if epoch != self.epoch {
+            guard !retired.contains(epoch) else { return false }
+            if let previous = self.epoch { retired.insert(previous) }
+            self.epoch = epoch
+            latest = 0
+        }
         guard sequence >= latest else { return false }
         latest = sequence
         return true
@@ -82,8 +94,9 @@ struct SharedNames: Codable {
     /// Input only, from an explicit logout. It is never stored in the names file: the extension reads
     /// `NotificationMirror.isSignedOut` instead, because an unreadable names file also loads as empty.
     var signedOut = false
-    /// Input only: the app numbers its writes so the plugin can ignore one that arrives after a newer write.
+    /// Input only: the app numbers its writes within one WebView lifetime (`epoch`) so the plugin can ignore a stale one.
     var sequence: UInt64?
+    var epoch: String?
 
     init(contacts: [String: String] = [:], rooms: [String: String] = [:],
          avatars: [String: String] = [:], account: String? = nil) {
@@ -93,7 +106,7 @@ struct SharedNames: Codable {
         self.account = account
     }
 
-    enum CodingKeys: String, CodingKey { case contacts, rooms, avatars, roomParticipants, quietRooms, mentionsOnlyRooms, conversations, account, publication, preserveIfEmpty, signedOut, sequence }
+    enum CodingKeys: String, CodingKey { case contacts, rooms, avatars, roomParticipants, quietRooms, mentionsOnlyRooms, conversations, account, publication, preserveIfEmpty, signedOut, sequence, epoch }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -109,6 +122,7 @@ struct SharedNames: Codable {
         preserveIfEmpty = try values.decodeIfPresent(Bool.self, forKey: .preserveIfEmpty) ?? false
         signedOut = try values.decodeIfPresent(Bool.self, forKey: .signedOut) ?? false
         sequence = try values.decodeIfPresent(UInt64.self, forKey: .sequence)
+        epoch = try values.decodeIfPresent(String.self, forKey: .epoch)
     }
 
     func encode(to encoder: Encoder) throws {

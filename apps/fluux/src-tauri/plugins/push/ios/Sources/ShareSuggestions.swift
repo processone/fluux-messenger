@@ -27,15 +27,19 @@ enum ShareSuggestions {
         #endif
     }
 
-    static func update(_ input: SharedNames, root: URL,
+    /// Applies the names unless a newer write was applied first (`order`); a refused write completes at once and
+    /// returns false, leaving the saved names and the signed-out marker as they were.
+    @discardableResult
+    static func update(_ input: SharedNames, root: URL, order: NamesWriteOrder? = nil,
                        deleteAll: @escaping (@escaping (Error?) -> Void) -> Void = INInteraction.deleteAll,
                        delete: @escaping (String, @escaping (Error?) -> Void) -> Void = { INInteraction.delete(with: $0, completion: $1) },
                        accountChanged: @escaping () -> Void = ShareSuggestions.reloadWidgets,
-                       completion: @escaping (Error?) -> Void) {
+                       completion: @escaping (Error?) -> Void) -> Bool {
+        if let order, !order.accepts(epoch: input.epoch, sequence: input.sequence) { completion(nil); return false }
         let old = SharedNames.load(root: root)
         // App Group ownership must change before any potentially stalled system callback.
         do { try NotificationMirror.writeNames(input, root: root) }
-        catch { completion(error); return }
+        catch { completion(error); return true }
         // The home-screen widget shows its list only for the account these names confirm.
         if old.account != input.account { accountChanged() }
         enqueue { finished in
@@ -63,6 +67,7 @@ enum ShareSuggestions {
                 }
             } else { remove(removed[...]) }
         }
+        return true
     }
 
     static func remove(_ destination: ConversationDestination, completion: @escaping (Error?) -> Void) {

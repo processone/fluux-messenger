@@ -45,14 +45,14 @@ async function avatarBytes(url: string, signal: AbortSignal): Promise<ArrayBuffe
 }
 
 // Tauri runs each command in its own task, so two writes can reach the App Group in the opposite order to
-// the one they were made in. On iPhone every write carries a number that only grows, and the native side
-// ignores a write older than one it already applied: a late stale snapshot can never restore a filter that
-// a newer write removed. The clock keeps it growing across app launches.
+// the one they were made in. On iPhone every write is numbered within this WebView's lifetime (`epoch`), and
+// the native side ignores a write older than one it already applied. A reload starts a new epoch that
+// replaces this one for good, so nothing here depends on the clock.
+const epoch = `${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`
 let lastSequence = 0
-function ordered<T extends Record<string, unknown>>(names: T): T | (T & { sequence: number }) {
+function ordered<T extends Record<string, unknown>>(names: T): T | (T & { sequence: number; epoch: string }) {
   if (platform().os !== 'ios') return names
-  lastSequence = Math.max(lastSequence + 1, Date.now())
-  return { ...names, sequence: lastSequence }
+  return { ...names, sequence: ++lastSequence, epoch }
 }
 
 // Wipes and image writes remain ordered across session hook remounts.

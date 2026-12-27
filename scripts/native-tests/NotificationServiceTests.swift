@@ -876,14 +876,14 @@ import UniformTypeIdentifiers
     }
 
 
-    /// FLM-1970: the three ticked cases hand iOS empty content; every case where the mirror cannot say who is
-    /// signed in, and the deadline, keep delivering today's alert.
-    /// What iOS shows nothing for: every field a notification could carry is absent, a zero badge included.
+    /// What iOS shows nothing for: the fields this suite checks are all absent, a zero badge included.
     static func isEmpty(_ c: UNNotificationContent) -> Bool {
         c.title.isEmpty && c.subtitle.isEmpty && c.body.isEmpty && c.userInfo.isEmpty && c.sound == nil
             && c.badge == nil && c.threadIdentifier.isEmpty && c.attachments.isEmpty
     }
 
+    /// FLM-1970: the three ticked cases hand iOS empty content; every case where the mirror cannot say who is
+    /// signed in, and the deadline, keep delivering today's alert.
     static func filtering() throws {
         let account = "me@example.com", other = "tybalt@capulet.example", room = "team@muc.example.com"
         func scratch() throws -> URL {
@@ -1005,6 +1005,44 @@ import UniformTypeIdentifiers
     /// Intent (FLM-2115): in a Mentions-only room the extension drops a readable push that neither names the own
     /// room nick by the app's rule nor contains @all, and keeps every push it cannot judge. The mention examples
     /// are `tests/fixtures/mention-detection.json`, which the SDK's tests read too.
+    /// FLM-2115: the production writer refuses a names write numbered below one it already applied, so a stale
+    /// write that reaches native late restores neither a removed Mentions-only filter nor a cleared logout marker.
+    static func namesOrder() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let order = NamesWriteOrder()
+        let account = "me@example.com", room = "team@muc.example.com"
+        @discardableResult
+        func write(_ epoch: String, _ sequence: UInt64, signedIn: Bool = true, filtered: Bool = false, signedOut: Bool = false) -> Bool {
+            var names = SharedNames(rooms: signedIn ? [room: "Team"] : [:], account: signedIn ? account : nil)
+            if filtered { names.mentionsOnlyRooms = [room] }
+            names.signedOut = signedOut
+            names.epoch = epoch
+            names.sequence = sequence
+            let done = DispatchSemaphore(value: 0)
+            let applied = ShareSuggestions.update(names, root: root, order: order, deleteAll: { $0(nil) },
+                                                  delete: { $1(nil) }, accountChanged: {}) { _ in done.signal() }
+            precondition(done.wait(timeout: .now() + 10) == .success, "update completes")
+            return applied
+        }
+        precondition(write("a", 1, filtered: true) && SharedNames.load(root: root).mentionsOnlyRooms == [room])
+        precondition(write("a", 3), "the All-messages revocation applies")
+        precondition(!write("a", 2, filtered: true), "a stale write is refused")
+        precondition(SharedNames.load(root: root).mentionsOnlyRooms.isEmpty, "a stale write does not restore the filter")
+        precondition(write("a", 5, signedIn: false, signedOut: true) && NotificationMirror.isSignedOut(root: root))
+        precondition(!write("a", 4, filtered: true), "a stale sign-in is refused")
+        precondition(NotificationMirror.isSignedOut(root: root) && SharedNames.load(root: root).account == nil,
+                     "a stale write does not clear the logout marker")
+        // A reload starts a new epoch from 1, whatever the clock did; the old WebView's late writes are refused.
+        precondition(write("b", 1, filtered: true) && SharedNames.load(root: root).account == account, "a new epoch applies")
+        precondition(!write("a", 9, signedIn: false, signedOut: true), "the old epoch is retired for good")
+        precondition(SharedNames.load(root: root).account == account)
+        var plain = SharedNames(account: account)
+        plain.mentionsOnlyRooms = []
+        precondition(order.accepts(epoch: nil, sequence: nil) && ShareSuggestions.update(plain, root: root, order: order, deleteAll: { $0(nil) }, delete: { $1(nil) }, accountChanged: {}) { _ in }, "an unnumbered write applies")
+    }
+
     static func mentionsOnly(fixture: String) throws {
         struct Case: Decodable { let id: String; let nick: String; let body: String; let mention: Bool; let all: Bool }
         struct Fixture: Decodable { let cases: [Case] }
@@ -1073,10 +1111,7 @@ import UniformTypeIdentifiers
         let zeroBadge = UNMutableNotificationContent()
         zeroBadge.badge = 0
         precondition(!isEmpty(zeroBadge), "a drop that returns a badge of zero is not empty")
-        var order = NamesWriteOrder()
-        precondition(order.accepts(10) && order.accepts(12), "newer writes apply")
-        precondition(!order.accepts(11), "a write older than one applied is refused")
-        precondition(order.accepts(12) && order.accepts(nil), "an equal or unnumbered write applies")
+        try namesOrder()
 
         // The five pushes of the real-iPhone proof.
         try kept("@Me lunch?", "@nick")
