@@ -142,6 +142,7 @@ pub fn delete_explicit(store: &impl SecretStore) -> Result<(), String> {
 fn erase(store: &impl SecretStore, known: &[String]) -> Result<(), String> {
     let pointer = store.get(LAST_USER);
     let listing = store.names();
+    let pointer_listed = lists_pointer(&listing);
     let mut accounts: BTreeSet<String> = match &listing {
         Ok(names) => names.iter().cloned().collect(),
         Err(_) => BTreeSet::new(),
@@ -152,6 +153,9 @@ fn erase(store: &impl SecretStore, known: &[String]) -> Result<(), String> {
         accounts.insert(jid.clone());
     }
     let mut first_error = listing.err();
+    if let (Err(error), false) = (&pointer, pointer_listed) {
+        first_error.get_or_insert(error.clone());
+    }
     let mut failed = BTreeSet::new();
     for jid in &accounts {
         if let Err(error) = store.delete(jid) {
@@ -163,8 +167,9 @@ fn erase(store: &impl SecretStore, known: &[String]) -> Result<(), String> {
         Ok(Some(jid)) => failed.contains(&jid) && !matches!(store.get(&jid), Ok(None)),
         Ok(None) => true,
         // An unreadable pointer (on Linux, duplicate items that keyring
-        // refuses to read as ambiguous) must not stop the erase: it goes too.
-        Err(_) => false,
+        // refuses to read as ambiguous) must not stop the erase: it goes too,
+        // where the listing finds every entry it could name.
+        Err(_) => !pointer_listed,
     };
     if !pointer_stays {
         if let Err(error) = store.delete(LAST_USER) {
@@ -172,6 +177,15 @@ fn erase(store: &impl SecretStore, known: &[String]) -> Result<(), String> {
         }
     }
     first_error.map_or(Ok(()), Err)
+}
+
+/// Whether the store's own listing names the pointer, and so every entry the
+/// pointer could name: then an unreadable pointer may go. A store that lists
+/// nothing (Windows) finds an entry only by the spelling its pointer holds,
+/// so a save or an erase that cannot read the pointer keeps it and fails, to
+/// try again.
+fn lists_pointer(listing: &Result<Vec<String>, String>) -> bool {
+    listing.as_ref().is_ok_and(|names| names.iter().any(|name| name == LAST_USER))
 }
 
 /// The spelling by which two sign-ins are the same account: XMPP addresses
@@ -435,7 +449,11 @@ impl Coordinator {
         // The pointer this save replaces names the sign-in before it as
         // spelled when saved, maybe by an earlier version: a store that lists
         // nothing (Windows) finds it only by that spelling.
-        let replaced = if latest { store.get(LAST_USER).ok().flatten() } else { None };
+        let replaced = match latest.then(|| store.get(LAST_USER)) {
+            Some(Err(error)) if !lists_pointer(&store.names()) => return Err(error),
+            Some(read) => read.ok().flatten(),
+            None => None,
+        };
         {
             let mut state = lock(&self.state);
             if overtaken(&state) {
@@ -1678,6 +1696,45 @@ mod tests {
         let second = scratch.launch();
         second.record_requested_erase("logout-1", false, &[], &[]).unwrap();
         assert_eq!(second.load(&store).unwrap().unwrap().jid, "bob@example.com");
+    }
+
+    // FLM-2197 review: Windows lists nothing, so the pointer an earlier
+    // version left may hold the only exact name of its sign-in. While that
+    // pointer cannot be read, a save writes nothing and an erase keeps it and
+    // fails, to try again; once it reads, the erase reaches that sign-in.
+    #[test]
+    fn keeps_an_unreadable_pointer_a_store_does_not_list() {
+        struct Unreadable {
+            store: FakeStore,
+            unreadable: std::cell::Cell<bool>,
+        }
+        impl SecretStore for Unreadable {
+            fn get(&self, a: &str) -> Result<Option<String>, String> {
+                if a == LAST_USER && self.unreadable.get() {
+                    return Err("read failed".into());
+                }
+                self.store.get(a)
+            }
+            fn set(&self, a: &str, v: &str) -> Result<(), String> {
+                self.store.set(a, v)
+            }
+            fn delete(&self, a: &str) -> Result<(), String> {
+                self.store.delete(a)
+            }
+        }
+        let alex = StoredCredentials { jid: "alex@bücher.example".into(), password: "old".into(), server: None };
+        let store = Unreadable { store: FakeStore::default(), unreadable: true.into() };
+        save(&store.store, &alex).unwrap();
+        let coordinator = Coordinator::new();
+
+        assert!(coordinator.save(&store, &bob(), coordinator.ticket()).is_err());
+        coordinator.record_requested_erase("logout", false, &["alex@xn--bcher-kva.example".into()], &[]).unwrap();
+        assert!(coordinator.erase(&store).is_err());
+        assert_eq!(left(&store.store), ["alex@bücher.example", "last_user"]);
+
+        store.unreadable.set(false);
+        coordinator.erase(&store).unwrap();
+        assert!(left(&store.store).is_empty(), "{:?}", left(&store.store));
     }
 
     // FLM-2197 review: on Windows, the pointer an earlier version left is
