@@ -45,14 +45,24 @@ async function avatarBytes(url: string, signal: AbortSignal): Promise<ArrayBuffe
 }
 
 // Tauri runs each command in its own task, so two writes can reach the App Group in the opposite order to
-// the one they were made in. On iPhone every write is numbered within this WebView's lifetime (`epoch`), and
-// the native side ignores a write older than one it already applied. A reload starts a new epoch that
-// replaces this one for good, so nothing here depends on the clock.
-const epoch = `${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`
+// the one they were made in. On iPhone every write is numbered within this WebView's lifetime, which has a
+// generation that grows with each reload (kept in session storage, so the clock never matters). The native
+// side refuses a write older than one it already admitted, including any write of an older generation.
+const KEY = 'fluux.mirror.generation'
+function nextGeneration(): number {
+  try {
+    const next = Number(sessionStorage.getItem(KEY) ?? 0) + 1
+    sessionStorage.setItem(KEY, String(next))
+    return next
+  } catch {
+    return 1
+  }
+}
+const generation = nextGeneration()
 let lastSequence = 0
-function ordered<T extends Record<string, unknown>>(names: T): T | (T & { sequence: number; epoch: string }) {
+function ordered<T extends Record<string, unknown>>(names: T): T | (T & { sequence: number; generation: number }) {
   if (platform().os !== 'ios') return names
-  return { ...names, sequence: ++lastSequence, epoch }
+  return { ...names, sequence: ++lastSequence, generation }
 }
 
 // Wipes and image writes remain ordered across session hook remounts.

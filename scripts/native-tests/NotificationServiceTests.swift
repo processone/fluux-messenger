@@ -1002,47 +1002,52 @@ import UniformTypeIdentifiers
         print("filtering passed")
     }
 
-    /// Intent (FLM-2115): in a Mentions-only room the extension drops a readable push that neither names the own
-    /// room nick by the app's rule nor contains @all, and keeps every push it cannot judge. The mention examples
-    /// are `tests/fixtures/mention-detection.json`, which the SDK's tests read too.
-    /// FLM-2115: the production writer refuses a names write numbered below one it already applied, so a stale
-    /// write that reaches native late restores neither a removed Mentions-only filter nor a cleared logout marker.
+    /// FLM-2115: the production writer refuses a names write older than one it already admitted, so a late stale
+    /// write restores neither a removed Mentions-only filter nor the signed-in state after a logout, and a
+    /// reloaded WebView's higher generation wins even when the old one's first write arrives after it.
+    /// Payloads are decoded from the JSON the app sends, so a field the decoder loses breaks the ordering here.
     static func namesOrder() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let order = NamesWriteOrder()
         let account = "me@example.com", room = "team@muc.example.com"
-        @discardableResult
-        func write(_ epoch: String, _ sequence: UInt64, signedIn: Bool = true, filtered: Bool = false, signedOut: Bool = false) -> Bool {
-            var names = SharedNames(rooms: signedIn ? [room: "Team"] : [:], account: signedIn ? account : nil)
-            if filtered { names.mentionsOnlyRooms = [room] }
-            names.signedOut = signedOut
-            names.epoch = epoch
-            names.sequence = sequence
+        func write(_ generation: Int?, _ sequence: Int?, signedIn: Bool = true, filtered: Bool = false, signedOut: Bool = false) -> ShareSuggestions.Outcome {
+            var payload: [String: Any] = ["contacts": [:], "rooms": signedIn ? [room: "Team"] : [:], "avatars": [:],
+                                          "account": signedIn ? account : NSNull()]
+            if filtered { payload["mentionsOnlyRooms"] = [room] }
+            if signedOut { payload["signedOut"] = true }
+            if let generation { payload["generation"] = generation }
+            if let sequence { payload["sequence"] = sequence }
+            let names = try! JSONDecoder().decode(SharedNames.self, from: JSONSerialization.data(withJSONObject: payload))
             let done = DispatchSemaphore(value: 0)
-            let applied = ShareSuggestions.update(names, root: root, order: order, deleteAll: { $0(nil) },
+            let outcome = ShareSuggestions.update(names, root: root, order: order, deleteAll: { $0(nil) },
                                                   delete: { $1(nil) }, accountChanged: {}) { _ in done.signal() }
             precondition(done.wait(timeout: .now() + 10) == .success, "update completes")
-            return applied
+            return outcome
         }
-        precondition(write("a", 1, filtered: true) && SharedNames.load(root: root).mentionsOnlyRooms == [room])
-        precondition(write("a", 3), "the All-messages revocation applies")
-        precondition(!write("a", 2, filtered: true), "a stale write is refused")
+        precondition(write(4, 1, filtered: true) == .published && SharedNames.load(root: root).mentionsOnlyRooms == [room])
+        precondition(write(4, 3) == .published, "the All-messages revocation applies")
+        precondition(write(4, 2, filtered: true) == .refused, "a stale write is refused")
         precondition(SharedNames.load(root: root).mentionsOnlyRooms.isEmpty, "a stale write does not restore the filter")
-        precondition(write("a", 5, signedIn: false, signedOut: true) && NotificationMirror.isSignedOut(root: root))
-        precondition(!write("a", 4, filtered: true), "a stale sign-in is refused")
+        precondition(write(4, 5, signedIn: false, signedOut: true) == .published && NotificationMirror.isSignedOut(root: root))
+        precondition(write(4, 4, filtered: true) == .refused, "a stale signed-in write is refused")
         precondition(NotificationMirror.isSignedOut(root: root) && SharedNames.load(root: root).account == nil,
-                     "a stale write does not clear the logout marker")
-        // A reload starts a new epoch from 1, whatever the clock did; the old WebView's late writes are refused.
-        precondition(write("b", 1, filtered: true) && SharedNames.load(root: root).account == account, "a new epoch applies")
-        precondition(!write("a", 9, signedIn: false, signedOut: true), "the old epoch is retired for good")
+                     "a late signed-in write cannot clear the logout marker")
+        // A reload takes a higher generation and numbers from 1, whatever the clock did.
+        precondition(write(5, 1, filtered: true) == .published && SharedNames.load(root: root).account == account)
+        precondition(write(4, 9, signedIn: false, signedOut: true) == .refused, "the replaced WebView's late write is refused")
+        precondition(SharedNames.load(root: root).account == account && !NotificationMirror.isSignedOut(root: root))
+        // A WebView whose first write has not arrived yet is still older than the one that did.
+        precondition(write(3, 1, signedIn: false, signedOut: true) == .refused, "a never-seen older generation is refused")
         precondition(SharedNames.load(root: root).account == account)
-        var plain = SharedNames(account: account)
-        plain.mentionsOnlyRooms = []
-        precondition(order.accepts(epoch: nil, sequence: nil) && ShareSuggestions.update(plain, root: root, order: order, deleteAll: { $0(nil) }, delete: { $1(nil) }, accountChanged: {}) { _ in }, "an unnumbered write applies")
+        // A write without numbers (an older app build) applies.
+        precondition(write(nil, nil, filtered: false) == .published && SharedNames.load(root: root).mentionsOnlyRooms.isEmpty)
     }
 
+    /// Intent (FLM-2115): in a Mentions-only room the extension drops a readable push that neither names the own
+    /// room nick by the app's rule nor contains @all, and keeps every push it cannot judge. The mention examples
+    /// are `tests/fixtures/mention-detection.json`, which the SDK's tests read too.
     static func mentionsOnly(fixture: String) throws {
         struct Case: Decodable { let id: String; let nick: String; let body: String; let mention: Bool; let all: Bool }
         struct Fixture: Decodable { let cases: [Case] }

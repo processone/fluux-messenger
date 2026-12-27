@@ -103,12 +103,13 @@ class PushPlugin: Plugin {
                 do {
                     guard let root = NotificationMirror.root else { throw PushError.sharedContainerUnavailable }
                     let accountChanged = SharedNames.load(root: root).account != names.account || names.account == nil
-                    // A write older than one already applied would restore what the newer one removed, so a
-                    // refused write changes nothing: not the names, the marker, the widget caches nor the journal.
-                    let applied = ShareSuggestions.update(names, root: root, order: self.namesOrder) { error in
+                    // A write older than one already admitted would restore what the newer one removed, so a refused
+                    // write changes nothing: not the names, the marker, the widget caches nor the journal. Those
+                    // follow only a write that reached disk.
+                    let outcome = ShareSuggestions.update(names, root: root, order: self.namesOrder) { error in
                         if let error { invoke.reject(error.localizedDescription) } else { invoke.resolve() }
                     }
-                    guard applied else { return }
+                    guard outcome == .published else { return }
                     if accountChanged { self.widgetReads.clear(); self.widgetBadgeWrites.clear() }
                     // After publishing: a journal session belongs to the names it was opened under.
                     NotificationDiagnostic.published(root: root, account: names.account, changed: accountChanged)

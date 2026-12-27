@@ -96,7 +96,7 @@ describe('usePushSenderNames', () => {
   const shared = () => mockInvoke.mock.calls
     .filter(([command]) => command === 'plugin:push|set_sender_names')
     .map(([, args]) => {
-      const { conversations: _conversations, sequence: _sequence, epoch: _epoch, ...names } = (args as { names: Record<string, unknown> }).names
+      const { conversations: _conversations, sequence: _sequence, generation: _generation, ...names } = (args as { names: Record<string, unknown> }).names
       return names
     })
 
@@ -125,7 +125,7 @@ describe('usePushSenderNames', () => {
 
     expect(mockInvoke).toHaveBeenCalledTimes(1)
     expect(mockInvoke).toHaveBeenCalledWith('plugin:push|set_sender_names', {
-      names: { account: 'me@example.com', avatars: {}, contacts: { 'alice@example.com': 'Alice' }, rooms: { 'team@muc.example.com': 'Team' }, conversations: [{ account: 'me@example.com', id: 'team@muc.example.com', name: 'Team', kind: 'groupchat' }], sequence: expect.any(Number), epoch: expect.any(String) },
+      names: { account: 'me@example.com', avatars: {}, contacts: { 'alice@example.com': 'Alice' }, rooms: { 'team@muc.example.com': 'Team' }, conversations: [{ account: 'me@example.com', id: 'team@muc.example.com', name: 'Team', kind: 'groupchat' }], sequence: expect.any(Number), generation: expect.any(Number) },
     })
   })
 
@@ -234,8 +234,8 @@ describe('usePushSenderNames', () => {
     release()
     const sequences = mockInvoke.mock.calls
       .filter(([command]) => command === 'plugin:push|set_sender_names')
-      .map(([, args]) => (args as { names: { sequence?: number; epoch?: string } }).names)
-    expect(new Set(sequences.map(names => names.epoch)).size).toBe(1)
+      .map(([, args]) => (args as { names: { sequence?: number; generation?: number } }).names)
+    expect(new Set(sequences.map(names => names.generation)).size).toBe(1)
     const numbers = sequences.map(names => names.sequence)
     expect(sequences.length).toBeGreaterThanOrEqual(3)
     expect(numbers.every(value => typeof value === 'number')).toBe(true)

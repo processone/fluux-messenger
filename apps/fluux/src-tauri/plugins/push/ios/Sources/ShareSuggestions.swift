@@ -27,19 +27,22 @@ enum ShareSuggestions {
         #endif
     }
 
-    /// Applies the names unless a newer write was applied first (`order`); a refused write completes at once and
-    /// returns false, leaving the saved names and the signed-out marker as they were.
+    /// What became of a names write. A refused one is older than a write already admitted and changed nothing,
+    /// leaving the saved names and the signed-out marker as they were. An admitted write that failed still
+    /// advances the ordering fence, so an older write cannot slip past it, but published nothing.
+    enum Outcome { case refused, failed, published }
+
     @discardableResult
     static func update(_ input: SharedNames, root: URL, order: NamesWriteOrder? = nil,
                        deleteAll: @escaping (@escaping (Error?) -> Void) -> Void = INInteraction.deleteAll,
                        delete: @escaping (String, @escaping (Error?) -> Void) -> Void = { INInteraction.delete(with: $0, completion: $1) },
                        accountChanged: @escaping () -> Void = ShareSuggestions.reloadWidgets,
-                       completion: @escaping (Error?) -> Void) -> Bool {
-        if let order, !order.accepts(epoch: input.epoch, sequence: input.sequence) { completion(nil); return false }
+                       completion: @escaping (Error?) -> Void) -> Outcome {
+        if let order, !order.accepts(generation: input.generation, sequence: input.sequence) { completion(nil); return .refused }
         let old = SharedNames.load(root: root)
         // App Group ownership must change before any potentially stalled system callback.
         do { try NotificationMirror.writeNames(input, root: root) }
-        catch { completion(error); return true }
+        catch { completion(error); return .failed }
         // The home-screen widget shows its list only for the account these names confirm.
         if old.account != input.account { accountChanged() }
         enqueue { finished in
@@ -67,7 +70,7 @@ enum ShareSuggestions {
                 }
             } else { remove(removed[...]) }
         }
-        return true
+        return .published
     }
 
     static func remove(_ destination: ConversationDestination, completion: @escaping (Error?) -> Void) {
