@@ -178,9 +178,9 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
       // ran. This runs any erase left recorded, whatever ended it, and asks
       // nothing of the keychain when none is left.
       if (usesKeychain) {
-        void (async () => {
-          if (!(await deleteCredentials(getReconnectIntent() === 'logged-out' ? { purpose: 'logout' } : {}))) setEraseNotKept(true)
-        })()
+        void deleteCredentials(getReconnectIntent() === 'logged-out' ? { purpose: 'logout' } : {}).then((kept) => {
+          if (!kept) setEraseNotKept(true)
+        })
       }
 
       // Load remember me preference

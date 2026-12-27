@@ -22,7 +22,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: async () => native.levels }))
 const credentials = vi.hoisted(() => ({
   saved: true,
   save: vi.fn(),
-  remove: vi.fn(),
+  remove: vi.fn(async () => true),
   record: vi.fn(),
 }))
 vi.mock('@/utils/keychain', () => ({

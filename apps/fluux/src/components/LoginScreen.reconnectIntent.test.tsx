@@ -39,7 +39,7 @@ vi.mock('@/utils/keychain', () => ({
     server: 'wss://example.com/ws',
   }),
   saveCredentials: vi.fn(),
-  deleteCredentials: vi.fn(),
+  deleteCredentials: vi.fn(async () => true),
   markCredentialErasePending: vi.fn(),
 }))
 vi.mock('@/config/wellKnownServers', () => ({

@@ -135,7 +135,7 @@ const { mockHasSavedCredentials, mockGetCredentials, mockSaveCredentials, mockDe
     mockHasSavedCredentials: vi.fn(() => false),
     mockGetCredentials: vi.fn(),
     mockSaveCredentials: vi.fn(),
-    mockDeleteCredentials: vi.fn(),
+    mockDeleteCredentials: vi.fn(async () => true),
 }))
 
 // The real keychain module, for a test that erases through its native call.

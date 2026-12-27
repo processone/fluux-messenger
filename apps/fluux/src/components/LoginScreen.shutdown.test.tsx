@@ -44,7 +44,7 @@ vi.mock('@/utils/keychain', () => ({
   hasSavedCredentials: () => true,
   getCredentials: vi.fn().mockResolvedValue(savedCredentials),
   saveCredentials: vi.fn(),
-  deleteCredentials: vi.fn(),
+  deleteCredentials: vi.fn(async () => true),
   markCredentialErasePending: vi.fn(),
 }))
 vi.mock('@/config/wellKnownServers', () => ({
