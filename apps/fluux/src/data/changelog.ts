@@ -41,6 +41,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
+        'Search now leaves out messages and mentions from people you ignore in a room, and the replies quoting them, in the results and the search preview. Older messages and reactions that carry only a nickname stay visible in Search, because Fluux cannot confirm who wrote them, unless you ignored that person in a room that knows people only by nickname.',
         'Removing a room while it is opening now cancels the jump to that room, even if you add it again right away.',
         'In one-to-one chats and when sharing, Enter, Tab and the arrow keys stay with your input method while it is still composing text, such as Korean or Chinese, as they already did in rooms. They no longer send the message or pick an emoji suggestion before you finish.',
         'Fluux now fetches an automatic link preview in a one-to-one chat only after it confirms the message was sent without end-to-end encryption, whichever encryption method is on.',
