@@ -1210,14 +1210,15 @@ function ChatLayoutContent() {
     useSavedScopeStore.getState().setScope(previewBackList?.list === 'saved' ? savedScopeFor(previewBackList.key) ?? null : null)
     useSavedSelectionStore.getState().select(null)
   }, [sidebarView, previewBackList?.list, previewBackList?.key])
-  // Each Saved entry keeps its own narrowing; landing on it by history restores that one.
+  // On a phone each Saved entry keeps its own narrowing, and every return to it by history restores
+  // that one, even when the same entry is reached again. Wide layouts keep one list and no record.
   const savedScope = useSavedScopeStore((s) => s.conversationJid)
-  const savedEntrySeen = useRef<string | null>(null)
+  const inSaved = useRef(false)
   useEffect(() => {
-    if (sidebarView !== 'saved') return
+    if (sidebarView !== 'saved' || !isCompactPhone()) { inSaved.current = false; return }
     const key = routerLocation.key
-    if (savedEntrySeen.current !== key) {
-      savedEntrySeen.current = key
+    if (!inSaved.current) {
+      inSaved.current = true
       const recorded = navigationType === 'POP' ? savedScopeFor(key) : undefined
       if (recorded !== undefined && recorded !== savedScope) { useSavedScopeStore.getState().setScope(recorded); return }
     }

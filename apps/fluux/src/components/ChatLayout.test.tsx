@@ -735,8 +735,7 @@ describe('ChatLayout - Tab Memory', () => {
       }
     })
 
-    // FLM-757: Back from a message opened out of the conversation menu's Saved list returns to that
-    // narrowed list, and the active conversation is released only once the router lands on it.
+    // FLM-757: Back from a message opened out of the conversation menu's Saved list returns to that narrowed list.
     it('keeps the Saved narrowing for the swipe back to the list a conversation was opened from', async () => {
       window.history.replaceState({ idx: 1, key: 'detail' }, '')
       noteSavedScope('saved-entry', 'alice@example.com')
@@ -938,6 +937,45 @@ describe('ChatLayout - Tab Memory', () => {
       fireEvent.touchEnd(view, { changedTouches: [{ identifier: 1, clientX: 120, clientY: 385 }] })
 
       expect(screen.getByTestId('probe-path').textContent).toBe('/messages/alice@example.com')
+    })
+  })
+
+  // FLM-757: on a phone each Saved visit keeps its own narrowing, also when the same entry is reached again.
+  describe('Saved narrowing across a return to the same entry', () => {
+    const GoMessages = () => { const go = useNavigate(); return <button type="button" data-testid="go-messages" onClick={() => { void go('/messages') }}>go</button> }
+    const roundTrip = async () => {
+      render(
+        <MemoryRouter initialEntries={['/saved']}>
+          <ChatLayout />
+          <HistoryProbe />
+          <GoMessages />
+        </MemoryRouter>,
+      )
+      act(() => { useSavedScopeStore.getState().setScope('alice@example.com') })
+      fireEvent.click(screen.getByTestId('go-messages'))
+      await waitFor(() => expect(screen.getByTestId('probe-path').textContent).toBe('/messages'))
+      await waitFor(() => expect(useSavedScopeStore.getState().conversationJid).toBeNull())
+      fireEvent.click(screen.getByTestId('probe-back'))
+      await waitFor(() => expect(screen.getByTestId('probe-path').textContent).toBe('/saved'))
+    }
+    afterEach(() => { useSavedScopeStore.getState().setScope(null) })
+
+    it('restores the narrowing when history returns to the same Saved entry on a phone', async () => {
+      const restorePlatform = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
+      const width = window.innerWidth
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
+      try {
+        await roundTrip()
+        await waitFor(() => expect(useSavedScopeStore.getState().conversationJid).toBe('alice@example.com'))
+      } finally {
+        restorePlatform()
+        Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
+      }
+    })
+
+    it('keeps the unchanged behavior outside a phone: the left list returns unnarrowed', async () => {
+      await roundTrip()
+      expect(useSavedScopeStore.getState().conversationJid).toBeNull()
     })
   })
 

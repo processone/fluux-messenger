@@ -169,7 +169,7 @@ describe('Sidebar on a phone (FLM-757)', () => {
     let go: ReturnType<typeof useNavigate>
     let here: ReturnType<typeof useLocation>
     const Probe = () => { go = useNavigate(); here = useLocation(); return null }
-    const open = (to: string) => act(() => { void go(to, { state: { back: { idx: 0, key: here.key } } }) })
+    const open = (to: string, parentKey = here.key) => act(() => { void go(to, { state: { back: { idx: 0, key: parentKey } } }) })
     const back = () => act(() => { void go(-1) })
     const mountRouted = () => render(
       <MemoryRouter initialEntries={['/more']}>
@@ -187,13 +187,21 @@ describe('Sidebar on a phone (FLM-757)', () => {
       expect(screen.getByRole('button', { name: 'Settings row' })).toHaveFocus()
     })
 
-    it('leaves focus alone when More is reached again from another page that stood above it', () => {
+    it('uses an opener once: a second return to the same More visit leaves focus alone', () => {
       mountRouted()
       fireEvent.click(screen.getByRole('button', { name: 'Settings row' }))
       open('/settings')
       back()
       screen.getByRole('button', { name: 'Settings row' }).blur()
       open('/saved')
+      back()
+      expect(screen.getByRole('button', { name: 'Settings row' })).not.toHaveFocus()
+    })
+
+    it('ignores an unused opener when More is reached by Back from a page it did not open', () => {
+      mountRouted()
+      fireEvent.click(screen.getByRole('button', { name: 'Settings row' }))
+      open('/saved', 'another-entry')
       back()
       expect(screen.getByRole('button', { name: 'Settings row' })).not.toHaveFocus()
     })
