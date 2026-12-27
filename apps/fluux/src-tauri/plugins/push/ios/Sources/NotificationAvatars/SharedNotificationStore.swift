@@ -53,11 +53,10 @@ struct SharedRoomParticipants: Codable {
 }
 
 /// Tells which page of the app may write names. A Tauri command outlives the page that sent it, so one still in
-/// flight when the page reloads can reach the plugin after the new page's revocation or logout. Each page
-/// registers its identity through the web view's own message channel, which is ordered by the page lifecycle and
-/// not by Tauri's per-command tasks, and a names write is admitted only from the page registered last. Writes
-/// reach this type from the iPhone plugin only, and they all carry a page; a write that names none is admitted
-/// only while no page has registered yet, so it can never land after a page took ownership.
+/// flight when the page reloads can reach the plugin after the new page's revocation or logout. The web view
+/// reports each main-frame document through its own message channel, ordered by the page lifecycle and not by
+/// Tauri's per-command tasks, and a names write is admitted only from the document reported last. Writes reach
+/// this type from the iPhone plugin only; one that names no document is never admitted.
 /// Registered from the main thread and read from the mirror queue.
 final class ActiveDocument {
     private let lock = NSLock()
@@ -75,16 +74,8 @@ final class ActiveDocument {
 
     func admit(_ names: SharedNames) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        guard let document = names.document else { return current == nil }
+        guard let document = names.document else { return false }
         return document == current
-    }
-}
-
-/// Only the app's own main document may take ownership of the mirror: not a frame inside it, and not a page the
-/// main frame navigated to. The app is served from `tauri://localhost`.
-enum DocumentOrigin {
-    static func trusts(isMainFrame: Bool, scheme: String, host: String) -> Bool {
-        isMainFrame && scheme == "tauri" && host == "localhost"
     }
 }
 

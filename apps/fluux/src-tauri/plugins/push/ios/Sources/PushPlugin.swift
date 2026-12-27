@@ -66,8 +66,7 @@ class PushPlugin: Plugin {
         PushPlugin.shared = self
         let channel = DocumentChannel(activeDocument, owner: webview)
         documentChannel = channel
-        webview.configuration.userContentController.removeScriptMessageHandler(forName: DocumentChannel.name, contentWorld: .page)
-        webview.configuration.userContentController.addScriptMessageHandler(channel, contentWorld: .page, name: DocumentChannel.name)
+        channel.install(on: webview)
         PushPlugin.installDelegateCallbacks()
         notificationDelegate = RemoteNotificationDelegate(wrapping: UNUserNotificationCenter.current().delegate)
         UNUserNotificationCenter.current().delegate = notificationDelegate

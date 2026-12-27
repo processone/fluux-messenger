@@ -56,25 +56,11 @@ function sendInOrder<T>(send: () => Promise<T>): Promise<T> {
 }
 
 // A command sent by a page that is then reloaded still runs, and can reach the native side after the new page's
-// revocation or logout. On iPhone each page therefore registers its identity at load through the web view's own
-// message channel, which WebKit delivers in page-lifecycle order (a Tauri command has no such order), and the
-// native side refuses a names write from any page that is not the last to register. A write without an identity
-// is applied only while no page has ever registered, so a page whose registration failed keeps trying: a failure
-// is never remembered, and the next write registers again before it is sent.
-interface DocumentChannel { postMessage(message: string): Promise<unknown> }
-const documentId = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`
-let registration: Promise<boolean> | undefined
-function ensureRegistered(): Promise<boolean> {
-  if (registration) return registration
-  const channel = (globalThis as { webkit?: { messageHandlers?: { fluuxDocument?: DocumentChannel } } })
-    .webkit?.messageHandlers?.fluuxDocument
-  if (!channel) return Promise.resolve(false)
-  const attempt = channel.postMessage(documentId).then(() => true, () => false)
-  registration = attempt
-  void attempt.then(done => { if (!done && registration === attempt) registration = undefined })
-  return attempt
-}
-void ensureRegistered()
+// revocation or logout. On iPhone the web view gives every main-frame document its identity before any page code
+// runs (`window.__fluuxDocument`, bundled app and live-reload server alike) and reports it in page-lifecycle
+// order, which a Tauri command lacks; each names write carries it, and the native side refuses one from any
+// document that is not the last reported. A write without an identity is refused there too.
+const pageIdentity = () => (globalThis as { __fluuxDocument?: string }).__fluuxDocument
 
 async function submitNames(
   names: Record<string, unknown>,
@@ -82,10 +68,10 @@ async function submitNames(
 ): Promise<WidgetWriteResult | undefined> {
   const { invoke } = await import('@tauri-apps/api/core')
   const send = async () => {
-    const tagged = platform().os === 'ios' && await ensureRegistered()
     if (isCurrent && !isCurrent()) return undefined
+    const document = platform().os === 'ios' ? pageIdentity() : undefined
     return invoke<WidgetWriteResult | undefined>(mirrorCommand('set_sender_names'), {
-      names: tagged ? { ...names, document: documentId } : names,
+      names: document ? { ...names, document } : names,
     })
   }
   // The macOS widget bridge acknowledges only after its own work, so queueing behind it would hold a logout
