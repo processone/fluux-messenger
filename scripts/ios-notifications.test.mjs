@@ -17,7 +17,8 @@ function compileNotificationTests(scratch, main, ios = false, realEngine = false
     fileURLToPath(new URL('../apps/fluux/src-tauri/mobile/ios/NotificationService.swift', import.meta.url)),
     ...['SharedNotificationStore.swift', 'SharedBadge.swift', 'NotificationPresentation.swift', 'ConversationDestination.swift', 'NotificationSoundSettings.swift'].map(name =>
       fileURLToPath(new URL(`../apps/fluux/src-tauri/plugins/push/ios/Sources/NotificationAvatars/${name}`, import.meta.url))),
-    fileURLToPath(new URL('../apps/fluux/src-tauri/plugins/push/ios/Sources/ShareSuggestions.swift', import.meta.url)),
+    ...['ShareSuggestions.swift', 'DocumentChannel.swift'].map(name =>
+      fileURLToPath(new URL(`../apps/fluux/src-tauri/plugins/push/ios/Sources/${name}`, import.meta.url))),
     ...['UnreadList.swift', 'WidgetPublication.swift'].map(name =>
       fileURLToPath(new URL(`../apps/fluux/src-tauri/plugins/widgets/ios/Sources/${name}`, import.meta.url))),
     ...['PreviewKeychain.swift', 'PreviewDelivery.swift', 'PreviewLedger.swift', 'PreviewResult.swift', 'PreviewTrace.swift', 'WidgetDiagnostic.swift'].map(name =>

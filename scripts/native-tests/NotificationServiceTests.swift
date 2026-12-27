@@ -5,6 +5,10 @@ import Intents
 import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
+#if os(macOS)
+import AppKit
+import WebKit
+#endif
 
 @main struct CheckNotifications {
     static func check(from: Any? = nil, existing: String = "", expected: String) {
@@ -1103,9 +1107,119 @@ import UniformTypeIdentifiers
                      "a late signed-in write cannot clear the logout marker")
         precondition(write("page-2", filtered: true).published && SharedNames.load(root: root).account == account,
                      "the current page can write again")
-        precondition(write(nil, signedOut: true).published && NotificationMirror.isSignedOut(root: root),
-                     "a write that names no page, as on macOS, is not gated")
+        // A page whose registration failed sends no identity: once any page has registered, such a write is a late
+        // one from an old page and must not undo a saved All-messages switch or a logout.
+        precondition(write("page-2").published && SharedNames.load(root: root).mentionsOnlyRooms.isEmpty)
+        let unregistered = write(nil, filtered: true)
+        precondition(!unregistered.published && unregistered.error is StaleDocument, "an unregistered write is refused once a page registered")
+        precondition(SharedNames.load(root: root).mentionsOnlyRooms.isEmpty, "it does not restore a filter saved off")
+        precondition(write("page-2", signedOut: true).published && NotificationMirror.isSignedOut(root: root))
+        precondition(write(nil, filtered: true).error is StaleDocument && NotificationMirror.isSignedOut(root: root)
+                     && SharedNames.load(root: root).account == nil, "nor a logout")
+        let fresh = ActiveDocument()
+        let freshRoot = root.appendingPathComponent("fresh")
+        try FileManager.default.createDirectory(at: freshRoot, withIntermediateDirectories: true)
+        let firstEver = try JSONDecoder().decode(SharedNames.self, from: JSONSerialization.data(withJSONObject: ["contacts": [:], "rooms": [room: "Team"], "avatars": [:], "account": account]))
+        var applied = false
+        let finished = DispatchSemaphore(value: 0)
+        ShareSuggestions.update(firstEver, root: freshRoot, document: fresh, deleteAll: { $0(nil) }, delete: { $1(nil) },
+                                accountChanged: {}, published: { applied = true }) { _ in finished.signal() }
+        precondition(finished.wait(timeout: .now() + 10) == .success && applied, "before any page registered, a write without identity is applied")
+        // The registration policy: the app's own main frame only.
+        precondition(DocumentOrigin.trusts(isMainFrame: true, scheme: "tauri", host: "localhost"))
+        precondition(!DocumentOrigin.trusts(isMainFrame: false, scheme: "tauri", host: "localhost"), "not a frame inside the app")
+        precondition(!DocumentOrigin.trusts(isMainFrame: true, scheme: "https", host: "example.com"), "not another site")
+        precondition(!DocumentOrigin.trusts(isMainFrame: true, scheme: "tauri", host: "example.com"), "not another host")
     }
+
+    #if os(macOS)
+    /// Intent (FLM-2115): the page ownership follows the real web view. The production `DocumentChannel` is
+    /// installed on a real `WKWebView`; pages register through `webkit.messageHandlers`, a reload replaces the
+    /// page, and the production writer then refuses the retired page's late write and keeps the new page's
+    /// saved state. A frame inside the app, another site and another web view cannot take ownership.
+    static func reloadedPages() throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let gate = ActiveDocument()
+        let account = "me@example.com", room = "team@muc.example.com"
+        /// Serves the pages the way the app's own scheme does, so each page has a real origin.
+        final class Pages: NSObject, WKURLSchemeHandler {
+            var html: [String: String] = [:]
+            func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+                let body = Data((html[task.request.url?.absoluteString ?? ""] ?? "").utf8)
+                task.didReceive(URLResponse(url: task.request.url!, mimeType: "text/html", expectedContentLength: body.count, textEncodingName: "utf-8"))
+                task.didReceive(body)
+                task.didFinish()
+            }
+            func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
+        }
+        let pages = Pages()
+        func makeView() -> WKWebView {
+            let configuration = WKWebViewConfiguration()
+            for scheme in ["tauri", "other"] { configuration.setURLSchemeHandler(pages, forURLScheme: scheme) }
+            return WKWebView(frame: .zero, configuration: configuration)
+        }
+        let view = makeView()
+        view.configuration.userContentController.addScriptMessageHandler(DocumentChannel(gate, owner: view), contentWorld: .page, name: DocumentChannel.name)
+        func spin(_ until: () -> Bool, _ what: String) {
+            let limit = Date().addingTimeInterval(20)
+            while !until() && Date() < limit { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+            precondition(until(), what)
+        }
+        func title(_ web: WKWebView) -> String {
+            var value = ""
+            var answered = false
+            web.evaluateJavaScript("document.title") { result, _ in value = result as? String ?? ""; answered = true }
+            spin({ answered }, "the page answers")
+            return value
+        }
+        /// A page that registers `id` and shows the reply in its title.
+        func load(_ id: String, in web: WKWebView = view, scheme: String = "tauri", framed: Bool = false) {
+            let register = "window.webkit.messageHandlers.fluuxDocument.postMessage('\(id)').then(() => window.top.document.title = 'registered:\(id)', () => window.top.document.title = 'rejected:\(id)')"
+            let body = framed
+                ? "<iframe srcdoc=\"<script>\(register.replacingOccurrences(of: "\"", with: "&quot;"))</script>\"></iframe>"
+                : "<script>\(register)</script>"
+            let url = "\(scheme)://localhost/\(id)"
+            pages.html[url] = "<html><head><title>loading</title></head><body>\(body)</body></html>"
+            web.load(URLRequest(url: URL(string: url)!))
+            spin({ let t = title(web); return t == "registered:\(id)" || t == "rejected:\(id)" }, "page \(id) answers")
+        }
+        func write(_ document: String, filtered: Bool, signedOut: Bool = false) -> Bool {
+            var payload: [String: Any] = ["contacts": [:], "rooms": signedOut ? [:] : [room: "Team"], "avatars": [:],
+                                          "account": signedOut ? NSNull() : account, "document": document]
+            if filtered { payload["mentionsOnlyRooms"] = [room] }
+            if signedOut { payload["signedOut"] = true }
+            let names = try! JSONDecoder().decode(SharedNames.self, from: JSONSerialization.data(withJSONObject: payload))
+            var published = false, finished = false
+            ShareSuggestions.update(names, root: root, document: gate, deleteAll: { $0(nil) }, delete: { $1(nil) },
+                                    accountChanged: {}, published: { published = true }) { _ in finished = true }
+            spin({ finished }, "the write completes")
+            return published
+        }
+        load("page-A")
+        precondition(title(view) == "registered:page-A" && gate.registered == "page-A")
+        precondition(write("page-A", filtered: true) && SharedNames.load(root: root).mentionsOnlyRooms == [room])
+        load("page-B")
+        precondition(title(view) == "registered:page-B" && gate.registered == "page-B", "the reload's page takes ownership")
+        precondition(write("page-B", filtered: false) && SharedNames.load(root: root).mentionsOnlyRooms.isEmpty)
+        precondition(!write("page-A", filtered: true) && SharedNames.load(root: root).mentionsOnlyRooms.isEmpty,
+                     "the retired page's late write does not bring the filter back")
+        precondition(write("page-B", filtered: false, signedOut: true) && NotificationMirror.isSignedOut(root: root))
+        precondition(!write("page-A", filtered: true) && NotificationMirror.isSignedOut(root: root),
+                     "nor undo the logout")
+        load("page-C", scheme: "other")
+        precondition(title(view) == "rejected:page-C" && gate.registered == "page-B", "another site cannot take ownership")
+        load("page-D", framed: true)
+        spin({ title(view) == "rejected:page-D" }, "a frame inside the app is answered")
+        precondition(gate.registered == "page-B", "a frame inside the app cannot take ownership")
+        let other = makeView()
+        other.configuration.userContentController.addScriptMessageHandler(DocumentChannel(gate, owner: view), contentWorld: .page, name: DocumentChannel.name)
+        load("page-E", in: other)
+        precondition(title(other) == "rejected:page-E" && gate.registered == "page-B", "another web view cannot take ownership")
+    }
+    #endif
 
     /// Intent (FLM-2115): in a Mentions-only room the extension drops a readable push that neither names the own
     /// room nick by the app's rule nor contains @all, and keeps every push it cannot judge. The mention examples
@@ -1179,6 +1293,9 @@ import UniformTypeIdentifiers
         zeroBadge.badge = 0
         precondition(!isEmpty(zeroBadge), "a drop that returns a badge of zero is not empty")
         try staleDocuments()
+        #if os(macOS)
+        try reloadedPages()
+        #endif
         // The suggestion queue is shared and this one stalls it on purpose, so it runs after the others.
         try namesAcknowledgement()
 

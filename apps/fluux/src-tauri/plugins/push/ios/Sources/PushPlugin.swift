@@ -5,20 +5,6 @@ import UIKit
 import UserNotifications
 import WebKit
 
-/// Receives each page's identity at load, in page-lifecycle order, and answers once it is recorded.
-final class DocumentChannel: NSObject, WKScriptMessageHandlerWithReply {
-    static let name = "fluuxDocument"
-    private let active: ActiveDocument
-    init(_ active: ActiveDocument) { self.active = active }
-
-    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
-                               replyHandler: @escaping (Any?, String?) -> Void) {
-        guard let document = message.body as? String, !document.isEmpty else { replyHandler(nil, "Invalid document"); return }
-        active.register(document)
-        replyHandler(true, nil)
-    }
-}
-
 /// Obtains an APNs device token.
 ///
 /// UIKit reports the token only to the application delegate, which Tauri owns,
@@ -78,7 +64,7 @@ class PushPlugin: Plugin {
 
     override func load(webview: WKWebView) {
         PushPlugin.shared = self
-        let channel = DocumentChannel(activeDocument)
+        let channel = DocumentChannel(activeDocument, owner: webview)
         documentChannel = channel
         webview.configuration.userContentController.removeScriptMessageHandler(forName: DocumentChannel.name, contentWorld: .page)
         webview.configuration.userContentController.addScriptMessageHandler(channel, contentWorld: .page, name: DocumentChannel.name)

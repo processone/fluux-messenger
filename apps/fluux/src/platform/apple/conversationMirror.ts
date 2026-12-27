@@ -58,15 +58,23 @@ function sendInOrder<T>(send: () => Promise<T>): Promise<T> {
 // A command sent by a page that is then reloaded still runs, and can reach the native side after the new page's
 // revocation or logout. On iPhone each page therefore registers its identity at load through the web view's own
 // message channel, which WebKit delivers in page-lifecycle order (a Tauri command has no such order), and the
-// native side refuses a names write from any page that is not the last to register. Where the channel does not
-// exist (desktop, tests) or registration fails, writes carry no identity and native always applies them.
+// native side refuses a names write from any page that is not the last to register. A write without an identity
+// is applied only while no page has ever registered, so a page whose registration failed keeps trying: a failure
+// is never remembered, and the next write registers again before it is sent.
 interface DocumentChannel { postMessage(message: string): Promise<unknown> }
 const documentId = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`
-const registered: Promise<boolean> = (() => {
+let registration: Promise<boolean> | undefined
+function ensureRegistered(): Promise<boolean> {
+  if (registration) return registration
   const channel = (globalThis as { webkit?: { messageHandlers?: { fluuxDocument?: DocumentChannel } } })
     .webkit?.messageHandlers?.fluuxDocument
-  return channel ? channel.postMessage(documentId).then(() => true, () => false) : Promise.resolve(false)
-})()
+  if (!channel) return Promise.resolve(false)
+  const attempt = channel.postMessage(documentId).then(() => true, () => false)
+  registration = attempt
+  void attempt.then(done => { if (!done && registration === attempt) registration = undefined })
+  return attempt
+}
+void ensureRegistered()
 
 async function submitNames(
   names: Record<string, unknown>,
@@ -74,7 +82,7 @@ async function submitNames(
 ): Promise<WidgetWriteResult | undefined> {
   const { invoke } = await import('@tauri-apps/api/core')
   const send = async () => {
-    const tagged = platform().os === 'ios' && await registered
+    const tagged = platform().os === 'ios' && await ensureRegistered()
     if (isCurrent && !isCurrent()) return undefined
     return invoke<WidgetWriteResult | undefined>(mirrorCommand('set_sender_names'), {
       names: tagged ? { ...names, document: documentId } : names,

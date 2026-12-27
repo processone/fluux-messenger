@@ -71,12 +71,27 @@ describe('the page identity on names writes', () => {
     expect(sent()[0].document).toBe(postMessage.mock.calls[1][0])
   })
 
-  it('writes untagged when registration fails, so native still applies them', async () => {
+  it('registers again before a write when the registration at load failed', async () => {
+    postMessage.mockRejectedValueOnce(new Error('no handler yet'))
+    const { clearAppleConversationMirror } = await loadPage()
+    await clearAppleConversationMirror()
+    const page = postMessage.mock.calls[0][0]
+    expect(postMessage).toHaveBeenCalledTimes(2)
+    expect(postMessage.mock.calls[1][0]).toBe(page)
+    expect(sent().length).toBeGreaterThanOrEqual(1)
+    expect(sent().every(names => names.document === page)).toBe(true)
+  })
+
+  it('writes untagged only while every registration attempt fails', async () => {
     postMessage.mockRejectedValue(new Error('no handler'))
     const { clearAppleConversationMirror } = await loadPage()
     await clearAppleConversationMirror()
     expect(sent().length).toBeGreaterThanOrEqual(1)
     expect(sent().every(names => names.document === undefined)).toBe(true)
+    postMessage.mockResolvedValue(true)
+    mockInvoke.mockClear()
+    await clearAppleConversationMirror()
+    expect(sent().every(names => names.document === postMessage.mock.calls[0][0])).toBe(true)
   })
 
   it('submits the legacy wipe on macOS, whose web view has no registration channel', async () => {
