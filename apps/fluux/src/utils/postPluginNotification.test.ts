@@ -37,9 +37,7 @@ describe('postPluginNotification', () => {
     restorePlatform()
   })
 
-  // Bug seen in an Android 16 emulator smoke test: the newest message notification, which Android
-  // shows expanded, had the sender and no text, because the plugin posted an InboxStyle with no lines.
-  it('sends the body as the large body on Android so the expanded notification shows the text', async () => {
+  it('sends the caller options with the Fluux status bar icon and the body as largeBody on Android', async () => {
     invoke.mockResolvedValue(null)
 
     await postPluginNotification({

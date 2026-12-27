@@ -42,8 +42,9 @@ export async function postPluginNotification(options: Options, selected?: Messag
     // tauri-plugin-notification 2.8.1 always sends `inboxLines` as a list, empty when unset, and its
     // Android side then picks InboxStyle with no lines. Android shows the newest notification expanded,
     // so that view had the title and no text. A large body selects BigTextStyle, which the plugin
-    // checks first, and keeps the text in both views. Drop this once the plugin leaves `inboxLines`
-    // unset when it is empty.
+    // checks first, and keeps the text in both views. Leaving `inboxLines` unset would not be enough:
+    // these alerts carry no actions, and with no style Android may give them no expanded layout. Drop
+    // this only once the plugin itself shows the body both collapsed and expanded without a large body.
     if (platform().os === 'android' && options.body) {
       options = { ...options, largeBody: options.body }
     }
