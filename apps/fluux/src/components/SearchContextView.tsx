@@ -32,14 +32,15 @@ import {
   isMessageRow,
   messageRowRef,
   useContactIdentities,
+  hideIgnoredRoomMessages,
   type Message,
   type RoomMessage,
   type BaseMessage,
   type ContactIdentity,
 } from '@fluux/sdk'
 import { getMessages } from '@fluux/sdk/cache'
-import { getSearchClient } from '@fluux/sdk/stores'
-import { useConnectionStore, useRoomStore } from '@fluux/sdk/react'
+import { findQuotedAuthors, getSearchClient, improvesQuotedAuthor, type IgnoredUser, type QuotedAuthor } from '@fluux/sdk/stores'
+import { useConnectionStore, useIgnoreStore, useRoomStore } from '@fluux/sdk/react'
 import { MessageBubble, MessageList, shouldShowAvatar, buildReplyContext } from './conversation'
 import { messageRowId, messageRowKey } from './conversation/messageRowIdentity'
 import type { StaticRows } from './conversation/messageListBoundary'
@@ -52,6 +53,24 @@ import { ArrowLeft, ExternalLink, Search } from 'lucide-react'
 
 /** Number of messages to load on each side of the target */
 const CONTEXT_BATCH_SIZE = 50
+
+/** One empty list for every room nobody is ignored in: the ignore store selector compares by identity. */
+const NO_IGNORED_USERS: IgnoredUser[] = []
+const NO_QUOTED_AUTHORS: ReadonlyMap<string, QuotedAuthor> = new Map()
+
+/**
+ * `known` with each author in `found` that names who wrote a quoted message on better
+ * evidence. Authors are never dropped: a lookup that finds less now must not show a
+ * reply already known to quote someone ignored.
+ */
+function withBetterQuotedAuthors(known: ReadonlyMap<string, QuotedAuthor>, found: ReadonlyMap<string, QuotedAuthor>): ReadonlyMap<string, QuotedAuthor> {
+  const better = [...found].filter(([key, author]) => improvesQuotedAuthor(known.get(key), author))
+  return better.length > 0 ? new Map([...known, ...better]) : known
+}
+
+function roomRows(messages: (Message | RoomMessage)[]): RoomMessage[] {
+  return messages.filter((message): message is RoomMessage => message.type === 'groupchat')
+}
 
 export function chatSearchContextRowId(message: Parameters<typeof messageRowRef>[0] & { from: string }): string {
   const archive = chatArchivePair(message)
@@ -81,7 +100,7 @@ export function mergeContextMessages(
 
 export function SearchContextView({ onBack }: { onBack?: () => void }) {
   const { t } = useTranslation()
-  const { query, previewResult, setPreviewResult } = useSearch()
+  const { query, previewResult, setPreviewResult, isSearchingMAM } = useSearch()
   const { navigateToConversation, navigateToRoom } = useNavigateToTarget()
   const { dragRegionProps } = useWindowDrag()
   const { resolvedMode } = useMode()
@@ -103,6 +122,7 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
 
   // Message state (loaded from IndexedDB cache, not from stores)
   const [messages, setMessages] = useState<(Message | RoomMessage)[]>([])
+  const [quotedAuthors, setQuotedAuthors] = useState(NO_QUOTED_AUTHORS)
   const [isLoading, setIsLoading] = useState(true)
   const [isLoadingOlder, setIsLoadingOlder] = useState(false)
   const [isHistoryComplete, setIsHistoryComplete] = useState(false)
@@ -193,9 +213,12 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
         }
 
         const merged = mergeContextMessages(before, after, previewResult.conversationId, previewResult.isRoom)
+        // Resolved before the rows show, so a reply quoting someone ignored never appears first.
+        const quoted = previewResult.isRoom ? await findQuotedAuthors(previewResult.conversationId, roomRows(merged)) : NO_QUOTED_AUTHORS
 
         if (!cancelled) {
           setMessages(merged)
+          setQuotedAuthors(quoted)
           setIsHistoryComplete(before.length < CONTEXT_BATCH_SIZE)
         }
       } catch (err) {
@@ -212,6 +235,16 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
     void loadMessages()
     return () => { cancelled = true }
   }, [previewResult])
+
+  // An archive page can bring the message a reply in view quotes.
+  useEffect(() => {
+    if (isSearchingMAM || !previewResult?.isRoom || loadedResult !== previewResult) return
+    let cancelled = false
+    void findQuotedAuthors(previewResult.conversationId, roomRows(messages)).then((quoted) => {
+      if (!cancelled) setQuotedAuthors((prev) => withBetterQuotedAuthors(prev, quoted))
+    })
+    return () => { cancelled = true }
+  }, [isSearchingMAM, previewResult, loadedResult, messages])
 
 
   // Load older messages on scroll to top
@@ -242,6 +275,8 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
       }
 
       if (older.length > 0) {
+        const quoted = previewResult.isRoom ? await findQuotedAuthors(previewResult.conversationId, roomRows(older)) : NO_QUOTED_AUTHORS
+        if (quoted.size > 0) setQuotedAuthors((prev) => withBetterQuotedAuthors(prev, quoted))
         setMessages((prev) => [...older, ...prev])
       }
     } catch (err) {
@@ -345,6 +380,8 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
           isLoadingOlder={isLoadingOlder}
           isHistoryComplete={isHistoryComplete}
           isLoading={isLoading}
+          hideIgnored
+          quotedAuthors={quotedAuthors}
         />
       </div>
 
@@ -390,6 +427,8 @@ export const SearchContextMessageList = memo(function SearchContextMessageList({
   isLoadingOlder,
   isHistoryComplete,
   isLoading,
+  hideIgnored = false,
+  quotedAuthors = NO_QUOTED_AUTHORS,
 }: {
   messages: (Message | RoomMessage)[]
   conversationId: string
@@ -409,6 +448,10 @@ export const SearchContextMessageList = memo(function SearchContextMessageList({
   isLoadingOlder?: boolean
   isHistoryComplete?: boolean
   isLoading?: boolean
+  /** Leave out what the room's ignore list hides from search. Saved items keep the message the user saved. */
+  hideIgnored?: boolean
+  /** Who wrote the messages that replies quote, as `findQuotedAuthors` resolves them, so a reply quoting someone ignored is hidden as well. */
+  quotedAuthors?: ReadonlyMap<string, QuotedAuthor>
 }) {
   const { t } = useTranslation()
   const { formatTime, effectiveTimeFormat } = useTimeFormat()
@@ -416,12 +459,16 @@ export const SearchContextMessageList = memo(function SearchContextMessageList({
     ? messages.find((message): message is RoomMessage => message.type === 'groupchat')?.roomJid
     : undefined
   const room = useRoomStore((state) => roomJid ? state.rooms.get(roomJid) : undefined)
+  const ignoredForRoom = useIgnoreStore((state) => hideIgnored && roomJid ? state.ignoredUsers[roomJid] ?? NO_IGNORED_USERS : NO_IGNORED_USERS)
 
   const roomSnapshots = useMemo(() => messages.filter((message): message is RoomMessage =>
     isRoom && message.type === 'groupchat'), [isRoom, messages])
   const resolvedRoomMessages = useRoomMessageSnapshots(roomJid, roomSnapshots)
-  const currentMessages = isRoom ? resolvedRoomMessages : messages
-  const displayMessages = useMemo(() => currentMessages.filter(message => !isSpamModerated(message)), [currentMessages])
+  const occupantIdToJidCache = room?.occupantIdToJidCache
+  const displayMessages = useMemo<(Message | RoomMessage)[]>(() => isRoom
+    ? hideIgnoredRoomMessages(resolvedRoomMessages.filter(message => !isSpamModerated(message)), ignoredForRoom,
+      occupantIdToJidCache, quotedAuthors)
+    : messages.filter(message => !isSpamModerated(message)), [isRoom, resolvedRoomMessages, messages, ignoredForRoom, occupantIdToJidCache, quotedAuthors])
 
   // Build message lookup for reply context
   const messagesById = useMemo(() => isRoom ? undefined : createMessageLookup(messages), [isRoom, messages])
