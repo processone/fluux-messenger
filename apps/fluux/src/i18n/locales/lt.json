@@ -66,7 +66,7 @@
         "staySignedIn": "(likti prisijungus)",
         "credentialsLoaded": "Prisijungimo duomenys įkelti iš raktų grandinės",
         "keychainSaveFailed": "Slaptažodis neišsaugotas, nes sistemos raktų saugykla užrakinta arba nepasiekiama.",
-        "keychainEarlierErasePending": "Slaptažodis neišsaugotas, nes anksčiau išsaugoto slaptažodžio dar nepavyko pašalinti. Norėdami bandyti dar kartą, atsijunkite, uždarykite ir vėl atidarykite Fluux, leiskite prieigą, jei sistema paprašys, tada prisijunkite pažymėję „Prisiminti mane“.",
+        "keychainEarlierErasePending": "Slaptažodis neišsaugotas, nes anksčiau išsaugoto slaptažodžio dar nepavyko pašalinti. Norėdami bandyti dar kartą, atsijunkite, išeikite iš Fluux ir vėl jį atidarykite, leiskite prieigą, jei sistema paprašys, tada prisijunkite pažymėję „Prisiminti mane“.",
         "connecting": "Jungiamasi...",
         "connect": "Prisijungti",
         "showPassword": "Rodyti slaptažodį",

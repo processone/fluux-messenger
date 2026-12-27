@@ -66,7 +66,7 @@
         "staySignedIn": "(ibqa' konness)",
         "credentialsLoaded": "Kredenzjali mgħobbija mill-Keychain",
         "keychainSaveFailed": "Il-password tiegħek ma ġietx salvata għax il-keychain tas-sistema hija msakkra jew mhix disponibbli.",
-        "keychainEarlierErasePending": "Il-password tiegħek ma ġietx salvata għax password li ġiet salvata qabel għadha ma setgħetx titneħħa. Biex terġa' tipprova, oħroġ, agħlaq u erġa' iftaħ Fluux, ħalli l-aċċess jekk is-sistema titolbu, imbagħad idħol b'“Ftakarni”.",
+        "keychainEarlierErasePending": "Il-password tiegħek ma ġietx salvata għax password li ġiet salvata qabel għadha ma setgħetx titneħħa. Biex terġa' tipprova, oħroġ mill-kont, imbagħad oħroġ mill-app Fluux u erġa' iftaħha, ħalli l-aċċess jekk is-sistema titolbu, imbagħad idħol b'“Ftakarni”.",
         "connecting": "Qed jikkonnettja...",
         "connect": "Ikkonnettja",
         "showPassword": "Uri password",
