@@ -15,6 +15,7 @@ import { isOpenpgpEnabled } from './stores/encryptionSettingsStore'
 import { useToastStore } from './stores/toastStore'
 import { useAppUpdateStore } from './stores/appUpdateStore'
 import { UnlockEncryptionDialog } from './components/UnlockEncryptionDialog'
+import { IncomingSasCheck } from './components/IncomingSasCheck'
 import { BackupRecoveryDialog } from './components/BackupRecoveryDialog'
 import { KeyPickerDialog } from './components/KeyPickerDialog'
 import { IdentityChoiceDialog } from './components/IdentityChoiceDialog'
@@ -542,6 +543,7 @@ function App() {
         {/* Catch-all for unknown routes */}
         <Route path="*" element={<Navigate to="/messages" replace />} />
       </Routes>
+      <IncomingSasCheck />
       {/* Update modal - shown on app launch when update is available */}
       {/* Disabled on Linux - users update through their distro package manager */}
       {showUpdateModal && (update.available || update.error) && update.updaterEnabled && (

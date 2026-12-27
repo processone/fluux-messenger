@@ -14,6 +14,16 @@ export interface ChangelogEntry {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: '0.21.0',
+    date: 'Unreleased',
+    sections: [{
+      type: 'added',
+      items: [
+        'Verify an OpenPGP key with a live short-code check while both contacts have Fluux open. If the check cannot run, compare full fingerprints instead. Existing verifications stay in place; consider re-checking important contacts verified with an earlier short code.',
+      ],
+    }],
+  },
+  {
     version: '0.20.0',
     date: 'Unreleased',
     sections: [{
