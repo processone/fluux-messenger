@@ -5,6 +5,7 @@ import { hasOpenKeyboardOverlay } from './useCloseOnEscape'
 import { chatStore, pinnedStore, roomStore } from '@fluux/sdk'
 import { useSettingsStore } from '../stores/settingsStore'
 import { isAdvancedMode } from '@/stores/advancedModeStore'
+import { selectedDirectChatId, selectedRoomJid } from '@/utils/conversationNavigation'
 import { messageSidebarOrder, roomSidebarEntries, roomSidebarOrder } from '@/utils/sidebarPinOrder'
 import type { SidebarView } from '@/components/sidebar-components/types'
 
@@ -177,12 +178,6 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): Shor
     }
     : null
 
-  const selectedDirectChatId = (chats: ReturnType<typeof chatStore.getState>) =>
-    chats.activationPending ? chats.activationTarget : chats.activeConversationId
-
-  const selectedRoomId = (rooms: ReturnType<typeof roomStore.getState>) =>
-    rooms.activationPending ? rooms.activationTarget : rooms.activeRoomJid
-
   // Navigate to next conversation/room with unread messages
   // Conversations are checked first (priority for direct messages), then rooms sorted by recent activity
   // NOTE: Uses getState() to read current data without creating subscriptions
@@ -197,7 +192,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): Shor
         return bTime - aTime
       })
     const selectedConversationId = selectedDirectChatId(chats)
-    const activeRoomJid = selectedRoomId(roomStore.getState())
+    const activeRoomJid = selectedRoomJid(roomStore.getState())
     const joinedRooms = roomStore.getState().joinedRooms()
 
     // First check conversations (sorted by most recent activity)
@@ -238,7 +233,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): Shor
     const ids = isMessages
       ? messageSidebarOrder(chats.conversationSidebarIds(), pins)
       : roomSidebarOrder(roomSidebarEntries(rooms, pins), pins).ids.filter((jid) => rooms.getRoom(jid)?.joined)
-    const selectedId = isMessages ? selectedDirectChatId(chats) : selectedRoomId(rooms)
+    const selectedId = isMessages ? selectedDirectChatId(chats) : selectedRoomJid(rooms)
     const index = selectedId === null ? -1 : ids.indexOf(selectedId)
     const id = ids[index + step]
     if (id) onOpenConversation(sidebarView, id)
