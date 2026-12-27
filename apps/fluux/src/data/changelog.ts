@@ -41,6 +41,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
+        'On Android, tapping a message notification while Fluux is still running in the background now opens that chat or room. Fluux used to come forward on the screen it was showing',
         'Removing a room while it is opening now cancels the jump to that room, even if you add it again right away.',
         'In one-to-one chats and when sharing, Enter, Tab and the arrow keys stay with your input method while it is still composing text, such as Korean or Chinese, as they already did in rooms. They no longer send the message or pick an emoji suggestion before you finish.',
         'Fluux now fetches an automatic link preview in a one-to-one chat only after it confirms the message was sent without end-to-end encryption, whichever encryption method is on.',
