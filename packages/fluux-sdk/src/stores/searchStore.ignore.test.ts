@@ -76,6 +76,11 @@ function joinDesignWithEmmaMuted() {
   searchStore.getState().setSearchScope(design)
 }
 
+const contextBodies = (indexId: string) => {
+  const entry = searchStore.getState().resultContext.get(indexId)
+  return entry ? [...entry.before, ...entry.after].map(line => line.body) : []
+}
+
 const shownBodies = () => {
   const { results, mamResults } = searchStore.getState()
   return [...results, ...mamResults].map(result => result.body).sort()
@@ -401,6 +406,48 @@ describe('search with an occupant ignored in the room', () => {
     expect(shownBodies()).toEqual([designOlder.body, designRecent.body].sort())
     expect(searchStore.getState().previewResult).toBeNull()
     expect(searches).not.toHaveBeenCalled()
+  })
+
+  it('takes a reply indexed before reply targets were recorded, and its preview, off screen when the archive returns only the message it quotes', async () => {
+    joinDesignWithEmmaMuted()
+    await keep([designReply])
+    await forgetReplyTargets()
+    setSearchClient({ messages: { searchRoomMessages: vi.fn().mockResolvedValue({ messages: [{ ...emmaDesign, isDelayed: true }], complete: true, page: {} }) } } as unknown as XMPPClient)
+    connectionStore.getState().setMAMFulltextSearch(true)
+    await search('standup')
+    expect(shownBodies()).toEqual([designReply.body])
+    searchStore.getState().setPreviewResult(searchStore.getState().results[0])
+    const searches = vi.spyOn(index, 'search')
+
+    searchStore.getState().searchMAM()
+    await waitForState(() => !searchStore.getState().isSearchingMAM)
+
+    expect(shownBodies()).toEqual([])
+    expect(searchStore.getState().previewResult).toBeNull()
+    expect(searches).not.toHaveBeenCalled()
+  })
+
+  it('drops a reply quoting them from the context lines of another match once an older archive page shows what it quotes, keeping that match in the preview', async () => {
+    joinDesignWithEmmaMuted()
+    await keep([designReply, designRecent])
+    // Only the rows the archive search fetched can then say who the reply quotes.
+    vi.mocked(index.indexMessages).mockRejectedValue(new Error('QuotaExceededError'))
+    setSearchClient({ messages: { searchRoomMessages: designPages() } } as unknown as XMPPClient)
+    connectionStore.getState().setMAMFulltextSearch(true)
+    await search('standup')
+    await vi.waitFor(() => expect(searchStore.getState().resultContext.size).toBe(2))
+    const recent = searchStore.getState().results.find(result => result.body === designRecent.body)!
+    expect(contextBodies(recent.indexId)).toEqual([designReply.body])
+    searchStore.getState().setPreviewResult(recent)
+    searchStore.getState().searchMAM()
+    await waitForState(() => !searchStore.getState().isSearchingMAM)
+
+    searchStore.getState().loadMoreMAMResults()
+    await waitForState(() => !searchStore.getState().isSearchingMAM)
+
+    await vi.waitFor(() => expect(contextBodies(recent.indexId)).toEqual([]))
+    expect(shownBodies()).toEqual([designOlder.body, designRecent.body].sort())
+    expect(searchStore.getState().previewResult?.indexId).toBe(recent.indexId)
   })
 
   it('takes a local reply and its preview off screen once archive search shows it quotes them', async () => {

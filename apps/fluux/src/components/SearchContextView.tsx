@@ -90,7 +90,7 @@ export function mergeContextMessages(
 
 export function SearchContextView({ onBack }: { onBack?: () => void }) {
   const { t } = useTranslation()
-  const { query, previewResult, setPreviewResult } = useSearch()
+  const { query, previewResult, setPreviewResult, isSearchingMAM } = useSearch()
   const { navigateToConversation, navigateToRoom } = useNavigateToTarget()
   const { dragRegionProps } = useWindowDrag()
   const { resolvedMode } = useMode()
@@ -225,6 +225,22 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
     void loadMessages()
     return () => { cancelled = true }
   }, [previewResult])
+
+  // An archive page can bring the message a reply in view quotes. Authors are only
+  // added: a lookup that fails now must not show a reply already known to quote
+  // someone ignored.
+  useEffect(() => {
+    if (isSearchingMAM || !previewResult?.isRoom || loadedResult !== previewResult) return
+    let cancelled = false
+    void findQuotedAuthors(previewResult.conversationId, roomRows(messages)).then((quoted) => {
+      if (cancelled) return
+      setQuotedAuthors((prev) => {
+        const added = [...quoted].filter(([key]) => !prev.has(key))
+        return added.length > 0 ? new Map([...prev, ...added]) : prev
+      })
+    })
+    return () => { cancelled = true }
+  }, [isSearchingMAM, previewResult, loadedResult, messages])
 
 
   // Load older messages on scroll to top

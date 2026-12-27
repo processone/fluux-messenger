@@ -245,6 +245,12 @@ type ArchiveOwner = Pick<SearchState, 'query' | 'searchScope' | 'searchFilter' |
  */
 let archiveHits: { owner: ArchiveOwner; all: SearchResult[] } | null = null
 
+/**
+ * The room rows the same search's archive pages fetched, matches or not. They say
+ * who wrote the messages replies quote, to every later lookup in that search.
+ */
+let archiveRows: { owner: ArchiveOwner; rows: RoomMessage[] } | null = null
+
 /** Generation counter for cancelling stale MAM searches */
 let mamSearchGeneration = 0
 
@@ -488,13 +494,14 @@ function roomResultVisible(
 
 /**
  * The author of the message a reply quotes, resolved as the quote shown above the
- * reply is: among `rows` and the room's resident messages, then in its cache. An
- * unreadable cache leaves the messages at hand. A quoted message search fetched
- * from the room archive is indexed but not cached, so the index is read last; its
- * copies must agree on who sent it.
+ * reply is: among `rows`, the room's resident messages and the rows the search on
+ * screen fetched from its archive, then in its cache. An unreadable cache leaves the
+ * messages at hand. A quoted message an earlier search fetched from the room archive
+ * is indexed but not cached, so the index is read last; its copies must agree on
+ * who sent it.
  */
 async function findQuotedAuthor(roomJid: string, replyTo: { id: string; to?: string }, rows: readonly RoomMessage[] = []): Promise<QuotedAuthor | undefined> {
-  const local = [...rows, ...(roomStore.getState().messages.get(roomJid) ?? [])]
+  const local = [...rows, ...(roomStore.getState().messages.get(roomJid) ?? []), ...fetchedArchiveRows(roomJid)]
   const quoted = await getMessageByReference('room', roomJid, replyTo.id, replyTo.to, local).catch(() =>
     selectRoomReference(resolveMessageReference(local.filter(message => message.roomJid === roomJid), replyTo.id, 'archive-first'), replyTo.to, true))
   if (quoted) return { occupantId: quoted.occupantId, nick: quoted.nick }
@@ -529,10 +536,15 @@ async function visibleRoomRows(roomJid: string, rows: RoomMessage[]): Promise<bo
 /**
  * Which index matches the ignore lists hide, recording in `quoted` the author of
  * each quoted message found. An entry records the reply it quotes; one indexed
- * before that is checked against its full row, resident or cached. Rooms without
- * an ignore list read nothing.
+ * before that is checked against its full row, resident or cached, and the reply
+ * target read there is recorded in `replies`, so an archive page that later brings
+ * the quoted message can judge the result. Rooms without an ignore list read nothing.
  */
-async function hideIgnoredMatches(results: searchIndex.SearchIndexResult[], quoted: Map<string, QuotedAuthor>): Promise<boolean[]> {
+async function hideIgnoredMatches(
+  results: searchIndex.SearchIndexResult[],
+  quoted: Map<string, QuotedAuthor>,
+  replies: Map<string, { id: string; to?: string }>,
+): Promise<boolean[]> {
   return Promise.all(results.map(async (result) => {
     const candidate = indexResultToCandidate(result)
     if (candidate.kind !== 'room') return false
@@ -543,6 +555,7 @@ async function hideIgnoredMatches(results: searchIndex.SearchIndexResult[], quot
       : (findResidentRoomMessage(message, roomJid) ??
         selectRoomSearchTarget(message, await getRoomMessageCandidates(roomJid, message.id) ?? []))?.replyTo
     if (!replyTo) return false
+    if (result.replyTo === undefined) replies.set(result.indexId, { id: replyTo.id, ...(replyTo.to ? { to: replyTo.to } : {}) })
     const author = await findQuotedAuthor(roomJid, replyTo)
     if (author) quoted.set(result.indexId, author)
     return !roomResultVisible(roomJid, { ...message, replyTo }, author)
@@ -564,7 +577,7 @@ function searchResultVisible(result: SearchResult): boolean {
  */
 function showArchiveHits(all: SearchResult[], candidates = all): SearchResult[] {
   const state = searchStore.getState()
-  archiveHits = { owner: { query: state.query, searchScope: state.searchScope, searchFilter: state.searchFilter, pickedFilters: state.pickedFilters }, all }
+  archiveHits = { owner: searchOwner(), all }
   const next = deduplicateMAMResults(state.results, candidates).filter(searchResultVisible)
   const current = state.mamResults
   return next.length === current.length && next.every((hit, index) => hit === current[index]) ? current : next
@@ -581,14 +594,27 @@ function provedHidden(localResults: SearchResult[], hits: SearchResult[]): Set<S
   return new Set(localResults.filter(local => local.isRoom && deduplicateMAMResults([local], hidden).length < hidden.length))
 }
 
+function searchOwner(): ArchiveOwner {
+  const state = searchStore.getState()
+  return { query: state.query, searchScope: state.searchScope, searchFilter: state.searchFilter, pickedFilters: state.pickedFilters }
+}
+
+/** Whether what an archive search fetched for `owner` belongs to the search on screen. */
+function ownedBySearch(owner: ArchiveOwner | undefined): boolean {
+  const state = searchStore.getState()
+  // A new search clears `mamSearched` until its own archive fetch starts.
+  return !!owner && state.mamSearched && state.query === owner.query && state.searchScope === owner.searchScope &&
+    state.searchFilter === owner.searchFilter && state.pickedFilters === owner.pickedFilters
+}
+
 /** The archive hits the search on screen fetched, hidden ones included. */
 function fetchedArchiveHits(): SearchResult[] {
-  const state = searchStore.getState()
-  const owner = archiveHits?.owner
-  // A new search clears `mamSearched` until its own archive fetch starts.
-  const owned = !!owner && state.mamSearched && state.query === owner.query && state.searchScope === owner.searchScope &&
-    state.searchFilter === owner.searchFilter && state.pickedFilters === owner.pickedFilters
-  return owned ? archiveHits!.all : state.mamResults
+  return archiveHits && ownedBySearch(archiveHits.owner) ? archiveHits.all : searchStore.getState().mamResults
+}
+
+/** The rows of `roomJid` the archive pages of the search on screen fetched. */
+function fetchedArchiveRows(roomJid: string): RoomMessage[] {
+  return archiveRows && ownedBySearch(archiveRows.owner) ? archiveRows.rows.filter(row => row.roomJid === roomJid) : []
 }
 
 /**
@@ -981,6 +1007,7 @@ async function executeSearch(rawQuery: string): Promise<boolean> {
       return false
     }
     const quoted = new Map<string, QuotedAuthor>()
+    const replies = new Map<string, { id: string; to?: string }>()
     const indexResults = await searchIndex.search(text, {
       ...(filterGroups.length > 0 ? { filterGroups } : {}),
       limit: 50,
@@ -990,7 +1017,7 @@ async function executeSearch(rawQuery: string): Promise<boolean> {
       ...(input.after !== undefined ? { after: input.after } : {}),
       ...(input.before !== undefined ? { before: input.before } : {}),
       ...(Object.values(ignoreStore.getState().ignoredUsers).some(users => users.length > 0)
-        ? { hide: (matches: searchIndex.SearchIndexResult[]) => hideIgnoredMatches(matches, quoted) } : {}),
+        ? { hide: (matches: searchIndex.SearchIndexResult[]) => hideIgnoredMatches(matches, quoted, replies) } : {}),
     })
 
     const retracted = await classifyRetractedCandidates(indexResults.map(indexResultToCandidate))
@@ -1013,7 +1040,7 @@ async function executeSearch(rawQuery: string): Promise<boolean> {
         ...(r.isDelayed ? { isDelayed: true } : {}),
         ...(r.isOutgoing ? { isOutgoing: true } : {}),
         ...(r.receivedAt !== undefined ? { receivedAt: r.receivedAt } : {}),
-        ...(r.isRoom && r.replyTo ? { replyTo: r.replyTo } : {}),
+        ...(r.isRoom && (r.replyTo || replies.has(r.indexId)) ? { replyTo: r.replyTo ?? replies.get(r.indexId) } : {}),
         ...(quoted.has(r.indexId) ? { quotedAuthor: quoted.get(r.indexId) } : {}),
         matchSnippet: text ? generateMatchSnippet(r.body, text, 60, phrases) : leadSnippet(r.body),
         source: 'local' as const,
@@ -1170,6 +1197,9 @@ async function executeMAMSearch(append: boolean): Promise<void> {
     if (generation !== mamSearchGeneration || !isCurrent()) return
 
     mamRsmCursor = nextCursor
+    if (fetchedRoomPage) {
+      archiveRows = { owner: searchOwner(), rows: [...(append && archiveRows && ownedBySearch(archiveRows.owner) ? archiveRows.rows : []), ...fetchedRoomPage.rows] }
+    }
 
     // Deduplicate against local results
     const attribute = scope && fetchedRoomPage ? quoteAuthorsFromPage(scope, fetchedRoomPage.rows) : (hit: SearchResult) => hit
@@ -1206,6 +1236,10 @@ async function executeMAMSearch(append: boolean): Promise<void> {
       hasMoreMAMResults: hasMore && !!mamRsmCursor && mamRsmCursor !== previousCursor,
       mamError: null,
     })
+    // The page can hold the message a reply among the context lines quotes.
+    if (fetchedRoomPage && scope && keptLocal.length && ignoreStore.getState().getIgnoredForRoom(scope).length) {
+      void fetchResultContexts(keptLocal, searchStore.getState().query.trim())
+    }
   } catch (err) {
     if (generation !== mamSearchGeneration || !isCurrent()) return
     searchStore.setState({

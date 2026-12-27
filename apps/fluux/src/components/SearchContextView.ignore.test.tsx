@@ -14,7 +14,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import type { ComponentProps, ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearAllMessages, saveMessages } from '@fluux/sdk/cache'
-import { findQuotedAuthors, ignoreStore, roomStore } from '@fluux/sdk/stores'
+import { connectionStore, findQuotedAuthors, ignoreStore, roomStore, searchStore, setSearchClient } from '@fluux/sdk/stores'
 import { useSearch, type RoomMessage } from '@fluux/sdk'
 import { roomMessageFixture } from '@/test-utils/roomMessages'
 import { messageRowId } from './conversation/messageRowIdentity'
@@ -186,6 +186,44 @@ describe('search preview with an occupant ignored in the room', () => {
     expect(screen.queryByTestId('row-emma-quoted')).not.toBeInTheDocument()
     expect(screen.getByTestId('row-olivia-1')).toHaveTextContent('Agenda item 1')
     expect(screen.queryByTestId('row-olivia-reply-late')).not.toBeInTheDocument()
+  })
+
+  it('hides a reply beside the previewed match once an archive page shows what it quotes, keeping that match open', async () => {
+    joinWithEmmaGone()
+    const quoted = message('emma-board', 'Emma', 'Retro board is ready', 0, { occupantId: emmaOccupantId })
+    const reply = message('olivia-board-reply', 'Olivia', 'Nice retro board', 2, {
+      occupantId: 'Pq7rT2mXw9LcBe', replyTo: { id: quoted.stanzaId!, to: `${room}/Emma`, fallbackBody: quoted.body },
+    })
+    const target = message('olivia-board-target', 'Olivia', 'Retro starts at four', 3, { occupantId: 'Pq7rT2mXw9LcBe' })
+    await saveMessages('room', [reply, target])
+    const previewResult = {
+      indexId: target.id, messageId: target.id, isRoom: true, conversationId: room, conversationName: 'Team', from: target.from,
+      stanzaId: target.stanzaId, body: target.body, timestamp: +target.timestamp, source: 'local' as const, matchSnippet: null,
+    }
+    const search = vi.mocked(useSearch).getMockImplementation()!()
+    const showSearch = (isSearchingMAM: boolean) =>
+      vi.mocked(useSearch).mockReturnValue({ ...search, query: 'retro', setPreviewResult: vi.fn(), previewResult, isSearchingMAM })
+    showSearch(false)
+    const { rerender } = render(<SearchContextView />)
+    await waitFor(() => expect(screen.getByTestId('row-olivia-board-reply')).toHaveTextContent('Nice retro board'))
+    setSearchClient({ messages: { searchRoomMessages: vi.fn().mockResolvedValue({ messages: [{ ...quoted, isDelayed: true }], complete: true, page: {} }) } } as unknown as Parameters<typeof setSearchClient>[0])
+    connectionStore.getState().setMAMFulltextSearch(true)
+    searchStore.setState({ query: 'retro', searchScope: room })
+
+    try {
+      showSearch(true)
+      rerender(<SearchContextView />)
+      searchStore.getState().searchMAM()
+      await waitFor(() => expect(searchStore.getState().isSearchingMAM).toBe(false))
+      showSearch(false)
+      rerender(<SearchContextView />)
+
+      await waitFor(() => expect(screen.queryByTestId('row-olivia-board-reply')).not.toBeInTheDocument())
+      expect(screen.getByTestId('row-olivia-board-target')).toHaveTextContent('Retro starts at four')
+    } finally {
+      searchStore.getState().clearSearch()
+      setSearchClient(null)
+    }
   })
 
   it('keeps every row in Saved, which does not ask to hide ignored people', () => {
