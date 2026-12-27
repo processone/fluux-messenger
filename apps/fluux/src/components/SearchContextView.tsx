@@ -428,9 +428,9 @@ export const SearchContextMessageList = memo(function SearchContextMessageList({
   isLoadingOlder?: boolean
   isHistoryComplete?: boolean
   isLoading?: boolean
-  /** Leave out what the room's ignore list hides, as the room view does. Saved items keep the message the user saved. */
+  /** Leave out what the room's ignore list hides from search. Saved items keep the message the user saved. */
   hideIgnored?: boolean
-  /** Who wrote the messages that replies quote, by reply reference, so a reply quoting someone ignored is hidden as well. */
+  /** Who wrote the messages that replies quote, as `findQuotedAuthors` resolves them, so a reply quoting someone ignored is hidden as well. */
   quotedAuthors?: ReadonlyMap<string, QuotedAuthor>
 }) {
   const { t } = useTranslation()
@@ -445,10 +445,11 @@ export const SearchContextMessageList = memo(function SearchContextMessageList({
     isRoom && message.type === 'groupchat'), [isRoom, messages])
   const resolvedRoomMessages = useRoomMessageSnapshots(roomJid, roomSnapshots)
   const nickToJidCache = room?.nickToJidCache
+  const occupantIdToJidCache = room?.occupantIdToJidCache
   const displayMessages = useMemo<(Message | RoomMessage)[]>(() => isRoom
-    ? hideIgnoredRoomMessages(resolvedRoomMessages.filter(message => !isSpamModerated(message)), ignoredForRoom, nickToJidCache,
-      reference => quotedAuthors.get(reference))
-    : messages.filter(message => !isSpamModerated(message)), [isRoom, resolvedRoomMessages, messages, ignoredForRoom, nickToJidCache, quotedAuthors])
+    ? hideIgnoredRoomMessages(resolvedRoomMessages.filter(message => !isSpamModerated(message)), ignoredForRoom,
+      { nickToJidCache, occupantIdToJidCache }, quotedAuthors)
+    : messages.filter(message => !isSpamModerated(message)), [isRoom, resolvedRoomMessages, messages, ignoredForRoom, nickToJidCache, occupantIdToJidCache, quotedAuthors])
 
   // Build message lookup for reply context
   const messagesById = useMemo(() => isRoom ? undefined : createMessageLookup(messages), [isRoom, messages])

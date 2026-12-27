@@ -1,6 +1,6 @@
 /**
- * The search preview hides people ignored in a room, as the room view does
- * (docs/ROADMAP_2026.md, Polish: filter muted users from search results).
+ * The search preview hides people ignored in a room (docs/ROADMAP_2026.md,
+ * Polish: filter muted users from search results).
  *
  * The muted occupant is ignored the way the members panel records it: by the
  * XEP-0421 occupant id, with the real JID beside it. Older history carries no
@@ -110,6 +110,21 @@ describe('search preview with an occupant ignored in the room', () => {
     expect(screen.queryByTestId('row-emma-live')).not.toBeInTheDocument()
     expect(screen.queryByTestId('row-olivia-reply')).not.toBeInTheDocument()
     expect(thumbsUpCount()).toBe('2')
+  })
+
+  it('judges replies naming the same reused message id by the address each one names', async () => {
+    joinWithEmmaGone()
+    const emmaCounter = message('msg-42', 'Emma', 'Standup slides are uploaded', 3, { stanzaId: 'archive-emma-42', occupantId: emmaOccupantId })
+    const jamesCounter = message('msg-42', 'James', 'Standup room is booked', 4, { stanzaId: 'archive-james-42', occupantId: 'Jm4wE1aRt7YuIo' })
+    const toEmma = message('reply-emma', 'Olivia', 'Thanks for the slides', 5, { replyTo: { id: 'msg-42', to: `${room}/Emma` } })
+    const toJames = message('reply-james', 'Olivia', 'Thanks for booking', 6, { replyTo: { id: 'msg-42', to: `${room}/James` } })
+    const rows = [emmaCounter, jamesCounter, toEmma, toJames, oliviaPlain]
+
+    render(<SearchContextMessageList {...props} hideIgnored messages={rows} quotedAuthors={await findQuotedAuthors(room, rows)} />)
+
+    expect(screen.queryByTestId('row-reply-emma')).not.toBeInTheDocument()
+    expect(screen.getByTestId('row-reply-james')).toHaveTextContent('Thanks for booking')
+    expect(screen.getByTestId('row-msg-42')).toHaveTextContent('Standup room is booked')
   })
 
   it('hides a reply whose quoted message lies outside the rows it opened with', async () => {

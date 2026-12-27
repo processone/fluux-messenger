@@ -43,6 +43,7 @@ import {
   roomScope,
   searchDocumentFallbackKey,
   searchDocumentKey,
+  tierKey,
 } from './messageIdentity'
 
 const DB_NAME = 'fluux-search-index'
@@ -1999,6 +2000,23 @@ async function retireOldLists(scope: ReturnType<typeof captureStorageScope>): Pr
 /** Whether the time-sorted index holds every document. */
 export async function isPostingsReady(scopeJid: string | null = getStorageScopeJid()): Promise<boolean> {
   return (await startSearchRequest(scopeJid, db => db.transaction(META_STORE).store.get(POSTINGS_READY_KEY))) !== undefined
+}
+
+/**
+ * Who sent the room messages the index holds under a server stanza id, as their
+ * documents recorded it, one entry per document.
+ */
+export async function getRoomSendersByStanzaId(
+  roomJid: string,
+  stanzaId: string,
+  scopeJid: string | null = getStorageScopeJid(),
+): Promise<{ occupantId?: string; nick: string }[]> {
+  const docs = await startSearchRequest(scopeJid, db =>
+    db.getAllFromIndex(DOCS_STORE, 'identityKeys', tierKey(roomScope(roomJid), 'stanzaId', stanzaId)))
+  return docs.filter(doc => doc.isRoom && doc.conversationId === roomJid).map(doc => {
+    const message = docToMessage(doc) as RoomMessage
+    return { ...(message.occupantId ? { occupantId: message.occupantId } : {}), nick: message.nick }
+  })
 }
 
 // =============================================================================

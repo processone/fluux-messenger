@@ -20,7 +20,7 @@ import { generateMatchSnippet, type MatchSnippet } from '../utils/searchUtils'
 import { chatStore } from './chatStore'
 import { roomStore } from './roomStore'
 import { connectionStore } from './connectionStore'
-import { ignoreStore, isMessageFromIgnoredUser, isReplyToIgnoredAuthor, type QuotedAuthor } from './ignoreStore'
+import { ignoreStore, isReplyToIgnoredAuthor, isVerifiedAuthorIgnored, quotedMessageKey, type QuotedAuthor } from './ignoreStore'
 import { getResource } from '../core/jid'
 import { areRetractedInCache, getMessageByReference, getMessages, getRoomMessageCandidates } from '../utils/messageCache'
 import type { XMPPClient } from '../core/XMPPClient'
@@ -469,9 +469,9 @@ async function classifyRetractedCandidates(candidates: SearchMessageCandidate[])
 
 /**
  * Whether a room's ignore list leaves a message visible in search: neither its
- * sender nor the author of the message it quotes is ignored. `quoted` is that
- * author when search found the quoted message; without it the address the reply
- * names decides, as in the room view.
+ * sender nor the author of the message it quotes is ignored, as search verifies
+ * authors. `quoted` is that author when search found the quoted message; without
+ * it the address the reply names decides, as in the room view.
  */
 function roomResultVisible(
   roomJid: string,
@@ -480,36 +480,42 @@ function roomResultVisible(
 ): boolean {
   const users = ignoreStore.getState().getIgnoredForRoom(roomJid)
   if (users.length === 0) return true
-  const cache = roomStore.getState().roomRuntime.get(roomJid)?.nickToJidCache
+  const runtime = roomStore.getState().roomRuntime.get(roomJid)
+  const identities = { nickToJidCache: runtime?.nickToJidCache, occupantIdToJidCache: runtime?.occupantIdToJidCache }
   const nick = message.nick ?? getResource(message.from ?? '') ?? ''
-  return !isMessageFromIgnoredUser(users, { occupantId: message.occupantId, nick }, cache) &&
-    !isReplyToIgnoredAuthor(users, message.replyTo, quoted, cache)
+  return !isVerifiedAuthorIgnored(users, { occupantId: message.occupantId, nick }, identities) &&
+    !isReplyToIgnoredAuthor(users, message.replyTo, quoted, identities)
 }
 
 /**
  * The author of the message a reply quotes, resolved as the quote shown above the
  * reply is: among `rows` and the room's resident messages, then in its cache. An
- * unreadable cache leaves the messages at hand.
+ * unreadable cache leaves the messages at hand. A quoted message search fetched
+ * from the room archive is indexed but not cached, so the index is read last; its
+ * copies must agree on who sent it.
  */
 async function findQuotedAuthor(roomJid: string, replyTo: { id: string; to?: string }, rows: readonly RoomMessage[] = []): Promise<QuotedAuthor | undefined> {
   const local = [...rows, ...(roomStore.getState().messages.get(roomJid) ?? [])]
   const quoted = await getMessageByReference('room', roomJid, replyTo.id, replyTo.to, local).catch(() =>
     selectRoomReference(resolveMessageReference(local.filter(message => message.roomJid === roomJid), replyTo.id, 'archive-first'), replyTo.to, true))
-  return quoted ? { occupantId: quoted.occupantId, nick: quoted.nick } : undefined
+  if (quoted) return { occupantId: quoted.occupantId, nick: quoted.nick }
+  const indexed = await searchIndex.getRoomSendersByStanzaId(roomJid, replyTo.id).catch(() => [])
+  const [first] = indexed
+  return first && indexed.every(sender => sender.occupantId === first.occupantId && sender.nick === first.nick) ? first : undefined
 }
 
 /**
- * The authors of the messages that replies among a room's `rows` quote, by reply
- * reference, for `hideIgnoredRoomMessages`. A reference that names no known
- * message is left out, so its reply is judged by the address it names.
+ * The authors of the messages that replies among a room's `rows` quote, by
+ * `quotedMessageKey`, for `hideIgnoredRoomMessages`. A reply that names no known
+ * message is left out, so it is judged by the address it names.
  */
 export async function findQuotedAuthors(roomJid: string, rows: readonly RoomMessage[]): Promise<Map<string, QuotedAuthor>> {
   const replies = new Map<string, { id: string; to?: string }>()
-  for (const row of rows) if (row.replyTo?.id && !replies.has(row.replyTo.id)) replies.set(row.replyTo.id, row.replyTo)
+  for (const row of rows) if (row.replyTo?.id) replies.set(quotedMessageKey(row.replyTo), row.replyTo)
   const authors = new Map<string, QuotedAuthor>()
-  await Promise.all([...replies.values()].map(async replyTo => {
+  await Promise.all([...replies].map(async ([key, replyTo]) => {
     const author = await findQuotedAuthor(roomJid, replyTo, rows)
-    if (author) authors.set(replyTo.id, author)
+    if (author) authors.set(key, author)
   }))
   return authors
 }
@@ -518,7 +524,7 @@ export async function findQuotedAuthors(roomJid: string, rows: readonly RoomMess
 async function visibleRoomRows(roomJid: string, rows: RoomMessage[]): Promise<boolean[]> {
   if (ignoreStore.getState().getIgnoredForRoom(roomJid).length === 0) return rows.map(() => true)
   const quoted = await findQuotedAuthors(roomJid, rows)
-  return rows.map(row => roomResultVisible(roomJid, row, row.replyTo?.id ? quoted.get(row.replyTo.id) : undefined))
+  return rows.map(row => roomResultVisible(roomJid, row, row.replyTo?.id ? quoted.get(quotedMessageKey(row.replyTo)) : undefined))
 }
 
 /**
@@ -733,20 +739,31 @@ async function messagesToSearchResults(
   })
 }
 
-async function roomMessagesToSearchResults(
-  messages: RoomMessage[],
+/**
+ * Archive hits from a fetched room `page`: the rows `keep` accepts, each with the
+ * author of the message it quotes. Quotes are looked up in the whole page, since a
+ * filter such as from: can leave the quoted row out. Retractions are checked after
+ * those reads, so one arriving meanwhile still removes a hit; `unretracted` is the
+ * page without the rows they removed.
+ */
+async function roomPageToSearchResults(
+  page: RoomMessage[],
   roomJid: string,
   query: string,
-  phrases?: string[]
-): Promise<SearchResult[]> {
-  const retracted = await classifyRetractedCandidates(messages.map(message => ({ kind: 'room' as const, message, roomJid })))
-  const results = await Promise.all(messages.map(async (message, index) => {
-    const result = retracted[index] ? null : roomMessageToSearchResult(message, roomJid, query, phrases)
-    if (!result || !message.replyTo) return result
-    const quotedAuthor = await findQuotedAuthor(roomJid, message.replyTo, messages)
-    return quotedAuthor ? { ...result, quotedAuthor } : result
-  }))
-  return results.filter((result): result is SearchResult => result !== null)
+  phrases?: string[],
+  keep: (message: RoomMessage) => boolean = () => true,
+): Promise<{ results: SearchResult[]; unretracted: RoomMessage[] }> {
+  const kept = page.filter(keep)
+  const authors = await Promise.all(kept.map(message => message.replyTo ? findQuotedAuthor(roomJid, message.replyTo, page) : undefined))
+  const retracted = await classifyRetractedCandidates(page.map(message => ({ kind: 'room' as const, message, roomJid })))
+  const unretracted = page.filter((_, index) => !retracted[index])
+  const results = kept.flatMap((message, index) => {
+    const result = unretracted.includes(message) ? roomMessageToSearchResult(message, roomJid, query, phrases) : null
+    if (!result) return []
+    const quotedAuthor = authors[index]
+    return [quotedAuthor ? { ...result, quotedAuthor } : result]
+  })
+  return { results, unretracted }
 }
 
 /**
@@ -835,7 +852,7 @@ async function fetchResultContexts(results: SearchResult[], query: string): Prom
         let after: ContextMessage[] = []
 
         if (result.isRoom) {
-          // The room view skips ignored rows, so a room with an ignore list reads further for a visible neighbor.
+          // Context lines skip ignored rows, so a room with an ignore list reads further for a visible neighbor.
           const reach = ignoreStore.getState().getIgnoredForRoom(result.conversationId).length > 0 ? IGNORED_CONTEXT_REACH : 1
           const [beforeMsgs, afterMsgs] = await Promise.all([
             getMessages('room', result.conversationId, { before: ts, limit: reach }),
@@ -1066,6 +1083,7 @@ async function executeMAMSearch(append: boolean): Promise<void> {
   const previousCursor = append ? mamRsmCursor : undefined
   try {
     let newResults: SearchResult[] = []
+    let fetchedRoomRows: RoomMessage[] | undefined
     let hasMore = false
     let nextCursor: string | undefined
 
@@ -1083,7 +1101,10 @@ async function executeMAMSearch(append: boolean): Promise<void> {
             max: 20,
             before: append ? mamRsmCursor : undefined,
           })
-          newResults = await roomMessagesToSearchResults(kept(result.messages), scope, text, phrases)
+          const fetched = await roomPageToSearchResults(result.messages, scope, text, phrases,
+            filterGroups.length ? message => matchesFilterTokens(message, filterGroups) : undefined)
+          newResults = fetched.results
+          fetchedRoomRows = fetched.unretracted
           hasMore = !result.complete
           nextCursor = result.page.first
         } else {
@@ -1160,8 +1181,9 @@ async function executeMAMSearch(append: boolean): Promise<void> {
       deduplicated = deduplicated.filter(r => r.isRoom)
     }
 
-    // Index every fetched message, ignored senders included, as live messages are
-    void indexMAMResults(newResults)
+    // Index every fetched message, ignored senders and rows a filter left out included, as live messages are:
+    // later searches read from them who a reply quotes.
+    void indexMAMResults(newResults, fetchedRoomRows)
 
     const proved = provedHidden(localResults, newResults)
     const { previewResult } = searchStore.getState()
@@ -1187,12 +1209,12 @@ async function executeMAMSearch(append: boolean): Promise<void> {
 /**
  * Index MAM search results into the local search index for future queries.
  */
-async function indexMAMResults(results: SearchResult[]): Promise<void> {
+async function indexMAMResults(results: SearchResult[], roomRows?: RoomMessage[]): Promise<void> {
   const account = captureStorageScope()
   try {
     const messages = results.flatMap(result => result.canonicalMessage ? [result.canonicalMessage] : [])
     const chatMessages = messages.filter((message): message is Message => message.type === 'chat')
-    const roomMessages = messages.filter((message): message is RoomMessage => message.type === 'groupchat')
+    const roomMessages = roomRows ?? messages.filter((message): message is RoomMessage => message.type === 'groupchat')
 
     // Index using the same search index used for local messages.
     if (chatMessages.length > 0) {
@@ -1411,11 +1433,11 @@ searchIndex.subscribeFilterIndex(() => {
 })
 
 /**
- * Brings results kept on screen in line with what the ignore lists now hide, as the
- * room view does. Results, context lines, archive hits and the preview the lists now
- * hide leave at once. Local results are then searched again, which re-reads their
- * replies and context lines; after that, archive hits the lists hid come back once
- * rechecked for a retraction that arrived since.
+ * Brings results kept on screen in line with what the ignore lists now hide.
+ * Results, context lines, archive hits and the preview the lists now hide leave at
+ * once. Local results are then searched again, which re-reads their replies and
+ * context lines; after that, archive hits the lists hid come back once rechecked
+ * for a retraction that arrived since.
  */
 function refreshIgnoredResults(): void {
   const generation = ++localSearchGeneration
@@ -1464,16 +1486,17 @@ function mappingMovedFor(values: Set<string>, current?: Map<string, string>, pre
   return false
 }
 
-// Presence that moves a nick to or from a JID an ignore list names changes what history
-// without occupant ids, and replies naming that nick, show; anyone else's presence does not.
+// Presence that ties a nick or an occupant id to a JID an ignore list names, or unties it,
+// changes what search shows; anyone else's presence does not.
 roomStore.subscribe((state, previous) => {
   if (state.roomRuntime === previous.roomRuntime) return
   for (const [roomJid, runtime] of state.roomRuntime) {
     const before = previous.roomRuntime.get(roomJid)
-    if (!before || runtime.nickToJidCache === before.nickToJidCache) continue
+    if (!before || (runtime.nickToJidCache === before.nickToJidCache && runtime.occupantIdToJidCache === before.occupantIdToJidCache)) continue
     const users = ignoreStore.getState().getIgnoredForRoom(roomJid)
     const names = new Set(users.flatMap(user => user.jid ? [user.identifier, user.jid] : [user.identifier]))
-    if (users.length && mappingMovedFor(names, runtime.nickToJidCache, before.nickToJidCache)) {
+    if (users.length && (mappingMovedFor(names, runtime.nickToJidCache, before.nickToJidCache) ||
+      mappingMovedFor(names, runtime.occupantIdToJidCache, before.occupantIdToJidCache))) {
       refreshIgnoredResults()
       return
     }

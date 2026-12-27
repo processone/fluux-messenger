@@ -278,7 +278,8 @@ vi.mock('@fluux/sdk', async (importOriginal) => ({
     return map
   },
   isMessageFromIgnoredUser: (await importOriginal<typeof import('@fluux/sdk')>()).isMessageFromIgnoredUser,
-  hideIgnoredRoomMessages: (await importOriginal<typeof import('@fluux/sdk')>()).hideIgnoredRoomMessages,
+  isReplyToIgnoredUser: (await importOriginal<typeof import('@fluux/sdk')>()).isReplyToIgnoredUser,
+  filterIgnoredReactions: (await importOriginal<typeof import('@fluux/sdk')>()).filterIgnoredReactions,
   canKick: () => false,
   canBan: () => false,
   canModerate: () => false,
