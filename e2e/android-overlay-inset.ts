@@ -74,11 +74,16 @@ test('the message touch menu fits below the native status bar and accepts a reac
   await expect(row.getByRole('button', { name: '❤️ 1', exact: true })).toBeVisible()
 })
 
-test('full-screen code keeps its title and Close below the native status bar', async ({ page }) => {
+async function openCode(page: Page) {
   const row = await showMessage(page, CODE)
   await row.getByTitle('Expand code', { exact: true }).tap()
   const panel = page.locator('[data-modal="true"] .fluux-glass').filter({ has: page.locator('pre') })
   await expect(panel.locator('pre')).toContainText('await client.resume')
+  return panel
+}
+
+test('full-screen code keeps its title and Close below the native status bar', async ({ page }) => {
+  const panel = await openCode(page)
   await expect(panel).toHaveCSS('padding-top', `${STATUS_BAR}px`)
   const close = panel.getByRole('button', { name: 'Close', exact: true })
   const title = panel.getByRole('heading', { name: 'typescript', exact: true })
@@ -86,6 +91,17 @@ test('full-screen code keeps its title and Close below the native status bar', a
     await expect(control).toBeInViewport({ ratio: 1 })
     expect((await control.boundingBox())!.y).toBeGreaterThanOrEqual(STATUS_BAR)
   }
+  await close.tap()
+  await expect(panel).toBeHidden()
+})
+
+test('the centred code card keeps its original padding on wider Android landscape windows', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: VIEWPORT.height })
+  const panel = await openCode(page)
+  // Only the full-screen layout needs extra padding to clear the bar.
+  await expect(panel).toHaveCSS('padding-top', '0px')
+  const close = panel.getByRole('button', { name: 'Close', exact: true })
+  expect((await close.boundingBox())!.y).toBeGreaterThanOrEqual(STATUS_BAR)
   await close.tap()
   await expect(panel).toBeHidden()
 })
