@@ -1726,7 +1726,7 @@ html, body {
 }
 
 /* The native keyboard covers the gesture edge even when the safe-area value stays non-zero.
- * Other bottom bars still need their ordinary inset. */
+ * The Search preview footer drops its inset the same way (.preview-footer above); other bottom bars keep their ordinary inset. */
 [data-keyboard-docked="true"] [data-conversation-tail] .composer-form.pb-safe {
   padding-bottom: 1rem;
 }
