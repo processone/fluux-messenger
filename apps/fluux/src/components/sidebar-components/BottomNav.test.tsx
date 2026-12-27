@@ -102,6 +102,7 @@ describe('BottomNav (FLM-757: thumb-friendly phone navigation, Saved in the bar)
       const anchor = dot.parentElement as HTMLElement
       expect(anchor.querySelector(':scope > svg')).not.toBeNull()
       expect(anchor.className).not.toMatch(/w-full/)
+      expect(anchor.className).toMatch(/\brelative\b/)
     }
   })
 
