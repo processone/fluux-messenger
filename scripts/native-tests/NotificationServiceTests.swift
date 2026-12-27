@@ -1002,38 +1002,61 @@ import UniformTypeIdentifiers
         print("filtering passed")
     }
 
-    /// FLM-2115: the app orders its names writes on the acknowledgement, so the production writer must report the
-    /// names as published once they are saved, even while a share-suggestion callback never returns, and must
-    /// not report them when the save fails or when only an unreferenced avatar could not be removed.
+    /// FLM-2115: the app orders its names writes on the acknowledgement, so the production writer reports the
+    /// names as published once they are saved, even while a share-suggestion callback never returns. A save that
+    /// fails is reported as an error and never as published. After a successful save, a failed share-suggestion
+    /// deletion or a failed avatar cleanup leaves the write published, and the first still reaches the completion.
     static func namesAcknowledgement() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path); try? FileManager.default.removeItem(at: root) }
         let account = "me@example.com", room = "team@muc.example.com"
-        func write(signedOut: Bool = false, stallSuggestions: Bool = false) -> (published: Bool, completed: Bool) {
+        struct Result { var published = false; var completed = false; var error: Error? }
+        func write(in root: URL, filtered: Bool = true, signedOut: Bool = false, stalls: Bool = false, deleteAll: @escaping (@escaping (Error?) -> Void) -> Void = { $0(nil) }) -> Result {
             var payload: [String: Any] = ["contacts": [:], "rooms": signedOut ? [:] : [room: "Team"], "avatars": [:],
                                           "account": signedOut ? NSNull() : account]
-            if !signedOut { payload["mentionsOnlyRooms"] = [room] } else { payload["signedOut"] = true }
+            if signedOut { payload["signedOut"] = true } else if filtered { payload["mentionsOnlyRooms"] = [room] }
             let names = try! JSONDecoder().decode(SharedNames.self, from: JSONSerialization.data(withJSONObject: payload))
-            var published = false, completed = false
-            ShareSuggestions.update(names, root: root, deleteAll: { stallSuggestions ? () : $0(nil) },
-                                    delete: { $1(nil) }, accountChanged: {}, published: { published = true }) { _ in completed = true }
-            return (published, completed)
+            var result = Result()
+            let done = DispatchSemaphore(value: 0)
+            ShareSuggestions.update(names, root: root, deleteAll: deleteAll, delete: { $1(nil) }, accountChanged: {},
+                                    published: { result.published = true }) { error in result.completed = true; result.error = error; done.signal() }
+            // A stalled suggestion step never completes; the others finish well within the wait.
+            _ = done.wait(timeout: .now() + (stalls ? 0.5 : 10))
+            return result
         }
-        let stalled = write(stallSuggestions: true)
+        struct Refused: Error {}
+        let refused = write(in: root, deleteAll: { $0(Refused()) })
+        precondition(refused.published && refused.completed && refused.error is Refused,
+                     "a failed suggestion deletion is reported to the completion without undoing the published write")
+
+        // The suggestion queue is serial: this stalls every later suggestion step, never the acknowledgement.
+        let stalled = write(in: root, stalls: true, deleteAll: { _ in })
         precondition(stalled.published && !stalled.completed, "published is reported while the suggestion callback stalls")
         precondition(SharedNames.load(root: root).mentionsOnlyRooms == [room], "the names were saved by then")
-        // Removing an unreferenced avatar can fail; the names are published all the same.
+
+        // Removing an unreferenced avatar can fail; the names are published all the same. This update changes the
+        // saved filter, so a published result that kept the old names would show.
         let avatars = root.appendingPathComponent("Avatars", isDirectory: true)
         try FileManager.default.createDirectory(at: avatars, withIntermediateDirectories: true)
         try Data("x".utf8).write(to: avatars.appendingPathComponent("stale.jpg"))
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: avatars.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: avatars.path) }
-        precondition(write().published && SharedNames.load(root: root).mentionsOnlyRooms == [room],
+        let cleaned = write(in: root, filtered: false, stalls: true)
+        precondition(cleaned.published && SharedNames.load(root: root).mentionsOnlyRooms.isEmpty,
                      "a failed avatar cleanup does not make published names look unpublished")
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: avatars.path)
-        let loggedOut = write(signedOut: true, stallSuggestions: true)
+
+        let loggedOut = write(in: root, signedOut: true, stalls: true, deleteAll: { _ in })
         precondition(loggedOut.published && NotificationMirror.isSignedOut(root: root), "a logout is acknowledged without the suggestion callback")
+
+        // A save that fails: a folder that cannot take the names file.
+        let locked = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path); try? FileManager.default.removeItem(at: locked) }
+        let failed = write(in: locked)
+        precondition(!failed.published && failed.completed && failed.error != nil, "a failed save is an error, never published")
     }
 
     /// Intent (FLM-2115): in a Mentions-only room the extension drops a readable push that neither names the own

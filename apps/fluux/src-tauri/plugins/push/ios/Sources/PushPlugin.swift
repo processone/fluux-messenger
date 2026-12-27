@@ -108,7 +108,11 @@ class PushPlugin: Plugin {
                         acknowledged = true
                         invoke.resolve()
                     }) { error in
-                        if let error, !acknowledged { invoke.reject(error.localizedDescription) }
+                        guard let error else { return }
+                        if !acknowledged { invoke.reject(error.localizedDescription); return }
+                        // The write was acknowledged as published; failing to clear old system suggestions is reported apart from it.
+                        let failure = error as NSError
+                        PreviewTrace.note("share suggestion cleanup failed: \(failure.domain) \(failure.code)")
                     }
                     guard acknowledged else { return }
                     if accountChanged { self.widgetReads.clear(); self.widgetBadgeWrites.clear() }
