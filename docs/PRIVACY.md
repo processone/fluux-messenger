@@ -149,9 +149,10 @@ addresses of the accounts it saved passwords for, and of the accounts an erase
 still owes, in a file in its app data folder, also after clearing local data,
 until the erase succeeds. Each saved password carries a number telling when it
 was saved, next to the password in the system credential store, and the file
-keeps that number for each account. An erase that waits across a restart
-removes only the passwords saved before you asked for it, never one you saved
-since. If the store refuses the erase, does not answer in
+keeps that number for each account. When Fluux starts, it reads those numbers
+from the passwords it finds, so a logout comes after every password saved before
+it even if that file was lost. An erase that waits across a restart removes
+only the passwords saved before you asked for it, never one you saved since. If the store refuses the erase, does not answer in
 time, or the app quits first, Fluux stops filling in the saved password and
 asks the store again before it next saves or reads a saved password, whenever
 the sign-in form opens, or at the next logout; until then it saves no new

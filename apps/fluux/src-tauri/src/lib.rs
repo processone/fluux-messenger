@@ -156,7 +156,7 @@ pub fn run() {
             xmpp_proxy::commands::withdraw_certificate_review,
             xmpp_proxy::commands::forget_trusted_certificate,
             xmpp_proxy::commands::stop_xmpp_proxy,
-            credentials::begin_credential_page,
+            credentials::commands::begin_credential_page,
             credentials::commands::save_credentials,
             credentials::commands::get_credentials,
             credentials::commands::record_credential_erase,

@@ -826,19 +826,24 @@ says nothing: every save and erase record carries the place it was asked for at,
 orders them. A place is the page's number and its place among that page's requests (`page` and
 `seq`), in the order its callers asked. Each page asks the app for its number as it starts
 (`begin_credential_page`, which `main.tsx` calls through `beginCredentialPage`): later than every
-number the file kept or a request carried, and never below the clock in milliseconds, so it stays
-later than every earlier page's when the file is lost, without reading the store, which on Windows
-lists nothing. The page waits for it within the action's keychain deadline; without it in time, or
+number the file kept or a request carried, than the place in every saved entry the app finds, and
+never below the clock in milliseconds. The file can be lost, unreadable or older than the store, and
+the clock set back, so the first page of a launch reads the places in the entries an erase would
+find: those named by the store's listing, by `last_user` and by the file. Windows, which lists
+nothing, is asked for no other name. A later page of the launch reads them again only while one could not be
+read. The page waits for its number within the action's keychain deadline; without it in time, or
 refused, the page takes the clock itself, after the last number it used (kept in local storage as
 `xmpp-credential-page`), and the app learns that number from the page's requests. A save writes
 its place into the entry it saves, in the same keychain write, so a quit or a failed write never
 separates the two, and writes nothing once an erase asked for after it was recorded (it answers
 false), or a save of the same account asked for after it was written. An erase reads each entry it
 finds and leaves one a save asked for after it wrote, as spelled, but erases an older entry or
-copy beside it (macOS keeps old copies of a sign-in, which `delete_copies` erases while the current
-one stays). An entry the store cannot read, such as duplicate Linux items that `keyring` refuses as
-ambiguous though its delete removes them all, stays only when the place the file kept for its
-account's latest save comes after the erase; otherwise it goes, so the erase still finishes.
+copy beside it (`delete_copies`: macOS keeps old copies of a sign-in, and Linux can hold an item an
+earlier `keyring` wrote without a target, or a duplicate; Linux keeps the copy holding the latest
+place and erases nothing while a copy cannot be read). An entry the store cannot read, such as
+duplicate Linux items that `keyring` refuses as ambiguous though its delete removes them all, or one
+whose place does not parse, stays only when the place the file kept for its account's latest save
+comes after the erase; otherwise it goes, so the erase still finishes.
 `last_user` then names the latest entry left, also when a save quit or failed before moving it, or
 an erase removed it as unreadable. A record kept over a restart therefore erases what was saved
 before it was asked for and leaves what was saved after, and one that arrives twice erases nothing
@@ -848,8 +853,10 @@ come. A save behind another account's later save writes its entry without moving
 recorded before it, and fails while that erase fails. That failure starts with
 `earlier-erase-pending:`, and the sign-in form then says that a password saved earlier could not be
 removed yet and how to try again, rather than that the keychain is locked. Before it writes
-anything, a save keeps in the file its account as spelled and the account the `last_user` it
-replaces names, and writes nothing while the file cannot be written, or, where the store lists
+anything, a save keeps in the file its account as spelled, with the place it writes, so a quit right
+after the write leaves the place that spares the entry, and the account the `last_user` it replaces
+names. A failed write puts back the place the entry still holds. It writes nothing while the file
+cannot be written, or, where the store lists
 nothing (Windows) and that account differs, while the app has no file, so an erase after a quit or a
 failed file write still finds both on Windows. A save counts only once its entry is written, so a
 later save of the account is not dropped behind one that failed. An erase is recorded

@@ -545,6 +545,39 @@ impl credentials::SecretStore for DesktopKeyring {
             .map_err(|e| credential_error(&e, "delete"))
     }
 
+    /// Every item `delete` would erase but one holding the latest place
+    /// written into the account's entry: an erase that leaves a later save's
+    /// entry still removes the older copies beside it, which would otherwise
+    /// also make keyring refuse to read the account as ambiguous. Erases
+    /// nothing while a copy cannot be read, or when none holds a place (the
+    /// pointer).
+    #[cfg(target_os = "linux")]
+    fn delete_copies(&self, account: &str) -> Result<(), String> {
+        use keyring::secret_service::{delete_item, get_item_password, SsCredential};
+        let copies = SsCredential::new_with_no_target(self.0, account).map_err(|e| credential_error(&e, "delete"))?;
+        let places = copies
+            .map_matching_items(|item| get_item_password(item).map(|secret| credentials::written_order(&secret).ok().flatten()), false)
+            .map_err(|e| credential_error(&e, "read"))?;
+        let Some(latest) = places.into_iter().flatten().max() else {
+            return Ok(());
+        };
+        let kept = std::cell::Cell::new(false);
+        copies
+            .map_matching_items(
+                |item| {
+                    let place = get_item_password(item).map(|secret| credentials::written_order(&secret).ok().flatten())?;
+                    if place == Some(latest) && !kept.replace(true) {
+                        Ok(())
+                    } else {
+                        delete_item(item)
+                    }
+                },
+                false,
+            )
+            .map(drop)
+            .map_err(|e| credential_error(&e, "delete"))
+    }
+
     #[cfg(target_os = "linux")]
     fn names(&self) -> Result<Vec<String>, String> {
         secret_service_names(self.0, zbus::blocking::Connection::session)
@@ -595,6 +628,13 @@ async fn keyring_task<T: Send + 'static>(
     result
 }
 
+/// The number of a page that begins (see [`credentials::Coordinator::begin_page`]).
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+async fn begin_credential_page() -> Result<u64, String> {
+    keyring_task("number a page", |keyring| Ok(credentials::COORDINATOR.begin_page(keyring))).await
+}
+
 /// Saves a Remember me sign-in at the place `seq` on page `page` (see
 /// [`credentials::Order`]).
 #[cfg(not(target_os = "macos"))]
@@ -631,6 +671,14 @@ fn record_credential_erase(explicit: bool, accounts: Vec<String>, page: u64, seq
 
 // All macOS consumers use the same serialized cache, including prewarm and
 // OpenPGP. The logical layout is shared with iOS without changing its backend.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+async fn begin_credential_page() -> Result<u64, String> {
+    tokio::task::spawn_blocking(|| credentials::COORDINATOR.begin_page(macos_secrets::secrets()))
+        .await
+        .map_err(|e| format!("Keychain task panicked: {e}"))
+}
+
 #[cfg(target_os = "macos")]
 #[tauri::command]
 async fn save_credentials(jid: String, password: String, server: Option<String>, page: u64, seq: u64) -> Result<bool, String> {
@@ -1603,7 +1651,7 @@ fn main() {
             get_idle_time,
             save_credentials,
             get_credentials,
-            credentials::begin_credential_page,
+            begin_credential_page,
             record_credential_erase,
             delete_credentials,
             exit_app,
@@ -2993,6 +3041,31 @@ mod tests {
                 assert_eq!(secret_service_count(PROBE_SERVICE, "bob@example.org"), 0);
                 println!("duplicated pointer, sign-in saved after the logout {save_after_logout}: erased, next sign-in kept");
             }
+            // An older copy beside the entry of a sign-in saved after the
+            // logout was asked for, with no target as keyring 1 wrote it, or
+            // a duplicate keyring refuses to read as ambiguous. The logout's
+            // erase, arriving after that save, removes the copy and leaves
+            // the sign-in, which its one pointer still loads.
+            let folder = std::env::temp_dir().join(format!("fluux-keyring-probe-copies-{}", std::process::id()));
+            for older_copy in [None, Some("default")] {
+                let _ = std::fs::remove_dir_all(&folder);
+                let changes = credentials::Coordinator::new();
+                changes.keep_in(folder.join(credentials::COORDINATOR_FILE_NAME));
+                let logout = changes.ticket();
+                let bob = StoredCredentials { jid: "bob@example.org".into(), password: "fixture-password".into(), server: None };
+                assert!(changes.save(&keyring, &bob, changes.ticket()).unwrap());
+                secret_service_add(PROBE_SERVICE, "bob@example.org", older_copy);
+                assert_eq!(secret_service_count(PROBE_SERVICE, "bob@example.org"), 2);
+                changes.record(false, &[], logout).unwrap();
+                changes.erase(&keyring).unwrap();
+                assert_eq!(secret_service_count(PROBE_SERVICE, "bob@example.org"), 1);
+                assert_eq!(secret_service_count(PROBE_SERVICE, "last_user"), 1);
+                assert_eq!(credentials::load(&keyring).unwrap().unwrap().jid, "bob@example.org");
+                erase_all();
+                assert_eq!(secret_service_count(PROBE_SERVICE, "bob@example.org"), 0);
+                println!("older copy of a later sign-in, target {older_copy:?}: removed, the sign-in kept and loading");
+            }
+            let _ = std::fs::remove_dir_all(&folder);
         }
     }
 
