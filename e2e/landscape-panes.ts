@@ -39,6 +39,16 @@ const box = (page: Page, selector: string) => page.evaluate((s) => {
   return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }
 }, selector)
 
+async function openEmma(page: Page) {
+  const chatId = 'emma@fluux.chat'
+  await page.locator(`.sidebar-row[data-conv-id="${chatId}"]`).click()
+  // The previous column can remain visible while the selected thread loads.
+  const column = page.locator(`[data-conversation-thread="${chatId}"] [data-conversation-column]`)
+  const input = column.locator('textarea.message-input')
+  await expect(input).toBeEditable()
+  return { column, input }
+}
+
 for (const phone of PHONES) {
   test.describe(phone.name, () => {
     test.use({
@@ -71,11 +81,7 @@ for (const phone of PHONES) {
       await expect.poll(() => html(page, 'panes')).toBe(mode)
       expect(await html(page, 'compactLandscape')).toBe('true')
 
-      const chatId = 'emma@fluux.chat'
-      await page.locator(`.sidebar-row[data-conv-id="${chatId}"]`).click()
-      // The starting chat can keep its editor mounted while the selected chat loads.
-      const input = page.locator(`[data-conversation-thread="${chatId}"] textarea.message-input`)
-      await expect(input).toBeEditable()
+      const { input } = await openEmma(page)
       const header = await box(page, '[data-conversation-column] header')
       expect(header!.height).toBeCloseTo(44, 0) // 2.75 rem at 16 px
       // A back arrow only exists when the list is not on screen beside the chat.
@@ -113,8 +119,8 @@ for (const phone of PHONES) {
         expect(main!.left).toBeGreaterThanOrEqual(docked!.right - 1)
         await expect(page.getByTestId('slide-over-backdrop')).toHaveCount(0)
       }
-      await page.locator('.sidebar-row').filter({ hasText: 'Emma Wilson' }).first().click()
-      await expect(page.locator('[data-conversation-column]')).toBeVisible()
+      const { column } = await openEmma(page)
+      await expect(column).toBeVisible()
 
       const backdrop = page.getByTestId('slide-over-backdrop')
       const listColumn = page.getByTestId('sidebar-list-column')
@@ -122,16 +128,16 @@ for (const phone of PHONES) {
         await expect(listColumn).toBeVisible()
         await expect(backdrop).toHaveCount(0)
         const list = await box(page, '[data-testid="sidebar-list-column"]')
-        const chat = await box(page, '[data-conversation-column]')
-        expect(chat!.left).toBeGreaterThanOrEqual(list!.right - 1)
+        const chatLeft = await column.evaluate(el => el.getBoundingClientRect().left)
+        expect(chatLeft).toBeGreaterThanOrEqual(list!.right - 1)
         return
       }
 
       // Closed: the rail stays beside the conversation and the list is away.
       await expect(listColumn).toBeHidden()
       await expect(page.locator('[data-nav="messages"]')).toBeVisible()
-      const chatClosed = await box(page, '[data-conversation-column]')
-      expect(chatClosed!.left).toBeLessThanOrEqual(phone.inset + 56 + 8 + 1)
+      const chatLeft = await column.evaluate(el => el.getBoundingClientRect().left)
+      expect(chatLeft).toBeLessThanOrEqual(phone.inset + 56 + 8 + 1)
 
       // Opened from the rail: the list covers the conversation and the rest is dimmed.
       await page.locator('[data-nav="messages"]').click()
