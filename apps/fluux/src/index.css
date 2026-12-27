@@ -1083,9 +1083,9 @@ em-emoji-picker {
     box-shadow: var(--fluux-shadow-panel);
     overflow: hidden;
   }
-  :root[data-tauri="true"][data-platform="linux"]:not([data-effects="reduced"]) .content-panel {
-    /* WebKitGTK repaints the large blur during the adjacent search spinner's
-       animation, delaying IndexedDB callbacks. Cache the outer shadow as an
+  :root:is([data-tauri="true"], [data-cached-panel-shadow])[data-platform="linux"]:not([data-effects="reduced"]) .content-panel {
+    /* WebKitGTK repaints the large blur during conversation switches and
+       search spinner animations. Cache the outer shadow as an
        image; the 72px gutter contains its blur and the slices keep corners fixed. */
     border-image: var(--fluux-panel-shadow-image) 144 / 144px / 72px stretch;
     outline: 1px solid var(--fluux-panel-border);

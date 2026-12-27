@@ -81,6 +81,7 @@ const SUITES = [
   { name: 'command-palette', testMatch: 'command-palette.ts' },
   { name: 'close-conversation', testMatch: 'close-conversation.ts' },
   { name: 'pinned-top-bar', testMatch: 'pinned-top-bar.ts' },
+  { name: 'panel-shadow', testMatch: 'panel-shadow.ts' },
   { name: 'chat-open-timing', testMatch: 'chat-open-timing.ts' },
   { name: 'keyboard-chat-navigation', testMatch: 'keyboard-chat-navigation.ts' },
   { name: 'long-pickers', testMatch: 'long-pickers.ts' },
@@ -247,7 +248,14 @@ export default defineConfig({
       name: `cached-room-switch-${profile === 'web' ? '' : profile + '-'}${engine.name}`,
       testMatch: ['cached-room-switch.ts', 'cached-chat-switch.ts'],
       metadata: { profile },
-      use: { ...engine.use },
+      use: {
+        ...engine.use,
+        // Desktop Safari advertises macOS even on WebKitGTK. Match the runner
+        // OS without enabling Tauri or changing Chromium's benchmark profile.
+        ...(engine.name === 'webkit' && process.platform === 'linux'
+          ? { userAgent: engine.use.userAgent.replace(/\([^)]*\)/, '(X11; Linux x86_64)') }
+          : {}),
+      },
     }))),
     ...SUITES.flatMap(suite =>
       ENGINES.map(engine => ({

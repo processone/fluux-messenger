@@ -80,6 +80,15 @@ export function isIosDevice(): boolean {
   return navigator.platform === 'MacIntel' && (navigator.maxTouchPoints ?? 0) > 1
 }
 
+/** WebKitGTK repaints the panel blur on thread switches. Blink also advertises
+ * AppleWebKit, but the cached image costs more there. Keep unknown hosts on CSS. */
+export function needsCachedWebPanelShadow(): boolean {
+  const { shell, os } = platform()
+  if (shell !== 'web' || os !== 'linux' || typeof navigator === 'undefined') return false
+  const ua = navigator.userAgent
+  return /AppleWebKit\//.test(ua) && !/Android|Chrom(?:e|ium)\//i.test(ua)
+}
+
 /** Device identity stays mobile when a phone rotates or gains a mouse; touch desktops stay desktop. */
 export function isMobileDevice(): boolean {
   const { shell } = platform()
