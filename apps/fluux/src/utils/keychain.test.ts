@@ -390,6 +390,66 @@ describe('keychain utilities', () => {
       expect(errorSpy).toHaveBeenCalled()
       errorSpy.mockRestore()
     })
+
+    // FLM-2197 review: the app can reject an erase record it could not keep
+    // across a restart. The logout goes on, and its erase sends the record
+    // again first; once the app confirms it, it is not sent again.
+    it('sends an erase record the app rejected again before the erase', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        mockInvoke.mockRejectedValueOnce(new Error('Credential changes could not be kept')).mockResolvedValue(undefined)
+
+        await markCredentialErasePending({ force: true })
+        await deleteCredentials({ purpose: 'logout' })
+        await deleteCredentials()
+
+        expect(mockInvoke.mock.calls).toEqual([
+          ['record_credential_erase', { explicit: true, accounts: [] }],
+          ['record_credential_erase', { explicit: true, accounts: [] }],
+          ['delete_credentials'],
+          ['delete_credentials'],
+        ])
+      } finally { errors.mockRestore() }
+    })
+
+    // FLM-2197 review: an erase record the app holds unanswered does not hold
+    // the logout past the keychain deadline. Until the app confirms it, a
+    // save or a read sends it again first and goes no further; a late answer
+    // confirms it.
+    it('goes on past a held erase record, saving and reading nothing until the app confirms it', async () => {
+      vi.useFakeTimers()
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        const answers: Array<() => void> = []
+        mockInvoke.mockImplementation((command: string) => command === 'record_credential_erase'
+          ? new Promise<void>(resolve => { answers.push(resolve) })
+          : Promise.resolve(command === 'save_credentials' ? true : null))
+
+        let recorded = false
+        const logout = markCredentialErasePending().then(() => { recorded = true })
+        await vi.dynamicImportSettled()
+        await vi.advanceTimersByTimeAsync(2499)
+        expect(recorded).toBe(false)
+        await vi.advanceTimersByTimeAsync(1)
+        await logout
+
+        const refused = expect(saveCredentials('bob@example.org', 'bob-secret', null)).rejects.toThrow('not confirmed')
+        await vi.advanceTimersByTimeAsync(2500)
+        await refused
+        const read = getCredentials()
+        await vi.advanceTimersByTimeAsync(2500)
+        expect(await read).toBeNull()
+        expect(mockInvoke.mock.calls.map(([command]) => command))
+          .toEqual(['record_credential_erase', 'record_credential_erase', 'record_credential_erase'])
+
+        answers[0]()
+        await vi.advanceTimersByTimeAsync(0)
+        await saveCredentials('bob@example.org', 'bob-secret', null)
+        expect(mockInvoke.mock.calls.slice(3).map(([command]) => command)).toEqual(['save_credentials'])
+        expect(hasSavedCredentials()).toBe(true)
+      } finally { errors.mockRestore(); warnings.mockRestore(); vi.useRealTimers() }
+    })
   })
 
   describe('localStorage synchronization', () => {
