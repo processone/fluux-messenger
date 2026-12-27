@@ -305,7 +305,9 @@ and the plugin confirms it is gone; saves and deletions run one at a time in the
 order asked, so a deletion lands after every earlier save and before every later
 one. Logout asks for its deletion before it disconnects, so a sign-in made on the
 form that opens saves after it. When a deletion is not confirmed, the sign-in form
-says so until a later deletion or save replaces the record; clearing Fluux's
+says so for the rest of that launch, or until a later deletion or save replaces
+the record. The notice is kept in memory only, so it is gone once Android ends the
+app, although the app still leaves the kept password unused. Clearing Fluux's
 storage in Android settings is the last resort, and also deletes all other local
 Fluux data. Only a read that finds no file, or one the key cannot open, clears the
 web app's saved-sign-in flag; any other read failure keeps it, so the next launch

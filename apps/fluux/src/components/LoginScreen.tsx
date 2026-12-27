@@ -141,6 +141,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
     if (!saved || savedSignInFits(saved, next.jid ?? saved.jid, next.server ?? saved.server ?? '')) return
     autofilledFrom.current = null
     setPassword('')
+    setLoadedFromKeychain(false)
   }, [])
   const [credentialsModified, setCredentialsModified] = useState(false)
   const [usesKeychain, setUsesKeychain] = useState(false)

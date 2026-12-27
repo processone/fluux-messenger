@@ -862,6 +862,8 @@ describe('LoginScreen saved password on Android', () => {
 
         await waitFor(() => expect(field(container, 'jid')).toHaveValue('other@example.com'))
         expect(field(container, 'password')).toHaveValue('')
+        // FLM-2167 review: nor does the form still say it filled the password.
+        expect(screen.queryByText('login.credentialsLoaded')).toBeNull()
     })
 
     // FLM-2167 review, the captain's choice: a saved password is bound to its
@@ -886,6 +888,7 @@ describe('LoginScreen saved password on Android', () => {
 
         await waitFor(() => expect(field(container, 'server')).not.toHaveValue('example.com'))
         expect(field(container, 'password')).toHaveValue('')
+        expect(screen.queryByText('login.credentialsLoaded')).toBeNull()
     })
 
     it('keeps the saved password while the server still leads to the same place', async () => {
