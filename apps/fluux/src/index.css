@@ -1914,9 +1914,12 @@ input[type="range"]::-moz-range-thumb {
 }
 /* The image viewer paints its picture after those controls, so a tall one would
    cover them: the picture starts below the controls (1rem offset, 2.5rem
-   buttons) and its 85% limit applies to the height left under them. */
+   buttons) and its 85% limit applies to the height left under them. That
+   height also stops above the navigation bar, as the composer's bottom padding
+   does, so the centred picture and filename stay clear of the gesture handle. */
 :root[data-platform="android"] .viewer-media-below-controls {
   padding-top: calc(3.5rem + max(env(safe-area-inset-top), var(--android-system-bars-inset-top, 0px)));
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-navigation-inset-bottom, 0px));
 }
 :root[data-platform="android"] .viewer-media-below-controls > img {
   max-height: 85%;

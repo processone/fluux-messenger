@@ -1,7 +1,8 @@
 /**
  * Regression intent: in the Android app held in landscape, the status bar covered the Messages
  * header and the conversation's More actions, and the image and avatar viewers' Close and Save
- * buttons. Android System WebView 133 fills
+ * buttons; moving the image viewer's picture down must not push its filename under the gesture
+ * handle. Android System WebView 133 fills
  * env(safe-area-inset-top) from the display cutout alone, and in landscape the cutout is on a side.
  * KeyboardInsetsPlugin.kt publishes the system bars' top inset as --android-system-bars-inset-top.
  * This owns the page's use of that value; its native delivery needs an Android device or emulator.
@@ -19,6 +20,8 @@ import { bootDemo } from './harness/demoBoot'
 import { activateChat } from './harness/scrollHarness'
 
 const STATUS_BAR = 24
+/** The gesture navigation bar a Pixel 7-profile Android 16 emulator publishes as --android-navigation-inset-bottom, in either orientation. */
+const NAVIGATION_BAR = 24
 
 /**
  * The header controls the report named, each measured by the top edge of what is drawn. Icon
@@ -162,7 +165,7 @@ test.describe('Android status bar inset in landscape viewers', () => {
   test.use(androidLandscape(800))
 
   // The image and avatar viewers are fixed overlays over the status bar, outside #root's padding.
-  test('keeps the image and avatar viewers’ buttons, and a tall picture, below the published status bar', async ({ page }) => {
+  test('keeps the image and avatar viewers’ buttons, and a tall picture, between the published system bars', async ({ page }) => {
     // Their rules apply only in the Android app, whose <html> carries data-platform="android"; the
     // web build reads an Android user agent as linux, so the page is marked as the app marks it.
     await page.evaluate(() => { document.documentElement.dataset.platform = 'android' })
@@ -182,6 +185,9 @@ test.describe('Android status bar inset in landscape viewers', () => {
     await expect(imageViewer).toBeHidden()
 
     await publishNativeInset(page, STATUS_BAR)
+    await page.evaluate(value => {
+      document.documentElement.style.setProperty('--android-navigation-inset-bottom', `${value}px`)
+    }, NAVIGATION_BAR)
     await openImage()
     for (const top of await buttonTops([close, save])) expect.soft(top).toBeGreaterThanOrEqual(STATUS_BAR)
     // The picture is drawn after the buttons: it must start below them and stay whole on screen.
@@ -189,6 +195,10 @@ test.describe('Android status bar inset in landscape viewers', () => {
     await expect(picture).toBeInViewport({ ratio: 1 })
     const closeBox = (await close.boundingBox())!
     expect((await picture.boundingBox())!.y).toBeGreaterThanOrEqual(closeBox.y + closeBox.height)
+    // The filename under the picture must end above the navigation bar, where the gesture handle is drawn.
+    const filename = imageViewer.getByText('status-bar-tall.png', { exact: true })
+    const filenameBox = (await filename.boundingBox())!
+    expect(filenameBox.y + filenameBox.height).toBeLessThanOrEqual(page.viewportSize()!.height - NAVIGATION_BAR)
     // Playwright clicks Close's centre and fails if another element is on top at that point.
     await close.click()
     await expect(imageViewer).toBeHidden()

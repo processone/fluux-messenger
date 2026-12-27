@@ -250,7 +250,9 @@ The viewers' black backdrops cover the whole window, status bar included. Their
 Close and Save buttons start below the same top inset as the app's top padding,
 the larger of `--android-system-bars-inset-top` and `env(safe-area-inset-top)`,
 in portrait and landscape. The image viewer's picture starts below those
-buttons, so a tall picture never covers them.
+buttons, so a tall picture never covers them, and the picture and its filename
+end above the larger of `--android-navigation-inset-bottom` and
+`env(safe-area-inset-bottom)`, clear of the gesture handle.
 
 ## Proxy, generated configuration and limitations
 
