@@ -3,6 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import { bootDemo } from './harness/demoBoot'
 import { syncEngineGeometry } from './harness/compositorSync'
 import { activateChat, navigateToStressRoom } from './harness/scrollHarness'
+import { expectIndexedBody } from './harness/searchIndex'
 import { ROOM_JID } from '../apps/fluux/src/demo/constants'
 
 const locales = Object.fromEntries(['en', 'fr'].map(lang => [lang,
@@ -268,6 +269,7 @@ for (const lang of ['en', 'fr'] as const) {
         const message = state.messages.get(conversation.id).find((message: { id: string }) => message.id === 'demo-emma-0c')
         return { body: message.body as string, name: conversation.name as string }
       })
+      await expectIndexedBody(page, hit.body)
       await field.fill('CSS transforms')
       const result = page.locator('[data-search-result-id]').filter({ hasText: hit.body })
       await expect(result).toBeVisible()
