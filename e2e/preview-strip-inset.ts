@@ -5,7 +5,8 @@ import { bootDemo } from './harness/demoBoot'
 // Ignore and Accept and the Saved preview's Go to message drew under the navigation bar, so a finger
 // tap reached the system buttons instead. Native insets as the Android 16 emulators published them:
 // 48 CSS px on a Pixel 7 held upright, and 56.205128 on an unfolded Pixel 9 Pro Fold, whose taskbar
-// carries the buttons and whose two-pane layout is the only phone layout that shows the Saved preview.
+// carries the buttons along the bottom. The Saved preview needs a two-pane or slide-over layout: a phone
+// held upright shows only the Saved list, and in landscape the buttons move to the side.
 // e2e/search-preview-inset.ts owns how the shared value reconciles env() with the native inset and
 // with a docked keyboard; this file owns that these two strips take it.
 const PHONE_NAVIGATION_INSET = 48

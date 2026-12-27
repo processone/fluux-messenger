@@ -214,11 +214,11 @@ focus alone does not identify whether the keyboard is visible.
 The sidebar account footer also uses the larger value when the keyboard is closed,
 keeping the account button above the navigation area without widening the gap twice.
 The bottom strips of the Search result, Saved message and message request previews do the
-same, so their actions stay clear of the three-button navigation bar. The Saved message
-preview only appears in a two-pane layout, which on a phone means an unfolded foldable or
-landscape. When the keyboard is docked, the account footer keeps its ordinary WebView
-spacing, while the preview strips keep only their own gap. The icon rail and other sidebar
-surfaces do not use the native fallback.
+same, so their actions stay clear of the three-button navigation bar along the bottom edge.
+The Saved message preview only appears in the two-pane and slide-over layouts, which on a
+phone means an unfolded foldable or landscape. When the keyboard is docked, the account
+footer keeps its ordinary WebView spacing, while the preview strips keep only their own
+gap. The icon rail and other sidebar surfaces do not use the native fallback.
 
 ## Status bar
 
