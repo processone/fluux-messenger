@@ -91,6 +91,7 @@ describe('the page identity on names writes', () => {
     postMessage.mockResolvedValue(true)
     mockInvoke.mockClear()
     await clearAppleConversationMirror()
+    expect(sent().length).toBeGreaterThanOrEqual(1)
     expect(sent().every(names => names.document === postMessage.mock.calls[0][0])).toBe(true)
   })
 

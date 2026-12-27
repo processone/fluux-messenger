@@ -1137,6 +1137,10 @@ import WebKit
     /// installed on a real `WKWebView`; pages register through `webkit.messageHandlers`, a reload replaces the
     /// page, and the production writer then refuses the retired page's late write and keeps the new page's
     /// saved state. A frame inside the app, another site and another web view cannot take ownership.
+    /// Proves the production handler, registration order and writer on a macOS web view navigated from page to
+    /// page. It does not prove the iPhone's own reload, or two consecutive registration failures: the writer's
+    /// refusal of an unregistered write is covered by `staleDocuments`, and the iPhone lifecycle by the real-phone
+    /// proof.
     static func reloadedPages() throws {
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -1192,10 +1196,11 @@ import WebKit
             if filtered { payload["mentionsOnlyRooms"] = [room] }
             if signedOut { payload["signedOut"] = true }
             let names = try! JSONDecoder().decode(SharedNames.self, from: JSONSerialization.data(withJSONObject: payload))
-            var published = false, finished = false
+            var published = false
+            let finished = DispatchSemaphore(value: 0)
             ShareSuggestions.update(names, root: root, document: gate, deleteAll: { $0(nil) }, delete: { $1(nil) },
-                                    accountChanged: {}, published: { published = true }) { _ in finished = true }
-            spin({ finished }, "the write completes")
+                                    accountChanged: {}, published: { published = true }) { _ in finished.signal() }
+            precondition(finished.wait(timeout: .now() + 10) == .success, "the write completes")
             return published
         }
         load("page-A")
