@@ -226,16 +226,16 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
     return () => { cancelled = true }
   }, [previewResult])
 
-  // An archive page can bring the message a reply in view quotes. Authors are only
-  // added: a lookup that fails now must not show a reply already known to quote
-  // someone ignored.
+  // An archive page can bring the message a reply in view quotes. Authors are added,
+  // or replace one known only by nick, never dropped: a lookup that fails now must not
+  // show a reply already known to quote someone ignored.
   useEffect(() => {
     if (isSearchingMAM || !previewResult?.isRoom || loadedResult !== previewResult) return
     let cancelled = false
     void findQuotedAuthors(previewResult.conversationId, roomRows(messages)).then((quoted) => {
       if (cancelled) return
       setQuotedAuthors((prev) => {
-        const added = [...quoted].filter(([key]) => !prev.has(key))
+        const added = [...quoted].filter(([key, author]) => !prev.has(key) || (!prev.get(key)!.occupantId && !!author.occupantId))
         return added.length > 0 ? new Map([...prev, ...added]) : prev
       })
     })

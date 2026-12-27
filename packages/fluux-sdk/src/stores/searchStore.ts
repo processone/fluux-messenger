@@ -260,9 +260,18 @@ let mamRsmCursor: string | undefined
 /** AbortController for paging search */
 let pagingAbortController: AbortController | null = null
 
-function supersedeArchiveSearch(): number {
+/**
+ * Cancels the archive search running. Unless `keepFetched` (loading more of the
+ * same search), what earlier requests fetched is retired too: a search that returns
+ * to the same words starts from its own pages.
+ */
+function supersedeArchiveSearch(keepFetched = false): number {
   const controller = pagingAbortController
   pagingAbortController = null
+  if (!keepFetched) {
+    archiveHits = null
+    archiveRows = null
+  }
   // Invalidate before aborting: abort listeners may observe or replace the active search.
   const generation = ++mamSearchGeneration
   controller?.abort()
@@ -502,9 +511,16 @@ function roomResultVisible(
  */
 async function findQuotedAuthor(roomJid: string, replyTo: { id: string; to?: string }, rows: readonly RoomMessage[] = []): Promise<QuotedAuthor | undefined> {
   const local = [...rows, ...(roomStore.getState().messages.get(roomJid) ?? []), ...fetchedArchiveRows(roomJid)]
+  const inRoom = local.filter(message => message.roomJid === roomJid)
   const quoted = await getMessageByReference('room', roomJid, replyTo.id, replyTo.to, local).catch(() =>
-    selectRoomReference(resolveMessageReference(local.filter(message => message.roomJid === roomJid), replyTo.id, 'archive-first'), replyTo.to, true))
-  if (quoted) return { occupantId: quoted.occupantId, nick: quoted.nick }
+    selectRoomReference(resolveMessageReference(inRoom, replyTo.id, 'archive-first'), replyTo.to, true))
+  // Copies of one message can differ: a cached copy may name only the nick where the
+  // archive's copy carries the occupant id, which is the stronger evidence.
+  const stamped = quoted && !quoted.occupantId
+    ? selectRoomReference(resolveMessageReference(inRoom.filter(message => message.occupantId), replyTo.id, 'archive-first'), replyTo.to, true)
+    : undefined
+  const author = stamped ?? quoted
+  if (author) return { occupantId: author.occupantId, nick: author.nick }
   const indexed = await searchIndex.getRoomSendersByStanzaId(roomJid, replyTo.id).catch(() => [])
   const [first] = indexed
   return first && indexed.every(sender => sender.occupantId === first.occupantId && sender.nick === first.nick) ? first : undefined
@@ -1079,7 +1095,7 @@ async function executeMAMSearch(append: boolean): Promise<void> {
   const query = state.query
   if ((!query && !state.pickedFilters.length) || !clientRef) return
 
-  const generation = supersedeArchiveSearch()
+  const generation = supersedeArchiveSearch(append)
   const isCurrent = searchSnapshot()
   const scope = state.searchScope
   const supportsFulltext = connectionStore.getState().mamFulltextSearch
@@ -1266,21 +1282,22 @@ function withArchiveReplyTargets(localResults: SearchResult[], hits: SearchResul
 }
 
 /**
- * Gives replies in `roomJid` that lack a quoted author the one a fetched archive
+ * Gives replies in `roomJid` the author of the quoted message a fetched archive
  * `page` names, as `findQuotedAuthor` reads a page: a reply shown before an older
- * page brought the message it quotes is then judged by that message. Each hit maps
- * to one object across the lists it sits in, and a hit the page names nothing for
- * stays the same object.
+ * page brought the message it quotes is then judged by that message. An author known
+ * only by nick gives way to the occupant id the page shows; one with an occupant id
+ * stays. Each hit maps to one object across the lists it sits in, and a hit the page
+ * changes nothing for stays the same object.
  */
 function quoteAuthorsFromPage(roomJid: string, page: RoomMessage[]): (hit: SearchResult) => SearchResult {
   const mapped = new Map<SearchResult, SearchResult>()
   return hit => {
     const replyTo = hit.replyTo
-    if (!hit.isRoom || hit.conversationId !== roomJid || !replyTo?.id || hit.quotedAuthor) return hit
+    if (!hit.isRoom || hit.conversationId !== roomJid || !replyTo?.id || hit.quotedAuthor?.occupantId) return hit
     let next = mapped.get(hit)
     if (!next) {
       const quoted = selectRoomReference(resolveMessageReference(page, replyTo.id, 'archive-first'), replyTo.to, true)
-      next = quoted ? { ...hit, quotedAuthor: { occupantId: quoted.occupantId, nick: quoted.nick } } : hit
+      next = quoted && (!hit.quotedAuthor || quoted.occupantId) ? { ...hit, quotedAuthor: { occupantId: quoted.occupantId, nick: quoted.nick } } : hit
       mapped.set(hit, next)
     }
     return next

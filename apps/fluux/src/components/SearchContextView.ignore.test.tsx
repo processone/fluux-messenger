@@ -188,14 +188,14 @@ describe('search preview with an occupant ignored in the room', () => {
     expect(screen.queryByTestId('row-olivia-reply-late')).not.toBeInTheDocument()
   })
 
-  it('hides a reply beside the previewed match once an archive page shows what it quotes, keeping that match open', async () => {
+  it('hides a reply beside the previewed match once an archive page shows what it quotes, keeping that match open, over a cached copy naming only a nick', async () => {
     joinWithEmmaGone()
     const quoted = message('emma-board', 'Emma', 'Retro board is ready', 0, { occupantId: emmaOccupantId })
     const reply = message('olivia-board-reply', 'Olivia', 'Nice retro board', 2, {
       occupantId: 'Pq7rT2mXw9LcBe', replyTo: { id: quoted.stanzaId!, to: `${room}/Emma`, fallbackBody: quoted.body },
     })
     const target = message('olivia-board-target', 'Olivia', 'Retro starts at four', 3, { occupantId: 'Pq7rT2mXw9LcBe' })
-    await saveMessages('room', [reply, target])
+    await saveMessages('room', [{ ...quoted, occupantId: undefined }, reply, target])
     const previewResult = {
       indexId: target.id, messageId: target.id, isRoom: true, conversationId: room, conversationName: 'Team', from: target.from,
       stanzaId: target.stanzaId, body: target.body, timestamp: +target.timestamp, source: 'local' as const, matchSnippet: null,

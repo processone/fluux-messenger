@@ -408,9 +408,10 @@ describe('search with an occupant ignored in the room', () => {
     expect(searches).not.toHaveBeenCalled()
   })
 
-  it('takes a reply indexed before reply targets were recorded, and its preview, off screen when the archive returns only the message it quotes', async () => {
+  it('takes a reply indexed before reply targets were recorded, and its preview, off screen when the archive returns only the message it quotes, over a cached copy naming only a nick', async () => {
     joinDesignWithEmmaMuted()
     await keep([designReply])
+    await cache.saveMessages('room', [{ ...emmaDesign, occupantId: undefined }])
     await forgetReplyTargets()
     setSearchClient({ messages: { searchRoomMessages: vi.fn().mockResolvedValue({ messages: [{ ...emmaDesign, isDelayed: true }], complete: true, page: {} }) } } as unknown as XMPPClient)
     connectionStore.getState().setMAMFulltextSearch(true)
@@ -448,6 +449,34 @@ describe('search with an occupant ignored in the room', () => {
     await vi.waitFor(() => expect(contextBodies(recent.indexId)).toEqual([]))
     expect(shownBodies()).toEqual([designOlder.body, designRecent.body].sort())
     expect(searchStore.getState().previewResult?.indexId).toBe(recent.indexId)
+  })
+
+  it('uses nothing an earlier archive request fetched once the same words are searched again', async () => {
+    joinDesignWithEmmaMuted()
+    vi.mocked(index.indexMessages).mockRejectedValue(new Error('QuotaExceededError'))
+    let release!: (page: unknown) => void
+    const held = new Promise(resolve => { release = resolve })
+    const searchRoomMessages = vi.fn()
+      .mockResolvedValueOnce({ messages: [emmaDesign, designRecent].map(row => ({ ...row, isDelayed: true })), complete: true, page: {} })
+      .mockReturnValueOnce(held)
+    setSearchClient({ messages: { searchRoomMessages } } as unknown as XMPPClient)
+    connectionStore.getState().setMAMFulltextSearch(true)
+    await search('standup')
+    searchStore.getState().searchMAM()
+    await waitForState(() => !searchStore.getState().isSearchingMAM)
+    expect(shownBodies()).toEqual([designRecent.body])
+    await search('lunch')
+    await search('standup')
+    searchStore.getState().searchMAM()
+    await vi.waitFor(() => expect(searchRoomMessages).toHaveBeenCalledTimes(2))
+
+    ignoreStore.getState().addIgnored(design, { identifier: 'Mi8aK2sLd5FgHj', displayName: 'Mia' })
+    await settle()
+    expect(shownBodies()).toEqual([])
+    release({ messages: [{ ...designReply, isDelayed: true }], complete: true, page: {} })
+    await waitForState(() => !searchStore.getState().isSearchingMAM)
+
+    expect(shownBodies()).toEqual([designReply.body])
   })
 
   it('takes a local reply and its preview off screen once archive search shows it quotes them', async () => {
