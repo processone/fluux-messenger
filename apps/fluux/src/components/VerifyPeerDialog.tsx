@@ -144,7 +144,7 @@ export function VerifyPeerDialog({
   )
 }
 
-// Keep the fingerprint grouping identical to EncryptionSettings.
+// Keep the fingerprint grouping identical to SecurityTab's formatFingerprint.
 function formatFingerprint(fp: string): string {
   return fp.match(/.{1,4}/g)?.join(' ') ?? fp
 }
