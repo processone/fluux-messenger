@@ -1434,7 +1434,7 @@ where
     // Shared activity timestamp for inactivity watchdog (epoch millis)
     let last_activity = Arc::new(AtomicU64::new(now_millis()));
 
-    // Set once the client's stream close has been handed to the upstream writer.
+    // Set once the client direction starts writing the client's stream close upstream.
     let stream_close_queued = Arc::new(AtomicBool::new(false));
 
     // Most recent upstream stream-error condition (if any), captured by the
@@ -1445,13 +1445,13 @@ where
     for text in pending_ws_texts {
         let translated = translate_ws_to_tcp(&text);
         debug!(data = %translated, "WS->TLS translated (buffered pre-bridge)");
+        if translated == STREAM_CLOSE {
+            stream_close_queued.store(true, Ordering::Release);
+        }
         tls_write
             .write_all(translated.as_bytes())
             .await
             .map_err(|e| format!("Failed to write buffered client stanza to TLS: {}", e))?;
-        if translated == STREAM_CLOSE {
-            stream_close_queued.store(true, Ordering::Release);
-        }
         last_activity.store(now_millis(), Ordering::Relaxed);
     }
 
@@ -1470,12 +1470,13 @@ where
 
                     debug!(data = %translated, "WS->TLS translated");
 
+                    // Before the write, which can itself wait on a slow server.
+                    if translated == STREAM_CLOSE {
+                        close_queued_by_client.store(true, Ordering::Release);
+                    }
                     if let Err(e) = tls_write.write_all(translated.as_bytes()).await {
                         error!(error = %e, "WS->TLS write error");
                         return BridgeEndReason::TlsReadError;
-                    }
-                    if translated == STREAM_CLOSE {
-                        close_queued_by_client.store(true, Ordering::Release);
                     }
                     activity_ws.store(now_millis(), Ordering::Relaxed);
                 }
@@ -1543,8 +1544,9 @@ where
                         {
                             debug!(error = %e, "TLS->WS write error (WebSocket likely closed)");
                             // Server traffic racing the client's close must not cancel
-                            // the client direction's flush of that close: give it the
-                            // same bound to finish and end the bridge first.
+                            // the client direction while it writes or flushes that
+                            // close: give it the same bound to finish and end the
+                            // bridge first.
                             if close_queued_for_tls.load(Ordering::Acquire) {
                                 tokio::time::sleep(UPSTREAM_FLUSH_TIMEOUT).await;
                             }
@@ -2180,18 +2182,46 @@ mod tests {
         }
     }
 
-    /// Upstream stand-in for a TLS stream under backpressure: like tokio-rustls,
-    /// it accepts writes into a buffer and sends them only when a flush
-    /// completes, which takes `flush_delay`. Once the flush has started, the
-    /// server sends one stanza, as a contact's presence can arrive at any moment.
+    #[derive(Clone, Copy, Debug)]
+    enum Stall {
+        Write,
+        Flush,
+    }
+
+    /// Upstream stand-in for a TLS stream under backpressure. Like tokio-rustls,
+    /// it buffers accepted writes and sends them to the server only when flushed.
+    /// Either the write of the client's stream close or the flush after it stalls
+    /// for 200 ms. Meanwhile the server keeps sending presence stanzas, as
+    /// contacts' presence can arrive at any moment.
     struct BackpressuredUpstream {
+        stall: Stall,
+        stalled: bool,
+        stall_timer: Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
         buffered: Vec<u8>,
         sent: Arc<std::sync::Mutex<Vec<u8>>>,
-        flush_delay: std::time::Duration,
-        flush_timer: Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
-        inbound: Option<&'static [u8]>,
-        flush_started: bool,
+        close_seen: Option<tokio::sync::oneshot::Sender<()>>,
         reader: Option<std::task::Waker>,
+    }
+
+    impl BackpressuredUpstream {
+        fn poll_stall(&mut self, cx: &mut std::task::Context<'_>) -> std::task::Poll<()> {
+            use std::future::Future;
+            if !self.stalled {
+                self.stalled = true;
+                if let Some(reader) = self.reader.take() {
+                    reader.wake();
+                }
+            }
+            let timer = self.stall_timer.get_or_insert_with(|| {
+                Box::pin(tokio::time::sleep(std::time::Duration::from_millis(200)))
+            });
+            if timer.as_mut().poll(cx).is_pending() {
+                return std::task::Poll::Pending;
+            }
+            self.stall_timer = None;
+            self.stalled = false;
+            std::task::Poll::Ready(())
+        }
     }
 
     impl tokio::io::AsyncRead for BackpressuredUpstream {
@@ -2201,23 +2231,33 @@ mod tests {
             buf: &mut tokio::io::ReadBuf<'_>,
         ) -> std::task::Poll<std::io::Result<()>> {
             let this = self.get_mut();
-            if !this.flush_started {
+            if !this.stalled {
                 this.reader = Some(cx.waker().clone());
-            } else if let Some(stanza) = this.inbound.take() {
-                buf.put_slice(stanza);
-                return std::task::Poll::Ready(Ok(()));
+                return std::task::Poll::Pending;
             }
-            std::task::Poll::Pending
+            buf.put_slice(
+                b"<presence from='juliet@example.org/balcony' to='romeo@example.org/orchard'/>",
+            );
+            std::task::Poll::Ready(Ok(()))
         }
     }
 
     impl tokio::io::AsyncWrite for BackpressuredUpstream {
         fn poll_write(
             self: std::pin::Pin<&mut Self>,
-            _: &mut std::task::Context<'_>,
+            cx: &mut std::task::Context<'_>,
             buf: &[u8],
         ) -> std::task::Poll<std::io::Result<usize>> {
-            self.get_mut().buffered.extend_from_slice(buf);
+            let this = self.get_mut();
+            if buf == STREAM_CLOSE.as_bytes() {
+                if let Some(close_seen) = this.close_seen.take() {
+                    let _ = close_seen.send(());
+                }
+                if matches!(this.stall, Stall::Write) && this.poll_stall(cx).is_pending() {
+                    return std::task::Poll::Pending;
+                }
+            }
+            this.buffered.extend_from_slice(buf);
             std::task::Poll::Ready(Ok(buf.len()))
         }
 
@@ -2225,22 +2265,10 @@ mod tests {
             self: std::pin::Pin<&mut Self>,
             cx: &mut std::task::Context<'_>,
         ) -> std::task::Poll<std::io::Result<()>> {
-            use std::future::Future;
             let this = self.get_mut();
-            if !this.flush_started {
-                this.flush_started = true;
-                if let Some(reader) = this.reader.take() {
-                    reader.wake();
-                }
-            }
-            let delay = this.flush_delay;
-            let timer = this
-                .flush_timer
-                .get_or_insert_with(|| Box::pin(tokio::time::sleep(delay)));
-            if timer.as_mut().poll(cx).is_pending() {
+            if matches!(this.stall, Stall::Flush) && this.poll_stall(cx).is_pending() {
                 return std::task::Poll::Pending;
             }
-            this.flush_timer = None;
             let data = std::mem::take(&mut this.buffered);
             this.sent.lock().unwrap().extend(data);
             std::task::Poll::Ready(Ok(()))
@@ -2256,55 +2284,68 @@ mod tests {
 
     // Logging out must end the server's session: the client's <close/> has to reach the
     // server as </stream:stream>, or the server holds the session for resumption and
-    // contacts keep seeing the user online. Here TLS still holds it buffered when the
-    // client's WebSocket closes, and a server stanza arrives while it is being flushed.
+    // contacts keep seeing the user online. Here the WebView drops its socket right after
+    // sending it, as the sign-in screen's reload does, while TLS is still writing or
+    // flushing it and server stanzas keep arriving.
     #[tokio::test]
-    async fn client_stream_close_reaches_server_through_slow_flush_and_server_traffic() {
-        let local = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = local.local_addr().unwrap();
-        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let upstream = BackpressuredUpstream {
-            buffered: Vec::new(),
-            sent: sent.clone(),
-            flush_delay: std::time::Duration::from_millis(100),
-            flush_timer: None,
-            inbound: Some(
-                b"<presence from='juliet@example.org/balcony' to='romeo@example.org/orchard'/>",
-            ),
-            flush_started: false,
-            reader: None,
-        };
-        let (stop, _) = tokio::sync::broadcast::channel(1);
-        let receiver = stop.subscribe();
-        let bridge = tokio::spawn(async move {
-            let (socket, _) = local.accept().await.unwrap();
-            let ws = tokio_tungstenite::accept_async(socket).await.unwrap();
-            bridge_websocket_tls(ws, upstream, receiver, None,
-                vec!["<open xmlns='urn:ietf:params:xml:ns:xmpp-framing' to='example.org' version='1.0'/>".into()], 1, None).await
-        });
-        let (mut document, _) = tokio_tungstenite::connect_async(format!("ws://{address}"))
-            .await
-            .unwrap();
-        document
-            .send(Message::Text(
-                r#"<close xmlns="urn:ietf:params:xml:ns:xmpp-framing"/>"#.into(),
-            ))
-            .await
-            .unwrap();
-        document.close(None).await.unwrap();
+    async fn client_stream_close_reaches_server_through_slow_write_or_flush_and_server_traffic() {
+        for stall in [Stall::Write, Stall::Flush] {
+            let local = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = local.local_addr().unwrap();
+            let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let (close_seen, close_seen_rx) = tokio::sync::oneshot::channel();
+            let upstream = BackpressuredUpstream {
+                stall,
+                stalled: false,
+                stall_timer: None,
+                buffered: Vec::new(),
+                sent: sent.clone(),
+                close_seen: Some(close_seen),
+                reader: None,
+            };
+            let (stop, _) = tokio::sync::broadcast::channel(1);
+            let receiver = stop.subscribe();
+            let bridge = tokio::spawn(async move {
+                let (socket, _) = local.accept().await.unwrap();
+                let ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+                bridge_websocket_tls(ws, upstream, receiver, None,
+                    vec!["<open xmlns='urn:ietf:params:xml:ns:xmpp-framing' to='example.org' version='1.0'/>".into()], 1, None).await
+            });
+            let socket = TcpStream::connect(address).await.unwrap();
+            let (mut document, _) =
+                tokio_tungstenite::client_async(format!("ws://{address}"), socket)
+                    .await
+                    .unwrap();
+            document
+                .send(Message::Text(
+                    r#"<close xmlns="urn:ietf:params:xml:ns:xmpp-framing"/>"#.into(),
+                ))
+                .await
+                .unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(2), close_seen_rx)
+                .await
+                .unwrap()
+                .unwrap();
+            // Reset rather than close, so the bridge's next send to the page fails.
+            document.get_ref().set_zero_linger().unwrap();
+            drop(document);
 
-        tokio::time::timeout(std::time::Duration::from_secs(3), bridge)
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        let sent = String::from_utf8(sent.lock().unwrap().clone()).unwrap();
-        assert!(sent.starts_with("<?xml"), "upstream received: {sent}");
-        assert!(
-            sent.ends_with("</stream:stream>"),
-            "upstream received: {sent}"
-        );
-        drop(stop);
+            tokio::time::timeout(std::time::Duration::from_secs(3), bridge)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let sent = String::from_utf8(sent.lock().unwrap().clone()).unwrap();
+            assert!(
+                sent.starts_with("<?xml"),
+                "{stall:?}: upstream received: {sent}"
+            );
+            assert!(
+                sent.ends_with("</stream:stream>"),
+                "{stall:?}: upstream received: {sent}"
+            );
+            drop(stop);
+        }
     }
 
     // FLM-403 F29: the fallback must not wait on page scripts, even during STARTTLS setup.
