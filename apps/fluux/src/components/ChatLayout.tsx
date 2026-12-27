@@ -757,6 +757,14 @@ function ChatLayoutContent() {
   const switchingRoom = sidebarView === 'rooms' && roomActivationPending && !!roomLanding &&
     !!activeRoomJid && roomLanding !== activeRoomJid
   const retainingThread = useRetainedThread(!previewJid && (switchingChat || switchingRoom))
+  // WebKit only blurs focus inside a newly inert subtree at its next rendering update,
+  // and until then keys still type into it: after a keyboard switch, the first letters
+  // landed in the outgoing thread's draft. Focus leaves in the commit that adds inert.
+  useLayoutEffect(() => {
+    if (!retainingThread) return
+    const focused = document.activeElement
+    if (focused instanceof HTMLElement && mobileMainRef.current?.contains(focused)) focused.blur()
+  }, [retainingThread])
   const hasActiveContent = !!(activeConversationId || activeRoomJid || selectedContact || adminHasMainContent || settingsHasContent || searchPreviewResult || previewJid || activationHoldsMainPane)
 
   // Toggle shortcut help overlay
