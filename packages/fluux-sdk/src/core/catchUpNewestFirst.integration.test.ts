@@ -228,6 +228,54 @@ describe.each<ArchiveKind>(['room', 'chat'])('open %s catch-up walk evidence', (
   })
 })
 
+/** Fails the first write of a page whose newest row is `newestIndex`, as a full or locked cache would. */
+function failSaveOfPageEndingAt(newestIndex: number): void {
+  const save = cache.saveMessages
+  let failed = false
+  vi.spyOn(cache, 'saveMessages').mockImplementation(async (...args: Parameters<typeof cache.saveMessages>) => {
+    const rows = args[1] as Array<{ stanzaId?: string }>
+    if (!failed && Math.max(...rows.map(row => archiveIndex(row.stanzaId))) === newestIndex) { failed = true; return false }
+    return (save as (...a: unknown[]) => Promise<boolean>)(...args)
+  })
+}
+
+describe.each<ArchiveKind>(['room', 'chat'])('open %s catch-up with a failed write', (kind) => {
+  it('stores the rows of a failed preview write when the walk repeats them', async () => {
+    harness = await createArchiveHarness(kind)
+    await harness.seed(HELD, 140)
+    failSaveOfPageEndingAt(159)
+    await harness.catchUp(true)
+    expect(ranges(await harness.cachedStanzaIds())).toBe('s-0..s-159')
+  })
+
+  it('keeps every stretch missing from the cache marked when the probe write fails', async () => {
+    harness = await createArchiveHarness(kind)
+    await harness.seed(HELD, 250)
+    const h = harness
+    failSaveOfPageEndingAt(119)
+    h.onRequest = async (_request, index) => { if (index > 0) await expectEveryMissingStretchMarked(h) }
+    await h.catchUp(true)
+    await expectEveryMissingStretchMarked(h)
+  })
+})
+
+describe('open room catch-up on a slow cache', () => {
+  it('sends the newest page without waiting for the probe to be stored', async () => {
+    harness = await createArchiveHarness('room')
+    await harness.seed(HELD, 250)
+    const h = harness
+    const save = cache.saveMessages
+    vi.spyOn(cache, 'saveMessages').mockImplementation(async (...args) => {
+      await new Promise<void>(resolve => setTimeout(resolve, 5000))
+      return (save as (...a: unknown[]) => Promise<boolean>)(...args)
+    })
+    const sentAt: number[] = []
+    h.onRequest = () => { sentAt.push(Date.now()) }
+    await h.catchUp(true)
+    expect(sentAt[1] - sentAt[0]).toBeLessThan(1000)
+  })
+})
+
 describe('open room catch-up edits', () => {
   it('keeps the order of two edits at one archive time on either side of the probe boundary', async () => {
     harness = await createArchiveHarness('room')

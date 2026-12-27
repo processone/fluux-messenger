@@ -258,7 +258,9 @@ interface CatchUpEvidence {
  */
 interface CatchUpWalk {
   /** A newest page that records gaps but leaves the coverage record as it was. */
-  keepCoverage?: boolean
+  keepCoverage?: { seamFloorTs: number; seamFloorId?: string }
+  /** An earlier write of the rows this page repeats failed: store them again. */
+  resaveFetched?: boolean
   /** 1:1 probe: when the walk ends incomplete, merge nothing and hand the rows over in `held`. */
   hold?: boolean
   held?: CatchUpEvidence
@@ -1003,6 +1005,7 @@ export class MAM extends BaseModule {
         preserveGapMarker,
         isFetchLatest: direction === 'backward' && !before,
         keepCoverage: walk?.keepCoverage,
+        resaveFetched: walk?.resaveFetched,
         walkCarriedModifications,
         ...(direction === 'backward' ? {
           initialBefore: before,
@@ -1449,6 +1452,7 @@ export class MAM extends BaseModule {
               initialAfter: evidence.initialAfter,
               walkOldestId: evidence.oldestId,
               walkCarriedModifications: forwardWalkCarriedModifications,
+              resaveFetched: walk?.resaveFetched,
               ...(end === undefined ? { walkOriginTs, healGapsOnly } : {}),
             })
           } else {
@@ -1547,6 +1551,7 @@ export class MAM extends BaseModule {
           fetchLatestTopId,
           sawCoverageTop,
           keepCoverage: walk?.keepCoverage,
+          resaveFetched: walk?.resaveFetched,
           walkCarriedModifications:
             backwardModifications.retractions.length + backwardModifications.corrections.length +
             backwardModifications.fastenings.length + backwardModifications.reactions.length > 0,
@@ -2441,30 +2446,32 @@ export class MAM extends BaseModule {
     // page, decides coverage, so the end state matches the walk-then-bail order.
     const openAtStart = isForward && io.isActive()
     const probe: CatchUpWalk = { hold: io.holdProbeRows }
+    let resaveFetched = false
     let initial = await io.query({
       ...q,
       max: isForward ? MAM_CATCHUP_FORWARD_MAX : MAM_CATCHUP_BACKWARD_MAX,
       ...(isForward ? { maxAutoPages: openAtStart ? 1 : MAM_CATCHUP_FORWARD_BAIL_PAGES } : {}),
     }, openAtStart ? probe : undefined)
     if (openAtStart && !initial.complete && !initial.degradedToFetchLatest) {
-      if (initial.page.last) {
+      if (initial.page.last && q.walkOriginTs !== undefined) {
         // Each follow-up re-pins the session: a query ends by announcing it is done, and a
         // replacement session starting there would send the old cursor under its own name.
         io.assertSession()
-        // A page's gap and coverage changes apply once its rows are stored, and each is guarded by
-        // the state it was computed from. Waiting for the stores keeps one page's late write from
-        // invalidating the next page's changes, and a page never shows ahead of its marker.
-        await io.settleWrites?.()
-        io.assertSession()
+        // The newest page goes out as soon as the probe returns: its seam starts at the held edge,
+        // which is stored, so it needs nothing from the probe's write.
         try {
-          await io.query({ max: MAM_CATCHUP_BACKWARD_MAX, before: '' }, { keepCoverage: true })
+          await io.query({ max: MAM_CATCHUP_BACKWARD_MAX, before: '' }, { keepCoverage: { seamFloorTs: q.walkOriginTs, seamFloorId: q.after } })
         } catch (error) {
           // The preview is optional: the walk below still catches up as it does on main.
           io.assertSession()
           if ((error as { name?: string })?.name === 'AbortError') throw error
         }
         io.assertSession()
-        await io.settleWrites?.()
+        // A page's gap and coverage changes apply once its rows are stored, each guarded by the
+        // state it was computed from: wait for the stores so the probe's and newest page's late
+        // writes cannot invalidate the resumed walk's changes. A failed write leaves memory ahead
+        // of disk, so the pages that repeat those rows store them again.
+        resaveFetched = (await io.settleWrites?.()) === false
         io.assertSession()
         // The probe's last id is the resume cursor; the origin stays the held edge's so the
         // resumed pages still heal the gaps at or above it.
@@ -2473,7 +2480,7 @@ export class MAM extends BaseModule {
           walkOriginTs: q.walkOriginTs,
           max: MAM_CATCHUP_FORWARD_MAX,
           maxAutoPages: MAM_CATCHUP_FORWARD_BAIL_PAGES - 1,
-        }, { carry: probe.held ?? probe.out })
+        }, { carry: probe.held ?? probe.out, resaveFetched })
       }
     }
     let windowBottom: string | undefined
@@ -2492,7 +2499,7 @@ export class MAM extends BaseModule {
       windowBottomDescendedFromLiveEdge = true
       windowBottomComplete = initial.complete
     } else if (isForward && !initial.complete) {
-      const latest = await io.query({ max: MAM_CATCHUP_BACKWARD_MAX, before: '' })
+      const latest = await io.query({ max: MAM_CATCHUP_BACKWARD_MAX, before: '' }, resaveFetched ? { resaveFetched } : undefined)
       windowBottom = latest.page.first
       windowBottomDescendedFromLiveEdge = true
       windowBottomComplete = latest.complete

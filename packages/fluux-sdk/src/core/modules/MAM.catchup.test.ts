@@ -1896,7 +1896,7 @@ describe('MAM Background Catch-Up', () => {
       await run()
       expect(calls).toHaveLength(4)
       expect(calls[0]).toMatchObject({ start: '2026-05-14T09:00:00.000Z', walkOriginTs: heldEdge.getTime(), maxAutoPages: 1, max: 100 })
-      expect(calls[1]).toMatchObject({ before: '', max: 50, keepCoverage: true })
+      expect(calls[1]).toMatchObject({ before: '', max: 50, keepCoverage: { seamFloorTs: heldEdge.getTime() } })
       expect(calls[2]).toMatchObject({ after: probeLast, walkOriginTs: heldEdge.getTime(), maxAutoPages: 2, max: 100 })
       expect(calls[3]).toEqual(expect.objectContaining({ before: '', max: 50 }))
       expect(calls[3].keepCoverage).toBeUndefined()

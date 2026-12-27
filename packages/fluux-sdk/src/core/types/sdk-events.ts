@@ -321,8 +321,10 @@ export interface ChatEvents {
     walkOriginTs?: number
     /** FORWARD only: the walk may close gaps but not open one. */
     healGapsOnly?: boolean
-    /** Gaps update as usual; the coverage record stays as it was. */
-    keepCoverage?: boolean
+    /** Gaps update as usual from the held edge named here; the coverage record stays as it was. */
+    keepCoverage?: { seamFloorTs: number; seamFloorId?: string }
+    /** Store every fetched row again after a failed earlier write of the same rows. */
+    resaveFetched?: boolean
   }
 
   /**
@@ -633,8 +635,10 @@ export interface RoomEvents {
     walkOriginTs?: number
     /** FORWARD only: the walk may close gaps but not open one. */
     healGapsOnly?: boolean
-    /** Gaps update as usual; the coverage record stays as it was. */
-    keepCoverage?: boolean
+    /** Gaps update as usual from the held edge named here; the coverage record stays as it was. */
+    keepCoverage?: { seamFloorTs: number; seamFloorId?: string }
+    /** Store every fetched row again after a failed earlier write of the same rows. */
+    resaveFetched?: boolean
   }
 
   /**

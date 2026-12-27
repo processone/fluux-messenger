@@ -301,6 +301,11 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
           const persistablePatched = facts.patched.filter((msg) => !isNoLocalStore(msg))
           // Patched rows are stored by this merge too, so they stop being the overlay's business.
           durableRows = [...persistableNew, ...persistablePatched]
+          // A page that repeats rows whose earlier write failed finds them resident and would skip them.
+          if (extras?.resaveFetched) {
+            const queued = new Set<M>(durableRows)
+            durableRows.push(...fetched.filter((msg) => !isNoLocalStore(msg) && !queued.has(msg)))
+          }
 
           diagnostics.returned = fetched.length
           diagnostics.newMessages = facts.newMessages.length
@@ -351,8 +356,8 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
             // timestamp, which may be an unarchived row above the true archive newest and would
             // plant a spurious one. With nothing resident there is no proven boundary, and the
             // unproven flag below says so instead.
-            newestHeldBelowTs: residentNewestTs,
-            newestHeldBelowId: newestMessageStanzaId(facts.existing),
+            newestHeldBelowTs: extras?.keepCoverage ? extras.keepCoverage.seamFloorTs : residentNewestTs,
+            newestHeldBelowId: extras?.keepCoverage ? extras.keepCoverage.seamFloorId : newestMessageStanzaId(facts.existing),
             lastFetchedArchiveId: page.last,
             preserveGapMarker,
           })
@@ -402,7 +407,8 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
             coverage: { current: facts.coverage, next: newCoverage, transition },
             gatedOnDurableWrite,
             // Only the mid-walk newest page qualifies: it shows the live edge ahead of the rows
-            // below it, so its seam has to appear with it.
+            // below it, so its seam has to appear with it. That seam starts at the held edge, which
+            // is stored, so it stays true if the rows between were never written.
             gapsOnlyAdded: !!extras?.keepCoverage && keepsEveryGap(getGapList(facts.gaps, entityId), getGapList(newGaps, entityId)),
           })
 
