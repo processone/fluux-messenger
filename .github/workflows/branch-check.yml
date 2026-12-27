@@ -63,7 +63,9 @@ jobs:
           git diff --no-renames --name-only origin/main...HEAD > changed-files.txt
           echo "Changed files ($(wc -l < changed-files.txt)):"
           sed 's/^/  /' changed-files.txt
-          scripts/ci-changed-scopes.sh < changed-files.txt | tee -a "$GITHUB_OUTPUT"
+          # --branch-check: iPhone test scripts and flat Swift test files select
+          # no product scope here; the batch full suite (ci.yml) still runs them.
+          scripts/ci-changed-scopes.sh --branch-check < changed-files.txt | tee -a "$GITHUB_OUTPUT"
 
   light:
     name: Light check (build, typecheck, lint, SDK tests)

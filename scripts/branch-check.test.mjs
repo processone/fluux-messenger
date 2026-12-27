@@ -9,9 +9,17 @@ const YAML = createRequire(require.resolve('patch-package/package.json'))('yaml'
 const { jobs } = YAML.parse(readFileSync('.github/workflows/branch-check.yml', 'utf8'))
 const join = jobs['javascript-result']
 const [gate] = join.steps
+// The classifier flags the workflow passes, so these cases route paths the way the branch check does.
+const classifyRun = jobs.changes.steps.find(step => step.id === 'classify').run
+const classifierFlags = /scripts\/ci-changed-scopes\.sh((?: --[a-z-]+)*) </.exec(classifyRun)?.[1].trim().split(' ').filter(Boolean) ?? null
+
+test('The branch check classifies with the branch-check mode', () => {
+  assert.deepEqual(classifierFlags, ['--branch-check'], 'the changes job must pass --branch-check to the classifier')
+})
 
 function classify(paths) {
-  const result = spawnSync('bash', ['scripts/ci-changed-scopes.sh'], {
+  assert.ok(classifierFlags, 'the changes job must invoke the classifier')
+  const result = spawnSync('bash', ['scripts/ci-changed-scopes.sh', ...classifierFlags], {
     input: paths.join('\n'), encoding: 'utf8',
   })
   assert.ifError(result.error)
@@ -74,6 +82,9 @@ test('Branch paths route app tests and updater contracts independently, and requ
     ['ordinary mixed', [message, native], true, false],
     ['ordinary Rust', [native], false, false],
     ['docs only', ['docs/BRANCH_PILOT.md'], false, false],
+    ['iPhone test scripts only', ['scripts/ios-privacy-cover.test.mjs', 'scripts/native-tests/PrivacyCoverTests.swift', 'scripts/apns-test.mjs'], false, false],
+    ['iPhone test script with native updater', ['scripts/ios-privacy-cover.test.mjs', updater], false, true],
+    ['iPhone test script in a subfolder', ['scripts/native-tests/ios-share/Sender.swift'], true, true],
     ['native updater only', [updater], false, true],
     ['release TLS fixture', ['apps/fluux/src-tauri/nse-openpgp/tests/fixtures/ca.pem'], false, true],
     ['native updater mixed with app', [message, updater], true, true],

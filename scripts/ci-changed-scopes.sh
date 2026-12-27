@@ -15,6 +15,7 @@
 # Usage:
 #   printf 'README.md\n' | scripts/ci-changed-scopes.sh
 #   git diff --name-only main... | scripts/ci-changed-scopes.sh
+#   git diff --name-only main... | scripts/ci-changed-scopes.sh --branch-check
 #
 # Two properties this file must keep:
 #
@@ -25,10 +26,38 @@
 #      apps/fluux/src-tauri/* must precede apps/fluux/* or Tauri source would
 #      select JS instead of Rust.
 #
+# --branch-check is passed only by the task branch check (branch-check.yml).
+# It lets iPhone test scripts, flat Swift and Objective-C test files and the
+# APNs push test script select no product scope, because no branch job reads
+# them; those tests run in the batch full suite. Without the flag, and in
+# ci.yml on batch pull requests, those paths keep the fail-safe.
+#
 # No git, no network — a pure stdin -> stdout function, so it is testable
 # locally and by scripts/ci-changed-scopes.test.sh.
 #
 set -euo pipefail
+
+branch_check=false
+case "${1:-}" in
+    --branch-check) branch_check=true ;;
+    "") ;;
+    *) echo "usage: ci-changed-scopes.sh [--branch-check] < changed-paths" >&2; exit 2 ;;
+esac
+
+# True for a file no branch job reads: an iPhone test script under scripts/,
+# a flat Swift or Objective-C test file under scripts/native-tests/, or the
+# APNs push script. Files one folder deeper are fixtures and helpers that other
+# suites read, so they keep the fail-safe.
+native_only_path() {
+    local name
+    case "$1" in
+        scripts/native-tests/*.swift | scripts/native-tests/*.m) name="${1#scripts/native-tests/}" ;;
+        scripts/ios-*.test.mjs | scripts/apns-test.mjs) name="${1#scripts/}" ;;
+        *) return 1 ;;
+    esac
+    case "$name" in */*) return 1 ;; esac
+    return 0
+}
 
 # GitHub's pulls/{n}/files endpoint returns at most 3000 entries. At that count
 # the list may be truncated, so we cannot trust it to be complete.
@@ -43,6 +72,10 @@ count=0
 while IFS= read -r path || [ -n "$path" ]; do
     [ -n "$path" ] || continue
     count=$((count + 1))
+
+    if [ "$branch_check" = true ] && native_only_path "$path"; then
+        continue
+    fi
 
     case "$path" in scripts/inspector/*) inspector=true ;; esac
 
