@@ -1878,7 +1878,8 @@ describe('MAM Background Catch-Up', () => {
       const mam = getInternalSurfaceForTesting(xmppClient).mam
       const calls: any[] = []
       vi.spyOn(mam, queryName).mockImplementation(async (opts: any) => {
-        calls.push(opts)
+        // keepCoverage is internal to the module, so read it where the query reads it.
+        calls.push({ ...opts, keepCoverage: (mam as any).catchUpWalks.get(opts)?.keepCoverage })
         return options.reply(opts, calls)
       })
       const run = () => kind === 'room'
@@ -1926,7 +1927,20 @@ describe('MAM Background Catch-Up', () => {
       expect(calls).toHaveLength(1)
     })
 
-    it('a session change on the newest page stops the walk', async () => {
+    it('an error on the newest page does not stop the walk, as on main', async () => {
+      const { calls, run } = await setUp({
+        open: true,
+        reply: (opts) => {
+          if (opts.before === '' && calls.length === 2) throw new Error('item-not-found')
+          return longGap(opts)
+        },
+      })
+      await run()
+      expect(calls).toHaveLength(4)
+      expect(calls[2]).toMatchObject({ after: probeLast, maxAutoPages: 2 })
+    })
+
+    it('an aborted newest page stops the walk', async () => {
       const { calls, run } = await setUp({
         open: true,
         reply: (opts) => {

@@ -27,7 +27,7 @@ export const changelog: ChangelogEntry[] = [
       items: [
         'Opening a one-to-one chat loads recent messages in a single batch on supported browsers and checks for updates in batches when archive IDs are grouped together',
         'Opening chats and rooms takes less work for messages without reactions or attachments',
-        'When you open a room or chat after missing more than 100 messages, Fluux shows the newest messages after the second request to the server instead of the third or fourth, then fills in the earlier ones. Background catch-up is unchanged',
+        'When you open a room or chat after missing a very long stretch of messages (roughly more than 200), Fluux now shows the newest messages after the second request to the server instead of the fourth. Earlier messages from a long stretch can still be marked as missing until you load them. Chats and rooms that are not open, and manual repair, are unchanged',
         'Find the app version and help links in Settings → About, or open About directly from the account menu. With Advanced mode on, use Settings → Advanced to show or hide the console on desktop and wide layouts',
         'Native XMPP accounts now remember the server’s public key instead of its certificate. A valid certificate renewal with the same key no longer prompts; a different key stops sign-in for review. The same trust applies to iPhone notification previews.',
         'In OMEMO 2 desktop chats, Fluux explains when a message was not encrypted for this device and how to ask for a fresh encrypted copy',

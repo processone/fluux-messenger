@@ -1413,6 +1413,7 @@ export interface RoomState {
   placeRemoteDisplayedRow: (roomJid: string, stanzaId: string, row: RoomMessage) => Promise<void>
   /** Whether the coverage record's oldest message is still cached; drops a record whose bottom is gone. */
   verifyRoomCoverageBottom: (roomJid: string) => Promise<boolean>
+  pendingArchiveWrite: (roomJid: string) => Promise<boolean> | undefined
   setTyping: (roomJid: string, nick: string, isTyping: boolean) => void
 
   // Bookmark actions
@@ -3432,6 +3433,8 @@ export const roomStore = createStore<RoomState>()(
     const rows = await withFloorPointerRow(roomJid, row)
     if (stillCurrent()) roomReadTracker.applyRemoteDisplayed(roomJid, stanzaId, rows, true)
   },
+
+  pendingArchiveWrite: (roomJid) => roomArchiveSaves.pending(roomJid),
 
   verifyRoomCoverageBottom: async (roomJid) => {
     const record = get().roomCoverage.get(roomJid)

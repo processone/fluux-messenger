@@ -292,6 +292,8 @@ export interface ChatBindings {
    * bottom is gone (local storage cleared underneath it) is dropped and reported false.
    */
   verifyConversationCoverageBottom?: (conversationId: string) => Promise<boolean>
+  /** The conversation's archive writes still in flight, when there are any. */
+  pendingArchiveWrite?: (conversationId: string) => Promise<boolean> | undefined
   /**
    * Currently ACTIVE conversation id (null when none). Re-checked at every
    * Phase B iteration of the pointer-stitch walk: backward pages into the
@@ -593,6 +595,8 @@ export interface RoomBindings {
    * bottom is gone (local storage cleared underneath it) is dropped and reported false.
    */
   verifyRoomCoverageBottom?: (roomJid: string) => Promise<boolean>
+  /** The room's archive writes still in flight, when there are any. */
+  pendingArchiveWrite?: (roomJid: string) => Promise<boolean> | undefined
   /**
    * Every room with its in-memory runtime messages. Read seam for the
    * deferred-decrypt engine (mirrors chat.getAllStoredMessages for MUC).

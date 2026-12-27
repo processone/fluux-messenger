@@ -7,10 +7,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { localStorageMock } from './sideEffects.testHelpers'
 import {
-  createArchiveHarness, archiveRow, settle, stretchIsMarked, ROOM_JID, OWN_JID,
+  createArchiveHarness, archiveRow, archiveIndex, settle, stretchIsMarked, ROOM_JID, OWN_JID,
   type ArchiveHarness, type ArchiveKind, type ArchiveRequest,
 } from './faithfulArchive.testHelpers'
 import { roomStore } from '../stores/roomStore'
+import { connectionStore } from '../stores/connectionStore'
 import * as cache from '../utils/messageCache'
 import type { RoomMessage } from './types'
 
@@ -27,12 +28,26 @@ const OPEN_REQUESTS: Record<number, Array<Pick<ArchiveRequest, 'mode' | 'cursor'
   500: [{ mode: 'after', cursor: 's-19' }, { mode: 'newest' }, { mode: 'after', cursor: 's-119' }, { mode: 'after', cursor: 's-219' }, { mode: 'newest' }],
 }
 
+const MAIN_NO_RECORD_COVERAGE = { bottomId: 's-19', countBottomId: 's-19' }
+
 /** Main's end state per size: held rows, gap list, coverage record and caught-up flag. */
-const MAIN_END_STATE: Record<number, { rows: number; gaps: Array<[string, string | undefined]>; coverage: object }> = {
-  80: { rows: 100, gaps: [], coverage: FULL_COVERAGE },
-  140: { rows: 160, gaps: [], coverage: FULL_COVERAGE },
-  250: { rows: 270, gaps: [], coverage: FULL_COVERAGE },
-  500: { rows: 370, gaps: [['s-319', 's-470']], coverage: { bottomId: 's-470', countBottomId: 's-470', topId: 's-519' } },
+const MAIN_END_STATE: Record<number, { cached: string; gaps: Array<[string, string | undefined]>; coverage: object }> = {
+  80: { cached: 's-0..s-99', gaps: [], coverage: FULL_COVERAGE },
+  140: { cached: 's-0..s-159', gaps: [], coverage: FULL_COVERAGE },
+  250: { cached: 's-0..s-269', gaps: [], coverage: FULL_COVERAGE },
+  500: { cached: 's-0..s-319,s-470..s-519', gaps: [['s-319', 's-470']], coverage: { bottomId: 's-470', countBottomId: 's-470', topId: 's-519' } },
+}
+
+/** Cached archive ids as contiguous ranges, oldest first. */
+function ranges(ids: Set<string>): string {
+  const sorted = [...ids].map(archiveIndex).sort((a, b) => a - b)
+  const out: string[] = []
+  for (const n of sorted) {
+    const last = out.at(-1)
+    if (last && last.endsWith(`s-${n - 1}`)) out[out.length - 1] = `${last.split('..')[0]}..s-${n}`
+    else out.push(`s-${n}..s-${n}`)
+  }
+  return out.map(r => { const [a, b] = r.split('..'); return a === b ? a : r }).join(',')
 }
 
 let harness: ArchiveHarness | undefined
@@ -49,7 +64,7 @@ async function expectEveryMissingStretchMarked(h: ArchiveHarness): Promise<void>
 
 async function endState(h: ArchiveHarness) {
   return {
-    rows: (await h.cachedStanzaIds()).size,
+    cached: ranges(await h.cachedStanzaIds()),
     gaps: h.gaps().map(g => [g.startId, g.endId] as [string, string | undefined]),
     coverage: h.coverage(),
     caughtUp: h.caughtUp(),
@@ -68,6 +83,18 @@ describe.each<ArchiveKind>(['room', 'chat'])('open %s catch-up shows the newest 
     expect(await endState(harness)).toEqual({ ...expected, caughtUp: true })
     expect(harness.resident().at(-1)?.stanzaId).toBe(`s-${HELD + missed - 1}`)
   })
+
+  if (kind === 'chat') {
+    it('has the newest messages resident before the third request leaves', async () => {
+      harness = await createArchiveHarness('chat')
+      await harness.seed(HELD, 500)
+      const h = harness
+      let residentNewestAtThird: string | undefined
+      h.onRequest = (_request, index) => { if (index === 2) residentNewestAtThird = h.resident().at(-1)?.stanzaId }
+      await h.catchUp(true)
+      expect(residentNewestAtThird).toBe('s-519')
+    })
+  }
 })
 
 describe('open room request order', () => {
@@ -110,7 +137,7 @@ describe('open room request order', () => {
     // Late acknowledgements may leave a stale marker over rows that did arrive, as main does;
     // what must hold is that all rows land, coverage is untouched and no hole is unmarked.
     const end = await endState(h)
-    expect(end).toMatchObject({ rows: 270, coverage: FULL_COVERAGE, caughtUp: true })
+    expect(end).toMatchObject({ cached: 's-0..s-269', coverage: FULL_COVERAGE, caughtUp: true })
     await expectEveryMissingStretchMarked(h)
   })
 
@@ -153,6 +180,50 @@ describe('background catch-up keeps main\'s order', () => {
       { mode: 'after', cursor: 's-19' }, { mode: 'after', cursor: 's-119' }, { mode: 'after', cursor: 's-219' }, { mode: 'newest' },
     ])
     expect(await endState(harness)).toEqual({ ...MAIN_END_STATE[500], caughtUp: true })
+  })
+})
+
+describe.each<ArchiveKind>(['room', 'chat'])('open %s catch-up walk evidence', (kind) => {
+  it('stops sending when the session is replaced as the probe finishes', async () => {
+    harness = await createArchiveHarness(kind)
+    await harness.seed(HELD, 250)
+    const h = harness
+    let replaced = false
+    h.onEmit = (event, payload) => {
+      if (event === `${kind}:history-loading` && (payload as { isLoading: boolean }).isLoading === false && !replaced) {
+        replaced = true
+        connectionStore.setState({ jid: 'other@example.test/lab' })
+      }
+    }
+    await expect(h.catchUp(true)).rejects.toMatchObject({ name: 'AbortError' })
+    expect(h.requests).toHaveLength(1)
+  })
+
+  it('bootstraps coverage from the held edge, as main does, when no record exists', async () => {
+    harness = await createArchiveHarness(kind)
+    await harness.seed(HELD, 140, { noCoverage: true })
+    await harness.catchUp(true)
+    expect(harness.coverage()).toEqual(MAIN_NO_RECORD_COVERAGE)
+  })
+
+  it('does not certify coverage over a modification the probe page carried', async () => {
+    harness = await createArchiveHarness(kind)
+    await harness.seed(HELD, 140, { noCoverage: true, retractions: { 30: 'm25' } })
+    await harness.catchUp(true)
+    expect(harness.coverage()).toBeUndefined()
+  })
+})
+
+describe('open chat catch-up retractions', () => {
+  it('shows no probe row before the retraction on the next page is applied', async () => {
+    harness = await createArchiveHarness('chat')
+    await harness.seed(HELD, 250, { retractions: { 130: 'm50' } })
+    const h = harness
+    let idsAtResume: string[] = []
+    h.onRequest = (_request, index) => { if (index === 2) idsAtResume = h.resident().map(m => m.id) }
+    await h.catchUp(true)
+    expect(idsAtResume).not.toContain('m50')
+    expect(h.resident().find(m => m.id === 'm50')).toMatchObject({ isRetracted: true })
   })
 })
 

@@ -300,9 +300,17 @@ results refresh the sidebar previews as they arrive.
   two more pages. The newest page records its gap as usual but passes
   `keepCoverage`, so the coverage record stays as the walk leaves it; the
   resumed walk, or today's bail after it, settles coverage. Held rows, gaps,
-  coverage and the caught-up flag end as they do when the walk runs first. A
-  background conversation, a manual repair and a purged edge that already fell
-  back to the newest page keep the three-page walk and send no early newest page.
+  coverage and the caught-up flag end as they do when the walk runs first. The
+  newest page reaches the screen after two requests where the walk alone needs
+  four for a gap beyond the cap (more than about 200 missed), but a gap that
+  the walk would finish in two requests (101 to 200 missed) now takes three. A
+  walk that is still incomplete ends with today's bail, so a long catch-up can
+  still leave a recorded gap with "Load missing messages". A purged edge has
+  already fallen back to the newest page and sends no second one. A background
+  conversation and a manual repair keep the three-page walk and send no early
+  newest page. In a direct chat, the probe's rows stay out of the view until
+  the walk replays them, so a retraction on a later page applies first; the
+  newest page still shows.
   See `packages/fluux-sdk/src/core/catchUpNewestFirst.integration.test.ts`.
 - A completed forward walk can seed a missing contiguous-coverage record. The
   resume cursor is the preferred bottom; a timestamp-resumed walk instead uses
@@ -499,7 +507,7 @@ Triggered by side effects when the user opens a conversation or room.
 
 - If the conversation/room has cached messages: use the same id-exact forward
   cursor or inclusive timestamp fallback as background catch-up. The open entity
-  probes one forward page, shows the newest page at once when that page is
+  probes one forward page, sends the newest page once when that page is
   incomplete, then resumes the walk (see section 2).
 - If no cached messages: backward query for recent history.
 - On a fresh session, the active room may display hydrated cache immediately,

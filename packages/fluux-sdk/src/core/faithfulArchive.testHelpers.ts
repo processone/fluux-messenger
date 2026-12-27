@@ -29,7 +29,8 @@ import type { Message, RoomMessage } from './types'
 import type { GapInterval } from '../stores/shared/mamGap'
 
 export type ArchiveKind = 'room' | 'chat'
-export type ArchiveRow = (RoomMessage | Message) & { stanzaId: string }
+/** `retracts` turns an entry into a retraction of that message id (XEP-0424), with no body of its own. */
+export type ArchiveRow = (RoomMessage | Message) & { stanzaId: string; retracts?: string }
 
 export const ROOM_JID = 'lab@conference.example.test'
 export const CHAT_JID = 'alice@example.test'
@@ -74,9 +75,11 @@ export interface ArchiveHarness {
   archive: ArchiveRow[]
   requests: ArchiveRequest[]
   /** Called inside each request before the archive answers, so state reflects every earlier merge. */
+  /** Called for every SDK event, after the stores have seen it. */
+  onEmit?: (event: string, payload: unknown) => void
   onRequest?: (request: Omit<ArchiveRequest, 'rows' | 'complete' | 'first' | 'last'>, index: number) => Promise<void> | void
   /** Seed `held` cached rows (s-0..s-held-1) with a coverage record, then add `missed` archive rows. */
-  seed(held: number, missed: number, options?: { gaps?: GapInterval[]; skipHeldIds?: number[] }): Promise<void>
+  seed(held: number, missed: number, options?: { gaps?: GapInterval[]; skipHeldIds?: number[]; noCoverage?: boolean; retractions?: Record<number, string> }): Promise<void>
   /** Run catch-up for the entity, open (resident and active) or background. */
   catchUp(open: boolean): Promise<void>
   gaps(): readonly GapInterval[]
@@ -161,7 +164,8 @@ export async function createArchiveHarness(kind: ArchiveKind): Promise<ArchiveHa
         xml('result', { xmlns: NS_MAM, queryid: query.attrs.queryid, id: row.stanzaId },
           xml('forwarded', { xmlns: 'urn:xmpp:forward:0' },
             xml('delay', { xmlns: 'urn:xmpp:delay', stamp: row.timestamp.toISOString() }),
-            xml('message', { from: row.from, to: OWN_JID, type: row.type, id: row.id }, xml('body', {}, row.body))))))
+            xml('message', { from: row.from, to: OWN_JID, type: row.type, id: row.id },
+              ...(row.retracts ? [xml('retract', { xmlns: 'urn:xmpp:message-retract:1', id: row.retracts })] : [xml('body', {}, row.body)]))))))
     }
     return xml('iq', { type: 'result' }, xml('fin', { xmlns: NS_MAM, complete: String(complete) },
       xml('set', { xmlns: NS_RSM },
@@ -172,7 +176,8 @@ export async function createArchiveHarness(kind: ArchiveKind): Promise<ArchiveHa
   const deps: ModuleDependencies = {
     stores: createDefaultStoreBindings(), presence: createPresenceReader(),
     getXmpp: () => transport, getCurrentJid: () => connectionStore.getState().jid,
-    emit: host._emit, emitSDK: host._emitSDK, sendStanza: vi.fn().mockResolvedValue(undefined),
+    emit: host._emit,
+    emitSDK: ((event: string, payload: unknown) => { (host._emitSDK as (e: string, p: unknown) => void)(event, payload); harness.onEmit?.(event, payload) }) as ModuleDependencies['emitSDK'], sendStanza: vi.fn().mockResolvedValue(undefined),
     registerMAMCollector: (id, handler) => { collectors.set(id, handler); return () => { collectors.delete(id) } },
     sendIQ,
   }
@@ -182,21 +187,21 @@ export async function createArchiveHarness(kind: ArchiveKind): Promise<ArchiveHa
   const cachedStanzaIds = async () => new Set((await cache.getMessages(kind, jid)).map(m => m.stanzaId).filter((id): id is string => !!id))
   Object.assign(harness, {
     kind, jid, mam,
-    async seed(held: number, missed: number, options: { gaps?: GapInterval[]; skipHeldIds?: number[] } = {}) {
-      harness.archive = Array.from({ length: held + missed }, (_, i) => archiveRow(kind, i))
+    async seed(held: number, missed: number, options: { gaps?: GapInterval[]; skipHeldIds?: number[]; noCoverage?: boolean; retractions?: Record<number, string> } = {}) {
+      harness.archive = Array.from({ length: held + missed }, (_, i) => ({ ...archiveRow(kind, i), ...(options.retractions?.[i] ? { retracts: options.retractions[i] } : {}) }))
       const skip = new Set(options.skipHeldIds ?? [])
       const heldRows = harness.archive.slice(0, held).filter((_, i) => !skip.has(i))
       if (kind === 'room') await cache.saveMessages('room', heldRows as RoomMessage[])
       else await cache.saveMessages('chat', heldRows as Message[])
-      const record = { bottomId: 's-0', countBottomId: 's-0' }
+      const record = options.noCoverage ? undefined : { bottomId: 's-0', countBottomId: 's-0' }
       if (kind === 'room') {
         roomStore.setState(state => ({
-          roomCoverage: new Map([[jid, record]]),
+          roomCoverage: new Map(record ? [[jid, record]] : []),
           roomGaps: options.gaps ? new Map([[jid, options.gaps]]) : state.roomGaps,
         }))
       } else {
         chatStore.setState(state => ({
-          conversationCoverage: new Map([[jid, record]]),
+          conversationCoverage: new Map(record ? [[jid, record]] : []),
           conversationGaps: options.gaps ? new Map([[jid, options.gaps]]) : state.conversationGaps,
         }))
       }
@@ -224,8 +229,15 @@ export async function createArchiveHarness(kind: ArchiveKind): Promise<ArchiveHa
       const done = run.then(() => true, (error: unknown) => { throw error })
       let finished = false
       void done.then(() => { finished = true }, () => { finished = true })
-      for (let i = 0; i < 100 && !finished; i++) await settle(100)
+      for (let i = 0; i < 2000 && !finished; i++) await settle(100)
       await done
+      // A page's rows take many IndexedDB ticks to store, and its gap and coverage changes apply only
+      // once they are stored: read the end state after the last write is acknowledged.
+      const pending = () => kind === 'room' ? roomStore.getState().pendingArchiveWrite?.(jid) : chatStore.getState().pendingArchiveWrite?.(jid)
+      for (let i = 0; i < 1000 && pending(); i++) {
+        await vi.advanceTimersByTimeAsync(100)
+        await new Promise<void>(resolve => setImmediate(resolve))
+      }
       await settle(1000)
     },
     gaps: gapsOf,
