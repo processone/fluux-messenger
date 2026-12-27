@@ -470,18 +470,24 @@ describe('opening at a synced read position (FLM-1479 review)', () => {
       await reply.received
     })
     chatStore.getState().applyRemoteDisplayed(peer, older)
-    const opening = chatStore.getState().activateConversation(peer)
+    const target = { id: 'entrance', ownArchiveBy: account, ownArchiveId: 'target-archive' }
+    const opening = chatStore.getState().activateConversation(peer, 'original')
     try {
       await started.received
       await vi.advanceTimersByTimeAsync(4000)
       chatStore.getState().applyRemoteDisplayed(peer, newer)
       await replacement.received
+      // A newer explicit jump and a route echo reuse the original deadline.
+      await chatStore.getState().activateConversation(peer, target)
+      await chatStore.getState().activateConversation(peer)
       expect(attempts).toEqual([older, newer])
       await vi.advanceTimersByTimeAsync(999)
       expect(chatStore.getState().activeConversationId).toBeNull()
       await vi.advanceTimersByTimeAsync(1)
       await opening
       expect(chatStore.getState().activeConversationId).toBe(peer)
+      expect(chatStore.getState().targetMessageId).toEqual(target)
+      expect(chatStore.getState().activationPending).toBe(false)
       expect(chatStore.getState().conversationMeta.get(peer)).toMatchObject({ pendingRemoteDisplayedStanzaId: newer })
       expect(chatStore.getState().conversationMeta.get(peer)?.readPointer).toBeUndefined()
     } finally {
