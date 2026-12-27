@@ -380,7 +380,8 @@ canonical form (upper case, no separators). `m_A` is the initiator's message and
    once. A second device that answers gets a cancel.
 4. **Cancel** (full JID to full JID, only to a device that has sent a move): ends
    the session on the device that receives it, except that a pending initiator
-   ignores a device's automatic refusal (see the pre-answer rule under Rules). A side that ends before any device answered sends nothing to
+   ignores a responder device's automatic refusal of its request (see the pre-answer
+   rule under Rules). A side that ends before any device answered sends nothing to
    the bare address; the other devices' prompts expire on their own.
 
 Each side then computes the same 8 digits:
@@ -402,8 +403,9 @@ shipped code: the account whose bare JID sorts first reads the first four digits
 - Each side checks, before any code, that the fingerprint in the other side's
   message is a current OpenPGP key the contact announces: not retired, not
   rejected, and not only cached after an incomplete lookup. Keys of other
-  protocols never count. A key that is not announced ends the refusing device's side and sends it a cancel; the
-  initiator's pending request survives that refusal (see the pre-answer rule below).
+  protocols never count. A key that is not announced ends the session of the side that checks, which sends a
+  cancel back to the device whose move it rejected. When that move was a request, the
+  initiator's pending request survives the responder's refusal (see the pre-answer rule below).
 - The responder checks the opening against the commitment, recomputing `m_A` from
   the request's fields. A mismatch ends the session.
 - Before any device has answered, only a cancel with reason `declined` (a person's
