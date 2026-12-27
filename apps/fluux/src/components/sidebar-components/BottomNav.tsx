@@ -64,7 +64,7 @@ export function BottomNav({ current, onNavigate, unreadChats, roomTone, roomMent
       aria-label={opts.name ?? label}
       aria-current={active ? 'page' : undefined}
       onClick={() => onNavigate(view)}
-      className={`relative flex min-h-[48px] min-w-0 flex-1 basis-0 flex-col items-center justify-center gap-0.5 px-0.5 py-1 text-center text-xs leading-4 transition-colors ${active ? 'text-fluux-brand font-medium' : 'text-fluux-muted'}`}
+      className={`relative flex min-h-[48px] min-w-0 flex-1 basis-0 flex-col items-center justify-start gap-0.5 px-0.5 py-1 text-center text-[length:clamp(11px,0.75rem,14px)] leading-[1.15] transition-colors ${active ? 'text-fluux-brand font-medium' : 'text-fluux-muted'}`}
     >
       <span className={`relative flex h-[32px] w-full max-w-14 items-center justify-center rounded-full transition-colors ${active ? 'bg-fluux-brand/15' : ''}`}>
         <span className="relative flex">
@@ -72,7 +72,7 @@ export function BottomNav({ current, onNavigate, unreadChats, roomTone, roomMent
           {opts.badge && <Dot tone={opts.badge.tone} mention={opts.badge.mention} inline />}
         </span>
       </span>
-      <span className="max-w-full min-w-0 [overflow-wrap:anywhere]" aria-hidden="true">{label}</span>
+      <span className="max-w-full min-w-0 [overflow-wrap:break-word]" aria-hidden="true">{label}</span>
     </button>
   )
 
@@ -109,6 +109,19 @@ interface MoreListProps {
   account: React.ReactNode
 }
 
+/**
+ * Releases the shared account row's fixed height, icon and text clipping inside More only, so the
+ * name and status wrap at large text. Its avatar and chevron keep CSS-pixel sizes: rem-sized, they
+ * took the row's whole width at the largest text and left the name one letter.
+ */
+const ACCOUNT_WRAP = [
+  'px-1',
+  '[&_[data-testid=account-row]]:h-auto [&_[data-testid=account-row]]:min-h-12 [&_[data-testid=account-row]]:py-1',
+  '[&_[data-testid=account-row]>:first-child]:size-[36px] [&_[data-testid=account-row]>:first-child]:shrink-0',
+  '[&_[data-testid=account-row]>svg]:size-[16px]',
+  '[&_[data-testid=account-row]_.truncate]:overflow-visible [&_[data-testid=account-row]_.truncate]:whitespace-normal [&_[data-testid=account-row]_.truncate]:[overflow-wrap:anywhere]',
+].join(' ')
+
 /** The phone's More list: the account and the destinations that have no tab. */
 export function MoreList({ onNavigate, isAdmin, pendingRequests, account }: MoreListProps) {
   const { t } = useTranslation()
@@ -117,7 +130,7 @@ export function MoreList({ onNavigate, isAdmin, pendingRequests, account }: More
   const row = 'focus-ring-inset flex min-h-12 w-full items-center gap-3 rounded-lg px-3 py-3 text-start text-fluux-text hover:bg-fluux-hover'
   return (
     <div data-testid="more-list" data-more-list className="flex flex-col gap-1 p-1">
-      <div className="px-1 [&_[data-testid=account-row]]:h-auto [&_[data-testid=account-row]]:min-h-12 [&_[data-testid=account-row]]:py-1" data-more-row="account">{account}</div>
+      <div className={ACCOUNT_WRAP} data-more-row="account">{account}</div>
       {server && <p className="px-4 pb-2 text-xs text-fluux-muted [overflow-wrap:anywhere]" data-testid="more-server">{server}</p>}
       <button type="button" className={row} data-more-row="contacts" onClick={() => onNavigate('contacts')}>
         <span className="relative"><Users className="size-5" aria-hidden="true" />{pendingRequests > 0 && <Dot tone="strong" inline />}</span>

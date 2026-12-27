@@ -108,14 +108,32 @@ describe('BottomNav (FLM-757: thumb-friendly phone navigation, Saved in the bar)
 
   // FLM-760 native proof at the largest text on iPhone SE: rem-sized icons and dots outgrew the
   // 75 px tab column and pushed the More and Chats dots past the screen edge.
-  it('class guard: icon, dots and pill carry fixed CSS pixel size classes, not rem-based ones', () => {
-    renderNav({ unreadChats: true, roomTone: 'accent', pendingRequests: 1 })
+  // Class guard only: jsdom cannot measure layout, so the native After pictures observe the result.
+  it('class guard: icon, dots, @ glyph and pill carry fixed CSS pixel size classes, not rem-based ones', () => {
+    renderNav({ unreadChats: true, roomTone: 'accent', roomMention: true, pendingRequests: 1 })
     const dots = screen.getAllByTestId('bottom-nav-dot')
+    expect(dots).toHaveLength(3)
     for (const dot of dots) {
       expect(dot.className).toMatch(/size-\[\d+px\]/)
       const icon = (dot.parentElement as HTMLElement).querySelector(':scope > svg') as SVGElement
       expect(icon.getAttribute('class')).toMatch(/size-\[24px\]/)
       expect((dot.parentElement!.parentElement as HTMLElement).className).toMatch(/h-\[32px\]/)
+    }
+    const glyph = dots.find((d) => d.querySelector('svg'))!.querySelector('svg') as SVGElement
+    expect(glyph.getAttribute('class')).toMatch(/size-\[10px\]/)
+  })
+
+  // FLM-760 native proof at the largest text: five labels broke inside words and the icons sat at
+  // different heights. Class guard: labels break a word only when it cannot fit (break-word, not
+  // anywhere), scale within a pixel range, and the icon pill is top-aligned in every tab.
+  it('class guard: tab labels wrap at word boundaries, scale within a pixel range and align icons at the top', () => {
+    renderNav()
+    for (const tab of screen.getAllByRole('button')) {
+      expect(tab.className).toMatch(/text-\[length:clamp\(\d+px,[\d.]+rem,\d+px\)\]/)
+      expect(tab.className).toMatch(/\bjustify-start\b/)
+      const label = tab.querySelector(':scope > span:last-child') as HTMLElement
+      expect(label.className).toContain('[overflow-wrap:break-word]')
+      expect(label.className).not.toContain('[overflow-wrap:anywhere]')
     }
   })
 
@@ -164,22 +182,26 @@ describe('MoreList', () => {
   })
 
   // FLM-760 native proof at 200% text in Greek and Arabic: truncated labels hid the destination name.
-  // Class guard: jsdom cannot measure layout, so this reads the class that releases the account row's fixed height
-  // inside More only. The 200 percent Greek and Arabic overflow is observed in the native After captures.
-  it('releases the account row fixed height inside More through a wrapper override', () => {
+  // Class guard: jsdom cannot measure layout and the account is a stub here, so this reads only the wrapper's classes.
+  // The Greek and Arabic 200 percent After runs were not taken; native captures cover the default and largest sizes.
+  it('class guard: the More wrapper classes release the account row height, fix its avatar and chevron sizes and let its text wrap', () => {
     renderMore()
     const wrapper = document.querySelector('[data-more-row="account"]') as HTMLElement
     expect(wrapper.className).toContain('[&_[data-testid=account-row]]:h-auto')
     expect(wrapper.className).toContain('[&_[data-testid=account-row]]:min-h-12')
+    expect(wrapper.className).toContain('[&_[data-testid=account-row]>:first-child]:size-[36px]')
+    expect(wrapper.className).toContain('[&_[data-testid=account-row]_.truncate]:whitespace-normal')
   })
 
-  it('class guard: Contacts, Settings, Admin labels and the server line carry no truncate class', () => {
+  it('class guard: Contacts, Settings, Admin labels and the server line carry no truncate class and break long words', () => {
     renderMore({ isAdmin: true })
     for (const name of ['Contacts', 'Settings', 'Admin']) {
       const label = screen.getByRole('button', { name }).querySelector('span.flex-1') as HTMLElement
       expect(label.className).not.toMatch(/\btruncate\b/)
       expect(label.className).toMatch(/min-w-0/)
+      expect(label.className).toContain('[overflow-wrap:anywhere]')
     }
     expect(screen.getByTestId('more-server').className).not.toMatch(/\btruncate\b/)
+    expect(screen.getByTestId('more-server').className).toContain('[overflow-wrap:anywhere]')
   })
 })

@@ -203,7 +203,14 @@ export function Sidebar({ onMoreBack, savedOpener, mobileRailOnly = false, previ
     const from = cameFromBack.current
     if (sidebarView !== 'more' || navigationType !== 'POP' || previewList || from !== entryKey) return
     const row = takeOpener(entryKey)
-    if (row) sidebarRef.current?.querySelector<HTMLElement>(`button[data-more-row="${row}"], [data-more-row="${row}"] button`)?.focus()
+    if (!row) return
+    const target = sidebarRef.current?.querySelector<HTMLElement>(`button[data-more-row="${row}"], [data-more-row="${row}"] button`)
+    target?.focus()
+    // The account row's own sheet and tooltip settle after the route change; on iOS that left focus on
+    // the shell, so it is applied again once the frame has painted if it did not hold.
+    if (row !== 'account') return
+    const frame = requestAnimationFrame(() => { if (target?.isConnected && document.activeElement !== target) target.focus() })
+    return () => cancelAnimationFrame(frame)
   }, [sidebarView, entryKey, navigationType, previewList])
   const backKey = (location.state as { back?: { key?: string } } | null)?.back?.key
   useEffect(() => { cameFromBack.current = backKey }, [location.key, backKey])
