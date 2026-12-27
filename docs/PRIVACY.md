@@ -139,7 +139,10 @@ systems without a working keychain use a local file fallback with an in-app
 warning. Web OpenPGP keys use IndexedDB. These local
 stores are not uploaded to ProcessOne's push service.
 
-Logout offers a choice to retain or clear local data. Clearing account data
+Logout offers a choice to retain or clear local data. Either way, logout erases
+every remembered password from the system credential store, as does signing in
+with Remember me unticked. A password an earlier version saved for an account
+other than the last one you signed in with is not found. Clearing account data
 does not erase every shared avatar/media cache or OpenPGP key; key deletion has
 its own encryption-settings controls. Copies on servers or recipients' devices
 are outside local cleanup.

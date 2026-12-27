@@ -196,8 +196,6 @@ use tauri::menu::{MenuBuilder, PredefinedMenuItem, SubmenuBuilder};
 // System tray support for Linux and Windows
 #[cfg(not(target_os = "macos"))]
 use keyring::Entry;
-#[cfg(not(target_os = "macos"))]
-use serde::Deserialize;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -442,17 +440,7 @@ fn log_identity_migration(report: &identity_migration::DirsReport) {
     }
 }
 
-#[cfg(target_os = "macos")]
 use credentials::StoredCredentials;
-
-/// Credentials stored in the OS keychain
-#[cfg(not(target_os = "macos"))]
-#[derive(Serialize, Deserialize)]
-pub struct StoredCredentials {
-    pub jid: String,
-    pub password: String,
-    pub server: Option<String>,
-}
 
 /// Classify a keyring error into a user-friendly description.
 /// macOS wraps most keychain errors as PlatformFailure with the raw Security
@@ -507,9 +495,58 @@ fn credential_error(e: &keyring::Error, operation: &str) -> String {
     }
 }
 
-/// Save credentials to OS keychain.
-/// Runs on a background thread to avoid blocking the main thread when
-/// macOS shows a keychain authorization dialog.
+/// The Windows Credential Manager or Linux Secret Service entries of one
+/// keyring service, holding the credential layout of `credentials.rs`.
+#[cfg(not(target_os = "macos"))]
+struct DesktopKeyring(&'static str);
+
+#[cfg(not(target_os = "macos"))]
+impl DesktopKeyring {
+    fn entry(&self, account: &str) -> Result<Entry, String> {
+        Entry::new(self.0, account).map_err(|e| format!("Failed to create keyring entry: {e}"))
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+impl credentials::SecretStore for DesktopKeyring {
+    fn get(&self, account: &str) -> Result<Option<String>, String> {
+        match self.entry(account)?.get_password() {
+            Ok(secret) => Ok(Some(secret)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(credential_error(&e, "read")),
+        }
+    }
+
+    fn set(&self, account: &str, secret: &str) -> Result<(), String> {
+        self.entry(account)?
+            .set_password(secret)
+            .map_err(|e| credential_error(&e, "save"))
+    }
+
+    fn delete(&self, account: &str) -> Result<(), String> {
+        match self.entry(account)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(credential_error(&e, "delete")),
+        }
+    }
+}
+
+/// Runs a credential change off the main thread, which a keyring unlock
+/// prompt would otherwise block.
+#[cfg(not(target_os = "macos"))]
+async fn keyring_task<T: Send + 'static>(
+    operation: &'static str,
+    task: impl FnOnce(&DesktopKeyring) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let result = tokio::task::spawn_blocking(move || task(&DesktopKeyring(KEYRING_SERVICE)))
+        .await
+        .map_err(|e| format!("Keychain task panicked: {e}"))?;
+    if let Err(e) = &result {
+        tracing::error!("Keychain: {operation} failed: {e}");
+    }
+    result
+}
+
 #[cfg(not(target_os = "macos"))]
 #[tauri::command]
 async fn save_credentials(
@@ -517,158 +554,22 @@ async fn save_credentials(
     password: String,
     server: Option<String>,
 ) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || {
-        let entry = Entry::new(KEYRING_SERVICE, &jid).map_err(|e| {
-            tracing::error!("Keychain: failed to create entry for {}: {}", jid, e);
-            format!("Failed to create keyring entry: {}", e)
-        })?;
-
-        let credentials = StoredCredentials {
-            jid: jid.clone(),
-            password,
-            server,
-        };
-        let json = serde_json::to_string(&credentials).map_err(|e| {
-            tracing::error!(
-                "Keychain: failed to serialize credentials for {}: {}",
-                jid,
-                e
-            );
-            format!("Failed to serialize credentials: {}", e)
-        })?;
-
-        entry.set_password(&json).map_err(|e| {
-            let desc = credential_error(&e, "save");
-            tracing::error!("Keychain: {} for {}", desc, jid);
-            desc
-        })?;
-
-        // Also store the JID as the "last user" so we know which account to load
-        let last_user_entry = Entry::new(KEYRING_SERVICE, "last_user").map_err(|e| {
-            tracing::error!("Keychain: failed to create last_user entry: {}", e);
-            format!("Failed to create last_user entry: {}", e)
-        })?;
-        last_user_entry
-            .set_password(&credentials.jid)
-            .map_err(|e| {
-                let desc = credential_error(&e, "save last_user");
-                tracing::error!("Keychain: {} for {}", desc, jid);
-                desc
-            })?;
-
-        tracing::info!("Keychain: saved credentials for {}", jid);
-        Ok(())
+    keyring_task("save", move |keyring| {
+        credentials::save(keyring, &StoredCredentials { jid, password, server })
     })
     .await
-    .map_err(|e| format!("Keychain task panicked: {}", e))?
 }
 
-/// Get credentials from OS keychain.
-/// Runs on a background thread to avoid blocking the main thread when
-/// macOS shows a keychain authorization dialog.
 #[cfg(not(target_os = "macos"))]
 #[tauri::command]
 async fn get_credentials() -> Result<Option<StoredCredentials>, String> {
-    tokio::task::spawn_blocking(move || {
-        // First get the last used JID
-        let last_user_entry = Entry::new(KEYRING_SERVICE, "last_user").map_err(|e| {
-            tracing::error!("Keychain: failed to create last_user entry: {}", e);
-            format!("Failed to create last_user entry: {}", e)
-        })?;
-
-        let jid = match last_user_entry.get_password() {
-            Ok(jid) => jid,
-            Err(keyring::Error::NoEntry) => {
-                tracing::debug!("Keychain: no last_user entry found");
-                return Ok(None);
-            }
-            Err(e) => {
-                let desc = credential_error(&e, "read last_user");
-                tracing::error!("Keychain: {}", desc);
-                return Err(desc);
-            }
-        };
-
-        // Now get the credentials for that JID
-        let entry = Entry::new(KEYRING_SERVICE, &jid).map_err(|e| {
-            tracing::error!("Keychain: failed to create entry for {}: {}", jid, e);
-            format!("Failed to create keyring entry: {}", e)
-        })?;
-
-        match entry.get_password() {
-            Ok(json) => {
-                let credentials: StoredCredentials = serde_json::from_str(&json).map_err(|e| {
-                    tracing::error!("Keychain: failed to parse credentials for {}: {}", jid, e);
-                    format!("Failed to parse credentials: {}", e)
-                })?;
-                tracing::info!("Keychain: loaded credentials for {}", jid);
-                Ok(Some(credentials))
-            }
-            Err(keyring::Error::NoEntry) => {
-                tracing::debug!("Keychain: no credentials found for {}", jid);
-                Ok(None)
-            }
-            Err(e) => {
-                let desc = credential_error(&e, &format!("read credentials for {}", jid));
-                tracing::error!("Keychain: {}", desc);
-                Err(desc)
-            }
-        }
-    })
-    .await
-    .map_err(|e| format!("Keychain task panicked: {}", e))?
+    keyring_task("read", credentials::load).await
 }
 
-/// Delete credentials from OS keychain.
-/// Runs on a background thread to avoid blocking the main thread when
-/// macOS shows a keychain authorization dialog.
 #[cfg(not(target_os = "macos"))]
 #[tauri::command]
 async fn delete_credentials() -> Result<(), String> {
-    tokio::task::spawn_blocking(move || {
-        // Get the last used JID
-        let last_user_entry = Entry::new(KEYRING_SERVICE, "last_user").map_err(|e| {
-            tracing::error!("Keychain: failed to create last_user entry: {}", e);
-            format!("Failed to create last_user entry: {}", e)
-        })?;
-
-        if let Ok(jid) = last_user_entry.get_password() {
-            // Delete the credentials entry
-            let entry = Entry::new(KEYRING_SERVICE, &jid).map_err(|e| {
-                tracing::error!("Keychain: failed to create entry for {}: {}", jid, e);
-                format!("Failed to create keyring entry: {}", e)
-            })?;
-            match entry.delete_credential() {
-                Ok(()) => tracing::info!("Keychain: deleted credentials for {}", jid),
-                Err(keyring::Error::NoEntry) => {
-                    tracing::debug!("Keychain: no credentials to delete for {}", jid)
-                }
-                Err(e) => {
-                    let desc =
-                        classify_keyring_error(&e, &format!("delete credentials for {}", jid));
-                    tracing::warn!("Keychain: {}", desc);
-                }
-            }
-        } else {
-            tracing::debug!("Keychain: no last_user entry to look up for deletion");
-        }
-
-        // Delete the last_user entry
-        match last_user_entry.delete_credential() {
-            Ok(()) => tracing::debug!("Keychain: deleted last_user entry"),
-            Err(keyring::Error::NoEntry) => {
-                tracing::debug!("Keychain: no last_user entry to delete")
-            }
-            Err(e) => {
-                let desc = classify_keyring_error(&e, "delete last_user");
-                tracing::warn!("Keychain: {}", desc);
-            }
-        }
-
-        Ok(())
-    })
-    .await
-    .map_err(|e| format!("Keychain task panicked: {}", e))?
+    keyring_task("delete", credentials::delete).await
 }
 
 // All macOS consumers use the same serialized cache, including prewarm and
@@ -707,9 +608,9 @@ async fn get_credentials() -> Result<Option<StoredCredentials>, String> {
 async fn delete_credentials(force: Option<bool>) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
         if force.unwrap_or(false) {
-            credentials::delete_macos_explicit(macos_secrets::secrets())
+            credentials::delete_explicit(macos_secrets::secrets())
         } else {
-            credentials::delete_macos(macos_secrets::secrets())
+            credentials::delete(macos_secrets::secrets())
         }
     })
         .await
@@ -2808,6 +2709,31 @@ mod tests {
             let message = credential_error(error, "read last_user");
             assert!(!message.starts_with(KEYCHAIN_UNAVAILABLE_PREFIX), "{message}");
         }
+    }
+
+    // FLM-2197: the real Windows Credential Manager or Linux Secret Service,
+    // under a service of its own, so no sign-in the app saved is touched.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    #[ignore = "writes to the keyring of the account running it; run on a disposable account"]
+    fn desktop_keyring_probe() {
+        use credentials::SecretStore;
+        let keyring = DesktopKeyring("com.processone.fluux.keyring-probe");
+        for jid in ["alice@example.com", "bob@example.org"] {
+            let credentials = StoredCredentials {
+                jid: jid.into(),
+                password: "fixture-password".into(),
+                server: None,
+            };
+            credentials::save(&keyring, &credentials).unwrap();
+        }
+        assert_eq!(credentials::load(&keyring).unwrap().unwrap().jid, "bob@example.org");
+        assert!(keyring.get("alice@example.com").unwrap().is_some());
+        credentials::delete(&keyring).unwrap();
+        for account in ["alice@example.com", "bob@example.org", "last_user", "remembered_accounts"] {
+            assert!(keyring.get(account).unwrap().is_none(), "{account}");
+        }
+        println!("logout after an account switch erased both remembered sign-ins");
     }
 
     #[test]

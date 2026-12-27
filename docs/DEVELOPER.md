@@ -790,6 +790,22 @@ platform keys the app's directories by identifier, including the webview's Index
 - `.identity-migrated` in the app data directory records overall completion; a failed transfer leaves it absent
   and only unfinished transfers are retried.
 
+Remembered sign-ins use one layout in `credentials.rs` on macOS, iOS, Windows and Linux: a JSON entry
+under the bare JID, `last_user` naming the latest one, and `remembered_accounts`, a JSON list of the
+accounts saved while `last_user` named another account or none. After a switch between remembered
+accounts the earlier entry stays listed, so logout and a Remember me opt-out erase every entry. An
+erase tries each account even after one fails, keeps a failed account listed for the next erase, and
+keeps `last_user` only while the entry it names survives. Saves and erases take one process-wide
+lock, so an erase that starts while a save runs also removes what that save wrote. Entries an
+earlier version wrote for an account that `last_user` no longer names are not found.
+
+In the webview, `deleteCredentials` waits up to its deadline for a save still running, and
+`saveCredentials` marks a save unconfirmed before the native call. An erase after a reload, or after
+a save that failed partway, therefore still reaches the keychain. On desktop the webview reload that
+follows logout can end the page before logout's own erase starts, so the sign-in form erases again
+when it opens after logout, and loads no saved password then. Unticking Remember me erases saved
+sign-ins even when the form did not load them, such as when a link chose the account.
+
 The keychain service name stays `com.processone.fluux`. On macOS, `macos_secrets.rs` packs
 remembered credentials, `last_user`, OpenPGP passphrases (including inactive accounts), and the MCP token
 into one versioned `secrets-v1` item. Startup, credential commands, OpenPGP and MCP share its
@@ -821,18 +837,19 @@ Deterministic decode/version failures are never cleared by that retry.
 
 Retained originals are a compatibility snapshot, not a synchronization mechanism. Ordinary startup
 never imports later changes made by 0.18.0. New-version saves and token resets update the combined
-item only. Explicit logout removes the matching JID and `last_user` from the combined item, the old
-layout, and their migration backups; OpenPGP forget does the same for its passphrase, including
-account-scoped recovery copies already inside the bundle.
+item only. Explicit logout removes every remembered JID, `last_user` and `remembered_accounts` from
+the combined item, and those JIDs and `last_user` from the old layout and their migration backups;
+OpenPGP forget does the same for its passphrase, including account-scoped recovery copies already
+inside the bundle.
 Forget runs its locks, disk work and keychain
 authorization on the blocking pool, so the command does not freeze the window. Each account's unlock,
 backup import, subkey rotation and forget take turns, in request order: an unlock requested after a
 forget's deadline passes waits until forget ends, so a replacement key is never saved under the
 passphrase forget is deleting. Unrelated accounts remain intact. Current bundled secrets are erased before attempting old-item cleanup, so an old-item authorization failure cannot
 leave the current password/passphrase in the bundle. Cleanup errors reach the caller and Rust log,
-and the matching old item plus its backups are all attempted. macOS continues to clear `last_user`
-when credential erasure succeeded but old-copy cleanup failed, then reports the cleanup error; iOS
-retains its existing stop-on-failure ordering. Startup does not schedule duplicate cleanup.
+and the matching old item plus its backups are all attempted. macOS clears `last_user` when
+credential erasure succeeded but old-copy cleanup failed, then reports the cleanup error. Startup
+does not schedule duplicate cleanup.
 
 A light scratch-keychain probe showed prompt-free deletion for the owner and an already-trusted Dev
 identity. An untrusted Dev identity was refused with `-25244` while dialogs were disabled. Therefore,

@@ -1238,6 +1238,31 @@ describe('LoginScreen credential validation', () => {
         errors.mockRestore()
         useToastStore.setState({ toasts: [] })
     })
+    // FLM-2197: unticking Remember me erases a saved sign-in even when the
+    // form did not load it, here because a link chose the account.
+    it.each([
+        ['desktop', 'macos'],
+        ['desktop', 'windows'],
+        ['desktop', 'linux'],
+        ['mobile', 'ios'],
+    ] as const)('erases a saved sign-in the form did not load when Remember me is unticked on %s/%s', async (shell, os) => {
+        setTestPlatform(shell, os)
+        mockHasSavedCredentials.mockReturnValue(true)
+        mockGetCredentials.mockResolvedValue({ jid: 'saved@example.invalid', password: 'saved-secret', server: null })
+        mockDeleteCredentials.mockResolvedValue(undefined)
+        mockConnect.mockResolvedValue({ jid: 'fixture@example.invalid', authentication: { method: 'password', mechanism: 'PLAIN' } })
+        useLoginPrefillStore.getState().setPrefill({ jid: 'fixture@example.invalid' })
+        const { container } = render(<LoginScreen />)
+        await screen.findByText('login.storedInKeychain')
+        await waitFor(() => expect((container.querySelector('#jid') as HTMLInputElement).value).toBe('fixture@example.invalid'))
+        expect((container.querySelector('#remember') as HTMLInputElement).checked).toBe(false)
+        fireEvent.change(container.querySelector('#password')!, { target: { value: 'typed-secret' } })
+        fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
+        await waitFor(() => expect(mockConnect).toHaveBeenCalledOnce())
+        expect(mockGetCredentials).not.toHaveBeenCalled()
+        expect(mockDeleteCredentials).toHaveBeenCalledOnce()
+        expect(mockSaveCredentials).not.toHaveBeenCalled()
+    })
     it('preserves a prefilled keychain password after FAST and replaces it only after password validation', async () => {
         mockHasSavedCredentials.mockReturnValue(true)
         mockGetCredentials.mockResolvedValue({ jid: 'fixture@example.invalid', password: 'previous-secret', server: null })

@@ -418,6 +418,79 @@ describe('keychain utilities', () => {
       } finally { errors.mockRestore(); vi.useRealTimers() }
     })
 
+    // FLM-2197: logging out while a Remember me save still runs must not let
+    // that save land after the erase, before or after the save sets the flag.
+    it.each([
+      ['desktop', 'macos', { purpose: 'logout' }],
+      ['desktop', 'windows', { purpose: 'logout' }],
+      ['desktop', 'linux', { purpose: 'logout' }],
+      ['mobile', 'ios', { purpose: 'logout' }],
+      ['desktop', 'macos', { force: true }],
+    ] as const)('erases after a save still running on %s/%s with %j', async (shell, os, options) => {
+      usePlatform(shell, os)
+      let saved!: () => void
+      mockInvoke.mockImplementation((command: string) => command === 'save_credentials'
+        ? new Promise<void>(resolve => { saved = resolve })
+        : Promise.resolve())
+
+      const save = saveCredentials('user@example.com', 'password', null)
+      await vi.dynamicImportSettled()
+      const deletion = deleteCredentials(options)
+      await vi.dynamicImportSettled()
+      expect(mockInvoke.mock.calls.map(([command]) => command)).toEqual(['save_credentials'])
+
+      saved()
+      await save
+      await deletion
+      expect(mockInvoke.mock.calls.map(([command]) => command)).toEqual(['save_credentials', 'delete_credentials'])
+      expect(hasSavedCredentials()).toBe(false)
+    })
+
+    // FLM-2197: a reload ends the page that started a save, or the save fails
+    // after writing part of the sign-in; the next erase still runs.
+    it.each([
+      ['a reload ended its page', () => new Promise<void>(() => {}), true],
+      ['it failed', () => Promise.reject(new Error('Keychain platform error during save')), false],
+    ] as const)('erases a save the flag never counted because %s', async (_case, outcome, reload) => {
+      mockInvoke.mockImplementation((command: string) => command === 'save_credentials' ? outcome() : Promise.resolve())
+
+      const save = saveCredentials('user@example.com', 'password', null).catch(() => {})
+      await vi.dynamicImportSettled()
+      if (reload) resetKeychainLaunchStateForTesting()
+      else await save
+      expect(hasSavedCredentials()).toBe(false)
+      mockInvoke.mockClear()
+
+      await deleteCredentials()
+      expect(mockInvoke).toHaveBeenCalledWith('delete_credentials')
+
+      mockInvoke.mockClear()
+      await deleteCredentials()
+      expect(mockInvoke).not.toHaveBeenCalled()
+    })
+
+    // FLM-2197: waiting for a save must not hold logout past the short bound.
+    it('stops waiting for a save at the deadline and still erases', async () => {
+      usePlatform('desktop', 'windows')
+      vi.useFakeTimers()
+      try {
+        mockInvoke.mockImplementation((command: string) => command === 'save_credentials'
+          ? new Promise<void>(() => {})
+          : Promise.resolve())
+        void saveCredentials('user@example.com', 'password', null)
+        await vi.dynamicImportSettled()
+        let completed = false
+        const deletion = deleteCredentials().then(() => { completed = true })
+        await vi.advanceTimersByTimeAsync(2499)
+        expect(mockInvoke).not.toHaveBeenCalledWith('delete_credentials')
+        await vi.advanceTimersByTimeAsync(1)
+        await vi.dynamicImportSettled()
+        await deletion
+        expect(completed).toBe(true)
+        expect(mockInvoke).toHaveBeenCalledWith('delete_credentials')
+      } finally { vi.useRealTimers() }
+    })
+
     it('should clear localStorage flag if keychain delete fails', async () => {
       localStorage.setItem(STORAGE_KEY, 'true')
       mockInvoke.mockRejectedValue(new Error('Delete failed'))
