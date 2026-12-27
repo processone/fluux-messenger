@@ -229,9 +229,10 @@ function sendEraseRecord(record: EraseRecord, timeoutMs = KEYCHAIN_DELETE_TIMEOU
 /**
  * Has the app confirm the erase record left unconfirmed when this is called,
  * before anything else reaches the saved sign-in. True when the app confirmed
- * it, or none was left; the app records a record sent twice once. One whose
- * place is unreadable counts as asked for now, before any request this page
- * asks for after this call: it then erases every save asked for before it.
+ * it, or none was left. A record sent again keeps its place, so it erases no
+ * save asked for after it. One whose place is unreadable counts as asked for
+ * now, before any request this page asks for after this call: it then erases
+ * every save asked for before it.
  */
 async function confirmUnconfirmedErase(timeoutMs = KEYCHAIN_DELETE_TIMEOUT_MS): Promise<boolean> {
   const raw = localStorage.getItem(STORAGE_KEY_UNCONFIRMED_ERASE)
