@@ -74,7 +74,7 @@ import { FastTokenLogoutError, ConnectionCancelledError } from '../errors'
 import { gateAuthenticationWrites } from '../authenticationWriteGate'
 import { AuthenticationTracker } from './authentication'
 import { installXmppClientAdaptations } from './xmppClientAdaptations'
-import { createServerRequest, type ConnectionCredentials, type ConnectionSession, type ResolvedTransport } from './connectionSession'
+import { createServerRequest, normalizeServerScheme, type ConnectionCredentials, type ConnectionSession, type ResolvedTransport } from './connectionSession'
 
 // Dev-only error logging (checks Vite dev mode, excludes test mode)
 const isDev = (() => {
@@ -713,7 +713,7 @@ export class Connection extends BaseModule {
    * state machine, and rejects with {@link ConnectionCancelledError}.
    * `requestEpoch` is the {@link disconnectEpoch} read before snapshot hydration.
    */
-  async connect({ jid, password, server, resource, smState, lang, previouslyJoinedRooms, skipDiscovery, fallbackWebSocketUrl, disableSmKeepalive, rememberSession, autoRetryOnTransientFailure, certificateApproval }: ConnectOptions, requestEpoch: number = this.disconnectOperationSeq, minimumRevision = this.deps.getMinimumConnectionRevision?.(jid), skipSavedSession = false): Promise<void> {
+  async connect({ jid, password, server: typedServer, resource, smState, lang, previouslyJoinedRooms, skipDiscovery, fallbackWebSocketUrl, disableSmKeepalive, rememberSession, autoRetryOnTransientFailure, certificateApproval }: ConnectOptions, requestEpoch: number = this.disconnectOperationSeq, minimumRevision = this.deps.getMinimumConnectionRevision?.(jid), skipSavedSession = false): Promise<void> {
     // One rule for the whole request: after each await, and before each step
     // that would touch the socket, the proxy or shared connection state,
     // an intervening disconnect or replacement wins.
@@ -752,6 +752,9 @@ export class Connection extends BaseModule {
 
     // Check connection mode
     const domain = getDomain(jid)
+    // Normalized once, before any use: discovery, the native proxy and the
+    // WebSocket client each compare the scheme as lowercase text.
+    const server = normalizeServerScheme(typedServer)
     const requestedServer = createServerRequest(server, domain)
     const userProvidedWebSocketUrl = requestedServer.kind === 'websocket'
     // tls:// and tcp:// URIs are explicit server specs for the proxy (not WebSocket URLs)
