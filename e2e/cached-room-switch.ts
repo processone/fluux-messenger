@@ -20,27 +20,42 @@ type Demo = Window & {
 async function prepareCache(page: Page) {
   await bootDemo(page, '/demo.html?tutorial=false&virt=1&perf=1&stress=rooms:2,messages:600,occupants:1000,msgStep:0')
   await page.evaluate(() => (window as unknown as Demo).__demoClient.stopAnimation())
-  // Stress seeding finishes before its asynchronous persistence queue.
   await page.waitForFunction(async jids => {
-    const name = (await indexedDB.databases()).find(db => db.name?.startsWith('fluux-message-cache'))?.name
+    const databases = await indexedDB.databases()
+    const cachePrefix = 'fluux-message-cache'
+    const name = databases.find(db => db.name?.startsWith(cachePrefix))?.name
     if (!name || !(window as unknown as Demo).__perf) return false
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open(name)
+    const searchName = 'fluux-search-index' + name.slice(cachePrefix.length)
+    if (!databases.some(db => db.name === searchName)) return false
+
+    const open = (dbName: string) => new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(dbName)
       request.onsuccess = () => resolve(request.result)
       request.onerror = () => reject(request.error)
     })
-    try {
-      const storeName = 'room-messages-canonical'
-      const index = db.transaction(storeName).objectStore(storeName).index('roomJid')
+    const hasAllRows = async (db: IDBDatabase, store: string, key: string) => {
+      const index = db.transaction(store).objectStore(store).index(key)
       const counts = await Promise.all(jids.map(jid => new Promise<number>((resolve, reject) => {
         const request = index.count(jid)
         request.onsuccess = () => resolve(request.result)
         request.onerror = () => reject(request.error)
       })))
-      if (!counts.every(count => count === 600)) return false
+      return counts.every(count => count === 600)
+    }
 
-      // Exercise the counter before measuring. Background lookups can overlap
-      // the first timed switch, including identity ranges from a different room.
+    // Cache persistence and search indexing finish independently. Indexing the
+    // seeded arrivals still reads room identities, including in the destination.
+    const search = await open(searchName)
+    try {
+      if (!await hasAllRows(search, 'search-docs', 'conversationId')) return false
+    } finally { search.close() }
+
+    const db = await open(name)
+    try {
+      const storeName = 'room-messages-canonical'
+      if (!await hasAllRows(db, storeName, 'roomJid')) return false
+
+      // A room-qualified identity lookup for another room must not count.
       const demo = window as unknown as Demo
       demo.__cacheReads = { target: jids[0], pages: 0, requests: 0, bounded: false }
       try {

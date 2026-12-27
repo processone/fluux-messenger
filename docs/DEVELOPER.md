@@ -325,8 +325,10 @@ desktop CSS in Playwright. It does not launch Tauri or measure native IPC.
 The same structural checks, timing probes and warning thresholds apply.
 
 The room scenario seeds two rooms with 600 messages and 1,000
-simulated occupants each. After persistence, the fixture adds nine older
-edits per room outside the latest page. Six alternating warmups populate
+simulated occupants each. It waits for the cache rows and search documents
+in both rooms before adding nine older edits per room outside the latest page.
+This keeps the fixture's search-index reads out of the samples without changing
+what the counter counts. Six alternating warmups populate
 the row measurements and evict the full histories. The next 30 switches
 follow the room hash route. The timer starts at SDK activation and ends
 at the first intersecting message reported by IntersectionObserver. This
