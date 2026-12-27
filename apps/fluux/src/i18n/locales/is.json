@@ -66,6 +66,7 @@
         "staySignedIn": "(vera áfram innskráður)",
         "credentialsLoaded": "Skilríki hlaðin úr lyklakippu",
         "keychainSaveFailed": "Lykilorðið þitt var ekki vistað því kerfislyklakippan er læst eða ekki tiltæk.",
+        "savedPasswordNotErased": "Ekki tókst að fjarlægja vistaða lykilorðið þitt af þessum síma. Fluux mun ekki nota það. Til að fjarlægja það skaltu hreinsa geymslu Fluux í stillingum Android.",
         "connecting": "Tengist...",
         "connect": "Tengjast",
         "showPassword": "Sýna lykilorð",

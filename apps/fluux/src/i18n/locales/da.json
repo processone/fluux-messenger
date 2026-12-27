@@ -66,6 +66,7 @@
         "staySignedIn": "(forbliv logget ind)",
         "credentialsLoaded": "Legitimationsoplysninger indlæst fra nøglering",
         "keychainSaveFailed": "Din adgangskode blev ikke gemt, fordi systemnøgleringen er låst eller utilgængelig.",
+        "savedPasswordNotErased": "Din gemte adgangskode kunne ikke fjernes fra denne telefon. Fluux bruger den ikke. Ryd Fluux' lagerplads i Android-indstillingerne for at fjerne den.",
         "connecting": "Opretter forbindelse...",
         "connect": "Opret forbindelse",
         "showPassword": "Vis adgangskode",

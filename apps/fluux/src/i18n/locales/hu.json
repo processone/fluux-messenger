@@ -66,6 +66,7 @@
         "staySignedIn": "(bejelentkezve maradás)",
         "credentialsLoaded": "Hitelesítő adatok betöltve a Kulcskarikából",
         "keychainSaveFailed": "A jelszó nem lett elmentve, mert a rendszerkulcstartó zárolva van vagy nem érhető el.",
+        "savedPasswordNotErased": "A mentett jelszót nem sikerült eltávolítani erről a telefonról. A Fluux nem fogja használni. Az eltávolításához töröld a Fluux tárhelyét az Android beállításaiban.",
         "connecting": "Csatlakozás...",
         "connect": "Csatlakozás",
         "showPassword": "Jelszó megjelenítése",

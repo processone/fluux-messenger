@@ -8,7 +8,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { chatStore, roomStore, hasFastToken, ROOM_READ_MARKERS_STORAGE_KEY } from '@fluux/sdk'
 import roomFixture from '../../../../packages/fluux-sdk/src/core/modules/fixtures/roomReadMarkers.json'
 import { PartialLogoutCleanupError, performLogout } from './performLogout'
-import { deleteCredentials } from '@/utils/keychain'
+import { deleteCredentials, SavedCredentialsNotErasedError } from '@/utils/keychain'
 import { setPlatformForTesting } from '@/platform'
 import { AndroidPushInvalidationError, endAndroidPushAccount } from '@/platform/android/push'
 import { getReconnectIntent, logoutPreparation, markConnectActive } from './reconnectIntent'
@@ -34,7 +34,8 @@ vi.mock('@/platform/android/push', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/platform/android/push')>(),
   endAndroidPushAccount: vi.fn(),
 }))
-vi.mock('@/utils/keychain', () => ({
+vi.mock('@/utils/keychain', async (importOriginal) => ({
+  SavedCredentialsNotErasedError: (await importOriginal<typeof import('@/utils/keychain')>()).SavedCredentialsNotErasedError,
   deleteCredentials: vi.fn().mockResolvedValue(undefined),
 }))
 
@@ -411,6 +412,21 @@ describe('performLogout', () => {
       await logout
       expect(completed).toBe(true)
     } finally { vi.useRealTimers(); restore() }
+  })
+
+  // FLM-2167 review: Android confirms its erase, so an unconfirmed one must
+  // reach the person on either logout choice instead of passing as done.
+  it.each([false, true])('rejects on Android when the saved sign-in was not erased (clear local data: %s)', async shouldCleanLocalData => {
+    const restore = setPlatformForTesting({ shell: 'mobile', os: 'android' })
+    try {
+      saveSession(JID, 'secret', SERVER)
+      const kept = new SavedCredentialsNotErasedError(new Error('Saved sign-in could not be erased (IOException)'))
+      vi.mocked(deleteCredentials).mockRejectedValueOnce(kept)
+
+      await expect(performLogout({ disconnect: vi.fn().mockResolvedValue(undefined), jid: JID, shouldCleanLocalData })).rejects.toBe(kept)
+      expect(getSession()).toBeNull()
+      expect(getReconnectIntent()).toBe('logged-out')
+    } finally { restore() }
   })
 
   it('keeps the previous outer logout bound on Windows', async () => {

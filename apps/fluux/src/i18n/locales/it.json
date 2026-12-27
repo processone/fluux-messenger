@@ -66,6 +66,7 @@
         "staySignedIn": "(resta connesso)",
         "credentialsLoaded": "Credenziali caricate dal portachiavi",
         "keychainSaveFailed": "La password non è stata salvata perché il portachiavi di sistema è bloccato o non disponibile.",
+        "savedPasswordNotErased": "Non è stato possibile rimuovere la password salvata da questo telefono. Fluux non la userà. Per rimuoverla, cancella la memoria di Fluux nelle impostazioni di Android.",
         "connecting": "Connessione...",
         "connect": "Connetti",
         "showPassword": "Mostra password",

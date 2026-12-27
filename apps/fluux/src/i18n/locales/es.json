@@ -66,6 +66,7 @@
         "staySignedIn": "(mantener sesión iniciada)",
         "credentialsLoaded": "Credenciales cargadas del Llavero",
         "keychainSaveFailed": "Tu contraseña no se guardó porque el llavero del sistema está bloqueado o no está disponible.",
+        "savedPasswordNotErased": "No se pudo quitar tu contraseña guardada de este teléfono. Fluux no la usará. Para quitarla, borra el almacenamiento de Fluux en los ajustes de Android.",
         "connecting": "Conectando...",
         "connect": "Conectar",
         "showPassword": "Mostrar contraseña",

@@ -1,6 +1,6 @@
 import { prepareSearchLogout, chatStore, roomStore, connectionStore, getBareJid, getStorageScopeJid } from '@fluux/sdk'
 import { clearSession } from '@/utils/sessionStorage'
-import { deleteCredentials } from '@/utils/keychain'
+import { deleteCredentials, SavedCredentialsNotErasedError } from '@/utils/keychain'
 import { clearLocalData, clearAutoReconnectCredentials } from '@/utils/clearLocalData'
 import { endPushSession, type PushRegistrar } from '@/hooks/useNativePush'
 import { captureLogoutIntent, logoutPreparation, markConnectActive, markLoggedOut } from '@/utils/reconnectIntent'
@@ -118,7 +118,9 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
   clearSession()
 
   if (shouldCleanLocalData) {
-    await clearLocalData({ accountJid: jid, searchPurgePrepared: true, logoutStillCurrent }).catch(() => {})
+    await clearLocalData({ accountJid: jid, searchPurgePrepared: true, logoutStillCurrent }).catch((error) => {
+      if (error instanceof SavedCredentialsNotErasedError) throw error
+    })
     return
   }
 
@@ -133,6 +135,10 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
   if (host.shell === 'desktop' && host.os === 'macos') {
     // Only explicit macOS logout uses the longer authorization deadline.
     await deleteCredentials({ purpose: 'logout' }).catch(() => {})
+  } else if (host.shell === 'mobile' && host.os === 'android') {
+    // Android bounds its own erase and rejects when it is not confirmed, which
+    // the caller tells the person about.
+    await deleteCredentials()
   } else {
     // Preserve the previous outer bound on other platforms, including import/IPC stalls.
     const settled = await Promise.race([

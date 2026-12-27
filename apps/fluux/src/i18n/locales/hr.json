@@ -66,6 +66,7 @@
         "staySignedIn": "(ostani prijavljen)",
         "credentialsLoaded": "Vjerodajnice učitane iz privjeska",
         "keychainSaveFailed": "Vaša lozinka nije spremljena jer je sustavski svežanj ključeva zaključan ili nedostupan.",
+        "savedPasswordNotErased": "Spremljenu lozinku nije bilo moguće ukloniti s ovog telefona. Fluux je neće koristiti. Da biste je uklonili, izbrišite pohranu aplikacije Fluux u postavkama Androida.",
         "connecting": "Povezivanje...",
         "connect": "Poveži se",
         "showPassword": "Prikaži lozinku",

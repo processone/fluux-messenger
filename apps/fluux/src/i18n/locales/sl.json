@@ -66,6 +66,7 @@
         "staySignedIn": "(ostani prijavljen)",
         "credentialsLoaded": "Poverilnice naložene iz obeska za ključe",
         "keychainSaveFailed": "Geslo ni bilo shranjeno, ker je sistemska zbirka ključev zaklenjena ali nedosegljiva.",
+        "savedPasswordNotErased": "Shranjenega gesla ni bilo mogoče odstraniti s tega telefona. Fluux ga ne bo uporabljal. Če ga želite odstraniti, počistite shrambo aplikacije Fluux v nastavitvah Androida.",
         "connecting": "Povezovanje...",
         "connect": "Poveži se",
         "showPassword": "Prikaži geslo",

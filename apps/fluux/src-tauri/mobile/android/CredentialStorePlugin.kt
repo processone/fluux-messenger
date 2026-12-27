@@ -88,11 +88,17 @@ internal object CredentialStore {
         val stream = file.startWrite()
         try {
             stream.write(sealed)
-            file.finishWrite(stream)
+            // Throws where finishWrite would only log a failed sync.
+            stream.fd.sync()
         } catch (error: Exception) {
             file.failWrite(stream)
             throw error
         }
+        // finishWrite logs a failed commit (rename, or on older Android the
+        // backup's removal) instead of throwing, and the next read then finds
+        // the earlier record: read back what that read will find.
+        file.finishWrite(stream)
+        if (!file.readFully().contentEquals(sealed)) throw IOException("Saved sign-in was not replaced")
     }
 
     /**

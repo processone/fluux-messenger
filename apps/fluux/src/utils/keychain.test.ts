@@ -17,7 +17,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 }))
 
 // Import after mocking
-import { hasSavedCredentials, saveCredentials, getCredentials, deleteCredentials, resetKeychainLaunchStateForTesting } from './keychain'
+import { hasSavedCredentials, saveCredentials, getCredentials, deleteCredentials, resetKeychainLaunchStateForTesting, SavedCredentialsNotErasedError } from './keychain'
 
 const STORAGE_KEY = 'xmpp-has-saved-credentials'
 
@@ -243,25 +243,57 @@ describe('keychain utilities', () => {
     })
 
     // FLM-2167 review: a Remember me save still running when logout erases
-    // must not land after the erase and leave the password behind.
-    it('erases on Android only after a save still running has finished', async () => {
+    // must not land after the erase, and a sign-in saved after that logout
+    // must not be erased by it.
+    it('runs Android saves and erases one at a time, in the order asked', async () => {
       usePlatform('mobile', 'android')
-      let finishSave!: () => void
-      mockInvoke.mockImplementation((command: string) => command === 'save_credentials'
-        ? new Promise<void>((resolve) => { finishSave = resolve })
-        : Promise.resolve())
+      let releaseFirstSave!: () => void
+      mockInvoke.mockImplementation((command: string, args?: { jid?: string }) =>
+        command === 'save_credentials' && args?.jid === 'first@example.com'
+          ? new Promise<void>((resolve) => { releaseFirstSave = resolve })
+          : Promise.resolve())
+      const started = () => mockInvoke.mock.calls.map(([command, args]) => args?.jid ? `${command} ${args.jid}` : command)
 
-      const saving = saveCredentials('user@example.com', 'password', null)
-      const erasing = deleteCredentials()
+      const first = saveCredentials('first@example.com', 'first-password', null)
+      await vi.waitFor(() => expect(started()).toEqual(['save_credentials first@example.com']))
+      const erase = deleteCredentials()
+      const second = saveCredentials('second@example.com', 'second-password', null)
+      // Lets both calls run as far as they can while the first save is held.
       await new Promise((resolve) => setTimeout(resolve, 0))
-      expect(mockInvoke.mock.calls.map(([command]) => command)).toEqual(['save_credentials'])
+      expect(started()).toEqual(['save_credentials first@example.com'])
 
-      finishSave()
-      await saving
-      await erasing
+      releaseFirstSave()
+      await Promise.all([first, erase, second])
 
-      expect(mockInvoke.mock.calls.map(([command]) => command)).toEqual(['save_credentials', 'delete_credentials'])
+      expect(started()).toEqual(['save_credentials first@example.com', 'delete_credentials', 'save_credentials second@example.com'])
+      expect(hasSavedCredentials()).toBe(true)
+    })
+
+    // FLM-2167 review: an Android erase that its store did not confirm reaches
+    // logout and the login form, which tell the person.
+    it('rejects on Android when its store refuses the erase', async () => {
+      usePlatform('mobile', 'android')
+      localStorage.setItem(STORAGE_KEY, 'true')
+      mockInvoke.mockRejectedValue(new Error('Saved sign-in could not be erased (IOException)'))
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+      await expect(deleteCredentials()).rejects.toBeInstanceOf(SavedCredentialsNotErasedError)
       expect(hasSavedCredentials()).toBe(false)
+      errors.mockRestore()
+    })
+
+    it('rejects on Android when its store does not answer the erase in time', async () => {
+      usePlatform('mobile', 'android')
+      vi.useFakeTimers()
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        mockInvoke.mockReturnValue(new Promise(() => {}))
+        const outcome = deleteCredentials().then(() => 'erased', (error: unknown) => error)
+        await vi.dynamicImportSettled()
+        await vi.advanceTimersByTimeAsync(2500)
+
+        expect(await outcome).toBeInstanceOf(SavedCredentialsNotErasedError)
+      } finally { errors.mockRestore(); vi.useRealTimers() }
     })
 
     // FLM-79 S2: a user can answer a native authorization dialog after 2.5 s.

@@ -66,6 +66,7 @@
         "staySignedIn": "(forbli innlogget)",
         "credentialsLoaded": "Legitimasjon lastet fra nøkkelring",
         "keychainSaveFailed": "Passordet ble ikke lagret fordi systemnøkkelringen er låst eller utilgjengelig.",
+        "savedPasswordNotErased": "Det lagrede passordet kunne ikke fjernes fra denne telefonen. Fluux bruker det ikke. For å fjerne det, tøm lagringsplassen til Fluux i Android-innstillingene.",
         "connecting": "Kobler til...",
         "connect": "Koble til",
         "showPassword": "Vis passord",

@@ -7,6 +7,8 @@ import { useAdvancedModeStore } from '@/stores/advancedModeStore'
 import { useToastStore } from '@/stores/toastStore'
 import { markLoggedOut } from '@/utils/reconnectIntent'
 import { LAUNCH_LINK_WAIT_MS } from '@/utils/deepLinkRouter'
+import { SavedCredentialsNotErasedError } from '@/utils/keychain'
+import { LAST_LOGIN_JID } from '@/utils/loginMinimum'
 
 const mockConnect = vi.fn()
 const reviewNative = vi.hoisted(() => ({
@@ -141,7 +143,7 @@ vi.mock('@/utils/keychain', async (importOriginal) => ({
     getCredentials: mockGetCredentials,
     saveCredentials: mockSaveCredentials,
     deleteCredentials: mockDeleteCredentials,
-    erasesSavedCredentialsWithoutPrompt: (await importOriginal<typeof import('@/utils/keychain')>()).erasesSavedCredentialsWithoutPrompt,
+    SavedCredentialsNotErasedError: (await importOriginal<typeof import('@/utils/keychain')>()).SavedCredentialsNotErasedError,
 }))
 
 import { setPlatformForTesting } from '@/platform'
@@ -748,19 +750,35 @@ describe('LoginScreen Remember me opt-out with a saved sign-in the form did not 
         vi.clearAllMocks()
         localStorage.clear()
         useLoginPrefillStore.getState().clearPrefill()
+        useToastStore.setState({ toasts: [] })
         mockGetDomainFromJid.mockReturnValue(null)
         mockConnect.mockResolvedValue(undefined)
         mockUseConnection.mockReturnValue({ status: 'offline', error: null, connect: mockConnect })
         useAdvancedModeStore.setState({ advancedMode: false })
         mockHasSavedCredentials.mockReturnValue(true)
+        mockGetCredentials.mockResolvedValue(null)
         markLoggedOut()
     })
 
     afterEach(() => {
         setTestPlatform('web')
         mockHasSavedCredentials.mockReturnValue(false)
+        mockGetCredentials.mockReset()
+        mockDeleteCredentials.mockReset()
+        useToastStore.setState({ toasts: [] })
         localStorage.clear()
     })
+
+    async function signInWithoutRememberMe(container: HTMLElement) {
+        expect(await screen.findByText('login.storedInKeychain')).toBeInTheDocument()
+        // Desktop first waits for a link that opened the app.
+        await waitFor(() => expect(container.querySelector('#jid')).toBeEnabled(), { timeout: LAUNCH_LINK_WAIT_MS + 1000 })
+        fireEvent.change(container.querySelector('#jid')!, { target: { value: 'user@example.com' } })
+        fireEvent.change(screen.getByLabelText('login.passwordLabel'), { target: { value: 'typed-secret' } })
+        expect(container.querySelector('#remember')).not.toBeChecked()
+        fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
+        await waitFor(() => expect(mockConnect).toHaveBeenCalled())
+    }
 
     it.each([
         ['mobile', 'android', true],
@@ -768,18 +786,113 @@ describe('LoginScreen Remember me opt-out with a saved sign-in the form did not 
     ] as const)('on %s %s erases it: %s', async (shell, os, erases) => {
         setTestPlatform(shell, os)
         const { container } = render(<LoginScreen />)
-        expect(await screen.findByText('login.storedInKeychain')).toBeInTheDocument()
-        // Desktop first waits for a link that opened the app.
-        await waitFor(() => expect(container.querySelector('#jid')).toBeEnabled(), { timeout: LAUNCH_LINK_WAIT_MS + 1000 })
 
-        fireEvent.change(container.querySelector('#jid')!, { target: { value: 'user@example.com' } })
-        fireEvent.change(screen.getByLabelText('login.passwordLabel'), { target: { value: 'typed-secret' } })
-        expect(container.querySelector('#remember')).not.toBeChecked()
+        await signInWithoutRememberMe(container)
+
+        expect(mockDeleteCredentials).toHaveBeenCalledTimes(erases ? 1 : 0)
+    })
+
+    // FLM-2167 review: an erase Android could not confirm is told, not hidden.
+    it('tells the person on Android when the saved password could not be erased', async () => {
+        setTestPlatform('mobile', 'android')
+        mockDeleteCredentials.mockRejectedValueOnce(new SavedCredentialsNotErasedError(new Error('Saved sign-in could not be erased (IOException)')))
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+        const { container } = render(<LoginScreen />)
+
+        await signInWithoutRememberMe(container)
+
+        expect(useToastStore.getState().toasts).toEqual([
+            expect.objectContaining({ type: 'error', message: 'login.savedPasswordNotErased' }),
+        ])
+        errors.mockRestore()
+    })
+})
+
+// FLM-2167 review: on Android the saved password fills the form only for the
+// account entered last, and never travels with a change to another account.
+describe('LoginScreen saved password on Android', () => {
+    const saved = { jid: 'first@example.com', password: 'first-secret', server: null }
+
+    beforeEach(() => {
+        vi.clearAllMocks()
+        localStorage.clear()
+        useLoginPrefillStore.getState().clearPrefill()
+        mockGetDomainFromJid.mockReturnValue(null)
+        mockConnect.mockResolvedValue(undefined)
+        // A remembered sign-in that failed: the form waits for the person.
+        mockUseConnection.mockReturnValue({ status: 'error', error: 'Connection failed', connect: mockConnect })
+        useAdvancedModeStore.setState({ advancedMode: false })
+        mockHasSavedCredentials.mockReturnValue(true)
+        mockGetCredentials.mockResolvedValue(saved)
+        setTestPlatform('mobile', 'android')
+    })
+
+    afterEach(() => {
+        setTestPlatform('web')
+        mockHasSavedCredentials.mockReturnValue(false)
+        mockGetCredentials.mockReset()
+        useLoginPrefillStore.getState().clearPrefill()
+        localStorage.clear()
+    })
+
+    const field = (container: HTMLElement, id: 'jid' | 'password') => container.querySelector(`#${id}`) as HTMLInputElement
+
+    it('leaves the form on the account entered last when the saved sign-in is for another', async () => {
+        localStorage.setItem(LAST_LOGIN_JID, 'second@example.com')
+        const { container } = render(<LoginScreen />)
+
+        await waitFor(() => expect(field(container, 'jid')).toBeEnabled())
+
+        expect(mockGetCredentials).toHaveBeenCalledOnce()
+        expect(field(container, 'jid')).toHaveValue('second@example.com')
+        expect(field(container, 'password')).toHaveValue('')
+    })
+
+    it.each(['typed', 'link'] as const)('drops the saved password when the account is changed (%s)', async (change) => {
+        const { container } = render(<LoginScreen />)
+        await waitFor(() => expect(field(container, 'password')).toHaveValue('first-secret'))
+
+        if (change === 'typed') fireEvent.change(field(container, 'jid'), { target: { value: 'other@example.com' } })
+        else act(() => useLoginPrefillStore.getState().setPrefill({ jid: 'other@example.com' }))
+
+        await waitFor(() => expect(field(container, 'jid')).toHaveValue('other@example.com'))
+        expect(field(container, 'password')).toHaveValue('')
+    })
+
+    it('keeps a password the person typed when the account is changed', async () => {
+        const { container } = render(<LoginScreen />)
+        await waitFor(() => expect(field(container, 'password')).toHaveValue('first-secret'))
+
+        fireEvent.change(field(container, 'password'), { target: { value: 'typed-secret' } })
+        fireEvent.change(field(container, 'jid'), { target: { value: 'other@example.com' } })
+
+        expect(field(container, 'password')).toHaveValue('typed-secret')
+    })
+
+    it('sends the saved password again for a retry on the account entered last', async () => {
+        localStorage.setItem(LAST_LOGIN_JID, 'first@example.com')
+        const { container } = render(<LoginScreen />)
+        await waitFor(() => expect(field(container, 'password')).toHaveValue('first-secret'))
+
         fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
 
-        await waitFor(() => expect(mockConnect).toHaveBeenCalled())
-        expect(mockGetCredentials).not.toHaveBeenCalled()
-        expect(mockDeleteCredentials).toHaveBeenCalledTimes(erases ? 1 : 0)
+        await waitFor(() => expect(mockConnect).toHaveBeenCalledWith(
+            expect.objectContaining({ jid: 'first@example.com', password: 'first-secret' }),
+        ))
+    })
+
+    it('leaves the saved password out when a link chooses the account during the read', async () => {
+        let answer!: (credentials: typeof saved) => void
+        mockGetCredentials.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+        const { container } = render(<LoginScreen />)
+        await waitFor(() => expect(mockGetCredentials).toHaveBeenCalled())
+
+        act(() => useLoginPrefillStore.getState().setPrefill({ jid: 'link@example.com' }))
+        answer(saved)
+        await waitFor(() => expect(field(container, 'jid')).toBeEnabled())
+
+        expect(field(container, 'jid')).toHaveValue('link@example.com')
+        expect(field(container, 'password')).toHaveValue('')
     })
 })
 

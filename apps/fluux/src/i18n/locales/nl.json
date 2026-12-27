@@ -66,6 +66,7 @@
         "staySignedIn": "(ingelogd blijven)",
         "credentialsLoaded": "Inloggegevens geladen uit Sleutelhanger",
         "keychainSaveFailed": "Je wachtwoord is niet opgeslagen omdat de systeemsleutelbos vergrendeld of niet beschikbaar is.",
+        "savedPasswordNotErased": "Je opgeslagen wachtwoord kon niet van deze telefoon worden verwijderd. Fluux gebruikt het niet. Wis de opslag van Fluux in de Android-instellingen om het te verwijderen.",
         "connecting": "Verbinden...",
         "connect": "Verbinden",
         "showPassword": "Wachtwoord tonen",

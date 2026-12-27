@@ -13,6 +13,7 @@ import { useUpdateAffordance } from '@/stores/appUpdateStore'
 import {
   useXMPP,
   useRoomActions,
+  connectionStore,
   type Contact,
   type AdminCategory,
 } from '@fluux/sdk'
@@ -38,6 +39,7 @@ import {
   CircleArrowUp,
 } from 'lucide-react'
 import { PartialLogoutCleanupError, performLogout } from '@/utils/performLogout'
+import { SavedCredentialsNotErasedError } from '@/utils/keychain'
 
 // Import extracted sidebar components
 import {
@@ -487,6 +489,12 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
               performLogout({ disconnect, push: client.push, jid, shouldCleanLocalData }).catch(error => {
                 if (error instanceof AndroidPushInvalidationError) {
                   useToastStore.getState().addToast('error', t('settings.androidPush.logoutBlocked'), 0)
+                  return
+                }
+                // Logout has already left this view, and its toasts with it; the
+                // login form it opened shows this where it shows sign-in errors.
+                if (error instanceof SavedCredentialsNotErasedError) {
+                  connectionStore.getState().setError(t('login.savedPasswordNotErased'), 'unknown')
                   return
                 }
                 console.warn('[Fluux] Logout could not confirm local data erasure:', error)

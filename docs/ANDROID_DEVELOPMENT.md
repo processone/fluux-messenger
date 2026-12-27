@@ -297,14 +297,18 @@ script copies `apps/fluux/src-tauri/mobile/android/CredentialStorePlugin.kt`
 into the generated app. It seals the one saved sign-in with an AES-GCM key that
 the Android Keystore generates and never exports, and writes the result to
 `credentials-v1.bin` in the app's `no_backup` folder, which Android leaves out of
-cloud backups and device transfers. Each save replaces the whole record. Like the
-iPhone keychain item, the file is readable after the phone's first unlock.
-Logging out and signing in with Remember me unticked delete the file without
-decrypting it, after any save still running, and the plugin confirms it is gone.
-Only a read that finds no file, or one the key cannot open, clears the web
-app's saved-sign-in flag; any other read failure keeps it, so the next launch
-tries again. A FAST token, when the server offers one, stays in WebView storage
-as on desktop. Re-run
+cloud backups and device transfers. Each save replaces the whole record, and is
+reported saved only once the plugin reads the new record back. Like the iPhone
+keychain item, the file is readable after the phone's first unlock. Logging out
+and signing in with Remember me unticked delete the file without decrypting it,
+and the plugin confirms it is gone; saves and deletions run one at a time in the
+order asked, so a deletion lands after every earlier save and before every later
+one. When a deletion is not confirmed, the app says so. Only a read that
+finds no file, or one the key cannot open, clears the web app's saved-sign-in
+flag; any other read failure keeps it, so the next launch tries again. Startup
+and the login form use the saved password only for the account last entered in
+the form, not after logout, and the form drops it when the account changes. A FAST
+token, when the server offers one, stays in WebView storage as on desktop. Re-run
 `npm run tauri:android:prepare -w @xmpp/fluux` after editing the plugin.
 
 ## Troubleshooting and validation

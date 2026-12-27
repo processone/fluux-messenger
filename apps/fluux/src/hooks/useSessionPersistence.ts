@@ -268,6 +268,11 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
     const loginJid = credentials?.jid.trim()
     // Nothing usable: the login form takes over, with no attempt spent.
     if (!credentials || !loginJid || !credentials.password) return
+    // Android keeps one record, which still holds an earlier account when
+    // saving the one chosen last failed: that earlier account is not restored.
+    const host = platform()
+    const lastJid = localStorage.getItem('xmpp-last-jid')
+    if (host.shell === 'mobile' && host.os === 'android' && lastJid && getBareJid(loginJid) !== getBareJid(lastJid)) return
     const serverOptions = getConnectionServerOptions(loginJid, credentials.server || '')
     // Check if another tab already holds this JID
     if (claimConnection && !(await claimConnection(loginJid))) return

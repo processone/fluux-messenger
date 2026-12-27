@@ -18,11 +18,7 @@ import { LoginScreen } from './LoginScreen'
 vi.unmock('@fluux/sdk')
 const native = vi.hoisted(() => ({ levels: Promise.resolve([1, 2]) }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: () => native.levels }))
-vi.mock('@/utils/keychain', async (importOriginal) => ({
-  hasSavedCredentials: () => false,
-  getCredentials: async () => null,
-  erasesSavedCredentialsWithoutPrompt: (await importOriginal<typeof import('@/utils/keychain')>()).erasesSavedCredentialsWithoutPrompt,
-}))
+vi.mock('@/utils/keychain', () => ({ hasSavedCredentials: () => false, getCredentials: async () => null }))
 
 const first = 'alex@xmpp.fixture.test'
 const second = 'second@xmpp.fixture.test'

@@ -66,6 +66,7 @@
         "staySignedIn": "(rămâi conectat)",
         "credentialsLoaded": "Credențiale încărcate din Keychain",
         "keychainSaveFailed": "Parola nu a fost salvată deoarece inelul de chei al sistemului este blocat sau indisponibil.",
+        "savedPasswordNotErased": "Parola salvată nu a putut fi eliminată de pe acest telefon. Fluux nu o va folosi. Pentru a o elimina, șterge spațiul de stocare al Fluux din setările Android.",
         "connecting": "Se conectează...",
         "connect": "Conectare",
         "showPassword": "Arată parola",

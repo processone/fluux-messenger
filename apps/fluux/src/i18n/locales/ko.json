@@ -66,6 +66,7 @@
         "staySignedIn": "(로그인 상태 유지)",
         "credentialsLoaded": "키체인에서 인증 정보를 불러왔습니다",
         "keychainSaveFailed": "시스템 키체인이 잠겨 있거나 사용할 수 없어 비밀번호가 저장되지 않았습니다.",
+        "savedPasswordNotErased": "저장된 비밀번호를 이 휴대폰에서 삭제하지 못했습니다. Fluux는 이 비밀번호를 사용하지 않습니다. 삭제하려면 Android 설정에서 Fluux의 저장공간을 지우세요.",
         "connecting": "연결 중...",
         "connect": "연결",
         "showPassword": "비밀번호 표시",

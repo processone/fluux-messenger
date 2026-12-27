@@ -66,6 +66,7 @@
         "staySignedIn": "(likti prisijungus)",
         "credentialsLoaded": "Prisijungimo duomenys įkelti iš raktų grandinės",
         "keychainSaveFailed": "Slaptažodis neišsaugotas, nes sistemos raktų saugykla užrakinta arba nepasiekiama.",
+        "savedPasswordNotErased": "Išsaugoto slaptažodžio nepavyko pašalinti iš šio telefono. „Fluux“ jo nenaudos. Norėdami jį pašalinti, išvalykite „Fluux“ saugyklą „Android“ nustatymuose.",
         "connecting": "Jungiamasi...",
         "connect": "Prisijungti",
         "showPassword": "Rodyti slaptažodį",

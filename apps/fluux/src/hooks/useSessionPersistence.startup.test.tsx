@@ -477,6 +477,20 @@ describe('useSessionPersistence — startup owner', () => {
       expect(mockConnect).toHaveBeenCalledTimes(1)
       expect(getSession()).toBeNull()
     })
+
+    // FLM-2167 review: Android's one record still holds an earlier account when
+    // saving the account entered last failed; startup must not reopen it.
+    it('does not reopen on Android a saved sign-in for another account than the last one entered', async () => {
+      setPlatformForTesting({ shell: 'mobile', os: 'android' })
+      seedKeychain('second@example.com')
+      mockGetCredentials.mockResolvedValue({ jid: 'first@example.com', password: 'first-pw', server: 'example.com' })
+      const { result, rerender } = renderHook(() => useSessionPersistence())
+      await waitFor(() => expect(mockGetCredentials).toHaveBeenCalled())
+      await flush()
+      rerender()
+      await waitFor(() => expect(result.current.startupPending).toBe(false))
+      expect(mockConnect).not.toHaveBeenCalled()
+    })
   })
 
   describe('links during startup (desktop, iOS)', () => {

@@ -61,9 +61,11 @@ vi.mock('@/utils/performLogout', async (importOriginal) => ({
 }))
 
 // Mock SDK stores and hooks
+const mockSetError = vi.hoisted(() => vi.fn())
 vi.mock('@fluux/sdk', () => ({
   useXMPP: () => ({ client: { disconnect: vi.fn() } }),
   useRoomActions: () => ({ markAllRoomsRead: vi.fn() }),
+  connectionStore: { getState: () => ({ setError: mockSetError }) },
 }))
 vi.mock('@fluux/sdk/react', () => ({
   useConnectionStore: (sel: (s: Record<string, unknown>) => unknown) =>
@@ -118,6 +120,7 @@ vi.mock('@/hooks', () => ({
 import React from 'react'
 import { Sidebar } from './Sidebar'
 import { PartialLogoutCleanupError, performLogout } from '@/utils/performLogout'
+import { SavedCredentialsNotErasedError } from '@/utils/keychain'
 import { ToastContainer } from './ToastContainer'
 
 describe('Sidebar archive toggle', () => {
@@ -150,6 +153,19 @@ describe('Sidebar archive toggle', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: 'Log out and clear data' }))
     await waitFor(() => expect(screen.getByText('Cached messages cleared. Search index remains. Retry with Clear local data.')).toBeInTheDocument())
+  })
+
+  // FLM-2167 review: logout has opened the login form by the time Android
+  // reports an unconfirmed erase, so the form's error line carries it.
+  it('shows on the login form that Android could not erase the saved password', async () => {
+    vi.mocked(performLogout).mockRejectedValueOnce(new SavedCredentialsNotErasedError(new Error('Saved sign-in could not be erased (IOException)')))
+    render(
+      <MemoryRouter initialEntries={['/messages']}>
+        <Sidebar onViewChange={vi.fn()} savedOpener={{ problems: {}, open: vi.fn() }} />
+      </MemoryRouter>
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Log out and clear data' }))
+    await waitFor(() => expect(mockSetError).toHaveBeenCalledWith('login.savedPasswordNotErased', 'unknown'))
   })
 
   it('toggles between active and archived conversation lists from the Messages header', () => {

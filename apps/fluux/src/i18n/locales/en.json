@@ -66,6 +66,7 @@
         "staySignedIn": "(stay signed in)",
         "credentialsLoaded": "Credentials loaded from Keychain",
         "keychainSaveFailed": "Your password was not saved because the system keychain is locked or unavailable.",
+        "savedPasswordNotErased": "Your saved password could not be removed from this phone. Fluux will not use it. To remove it, clear Fluux's storage in Android settings.",
         "connecting": "Connecting...",
         "connect": "Connect",
         "showPassword": "Show password",

@@ -66,6 +66,7 @@
         "staySignedIn": "(zůstat přihlášen)",
         "credentialsLoaded": "Přihlašovací údaje načteny z Klíčenky",
         "keychainSaveFailed": "Heslo nebylo uloženo, protože systémová klíčenka je zamčená nebo nedostupná.",
+        "savedPasswordNotErased": "Uložené heslo se z tohoto telefonu nepodařilo odstranit. Fluux ho nebude používat. Chcete-li ho odstranit, vymažte úložiště aplikace Fluux v nastavení Androidu.",
         "connecting": "Připojování...",
         "connect": "Připojit",
         "showPassword": "Zobrazit heslo",

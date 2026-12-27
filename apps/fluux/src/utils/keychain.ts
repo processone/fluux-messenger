@@ -45,11 +45,6 @@ const KEYCHAIN_UNAVAILABLE_PREFIX = 'keychain-unavailable:'
 // the keychain clears it.
 let keychainUnavailableThisLaunch = false
 
-/** Reset the per-launch keychain state between tests. */
-export function resetKeychainLaunchStateForTesting(): void {
-  keychainUnavailableThisLaunch = false
-}
-
 function isKeychainUnavailable(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)
   return message.startsWith(KEYCHAIN_UNAVAILABLE_PREFIX)
@@ -64,18 +59,43 @@ export function hasSavedCredentials(): boolean {
 }
 
 /**
- * Erasing Android's saved sign-in shows no prompt, so logout and a Remember me
- * opt-out erase it whatever the flag says: the flag lags a save still running,
- * and leaves with the webview's storage. Elsewhere a missing flag skips the
- * call, sparing a macOS keychain dialog.
+ * Thrown on Android when its native store could not confirm an erase (refused
+ * or timed out), so logout and a Remember me opt-out can say the password may
+ * still be on the phone.
  */
-export function erasesSavedCredentialsWithoutPrompt(): boolean {
+export class SavedCredentialsNotErasedError extends Error {
+  constructor(cause: unknown) {
+    super('The saved sign-in could not be confirmed erased', { cause })
+  }
+}
+
+// Android's store (CredentialStorePlugin.kt) erases without a prompt and
+// confirms each erase, unlike a keychain; deleteCredentials relies on both.
+function usesAndroidCredentialStore(): boolean {
   const host = platform()
   return host.shell === 'mobile' && host.os === 'android'
 }
 
+// Android's saves and erases, each settled either way, chained in the order
+// they were asked: an erase then lands after every earlier save and before
+// every later one.
+let androidStoreQueue: Promise<unknown> = Promise.resolve()
+
+function inAndroidStoreOrder<T>(task: () => Promise<T>): Promise<T> {
+  const turn = androidStoreQueue.then(task)
+  androidStoreQueue = turn.catch(() => {})
+  return turn
+}
+
 // The latest keychain save, settled either way (see credentialSaveSettled).
 let latestSave: Promise<unknown> = Promise.resolve()
+
+/** Reset the per-launch keychain state between tests. */
+export function resetKeychainLaunchStateForTesting(): void {
+  keychainUnavailableThisLaunch = false
+  androidStoreQueue = Promise.resolve()
+  latestSave = Promise.resolve()
+}
 
 /**
  * Resolves once the latest keychain save has finished, whether it worked or
@@ -98,7 +118,9 @@ export function saveCredentials(
   password: string,
   server: string | null
 ): Promise<void> {
-  const save = writeCredentials(jid, password, server)
+  const save = usesAndroidCredentialStore()
+    ? inAndroidStoreOrder(() => writeCredentials(jid, password, server))
+    : writeCredentials(jid, password, server)
   latestSave = save.catch(() => {})
   return save
 }
@@ -177,8 +199,10 @@ export async function getCredentials(): Promise<StoredCredentials | null> {
 /**
  * Delete credentials from the OS keychain (native apps only).
  * Skips the keychain call if no credentials were previously saved,
- * avoiding unnecessary macOS auth dialogs, except on Android
- * (see erasesSavedCredentialsWithoutPrompt).
+ * avoiding unnecessary macOS auth dialogs. Android erases whatever the flag
+ * says, since its erase shows no prompt and the flag lags a save still
+ * running, and rejects with SavedCredentialsNotErasedError when the erase is
+ * not confirmed; elsewhere a failure is only logged.
  */
 export async function deleteCredentials(options: DeleteCredentialsOptions = {}): Promise<void> {
   const { force = false, purpose } = options
@@ -186,15 +210,13 @@ export async function deleteCredentials(options: DeleteCredentialsOptions = {}):
   const timeoutMs = purpose === 'logout' && host.shell === 'desktop' && host.os === 'macos'
     ? MACOS_LOGOUT_AUTHORIZATION_TIMEOUT_MS
     : KEYCHAIN_DELETE_TIMEOUT_MS
-  const silent = erasesSavedCredentialsWithoutPrompt()
-  // Android: a save still running would otherwise land after this erase.
-  if (silent) await latestSave
+  const android = usesAndroidCredentialStore()
   // If no credentials were saved, skip the keychain call to avoid unnecessary
   // macOS auth dialogs. Clear the local flag in this skip path to recover from
   // stale local state.
   const hadCredentials = localStorage.getItem(STORAGE_KEY_HAS_CREDENTIALS) === 'true'
 
-  if (!host.nativeKeychain || (!hadCredentials && !force && !silent)) {
+  if (!host.nativeKeychain || (!hadCredentials && !force && !android)) {
     localStorage.removeItem(STORAGE_KEY_HAS_CREDENTIALS)
     console.log('[Fluux] Keychain: delete skipped (no credentials flag, not Tauri, or not forced)')
     return
@@ -202,10 +224,17 @@ export async function deleteCredentials(options: DeleteCredentialsOptions = {}):
 
   try {
     console.log('[Fluux] Keychain: deleting credentials')
-    const { invoke } = await import('@tauri-apps/api/core')
-
-    const erase = force ? invoke('delete_credentials', { force: true }) : invoke('delete_credentials')
-    const deleteOp = erase.then(
+    const erase = async () => {
+      const { invoke } = await import('@tauri-apps/api/core')
+      return force ? invoke('delete_credentials', { force: true }) : invoke('delete_credentials')
+    }
+    // Queued before any await, so a save asked after this call waits for it.
+    // The flag follows the queue too: a save that finishes after the deadline
+    // below sets it again, and this erase clears it after that save.
+    const native = android
+      ? inAndroidStoreOrder(() => erase().finally(() => localStorage.removeItem(STORAGE_KEY_HAS_CREDENTIALS)))
+      : erase()
+    const deleteOp = native.then(
       () => ({ ok: true as const }),
       (error) => ({ ok: false as const, error })
     )
@@ -229,6 +258,7 @@ export async function deleteCredentials(options: DeleteCredentialsOptions = {}):
     console.log('[Fluux] Keychain: credentials deleted')
   } catch (error) {
     console.error('[Fluux] Keychain: failed to delete credentials:', error)
+    if (android) throw new SavedCredentialsNotErasedError(error)
   } finally {
     // Clear the local flag even when native keychain access fails/times out.
     // This prevents the app from repeatedly waiting on a broken keychain backend.

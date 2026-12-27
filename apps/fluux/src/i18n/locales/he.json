@@ -66,6 +66,7 @@
         "staySignedIn": "(הישאר מחובר)",
         "credentialsLoaded": "פרטי התחברות נטענו מ-Keychain",
         "keychainSaveFailed": "הסיסמה שלך לא נשמרה כי צרור המפתחות של המערכת נעול או לא זמין.",
+        "savedPasswordNotErased": "לא ניתן היה להסיר את הסיסמה השמורה מהטלפון הזה. Fluux לא ישתמש בה. כדי להסיר אותה, יש לנקות את האחסון של Fluux בהגדרות Android.",
         "connecting": "מתחבר...",
         "connect": "התחבר",
         "showPassword": "הצג סיסמה",

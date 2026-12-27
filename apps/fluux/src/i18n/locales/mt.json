@@ -66,6 +66,7 @@
         "staySignedIn": "(ibqa' konness)",
         "credentialsLoaded": "Kredenzjali mgħobbija mill-Keychain",
         "keychainSaveFailed": "Il-password tiegħek ma ġietx salvata għax il-keychain tas-sistema hija msakkra jew mhix disponibbli.",
+        "savedPasswordNotErased": "Il-password salvata tiegħek ma setgħetx titneħħa minn dan it-telefon. Fluux mhux se jużaha. Biex tneħħiha, ħassar il-ħażna ta' Fluux fis-settings ta' Android.",
         "connecting": "Qed jikkonnettja...",
         "connect": "Ikkonnettja",
         "showPassword": "Uri password",
