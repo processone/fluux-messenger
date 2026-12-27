@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -130,7 +130,8 @@ export async function selectProjects(files, projects = discoverProjects(), confi
     for (const entry of ts.preProcessFile(readFileSync(file, 'utf8')).importedFiles) {
       if (!entry.fileName.startsWith('.')) continue
       const stem = path.posix.normalize(path.posix.join(path.posix.dirname(file), entry.fileName))
-      const resolved = [stem, `${stem}.ts`, `${stem}.tsx`, `${stem}/index.ts`].find(candidate => existsSync(candidate))
+      // existsSync is true for a directory such as '../platform'; only a file resolves, so a directory import reaches its index.
+      const resolved = [stem, `${stem}.ts`, `${stem}.tsx`, `${stem}/index.ts`].find(candidate => existsSync(candidate) && statSync(candidate).isFile())
       if (resolved) found.push(resolved)
     }
     return found
