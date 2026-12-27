@@ -1,9 +1,12 @@
 import type { MessageRowRef } from '../../core/types/messageRow'
 
 /** One pending open. Reopening the same destination creates a distinct owner. */
-export interface PendingActivation {
+export type PendingActivation = {
   readonly destination: string
   readonly target?: string | MessageRowRef
+} | {
+  readonly roomJid: string
+  readonly targetMessageId?: string | MessageRowRef
 }
 
 type ActivationDecision =
@@ -12,16 +15,17 @@ type ActivationDecision =
 
 /**
  * Decide only whether a completed open can publish its selection. The caller
- * owns the lifetime of the operation and checks entity validity after awaits.
- * A targetless publication clears the old jump. A discard leaves it alone.
- *
- * Compared with the stores in tests only until each adapter is migrated.
+ * supplies the operation itself, never a copy. A null target means no explicit
+ * jump was requested. The store decides how to handle an already active view.
  */
 export function decideActivation(
   completed: PendingActivation,
   owner: PendingActivation | null,
-  entityCurrent: boolean,
+  current: boolean,
 ): ActivationDecision {
-  if (!entityCurrent || completed !== owner) return { kind: 'discard' }
+  if (!current || completed !== owner) return { kind: 'discard' }
+  if ('roomJid' in completed) {
+    return { kind: 'publish', destination: completed.roomJid, target: completed.targetMessageId ?? null }
+  }
   return { kind: 'publish', destination: completed.destination, target: completed.target ?? null }
 }

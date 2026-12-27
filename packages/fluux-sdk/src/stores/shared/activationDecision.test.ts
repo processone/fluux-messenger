@@ -4,6 +4,15 @@ import { decideActivation } from './activationDecision'
 describe('activation publication', () => {
   const opening = { destination: 'b@example.org', target: '42' }
 
+  it('uses the original room operation as owner and preserves its full jump', () => {
+    const targetMessageId = { id: '42', stanzaId: 's1', occupantId: 'bob' }
+    const room = { roomJid: 'room@example.org', targetMessageId }
+    expect(decideActivation(room, { ...room }, true)).toEqual({ kind: 'discard' })
+    expect(decideActivation(room, room, true)).toEqual({
+      kind: 'publish', destination: room.roomJid, target: targetMessageId,
+    })
+  })
+
   it('distinguishes two opens even if the destination and target are identical', () => {
     expect(decideActivation(opening, { ...opening }, true)).toEqual({ kind: 'discard' })
   })
