@@ -39,6 +39,14 @@ const ANDROID_STATUS_BAR_ICON = 'ic_stat_fluux'
 export async function postPluginNotification(options: Options, selected?: MessageRowRef, superseded: () => boolean | Promise<boolean> = () => false): Promise<void> {
   try {
     if (platform().os === 'android') options = { ...options, icon: ANDROID_STATUS_BAR_ICON }
+    // tauri-plugin-notification 2.8.1 always sends `inboxLines` as a list, empty when unset, and its
+    // Android side then picks InboxStyle with no lines. Android shows the newest notification expanded,
+    // so that view had the title and no text. A large body selects BigTextStyle, which the plugin
+    // checks first, and keeps the text in both views. Drop this once the plugin leaves `inboxLines`
+    // unset when it is empty.
+    if (platform().os === 'android' && options.body) {
+      options = { ...options, largeBody: options.body }
+    }
     if (platform().os === 'android' && osNotificationSilent() && !(Number.parseInt(version(), 10) < 8)) {
       await createChannel({
         id: SILENT_CHANNEL_ID,

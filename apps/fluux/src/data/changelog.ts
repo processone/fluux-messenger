@@ -56,6 +56,7 @@ export const changelog: ChangelogEntry[] = [
         'In the Android app held in landscape, the clock and status icons no longer cover the Messages header or the More actions button at the top of a conversation.',
         'Signing out now ends your session on the server right away, so your contacts see you go offline. Depending on the server, they could see you online for several minutes after you signed out.',
         'On Android, notifications show the Fluux speech bubble in the status bar and the notification header instead of a generic information icon.',
+        'On Android, notifications for messages, requests and invitations show their text when expanded, which is how Android shows the newest one. Expanded, they showed only the sender or title.',
         'Removing a room while it is opening now cancels the jump to that room, even if you add it again right away.',
         'In one-to-one chats and when sharing, Enter, Tab and the arrow keys stay with your input method while it is still composing text, such as Korean or Chinese, as they already did in rooms. They no longer send the message or pick an emoji suggestion before you finish.',
         'Fluux now fetches an automatic link preview in a one-to-one chat only after it confirms the message was sent without end-to-end encryption, whichever encryption method is on.',
