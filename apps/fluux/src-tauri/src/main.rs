@@ -2797,12 +2797,14 @@ mod tests {
     /// stands for the accounts the app remembers using on the device.
     /// `fail_after` fails the probe once that pass has saved.
     fn keyring_probe(keyring: &impl credentials::SecretStore, known: &[String], fail_after: Option<&str>) {
-        let _cleanup = ProbeCleanup(keyring);
         let present = || -> Vec<&str> {
             PROBE_SIGN_INS.into_iter().filter(|name| keyring.get(name).unwrap().is_some()).collect()
         };
         assert!(present().is_empty(), "the probe service already holds {:?}", present());
         assert!(keyring.get(PROBE_KEPT).unwrap().is_none(), "the probe service already holds {PROBE_KEPT}");
+        // Armed only once the store holds nothing of the probe's, so a failed
+        // check leaves entries it did not write.
+        let _cleanup = ProbeCleanup(keyring);
         let changes = credentials::Changes::new();
         let clock = std::cell::Cell::new(0u64);
         let asked = || {
@@ -2901,6 +2903,15 @@ mod tests {
     fn desktop_keyring_probe() {
         let fail_after = std::env::var("FLUUX_KEYRING_PROBE_FAIL").ok();
         let keyring = DesktopKeyring(PROBE_SERVICE);
+        #[cfg(target_os = "linux")]
+        const OTHER_SERVICE: &str = "com.processone.fluux.keyring-probe-other";
+        // Counted raw, since keyring refuses to read duplicates as ambiguous.
+        #[cfg(target_os = "linux")]
+        for service in [PROBE_SERVICE, OTHER_SERVICE] {
+            for name in PROBE_SIGN_INS.into_iter().chain([PROBE_KEPT]) {
+                assert_eq!(secret_service_count(service, name), 0, "{service} already holds {name}");
+            }
+        }
         // Windows lists nothing; the app names the accounts it used there.
         let known: Vec<String> = if cfg!(target_os = "windows") {
             vec!["alice@example.com".into(), "carol@example.net".into()]
@@ -2912,7 +2923,6 @@ mod tests {
         // service's item under the same account, which stays.
         #[cfg(target_os = "linux")]
         {
-            const OTHER_SERVICE: &str = "com.processone.fluux.keyring-probe-other";
             let other = DesktopKeyring(OTHER_SERVICE);
             let _cleanup = (ProbeCleanup(&keyring), ProbeCleanup(&other));
             secret_service_add(PROBE_SERVICE, "alice@example.com", Some("default"));
@@ -2958,6 +2968,19 @@ mod tests {
             let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| keyring_probe(&store, &known, Some(pass))));
             assert!(run.is_err(), "{pass}");
             assert!(store.0.borrow().is_empty(), "{pass}: {:?}", store.0.borrow());
+        }
+    }
+
+    // FLM-2197: a probe that finds entries it did not write stops before
+    // arming its cleanup, so a run beside existing entries leaves them.
+    #[test]
+    fn keyring_probe_leaves_entries_it_did_not_write() {
+        for name in PROBE_SIGN_INS.into_iter().chain([PROBE_KEPT]) {
+            let store = MemoryStore::default();
+            store.0.borrow_mut().insert(name.into(), "existing".into());
+            let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| keyring_probe(&store, &[], None)));
+            assert!(run.is_err(), "{name}");
+            assert_eq!(store.0.borrow().get(name).map(String::as_str), Some("existing"), "{name}");
         }
     }
 
