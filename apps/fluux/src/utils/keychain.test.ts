@@ -22,6 +22,8 @@ import {
   isEarlierErasePending, resetKeychainLaunchStateForTesting,
 } from './keychain'
 import { LAST_LOGIN_JID, retainPreviousLoginMinimum } from './loginMinimum'
+import { installNativeLocalStorage, type StorageChange } from './nativeLocalStorage'
+import { storagePair } from '@/test-utils/phoneStorage'
 
 const STORAGE_KEY = 'xmpp-has-saved-credentials'
 const UNCONFIRMED_ERASE_KEY = 'xmpp-unconfirmed-credential-erase'
@@ -561,7 +563,8 @@ describe('keychain utilities', () => {
     })
 
     // FLM-2197 review: logout's record and its erase share the one keychain
-    // deadline the erase had before logout recorded anything.
+    // deadline the erase had before logout recorded anything, also when the
+    // login form, which disconnect opens, erases between them.
     it('holds a logout no longer than one keychain deadline across its record and its erase', async () => {
       vi.useFakeTimers()
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -572,12 +575,13 @@ describe('keychain utilities', () => {
 
         let completed = false
         const cleanup = (async () => {
-          await markCredentialErasePending()
-          await deleteCredentials()
+          const recorded = await markCredentialErasePending()
+          void deleteCredentials()
+          await deleteCredentials({ recorded })
         })().then(() => { completed = true })
         await vi.dynamicImportSettled()
         await vi.advanceTimersByTimeAsync(2499)
-        expect(commands()).toEqual(['record_credential_erase', 'delete_credentials'])
+        expect(commands()).toEqual(['record_credential_erase', 'delete_credentials', 'delete_credentials'])
         expect(completed).toBe(false)
         await vi.advanceTimersByTimeAsync(1)
         await cleanup
@@ -620,6 +624,86 @@ describe('keychain utilities', () => {
         expect(mockInvoke.mock.calls.slice(3).map(([command]) => command)).toEqual(['save_credentials'])
         expect(hasSavedCredentials()).toBe(true)
       } finally { errors.mockRestore(); warnings.mockRestore(); vi.useRealTimers() }
+    })
+  })
+
+  // FLM-2197 review: on iPhone a logout goes on once either the app or native
+  // storage keeps its erase, so a restart still runs it; with neither, it
+  // goes on after one deadline saying so, runs no erase the app has no record
+  // of, and keeps the record for this page to send again.
+  describe('iPhone erase handoff', () => {
+    it.each(['stored', 'failed', 'held'] as const)('with native storage %s and no answer from the app', async (outcome) => {
+      usePlatform('mobile', 'ios')
+      vi.useFakeTimers()
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const disk: Record<string, string> = {}
+      const apply = async (change: StorageChange) => {
+        if (outcome === 'held') return new Promise<void>(() => {})
+        if (outcome === 'failed') throw new Error('disk full')
+        for (const key of change.remove) delete disk[key]
+        Object.assign(disk, change.set)
+      }
+      const launch = (initial: Record<string, string>) => {
+        const [storage] = storagePair()
+        vi.stubGlobal('localStorage', storage)
+        return installNativeLocalStorage(storage, initial, { load: async () => ({ ...disk }), apply })
+      }
+      let native = launch({})
+      try {
+        mockInvoke.mockImplementation(() => new Promise<void>(() => {}))
+
+        const logout = markCredentialErasePending()
+        await vi.dynamicImportSettled()
+        await vi.advanceTimersByTimeAsync(2500)
+        const recorded = await logout
+        const deletion = deleteCredentials({ recorded })
+        await vi.advanceTimersByTimeAsync(2500)
+        await deletion
+
+        expect(recorded.kept).toBe(outcome === 'stored')
+        expect(commands()).not.toContain('delete_credentials')
+        const [{ id }] = argsOf('record_credential_erase')
+        expect(JSON.parse(localStorage.getItem(UNCONFIRMED_ERASE_KEY)!).id).toBe(id)
+
+        native.uninstall()
+        resetKeychainLaunchStateForTesting()
+        native = launch({ ...disk })
+        mockInvoke.mockReset().mockResolvedValue(null)
+        await getCredentials()
+        expect(argsOf('record_credential_erase').map((args) => args.id)).toEqual(outcome === 'stored' ? [id] : [])
+      } finally { native.uninstall(); vi.unstubAllGlobals(); errors.mockRestore(); vi.useRealTimers() }
+    })
+
+    // FLM-2197 review: iPhone storage kept a logout's erase record, then lost
+    // the batch with the record of a second logout, which the app recorded
+    // before saving B. After a restart, the page sends the first record; the
+    // app refuses it, naming the second, which already removed what the first
+    // would. The page does not ask again after it, which would remove B.
+    it('sends no erase kept before a restart after a later one the app recorded', async () => {
+      usePlatform('mobile', 'ios')
+      localStorage.setItem(UNCONFIRMED_ERASE_KEY, JSON.stringify({ id: 'first-logout', explicit: false, accounts: ['alice@example.com'], after: null }))
+      localStorage.setItem(LATEST_ERASE_KEY, 'first-logout')
+      // The coordinator's order (credentials.rs, State::boundary): a request
+      // naming another erase than the latest it recorded is refused.
+      const app = { latest: 'second-logout', recorded: new Set(['second-logout']), saved: ['bob@example.org'] }
+      mockInvoke.mockImplementation((command: string, args: { id: string; after: string | null; jid: string }) => {
+        if (command === 'record_credential_erase' && !app.recorded.has(args.id)) {
+          if (args.after !== app.latest) return Promise.reject(`later-erase:${app.latest}`)
+          app.recorded.add(args.id)
+          app.latest = args.id
+          app.saved = []
+        }
+        return Promise.resolve(undefined)
+      })
+
+      await deleteCredentials({ purpose: 'logout' })
+
+      expect(app.saved).toEqual(['bob@example.org'])
+      expect(argsOf('record_credential_erase')).toEqual([expect.objectContaining({ id: 'first-logout', after: null })])
+      expect(localStorage.getItem(UNCONFIRMED_ERASE_KEY)).toBeNull()
+
+      await markCredentialErasePending()
+      expect(app.saved).toEqual([])
     })
   })
 

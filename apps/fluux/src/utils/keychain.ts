@@ -7,6 +7,7 @@
 
 import { platform } from '@/platform'
 import { knownLoginAccounts } from '@/utils/loginMinimum'
+import { storeNativeLocalWrites } from '@/utils/nativeLocalStorage'
 
 export interface StoredCredentials {
   jid: string
@@ -17,6 +18,23 @@ export interface StoredCredentials {
 export interface DeleteCredentialsOptions {
   /** Only explicit macOS logout gets time to answer old-item authorization. */
   purpose?: 'logout'
+  /**
+   * The erase the same action recorded: its wait comes off this deadline, so
+   * the two hold that action no longer than the deadline.
+   */
+  recorded?: CredentialErase
+}
+
+/** What recording an erase came to. */
+export interface CredentialErase {
+  /**
+   * Whether the erase outlasts this page: the app confirmed its record or, on
+   * iPhone, native storage stored this page's copy, which is sent again after
+   * a restart. True where there is no keychain.
+   */
+  kept: boolean
+  /** How long recording waited, at most one keychain deadline. */
+  waitedMs: number
 }
 
 export interface CredentialEraseOptions {
@@ -66,21 +84,17 @@ const LATER_ERASE_PREFIX = 'later-erase:'
 // the keychain clears it.
 let keychainUnavailableThisLaunch = false
 
-// Erases this page asked for. A save asked for before one of them never
-// counts as remembered, even when its native answer arrives after the erase's.
-let erasesAsked = 0
-
-// How long markCredentialErasePending waited for the app to keep its record:
-// the deleteCredentials after it takes this off its own deadline, so the two
-// together hold a logout no longer than that deadline.
-let recordWait = 0
+// The id of each erase this page asked for. A save asked for before one of
+// them never counts as remembered, even when its native answer arrives after
+// the erase's. Only these follow an erase the app names when it refuses them
+// (see sendEraseRecord).
+const erasesAsked = new Set<string>()
 
 /** Reset the per-launch keychain state between tests. */
 export function resetKeychainLaunchStateForTesting(): void {
   keychainUnavailableThisLaunch = false
   latestSave = Promise.resolve()
-  recordWait = 0
-  erasesAsked = 0
+  erasesAsked.clear()
 }
 
 /**
@@ -145,7 +159,8 @@ function withinDeadline<T>(work: Promise<T>, timeoutMs: number, late: T): Promis
 
 /**
  * Sends an erase record, kept as unconfirmed beforehand, to the app; true once
- * the app confirms it kept it within the deadline. A failure, or an answer
+ * the app confirms it kept it, or kept a later erase that removed what it
+ * would (see below), within the deadline. A failure, or an answer
  * after the deadline, leaves it unconfirmed for the next save, read or erase
  * to send again; a confirmation after the deadline still settles it, unless a
  * newer record, with an id of its own, replaced it.
@@ -157,11 +172,20 @@ function sendEraseRecord(record: EraseRecord, timeoutMs = KEYCHAIN_DELETE_TIMEOU
       await invoke('record_credential_erase', { ...record })
     } catch (error) {
       const later = laterErase(error)
-      // The app recorded an erase this page did not know of, such as one a
-      // page before a reload asked for: while this record is still the latest
-      // this page asked for, that erase came before it, so it follows that one.
-      // Otherwise a newer record of this page, carrying its accounts, replaced it.
+      // Another failure; or a newer record of this page, carrying its
+      // accounts, replaced this one.
       if (later === null || latestErase() !== record.id) throw error
+      if (!erasesAsked.has(record.id)) {
+        // Kept before a reload or restart, this record may be older than the
+        // erase the app names: on iPhone, native storage writes in batches,
+        // and a failed one can lose the record that replaced this one. That
+        // erase then removed what this one would; sending this one after it
+        // would remove a sign-in saved since.
+        localStorage.setItem(STORAGE_KEY_LATEST_ERASE, later)
+        return
+      }
+      // Asked for by this page, and still the latest it asked for, this record
+      // came after an erase a page before a reload or restart asked for.
       const following: EraseRecord = { ...record, after: later }
       if (unconfirmedErase()?.id === record.id) keepUnconfirmed(following)
       await invoke('record_credential_erase', { ...following })
@@ -257,7 +281,7 @@ async function writeCredentials(
     return
   }
 
-  const erasesBefore = erasesAsked
+  const erasesBefore = erasesAsked.size
   console.log('[Fluux] Keychain: saving credentials')
   // Only an erase recorded before this save was asked for. Reading the
   // unconfirmed record, before its first wait, settles which erase is latest.
@@ -287,7 +311,7 @@ async function writeCredentials(
     }
   }
   // Set flag so we know to check keychain on next launch
-  if (saved && erasesAsked === erasesBefore) localStorage.setItem(STORAGE_KEY_HAS_CREDENTIALS, 'true')
+  if (saved && erasesAsked.size === erasesBefore) localStorage.setItem(STORAGE_KEY_HAS_CREDENTIALS, 'true')
   keychainUnavailableThisLaunch = false
   console.log(saved ? '[Fluux] Keychain: credentials saved' : '[Fluux] Keychain: save overtaken by a later change')
 }
@@ -354,15 +378,14 @@ export async function getCredentials(): Promise<StoredCredentials | null> {
  * across a reload or a restart, starts it, and runs it again until it
  * succeeds; a save asked for before it, arriving after it, saves nothing. The
  * keychain is reached even when this page knows of no save, since an earlier
- * version may have left one. Waits, within the keychain deadline, for the app
- * to confirm it kept the record, and the deleteCredentials that follows takes
- * that wait off its own deadline; a record the app does not confirm is sent
- * again before the next save, read or erase, and until the app confirms it,
- * nothing is saved or read.
+ * version may have left one. Waits, within the keychain deadline, until the
+ * erase outlasts this page (see CredentialErase); the deleteCredentials of the
+ * same action takes that wait off its own deadline. A record the app does not
+ * confirm is sent again before the next save, read or erase, and until the
+ * app confirms it, nothing is saved or read.
  */
-export async function markCredentialErasePending(options: CredentialEraseOptions = {}): Promise<void> {
-  if (!platform().nativeKeychain) return
-  erasesAsked += 1
+export async function markCredentialErasePending(options: CredentialEraseOptions = {}): Promise<CredentialErase> {
+  if (!platform().nativeKeychain) return { kept: true, waitedMs: 0 }
   // Nothing reads a password this erase removes, whatever the keychain answers.
   localStorage.removeItem(STORAGE_KEY_HAS_CREDENTIALS)
   const unconfirmed = unconfirmedErase()
@@ -381,28 +404,43 @@ export async function markCredentialErasePending(options: CredentialEraseOptions
   // it is kept.
   keepUnconfirmed(record)
   localStorage.setItem(STORAGE_KEY_LATEST_ERASE, record.id)
+  erasesAsked.add(record.id)
   const started = Date.now()
-  await sendEraseRecord(record)
-  recordWait = Date.now() - started
+  const stored = withinDeadline(storeNativeLocalWrites(localStorage), KEYCHAIN_DELETE_TIMEOUT_MS, false)
+  const kept = await eitherTrue(sendEraseRecord(record), stored)
+  return { kept, waitedMs: Date.now() - started }
+}
+
+/** True as soon as either is true; false once both are false. */
+function eitherTrue(first: Promise<boolean>, second: Promise<boolean>): Promise<boolean> {
+  return new Promise((resolve) => {
+    let pending = 2
+    const settle = (value: boolean) => {
+      pending -= 1
+      if (value || pending === 0) resolve(value)
+    }
+    void first.then(settle)
+    void second.then(settle)
+  })
 }
 
 /**
  * Run the erase markCredentialErasePending recorded (native apps only), once
- * the app confirmed its record, sending the record again first if needed.
- * Without one, the app asks nothing of the keychain, avoiding unnecessary
+ * the app confirmed its record, sending the record again first if needed;
+ * while the app has not confirmed it, the app is asked nothing. Without a
+ * recorded erase, the app asks nothing of the keychain, avoiding unnecessary
  * macOS auth dialogs; a save still running when it arrives finishes first.
  * An erase that fails or outlasts its deadline stays recorded: the next
  * erase, or the next read of the saved sign-in, runs it. Its native call goes
  * on after the deadline.
  */
 export async function deleteCredentials(options: DeleteCredentialsOptions = {}): Promise<void> {
-  const { purpose } = options
+  const { purpose, recorded } = options
   const host = platform()
   const deadlineMs = purpose === 'logout' && host.shell === 'desktop' && host.os === 'macos'
     ? MACOS_LOGOUT_AUTHORIZATION_TIMEOUT_MS
     : KEYCHAIN_DELETE_TIMEOUT_MS
-  const timeoutMs = Math.max(0, deadlineMs - recordWait)
-  recordWait = 0
+  const timeoutMs = Math.max(0, deadlineMs - (recorded?.waitedMs ?? 0))
 
   if (!host.nativeKeychain) {
     localStorage.removeItem(STORAGE_KEY_HAS_CREDENTIALS)
@@ -414,7 +452,9 @@ export async function deleteCredentials(options: DeleteCredentialsOptions = {}):
     console.log('[Fluux] Keychain: deleting credentials')
     const confirmed = confirmUnconfirmedErase(timeoutMs)
     const deleteOp = (async () => {
-      await confirmed
+      // Without its record, the app has no erase to run: asking it to would
+      // report an erase that did not happen.
+      if (!(await confirmed)) throw new Error('the app has not confirmed the erase record')
       const { invoke } = await import('@tauri-apps/api/core')
       await invoke('delete_credentials')
     })().then(

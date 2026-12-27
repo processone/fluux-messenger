@@ -257,8 +257,9 @@ impl State {
 
     /// Refuses a request that does not name the latest erase recorded: its
     /// page asked for it before that erase, or no longer knows of it. Its
-    /// error names that erase, so a page whose own latest request has not
-    /// changed since, and so came after it, can ask again naming it.
+    /// error names that erase, so a page that asked for the request itself,
+    /// and for no erase since, which then came after that erase, can ask
+    /// again naming it.
     fn boundary(&self, after: Option<&str>) -> Result<(), String> {
         match &self.kept.latest {
             Some(latest) if after != Some(latest.as_str()) => Err(format!("{LATER_ERASE_PREFIX}{latest}")),

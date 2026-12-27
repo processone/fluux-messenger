@@ -426,6 +426,27 @@ describe('performLogout', () => {
     } finally { restore(); nativeInvoke.mockReset() }
   })
 
+  // FLM-2197 review: disconnect opens the login form, whose own erase can
+  // run before the logout's (on iPhone). The logout's erase, not the form's,
+  // takes off its deadline the time the logout's record took.
+  it.each([
+    ['mobile', 'ios', false, {}],
+    ['desktop', 'macos', false, { purpose: 'logout' }],
+    ['desktop', 'linux', true, {}],
+  ] as const)('gives the time its record took to the logout\'s own erase on %s/%s (clear local data: %s)', async (shell, os, shouldCleanLocalData, options) => {
+    const restore = setPlatformForTesting({ shell, os })
+    try {
+      const recorded = { kept: true, waitedMs: 2000 }
+      vi.mocked(markCredentialErasePending).mockResolvedValueOnce(recorded)
+      vi.mocked(deleteCredentials).mockClear()
+      const disconnect = vi.fn(async () => { void deleteCredentials() })
+
+      await performLogout({ disconnect, jid: JID, shouldCleanLocalData })
+
+      expect(vi.mocked(deleteCredentials).mock.calls).toEqual([[], [{ ...options, recorded }]])
+    } finally { restore() }
+  })
+
   // FLM-79 S2: do not abandon the longer keychain authorization window.
   it('lets credential authorization finish after the session has left ChatLayout', async () => {
     const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })

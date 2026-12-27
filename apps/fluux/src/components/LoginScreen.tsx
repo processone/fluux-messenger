@@ -458,8 +458,8 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
         // User unchecked "Remember me" - delete stored credentials, also those
         // the form did not load (a link chose the account, or logout hid them)
         try {
-          await markCredentialErasePending()
-          await deleteCredentials()
+          const recorded = await markCredentialErasePending()
+          await deleteCredentials({ recorded })
           setLoadedFromKeychain(false)
         } catch (err) {
           console.error('Failed to delete credentials from keychain:', err)
