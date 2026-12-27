@@ -131,6 +131,16 @@ export function useFocusZones(refs: FocusZoneRefs, enabled: boolean = true) {
       // Only handle Tab key for zone cycling
       if (e.key !== 'Tab' || e.defaultPrevented) return
 
+      // The phone's bottom navigation is outside the zones: Tab walks its buttons natively, and
+      // leaving the list forward enters it first.
+      if (activeElement?.closest('[data-bottom-nav]')) return
+      const bar = document.querySelector<HTMLElement>('[data-bottom-nav] button')
+      if (bar && !e.shiftKey && getCurrentZone() === 'sidebarList') {
+        e.preventDefault()
+        bar.focus()
+        return
+      }
+
       // Check if we're in a zone
       const currentZone = getCurrentZone()
 

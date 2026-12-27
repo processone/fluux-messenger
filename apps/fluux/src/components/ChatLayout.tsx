@@ -63,7 +63,7 @@ import { useReactionNotifications } from '@/hooks/useReactionNotifications'
 import { reportStartupShell } from '@/utils/startupRecovery'
 import { useEasterEggNotifications } from '@/hooks/useEasterEggNotifications'
 import { useBottomNav } from '@/components/sidebar-components/BottomNav'
-import { captureListOrigin, clearListOrigin, takeListOrigin } from '@/utils/listOrigin'
+import { peekListOrigin } from '@/utils/listOrigin'
 import { useFocusZones, useViewNavigation, usePaneMode, getPaneMode, occupantsCoverRoom, isMobileWeb, useWindowVisibility, useRouteSync, useDayBoundaryWatcher, type FocusZoneRefs } from '@/hooks'
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts'
 import { resolveEncryptionSubPage } from './settings-components/encryptionPages'
@@ -821,8 +821,10 @@ function ChatLayoutContent() {
   }, [])
   const selectInSidebar = useCallback((view: SidebarView, jid?: string, options?: { listRoot?: boolean }) => {
     // A row selection must leave the Admin category intact for Forward navigation.
+    const fromMore = window.location.pathname.startsWith('/more')
     if (view === 'messages' && jid) sidebarNavigation.current.navigateToView('messages', jid)
     else sidebarNavigation.current.handleSidebarViewChange(view, jid, options)
+    openedFromMore.current = fromMore && (view === 'contacts' || view === 'settings' || view === 'admin')
   }, [])
   const openPinnedByIndex = (index: number) => {
     const pin = pinnedStore.getState().pins[index]
@@ -879,8 +881,18 @@ function ChatLayoutContent() {
   const handleAdminBack = () => {
     clearAdminSession()
     setAdminCategory(null)
-    if (bottomNav) navigateToMore({ replace: true })
+    if (bottomNav) handleMoreBack()
     else navigateToMessages(undefined, { replace: true })
+  }
+
+  // Contacts, Settings and Admin opened from More have one parent: More. Back pops the entry
+  // that opened them, so history holds no second More; entered any other way, it replaces.
+  const openedFromMore = useRef(false)
+  const handleMoreBack = () => {
+    setSelectedContactJid(null)
+    if (openedFromMore.current && (window.history.state?.idx ?? 0) > 0) window.history.back()
+    else navigateToMore({ replace: true })
+    openedFromMore.current = false
   }
 
   // Handle mobile back from settings view - go back to settings sidebar (no category selected)
@@ -934,8 +946,8 @@ function ChatLayoutContent() {
   }, [isConversationViewDisplayed, activeRoomJid, activeConversationId, markRoomRead, markChatRead])
 
   // Back from a chat or room that opened out of Search or Saved returns to that list.
-  const backToOrigin = () => {
-    const view = takeListOrigin()
+  const backToOrigin = (jid: string | null | undefined) => {
+    const view = peekListOrigin(jid)
     if (!view) return false
     if (view === 'search') navigateToSearch({ replace: true })
     else navigateToSaved({ replace: true })
@@ -944,29 +956,17 @@ function ChatLayoutContent() {
 
   const handleChatBack = () => {
     hasAutoSelectedRef.current = true
+    const origin = backToOrigin(activeConversationId ?? openingChatId)
     void activateConversation(null)
-    if (!backToOrigin()) navigateToMessages(undefined, { replace: true })
+    if (!origin) navigateToMessages(undefined, { replace: true })
   }
 
   const handleRoomBack = () => {
     hasAutoSelectedRoomRef.current = true
+    const origin = backToOrigin(activeRoomJid)
     void activateRoom(null)
-    if (!backToOrigin()) navigateToRooms(undefined, { replace: true })
+    if (!origin) navigateToRooms(undefined, { replace: true })
   }
-
-  // Remember which list a conversation opened from on a phone, and forget it once the user
-  // moves anywhere that is not a conversation.
-  const prevViewRef = useRef(sidebarView)
-  const conversationOpening = !!(activeConversationId || activeRoomJid || chatActivationPending || roomActivationPending)
-  useEffect(() => {
-    const prev = prevViewRef.current
-    if (prev === sidebarView) return
-    prevViewRef.current = sidebarView
-    if (sidebarView === 'messages' || sidebarView === 'rooms') {
-      // A tab tap lands on the bare list; only a row that opened a conversation is an origin.
-      if (bottomNav && conversationOpening && (prev === 'search' || prev === 'saved')) captureListOrigin(prev)
-    } else clearListOrigin()
-  }, [sidebarView, bottomNav, conversationOpening])
 
   // More exists only on a phone; widening shows Chats instead.
   useEffect(() => {
@@ -1388,6 +1388,7 @@ function ChatLayoutContent() {
             activeContactJid={selectedContact?.jid}
             onViewChange={selectInSidebar}
             savedOpener={savedOpener}
+            onMoreBack={handleMoreBack}
           />
           </RegionErrorBoundary>
         </div>

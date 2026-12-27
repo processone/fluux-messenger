@@ -4,7 +4,7 @@ import { RegionErrorBoundary } from './RegionErrorBoundary'
 import { useTranslation } from 'react-i18next'
 import { useToastStore } from '@/stores/toastStore'
 import { detectRenderLoop, trackSelectorChange } from '@/utils/renderLoopDetector'
-import { noteListScroll, takeListRestore } from '@/utils/listOrigin'
+import { clearListOrigin, noteListScroll, takeListRestore } from '@/utils/listOrigin'
 import { useWindowDrag, useRouteSync, useFollowUnarchivedActive } from '@/hooks'
 import { useHingePosture } from '@/hooks/useHingePosture'
 import { usePaneMode, RAIL_WIDTH_PX, LIST_WIDTH_REM } from '@/hooks/usePaneMode'
@@ -37,6 +37,7 @@ import {
   Search,
   Bookmark,
   CircleArrowUp,
+  ChevronLeft,
 } from 'lucide-react'
 import { PartialLogoutCleanupError, performLogout } from '@/utils/performLogout'
 
@@ -89,11 +90,13 @@ interface SidebarProps {
   activeContactJid?: string | null
   // Handler for view changes - ensures all state cleanup happens in one place
   onViewChange: (view: SidebarView, targetJid?: string, options?: { listRoot?: boolean }) => void
+  /** Phone only: Back from Contacts, Settings or Admin to the More list. */
+  onMoreBack?: () => void
   /** Opens saved messages. Owned above the sidebar and the Saved pane, so a pending room join outlives both. */
   savedOpener: SavedOpener
 }
 
-export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSelectContact, onStartChat, onStartChatWithJid, onManageUser, adminCategory, onAdminCategoryChange, sidebarListRef, accountRef, activeContactJid, onViewChange }: SidebarProps) {
+export function Sidebar({ onMoreBack, savedOpener, mobileRailOnly = false, slideOver, onSelectContact, onStartChat, onStartChatWithJid, onManageUser, adminCategory, onAdminCategoryChange, sidebarListRef, accountRef, activeContactJid, onViewChange }: SidebarProps) {
   detectRenderLoop('Sidebar')
   const { t } = useTranslation()
   // Get current view from URL
@@ -118,6 +121,7 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
   })
   const pendingRequestCount = useEventsStore((s) => s.subscriptionRequests.length)
   const roomTabTone = useRoomStore((s) => s.roomTabIndicator())
+  const roomMention = useRoomStore((s) => s.totalMentionsCount() > 0)
 
   // Diagnostic: track every selector value per render. Dev-only (guarded inside
   // trackSelectorChange). Helps pinpoint unstable selectors causing render loops.
@@ -173,6 +177,8 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
   const paneMode = usePaneMode()
   const isDesktop = paneMode === 'two'
   const bottomNav = useBottomNav()
+  // Pages opened from More have More as their parent: they show Back instead of the bar.
+  const moreChild = bottomNav && (sidebarView === 'contacts' || sidebarView === 'settings' || sidebarView === 'admin')
   const slide = paneMode === 'slide-over'
   const slideShown = slide && !!slideOver?.shown
   const slideModal = slide && !!slideOver?.modal
@@ -180,7 +186,8 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
   const scrollRef = useRef<HTMLDivElement>(null)
   // Back from a chat that opened out of Search or Saved restores that list's scroll position.
   useLayoutEffect(() => {
-    const top = takeListRestore(sidebarView)
+    // Saved lists inside this scroller; Search's results scroll inside SearchView itself.
+    const top = sidebarView === 'saved' ? takeListRestore('saved') : null
     if (top !== null && scrollRef.current) scrollRef.current.scrollTop = top
   }, [sidebarView])
 
@@ -430,6 +437,17 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
       >
         {/* Header - with drag region for window movement */}
         <div data-testid="sidebar-header" className="pane-header px-4 flex items-center border-b border-fluux-bg shadow-sm" {...dragRegionProps}>
+          {moreChild && (
+            <button
+              type="button"
+              data-testid="more-back"
+              aria-label={t('common.back')}
+              onClick={onMoreBack}
+              className="focus-ring -ms-2 me-1 flex size-12 flex-shrink-0 items-center justify-center rounded-lg text-fluux-muted hover:bg-fluux-hover"
+            >
+              <ChevronLeft className="size-5 rtl:rotate-180" aria-hidden="true" />
+            </button>
+          )}
           <div className="flex-1 min-w-0 type-pane-title text-fluux-text">
             <ConnectionStepSlot narrowOnly>
               <h1 className="truncate">{sidebarView === 'messages' ? (showArchived ? t('messages.archivedTitle') : t('sidebar.messages'))
@@ -478,7 +496,7 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
           tabIndex={0}
           className="focus-zone flex-1 min-h-0 p-0.5"
         >
-          <div ref={scrollRef} onScroll={(e) => noteListScroll(sidebarView, e.currentTarget.scrollTop)} className="sidebar-scroll h-full overflow-y-auto rounded-sm py-0.5 px-0.5">
+          <div ref={scrollRef} onScroll={(e) => { if (sidebarView === 'saved') noteListScroll('saved', e.currentTarget.scrollTop) }} className="sidebar-scroll h-full overflow-y-auto rounded-sm py-0.5 px-0.5">
             <SidebarZoneContext.Provider value={sidebarListRef}>
               <div key={sidebarView} className={sidebarView === 'contacts' ? 'h-full' : 'h-full multi-pane:h-auto'} style={{ animation: 'sidebar-view-enter var(--fluux-duration-fast) var(--fluux-ease-standard)' }}>
               <RegionErrorBoundary region="sidebar-list">
@@ -511,21 +529,22 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
           </div>
         </div>
 
-        {!bottomNav && (
+        {(!bottomNav || sidebarView !== 'more') && (
         <>
         {/* User panel: one account row; the menu holds presence, status, profile and the general items */}
-        <div className={`sidebar-account-footer px-2 pt-2 pb-safe-2 bg-fluux-sidebar border-t border-fluux-bg`}>
+        <div className={`sidebar-account-footer px-2 pt-2 pb-safe-2 bg-fluux-sidebar border-t border-fluux-bg${bottomNav ? ' hidden' : ''}`}>
           {accountMenu}
         </div>
         </>
         )}
       </div>
 
-      {bottomNav && (
+      {bottomNav && !moreChild && (
         <BottomNav
-          onNavigate={(view) => onViewChange(view, undefined, { listRoot: true })}
+          onNavigate={(view) => { clearListOrigin(); onViewChange(view, undefined, { listRoot: true }) }}
           unreadChats={totalUnread > 0}
           roomTone={roomTabTone}
+          roomMention={roomMention}
           pendingRequests={pendingRequestCount}
         />
       )}

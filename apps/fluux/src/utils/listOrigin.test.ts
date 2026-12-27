@@ -1,32 +1,35 @@
-import { describe, it, expect, beforeEach } from 'vitest'
-import { noteListScroll, captureListOrigin, clearListOrigin, takeListOrigin, takeListRestore } from './listOrigin'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { noteListScroll, captureListOrigin, clearListOrigin, peekListOrigin, takeListRestore } from './listOrigin'
+import { setPlatformForTesting } from '@/platform'
+
+vi.mock('@/hooks/usePaneMode', () => ({ getPaneMode: () => 'one' }))
 
 // FLM-757: Back from a chat opened out of Search or Saved returns to that list at its scroll position.
 describe('list origin', () => {
-  beforeEach(() => { clearListOrigin(); takeListOrigin(); takeListRestore('search'); takeListRestore('saved') })
+  let restore: () => void
+  beforeEach(() => { clearListOrigin(); restore = setPlatformForTesting({ shell: 'mobile', os: 'ios' }) })
+  afterEach(() => restore())
 
-  it('returns the list a chat opened from and its scroll position once', () => {
+  it('returns the list a target opened from, and its scroll position once', () => {
     noteListScroll('saved', 480)
-    captureListOrigin('saved')
+    captureListOrigin('saved', 'a@example.org')
     noteListScroll('saved', 0)
-    expect(takeListOrigin()).toBe('saved')
+    expect(peekListOrigin('a@example.org')).toBe('saved')
     expect(takeListRestore('search')).toBeNull()
     expect(takeListRestore('saved')).toBe(480)
     expect(takeListRestore('saved')).toBeNull()
-    expect(takeListOrigin()).toBeNull()
+    expect(peekListOrigin('a@example.org')).toBeNull()
   })
 
-  it('has no origin for an entry that did not come from a list, or after the origin is cleared', () => {
-    expect(takeListOrigin()).toBeNull()
-    captureListOrigin('search')
-    clearListOrigin()
-    expect(takeListOrigin()).toBeNull()
+  it('finds no origin for a different thread, so a notification falls back to the list', () => {
+    captureListOrigin('search', 'a@example.org')
+    expect(peekListOrigin('b@example.org')).toBeNull()
+    expect(peekListOrigin(null)).toBeNull()
   })
 
-  it('ignores scroll of other views', () => {
-    noteListScroll('messages', 900)
-    captureListOrigin('search')
-    expect(takeListOrigin()).toBe('search')
-    expect(takeListRestore('search')).toBe(0)
+  it('records nothing outside the native phone shell', () => {
+    restore(); restore = setPlatformForTesting({ shell: 'web' })
+    captureListOrigin('search', 'a@example.org')
+    expect(peekListOrigin('a@example.org')).toBeNull()
   })
 })

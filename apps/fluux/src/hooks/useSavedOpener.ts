@@ -4,6 +4,7 @@ import {
   buildSavedMessage, chatArchivePair, connectionStore, findLatestCopy, getBareJid, getLocalPart, messageRowRef, roomStore, sameSavedMessage, useXMPPContext,
   type RoomMessage, type SavedMessage,
 } from '@fluux/sdk'
+import { captureListOrigin } from '@/utils/listOrigin'
 import { useNavigateToTarget } from './useNavigateToTarget'
 import { useRoomMessageLink } from './useRoomMessageLink'
 import { useToastStore } from '@/stores/toastStore'
@@ -76,6 +77,7 @@ export function useSavedOpener() {
   const open = useCallback(async (entry: SavedMessage) => {
     const { client, navigateToConversation, navigateToRoom, openRoomLink, addToast, t } = latest.current
     const mine = ++request.current
+    captureListOrigin('saved', entry.conversationJid)
     const account = getBareJid(connectionStore.getState().jid ?? '')
     const stale = () => request.current !== mine || getBareJid(connectionStore.getState().jid ?? '') !== account
     setProblem(entry.id, undefined)

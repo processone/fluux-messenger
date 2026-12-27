@@ -1,38 +1,40 @@
+import { getPaneMode } from '@/hooks/usePaneMode'
+import { platform } from '@/platform'
+
 /**
- * Where a phone user came from when a chat or room opened out of Search or Saved. Back returns
- * to that list at the same scroll position; any other entry (a notification, a link) has no
- * origin and falls back to the Chats or Rooms list.
+ * Where a phone user came from when a chat or room opened out of a Search result or a Saved
+ * message. The origin belongs to that target: Back from the same target returns to the list, and
+ * a different thread (a notification arriving meanwhile) or any other entry finds none and falls
+ * back to the Chats or Rooms list. The list that mounts consumes the scroll position, so a
+ * history Back restores it as well as the in-app Back.
  */
 export type OriginView = 'search' | 'saved'
 
 const tops: Record<OriginView, number> = { search: 0, saved: 0 }
-let origin: { view: OriginView; top: number } | null = null
-let restore: { view: OriginView; top: number } | null = null
+let origin: { view: OriginView; top: number; jid: string } | null = null
 
 export function noteListScroll(view: string, top: number): void {
   if (view === 'search' || view === 'saved') tops[view] = top
 }
 
-export function captureListOrigin(view: OriginView): void {
-  origin = { view, top: tops[view] }
+export function captureListOrigin(view: OriginView, jid: string): void {
+  if (getPaneMode() !== 'one' || platform().shell !== 'mobile') return
+  origin = { view, top: tops[view], jid }
 }
 
 export function clearListOrigin(): void {
   origin = null
 }
 
-/** Returns the origin once and arms its scroll restore for the list that mounts next. */
-export function takeListOrigin(): OriginView | null {
-  const taken = origin
-  origin = null
-  restore = taken
-  return taken?.view ?? null
+/** The list that the given target opened from, or null for any other entry. */
+export function peekListOrigin(jid: string | null | undefined): OriginView | null {
+  return origin && origin.jid === jid ? origin.view : null
 }
 
-/** The scroll position the given list should start at, consumed once. */
+/** The scroll position the given list should start at; consumes the origin. */
 export function takeListRestore(view: string): number | null {
-  if (!restore || restore.view !== view) return null
-  const { top } = restore
-  restore = null
+  if (!origin || origin.view !== view) return null
+  const { top } = origin
+  origin = null
   return top
 }

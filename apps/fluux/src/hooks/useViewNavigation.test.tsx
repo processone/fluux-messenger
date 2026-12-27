@@ -510,6 +510,14 @@ describe('useViewNavigation', () => {
       expect(mockMarkChatAsRead).not.toHaveBeenCalled()
     })
 
+    it('leaves the open thread unread-neutral when a tab tap departs from it', () => {
+      setMockState({ activeConversationId: 'user2@example.com' })
+      const { result } = renderHook(() => useViewNavigation(null), { wrapper: createWrapper('/messages/user2@example.com') })
+      act(() => { result.current.navigateToView('search', undefined, { listRoot: true }) })
+      expect(mockMarkChatAsRead).not.toHaveBeenCalled()
+      expect(mockClearChatFirstNewMessageId).not.toHaveBeenCalled()
+    })
+
     it('should not mark as read when no active room', () => {
       setMockState({ activeRoomJid: null })
 

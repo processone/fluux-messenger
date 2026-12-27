@@ -66,6 +66,34 @@ describe('useFocusZones', () => {
       expect(document.activeElement).toBe(refs.mainContent.current)
     })
 
+    // FLM-757: the phone's bottom navigation is reachable from the keyboard.
+    describe('with the phone bottom navigation', () => {
+      let nav: HTMLElement
+      beforeEach(() => {
+        nav = document.createElement('nav')
+        nav.setAttribute('data-bottom-nav', '')
+        nav.innerHTML = '<button id="first">Chats</button><button id="second">Rooms</button>'
+        document.body.appendChild(nav)
+      })
+      afterEach(() => nav.remove())
+
+      it('moves from the list into the bar on Tab', () => {
+        renderHook(() => useFocusZones(refs))
+        refs.sidebarList.current?.focus()
+        act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' })) })
+        expect(document.activeElement?.id).toBe('first')
+      })
+
+      it('leaves Tab inside the bar to the browser', () => {
+        renderHook(() => useFocusZones(refs))
+        nav.querySelector<HTMLElement>('#first')!.focus()
+        const event = new KeyboardEvent('keydown', { key: 'Tab', cancelable: true })
+        act(() => { window.dispatchEvent(event) })
+        expect(event.defaultPrevented).toBe(false)
+        expect(document.activeElement?.id).toBe('first')
+      })
+    })
+
     it('should cycle to previous zone on Shift+Tab', () => {
       renderHook(() => useFocusZones(refs))
 

@@ -46,6 +46,7 @@ import { messageRowId, messageRowKey } from './conversation/messageRowIdentity'
 import type { StaticRows } from './conversation/messageListBoundary'
 import { resolveRoomAvatar } from './conversation/roomSenderResolution'
 import { PREVIEW_MESSAGE_LIMIT } from '@/utils/previewMessageLimit'
+import { captureListOrigin } from '@/utils/listOrigin'
 import { useNavigateToTarget } from '@/hooks/useNavigateToTarget'
 import { useWindowDrag, useTimeFormat, useMode } from '@/hooks'
 import { auroraSenderColor, nickColorSeed } from '@/utils/senderColor'
@@ -289,6 +290,7 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
   // Navigate to the real conversation
   const handleGoToMessage = useCallback(() => {
     if (!previewResult || !highlightedMessage) return
+    captureListOrigin('search', previewResult.conversationId)
     setPreviewResult(null)
     if (previewResult.isRoom) {
       navigateToRoom(previewResult.conversationId, messageRowRef(searchResultMessageIdentity(previewResult)))

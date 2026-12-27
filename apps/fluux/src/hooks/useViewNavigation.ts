@@ -159,16 +159,18 @@ export function useViewNavigation(selectedContact: Contact | null): ViewNavigati
     const currentConversationId = chatStore.getState().activeConversationId
     const currentRoomJid = roomStore.getState().activeRoomJid
 
+    // A phone tab tap leaves the thread unread-neutral, as it never opened one.
+    const keepUnread = options?.preserveUnread || options?.listRoot
     if (sidebarView !== newView) {
       if (sidebarView === 'messages' && currentConversationId) {
         setLastMessagesConversation(currentConversationId)
-        if (!options?.preserveUnread) {
+        if (!keepUnread) {
           chatStore.getState().markAsRead(currentConversationId)
           chatStore.getState().clearFirstNewMessageId(currentConversationId)
         }
       } else if (sidebarView === 'rooms' && currentRoomJid) {
         setLastRoomsRoom(currentRoomJid)
-        if (!options?.preserveUnread) {
+        if (!keepUnread) {
           roomStore.getState().markAsRead(currentRoomJid)
           roomStore.getState().clearFirstNewMessageId(currentRoomJid)
         }

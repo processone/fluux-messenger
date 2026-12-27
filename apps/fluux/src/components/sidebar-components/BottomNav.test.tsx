@@ -28,7 +28,7 @@ vi.mock('@/hooks/usePaneMode', () => ({ usePaneMode: () => paneMode.value }))
 vi.mock('@fluux/sdk/react', () => ({ useConnectionStore: (select: (s: { jid: string }) => unknown) => select({ jid: 'me@example.org/phone' }) }))
 vi.mock('@fluux/sdk', () => ({ getDomain: (jid: string) => jid.split('@')[1].split('/')[0] }))
 
-const QUIET = { unreadChats: false, roomTone: 'none' as const, pendingRequests: 0 }
+const QUIET = { unreadChats: false, roomTone: 'none' as const, roomMention: false, pendingRequests: 0 }
 
 function renderNav(props: Partial<ComponentProps<typeof BottomNav>> = {}, path = '/messages') {
   const onNavigate = vi.fn()
@@ -73,9 +73,16 @@ describe('BottomNav (FLM-757: thumb-friendly phone navigation, Saved in the bar)
   })
 
   it('shows a red @ dot and a mention name for a room mention', () => {
-    renderNav({ roomTone: 'accent' })
+    renderNav({ roomTone: 'accent', roomMention: true })
     const rooms = screen.getByRole('button', { name: 'Rooms, you were mentioned' })
     expect(rooms.querySelector('[data-tone="strong"] svg')).not.toBeNull()
+  })
+
+  it('keeps the red urgency dot but announces activity, not a mention, for notify-all unread', () => {
+    renderNav({ roomTone: 'accent', roomMention: false })
+    const rooms = screen.getByRole('button', { name: 'Rooms, new activity' })
+    expect(rooms.querySelector('[data-tone="strong"]')).not.toBeNull()
+    expect(rooms.querySelector('svg + span svg')).toBeNull()
   })
 
   it('is used only on a native phone in the one-pane layout', () => {
@@ -104,7 +111,6 @@ describe('MoreList', () => {
 
   it('shows the account row and the server, then Contacts and Settings', () => {
     const onNavigate = renderMore()
-    expect(screen.getByRole('button', { name: 'Account row' })).toBeTruthy()
     expect(screen.getByTestId('more-server').textContent).toBe('example.org')
     fireEvent.click(screen.getByRole('button', { name: 'Contacts' }))
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }))

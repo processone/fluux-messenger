@@ -24,6 +24,8 @@ interface BottomNavProps {
   onNavigate: (view: SidebarView) => void
   unreadChats: boolean
   roomTone: 'none' | 'neutral' | 'accent'
+  /** A mention exists; the tone alone also covers notify-all activity, which is not one. */
+  roomMention: boolean
   pendingRequests: number
 }
 
@@ -42,7 +44,7 @@ function Dot({ tone, inline = false, mention = false }: { tone: Tone; inline?: b
   )
 }
 
-export function BottomNav({ onNavigate, unreadChats, roomTone, pendingRequests }: BottomNavProps) {
+export function BottomNav({ onNavigate, unreadChats, roomTone, roomMention, pendingRequests }: BottomNavProps) {
   const { t } = useTranslation()
   const { pathname } = useLocation()
   const isActive = (prefix: string) => pathname === prefix || pathname.startsWith(`${prefix}/`)
@@ -59,13 +61,13 @@ export function BottomNav({ onNavigate, unreadChats, roomTone, pendingRequests }
       aria-label={opts.name ?? label}
       aria-current={active ? 'page' : undefined}
       onClick={() => onNavigate(view)}
-      className={`relative flex min-h-12 min-w-12 flex-1 flex-col items-center justify-center gap-0.5 px-0.5 py-1 text-center text-xs leading-4 transition-colors ${active ? 'text-fluux-brand font-medium' : 'text-fluux-muted'}`}
+      className={`relative flex min-h-[48px] min-w-0 flex-1 basis-0 flex-col items-center justify-center gap-0.5 px-0.5 py-1 text-center text-xs leading-4 transition-colors ${active ? 'text-fluux-brand font-medium' : 'text-fluux-muted'}`}
     >
-      <span className={`relative flex h-8 w-14 items-center justify-center rounded-full transition-colors ${active ? 'bg-fluux-brand/15' : ''}`}>
+      <span className={`relative flex h-8 w-full max-w-14 items-center justify-center rounded-full transition-colors ${active ? 'bg-fluux-brand/15' : ''}`}>
         <Icon className="size-6" aria-hidden="true" />
         {opts.badge && <Dot tone={opts.badge.tone} mention={opts.badge.mention} inline />}
       </span>
-      <span className="max-w-full break-words" aria-hidden="true">{label}</span>
+      <span className="max-w-full min-w-0 [overflow-wrap:anywhere]" aria-hidden="true">{label}</span>
     </button>
   )
 
@@ -74,6 +76,7 @@ export function BottomNav({ onNavigate, unreadChats, roomTone, pendingRequests }
   const more = t('sidebar.more')
   return (
     <nav
+      data-bottom-nav
       aria-label={t('sidebar.navigation')}
       data-testid="bottom-nav"
       data-view={pathname.split('/')[1]}
@@ -82,8 +85,8 @@ export function BottomNav({ onNavigate, unreadChats, roomTone, pendingRequests }
       {target('messages', chats, MessageCircle, isActive('/messages'), unreadChats
         ? { badge: { tone: 'strong' }, name: t('sidebar.badgeUnread', { name: chats }) } : {})}
       {target('rooms', rooms, Hash, isActive('/rooms'), roomTone === 'none' ? {} : {
-        badge: { tone: roomTone === 'accent' ? 'strong' : 'neutral', mention: roomTone === 'accent' },
-        name: t(roomTone === 'accent' ? 'sidebar.badgeMention' : 'sidebar.badgeActivity', { name: rooms }),
+        badge: { tone: roomTone === 'accent' ? 'strong' : 'neutral', mention: roomMention },
+        name: t(roomMention ? 'sidebar.badgeMention' : 'sidebar.badgeActivity', { name: rooms }),
       })}
       {target('search', t('sidebar.search'), Search, isActive('/search'))}
       {target('saved', t('sidebar.saved'), Bookmark, isActive('/saved'))}
