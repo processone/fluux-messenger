@@ -16,7 +16,7 @@ import { Loader2, KeyRound, Eye, EyeOff, Wrench } from 'lucide-react'
 import { saveSession } from '@/utils/sessionStorage'
 import { onSignInAccepted } from '@/utils/signInAccepted'
 import { getResource } from '@/utils/xmppResource'
-import { hasSavedCredentials, getCredentials, saveCredentials, deleteCredentials, markCredentialErasePending } from '@/utils/keychain'
+import { hasSavedCredentials, getCredentials, saveCredentials, deleteCredentials, markCredentialErasePending, isEarlierErasePending } from '@/utils/keychain'
 import { platform } from '@/platform'
 import { getConnectionServerOptions } from '@/config/wellKnownServers'
 import { useWindowDrag } from '@/hooks'
@@ -170,11 +170,12 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
       const usesKeychain = platform().nativeKeychain
       setUsesKeychain(usesKeychain)
       // Logout opens this form before its keychain erase runs, and on desktop
-      // the reload above can end the page before that erase starts. This
-      // runs the erase the logout recorded, and asks nothing of the keychain
-      // when none is left.
-      if (usesKeychain && getReconnectIntent() === 'logged-out') {
-        void deleteCredentials({ purpose: 'logout' })
+      // the reload above can end the page before that erase starts; a quit
+      // can also end a sign-in with Remember me unticked before its erase
+      // ran. This runs any erase left recorded, whatever ended it, and asks
+      // nothing of the keychain when none is left.
+      if (usesKeychain) {
+        void deleteCredentials(getReconnectIntent() === 'logged-out' ? { purpose: 'logout' } : {})
       }
 
       // Load remember me preference
@@ -490,7 +491,10 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
           // Signed in, but the password is not remembered (#1224): say so
           // rather than let Remember me look like it worked. This form is gone
           // once online, so the chat view's toasts show it until dismissed.
-          useToastStore.getState().addToast('error', t('login.keychainSaveFailed'), 0)
+          // No password is saved while an older one waits to be erased, which
+          // a locked keychain does not explain.
+          const message = isEarlierErasePending(err) ? t('login.keychainEarlierErasePending') : t('login.keychainSaveFailed')
+          useToastStore.getState().addToast('error', message, 0)
         }
       }
       // Save the password as soon as the server accepts the sign-in, not once
