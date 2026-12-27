@@ -36,7 +36,10 @@ export interface PlatformCapabilities {
   /** XMPP can use the native WebSocket-to-TCP/TLS bridge. */
   readonly nativeXmppProxy: boolean
 
-  /** Credentials live in the OS keychain instead of browser storage. */
+  /**
+   * Credentials live in the OS keychain instead of browser storage. On Android
+   * that is a file sealed with an Android Keystore key.
+   */
   readonly nativeKeychain: boolean
   /**
    * localStorage keys live in native storage, because the webview may evict
@@ -255,7 +258,7 @@ export function deriveCapabilities(shell: PlatformShell, os: PlatformOS, osVersi
     shell,
     os,
     nativeXmppProxy: desktop || (shell === 'mobile' && (os === 'ios' || os === 'android')),
-    nativeKeychain: desktop || (shell === 'mobile' && os === 'ios'),
+    nativeKeychain: desktop || (shell === 'mobile' && (os === 'ios' || os === 'android')),
     nativeLocalStorage: ios,
     nativeOpenpgp,
     keychainSessionSecrets: shell === 'mobile' && os === 'ios',

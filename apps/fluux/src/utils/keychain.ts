@@ -1,6 +1,7 @@
 /**
  * Keychain utilities for storing credentials securely
- * Uses the native OS keychain through Tauri commands (macOS and iOS Keychain, Windows Credential Manager, etc.)
+ * Uses the native OS keychain through Tauri commands (macOS and iOS Keychain, Windows Credential Manager,
+ * a file sealed with an Android Keystore key, etc.)
  */
 
 // Note: invoke is imported dynamically inside functions to avoid loading Tauri APIs in web mode

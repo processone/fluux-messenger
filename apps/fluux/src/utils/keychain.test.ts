@@ -64,18 +64,14 @@ describe('keychain utilities', () => {
       warnSpy.mockRestore()
     })
 
-    it('saves to the iOS keychain but not on Android, which has none yet', async () => {
+    // FLM-2167: Android keeps the Remember me password natively too, so it survives process death without FAST.
+    it.each(['ios', 'android'] as const)('saves to the native store on %s', async (os) => {
       mockInvoke.mockResolvedValue(undefined)
-      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
-      usePlatform('mobile', 'android')
+      usePlatform('mobile', os)
       await saveCredentials('user@example.com', 'password', null)
-      expect(mockInvoke).not.toHaveBeenCalled()
 
-      usePlatform('mobile', 'ios')
-      await saveCredentials('user@example.com', 'password', null)
       expect(mockInvoke).toHaveBeenCalledWith('save_credentials', { jid: 'user@example.com', password: 'password', server: null })
-      warnSpy.mockRestore()
     })
 
     it('should call invoke with correct parameters when in Tauri', async () => {

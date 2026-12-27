@@ -54,6 +54,9 @@ export function prepareAndroid(project) {
   const pluginPath = join(main, 'java/com/processone/fluux/keyboard/KeyboardInsetsPlugin.kt')
   mkdirSync(dirname(pluginPath), { recursive: true })
   copyFileSync(mobileSource('KeyboardInsetsPlugin.kt'), pluginPath)
+  const credentialsPath = join(main, 'java/com/processone/fluux/credentials/CredentialStorePlugin.kt')
+  mkdirSync(dirname(credentialsPath), { recursive: true })
+  copyFileSync(mobileSource('CredentialStorePlugin.kt'), credentialsPath)
   const pushSources = join(main, 'java/com/processone/fluux/push')
   mkdirSync(pushSources, { recursive: true })
   for (const source of ['AndroidPush.kt', 'AndroidPushPlugin.kt']) {

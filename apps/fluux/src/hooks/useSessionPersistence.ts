@@ -251,7 +251,7 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
     }
   }, [claimConnection, i18n.language, startupConnect])
 
-  // ── Path C: native keychain password, no FAST token (desktop, iOS) ──
+  // ── Path C: native keychain password, no FAST token (desktop, iOS, Android) ──
   // The sign-in the login form used to run after painting itself. Running it
   // here, before any screen is chosen, is what keeps the form off the screen;
   // the form still loads and shows the credentials if this fails.

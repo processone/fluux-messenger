@@ -156,7 +156,7 @@ describe('experimental mobile shell', () => {
     expect(platform().shell).toBe('mobile')
     expect(platform().os).toBe(os)
     expect(platform().nativeXmppProxy).toBe(true)
-    expect(platform().nativeKeychain).toBe(os === 'ios')
+    expect(platform().nativeKeychain).toBe(true)
     expect(platform().nativeOpenpgp).toBe(os === 'ios')
   })
 
@@ -183,7 +183,10 @@ describe('experimental mobile shell', () => {
       'hasStableInstallIdentity',
       'interceptsInAppNavigation',
       ...(os === 'ios' ? ['keychainSessionSecrets'] : ['keyNeedsSessionPassphrase']),
-      ...(os === 'ios' ? ['nativeHaptics', 'nativeHttpFetch', 'nativeKeychain', 'nativeLocalStorage', 'nativeMediaCache', 'nativeOpenpgp', 'nativeUploads'] : []),
+      ...(os === 'ios' ? ['nativeHaptics', 'nativeHttpFetch'] : []),
+      // FLM-2167: Remember me keeps the password in native storage on both, so it survives process death without FAST.
+      'nativeKeychain',
+      ...(os === 'ios' ? ['nativeLocalStorage', 'nativeMediaCache', 'nativeOpenpgp', 'nativeUploads'] : []),
       'nativeXmppProxy',
       'notificationsManagedByOS',
       'opensLinksInSystemBrowser',

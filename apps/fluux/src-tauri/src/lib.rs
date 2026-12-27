@@ -1,7 +1,7 @@
 //! Mobile host with the shared native XMPP proxy and mobile-safe plugins.
 #![cfg(any(target_os = "ios", target_os = "android"))]
 
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", target_os = "android"))]
 mod credentials;
 #[cfg(target_os = "ios")]
 mod download;
@@ -29,6 +29,10 @@ mod tls;
 mod upload;
 mod xmpp_proxy;
 
+#[cfg(target_os = "android")]
+mod android_app_view;
+#[cfg(target_os = "android")]
+mod android_credentials;
 #[cfg(target_os = "android")]
 mod android_push;
 
@@ -115,7 +119,10 @@ pub fn run() {
     xmpp_proxy::set_dangerous_insecure_tls(false);
     let builder = tauri::Builder::default();
     #[cfg(target_os = "android")]
-    let builder = builder.plugin(keyboard_insets()).plugin(android_push::init());
+    let builder = builder
+        .plugin(keyboard_insets())
+        .plugin(android_push::init())
+        .plugin(android_credentials::init());
     #[cfg(target_os = "ios")]
     let builder = builder
         .plugin(tauri_plugin_push::init())
@@ -179,6 +186,9 @@ pub fn run() {
     #[cfg(target_os = "android")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         android_push::android_push_update,
+        android_credentials::save_credentials,
+        android_credentials::get_credentials,
+        android_credentials::delete_credentials,
         xmpp_proxy::commands::start_xmpp_proxy,
         xmpp_proxy::commands::get_xmpp_tls_status,
         xmpp_proxy::commands::get_xmpp_minimum_levels,

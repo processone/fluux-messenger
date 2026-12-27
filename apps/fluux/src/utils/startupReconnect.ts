@@ -24,7 +24,7 @@ export function standaloneStartupReconnect(): StandaloneStartupReconnect | null 
   if (rememberMe && savedJid && effectiveServer && hasFastToken(savedJid)) {
     return { kind: 'fast-token', jid: savedJid, server: effectiveServer }
   }
-  // Password saved in the OS keychain (desktop, iOS), no FAST token.
+  // Password saved in the OS keychain (desktop, iOS, Android), no FAST token.
   if (platform().nativeKeychain && hasSavedCredentials()) return { kind: 'keychain' }
   return null
 }
