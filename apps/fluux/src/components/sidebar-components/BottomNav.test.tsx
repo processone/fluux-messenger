@@ -54,6 +54,13 @@ describe('BottomNav (FLM-757: thumb-friendly phone navigation, Saved in the bar)
     expect(current.map((b) => b.getAttribute('data-nav'))).toEqual(['saved'])
   })
 
+  // FLM-757: an edge swipe off a conversation opened from Search shows that list, so its tab is the current one.
+  it('marks the list an edge swipe reveals, not the route the conversation sits on', () => {
+    renderNav({ current: 'search' }, '/messages/a%40example.org')
+    const current = screen.getAllByRole('button').filter((b) => b.getAttribute('aria-current') === 'page')
+    expect(current.map((b) => b.getAttribute('data-nav'))).toEqual(['search'])
+  })
+
   it('marks More current on /more', () => {
     renderNav({}, '/more')
     expect(screen.getByRole('button', { name: 'More' }).getAttribute('aria-current')).toBe('page')

@@ -1,0 +1,163 @@
+/**
+ * @vitest-environment jsdom
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { render, screen, fireEvent } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
+
+const routed = vi.hoisted(() => ({ view: 'more' as string }))
+
+// Mock ConversationList and ArchiveList before importing Sidebar
+vi.mock('./sidebar-components/ConversationList', () => ({
+  ConversationList: () => <div data-testid="active-list" />,
+  ArchiveList: () => <div data-testid="archived-list" />,
+}))
+
+// Mock heavy sidebar sub-components
+vi.mock('./sidebar-components', () => ({
+  SidebarZoneContext: { Provider: ({ children }: { children: React.ReactNode }) => <>{children}</> },
+  SIDEBAR_MIN_WIDTH: 200,
+  SIDEBAR_MAX_WIDTH: 480,
+  SIDEBAR_DEFAULT_WIDTH: 280,
+  SIDEBAR_WIDTH_KEY: 'sidebar-width',
+  IconRailNavLink: () => null,
+  BottomNav: ({ current }: { current?: string }) => <nav data-testid="bar" data-current={current} />,
+  useBottomNav: () => true,
+  MoreList: ({ onNavigate, account }: { onNavigate: (v: string) => void; account: React.ReactNode }) => (
+    <div>{account}<button type="button" onClick={() => onNavigate('settings')}>Settings row</button></div>
+  ),
+  AccountMenu: ({ onOpenProfile }: { onOpenProfile: () => void }) => (
+    <>
+      <button type="button">Account menu</button>
+      <button type="button" onClick={onOpenProfile}>Profile entry</button>
+    </>
+  ),
+  ConversationList: () => <div data-testid="active-list" />,
+  ArchiveList: () => <div data-testid="archived-list" />,
+  ContactList: () => null,
+  RoomsList: () => null,
+  SearchView: () => null,
+  SavedView: () => null,
+  // Header action clusters. Only the Messages one needs to be interactive here:
+  // this test exercises Sidebar's showArchived → list-swap wiring, so the stub
+  // exposes the archive toggle (aria-label reflects state) and calls back.
+  MessagesHeaderActions: ({ showArchived, onToggleArchived }: { showArchived: boolean; onToggleArchived: () => void }) => (
+    <button
+      type="button"
+      aria-label={showArchived ? 'Show active conversations' : 'Show archived conversations'}
+      onClick={onToggleArchived}
+    />
+  ),
+  ContactsHeaderActions: () => null,
+  RoomsHeaderActions: () => null,
+}))
+
+vi.mock('./AdminDashboard', () => ({ AdminDashboard: () => null }))
+vi.mock('./BrowseRoomsModal', () => ({ BrowseRoomsModal: () => null }))
+vi.mock('./JoinRoomModal', () => ({ JoinRoomModal: () => null }))
+vi.mock('./Avatar', () => ({ Avatar: () => null }))
+vi.mock('./Tooltip', () => ({
+  Tooltip: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}))
+vi.mock('./AddContactModal', () => ({ AddContactModal: () => null }))
+vi.mock('./CreateRoomModal', () => ({ CreateRoomModal: () => null }))
+vi.mock('./CreateQuickChatModal', () => ({ CreateQuickChatModal: () => null }))
+vi.mock('./NewMessageModal', () => ({ NewMessageModal: () => null }))
+vi.mock('./settings-components', () => ({
+  SettingsSidebar: () => null,
+  DEFAULT_SETTINGS_CATEGORY: 'profile',
+}))
+vi.mock('@/utils/performLogout', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/utils/performLogout')>(), performLogout: vi.fn(),
+}))
+
+// Mock SDK stores and hooks
+vi.mock('@fluux/sdk', () => ({
+  useXMPP: () => ({ client: { disconnect: vi.fn() } }),
+  useRoomActions: () => ({ markAllRoomsRead: vi.fn() }),
+}))
+vi.mock('@fluux/sdk/react', () => ({
+  useConnectionStore: (sel: (s: Record<string, unknown>) => unknown) =>
+    sel({ jid: 'user@example.com', ownAvatar: null, ownNickname: 'User', status: 'online' }),
+  useChatStore: (sel: (s: Record<string, unknown>) => unknown) =>
+    sel({
+      conversationMeta: new Map(),
+      activeConversationId: null,
+      archivedConversations: new Set(),
+      typingStates: new Map(),
+      drafts: new Map(),
+      conversations: new Map(),
+      conversationSidebarIds: () => [],
+      archivedConversationSidebarIds: () => [],
+    }),
+  useRoomStore: (sel: (s: Record<string, unknown>) => unknown) =>
+    sel({
+      roomTabIndicator: () => 'none',
+      totalMentionsCount: () => 0,
+      roomEntities: new Map(),
+      roomMeta: new Map(),
+    }),
+  useEventsStore: (sel: (s: Record<string, unknown>) => unknown) =>
+    sel({ subscriptionRequests: [] }),
+  useAdminStore: (sel: (s: Record<string, unknown>) => unknown) =>
+    sel({ isAdmin: false }),
+  useRosterStore: () => ({}),
+}))
+
+vi.mock('@/stores/modalStore', () => ({
+  useModalStore: (sel: (s: Record<string, unknown>) => unknown) =>
+    sel({
+      quickChat: false,
+      addContact: false,
+      newMessage: false,
+      presenceMenu: false,
+      open: vi.fn(),
+      close: vi.fn(),
+    }),
+}))
+
+vi.mock('@/hooks', () => ({
+  useClickOutside: vi.fn(),
+  useWindowDrag: () => ({ dragRegionProps: {} }),
+  useRouteSync: () => ({
+    sidebarView: routed.view,
+    settingsCategory: null,
+    navigateToSettings: vi.fn(),
+    navigateToContacts: vi.fn(),
+    navigateToMessages: vi.fn(),
+  }),
+  useFollowUnarchivedActive: vi.fn(),
+}))
+
+import React from 'react'
+import { Sidebar } from './Sidebar'
+import { openerFor } from '@/utils/listOrigin'
+
+describe('Sidebar on a phone (FLM-757)', () => {
+  beforeEach(() => {
+    routed.view = 'more'
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: (query: string) => ({ matches: false, media: query, onchange: null, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn() }),
+    })
+  })
+  const mount = (previewList?: { list: 'saved' | 'search'; key: string }) => render(
+    <MemoryRouter initialEntries={['/more']}>
+      <Sidebar onViewChange={vi.fn()} savedOpener={{ problems: {}, open: vi.fn() }} previewList={previewList} />
+    </MemoryRouter>
+  )
+
+  it('remembers the account only when Profile opens, not when the account menu is just used', () => {
+    mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Account menu' }))
+    expect(openerFor('default')).toBeUndefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Profile entry' }))
+    expect(openerFor('default')).toBe('account')
+  })
+
+  it('marks the list an edge swipe reveals as the current tab, not the route it covers', () => {
+    routed.view = 'messages'
+    mount({ list: 'saved', key: 'saved-entry' })
+    expect(screen.getByTestId('bar')).toHaveAttribute('data-current', 'saved')
+  })
+})

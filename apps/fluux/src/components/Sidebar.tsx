@@ -330,8 +330,8 @@ export function Sidebar({ onMoreBack, savedOpener, mobileRailOnly = false, previ
   const accountMenu = (
     <AccountMenu
       zoneRef={accountRef}
-      onOpenProfile={() => navigateToSettings('profile')}
-      onOpenAbout={() => openSettingsCategory('about')}
+      onOpenProfile={() => { if (sidebarView === 'more') noteOpener(entryKey, 'account'); navigateToSettings('profile') }}
+      onOpenAbout={() => { if (sidebarView === 'more') noteOpener(entryKey, 'account'); openSettingsCategory('about') }}
       onLogout={(shouldCleanLocalData) =>
         performLogout({ disconnect, push: client.push, jid, shouldCleanLocalData }).catch(error => {
           if (error instanceof AndroidPushInvalidationError) {
@@ -532,7 +532,7 @@ export function Sidebar({ onMoreBack, savedOpener, mobileRailOnly = false, previ
               ) : sidebarView === 'search' ? (
                 <SearchView restore={previewList?.list === 'search' ? { key: previewList.key } : undefined} />
               ) : sidebarView === 'more' ? (
-                <MoreList onNavigate={(view) => { noteOpener(entryKey, view); onViewChange(view) }} isAdmin={isAdmin} pendingRequests={pendingRequestCount} account={<div onClickCapture={() => noteOpener(entryKey, 'account')}>{accountMenu}</div>} />
+                <MoreList onNavigate={(view) => { noteOpener(entryKey, view); onViewChange(view) }} isAdmin={isAdmin} pendingRequests={pendingRequestCount} account={accountMenu} />
               ) : sidebarView === 'saved' ? (
                 <SavedView problems={savedOpener.problems} onOpen={savedOpener.open} />
               ) : sidebarView === 'settings' ? (
@@ -559,6 +559,7 @@ export function Sidebar({ onMoreBack, savedOpener, mobileRailOnly = false, previ
 
       {bottomNav && !moreChild && (
         <BottomNav
+          current={sidebarView}
           onNavigate={(view) => { onViewChange(view, undefined, { listRoot: true }) }}
           unreadChats={totalUnread > 0}
           roomTone={roomTabTone}

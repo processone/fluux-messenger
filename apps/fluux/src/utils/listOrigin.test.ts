@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { noteListScroll, listRestoreTop, originFor, canPopToParent, noteOpener, openerFor, restoreScroll } from './listOrigin'
+import { noteListScroll, listRestoreTop, originFor, canPopToParent, noteOpener, openerFor, restoreScroll, parentIs } from './listOrigin'
 
 vi.mock('@/hooks/usePaneMode', () => ({ getPaneMode: () => 'one' }))
 vi.mock('@/platform', () => ({ platform: () => ({ shell: 'mobile' }) }))
@@ -62,5 +62,16 @@ describe('restoring scroll under a hidden list', () => {
     notify()
     vi.unstubAllGlobals()
     expect(el.scrollTop).toBe(480)
+  })
+})
+
+// FLM-757: a notification about the thread on screen is a no-op only with its Chats or Rooms list directly below.
+describe('parentIs', () => {
+  it('matches only a recorded parent route that sits directly below', () => {
+    const state = { back: { idx: 4, key: 'k', path: '/messages' } }
+    expect(parentIs(state, 5, '/messages')).toBe(true)
+    expect(parentIs(state, 5, '/rooms')).toBe(false)
+    expect(parentIs(state, 7, '/messages')).toBe(false)
+    expect(parentIs({ back: { idx: 4, key: 'k', path: '/search', list: 'search' } }, 5, '/messages')).toBe(false)
   })
 })

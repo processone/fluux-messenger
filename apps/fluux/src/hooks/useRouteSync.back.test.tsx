@@ -18,7 +18,7 @@ describe('Back through pages opened from More', () => {
   beforeEach(() => { pane.mode = 'one'; window.location.hash = '#/messages' })
   afterEach(() => { window.location.hash = '' })
 
-  it('pops More, Settings, a category and Profile one entry at a time, never stacking a list twice', async () => {
+  it('pops a method, its category and Settings back to More one entry at a time, never stacking a list twice', async () => {
     const h = harness()
     act(() => h.result.current.route.navigateToMore({ replace: true }))
     const moreIdx = historyIndex()
@@ -34,7 +34,7 @@ describe('Back through pages opened from More', () => {
     expect(historyIndex()).toBe(moreIdx)
   })
 
-  it('records no parent when the page is entered by replace, so Back falls back to its list', () => {
+  it('records no parent for a page entered by replace', () => {
     const h = harness()
     act(() => h.result.current.route.navigateToSettings('profile', { replace: true }))
     expect(canPopToParent(h.result.current.location.state, historyIndex())).toBe(false)

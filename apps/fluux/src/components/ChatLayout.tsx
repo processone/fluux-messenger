@@ -27,7 +27,7 @@ const StrangerRequestPreviewView = lazy(() => import('./StrangerRequestPreviewVi
 import { ShortcutHelp } from './ShortcutHelp'
 import { CommandPalette } from './CommandPalette'
 import { AppBar } from './AppBar'
-import { platform } from '@/platform'
+import { platform, isIosDevice } from '@/platform'
 import { ToastContainer } from './ToastContainer'
 import { CreateRoomModal } from './CreateRoomModal'
 import { BrowseRoomsModal } from './BrowseRoomsModal'
@@ -868,9 +868,9 @@ function ChatLayoutContent() {
     void requestQuit()
   }
 
-  // The one Back rule on a phone: pop when the entry below is the parent this entry recorded at its
-  // push, so app Back, the iOS swipe and Android system Back agree; otherwise the caller replaces
-  // with its list.
+  // The app Back button and the iOS swipe pop when the entry below is the parent this entry recorded
+  // at its push; otherwise the caller replaces with its list. Android system Back bypasses this and
+  // walks the WebView history, which agrees because every phone push records and prepares its parent.
   const popToParent = () => {
     if (!canPopToParent(routerLocation.state, historyIndex())) return false
     void routerNavigate(-1)
@@ -954,18 +954,29 @@ function ChatLayoutContent() {
     return true
   }, [isConversationViewDisplayed, activeRoomJid, activeConversationId, markRoomRead, markChatRead])
 
+  // A popped conversation stays active until the router lands on its parent. Clearing it first would
+  // end the iOS swipe preview and show the route's own list for a frame before the source list.
+  const clearAfterPop = useRef<'chat' | 'room' | null>(null)
+  useEffect(() => {
+    const pending = clearAfterPop.current
+    if (!pending) return
+    clearAfterPop.current = null
+    if (pending === 'chat') void activateConversation(null)
+    else void activateRoom(null)
+  }, [routerLocation.key, activateConversation, activateRoom])
+
   const handleChatBack = () => {
     hasAutoSelectedRef.current = true
-    const origin = popToParent()
+    if (popToParent()) { clearAfterPop.current = 'chat'; return }
     void activateConversation(null)
-    if (!origin) navigateToMessages(undefined, { replace: true })
+    navigateToMessages(undefined, { replace: true })
   }
 
   const handleRoomBack = () => {
     hasAutoSelectedRoomRef.current = true
-    const origin = popToParent()
+    if (popToParent()) { clearAfterPop.current = 'room'; return }
     void activateRoom(null)
-    if (!origin) navigateToRooms(undefined, { replace: true })
+    navigateToRooms(undefined, { replace: true })
   }
 
   // More exists only on a phone; widening shows Chats instead.
@@ -1099,6 +1110,12 @@ function ChatLayoutContent() {
         settingsHasContent,
     },
     () => {
+      // With the iPhone keyboard docked the first Back only dismisses it, like Android's native Back.
+      if ((sidebarView === 'messages' || sidebarView === 'rooms') && !previewJid && isIosDevice()
+        && document.documentElement.dataset.keyboardDocked === 'true') {
+        ;(document.activeElement as HTMLElement | null)?.blur()
+        return true
+      }
       // A pending chat can change its pane during an exit animation.
       if (sidebarView !== 'messages' || previewJid || !chatStore.getState().activationPending) return false
       handleChatBack()
@@ -1182,11 +1199,13 @@ function ChatLayoutContent() {
   }
   // The narrowing and the message shown in the central pane end with the Saved tab.
   useEffect(() => {
-    if (sidebarView !== 'saved') {
-      useSavedScopeStore.getState().setScope(null)
-      useSavedSelectionStore.getState().select(null)
-    }
-  }, [sidebarView])
+    if (sidebarView === 'saved') return
+    // A message opened from Saved keeps the list's narrowing while Back can pop to it, so the swipe
+    // preview and the list Back lands on show the same messages.
+    if (previewBackList?.list === 'saved') return
+    useSavedScopeStore.getState().setScope(null)
+    useSavedSelectionStore.getState().select(null)
+  }, [sidebarView, previewBackList?.list, previewBackList?.key])
 
   // Handle starting a conversation from contact profile or double-click
   const handleStartConversation = (contact: Contact) => {

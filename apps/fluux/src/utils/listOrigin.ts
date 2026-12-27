@@ -4,12 +4,13 @@ import { platform } from '@/platform'
 /**
  * One Back rule on a phone. Every push made from a screen records that screen as its parent in the
  * new entry's state (`back`: the parent's history index and router key, plus the list for a Search
- * or Saved open). Back, whether the app button, the iOS edge swipe or Android system Back, then
- * pops when the entry just below is that parent and otherwise replaces with the matching list. No
- * other history entry is rewritten. Scroll positions and focus openers are kept per history entry.
+ * or Saved open). The app's Back button and the iOS edge swipe pop when the entry just below is
+ * that parent and otherwise replace with the matching list. Android system Back always runs the
+ * WebView's history Back, which has no fallback: pushing the parent first (see useNavigateToTarget)
+ * is what makes it land on the right list. No other history entry is rewritten. Scroll positions and focus openers are kept per history entry.
  */
 export type ListName = 'search' | 'saved'
-export interface BackIntent { idx: number; key: string; list?: ListName }
+export interface BackIntent { idx: number; key: string; list?: ListName; /** Route of the parent entry. */ path?: string }
 export type ListSource = BackIntent & { list: ListName }
 interface Here { pathname: string; key: string; state: unknown }
 
@@ -30,7 +31,7 @@ export function historyKey(): string {
 
 /** The state a push made from the current entry carries, or none outside the phone layout. */
 export function parentState(): { back: BackIntent } | undefined {
-  return isCompactPhone() ? { back: { idx: historyIndex(), key: historyKey() } } : undefined
+  return isCompactPhone() ? { back: { idx: historyIndex(), key: historyKey(), path: window.location.hash.slice(1).split('?')[0] } } : undefined
 }
 
 export function sourceOf(list: ListName): ListSource | undefined {
@@ -55,6 +56,11 @@ export function originFor(source: ListSource | undefined, here: Here, url: strin
 export function canPopToParent(state: unknown, idx: number): boolean {
   const parent = backIn(state)
   return isCompactPhone() && !!parent && parent.idx === idx - 1
+}
+
+/** True when the entry just below is the given route, such as the Chats or Rooms list, recorded as this entry's parent. */
+export function parentIs(state: unknown, idx: number, path: string): boolean {
+  return canPopToParent(state, idx) && backIn(state)?.path === path
 }
 
 const MAX_ENTRIES = 40

@@ -58,6 +58,22 @@ describe('history of conversations opened on a phone', () => {
     expect(idx()).toBe(at)
   })
 
+  it('pushes the Chats list above a thread opened from Search when a notification names that same thread', async () => {
+    const h = harness()
+    const searchIdx = idx()
+    act(() => h.result.current.nav.navigateToConversation('a@example.org', undefined, { fromList: sourceOf('search')! }))
+    expect(idx()).toBe(searchIdx + 1)
+    act(() => h.result.current.nav.navigateToConversation('a@example.org'))
+    expect(idx()).toBe(searchIdx + 3)
+    expect(h.result.current.location.pathname).toBe('/messages/a%40example.org')
+    act(() => { window.history.back() })
+    await vi.waitFor(() => expect(h.result.current.location.pathname).toBe('/messages'))
+    act(() => { window.history.back() })
+    await vi.waitFor(() => expect(h.result.current.location.pathname).toBe('/messages/a%40example.org'))
+    act(() => { window.history.back() })
+    await vi.waitFor(() => expect(h.result.current.location.pathname).toBe('/search'))
+  })
+
   it('does not record a Saved source for an open that finishes after Back and a tap on Rooms reused its index', async () => {
     const h = harness()
     act(() => { void h.result.current.go('/messages') })

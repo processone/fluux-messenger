@@ -9,6 +9,7 @@ import { ROUTER_USE_TRANSITIONS } from '@/config/routerTransitions'
 import type { Contact, PresenceStatus } from '@fluux/sdk'
 import { setPlatformForTesting } from '@/platform'
 import { useMessageRequestPreviewStore } from '@/stores/messageRequestPreviewStore'
+import { useSavedScopeStore } from '@/stores/savedScopeStore'
 
 // Use vi.hoisted() so mock functions are available when vi.mock factory runs
 // (vi.mock is hoisted above imports, so regular variables aren't defined yet)
@@ -702,6 +703,66 @@ describe('ChatLayout - Tab Memory', () => {
       await waitFor(() => expect(screen.getByTestId('probe-path').textContent).toBe('/messages'))
       expect(mockActivateConversation).toHaveBeenCalledWith(null)
       expect(mockActivateConversation).toHaveBeenCalledTimes(1)
+    })
+
+    // FLM-757: with the composer keyboard docked on iPhone, the first Back only dismisses it.
+    it.each([
+      ['a conversation', { activeConversationId: 'alice@example.com' }, '/messages/alice@example.com', 'chat-view'],
+      ['a room', { activeRoomJid: 'lobby@conference.example.com' }, '/rooms/lobby@conference.example.com', 'room-view'],
+    ])('dismisses the docked keyboard instead of leaving %s on the first edge swipe', async (_name, state, route, viewId) => {
+      setMockState(state)
+      render(<ChatLayoutWithProbe initialRoute={route} />)
+      const composer = document.createElement('textarea')
+      document.body.appendChild(composer)
+      composer.focus()
+      document.documentElement.dataset.keyboardDocked = 'true'
+      try {
+        const view = screen.getByTestId(viewId)
+        fireEvent.touchStart(view, { touches: [{ identifier: 1, clientX: 12, clientY: 300 }] })
+        fireEvent.touchMove(view, { touches: [{ identifier: 1, clientX: 125, clientY: 312 }] })
+        fireEvent.touchEnd(view, { changedTouches: [{ identifier: 1, clientX: 125, clientY: 312 }] })
+
+        expect(composer).not.toHaveFocus()
+        expect(screen.getByTestId('probe-path').textContent).toBe(route)
+        expect(mockActivateConversation).not.toHaveBeenCalledWith(null)
+        expect(mockActivateRoom).not.toHaveBeenCalledWith(null)
+      } finally {
+        delete document.documentElement.dataset.keyboardDocked
+        composer.remove()
+      }
+    })
+
+    // FLM-757: Back from a message opened out of the conversation menu's Saved list returns to that
+    // narrowed list, and the active conversation is released only once the router lands on it.
+    it('keeps the Saved narrowing for the swipe back to the list a conversation was opened from', async () => {
+      window.history.replaceState({ idx: 1, key: 'detail' }, '')
+      useSavedScopeStore.getState().setScope('alice@example.com')
+      setMockState({ activeConversationId: 'alice@example.com' })
+      render(
+        <MemoryRouter initialEntries={['/saved', { pathname: '/messages/alice@example.com', state: { back: { idx: 0, key: 'saved-entry', list: 'saved' } } }]} initialIndex={1}>
+          <ChatLayout />
+          <HistoryProbe />
+        </MemoryRouter>,
+      )
+      expect(useSavedScopeStore.getState().conversationJid).toBe('alice@example.com')
+
+      const view = screen.getByTestId('chat-view')
+      fireEvent.touchStart(view, { touches: [{ identifier: 1, clientX: 12, clientY: 300 }] })
+      fireEvent.touchMove(view, { touches: [{ identifier: 1, clientX: 125, clientY: 312 }] })
+      fireEvent.touchEnd(view, { changedTouches: [{ identifier: 1, clientX: 125, clientY: 312 }] })
+
+      await waitFor(() => expect(screen.getByTestId('probe-path').textContent).toBe('/saved'))
+      await waitFor(() => expect(mockActivateConversation).toHaveBeenCalledWith(null))
+      expect(useSavedScopeStore.getState().conversationJid).toBe('alice@example.com')
+      useSavedScopeStore.getState().setScope(null)
+      window.history.replaceState(null, '')
+    })
+
+    it('clears the Saved narrowing for a conversation whose parent is not the Saved list', () => {
+      useSavedScopeStore.getState().setScope('alice@example.com')
+      setMockState({ activeConversationId: 'alice@example.com' })
+      render(<ChatLayoutWithProbe initialRoute="/messages/alice@example.com" />)
+      expect(useSavedScopeStore.getState().conversationJid).toBeNull()
     })
 
     it('keeps the conversation open when iOS cancels the touch', async () => {

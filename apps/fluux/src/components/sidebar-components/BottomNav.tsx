@@ -21,6 +21,8 @@ export function useBottomNav(): boolean {
 }
 
 interface BottomNavProps {
+  /** The list the bar marks selected; defaults to the route's, and follows the list an edge swipe reveals. */
+  current?: SidebarView
   onNavigate: (view: SidebarView) => void
   unreadChats: boolean
   roomTone: 'none' | 'neutral' | 'accent'
@@ -44,10 +46,11 @@ function Dot({ tone, inline = false, mention = false }: { tone: Tone; inline?: b
   )
 }
 
-export function BottomNav({ onNavigate, unreadChats, roomTone, roomMention, pendingRequests }: BottomNavProps) {
+export function BottomNav({ current, onNavigate, unreadChats, roomTone, roomMention, pendingRequests }: BottomNavProps) {
   const { t } = useTranslation()
   const { pathname } = useLocation()
-  const isActive = (prefix: string) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+  const view = current ?? pathname.split('/')[1]
+  const isActive = (prefix: string) => view === prefix.slice(1)
   const moreActive = MORE_VIEWS.some((v) => isActive(`/${v}`))
 
   const target = (
@@ -79,7 +82,7 @@ export function BottomNav({ onNavigate, unreadChats, roomTone, roomMention, pend
       data-bottom-nav
       aria-label={t('sidebar.navigation')}
       data-testid="bottom-nav"
-      data-view={pathname.split('/')[1]}
+      data-view={view}
       className="bottom-nav flex bg-fluux-sidebar border-t border-fluux-bg select-none"
     >
       {target('messages', chats, MessageCircle, isActive('/messages'), unreadChats

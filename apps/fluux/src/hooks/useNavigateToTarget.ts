@@ -14,7 +14,7 @@ import { useLocation, useNavigate } from 'react-router'
 import { useChatStore, useRoomStore } from '@fluux/sdk/react'
 import { dismissNotification } from '@/utils/dismissNotification'
 import { isListFirst } from './usePaneMode'
-import { originFor, isCompactPhone, parentState, type ListSource } from '@/utils/listOrigin'
+import { originFor, isCompactPhone, parentState, parentIs, historyIndex, type ListSource } from '@/utils/listOrigin'
 
 /**
  * Hook that provides navigation functions for switching to conversations and rooms.
@@ -52,7 +52,8 @@ export function useNavigateToTarget() {
   // to it; no earlier entry is rewritten. From a Search or Saved list the parent is that list (its
   // own room-join continuation replaces the join entry); anything else, such as a notification or
   // deep link, first pushes the matching Chats or Rooms list, so Back lands there, and does nothing
-  // when that thread is already on screen.
+  // when that thread is already on screen with that list directly below it. The same thread opened
+  // over a Search or Saved parent gets the list pushed above it, leaving that entry as it was.
   const open = (url: string, fromList?: FromList) => {
     const here = locationRef.current
     const origin = originFor(fromList, here, url)
@@ -61,8 +62,8 @@ export function useNavigateToTarget() {
       return
     }
     if (!isCompactPhone()) { void navigateRef.current(url); return }
-    if (here.pathname === url) return
     const root = url.startsWith('/rooms') ? '/rooms' : '/messages'
+    if (here.pathname === url && parentIs(here.state, historyIndex(), root)) return
     if (here.pathname !== root) void navigateRef.current(root, { state: parentState() })
     void navigateRef.current(url, { state: parentState() })
   }
