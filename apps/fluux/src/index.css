@@ -1401,6 +1401,11 @@ html, body {
   --bottom-safe-area: max(env(safe-area-inset-bottom, 0px), var(--android-navigation-inset-bottom, 0px));
 }
 
+/* The docked keyboard covers that edge even when env() stays non-zero, so the preview footer keeps only its own gap. */
+:root[data-keyboard-docked="true"] .preview-footer {
+  --bottom-safe-area: 0px;
+}
+
 /* Utility: extend padding-bottom by the iOS/Android safe-area inset. */
 /* Use on bottom-aligned bars (composer, action bars) so their background */
 /* extends into the home-indicator zone while content stays above it. */

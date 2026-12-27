@@ -6,6 +6,8 @@ import { bootDemo } from './harness/demoBoot'
 // emulator (Pixel 7) published a 48 CSS px native inset while env(safe-area-inset-bottom) read 0.
 // This owns the strip's reconciliation of the two insets, not native inset delivery.
 const NAVIGATION_INSET = 48
+// The same emulator's gesture navigation inset: a smaller positive value to pair with NAVIGATION_INSET.
+const GESTURE_INSET = 24
 // The strip's own bottom padding (0.75rem at the 16 px root size).
 const STRIP_GAP = 12
 
@@ -50,16 +52,31 @@ test.describe('Search preview navigation inset', () => {
     // Chromium can supply the actual env() value; WebKit cannot emulate it.
     if (browserName === 'chromium') {
       const session = await page.context().newCDPSession(page)
-      await session.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: NAVIGATION_INSET } })
-      const safeArea = await page.evaluate(() => {
-        const probe = document.body.appendChild(document.createElement('span'))
-        probe.style.paddingBottom = 'env(safe-area-inset-bottom)'
-        const inset = getComputedStyle(probe).paddingBottom
-        probe.remove()
-        return inset
-      })
-      expect(safeArea).toBe(`${NAVIGATION_INSET}px`)
+      const setWebViewInset = async (bottom: number) => {
+        await session.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom } })
+        const inset = await page.evaluate(() => {
+          const probe = document.body.appendChild(document.createElement('span'))
+          probe.style.paddingBottom = 'env(safe-area-inset-bottom)'
+          const value = getComputedStyle(probe).paddingBottom
+          probe.remove()
+          return value
+        })
+        expect(inset).toBe(`${bottom}px`)
+      }
+
+      await setWebViewInset(NAVIGATION_INSET)
       await expect.poll(clearance, { message: 'matching native and WebView insets' }).toBeCloseTo(STRIP_GAP + NAVIGATION_INSET, 0)
+      await setNativeInset(page, `${GESTURE_INSET}px`)
+      await expect.poll(clearance, { message: 'larger WebView inset' }).toBeCloseTo(STRIP_GAP + NAVIGATION_INSET, 0)
+      await setWebViewInset(GESTURE_INSET)
+      await setNativeInset(page, `${NAVIGATION_INSET}px`)
+      await expect.poll(clearance, { message: 'larger native inset' }).toBeCloseTo(STRIP_GAP + NAVIGATION_INSET, 0)
+
+      await setKeyboardDocked(page, true)
+      await expect.poll(clearance, { message: 'ordinary gap above the docked keyboard with a WebView inset' }).toBeCloseTo(STRIP_GAP, 0)
+      await setKeyboardDocked(page, false)
+
+      await setWebViewInset(NAVIGATION_INSET)
       await setNativeInset(page, '0px')
       await expect.poll(clearance, { message: 'WebView inset without a native inset' }).toBeCloseTo(STRIP_GAP + NAVIGATION_INSET, 0)
       await session.detach()
