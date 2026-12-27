@@ -73,6 +73,22 @@ describe('useNavigateToTarget', () => {
     mockState.setRoomTargetMessageId = vi.fn()
   })
 
+  it.each([
+    ['messages', 'navigateToConversation', 'activateConversation'],
+    ['rooms', 'navigateToRoom', 'activateRoom'],
+  ] as const)('forwards both explicit jumps on the same %s route', (view, navigate, activate) => {
+    const jid = 'target@example.org'
+    const { result } = renderHook(() => useNavigateToTarget(), {
+      wrapper: createWrapper(`/${view}/${encodeURIComponent(jid)}`),
+    })
+    const target = { id: '42', stanzaId: 'other-copy' }
+    act(() => {
+      result.current[navigate](jid, '42')
+      result.current[navigate](jid, target)
+    })
+    expect(mockState[activate].mock.calls).toEqual([[jid, '42'], [jid, target]])
+  })
+
   describe('navigateToConversation', () => {
     it('should navigate to messages URL with encoded JID', () => {
       const { result } = renderHook(() => useNavigateToTarget(), {

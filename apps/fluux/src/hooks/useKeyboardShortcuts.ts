@@ -5,6 +5,7 @@ import { hasOpenKeyboardOverlay } from './useCloseOnEscape'
 import { chatStore, pinnedStore, roomStore } from '@fluux/sdk'
 import { useSettingsStore } from '../stores/settingsStore'
 import { isAdvancedMode } from '@/stores/advancedModeStore'
+import { selectedDirectChatId } from '@/utils/conversationNavigation'
 import { messageSidebarOrder, roomSidebarEntries, roomSidebarOrder } from '@/utils/sidebarPinOrder'
 import type { SidebarView } from '@/components/sidebar-components/types'
 
@@ -176,9 +177,6 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): Shor
       action: onQuitApp,
     }
     : null
-
-  const selectedDirectChatId = (chats: ReturnType<typeof chatStore.getState>) =>
-    chats.activationPending ? chats.activationTarget : chats.activeConversationId
 
   // Navigate to next conversation/room with unread messages
   // Conversations are checked first (priority for direct messages), then rooms sorted by recent activity

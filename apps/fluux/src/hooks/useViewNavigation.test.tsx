@@ -21,7 +21,9 @@ const {
 } = vi.hoisted(() => {
   const state = {
     activeConversationId: null as string | null,
+    chatOpening: null as string | null,
     activeRoomJid: null as string | null,
+    roomOpening: null as string | null,
     conversations: new Map<string, { id: string }>(),
     isArchived: (() => false) as (id: string) => boolean,
     joinedRooms: [] as { jid: string }[],
@@ -42,6 +44,8 @@ const {
     // State getter functions - must be in hoisted block to be available in vi.mock factories
     mockChatStoreState: () => ({
       activeConversationId: state.activeConversationId,
+      activationPending: state.chatOpening !== null,
+      activationTarget: state.chatOpening,
       setActiveConversation: mocks.mockSetActiveConversation,
       activateConversation: mocks.mockActivateConversation,
       markAsRead: mocks.mockMarkChatAsRead,
@@ -51,6 +55,8 @@ const {
     }),
     mockRoomStoreState: () => ({
       activeRoomJid: state.activeRoomJid,
+      activationPending: state.roomOpening !== null,
+      activationTarget: state.roomOpening,
       setActiveRoom: mocks.mockSetActiveRoom,
       activateRoom: mocks.mockActivateRoom,
       markAsRead: mocks.mockMarkRoomAsRead,
@@ -132,7 +138,9 @@ describe('useViewNavigation', () => {
     // Reset mock state using setter
     setMockState({
       activeConversationId: null,
+      chatOpening: null,
       activeRoomJid: null,
+      roomOpening: null,
       conversations: new Map(),
       isArchived: () => false,
       joinedRooms: [],
@@ -163,6 +171,42 @@ describe('useViewNavigation', () => {
   })
 
   describe('navigateToView', () => {
+    describe.each([
+      ['messages', 'chatOpening', mockActivateConversation, mockActivateRoom],
+      ['rooms', 'roomOpening', mockActivateRoom, mockActivateConversation],
+    ] as const)('%s during cache loading', (view, opening, activate, leaveOther) => {
+      const jid = 'target@example.org'
+
+      it('ignores a repeated selection when the URL and pending destination agree', () => {
+        setMockState({ [opening]: jid })
+        const { result } = renderHook(() => useViewNavigation(null), {
+          wrapper: createWrapper(`/${view}/${encodeURIComponent(jid)}`),
+        })
+        act(() => result.current.navigateToView(view, jid))
+        expect(activate).not.toHaveBeenCalled()
+        expect(leaveOther).not.toHaveBeenCalled()
+      })
+
+      it('updates a different URL without restarting the same pending read', () => {
+        setMockState({ [opening]: jid })
+        const { result } = renderHook(() => useViewNavigation(null), {
+          wrapper: createWrapper(`/${view}/previous`),
+        })
+        act(() => result.current.navigateToView(view, jid))
+        expect(getDecodedPath()).toBe(`/${view}/${jid}`)
+        expect(activate).not.toHaveBeenCalled()
+      })
+
+      it('supersedes a different pending destination even when the URL already matches', () => {
+        setMockState({ [opening]: 'other@example.org' })
+        const { result } = renderHook(() => useViewNavigation(null), {
+          wrapper: createWrapper(`/${view}/${encodeURIComponent(jid)}`),
+        })
+        act(() => result.current.navigateToView(view, jid))
+        expect(activate).toHaveBeenCalledExactlyOnceWith(jid)
+      })
+    })
+
     it('should navigate to messages view', () => {
       const { result } = renderHook(() => useViewNavigation(null), {
         wrapper: createWrapper('/rooms'),

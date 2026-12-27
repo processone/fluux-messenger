@@ -4,6 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef,
 import { useTranslation } from 'react-i18next'
 import { detectRenderLoop } from '@/utils/renderLoopDetector'
 import { navDebugLog } from '@/utils/scrollDebug'
+import { selectedDirectChatId, selectedRoomJid } from '@/utils/conversationNavigation'
 import { shouldReplaceOnSelect } from '@/utils/navigationHistory'
 import { Sidebar, type SidebarView } from './Sidebar'
 import { ChatView } from './ChatView'
@@ -561,13 +562,11 @@ function ChatLayoutContent() {
       setSelectedContactJid(null)
     }
     if (sidebarView === 'messages') {
-      const current = chatStore.getState()
-      if (current.activationPending ? current.activationTarget !== activeJid : activeJid !== current.activeConversationId) {
+      if (selectedDirectChatId(chatStore.getState()) !== activeJid) {
         void activateConversation(activeJid)
       }
     } else if (sidebarView === 'rooms') {
-      const current = roomStore.getState()
-      if (current.activationPending ? current.activationTarget !== activeJid : activeJid !== current.activeRoomJid) {
+      if (selectedRoomJid(roomStore.getState()) !== activeJid) {
         void activateRoom(activeJid)
       }
     } else if (sidebarView === 'contacts') {
@@ -963,8 +962,8 @@ function ChatLayoutContent() {
   // dialog's new chat, a notification, another search result), but stays open when the rail only
   // switches the view. A rail switch restores the remembered conversation or room asynchronously,
   // so a pending activation counts as its target already landing.
-  const chatLanding = useChatStore((s) => s.activationPending ? s.activationTarget : s.activeConversationId)
-  const roomLanding = useRoomStore((s) => s.activationPending ? s.activationTarget : s.activeRoomJid)
+  const chatLanding = useChatStore(selectedDirectChatId)
+  const roomLanding = useRoomStore(selectedRoomJid)
   const slideKey = [
     settingsCategory, previewJid, roomLanding, chatLanding, selectedContact?.jid, adminCategory, searchPreviewResult?.indexId,
   ].join('|')
