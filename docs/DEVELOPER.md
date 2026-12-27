@@ -1638,7 +1638,9 @@ token such as `:yeux:` offers no local matches, so it sends as typed. One charac
 after the colon completes only an exact local name, such as `猫`, and never in ASCII,
 where `:D` stays an emoticon. If a CLDR entry is missing, English search still works.
 
-Localized ranking favors exact names and keywords, using name phrases and word
+Localized matching ignores case and Latin accents, and reads `œ` and `æ` as `oe`
+and `ae`, since most keyboards lack those keys: `coeur` finds `cœur`. Localized
+ranking favors exact names and keywords, using name phrases and word
 prefixes as relevance signals without dropping substring matches. Exact English
 IDs still come first. In French, `anniversaire` and `anniv` put birthday emoji
 first and leave broader anniversary matches in the list. Composer completion shares

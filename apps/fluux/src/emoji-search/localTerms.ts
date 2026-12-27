@@ -6,6 +6,8 @@ export interface LocalizedSearchTerm {
   /** The CLDR name as written, for display. */
   label: string
   name: string
+  /** The name's length before œ and æ are spelled out, so ranking by length orders names as written. */
+  nameLength: number
   keywords: string[]
   nameTokens: string[]
   keywordTokens: string[][]
@@ -25,10 +27,22 @@ export interface LocalizedQuery {
 }
 
 /** Case- and Latin-accent-insensitive; marks on other scripts, such as Arabic, keep their meaning. */
-export function normalizeLocalizedSearchText(value: string) {
+function foldCaseAndLatinAccents(value: string) {
   return value.toLowerCase().normalize('NFD')
     .replace(/(\p{Script=Latin})\p{M}+/gu, '$1')
     .normalize('NFC').trim().replace(/\s+/gu, ' ')
+}
+
+/**
+ * CLDR writes cœur, but most keyboards have no œ key, so people type coeur. Runs after
+ * accent folding, which turns ǽ into æ, and after lowercasing, which turns Œ and Æ into œ and æ.
+ */
+function foldLigatures(value: string) {
+  return value.replace(/œ/gu, 'oe').replace(/æ/gu, 'ae')
+}
+
+export function normalizeLocalizedSearchText(value: string) {
+  return foldLigatures(foldCaseAndLatinAccents(value))
 }
 
 function boundaryTokens(value: string) {
@@ -53,10 +67,11 @@ export function localizedSearchTerms(pack: EmojiSearchPack): LocalizedSearchTerm
   let terms = termsByPack.get(pack)
   if (!terms) {
     terms = new Map(Object.entries(pack.entries).map(([id, [label, ...keywords]]) => {
-      const name = normalizeLocalizedSearchText(label)
+      const typedName = foldCaseAndLatinAccents(label)
+      const name = foldLigatures(typedName)
       const normalizedKeywords = keywords.map(normalizeLocalizedSearchText)
       return [id, {
-        id, label, name, keywords: normalizedKeywords,
+        id, label, name, nameLength: typedName.length, keywords: normalizedKeywords,
         nameTokens: boundaryTokens(name), keywordTokens: normalizedKeywords.map(boundaryTokens),
       }]
     }))
@@ -66,13 +81,15 @@ export function localizedSearchTerms(pack: EmojiSearchPack): LocalizedSearchTerm
 }
 
 export function prepareLocalizedQuery(query: string): LocalizedQuery | undefined {
-  const normalized = normalizeLocalizedSearchText(query)
+  const typed = foldCaseAndLatinAccents(query)
+  const normalized = foldLigatures(typed)
   if (!normalized) return
   return {
     normalized,
     words: normalized.split(' '),
     // Boundaries affect rank only: older substring matches must stay eligible, including unsegmented scripts.
-    tokens: Array.from(normalized).length > 1 ? boundaryTokens(normalized) : [],
+    // The length is counted as typed, so a lone æ stays a one-letter query that boosts no word prefix.
+    tokens: Array.from(typed).length > 1 ? boundaryTokens(normalized) : [],
   }
 }
 
