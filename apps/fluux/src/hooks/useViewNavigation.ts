@@ -15,6 +15,7 @@ import { useChatStore, useRoomStore } from '@fluux/sdk/react'
 import { useRouteSync, type NavigateOptions, type SettingsNavigateOptions } from './useRouteSync'
 import { isListFirst } from './usePaneMode'
 import type { SidebarView } from '@/components/sidebar-components/types'
+import { isOpeningDestination } from '@/utils/conversationNavigation'
 import { shouldReplaceOnSelect } from '@/utils/navigationHistory'
 
 /**
@@ -147,7 +148,7 @@ export function useViewNavigation(selectedContact: Contact | null): ViewNavigati
     if (sidebarView === newView && !targetJid) return
     if (targetJid && sidebarView === newView && activeJid === targetJid) {
       const pending = newView === 'messages' ? chatStore.getState() : newView === 'rooms' ? roomStore.getState() : null
-      if (pending?.activationPending && pending.activationTarget === targetJid) return
+      if (pending && isOpeningDestination(pending, targetJid)) return
     }
 
     // Save current tab's active content before switching
@@ -203,8 +204,7 @@ export function useViewNavigation(selectedContact: Contact | null): ViewNavigati
         })()))
         // Set store state AND navigate to URL
         // Always set conversation (even null) to clear any leftover archived conversation
-        const pending = chatStore.getState()
-        if (!targetJid || !pending.activationPending || pending.activationTarget !== targetJid) void activateConversation(targetConversation ?? null)
+        if (!isOpeningDestination(chatStore.getState(), targetJid)) void activateConversation(targetConversation ?? null)
         if (targetJid) navigateToMessages(targetJid, { replace: sidebarView === newView && shouldReplaceOnSelect(targetJid, activeJid) })
         else navigateToMessages(targetConversation ?? undefined)
         break
@@ -222,8 +222,7 @@ export function useViewNavigation(selectedContact: Contact | null): ViewNavigati
         })()))
         // Set store state AND navigate to URL
         // Always set room (even null) to ensure clean state
-        const pending = roomStore.getState()
-        if (!targetJid || !pending.activationPending || pending.activationTarget !== targetJid) void activateRoom(targetRoom ?? null)
+        if (!isOpeningDestination(roomStore.getState(), targetJid)) void activateRoom(targetRoom ?? null)
         if (targetJid) navigateToRooms(targetJid, { replace: sidebarView === newView && shouldReplaceOnSelect(targetJid, activeJid) })
         else navigateToRooms(targetRoom ?? undefined)
         break

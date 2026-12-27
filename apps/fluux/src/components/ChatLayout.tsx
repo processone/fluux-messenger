@@ -4,6 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef,
 import { useTranslation } from 'react-i18next'
 import { detectRenderLoop } from '@/utils/renderLoopDetector'
 import { navDebugLog } from '@/utils/scrollDebug'
+import { selectedDirectChatId, selectedRoomJid } from '@/utils/conversationNavigation'
 import { shouldReplaceOnSelect } from '@/utils/navigationHistory'
 import { Sidebar, type SidebarView } from './Sidebar'
 import { ChatView } from './ChatView'
@@ -580,13 +581,11 @@ function ChatLayoutContent() {
       setSelectedContactJid(null)
     }
     if (sidebarView === 'messages') {
-      const current = chatStore.getState()
-      if (current.activationPending ? current.activationTarget !== activeJid : activeJid !== current.activeConversationId) {
+      if (selectedDirectChatId(chatStore.getState()) !== activeJid) {
         void activateConversation(activeJid)
       }
     } else if (sidebarView === 'rooms') {
-      const current = roomStore.getState()
-      if (current.activationPending ? current.activationTarget !== activeJid : activeJid !== current.activeRoomJid) {
+      if (selectedRoomJid(roomStore.getState()) !== activeJid) {
         void activateRoom(activeJid)
       }
     } else if (sidebarView === 'contacts') {
@@ -748,14 +747,15 @@ function ChatLayoutContent() {
   // to a category-less Settings/Admin view they never selected.
   // Matching a store flag against sidebarView relies on the shared synchronous
   // router policy; see config/routerTransitions for the ordering contract.
+  const roomLanding = useRoomStore(selectedRoomJid)
+  // Reopening the same room keeps its thread interactive while the cache read finishes.
+  const roomActivationHoldsMainPane = sidebarView === 'rooms' && roomActivationPending &&
+    (!activeRoomJid || roomLanding !== activeRoomJid)
   const activationHoldsMainPane =
-    (sidebarView === 'messages' && chatActivationPending) ||
-    (sidebarView === 'rooms' && roomActivationPending)
-  const roomLanding = useRoomStore((s) => s.activationPending ? s.activationTarget : s.activeRoomJid)
+    (sidebarView === 'messages' && chatActivationPending) || roomActivationHoldsMainPane
   const switchingChat = sidebarView === 'messages' && !!openingChatId && !!activeConversationId &&
     openingChatId !== activeConversationId && !activeRoomJid
-  const switchingRoom = sidebarView === 'rooms' && roomActivationPending && !!roomLanding &&
-    !!activeRoomJid && roomLanding !== activeRoomJid
+  const switchingRoom = roomActivationHoldsMainPane && !!roomLanding && !!activeRoomJid
   const retainingThread = useRetainedThread(!previewJid && (switchingChat || switchingRoom))
   // WebKit only blurs focus inside a newly inert subtree at its next rendering update,
   // and until then keys still type into it: after a keyboard switch, the first letters
@@ -996,7 +996,7 @@ function ChatLayoutContent() {
   // dialog's new chat, a notification, another search result), but stays open when the rail only
   // switches the view. A rail switch restores the remembered conversation or room asynchronously,
   // so a pending activation counts as its target already landing.
-  const chatLanding = useChatStore((s) => s.activationPending ? s.activationTarget : s.activeConversationId)
+  const chatLanding = useChatStore(selectedDirectChatId)
   const slideKey = [
     settingsCategory, previewJid, roomLanding, chatLanding, selectedContact?.jid, adminCategory, searchPreviewResult?.indexId,
   ].join('|')

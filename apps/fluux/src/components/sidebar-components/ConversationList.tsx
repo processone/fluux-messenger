@@ -27,6 +27,7 @@ import { useConversationFileDrop } from '@/hooks/useConversationFileDrop'
 import { getNativeFileDragTarget, hasNativeFileDrop, subscribeToDragState } from '@/utils/tauriFileDrop'
 import { Trash2, Archive, ArchiveRestore, MessageCircle, Loader2, Paperclip, Pin, PinOff } from 'lucide-react'
 import { usePinAction } from '@/hooks/usePinnedConversations'
+import { selectedDirectChatId } from '@/utils/conversationNavigation'
 import { messageSidebarOrder } from '@/utils/sidebarPinOrder'
 import { SidebarPinMarker } from './SidebarPinMarker'
 import { ListEmpty } from '../ui/ListEmpty'
@@ -62,7 +63,7 @@ export function ConversationList({ onSelect }: ConversationListProps) {
   const pins = usePinnedStore(useShallow((s) => s.pins.filter((pin) => pin.kind === 'chat')))
   const conversationIds = useMemo(() => messageSidebarOrder(eligibleIds, pins), [eligibleIds, pins])
   const pinnedJids = useMemo(() => new Set(pins.map((pin) => pin.jid)), [pins])
-  const selectedConversationId = useChatStore((s) => s.activationPending ? s.activationTarget : s.activeConversationId)
+  const selectedConversationId = useChatStore(selectedDirectChatId)
   const deleteConversation = useChatStore((s) => s.deleteConversation)
   const archiveConversation = useChatStore((s) => s.archiveConversation)
   const listRef = useRef<HTMLDivElement>(null)
@@ -127,7 +128,7 @@ export function ArchiveList({ onSelect }: ConversationListProps) {
   const { t } = useTranslation()
   const archivedIds = useChatStore(useShallow((s) => s.archivedConversationSidebarIds()))
   const pinnedJids = usePinnedStore(useShallow((s) => new Set(s.pins.filter((pin) => pin.kind === 'chat').map((pin) => pin.jid))))
-  const selectedConversationId = useChatStore((s) => s.activationPending ? s.activationTarget : s.activeConversationId)
+  const selectedConversationId = useChatStore(selectedDirectChatId)
   const deleteConversation = useChatStore((s) => s.deleteConversation)
   const unarchiveConversation = useChatStore((s) => s.unarchiveConversation)
   const listRef = useRef<HTMLDivElement>(null)
