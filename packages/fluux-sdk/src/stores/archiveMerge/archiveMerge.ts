@@ -1,4 +1,4 @@
-import { findNewestGap, getGapList, messagePageExtent, newestMessageStanzaId, syncGapAfterArchiveMerge, type GapList, type GapMap } from '../shared/mamGap'
+import { findNewestGap, getGapList, setGapList, messagePageExtent, newestMessageStanzaId, syncGapAfterArchiveMerge, type GapList, type GapMap } from '../shared/mamGap'
 import { recoverCoverageForCounting, syncCoverageAfterArchiveMerge } from '../shared/mamCoverage'
 import * as mamState from '../shared/mamState'
 import { newArchiveMergeTally, reportArchiveMergeWhenDurable } from '../shared/archiveMergeDiagnostics'
@@ -41,6 +41,13 @@ export interface MergePageFacts<M> {
   patched: M[]
 }
 
+const sameGap = (a: GapList[number], b: GapList[number]): boolean =>
+  a.start === b.start && a.end === b.end && a.startId === b.startId && a.endId === b.endId
+
+function keepsEveryGap(before: GapList, after: GapList): boolean {
+  return before.every(gap => after.some(next => sameGap(gap, next)))
+}
+
 /** What a merge computed, against what it computed it from. */
 export interface DurableTransitions {
   gaps: { current: GapMap; next: GapMap }
@@ -50,6 +57,12 @@ export interface DurableTransitions {
    * the same entity is still in flight — its cursor must not leap one that never landed.
    */
   gatedOnDurableWrite: boolean
+  /**
+   * The gap change only adds recorded gaps and leaves every earlier one as it was. Marking more of
+   * the archive as unknown is safe before the rows are stored, and a page shown ahead of its seam
+   * would otherwise display a hole nothing marks.
+   */
+  gapsOnlyAdded?: boolean
 }
 
 /** The transitions a merge may apply now, and the deferred ones it still owes. */
@@ -136,7 +149,7 @@ export interface ArchiveMergePorts<M extends Message | RoomMessage> {
   /** Writes this page's rows to the message cache. Resolves false when the write failed. */
   saveRows(rows: M[]): Promise<boolean>
   /** This store's per-entity archive-save chain. */
-  saves: Pick<ArchiveSaveChain, 'chain' | 'has'>
+  saves: Pick<ArchiveSaveChain, 'chain' | 'has' | 'pending'>
   readTracker: MergeReadTracker<M>
   /** A remote read marker that no loaded slice could order yet (XEP-0490). */
   pendingRemoteMarker(entityId: string): string | undefined
@@ -187,8 +200,8 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
   const recoveryClaims = new Map<string, Set<RecoveryClaim>>()
 
   function planDurableCommit(entityId: string, transitions: DurableTransitions): DurableCommitPlan {
-    const { gaps, coverage, gatedOnDurableWrite } = transitions
-    const deferGap = gaps.next !== gaps.current && gatedOnDurableWrite
+    const { gaps, coverage, gatedOnDurableWrite, gapsOnlyAdded } = transitions
+    const deferGap = gaps.next !== gaps.current && gatedOnDurableWrite && !gapsOnlyAdded
     const deferCoverage = coverage.next !== coverage.current && gatedOnDurableWrite
     const gapsAfterMerge = deferGap ? gaps.current : gaps.next
     const coverageAfterMerge = deferCoverage ? coverage.current : coverage.next
@@ -278,6 +291,8 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
 
       let ownArchiveWrite: Promise<boolean> | undefined
       let commitGate: Promise<boolean> | undefined
+      // Whether this page's own rows are stored. Unlike the chain, it does not forgive the optional newest page.
+      let rowsStored: Promise<boolean> | undefined
       let durableRows: M[] = []
       let coverageChanged = false
 
@@ -290,6 +305,11 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
           const persistablePatched = facts.patched.filter((msg) => !isNoLocalStore(msg))
           // Patched rows are stored by this merge too, so they stop being the overlay's business.
           durableRows = [...persistableNew, ...persistablePatched]
+          // A page that repeats rows whose earlier write failed finds them resident and would skip them.
+          if (extras?.resaveFetched) {
+            const queued = new Set<M>(durableRows)
+            durableRows.push(...fetched.filter((msg) => !isNoLocalStore(msg) && !queued.has(msg)))
+          }
 
           diagnostics.returned = fetched.length
           diagnostics.newMessages = facts.newMessages.length
@@ -333,15 +353,17 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
             healGapsOnly: extras?.healGapsOnly,
             merged: facts.merged,
             fetched,
-            newMessagesCount: facts.newMessages.length,
-            patchedCount: facts.patched.length,
+            // A resident duplicate proves nothing about the held edge below it, so the mid-walk
+            // newest page judges its seam from the stored floor alone.
+            newMessagesCount: extras?.keepCoverage ? fetched.length : facts.newMessages.length,
+            patchedCount: extras?.keepCoverage ? 0 : facts.patched.length,
             isFetchLatest,
             // ONLY a proven boundary (the resident extent) anchors a seam — never the preview
             // timestamp, which may be an unarchived row above the true archive newest and would
             // plant a spurious one. With nothing resident there is no proven boundary, and the
             // unproven flag below says so instead.
-            newestHeldBelowTs: residentNewestTs,
-            newestHeldBelowId: newestMessageStanzaId(facts.existing),
+            newestHeldBelowTs: extras?.keepCoverage ? extras.keepCoverage.seamFloorTs : residentNewestTs,
+            newestHeldBelowId: extras?.keepCoverage ? extras.keepCoverage.seamFloorId : newestMessageStanzaId(facts.existing),
             lastFetchedArchiveId: page.last,
             preserveGapMarker,
           })
@@ -366,7 +388,11 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
 
           // Counting needs a persisted message anchor; RSM cursors also name signals.
           const walkOldestId = extras?.walkOldestId ?? walkExtentBottomId(fetched)
-          const { coverage: newCoverage, transition } = syncCoverageAfterArchiveMerge({
+          // A mid-walk newest page shows the live edge early; its extent is not the
+          // walk's, so it must not become (or replace) the coverage record.
+          const { coverage: newCoverage, transition } = extras?.keepCoverage
+            ? { coverage: facts.coverage, transition: 'none' as const }
+            : syncCoverageAfterArchiveMerge({
             coverage: facts.coverage,
             id: entityId,
             direction,
@@ -382,10 +408,24 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
             walkOldestId,
           })
 
+          // The mid-walk newest page shows its seam with its rows, but the seam's upper edge names
+          // rows that are not stored yet. Until they are, it shows and persists as open to the live
+          // edge; the closed form replaces it once they are durable.
+          const gapsBefore = getGapList(facts.gaps, entityId)
+          const gapsClosed = getGapList(newGaps, entityId)
+          const seamAdded = !!extras?.keepCoverage && durableRows.length > 0 && newGaps !== facts.gaps && keepsEveryGap(gapsBefore, gapsClosed)
+          const gapsShown = seamAdded
+            ? setGapList(facts.gaps, entityId, gapsClosed.map(gap =>
+              gapsBefore.some(known => sameGap(known, gap)) ? gap : { start: gap.start, ...(gap.startId ? { startId: gap.startId } : {}) }))
+            : newGaps
+
           const durable = planDurableCommit(entityId, {
-            gaps: { current: facts.gaps, next: newGaps },
+            gaps: { current: facts.gaps, next: gapsShown },
             coverage: { current: facts.coverage, next: newCoverage, transition },
             gatedOnDurableWrite,
+            // An added seam marks more of the archive as unknown, which is safe before the rows are
+            // stored, and rows shown ahead of it would otherwise display a hole nothing marks.
+            gapsOnlyAdded: seamAdded,
           })
 
           coverageChanged = newCoverage !== facts.coverage
@@ -397,8 +437,25 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
 
           if (durableRows.length > 0) {
             ownArchiveWrite = ports.saveRows(durableRows)
-            commitGate = ports.saves.chain(entityId, ownArchiveWrite)
-            durable.commitWhenDurable(commitGate)
+            // The mid-walk newest page is optional: its failed write must not freeze the walk's
+            // proven progress, because the walk stores the rows it repeats again.
+            commitGate = ports.saves.chain(entityId, extras?.keepCoverage ? ownArchiveWrite.then(() => true) : ownArchiveWrite)
+            // Its own transitions still wait for its own write; only the shared chain forgives it.
+            const previewDurable = extras?.keepCoverage
+              ? Promise.all([commitGate, ownArchiveWrite]).then(([chained, own]) => chained && own)
+              : commitGate
+            rowsStored = previewDurable
+            durable.commitWhenDurable(previewDurable)
+            if (seamAdded) {
+              void previewDurable.then((committed) => {
+                if (!committed || !stillCurrent()) return
+                // A page merged after this one planned its gaps from the open seam and owns what
+                // becomes of it; closing it here would invalidate that page's guarded clear.
+                if (ports.saves.pending(entityId)) return
+                ports.applyDeferred(entityId, { gaps: gapsClosed },
+                  { gap: gapsShown.get(entityId), coverage: facts.coverage.get(entityId) }, 'none')
+              })
+            }
             void ownArchiveWrite.then((committed) => {
               if (committed && stillCurrent()) return searchIndex.indexMessages(durableRows, {}, scopeAtMerge.jid)
             }).catch((e) => console.warn('[searchIndex] indexMessages failed:', e))
@@ -422,8 +479,9 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
         settled({ merged, recount }): void {
           reportArchiveMergeWhenDurable(kind, entityId, direction, complete, diagnostics, ownArchiveWrite, commitGate)
 
-          if (commitGate) {
-            void commitGate.then((committed) => {
+          const unreadGate = rowsStored ?? commitGate
+          if (unreadGate) {
+            void unreadGate.then((committed) => {
               if (!committed || !stillCurrent()) return
               // Stored rows are countable from the archive now, so they leave the overlay.
               for (const message of durableRows) {

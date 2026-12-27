@@ -28,6 +28,7 @@ export const changelog: ChangelogEntry[] = [
         'On iPhone, Fluux no longer shows a notification for a room message you sent from another device or app, for a push meant for another account, or for a push that arrives after you sign out. The last two used to show a generic “New activity” alert.',
         'Opening a one-to-one chat loads recent messages in a single batch on supported browsers and checks for updates in batches when archive IDs are grouped together',
         'Opening chats and rooms takes less work for messages without reactions or attachments',
+        'When you open a room or chat after missing a long stretch of messages, Fluux now shows the newest messages after the second request to the server, instead of the third or fourth. Earlier messages from a very long stretch can still be marked as missing until you load them. Rooms and chats that are not open, and manual repair, are unchanged',
         'Find the app version and help links in Settings → About, or open About directly from the account menu. With Advanced mode on, use Settings → Advanced to show or hide the console on desktop and wide layouts',
         'Native XMPP accounts now remember the server’s public key instead of its certificate. A valid certificate renewal with the same key no longer prompts; a different key stops sign-in for review. The same trust applies to iPhone notification previews.',
         'In OMEMO 2 desktop chats, Fluux explains when a message was not encrypted for this device and how to ask for a fresh encrypted copy',
