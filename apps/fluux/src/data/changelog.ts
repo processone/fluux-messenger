@@ -25,6 +25,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'changed',
       items: [
+        'On iPhone, Fluux no longer shows a notification for a room message you sent from another device or app, for a push meant for another account, or for a push that arrives after you sign out. The last two used to show a generic “New activity” alert.',
         'Opening a one-to-one chat loads recent messages in a single batch on supported browsers and checks for updates in batches when archive IDs are grouped together',
         'Opening chats and rooms takes less work for messages without reactions or attachments',
         'Find the app version and help links in Settings → About, or open About directly from the account menu. With Advanced mode on, use Settings → Advanced to show or hide the console on desktop and wide layouts',

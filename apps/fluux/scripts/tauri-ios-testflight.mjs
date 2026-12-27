@@ -10,6 +10,7 @@ import { ensureProjectCurrent } from './ios-project-freshness.mjs'
 
 const BUNDLE_ID = 'net.processone.fluux'
 const APP_GROUP = 'group.net.processone.fluux.share'
+const FILTERING = 'com.apple.developer.usernotifications.filtering'
 const PREVIEW_KEYCHAIN = `${BUNDLE_ID}.notification-preview`
 const appDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repoDir = resolve(appDir, '../..')
@@ -162,6 +163,15 @@ try {
     if (!grants(entitlementsOf(bundle), 'keychain-access-groups', group)) {
       throw new Error(`${label} is not signed for keychain group ${group}.`)
     }
+  }
+  // An unentitled extension still shows every push it was meant to drop, so it must not ship.
+  const notification = join(plugIns, 'FluuxNotification.appex')
+  const profile = JSON.parse(run('plutil', ['-extract', 'Entitlements', 'json', '-o', '-', '-'], {
+    input: read('security', ['cms', '-D', '-i', join(notification, 'embedded.mobileprovision')]),
+    encoding: 'utf8', stdio: ['pipe', 'pipe', 'inherit'],
+  }))
+  if (!new RegExp(`<key>${FILTERING.replace(/\./g, '\\.')}</key>\\s*<true/>`).test(entitlementsOf(notification)) || profile[FILTERING] !== true) {
+    throw new Error(`FluuxNotification.appex lacks ${FILTERING} in its signature or embedded profile. Enable Notification (NSE) Filtering for ${BUNDLE_ID}.notification.`)
   }
   if (!/<key>aps-environment<\/key>\s*<string>production<\/string>/.test(entitlementsOf(app))) {
     throw new Error('The IPA is not signed for production push notifications.')

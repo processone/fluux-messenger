@@ -72,8 +72,20 @@ The web SW cannot inspect SDK message state or keys. It must surface an alert fo
 a received push; lookup/show failures retain its existing generic fallback.
 
 The NSE checks the signed-in account before presentation and again before handoff.
-Logout or a known recipient mismatch produces neutral `Fluux` / `New activity`
-content with no sender, routing, badge or sound metadata. Missing optional `to`
+It drops a push, by handing iOS an empty `UNNotificationContent`, in exactly three
+cases, each recorded as its own diagnostic decision before the handoff:
+
+| Case | Decision | Needs |
+| --- | --- | --- |
+| A room message the user sent from another client (the push's occupant nick is the room's last-known own nick) | `droppedOwnRoomMessage` | A named signed-in account and a known own nick |
+| The push's `to` names a valid account other than the signed-in one | `droppedOtherAccount` | A named signed-in account |
+| A push after an explicit logout | `droppedSignedOut` | The `NotificationSignedOut` marker, written only by the app's logout and removed by the next sign-in |
+
+`SharedNames.load()` also returns an empty mirror when the file is missing or unreadable (before
+first unlock) and while an account switch is in flight, so an empty mirror alone never drops. Those
+cases, an unreadable marker and an unusable `to` (non-string, empty or not a JID) keep the neutral
+`Fluux` / `New activity` content, with no sender, routing, badge or sound metadata. The deadline,
+system expiry and every error path deliver content; none of them drops. Missing optional `to`
 remains compatible with signed-in legacy pushes. Only covered direct senders with
 a current opted-in snapshot may use OX previews; rooms and explicitly unencrypted
 pushes bypass that work. Preview opt-out, hidden previews, expiry, unavailable keys,
@@ -82,8 +94,10 @@ reveal a decrypted body. These outcomes retain the individual push's transport-s
 body: readable unmarked server text stays readable, while an encrypted or recognized
 placeholder remains generic activity. This includes duplicate-only results after an
 earlier lookup claimed every message in a burst. The extension does not infer an exact
-push-to-message identity from a standard push. Suppression requires Apple's
-notification-filtering entitlement.
+push-to-message identity from a standard push. A drop takes effect only when the extension is signed
+with Apple's notification-filtering entitlement (`com.apple.developer.usernotifications.filtering`) and the
+gateway sends the push with `apns-push-type: alert`; otherwise iOS shows the push as sent. Duplicate, read and
+ignored-sender pushes are not dropped.
 
 When the server has no archive, the transport-safe push is the only content
 source: apply the transport fallback rules above. The catch-up ledger still owns identity, read/notification claims,

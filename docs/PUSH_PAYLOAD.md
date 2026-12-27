@@ -9,6 +9,12 @@ alert to the device. This document lists the APNs fields the Fluux notification 
 reads and what it does with each. For registration and deletion, see the
 [gateway unregistration contract](PUSH_GATEWAY_UNREGISTER.md).
 
+## APNs headers
+
+The gateway must send every push with `apns-push-type: alert`. iOS applies the notification extension's
+filtering, which is how Fluux drops pushes for another account, after logout or for the user's own room
+messages, only to alert pushes; a push of another type is shown or delivered as sent.
+
 ## Fields
 
 | Field | Type | Meaning |
@@ -19,7 +25,7 @@ reads and what it does with each. For registration and deletion, see the
 | `aps.thread-id` | string | Optional. Notification Center grouping, kept as sent. It names the conversation: one value per contact or room, never including the occupant's nick. When absent, the extension uses the bare JID of `from`. |
 | `from` | string | The sender: the contact's JID, or for a group chat the room's bare address `room@service` (the occupant JID `room@service/nick` is also read). The extension attributes the alert to the room, with the room name and cached room picture first. The nick starts the message text, followed by the unchanged body; a missing nick adds no prefix. |
 | `muc_nick` | string | Optional, group chat only. The sender's occupant nick, sent because `from` is the bare room address. The extension reads it first and falls back to the resource of `from`; an empty or non-string value counts as absent. It applies only to rooms the app knows, and is ignored for a contact or an unknown sender. |
-| `to` | string | Optional. The account the push is for; a mismatch shows a neutral alert. |
+| `to` | string | Optional. The account the push is for. A valid JID of another account than the signed-in one is dropped (nothing is shown); a value that is not a JID shows a neutral alert. |
 | `encrypted` | boolean | Optional. `false`: `aps.alert` is the message's own body. `true`: the message is encrypted and `aps.alert` is not its content. |
 
 `from` must identify the message's sender. A value without a local part, such as the server's

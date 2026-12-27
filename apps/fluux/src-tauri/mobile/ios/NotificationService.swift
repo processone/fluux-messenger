@@ -4,6 +4,7 @@ import UserNotifications
 final class NotificationService: UNNotificationServiceExtension {
     private var delivery: PreviewDelivery?
     var loadNames: () -> SharedNames = { SharedNames.load() }
+    var isSignedOut: () -> Bool = { NotificationMirror.isSignedOut(root: NotificationMirror.root) }
     var readSnapshot: () -> Data? = { PreviewKeychain.read() }
     var ledgerRoot: () -> URL? = { NotificationMirror.root }
     var previewsAllowed: (@escaping (Bool) -> Void) -> Void = { complete in
@@ -21,22 +22,31 @@ final class NotificationService: UNNotificationServiceExtension {
         // Capture one session for both paths: logout must reject every late event from this push.
         // Before reading the names, so entries about the old account can never join a newer session.
         let record = PreviewTrace.batchRecorder(root: root, correlation: UUID())
+        // The marker first: a sign-in withdraws it before it publishes names, so a marker read before the names
+        // can only pair with an account (which ignores it), never with a stale empty mirror.
+        let signedOut = isSignedOut()
         let names = loadNames()
         let diagnostic: (PreviewDecision, Int?) -> Void = { decision, duration in
             record([.init(decision: decision, time: Date().timeIntervalSince1970, durationMs: duration)])
         }
         diagnostic(.received, nil)
         let tag = String(request.identifier.prefix(8))
-        guard NotificationPresentation.belongsToSignedInAccount(request.content, names: names) else {
-            diagnostic(.wrongAccount, nil)
-            PreviewTrace.note("push \(tag): neutral, not for the signed-in account")
-            contentHandler(NotificationPresentation.neutralContent())
+        // Empty content is the drop (the filtering entitlement makes iOS show nothing). It is chosen only
+        // here, from readable facts; the deadline, system expiry and every error path keep delivering.
+        if let drop = NotificationPresentation.drop(for: request.content, names: names, signedOut: signedOut) {
+            switch drop {
+            case .ownRoomMessage: diagnostic(.droppedOwnRoomMessage, nil)
+            case .otherAccount: diagnostic(.droppedOtherAccount, nil)
+            case .signedOut: diagnostic(.droppedSignedOut, nil)
+            }
+            PreviewTrace.note("push \(tag): dropped, \(drop)")
+            contentHandler(UNNotificationContent())
             return
         }
-        guard !NotificationPresentation.isOwnRoomMessage(request.content, names: names) else {
-            diagnostic(.ownRoomMessage, nil)
-            PreviewTrace.note("push \(tag): passive, own message in a room")
-            contentHandler(NotificationPresentation.passiveContent(request.content, names: names))
+        guard NotificationPresentation.belongsToSignedInAccount(request.content, names: names) else {
+            diagnostic(.wrongAccount, nil)
+            PreviewTrace.note("push \(tag): neutral, mirror cannot confirm the signed-in account")
+            contentHandler(NotificationPresentation.neutralContent())
             return
         }
         guard !NotificationPresentation.isQuietRoomMessage(request.content, names: names) else {
