@@ -871,6 +871,12 @@
             "deviceNotIncludedHelp": "Lees het bericht op een apparaat dat het al kan openen, of vraag de afzender dit apparaat te verifiëren en het bericht opnieuw te versleutelen en te versturen."
         },
         "verifyPeer": {
+            "liveBody": "Vraag {{name}} om Fluux te openen.",
+            "waiting": "Wachten op {{name}}…",
+            "notCompleted": "De controle is niet voltooid.",
+            "theyConfirmed": "{{name}} heeft mijn code bevestigd.",
+            "incomingTitle": "Sleutels verifiëren",
+            "incomingBody": "{{name}} wil de sleutels verifiëren.",
             "omemoTitle": "Verifieer het OMEMO-apparaat van {{name}}",
             "omemoMenuViewVerified": "Bekijk het geverifieerde OMEMO-apparaat van {{name}}",
             "omemoBody": "Vraag {{name}} om de vingerafdruk op dat apparaat te tonen. Vergelijk elk teken met de vingerafdruk hieronder.",

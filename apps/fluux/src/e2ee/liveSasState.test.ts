@@ -15,13 +15,21 @@ const authenticated: SasSession = {
 const begin = () => liveSasReducer(initialLiveSasState, { type: 'begin', peer: session.peer, fingerprint })
 const bind = (state = begin()) => liveSasReducer(state, { type: 'bind', token: state.token!, session })
 
-// Intent: the approved FLM-2145 dialog saves only the current authenticated key.
+// Intent: the approved live-verification dialog saves only the current authenticated key.
 describe('live SAS dialog lifecycle', () => {
   it('accepts an authenticated full fingerprint and returns its identity id', () => {
     const state = bind()
     const next = liveSasReducer(state, { type: 'transition', token: state.token!, session: authenticated })
     expect(next.phase).toBe('code')
     expect(authenticatedSasIdentity(next)).toBe(fingerprint)
+  })
+
+  it('accepts a complete v6 OpenPGP fingerprint', () => {
+    const v6 = '8D8F43A4CD15E4045B657DD29CADCBA2B9E7F4945D63309C0CE03B3DC2A7FC9F'
+    const starting = liveSasReducer(initialLiveSasState, { type: 'begin', peer: session.peer, fingerprint: v6 })
+    const state = bind(starting)
+    const next = liveSasReducer(state, { type: 'transition', token: state.token!, session: { ...authenticated, peerFingerprint: v6, peerIdentityId: v6 } })
+    expect(authenticatedSasIdentity(next)).toBe(v6)
   })
 
   it('uses a fresh token for an accepted incoming request', () => {

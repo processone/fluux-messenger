@@ -877,6 +877,12 @@
             "deviceNotIncludedHelp": "Léigh an teachtaireacht ar ghléas atá in ann í a oscailt cheana féin, nó iarr ar an seoltóir an gléas seo a fhíorú agus an teachtaireacht a chriptiú agus a sheoladh arís."
         },
         "verifyPeer": {
+            "liveBody": "Iarr ar {{name}} Fluux a oscailt.",
+            "waiting": "Ag fanacht le {{name}}…",
+            "notCompleted": "Níor críochnaíodh an seiceáil.",
+            "theyConfirmed": "Dheimhnigh {{name}} mo chód.",
+            "incomingTitle": "Fíoraigh eochracha",
+            "incomingBody": "Ba mhaith le {{name}} na heochracha a fhíorú.",
             "omemoTitle": "Fíoraigh gléas OMEMO {{name}}",
             "omemoMenuViewVerified": "Féach ar ghléas fíoraithe OMEMO {{name}}",
             "omemoBody": "Iarr ar {{name}} an méarlorg a thaispeáint ar an ngléas sin. Cuir gach carachtar i gcomparáid leis an méarlorg thíos.",

@@ -33,11 +33,12 @@ function setup() {
   return { manager, emit, onClose, onSaved, view }
 }
 
-// Intent: the approved FLM-2145 dialog requires the live code and mutual confirmation.
+// Intent: the approved live-verification dialog requires the live code and mutual confirmation.
 describe('live verification dialog', () => {
   it('waits, shows the two halves, and saves the authenticated key only after both confirmations', async () => {
     const h = setup()
     await screen.findByText('chat.verifyPeer.waiting')
+    expect(screen.getByRole('dialog', { name: 'chat.verifyPeer.dialogTitle' })).toHaveAttribute('aria-modal', 'true')
     h.emit(code)
     expect(screen.getByText('7223')).toBeVisible()
     const input = screen.getByRole('textbox')

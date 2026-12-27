@@ -874,6 +874,12 @@
             "deviceNotIncludedHelp": "Lisez ce message sur un appareil qui peut déjà l’ouvrir, ou demandez à l’expéditeur de vérifier cet appareil et de renvoyer le message avec un nouveau chiffrement."
         },
         "verifyPeer": {
+            "liveBody": "Demandez à {{name}} d’ouvrir Fluux.",
+            "waiting": "En attente de {{name}}…",
+            "notCompleted": "La vérification n’a pas abouti.",
+            "theyConfirmed": "{{name}} a confirmé mon code.",
+            "incomingTitle": "Vérifier les clés",
+            "incomingBody": "{{name}} souhaite vérifier les clés.",
             "omemoTitle": "Vérifier l’appareil OMEMO de {{name}}",
             "omemoMenuViewVerified": "Voir l’appareil OMEMO vérifié de {{name}}",
             "omemoBody": "Demandez à {{name}} d’afficher l’empreinte sur cet appareil. Comparez chaque caractère avec l’empreinte ci-dessous.",

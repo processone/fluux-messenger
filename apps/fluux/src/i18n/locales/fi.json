@@ -871,6 +871,12 @@
             "deviceNotIncludedHelp": "Lue viesti laitteella, joka voi jo avata sen, tai pyydä lähettäjää vahvistamaan tämä laite sekä salaamaan ja lähettämään viesti uudelleen."
         },
         "verifyPeer": {
+            "liveBody": "Pyydä käyttäjää {{name}} avaamaan Fluux.",
+            "waiting": "Odotetaan käyttäjää {{name}}…",
+            "notCompleted": "Tarkistus ei valmistunut.",
+            "theyConfirmed": "{{name}} vahvisti koodini.",
+            "incomingTitle": "Vahvista avain",
+            "incomingBody": "{{name}} haluaa vahvistaa avaimet.",
             "omemoTitle": "Vahvista käyttäjän {{name}} OMEMO-laite",
             "omemoMenuViewVerified": "Näytä käyttäjän {{name}} vahvistettu OMEMO-laite",
             "omemoBody": "Pyydä käyttäjää {{name}} näyttämään sormenjälki kyseisessä laitteessa. Vertaa jokaista merkkiä alla olevaan sormenjälkeen.",

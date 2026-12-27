@@ -874,6 +874,12 @@
             "deviceNotIncludedHelp": "Lies die Nachricht auf einem Gerät, das sie bereits öffnen kann, oder bitte den Absender, dieses Gerät zu verifizieren und die Nachricht erneut zu verschlüsseln und zu senden."
         },
         "verifyPeer": {
+            "liveBody": "Bitte {{name}}, Fluux zu öffnen.",
+            "waiting": "Warten auf {{name}}…",
+            "notCompleted": "Die Überprüfung wurde nicht abgeschlossen.",
+            "theyConfirmed": "{{name}} hat meinen Code bestätigt.",
+            "incomingTitle": "Schlüssel überprüfen",
+            "incomingBody": "{{name}} möchte die Schlüssel überprüfen.",
             "omemoTitle": "OMEMO-Gerät von {{name}} verifizieren",
             "omemoMenuViewVerified": "Verifiziertes OMEMO-Gerät von {{name}} anzeigen",
             "omemoBody": "Bitte {{name}}, den Fingerabdruck auf diesem Gerät anzuzeigen. Vergleiche jedes Zeichen mit dem Fingerabdruck unten.",

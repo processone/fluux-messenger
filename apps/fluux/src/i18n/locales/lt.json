@@ -875,6 +875,12 @@
             "deviceNotIncludedHelp": "Perskaitykite žinutę įrenginyje, kuris jau gali ją atverti, arba paprašykite siuntėjo patvirtinti šį įrenginį ir iš naujo užšifruoti bei išsiųsti žinutę."
         },
         "verifyPeer": {
+            "liveBody": "Paprašykite {{name}} atverti „Fluux“.",
+            "waiting": "Laukiama {{name}}…",
+            "notCompleted": "Patikra nebaigta.",
+            "theyConfirmed": "{{name}} patvirtino mano kodą.",
+            "incomingTitle": "Rakto tikrinimas",
+            "incomingBody": "{{name}} nori patikrinti raktus.",
             "omemoTitle": "Patvirtinti kontakto {{name}} OMEMO įrenginį",
             "omemoMenuViewVerified": "Rodyti patvirtintą kontakto {{name}} OMEMO įrenginį",
             "omemoBody": "Paprašykite kontakto {{name}} tame įrenginyje parodyti piršto atspaudą. Palyginkite kiekvieną ženklą su toliau pateiktu atspaudu.",

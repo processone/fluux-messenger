@@ -877,6 +877,12 @@
             "deviceNotIncludedHelp": "Preberite sporočilo na napravi, ki ga že lahko odpre, ali prosite pošiljatelja, naj preveri to napravo ter sporočilo znova šifrira in pošlje."
         },
         "verifyPeer": {
+            "liveBody": "Prosite {{name}}, naj odpre Fluux.",
+            "waiting": "Čakanje na {{name}}…",
+            "notCompleted": "Preverjanje ni bilo dokončano.",
+            "theyConfirmed": "{{name}} je potrdil(a) mojo kodo.",
+            "incomingTitle": "Preverjanje ključev",
+            "incomingBody": "{{name}} želi preveriti ključe.",
             "omemoTitle": "Preveri napravo OMEMO stika {{name}}",
             "omemoMenuViewVerified": "Prikaži preverjeno napravo OMEMO stika {{name}}",
             "omemoBody": "Prosi stik {{name}}, naj na tej napravi prikaže prstni odtis. Primerjaj vsak znak s spodnjim prstnim odtisom.",

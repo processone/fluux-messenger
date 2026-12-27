@@ -877,6 +877,12 @@
             "deviceNotIncludedHelp": "Přečtěte si zprávu na zařízení, které ji už může otevřít, nebo požádejte odesílatele, aby toto zařízení ověřil a zprávu znovu zašifroval a odeslal."
         },
         "verifyPeer": {
+            "liveBody": "Požádejte {{name}}, aby otevřel(a) Fluux.",
+            "waiting": "Čeká se na {{name}}…",
+            "notCompleted": "Ověření nebylo dokončeno.",
+            "theyConfirmed": "{{name}} potvrdil(a) můj kód.",
+            "incomingTitle": "Ověření klíče",
+            "incomingBody": "{{name}} chce ověřit klíče.",
             "omemoTitle": "Ověřit zařízení OMEMO kontaktu {{name}}",
             "omemoMenuViewVerified": "Zobrazit ověřené zařízení OMEMO kontaktu {{name}}",
             "omemoBody": "Požádejte kontakt {{name}}, aby na tomto zařízení zobrazil otisk. Porovnejte každý znak s otiskem níže.",

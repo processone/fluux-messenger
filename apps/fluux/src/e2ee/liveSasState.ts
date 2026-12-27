@@ -34,7 +34,7 @@ function applySession(state: LiveSasState, session: SasSession): LiveSasState {
   if (state.session?.state === 'answered' && (session.state === 'requested' || session.state === 'incoming')) return state
   if (session.state === 'code') {
     const fingerprint = canonicalFingerprint(session.peerFingerprint)
-    if (!/^[0-9A-F]{40}$/.test(fingerprint) || fingerprint !== state.fingerprint || !session.peerIdentityId || !session.code || !/^\d{4}$/.test(session.code.mine) || !/^\d{4}$/.test(session.code.theirs)) {
+    if (!/^(?:[0-9A-F]{40}|[0-9A-F]{64})$/.test(fingerprint) || fingerprint !== state.fingerprint || !session.peerIdentityId || !session.code || !/^\d{4}$/.test(session.code.mine) || !/^\d{4}$/.test(session.code.theirs)) {
       return { ...state, phase: 'ended', session, pending: [] }
     }
     return { ...state, phase: 'code', session, pending: [] }

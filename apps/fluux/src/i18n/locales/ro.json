@@ -875,6 +875,12 @@
             "deviceNotIncludedHelp": "Citiți mesajul pe un dispozitiv care îl poate deschide deja sau cereți expeditorului să verifice acest dispozitiv și să retrimită mesajul cu o nouă criptare."
         },
         "verifyPeer": {
+            "liveBody": "Cere-i lui {{name}} să deschidă Fluux.",
+            "waiting": "Se așteaptă {{name}}…",
+            "notCompleted": "Verificarea nu s-a încheiat.",
+            "theyConfirmed": "{{name}} mi-a confirmat codul.",
+            "incomingTitle": "Verifică cheile",
+            "incomingBody": "{{name}} dorește să verifice cheile.",
             "omemoTitle": "Verifică dispozitivul OMEMO al contactului {{name}}",
             "omemoMenuViewVerified": "Vezi dispozitivul OMEMO verificat al contactului {{name}}",
             "omemoBody": "Cere-i contactului {{name}} să afișeze amprenta pe acel dispozitiv. Compară fiecare caracter cu amprenta de mai jos.",

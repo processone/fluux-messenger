@@ -871,6 +871,12 @@
             "deviceNotIncludedHelp": "Read this message on a device that can already open it, or ask the sender to verify this device and resend the message with fresh encryption."
         },
         "verifyPeer": {
+            "liveBody": "Ask {{name}} to open Fluux.",
+            "waiting": "Waiting for {{name}}…",
+            "notCompleted": "The check did not complete.",
+            "theyConfirmed": "{{name}} confirmed my code.",
+            "incomingTitle": "Verify keys",
+            "incomingBody": "{{name}} wants to verify keys.",
             "omemoTitle": "Verify {{name}}'s OMEMO device",
             "omemoMenuViewVerified": "View {{name}}'s verified OMEMO device",
             "omemoBody": "Ask {{name}} to show the fingerprint on that device. Compare every digit and letter with the fingerprint below.",

@@ -24,6 +24,7 @@ import { XMPPProvider, E2EEManager, InMemoryStorageBackend, pinnedStore, subscri
 import { DemoClient, setResidentWindowSize } from '@fluux/sdk/demo'
 import { adminStore, cacheMigrationStore, chatStore, connectionStore, eventsStore, ignoreStore, roomStore, savedStore } from '@fluux/sdk/stores'
 import { DemoOpenPGPPlugin } from './demo/DemoOpenPGPPlugin'
+import { createDemoSasResponder } from './demo/demoSasResponder'
 import { ThemeProvider } from './providers/ThemeProvider'
 import { useThemeStore } from './stores/themeStore'
 import { useSettingsStore } from './stores/settingsStore'
@@ -207,12 +208,14 @@ const demoRegistration = (async () => {
   recoveryFixture?.attachTransitions(demoClient)
   const demoOpenpgpPlugin = recoveryFixture?.plugin ?? new DemoOpenPGPPlugin({ forceConflict })
   const noopXmpp = { sendStanza: async () => {}, queryDisco: async () => ({ features: [], identities: [] }), publishPEP: async () => {}, retractPEP: async () => {}, deletePEP: async () => {}, queryPEP: async () => [] as any[], subscribePEP: () => ({ unsubscribe: () => {} }) }
-  demoClient.e2ee = new E2EEManager({ storage: new InMemoryStorageBackend(), xmpp: recoveryFixture?.xmpp ?? noopXmpp, account: { jid: 'you@fluux.chat' } })
+  const liveDemo = demoOpenpgpPlugin instanceof DemoOpenPGPPlugin ? createDemoSasResponder(demoOpenpgpPlugin) : null
+  demoClient.e2ee = liveDemo?.local ?? new E2EEManager({ storage: new InMemoryStorageBackend(), xmpp: recoveryFixture?.xmpp ?? noopXmpp, account: { jid: 'you@fluux.chat' } })
   // The demo builds its manager directly, so it misses XMPPClient's callback
   // wiring. Mirror the one that drives deferred-decrypt retries after a key
   // restore (see XMPPClient.setupE2EEManagerCallbacks).
   demoClient.e2ee.onKeyUnlocked(() => demoClient.notifyE2EEKeyUnlocked())
-  await demoClient.e2ee.register(demoOpenpgpPlugin)
+  if (liveDemo) await liveDemo.ready
+  else await demoClient.e2ee.register(demoOpenpgpPlugin)
   // As registerE2EEPlugins does: the app reads trust decisions from the plugin.
   setOpenPGPTrustView(demoOpenpgpPlugin as unknown as OpenPGPTrustView, demoClient.e2ee)
   useEncryptionSettingsStore.getState().setOpenpgpEnabled(true)

@@ -87,7 +87,7 @@ export function LiveVerifyPeerDialog({ manager, controller: existing, peerJid, p
   const mismatch = !!code && input.length === 4 && input !== code.theirs
   const incomplete = failed || incomingFailed || state?.phase === 'ended'
 
-  return <ModalOverlay onClose={close} dismissable={!saving} width="max-w-md" panelClassName="flex flex-col overflow-hidden md:max-h-[calc(100vh-2rem)] max-md:mx-0 max-md:max-w-none max-md:h-[100dvh] max-md:rounded-none">
+  return <ModalOverlay onClose={close} dismissable={!saving} width="max-w-md" panelProps={{ role: 'dialog', 'aria-modal': true, 'aria-label': t('chat.verifyPeer.dialogTitle', { name: peerName }) }} panelClassName="flex flex-col overflow-hidden md:max-h-[calc(100vh-2rem)] max-md:mx-0 max-md:max-w-none max-md:h-[100dvh] max-md:rounded-none">
     <div className="px-5 pt-5 pb-3">
       <h3 className="text-lg font-semibold text-fluux-text mb-1">{t('chat.verifyPeer.dialogTitle', { name: peerName })}</h3>
       <p className="text-sm text-fluux-muted">{t('chat.verifyPeer.liveBody', { name: peerName })}</p>

@@ -874,6 +874,12 @@
             "deviceNotIncludedHelp": "Izlasiet ziņojumu ierīcē, kas to jau var atvērt, vai lūdziet sūtītājam pārbaudīt šo ierīci un nosūtīt ziņojumu vēlreiz ar jaunu šifrējumu."
         },
         "verifyPeer": {
+            "liveBody": "Lūdziet {{name}} atvērt Fluux.",
+            "waiting": "Gaida {{name}}…",
+            "notCompleted": "Pārbaude netika pabeigta.",
+            "theyConfirmed": "{{name}} apstiprināja manu kodu.",
+            "incomingTitle": "Atslēgas pārbaude",
+            "incomingBody": "{{name}} vēlas pārbaudīt atslēgas.",
             "omemoTitle": "Pārbaudīt kontaktpersonas {{name}} OMEMO ierīci",
             "omemoMenuViewVerified": "Rādīt kontaktpersonas {{name}} pārbaudīto OMEMO ierīci",
             "omemoBody": "Palūdziet kontaktpersonai {{name}} parādīt pirkstu nospiedumu šajā ierīcē. Salīdziniet katru rakstzīmi ar tālāk redzamo nospiedumu.",

@@ -876,6 +876,12 @@
             "deviceNotIncludedHelp": "Leggi il messaggio su un dispositivo che può già aprirlo, oppure chiedi al mittente di verificare questo dispositivo e inviare di nuovo il messaggio con una nuova cifratura."
         },
         "verifyPeer": {
+            "liveBody": "Chiedi a {{name}} di aprire Fluux.",
+            "waiting": "In attesa di {{name}}…",
+            "notCompleted": "La verifica non è stata completata.",
+            "theyConfirmed": "{{name}} ha confermato il mio codice.",
+            "incomingTitle": "Verifica chiavi",
+            "incomingBody": "{{name}} vuole verificare le chiavi.",
             "omemoTitle": "Verifica il dispositivo OMEMO di {{name}}",
             "omemoMenuViewVerified": "Mostra il dispositivo OMEMO verificato di {{name}}",
             "omemoBody": "Chiedi a {{name}} di mostrare l’impronta su quel dispositivo. Confronta ogni carattere con l’impronta qui sotto.",

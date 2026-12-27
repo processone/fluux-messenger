@@ -879,6 +879,12 @@
             "deviceNotIncludedHelp": "Aqra l-messaġġ fuq apparat li diġà jista’ jiftħu, jew itlob lill-mittent jivverifika dan l-apparat u jerġa’ jibgħat il-messaġġ b’kriptaġġ ġdid."
         },
         "verifyPeer": {
+            "liveBody": "Staqsi lil {{name}} biex jiftaħ Fluux.",
+            "waiting": "Qed nistennew lil {{name}}…",
+            "notCompleted": "Il-verifika ma tlestietx.",
+            "theyConfirmed": "{{name}} ikkonferma l-kodiċi tiegħi.",
+            "incomingTitle": "Ivverifika ċ-ċwievet",
+            "incomingBody": "{{name}} jixtieq jivverifika ċ-ċwievet.",
             "omemoTitle": "Ivverifika l-apparat OMEMO ta’ {{name}}",
             "omemoMenuViewVerified": "Uri l-apparat OMEMO vverifikat ta’ {{name}}",
             "omemoBody": "Itlob lil {{name}} juri l-marka tas-swaba’ fuq dak l-apparat. Qabbel kull karattru mal-marka hawn taħt.",

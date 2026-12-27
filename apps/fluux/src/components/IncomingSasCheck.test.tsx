@@ -35,13 +35,14 @@ function setup() {
   return { manager, request, emit }
 }
 
-// Intent: the approved FLM-2145 dialog lets an incoming contact accept or decline.
+// Intent: the approved live-verification dialog lets an incoming contact accept or decline.
 describe('incoming live verification', () => {
   beforeEach(() => { fixture.client.e2ee = null })
 
   it('accepts a request and displays the contact code in the same verification dialog', async () => {
     const h = setup()
     h.request()
+    expect(screen.getByRole('dialog', { name: 'chat.verifyPeer.incomingTitle' })).toHaveAttribute('aria-modal', 'true')
     expect(screen.getByText('chat.verifyPeer.incomingBody')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'common.accept' }))
     await waitFor(() => expect(h.manager.acceptSasCheck).toHaveBeenCalledExactlyOnceWith(incoming.peer, incoming.id))

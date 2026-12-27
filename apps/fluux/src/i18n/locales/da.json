@@ -871,6 +871,12 @@
             "deviceNotIncludedHelp": "Læs beskeden på en enhed, der allerede kan åbne den, eller bed afsenderen om at bekræfte denne enhed og sende beskeden igen med ny kryptering."
         },
         "verifyPeer": {
+            "liveBody": "Bed {{name}} om at åbne Fluux.",
+            "waiting": "Venter på {{name}}…",
+            "notCompleted": "Kontrollen blev ikke gennemført.",
+            "theyConfirmed": "{{name}} har bekræftet min kode.",
+            "incomingTitle": "Bekræftelse af nøgle",
+            "incomingBody": "{{name}} vil bekræfte nøglerne.",
             "omemoTitle": "Bekræft OMEMO-enheden for {{name}}",
             "omemoMenuViewVerified": "Vis den bekræftede OMEMO-enhed for {{name}}",
             "omemoBody": "Bed {{name}} om at vise fingeraftrykket på den pågældende enhed. Sammenlign hvert tegn med fingeraftrykket nedenfor.",

@@ -873,6 +873,12 @@
             "deviceNotIncludedHelp": "Loe sõnumit seadmes, mis saab selle juba avada, või palu saatjal see seade kinnitada ja sõnum uuesti krüpteerida ning saata."
         },
         "verifyPeer": {
+            "liveBody": "Palu kasutajal {{name}} Fluux avada.",
+            "waiting": "Ootan kasutajat {{name}}…",
+            "notCompleted": "Kontroll ei lõppenud.",
+            "theyConfirmed": "{{name}} kinnitas minu koodi.",
+            "incomingTitle": "Võtme kontrollimine",
+            "incomingBody": "{{name}} soovib võtmeid kontrollida.",
             "omemoTitle": "Kontrolli kasutaja {{name}} OMEMO seadet",
             "omemoMenuViewVerified": "Kuva kasutaja {{name}} kontrollitud OMEMO seade",
             "omemoBody": "Palu kasutajal {{name}} selles seadmes sõrmejälge näidata. Võrdle iga märki alloleva sõrmejäljega.",

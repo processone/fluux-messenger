@@ -871,6 +871,12 @@
             "deviceNotIncludedHelp": "Läs meddelandet på en enhet som redan kan öppna det, eller be avsändaren verifiera den här enheten och skicka meddelandet på nytt med ny kryptering."
         },
         "verifyPeer": {
+            "liveBody": "Be {{name}} öppna Fluux.",
+            "waiting": "Väntar på {{name}}…",
+            "notCompleted": "Kontrollen slutfördes inte.",
+            "theyConfirmed": "{{name}} har bekräftat min kod.",
+            "incomingTitle": "Verifiera nycklar",
+            "incomingBody": "{{name}} vill verifiera nycklarna.",
             "omemoTitle": "Verifiera OMEMO-enheten för {{name}}",
             "omemoMenuViewVerified": "Visa den verifierade OMEMO-enheten för {{name}}",
             "omemoBody": "Be {{name}} visa fingeravtrycket på den enheten. Jämför varje tecken med fingeravtrycket nedan.",

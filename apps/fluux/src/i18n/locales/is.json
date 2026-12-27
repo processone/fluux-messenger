@@ -871,6 +871,12 @@
             "deviceNotIncludedHelp": "Lestu skilaboðin í tæki sem getur þegar opnað þau eða biddu sendandann að staðfesta þetta tæki og senda skilaboðin aftur með nýrri dulkóðun."
         },
         "verifyPeer": {
+            "liveBody": "Biddu {{name}} að opna Fluux.",
+            "waiting": "Bíð eftir {{name}}…",
+            "notCompleted": "Staðfestingunni lauk ekki.",
+            "theyConfirmed": "{{name}} staðfesti kóðann minn.",
+            "incomingTitle": "Staðfesta lykla",
+            "incomingBody": "{{name}} vill staðfesta lyklana.",
             "omemoTitle": "Staðfesta OMEMO-tæki {{name}}",
             "omemoMenuViewVerified": "Skoða staðfest OMEMO-tæki {{name}}",
             "omemoBody": "Biddu {{name}} að sýna fingrafarið á því tæki. Berðu hvern staf saman við fingrafarið hér að neðan.",

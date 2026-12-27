@@ -871,6 +871,12 @@
             "deviceNotIncludedHelp": "请在已能打开这条消息的设备上阅读，或请发送者验证此设备后，重新加密并发送这条消息。"
         },
         "verifyPeer": {
+            "liveBody": "请让 {{name}} 打开 Fluux。",
+            "waiting": "正在等待 {{name}}…",
+            "notCompleted": "验证未完成。",
+            "theyConfirmed": "{{name}} 已确认我的代码。",
+            "incomingTitle": "验证密钥",
+            "incomingBody": "{{name}} 想要验证密钥。",
             "omemoTitle": "验证 {{name}} 的 OMEMO 设备",
             "omemoMenuViewVerified": "查看 {{name}} 已验证的 OMEMO 设备",
             "omemoBody": "请让 {{name}} 在该设备上显示指纹，并与下方指纹逐一比对每个字符。",

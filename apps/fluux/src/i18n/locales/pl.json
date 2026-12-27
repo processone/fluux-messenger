@@ -877,6 +877,12 @@
             "deviceNotIncludedHelp": "Przeczytaj wiadomość na urządzeniu, które już może ją otworzyć, albo poproś nadawcę o zweryfikowanie tego urządzenia oraz ponowne zaszyfrowanie i wysłanie wiadomości."
         },
         "verifyPeer": {
+            "liveBody": "Poproś {{name}} o otwarcie Fluux.",
+            "waiting": "Oczekiwanie na {{name}}…",
+            "notCompleted": "Weryfikacja nie została ukończona.",
+            "theyConfirmed": "{{name}} potwierdza mój kod.",
+            "incomingTitle": "Weryfikacja kluczy",
+            "incomingBody": "{{name}} chce zweryfikować klucze.",
             "omemoTitle": "Zweryfikuj urządzenie OMEMO kontaktu {{name}}",
             "omemoMenuViewVerified": "Wyświetl zweryfikowane urządzenie OMEMO kontaktu {{name}}",
             "omemoBody": "Poproś kontakt {{name}} o wyświetlenie odcisku palca na tym urządzeniu. Porównaj każdy znak z odciskiem poniżej.",

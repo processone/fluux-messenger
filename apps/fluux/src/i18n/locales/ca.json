@@ -875,6 +875,12 @@
             "deviceNotIncludedHelp": "Llegiu el missatge en un dispositiu que ja el pugui obrir, o demaneu al remitent que verifiqui aquest dispositiu i torni a enviar el missatge amb un xifratge nou."
         },
         "verifyPeer": {
+            "liveBody": "Demana a {{name}} que obri Fluux.",
+            "waiting": "Esperant {{name}}…",
+            "notCompleted": "La comprovació no s’ha completat.",
+            "theyConfirmed": "{{name}} ha confirmat el meu codi.",
+            "incomingTitle": "Verificació de la clau",
+            "incomingBody": "{{name}} vol verificar les claus.",
             "omemoTitle": "Verifica el dispositiu OMEMO de {{name}}",
             "omemoMenuViewVerified": "Mostra el dispositiu OMEMO verificat de {{name}}",
             "omemoBody": "Demana a {{name}} que mostri l’empremta digital en aquell dispositiu. Compara cada caràcter amb l’empremta de sota.",

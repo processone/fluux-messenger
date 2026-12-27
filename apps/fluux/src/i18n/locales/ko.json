@@ -871,6 +871,12 @@
             "deviceNotIncludedHelp": "이미 메시지를 열 수 있는 기기에서 읽거나, 보낸 사람에게 이 기기를 확인한 뒤 메시지를 새로 암호화해 다시 보내 달라고 요청하세요."
         },
         "verifyPeer": {
+            "liveBody": "{{name}}님에게 Fluux를 열어 달라고 요청하세요.",
+            "waiting": "{{name}}님을 기다리는 중…",
+            "notCompleted": "확인이 완료되지 않았습니다.",
+            "theyConfirmed": "{{name}}님이 내 코드를 확인했습니다.",
+            "incomingTitle": "키 확인",
+            "incomingBody": "{{name}}님이 키를 확인하려고 합니다.",
             "omemoTitle": "{{name}}의 OMEMO 기기 확인",
             "omemoMenuViewVerified": "{{name}}의 확인된 OMEMO 기기 보기",
             "omemoBody": "{{name}}에게 해당 기기에서 지문을 표시해 달라고 요청하세요. 아래 지문과 모든 문자를 비교하세요.",

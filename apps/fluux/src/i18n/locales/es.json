@@ -875,6 +875,12 @@
             "deviceNotIncludedHelp": "Lee el mensaje en un dispositivo que ya pueda abrirlo, o pide al remitente que verifique este dispositivo y vuelva a enviar el mensaje con un nuevo cifrado."
         },
         "verifyPeer": {
+            "liveBody": "Pide a {{name}} que abra Fluux.",
+            "waiting": "Esperando a {{name}}…",
+            "notCompleted": "La comprobación no se completó.",
+            "theyConfirmed": "{{name}} confirmó mi código.",
+            "incomingTitle": "Verificar clave",
+            "incomingBody": "{{name}} quiere verificar las claves.",
             "omemoTitle": "Verificar el dispositivo OMEMO de {{name}}",
             "omemoMenuViewVerified": "Ver el dispositivo OMEMO verificado de {{name}}",
             "omemoBody": "Pide a {{name}} que muestre la huella digital en ese dispositivo. Compara cada carácter con la huella que aparece abajo.",

@@ -874,6 +874,12 @@
             "deviceNotIncludedHelp": "אפשר לקרוא את ההודעה במכשיר שכבר יכול לפתוח אותה, או לבקש מהשולח לאמת את המכשיר הזה ולשלוח את ההודעה שוב בהצפנה חדשה."
         },
         "verifyPeer": {
+            "liveBody": "יש לבקש מ־{{name}} לפתוח את Fluux.",
+            "waiting": "ממתינים ל־{{name}}…",
+            "notCompleted": "הבדיקה לא הושלמה.",
+            "theyConfirmed": "{{name}} אישר את הקוד שלי.",
+            "incomingTitle": "אימות מפתחות",
+            "incomingBody": "{{name}} רוצה לאמת מפתחות.",
             "omemoTitle": "אימות מכשיר ה־OMEMO של {{name}}",
             "omemoMenuViewVerified": "הצגת מכשיר ה־OMEMO המאומת של {{name}}",
             "omemoBody": "יש לבקש מ־{{name}} להציג את טביעת האצבע במכשיר הזה. יש להשוות כל תו לטביעת האצבע שלהלן.",

@@ -28,7 +28,7 @@ function harness() {
   return { manager, emit, resolve, controller: new LiveSasController(manager, request.peer, fingerprint) }
 }
 
-// Intent: the approved FLM-2145 dialog must not save a different or expired key.
+// Intent: the approved live-verification dialog must not save a different or expired key.
 describe('live SAS SDK lifecycle', () => {
   it('retains a code emitted before start returns and saves its authenticated key', async () => {
     const h = harness()

@@ -56,7 +56,7 @@ export function IncomingSasCheck() {
     onSaved={() => { setSelected(null); addToast('success', t('chat.verifyPeer.confirmSuccess')) }}
   />
   if (selected || !request || !manager || manager.getSasCheck(request.peer)?.id !== request.id) return null
-  return <ModalOverlay onClose={decline} width="max-w-sm">
+  return <ModalOverlay onClose={decline} width="max-w-sm" panelProps={{ role: 'dialog', 'aria-modal': true, 'aria-label': t('chat.verifyPeer.incomingTitle') }}>
     <div className="p-5">
       <h3 className="text-lg font-semibold text-fluux-text">{t('chat.verifyPeer.incomingTitle')}</h3>
       <p className="text-sm text-fluux-muted mt-2">{t('chat.verifyPeer.incomingBody', { name: request.peer })}</p>

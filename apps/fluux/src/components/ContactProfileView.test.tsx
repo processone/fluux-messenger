@@ -182,7 +182,7 @@ describe('ContactProfileView', () => {
     },
   )
 
-  it('keeps the profile verification dialog open when saving is refused (FLM-2145)', async () => {
+  it('keeps the profile verification dialog open when saving is refused', async () => {
     const identity: OmemoPeerIdentity = {
       id: '88394539', deviceId: 88394539, version: 'omemo2', label: 'Laptop',
       fingerprint: '7c92e1a3cbbe04ac8340a82dc0dcf21105d951d2e596fce43f986325795d4a1b',
