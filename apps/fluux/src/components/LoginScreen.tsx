@@ -170,9 +170,9 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
       const usesKeychain = platform().nativeKeychain
       setUsesKeychain(usesKeychain)
       // Logout opens this form before its keychain erase runs, and on desktop
-      // the reload above can end the page before that erase starts. Erasing
-      // again here finishes the erase the logout recorded, and skips the
-      // keychain when neither an erase nor a save was started.
+      // the reload above can end the page before that erase starts. This
+      // runs the erase the logout recorded, and asks nothing of the keychain
+      // when none is left.
       if (usesKeychain && getReconnectIntent() === 'logged-out') {
         void deleteCredentials({ purpose: 'logout' })
       }
@@ -457,7 +457,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
         // User unchecked "Remember me" - delete stored credentials, also those
         // the form did not load (a link chose the account, or logout hid them)
         try {
-          markCredentialErasePending()
+          await markCredentialErasePending()
           await deleteCredentials()
           setLoadedFromKeychain(false)
         } catch (err) {

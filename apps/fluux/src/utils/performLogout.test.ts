@@ -36,7 +36,7 @@ vi.mock('@/platform/android/push', async (importOriginal) => ({
 }))
 vi.mock('@/utils/keychain', () => ({
   deleteCredentials: vi.fn().mockResolvedValue(undefined),
-  markCredentialErasePending: vi.fn(),
+  markCredentialErasePending: vi.fn().mockResolvedValue(undefined),
 }))
 
 const JID = 'user@example.com'
@@ -396,13 +396,18 @@ describe('performLogout', () => {
     expect(mockReset).toHaveBeenCalled()
   })
   // FLM-2197: on desktop the login form's reload can end this page before
-  // its keychain erase; the form erases again in the mode recorded here.
+  // its keychain erase; the app has the erase recorded before disconnect.
   it.each([false, true])('records the keychain erase before disconnect opens the login form (clear local data: %s)', async shouldCleanLocalData => {
     const disconnect = vi.fn().mockResolvedValue(undefined)
-    await performLogout({ disconnect, jid: JID, shouldCleanLocalData })
-    expect(markCredentialErasePending).toHaveBeenCalledWith({ force: shouldCleanLocalData })
-    expect(vi.mocked(markCredentialErasePending).mock.invocationCallOrder[0])
-      .toBeLessThan(disconnect.mock.invocationCallOrder[0])
+    let recorded!: () => void
+    vi.mocked(markCredentialErasePending).mockImplementationOnce(() => new Promise<void>(resolve => { recorded = resolve }))
+    const logout = performLogout({ disconnect, jid: JID, shouldCleanLocalData })
+    await vi.waitFor(() => expect(markCredentialErasePending).toHaveBeenCalledWith({ force: shouldCleanLocalData }))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(disconnect).not.toHaveBeenCalled()
+    recorded()
+    await logout
+    expect(disconnect).toHaveBeenCalledOnce()
   })
 
   // FLM-79 S2: do not abandon the longer keychain authorization window.

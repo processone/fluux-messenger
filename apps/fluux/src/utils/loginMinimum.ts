@@ -29,13 +29,14 @@ function decodedOrNull(encoded: string): string | null {
  * Every account this device's stored data names: the login prefill, a login
  * another account replaced, a saved minimum, and the per-account local and
  * session data. A keychain that cannot list its items (Windows) erases the
- * sign-ins of these accounts.
+ * sign-ins of these accounts. It finds one only under the exact spelling it
+ * was saved with, so each account comes as stored and in canonical form.
  */
 export function knownLoginAccounts(): string[] {
   const accounts = new Set<string>()
   const add = (jid: string | null) => {
     const account = accountOrNull(jid)
-    if (account) accounts.add(account)
+    if (account && jid) accounts.add(account).add(jid)
   }
   add(localStorage.getItem(LAST_LOGIN_JID))
   for (const key of storageKeys(localStorage)) {

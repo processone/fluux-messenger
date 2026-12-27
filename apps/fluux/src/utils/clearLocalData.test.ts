@@ -118,8 +118,9 @@ it('erases the saved sign-ins of the accounts a full wipe forgets', async () => 
 
   expect(localStorage.getItem(LAST_LOGIN_JID)).toBeNull()
   expect(loginMinimum('alex@xmpp.fixture.test')).toBeNull()
-  const [[command, args]] = mockInvoke.mock.calls.filter(([command]) => command === 'delete_credentials')
-  expect(command).toBe('delete_credentials')
+  const commands = mockInvoke.mock.calls.map(([command]) => command)
+  expect(commands.indexOf('record_credential_erase')).toBeLessThan(commands.indexOf('delete_credentials'))
+  const [[, args]] = mockInvoke.mock.calls.filter(([command]) => command === 'record_credential_erase')
   expect([...args.accounts].sort()).toEqual(['alex@xmpp.fixture.test', 'bea@xmpp.fixture.test'])
 })
 
@@ -132,15 +133,20 @@ it('erases a password saved after a logout whose erase is still pending', async 
   const restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'windows' })
   mockInvoke.mockResolvedValue(true)
   try {
-    markCredentialErasePending()
+    await markCredentialErasePending()
     await saveCredentials('bea@xmpp.fixture.test', 'fixture-password', null)
     await clearLocalData({ allAccounts: true })
   } finally { restorePlatform() }
 
-  const [[, save]] = mockInvoke.mock.calls.filter(([command]) => command === 'save_credentials')
-  const [[, erase]] = mockInvoke.mock.calls.filter(([command]) => command === 'delete_credentials')
-  expect(erase.force).toBe(true)
-  expect(erase.requestedAt).toBeGreaterThan(save.requestedAt)
+  const credentialCalls = mockInvoke.mock.calls
+    .filter(([command]) => command.includes('credential'))
+    .map(([command, args]) => [command, args?.explicit ?? args?.jid ?? null])
+  expect(credentialCalls).toEqual([
+    ['record_credential_erase', false],
+    ['save_credentials', 'bea@xmpp.fixture.test'],
+    ['record_credential_erase', true],
+    ['delete_credentials', null],
+  ])
 })
 
 // Source: account erasure must keep working if room-consent coordination is unavailable.

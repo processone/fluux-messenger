@@ -97,8 +97,10 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
     if (host.shell === 'mobile' && host.os === 'android') forgetting = deleteCredentials()
 
     // Disconnect opens the login form, whose reload on desktop can end this
-    // page before the keychain erase below; the form erases in this mode.
-    markCredentialErasePending({ force: shouldCleanLocalData })
+    // page before the keychain erase below; the app keeps the erase recorded
+    // here, and the form, or the next read of the saved sign-in, runs it.
+    await markCredentialErasePending({ force: shouldCleanLocalData })
+    if (!logoutStillCurrent()) return
     // Disconnect removes the local FAST token synchronously. An automatic
     // reload must wait for that handoff, but not for the server round-trip.
     disconnecting = disconnect({ invalidateFastToken: true })

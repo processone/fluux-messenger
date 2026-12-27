@@ -154,9 +154,7 @@ describe('ChangePasswordModal', () => {
     submitNewPassword(onClose)
 
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
-    expect(mockInvoke).toHaveBeenCalledWith('save_credentials', {
-      jid: 'fixture@example.invalid', password: 'new-local-secret', server: CUSTOM_SERVER, requestedAt: expect.any(Number),
-    })
+    expect(mockInvoke).toHaveBeenCalledWith('save_credentials', { jid: 'fixture@example.invalid', password: 'new-local-secret', server: CUSTOM_SERVER })
     expect(useToastStore.getState().toasts).toEqual([])
     expect(standaloneStartupReconnect()).toEqual({ kind: 'keychain' })
   })

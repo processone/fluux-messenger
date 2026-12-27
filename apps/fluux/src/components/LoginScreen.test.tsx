@@ -150,16 +150,19 @@ vi.mock('@/utils/keychain', async (original) => {
         markCredentialErasePending: keychainModule.actual.markCredentialErasePending,
     }
 })
-// Answers the native erase the real keychain module asks for. Other native
-// calls keep the real (absent) Tauri bridge.
+// Answers the native erase the real keychain module records and runs. Other
+// native calls keep the real (absent) Tauri bridge.
 const mockNativeDelete = vi.hoisted(() => vi.fn())
+const mockNativeRecord = vi.hoisted(() => vi.fn())
 vi.mock('@tauri-apps/api/core', async (original) => {
     const actual = await original<typeof import('@tauri-apps/api/core')>()
     return {
         ...actual,
-        invoke: (...params: Parameters<typeof actual.invoke>) => params[0] === 'delete_credentials'
-            ? mockNativeDelete(params[1])
-            : actual.invoke(...params),
+        invoke: (...params: Parameters<typeof actual.invoke>) => {
+            if (params[0] === 'delete_credentials') return mockNativeDelete(params[1])
+            if (params[0] === 'record_credential_erase') return mockNativeRecord(params[1])
+            return actual.invoke(...params)
+        },
     }
 })
 
@@ -1280,7 +1283,9 @@ describe('LoginScreen credential validation', () => {
         expect((container.querySelector('#remember') as HTMLInputElement).checked).toBe(false)
         fireEvent.change(container.querySelector('#password')!, { target: { value: 'typed-secret' } })
         fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
-        await waitFor(() => expect(mockNativeDelete).toHaveBeenCalledExactlyOnceWith({ requestedAt: expect.any(Number), accounts: expect.any(Array) }))
+        await waitFor(() => expect(mockNativeDelete).toHaveBeenCalledOnce())
+        expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith({ explicit: false, accounts: expect.any(Array) })
+        expect(mockNativeRecord.mock.invocationCallOrder[0]).toBeLessThan(mockNativeDelete.mock.invocationCallOrder[0])
         await act(() => new Promise(resolve => setTimeout(resolve, 0)))
         expect(mockConnect).not.toHaveBeenCalled()
 
@@ -1307,7 +1312,8 @@ describe('LoginScreen credential validation', () => {
         fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
 
         await waitFor(() => expect(mockConnect).toHaveBeenCalledOnce())
-        expect(mockNativeDelete).toHaveBeenCalledExactlyOnceWith({ requestedAt: expect.any(Number), accounts: expect.any(Array) })
+        expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith({ explicit: false, accounts: expect.any(Array) })
+        expect(mockNativeDelete).toHaveBeenCalledOnce()
     })
     it('preserves a prefilled keychain password after FAST and replaces it only after password validation', async () => {
         mockHasSavedCredentials.mockReturnValue(true)

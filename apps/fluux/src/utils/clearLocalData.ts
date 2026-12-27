@@ -24,7 +24,7 @@ import { clearMediaCache } from '@/utils/mediaCache'
 import { clearCachedPassphrase, clearAllCachedPassphrases } from '@fluux/openpgp-plugin'
 import { endPushSession, type PushRegistrar } from '@/hooks/useNativePush'
 import { clearNotifiedEventMemory } from '@/utils/notifiedEventMemory'
-import { clearLegacyLoginHistory, knownLoginAccounts } from '@/utils/loginMinimum'
+import { clearLegacyLoginHistory } from '@/utils/loginMinimum'
 import { storageKeys } from '@/utils/nativeLocalStorage'
 
 /** localStorage keys containing user data (not app preferences) */
@@ -84,13 +84,11 @@ export async function clearLocalData(options: ClearLocalDataOptions = {}): Promi
     const active = connectionStore.getState().jid ?? getSession()?.jid
     return !active || getBareJid(active) === scopedJid
   }
-  // A full wipe is an erase of its own, later than every save before it.
-  // A logout that clears data recorded its erase before disconnecting and
-  // replays that one.
-  if (allAccounts) markCredentialErasePending({ force: true })
+  // A full wipe records an erase of its own, later than every save before
+  // it, while local data still names the accounts. A logout that clears data
+  // recorded its erase before disconnecting, and step 5 runs that one.
+  if (allAccounts) await markCredentialErasePending({ force: true })
   await endPushSession(options.push)
-  // Read before the steps below remove the local data naming them.
-  const credentialAccounts = knownLoginAccounts()
 
   console.log(`[Fluux] clearLocalData: starting (${allAccounts ? 'all accounts' : (scopedJid ?? 'current account')})`)
 
@@ -153,8 +151,7 @@ export async function clearLocalData(options: ClearLocalDataOptions = {}): Promi
     else if (scopedJid) clearNotifiedEventMemory(scopedJid)
 
     // 5. Delete OS keychain credentials (desktop only, no-op on web)
-    // Force deletion even if localStorage flags were already cleared above.
-    if (mayClearActiveLogin()) await deleteCredentials({ force: true, accounts: credentialAccounts })
+    if (mayClearActiveLogin()) await deleteCredentials()
     console.log('[Fluux] clearLocalData: keychain done')
 
     // 6. Clear avatar cache only for explicit full wipe.

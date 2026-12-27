@@ -15,36 +15,17 @@ export interface StoredCredentials {
 }
 
 export interface DeleteCredentialsOptions {
-  /**
-   * Force a keychain deletion attempt even when the local "has credentials" flag
-   * is missing. Useful for full data wipes where localStorage may be cleared first.
-   * On macOS, explicit erase also retries a cached startup denial once.
-   */
-  force?: boolean
   /** Only explicit macOS logout gets time to answer old-item authorization. */
   purpose?: 'logout'
-  /**
-   * Accounts whose sign-ins to erase beside those the keychain finds, read
-   * before a full wipe removed the local data naming them.
-   */
-  accounts?: string[]
+}
+
+export interface CredentialEraseOptions {
+  /** A full wipe: on macOS, its erase also retries a cached startup denial once. */
+  force?: boolean
 }
 
 // Flag to track if credentials exist without triggering keychain prompt
 const STORAGE_KEY_HAS_CREDENTIALS = 'xmpp-has-saved-credentials'
-// The request time of a save not yet confirmed: the keychain may hold a
-// sign-in the flag above does not count yet. A reload or quit can end this
-// page while the native save goes on, so the next erase reads this.
-const STORAGE_KEY_SAVE_UNCONFIRMED = 'xmpp-credential-save-unconfirmed'
-// An erase the keychain has not confirmed yet, as a PendingErase. A failure,
-// a deadline or a reload leaves it, and each later erase reaches the keychain
-// with its request time, in the strongest mode asked for, until one succeeds.
-// Unlike the flag above, it never makes the login form read the keychain.
-const STORAGE_KEY_ERASE_PENDING = 'xmpp-credential-erase-pending'
-// The latest request time handed out. The native commands outlive a desktop
-// page reload and order changes by these times, so a page after a reload, or
-// a clock set back, must not hand out an earlier one.
-const STORAGE_KEY_REQUEST_ORDER = 'xmpp-credential-order'
 const KEYCHAIN_DELETE_TIMEOUT_MS = 2500
 const MACOS_LOGOUT_AUTHORIZATION_TIMEOUT_MS = 120_000
 
@@ -62,57 +43,15 @@ const KEYCHAIN_UNAVAILABLE_PREFIX = 'keychain-unavailable:'
 // the keychain clears it.
 let keychainUnavailableThisLaunch = false
 
+// Erases this page asked for. A save asked for before one of them never
+// counts as remembered, even when its native answer arrives after the erase's.
+let erasesAsked = 0
+
 /** Reset the per-launch keychain state between tests. */
 export function resetKeychainLaunchStateForTesting(): void {
   keychainUnavailableThisLaunch = false
   latestSave = Promise.resolve()
-  lastRequestedAt = 0
-  latestEraseRequestedAt = 0
-  latestSaveRequestedAt = 0
-}
-
-// The native commands apply saves and erases in the order of these times,
-// whichever reaches the keychain first: a save a reload or a deadline left
-// behind cannot land after a later logout, and a logout cannot erase a
-// sign-in saved after it. Strictly increasing, across reloads too.
-let lastRequestedAt = 0
-let latestEraseRequestedAt = 0
-let latestSaveRequestedAt = 0
-
-function requestTime(): number {
-  const kept = Number(localStorage.getItem(STORAGE_KEY_REQUEST_ORDER))
-  const floor = Math.max(lastRequestedAt, Number.isSafeInteger(kept) ? kept : 0)
-  lastRequestedAt = Math.max(Date.now(), floor + 1)
-  localStorage.setItem(STORAGE_KEY_REQUEST_ORDER, String(lastRequestedAt))
-  return lastRequestedAt
-}
-
-/**
- * An erase asked for and not yet confirmed. Its request time goes with it to
- * every caller that asks again, so a retry spares a sign-in saved after the
- * logout. Its accounts are those the device remembered when it was asked,
- * which a full wipe can remove from local data before the erase runs.
- */
-interface PendingErase {
-  mode: 'force' | 'logout'
-  at: number
-  accounts: string[]
-}
-
-function readPendingErase(): PendingErase | null {
-  try {
-    const { mode, at, accounts } = JSON.parse(localStorage.getItem(STORAGE_KEY_ERASE_PENDING) ?? 'null') ?? {}
-    if ((mode === 'force' || mode === 'logout') && Number.isSafeInteger(at) && Array.isArray(accounts)) {
-      return { mode, at, accounts: accounts.filter((account: unknown) => typeof account === 'string') }
-    }
-  } catch {
-    // Unreadable: mayHoldCredentials still counts it, and the erase replaces it.
-  }
-  return null
-}
-
-function writePendingErase(pending: PendingErase): void {
-  localStorage.setItem(STORAGE_KEY_ERASE_PENDING, JSON.stringify(pending))
+  erasesAsked = 0
 }
 
 function isKeychainUnavailable(error: unknown): boolean {
@@ -152,8 +91,7 @@ export function saveCredentials(
   password: string,
   server: string | null
 ): Promise<void> {
-  latestSaveRequestedAt = requestTime()
-  const save = writeCredentials(jid, password, server, latestSaveRequestedAt)
+  const save = writeCredentials(jid, password, server)
   latestSave = save.catch(() => {})
   return save
 }
@@ -161,27 +99,22 @@ export function saveCredentials(
 async function writeCredentials(
   jid: string,
   password: string,
-  server: string | null,
-  requestedAt: number
+  server: string | null
 ): Promise<void> {
   if (!platform().nativeKeychain) {
     console.warn('Keychain storage is only available in the native apps')
     return
   }
 
+  const erasesBefore = erasesAsked
   console.log('[Fluux] Keychain: saving credentials')
-  localStorage.setItem(STORAGE_KEY_SAVE_UNCONFIRMED, String(requestedAt))
   const { invoke } = await import('@tauri-apps/api/core')
-  // False when a later erase, or a later save of this account, already ran.
-  const saved = await invoke<boolean>('save_credentials', { jid, password, server, requestedAt })
-  // Set flag so we know to check keychain on next launch, unless an erase
-  // asked for since removes this save or already has.
-  if (saved && latestEraseRequestedAt < requestedAt) {
-    localStorage.setItem(STORAGE_KEY_HAS_CREDENTIALS, 'true')
-  }
-  if (localStorage.getItem(STORAGE_KEY_SAVE_UNCONFIRMED) === String(requestedAt)) {
-    localStorage.removeItem(STORAGE_KEY_SAVE_UNCONFIRMED)
-  }
+  // The app orders this save after every erase asked for before it, and an
+  // erase asked for after it removes it: false when that erase, or a later
+  // save of this account, already took its place.
+  const saved = await invoke<boolean>('save_credentials', { jid, password, server })
+  // Set flag so we know to check keychain on next launch
+  if (saved && erasesAsked === erasesBefore) localStorage.setItem(STORAGE_KEY_HAS_CREDENTIALS, 'true')
   keychainUnavailableThisLaunch = false
   console.log(saved ? '[Fluux] Keychain: credentials saved' : '[Fluux] Keychain: save overtaken by a later change')
 }
@@ -238,79 +171,54 @@ export async function getCredentials(): Promise<StoredCredentials | null> {
   }
 }
 
-function mayHoldCredentials(): boolean {
-  return localStorage.getItem(STORAGE_KEY_HAS_CREDENTIALS) === 'true'
-    || localStorage.getItem(STORAGE_KEY_SAVE_UNCONFIRMED) !== null
-    || localStorage.getItem(STORAGE_KEY_ERASE_PENDING) !== null
-}
-
 /**
- * Commit an explicit erase (logout, or a sign-in with Remember me unticked)
- * before this page reaches it. The keychain is asked even when this page
- * knows of no save, since an earlier version may have left one. On desktop,
- * logout opens the login form, whose reload can end this page first; the
- * form's own erase after logout then runs with this erase's order and mode.
+ * Record an erase of every saved sign-in (logout, or a sign-in with Remember
+ * me unticked) before this page reaches the keychain: the app keeps it,
+ * across a reload or a restart, until an erase runs it, and orders it after
+ * every save asked for before it. The keychain is reached even when this page
+ * knows of no save, since an earlier version may have left one.
  */
-export function markCredentialErasePending(options: Pick<DeleteCredentialsOptions, 'force'> = {}): void {
+export async function markCredentialErasePending(options: CredentialEraseOptions = {}): Promise<void> {
   if (!platform().nativeKeychain) return
-  const pending = readPendingErase()
-  const at = requestTime()
-  latestEraseRequestedAt = at
-  writePendingErase({
-    mode: options.force === true || pending?.mode === 'force' ? 'force' : 'logout',
-    at,
-    accounts: [...new Set([...(pending?.accounts ?? []), ...knownLoginAccounts()])],
-  })
+  erasesAsked += 1
+  // Nothing reads a password this erase removes, whatever the keychain answers.
+  localStorage.removeItem(STORAGE_KEY_HAS_CREDENTIALS)
+  try {
+    const { invoke } = await import('@tauri-apps/api/core')
+    // A keychain that cannot list its items (Windows) finds the sign-ins of
+    // these accounts, which a full wipe removes from local data next.
+    await invoke('record_credential_erase', { explicit: options.force === true, accounts: knownLoginAccounts() })
+  } catch (error) {
+    console.error('[Fluux] Keychain: failed to record the erase:', error)
+  }
 }
 
 /**
- * Delete every saved sign-in from the OS keychain (native apps only).
- * Skips the keychain call if no save was started and no erase is pending,
- * avoiding unnecessary macOS auth dialogs. A pending erase keeps its request
- * time. An erase that fails or outlasts its deadline stays pending; its
- * native call goes on after the deadline.
+ * Run the erase markCredentialErasePending recorded (native apps only).
+ * Without one, the app asks nothing of the keychain, avoiding unnecessary
+ * macOS auth dialogs. An erase that fails or outlasts its deadline stays
+ * recorded: the next erase, or the next read of the saved sign-in, runs it.
+ * Its native call goes on after the deadline.
  */
 export async function deleteCredentials(options: DeleteCredentialsOptions = {}): Promise<void> {
   const { purpose } = options
   const host = platform()
-  const pending = readPendingErase()
-  const force = options.force === true || pending?.mode === 'force'
   const timeoutMs = purpose === 'logout' && host.shell === 'desktop' && host.os === 'macos'
     ? MACOS_LOGOUT_AUTHORIZATION_TIMEOUT_MS
     : KEYCHAIN_DELETE_TIMEOUT_MS
 
-  if (!host.nativeKeychain || (!mayHoldCredentials() && !force)) {
+  if (!host.nativeKeychain) {
     localStorage.removeItem(STORAGE_KEY_HAS_CREDENTIALS)
-    console.log('[Fluux] Keychain: delete skipped (no credentials flag, not Tauri, or not forced)')
+    console.log('[Fluux] Keychain: delete skipped (no native keychain)')
     return
   }
-  const requestedAt = pending?.at ?? requestTime()
-  latestEraseRequestedAt = Math.max(latestEraseRequestedAt, requestedAt)
-  const accounts = [...new Set([...(pending?.accounts ?? []), ...(options.accounts ?? []), ...knownLoginAccounts()])]
-  writePendingErase({ mode: force ? 'force' : 'logout', at: requestedAt, accounts })
-  // Whatever the keychain answers, nothing reads a password this erase was
-  // asked to remove. A save asked for after it stays counted.
-  if (latestSaveRequestedAt < requestedAt) localStorage.removeItem(STORAGE_KEY_HAS_CREDENTIALS)
 
   try {
     console.log('[Fluux] Keychain: deleting credentials')
     const { invoke } = await import('@tauri-apps/api/core')
 
-    const erase = force
-      ? invoke('delete_credentials', { force: true, requestedAt, accounts })
-      : invoke('delete_credentials', { requestedAt, accounts })
-    const deleteOp = erase.then(
-      () => {
-        // Saves asked for before this erase went with it. An erase asked for
-        // since then, or in a stronger mode, confirms itself.
-        const unconfirmed = Number(localStorage.getItem(STORAGE_KEY_SAVE_UNCONFIRMED))
-        if (unconfirmed <= requestedAt) localStorage.removeItem(STORAGE_KEY_SAVE_UNCONFIRMED)
-        const still = readPendingErase()
-        if (still?.at === requestedAt && (force || still.mode === 'logout')) {
-          localStorage.removeItem(STORAGE_KEY_ERASE_PENDING)
-        }
-        return { ok: true as const }
-      },
+    const deleteOp = invoke('delete_credentials').then(
+      () => ({ ok: true as const }),
       (error) => ({ ok: false as const, error })
     )
 
