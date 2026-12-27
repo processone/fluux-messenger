@@ -245,7 +245,7 @@ export default defineConfig({
     // Keep both CSS profiles on the dedicated single-worker command and out of regular shards.
     ...ENGINES.flatMap(engine => ['web', 'tauri-linux-css'].map(profile => ({
       name: `cached-room-switch-${profile === 'web' ? '' : profile + '-'}${engine.name}`,
-      testMatch: ['cached-room-switch.ts', 'cached-chat-switch.ts'],
+      testMatch: ['cached-room-switch.ts', 'cached-chat-switch.ts', ...(engine.name === 'webkit' && profile === 'web' ? ['paired-wheel.ts'] : [])],
       metadata: { profile },
       use: {
         ...engine.use,

@@ -126,7 +126,7 @@ export async function benchmarkSwitches<T extends Sample>(
   const shadowBlocks = []
   const proof: Record<string, string> = {}
   if (!linux) {
-    const control = await page.addStyleTag({ content: '' })
+    const control = await page.addStyleTag({ content: '/* panel control */' })
     const select = async (variant: 'before' | 'after') => {
       const enabled = variant === 'after' && cachedShadow
       await control.evaluate((sheet, useOriginal) => {
