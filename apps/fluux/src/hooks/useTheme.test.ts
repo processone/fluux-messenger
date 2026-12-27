@@ -136,7 +136,7 @@ describe('Android status bar theme from ThemeProvider', () => {
     await vi.waitFor(() => expect(statusBarThemes().at(-1)).toBe('light'))
   })
 
-  // Review finding: theme readers such as the chat views must not each send the window a command.
+  // Theme readers such as the chat views must not each send the window a command.
   it('sends nothing from a theme reader other than ThemeProvider', async () => {
     onAndroid()
     renderHook(() => useTheme())

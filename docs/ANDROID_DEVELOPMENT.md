@@ -332,10 +332,12 @@ generated app. Whenever the theme Fluux shows changes, `ThemeProvider` sends it
 through the `android_status_bar_theme` command; other callers of the theme hook
 send nothing. The plugin then draws light icons over the dark theme and dark
 icons over the light theme. The image and avatar viewers cover the status bar
-with a black backdrop, so while one is open the icons stay light, and closing it
-restores the theme's icons. The plugin applies the last appearance again when
-an activity resumes, since a recreated activity starts from the system's choice.
-The navigation bar keeps the scrim the activity chose at launch.
+with a black backdrop, so the icons stay light while any viewer is open and
+return to the theme's icons only once the last one closes. The viewers' Close
+and Save buttons start below the status bar. The plugin applies the last
+appearance again when an activity resumes, since a recreated activity starts
+from the system's choice. The navigation bar keeps the scrim the activity chose
+at launch.
 
 ## Troubleshooting and validation
 

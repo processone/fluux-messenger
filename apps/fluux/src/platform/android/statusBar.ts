@@ -19,7 +19,8 @@ async function drain(): Promise<void> {
       const { invoke } = await import('@tauri-apps/api/core')
       await invoke('android_status_bar_theme', { theme })
     } catch {
-      // The status bar keeps its current appearance until the next theme change sends again.
+      // The status bar keeps its current appearance until the next theme change, or a viewer
+      // opening or closing, sends again.
     }
   }
   // Cleared in the same step as the last check, so a theme set from now on starts a new drain.

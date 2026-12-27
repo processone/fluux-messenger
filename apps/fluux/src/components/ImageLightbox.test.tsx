@@ -30,7 +30,7 @@ vi.mock('@/utils/download', () => ({
 vi.mock('./ImageContextMenu', () => ({ ImageContextMenu: () => null }))
 vi.mock('@/hooks/useContextMenu', () => ({ useContextMenu: () => ({ handleContextMenu: vi.fn() }) }))
 
-// Review finding: the dark backdrop covers the Android status bar, so its clock and icons must stay light over the light theme.
+// The dark backdrop covers the Android status bar, so its clock and icons must stay light over the light theme.
 describe('ImageLightbox Android status bar', () => {
   afterEach(cleanup)
 

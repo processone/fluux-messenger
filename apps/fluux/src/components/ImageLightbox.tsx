@@ -79,7 +79,7 @@ export function ImageLightbox({ src, alt, downloadUrl, filename, encryption, pla
         className="absolute inset-0 cursor-default"
       />
       {/* Top-right controls */}
-      <div className="absolute top-4 end-4 z-10 flex items-center gap-2">
+      <div className="viewer-top-controls absolute top-4 end-4 z-10 flex items-center gap-2">
         <button
           type="button"
           onClick={handleDownload}

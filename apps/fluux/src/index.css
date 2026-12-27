@@ -1904,6 +1904,12 @@ input[type="range"]::-moz-range-thumb {
   inset: var(--fluux-window-titlebar-height) 0 0;
 }
 
+/* The Android app draws under the status bar, and so does a full-window viewer:
+   its top controls start below the clock and icons instead of under them. */
+:root[data-platform="android"] .viewer-top-controls {
+  top: calc(1rem + env(safe-area-inset-top));
+}
+
 /* Reserve the diagnostic row for app drawers without changing viewport-positioned menus. */
 .app-drawer-bottom {
   bottom: var(--fluux-render-warning-height, 0px);

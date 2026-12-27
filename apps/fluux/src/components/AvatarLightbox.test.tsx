@@ -9,7 +9,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }))
 vi.mock('./Avatar', () => ({ Avatar: () => null }))
 
-// Review finding: the dark backdrop covers the Android status bar, so its clock and icons must stay light over the light theme.
+// The dark backdrop covers the Android status bar, so its clock and icons must stay light over the light theme.
 describe('AvatarLightbox Android status bar', () => {
   it('keeps light status bar icons while open and restores the theme’s icons on close', async () => {
     const restore = setPlatformForTesting({ shell: 'mobile', os: 'android' })

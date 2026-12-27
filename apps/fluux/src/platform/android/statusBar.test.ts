@@ -44,17 +44,16 @@ describe('Android status bar theme boundary', () => {
     expect(invoke).toHaveBeenLastCalledWith('android_status_bar_theme', { theme: 'light' })
   })
 
-  // Review finding: the image and avatar viewers' black backdrops cover the status bar whatever the theme.
-  it('keeps light icons until every dark backdrop is released, then restores the theme', async () => {
+  // The image and avatar viewers' black backdrops cover the status bar whatever the theme.
+  it('keeps light icons until every dark backdrop is released, then shows the theme set meanwhile', async () => {
     restore = setPlatformForTesting({ shell: 'mobile', os: 'android' })
     const lastTheme = () => (invoke.mock.lastCall?.[1] as { theme: string } | undefined)?.theme
-    setAndroidStatusBarTheme('light')
-    await vi.waitFor(() => expect(lastTheme()).toBe('light'))
-    const releaseImage = holdDarkStatusBar()
+    setAndroidStatusBarTheme('dark')
     await vi.waitFor(() => expect(lastTheme()).toBe('dark'))
+    const releaseImage = holdDarkStatusBar()
     const releaseAvatar = holdDarkStatusBar()
-    releaseImage()
     setAndroidStatusBarTheme('light')
+    releaseImage()
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(lastTheme()).toBe('dark')
     releaseAvatar()
