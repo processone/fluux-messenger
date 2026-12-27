@@ -52,15 +52,24 @@ struct SharedRoomParticipants: Codable {
     let nicks: [String]
 }
 
-/// Tells which page of the app may write names. Tauri commands outlive the page that sent them, so one still in
-/// flight when the page reloads can reach the plugin after the new page's revocation or logout. A page claims
-/// the mirror before its first write, and a write from any other page is refused. Only touched on one queue.
+/// Tells which page of the app may write names. A Tauri command outlives the page that sent it, so one still in
+/// flight when the page reloads can reach the plugin after the new page's revocation or logout. Each page
+/// registers its identity through the web view's own message channel, which is ordered by the page lifecycle
+/// and not by Tauri's per-command tasks, and a names write is admitted only from the page registered last.
+/// Registered from the main thread and read from the mirror queue.
 final class ActiveDocument {
+    private let lock = NSLock()
     private var current: String?
 
+    func register(_ document: String) {
+        lock.lock(); defer { lock.unlock() }
+        current = document
+    }
+
+    /// A write that names no page (macOS, or a web view that cannot register) is admitted.
     func admit(_ names: SharedNames) -> Bool {
-        if names.claim { current = names.document; return true }
         guard let document = names.document else { return true }
+        lock.lock(); defer { lock.unlock() }
         return document == current
     }
 }
@@ -88,9 +97,8 @@ struct SharedNames: Codable {
     /// Input only, from an explicit logout. It is never stored in the names file: the extension reads
     /// `NotificationMirror.isSignedOut` instead, because an unreadable names file also loads as empty.
     var signedOut = false
-    /// Input only: the page that sent this write, and whether the write only claims the mirror for it.
+    /// Input only: the page that sent this write.
     var document: String?
-    var claim = false
 
     init(contacts: [String: String] = [:], rooms: [String: String] = [:],
          avatars: [String: String] = [:], account: String? = nil) {
@@ -100,7 +108,7 @@ struct SharedNames: Codable {
         self.account = account
     }
 
-    enum CodingKeys: String, CodingKey { case contacts, rooms, avatars, roomParticipants, quietRooms, mentionsOnlyRooms, conversations, account, publication, preserveIfEmpty, signedOut, document, claim }
+    enum CodingKeys: String, CodingKey { case contacts, rooms, avatars, roomParticipants, quietRooms, mentionsOnlyRooms, conversations, account, publication, preserveIfEmpty, signedOut, document }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -116,7 +124,6 @@ struct SharedNames: Codable {
         preserveIfEmpty = try values.decodeIfPresent(Bool.self, forKey: .preserveIfEmpty) ?? false
         signedOut = try values.decodeIfPresent(Bool.self, forKey: .signedOut) ?? false
         document = try values.decodeIfPresent(String.self, forKey: .document)
-        claim = try values.decodeIfPresent(Bool.self, forKey: .claim) ?? false
     }
 
     func encode(to encoder: Encoder) throws {

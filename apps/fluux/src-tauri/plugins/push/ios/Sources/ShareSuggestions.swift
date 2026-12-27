@@ -35,10 +35,7 @@ enum ShareSuggestions {
                        accountChanged: @escaping () -> Void = ShareSuggestions.reloadWidgets,
                        published: @escaping () -> Void = {},
                        completion: @escaping (Error?) -> Void) {
-        if let document {
-            guard document.admit(input) else { completion(StaleDocument()); return }
-            if input.claim { published(); completion(nil); return }
-        }
+        if let document, !document.admit(input) { completion(StaleDocument()); return }
         let old = SharedNames.load(root: root)
         // App Group ownership must change before any potentially stalled system callback.
         do { try NotificationMirror.writeNames(input, root: root) }

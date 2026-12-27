@@ -56,27 +56,28 @@ function sendInOrder<T>(send: () => Promise<T>): Promise<T> {
 }
 
 // A command sent by a page that is then reloaded still runs, and can reach the native side after the new page's
-// revocation or logout. On iPhone each page therefore claims the mirror before its first write, and the native
-// side refuses a write from any page that is not the last one to claim.
+// revocation or logout. On iPhone each page therefore registers its identity at load through the web view's own
+// message channel, which WebKit delivers in page-lifecycle order (a Tauri command has no such order), and the
+// native side refuses a names write from any page that is not the last to register. Where the channel does not
+// exist (desktop, tests) or registration fails, writes carry no identity and native always applies them.
+interface DocumentChannel { postMessage(message: string): Promise<unknown> }
 const documentId = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`
-let claimed: Promise<unknown> | null = null
+const registered: Promise<boolean> = (() => {
+  const channel = (globalThis as { webkit?: { messageHandlers?: { fluuxDocument?: DocumentChannel } } })
+    .webkit?.messageHandlers?.fluuxDocument
+  return channel ? channel.postMessage(documentId).then(() => true, () => false) : Promise.resolve(false)
+})()
 
 async function submitNames(
   names: Record<string, unknown>,
   isCurrent?: () => boolean,
 ): Promise<WidgetWriteResult | undefined> {
   const { invoke } = await import('@tauri-apps/api/core')
-  const command = mirrorCommand('set_sender_names')
   return sendInOrder(async () => {
-    if (platform().os === 'ios') {
-      claimed ??= invoke(command, {
-        names: { contacts: {}, rooms: {}, account: null, document: documentId, claim: true },
-      }).catch((err) => { claimed = null; throw err })
-      await claimed
-    }
+    const tagged = platform().os === 'ios' && await registered
     if (isCurrent && !isCurrent()) return undefined
-    return invoke<WidgetWriteResult | undefined>(command, {
-      names: platform().os === 'ios' ? { ...names, document: documentId } : names,
+    return invoke<WidgetWriteResult | undefined>(mirrorCommand('set_sender_names'), {
+      names: tagged ? { ...names, document: documentId } : names,
     })
   })
 }
@@ -265,7 +266,8 @@ export function startAppleConversationMirror(): () => void {
   const unsubscribeRoster = rosterStore.subscribe(schedule)
   // A room leaving Mentions only (the user chose All messages or Off) must stop being filtered at once: the
   // extension may run seconds later with the phone locked. This sends the last names with that room removed,
-  // ahead of the delayed write and of avatar work, and cancels any write still in flight with the old level.
+  // ahead of the delayed write and of avatar work, and abandons the avatar reads still running for the old level.
+  // A names write already sent finishes first: writes are submitted one at a time, so the revocation follows it.
   const revokeFiltering = () => {
     const listed = lastSent?.mentionsOnlyRooms
     if (!lastSent || !Array.isArray(listed) || !account || platform().os !== 'ios') return false

@@ -93,20 +93,17 @@ describe('usePushSenderNames', () => {
     vi.unstubAllGlobals()
   })
 
-  // The page claims the mirror before its first write (see conversationMirror.document.test.ts), which is not a
-  // names write and happens once per page, so it is left out of what these tests count.
-  const nameWrites = () => mockInvoke.mock.calls
-    .filter(([command, args]) => command === 'plugin:push|set_sender_names' && !(args as { names: { claim?: boolean } }).names.claim)
+  const nameWrites = () => mockInvoke.mock.calls.filter(([command]) => command === 'plugin:push|set_sender_names')
   const shared = () => nameWrites().map(([, args]) => {
-    const { conversations: _conversations, document: _document, ...names } = (args as { names: Record<string, unknown> }).names
+    const { conversations: _conversations, ...names } = (args as { names: Record<string, unknown> }).names
     return names
   })
   /** Holds the next names write unacknowledged and returns the function that acknowledges it. */
   const holdNextWrite = () => {
     let release!: () => void
     let held = false
-    mockInvoke.mockImplementation((command: string, args: { names?: { claim?: boolean } }) => {
-      if (!held && command === 'plugin:push|set_sender_names' && !args.names?.claim) {
+    mockInvoke.mockImplementation((command: string) => {
+      if (!held && command === 'plugin:push|set_sender_names') {
         held = true
         return new Promise<void>(resolve => { release = resolve })
       }
@@ -142,7 +139,7 @@ describe('usePushSenderNames', () => {
 
     expect(nameWrites()).toHaveLength(1)
     expect(mockInvoke).toHaveBeenCalledWith('plugin:push|set_sender_names', {
-      names: { account: 'me@example.com', avatars: {}, contacts: { 'alice@example.com': 'Alice' }, rooms: { 'team@muc.example.com': 'Team' }, conversations: [{ account: 'me@example.com', id: 'team@muc.example.com', name: 'Team', kind: 'groupchat' }], document: expect.any(String) },
+      names: { account: 'me@example.com', avatars: {}, contacts: { 'alice@example.com': 'Alice' }, rooms: { 'team@muc.example.com': 'Team' }, conversations: [{ account: 'me@example.com', id: 'team@muc.example.com', name: 'Team', kind: 'groupchat' }] },
     })
   })
 

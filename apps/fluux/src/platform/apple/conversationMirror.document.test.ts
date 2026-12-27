@@ -1,17 +1,19 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
-// Intent (FLM-2115, the captain's choice to block stale updates after a reload): a page claims the iPhone mirror
-// before its first names write and tags every write with its identity, so the native side can refuse the writes
-// of a page that was replaced. A reload is a fresh module, which is what vi.resetModules stands in for here.
+// Intent (FLM-2115): on iPhone a page registers its identity through the web view's message channel at load and
+// tags every names write with it, so the native side can refuse the writes of a page that was replaced. Where
+// there is no such channel the writes carry no identity.
 const mockInvoke = vi.fn()
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => mockInvoke(...args) }))
 vi.mock('@fluux/sdk', () => ({ connectionStore: {}, roomStore: {}, rosterStore: {}, chatStore: {} }))
 
-type Names = { document?: string; claim?: boolean; signedOut?: boolean }
-const sent = () => mockInvoke.mock.calls.map(([command, args]) => ({ command, ...(args as { names: Names }).names }))
+type Names = { document?: string; signedOut?: boolean; account?: unknown }
+const sent = (command = 'plugin:push|set_sender_names') =>
+  mockInvoke.mock.calls.filter(([name]) => name === command).map(([, args]) => (args as { names: Names }).names)
 
-describe('the page claim on iPhone', () => {
+describe('the page identity on names writes', () => {
   let restorePlatform: () => void = () => {}
+  const postMessage = vi.fn()
   /** A fresh page: modules reload, so the platform is set on the same instance the mirror reads. */
   const loadPage = async (platform: { shell: 'mobile' | 'desktop'; os: 'ios' | 'macos' } = { shell: 'mobile', os: 'ios' }) => {
     vi.resetModules()
@@ -23,50 +25,66 @@ describe('the page claim on iPhone', () => {
   beforeEach(() => {
     mockInvoke.mockReset()
     mockInvoke.mockResolvedValue(undefined)
+    postMessage.mockReset()
+    postMessage.mockResolvedValue(true)
+    vi.stubGlobal('webkit', { messageHandlers: { fluuxDocument: { postMessage } } })
   })
-  afterEach(() => restorePlatform())
+  afterEach(() => {
+    restorePlatform()
+    vi.unstubAllGlobals()
+  })
 
-  it('claims once before the first write, and every write carries the same page', async () => {
+  it('registers once at load and tags every write with that identity', async () => {
     const { clearAppleConversationMirror } = await loadPage()
     await clearAppleConversationMirror()
     await clearAppleConversationMirror()
-    const calls = sent()
-    expect(calls[0]).toMatchObject({ claim: true })
-    const page = calls[0].document
+    expect(postMessage).toHaveBeenCalledTimes(1)
+    const page = postMessage.mock.calls[0][0]
     expect(page).toEqual(expect.any(String))
-    expect(calls.filter(call => call.claim)).toHaveLength(1)
-    const writes = calls.filter(call => !call.claim)
+    const writes = sent()
     expect(writes.length).toBeGreaterThanOrEqual(2)
-    expect(writes.every(call => call.document === page && call.signedOut)).toBe(true)
+    expect(writes.every(names => names.document === page && names.signedOut)).toBe(true)
   })
 
-  it('a reloaded page takes another identity and claims again', async () => {
+  it('sends no write before the registration is acknowledged', async () => {
+    let acknowledge!: (value: unknown) => void
+    postMessage.mockReturnValue(new Promise(resolve => { acknowledge = resolve }))
+    const { clearAppleConversationMirror } = await loadPage()
+    const cleared = clearAppleConversationMirror()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(sent()).toHaveLength(0)
+    acknowledge(true)
+    await cleared
+    expect(sent()[0].document).toBe(postMessage.mock.calls[0][0])
+  })
+
+  it('a reloaded page registers another identity', async () => {
     const first = await loadPage()
     await first.clearAppleConversationMirror()
-    const firstPage = sent()[0].document
-    // Let the first page's trailing wipe go out before its platform is replaced by the reload.
-    await vi.waitFor(() => expect(sent()).toHaveLength(3))
+    await vi.waitFor(() => expect(sent()).toHaveLength(2))
+    const firstPage = postMessage.mock.calls[0][0]
     mockInvoke.mockClear()
     const second = await loadPage()
     await second.clearAppleConversationMirror()
-    const reloaded = sent()
-    expect(reloaded[0]).toMatchObject({ claim: true })
-    expect(reloaded[0].document).toEqual(expect.any(String))
-    expect(reloaded[0].document).not.toBe(firstPage)
+    expect(postMessage).toHaveBeenCalledTimes(2)
+    expect(postMessage.mock.calls[1][0]).not.toBe(firstPage)
+    expect(sent()[0].document).toBe(postMessage.mock.calls[1][0])
   })
 
-  it('a refused claim is sent again before the next write, which waits for it', async () => {
-    mockInvoke.mockRejectedValueOnce(new Error('native not ready'))
+  it('writes untagged when registration fails, so native still applies them', async () => {
+    postMessage.mockRejectedValue(new Error('no handler'))
     const { clearAppleConversationMirror } = await loadPage()
-    await expect(clearAppleConversationMirror()).rejects.toThrow('native not ready')
     await clearAppleConversationMirror()
-    const calls = sent()
-    expect(calls.map(call => (call.claim ? 'claim' : 'write'))).toEqual(['claim', 'claim', 'write', 'write'])
+    expect(sent().length).toBeGreaterThanOrEqual(1)
+    expect(sent().every(names => names.document === undefined)).toBe(true)
   })
 
-  it('sends no page identity on macOS, whose widget bridge rejects unknown fields', async () => {
+  it('submits the legacy wipe on macOS, whose web view has no registration channel', async () => {
+    vi.unstubAllGlobals()
     const { clearAppleConversationMirror } = await loadPage({ shell: 'desktop', os: 'macos' })
-    await clearAppleConversationMirror().catch(() => {})
-    expect(sent().every(call => call.document === undefined && call.claim === undefined)).toBe(true)
+    await clearAppleConversationMirror()
+    const writes = sent('plugin:widgets|set_sender_names')
+    expect(writes.length).toBeGreaterThanOrEqual(1)
+    expect(writes[0]).toEqual({ account: null, contacts: {}, rooms: {}, avatars: {} })
   })
 })

@@ -5,6 +5,20 @@ import UIKit
 import UserNotifications
 import WebKit
 
+/// Receives each page's identity at load, in page-lifecycle order, and answers once it is recorded.
+final class DocumentChannel: NSObject, WKScriptMessageHandlerWithReply {
+    static let name = "fluuxDocument"
+    private let active: ActiveDocument
+    init(_ active: ActiveDocument) { self.active = active }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping (Any?, String?) -> Void) {
+        guard let document = message.body as? String, !document.isEmpty else { replyHandler(nil, "Invalid document"); return }
+        active.register(document)
+        replyHandler(true, nil)
+    }
+}
+
 /// Obtains an APNs device token.
 ///
 /// UIKit reports the token only to the application delegate, which Tauri owns,
@@ -29,8 +43,8 @@ class PushPlugin: Plugin {
     private let probe = ProcessInfo.processInfo.environment["FLUUX_PUSH_PROBE"] == "1"
 
     private let mirrorQueue = DispatchQueue(label: "fluux.notification-mirror")
-    /// Only touched on `mirrorQueue`.
     private let activeDocument = ActiveDocument()
+    private var documentChannel: DocumentChannel?
 
     private var diagnosticTimer: Timer?
     private var widgetDiagnosticObserver: NSObjectProtocol?
@@ -64,6 +78,10 @@ class PushPlugin: Plugin {
 
     override func load(webview: WKWebView) {
         PushPlugin.shared = self
+        let channel = DocumentChannel(activeDocument)
+        documentChannel = channel
+        webview.configuration.userContentController.removeScriptMessageHandler(forName: DocumentChannel.name, contentWorld: .page)
+        webview.configuration.userContentController.addScriptMessageHandler(channel, contentWorld: .page, name: DocumentChannel.name)
         PushPlugin.installDelegateCallbacks()
         notificationDelegate = RemoteNotificationDelegate(wrapping: UNUserNotificationCenter.current().delegate)
         UNUserNotificationCenter.current().delegate = notificationDelegate
@@ -116,7 +134,7 @@ class PushPlugin: Plugin {
                         let failure = error as NSError
                         PreviewTrace.note("share suggestion cleanup failed: \(failure.domain) \(failure.code)")
                     }
-                    guard acknowledged, !names.claim else { return }
+                    guard acknowledged else { return }
                     if accountChanged { self.widgetReads.clear(); self.widgetBadgeWrites.clear() }
                     // After publishing: a journal session belongs to the names it was opened under.
                     NotificationDiagnostic.published(root: root, account: names.account, changed: accountChanged)
