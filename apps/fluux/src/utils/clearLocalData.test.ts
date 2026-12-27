@@ -5,6 +5,7 @@ import { clearAutoReconnectCredentials, clearLocalData } from './clearLocalData'
 import { readConnectionMinimum, saveConnectionMinimum } from './connectionMinimum'
 import { LAST_LOGIN_JID, loginMinimum, retainPreviousLoginMinimum } from './loginMinimum'
 import { setPlatformForTesting } from '@/platform'
+import { markCredentialErasePending, resetKeychainLaunchStateForTesting, saveCredentials } from '@/utils/keychain'
 
 const mockInvoke = vi.hoisted(() => vi.fn())
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mockInvoke }))
@@ -120,6 +121,26 @@ it('erases the saved sign-ins of the accounts a full wipe forgets', async () => 
   const [[command, args]] = mockInvoke.mock.calls.filter(([command]) => command === 'delete_credentials')
   expect(command).toBe('delete_credentials')
   expect([...args.accounts].sort()).toEqual(['alex@xmpp.fixture.test', 'bea@xmpp.fixture.test'])
+})
+
+// FLM-2197: the --clear-storage wipe is an erase of its own. An earlier
+// logout's erase still pending must not spare a password saved after it.
+it('erases a password saved after a logout whose erase is still pending', async () => {
+  localStorage.clear()
+  resetKeychainLaunchStateForTesting()
+  mockInvoke.mockReset()
+  const restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'windows' })
+  mockInvoke.mockResolvedValue(true)
+  try {
+    markCredentialErasePending()
+    await saveCredentials('bea@xmpp.fixture.test', 'fixture-password', null)
+    await clearLocalData({ allAccounts: true })
+  } finally { restorePlatform() }
+
+  const [[, save]] = mockInvoke.mock.calls.filter(([command]) => command === 'save_credentials')
+  const [[, erase]] = mockInvoke.mock.calls.filter(([command]) => command === 'delete_credentials')
+  expect(erase.force).toBe(true)
+  expect(erase.requestedAt).toBeGreaterThan(save.requestedAt)
 })
 
 // Source: account erasure must keep working if room-consent coordination is unavailable.

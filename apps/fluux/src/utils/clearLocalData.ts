@@ -19,7 +19,7 @@ import {
 import { clearAllAvatarData } from '@fluux/sdk/cache'
 import { ignoreStore } from '@fluux/sdk/stores'
 import { clearSession, getSession } from '@/utils/sessionStorage'
-import { deleteCredentials } from '@/utils/keychain'
+import { deleteCredentials, markCredentialErasePending } from '@/utils/keychain'
 import { clearMediaCache } from '@/utils/mediaCache'
 import { clearCachedPassphrase, clearAllCachedPassphrases } from '@fluux/openpgp-plugin'
 import { endPushSession, type PushRegistrar } from '@/hooks/useNativePush'
@@ -84,6 +84,10 @@ export async function clearLocalData(options: ClearLocalDataOptions = {}): Promi
     const active = connectionStore.getState().jid ?? getSession()?.jid
     return !active || getBareJid(active) === scopedJid
   }
+  // A full wipe is an erase of its own, later than every save before it.
+  // A logout that clears data recorded its erase before disconnecting and
+  // replays that one.
+  if (allAccounts) markCredentialErasePending({ force: true })
   await endPushSession(options.push)
   // Read before the steps below remove the local data naming them.
   const credentialAccounts = knownLoginAccounts()

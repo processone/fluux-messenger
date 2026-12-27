@@ -214,8 +214,10 @@ impl Changes {
             return Ok(false);
         }
         let latest = order.saved_at.values().all(|&at| at < requested_at);
-        order.saved_at.insert(credentials.jid.clone(), requested_at);
+        // Recorded only once written: a save that failed left the older
+        // password there, which an erase asked for before it must not spare.
         write_entry(store, credentials)?;
+        order.saved_at.insert(credentials.jid.clone(), requested_at);
         if latest {
             store.set(LAST_USER, &credentials.jid)?;
         }
@@ -344,6 +346,7 @@ mod tests {
     struct FakeStore {
         items: RefCell<HashMap<String, String>>,
         failing_delete: Option<&'static str>,
+        failing_set: Option<&'static str>,
         unlisted: bool,
     }
 
@@ -352,6 +355,9 @@ mod tests {
             Ok(self.items.borrow().get(account).cloned())
         }
         fn set(&self, account: &str, secret: &str) -> Result<(), String> {
+            if self.failing_set == Some(account) {
+                return Err("denied".to_string());
+            }
             self.items
                 .borrow_mut()
                 .insert(account.to_string(), secret.to_string());
@@ -691,6 +697,22 @@ mod tests {
         assert!(!changes.save(&store, &alice(), 10).unwrap());
 
         assert_eq!(load(&store).unwrap().unwrap().password, "changed");
+    }
+
+    // FLM-2197: a newer save that fails keeps the older password in place,
+    // so a logout asked for before that save still erases it.
+    #[test]
+    fn erases_an_older_password_a_failed_save_left_in_place() {
+        let changes = Changes::new();
+        let mut store = FakeStore::default();
+        assert!(changes.save(&store, &alice(), 10).unwrap());
+        store.failing_set = Some("alice@example.com");
+        let changed = StoredCredentials { password: "changed".to_string(), ..alice() };
+        assert!(changes.save(&store, &changed, 30).is_err());
+
+        changes.delete(&store, 20, &[]).unwrap();
+
+        assert!(left(&store).is_empty(), "{:?}", left(&store));
     }
 
     // FLM-2197: a full wipe applies the same order as a logout.
