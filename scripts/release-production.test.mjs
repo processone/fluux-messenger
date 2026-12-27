@@ -78,9 +78,8 @@ function completedWindowsSigning(workflow, build) {
   return evaluateBinding(binding, 'needs', {'build-windows':{outputs:{installer_signing}}})
 }
 const protectedOptions = provider => ({enrollment:provider.enrollment, tagRulesetId:provider.tagRulesetId})
-// Release writers run only on Ubuntu, as the writer guard test asserts. Windows has no /bin/bash, and Git for Windows'
-// MSYS gpgv refuses any keyring path containing ':' (a drive letter), so writer-only checks skip there.
-const ubuntuWriterOnly = process.platform === 'win32' ? 'Release writers run only on Ubuntu' : false
+// The Windows system Bash launcher can resolve to WSL instead of Git for Windows.
+const bash = process.platform === 'win32' ? resolve(execFileSync('git', ['--exec-path'], {encoding:'utf8'}).trim(), '../../../bin/bash.exe') : 'bash'
 function context(provider, job = 'create-release', scope) {
   const args = provider.argumentsFor(scope)
   return { PATH: process.env.PATH, GITHUB_REPOSITORY: args.enrollment.repository,
@@ -195,8 +194,11 @@ test('actual production creator returns its owned draft and reruns without anoth
 })
 
 // Intent: the reviewed dispatch input must reach the actual draft command without authorizing other mutations.
+// Release writers verify signatures only on Ubuntu, as the writer guard test asserts; Git for Windows ships an MSYS gpgv
+// that refuses any keyring path containing ':' (a drive letter).
 test('Deleted Beta draft: workflow opt-in reaches the creator command and exports the new ID', {
-  skip: ubuntuWriterOnly || (process.platform !== 'linux' && spawnSync('gpgv', ['--version']).status !== 0 ? 'GnuPG required for the captured signatures' : false),
+  skip: process.platform === 'win32' ? 'Release writers verify signatures only on Ubuntu'
+    : process.platform !== 'linux' && spawnSync('gpgv', ['--version']).status !== 0 ? 'GnuPG required for the captured signatures' : false,
 }, async t => {
   const { scope: { tag, source }, request } = JSON.parse(deletedDraftHistory[0].commit.message.split('\n\n')[1])
   const { receipt } = JSON.parse(deletedDraftHistory.at(-1).commit.message.split('\n\n')[1])
@@ -362,8 +364,6 @@ test('Windows staging binds the checked-out source and both installer/signature 
   const env = {...runtime, RELEASE_TAG:'v0.19.1-beta.1', GITHUB_JOB:'build-windows', GITHUB_REPOSITORY:repository,
     GITHUB_REPOSITORY_ID:'1', GITHUB_RUN_ID:'1', GITHUB_RUN_ATTEMPT:'1', GITHUB_WORKFLOW_SHA:workflowSha,
     GITHUB_WORKFLOW_REF:`${repository}/.github/workflows/release.yml@refs/heads/main`}
-  // The Windows system Bash launcher can resolve to WSL instead of Git for Windows.
-  const bash = process.platform === 'win32' ? resolve(git(workflowCheckout, ['--exec-path']), '../../../bin/bash.exe') : 'bash'
   const run = (name, releaseCommit, extra = {}) => {
     const step = steps.find(step => step.name === name)
     assert.equal(step.shell, 'bash')
@@ -1424,16 +1424,16 @@ test('Beta-first pilot continuation refuses a different digest or moved parent w
 })
 
 // Intent: source selection cannot substitute tag code for the token-bearing reviewed writer.
-test('each active writer guard executes against the actual checkout and rejects a different workflow revision', {skip:ubuntuWriterOnly}, async t => {
+test('each active writer guard executes against the actual checkout and rejects a different workflow revision', async t => {
   const provider = await releaseLedgerProvider(t)
   const workflow = releaseWorkflow()
   for (const [name, job] of Object.entries(workflow.jobs).filter(([, job]) => job.permissions?.contents === 'write')) {
     assert.equal(job['runs-on'], 'ubuntu-latest', name)
     const guard = job.steps.find(step => step.name === 'Verify the reviewed writer checkout')
     assert.ok(guard, name)
-    const env = {PATH:process.env.PATH,GITHUB_WORKFLOW_SHA:provider.scope.source}
-    execFileSync('/bin/bash',['-e','-c',guard.run],{cwd:provider.scratch,env,stdio:'pipe'})
-    assert.throws(() => execFileSync('/bin/bash',['-e','-c',guard.run],{cwd:provider.scratch,env:{...env,GITHUB_WORKFLOW_SHA:'0000000000000000000000000000000000000000'},stdio:'pipe'}))
+    const env = {PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,GITHUB_WORKFLOW_SHA:provider.scope.source}
+    execFileSync(bash,['-e','-c',guard.run],{cwd:provider.scratch,env,stdio:'pipe'})
+    assert.throws(() => execFileSync(bash,['-e','-c',guard.run],{cwd:provider.scratch,env:{...env,GITHUB_WORKFLOW_SHA:'0000000000000000000000000000000000000000'},stdio:'pipe'}))
   }
   assert.equal(provider.observed.writeAttempts.length,0)
 })

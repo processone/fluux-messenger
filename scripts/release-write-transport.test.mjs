@@ -437,11 +437,12 @@ test('one remaining record cannot reserve an operation without room to claim and
 const retiredRow = JSON.parse(betaRecovery.rest.commit.message.split('\n\n')[1])
 const betaTag = retiredRow.scope.tag
 const betaNotes = betaRecovery.notes
+const withoutVerifier = process.platform !== 'linux' && spawnSync('gpgv', ['--version']).status !== 0
 // Git for Windows ships an MSYS gpgv, which refuses any keyring path containing ':' (a drive letter), and release
 // writers verify signatures only on Ubuntu (asserted with the writer guards in release-production.test.mjs).
-const verifierSkip = process.platform === 'win32' ? 'Release writers verify signatures only on Ubuntu'
-  : process.platform !== 'linux' && spawnSync('gpgv', ['--version']).status !== 0 ? 'The Ubuntu writer gate requires GnuPG' : false
-const betaTest = (name, check) => test(name, { skip: verifierSkip }, check)
+// Cases refused before any signature check pass refusedFirst and still run on Windows.
+const betaTest = (name, check, refusedFirst = false) => test(name, { skip: withoutVerifier ? 'The Ubuntu writer gate requires GnuPG'
+  : !refusedFirst && process.platform === 'win32' ? 'Release writers verify signatures only on Ubuntu' : false }, check)
 const betaProvider = (t, recoverySigning) => releaseLedgerProvider(t, { tag: betaTag, betaRecovery: true, recoverySigning })
 const createBeta = (f, notes = betaNotes) => createReleaseDraft(githubClient(f.token, repository,
   { journal: f.journal(), scope: f.scope }), betaTag, notes)
@@ -579,9 +580,14 @@ for (const part of ['oid', 'actor', 'committer', 'tree', 'parent', 'unsigned', '
   betaTest(`Beta recovery rejects drift in REST ${part} before any append or send`, async t => {
     const f = await betaProvider(t)
     f.mode(`recovery-rest-${part}`)
+    // A gpgv that cannot verify also yields this code, so the refusal must come before any signature check.
+    const exec = t.mock.method(childProcess, 'execFileSync')
+    syncBuiltinESMExports()
+    t.after(() => { exec.mock.restore(); syncBuiltinESMExports() })
     await validateNoBetaSend(f, 'ledger-entry-authority-invalid')
     assert.equal(f.observed.ledgerAppends.length, 0)
-  })
+    assert.deepEqual(exec.mock.calls.filter(call => call.arguments[0] === 'gpgv'), [])
+  }, true)
 }
 
 betaTest('a newly read Beta claim with a copied signature never authorizes a send', async t => {
@@ -602,7 +608,7 @@ betaTest('a fresh Beta reader refuses a head missing the historical reservation'
   f.rewriteRoot()
   await validateNoBetaSend(f, 'ledger-retired-reservation-missing')
   assert.equal(f.observed.ledgerAppends.length, 0)
-})
+}, true)
 
 for (const [mode, code] of [
   ['recovery-original-running', 'ledger-recovery-original-run-unverified'],
@@ -657,7 +663,7 @@ const originalDraftReceipt = JSON.parse(deletedDraftHistory.at(-1).commit.messag
 const { scope: { tag }, request: originalDraftRequest } = JSON.parse(deletedDraftHistory[0].commit.message.split('\n\n')[1])
 const nextId = originalDraftReceipt.receipt.id + 1
 const deletedDraftProvider = t => releaseLedgerProvider(t, { tag, deletedDraft: true })
-const replacementTest = (name, fn) => betaTest(`Deleted Beta draft: ${name}`, fn)
+const replacementTest = (name, fn, refusedFirst) => betaTest(`Deleted Beta draft: ${name}`, fn, refusedFirst)
 
 function replacementWriter(f, { authorized = false, ...overrides } = {}) {
   const { enrollment, scope, workflow } = f.argumentsFor(overrides)
@@ -730,12 +736,12 @@ replacementTest('a deleted replacement stays held even when recovery is requeste
 })
 
 // Intent: absent reads, differing context, drift and any later ledger activity cannot authorize a replacement.
-for (const [mode, options, expected] of [
+for (const [mode, options, expected, refusedFirst] of [
   ['missing opt-in', { replace: false }, /Release read failed: 404/],
   ['no dispatch authority', { authorized: false }, /ledger-draft-replacement-dispatch-required/],
-  ['other tag', { tag: 'v0.19.1-beta.2' }, /replacement is not available/],
-  ['other source', { source: deletedDraftHistory[0].sha }, /replacement is not available/],
-  ['metadata continuation', { resumeMetadata: true }, /replacement is not available/],
+  ['other tag', { tag: 'v0.19.1-beta.2' }, /replacement is not available/, true],
+  ['other source', { source: deletedDraftHistory[0].sha }, /replacement is not available/, true],
+  ['metadata continuation', { resumeMetadata: true }, /replacement is not available/, true],
   ['later attempt', { runAttempt: 2 }, /ledger-draft-replacement-state-drift/],
   ['changed payload', { notes: betaNotes + '\n' }, /ledger-draft-replacement-state-drift/],
   ['replacement-push-event', {}, /ledger-draft-replacement-dispatch-required/],
@@ -763,7 +769,7 @@ for (const [mode, options, expected] of [
     assert.deepEqual(f.observed.writeAttempts, [])
     assert.equal(f.head(), deletedDraftHistory.at(-1).sha)
     t.diagnostic(`Zero writes: ${mode}`)
-  })
+  }, refusedFirst)
 }
 
 replacementTest('refuses another repository or receipt before any write', async t => {
@@ -778,7 +784,7 @@ replacementTest('refuses another repository or receipt before any write', async 
   assert.deepEqual(f.observed.writeAttempts, [])
   assert.equal(f.head(), deletedDraftHistory.at(-1).sha)
   t.diagnostic('Zero writes: wrong repository and wrong receipt')
-})
+}, true)
 
 for (const operation of ['asset upload', 'publication', 'unresolved send']) {
   replacementTest(`refuses ${operation} in verified history before writing a replacement`, async t => {
