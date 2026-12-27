@@ -33,7 +33,9 @@ const {
     // roomStore one, so a single shared field could not tell which store drove
     // the pane swap — and the room half would stay unfalsifiable.
     chatActivationPending: false,
+    chatActivationTarget: null as string | null,
     roomActivationPending: false,
+    roomActivationTarget: null as string | null,
     cacheMigrationProgress: null as { percent: number | null } | null,
     isArchivedResult: false,
     conversations: new Map<string, { id: string }>(),
@@ -260,6 +262,7 @@ vi.mock('@fluux/sdk', () => ({
     getState: () => ({
       activeConversationId: getMockState().activeConversationId,
       activationPending: getMockState().chatActivationPending,
+      activationTarget: getMockState().chatActivationTarget,
       hasConversation: vi.fn(() => false),
       isArchived: vi.fn(() => getMockState().isArchivedResult),
       updateConversationName: vi.fn(),
@@ -274,6 +277,7 @@ vi.mock('@fluux/sdk', () => ({
     getState: () => ({
       activeRoomJid: getMockState().activeRoomJid,
       activationPending: getMockState().roomActivationPending,
+      activationTarget: getMockState().roomActivationTarget,
       markAsRead: vi.fn(),
       clearFirstNewMessageId: vi.fn(),
       setActiveRoom: mockSetActiveRoom,
@@ -326,6 +330,7 @@ vi.mock('@fluux/sdk/react', async () => {
     (selector: (state: {
       activeConversationId: string | null;
       activationPending: boolean;
+      activationTarget: string | null;
       setActiveConversation: typeof mockSetActiveConversation;
       activateConversation: typeof mockActivateConversation;
       addConversation: ReturnType<typeof vi.fn>;
@@ -338,6 +343,7 @@ vi.mock('@fluux/sdk/react', async () => {
       const state = {
         activeConversationId: getMockState().activeConversationId,
         activationPending: getMockState().chatActivationPending,
+        activationTarget: getMockState().chatActivationTarget,
         setActiveConversation: mockSetActiveConversation,
         activateConversation: mockActivateConversation,
         addConversation: vi.fn(),
@@ -359,11 +365,12 @@ vi.mock('@fluux/sdk/react', async () => {
     }
   ),
   useRoomStore: Object.assign(
-    (selector: (state: { activeRoomJid: string | null; activationPending: boolean; setActiveRoom: typeof mockSetActiveRoom; activateRoom: typeof mockActivateRoom; rooms: Map<string, unknown> }) => unknown) => {
+    (selector: (state: { activeRoomJid: string | null; activationPending: boolean; activationTarget: string | null; setActiveRoom: typeof mockSetActiveRoom; activateRoom: typeof mockActivateRoom; rooms: Map<string, unknown> }) => unknown) => {
       useMockStoreSubscription()
       const state = {
         activeRoomJid: getMockState().activeRoomJid,
         activationPending: getMockState().roomActivationPending,
+        activationTarget: getMockState().roomActivationTarget,
         setActiveRoom: mockSetActiveRoom,
         activateRoom: mockActivateRoom,
         rooms: getMockState().rooms,
@@ -1853,13 +1860,13 @@ describe('ChatLayout - mobile pane swap during a hydrating activation', () => {
   })
 
   it.each([
-    ['/messages', 'chatActivationPending', mockActivateConversation, 'deep-conversation-link'],
-    ['/rooms', 'roomActivationPending', mockActivateRoom, 'deep-room-link'],
-  ] as const)('cancels an unresolved activation on browser Back to %s', async (route, pendingFlag, activate, link) => {
-    activate.mockImplementationOnce(async () => { setMockState({ [pendingFlag]: true }) })
-    activate.mockImplementationOnce(async (id) => {
-      expect(id).toBeNull()
-      setMockState({ [pendingFlag]: false })
+    ['/messages', 'chatActivationPending', 'chatActivationTarget', mockActivateConversation, 'deep-conversation-link'],
+    ['/rooms', 'roomActivationPending', 'roomActivationTarget', mockActivateRoom, 'deep-room-link'],
+  ] as const)('cancels an unresolved activation on browser Back to %s', async (route, pendingFlag, targetField, activate, link) => {
+    // Production publishes the destination and pending flag together; Back clears that owner.
+    activate.mockImplementationOnce(async (id) => { setMockState({ [pendingFlag]: true, [targetField]: id }) })
+    activate.mockImplementationOnce(async () => {
+      setMockState({ [pendingFlag]: false, [targetField]: null })
     })
     render(<ChatLayoutWithProbe initialRoute={route} />)
     fireEvent.click(screen.getByTestId(link))
@@ -2149,6 +2156,7 @@ describe('ChatLayout - Alt+P pins the conversation on screen', () => {
   beforeEach(() => { pinHooks.barShown = true })
   afterEach(() => {
     pinHooks.barShown = false
+    act(() => setMockState({ roomActivationPending: false, roomActivationTarget: null }))
     useMessageRequestPreviewStore.setState({ previewJid: null })
   })
 
@@ -2176,6 +2184,24 @@ describe('ChatLayout - Alt+P pins the conversation on screen', () => {
     expect(await screen.findByTestId('room-view')).toBeInTheDocument()
     onTogglePin()?.()
     expect(pinHooks.toggle).toHaveBeenCalledExactlyOnceWith('room@conference.example.com', 'room')
+  })
+
+  // Both activations can leave the same RoomView mounted, but only a switch makes it inert.
+  it('pins the displayed room during its reload but not while opening another room', async () => {
+    const team = 'team@conference.fluux.chat'
+    const design = 'design@conference.fluux.chat'
+    setMockState({ activeRoomJid: team })
+    render(<ChatLayoutWithRouter initialRoute={`/rooms/${encodeURIComponent(team)}`} />)
+    expect(await screen.findByTestId('room-view')).toHaveTextContent(team)
+
+    act(() => setMockState({ roomActivationPending: true, roomActivationTarget: team }))
+    onTogglePin()?.()
+    expect(pinHooks.toggle).toHaveBeenCalledExactlyOnceWith(team, 'room')
+
+    pinHooks.toggle.mockClear()
+    act(() => setMockState({ roomActivationTarget: design }))
+    onTogglePin()?.()
+    expect(pinHooks.toggle).not.toHaveBeenCalled()
   })
 
   it('does nothing in Settings, where a remembered conversation is not on screen', async () => {
