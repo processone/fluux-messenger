@@ -846,17 +846,38 @@ mod tests {
 
     // FLM-2197 review: Windows finds an item only by the exact spelling it
     // was saved under, and the device's own record of accounts may hold
-    // another spelling of an internationalized address. The sign-ins this
-    // app saved keep their spelling until erased, across a restart.
+    // another spelling of an internationalized address. A switch's save
+    // still writing when the logout is recorded leaves its entry where no
+    // pointer names it; the app keeps its spelling, across a restart.
     #[test]
-    fn erases_a_saved_sign_in_by_its_exact_spelling_after_a_switch_and_a_restart() {
+    fn erases_a_sign_in_saved_during_the_logout_by_its_exact_spelling_after_a_restart() {
+        struct LogoutDuringWrite<'a> {
+            store: FakeStore,
+            logout: &'a Coordinator,
+            during: &'static str,
+        }
+        impl SecretStore for LogoutDuringWrite<'_> {
+            fn get(&self, a: &str) -> Result<Option<String>, String> {
+                self.store.get(a)
+            }
+            fn set(&self, a: &str, v: &str) -> Result<(), String> {
+                if a == self.during {
+                    self.logout.record_erase(false, &["alex@xn--bcher-kva.example".to_string()]).unwrap();
+                }
+                self.store.set(a, v)
+            }
+            fn delete(&self, a: &str) -> Result<(), String> {
+                self.store.delete(a)
+            }
+        }
         let scratch = Scratch::new("exact-spelling");
-        let store = Unlisted(FakeStore::default());
-        let idn = StoredCredentials { jid: "alex@bücher.example".to_string(), ..alice() };
         let first = scratch.launch();
-        assert!(saved(&first, &store, &idn));
+        let store = LogoutDuringWrite { store: FakeStore::default(), logout: &first, during: "alex@bücher.example" };
         assert!(saved(&first, &store, &bob()));
-        first.record_erase(false, &["alex@xn--bcher-kva.example".to_string()]).unwrap();
+        let idn = StoredCredentials { jid: "alex@bücher.example".to_string(), ..alice() };
+        assert!(!saved(&first, &store, &idn));
+        assert_eq!(load(&store).unwrap().unwrap().jid, "bob@example.com");
+        let store = Unlisted(store.store);
         drop(first);
 
         scratch.launch().erase(&store).unwrap();
