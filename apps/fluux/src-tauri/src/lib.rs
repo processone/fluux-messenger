@@ -1,7 +1,7 @@
 //! Mobile host with the shared native XMPP proxy and mobile-safe plugins.
 #![cfg(any(target_os = "ios", target_os = "android"))]
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(target_os = "ios")]
 mod credentials;
 #[cfg(target_os = "ios")]
 mod download;

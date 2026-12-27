@@ -5,6 +5,8 @@ import { LoginScreen } from './LoginScreen'
 import { useLoginPrefillStore } from '@/stores/loginPrefillStore'
 import { useAdvancedModeStore } from '@/stores/advancedModeStore'
 import { useToastStore } from '@/stores/toastStore'
+import { markLoggedOut } from '@/utils/reconnectIntent'
+import { LAUNCH_LINK_WAIT_MS } from '@/utils/deepLinkRouter'
 
 const mockConnect = vi.fn()
 const reviewNative = vi.hoisted(() => ({
@@ -134,18 +136,19 @@ const { mockHasSavedCredentials, mockGetCredentials, mockSaveCredentials, mockDe
     mockDeleteCredentials: vi.fn(),
 }))
 
-vi.mock('@/utils/keychain', () => ({
+vi.mock('@/utils/keychain', async (importOriginal) => ({
     hasSavedCredentials: mockHasSavedCredentials,
     getCredentials: mockGetCredentials,
     saveCredentials: mockSaveCredentials,
     deleteCredentials: mockDeleteCredentials,
+    erasesSavedCredentialsWithoutPrompt: (await importOriginal<typeof import('@/utils/keychain')>()).erasesSavedCredentialsWithoutPrompt,
 }))
 
 import { setPlatformForTesting } from '@/platform'
 
 // One seam for the platform, shared with the app code under test.
 let restorePlatform: (() => void) | undefined
-function setTestPlatform(shell: 'desktop' | 'web' | 'mobile', os: 'macos' | 'windows' | 'linux' | 'ios' = 'macos') {
+function setTestPlatform(shell: 'desktop' | 'web' | 'mobile', os: 'macos' | 'windows' | 'linux' | 'ios' | 'android' = 'macos') {
   restorePlatform?.()
   restorePlatform = setPlatformForTesting({ shell, os })
 }
@@ -734,6 +737,49 @@ describe('LoginScreen keychain on iOS', () => {
         fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
 
         await waitFor(() => expect(mockSaveCredentials).toHaveBeenCalledWith('user@example.com', 'typed-secret', expect.anything()))
+    })
+})
+
+// FLM-2167 review: Android erases without a prompt, so unticking Remember me
+// erases a saved sign-in the form did not load, such as one a failed logout
+// erase left; desktop still erases only what it loaded, sparing a keyring prompt.
+describe('LoginScreen Remember me opt-out with a saved sign-in the form did not load', () => {
+    beforeEach(() => {
+        vi.clearAllMocks()
+        localStorage.clear()
+        useLoginPrefillStore.getState().clearPrefill()
+        mockGetDomainFromJid.mockReturnValue(null)
+        mockConnect.mockResolvedValue(undefined)
+        mockUseConnection.mockReturnValue({ status: 'offline', error: null, connect: mockConnect })
+        useAdvancedModeStore.setState({ advancedMode: false })
+        mockHasSavedCredentials.mockReturnValue(true)
+        markLoggedOut()
+    })
+
+    afterEach(() => {
+        setTestPlatform('web')
+        mockHasSavedCredentials.mockReturnValue(false)
+        localStorage.clear()
+    })
+
+    it.each([
+        ['mobile', 'android', true],
+        ['desktop', 'linux', false],
+    ] as const)('on %s %s erases it: %s', async (shell, os, erases) => {
+        setTestPlatform(shell, os)
+        const { container } = render(<LoginScreen />)
+        expect(await screen.findByText('login.storedInKeychain')).toBeInTheDocument()
+        // Desktop first waits for a link that opened the app.
+        await waitFor(() => expect(container.querySelector('#jid')).toBeEnabled(), { timeout: LAUNCH_LINK_WAIT_MS + 1000 })
+
+        fireEvent.change(container.querySelector('#jid')!, { target: { value: 'user@example.com' } })
+        fireEvent.change(screen.getByLabelText('login.passwordLabel'), { target: { value: 'typed-secret' } })
+        expect(container.querySelector('#remember')).not.toBeChecked()
+        fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
+
+        await waitFor(() => expect(mockConnect).toHaveBeenCalled())
+        expect(mockGetCredentials).not.toHaveBeenCalled()
+        expect(mockDeleteCredentials).toHaveBeenCalledTimes(erases ? 1 : 0)
     })
 })
 

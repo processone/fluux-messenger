@@ -146,7 +146,7 @@ export async function clearLocalData(options: ClearLocalDataOptions = {}): Promi
     if (allAccounts) clearNotifiedEventMemory()
     else if (scopedJid) clearNotifiedEventMemory(scopedJid)
 
-    // 5. Delete OS keychain credentials (desktop only, no-op on web)
+    // 5. Delete saved credentials from the native store (desktop, iOS, Android; no-op on web)
     // Force deletion even if localStorage flags were already cleared above.
     if (mayClearActiveLogin()) await deleteCredentials({ force: true })
     console.log('[Fluux] clearLocalData: keychain done')

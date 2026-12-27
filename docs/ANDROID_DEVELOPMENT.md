@@ -294,13 +294,17 @@ With **Remember me** ticked, the Android app keeps the password as the desktop
 and iPhone apps do in the system keychain, so it signs in again after Android
 ends its process, whether or not the server offers FAST tokens. The preparation
 script copies `apps/fluux/src-tauri/mobile/android/CredentialStorePlugin.kt`
-into the generated app. It seals the saved sign-in with an AES-GCM key that the
-Android Keystore generates and never exports, and writes the result to
+into the generated app. It seals the one saved sign-in with an AES-GCM key that
+the Android Keystore generates and never exports, and writes the result to
 `credentials-v1.bin` in the app's `no_backup` folder, which Android leaves out of
-cloud backups and device transfers. Like the iPhone keychain item, the file is
-readable after the phone's first unlock. Logging out removes it, and signing in
-with Remember me unticked does not save it. A FAST token, when the server offers
-one, stays in WebView storage as on desktop. Re-run
+cloud backups and device transfers. Each save replaces the whole record. Like the
+iPhone keychain item, the file is readable after the phone's first unlock.
+Logging out and signing in with Remember me unticked delete the file without
+decrypting it, after any save still running, and the plugin confirms it is gone.
+Only a read that finds no file, or one the key cannot open, clears the web
+app's saved-sign-in flag; any other read failure keeps it, so the next launch
+tries again. A FAST token, when the server offers one, stays in WebView storage
+as on desktop. Re-run
 `npm run tauri:android:prepare -w @xmpp/fluux` after editing the plugin.
 
 ## Troubleshooting and validation

@@ -16,11 +16,11 @@ import { Loader2, KeyRound, Eye, EyeOff, Wrench } from 'lucide-react'
 import { saveSession } from '@/utils/sessionStorage'
 import { onSignInAccepted } from '@/utils/signInAccepted'
 import { getResource } from '@/utils/xmppResource'
-import { hasSavedCredentials, getCredentials, saveCredentials, deleteCredentials } from '@/utils/keychain'
+import { hasSavedCredentials, getCredentials, saveCredentials, deleteCredentials, erasesSavedCredentialsWithoutPrompt } from '@/utils/keychain'
 import { platform } from '@/platform'
 import { getConnectionServerOptions } from '@/config/wellKnownServers'
 import { useWindowDrag } from '@/hooks'
-import { clearStartupReconnectCancellation, isStartupReconnectAllowed } from '@/utils/reconnectIntent'
+import { clearStartupReconnectCancellation, getReconnectIntent, isStartupReconnectAllowed } from '@/utils/reconnectIntent'
 import { isShuttingDown } from '@/utils/appShutdown'
 import { prewarmOpenpgpUnlock } from '@/utils/openpgpPrewarm'
 import { ensureDeepLinkRouter } from '@/utils/deepLinkRouter'
@@ -203,13 +203,17 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
 
       // Try to load credentials from keychain (Tauri only)
       // Only check keychain if we previously saved credentials (avoids prompt on first run)
-      if (usesKeychain && hasSavedCredentials() && !hasLinkPrefill) {
+      // Logout opens this form before its keychain erase runs, and that erase
+      // can fail: a password it leaves must not reach the form, where the eye
+      // button would show it.
+      const loggedOut = () => getReconnectIntent() === 'logged-out'
+      if (usesKeychain && hasSavedCredentials() && !hasLinkPrefill && !loggedOut()) {
         // Wait for browser to paint the login screen before triggering keychain prompt
         // Double requestAnimationFrame ensures the paint has completed
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
 
         const credentials = await getCredentials()
-        if (credentials) {
+        if (credentials && !loggedOut()) {
           setJid(credentials.jid.trim())
           setPassword(credentials.password)
           setServer(credentials.server || '')
@@ -318,8 +322,8 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
       hasAutoConnected.current = true
       return
     }
-    // Cancellation keeps credentials, and logout cleanup can leave them behind.
-    // Neither permits automatic startup, but explicit submission remains eligible.
+    // Cancellation keeps credentials but does not permit automatic startup;
+    // explicit submission remains eligible. After logout the form loads none.
     if (!isStartupReconnectAllowed()) return
     // Quitting is not logging out, so the intent above is still 'active' — but
     // a connection opened now is killed by the exit seconds later, leaving a
@@ -442,7 +446,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
     const shouldSaveToKeychain = usesKeychain && rememberMe && (!loadedFromKeychain || credentialsModified)
 
     if (usesKeychain) {
-      if (!rememberMe && loadedFromKeychain) {
+      if (!rememberMe && (loadedFromKeychain || erasesSavedCredentialsWithoutPrompt())) {
         // User unchecked "Remember me" - delete stored credentials
         try {
           await deleteCredentials()

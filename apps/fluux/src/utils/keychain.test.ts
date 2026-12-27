@@ -231,6 +231,39 @@ describe('keychain utilities', () => {
       expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
     })
 
+    // FLM-2167 review: Android's erase shows no prompt, so logout erases even
+    // after the webview lost the flag; desktop still skips (test above).
+    it('erases on Android without the saved-credentials flag', async () => {
+      usePlatform('mobile', 'android')
+      mockInvoke.mockResolvedValue(undefined)
+
+      await deleteCredentials()
+
+      expect(mockInvoke).toHaveBeenCalledWith('delete_credentials')
+    })
+
+    // FLM-2167 review: a Remember me save still running when logout erases
+    // must not land after the erase and leave the password behind.
+    it('erases on Android only after a save still running has finished', async () => {
+      usePlatform('mobile', 'android')
+      let finishSave!: () => void
+      mockInvoke.mockImplementation((command: string) => command === 'save_credentials'
+        ? new Promise<void>((resolve) => { finishSave = resolve })
+        : Promise.resolve())
+
+      const saving = saveCredentials('user@example.com', 'password', null)
+      const erasing = deleteCredentials()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(mockInvoke.mock.calls.map(([command]) => command)).toEqual(['save_credentials'])
+
+      finishSave()
+      await saving
+      await erasing
+
+      expect(mockInvoke.mock.calls.map(([command]) => command)).toEqual(['save_credentials', 'delete_credentials'])
+      expect(hasSavedCredentials()).toBe(false)
+    })
+
     // FLM-79 S2: a user can answer a native authorization dialog after 2.5 s.
     it('waits for authorization before completing keychain deletion', async () => {
       vi.useFakeTimers()

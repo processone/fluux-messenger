@@ -1,12 +1,19 @@
-//! Remembered credentials on Android, in the Keystore-sealed store of
-//! `mobile/android/CredentialStorePlugin.kt`, with the iPhone item layout
-//! (`credentials.rs`).
+//! The remembered sign-in on Android: one record, sealed by
+//! `mobile/android/CredentialStorePlugin.kt`.
 
-use crate::credentials::{SecretStore, StoredCredentials};
+use serde::{Deserialize, Serialize};
 use tauri::{
     plugin::{PluginHandle, TauriPlugin},
     Manager, Runtime, State, WebviewWindow,
 };
+
+/// The JSON record the plugin seals, in the shape the web app's keychain reads.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct StoredCredentials {
+    jid: String,
+    password: String,
+    server: Option<String>,
+}
 
 pub(crate) struct AndroidCredentialStore<R: Runtime>(PluginHandle<R>);
 
@@ -22,32 +29,38 @@ pub(crate) fn init<R: Runtime>() -> TauriPlugin<R> {
         .build()
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Deserialize)]
 struct Found {
     #[serde(default)]
-    secret: Option<String>,
+    record: Option<String>,
 }
 
-impl<R: Runtime> SecretStore for AndroidCredentialStore<R> {
-    fn get(&self, account: &str) -> Result<Option<String>, String> {
+impl<R: Runtime> AndroidCredentialStore<R> {
+    fn read(&self) -> Result<Option<StoredCredentials>, String> {
+        let found = self
+            .0
+            .run_mobile_plugin::<Found>("get", serde_json::json!({}))
+            .map_err(|e| e.to_string())?;
+        found
+            .record
+            .map(|record| {
+                serde_json::from_str(&record)
+                    .map_err(|e| format!("Failed to parse credentials: {e}"))
+            })
+            .transpose()
+    }
+
+    fn write(&self, credentials: &StoredCredentials) -> Result<(), String> {
+        let record = serde_json::to_string(credentials)
+            .map_err(|e| format!("Failed to serialize credentials: {e}"))?;
         self.0
-            .run_mobile_plugin::<Found>("get", serde_json::json!({ "account": account }))
-            .map(|found| found.secret)
+            .run_mobile_plugin::<()>("set", serde_json::json!({ "record": record }))
             .map_err(|e| e.to_string())
     }
 
-    fn set(&self, account: &str, secret: &str) -> Result<(), String> {
+    fn erase(&self) -> Result<(), String> {
         self.0
-            .run_mobile_plugin::<()>(
-                "set",
-                serde_json::json!({ "account": account, "secret": secret }),
-            )
-            .map_err(|e| e.to_string())
-    }
-
-    fn delete(&self, account: &str) -> Result<(), String> {
-        self.0
-            .run_mobile_plugin::<()>("delete", serde_json::json!({ "account": account }))
+            .run_mobile_plugin::<()>("delete", serde_json::json!({}))
             .map_err(|e| e.to_string())
     }
 }
@@ -82,7 +95,7 @@ pub(crate) async fn save_credentials<R: Runtime>(
     server: Option<String>,
 ) -> Result<(), String> {
     blocking(&window, store, "save", move |store| {
-        crate::credentials::save(store, &StoredCredentials { jid, password, server })
+        store.write(&StoredCredentials { jid, password, server })
     })
     .await
 }
@@ -92,7 +105,7 @@ pub(crate) async fn get_credentials<R: Runtime>(
     window: WebviewWindow<R>,
     store: State<'_, AndroidCredentialStore<R>>,
 ) -> Result<Option<StoredCredentials>, String> {
-    blocking(&window, store, "read", crate::credentials::load).await
+    blocking(&window, store, "read", AndroidCredentialStore::read).await
 }
 
 #[tauri::command]
@@ -100,5 +113,5 @@ pub(crate) async fn delete_credentials<R: Runtime>(
     window: WebviewWindow<R>,
     store: State<'_, AndroidCredentialStore<R>>,
 ) -> Result<(), String> {
-    blocking(&window, store, "delete", crate::credentials::delete).await
+    blocking(&window, store, "delete", AndroidCredentialStore::erase).await
 }

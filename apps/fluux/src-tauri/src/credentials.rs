@@ -1,22 +1,21 @@
 //! XMPP credentials and iOS session secrets, over a logical secret store.
 //!
 //! Credentials use a logical JSON entry under the JID and a `last_user` pointer.
-//! macOS packs these entries into one item; iOS keeps separate keychain items,
-//! and Android keeps them as separate entries of its Keystore-sealed file.
+//! macOS packs these entries into one item; iOS keeps separate keychain items.
 //! An iOS session secret is an item under `<kind>:<bare JID>`.
 
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "android", test))]
+#[cfg(any(target_os = "macos", target_os = "ios", test))]
 use serde::{Deserialize, Serialize};
 
 // Only the macOS store answers about refused items; iOS builds this module too.
 #[cfg(any(target_os = "macos", test))]
 use crate::keychain_refusal::{RefusalState, RefusedRetry};
 
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "android", test))]
+#[cfg(any(target_os = "macos", target_os = "ios", test))]
 const LAST_USER: &str = "last_user";
 
 /// Credentials stored in the keychain.
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "android", test))]
+#[cfg(any(target_os = "macos", target_os = "ios", test))]
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct StoredCredentials {
     pub jid: String,
@@ -77,7 +76,7 @@ pub trait SecretStore {
     fn recovery_candidates(&self, _account: &str) -> Result<Vec<String>, String> { Ok(Vec::new()) }
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "android", test))]
+#[cfg(any(target_os = "macos", target_os = "ios", test))]
 pub fn save(store: &impl SecretStore, credentials: &StoredCredentials) -> Result<(), String> {
     let json = serde_json::to_string(credentials)
         .map_err(|e| format!("Failed to serialize credentials: {e}"))?;
@@ -85,7 +84,7 @@ pub fn save(store: &impl SecretStore, credentials: &StoredCredentials) -> Result
     store.set(LAST_USER, &credentials.jid)
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "android", test))]
+#[cfg(any(target_os = "macos", target_os = "ios", test))]
 pub fn load(store: &impl SecretStore) -> Result<Option<StoredCredentials>, String> {
     let Some(jid) = store.get(LAST_USER)? else {
         return Ok(None);
@@ -100,7 +99,7 @@ pub fn load(store: &impl SecretStore) -> Result<Option<StoredCredentials>, Strin
 
 /// Deletes the last user's credentials, then `last_user` itself, so a failure
 /// leaves a pointer that a later delete can follow.
-#[cfg(any(target_os = "ios", target_os = "android", test))]
+#[cfg(any(target_os = "ios", test))]
 pub fn delete(store: &impl SecretStore) -> Result<(), String> {
     if let Some(jid) = store.get(LAST_USER)? {
         store.delete(&jid)?;

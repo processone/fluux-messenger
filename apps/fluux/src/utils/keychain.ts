@@ -34,7 +34,8 @@ const MACOS_LOGOUT_AUTHORIZATION_TIMEOUT_MS = 120_000
  * Starts a native credential error raised because the keychain could not be
  * reached: locked, its unlock prompt dismissed, or (Linux) no Secret Service
  * running. Set by the desktop credential commands outside macOS
- * (`credential_error` in `src-tauri/src/main.rs`).
+ * (`credential_error` in `src-tauri/src/main.rs`), and by Android's credential
+ * plugin for any read that fails short of finding nothing saved.
  */
 const KEYCHAIN_UNAVAILABLE_PREFIX = 'keychain-unavailable:'
 
@@ -60,6 +61,17 @@ function isKeychainUnavailable(error: unknown): boolean {
  */
 export function hasSavedCredentials(): boolean {
   return localStorage.getItem(STORAGE_KEY_HAS_CREDENTIALS) === 'true'
+}
+
+/**
+ * Erasing Android's saved sign-in shows no prompt, so logout and a Remember me
+ * opt-out erase it whatever the flag says: the flag lags a save still running,
+ * and leaves with the webview's storage. Elsewhere a missing flag skips the
+ * call, sparing a macOS keychain dialog.
+ */
+export function erasesSavedCredentialsWithoutPrompt(): boolean {
+  const host = platform()
+  return host.shell === 'mobile' && host.os === 'android'
 }
 
 // The latest keychain save, settled either way (see credentialSaveSettled).
@@ -165,7 +177,8 @@ export async function getCredentials(): Promise<StoredCredentials | null> {
 /**
  * Delete credentials from the OS keychain (native apps only).
  * Skips the keychain call if no credentials were previously saved,
- * avoiding unnecessary macOS auth dialogs.
+ * avoiding unnecessary macOS auth dialogs, except on Android
+ * (see erasesSavedCredentialsWithoutPrompt).
  */
 export async function deleteCredentials(options: DeleteCredentialsOptions = {}): Promise<void> {
   const { force = false, purpose } = options
@@ -173,12 +186,15 @@ export async function deleteCredentials(options: DeleteCredentialsOptions = {}):
   const timeoutMs = purpose === 'logout' && host.shell === 'desktop' && host.os === 'macos'
     ? MACOS_LOGOUT_AUTHORIZATION_TIMEOUT_MS
     : KEYCHAIN_DELETE_TIMEOUT_MS
+  const silent = erasesSavedCredentialsWithoutPrompt()
+  // Android: a save still running would otherwise land after this erase.
+  if (silent) await latestSave
   // If no credentials were saved, skip the keychain call to avoid unnecessary
   // macOS auth dialogs. Clear the local flag in this skip path to recover from
   // stale local state.
   const hadCredentials = localStorage.getItem(STORAGE_KEY_HAS_CREDENTIALS) === 'true'
 
-  if (!host.nativeKeychain || (!hadCredentials && !force)) {
+  if (!host.nativeKeychain || (!hadCredentials && !force && !silent)) {
     localStorage.removeItem(STORAGE_KEY_HAS_CREDENTIALS)
     console.log('[Fluux] Keychain: delete skipped (no credentials flag, not Tauri, or not forced)')
     return
