@@ -1185,7 +1185,7 @@ import WebKit
         }
         /// Lets a page's message reach the plugin, for the cases where it must not register.
         func idle() { RunLoop.main.run(until: Date().addingTimeInterval(0.5)) }
-        func write(_ document: String, filtered: Bool, signedOut: Bool = false) -> Bool {
+        func write(_ document: String, filtered: Bool, signedOut: Bool = false, into target: ActiveDocument? = nil, at base: URL? = nil) -> Bool {
             var payload: [String: Any] = ["contacts": [:], "rooms": signedOut ? [:] : [room: "Team"], "avatars": [:],
                                           "account": signedOut ? NSNull() : account, "document": document]
             if filtered { payload["mentionsOnlyRooms"] = [room] }
@@ -1193,7 +1193,7 @@ import WebKit
             let names = try! JSONDecoder().decode(SharedNames.self, from: JSONSerialization.data(withJSONObject: payload))
             var published = false
             let finished = DispatchSemaphore(value: 0)
-            ShareSuggestions.update(names, root: root, document: gate, deleteAll: { $0(nil) }, delete: { $1(nil) },
+            ShareSuggestions.update(names, root: base ?? root, document: target ?? gate, deleteAll: { $0(nil) }, delete: { $1(nil) },
                                     accountChanged: {}, published: { published = true }) { _ in finished.signal() }
             precondition(finished.wait(timeout: .now() + 10) == .success, "the write completes")
             return published
@@ -1238,9 +1238,11 @@ import WebKit
         precondition(firstGate.registered == nil, "a stranger seen first does not take ownership")
         let real = load("page-real", in: firstView, server: "http://127.0.0.1:1420")
         spin({ firstGate.registered == real }, "the configured server's page registers after a stranger")
-        var realNames = SharedNames()
-        realNames.document = real
-        precondition(firstGate.admit(realNames), "and its writes are admitted")
+        let freshRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: freshRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: freshRoot) }
+        precondition(write(real, filtered: true, into: firstGate, at: freshRoot)
+                     && SharedNames.load(root: freshRoot).mentionsOnlyRooms == [room], "and its save reaches the mirror")
         let release = AppOrigin(developmentOrigin: nil)
         precondition(release.trusts(scheme: "tauri", host: "localhost", port: 0) && !release.trusts(scheme: "http", host: "127.0.0.1", port: 1420),
                      "a release build trusts only the bundled app")
