@@ -464,10 +464,11 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
         // the form did not load (a link chose the account, or logout hid them)
         try {
           const recorded = await markCredentialErasePending()
-          await deleteCredentials({ recorded })
+          // Its erase sends the record again when the app did not keep it.
+          const kept = await deleteCredentials({ recorded })
           setLoadedFromKeychain(false)
           // This form is gone once online, so the chat view's toasts say so.
-          if (!recorded.kept) useToastStore.getState().addToast('error', { text: t('login.keychainEraseNotKept'), wrap: true }, 0)
+          if (!kept) useToastStore.getState().addToast('error', { text: t('login.keychainEraseNotKept'), wrap: true }, 0)
         } catch (err) {
           console.error('Failed to delete credentials from keychain:', err)
         }
