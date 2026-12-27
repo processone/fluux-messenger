@@ -39,9 +39,9 @@ function Dot({ tone, inline = false, mention = false }: { tone: Tone; inline?: b
       data-testid="bottom-nav-dot"
       data-tone={tone}
       aria-hidden="true"
-      className={`absolute flex items-center justify-center rounded-full ring-2 ring-fluux-sidebar ${mention ? 'size-3.5 text-white' : 'size-2.5'} ${inline ? '-top-0.5 -end-1' : 'top-0.5 start-1/2 ms-2'} ${tone === 'neutral' ? 'bg-fluux-gray' : 'bg-fluux-badge-strong'}`}
+      className={`absolute flex items-center justify-center rounded-full ring-2 ring-fluux-sidebar ${mention ? 'size-[14px] text-white' : 'size-[10px]'} ${inline ? '-top-0.5 -end-1' : 'top-0.5 start-1/2 ms-2'} ${tone === 'neutral' ? 'bg-fluux-gray' : 'bg-fluux-badge-strong'}`}
     >
-      {mention && <AtSign className="size-2.5" strokeWidth={3} />}
+      {mention && <AtSign className="size-[10px]" strokeWidth={3} />}
     </span>
   )
 }
@@ -66,9 +66,9 @@ export function BottomNav({ current, onNavigate, unreadChats, roomTone, roomMent
       onClick={() => onNavigate(view)}
       className={`relative flex min-h-[48px] min-w-0 flex-1 basis-0 flex-col items-center justify-center gap-0.5 px-0.5 py-1 text-center text-xs leading-4 transition-colors ${active ? 'text-fluux-brand font-medium' : 'text-fluux-muted'}`}
     >
-      <span className={`relative flex h-8 w-full max-w-14 items-center justify-center rounded-full transition-colors ${active ? 'bg-fluux-brand/15' : ''}`}>
+      <span className={`relative flex h-[32px] w-full max-w-14 items-center justify-center rounded-full transition-colors ${active ? 'bg-fluux-brand/15' : ''}`}>
         <span className="relative flex">
-          <Icon className="size-6" aria-hidden="true" />
+          <Icon className="size-[24px]" aria-hidden="true" />
           {opts.badge && <Dot tone={opts.badge.tone} mention={opts.badge.mention} inline />}
         </span>
       </span>
@@ -118,21 +118,21 @@ export function MoreList({ onNavigate, isAdmin, pendingRequests, account }: More
   return (
     <div data-testid="more-list" data-more-list className="flex flex-col gap-1 p-1">
       <div className="px-1" data-more-row="account">{account}</div>
-      {server && <p className="px-4 pb-2 text-xs text-fluux-muted truncate" data-testid="more-server">{server}</p>}
+      {server && <p className="px-4 pb-2 text-xs text-fluux-muted [overflow-wrap:anywhere]" data-testid="more-server">{server}</p>}
       <button type="button" className={row} data-more-row="contacts" onClick={() => onNavigate('contacts')}>
         <span className="relative"><Users className="size-5" aria-hidden="true" />{pendingRequests > 0 && <Dot tone="strong" inline />}</span>
-        <span className="flex-1 truncate">{pendingRequests > 0 ? `${t('sidebar.contacts')} (${pendingRequests})` : t('sidebar.contacts')}</span>
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{pendingRequests > 0 ? `${t('sidebar.contacts')} (${pendingRequests})` : t('sidebar.contacts')}</span>
         <ChevronRight className="size-4 text-fluux-muted rtl:rotate-180" aria-hidden="true" />
       </button>
       <button type="button" className={row} data-more-row="settings" onClick={() => onNavigate('settings')}>
         <Settings className="size-5" aria-hidden="true" />
-        <span className="flex-1 truncate">{t('sidebar.settings')}</span>
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{t('sidebar.settings')}</span>
         <ChevronRight className="size-4 text-fluux-muted rtl:rotate-180" aria-hidden="true" />
       </button>
       {isAdmin && (
         <button type="button" className={row} data-more-row="admin" onClick={() => onNavigate('admin')}>
           <Server className="size-5" aria-hidden="true" />
-          <span className="flex-1 truncate">{t('sidebar.admin')}</span>
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{t('sidebar.admin')}</span>
           <ChevronRight className="size-4 text-fluux-muted rtl:rotate-180" aria-hidden="true" />
         </button>
       )}

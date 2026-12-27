@@ -106,6 +106,19 @@ describe('BottomNav (FLM-757: thumb-friendly phone navigation, Saved in the bar)
     }
   })
 
+  // FLM-760 native proof at the largest text on iPhone SE: rem-sized icons and dots outgrew the
+  // 75 px tab column and pushed the More and Chats dots past the screen edge.
+  it('sizes the icon, dots and pill in CSS pixels so a larger root text size cannot push them out of the column', () => {
+    renderNav({ unreadChats: true, roomTone: 'accent', pendingRequests: 1 })
+    const dots = screen.getAllByTestId('bottom-nav-dot')
+    for (const dot of dots) {
+      expect(dot.className).toMatch(/size-\[\d+px\]/)
+      const icon = (dot.parentElement as HTMLElement).querySelector(':scope > svg') as SVGElement
+      expect(icon.getAttribute('class')).toMatch(/size-\[24px\]/)
+      expect((dot.parentElement!.parentElement as HTMLElement).className).toMatch(/h-\[32px\]/)
+    }
+  })
+
   it('is used only on a native phone in the one-pane layout', () => {
     restore = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
     expect(renderHook(() => useBottomNav()).result.current).toBe(true)
@@ -148,5 +161,16 @@ describe('MoreList', () => {
     expect(screen.getByRole('button', { name: 'Contacts (3)' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Admin' }))
     expect(onNavigate).toHaveBeenCalledExactlyOnceWith('admin')
+  })
+
+  // FLM-760 native proof at 200% text in Greek and Arabic: truncated labels hid the destination name.
+  it('lets the destination labels and the server line wrap instead of truncating', () => {
+    renderMore({ isAdmin: true })
+    for (const name of ['Contacts', 'Settings', 'Admin']) {
+      const label = screen.getByRole('button', { name }).querySelector('span.flex-1') as HTMLElement
+      expect(label.className).not.toMatch(/\btruncate\b/)
+      expect(label.className).toMatch(/min-w-0/)
+    }
+    expect(screen.getByTestId('more-server').className).not.toMatch(/\btruncate\b/)
   })
 })

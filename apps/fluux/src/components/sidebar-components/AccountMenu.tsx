@@ -591,7 +591,7 @@ export function AccountMenu({ onLogout, onOpenProfile, onOpenAbout, zoneRef }: A
               aria-expanded={isOpen}
               data-testid="account-row"
               onClick={() => (isOpen ? close() : modalOpen('presenceMenu'))}
-              className="focus-ring flex h-12 w-full min-w-0 items-center gap-2.5 rounded-lg px-1.5 text-start hover:bg-fluux-hover transition-colors"
+              className="focus-ring flex min-h-12 w-full min-w-0 items-center gap-2.5 py-1 rounded-lg px-1.5 text-start hover:bg-fluux-hover transition-colors"
             >
               <Avatar
                 identifier={jid || ''}
