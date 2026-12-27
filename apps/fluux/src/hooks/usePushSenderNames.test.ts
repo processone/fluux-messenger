@@ -93,17 +93,31 @@ describe('usePushSenderNames', () => {
     vi.unstubAllGlobals()
   })
 
-  const shared = () => mockInvoke.mock.calls
-    .filter(([command]) => command === 'plugin:push|set_sender_names')
-    .map(([, args]) => {
-      const { conversations: _conversations, ...names } = (args as { names: Record<string, unknown> }).names
-      return names
+  // The page claims the mirror before its first write (see conversationMirror.document.test.ts), which is not a
+  // names write and happens once per page, so it is left out of what these tests count.
+  const nameWrites = () => mockInvoke.mock.calls
+    .filter(([command, args]) => command === 'plugin:push|set_sender_names' && !(args as { names: { claim?: boolean } }).names.claim)
+  const shared = () => nameWrites().map(([, args]) => {
+    const { conversations: _conversations, document: _document, ...names } = (args as { names: Record<string, unknown> }).names
+    return names
+  })
+  /** Holds the next names write unacknowledged and returns the function that acknowledges it. */
+  const holdNextWrite = () => {
+    let release!: () => void
+    let held = false
+    mockInvoke.mockImplementation((command: string, args: { names?: { claim?: boolean } }) => {
+      if (!held && command === 'plugin:push|set_sender_names' && !args.names?.claim) {
+        held = true
+        return new Promise<void>(resolve => { release = resolve })
+      }
+      return Promise.resolve({ written: true })
     })
+    return () => release()
+  }
 
   it('logout wipe follows the pending write it must not overtake, then a final wipe repeats it', async () => {
     // Intent: a stale snapshot cannot arrive after the logout marker, so the wipe starts once the pending write is acknowledged.
-    let release!: () => void
-    mockInvoke.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve }))
+    const release = holdNextWrite()
     const hook = renderHook(() => usePushSenderNames())
     await vi.advanceTimersByTimeAsync(1000)
     expect(shared()).toHaveLength(1)
@@ -126,9 +140,9 @@ describe('usePushSenderNames', () => {
 
     await vi.advanceTimersByTimeAsync(1000)
 
-    expect(mockInvoke).toHaveBeenCalledTimes(1)
+    expect(nameWrites()).toHaveLength(1)
     expect(mockInvoke).toHaveBeenCalledWith('plugin:push|set_sender_names', {
-      names: { account: 'me@example.com', avatars: {}, contacts: { 'alice@example.com': 'Alice' }, rooms: { 'team@muc.example.com': 'Team' }, conversations: [{ account: 'me@example.com', id: 'team@muc.example.com', name: 'Team', kind: 'groupchat' }] },
+      names: { account: 'me@example.com', avatars: {}, contacts: { 'alice@example.com': 'Alice' }, rooms: { 'team@muc.example.com': 'Team' }, conversations: [{ account: 'me@example.com', id: 'team@muc.example.com', name: 'Team', kind: 'groupchat' }], document: expect.any(String) },
     })
   })
 
@@ -207,8 +221,7 @@ describe('usePushSenderNames', () => {
 
   it('revokes filtering for a room chosen as All messages as soon as its first share is acknowledged', async () => {
     // Intent: the native side may already hold a room's Mentions-only entry before it acknowledges the write.
-    let release!: () => void
-    mockInvoke.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve }))
+    const release = holdNextWrite()
     renderHook(() => usePushSenderNames())
     rosterState.set(roster())
     roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', ...occupied() }))
@@ -227,8 +240,7 @@ describe('usePushSenderNames', () => {
 
   it('submits names writes one at a time in the order they were made', async () => {
     // Intent: a held write must not reach the App Group after the All-messages revocation or the logout marker.
-    let release!: () => void
-    mockInvoke.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve }))
+    const release = holdNextWrite()
     renderHook(() => usePushSenderNames())
     rosterState.set(roster())
     roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', ...occupied() }))
@@ -246,8 +258,7 @@ describe('usePushSenderNames', () => {
   it('does not send a stopped session\'s queued snapshot', async () => {
     // Intent: the owner is checked when the send starts, so a revocation queued behind a held write is not
     // published after the session was stopped.
-    let release!: () => void
-    mockInvoke.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve }))
+    const release = holdNextWrite()
     const hook = renderHook(() => usePushSenderNames())
     rosterState.set(roster())
     roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', ...occupied() }))
@@ -267,7 +278,7 @@ describe('usePushSenderNames', () => {
 
     rosterState.set(roster({ jid: 'alice@example.com', name: 'Alice' }))
     await vi.advanceTimersByTimeAsync(1000)
-    expect(mockInvoke).toHaveBeenCalledTimes(1)
+    expect(nameWrites()).toHaveLength(1)
 
     rosterState.set(roster({ jid: 'alice@example.com', name: 'Alice Martin' }))
     await vi.advanceTimersByTimeAsync(1000)
@@ -285,7 +296,7 @@ describe('usePushSenderNames', () => {
       await vi.advanceTimersByTimeAsync(400)
     }
 
-    expect(mockInvoke).toHaveBeenCalledTimes(1)
+    expect(nameWrites()).toHaveLength(1)
   })
 
   it('preserves only an uninitialized snapshot and clears on an empty roster response', async () => {

@@ -22,6 +22,14 @@ pub struct SenderNames {
     /// showing a neutral alert, which it cannot do for an empty mirror alone.
     #[serde(default, rename = "signedOut", skip_serializing_if = "std::ops::Not::not")]
     signed_out: bool,
+    /// Identifies the page that sent the write. The native side refuses a write whose page is no longer the
+    /// one that last sent a `claim`, so a command still in flight from a replaced page cannot land after the
+    /// new page's revocation or logout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    document: Option<String>,
+    /// Makes this page the active one and changes no names.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    claim: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -77,6 +85,23 @@ mod tests {
         .unwrap();
         let forwarded = serde_json::to_value(names).unwrap();
         assert_eq!(forwarded["mentionsOnlyRooms"], serde_json::json!(["team@muc.example.com"]));
+    }
+
+    #[test]
+    fn bridge_forwards_the_page_identity_and_claim_only_when_set() {
+        let claimed: SenderNames = serde_json::from_value(serde_json::json!({
+            "contacts": {}, "rooms": {}, "account": null, "document": "page-1", "claim": true
+        }))
+        .unwrap();
+        let forwarded = serde_json::to_value(claimed).unwrap();
+        assert_eq!(forwarded["document"], serde_json::json!("page-1"));
+        assert_eq!(forwarded["claim"], serde_json::json!(true));
+        let plain: SenderNames = serde_json::from_value(serde_json::json!({
+            "contacts": {}, "rooms": {}, "account": null
+        }))
+        .unwrap();
+        let plain = serde_json::to_value(plain).unwrap();
+        assert!(plain.get("document").is_none() && plain.get("claim").is_none());
     }
 
     #[test]

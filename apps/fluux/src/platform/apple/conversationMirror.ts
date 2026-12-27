@@ -55,6 +55,32 @@ function sendInOrder<T>(send: () => Promise<T>): Promise<T> {
   return run
 }
 
+// A command sent by a page that is then reloaded still runs, and can reach the native side after the new page's
+// revocation or logout. On iPhone each page therefore claims the mirror before its first write, and the native
+// side refuses a write from any page that is not the last one to claim.
+const documentId = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`
+let claimed: Promise<unknown> | null = null
+
+async function submitNames(
+  names: Record<string, unknown>,
+  isCurrent?: () => boolean,
+): Promise<WidgetWriteResult | undefined> {
+  const { invoke } = await import('@tauri-apps/api/core')
+  const command = mirrorCommand('set_sender_names')
+  return sendInOrder(async () => {
+    if (platform().os === 'ios') {
+      claimed ??= invoke(command, {
+        names: { contacts: {}, rooms: {}, account: null, document: documentId, claim: true },
+      }).catch((err) => { claimed = null; throw err })
+      await claimed
+    }
+    if (isCurrent && !isCurrent()) return undefined
+    return invoke<WidgetWriteResult | undefined>(command, {
+      names: platform().os === 'ios' ? { ...names, document: documentId } : names,
+    })
+  })
+}
+
 // Wipes and image writes remain ordered across session hook remounts.
 let writeQueue = Promise.resolve()
 let stopActive: (() => void) | undefined
@@ -66,11 +92,8 @@ export async function clearAppleConversationMirror(): Promise<void> {
   // system callback must not keep the signed-in account visible to the extension.
   const pending = writeQueue
   const revoke = async () => {
-    const { invoke } = await import('@tauri-apps/api/core')
-    const result = await sendInOrder(() => invoke<WidgetWriteResult | undefined>(mirrorCommand('set_sender_names'), {
-      // Only the iPhone extension reads the marker; the macOS widget bridge rejects unknown fields.
-      names: { account: null, contacts: {}, rooms: {}, avatars: {}, ...(platform().os === 'ios' ? { signedOut: true } : {}) },
-    }))
+    // Only the iPhone extension reads the marker; the macOS widget bridge rejects unknown fields.
+    const result = await submitNames({ account: null, contacts: {}, rooms: {}, avatars: {}, ...(platform().os === 'ios' ? { signedOut: true } : {}) })
     if (platform().os === 'macos') observeWidgetSupport(result)
   }
   const wipe = revoke()
@@ -100,14 +123,16 @@ export function startAppleConversationMirror(): () => void {
     room.nickname !== undefined && confirmedNicks.get(room.jid) === room.nickname
 
   const invoke = async (command: string, args: Record<string, unknown>, isCurrent?: () => boolean) => {
-    const { invoke: nativeInvoke } = await import('@tauri-apps/api/core')
-    // The owner is checked when the send starts, so a write queued behind another cannot publish a stopped
-    // session's snapshot after logout or an account change.
-    const send = async () => {
+    // For names, the owner is checked when the send starts, so a write queued behind another cannot publish a
+    // stopped session's snapshot after logout or an account change.
+    let result: WidgetWriteResult | undefined
+    if (command === mirrorCommand('set_sender_names')) {
+      result = await submitNames(args.names as Record<string, unknown>, isCurrent)
+    } else {
+      const { invoke: nativeInvoke } = await import('@tauri-apps/api/core')
       if (isCurrent && !isCurrent()) return undefined
-      return nativeInvoke<WidgetWriteResult | undefined>(command, args)
+      result = await nativeInvoke<WidgetWriteResult | undefined>(command, args)
     }
-    const result = await (command === mirrorCommand('set_sender_names') ? sendInOrder(send) : send())
     if (platform().os === 'macos' && !observeWidgetSupport(result)) stopActive?.()
     return result
   }

@@ -1059,6 +1059,50 @@ import UniformTypeIdentifiers
         precondition(!failed.published && failed.completed && failed.error != nil, "a failed save is an error, never published")
     }
 
+    /// FLM-2115, the captain's choice to block stale updates after a reload: a command still in flight from a
+    /// replaced page must not restore a removed filter or clear the logout marker. The production writer admits
+    /// only the page that last claimed the mirror; payloads are decoded from the JSON the app sends.
+    static func staleDocuments() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let gate = ActiveDocument()
+        let account = "me@example.com", room = "team@muc.example.com"
+        struct Result { var published = false; var error: Error? }
+        func write(_ document: String?, claim: Bool = false, filtered: Bool = false, signedOut: Bool = false) -> Result {
+            var payload: [String: Any] = ["contacts": [:], "rooms": signedOut || claim ? [:] : [room: "Team"], "avatars": [:],
+                                          "account": signedOut || claim ? NSNull() : account]
+            if filtered { payload["mentionsOnlyRooms"] = [room] }
+            if signedOut { payload["signedOut"] = true }
+            if let document { payload["document"] = document }
+            if claim { payload["claim"] = true }
+            let names = try! JSONDecoder().decode(SharedNames.self, from: JSONSerialization.data(withJSONObject: payload))
+            var result = Result()
+            let done = DispatchSemaphore(value: 0)
+            ShareSuggestions.update(names, root: root, document: gate, deleteAll: { $0(nil) }, delete: { $1(nil) },
+                                    accountChanged: {}, published: { result.published = true }) { error in result.error = error; done.signal() }
+            precondition(done.wait(timeout: .now() + 10) == .success, "update completes")
+            return result
+        }
+        precondition(write("page-1", filtered: true).error is StaleDocument, "a page that never claimed the mirror is refused")
+        precondition(SharedNames.load(root: root).account == nil, "and changes nothing")
+        precondition(write("page-1", claim: true).published, "a claim is acknowledged")
+        precondition(SharedNames.load(root: root).account == nil, "and changes no names")
+        precondition(write("page-1", filtered: true).published && SharedNames.load(root: root).mentionsOnlyRooms == [room])
+        // The page reloads: its late command lands after the new page's revocation and after its logout.
+        precondition(write("page-2", claim: true).published)
+        precondition(write("page-2").published && SharedNames.load(root: root).mentionsOnlyRooms.isEmpty)
+        let lateFilter = write("page-1", filtered: true)
+        precondition(!lateFilter.published && lateFilter.error is StaleDocument, "the replaced page's late write is refused")
+        precondition(SharedNames.load(root: root).mentionsOnlyRooms.isEmpty, "it does not restore the filter")
+        precondition(write("page-2", signedOut: true).published && NotificationMirror.isSignedOut(root: root))
+        precondition(write("page-1", filtered: true).error is StaleDocument)
+        precondition(NotificationMirror.isSignedOut(root: root) && SharedNames.load(root: root).account == nil,
+                     "a late signed-in write cannot clear the logout marker")
+        precondition(write(nil, filtered: true).published && SharedNames.load(root: root).account == account,
+                     "a write that names no page, as on macOS, is not gated")
+    }
+
     /// Intent (FLM-2115): in a Mentions-only room the extension drops a readable push that neither names the own
     /// room nick by the app's rule nor contains @all, and keeps every push it cannot judge. The mention examples
     /// are `tests/fixtures/mention-detection.json`, which the SDK's tests read too.
@@ -1130,6 +1174,8 @@ import UniformTypeIdentifiers
         let zeroBadge = UNMutableNotificationContent()
         zeroBadge.badge = 0
         precondition(!isEmpty(zeroBadge), "a drop that returns a badge of zero is not empty")
+        try staleDocuments()
+        // The suggestion queue is shared and this one stalls it on purpose, so it runs after the others.
         try namesAcknowledgement()
 
         // The five pushes of the real-iPhone proof.

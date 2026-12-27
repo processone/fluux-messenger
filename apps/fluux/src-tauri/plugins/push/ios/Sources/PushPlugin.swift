@@ -29,6 +29,8 @@ class PushPlugin: Plugin {
     private let probe = ProcessInfo.processInfo.environment["FLUUX_PUSH_PROBE"] == "1"
 
     private let mirrorQueue = DispatchQueue(label: "fluux.notification-mirror")
+    /// Only touched on `mirrorQueue`.
+    private let activeDocument = ActiveDocument()
 
     private var diagnosticTimer: Timer?
     private var widgetDiagnosticObserver: NSObjectProtocol?
@@ -104,7 +106,7 @@ class PushPlugin: Plugin {
                     // The app sends its next names write only after this one is acknowledged, so the acknowledgement
                     // follows the saved names and never a share-suggestion callback that may stall.
                     var acknowledged = false
-                    ShareSuggestions.update(names, root: root, published: {
+                    ShareSuggestions.update(names, root: root, document: self.activeDocument, published: {
                         acknowledged = true
                         invoke.resolve()
                     }) { error in
@@ -114,7 +116,7 @@ class PushPlugin: Plugin {
                         let failure = error as NSError
                         PreviewTrace.note("share suggestion cleanup failed: \(failure.domain) \(failure.code)")
                     }
-                    guard acknowledged else { return }
+                    guard acknowledged, !names.claim else { return }
                     if accountChanged { self.widgetReads.clear(); self.widgetBadgeWrites.clear() }
                     // After publishing: a journal session belongs to the names it was opened under.
                     NotificationDiagnostic.published(root: root, account: names.account, changed: accountChanged)

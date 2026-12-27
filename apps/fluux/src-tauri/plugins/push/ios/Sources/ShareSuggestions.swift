@@ -29,12 +29,16 @@ enum ShareSuggestions {
 
     /// `published` runs as soon as the names are saved, before any suggestion work, so the app can order its
     /// next write on it; `completion` runs after the suggestions, or with the error of a failed save.
-    static func update(_ input: SharedNames, root: URL,
+    static func update(_ input: SharedNames, root: URL, document: ActiveDocument? = nil,
                        deleteAll: @escaping (@escaping (Error?) -> Void) -> Void = INInteraction.deleteAll,
                        delete: @escaping (String, @escaping (Error?) -> Void) -> Void = { INInteraction.delete(with: $0, completion: $1) },
                        accountChanged: @escaping () -> Void = ShareSuggestions.reloadWidgets,
                        published: @escaping () -> Void = {},
                        completion: @escaping (Error?) -> Void) {
+        if let document {
+            guard document.admit(input) else { completion(StaleDocument()); return }
+            if input.claim { published(); completion(nil); return }
+        }
         let old = SharedNames.load(root: root)
         // App Group ownership must change before any potentially stalled system callback.
         do { try NotificationMirror.writeNames(input, root: root) }
