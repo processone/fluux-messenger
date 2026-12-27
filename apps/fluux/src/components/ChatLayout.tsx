@@ -1,6 +1,6 @@
 import { setAndroidPushQuiet } from '@/platform/android/push'
 import { ShareInbox } from './ShareInbox'
-import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { detectRenderLoop } from '@/utils/renderLoopDetector'
 import { navDebugLog } from '@/utils/scrollDebug'
@@ -170,6 +170,27 @@ function HistoryLoadingStatus() {
           </p>
         </div>
       )}
+    </div>
+  )
+}
+
+// A browser can leave the editor focused until a later frame after inert
+// changes. Release it during the commit, without disturbing sidebar focus.
+function releaseThreadFocus(pane: HTMLDivElement | null) {
+  const active = document.activeElement
+  if (active instanceof HTMLElement && pane?.contains(active)) active.blur()
+}
+
+// Keep inert off the shadowed content panel during thread switches. The
+// boundary stays mounted so retaining a thread cannot reset its scroll state.
+function ThreadPane({ retained, children }: { retained: boolean; children: ReactNode }) {
+  return (
+    <div
+      className="flex flex-1 flex-col min-h-0 min-w-0"
+      inert={retained || undefined}
+      ref={retained ? releaseThreadFocus : undefined}
+    >
+      {children}
     </div>
   )
 }
@@ -880,7 +901,11 @@ function ChatLayoutContent() {
   // Alt+P pins or unpins the conversation on screen: the room, else the chat, when a conversation view is displayed.
   const appBarShown = useAppBarShown()
   const togglePinOfDisplayedConversation = () => {
-    if (!isConversationViewDisplayed) return
+    // Reselecting the visible room can start another cache read. Its pin
+    // still targets the displayed room, unlike a switch to a different JID.
+    const refreshingDisplayedRoom = sidebarView === 'rooms' && !previewJid &&
+      !!activeRoomJid && roomLanding === activeRoomJid
+    if (!isConversationViewDisplayed && !refreshingDisplayedRoom) return
     if (activeRoomJid) toggleConversationPin(activeRoomJid, 'room')
     else if (activeConversationId) toggleConversationPin(activeConversationId, 'chat')
   }
@@ -1342,7 +1367,7 @@ function ChatLayoutContent() {
 
         {/* Main Content Area */}
         {/* Hidden on mobile when no conversation/room selected */}
-        <main ref={mobileMainRef} inert={slideListModal || retainingThread || undefined} className={`${hasActiveContent ? 'flex' : 'hidden multi-pane:flex'} ${previewBack ? 'relative z-10 shadow-[-8px_0_24px_rgba(0,0,0,0.18)]' : mobileOccupants ? 'relative' : ''} content-panel edge-top flex-1 flex-col bg-fluux-chat min-w-0 min-h-0`}>
+        <main ref={mobileMainRef} inert={slideListModal || undefined} className={`${hasActiveContent ? 'flex' : 'hidden multi-pane:flex'} ${previewBack ? 'relative z-10 shadow-[-8px_0_24px_rgba(0,0,0,0.18)]' : mobileOccupants ? 'relative' : ''} content-panel edge-top flex-1 flex-col bg-fluux-chat min-w-0 min-h-0`}>
           <RegionErrorBoundary region="main" resetKey={mainViewKey} onBack={mainViewBack}>
           {sidebarView === 'settings' ? (
             // One stable tree for every settings screen, so crossing the breakpoint or opening a
@@ -1385,28 +1410,32 @@ function ChatLayoutContent() {
           ) : sidebarView === 'messages' && openingChatId && !retainingThread ? (
             <OpeningChatPane id={openingChatId} onBack={() => mainPane.back(handleChatBack)} />
           ) : activeRoomJid ? (
-            <RoomView
-              onRegisterDraftResume={registerDraftResume}
-              onBack={() => mainPane.back(handleRoomBack)}
-              mainContentRef={focusZoneRefs.mainContent}
-              composerRef={focusZoneRefs.composer}
-              showOccupants={showRoomOccupants}
-              onShowOccupantsChange={setShowRoomOccupants}
-              onStartChat={handleStartChatWithJid}
-              onShowProfile={handleShowProfileFromRoom}
-              findOnPageRef={findOnPageRef}
-              onSearchInConversation={handleSearchInConversation}
-              onShowSavedInConversation={handleShowSavedInConversation}
-              covered={mobileOccupants && !previewOccupantsBack}
-              onCloseMobileOccupants={() => occupantsPane.back(() => setShowRoomOccupants(false))}
-              renderMobileOccupants={mobileOccupants ? (panel) => (
-                <div ref={occupantPaneRef} className={`edge-top absolute inset-0 z-10 flex flex-col bg-fluux-chat ${previewOccupantsBack ? 'shadow-[-8px_0_24px_rgba(0,0,0,0.18)]' : ''}`}>
-                  {panel}
-                </div>
-              ) : undefined}
-            />
+            <ThreadPane retained={retainingThread}>
+              <RoomView
+                onRegisterDraftResume={registerDraftResume}
+                onBack={() => mainPane.back(handleRoomBack)}
+                mainContentRef={focusZoneRefs.mainContent}
+                composerRef={focusZoneRefs.composer}
+                showOccupants={showRoomOccupants}
+                onShowOccupantsChange={setShowRoomOccupants}
+                onStartChat={handleStartChatWithJid}
+                onShowProfile={handleShowProfileFromRoom}
+                findOnPageRef={findOnPageRef}
+                onSearchInConversation={handleSearchInConversation}
+                onShowSavedInConversation={handleShowSavedInConversation}
+                covered={mobileOccupants && !previewOccupantsBack}
+                onCloseMobileOccupants={() => occupantsPane.back(() => setShowRoomOccupants(false))}
+                renderMobileOccupants={mobileOccupants ? (panel) => (
+                  <div ref={occupantPaneRef} className={`edge-top absolute inset-0 z-10 flex flex-col bg-fluux-chat ${previewOccupantsBack ? 'shadow-[-8px_0_24px_rgba(0,0,0,0.18)]' : ''}`}>
+                    {panel}
+                  </div>
+                ) : undefined}
+              />
+            </ThreadPane>
           ) : activeConversationId ? (
-            <ChatView key={activeConversationId} onRegisterDraftResume={registerDraftResume} onBack={() => mainPane.back(handleChatBack)} onSwitchToMessages={(conversationId) => navigateToMessages(conversationId)} mainContentRef={focusZoneRefs.mainContent} composerRef={focusZoneRefs.composer} findOnPageRef={findOnPageRef} onSearchInConversation={handleSearchInConversation} onShowSavedInConversation={handleShowSavedInConversation} onShowProfile={handleShowProfileFromRoom} />
+            <ThreadPane retained={retainingThread}>
+              <ChatView key={activeConversationId} onRegisterDraftResume={registerDraftResume} onBack={() => mainPane.back(handleChatBack)} onSwitchToMessages={(conversationId) => navigateToMessages(conversationId)} mainContentRef={focusZoneRefs.mainContent} composerRef={focusZoneRefs.composer} findOnPageRef={findOnPageRef} onSearchInConversation={handleSearchInConversation} onShowSavedInConversation={handleShowSavedInConversation} onShowProfile={handleShowProfileFromRoom} />
+            </ThreadPane>
           ) : selectedContact ? (
             <Suspense fallback={<ViewLoadingFallback />}>
               <ContactProfileView

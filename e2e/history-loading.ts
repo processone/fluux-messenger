@@ -103,6 +103,39 @@ async function holdHistory(page: Page, kind: 'chat' | 'room') {
   }, kind)
 }
 
+test.describe('desktop keyboard navigation', () => {
+  test.use({ isMobile: false, hasTouch: false, userAgent: devices['Desktop Chrome'].userAgent })
+  test('Alt+P can pin the visible room while the same room refreshes', async ({ page }) => {
+    const jid = 'team@conference.fluux.chat'
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await bootDemo(page, '/demo.html?tutorial=false')
+    await page.locator('[data-nav="rooms"]').click()
+    await page.locator(`[data-room-jid="${jid}"]`).click()
+    await expect(page.locator(`[data-conversation-thread="${jid}"]`)).toBeVisible()
+    await holdHistory(page, 'room')
+    await page.evaluate(id => {
+      const store = (window as unknown as DemoWindow).__roomStore
+      void store.getState().activateRoom(id)
+    }, jid)
+    await page.keyboard.press('Alt+KeyP')
+    const pin = page.locator(`[data-pin-jid="${jid}"]`)
+    await expect(pin).toBeVisible()
+    // A different pending target must not unpin the outgoing room or pin the next one.
+    const start = new Date()
+    await page.clock.install({ time: start })
+    await page.clock.pauseAt(new Date(start.getTime() + 1000))
+    await page.evaluate(() => {
+      location.hash = '#/rooms/design%40conference.fluux.chat'
+    })
+    await expect(page.locator('main [inert] [data-conversation-thread]')).toBeVisible()
+    await page.keyboard.press('Alt+KeyP')
+    await expect(pin).toBeVisible()
+    await expect(page.locator('[data-pin-jid]')).toHaveCount(1)
+    await page.clock.resume()
+    await page.evaluate(() => (window as unknown as DemoWindow).__releaseHistoryRead?.())
+  })
+})
+
 for (const kind of ['chat', 'room'] as const) {
   for (const speed of ['fast', 'slow'] as const) {
     test(`${kind}: switching keeps the old draft inert during a ${speed} read`, async ({ page }) => {
@@ -124,8 +157,22 @@ for (const kind of ['chat', 'room'] as const) {
       const start = new Date()
       await page.clock.install({ time: start })
       await page.clock.pauseAt(new Date(start.getTime() + 1000))
-      await page.evaluate(hash => { location.hash = hash }, route(second))
-      await expect(main).toHaveAttribute('inert', '')
+      await editor.focus()
+      await expect(editor).toBeFocused()
+      // Check the focus at the end of the commit, before a later paint can
+      // clear it for us. WebKitGTK can keep the old editor active while inert.
+      const retainedFocus = await editor.evaluate((el, hash) => new Promise<boolean>(resolve => {
+        const observer = new MutationObserver(() => {
+          if (!el.closest('[inert]')) return
+          observer.disconnect()
+          resolve(document.activeElement === el)
+        })
+        observer.observe(el.closest('main')!, { subtree: true, attributeFilter: ['inert'] })
+        location.hash = hash
+      }), route(second))
+      expect(retainedFocus).toBe(false)
+      expect(await thread(first).evaluate(el => !!el.closest('[inert]'))).toBe(true)
+      await expect(main).not.toHaveAttribute('inert')
       await expect(thread(first)).toBeVisible()
       await expect(thread(second)).toHaveCount(0)
       const row = page.locator(`[${chat ? 'data-conv-id' : 'data-room-jid'}="${second}"]`)
@@ -150,6 +197,7 @@ for (const kind of ['chat', 'room'] as const) {
       })
       await expect(thread(second)).toBeVisible()
       await expect(main).not.toHaveAttribute('inert')
+      expect(await thread(second).evaluate(el => !!el.closest('[inert]'))).toBe(false)
       await page.clock.runFor(200)
       await expect(thread(second)).toBeVisible()
       await page.clock.resume()
