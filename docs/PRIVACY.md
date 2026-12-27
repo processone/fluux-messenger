@@ -143,13 +143,14 @@ Logout offers a choice to retain or clear local data. Either way, logout erases
 every remembered password from the system credential store, including those
 earlier versions saved, as does signing in with Remember me unticked. Windows
 cannot list one app's saved passwords, so there Fluux erases those of the
-accounts this device remembers using; a password an earlier version saved for
-an account Fluux no longer remembers can remain. Until the store confirms the
-erase, Fluux keeps the addresses of the accounts it erases in local storage,
-also after clearing local data. If the store refuses the erase or does not
-answer in time, Fluux stops filling in the saved password and asks the store
-again at the next erase, such as when the sign-in form opens after logout or at
-the next logout. Clearing account data
+accounts it saved or this device remembers using; a password an earlier version
+saved for an account Fluux no longer remembers can remain. Fluux keeps the
+addresses of the accounts it saved passwords for, and of the accounts an erase
+still owes, in a file in its app data folder, also after clearing local data,
+until the erase succeeds. If the store refuses the erase, does not answer in
+time, or the app quits first, Fluux stops filling in the saved password and
+asks the store again before it next reads a saved password, when the sign-in
+form opens after logout, or at the next logout. Clearing account data
 does not erase every shared avatar/media cache or OpenPGP key; key deletion has
 its own encryption-settings controls. Copies on servers or recipients' devices
 are outside local cleanup.
