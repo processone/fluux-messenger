@@ -182,6 +182,28 @@ describe('ContactProfileView', () => {
     },
   )
 
+  it('keeps the profile verification dialog open when saving is refused', async () => {
+    const identity: OmemoPeerIdentity = {
+      id: '88394539', deviceId: 88394539, version: 'omemo2', label: 'Laptop',
+      fingerprint: '7c92e1a3cbbe04ac8340a82dc0dcf21105d951d2e596fce43f986325795d4a1b',
+      trust: 'tofu', usedForEncryption: true, allowedDecisions: ['verified'],
+    }
+    encState.current = {
+      kind: 'encrypted', protocolId: 'omemo:2', displayName: 'OMEMO', trust: 'tofu',
+      groups: [{ protocolId: 'omemo:2', displayName: 'OMEMO', inUse: true, identities: [identity] }],
+    }
+    e2ee.setIdentityTrust.mockRejectedValueOnce(new Error('keys changed'))
+    const i18n = i18next.createInstance()
+    await i18n.init({ lng: 'en', resources: { en: { translation: en } } })
+    render(<I18nextProvider i18n={i18n}><ContactProfileView {...props} /></I18nextProvider>)
+    fireEvent.click(screen.getByRole('button', { name: 'Encrypted, not verified' }))
+    fireEvent.click(within(screen.getByTestId('identity-row')).getByRole('button', { name: 'Trust' }))
+    const heading = screen.getByRole('heading', { name: "Verify Sofia's OMEMO device" })
+    fireEvent.click(within(heading.closest('.fluux-glass')!).getByRole('button', { name: 'Fingerprints match, verify' }))
+    await waitFor(() => expect(useToastStore.getState().toasts.some((toast) => toast.type === 'error' && toast.message === 'keys changed')).toBe(true))
+    expect(screen.getByRole('heading', { name: "Verify Sofia's OMEMO device" })).toBeVisible()
+  })
+
   it('removes a verification through the SDK for the key in use', async () => {
     render(<ContactProfileView {...props} />)
     fireEvent.click(screen.getByRole('button', { name: 'Verified and encrypted' }))
