@@ -40,6 +40,14 @@ const MACOS_LOGOUT_AUTHORIZATION_TIMEOUT_MS = 120_000
  */
 const KEYCHAIN_UNAVAILABLE_PREFIX = 'keychain-unavailable:'
 
+/**
+ * Starts the error of a save refused because an erase asked for before it has
+ * not finished: no password is saved until every older one is erased. Set by
+ * the app (`EARLIER_ERASE_PENDING_PREFIX` in `src-tauri/src/credentials.rs`)
+ * and by this page while the app has not confirmed an erase record.
+ */
+const EARLIER_ERASE_PENDING_PREFIX = 'earlier-erase-pending:'
+
 // Set once this launch could not reach the keychain. Later reads in the same
 // launch answer null without asking again, so a locked keyring prompts once
 // per launch instead of again when the login form opens. A save that reaches
@@ -50,33 +58,60 @@ let keychainUnavailableThisLaunch = false
 // counts as remembered, even when its native answer arrives after the erase's.
 let erasesAsked = 0
 
+// The end of the latest save, erase record or erase sent to the app. Each
+// waits for the one before to be answered: separate messages can reach the app
+// out of order, and the app orders saves and erases as their messages arrive,
+// so a save asked for before a logout must reach it first.
+let credentialChanges: Promise<unknown> = Promise.resolve()
+
+function afterEarlierChanges<T>(change: () => Promise<T>): Promise<T> {
+  const turn = credentialChanges.then(change)
+  credentialChanges = turn.catch(() => {})
+  return turn
+}
+
 /** Reset the per-launch keychain state between tests. */
 export function resetKeychainLaunchStateForTesting(): void {
   keychainUnavailableThisLaunch = false
   latestSave = Promise.resolve()
+  credentialChanges = Promise.resolve()
   erasesAsked = 0
 }
 
-/** The arguments of `record_credential_erase`. */
+/**
+ * The arguments of `record_credential_erase`. The app records each id once:
+ * this page sends a record again until it sees it confirmed, also after a
+ * reload or a restart, by which time a later save may have landed.
+ */
 interface EraseRecord {
+  id: string
   explicit: boolean
   accounts: string[]
+}
+
+function keepUnconfirmed(record: EraseRecord): void {
+  localStorage.setItem(STORAGE_KEY_UNCONFIRMED_ERASE, JSON.stringify(record))
 }
 
 function unconfirmedErase(): EraseRecord | null {
   const kept = localStorage.getItem(STORAGE_KEY_UNCONFIRMED_ERASE)
   if (kept === null) return null
+  let parsed: Partial<EraseRecord> = {}
   try {
-    const { explicit, accounts } = JSON.parse(kept) as Partial<EraseRecord>
-    return {
-      explicit: explicit === true,
-      accounts: Array.isArray(accounts) ? accounts.filter((account) => typeof account === 'string') : [],
-    }
+    const value: unknown = JSON.parse(kept)
+    if (value !== null && typeof value === 'object') parsed = value as Partial<EraseRecord>
   } catch {
     // Unreadable, it still marks an erase: one with no accounts reaches the
     // keychain's own list of sign-ins.
-    return { explicit: false, accounts: [] }
   }
+  const record: EraseRecord = {
+    id: typeof parsed.id === 'string' && parsed.id !== '' ? parsed.id : crypto.randomUUID(),
+    explicit: parsed.explicit === true,
+    accounts: Array.isArray(parsed.accounts) ? parsed.accounts.filter((account) => typeof account === 'string') : [],
+  }
+  // Kept with the id it is sent under, so sending it again repeats that id.
+  if (record.id !== parsed.id) keepUnconfirmed(record)
+  return record
 }
 
 function withinDeadline<T>(work: Promise<T>, timeoutMs: number, late: T): Promise<T> {
@@ -90,16 +125,15 @@ function withinDeadline<T>(work: Promise<T>, timeoutMs: number, late: T): Promis
  * the app confirms it within the keychain deadline. A failure, or an answer
  * after the deadline, leaves it unconfirmed for the next save, read or erase
  * to send again; a confirmation after the deadline still settles it, unless a
- * newer record replaced it.
+ * newer record, with an id of its own, replaced it.
  */
 async function sendEraseRecord(record: EraseRecord): Promise<boolean> {
-  const sent = JSON.stringify(record)
   const recording = (async () => {
     const { invoke } = await import('@tauri-apps/api/core')
     await invoke('record_credential_erase', { ...record })
   })().then(
     () => {
-      if (localStorage.getItem(STORAGE_KEY_UNCONFIRMED_ERASE) === sent) {
+      if (unconfirmedErase()?.id === record.id) {
         localStorage.removeItem(STORAGE_KEY_UNCONFIRMED_ERASE)
       }
       return true
@@ -115,18 +149,29 @@ async function sendEraseRecord(record: EraseRecord): Promise<boolean> {
 /**
  * Sends again an erase the app has not confirmed, before anything else reaches
  * the saved sign-in: the app orders a save after it only if it arrives first.
- * True when no unconfirmed erase is left.
+ * True when the app confirmed it, or none was left.
  */
 async function confirmUnconfirmedErase(): Promise<boolean> {
   const unconfirmed = unconfirmedErase()
   if (unconfirmed === null) return true
-  await sendEraseRecord(unconfirmed)
-  return unconfirmedErase() === null
+  return sendEraseRecord(unconfirmed)
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
 
 function isKeychainUnavailable(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error)
-  return message.startsWith(KEYCHAIN_UNAVAILABLE_PREFIX)
+  return errorMessage(error).startsWith(KEYCHAIN_UNAVAILABLE_PREFIX)
+}
+
+/**
+ * Whether a save failed because an erase asked for before it, such as of a
+ * password an earlier version or another account left, has not finished: the
+ * next save, read or erase tries that erase again.
+ */
+export function isEarlierErasePending(error: unknown): boolean {
+  return errorMessage(error).startsWith(EARLIER_ERASE_PENDING_PREFIX)
 }
 
 /**
@@ -178,18 +223,20 @@ async function writeCredentials(
 
   const erasesBefore = erasesAsked
   console.log('[Fluux] Keychain: saving credentials')
-  if (!(await confirmUnconfirmedErase())) {
-    throw new Error('Keychain: an earlier erase of the saved sign-in is not confirmed, so nothing is saved')
-  }
-  const { invoke } = await import('@tauri-apps/api/core')
-  // The app orders this save after every erase asked for before it, and an
-  // erase asked for after it removes it: false when that erase, or a later
-  // save of this account, already took its place.
-  const saved = await invoke<boolean>('save_credentials', { jid, password, server })
-  // Set flag so we know to check keychain on next launch
-  if (saved && erasesAsked === erasesBefore) localStorage.setItem(STORAGE_KEY_HAS_CREDENTIALS, 'true')
-  keychainUnavailableThisLaunch = false
-  console.log(saved ? '[Fluux] Keychain: credentials saved' : '[Fluux] Keychain: save overtaken by a later change')
+  await afterEarlierChanges(async () => {
+    if (!(await confirmUnconfirmedErase())) {
+      throw new Error(`${EARLIER_ERASE_PENDING_PREFIX}the app has not confirmed an earlier erase of the saved sign-in`)
+    }
+    const { invoke } = await import('@tauri-apps/api/core')
+    // The app orders this save after every erase asked for before it, and an
+    // erase asked for after it removes it: false when that erase, or a later
+    // save of this account, already took its place.
+    const saved = await invoke<boolean>('save_credentials', { jid, password, server })
+    // Set flag so we know to check keychain on next launch
+    if (saved && erasesAsked === erasesBefore) localStorage.setItem(STORAGE_KEY_HAS_CREDENTIALS, 'true')
+    keychainUnavailableThisLaunch = false
+    console.log(saved ? '[Fluux] Keychain: credentials saved' : '[Fluux] Keychain: save overtaken by a later change')
+  })
 }
 
 /**
@@ -253,10 +300,11 @@ export async function getCredentials(): Promise<StoredCredentials | null> {
  * me unticked) before this page reaches the keychain: the app keeps it,
  * across a reload or a restart, until an erase runs it, and orders it after
  * every save asked for before it. The keychain is reached even when this page
- * knows of no save, since an earlier version may have left one. Waits no
- * longer than the keychain deadline; an erase the app does not confirm in
- * time is sent again before the next save, read or erase, and until the app
- * confirms it, nothing is saved or read.
+ * knows of no save, since an earlier version may have left one. Returns
+ * without waiting for the app, whose answer counts against the deadline of
+ * the deleteCredentials that follows; an erase the app does not confirm is
+ * sent again before the next save, read or erase, and until the app confirms
+ * it, nothing is saved or read.
  */
 export async function markCredentialErasePending(options: CredentialEraseOptions = {}): Promise<void> {
   if (!platform().nativeKeychain) return
@@ -265,23 +313,25 @@ export async function markCredentialErasePending(options: CredentialEraseOptions
   localStorage.removeItem(STORAGE_KEY_HAS_CREDENTIALS)
   const unconfirmed = unconfirmedErase()
   const record: EraseRecord = {
+    id: crypto.randomUUID(),
     explicit: options.force === true || unconfirmed?.explicit === true,
     // A keychain that cannot list its items (Windows) finds the sign-ins of
     // these accounts, which a full wipe removes from local data next.
     accounts: [...new Set([...(unconfirmed?.accounts ?? []), ...knownLoginAccounts()])],
   }
   // Kept before it is sent: a page that ends before the answer leaves it too.
-  localStorage.setItem(STORAGE_KEY_UNCONFIRMED_ERASE, JSON.stringify(record))
-  await sendEraseRecord(record)
+  keepUnconfirmed(record)
+  void afterEarlierChanges(() => sendEraseRecord(record))
 }
 
 /**
- * Run the erase markCredentialErasePending recorded (native apps only),
- * sending its record again first if the app did not confirm it. Without one,
- * the app asks nothing of the keychain, avoiding unnecessary macOS auth
- * dialogs. An erase that fails or outlasts its deadline stays recorded: the
- * next erase, or the next read of the saved sign-in, runs it. Its native call
- * goes on after the deadline.
+ * Run the erase markCredentialErasePending recorded (native apps only), once
+ * every save and record asked for before it was answered, sending its record
+ * again first if the app did not confirm it. Without one, the app asks
+ * nothing of the keychain, avoiding unnecessary macOS auth dialogs. An erase
+ * that fails or outlasts its deadline stays recorded: the next erase, or the
+ * next read of the saved sign-in, runs it. Its native call goes on after the
+ * deadline.
  */
 export async function deleteCredentials(options: DeleteCredentialsOptions = {}): Promise<void> {
   const { purpose } = options
@@ -298,9 +348,12 @@ export async function deleteCredentials(options: DeleteCredentialsOptions = {}):
 
   try {
     console.log('[Fluux] Keychain: deleting credentials')
-    const { invoke } = await import('@tauri-apps/api/core')
-
-    const deleteOp = confirmUnconfirmedErase().then(() => invoke('delete_credentials')).then(
+    // Takes its place now, behind every change asked for before it.
+    const deleteOp = afterEarlierChanges(async () => {
+      await confirmUnconfirmedErase()
+      const { invoke } = await import('@tauri-apps/api/core')
+      await invoke('delete_credentials')
+    }).then(
       () => ({ ok: true as const }),
       (error) => ({ ok: false as const, error })
     )

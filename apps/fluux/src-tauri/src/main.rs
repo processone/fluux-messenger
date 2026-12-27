@@ -618,8 +618,8 @@ async fn delete_credentials() -> Result<(), String> {
 /// Records a logout's erase without waiting for the keychain, so a reload
 /// or a quit right after it cannot lose it; `delete_credentials` runs it.
 #[tauri::command]
-fn record_credential_erase(explicit: bool, accounts: Vec<String>) -> Result<(), String> {
-    credentials::COORDINATOR.record_erase(explicit, &accounts)
+fn record_credential_erase(id: String, explicit: bool, accounts: Vec<String>) -> Result<(), String> {
+    credentials::COORDINATOR.record_requested_erase(&id, explicit, &accounts)
 }
 
 // All macOS consumers use the same serialized cache, including prewarm and
