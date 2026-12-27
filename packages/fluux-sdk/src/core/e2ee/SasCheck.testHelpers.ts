@@ -66,6 +66,12 @@ export class KeyPlugin implements E2EEPlugin {
         }]
       : []
   }
+  // Stand-in for the real plugin's confirmed-current read: a key listed as retired, invalid or
+  // problematic is not a current announcement. The real plugin's own rule is tested in openpgp-plugin.
+  async readCurrentPeerKeys(peer: BareJID): Promise<Array<{ id: string; fingerprint: string }> | null> {
+    const key = this.peers[peer]
+    return key && !key.notUsedReason && !key.problem ? [{ id: key.id, fingerprint: key.fingerprint }] : []
+  }
   async setIdentityTrust(peer: BareJID, id: string, decision: string): Promise<void> { this.decisions.push([peer, id, decision]) }
 }
 

@@ -177,11 +177,16 @@ describe.skipIf(!accountsPath)('live key check against a live server', () => {
       expect(a.code!.mine).toBe(b.code!.theirs)
       expect(a.code!.theirs).toBe(b.code!.mine)
       expect(tablet.sessions.at(-1)?.state).toBe('incoming')
-      // Delivery fence: a normal message reaches both devices after the opening, so what the tablet
-      // saw by then is all it will see. Only the answering device may have received the opening.
-      await sendControl(`fence ${t0}`)
-      await waitFor(() => ['laptop', 'tablet'].every((d) => seenOnWire.some((m) => m.device === d && m.stanza.includes(`fence ${t0}`))), 10_000, 'the fence on both devices')
-      const movesAt = (device: string) => seenOnWire.filter((m) => m.device === device && m.stanza.includes(NS_SAS)).map((m) => /type="(\w+)"/.exec(m.stanza.slice(m.stanza.indexOf('<sas-mca')))?.[1])
+      // Delivery fence: the stream that sent the opening then sends a marker to each device's full
+      // address. Stanzas on one stream arrive in order, so once both markers are in, an opening for
+      // the tablet would already be there.
+      for (const device of ['laptop', 'tablet']) {
+        await alice.sendRawXml(`<message type="chat" to="${accounts.bob.jid}/${device}" id="fence-${device}"><body>fence ${device} ${t0}</body></message>`)
+      }
+      await waitFor(() => ['laptop', 'tablet'].every((d) => seenOnWire.some((m) => m.device === d && m.stanza.includes(`fence ${d} ${t0}`))), 10_000, 'the fence on both devices')
+      const movesAt = (device: string) => seenOnWire
+        .filter((m) => m.device === device && m.stanza.includes(NS_SAS) && m.stanza.includes(`sid="${started.id}"`))
+        .map((m) => /<sas-mca[^>]*\stype="(\w+)"/.exec(m.stanza)?.[1])
       note('moves-seen', { laptop: movesAt('laptop'), tablet: movesAt('tablet') })
       expect(movesAt('laptop')).toEqual(['request', 'open'])
       expect(movesAt('tablet')).toEqual(['request'])

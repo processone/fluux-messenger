@@ -11,9 +11,10 @@ export const SAS_CHECK_CLAIMS: readonly StanzaClaim[] = [
 
 /**
  * Claims the moves of the live short-code check (request, answer, opening, cancel) so they never
- * reach the chat path, and hands them to the E2EE manager that runs the exchange. Only a live
- * headline is a move; a chat message, an error or a replayed headline carrying the element is left
- * to the chat path. A headline that is not a well-formed move is consumed and dropped.
+ * reach the chat path, and hands them to the E2EE manager that runs the exchange. Only a headline
+ * can carry a move; a chat message or an error carrying the element is left to the chat path. Every
+ * headline that carries it is consumed, and one that is not a well-formed live move (malformed, or
+ * replayed with a delay stamp) is dropped.
  *
  * @category Modules
  * @internal

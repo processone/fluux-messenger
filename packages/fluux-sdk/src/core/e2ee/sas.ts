@@ -1,6 +1,7 @@
 /**
- * Fingerprint-only Short Authentication String (SAS), kept for contacts whose
- * client cannot run the live check (see `docs/SAS_VERIFICATION.md`).
+ * Legacy fingerprint-only Short Authentication String (SAS), deprecated. Contacts whose client
+ * cannot run the live check compare full fingerprints instead (see `docs/SAS_VERIFICATION.md`);
+ * this derivation stays only so the code older clients show can still be computed.
  *
  * The SAS reduces an OpenPGP fingerprint pair to 8 decimal digits split
  * in two halves of 4. The intended UX is "cross-spoken": each peer reads

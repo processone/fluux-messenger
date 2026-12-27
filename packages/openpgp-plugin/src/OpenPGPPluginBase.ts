@@ -4043,6 +4043,12 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
    * waits for a decision (`awaiting-decision`, not used) for a verified one,
    * since a verified contact gaining a key must not have it trusted silently.
    */
+  /** Active announced keys, only when the key set was just confirmed complete; `null` otherwise. */
+  async readCurrentPeerKeys(peer: BareJID): Promise<Array<{ id: string; fingerprint: string }> | null> {
+    if ((await this.ensureFreshKeyset(peer)) !== 'ok') return null
+    return this.activeKeyStandings(peer).map(({ cert }) => ({ id: cert.fingerprint, fingerprint: cert.fingerprint }))
+  }
+
   async listPeerIdentities(peer: BareJID): Promise<PeerIdentity[]> {
     const out: PeerIdentity[] = this.activeKeyStandings(peer).map(({ cert, standing }) => ({
       id: cert.fingerprint,

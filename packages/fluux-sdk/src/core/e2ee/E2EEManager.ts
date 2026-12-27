@@ -198,13 +198,10 @@ export class E2EEManager {
       send: (to, message) => this.xmpp.sendStanza(buildSasStanza(to, globalThis.crypto.randomUUID(), message)),
       ownFingerprint: (protocolId) => this.getOwnFingerprint(protocolId),
       announcedKeys: async (peer) => {
-        const groups = await this.listPeerIdentities(peer)
-        return groups
-          .filter((g) => g.protocolId === SAS_PROTOCOL_ID && !g.listUnavailable)
-          .flatMap((g) => g.identities
-            // A key the contact no longer publishes or one that failed validation is not an announcement.
-            .filter((i) => i.fingerprint && !i.problem && i.notUsedReason !== 'no-key' && i.notUsedReason !== 'invalid-key')
-            .map((i) => ({ protocolId: g.protocolId, identityId: i.id, fingerprint: i.fingerprint })))
+        const keys = await this.getPlugin(SAS_PROTOCOL_ID)?.readCurrentPeerKeys?.(peer)
+        return (keys ?? [])
+          .filter((k) => k.fingerprint)
+          .map((k) => ({ protocolId: SAS_PROTOCOL_ID, identityId: k.id, fingerprint: k.fingerprint }))
       },
       ...(options.isContact && { isContact: options.isContact }),
       logger: this.logger,
@@ -1308,8 +1305,8 @@ export class E2EEManager {
   }
 
   /**
-   * Feed a stanza from `from` (a full JID) to the live check. Returns true when it is one of its
-   * moves, malformed ones included, so the caller consumes it.
+   * Feed a stanza from `from` (a full JID) to the live check. Returns true when it is a live move
+   * the exchange took, and false for anything else (malformed, or not a live headline).
    * @internal
    */
   receiveSasStanza(from: string, stanza: XMLElementData): boolean {
