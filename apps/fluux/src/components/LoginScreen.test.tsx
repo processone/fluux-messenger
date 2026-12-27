@@ -9,6 +9,7 @@ import { markLoggedOut } from '@/utils/reconnectIntent'
 import { LAUNCH_LINK_WAIT_MS } from '@/utils/deepLinkRouter'
 import { SavedCredentialsNotErasedError } from '@/utils/keychain'
 import { LAST_LOGIN_JID } from '@/utils/loginMinimum'
+import { savedPasswordKept } from '@/utils/savedPasswordNotice'
 
 const mockConnect = vi.fn()
 const reviewNative = vi.hoisted(() => ({
@@ -811,13 +812,17 @@ describe('LoginScreen Remember me opt-out with a saved sign-in the form did not 
 // FLM-2167 review: on Android the saved password fills the form only for the
 // account entered last, and never travels with a change to another account.
 describe('LoginScreen saved password on Android', () => {
-    const saved = { jid: 'first@example.com', password: 'first-secret', server: null }
+    // As the form saves it: the server is the target the empty field resolved to.
+    const saved = { jid: 'first@example.com', password: 'first-secret', server: 'example.com' }
 
     beforeEach(() => {
         vi.clearAllMocks()
         localStorage.clear()
         useLoginPrefillStore.getState().clearPrefill()
-        mockGetDomainFromJid.mockReturnValue(null)
+        mockGetDomainFromJid.mockImplementation((jid: string) => jid.split('@')[1] ?? null)
+        // The sign-in that saved it, the last one entered.
+        localStorage.setItem(LAST_LOGIN_JID, 'first@example.com')
+        localStorage.setItem('xmpp-last-server', 'example.com')
         mockConnect.mockResolvedValue(undefined)
         // A remembered sign-in that failed: the form waits for the person.
         mockUseConnection.mockReturnValue({ status: 'error', error: 'Connection failed', connect: mockConnect })
@@ -835,7 +840,7 @@ describe('LoginScreen saved password on Android', () => {
         localStorage.clear()
     })
 
-    const field = (container: HTMLElement, id: 'jid' | 'password') => container.querySelector(`#${id}`) as HTMLInputElement
+    const field = (container: HTMLElement, id: 'jid' | 'password' | 'server') => container.querySelector(`#${id}`) as HTMLInputElement
 
     it('leaves the form on the account entered last when the saved sign-in is for another', async () => {
         localStorage.setItem(LAST_LOGIN_JID, 'second@example.com')
@@ -859,6 +864,40 @@ describe('LoginScreen saved password on Android', () => {
         expect(field(container, 'password')).toHaveValue('')
     })
 
+    // FLM-2167 review, the captain's choice: a saved password is bound to its
+    // server too, so another server asks for the password again.
+    it('leaves the saved password out when the server entered last is another', async () => {
+        localStorage.setItem('xmpp-last-server', 'other.example.net')
+        const { container } = render(<LoginScreen />)
+
+        await waitFor(() => expect(field(container, 'jid')).toBeEnabled())
+
+        expect(mockGetCredentials).toHaveBeenCalledOnce()
+        expect(field(container, 'server')).toHaveValue('other.example.net')
+        expect(field(container, 'password')).toHaveValue('')
+    })
+
+    it.each(['typed', 'link'] as const)('drops the saved password when the server is changed (%s)', async (change) => {
+        const { container } = render(<LoginScreen />)
+        await waitFor(() => expect(field(container, 'password')).toHaveValue('first-secret'))
+
+        if (change === 'typed') fireEvent.change(field(container, 'server'), { target: { value: 'other.example.net' } })
+        else act(() => useLoginPrefillStore.getState().setPrefill({ server: 'wss://other.example.net/ws' }))
+
+        await waitFor(() => expect(field(container, 'server')).not.toHaveValue('example.com'))
+        expect(field(container, 'password')).toHaveValue('')
+    })
+
+    it('keeps the saved password while the server still leads to the same place', async () => {
+        const { container } = render(<LoginScreen />)
+        await waitFor(() => expect(field(container, 'password')).toHaveValue('first-secret'))
+
+        // An empty field connects to the account's domain, where the password was saved.
+        fireEvent.change(field(container, 'server'), { target: { value: '' } })
+
+        expect(field(container, 'password')).toHaveValue('first-secret')
+    })
+
     it('keeps a password the person typed when the account is changed', async () => {
         const { container } = render(<LoginScreen />)
         await waitFor(() => expect(field(container, 'password')).toHaveValue('first-secret'))
@@ -870,7 +909,6 @@ describe('LoginScreen saved password on Android', () => {
     })
 
     it('sends the saved password again for a retry on the account entered last', async () => {
-        localStorage.setItem(LAST_LOGIN_JID, 'first@example.com')
         const { container } = render(<LoginScreen />)
         await waitFor(() => expect(field(container, 'password')).toHaveValue('first-secret'))
 
@@ -893,6 +931,47 @@ describe('LoginScreen saved password on Android', () => {
 
         expect(field(container, 'jid')).toHaveValue('link@example.com')
         expect(field(container, 'password')).toHaveValue('')
+    })
+})
+
+// FLM-2167 review: an Android erase that went unconfirmed is shown on the form
+// itself, even when the sign-in after it fails, and apart from connection errors.
+describe('LoginScreen unconfirmed erase notice on Android', () => {
+    beforeEach(() => {
+        vi.clearAllMocks()
+        localStorage.clear()
+        useLoginPrefillStore.getState().clearPrefill()
+        mockGetDomainFromJid.mockReturnValue(null)
+        mockUseConnection.mockReturnValue({ status: 'offline', error: null, connect: mockConnect })
+        useAdvancedModeStore.setState({ advancedMode: false })
+        setTestPlatform('mobile', 'android')
+    })
+
+    afterEach(() => {
+        act(() => savedPasswordKept.setState(false, true))
+        setTestPlatform('web')
+        localStorage.clear()
+    })
+
+    it('shows that the saved password was not erased, and still after a failed sign-in', async () => {
+        mockConnect.mockRejectedValue(new Error('Connection failed'))
+        const { container, rerender } = render(<LoginScreen />)
+        await waitFor(() => expect(container.querySelector('#jid')).toBeEnabled())
+        expect(screen.queryByText('login.savedPasswordNotErased')).toBeNull()
+
+        act(() => savedPasswordKept.setState(true, true))
+
+        expect(screen.getByRole('alert')).toHaveTextContent('login.savedPasswordNotErased')
+        expect(container.querySelector('#server')).toBeNull()
+
+        fireEvent.change(container.querySelector('#jid')!, { target: { value: 'user@example.com' } })
+        fireEvent.change(screen.getByLabelText('login.passwordLabel'), { target: { value: 'typed-secret' } })
+        fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
+        await waitFor(() => expect(mockConnect).toHaveBeenCalled())
+        mockUseConnection.mockReturnValue({ status: 'error', error: 'Connection failed', connect: mockConnect })
+        rerender(<LoginScreen />)
+
+        expect(screen.getByText('login.savedPasswordNotErased')).toBeInTheDocument()
     })
 })
 

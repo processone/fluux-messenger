@@ -38,8 +38,8 @@ const pushGate: { wait: Promise<void> | null } = { wait: null }
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ i18n: { language: 'fr' } }),
 }))
-vi.mock('@/utils/keychain', () => ({
-  hasSavedCredentials: () => localStorage.getItem('xmpp-has-saved-credentials') === 'true',
+vi.mock('@/utils/keychain', async (importOriginal) => ({
+  hasSavedCredentials: (await importOriginal<typeof import('@/utils/keychain')>()).hasSavedCredentials,
   getCredentials: (...args: unknown[]) => mockGetCredentials(...args),
 }))
 vi.mock('@/utils/openpgpPrewarm', () => ({
@@ -94,7 +94,9 @@ const JID = 'user@example.com'
 const LOGIN_LINK = 'xmpp:alice@other.example?connect;server=wss://other.example/ws'
 const JOIN_LINK = 'xmpp:team@conference.example.com?join'
 
+// A password is saved only from a Remember me sign-in, whose choice the form saves.
 function seedKeychain(jid = JID, server = 'example.com'): void {
+  localStorage.setItem('xmpp-remember-me', 'true')
   localStorage.setItem('xmpp-has-saved-credentials', 'true')
   localStorage.setItem('xmpp-last-jid', jid)
   localStorage.setItem('xmpp-last-server', server)
@@ -334,6 +336,18 @@ describe('useSessionPersistence — startup owner', () => {
       expect(localStorage.getItem(`fluux:fast-token:${JID}`)).toBeNull()
     })
 
+    // FLM-2167 review, the captain's choice: a password saved for another
+    // server is not sent to the server chosen since.
+    it('offers no fallback password on Android when it was saved for another server', async () => {
+      setPlatformForTesting({ shell: 'mobile', os: 'android' })
+      seedFastToken(JID, 'other.example.net')
+      seedKeychain(JID, 'other.example.net')
+      renderHook(() => useSessionPersistence())
+      await waitFor(() => expect(mockConnect).toHaveBeenCalledTimes(1))
+      expect(mockGetCredentials).toHaveBeenCalled()
+      expect(mockConnect.mock.calls[0][0]).toMatchObject({ server: 'other.example.net', password: undefined })
+    })
+
     it('keeps the startup pending while the one keychain retry runs after a refused token', async () => {
       seedFastToken()
       seedKeychain()
@@ -422,7 +436,7 @@ describe('useSessionPersistence — startup owner', () => {
     })
   })
 
-  describe('keychain password without a FAST token (desktop, iOS)', () => {
+  describe('keychain password without a FAST token (desktop, iOS, Android)', () => {
     it('is pending from the first render and connects with the keychain credentials, prewarming the key', async () => {
       seedKeychain()
       const { result, rerender } = renderHook(() => useSessionPersistence())
@@ -489,6 +503,32 @@ describe('useSessionPersistence — startup owner', () => {
       await flush()
       rerender()
       await waitFor(() => expect(result.current.startupPending).toBe(false))
+      expect(mockConnect).not.toHaveBeenCalled()
+    })
+
+    // FLM-2167 review, the captain's choice: the saved password is bound to its
+    // server too, so a server chosen since asks for the password again.
+    it('does not reopen on Android a saved sign-in for another server than the last one entered', async () => {
+      setPlatformForTesting({ shell: 'mobile', os: 'android' })
+      seedKeychain(JID, 'other.example.net')
+      const { result, rerender } = renderHook(() => useSessionPersistence())
+      await waitFor(() => expect(mockGetCredentials).toHaveBeenCalled())
+      await flush()
+      rerender()
+      await waitFor(() => expect(result.current.startupPending).toBe(false))
+      expect(mockConnect).not.toHaveBeenCalled()
+    })
+
+    // FLM-2167 review: a save that landed after an unticked Remember me sign-in
+    // leaves the saved-password flag set; the saved choice still says no.
+    it('does not reopen on Android a saved sign-in once Remember me was unticked', async () => {
+      setPlatformForTesting({ shell: 'mobile', os: 'android' })
+      seedKeychain()
+      localStorage.setItem('xmpp-remember-me', 'false')
+      const { result } = renderHook(() => useSessionPersistence())
+      await flush()
+      await waitFor(() => expect(result.current.startupPending).toBe(false))
+      expect(mockGetCredentials).not.toHaveBeenCalled()
       expect(mockConnect).not.toHaveBeenCalled()
     })
   })

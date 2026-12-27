@@ -66,7 +66,7 @@
         "staySignedIn": "(jää sisselogituks)",
         "credentialsLoaded": "Mandaadid laaditud võtmehoidlast",
         "keychainSaveFailed": "Parooli ei salvestatud, sest süsteemi võtmehoidla on lukus või pole saadaval.",
-        "savedPasswordNotErased": "Salvestatud parooli ei õnnestunud sellest telefonist eemaldada. Fluux seda ei kasuta. Selle eemaldamiseks tühjenda Androidi seadetes Fluuxi salvestusruum.",
+        "savedPasswordNotErased": "Salvestatud parooli ei õnnestunud sellest telefonist eemaldada. Fluux seda ei kasuta ja proovib uuesti, kui järgmine kord välja logid või ilma valikuta „Jäta mind meelde“ sisse logid. Viimase abinõuna eemaldab Fluuxi salvestusruumi tühjendamine Androidi seadetes parooli, kuid kustutab ka kõik Fluuxi andmed sellest telefonist, sealhulgas sõnumid, mille otsustasid alles jätta.",
         "connecting": "Ühendamine...",
         "connect": "Ühenda",
         "showPassword": "Näita parooli",

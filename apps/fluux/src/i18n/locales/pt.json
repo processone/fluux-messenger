@@ -66,7 +66,7 @@
         "staySignedIn": "(manter sessão)",
         "credentialsLoaded": "Credenciais carregadas do Keychain",
         "keychainSaveFailed": "A sua palavra-passe não foi guardada porque o porta-chaves do sistema está bloqueado ou indisponível.",
-        "savedPasswordNotErased": "Não foi possível remover a palavra-passe guardada deste telemóvel. O Fluux não a vai usar. Para a remover, limpe o armazenamento do Fluux nas definições do Android.",
+        "savedPasswordNotErased": "Não foi possível remover a palavra-passe guardada deste telemóvel. O Fluux não a vai usar e tentará novamente da próxima vez que terminar sessão ou iniciar sessão sem «Lembrar-me». Em último recurso, limpar o armazenamento do Fluux nas definições do Android remove a palavra-passe, mas também apaga todos os dados do Fluux neste telemóvel, incluindo as mensagens que escolheu manter.",
         "connecting": "A ligar...",
         "connect": "Ligar",
         "showPassword": "Mostrar palavra-passe",

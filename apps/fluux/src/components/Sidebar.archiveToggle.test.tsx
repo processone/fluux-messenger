@@ -61,11 +61,9 @@ vi.mock('@/utils/performLogout', async (importOriginal) => ({
 }))
 
 // Mock SDK stores and hooks
-const mockSetError = vi.hoisted(() => vi.fn())
 vi.mock('@fluux/sdk', () => ({
   useXMPP: () => ({ client: { disconnect: vi.fn() } }),
   useRoomActions: () => ({ markAllRoomsRead: vi.fn() }),
-  connectionStore: { getState: () => ({ setError: mockSetError }) },
 }))
 vi.mock('@fluux/sdk/react', () => ({
   useConnectionStore: (sel: (s: Record<string, unknown>) => unknown) =>
@@ -122,6 +120,7 @@ import { Sidebar } from './Sidebar'
 import { PartialLogoutCleanupError, performLogout } from '@/utils/performLogout'
 import { SavedCredentialsNotErasedError } from '@/utils/keychain'
 import { ToastContainer } from './ToastContainer'
+import { useToastStore } from '@/stores/toastStore'
 
 describe('Sidebar archive toggle', () => {
   beforeEach(() => {
@@ -155,17 +154,24 @@ describe('Sidebar archive toggle', () => {
     await waitFor(() => expect(screen.getByText('Cached messages cleared. Search index remains. Retry with Clear local data.')).toBeInTheDocument())
   })
 
-  // FLM-2167 review: logout has opened the login form by the time Android
-  // reports an unconfirmed erase, so the form's error line carries it.
-  it('shows on the login form that Android could not erase the saved password', async () => {
-    vi.mocked(performLogout).mockRejectedValueOnce(new SavedCredentialsNotErasedError(new Error('Saved sign-in could not be erased (IOException)')))
+  // FLM-2167 review: the sign-in form that logout opened shows an unconfirmed
+  // Android erase; a toast for it would only appear after the next sign-in.
+  it('leaves an unconfirmed Android erase to the sign-in form, with no toast', async () => {
+    useToastStore.setState({ toasts: [] })
+    const logout = Promise.reject(new SavedCredentialsNotErasedError(new Error('Saved sign-in could not be erased (IOException)')))
+    logout.catch(() => {})
+    vi.mocked(performLogout).mockReturnValueOnce(logout)
     render(
       <MemoryRouter initialEntries={['/messages']}>
         <Sidebar onViewChange={vi.fn()} savedOpener={{ problems: {}, open: vi.fn() }} />
       </MemoryRouter>
     )
     fireEvent.click(screen.getByRole('button', { name: 'Log out and clear data' }))
-    await waitFor(() => expect(mockSetError).toHaveBeenCalledWith('login.savedPasswordNotErased', 'unknown'))
+    await waitFor(() => expect(performLogout).toHaveBeenCalled())
+    // One task later, every handler of the settled logout has run.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(useToastStore.getState().toasts).toEqual([])
   })
 
   it('toggles between active and archived conversation lists from the Messages header', () => {

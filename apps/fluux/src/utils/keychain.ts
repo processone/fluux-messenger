@@ -7,6 +7,7 @@
 // Note: invoke is imported dynamically inside functions to avoid loading Tauri APIs in web mode
 
 import { platform } from '@/platform'
+import { savedPasswordKept } from '@/utils/savedPasswordNotice'
 
 export interface StoredCredentials {
   jid: string
@@ -55,7 +56,11 @@ function isKeychainUnavailable(error: unknown): boolean {
  * This allows showing the login form immediately on first run
  */
 export function hasSavedCredentials(): boolean {
-  return localStorage.getItem(STORAGE_KEY_HAS_CREDENTIALS) === 'true'
+  if (localStorage.getItem(STORAGE_KEY_HAS_CREDENTIALS) !== 'true') return false
+  // Android: a save asked before an unticked Remember me sign-in can land after
+  // that sign-in's erase gave up waiting, and set the flag again. The choice
+  // the sign-in form saved (xmpp-remember-me) still says not to use it.
+  return !usesAndroidCredentialStore() || localStorage.getItem('xmpp-remember-me') === 'true'
 }
 
 /**
@@ -95,6 +100,7 @@ export function resetKeychainLaunchStateForTesting(): void {
   keychainUnavailableThisLaunch = false
   androidStoreQueue = Promise.resolve()
   latestSave = Promise.resolve()
+  savedPasswordKept.setState(false, true)
 }
 
 /**
@@ -141,6 +147,7 @@ async function writeCredentials(
   // Set flag so we know to check keychain on next launch
   localStorage.setItem(STORAGE_KEY_HAS_CREDENTIALS, 'true')
   keychainUnavailableThisLaunch = false
+  savedPasswordKept.setState(false, true)
   console.log('[Fluux] Keychain: credentials saved')
 }
 
@@ -202,7 +209,8 @@ export async function getCredentials(): Promise<StoredCredentials | null> {
  * avoiding unnecessary macOS auth dialogs. Android erases whatever the flag
  * says, since its erase shows no prompt and the flag lags a save still
  * running, and rejects with SavedCredentialsNotErasedError when the erase is
- * not confirmed; elsewhere a failure is only logged.
+ * not confirmed, which also raises the sign-in form's notice
+ * (savedPasswordNotice.ts); elsewhere a failure is only logged.
  */
 export async function deleteCredentials(options: DeleteCredentialsOptions = {}): Promise<void> {
   const { force = false, purpose } = options
@@ -230,9 +238,17 @@ export async function deleteCredentials(options: DeleteCredentialsOptions = {}):
     }
     // Queued before any await, so a save asked after this call waits for it.
     // The flag follows the queue too: a save that finishes after the deadline
-    // below sets it again, and this erase clears it after that save.
+    // below sets it again, and this erase clears it after that save. An erase
+    // confirmed after that deadline also withdraws the notice it raised.
     const native = android
-      ? inAndroidStoreOrder(() => erase().finally(() => localStorage.removeItem(STORAGE_KEY_HAS_CREDENTIALS)))
+      ? inAndroidStoreOrder(async () => {
+        try {
+          await erase()
+          savedPasswordKept.setState(false, true)
+        } finally {
+          localStorage.removeItem(STORAGE_KEY_HAS_CREDENTIALS)
+        }
+      })
       : erase()
     const deleteOp = native.then(
       () => ({ ok: true as const }),
@@ -258,7 +274,10 @@ export async function deleteCredentials(options: DeleteCredentialsOptions = {}):
     console.log('[Fluux] Keychain: credentials deleted')
   } catch (error) {
     console.error('[Fluux] Keychain: failed to delete credentials:', error)
-    if (android) throw new SavedCredentialsNotErasedError(error)
+    if (android) {
+      savedPasswordKept.setState(true, true)
+      throw new SavedCredentialsNotErasedError(error)
+    }
   } finally {
     // Clear the local flag even when native keychain access fails/times out.
     // This prevents the app from repeatedly waiting on a broken keychain backend.

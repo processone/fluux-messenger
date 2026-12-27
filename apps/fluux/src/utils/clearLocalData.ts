@@ -62,6 +62,11 @@ interface ClearLocalDataOptions {
   searchPurgePrepared?: boolean
   logoutStillCurrent?: () => boolean
   /**
+   * Android logout's erase, started before disconnect. Waited for instead of
+   * erasing again, which could remove a sign-in saved since.
+   */
+  credentialsErase?: Promise<void>
+  /**
    * When true, clears all local account data.
    * Use for CLI --clear-storage and explicit full wipes only.
    */
@@ -151,7 +156,9 @@ export async function clearLocalData(options: ClearLocalDataOptions = {}): Promi
     // Only Android rejects, when its erase is not confirmed: the rest of the
     // wipe still runs, then the rejection reaches the caller.
     let credentialsKept: unknown = null
-    if (mayClearActiveLogin()) await deleteCredentials({ force: true }).catch((error) => { credentialsKept = error })
+    if (mayClearActiveLogin()) {
+      await (options.credentialsErase ?? deleteCredentials({ force: true })).catch((error) => { credentialsKept = error })
+    }
     console.log('[Fluux] clearLocalData: keychain done')
 
     // 6. Clear avatar cache only for explicit full wipe.

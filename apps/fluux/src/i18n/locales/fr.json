@@ -66,7 +66,7 @@
         "staySignedIn": "(rester connecté)",
         "credentialsLoaded": "Identifiants chargés depuis le Trousseau",
         "keychainSaveFailed": "Votre mot de passe n'a pas été enregistré, car le trousseau système est verrouillé ou indisponible.",
-        "savedPasswordNotErased": "Votre mot de passe enregistré n'a pas pu être supprimé de ce téléphone. Fluux ne l'utilisera pas. Pour le supprimer, effacez le stockage de Fluux dans les paramètres Android.",
+        "savedPasswordNotErased": "Votre mot de passe enregistré n'a pas pu être supprimé de ce téléphone. Fluux ne l'utilisera pas et réessaiera lors de votre prochaine déconnexion ou connexion sans « Se souvenir de moi ». En dernier recours, effacer le stockage de Fluux dans les paramètres Android supprime le mot de passe, mais efface aussi toutes les données de Fluux sur ce téléphone, y compris les messages que vous avez choisi de conserver.",
         "connecting": "Connexion...",
         "connect": "Se connecter",
         "showPassword": "Afficher le mot de passe",

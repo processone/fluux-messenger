@@ -66,7 +66,7 @@
         "staySignedIn": "(ibqa' konness)",
         "credentialsLoaded": "Kredenzjali mgħobbija mill-Keychain",
         "keychainSaveFailed": "Il-password tiegħek ma ġietx salvata għax il-keychain tas-sistema hija msakkra jew mhix disponibbli.",
-        "savedPasswordNotErased": "Il-password salvata tiegħek ma setgħetx titneħħa minn dan it-telefon. Fluux mhux se jużaha. Biex tneħħiha, ħassar il-ħażna ta' Fluux fis-settings ta' Android.",
+        "savedPasswordNotErased": "Il-password salvata tiegħek ma setgħetx titneħħa minn dan it-telefon. Fluux mhux se jużaha, u jerġa' jipprova d-darba li jmiss li toħroġ jew tidħol mingħajr “Ftakarni”. Bħala l-aħħar għażla, it-tħassir tal-ħażna ta' Fluux fis-settings ta' Android ineħħi l-password, iżda jħassar ukoll id-data kollha ta' Fluux fuq dan it-telefon, inklużi l-messaġġi li għażilt li żżomm.",
         "connecting": "Qed jikkonnettja...",
         "connect": "Ikkonnettja",
         "showPassword": "Uri password",

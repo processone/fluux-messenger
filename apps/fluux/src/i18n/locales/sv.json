@@ -66,7 +66,7 @@
         "staySignedIn": "(förbli inloggad)",
         "credentialsLoaded": "Inloggningsuppgifter laddade från nyckelringen",
         "keychainSaveFailed": "Lösenordet sparades inte eftersom systemnyckelringen är låst eller inte tillgänglig.",
-        "savedPasswordNotErased": "Det sparade lösenordet kunde inte tas bort från den här telefonen. Fluux använder det inte. Rensa lagringsutrymmet för Fluux i Android-inställningarna för att ta bort det.",
+        "savedPasswordNotErased": "Det sparade lösenordet kunde inte tas bort från den här telefonen. Fluux använder det inte och försöker igen nästa gång du loggar ut eller loggar in utan ”Kom ihåg mig”. Som en sista utväg tar du bort lösenordet genom att rensa lagringsutrymmet för Fluux i Android-inställningarna, men då raderas också all Fluux-data på telefonen, även meddelanden som du valde att behålla.",
         "connecting": "Ansluter...",
         "connect": "Anslut",
         "showPassword": "Visa lösenord",

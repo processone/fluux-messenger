@@ -66,7 +66,7 @@
         "staySignedIn": "(pysy kirjautuneena)",
         "credentialsLoaded": "Tunnukset ladattu avainnipusta",
         "keychainSaveFailed": "Salasanaasi ei tallennettu, koska järjestelmän avainnippu on lukittu tai ei käytettävissä.",
-        "savedPasswordNotErased": "Tallennettua salasanaasi ei voitu poistaa tästä puhelimesta. Fluux ei käytä sitä. Poista se tyhjentämällä Fluuxin tallennustila Androidin asetuksista.",
+        "savedPasswordNotErased": "Tallennettua salasanaasi ei voitu poistaa tästä puhelimesta. Fluux ei käytä sitä ja yrittää uudelleen, kun seuraavan kerran kirjaudut ulos tai kirjaudut sisään ilman Muista minut -valintaa. Viimeisenä keinona Fluuxin tallennustilan tyhjentäminen Androidin asetuksista poistaa salasanan, mutta se poistaa myös kaikki Fluuxin tiedot tästä puhelimesta, myös viestit, jotka valitsit säilyttää.",
         "connecting": "Yhdistetään...",
         "connect": "Yhdistä",
         "showPassword": "Näytä salasana",

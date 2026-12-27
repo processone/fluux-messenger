@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { renderHook } from '@testing-library/react'
+import { renderHook, waitFor } from '@testing-library/react'
 import type { ConnectionStatus } from '@fluux/sdk'
 import { useSessionPersistence } from './useSessionPersistence'
 
@@ -102,6 +102,21 @@ describe('useSessionPersistence — keychain retry one-shot (issue #995)', () =>
       server: 'process-one.net',
       fallbackWebSocketUrl: 'wss://chat.process-one.net/xmpp',
     }))
+  })
+
+  // FLM-2167 review, the captain's choice: on Android the saved password is
+  // bound to its server, so a server chosen since gets no retry with it.
+  it('does not retry on Android with a password saved for another server', async () => {
+    setPlatformForTesting({ shell: 'mobile', os: 'android' })
+    localStorage.setItem('xmpp-last-server', 'other.example.net')
+    try {
+      const { result } = renderHook(() => useSessionPersistence())
+      // The startup stays pending while a retry runs, and ends once it is refused.
+      await waitFor(() => expect(result.current.startupPending).toBe(false))
+      expect(mockConnect).not.toHaveBeenCalled()
+    } finally {
+      setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+    }
   })
 
   // The approved plan requires an explicit choice before lower protection is used: a refusal

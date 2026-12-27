@@ -66,7 +66,7 @@
         "staySignedIn": "(fan logáilte isteach)",
         "credentialsLoaded": "Dintiúir luchtaithe ó Keychain",
         "keychainSaveFailed": "Níor sábháladh do phasfhocal mar go bhfuil fáinne eochracha an chórais faoi ghlas nó nach bhfuil sé ar fáil.",
-        "savedPasswordNotErased": "Níorbh fhéidir do phasfhocal sábháilte a bhaint den fhón seo. Ní úsáidfidh Fluux é. Chun é a bhaint, glan stóras Fluux i socruithe Android.",
+        "savedPasswordNotErased": "Níorbh fhéidir do phasfhocal sábháilte a bhaint den fhón seo. Ní úsáidfidh Fluux é, agus déanfaidh sé iarracht arís an chéad uair eile a logálann tú amach nó a logálann tú isteach gan “Cuimhnigh orm”. Mar rogha dheireanach, baintear an pasfhocal má ghlantar stóras Fluux i socruithe Android, ach scriostar sonraí uile Fluux ar an bhfón seo freisin, lena n-áirítear teachtaireachtaí a roghnaigh tú a choinneáil.",
         "connecting": "Ag ceangal...",
         "connect": "Ceangail",
         "showPassword": "Taispeáin pasfhocal",
