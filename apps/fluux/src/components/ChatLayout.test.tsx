@@ -10,6 +10,7 @@ import type { Contact, PresenceStatus } from '@fluux/sdk'
 import { setPlatformForTesting } from '@/platform'
 import { useMessageRequestPreviewStore } from '@/stores/messageRequestPreviewStore'
 import { useSavedScopeStore } from '@/stores/savedScopeStore'
+import { noteSavedScope } from '@/utils/listOrigin'
 
 // Use vi.hoisted() so mock functions are available when vi.mock factory runs
 // (vi.mock is hoisted above imports, so regular variables aren't defined yet)
@@ -146,6 +147,7 @@ function ChatLayoutWithProbe({ initialRoute = '/messages' }: { initialRoute?: st
 
 // Mock SDK hooks
 vi.mock('@fluux/sdk', () => ({
+  usePresence: () => ({ lastUserPreference: 'online' }),
   savedStore: { getState: () => ({ refusals: 0 }), subscribe: () => () => {} },
   useChat: () => ({
     activeConversationId: getMockState().activeConversationId,
@@ -573,10 +575,11 @@ vi.mock('./Sidebar', () => ({
 }))
 
 vi.mock('./ChatView', () => ({
-  ChatView: ({ onBack, onShowProfile }: { onBack: () => void; onShowProfile?: (jid: string) => void }) => (
+  ChatView: ({ onBack, onShowProfile, onSwitchToMessages }: { onBack: () => void; onShowProfile?: (jid: string) => void; onSwitchToMessages?: (jid: string) => void }) => (
     <div data-testid="chat-view">
       <span>Conversation: {getMockState().activeConversationId}</span>
       <button type="button" data-testid="chat-back" onClick={onBack}>Back</button>
+      <button type="button" data-testid="chat-switch" onClick={() => onSwitchToMessages?.(getMockState().activeConversationId ?? '')}>Unarchived</button>
       <button
         type="button"
         data-testid="chat-show-profile"
@@ -736,7 +739,7 @@ describe('ChatLayout - Tab Memory', () => {
     // narrowed list, and the active conversation is released only once the router lands on it.
     it('keeps the Saved narrowing for the swipe back to the list a conversation was opened from', async () => {
       window.history.replaceState({ idx: 1, key: 'detail' }, '')
-      useSavedScopeStore.getState().setScope('alice@example.com')
+      noteSavedScope('saved-entry', 'alice@example.com')
       setMockState({ activeConversationId: 'alice@example.com' })
       render(
         <MemoryRouter initialEntries={['/saved', { pathname: '/messages/alice@example.com', state: { back: { idx: 0, key: 'saved-entry', list: 'saved' } } }]} initialIndex={1}>
@@ -745,7 +748,6 @@ describe('ChatLayout - Tab Memory', () => {
         </MemoryRouter>,
       )
       expect(useSavedScopeStore.getState().conversationJid).toBe('alice@example.com')
-
       const view = screen.getByTestId('chat-view')
       fireEvent.touchStart(view, { touches: [{ identifier: 1, clientX: 12, clientY: 300 }] })
       fireEvent.touchMove(view, { touches: [{ identifier: 1, clientX: 125, clientY: 312 }] })
@@ -755,6 +757,37 @@ describe('ChatLayout - Tab Memory', () => {
       await waitFor(() => expect(mockActivateConversation).toHaveBeenCalledWith(null))
       expect(useSavedScopeStore.getState().conversationJid).toBe('alice@example.com')
       useSavedScopeStore.getState().setScope(null)
+      window.history.replaceState(null, '')
+    })
+
+    // FLM-757: Back from a conversation to the thread that was open before it must leave that thread active.
+    it('keeps the earlier thread active when Back pops to it, not clearing the selection the landed route made', async () => {
+      window.history.replaceState({ idx: 1, key: 'bob-entry' }, '')
+      setMockState({ activeConversationId: 'bob@example.com' })
+      render(
+        <MemoryRouter initialEntries={['/messages/alice@example.com', { pathname: '/messages/bob@example.com', state: { back: { idx: 0, key: 'alice-entry' } } }]} initialIndex={1}>
+          <ChatLayout />
+          <HistoryProbe />
+        </MemoryRouter>,
+      )
+      fireEvent.click(screen.getByTestId('chat-back'))
+      await waitFor(() => expect(screen.getByTestId('probe-path').textContent).toBe('/messages/alice@example.com'))
+      await waitFor(() => expect(getMockState().activeConversationId).toBe('alice@example.com'))
+      window.history.replaceState(null, '')
+    })
+
+    it('does not add a second copy of the conversation when it is unarchived by sending', () => {
+      window.history.replaceState({ idx: 1, key: 'detail' }, '')
+      setMockState({ activeConversationId: 'alice@example.com' })
+      render(
+        <MemoryRouter initialEntries={['/search', { pathname: '/messages/alice%40example.com', state: { back: { idx: 0, key: 'search-entry', list: 'search' } } }]} initialIndex={1}>
+          <ChatLayout />
+          <HistoryProbe />
+        </MemoryRouter>,
+      )
+      fireEvent.click(screen.getByTestId('chat-switch'))
+      fireEvent.click(screen.getByTestId('probe-back'))
+      expect(screen.getByTestId('probe-path').textContent).toBe('/search')
       window.history.replaceState(null, '')
     })
 
@@ -905,6 +938,38 @@ describe('ChatLayout - Tab Memory', () => {
       fireEvent.touchEnd(view, { changedTouches: [{ identifier: 1, clientX: 120, clientY: 385 }] })
 
       expect(screen.getByTestId('probe-path').textContent).toBe('/messages/alice@example.com')
+    })
+  })
+
+  describe('Android app Back', () => {
+    let restorePlatform: () => void
+    let originalWidth: number
+    beforeEach(() => {
+      restorePlatform = setPlatformForTesting({ shell: 'mobile', os: 'android' })
+      originalWidth = window.innerWidth
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
+    })
+    afterEach(() => {
+      restorePlatform()
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
+    })
+
+    // FLM-757: the header Back button is not Android's system Back, so it dismisses a docked keyboard first.
+    it('dismisses the docked keyboard on the first press of the header Back button', () => {
+      setMockState({ activeConversationId: 'alice@example.com' })
+      render(<ChatLayoutWithProbe initialRoute="/messages/alice@example.com" />)
+      const composer = document.createElement('textarea')
+      document.body.appendChild(composer)
+      composer.focus()
+      document.documentElement.dataset.keyboardDocked = 'true'
+      try {
+        fireEvent.click(screen.getByTestId('chat-back'))
+        expect(composer).not.toHaveFocus()
+        expect(screen.getByTestId('probe-path').textContent).toBe('/messages/alice@example.com')
+      } finally {
+        delete document.documentElement.dataset.keyboardDocked
+        composer.remove()
+      }
     })
   })
 

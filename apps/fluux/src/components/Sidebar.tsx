@@ -6,7 +6,7 @@ import { useToastStore } from '@/stores/toastStore'
 import { detectRenderLoop, trackSelectorChange } from '@/utils/renderLoopDetector'
 import { useLocation, useNavigationType } from 'react-router'
 import { hasEligibleRoomMention } from '@/utils/roomMention'
-import { noteListScroll, listRestoreTop, restoreScroll, noteOpener, openerFor, type ListName } from '@/utils/listOrigin'
+import { noteListScroll, listRestoreTop, restoreScroll, noteOpener, takeOpener, type ListName } from '@/utils/listOrigin'
 import { useWindowDrag, useRouteSync, useFollowUnarchivedActive } from '@/hooks'
 import { useHingePosture } from '@/hooks/useHingePosture'
 import { usePaneMode, RAIL_WIDTH_PX, LIST_WIDTH_REM } from '@/hooks/usePaneMode'
@@ -196,11 +196,17 @@ export function Sidebar({ onMoreBack, savedOpener, mobileRailOnly = false, previ
   const entryKey = previewList?.key ?? location.key
   // Back from a More page returns focus to the row that opened it from this More visit; a new visit
   // has a new history key, so an earlier visit's opener never applies.
+  // Only the return from the page that row opened restores it, and it applies once: coming back
+  // from another page that stood above More, such as Saved, leaves focus alone.
+  const cameFromBack = useRef<string | undefined>(undefined)
   useEffect(() => {
-    if (sidebarView !== 'more' || navigationType !== 'POP') return
-    const row = openerFor(entryKey)
+    const from = cameFromBack.current
+    if (sidebarView !== 'more' || navigationType !== 'POP' || previewList || from !== entryKey) return
+    const row = takeOpener(entryKey)
     if (row) sidebarRef.current?.querySelector<HTMLElement>(`button[data-more-row="${row}"], [data-more-row="${row}"] button`)?.focus()
-  }, [sidebarView, entryKey, navigationType])
+  }, [sidebarView, entryKey, navigationType, previewList])
+  const backKey = (location.state as { back?: { key?: string } } | null)?.back?.key
+  useEffect(() => { cameFromBack.current = backKey }, [location.key, backKey])
   // Back from a chat that opened out of Search or Saved restores that list's scroll position.
   useLayoutEffect(() => {
     // Saved lists inside this scroller; Search's results scroll inside SearchView itself.

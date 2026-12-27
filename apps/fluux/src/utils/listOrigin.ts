@@ -109,3 +109,24 @@ export function noteOpener(entryKey: string, row: string): void {
 export function openerFor(entryKey: string): string | undefined {
   return openers.get(entryKey)
 }
+
+/** The opener row, forgotten once taken: it applies to the return from its own page only. */
+export function takeOpener(entryKey: string): string | undefined {
+  const row = openers.get(entryKey)
+  openers.delete(entryKey)
+  return row
+}
+
+const savedScopes = new Map<string, string | null>()
+
+/** Remembers the conversation a Saved list entry was narrowed to, null for every message. */
+export function noteSavedScope(entryKey: string, scope: string | null): void {
+  savedScopes.delete(entryKey)
+  savedScopes.set(entryKey, scope)
+  if (savedScopes.size > MAX_ENTRIES) savedScopes.delete(savedScopes.keys().next().value as string)
+}
+
+/** The narrowing recorded for a Saved entry, or undefined when none was. */
+export function savedScopeFor(entryKey: string): string | null | undefined {
+  return savedScopes.get(entryKey)
+}

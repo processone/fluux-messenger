@@ -27,7 +27,7 @@ const StrangerRequestPreviewView = lazy(() => import('./StrangerRequestPreviewVi
 import { ShortcutHelp } from './ShortcutHelp'
 import { CommandPalette } from './CommandPalette'
 import { AppBar } from './AppBar'
-import { platform, isIosDevice } from '@/platform'
+import { platform } from '@/platform'
 import { ToastContainer } from './ToastContainer'
 import { CreateRoomModal } from './CreateRoomModal'
 import { BrowseRoomsModal } from './BrowseRoomsModal'
@@ -63,8 +63,8 @@ import { useReactionNotifications } from '@/hooks/useReactionNotifications'
 import { reportStartupShell } from '@/utils/startupRecovery'
 import { useEasterEggNotifications } from '@/hooks/useEasterEggNotifications'
 import { useBottomNav } from '@/components/sidebar-components/BottomNav'
-import { useLocation, useNavigate } from 'react-router'
-import { canPopToParent, historyIndex } from '@/utils/listOrigin'
+import { useLocation, useNavigate, useNavigationType } from 'react-router'
+import { canPopToParent, historyIndex, isCompactPhone, noteSavedScope, savedScopeFor } from '@/utils/listOrigin'
 import { useFocusZones, useViewNavigation, usePaneMode, getPaneMode, occupantsCoverRoom, isMobileWeb, useWindowVisibility, useRouteSync, useDayBoundaryWatcher, type FocusZoneRefs } from '@/hooks'
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts'
 import { resolveEncryptionSubPage } from './settings-components/encryptionPages'
@@ -418,6 +418,7 @@ function ChatLayoutContent() {
   const { sidebarView: urlSidebarView, settingsCategory, settingsSubPage, activeJid } = useRouteSync()
   const routerNavigate = useNavigate()
   const routerLocation = useLocation()
+  const navigationType = useNavigationType()
 
   // Derive selectedContact from React state (selectedContactJid) with URL fallback (activeJid).
   // On mobile, React state and URL can briefly desync during navigation, causing the layout
@@ -956,14 +957,17 @@ function ChatLayoutContent() {
 
   // A popped conversation stays active until the router lands on its parent. Clearing it first would
   // end the iOS swipe preview and show the route's own list for a frame before the source list.
+  // A landed route that names a conversation or room activates it itself, so that selection is kept.
   const clearAfterPop = useRef<'chat' | 'room' | null>(null)
   useEffect(() => {
     const pending = clearAfterPop.current
     if (!pending) return
     clearAfterPop.current = null
+    const names = pending === 'chat' ? '/messages/' : '/rooms/'
+    if (routerLocation.pathname.startsWith(names)) return
     if (pending === 'chat') void activateConversation(null)
     else void activateRoom(null)
-  }, [routerLocation.key, activateConversation, activateRoom])
+  }, [routerLocation.key, routerLocation.pathname, activateConversation, activateRoom])
 
   const handleChatBack = () => {
     hasAutoSelectedRef.current = true
@@ -1110,8 +1114,9 @@ function ChatLayoutContent() {
         settingsHasContent,
     },
     () => {
-      // With the iPhone keyboard docked the first Back only dismisses it, like Android's native Back.
-      if ((sidebarView === 'messages' || sidebarView === 'rooms') && !previewJid && isIosDevice()
+      // With the phone keyboard docked, the first app Back or iOS swipe only dismisses it. Android's
+      // system Back dismisses it natively and never reaches this.
+      if ((sidebarView === 'messages' || sidebarView === 'rooms') && !previewJid && platform().shell === 'mobile'
         && document.documentElement.dataset.keyboardDocked === 'true') {
         ;(document.activeElement as HTMLElement | null)?.blur()
         return true
@@ -1200,12 +1205,24 @@ function ChatLayoutContent() {
   // The narrowing and the message shown in the central pane end with the Saved tab.
   useEffect(() => {
     if (sidebarView === 'saved') return
-    // A message opened from Saved keeps the list's narrowing while Back can pop to it, so the swipe
-    // preview and the list Back lands on show the same messages.
-    if (previewBackList?.list === 'saved') return
-    useSavedScopeStore.getState().setScope(null)
+    // A message opened from Saved shows that entry's own narrowing while Back can pop to it, so the
+    // swipe preview and the list Back lands on show the same messages.
+    useSavedScopeStore.getState().setScope(previewBackList?.list === 'saved' ? savedScopeFor(previewBackList.key) ?? null : null)
     useSavedSelectionStore.getState().select(null)
   }, [sidebarView, previewBackList?.list, previewBackList?.key])
+  // Each Saved entry keeps its own narrowing; landing on it by history restores that one.
+  const savedScope = useSavedScopeStore((s) => s.conversationJid)
+  const savedEntrySeen = useRef<string | null>(null)
+  useEffect(() => {
+    if (sidebarView !== 'saved') return
+    const key = routerLocation.key
+    if (savedEntrySeen.current !== key) {
+      savedEntrySeen.current = key
+      const recorded = navigationType === 'POP' ? savedScopeFor(key) : undefined
+      if (recorded !== undefined && recorded !== savedScope) { useSavedScopeStore.getState().setScope(recorded); return }
+    }
+    noteSavedScope(key, savedScope)
+  }, [sidebarView, routerLocation.key, savedScope, navigationType])
 
   // Handle starting a conversation from contact profile or double-click
   const handleStartConversation = (contact: Contact) => {
@@ -1495,7 +1512,7 @@ function ChatLayoutContent() {
             </ThreadPane>
           ) : activeConversationId ? (
             <ThreadPane retained={retainingThread}>
-              <ChatView key={activeConversationId} onRegisterDraftResume={registerDraftResume} onBack={() => mainPane.back(handleChatBack)} onSwitchToMessages={(conversationId) => navigateToMessages(conversationId)} mainContentRef={focusZoneRefs.mainContent} composerRef={focusZoneRefs.composer} findOnPageRef={findOnPageRef} onSearchInConversation={handleSearchInConversation} onShowSavedInConversation={handleShowSavedInConversation} onShowProfile={handleShowProfileFromRoom} />
+              <ChatView key={activeConversationId} onRegisterDraftResume={registerDraftResume} onBack={() => mainPane.back(handleChatBack)} onSwitchToMessages={(conversationId) => { if (!(isCompactPhone() && routerLocation.pathname === `/messages/${encodeURIComponent(conversationId)}`)) navigateToMessages(conversationId) }} mainContentRef={focusZoneRefs.mainContent} composerRef={focusZoneRefs.composer} findOnPageRef={findOnPageRef} onSearchInConversation={handleSearchInConversation} onShowSavedInConversation={handleShowSavedInConversation} onShowProfile={handleShowProfileFromRoom} />
             </ThreadPane>
           ) : selectedContact ? (
             <Suspense fallback={<ViewLoadingFallback />}>

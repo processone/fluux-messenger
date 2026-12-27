@@ -2,8 +2,8 @@
  * @vitest-environment jsdom
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { act, render, screen, fireEvent } from '@testing-library/react'
+import { MemoryRouter, useNavigate, useLocation } from 'react-router'
 
 const routed = vi.hoisted(() => ({ view: 'more' as string }))
 
@@ -24,7 +24,7 @@ vi.mock('./sidebar-components', () => ({
   BottomNav: ({ current }: { current?: string }) => <nav data-testid="bar" data-current={current} />,
   useBottomNav: () => true,
   MoreList: ({ onNavigate, account }: { onNavigate: (v: string) => void; account: React.ReactNode }) => (
-    <div>{account}<button type="button" onClick={() => onNavigate('settings')}>Settings row</button></div>
+    <div>{account}<button type="button" data-more-row="settings" onClick={() => onNavigate('settings')}>Settings row</button></div>
   ),
   AccountMenu: ({ onOpenProfile }: { onOpenProfile: () => void }) => (
     <>
@@ -116,18 +116,21 @@ vi.mock('@/stores/modalStore', () => ({
     }),
 }))
 
-vi.mock('@/hooks', () => ({
+vi.mock('@/hooks', async () => {
+  const { useLocation } = await import('react-router')
+  return {
   useClickOutside: vi.fn(),
   useWindowDrag: () => ({ dragRegionProps: {} }),
   useRouteSync: () => ({
-    sidebarView: routed.view,
+    sidebarView: useLocation().pathname === '/more' ? routed.view : 'messages',
     settingsCategory: null,
     navigateToSettings: vi.fn(),
     navigateToContacts: vi.fn(),
     navigateToMessages: vi.fn(),
   }),
   useFollowUnarchivedActive: vi.fn(),
-}))
+  }
+})
 
 import React from 'react'
 import { Sidebar } from './Sidebar'
@@ -159,5 +162,40 @@ describe('Sidebar on a phone (FLM-757)', () => {
     routed.view = 'messages'
     mount({ list: 'saved', key: 'saved-entry' })
     expect(screen.getByTestId('bar')).toHaveAttribute('data-current', 'saved')
+  })
+
+  // FLM-757: the opener row regains focus only on the return from the page it opened, and once.
+  describe('focus after returning to More', () => {
+    let go: ReturnType<typeof useNavigate>
+    let here: ReturnType<typeof useLocation>
+    const Probe = () => { go = useNavigate(); here = useLocation(); return null }
+    const open = (to: string) => act(() => { void go(to, { state: { back: { idx: 0, key: here.key } } }) })
+    const back = () => act(() => { void go(-1) })
+    const mountRouted = () => render(
+      <MemoryRouter initialEntries={['/more']}>
+        <Sidebar onViewChange={vi.fn()} savedOpener={{ problems: {}, open: vi.fn() }} />
+        <Probe />
+      </MemoryRouter>
+    )
+
+    it('focuses the row that opened the page when Back returns from it', () => {
+      mountRouted()
+      fireEvent.click(screen.getByRole('button', { name: 'Settings row' }))
+      open('/settings')
+      expect(screen.queryByRole('button', { name: 'Settings row' })).toBeNull()
+      back()
+      expect(screen.getByRole('button', { name: 'Settings row' })).toHaveFocus()
+    })
+
+    it('leaves focus alone when More is reached again from another page that stood above it', () => {
+      mountRouted()
+      fireEvent.click(screen.getByRole('button', { name: 'Settings row' }))
+      open('/settings')
+      back()
+      screen.getByRole('button', { name: 'Settings row' }).blur()
+      open('/saved')
+      back()
+      expect(screen.getByRole('button', { name: 'Settings row' })).not.toHaveFocus()
+    })
   })
 })
