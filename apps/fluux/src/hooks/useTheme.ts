@@ -4,7 +4,7 @@ import { resolveAccentPreset, useThemeStore } from '@/stores/themeStore'
 import type { AccentPreset, ThemeDefinition } from '@/themes/types'
 import { resolveTransparency } from '@/themes/transparency'
 import { guardedFocusRing, paintedFocusSurfaces, type FocusRgba } from '@/themes/focusRing'
-import { platform } from '@/platform'
+import { needsCachedWebPanelShadow, platform } from '@/platform'
 import { setIosAppearance } from '@/platform/ios/appearance'
 import { syncKeyboardBackdrop } from '@/platform/ios/keyboardBackdrop'
 import { measureSystemBodySize, rootFontSize } from '@/utils/systemTextSize'
@@ -335,6 +335,7 @@ export function useTheme() {
   // leave conversation text competing with the dialog when blur is unreliable.
   useEffect(() => {
     document.documentElement.dataset.platform = platform().os
+    document.documentElement.toggleAttribute('data-cached-panel-shadow', needsCachedWebPanelShadow())
   }, [])
 
   // Sets data-effects="full"|"reduced" on <html>. The "Reduced visual effects"
