@@ -247,6 +247,36 @@ describe.each(['chat', 'room'] as const)('%s activation contract', kind => {
     expect(changes).toEqual([{ active: B, jump: target }])
   })
 
+  it.skipIf(chat)('preserves a newer open triggered by a remote read marker', async () => {
+    const row = { ...createMessage('42', B, 'bob', 'read'), stanzaId: 'archive-42' }
+    await cache.saveMessages('room', [row])
+    roomStore.getState().applyRemoteDisplayed(B, row.stanzaId)
+    onTestFinished(roomStore.subscribe(
+      state => state.roomMeta.get(B)?.readPointer,
+      pointer => { if (pointer) start(C, 'winner') },
+    ))
+    await open(B, target)
+    expect(openings).toHaveLength(1)
+    await openings[0]
+    expect(changes).toEqual([{ active: C, jump: 'winner' }])
+  })
+
+  it.skipIf(chat)('leaves a new open intact when a subscriber starts it during publication', async () => {
+    holdReads()
+    onTestFinished(roomStore.subscribe(
+      state => state.activeRoomJid,
+      id => { if (id === B) start(C, 'winner') },
+    ))
+    start(B, target)
+    await finish(0)
+    expect(changes).toEqual([{ active: B, jump: target }])
+    expect(roomStore.getState()).toMatchObject({
+      activationPending: true, activationTarget: C, pendingActivation: { roomJid: C },
+    })
+    await finish(1)
+    expect(changes).toEqual([{ active: B, jump: target }, { active: C, jump: 'winner' }])
+  })
+
   it.skipIf(chat)('keeps a newer target when a subscriber removes the previous destination mid-activation', async () => {
     holdReads()
     start(B, target)

@@ -65,6 +65,7 @@ import {
 } from './shared/correctionHandoff'
 import { createArchiveSaveChain } from './shared/archiveSaveChain'
 import * as draftState from './shared/draftState'
+import { decideActivation } from './shared/activationDecision'
 import * as timeline from './shared/messageTimeline'
 import { shouldUpdateLastMessage, shouldReplaceLastMessage, isPreviewableMessage, findLastNonIgnoredMessage, isResolvedSamePreview } from './shared/lastMessageUtils'
 import { derivePreviewAfterMerge } from './shared/previewState'
@@ -3321,16 +3322,22 @@ export const roomStore = createStore<RoomState>()(
           foldOnce('around slice')
         }
       }
+      // Folding a marker can notify subscribers synchronously. Check ownership
+      // again before handing the slice to the active-room subscriber.
+      const decision = decideActivation(activation, get().pendingActivation, token === activationToken)
+      if (decision.kind === 'discard') return
       if (isCurrent()) activationSlices.set(activation, latest)
+
+      // Reopening the active room without a target keeps its existing jump.
+      // For a new room the tracker publishes the jump with the active ID.
+      if (decision.destination === get().activeRoomJid && decision.target) {
+        get().setTargetMessageId(decision.target)
+      } else {
+        get().setActiveRoom(decision.destination)
+      }
     } else {
       set({ activationTarget: roomJid })
       report?.('cancel')
-    }
-    // Set active and clear pending atomically (same React commit) so the view
-    // swaps straight from loading surface to content with no empty-state frame.
-    if (roomJid && roomJid === get().activeRoomJid && targetMessageId) {
-      get().setTargetMessageId(targetMessageId)
-    } else {
       get().setActiveRoom(roomJid)
     }
     if (token !== activationToken) return
