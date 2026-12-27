@@ -257,6 +257,20 @@ buttons, so a tall picture never covers them, and the picture and its filename
 end above the larger of `--android-navigation-inset-bottom` and
 `env(safe-area-inset-bottom)`, clear of the gesture handle.
 
+## Navigation bar at the side
+
+With three-button navigation, a phone in landscape moves the navigation bar to a side:
+the left at 270 degrees, the right at 90. Android System WebView 133 leaves that bar out
+of `env(safe-area-inset-left)` and `env(safe-area-inset-right)`, so it covered the icon
+rail on one side and the Send button and header More actions on the other. The plugin
+publishes the bar's side insets, in density-independent pixels, as
+`--android-navigation-inset-left` and `--android-navigation-inset-right`. The app's side
+padding uses the larger of each and the matching `env()` inset, so a WebView that already
+counts the bar never adds it twice, and the display cutout on the other side keeps its own
+inset. The landscape pane rule in `usePaneMode.ts` measures the width between the same
+insets. Gesture navigation and portrait report 0 on both sides. Overlays that read
+`env()` themselves, such as touch menus, do not use the native value.
+
 ## Proxy, generated configuration and limitations
 
 The proxy supports STARTTLS, direct TLS and SRV discovery using Android's active

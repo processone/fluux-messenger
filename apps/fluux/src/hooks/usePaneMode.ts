@@ -63,7 +63,8 @@ const ATTRIBUTE_VALUE: Record<PaneMode, string> = { one: 'one', two: 'two', 'sli
 let probe: HTMLElement | null = null
 
 /** An element whose padding is the side insets and whose width is one rem, so the browser
- *  resolves env() and the root font size, and a ResizeObserver sees either change. */
+ *  resolves env() and the root font size, and a ResizeObserver sees either change. The insets
+ *  are the ones #root's padding takes in index.css, Android's side navigation bar included. */
 function ensureProbe(): HTMLElement | null {
   if (typeof document === 'undefined' || !document.body) return null
   if (probe?.isConnected) return probe
@@ -71,7 +72,8 @@ function ensureProbe(): HTMLElement | null {
   probe.setAttribute('aria-hidden', 'true')
   probe.style.cssText =
     'position:fixed;top:0;left:0;height:0;width:1rem;box-sizing:content-box;visibility:hidden;pointer-events:none;' +
-    'padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)'
+    'padding-left:max(env(safe-area-inset-left,0px),var(--android-navigation-inset-left,0px));' +
+    'padding-right:max(env(safe-area-inset-right,0px),var(--android-navigation-inset-right,0px))'
   document.body.appendChild(probe)
   return probe
 }

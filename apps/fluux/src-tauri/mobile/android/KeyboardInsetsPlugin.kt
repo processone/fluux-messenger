@@ -48,12 +48,19 @@ class KeyboardInsetsPlugin(private val activity: Activity) : Plugin(activity) {
             // WebView can expose a zero CSS safe area despite a visible native navigation bar.
             // Publish dp, not physical pixels; the page reconciles this with env() rather than adding both.
             val density = view.resources.displayMetrics.density
-            val navigation = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom / density
+            val navigationBars = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
+            // A phone in landscape with three-button navigation moves the bar to a side: the left at
+            // 270 degrees, the right at 90. Its bottom inset is then 0.
+            val navigation = navigationBars.bottom / density
+            val navigationLeft = navigationBars.left / density
+            val navigationRight = navigationBars.right / density
             // WebView 133 fills env(safe-area-inset-top) from the display cutout alone, so in landscape,
             // where the cutout is on a side, the status bar covers the page's header. A hidden bar reports 0.
             val systemBarsTop = insets.getInsets(WindowInsetsCompat.Type.systemBars()).top / density
             findWebView(view)?.evaluateJavascript(
                 "document.documentElement.style.setProperty('--android-navigation-inset-bottom', '${navigation}px');" +
+                    "document.documentElement.style.setProperty('--android-navigation-inset-left', '${navigationLeft}px');" +
+                    "document.documentElement.style.setProperty('--android-navigation-inset-right', '${navigationRight}px');" +
                     "document.documentElement.style.setProperty('--android-system-bars-inset-top', '${systemBarsTop}px');" +
                     "document.documentElement.dataset.keyboardDocked = '$docked';", null
             )
