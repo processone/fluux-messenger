@@ -117,6 +117,7 @@ const SUITES = [
   { name: 'xmpp-middleware', testMatch: 'xmpp-middleware.ts' },
   { name: 'hinge-layout', testMatch: 'hinge-layout.ts' },
   { name: 'landscape-panes', testMatch: 'landscape-panes.ts' },
+  { name: 'android-status-bar', testMatch: 'android-status-bar-inset.ts' },
   { name: 'harness-activate-chat', testMatch: 'harness-activate-chat.ts' },
   { name: 'harness-navigate-room', testMatch: 'harness-navigate-room.ts' },
   { name: 'harness-boot-readiness', testMatch: 'harness-boot-readiness.ts' },

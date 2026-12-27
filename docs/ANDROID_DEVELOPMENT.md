@@ -215,6 +215,17 @@ keeping the account button above the navigation area without widening the gap tw
 When the keyboard is docked, the footer keeps its ordinary WebView spacing. The icon
 rail and other sidebar surfaces do not use the native fallback.
 
+## Status bar
+
+The plugin also publishes the system bars' top inset, in density-independent pixels,
+as `--android-system-bars-inset-top`. The app's top padding uses the larger of that
+value and `env(safe-area-inset-top)`. Android System WebView 133 fills the CSS top
+inset from the display cutout alone. In landscape the cutout is on a side, so that
+inset reads 0 and the status bar would cover the header. A WebView that does count
+the status bar reports the same edge, and the larger value keeps it from being added
+twice. A hidden status bar reports 0. Overlays that read `env(safe-area-inset-top)`
+themselves, such as touch menus and toasts, do not use the native value.
+
 ## Proxy, generated configuration and limitations
 
 The proxy supports STARTTLS, direct TLS and SRV discovery using Android's active
