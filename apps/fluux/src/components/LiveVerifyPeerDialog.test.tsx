@@ -54,6 +54,15 @@ describe('live verification dialog', () => {
     expect(h.manager.setIdentityTrust).toHaveBeenCalledExactlyOnceWith('openpgp', request.peer, fingerprint, 'verified')
   })
 
+  it('closes before starting without a failed-check notification', () => {
+    const manager = { onSasSession: () => () => {}, startSasCheck: vi.fn() }
+    const onClose = vi.fn()
+    render(<LiveVerifyPeerDialog manager={manager as unknown as E2EEManager} peerJid={request.peer} peerName="Bob" peerFingerprint={fingerprint} peerIdentityId={fingerprint} ownFingerprint={request.ownFingerprint} onClose={onClose} onSaved={() => {}} />)
+    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
+    expect(onClose).toHaveBeenCalledExactlyOnceWith('not-started')
+    expect(manager.startSasCheck).not.toHaveBeenCalled()
+  })
+
   it('starts only one check when React replays effects', async () => {
     const manager = {
       onSasSession: () => () => {},

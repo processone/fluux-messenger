@@ -83,6 +83,7 @@ describe('live SAS dialog lifecycle', () => {
     const next = liveSasReducer(first, { type: 'begin', peer: session.peer, fingerprint })
     const late = liveSasReducer(next, { type: 'transition', token: first.token!, session: authenticated })
     expect(late.phase).toBe('starting')
+    expect(late.pending).toHaveLength(0)
     expect(authenticatedSasIdentity(late)).toBeNull()
   })
 
@@ -132,6 +133,7 @@ describe('live SAS dialog lifecycle', () => {
     const state = begin()
     const other = liveSasReducer(state, { type: 'bind', token: state.token!, session: { ...authenticated, peer: 'mallory@example.com' } })
     expect(other.phase).toBe('starting')
+    expect(other.sessionId).toBeNull()
     expect(authenticatedSasIdentity(other)).toBeNull()
   })
 })
