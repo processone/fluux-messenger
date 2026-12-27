@@ -153,12 +153,7 @@ export async function clearLocalData(options: ClearLocalDataOptions = {}): Promi
 
     // 5. Delete saved credentials from the native store (desktop, iOS, Android; no-op on web)
     // Force deletion even if localStorage flags were already cleared above.
-    // Only Android rejects, when its erase is not confirmed: the rest of the
-    // wipe still runs, then the rejection reaches the caller.
-    let credentialsKept: unknown = null
-    if (mayClearActiveLogin()) {
-      await (options.credentialsErase ?? deleteCredentials({ force: true })).catch((error) => { credentialsKept = error })
-    }
+    if (mayClearActiveLogin()) await (options.credentialsErase ?? deleteCredentials({ force: true }))
     console.log('[Fluux] clearLocalData: keychain done')
 
     // 6. Clear avatar cache only for explicit full wipe.
@@ -172,7 +167,6 @@ export async function clearLocalData(options: ClearLocalDataOptions = {}): Promi
       await clearCachedPassphrase(scopedJid)
     }
     console.log('[Fluux] clearLocalData: complete')
-    if (credentialsKept) throw credentialsKept
   } finally {
     if (allAccounts) purgeBadgeDiagnostics()
     // 7. Reset URL to clear any stale conversation/room JID from the hash.

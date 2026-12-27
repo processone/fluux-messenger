@@ -1,6 +1,6 @@
 import { prepareSearchLogout, chatStore, roomStore, connectionStore, getBareJid, getStorageScopeJid } from '@fluux/sdk'
 import { clearSession } from '@/utils/sessionStorage'
-import { deleteCredentials, SavedCredentialsNotErasedError } from '@/utils/keychain'
+import { deleteCredentials } from '@/utils/keychain'
 import { clearLocalData, clearAutoReconnectCredentials } from '@/utils/clearLocalData'
 import { endPushSession, type PushRegistrar } from '@/hooks/useNativePush'
 import { captureLogoutIntent, logoutPreparation, markConnectActive, markLoggedOut } from '@/utils/reconnectIntent'
@@ -94,10 +94,7 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
     // sign-in form: a sign-in made there saves after this erase in the store's
     // queue, so it can neither cancel this erase nor be removed by it. Waited
     // for below only while this logout is still current.
-    if (host.shell === 'mobile' && host.os === 'android') {
-      forgetting = deleteCredentials()
-      forgetting.catch(() => {})
-    }
+    if (host.shell === 'mobile' && host.os === 'android') forgetting = deleteCredentials()
 
     // Disconnect removes the local FAST token synchronously. An automatic
     // reload must wait for that handoff, but not for the server round-trip.
@@ -128,9 +125,7 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
   clearSession()
 
   if (shouldCleanLocalData) {
-    await clearLocalData({ accountJid: jid, searchPurgePrepared: true, logoutStillCurrent, credentialsErase: forgetting }).catch((error) => {
-      if (error instanceof SavedCredentialsNotErasedError) throw error
-    })
+    await clearLocalData({ accountJid: jid, searchPurgePrepared: true, logoutStillCurrent, credentialsErase: forgetting }).catch(() => {})
     return
   }
 
@@ -145,8 +140,7 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
     // Only explicit macOS logout uses the longer authorization deadline.
     await deleteCredentials({ purpose: 'logout' }).catch(() => {})
   } else if (forgetting) {
-    // Android bounds its own erase and rejects when it is not confirmed, which
-    // the caller tells the person about.
+    // Android bounds its own wait for the erase it started above.
     await forgetting
   } else {
     // Preserve the previous outer bound on other platforms, including import/IPC stalls.

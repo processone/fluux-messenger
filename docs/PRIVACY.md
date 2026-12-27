@@ -129,8 +129,9 @@ On iOS and supported desktop platforms, remembered login credentials use the
 system credential store. On Android, Fluux keeps the one remembered login in a
 file in its private app storage, encrypted with a key that the Android Keystore
 generates and never exports. The file is left out of cloud backups and device
-transfers. Logging out or signing in without Remember me deletes it; when the
-deletion cannot be confirmed, the app says so and no longer uses the password.
+transfers. Logging out or signing in without Remember me deletes it; when
+Android reports that the deletion failed, the app says so and no longer uses the
+password.
 Clearing Fluux's storage in Android settings deletes it together with all other
 local Fluux data. Session credentials also use session storage. Native OpenPGP
 keys use app files and keychain protection where available; some desktop

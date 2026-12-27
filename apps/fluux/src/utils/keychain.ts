@@ -63,17 +63,6 @@ export function hasSavedCredentials(): boolean {
   return !usesAndroidCredentialStore() || localStorage.getItem('xmpp-remember-me') === 'true'
 }
 
-/**
- * Thrown on Android when its native store could not confirm an erase (refused
- * or timed out), so logout and a Remember me opt-out can say the password may
- * still be on the phone.
- */
-export class SavedCredentialsNotErasedError extends Error {
-  constructor(cause: unknown) {
-    super('The saved sign-in could not be confirmed erased', { cause })
-  }
-}
-
 // Android's store (CredentialStorePlugin.kt) erases without a prompt and
 // confirms each erase, unlike a keychain; deleteCredentials relies on both.
 function usesAndroidCredentialStore(): boolean {
@@ -83,7 +72,8 @@ function usesAndroidCredentialStore(): boolean {
 
 // Android's saves and erases, each settled either way, chained in the order
 // they were asked: an erase then lands after every earlier save and before
-// every later one.
+// every later one. Each one sets the erase notice (savedPasswordNotice.ts) when
+// it finishes, so the notice follows the latest change the store made.
 let androidStoreQueue: Promise<unknown> = Promise.resolve()
 
 function inAndroidStoreOrder<T>(task: () => Promise<T>): Promise<T> {
@@ -208,9 +198,8 @@ export async function getCredentials(): Promise<StoredCredentials | null> {
  * Skips the keychain call if no credentials were previously saved,
  * avoiding unnecessary macOS auth dialogs. Android erases whatever the flag
  * says, since its erase shows no prompt and the flag lags a save still
- * running, and rejects with SavedCredentialsNotErasedError when the erase is
- * not confirmed, which also raises the sign-in form's notice
- * (savedPasswordNotice.ts); elsewhere a failure is only logged.
+ * running. A failure is only logged; on Android the erase notice
+ * (savedPasswordNotice.ts) shows it.
  */
 export async function deleteCredentials(options: DeleteCredentialsOptions = {}): Promise<void> {
   const { force = false, purpose } = options
@@ -238,13 +227,17 @@ export async function deleteCredentials(options: DeleteCredentialsOptions = {}):
     }
     // Queued before any await, so a save asked after this call waits for it.
     // The flag follows the queue too: a save that finishes after the deadline
-    // below sets it again, and this erase clears it after that save. An erase
-    // confirmed after that deadline also withdraws the notice it raised.
+    // below sets it again, and this erase clears it after that save. The
+    // notice is set when the erase itself finishes, not at that deadline,
+    // which an earlier save still running can outlast.
     const native = android
       ? inAndroidStoreOrder(async () => {
         try {
           await erase()
           savedPasswordKept.setState(false, true)
+        } catch (error) {
+          savedPasswordKept.setState(true, true)
+          throw error
         } finally {
           localStorage.removeItem(STORAGE_KEY_HAS_CREDENTIALS)
         }
@@ -274,10 +267,6 @@ export async function deleteCredentials(options: DeleteCredentialsOptions = {}):
     console.log('[Fluux] Keychain: credentials deleted')
   } catch (error) {
     console.error('[Fluux] Keychain: failed to delete credentials:', error)
-    if (android) {
-      savedPasswordKept.setState(true, true)
-      throw new SavedCredentialsNotErasedError(error)
-    }
   } finally {
     // Clear the local flag even when native keychain access fails/times out.
     // This prevents the app from repeatedly waiting on a broken keychain backend.

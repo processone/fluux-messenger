@@ -16,7 +16,7 @@ import { Loader2, KeyRound, Eye, EyeOff, Wrench, AlertTriangle } from 'lucide-re
 import { saveSession } from '@/utils/sessionStorage'
 import { onSignInAccepted } from '@/utils/signInAccepted'
 import { getResource } from '@/utils/xmppResource'
-import { hasSavedCredentials, getCredentials, saveCredentials, deleteCredentials, SavedCredentialsNotErasedError, type StoredCredentials } from '@/utils/keychain'
+import { hasSavedCredentials, getCredentials, saveCredentials, deleteCredentials, type StoredCredentials } from '@/utils/keychain'
 import { savedPasswordKept } from '@/utils/savedPasswordNotice'
 import { platform } from '@/platform'
 import { getConnectionServerOptions } from '@/config/wellKnownServers'
@@ -481,11 +481,6 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
           setLoadedFromKeychain(false)
         } catch (err) {
           console.error('Failed to delete credentials from keychain:', err)
-          // This form shows it until it closes; as with a failed save, the
-          // chat view's toasts show it once online.
-          if (err instanceof SavedCredentialsNotErasedError) {
-            useToastStore.getState().addToast('error', t('login.savedPasswordNotErased'), 0)
-          }
         }
       }
     }
@@ -760,7 +755,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
             </div>
           )}
 
-          {/* Android: an erase of the saved password went unconfirmed. Apart from
+          {/* Android: the store refused to erase the saved password. Apart from
               the connection error, which would also open the server field. */}
           {passwordKept && (
             <div role="alert" className="p-3 bg-fluux-red/20 border border-fluux-red/50 rounded-lg text-fluux-error text-sm flex gap-2">

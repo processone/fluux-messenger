@@ -304,18 +304,18 @@ and signing in with Remember me unticked delete the file without decrypting it,
 and the plugin confirms it is gone; saves and deletions run one at a time in the
 order asked, so a deletion lands after every earlier save and before every later
 one. Logout asks for its deletion before it disconnects, so a sign-in made on the
-form that opens saves after it. When a deletion is not confirmed, the sign-in form
-says so for the rest of that launch, or until a later deletion or save replaces
-the record. The notice is kept in memory only, so it is gone once Android ends the
-app, although the app still leaves the kept password unused. Clearing Fluux's
-storage in Android settings is the last resort, and also deletes all other local
-Fluux data. Only a read that finds no file, or one the key cannot open, clears the
-web app's saved-sign-in flag; any other read failure keeps it, so the next launch
-tries again. Startup and the login form use the saved password only while the
-Remember me choice saved at the last sign-in is on, and only for the account and
-server last entered in the form, not after logout; the form drops it when either
-changes. A FAST token, when the server offers one, stays in WebView storage as on
-desktop. Re-run
+form that opens saves after it. When the plugin reports that a deletion failed,
+the sign-in form and the chat view say so for the rest of that launch, or until a
+later deletion or save replaces the record. The notice is kept in memory only, so
+it is gone once Android ends the app, although the app still leaves the kept
+password unused. Clearing Fluux's storage in Android settings is the last resort,
+and also deletes all other local Fluux data. Only a read that finds no file, or
+one the key cannot open, clears the web app's saved-sign-in flag; any other read
+failure keeps it, so the next launch tries again. Startup and the login form use
+the saved password only while the Remember me choice saved at the last sign-in is
+on, and only for the account and server last entered in the form, not after
+logout; the form drops it when either changes. A FAST token, when the server
+offers one, stays in WebView storage as on desktop. Re-run
 `npm run tauri:android:prepare -w @xmpp/fluux` after editing the plugin.
 
 ## Troubleshooting and validation

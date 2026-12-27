@@ -17,7 +17,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 }))
 
 // Import after mocking
-import { hasSavedCredentials, saveCredentials, getCredentials, deleteCredentials, resetKeychainLaunchStateForTesting, SavedCredentialsNotErasedError } from './keychain'
+import { hasSavedCredentials, saveCredentials, getCredentials, deleteCredentials, resetKeychainLaunchStateForTesting } from './keychain'
 import { savedPasswordKept } from './savedPasswordNotice'
 
 const STORAGE_KEY = 'xmpp-has-saved-credentials'
@@ -279,33 +279,6 @@ describe('keychain utilities', () => {
       expect(hasSavedCredentials()).toBe(true)
     })
 
-    // FLM-2167 review: an Android erase that its store did not confirm reaches
-    // logout and the login form, which tell the person.
-    it('rejects on Android when its store refuses the erase', async () => {
-      usePlatform('mobile', 'android')
-      localStorage.setItem(STORAGE_KEY, 'true')
-      mockInvoke.mockRejectedValue(new Error('Saved sign-in could not be erased (IOException)'))
-      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
-
-      await expect(deleteCredentials()).rejects.toBeInstanceOf(SavedCredentialsNotErasedError)
-      expect(hasSavedCredentials()).toBe(false)
-      errors.mockRestore()
-    })
-
-    it('rejects on Android when its store does not answer the erase in time', async () => {
-      usePlatform('mobile', 'android')
-      vi.useFakeTimers()
-      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
-      try {
-        mockInvoke.mockReturnValue(new Promise(() => {}))
-        const outcome = deleteCredentials().then(() => 'erased', (error: unknown) => error)
-        await vi.dynamicImportSettled()
-        await vi.advanceTimersByTimeAsync(2500)
-
-        expect(await outcome).toBeInstanceOf(SavedCredentialsNotErasedError)
-      } finally { errors.mockRestore(); vi.useRealTimers() }
-    })
-
     // FLM-2167 review: an unticked Remember me sign-in whose erase gave up
     // waiting behind an earlier save must not have that save make the
     // password usable again.
@@ -323,9 +296,9 @@ describe('keychain utilities', () => {
         await vi.dynamicImportSettled()
         // The unticked sign-in saves its choice, then erases (LoginScreen).
         localStorage.setItem('xmpp-remember-me', 'false')
-        const erase = deleteCredentials().then(() => 'erased', (error: unknown) => error)
+        const erase = deleteCredentials()
         await vi.advanceTimersByTimeAsync(2500)
-        expect(await erase).toBeInstanceOf(SavedCredentialsNotErasedError)
+        await erase
 
         releaseSave()
         await save
@@ -334,43 +307,69 @@ describe('keychain utilities', () => {
       } finally { errors.mockRestore(); vi.useRealTimers() }
     })
 
-    // FLM-2167 review: the sign-in form shows an unconfirmed Android erase
-    // until a later erase or save replaces the record.
-    it('raises the notice for an unconfirmed Android erase until a later save or erase is confirmed', async () => {
+    // FLM-2167 review: the sign-in form and the chat view show a saved
+    // password Android refused to erase, until a later erase (below) or save
+    // replaces the record; a refused erase is logged, not thrown, and clears
+    // the flag.
+    it('raises the notice for a refused Android erase until a later save replaces the record', async () => {
       usePlatform('mobile', 'android')
+      localStorage.setItem(STORAGE_KEY, 'true')
+      localStorage.setItem('xmpp-remember-me', 'true')
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
-      const refuseErase = () => mockInvoke.mockRejectedValueOnce(new Error('Saved sign-in could not be erased (IOException)'))
       try {
-        refuseErase()
-        await deleteCredentials().catch(() => {})
+        mockInvoke.mockRejectedValueOnce(new Error('Saved sign-in could not be erased (IOException)'))
+        await deleteCredentials()
         expect(savedPasswordKept.getState()).toBe(true)
+        expect(hasSavedCredentials()).toBe(false)
+
         mockInvoke.mockResolvedValueOnce(undefined)
         await saveCredentials('user@example.com', 'secret', null)
-        expect(savedPasswordKept.getState()).toBe(false)
-
-        refuseErase()
-        await deleteCredentials().catch(() => {})
-        expect(savedPasswordKept.getState()).toBe(true)
-        mockInvoke.mockResolvedValueOnce(undefined)
-        await deleteCredentials()
         expect(savedPasswordKept.getState()).toBe(false)
       } finally { errors.mockRestore() }
     })
 
-    it('withdraws the notice when an Android erase is confirmed after its deadline', async () => {
+    // FLM-2167 review: the notice follows what the store did, in its order,
+    // not the deadline logout and sign-in stop waiting at, which an earlier
+    // save still running can outlast.
+    it('keeps the notice for a refused Android erase when an earlier save finishes after its deadline', async () => {
       usePlatform('mobile', 'android')
       vi.useFakeTimers()
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
       try {
-        let confirmErase!: () => void
-        mockInvoke.mockReturnValue(new Promise<void>((resolve) => { confirmErase = resolve }))
-        const erase = deleteCredentials().catch(() => {})
+        let releaseSave!: () => void
+        mockInvoke.mockImplementation((command: string) => command === 'save_credentials'
+          ? new Promise<void>((resolve) => { releaseSave = resolve })
+          : Promise.reject(new Error('Saved sign-in could not be erased (IOException)')))
+        const save = saveCredentials('user@example.com', 'secret', null)
         await vi.dynamicImportSettled()
+        const erase = deleteCredentials()
+        await vi.advanceTimersByTimeAsync(2500)
+        await erase
+
+        releaseSave()
+        await save
+
+        await vi.waitFor(() => expect(savedPasswordKept.getState()).toBe(true))
+      } finally { errors.mockRestore(); vi.useRealTimers() }
+    })
+
+    it('removes the notice when an Android erase is confirmed after its deadline', async () => {
+      usePlatform('mobile', 'android')
+      vi.useFakeTimers()
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        mockInvoke.mockRejectedValueOnce(new Error('Saved sign-in could not be erased (IOException)'))
+        await deleteCredentials()
+        expect(savedPasswordKept.getState()).toBe(true)
+        let confirmErase!: () => void
+        mockInvoke.mockReturnValueOnce(new Promise<void>((resolve) => { confirmErase = resolve }))
+        const erase = deleteCredentials()
         await vi.advanceTimersByTimeAsync(2500)
         await erase
         expect(savedPasswordKept.getState()).toBe(true)
 
         confirmErase()
+
         await vi.waitFor(() => expect(savedPasswordKept.getState()).toBe(false))
       } finally { errors.mockRestore(); vi.useRealTimers() }
     })

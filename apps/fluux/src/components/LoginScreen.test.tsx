@@ -7,7 +7,6 @@ import { useAdvancedModeStore } from '@/stores/advancedModeStore'
 import { useToastStore } from '@/stores/toastStore'
 import { markLoggedOut } from '@/utils/reconnectIntent'
 import { LAUNCH_LINK_WAIT_MS } from '@/utils/deepLinkRouter'
-import { SavedCredentialsNotErasedError } from '@/utils/keychain'
 import { LAST_LOGIN_JID } from '@/utils/loginMinimum'
 import { savedPasswordKept } from '@/utils/savedPasswordNotice'
 
@@ -139,12 +138,11 @@ const { mockHasSavedCredentials, mockGetCredentials, mockSaveCredentials, mockDe
     mockDeleteCredentials: vi.fn(),
 }))
 
-vi.mock('@/utils/keychain', async (importOriginal) => ({
+vi.mock('@/utils/keychain', () => ({
     hasSavedCredentials: mockHasSavedCredentials,
     getCredentials: mockGetCredentials,
     saveCredentials: mockSaveCredentials,
     deleteCredentials: mockDeleteCredentials,
-    SavedCredentialsNotErasedError: (await importOriginal<typeof import('@/utils/keychain')>()).SavedCredentialsNotErasedError,
 }))
 
 import { setPlatformForTesting } from '@/platform'
@@ -751,7 +749,6 @@ describe('LoginScreen Remember me opt-out with a saved sign-in the form did not 
         vi.clearAllMocks()
         localStorage.clear()
         useLoginPrefillStore.getState().clearPrefill()
-        useToastStore.setState({ toasts: [] })
         mockGetDomainFromJid.mockReturnValue(null)
         mockConnect.mockResolvedValue(undefined)
         mockUseConnection.mockReturnValue({ status: 'offline', error: null, connect: mockConnect })
@@ -766,7 +763,6 @@ describe('LoginScreen Remember me opt-out with a saved sign-in the form did not 
         mockHasSavedCredentials.mockReturnValue(false)
         mockGetCredentials.mockReset()
         mockDeleteCredentials.mockReset()
-        useToastStore.setState({ toasts: [] })
         localStorage.clear()
     })
 
@@ -791,21 +787,6 @@ describe('LoginScreen Remember me opt-out with a saved sign-in the form did not 
         await signInWithoutRememberMe(container)
 
         expect(mockDeleteCredentials).toHaveBeenCalledTimes(erases ? 1 : 0)
-    })
-
-    // FLM-2167 review: an erase Android could not confirm is told, not hidden.
-    it('tells the person on Android when the saved password could not be erased', async () => {
-        setTestPlatform('mobile', 'android')
-        mockDeleteCredentials.mockRejectedValueOnce(new SavedCredentialsNotErasedError(new Error('Saved sign-in could not be erased (IOException)')))
-        const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
-        const { container } = render(<LoginScreen />)
-
-        await signInWithoutRememberMe(container)
-
-        expect(useToastStore.getState().toasts).toEqual([
-            expect.objectContaining({ type: 'error', message: 'login.savedPasswordNotErased' }),
-        ])
-        errors.mockRestore()
     })
 })
 
@@ -842,14 +823,19 @@ describe('LoginScreen saved password on Android', () => {
 
     const field = (container: HTMLElement, id: 'jid' | 'password' | 'server') => container.querySelector(`#${id}`) as HTMLInputElement
 
-    it('leaves the form on the account entered last when the saved sign-in is for another', async () => {
-        localStorage.setItem(LAST_LOGIN_JID, 'second@example.com')
+    // FLM-2167 review, and the captain's choice for the server: a saved
+    // password is bound to its account and server.
+    it.each([
+        ['account', LAST_LOGIN_JID, 'second@example.com', 'jid'],
+        ['server', 'xmpp-last-server', 'other.example.net', 'server'],
+    ] as const)('leaves the saved password out when the %s entered last is another', async (_, key, value, id) => {
+        localStorage.setItem(key, value)
         const { container } = render(<LoginScreen />)
 
         await waitFor(() => expect(field(container, 'jid')).toBeEnabled())
 
         expect(mockGetCredentials).toHaveBeenCalledOnce()
-        expect(field(container, 'jid')).toHaveValue('second@example.com')
+        expect(field(container, id)).toHaveValue(value)
         expect(field(container, 'password')).toHaveValue('')
     })
 
@@ -864,19 +850,6 @@ describe('LoginScreen saved password on Android', () => {
         expect(field(container, 'password')).toHaveValue('')
         // FLM-2167 review: nor does the form still say it filled the password.
         expect(screen.queryByText('login.credentialsLoaded')).toBeNull()
-    })
-
-    // FLM-2167 review, the captain's choice: a saved password is bound to its
-    // server too, so another server asks for the password again.
-    it('leaves the saved password out when the server entered last is another', async () => {
-        localStorage.setItem('xmpp-last-server', 'other.example.net')
-        const { container } = render(<LoginScreen />)
-
-        await waitFor(() => expect(field(container, 'jid')).toBeEnabled())
-
-        expect(mockGetCredentials).toHaveBeenCalledOnce()
-        expect(field(container, 'server')).toHaveValue('other.example.net')
-        expect(field(container, 'password')).toHaveValue('')
     })
 
     it.each(['typed', 'link'] as const)('drops the saved password when the server is changed (%s)', async (change) => {
@@ -937,9 +910,9 @@ describe('LoginScreen saved password on Android', () => {
     })
 })
 
-// FLM-2167 review: an Android erase that went unconfirmed is shown on the form
-// itself, even when the sign-in after it fails, and apart from connection errors.
-describe('LoginScreen unconfirmed erase notice on Android', () => {
+// FLM-2167 review: an erase Android refused is shown on the form itself, even
+// when the sign-in after it fails, and apart from connection errors.
+describe('LoginScreen refused erase notice on Android', () => {
     beforeEach(() => {
         vi.clearAllMocks()
         localStorage.clear()

@@ -148,8 +148,8 @@ utilisent le gestionnaire d'identifiants du système. Sur Android, Fluux conserv
 l'unique connexion mémorisée dans un fichier de son stockage privé, chiffré avec
 une clé que le Keystore Android génère et n'exporte jamais. Ce fichier est exclu
 des sauvegardes dans le cloud et des transferts d'appareil. La déconnexion ou
-une connexion sans « Se souvenir de moi » le supprime ; si la suppression ne
-peut pas être confirmée, l'application le signale et n'utilise plus le mot de
+une connexion sans « Se souvenir de moi » le supprime ; si Android signale
+l'échec de la suppression, l'application le signale et n'utilise plus le mot de
 passe. Effacer le stockage de Fluux dans les paramètres Android le supprime avec
 toutes les autres données locales de Fluux. Les identifiants de session
 utilisent aussi le stockage de session.
