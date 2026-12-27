@@ -508,22 +508,35 @@ function roomResultVisible(
  * messages at hand. A quoted message an earlier search fetched from the room archive
  * is indexed but not cached, so the index is read last; its copies must agree on
  * who sent it.
+ *
+ * Copies of one message can differ: a cached copy may name only the nick where the
+ * archive's copy carries the occupant id, the stronger evidence. A stamped copy at
+ * hand replaces a nick-only author only when it holds the server stanza id the reply
+ * names, and the index's copies only when the nick-only one holds it too: another
+ * message may carry that id as its own client id.
  */
 async function findQuotedAuthor(roomJid: string, replyTo: { id: string; to?: string }, rows: readonly RoomMessage[] = []): Promise<QuotedAuthor | undefined> {
   const local = [...rows, ...(roomStore.getState().messages.get(roomJid) ?? []), ...fetchedArchiveRows(roomJid)]
   const inRoom = local.filter(message => message.roomJid === roomJid)
   const quoted = await getMessageByReference('room', roomJid, replyTo.id, replyTo.to, local).catch(() =>
     selectRoomReference(resolveMessageReference(inRoom, replyTo.id, 'archive-first'), replyTo.to, true))
-  // Copies of one message can differ: a cached copy may name only the nick where the
-  // archive's copy carries the occupant id, which is the stronger evidence.
-  const stamped = quoted && !quoted.occupantId
-    ? selectRoomReference(resolveMessageReference(inRoom.filter(message => message.occupantId), replyTo.id, 'archive-first'), replyTo.to, true)
-    : undefined
-  const author = stamped ?? quoted
-  if (author) return { occupantId: author.occupantId, nick: author.nick }
+  const author = quoted && !quoted.occupantId ? archiveCopy(inRoom.filter(message => message.occupantId), replyTo.id, replyTo.to) ?? quoted : quoted
+  if (author?.occupantId) return { occupantId: author.occupantId, nick: author.nick }
   const indexed = await searchIndex.getRoomSendersByStanzaId(roomJid, replyTo.id).catch(() => [])
   const [first] = indexed
-  return first && indexed.every(sender => sender.occupantId === first.occupantId && sender.nick === first.nick) ? first : undefined
+  const agreed = first && indexed.every(sender => sender.occupantId === first.occupantId && sender.nick === first.nick) ? first : undefined
+  if (!author) return agreed
+  return agreed?.occupantId && author.stanzaId === replyTo.id ? agreed : { occupantId: author.occupantId, nick: author.nick }
+}
+
+/**
+ * The copy among `rows` holding `id` as its server stanza id, for a reply naming `id`
+ * and the address `to`: the message the quote above the reply shows, whatever else
+ * the room or its cache holds.
+ */
+function archiveCopy(rows: readonly RoomMessage[], id: string, to?: string): RoomMessage | undefined {
+  const resolution = resolveMessageReference(rows, id, 'archive-first')
+  return resolution?.tier === 'stanzaId' ? selectRoomReference(resolution, to, true) : undefined
 }
 
 /**
@@ -1283,11 +1296,13 @@ function withArchiveReplyTargets(localResults: SearchResult[], hits: SearchResul
 
 /**
  * Gives replies in `roomJid` the author of the quoted message a fetched archive
- * `page` names, as `findQuotedAuthor` reads a page: a reply shown before an older
- * page brought the message it quotes is then judged by that message. An author known
- * only by nick gives way to the occupant id the page shows; one with an occupant id
- * stays. Each hit maps to one object across the lists it sits in, and a hit the page
- * changes nothing for stays the same object.
+ * `page` holds under the server stanza id the reply names: a reply shown before an
+ * older page brought the message it quotes is then judged by that message. A page
+ * row matching only a weaker id may be another message than the one the cache holds
+ * under that stanza id. An author known only by nick gives way to the
+ * occupant id the page shows; one with an occupant id stays. Each hit maps to one
+ * object across the lists it sits in, and a hit the page changes nothing for stays
+ * the same object.
  */
 function quoteAuthorsFromPage(roomJid: string, page: RoomMessage[]): (hit: SearchResult) => SearchResult {
   const mapped = new Map<SearchResult, SearchResult>()
@@ -1296,7 +1311,7 @@ function quoteAuthorsFromPage(roomJid: string, page: RoomMessage[]): (hit: Searc
     if (!hit.isRoom || hit.conversationId !== roomJid || !replyTo?.id || hit.quotedAuthor?.occupantId) return hit
     let next = mapped.get(hit)
     if (!next) {
-      const quoted = selectRoomReference(resolveMessageReference(page, replyTo.id, 'archive-first'), replyTo.to, true)
+      const quoted = archiveCopy(page, replyTo.id, replyTo.to)
       next = quoted && (!hit.quotedAuthor || quoted.occupantId) ? { ...hit, quotedAuthor: { occupantId: quoted.occupantId, nick: quoted.nick } } : hit
       mapped.set(hit, next)
     }

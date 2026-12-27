@@ -408,7 +408,7 @@ describe('search with an occupant ignored in the room', () => {
     expect(searches).not.toHaveBeenCalled()
   })
 
-  it('takes a reply indexed before reply targets were recorded, and its preview, off screen when the archive returns only the message it quotes, over a cached copy naming only a nick', async () => {
+  it('takes a reply indexed before reply targets were recorded, and its preview, off screen when the archive returns only the message it quotes, over a cached copy naming only a nick, and in a later local search', async () => {
     joinDesignWithEmmaMuted()
     await keep([designReply])
     await cache.saveMessages('room', [{ ...emmaDesign, occupantId: undefined }])
@@ -426,6 +426,50 @@ describe('search with an occupant ignored in the room', () => {
     expect(shownBodies()).toEqual([])
     expect(searchStore.getState().previewResult).toBeNull()
     expect(searches).not.toHaveBeenCalled()
+    for (const pending of writes) await pending
+    await search('mockups')
+    await search('standup')
+    expect(shownBodies()).toEqual([])
+  })
+
+  it('keeps a reply to an unverified message visible when a later message of theirs carries that message\'s archive id as its own id', async () => {
+    joinDesignWithEmmaMuted()
+    // Older history from the nick Emma, without an occupant id: Search cannot say who sent it.
+    const designOld = designMessage('design-old', 'Emma', 'Old standup board notes', 5)
+    const oldReply = designMessage('design-old-reply', 'Olivia', 'Those standup board notes helped', 26, {
+      occupantId: 'Pq7rT2mXw9LcBe', replyTo: { id: designOld.stanzaId!, to: `${design}/Emma` },
+    })
+    // The client that sent this chose the older message's archive id as its own id.
+    const reused = designMessage('design-reused', 'Emma', 'Standup board colors are picked', 27, {
+      occupantId: emmaDesignId, id: designOld.stanzaId!, originId: designOld.stanzaId!,
+    })
+    await keep([designOld, oldReply])
+    setSearchClient({ messages: { searchRoomMessages: vi.fn().mockResolvedValue({ messages: [reused, oldReply].map(row => ({ ...row, isDelayed: true })), complete: true, page: {} }) } } as unknown as XMPPClient)
+    connectionStore.getState().setMAMFulltextSearch(true)
+    await search('standup')
+    expect(shownBodies()).toEqual([designOld.body, oldReply.body].sort())
+    searchStore.getState().setPreviewResult(searchStore.getState().results.find(result => result.body === oldReply.body)!)
+
+    searchStore.getState().searchMAM()
+    await waitForState(() => !searchStore.getState().isSearchingMAM)
+
+    expect(shownBodies()).toEqual([designOld.body, oldReply.body].sort())
+    expect(searchStore.getState().previewResult?.body).toBe(oldReply.body)
+  })
+
+  it('judges a reply by the unverified message its quote shows when only the index holds a message of theirs under the id the reply names', async () => {
+    joinDesignWithEmmaMuted()
+    // The cached message carries the indexed message's archive id as its own id; the quote above the reply shows it.
+    const designOld = designMessage('design-old', 'Emma', 'Old standup board notes', 5, { id: emmaDesign.stanzaId!, originId: emmaDesign.stanzaId! })
+    const oldReply = designMessage('design-old-reply', 'Olivia', 'Those standup board notes helped', 26, {
+      occupantId: 'Pq7rT2mXw9LcBe', replyTo: { id: emmaDesign.stanzaId!, to: `${design}/Emma` },
+    })
+    await keep([designOld, oldReply])
+    await index.indexMessages([emmaDesign], {}, scope)
+
+    await search('standup')
+
+    expect(shownBodies()).toEqual([designOld.body, oldReply.body].sort())
   })
 
   it('drops a reply quoting them from the context lines of another match once an older archive page shows what it quotes, keeping that match in the preview', async () => {
