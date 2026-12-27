@@ -41,6 +41,11 @@ export interface MergePageFacts<M> {
   patched: M[]
 }
 
+function keepsEveryGap(before: GapList, after: GapList): boolean {
+  return before.every(gap => after.some(next =>
+    next.start === gap.start && next.end === gap.end && next.startId === gap.startId && next.endId === gap.endId))
+}
+
 /** What a merge computed, against what it computed it from. */
 export interface DurableTransitions {
   gaps: { current: GapMap; next: GapMap }
@@ -50,6 +55,12 @@ export interface DurableTransitions {
    * the same entity is still in flight — its cursor must not leap one that never landed.
    */
   gatedOnDurableWrite: boolean
+  /**
+   * The gap change only adds recorded gaps and leaves every earlier one as it was. Marking more of
+   * the archive as unknown is safe before the rows are stored, and a page shown ahead of its seam
+   * would otherwise display a hole nothing marks.
+   */
+  gapsOnlyAdded?: boolean
 }
 
 /** The transitions a merge may apply now, and the deferred ones it still owes. */
@@ -187,8 +198,8 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
   const recoveryClaims = new Map<string, Set<RecoveryClaim>>()
 
   function planDurableCommit(entityId: string, transitions: DurableTransitions): DurableCommitPlan {
-    const { gaps, coverage, gatedOnDurableWrite } = transitions
-    const deferGap = gaps.next !== gaps.current && gatedOnDurableWrite
+    const { gaps, coverage, gatedOnDurableWrite, gapsOnlyAdded } = transitions
+    const deferGap = gaps.next !== gaps.current && gatedOnDurableWrite && !gapsOnlyAdded
     const deferCoverage = coverage.next !== coverage.current && gatedOnDurableWrite
     const gapsAfterMerge = deferGap ? gaps.current : gaps.next
     const coverageAfterMerge = deferCoverage ? coverage.current : coverage.next
@@ -390,6 +401,9 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
             gaps: { current: facts.gaps, next: newGaps },
             coverage: { current: facts.coverage, next: newCoverage, transition },
             gatedOnDurableWrite,
+            // Only the mid-walk newest page qualifies: it shows the live edge ahead of the rows
+            // below it, so its seam has to appear with it.
+            gapsOnlyAdded: !!extras?.keepCoverage && keepsEveryGap(getGapList(facts.gaps, entityId), getGapList(newGaps, entityId)),
           })
 
           coverageChanged = newCoverage !== facts.coverage

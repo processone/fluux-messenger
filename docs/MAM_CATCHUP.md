@@ -301,14 +301,15 @@ results refresh the sidebar previews as they arrive.
   `keepCoverage`, so the coverage record stays as the walk leaves it; the
   resumed walk, or today's bail after it, settles coverage. Held rows, gaps,
   coverage and the caught-up flag end as they do when the walk runs first. The
-  newest page reaches the screen after two requests where the walk alone needs
-  four for a gap beyond the cap (more than about 200 missed), but a gap that
-  the walk would finish in two requests (101 to 200 missed) now takes three. A
-  walk that is still incomplete ends with today's bail, so a long catch-up can
-  still leave a recorded gap with "Load missing messages". A purged edge has
-  already fallen back to the newest page and sends no second one. A background
-  conversation and a manual repair keep the three-page walk and send no early
-  newest page. In a direct chat, the probe's rows stay out of the view until
+  newest page reaches the screen after two requests. The walk alone shows it on
+  the third request for about 250 missed and on the fourth, after the bail, for
+  500 or more; a gap the walk would finish in two requests (101 to 200 missed)
+  now takes three requests, with the newest messages still shown after the
+  second. A walk that is still incomplete ends with today's bail, so a long
+  catch-up can still leave a recorded gap with "Load missing messages". A purged
+  edge has already fallen back to the newest page and sends no second one. A
+  background conversation keeps the three-page walk, and a manual room repair
+  keeps its own larger page cap; neither sends an early newest page. In a direct chat, the probe's rows stay out of the view until
   the walk replays them, so a retraction on a later page applies first; the
   newest page still shows.
   See `packages/fluux-sdk/src/core/catchUpNewestFirst.integration.test.ts`.

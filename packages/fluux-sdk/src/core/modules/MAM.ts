@@ -23,11 +23,11 @@ import { isStandaloneRoomReadMarker } from './RoomReadMarkers'
  *   that page is incomplete it sends the newest page once (coverage record
  *   kept) and resumes the same walk for the remaining pages. Its newest
  *   messages therefore show after two requests, where the walk alone needs
- *   four for a gap beyond the cap; a gap short of the cap takes one request
- *   more than before. The unchanged bail still follows a walk that stays
+ *   three (about 250 missed) or four (500 or more); a gap the walk finishes
+ *   in two requests takes one request more than before. The unchanged bail still follows a walk that stays
  *   incomplete, so a long gap can end with a recorded gap. A purged edge
- *   already fell back to the newest page and sends no second one; a manual
- *   repair keeps its own cap. An empty cache, or a gap beyond the cap,
+ *   already fell back to the newest page and sends no second one; a background
+ *   entity keeps the cap above and a manual room repair its own larger cap. An empty cache, or a gap beyond the cap,
  *   bails to a `before:''` fetch-latest for recent archived
  *   messages. Resident-window placement follows docs/MAM_CATCHUP.md under
  *   "Resident windows away from the live edge".
@@ -246,6 +246,10 @@ interface CatchUpEvidence {
   rows?: Message[]
   modifications?: MAMModifications
   signal?: boolean
+  /** 1:1 probe: archived replays held back from the view, which can still settle a pending read marker. */
+  replayPositions?: Map<string, Message>
+  /** Room probe: the edit order seen so far, so two edits at one archive timestamp keep their order across the split. */
+  correctionOrder?: Map<string, Set<CorrectionOrderGroup>>
 }
 
 /**
@@ -682,7 +686,7 @@ export class MAM extends BaseModule {
     // Track total messages across automatic pagination
     // A canceled context walk can already have applied modifications to its anchor.
     const allMessages: Message[] = readContext && !readContext.positionOnly ? [structuredClone(readContext.anchor)] : [...(carry?.rows ?? [])]
-    const replayPositions = new Map<string, Message>()
+    const replayPositions = new Map<string, Message>(carry?.replayPositions)
     // Accumulate modifications (corrections/reactions/retractions/fastenings)
     // across ALL pages, then resolve them once against the full message set
     // after the loop. A modification in a later page can target a message from
@@ -926,8 +930,9 @@ export class MAM extends BaseModule {
       // An open chat's probe stops here when the walk is incomplete: its rows wait, unmerged, for the
       // pages the walk resumes with, so a retraction on a later page still lands before any row shows,
       // as in one uninterrupted walk.
-      if (walk?.hold && isForwardPaginate && !isComplete && !readContext) {
-        walk.held = { initialAfter: after, modified: false, rows: allMessages, modifications, signal: processedArchiveSignal }
+      // Without a cursor to resume from there is no resumed walk, so such a page merges normally.
+      if (walk?.hold && isForwardPaginate && !isComplete && !readContext && lastPage.last) {
+        walk.held = { initialAfter: after, modified: false, rows: allMessages, modifications, signal: processedArchiveSignal, replayPositions }
         return { messages: allMessages, complete: isComplete, page: lastPage }
       }
 
@@ -1265,7 +1270,7 @@ export class MAM extends BaseModule {
     // them ONCE after the loop (mirrors queryArchive's 1:1 batch model): a
     // signal on the first, signal-only page targets a message only fetched by
     // a later retry page — per-page resolution would drop it.
-    const forwardCorrectionOrder = new Map<string, Set<CorrectionOrderGroup>>()
+    const forwardCorrectionOrder = carry?.correctionOrder ?? new Map<string, Set<CorrectionOrderGroup>>()
     const backwardModifications: MAMModifications = { retractions: [], corrections: [], fastenings: [], reactions: [] }
     // Forward pages scope their modifications per page (see below), so the
     // walk-level fact has to be accumulated separately: the coverage bootstrap
@@ -1428,6 +1433,7 @@ export class MAM extends BaseModule {
               initialAfter: carry ? carry.initialAfter : after,
               oldestId: carry?.oldestId ?? walkExtentBottomId(allMessages),
               modified: forwardWalkCarriedModifications,
+              correctionOrder: forwardCorrectionOrder,
             }
             if (walk) walk.out = evidence
             this.deps.emitSDK('room:history-messages', {
@@ -2196,6 +2202,7 @@ export class MAM extends BaseModule {
       holdProbeRows: true,
       settleWrites: () => this.deps.stores?.chat.pendingArchiveWrite?.(conversationId),
       query: async (opts, walk) => {
+        session.assertCurrent()
         const options = { with: conversationId, ...opts }
         if (walk) this.catchUpWalks.set(options, walk)
         const result = await this.queryArchive(options)
@@ -2358,6 +2365,7 @@ export class MAM extends BaseModule {
       assertSession: () => session.assertCurrent(),
       settleWrites: () => this.deps.stores?.room.pendingArchiveWrite?.(roomJid),
       query: (opts, walk) => {
+        session.assertCurrent()
         const options = { roomJid, ...opts }
         if (walk) this.catchUpWalks.set(options, walk)
         return this.queryRoomArchiveWithReplay(options, replayCurrent)
@@ -2466,9 +2474,6 @@ export class MAM extends BaseModule {
           max: MAM_CATCHUP_FORWARD_MAX,
           maxAutoPages: MAM_CATCHUP_FORWARD_BAIL_PAGES - 1,
         }, { carry: probe.held ?? probe.out })
-      } else if (probe.held) {
-        // Nothing to resume from, and the probe's rows were never merged: walk again from the origin.
-        initial = await io.query({ ...q, max: MAM_CATCHUP_FORWARD_MAX, maxAutoPages: MAM_CATCHUP_FORWARD_BAIL_PAGES })
       }
     }
     let windowBottom: string | undefined

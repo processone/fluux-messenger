@@ -11,6 +11,7 @@ import {
   type ArchiveHarness, type ArchiveKind, type ArchiveRequest,
 } from './faithfulArchive.testHelpers'
 import { roomStore } from '../stores/roomStore'
+import { chatStore } from '../stores/chatStore'
 import { connectionStore } from '../stores/connectionStore'
 import * as cache from '../utils/messageCache'
 import type { RoomMessage } from './types'
@@ -122,8 +123,8 @@ describe('open room request order', () => {
     expect(checked).toEqual(OPEN_REQUESTS[missed].slice(1).map((_, i) => i + 1))
   })
 
-  it('keeps every missing stretch marked while archive writes land late', async () => {
-    harness = await createArchiveHarness('room')
+  it.each<ArchiveKind>(['room', 'chat'])('marks the seam in the same update that shows the newest rows while %s writes land late', async (kind) => {
+    harness = await createArchiveHarness(kind)
     await harness.seed(HELD, 250)
     const h = harness
     const save = cache.saveMessages
@@ -131,13 +132,26 @@ describe('open room request order', () => {
       await new Promise<void>(resolve => setTimeout(resolve, 300))
       return (save as (...a: unknown[]) => Promise<boolean>)(...args)
     })
-    h.onRequest = async (_request, index) => { if (index > 0) await expectEveryMissingStretchMarked(h) }
+    // What a reader sees after every store update: no stretch between two shown rows is unmarked.
+    const unmarkedWhenShown: string[] = []
+    let newestShown = false
+    const check = () => {
+      const shown = h.resident().map(m => archiveIndex(m.stanzaId)).filter(Number.isFinite).sort((a, b) => a - b)
+      if (shown.at(-1)! >= 200) newestShown = true
+      for (let i = 1; i < shown.length; i++) {
+        if (shown[i] - shown[i - 1] > 1 && !stretchIsMarked([shown[i - 1] + 1, shown[i] - 1], h.gaps())) {
+          unmarkedWhenShown.push(`s-${shown[i - 1] + 1}..s-${shown[i] - 1}`)
+        }
+      }
+    }
+    const store = kind === 'room' ? roomStore : chatStore
+    const unsubscribe = (store as typeof roomStore).subscribe(check)
     await h.catchUp(true)
+    unsubscribe()
     await settle(3000)
-    // Late acknowledgements may leave a stale marker over rows that did arrive, as main does;
-    // what must hold is that all rows land, coverage is untouched and no hole is unmarked.
-    const end = await endState(h)
-    expect(end).toMatchObject({ cached: 's-0..s-269', coverage: FULL_COVERAGE, caughtUp: true })
+    expect(newestShown).toBe(true)
+    expect(unmarkedWhenShown).toEqual([])
+    expect(await endState(h)).toMatchObject({ cached: 's-0..s-269', coverage: FULL_COVERAGE, caughtUp: true })
     await expectEveryMissingStretchMarked(h)
   })
 
@@ -184,20 +198,20 @@ describe('background catch-up keeps main\'s order', () => {
 })
 
 describe.each<ArchiveKind>(['room', 'chat'])('open %s catch-up walk evidence', (kind) => {
-  it('stops sending when the session is replaced as the probe finishes', async () => {
-    harness = await createArchiveHarness(kind)
-    await harness.seed(HELD, 250)
-    const h = harness
-    let replaced = false
-    h.onEmit = (event, payload) => {
-      if (event === `${kind}:history-loading` && (payload as { isLoading: boolean }).isLoading === false && !replaced) {
-        replaced = true
-        connectionStore.setState({ jid: 'other@example.test/lab' })
+  it.each([{ queriesDone: 1, sent: 1 }, { queriesDone: 3, sent: 4 }])(
+    'stops sending when the session is replaced as query $queriesDone finishes', async ({ queriesDone, sent }) => {
+      harness = await createArchiveHarness(kind)
+      await harness.seed(HELD, 500)
+      const h = harness
+      let finished = 0
+      h.onEmit = (event, payload) => {
+        if (event === `${kind}:history-loading` && (payload as { isLoading: boolean }).isLoading === false && ++finished === queriesDone) {
+          connectionStore.setState({ jid: 'other@example.test/lab' })
+        }
       }
-    }
-    await expect(h.catchUp(true)).rejects.toMatchObject({ name: 'AbortError' })
-    expect(h.requests).toHaveLength(1)
-  })
+      await expect(h.catchUp(true)).rejects.toMatchObject({ name: 'AbortError' })
+      expect(h.requests).toHaveLength(sent)
+    })
 
   it('bootstraps coverage from the held edge, as main does, when no record exists', async () => {
     harness = await createArchiveHarness(kind)
@@ -211,6 +225,41 @@ describe.each<ArchiveKind>(['room', 'chat'])('open %s catch-up walk evidence', (
     await harness.seed(HELD, 140, { noCoverage: true, retractions: { 30: 'm25' } })
     await harness.catchUp(true)
     expect(harness.coverage()).toBeUndefined()
+  })
+})
+
+describe('open room catch-up edits', () => {
+  it('keeps the order of two edits at one archive time on either side of the probe boundary', async () => {
+    harness = await createArchiveHarness('room')
+    // s-119 ends the probe page, s-120 starts the resumed walk; both edit m50 at the same archive time.
+    await harness.seed(HELD, 250, { corrections: {
+      119: { of: 'm50', body: 'first edit', timestampOf: 119 },
+      120: { of: 'm50', body: 'second edit', timestampOf: 119 },
+    } })
+    await harness.catchUp(true)
+    expect(harness.resident().find(m => m.id === 'm50')).toMatchObject({ body: 'second edit' })
+  })
+})
+
+describe('open chat catch-up read marker', () => {
+  it('settles a pending marker whose only position was a replay on the probe page', async () => {
+    harness = await createArchiveHarness('chat')
+    await harness.seed(HELD, 250)
+    const h = harness
+    const mam = h.mam as unknown as {
+      deps: { stores: { chat: { getConversationPendingStanzaId: (id: string) => string | undefined; settleLegacyArchiveMarker: (...args: unknown[]) => Promise<unknown> } } }
+      parseArchiveMessage: (...args: unknown[]) => unknown
+      confirmConsumedLegacyArchivePosition: (entry: { archiveId: string }) => Promise<unknown>
+    }
+    const position = { id: 'm30', ownArchiveId: 's-30', ownArchiveBy: OWN_JID, securityContext: { legacyReplayKey: 'replay-30' } }
+    const parse = mam.parseArchiveMessage.bind(mam)
+    // A replay the view hides: the page yields no row, only a position that can still settle the marker.
+    vi.spyOn(mam, 'parseArchiveMessage').mockImplementation((...args: unknown[]) => (args[2] === 's-30' ? undefined : parse(...args)))
+    vi.spyOn(mam, 'confirmConsumedLegacyArchivePosition').mockImplementation(async (entry) => (entry.archiveId === 's-30' ? position : undefined))
+    vi.spyOn(mam.deps.stores.chat, 'getConversationPendingStanzaId').mockReturnValue('s-30')
+    const settle = vi.spyOn(mam.deps.stores.chat, 'settleLegacyArchiveMarker').mockResolvedValue(undefined)
+    await h.catchUp(true)
+    expect(settle.mock.calls.map(call => (call[0] as { ownArchiveId: string }).ownArchiveId)).toContain('s-30')
   })
 })
 

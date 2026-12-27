@@ -29,8 +29,8 @@ import type { Message, RoomMessage } from './types'
 import type { GapInterval } from '../stores/shared/mamGap'
 
 export type ArchiveKind = 'room' | 'chat'
-/** `retracts` turns an entry into a retraction of that message id (XEP-0424), with no body of its own. */
-export type ArchiveRow = (RoomMessage | Message) & { stanzaId: string; retracts?: string }
+/** `corrects` makes an entry an edit (XEP-0308) of that message id, carrying its own body. `retracts` turns an entry into a retraction of that message id (XEP-0424), with no body of its own. */
+export type ArchiveRow = (RoomMessage | Message) & { stanzaId: string; retracts?: string; corrects?: string }
 
 export const ROOM_JID = 'lab@conference.example.test'
 export const CHAT_JID = 'alice@example.test'
@@ -79,7 +79,7 @@ export interface ArchiveHarness {
   onEmit?: (event: string, payload: unknown) => void
   onRequest?: (request: Omit<ArchiveRequest, 'rows' | 'complete' | 'first' | 'last'>, index: number) => Promise<void> | void
   /** Seed `held` cached rows (s-0..s-held-1) with a coverage record, then add `missed` archive rows. */
-  seed(held: number, missed: number, options?: { gaps?: GapInterval[]; skipHeldIds?: number[]; noCoverage?: boolean; retractions?: Record<number, string> }): Promise<void>
+  seed(held: number, missed: number, options?: { gaps?: GapInterval[]; skipHeldIds?: number[]; noCoverage?: boolean; retractions?: Record<number, string>; corrections?: Record<number, { of: string; body: string; timestampOf: number }> }): Promise<void>
   /** Run catch-up for the entity, open (resident and active) or background. */
   catchUp(open: boolean): Promise<void>
   gaps(): readonly GapInterval[]
@@ -165,7 +165,8 @@ export async function createArchiveHarness(kind: ArchiveKind): Promise<ArchiveHa
           xml('forwarded', { xmlns: 'urn:xmpp:forward:0' },
             xml('delay', { xmlns: 'urn:xmpp:delay', stamp: row.timestamp.toISOString() }),
             xml('message', { from: row.from, to: OWN_JID, type: row.type, id: row.id },
-              ...(row.retracts ? [xml('retract', { xmlns: 'urn:xmpp:message-retract:1', id: row.retracts })] : [xml('body', {}, row.body)]))))))
+              ...(row.retracts ? [xml('retract', { xmlns: 'urn:xmpp:message-retract:1', id: row.retracts })]
+                : [xml('body', {}, row.body), ...(row.corrects ? [xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: row.corrects })] : [])]))))))
     }
     return xml('iq', { type: 'result' }, xml('fin', { xmlns: NS_MAM, complete: String(complete) },
       xml('set', { xmlns: NS_RSM },
@@ -187,8 +188,9 @@ export async function createArchiveHarness(kind: ArchiveKind): Promise<ArchiveHa
   const cachedStanzaIds = async () => new Set((await cache.getMessages(kind, jid)).map(m => m.stanzaId).filter((id): id is string => !!id))
   Object.assign(harness, {
     kind, jid, mam,
-    async seed(held: number, missed: number, options: { gaps?: GapInterval[]; skipHeldIds?: number[]; noCoverage?: boolean; retractions?: Record<number, string> } = {}) {
-      harness.archive = Array.from({ length: held + missed }, (_, i) => ({ ...archiveRow(kind, i), ...(options.retractions?.[i] ? { retracts: options.retractions[i] } : {}) }))
+    async seed(held: number, missed: number, options: { gaps?: GapInterval[]; skipHeldIds?: number[]; noCoverage?: boolean; retractions?: Record<number, string>; corrections?: Record<number, { of: string; body: string; timestampOf: number }> } = {}) {
+      harness.archive = Array.from({ length: held + missed }, (_, i) => ({ ...archiveRow(kind, i), ...(options.retractions?.[i] ? { retracts: options.retractions[i] } : {}),
+        ...(options.corrections?.[i] ? { corrects: options.corrections[i].of, body: options.corrections[i].body, timestamp: new Date(BASE + options.corrections[i].timestampOf * 60_000) } : {}) }))
       const skip = new Set(options.skipHeldIds ?? [])
       const heldRows = harness.archive.slice(0, held).filter((_, i) => !skip.has(i))
       if (kind === 'room') await cache.saveMessages('room', heldRows as RoomMessage[])
