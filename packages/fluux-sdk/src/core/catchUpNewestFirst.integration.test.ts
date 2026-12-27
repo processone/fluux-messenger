@@ -275,6 +275,26 @@ describe.each<ArchiveKind>(['room', 'chat'])('open %s catch-up with a failed wri
     expect(seamAtResume.every(gap => gap.end === undefined)).toBe(true)
   })
 
+  it('keeps the seam open in the store while the newest page is still being written', async () => {
+    harness = await createArchiveHarness(kind)
+    await harness.seed(HELD, 250)
+    const h = harness
+    const save = cache.saveMessages
+    let whilePending: Array<{ end?: number }> | undefined
+    vi.spyOn(cache, 'saveMessages').mockImplementation(async (...args: Parameters<typeof cache.saveMessages>) => {
+      const rows = args[1] as Array<{ stanzaId?: string }>
+      if (whilePending === undefined && rows.length >= 40 && Math.max(...rows.map(row => archiveIndex(row.stanzaId))) === 269) {
+        await new Promise(resolve => setTimeout(resolve, 500))
+        whilePending = [...h.gaps()]
+      }
+      return (save as (...a: unknown[]) => Promise<boolean>)(...args)
+    })
+    await h.catchUp(true)
+    // A reload now would read these gaps, and a closed one would name rows that are not stored.
+    expect(whilePending?.length).toBeGreaterThan(0)
+    expect(whilePending?.every(gap => gap.end === undefined)).toBe(true)
+  })
+
   it('keeps every stretch missing from the cache marked when the newest page write fails', async () => {
     harness = await createArchiveHarness(kind)
     await harness.seed(HELD, 250)
@@ -301,6 +321,9 @@ describe.each<ArchiveKind>(['room', 'chat'])('open %s catch-up with a failed wri
     await h.catchUp(true)
     expect(failure.fired()).toBe(true)
     expect(ranges(await h.cachedStanzaIds())).toBe('s-0..s-159')
+    // The late failure must not reopen the marker a completed walk cleared, as on main.
+    expect(h.gaps()).toEqual([])
+    expect(h.caughtUp()).toBe(true)
   })
 })
 

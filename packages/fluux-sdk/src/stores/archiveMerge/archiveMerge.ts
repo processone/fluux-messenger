@@ -1,4 +1,4 @@
-import { findNewestGap, getGapList, messagePageExtent, newestMessageStanzaId, syncGapAfterArchiveMerge, type GapList, type GapMap } from '../shared/mamGap'
+import { findNewestGap, getGapList, setGapList, messagePageExtent, newestMessageStanzaId, syncGapAfterArchiveMerge, type GapList, type GapMap } from '../shared/mamGap'
 import { recoverCoverageForCounting, syncCoverageAfterArchiveMerge } from '../shared/mamCoverage'
 import * as mamState from '../shared/mamState'
 import { newArchiveMergeTally, reportArchiveMergeWhenDurable } from '../shared/archiveMergeDiagnostics'
@@ -406,14 +406,24 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
             walkOldestId,
           })
 
+          // The mid-walk newest page shows its seam with its rows, but the seam's upper edge names
+          // rows that are not stored yet. Until they are, it shows and persists as open to the live
+          // edge; the closed form replaces it once they are durable.
+          const gapsBefore = getGapList(facts.gaps, entityId)
+          const gapsClosed = getGapList(newGaps, entityId)
+          const seamAdded = !!extras?.keepCoverage && durableRows.length > 0 && newGaps !== facts.gaps && keepsEveryGap(gapsBefore, gapsClosed)
+          const gapsShown = seamAdded
+            ? setGapList(facts.gaps, entityId, gapsClosed.map(gap =>
+              gapsBefore.some(known => sameGap(known, gap)) ? gap : { start: gap.start, ...(gap.startId ? { startId: gap.startId } : {}) }))
+            : newGaps
+
           const durable = planDurableCommit(entityId, {
-            gaps: { current: facts.gaps, next: newGaps },
+            gaps: { current: facts.gaps, next: gapsShown },
             coverage: { current: facts.coverage, next: newCoverage, transition },
             gatedOnDurableWrite,
-            // Only the mid-walk newest page qualifies: it shows the live edge ahead of the rows
-            // below it, so its seam has to appear with it. That seam starts at the held edge, which
-            // is stored, so it stays true if the rows between were never written.
-            gapsOnlyAdded: !!extras?.keepCoverage && keepsEveryGap(getGapList(facts.gaps, entityId), getGapList(newGaps, entityId)),
+            // An added seam marks more of the archive as unknown, which is safe before the rows are
+            // stored, and rows shown ahead of it would otherwise display a hole nothing marks.
+            gapsOnlyAdded: seamAdded,
           })
 
           coverageChanged = newCoverage !== facts.coverage
@@ -432,15 +442,11 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
             durable.commitWhenDurable(extras?.keepCoverage
               ? Promise.all([commitGate, ownArchiveWrite]).then(([chained, own]) => chained && own)
               : commitGate)
-            if (extras?.keepCoverage && newGaps !== facts.gaps) {
-              // The seam shows with its rows, but its upper edge is only true once they are stored.
-              const before = getGapList(facts.gaps, entityId)
-              const shown = getGapList(newGaps, entityId)
+            if (seamAdded) {
               void ownArchiveWrite.then((committed) => {
-                if (committed || !stillCurrent()) return
-                ports.applyDeferred(entityId, {
-                  gaps: shown.map(gap => before.some(known => sameGap(known, gap)) ? gap : { start: gap.start, ...(gap.startId ? { startId: gap.startId } : {}) }),
-                }, { gap: newGaps.get(entityId), coverage: facts.coverage.get(entityId) }, 'none')
+                if (!committed || !stillCurrent()) return
+                ports.applyDeferred(entityId, { gaps: gapsClosed },
+                  { gap: gapsShown.get(entityId), coverage: facts.coverage.get(entityId) }, 'none')
               })
             }
             void ownArchiveWrite.then((committed) => {
