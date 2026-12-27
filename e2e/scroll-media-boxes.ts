@@ -207,9 +207,15 @@ async function offsetOf(page: Page, index: string) {
 }
 
 // Waits until ResizeObserver has delivered the grown row's entry after the resize.
-async function waitForDelivery(page: Page, index: string, after: number) {
-  await page.waitForFunction(({ index, after }) => (window as any).__roDeliveries.some((d: any) => d.index === index && d.t > after),
-    { index, after })
+// Keeps the wheel hold renewed until ResizeObserver delivers the grown row, however long the frame took.
+// The armed listener prevents the default of every wheel after the grow, so these wheels do not scroll.
+// One more wheel after the delivery keeps the last wheel event after it.
+async function wheelUntilDelivered(page: Page, index: string, after: number) {
+  const delivered = () => page.evaluate(({ index, after }) =>
+    (window as any).__roDeliveries.some((d: any) => d.index === index && d.t > after), { index, after })
+  for (let i = 0; i < 300 && !(await delivered()); i++) await page.mouse.wheel(0, 40)
+  if (!(await delivered())) throw new Error('the grown row was never delivered')
+  await page.mouse.wheel(0, 40)
 }
 
 async function wheelPass(page: Page, phase: string, direction: -1 | 1, isWebKit: boolean) {
@@ -383,7 +389,7 @@ test('a row resized above the viewport during a trusted WebKit wheel burst is co
   await armNextWheel(page, 'grow', RESIZE_PX)
   await page.mouse.wheel(0, 40)
   const part1 = await readArmed(page, 'grown')
-  await waitForDelivery(page, part1.growIndex, part1.resizeAt)
+  await wheelUntilDelivered(page, part1.growIndex, part1.resizeAt)
   await page.waitForTimeout(400)
   const anchorQuiet = await offsetOf(page, part1.anchorIndex)
   const part1Log = await page.evaluate(() => {
@@ -413,7 +419,7 @@ test('a row resized above the viewport during a trusted WebKit wheel burst is co
   await armNextWheel(page, 'grow', RESIZE_PX)
   await page.mouse.wheel(0, 40)
   const part2 = await readArmed(page, 'grown')
-  await waitForDelivery(page, part2.growIndex, part2.resizeAt)
+  await wheelUntilDelivered(page, part2.growIndex, part2.resizeAt)
   // The next wheel event clicks the newest-message button inside its own dispatch, so the jump starts
   // inside the hold that this wheel renews. Every scroll write the click makes is recorded synchronously.
   await armNextWheel(page, 'jump', RESIZE_PX)
