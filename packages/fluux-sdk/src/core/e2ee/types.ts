@@ -858,6 +858,14 @@ export interface E2EEPlugin {
    */
   listPeerIdentities?(peer: BareJID): Promise<PeerIdentity[]>
 
+  /**
+   * Optional: the keys the peer announces now, read from a complete and current look-up, or `null`
+   * when the key set could not be confirmed (an incomplete or failed refresh, backoff). Unlike
+   * {@link listPeerIdentities}, never returns cached keys that outlived a failed refresh. The live
+   * key check relies on this.
+   */
+  readCurrentPeerKeys?(peer: BareJID): Promise<Array<{ id: string; fingerprint: string }> | null>
+
   /** Prefer this over {@link listPeerIdentities} when saved rows can outlive a failed read. */
   readPeerIdentities?(peer: BareJID): Promise<PeerIdentityListing>
 
