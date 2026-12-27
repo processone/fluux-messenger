@@ -43,6 +43,7 @@ describe.each<ArchiveMergeKind>(['chat', 'room'])('archive merge durable commit 
     saves: {
       chain: (_id, save) => { chained.push(save); return save },
       has: () => savesPending,
+      pending: () => undefined,
     },
     readTracker: {
       noteUnreadInputsChanged: () => {},

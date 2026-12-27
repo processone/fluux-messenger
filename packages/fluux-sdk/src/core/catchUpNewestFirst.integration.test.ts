@@ -229,6 +229,16 @@ describe.each<ArchiveKind>(['room', 'chat'])('open %s catch-up walk evidence', (
 })
 
 /** Fails the first write of a page whose newest row is `newestIndex`, as a full or locked cache would. */
+/** The gaps a reload would read back from storage. */
+function persistedGaps(kind: ArchiveKind): Array<{ end?: number }> {
+  const store = (localStorage as unknown as { _store: Record<string, string> })._store
+  const key = Object.keys(store).find(name => name.startsWith(kind === 'room' ? 'fluux-room-gaps:' : 'xmpp-chat-storage:'))
+  if (!key) return []
+  const parsed = JSON.parse(store[key]) as unknown
+  const entries = (kind === 'room' ? parsed : (parsed as { state: { conversationGaps: unknown } }).state.conversationGaps) as Array<[string, Array<{ end?: number }>]>
+  return entries.flatMap(([, list]) => list)
+}
+
 function failSaveOfPageEndingAt(newestIndex: number, minRows = 1): { fired: () => boolean } {
   const save = cache.saveMessages
   let failed = false
@@ -280,19 +290,26 @@ describe.each<ArchiveKind>(['room', 'chat'])('open %s catch-up with a failed wri
     await harness.seed(HELD, 250)
     const h = harness
     const save = cache.saveMessages
-    let whilePending: Array<{ end?: number }> | undefined
+    h.onRequest = (_request, index) => {
+      if (index !== 1) return
+      // A live copy of the newest archived row is cached before the page lands.
+      const live = archiveRow(kind, 269)
+      if (kind === 'room') roomStore.getState().addMessage(ROOM_JID, { ...live, from: `${ROOM_JID}/alice` } as RoomMessage)
+      else chatStore.getState().addMessage({ ...live, isOutgoing: false } as Message)
+    }
+    let persistedWhilePending: Array<{ end?: number }> | undefined
     vi.spyOn(cache, 'saveMessages').mockImplementation(async (...args: Parameters<typeof cache.saveMessages>) => {
       const rows = args[1] as Array<{ stanzaId?: string }>
-      if (whilePending === undefined && rows.length >= 40 && Math.max(...rows.map(row => archiveIndex(row.stanzaId))) === 269) {
+      if (persistedWhilePending === undefined && rows.length >= 40 && Math.max(...rows.map(row => archiveIndex(row.stanzaId))) === 269) {
         await new Promise(resolve => setTimeout(resolve, 500))
-        whilePending = [...h.gaps()]
+        persistedWhilePending = persistedGaps(kind)
       }
       return (save as (...a: unknown[]) => Promise<boolean>)(...args)
     })
     await h.catchUp(true)
-    // A reload now would read these gaps, and a closed one would name rows that are not stored.
-    expect(whilePending?.length).toBeGreaterThan(0)
-    expect(whilePending?.every(gap => gap.end === undefined)).toBe(true)
+    // A reload while the write is pending reads these gaps; a closed bound would name unstored rows.
+    expect(persistedWhilePending?.length).toBeGreaterThan(0)
+    expect(persistedWhilePending?.every(gap => gap.end === undefined)).toBe(true)
   })
 
   it('keeps every stretch missing from the cache marked when the newest page write fails', async () => {
@@ -324,6 +341,25 @@ describe.each<ArchiveKind>(['room', 'chat'])('open %s catch-up with a failed wri
     // The late failure must not reopen the marker a completed walk cleared, as on main.
     expect(h.gaps()).toEqual([])
     expect(h.caughtUp()).toBe(true)
+  })
+})
+
+describe('open chat catch-up with the preview merge queued behind an arrival', () => {
+  it('ends without a marker when every write succeeds', async () => {
+    harness = await createArchiveHarness('chat')
+    await harness.seed(HELD, 140)
+    const h = harness
+    const filterReplays = chatStore.getState().filterLegacyChatReplays
+    onTestFinished(() => { chatStore.setState({ filterLegacyChatReplays: filterReplays }) })
+    h.onRequest = (_request, index) => {
+      if (index !== 1) return
+      // An arrival whose replay check is open holds the newest page's merge behind it.
+      chatStore.setState({ filterLegacyChatReplays: async (rows: Message[]) => { await new Promise(resolve => setTimeout(resolve, 20_000)); return rows } })
+      chatStore.getState().addMessage({ ...archiveRow('chat', 500), id: 'live-500', stanzaId: undefined, securityContext: { legacyReplayKey: 'replay-500' } } as unknown as Message)
+    }
+    await h.catchUp(true)
+    expect(await endState(h)).toMatchObject({ gaps: [], coverage: FULL_COVERAGE, caughtUp: true })
+    expect(ranges(await h.cachedStanzaIds())).toBe('s-0..s-159')
   })
 })
 

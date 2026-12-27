@@ -149,7 +149,7 @@ export interface ArchiveMergePorts<M extends Message | RoomMessage> {
   /** Writes this page's rows to the message cache. Resolves false when the write failed. */
   saveRows(rows: M[]): Promise<boolean>
   /** This store's per-entity archive-save chain. */
-  saves: Pick<ArchiveSaveChain, 'chain' | 'has'>
+  saves: Pick<ArchiveSaveChain, 'chain' | 'has' | 'pending'>
   readTracker: MergeReadTracker<M>
   /** A remote read marker that no loaded slice could order yet (XEP-0490). */
   pendingRemoteMarker(entityId: string): string | undefined
@@ -439,12 +439,16 @@ export function createArchiveMerge<M extends Message | RoomMessage>(
             // proven progress, because the walk stores the rows it repeats again.
             commitGate = ports.saves.chain(entityId, extras?.keepCoverage ? ownArchiveWrite.then(() => true) : ownArchiveWrite)
             // Its own transitions still wait for its own write; only the shared chain forgives it.
-            durable.commitWhenDurable(extras?.keepCoverage
+            const previewDurable = extras?.keepCoverage
               ? Promise.all([commitGate, ownArchiveWrite]).then(([chained, own]) => chained && own)
-              : commitGate)
+              : commitGate
+            durable.commitWhenDurable(previewDurable)
             if (seamAdded) {
-              void ownArchiveWrite.then((committed) => {
+              void previewDurable.then((committed) => {
                 if (!committed || !stillCurrent()) return
+                // A page merged after this one planned its gaps from the open seam and owns what
+                // becomes of it; closing it here would invalidate that page's guarded clear.
+                if (ports.saves.pending(entityId)) return
                 ports.applyDeferred(entityId, { gaps: gapsClosed },
                   { gap: gapsShown.get(entityId), coverage: facts.coverage.get(entityId) }, 'none')
               })
