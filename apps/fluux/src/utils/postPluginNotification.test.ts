@@ -37,7 +37,7 @@ describe('postPluginNotification', () => {
     restorePlatform()
   })
 
-  it('invokes the plugin notify command with the caller options and the Fluux status bar icon', async () => {
+  it('sends the caller options with the Fluux status bar icon and the body as largeBody on Android', async () => {
     invoke.mockResolvedValue(null)
 
     await postPluginNotification({
@@ -50,6 +50,7 @@ describe('postPluginNotification', () => {
       options: {
         title: 'Alice',
         body: 'hello',
+        largeBody: 'hello',
         extra: { navType: 'conversation', navTarget: 'alice@example.com' },
         icon: statusBarIcon,
       },
@@ -71,7 +72,7 @@ describe('postPluginNotification', () => {
         vibration: false,
       })
       expect(invoke).toHaveBeenCalledWith('plugin:notification|notify', {
-        options: { ...options, icon: statusBarIcon, channelId: 'fluux-silent' },
+        options: { ...options, icon: statusBarIcon, largeBody: options.body, channelId: 'fluux-silent' },
       })
       expect(options).not.toHaveProperty('channelId')
       expect(options).not.toHaveProperty('icon')
