@@ -1074,6 +1074,7 @@ interface ChatState {
   resolveReadContextBehindBoundary: (conversationId: string, marker: string, row: Message, apply?: boolean, isCurrent?: () => boolean) => Promise<boolean>
   /** Whether the coverage record's oldest message is still cached; drops a record whose bottom is gone. */
   verifyConversationCoverageBottom: (conversationId: string) => Promise<boolean>
+  pendingArchiveWrite: (conversationId: string) => Promise<boolean> | undefined
   hasConversation: (id: string) => boolean
   archiveConversation: (id: string) => void
   unarchiveConversation: (id: string) => void
@@ -3078,6 +3079,8 @@ export const chatStore = createStore<ChatState>()(
         if (apply) chatReadTracker.applyRemoteDisplayed(id, marker, [row], true)
         return true
       },
+
+      pendingArchiveWrite: (conversationId) => conversationArchiveSaves.pending(conversationId),
 
       verifyConversationCoverageBottom: async (conversationId) => {
         const record = get().conversationCoverage.get(conversationId)

@@ -19,8 +19,16 @@ import { isStandaloneRoomReadMarker } from './RoomReadMarkers'
  *
  * - **Phase A — align to live**: forward, id-exact from the held coverage
  *   edge (the newest downloaded message's archive id), capped at
- *   `MAM_CATCHUP_FORWARD_BAIL_PAGES`. A long gap (incomplete within the cap,
- *   or an empty cache) bails to a `before:''` fetch-latest for recent archived
+ *   `MAM_CATCHUP_FORWARD_BAIL_PAGES`. The open entity probes one page; when
+ *   that page is incomplete it sends the newest page once (coverage record
+ *   kept) and resumes the same walk for the remaining pages. Its newest
+ *   messages therefore show after two requests, where the walk alone needs
+ *   three (about 250 missed) or four (500 or more); a gap the walk finishes
+ *   in two requests takes one request more than before. The unchanged bail still follows a walk that stays
+ *   incomplete, so a long gap can end with a recorded gap. A purged edge
+ *   already fell back to the newest page and sends no second one; a background
+ *   entity keeps the cap above and a manual room repair its own larger cap. An empty cache, or a gap beyond the cap,
+ *   bails to a `before:''` fetch-latest for recent archived
  *   messages. Resident-window placement follows docs/MAM_CATCHUP.md under
  *   "Resident windows away from the live edge".
  * - **Phase B — find the read pointer** (background entities only, not
@@ -225,6 +233,43 @@ const CHAT_READ_ANCHOR_RETRY_MS = 5_000
 /**
  * Internal type for collected modifications during MAM query
  */
+/**
+ * What one forward walk has established, handed from its probe query to the query that resumes it so
+ * the pair behaves as the single walk main runs: the cursor the walk started from (the coverage
+ * bootstrap anchor), the oldest persistable id of the whole walk, and whether any page carried
+ * modifications. A 1:1 probe also hands over its unmerged rows and raw modifications.
+ */
+interface CatchUpEvidence {
+  initialAfter?: string
+  oldestId?: string
+  modified: boolean
+  rows?: Message[]
+  modifications?: MAMModifications
+  signal?: boolean
+  /** 1:1 probe: archived replays held back from the view, which can still settle a pending read marker. */
+  replayPositions?: Map<string, Message>
+  /** Room probe: the edit order seen so far, so two edits at one archive timestamp keep their order across the split. */
+  correctionOrder?: Map<string, Set<CorrectionOrderGroup>>
+}
+
+/**
+ * Catch-up's private switches for a query, kept beside the public options so callers never see them.
+ * Keyed by the options object the query receives.
+ */
+interface CatchUpWalk {
+  /** A newest page that records gaps but leaves the coverage record as it was. */
+  keepCoverage?: { seamFloorTs: number; seamFloorId?: string }
+  /** An earlier write of the rows this page repeats failed: store them again. */
+  resaveFetched?: boolean
+  /** 1:1 probe: when the walk ends incomplete, merge nothing and hand the rows over in `held`. */
+  hold?: boolean
+  held?: CatchUpEvidence
+  /** Room probe: its evidence once a page merged. */
+  out?: CatchUpEvidence
+  /** The probe's evidence, for the query that resumes its walk. */
+  carry?: CatchUpEvidence
+}
+
 interface MAMModifications {
   retractions: { targetId: string; from: string; unauthenticated?: true; occupantId?: string; moderation?: ModerationMetadata; retractedAt?: Date }[]
   corrections: { targetId: string; from: string; occupantId?: string; body: string; messageEl: Element; correctionStanzaId?: string; revisionStanzaId?: string; delayEl?: Element; authoredAt?: Date; archivePredecessor?: CorrectionRevision }[]
@@ -321,6 +366,7 @@ export class MAM extends BaseModule {
   }
 
   private readonly roomReplayOrigins = new WeakMap<RoomHistoryQueryOptions, () => boolean>()
+  private readonly catchUpWalks = new WeakMap<object, CatchUpWalk>()
 
   // Keep the origin across async wrappers without changing public query options.
   private async queryRoomArchiveWithReplay(options: RoomHistoryQueryOptions, replayCurrent: () => boolean) {
@@ -616,6 +662,8 @@ export class MAM extends BaseModule {
     const session = this.captureQuery()
     const requestId = generateUUID()
     const { with: withJid, max = 50, before = '', start, end, after, preserveGapMarker, dateLookup, maxAutoPages: maxAutoPagesOpt, walkOriginTs, healGapsOnly } = options
+    const walk = this.catchUpWalks.get(options)
+    const carry = walk?.carry
     const conversationId = getBareJid(withJid)
     if (dateLookup && !start) throw new Error('Date lookup needs a start')
     const trace = readContext?.trace
@@ -639,8 +687,8 @@ export class MAM extends BaseModule {
 
     // Track total messages across automatic pagination
     // A canceled context walk can already have applied modifications to its anchor.
-    const allMessages: Message[] = readContext && !readContext.positionOnly ? [structuredClone(readContext.anchor)] : []
-    const replayPositions = new Map<string, Message>()
+    const allMessages: Message[] = readContext && !readContext.positionOnly ? [structuredClone(readContext.anchor)] : [...(carry?.rows ?? [])]
+    const replayPositions = new Map<string, Message>(carry?.replayPositions)
     // Accumulate modifications (corrections/reactions/retractions/fastenings)
     // across ALL pages, then resolve them once against the full message set
     // after the loop. A modification in a later page can target a message from
@@ -649,7 +697,7 @@ export class MAM extends BaseModule {
     // room path emits messages per page, so its earlier pages are already in
     // the store; the 1:1 path emits once, so it must defer modification
     // resolution until the whole catch-up has been collected.
-    const modifications: MAMModifications = { retractions: [], corrections: [], fastenings: [], reactions: [] }
+    const modifications: MAMModifications = carry?.modifications ?? { retractions: [], corrections: [], fastenings: [], reactions: [] }
     // Forward pagination ignores `before` (oldest-first from `start`/`after`); backward keeps it.
     let currentBefore = isForwardPaginate ? undefined : before
     // The pointer-seed catch-up starts the FIRST page from the given `after`
@@ -658,7 +706,7 @@ export class MAM extends BaseModule {
     // from `pageInfo.last` after that first page.
     let currentAfter: string | undefined = after
     let isComplete = false
-    let processedArchiveSignal = false
+    let processedArchiveSignal = carry?.signal ?? false
     let lastPage: PageInfo = {}
     // pageInfo.last of the FIRST backward page — the newest archive entry seen by
     // this walk; stamped as the coverage record's topId (mamCoverage.ts).
@@ -881,6 +929,15 @@ export class MAM extends BaseModule {
         }
       }
 
+      // An open chat's probe stops here when the walk is incomplete: its rows wait, unmerged, for the
+      // pages the walk resumes with, so a retraction on a later page still lands before any row shows,
+      // as in one uninterrupted walk.
+      // Without a cursor to resume from there is no resumed walk, so such a page merges normally.
+      if (walk?.hold && isForwardPaginate && !isComplete && !readContext && lastPage.last) {
+        walk.held = { initialAfter: after, modified: false, rows: allMessages, modifications, signal: processedArchiveSignal, replayPositions }
+        return { messages: allMessages, complete: isComplete, page: lastPage }
+      }
+
       // Determine query direction:
       // - Forward: has a `start` filter or an `after` cursor (catching up, either
       //   from a timestamp or a XEP-0490 pointer-seed archive id)
@@ -947,6 +1004,8 @@ export class MAM extends BaseModule {
         direction,
         preserveGapMarker,
         isFetchLatest: direction === 'backward' && !before,
+        keepCoverage: walk?.keepCoverage,
+        resaveFetched: walk?.resaveFetched,
         walkCarriedModifications,
         ...(direction === 'backward' ? {
           initialBefore: before,
@@ -955,7 +1014,7 @@ export class MAM extends BaseModule {
         } : {
           // The cursor this walk resumed from — anchors the coverage bottom
           // when the catch-up reports complete (mamCoverage.ts).
-          initialAfter: after,
+          initialAfter: carry ? carry.initialAfter : after,
           walkOldestId: walkExtentBottomId(allMessages),
           // Only an oldest-first walk is contiguous from its origin, and an
           // `end` bound makes `complete` mean "reached the bound", not live.
@@ -1164,6 +1223,8 @@ export class MAM extends BaseModule {
     const session = this.captureQuery()
     const requestId = generateUUID()
     const { roomJid, max = 50, before, after, start, end, dateLookup, maxAutoPages: maxAutoPagesOpt, walkOriginTs, healGapsOnly } = options
+    const walk = this.catchUpWalks.get(options)
+    const carry = walk?.carry
     const preserveGapMarker = end === undefined ? options.preserveGapMarker : true
     if (dateLookup && !start) throw new Error('Date lookup needs a start')
     const roomMamStart = Date.now()
@@ -1212,13 +1273,13 @@ export class MAM extends BaseModule {
     // them ONCE after the loop (mirrors queryArchive's 1:1 batch model): a
     // signal on the first, signal-only page targets a message only fetched by
     // a later retry page — per-page resolution would drop it.
-    const forwardCorrectionOrder = new Map<string, Set<CorrectionOrderGroup>>()
+    const forwardCorrectionOrder = carry?.correctionOrder ?? new Map<string, Set<CorrectionOrderGroup>>()
     const backwardModifications: MAMModifications = { retractions: [], corrections: [], fastenings: [], reactions: [] }
     // Forward pages scope their modifications per page (see below), so the
     // walk-level fact has to be accumulated separately: the coverage bootstrap
     // is anchored by the page that reports `complete`, and it must know whether
     // ANY earlier page of the same walk carried modifications.
-    let forwardWalkCarriedModifications = false
+    let forwardWalkCarriedModifications = carry?.modified ?? false
 
     const room = this.deps.stores?.room.getRoom(roomJid)
     const me = roomSelf(room)
@@ -1371,6 +1432,13 @@ export class MAM extends BaseModule {
               return { messages: collectedMessages, complete, page: pageInfo }
             }
             // Ordinary catch-up updates the room incrementally.
+            const evidence: CatchUpEvidence = {
+              initialAfter: carry ? carry.initialAfter : after,
+              oldestId: carry?.oldestId ?? walkExtentBottomId(allMessages),
+              modified: forwardWalkCarriedModifications,
+              correctionOrder: forwardCorrectionOrder,
+            }
+            if (walk) walk.out = evidence
             this.deps.emitSDK('room:history-messages', {
               roomJid,
               messages: collectedMessages,
@@ -1381,9 +1449,10 @@ export class MAM extends BaseModule {
               isFetchLatest: false,
               // The cursor the WALK resumed from (not this page's), so the
               // completing page can anchor a coverage bottom (mamCoverage.ts).
-              initialAfter: after,
-              walkOldestId: walkExtentBottomId(allMessages),
+              initialAfter: evidence.initialAfter,
+              walkOldestId: evidence.oldestId,
               walkCarriedModifications: forwardWalkCarriedModifications,
+              resaveFetched: walk?.resaveFetched,
               ...(end === undefined ? { walkOriginTs, healGapsOnly } : {}),
             })
           } else {
@@ -1481,6 +1550,8 @@ export class MAM extends BaseModule {
           initialBefore: before ?? '',
           fetchLatestTopId,
           sawCoverageTop,
+          keepCoverage: walk?.keepCoverage,
+          resaveFetched: walk?.resaveFetched,
           walkCarriedModifications:
             backwardModifications.retractions.length + backwardModifications.corrections.length +
             backwardModifications.fastenings.length + backwardModifications.reactions.length > 0,
@@ -2132,8 +2203,14 @@ export class MAM extends BaseModule {
           oldest: true,
         })) ?? []) as Array<{ timestamp?: Date; stanzaId?: string }>,
       hasVerifiedLegacyPosition: id => legacyPositions.has(id),
-      query: async (opts) => {
-        const result = await this.queryArchive({ with: conversationId, ...opts })
+      assertSession: () => session.assertCurrent(),
+      holdProbeRows: true,
+      settleWrites: () => this.deps.stores?.chat.pendingArchiveWrite?.(conversationId),
+      query: async (opts, walk) => {
+        session.assertCurrent()
+        const options = { with: conversationId, ...opts }
+        if (walk) this.catchUpWalks.set(options, walk)
+        const result = await this.queryArchive(options)
         if (result.verifiedLegacyMarker) legacyPositions.add(result.verifiedLegacyMarker)
         return result
       },
@@ -2266,6 +2343,7 @@ export class MAM extends BaseModule {
     replayCurrent = options.replayCurrent ?? this.captureRoomReplay(),
   ): Promise<void> {
     if (messages.length) void this.restorePeerMarkers(roomJid, replayCurrent).catch(() => {})
+    const session = this.captureQuery()
     const endUpdate = this.deps.stores?.connection?.beginUpdate?.([`room:${roomJid}`, 'rooms'])
     await this.runCatchUpHistory(messages, options, {
       label: roomJid,
@@ -2289,7 +2367,14 @@ export class MAM extends BaseModule {
           peek: true,
           oldest: true,
         })) ?? []) as Array<{ timestamp?: Date; stanzaId?: string }>,
-      query: (opts) => this.queryRoomArchiveWithReplay({ roomJid, ...opts }, replayCurrent),
+      assertSession: () => session.assertCurrent(),
+      settleWrites: () => this.deps.stores?.room.pendingArchiveWrite?.(roomJid),
+      query: (opts, walk) => {
+        session.assertCurrent()
+        const options = { roomJid, ...opts }
+        if (walk) this.catchUpWalks.set(options, walk)
+        return this.queryRoomArchiveWithReplay(options, replayCurrent)
+      },
     }).finally(() => endUpdate?.())
   }
 
@@ -2321,6 +2406,12 @@ export class MAM extends BaseModule {
       /** Whether the coverage record's bottom is still cached (drops the record when not). */
       verifyCoverageBottom: () => Promise<boolean>
       isActive: () => boolean
+      /** Throws when the account, connection or encryption manager changed since catch-up began. */
+      assertSession: () => void
+      /** A 1:1 probe keeps its rows unmerged until the walk resumes (retractions on later pages). */
+      holdProbeRows?: boolean
+      /** Resolves once the entity's pending archive writes finished, so recorded gaps match what is stored. */
+      settleWrites?: () => Promise<unknown> | undefined
       probeCacheBottom: () => Promise<Array<{ timestamp?: Date; stanzaId?: string }>>
       query: (opts: {
         max: number
@@ -2329,7 +2420,7 @@ export class MAM extends BaseModule {
         start?: string
         maxAutoPages?: number
         walkOriginTs?: number
-      }) => Promise<{ complete: boolean; page: { first?: string }; messages: Array<{ timestamp?: Date }>; degradedToFetchLatest?: boolean }>
+      }, walk?: CatchUpWalk) => Promise<{ complete: boolean; page: { first?: string; last?: string }; messages: Array<{ timestamp?: Date }>; degradedToFetchLatest?: boolean }>
     },
   ): Promise<void> {
     const { sessionStartTime, stitchReadPointer = false } = options
@@ -2348,11 +2439,52 @@ export class MAM extends BaseModule {
     // Phase A — align to live, anchored on the COVERAGE pointer (id-exact
     // when available; `after` here is the local downloaded edge, never the
     // XEP-0490 read pointer).
-    const initial = await io.query({
+    //
+    // An open entity is on screen, so it probes ONE forward page; when that leaves a stretch
+    // it shows the newest page before the rest of the walk, then resumes the same walk. The
+    // newest page records its gap but keeps the coverage record: the resumed walk, not that
+    // page, decides coverage, so the end state matches the walk-then-bail order.
+    const openAtStart = isForward && io.isActive()
+    const probe: CatchUpWalk = { hold: io.holdProbeRows }
+    let resaveFetched = false
+    let initial = await io.query({
       ...q,
       max: isForward ? MAM_CATCHUP_FORWARD_MAX : MAM_CATCHUP_BACKWARD_MAX,
-      ...(isForward ? { maxAutoPages: MAM_CATCHUP_FORWARD_BAIL_PAGES } : {}),
-    })
+      ...(isForward ? { maxAutoPages: openAtStart ? 1 : MAM_CATCHUP_FORWARD_BAIL_PAGES } : {}),
+    }, openAtStart ? probe : undefined)
+    if (openAtStart && !initial.complete && !initial.degradedToFetchLatest) {
+      if (initial.page.last && q.walkOriginTs !== undefined) {
+        // Each follow-up re-pins the session: a query ends by announcing it is done, and a
+        // replacement session starting there would send the old cursor under its own name.
+        io.assertSession()
+        // The newest page goes out as soon as the probe returns: its seam starts at the held edge,
+        // which is stored, so it needs nothing from the probe's write. It stores its whole page,
+        // overlap with the probe's unsaved rows included, because the seam ends at its oldest row.
+        try {
+          await io.query({ max: MAM_CATCHUP_BACKWARD_MAX, before: '' }, { keepCoverage: { seamFloorTs: q.walkOriginTs, seamFloorId: q.after }, resaveFetched: true })
+        } catch (error) {
+          // The preview is optional: the walk below still catches up as it does on main.
+          io.assertSession()
+          if ((error as { name?: string })?.name === 'AbortError') throw error
+        }
+        io.assertSession()
+        // A page's gap and coverage changes apply once its rows are stored, each guarded by the
+        // state it was computed from: wait for the stores so the probe's late write cannot
+        // invalidate the resumed walk's changes. The newest page's write may have failed, leaving
+        // memory ahead of disk, so the pages that repeat its rows store them again.
+        await io.settleWrites?.()
+        resaveFetched = true
+        io.assertSession()
+        // The probe's last id is the resume cursor; the origin stays the held edge's so the
+        // resumed pages still heal the gaps at or above it.
+        initial = await io.query({
+          after: initial.page.last,
+          walkOriginTs: q.walkOriginTs,
+          max: MAM_CATCHUP_FORWARD_MAX,
+          maxAutoPages: MAM_CATCHUP_FORWARD_BAIL_PAGES - 1,
+        }, { carry: probe.held ?? probe.out, resaveFetched })
+      }
+    }
     let windowBottom: string | undefined
     let windowBottomDescendedFromLiveEdge = false
     // Whether the query that established `windowBottom` reported complete:
@@ -2369,7 +2501,7 @@ export class MAM extends BaseModule {
       windowBottomDescendedFromLiveEdge = true
       windowBottomComplete = initial.complete
     } else if (isForward && !initial.complete) {
-      const latest = await io.query({ max: MAM_CATCHUP_BACKWARD_MAX, before: '' })
+      const latest = await io.query({ max: MAM_CATCHUP_BACKWARD_MAX, before: '' }, resaveFetched ? { resaveFetched } : undefined)
       windowBottom = latest.page.first
       windowBottomDescendedFromLiveEdge = true
       windowBottomComplete = latest.complete

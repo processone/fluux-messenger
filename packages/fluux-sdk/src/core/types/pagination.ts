@@ -433,4 +433,11 @@ export interface MergeArchiveExtras {
   /** FORWARD only: the walk may close gaps but must not open one, because it
    *  did not start at the top of held history. */
   healGapsOnly?: boolean
+  /**
+   * The merge updates gaps as usual but keeps the coverage record as it was. Its seam starts at the
+   * held edge the walk began from, which is stored, never at a resident row that may not be.
+   */
+  keepCoverage?: { seamFloorTs: number; seamFloorId?: string }
+  /** Store every fetched row again: an earlier write of the same rows failed, so memory is ahead of disk. */
+  resaveFetched?: boolean
 }
