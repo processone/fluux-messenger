@@ -56,13 +56,20 @@ struct SharedRoomParticipants: Codable {
 /// newer one. Each WebView lifetime has a generation that only grows, kept by the app across reloads; within
 /// one, writes are numbered from 1. A higher generation replaces the current one and a lower one is refused,
 /// whether or not it was seen before, so a delayed write of an older WebView can never override a newer one.
-/// Nothing here depends on the clock. A write without numbers always applies.
+/// Nothing here depends on the clock. A write without numbers (an app that could not keep a generation, or an
+/// older build) always applies, and from then on every numbered write of the generations seen so far is
+/// refused, so a late snapshot of the view it replaces cannot undo it.
 final class NamesWriteOrder {
     private var generation: UInt64 = 0
     private var latest: UInt64 = 0
+    private var refusedThrough: UInt64 = 0
 
     func accepts(generation: UInt64?, sequence: UInt64?) -> Bool {
-        guard let generation, let sequence else { return true }
+        guard let generation, let sequence else {
+            refusedThrough = self.generation
+            return true
+        }
+        guard generation > refusedThrough else { return false }
         if generation > self.generation {
             self.generation = generation
             latest = 0

@@ -1050,8 +1050,13 @@ import UniformTypeIdentifiers
         precondition(write(5, 2, filtered: true) == .published && SharedNames.load(root: root).mentionsOnlyRooms == [room],
                      "a failed avatar cleanup does not make published names look unpublished")
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: avatars.path)
-        // A write without numbers (an older app build) applies.
-        precondition(write(nil, nil, filtered: false) == .published && SharedNames.load(root: root).mentionsOnlyRooms.isEmpty)
+        // A write without numbers (storage failed, or an older app build) applies and fences the numbered ones
+        // of the generations seen so far: a late snapshot cannot undo it, but a later reload still can write.
+        precondition(write(nil, nil, signedIn: false, signedOut: true) == .published && NotificationMirror.isSignedOut(root: root))
+        precondition(write(5, 3, filtered: true) == .refused, "a late numbered snapshot cannot overwrite the unnumbered logout")
+        precondition(NotificationMirror.isSignedOut(root: root) && SharedNames.load(root: root).account == nil)
+        precondition(write(6, 1, filtered: true) == .published && SharedNames.load(root: root).account == account,
+                     "the next reload, with a working store, writes again")
     }
 
     /// Intent (FLM-2115): in a Mentions-only room the extension drops a readable push that neither names the own

@@ -69,6 +69,20 @@ function ordered<T extends Record<string, unknown>>(names: T): T | (T & { sequen
   return { ...names, sequence: ++lastSequence, generation }
 }
 
+/** Sends one at a time, each after the previous one's acknowledgement or after `waitMs`, so a stalled
+ * acknowledgement delays the next write briefly but never blocks it. */
+export function serializeWrites(waitMs = 3000): <T>(send: () => Promise<T>) => Promise<T> {
+  let tail: Promise<unknown> = Promise.resolve()
+  return <T>(send: () => Promise<T>) => {
+    const run = tail.then(send, send)
+    tail = Promise.race([run.catch(() => {}), new Promise(resolve => setTimeout(resolve, waitMs))])
+    return run
+  }
+}
+// Without a generation the writes carry no numbers, and the native side then refuses any older numbered write
+// but cannot order unnumbered ones, so this lifetime submits them one at a time instead.
+const inOrder = generation === null ? serializeWrites() : <T>(send: () => Promise<T>) => send()
+
 // Wipes and image writes remain ordered across session hook remounts.
 let writeQueue = Promise.resolve()
 let stopActive: (() => void) | undefined
@@ -81,10 +95,10 @@ export async function clearAppleConversationMirror(): Promise<void> {
   const pending = writeQueue
   const revoke = async () => {
     const { invoke } = await import('@tauri-apps/api/core')
-    const result = await invoke<WidgetWriteResult | undefined>(mirrorCommand('set_sender_names'), {
+    const result = await inOrder(() => invoke<WidgetWriteResult | undefined>(mirrorCommand('set_sender_names'), {
       // Only the iPhone extension reads the marker; the macOS widget bridge rejects unknown fields.
       names: ordered({ account: null, contacts: {}, rooms: {}, avatars: {}, ...(platform().os === 'ios' ? { signedOut: true } : {}) }),
-    })
+    }))
     if (platform().os === 'macos') observeWidgetSupport(result)
   }
   const wipe = revoke()
@@ -116,7 +130,8 @@ export function startAppleConversationMirror(): () => void {
   const invoke = async (command: string, args: Record<string, unknown>, isCurrent?: () => boolean) => {
     const { invoke: nativeInvoke } = await import('@tauri-apps/api/core')
     if (isCurrent && !isCurrent()) return undefined
-    const result = await nativeInvoke<WidgetWriteResult | undefined>(command, args)
+    const send = () => nativeInvoke<WidgetWriteResult | undefined>(command, args)
+    const result = await (command === mirrorCommand('set_sender_names') ? inOrder(send) : send())
     if (platform().os === 'macos' && !observeWidgetSupport(result)) stopActive?.()
     return result
   }

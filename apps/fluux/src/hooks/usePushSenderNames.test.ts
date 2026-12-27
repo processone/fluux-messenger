@@ -42,7 +42,7 @@ vi.mock('@/platform/ios/notificationSounds', () => ({ startIOSNotificationSounds
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => mockInvoke(...args) }))
 
-import { clearAppleConversationMirror, nextMirrorGeneration } from '@/platform/apple/conversationMirror'
+import { clearAppleConversationMirror, nextMirrorGeneration, serializeWrites } from '@/platform/apple/conversationMirror'
 import { pushSenderNames, usePushSenderNames } from './usePushSenderNames'
 
 type Named = { jid: string; name: string; notifyOffPersistent?: boolean; notifyOff?: boolean; notifyAll?: boolean; notifyAllPersistent?: boolean; avatar?: string; avatarHash?: string; joined?: boolean; nickname?: string; occupants?: Map<string, { nick: string }> }
@@ -75,6 +75,38 @@ describe('nextMirrorGeneration', () => {
     const blocked = { getItem: () => { throw new DOMException('denied', 'SecurityError') }, setItem: () => {} }
     expect(nextMirrorGeneration(full)).toBeNull()
     expect(nextMirrorGeneration(blocked)).toBeNull()
+  })
+})
+
+describe('serializeWrites', () => {
+  // Intent: without a generation, two writes made in order must reach native in that order.
+  afterEach(() => { vi.useRealTimers() })
+
+  it('starts a write only after the previous one is acknowledged', async () => {
+    vi.useFakeTimers()
+    const started: string[] = []
+    let release!: () => void
+    const send = serializeWrites()
+    const first = send(() => { started.push('first'); return new Promise<void>(resolve => { release = resolve }) })
+    const second = send(async () => { started.push('second') })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(started).toEqual(['first'])
+    release()
+    await Promise.all([first, second])
+    expect(started).toEqual(['first', 'second'])
+  })
+
+  it('lets the next write go after the wait when an acknowledgement stalls', async () => {
+    vi.useFakeTimers()
+    const started: string[] = []
+    const send = serializeWrites(3000)
+    void send(() => { started.push('stalled'); return new Promise<void>(() => {}) })
+    const second = send(async () => { started.push('logout') })
+    await vi.advanceTimersByTimeAsync(2999)
+    expect(started).toEqual(['stalled'])
+    await vi.advanceTimersByTimeAsync(1)
+    await second
+    expect(started).toEqual(['stalled', 'logout'])
   })
 })
 
