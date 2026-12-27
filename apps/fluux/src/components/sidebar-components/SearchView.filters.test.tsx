@@ -2,6 +2,7 @@ import { beforeEach, describe, it, expect, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { SearchView } from './SearchView'
 import { chatStore } from '@fluux/sdk'
+vi.mock('react-router', async (importOriginal) => ({ ...await importOriginal<typeof import('react-router')>(), useNavigationType: () => 'PUSH' }))
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render } from '@testing-library/react'
 import { SearchView } from './SearchView'
 import type { SearchResult } from '@fluux/sdk'
+vi.mock('react-router', async (importOriginal) => ({ ...await importOriginal<typeof import('react-router')>(), useNavigationType: () => 'PUSH' }))
 
 // Each non-room result row renders exactly one Avatar — count them to detect over-rendering.
 const avatarRenders = { count: 0 }

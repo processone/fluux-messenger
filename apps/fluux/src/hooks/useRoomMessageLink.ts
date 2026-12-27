@@ -34,7 +34,7 @@ export function useRoomMessageLink() {
       if (!current()) return
       if (result.kind === 'found') {
         pending.current = null
-        live.current.navigateToRoom(target.roomJid, messageRowRef(result.message), { fromList: target.fromList })
+        live.current.navigateToRoom(target.roomJid, messageRowRef(result.message), ...(target.fromList ? [{ fromList: target.fromList }] : []))
         // Only freshly fetched archive context needs a seam walk. A held gap
         // must not make resident/cache hits download the same history again.
         if (result.source === 'archive' && roomStore.getState().roomGaps.get(target.roomJid)?.length) {
@@ -50,7 +50,7 @@ export function useRoomMessageLink() {
         await roomStore.getState().recenterToLatest(target.roomJid)
         if (!current()) return
         pending.current = null
-        live.current.navigateToRoom(target.roomJid, undefined, { fromList: target.fromList })
+        live.current.navigateToRoom(target.roomJid, undefined, ...(target.fromList ? [{ fromList: target.fromList }] : []))
         target.onFailure?.(result.kind)
         live.current.addToast('error', result.kind === 'absent'
           ? live.current.t('chat.linkedMessageUnavailable', 'This message is no longer available')
@@ -60,7 +60,7 @@ export function useRoomMessageLink() {
       if (!current()) return
       pending.current = null
       if (roomStore.getState().activeRoomJid === target.roomJid) roomStore.getState().setTargetMessageId(null)
-      live.current.navigateToRoom(target.roomJid, undefined, { fromList: target.fromList })
+      live.current.navigateToRoom(target.roomJid, undefined, ...(target.fromList ? [{ fromList: target.fromList }] : []))
       target.onFailure?.('unknown')
       live.current.addToast('error', live.current.t('chat.linkedMessageLoadFailed', 'Could not load this message'))
       console.warn('Could not resolve room message link', error)
@@ -92,7 +92,7 @@ export function useRoomMessageLink() {
         joined: false, isBookmarked: false, occupants: new Map(), unreadCount: 0, mentionsCount: 0, typingUsers: new Set() }
       rooms.addRoom(room)
     }
-    if (!room.joined) live.current.navigateToRoom(link.roomJid, undefined, { fromList })
+    if (!room.joined) { if (fromList) live.current.navigateToRoom(link.roomJid, undefined, { fromList }); else live.current.navigateToRoom(link.roomJid) }
     void resolve()
   }, [resolve])
 }

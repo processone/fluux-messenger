@@ -57,7 +57,7 @@ describe('useSavedOpener', () => {
     let done: Promise<void> | undefined
     act(() => { done = result.current.open(roomEntry()) })
     await act(async () => { await Promise.resolve() })
-    expect(navigateToRoom).toHaveBeenCalledWith(ROOM)
+    expect(navigateToRoom).toHaveBeenCalledWith(ROOM, undefined, { fromList: 'saved' })
     expect(fetchContextAround).not.toHaveBeenCalled()
     await act(async () => { roomStore.getState().updateRoom(ROOM, { joined: true }); await done })
     expect(fetchContextAround).toHaveBeenCalledWith(ROOM, new Date(500).toISOString(), 50)
@@ -73,7 +73,7 @@ describe('useSavedOpener', () => {
     await act(() => result.current.open(chatEntry({ id: 'b', messageId: 'm2' })))
     await act(async () => { release({ kind: 'found', message: { id: 'first' } }); await first })
     expect(navigateToConversation).toHaveBeenCalledTimes(1)
-    expect(navigateToConversation).toHaveBeenCalledWith('juliet@capulet.example', 'second')
+    expect(navigateToConversation).toHaveBeenCalledWith('juliet@capulet.example', 'second', { fromList: 'saved' })
   })
 
   it('does not navigate when the account changed during the lookup', async () => {
@@ -92,7 +92,7 @@ describe('useSavedOpener', () => {
     locateChat.mockResolvedValue({ kind: 'found', message })
     const { result } = renderHook(() => useSavedOpener())
     await act(() => result.current.open(chatEntry()))
-    expect(navigateToConversation).toHaveBeenCalledWith('juliet@capulet.example', message)
+    expect(navigateToConversation).toHaveBeenCalledWith('juliet@capulet.example', message, { fromList: 'saved' })
   })
 
   it('keeps an absent or failed lookup on the entry and clears it on the next try', async () => {
@@ -109,14 +109,14 @@ describe('useSavedOpener', () => {
   it('opens a room entry with an archive id through the room link', async () => {
     const { result } = renderHook(() => useSavedOpener())
     await act(() => result.current.open(roomEntry({ stanzaId: 'rs1', stanzaIdBy: ROOM })))
-    expect(openRoomLink).toHaveBeenCalledWith({ roomJid: ROOM, stanzaId: 'rs1' }, expect.any(Function), expect.any(Function))
+    expect(openRoomLink).toHaveBeenCalledWith({ roomJid: ROOM, stanzaId: 'rs1' }, expect.any(Function), expect.any(Function), 'saved')
   })
 
   it('opens a room entry without an archive id from the cached copy, even when it was evicted from memory', async () => {
     findLatestCopy.mockResolvedValue({ id: 'rm1', stanzaId: 'cached-sid', roomJid: ROOM })
     const { result } = renderHook(() => useSavedOpener())
     await act(() => result.current.open(roomEntry()))
-    expect(openRoomLink).toHaveBeenCalledWith({ roomJid: ROOM, stanzaId: 'cached-sid' }, expect.any(Function), expect.any(Function))
+    expect(openRoomLink).toHaveBeenCalledWith({ roomJid: ROOM, stanzaId: 'cached-sid' }, expect.any(Function), expect.any(Function), 'saved')
   })
 
   it('looks a room entry without an archive id up by its time when no copy is cached, and says unknown on an incomplete answer', async () => {
@@ -136,7 +136,7 @@ describe('useSavedOpener', () => {
     const { result } = renderHook(() => useSavedOpener())
     await act(() => result.current.open(roomEntry()))
     expect(roomStore.getState().rooms.get(ROOM)).toBeDefined()
-    expect(navigateToRoom).toHaveBeenCalledWith(ROOM, expect.anything())
+    expect(navigateToRoom).toHaveBeenCalledWith(ROOM, expect.anything(), { fromList: 'saved' })
   })
 
   it('tells the room link a newer open took over, so its late success never navigates', async () => {

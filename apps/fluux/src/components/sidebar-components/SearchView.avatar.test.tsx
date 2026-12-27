@@ -17,6 +17,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, act } from '@testing-library/react'
 import { SearchView } from './SearchView'
 import type { SearchResult } from '@fluux/sdk'
+vi.mock('react-router', async (importOriginal) => ({ ...await importOriginal<typeof import('react-router')>(), useNavigationType: () => 'PUSH' }))
 
 type RoomSlice = { rooms: Map<string, { avatar?: string }> }
 type RosterSlice = { contacts: Map<string, { avatar?: string }> }

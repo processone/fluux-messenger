@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, fireEvent } from '@testing-library/react'
 import { SearchView } from './SearchView'
 import type { SearchResult } from '@fluux/sdk'
+vi.mock('react-router', async (importOriginal) => ({ ...await importOriginal<typeof import('react-router')>(), useNavigationType: () => 'PUSH' }))
 
 // The search box is a controlled input: every keystroke re-renders SearchView for the
 // query, then again for the debounced search cycle (isSearching true → results). At

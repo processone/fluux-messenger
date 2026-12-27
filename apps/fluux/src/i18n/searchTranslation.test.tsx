@@ -196,7 +196,7 @@ describe('search tab translation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Charger plus depuis le serveur' }))
     expect(searchState.loadMoreMAMResults).toHaveBeenCalledOnce()
     fireEvent.click(screen.getAllByTitle('Aller au message')[0])
-    expect(navigation.navigateToConversation).toHaveBeenCalledWith(result.conversationId, result.messageId)
+    expect(navigation.navigateToConversation).toHaveBeenCalledWith(result.conversationId, result.messageId, { fromList: 'search' })
   })
 
   describe.each(['error', 'mamError'] as const)('%s presentation', field => {
@@ -275,6 +275,6 @@ describe('search tab translation', () => {
     await waitFor(() => expect(screen.queryByText('Chargement des messages…')).not.toBeInTheDocument())
     fireEvent.click(goToMessage)
     expect(searchState.setPreviewResult).toHaveBeenCalledWith(null)
-    expect(navigation.navigateToConversation).toHaveBeenCalledWith(result.conversationId, result.messageId)
+    expect(navigation.navigateToConversation).toHaveBeenCalledWith(result.conversationId, result.messageId, { fromList: 'search' })
   })
 })

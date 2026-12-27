@@ -85,6 +85,8 @@ vi.mock('@fluux/sdk/react', () => ({
     sel({
       roomTabIndicator: () => 'none',
       totalMentionsCount: () => 0,
+      roomEntities: new Map(),
+      roomMeta: new Map(),
     }),
   useEventsStore: (sel: (s: Record<string, unknown>) => unknown) =>
     sel({ subscriptionRequests: [] }),
