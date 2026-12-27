@@ -1019,6 +1019,49 @@ mod tests {
         assert!(left(&store).is_empty(), "{:?}", left(&store));
     }
 
+    // FLM-2197 review: a clear-data logout's erase may retry a read macOS
+    // refused, and an ordinary logout's may not. Each keeps its mode through
+    // a restart before it runs, and a later ordinary logout leaves it explicit.
+    #[test]
+    fn keeps_a_full_wipe_explicit_across_a_restart() {
+        struct Retries {
+            store: FakeStore,
+            retried: RefCell<Vec<String>>,
+        }
+        impl SecretStore for Retries {
+            fn get(&self, a: &str) -> Result<Option<String>, String> {
+                self.store.get(a)
+            }
+            fn set(&self, a: &str, v: &str) -> Result<(), String> {
+                self.store.set(a, v)
+            }
+            fn delete(&self, a: &str) -> Result<(), String> {
+                self.store.delete(a)
+            }
+            fn names(&self) -> Result<Vec<String>, String> {
+                self.store.names()
+            }
+            fn retry_denied_access(&self, account: &str) -> Result<(), String> {
+                self.retried.borrow_mut().push(account.into());
+                Ok(())
+            }
+        }
+        for (explicit, retried) in [(true, vec![LAST_USER.to_string()]), (false, vec![])] {
+            let scratch = Scratch::new("explicit-erase");
+            let store = Retries { store: FakeStore::default(), retried: RefCell::default() };
+            let first = scratch.launch();
+            assert!(saved(&first, &store, &alice()));
+            first.record_erase(explicit, &[]).unwrap();
+            first.record_erase(false, &[]).unwrap();
+            drop(first);
+
+            scratch.launch().erase(&store).unwrap();
+
+            assert_eq!(*store.retried.borrow(), retried, "{explicit}");
+            assert!(left(&store.store).is_empty(), "{explicit}: {:?}", left(&store.store));
+        }
+    }
+
     // FLM-2197: a file that cannot be read may have held an erase; the app
     // assumes one rather than load a password a logout meant to remove.
     #[test]
