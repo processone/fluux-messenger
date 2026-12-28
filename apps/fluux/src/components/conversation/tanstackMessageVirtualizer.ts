@@ -162,10 +162,10 @@ function readerOffset(layoutOffset: number, owed: ClampedWrite | null): number {
 }
 
 /**
- * WebKit truncates a fractional scroll write toward zero to a whole CSS pixel, also at 150% and 200%
- * zoom and at a device pixel ratio of 2, so it has no fractional position to keep; jsdom and HappyDOM
- * only borrow its user agent. Chromium keeps the fraction its zoom level can show, so an unchanged
- * fractional position written back stays where it is there.
+ * WebKit's `scrollTo`, which `elementScroll` calls, truncates a fractional position toward zero to the
+ * pixel grid of the page zoom: whole CSS pixels at 100%, half pixels at 200%, at any device pixel ratio.
+ * Its `scrollTop` reads back whole CSS pixels. jsdom and HappyDOM only borrow its user agent. Chromium
+ * keeps the fraction its zoom level can show.
  */
 const truncatesScrollWrites = typeof navigator !== 'undefined'
   && /AppleWebKit/.test(navigator.userAgent)
@@ -173,17 +173,21 @@ const truncatesScrollWrites = typeof navigator !== 'undefined'
 
 /**
  * Writes a scroll position the library asked for. The library works in fractional layout offsets,
- * since rows keep fractional heights. In WebKit a correction just below a whole position, such as a
- * held wheel correction of -1/64 px written at quiet, would land a whole pixel lower and move the
- * reader's row 1 px on screen, so WebKit gets the nearest whole pixel, where Chromium lands at 100%
- * zoom. Other engines get the fractional position unchanged.
+ * since rows keep fractional heights. A correction holds the reader's row where it was: a measurement
+ * write, or one the library makes outside a navigation command (a held wheel correction flushed at
+ * quiet, a clamped one retried, an anchor followed, its offset re-pinned when the scroller attaches).
+ * In WebKit a correction just below a grid position, such as a held correction of -1/64 px, would land
+ * a whole step lower and move the reader's row on screen, so it goes to the nearest whole CSS pixel.
+ * Navigation and the library's reconciliation of its command keep WebKit's own landing, so every
+ * position the page zoom can show stays reachable. Other engines get the fractional position.
  */
 function writeScroll(
   offset: number,
   options: { adjustments?: number; behavior?: ScrollBehavior },
   instance: Virtualizer<HTMLElement, Element>,
+  correction: boolean,
 ): void {
-  if (!truncatesScrollWrites) {
+  if (!truncatesScrollWrites || !correction) {
     elementScroll(offset, options, instance)
     return
   }
@@ -484,7 +488,7 @@ export function useTanstackMessageVirtualizer({
           }
           return
         }
-        writeScroll(offset, options, instance)
+        writeScroll(offset, options, instance, command === null)
         if (scroller) noteScrollWrite(source)
         if (record) {
           settleWrite(record, scroller
@@ -526,7 +530,7 @@ export function useTanstackMessageVirtualizer({
             : correction.first ? correction.start < base : correction.end <= base)
       const delta = above ? options.adjustments ?? 0 : 0
       retargetLibraryWrite(instance, base, delta)
-      writeScroll(base - hold, { ...options, adjustments: delta }, instance)
+      writeScroll(base - hold, { ...options, adjustments: delta }, instance, true)
       // Judged by the result: a delta can be clamped away, and repaying a held correction moves
       // the reader with no new delta.
       if (scroller && scroller.scrollTop !== live) noteScrollWrite(source)
