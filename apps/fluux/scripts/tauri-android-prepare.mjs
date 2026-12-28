@@ -1,11 +1,41 @@
 import { shareResources } from './mobile-share-resources.mjs'
-import { copyFileSync, cpSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { copyFileSync, cpSync, globSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const mobileSource = name => fileURLToPath(new URL(`../src-tauri/mobile/android/${name}`, import.meta.url))
 // `tauri android init` ships Tauri's own launcher icons; the Fluux set must overwrite them.
 const launcherIcons = fileURLToPath(new URL('../src-tauri/icons/android', import.meta.url))
+
+function prepareMainActivity(main) {
+  const sources = globSync('java/**/MainActivity.kt', { cwd: main })
+  if (sources.length !== 1) throw new Error('Expected one generated Android MainActivity source')
+  const source = join(main, sources[0])
+  const activity = readFileSync(source, 'utf8')
+  const declaration = /^class MainActivity : TauriActivity\(\) \{\r?$/m
+  if (!declaration.test(activity)) throw new Error('Unexpected generated Android MainActivity declaration')
+  // The markers let preparation replace its own code without changing Tauri's onCreate hook.
+  const managed = /\n  \/\/ Begin Fluux text zoom\r?\n[\s\S]*?\n  \/\/ End Fluux text zoom\r?\n/
+  const callbacks = `
+  // Begin Fluux text zoom
+  private var currentWebView: android.webkit.WebView? = null
+
+  override fun onWebViewCreate(webView: android.webkit.WebView) {
+    super.onWebViewCreate(webView)
+    currentWebView = webView
+  }
+
+  override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+    super.onConfigurationChanged(newConfig)
+    // Keeping the existing WebView skips the font-scale read it does at creation.
+    currentWebView?.settings?.textZoom = Math.round(newConfig.fontScale * 100)
+  }
+  // End Fluux text zoom
+`
+  writeFileSync(source, managed.test(activity)
+    ? activity.replace(managed, callbacks)
+    : activity.replace(declaration, `$&${callbacks}\n`))
+}
 
 export function prepareAndroid(project) {
   const main = join(project, 'app/src/main')
@@ -48,9 +78,14 @@ export function prepareAndroid(project) {
   // KeyboardInsetsPlugin turns that inset into a WebView resize.
   if (!/<activity\b[^>]*android:name="\.MainActivity"/.test(manifest)) throw new Error('Android manifest has no main activity')
   manifest = manifest.replace(/<activity\b[^>]*android:name="\.MainActivity"[^>]*>/, tag => {
-    const clean = tag.replace(/\s+android:windowSoftInputMode="[^"]*"/g, '')
-    return clean.replace('<activity', '<activity android:windowSoftInputMode="adjustResize"')
+    const configChanges = /\s+android:configChanges="([^"]*)"/
+    const flags = new Set((tag.match(configChanges)?.[1] ?? '').split('|').filter(Boolean))
+    flags.add('fontScale')
+    flags.add('assetsPaths')
+    const clean = tag.replace(/\s+android:windowSoftInputMode="[^"]*"/g, '').replace(configChanges, '')
+    return clean.replace('<activity', `<activity android:windowSoftInputMode="adjustResize" android:configChanges="${[...flags].join('|')}"`)
   })
+  prepareMainActivity(main)
   const pluginPath = join(main, 'java/com/processone/fluux/keyboard/KeyboardInsetsPlugin.kt')
   mkdirSync(dirname(pluginPath), { recursive: true })
   copyFileSync(mobileSource('KeyboardInsetsPlugin.kt'), pluginPath)
