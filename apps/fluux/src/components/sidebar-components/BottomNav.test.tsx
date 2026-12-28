@@ -191,6 +191,7 @@ describe('MoreList', () => {
     expect(wrapper.className).toContain('[&_[data-testid=account-row]]:min-h-12')
     expect(wrapper.className).toContain('[&_[data-testid=account-row]>:first-child]:size-[36px]')
     expect(wrapper.className).toContain('[&_[data-testid=account-row]_.truncate]:whitespace-normal')
+    expect(wrapper.className).toContain('[&_[data-testid=account-row]>:first-child_.absolute]:size-[12px]')
   })
 
   it('class guard: Contacts, Settings, Admin labels and the server line carry no truncate class and break long words', () => {
@@ -199,8 +200,11 @@ describe('MoreList', () => {
       const label = screen.getByRole('button', { name }).querySelector('span.flex-1') as HTMLElement
       expect(label.className).not.toMatch(/\btruncate\b/)
       expect(label.className).toMatch(/min-w-0/)
-      expect(label.className).toContain('[overflow-wrap:anywhere]')
+      expect(label.className).toContain('[overflow-wrap:break-word]')
+      expect(label.className).not.toContain('[overflow-wrap:anywhere]')
     }
+    expect(screen.getByRole('button', { name: 'Contacts' }).className).toContain('px-[12px]')
+    expect(screen.getByRole('button', { name: 'Contacts' }).querySelector('svg')!.getAttribute('class')).toContain('size-[20px]')
     expect(screen.getByTestId('more-server').className).not.toMatch(/\btruncate\b/)
     expect(screen.getByTestId('more-server').className).toContain('[overflow-wrap:anywhere]')
   })

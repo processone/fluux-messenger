@@ -111,14 +111,16 @@ interface MoreListProps {
 
 /**
  * Releases the shared account row's fixed height, icon and text clipping inside More only, so the
- * name and status wrap at large text. Its avatar and chevron keep CSS-pixel sizes: rem-sized, they
- * took the row's whole width at the largest text and left the name one letter.
+ * name and status wrap at large text. Its avatar, presence dot and chevron, and the Contacts, Settings
+ * and Admin rows' icons, padding and gaps, keep CSS-pixel sizes: rem-sized, they took the row's whole
+ * width at the largest text, leaving the name one letter and the dot covering the avatar.
  */
 const ACCOUNT_WRAP = [
   'px-1',
   '[&_[data-testid=account-row]]:h-auto [&_[data-testid=account-row]]:min-h-12 [&_[data-testid=account-row]]:py-1',
   '[&_[data-testid=account-row]>:first-child]:size-[36px] [&_[data-testid=account-row]>:first-child]:shrink-0',
   '[&_[data-testid=account-row]>svg]:size-[16px]',
+  '[&_[data-testid=account-row]>:first-child_.absolute]:size-[12px]',
   '[&_[data-testid=account-row]_.truncate]:overflow-visible [&_[data-testid=account-row]_.truncate]:whitespace-normal [&_[data-testid=account-row]_.truncate]:[overflow-wrap:anywhere]',
 ].join(' ')
 
@@ -127,26 +129,26 @@ export function MoreList({ onNavigate, isAdmin, pendingRequests, account }: More
   const { t } = useTranslation()
   const jid = useConnectionStore((s) => s.jid)
   const server = jid ? getDomain(jid) : ''
-  const row = 'focus-ring-inset flex min-h-12 w-full items-center gap-3 rounded-lg px-3 py-3 text-start text-fluux-text hover:bg-fluux-hover'
+  const row = 'focus-ring-inset flex min-h-12 w-full items-center gap-[12px] rounded-lg px-[12px] py-[12px] text-start text-fluux-text hover:bg-fluux-hover'
   return (
     <div data-testid="more-list" data-more-list className="flex flex-col gap-1 p-1">
       <div className={ACCOUNT_WRAP} data-more-row="account">{account}</div>
       {server && <p className="px-4 pb-2 text-xs text-fluux-muted [overflow-wrap:anywhere]" data-testid="more-server">{server}</p>}
       <button type="button" className={row} data-more-row="contacts" onClick={() => onNavigate('contacts')}>
-        <span className="relative"><Users className="size-5" aria-hidden="true" />{pendingRequests > 0 && <Dot tone="strong" inline />}</span>
-        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{pendingRequests > 0 ? `${t('sidebar.contacts')} (${pendingRequests})` : t('sidebar.contacts')}</span>
-        <ChevronRight className="size-4 text-fluux-muted rtl:rotate-180" aria-hidden="true" />
+        <span className="relative shrink-0"><Users className="size-[20px]" aria-hidden="true" />{pendingRequests > 0 && <Dot tone="strong" inline />}</span>
+        <span className="min-w-0 flex-1 [overflow-wrap:break-word]">{pendingRequests > 0 ? `${t('sidebar.contacts')} (${pendingRequests})` : t('sidebar.contacts')}</span>
+        <ChevronRight className="size-[16px] shrink-0 text-fluux-muted rtl:rotate-180" aria-hidden="true" />
       </button>
       <button type="button" className={row} data-more-row="settings" onClick={() => onNavigate('settings')}>
-        <Settings className="size-5" aria-hidden="true" />
-        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{t('sidebar.settings')}</span>
-        <ChevronRight className="size-4 text-fluux-muted rtl:rotate-180" aria-hidden="true" />
+        <Settings className="size-[20px]" aria-hidden="true" />
+        <span className="min-w-0 flex-1 [overflow-wrap:break-word]">{t('sidebar.settings')}</span>
+        <ChevronRight className="size-[16px] shrink-0 text-fluux-muted rtl:rotate-180" aria-hidden="true" />
       </button>
       {isAdmin && (
         <button type="button" className={row} data-more-row="admin" onClick={() => onNavigate('admin')}>
-          <Server className="size-5" aria-hidden="true" />
-          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{t('sidebar.admin')}</span>
-          <ChevronRight className="size-4 text-fluux-muted rtl:rotate-180" aria-hidden="true" />
+          <Server className="size-[20px]" aria-hidden="true" />
+          <span className="min-w-0 flex-1 [overflow-wrap:break-word]">{t('sidebar.admin')}</span>
+          <ChevronRight className="size-[16px] shrink-0 text-fluux-muted rtl:rotate-180" aria-hidden="true" />
         </button>
       )}
     </div>
