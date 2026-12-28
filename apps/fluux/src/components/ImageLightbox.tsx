@@ -68,7 +68,7 @@ export function ImageLightbox({ src, alt, downloadUrl, filename, encryption, pla
       ref={overlayRef}
       data-modal="true"
       data-lightbox="image"
-      className="viewer-media-below-controls fixed-below-titlebar bg-black/90 flex flex-col items-center justify-center z-50"
+      className="viewer-media-below-controls fixed-below-titlebar edge-top bg-black/90 flex flex-col items-center justify-center z-50"
     >
       {/* Click-outside-to-close backdrop (Escape also closes; see effect above) */}
       <button

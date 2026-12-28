@@ -88,6 +88,7 @@ export const changelog: ChangelogEntry[] = [
         'Phone keyboards no longer capitalize or autocorrect the Server field on the sign-in screen, and a server address that starts with Tcp:// or TLS:// now signs in like its lowercase form. Before, such an address failed with a connection error.',
         'On Android, the clock and icons in the status bar are light over Fluux’s dark theme and over the image and avatar viewers, and dark over its light theme. They could stay dark over the dark theme after the system switched to dark mode while Fluux was open, or when Fluux’s theme differed from the system’s. In the image and avatar viewers, the Close and Save buttons now sit below the status bar instead of under its icons, in portrait and landscape.',
         'In the Android app with three-button navigation, the navigation bar no longer covers the icon rail, the edge of the Send button or a conversation’s More actions button in landscape.',
+        'On iPhone, the Share and Close buttons of the image viewer, and the avatar viewer’s Close button, now sit below the status bar instead of under the clock and battery. A tall picture, such as a phone screenshot, also starts below the status bar.',
       ],
     }],
   },

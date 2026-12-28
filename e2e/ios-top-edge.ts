@@ -7,11 +7,13 @@
  *
  * Set IOS_TOP_EDGE_SHOTS=<dir> to also save a picture of each screen.
  */
-import { test, expect, devices, type Page } from '@playwright/test'
+import { fileURLToPath } from 'node:url'
+import { test, expect, devices, type Locator, type Page } from '@playwright/test'
 import { bootDemo } from './harness/demoBoot'
 
 const SHOTS = process.env.IOS_TOP_EDGE_SHOTS
 const INSET = 62
+const TALL_SCREENSHOT = fileURLToPath(new URL('../screenshots/release-0.18.0-ios-chat.png', import.meta.url))
 
 type W = Window & {
   __connectionStore?: { getState: () => { setStatus: (s: string) => void } }
@@ -132,6 +134,83 @@ for (const theme of ['light', 'dark'] as const) {
         insets: { top: 0, topMax: 0, bottom: 0, bottomMax: 0, left: 0, leftMax: 0, right: 0, rightMax: 0 },
       })
       await expect.poll(padding).toBe('32px')
+    })
+
+    // The viewers are portaled outside #root and pin their controls to the screen's corner, so on
+    // iPhone their Share and Close sat under the clock and battery.
+    const openImageViewer = async (page: Page) => {
+      await page.locator('main.content-panel [data-context-image]').last().click()
+      const viewer = page.locator('[data-lightbox="image"]')
+      await expect.poll(() => viewer.locator('img').evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true)
+      return viewer
+    }
+    const controlsOf = (viewer: Locator) => viewer.locator('button:not([aria-hidden="true"])')
+    const topsOf = (viewer: Locator) => controlsOf(viewer).evaluateAll(els => els.map(el => el.getBoundingClientRect().top))
+    const iconFiltersOf = (viewer: Locator) => controlsOf(viewer).locator('svg').evaluateAll(els => els.map(el => getComputedStyle(el).filter))
+    // An iPhone screenshot is the tallest picture people commonly send, and the one that reaches the controls.
+    const sendTallScreenshot = (page: Page) =>
+      page.route('**/demo/screenshot-contacts.png', route => route.fulfill({ path: TALL_SCREENSHOT, contentType: 'image/png' }))
+    /** In viewport coordinates, as boundingBox and elementFromPoint both read them. */
+    const overlapCentre = async (control: Locator, picture: Locator) => {
+      const c = (await control.boundingBox())!
+      const p = (await picture.boundingBox())!
+      const left = Math.max(c.x, p.x), right = Math.min(c.x + c.width, p.x + p.width)
+      const top = Math.max(c.y, p.y), bottom = Math.min(c.y + c.height, p.y + p.height)
+      return right > left && bottom > top ? { x: (left + right) / 2, y: (top + bottom) / 2 } : null
+    }
+
+    test('image viewer: controls and a tall phone screenshot clear the inset', async ({ page }) => {
+      await sendTallScreenshot(page)
+      await boot(page, '#/messages/emma%40fluux.chat')
+      const viewer = await openImageViewer(page)
+      expect(await viewer.locator('img').evaluate((el: HTMLImageElement) => [el.naturalWidth, el.naturalHeight])).toEqual([1206, 2622])
+      await shot(page, 'image-viewer')
+      // The backdrop still covers the status bar.
+      expect(await viewer.evaluate(el => el.getBoundingClientRect().top)).toBe(0)
+      const tops = await topsOf(viewer)
+      expect(tops).toHaveLength(2)
+      for (const top of tops) expect.soft(top).toBeGreaterThanOrEqual(INSET)
+      expect(await viewer.locator('img').evaluate(el => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(INSET)
+      // The picture reaches under the controls' corner: their icons keep a dark outline over it, and a
+      // tap where they overlap must still land on Close.
+      for (const filter of await iconFiltersOf(viewer)) expect.soft(filter).toContain('drop-shadow')
+      const close = viewer.getByRole('button', { name: 'Close' })
+      const shared = await overlapCentre(close, viewer.locator('img'))
+      expect(shared).not.toBeNull()
+      const c = (await close.boundingBox())!
+      await close.click({ position: { x: shared!.x - c.x, y: shared!.y - c.y }, timeout: 5000 })
+      await expect(viewer).toBeHidden()
+    })
+
+    test('avatar viewer: its close button clears the inset', async ({ page }) => {
+      await boot(page, '#/messages/emma%40fluux.chat')
+      await page.locator('main.content-panel [data-msg-avatar-column] [role="button"]').last().click()
+      const viewer = page.locator('[role="dialog"][data-modal="true"]')
+      await expect(viewer).toBeVisible()
+      await shot(page, 'avatar-viewer')
+      const tops = await topsOf(viewer)
+      expect(tops).toHaveLength(1)
+      expect(tops[0]).toBeGreaterThanOrEqual(INSET)
+    })
+
+    // An unmarked browser: the Android app's data-platform="android" rules instead start the picture
+    // below its own inset controls, which e2e/android-status-bar-inset.ts owns.
+    test('in a browser without the native flag the image viewer keeps its layout', async ({ page }) => {
+      await sendTallScreenshot(page)
+      // Short enough for the tall picture to reach a control without the inset.
+      await page.setViewportSize({ width: 440, height: 800 })
+      await boot(page, '#/messages/emma%40fluux.chat', false)
+      const viewer = await openImageViewer(page)
+      await expect(viewer).toHaveCSS('padding-top', '0px')
+      expect(await topsOf(viewer)).toEqual([16, 16])
+      expect(await iconFiltersOf(viewer)).toEqual(['none', 'none'])
+      // Where the picture meets a control, the picture is still what a click there reaches.
+      const picture = viewer.locator('img')
+      const shared = (await Promise.all((await controlsOf(viewer).all()).map(control => overlapCentre(control, picture)))).filter(Boolean)
+      expect(shared.length).toBeGreaterThan(0)
+      for (const point of shared) {
+        expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName, point!)).toBe('IMG')
+      }
     })
 
     test('room with the member list open: its back button and title clear the inset', async ({ page }) => {
