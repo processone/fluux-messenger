@@ -91,8 +91,8 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
     if (jid) void clearCachedPassphrase(getBareJid(jid))
 
     // Disconnect opens the login form, whose reload on desktop can end this
-    // page before the keychain erase below; the app keeps the erase recorded
-    // here, and the form, or the next read of the saved sign-in, runs it.
+    // page before the keychain erase below; the app starts the erase recorded
+    // here itself, and the form runs it again if it failed.
     erase = await markCredentialErasePending({ force: shouldCleanLocalData })
     if (!logoutStillCurrent()) return
     // Disconnect removes the local FAST token synchronously. An automatic

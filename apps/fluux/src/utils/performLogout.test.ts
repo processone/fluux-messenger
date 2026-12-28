@@ -399,9 +399,9 @@ describe('performLogout', () => {
     expect(mockReset).toHaveBeenCalled()
   })
   // FLM-2197 review: on desktop the login form's reload can end this page
-  // before its keychain erase, and on iPhone the page's own storage may not
-  // be written yet. Disconnect, which opens the login form, waits until the
-  // app confirms it kept the erase record.
+  // before its keychain erase. Disconnect, which opens the login form, waits
+  // until the app answers the erase record, which starts the erase in the
+  // app itself.
   it.each([
     ['desktop', 'linux', false],
     ['mobile', 'ios', true],
@@ -426,30 +426,28 @@ describe('performLogout', () => {
     } finally { restore(); nativeInvoke.mockReset() }
   })
 
-  // FLM-2197 review: the app's answer giving this page its number may never
-  // come. Logout still disconnects within the keychain deadline, numbering
-  // its erase record by the clock, as the app numbers a page itself.
-  it('disconnects within the keychain deadline when the page number never comes', async () => {
+  // FLM-2197 review: the app's answer to the erase record may never come.
+  // Logout still disconnects within the keychain deadline.
+  it('disconnects within the keychain deadline when the app never answers the erase record', async () => {
     const restore = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       const keychain = await vi.importActual<typeof import('@/utils/keychain')>('@/utils/keychain')
       keychain.resetKeychainLaunchStateForTesting()
       vi.mocked(markCredentialErasePending).mockImplementationOnce(keychain.markCredentialErasePending)
-      nativeInvoke.mockImplementation((command: string) => command === 'begin_credential_page'
+      nativeInvoke.mockImplementation((command: string) => command === 'record_credential_erase'
         ? new Promise<never>(() => {})
         : Promise.resolve())
       const disconnect = vi.fn().mockResolvedValue(undefined)
-      const asked = Date.now()
 
       const logout = performLogout({ disconnect, jid: JID, shouldCleanLocalData: false })
-      await vi.advanceTimersByTimeAsync(2500)
+      await vi.advanceTimersByTimeAsync(2499)
+      expect(disconnect).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
 
       expect(disconnect).toHaveBeenCalledOnce()
       await logout
-      const [, record] = nativeInvoke.mock.calls.find(([command]) => command === 'record_credential_erase')!
-      expect(record).toEqual(expect.objectContaining({ seq: 1, proven: false }))
-      expect(record.page).toBeGreaterThanOrEqual(asked)
+      expect(nativeInvoke).toHaveBeenCalledWith('record_credential_erase', expect.objectContaining({ explicit: false, seq: 1 }))
     } finally { vi.useRealTimers(); restore(); nativeInvoke.mockReset() }
   })
 

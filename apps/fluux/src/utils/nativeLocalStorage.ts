@@ -45,11 +45,7 @@ export function isWebviewOnlyKey(key: string): boolean {
   )
 }
 
-const installed = new WeakMap<Storage, {
-  keys(): string[]
-  persist(key: string, value: string): Promise<void>
-  store(): Promise<boolean>
-}>()
+const installed = new WeakMap<Storage, { keys(): string[]; persist(key: string, value: string): Promise<void> }>()
 const failedReads = new WeakSet<Storage>()
 
 export function nativeStorageReadFailed(storage: Storage): boolean {
@@ -64,19 +60,6 @@ export async function persistNativeLocalItem(storage: Storage, key: string, valu
   const bridge = installed.get(storage)
   if (!bridge || isWebviewOnlyKey(key)) throw new Error('Native storage is unavailable')
   await bridge.persist(key, value)
-}
-
-/** Whether native storage keeps this storage's writes across a restart. */
-export function keepsNativeLocalWrites(storage: Storage): boolean {
-  return installed.has(storage)
-}
-
-/**
- * Sends the writes made so far to native storage now; resolves to whether
- * native storage stored them, and to false where it is not installed.
- */
-export function storeNativeLocalWrites(storage: Storage): Promise<boolean> {
-  return installed.get(storage)?.store() ?? Promise.resolve(false)
 }
 
 export interface InstalledNativeStorage {
@@ -196,7 +179,6 @@ export function installNativeLocalStorage(
 
   installed.set(target, {
     keys: allKeys,
-    store: send,
     persist(key, value) {
       void send()
       // Policy readers must not see the new preference before the disk write succeeds.

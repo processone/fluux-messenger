@@ -21,13 +21,9 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }))
 
-// The keychain helpers run for real; only the native credential commands are
-// replaced. The page number a page's first save asks for is answered as the
-// app gives it once it read every saved sign-in; mockInvoke answers the rest.
+// The keychain helpers run for real; only the native credential command is replaced.
 vi.mock('@tauri-apps/api/core', () => ({
-  invoke: (...args: unknown[]) => args[0] === 'begin_credential_page'
-    ? Promise.resolve({ page: 1_798_000_000_000, proven: true })
-    : mockInvoke(...args),
+  invoke: (...args: unknown[]) => mockInvoke(...args),
 }))
 
 // A server address entered in the login form's server field, which the login
@@ -159,7 +155,7 @@ describe('ChangePasswordModal', () => {
 
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
     expect(mockInvoke).toHaveBeenCalledWith('save_credentials', {
-      page: expect.any(Number), seq: expect.any(Number), jid: 'fixture@example.invalid', password: 'new-local-secret', server: CUSTOM_SERVER,
+      page: expect.any(String), seq: expect.any(Number), jid: 'fixture@example.invalid', password: 'new-local-secret', server: CUSTOM_SERVER,
     })
     expect(useToastStore.getState().toasts).toEqual([])
     expect(standaloneStartupReconnect()).toEqual({ kind: 'keychain' })
