@@ -66,6 +66,76 @@ describe('useFocusZones', () => {
       expect(document.activeElement).toBe(refs.mainContent.current)
     })
 
+    // FLM-757: the phone's bottom navigation is reachable from the keyboard.
+    describe('with the phone bottom navigation', () => {
+      let nav: HTMLElement
+      beforeEach(() => {
+        nav = document.createElement('nav')
+        nav.setAttribute('data-bottom-nav', '')
+        nav.innerHTML = '<button id="first">Chats</button><button id="second">Rooms</button>'
+        document.body.appendChild(nav)
+      })
+      afterEach(() => nav.remove())
+
+      // jsdom lays nothing out: a shown bar needs boxes, a CSS-hidden one has none.
+      const showBar = () => nav.querySelectorAll('button').forEach((b) => {
+        b.getClientRects = () => [{} as DOMRect] as unknown as DOMRectList
+      })
+
+      it('moves from the list into the bar on Tab', () => {
+        showBar()
+        renderHook(() => useFocusZones(refs))
+        refs.sidebarList.current?.focus()
+        act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' })) })
+        expect(document.activeElement?.id).toBe('first')
+      })
+
+      it('does not trap Tab toward a bar that Search hides while its keyboard is docked', () => {
+        nav.querySelectorAll('button').forEach((b) => { b.getClientRects = () => [] as unknown as DOMRectList })
+        renderHook(() => useFocusZones(refs))
+        refs.sidebarList.current?.focus()
+        act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' })) })
+        expect(document.activeElement?.id).not.toBe('first')
+      })
+
+      it('leaves Tab on the More Back button to the browser', () => {
+        const back = document.createElement('button')
+        back.setAttribute('data-zone-free', '')
+        document.body.appendChild(back)
+        renderHook(() => useFocusZones(refs))
+        back.focus()
+        const event = new KeyboardEvent('keydown', { key: 'Tab', cancelable: true })
+        act(() => { window.dispatchEvent(event) })
+        back.remove()
+        expect(event.defaultPrevented).toBe(false)
+      })
+
+      it('leaves Tab on a More row to the browser instead of jumping to the bar', () => {
+        showBar()
+        const list = document.createElement('div')
+        list.setAttribute('data-more-list', '')
+        list.innerHTML = '<button id="row">Contacts</button>'
+        document.body.appendChild(list)
+        renderHook(() => useFocusZones(refs))
+        list.querySelector<HTMLElement>('#row')!.focus()
+        const event = new KeyboardEvent('keydown', { key: 'Tab', cancelable: true })
+        act(() => { window.dispatchEvent(event) })
+        const stayed = document.activeElement?.id
+        list.remove()
+        expect(event.defaultPrevented).toBe(false)
+        expect(stayed).toBe('row')
+      })
+
+      it('leaves Tab inside the bar to the browser', () => {
+        renderHook(() => useFocusZones(refs))
+        nav.querySelector<HTMLElement>('#first')!.focus()
+        const event = new KeyboardEvent('keydown', { key: 'Tab', cancelable: true })
+        act(() => { window.dispatchEvent(event) })
+        expect(event.defaultPrevented).toBe(false)
+        expect(document.activeElement?.id).toBe('first')
+      })
+    })
+
     it('should cycle to previous zone on Shift+Tab', () => {
       renderHook(() => useFocusZones(refs))
 

@@ -108,7 +108,14 @@
         "resizeHint": "Плъзнете за преоразмеряване, щракнете двукратно за нулиране",
         "dismiss": "Отхвърли",
         "search": "Търсене",
-        "saved": "Запазени"
+        "saved": "Запазени",
+        "chats": "Чатове",
+        "more": "Още",
+        "navigation": "Основна навигация",
+        "badgeUnread": "{{name}}, непрочетени съобщения",
+        "badgeActivity": "{{name}}, нова активност",
+        "badgeMention": "{{name}}, споменати сте",
+        "badgeRequests": "{{name}}, заявки за контакт: {{requests}}"
     },
     "newMessage": {
         "title": "Ново съобщение",

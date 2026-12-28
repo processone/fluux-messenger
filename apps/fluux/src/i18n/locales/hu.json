@@ -108,7 +108,14 @@
         "resizeHint": "Húzza az átméretezéshez, dupla kattintás a visszaállításhoz",
         "dismiss": "Elvetés",
         "search": "Keresés",
-        "saved": "Mentettek"
+        "saved": "Mentettek",
+        "chats": "Csevegések",
+        "more": "Továbbiak",
+        "navigation": "Főnavigáció",
+        "badgeUnread": "{{name}}, olvasatlan üzenetek",
+        "badgeActivity": "{{name}}, új tevékenység",
+        "badgeMention": "{{name}}, megemlítettek",
+        "badgeRequests": "{{name}}, kapcsolatkérések: {{requests}}"
     },
     "newMessage": {
         "title": "Új üzenet",

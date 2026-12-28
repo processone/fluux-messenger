@@ -108,7 +108,14 @@
         "resizeHint": "Σύρετε για αλλαγή μεγέθους, διπλό κλικ για επαναφορά",
         "dismiss": "Απόρριψη",
         "search": "Αναζήτηση",
-        "saved": "Αποθηκευμένα"
+        "saved": "Αποθηκευμένα",
+        "chats": "Συνομιλίες",
+        "more": "Περισσότερα",
+        "navigation": "Κύρια πλοήγηση",
+        "badgeUnread": "{{name}}, μη αναγνωσμένα μηνύματα",
+        "badgeActivity": "{{name}}, νέα δραστηριότητα",
+        "badgeMention": "{{name}}, σας ανέφεραν",
+        "badgeRequests": "{{name}}, αιτήματα επαφής: {{requests}}"
     },
     "newMessage": {
         "title": "Νέο μήνυμα",

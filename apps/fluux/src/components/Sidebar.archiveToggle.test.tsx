@@ -19,6 +19,8 @@ vi.mock('./sidebar-components', () => ({
   SIDEBAR_DEFAULT_WIDTH: 280,
   SIDEBAR_WIDTH_KEY: 'sidebar-width',
   IconRailNavLink: () => null,
+  BottomNav: () => null,
+  useBottomNav: () => false,
   AccountMenu: ({ onLogout }: { onLogout: (clear: boolean) => void }) => (
     <button type="button" onClick={() => onLogout(true)}>Log out and clear data</button>
   ),
@@ -82,6 +84,9 @@ vi.mock('@fluux/sdk/react', () => ({
   useRoomStore: (sel: (s: Record<string, unknown>) => unknown) =>
     sel({
       roomTabIndicator: () => 'none',
+      totalMentionsCount: () => 0,
+      roomEntities: new Map(),
+      roomMeta: new Map(),
     }),
   useEventsStore: (sel: (s: Record<string, unknown>) => unknown) =>
     sel({ subscriptionRequests: [] }),

@@ -108,7 +108,14 @@
         "resizeHint": "Dra för att ändra storlek, dubbelklicka för att återställa",
         "dismiss": "Avfärda",
         "search": "Sök",
-        "saved": "Sparade"
+        "saved": "Sparade",
+        "chats": "Chattar",
+        "more": "Mer",
+        "navigation": "Huvudnavigering",
+        "badgeUnread": "{{name}}, olästa meddelanden",
+        "badgeActivity": "{{name}}, ny aktivitet",
+        "badgeMention": "{{name}}, du nämndes",
+        "badgeRequests": "{{name}}, kontaktförfrågningar: {{requests}}"
     },
     "newMessage": {
         "title": "Nytt meddelande",

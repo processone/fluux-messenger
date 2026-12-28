@@ -108,7 +108,14 @@
         "resizeHint": "Потягніть для зміни розміру, подвійне клацання для скидання",
         "dismiss": "Скасувати",
         "search": "Пошук",
-        "saved": "Збережені"
+        "saved": "Збережені",
+        "chats": "Чати",
+        "more": "Ще",
+        "navigation": "Основна навігація",
+        "badgeUnread": "{{name}}, непрочитані повідомлення",
+        "badgeActivity": "{{name}}, нова активність",
+        "badgeMention": "{{name}}, вас згадали",
+        "badgeRequests": "{{name}}, запити контактів: {{requests}}"
     },
     "newMessage": {
         "title": "Нове повідомлення",

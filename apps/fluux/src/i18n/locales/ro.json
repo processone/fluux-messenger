@@ -108,7 +108,14 @@
         "resizeHint": "Trage pentru a redimensiona, dublu-clic pentru a reseta",
         "dismiss": "Închide",
         "search": "Căutare",
-        "saved": "Salvate"
+        "saved": "Salvate",
+        "chats": "Conversații",
+        "more": "Mai mult",
+        "navigation": "Navigare principală",
+        "badgeUnread": "{{name}}, mesaje necitite",
+        "badgeActivity": "{{name}}, activitate nouă",
+        "badgeMention": "{{name}}, ați fost menționat",
+        "badgeRequests": "{{name}}, cereri de contact: {{requests}}"
     },
     "newMessage": {
         "title": "Mesaj nou",

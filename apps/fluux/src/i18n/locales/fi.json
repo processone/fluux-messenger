@@ -108,7 +108,14 @@
         "resizeHint": "Vedä muuttaaksesi kokoa, kaksoisnapsauta nollataksesi",
         "dismiss": "Hylkää",
         "search": "Haku",
-        "saved": "Tallennetut"
+        "saved": "Tallennetut",
+        "chats": "Keskustelut",
+        "more": "Lisää",
+        "navigation": "Päänavigointi",
+        "badgeUnread": "{{name}}, lukemattomia viestejä",
+        "badgeActivity": "{{name}}, uutta toimintaa",
+        "badgeMention": "{{name}}, sinut mainittiin",
+        "badgeRequests": "{{name}}, yhteyspyynnöt: {{requests}}"
     },
     "newMessage": {
         "title": "Uusi viesti",

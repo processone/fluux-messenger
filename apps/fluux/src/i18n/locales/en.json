@@ -108,7 +108,14 @@
         "resizeHint": "Drag to resize, double-click to reset",
         "dismiss": "Dismiss",
         "search": "Search",
-        "saved": "Saved"
+        "saved": "Saved",
+        "chats": "Chats",
+        "more": "More",
+        "navigation": "Main navigation",
+        "badgeUnread": "{{name}}, unread messages",
+        "badgeActivity": "{{name}}, new activity",
+        "badgeMention": "{{name}}, you were mentioned",
+        "badgeRequests": "{{name}}, contact requests: {{requests}}"
     },
     "newMessage": {
         "title": "New message",

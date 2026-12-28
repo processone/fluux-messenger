@@ -17,6 +17,7 @@ import { roomStore } from '@fluux/sdk/stores'
 import { SearchView } from './SearchView'
 import { messageRowRef, findMessageRowIndex } from '@fluux/sdk'
 import type { SearchResult, SearchResultContext } from '@fluux/sdk'
+vi.mock('react-router', async (importOriginal) => ({ ...await importOriginal<typeof import('react-router')>(), useNavigationType: () => 'PUSH', useLocation: () => ({ key: 'entry', pathname: '/search', state: null }) }))
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),

@@ -108,7 +108,14 @@
         "resizeHint": "Пцягніце для змены памеру, падвойнае пстрык для скідання",
         "dismiss": "Адхіліць",
         "search": "Пошук",
-        "saved": "Захаваныя"
+        "saved": "Захаваныя",
+        "chats": "Чаты",
+        "more": "Яшчэ",
+        "navigation": "Асноўная навігацыя",
+        "badgeUnread": "{{name}}, непрачытаныя паведамленні",
+        "badgeActivity": "{{name}}, новая актыўнасць",
+        "badgeMention": "{{name}}, вас згадалі",
+        "badgeRequests": "{{name}}, запыты кантактаў: {{requests}}"
     },
     "newMessage": {
         "title": "Новае паведамленне",

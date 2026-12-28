@@ -108,7 +108,14 @@
         "resizeHint": "Træk for at ændre størrelse, dobbeltklik for at nulstille",
         "dismiss": "Afvis",
         "search": "Søg",
-        "saved": "Gemte"
+        "saved": "Gemte",
+        "chats": "Chats",
+        "more": "Mere",
+        "navigation": "Hovednavigation",
+        "badgeUnread": "{{name}}, ulæste beskeder",
+        "badgeActivity": "{{name}}, ny aktivitet",
+        "badgeMention": "{{name}}, du blev nævnt",
+        "badgeRequests": "{{name}}, kontaktanmodninger: {{requests}}"
     },
     "newMessage": {
         "title": "Ny besked",

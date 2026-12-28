@@ -148,7 +148,7 @@ it.each((['stanzaId', 'originId'] as const).flatMap(tier =>
   fireEvent.click(screen.getByText(other.body))
   expect(navigation.navigateToConversation).not.toHaveBeenCalled()
   fireEvent.click(screen.getByText(selected.body))
-  expect(navigation.navigateToConversation).toHaveBeenCalledExactlyOnceWith(selected.conversationId, selected.id)
+  expect(navigation.navigateToConversation).toHaveBeenCalledExactlyOnceWith(selected.conversationId, selected.id, { fromList: undefined })
 })
 
 const identityChanges: { name: string; before: Partial<Message>; after: Partial<Message> }[] = [
@@ -204,10 +204,10 @@ it.each(identityChanges.flatMap(change => (['local', 'mam'] as const).map(source
       expect(navigation.navigateToConversation).not.toHaveBeenCalled()
     }
     fireEvent.click(screen.getByText(current.body))
-    expect(navigation.navigateToConversation).toHaveBeenCalledExactlyOnceWith(current.conversationId, current.id)
+    expect(navigation.navigateToConversation).toHaveBeenCalledExactlyOnceWith(current.conversationId, current.id, { fromList: undefined })
     navigation.navigateToConversation.mockClear()
     fireEvent.click(screen.getByText('search.goToMessage'))
-    expect(navigation.navigateToConversation).toHaveBeenCalledExactlyOnceWith(current.conversationId, current.id)
+    expect(navigation.navigateToConversation).toHaveBeenCalledExactlyOnceWith(current.conversationId, current.id, { fromList: undefined })
   },
 )
 

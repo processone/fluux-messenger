@@ -108,7 +108,14 @@
         "resizeHint": "Arrastra para redimensionar, doble clic para restablecer",
         "dismiss": "Descartar",
         "search": "Buscar",
-        "saved": "Guardados"
+        "saved": "Guardados",
+        "chats": "Chats",
+        "more": "Más",
+        "navigation": "Navegación principal",
+        "badgeUnread": "{{name}}, mensajes sin leer",
+        "badgeActivity": "{{name}}, actividad nueva",
+        "badgeMention": "{{name}}, te han mencionado",
+        "badgeRequests": "{{name}}, solicitudes de contacto: {{requests}}"
     },
     "newMessage": {
         "title": "Nuevo mensaje",

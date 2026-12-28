@@ -1,7 +1,7 @@
 import { chatArchivePair, messageRowRef } from '@fluux/sdk'
 import { searchResultMessageIdentity } from '@/utils/searchResultIdentity'
 import { isSpamModerated } from '@/utils/spamModeration'
-import { useRef, useEffect, useCallback, useState, useMemo, memo } from 'react'
+import { useRef, useEffect, useLayoutEffect, useCallback, useState, useMemo, memo } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useSearch, useRoomMessageSnapshots, chatStore, roomStore, getLocalPart, setSearchLocale, parseSearchFilters, roomSenderValue, removeSearchFilter, hasTokenFilters } from '@fluux/sdk'
@@ -9,6 +9,8 @@ import { useRoomStore, useRosterStore } from '@fluux/sdk/react'
 import type { SearchResult, SearchResultContext, SearchFilterType, RoomMessage, SearchFilterToken } from '@fluux/sdk'
 import { Avatar } from '../Avatar'
 import { RoomAvatar } from '../RoomAvatar'
+import { useLocation, useNavigationType } from 'react-router'
+import { noteListScroll, listRestoreTop, restoreScroll, sourceOf } from '@/utils/listOrigin'
 import { useNavigateToTarget } from '@/hooks/useNavigateToTarget'
 import { useListKeyboardNav } from '@/hooks'
 import { formatConversationTime } from '@/utils/dateFormat'
@@ -78,7 +80,8 @@ function getConversationName(conversationId: string): string {
   return entity?.name || conversationId
 }
 
-export function SearchView() {
+/** `restore` shows the results at the position of that history entry, as an edge swipe reveals them. */
+export function SearchView({ restore }: { restore?: { key: string } } = {}) {
   detectRenderLoop('SearchView')
   const { t, i18n } = useTranslation()
   const {
@@ -92,6 +95,15 @@ export function SearchView() {
   const inputRef = useRef<HTMLInputElement>(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
+  const routedType = useNavigationType()
+  const navigationType = restore ? 'POP' : routedType
+  const routedKey = useLocation().key
+  const entryKey = restore?.key ?? routedKey
+  // The results list owns Search's scroll: Back from a chat opened out of it returns here.
+  useLayoutEffect(() => {
+    const top = listRestoreTop('search', entryKey, navigationType)
+    if (top !== null && listRef.current) return restoreScroll(listRef.current, top)
+  }, [])
   const [inPrefixHighlight, setInPrefixHighlight] = useState(-1)
   // The query whose operator suggestions Escape dismissed; typing brings them back
   const [dismissedFor, setDismissedFor] = useState<string | null>(null)
@@ -123,10 +135,10 @@ export function SearchView() {
         e.stopPropagation()
         latestRef.current.setPreviewResult(null)
         if (result.isRoom) {
-          latestRef.current.navigateToRoom(result.conversationId, messageRowRef(searchResultMessageIdentity(result)))
+          latestRef.current.navigateToRoom(result.conversationId, messageRowRef(searchResultMessageIdentity(result)), { fromList: sourceOf('search') })
         } else {
           const target = chatArchivePair(result) ? messageRowRef(searchResultMessageIdentity(result)) : result.messageId
-          latestRef.current.navigateToConversation(result.conversationId, target)
+          latestRef.current.navigateToConversation(result.conversationId, target, { fromList: sourceOf('search') })
         }
       },
     }
@@ -395,7 +407,7 @@ export function SearchView() {
       )}
 
       {/* Results area */}
-      <div ref={listRef} className="flex-1 overflow-y-auto px-1" {...getContainerProps()}>
+      <div ref={listRef} onScroll={(e) => noteListScroll('search', entryKey, e.currentTarget.scrollTop)} className="flex-1 overflow-y-auto px-1" {...getContainerProps()}>
         {isSearching && (
           <div className="flex items-center justify-center gap-2 py-8 text-fluux-muted text-sm">
             <Loader2 className="size-4 animate-spin" />

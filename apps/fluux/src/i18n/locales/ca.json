@@ -108,7 +108,14 @@
         "resizeHint": "Arrossega per redimensionar, doble clic per reiniciar",
         "dismiss": "Descarta",
         "search": "Cerca",
-        "saved": "Desats"
+        "saved": "Desats",
+        "chats": "Xats",
+        "more": "Més",
+        "navigation": "Navegació principal",
+        "badgeUnread": "{{name}}, missatges sense llegir",
+        "badgeActivity": "{{name}}, activitat nova",
+        "badgeMention": "{{name}}, t'han mencionat",
+        "badgeRequests": "{{name}}, sol·licituds de contacte: {{requests}}"
     },
     "newMessage": {
         "title": "Missatge nou",
