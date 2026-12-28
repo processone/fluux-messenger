@@ -570,8 +570,11 @@ a gap lying entirely below the loaded window gets none until the user scrolls ba
 - A detached date-lookup page records seams on both sides; when it lands inside a recorded gap,
   that gap is split around the saved page.
 - Catch-up aligns to live from the open gap when there is one, otherwise from the newest
-  held message. Closed gaps further down stay recorded and heal on demand, so a long absence
-  after an earlier one leaves two marked holes rather than one marked and one silent.
+  held message, with one exception for encrypted chat recovery. Starting with the newest
+  closed gap, Fluux checks each gap in reverse order until one lacks an archive ID at
+  either boundary or its upper ID and timestamp do not match a cached row awaiting
+  decryption. One forward walk starts at the lower ID of the earliest matching gap and
+  uses the usual page budget. Other closed gaps stay recorded and heal on demand.
 - Windowed context queries (`preserveGapMarker`) and walks without an origin leave the gaps
   untouched.
 

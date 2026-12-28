@@ -21,6 +21,11 @@ export const changelog: ChangelogEntry[] = [
       items: [
         'Verify an OpenPGP key with a live short-code check while both contacts have Fluux open. If the check cannot run, compare full fingerprints instead. Existing verifications stay in place; consider re-checking important contacts verified with an earlier short code.',
       ],
+    }, {
+      type: 'fixed',
+      items: [
+        'After a restart, Fluux can fill several gaps in a chat even when newer encrypted messages are already saved and waiting to be decrypted.',
+      ],
     }],
   },
   {

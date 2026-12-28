@@ -2181,6 +2181,9 @@ export class MAM extends BaseModule {
     await this.runCatchUpHistory(messages, enqueue ? { ...options, stitchReadPointer: false } : options, {
       label: `...@${getDomain(conversationId) || '*'}`,
       getGaps: () => this.deps.stores?.chat.getConversationGaps?.(conversationId) ?? [],
+      pendingAtBoundary: (id, timestamp) => messages.some(row =>
+        row.stanzaId === id && row.timestamp?.getTime() === timestamp &&
+        'encryptedPayload' in row && !!row.encryptedPayload),
       getCoverageBottomId: () => this.deps.stores?.chat.getConversationCoverage?.(conversationId)?.bottomId,
       getCoverageUnproven: () => this.deps.stores?.chat.getConversationCoverageUnproven?.(conversationId),
       getPendingStanzaId: () => this.deps.stores?.chat.getConversationPendingStanzaId?.(conversationId),
@@ -2392,6 +2395,7 @@ export class MAM extends BaseModule {
       /** How log lines name the entity: a conversation by its domain only, a room by its JID. */
       label: string
       getGaps: () => GapList
+      pendingAtBoundary?: (id: string, timestamp: number) => boolean
       getCoverageBottomId: () => string | undefined
       getCoverageUnproven: () => boolean | undefined
       getPendingStanzaId: () => string | undefined
@@ -2424,12 +2428,20 @@ export class MAM extends BaseModule {
     },
   ): Promise<void> {
     const { sessionStartTime, stitchReadPointer = false } = options
-    // Aligning to live resumes from an open gap (nothing held above it), else
-    // from the newest held message. Closed gaps further down stay recorded for
-    // their own markers and heal on demand.
+    // A single forward walk can cover several disjoint encrypted gaps.
+    // Start at the oldest consecutive pending boundary below live. Stop
+    // at ordinary history and keep the normal page budget and open-gap priority.
+    const gaps = io.getGaps()
+    let recoveryGap: GapList[number] | undefined
+    for (let i = gaps.length - 1; i >= 0; i--) {
+      const gap = gaps[i]
+      if (!gap.startId || !gap.endId || gap.end === undefined ||
+        !io.pendingAtBoundary?.(gap.endId, gap.end)) break
+      recoveryGap = gap
+    }
     const q = selectCatchUpQuery(messages, {
       sessionStartTime,
-      resumeGap: findOpenGap(io.getGaps()),
+      resumeGap: findOpenGap(gaps) ?? recoveryGap,
     })
     const isForward = !!(q.start || q.after)
     const frozenProofTargetStanzaId = stitchReadPointer

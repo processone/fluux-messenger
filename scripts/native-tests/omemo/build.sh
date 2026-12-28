@@ -26,6 +26,31 @@ await build({ plugins: [{
       if (code.split(entry).length !== 2) throw new Error('Missing deferred decrypt entry')
       return code.replace(entry, entry + ' await window.__mixedArchive?.before?.(diagnosticMessage);')
     }
+    if (id.endsWith('/modules/MAM.ts')) {
+      // Login catch-up can run before the OMEMO plugin registers. Observe the
+      // SDK collector itself, without waiting for or changing its results.
+      const collect = 'entry => rawEntries.push(entry)'
+      if (!code.includes(collect)) throw new Error('Missing MAM collector')
+      const gaps = 'const gaps = io.getGaps()'
+      if (!code.includes(gaps)) throw new Error('Missing catch-up gap reader')
+      const request = 'response = await this.deps.sendIQ(iq)'
+      if (!code.includes(request)) throw new Error('Missing MAM request')
+      return code.replace(request, `
+        const pending = window.__mixedArchive?.pending
+        pending?.add(queryId)
+        try { ${request} } finally { pending?.delete(queryId) }
+      `).replace(gaps, gaps + `
+        if (window.__mixedArchive?.automatic && io.pendingAtBoundary) {
+          window.__mixedArchive.gaps = io.getGaps
+          window.__mixedArchive.initialGaps ??= gaps
+        }
+      `).replaceAll(collect, `entry => {
+        rawEntries.push(entry)
+        if (window.__mixedArchive?.automatic) {
+          window.__mixedArchive.received.set(queryId, entry.messageEl.attrs.id)
+        }
+      }`)
+    }
     if (!id.endsWith('/e2ee/registerOmemo.ts')) return
     const marker = 'legacyRotation:'
     if (!code.includes(marker)) throw new Error('Missing rotation constructor')
@@ -37,7 +62,13 @@ await build({ plugins: [{
       if (window.__mixedArchive) {
         const { getMessages } = await import('@fluux/sdk/cache')
         window.__mixedArchive.read = () => getMessages('chat', 'legacy@localhost')
-        window.__mixedArchive.replay = () => client.messages.queryMAM({ with: 'legacy@localhost', before: '' })
+        window.__mixedArchive.onResult = report => client.onStanza(stanza => {
+          const result = stanza.getChild('result', 'urn:xmpp:mam:2')
+          const message = result?.getChild('forwarded')?.getChild('message')
+          if (message) report(message.attrs.id)
+        })
+        if (!window.__mixedArchive.automatic) window.__mixedArchive.replay = (before = '', max = 50) =>
+          client.messages.queryMAM({ with: 'legacy@localhost', before, max })
       }
       ${registration}
     `).replace(marker, `now: () => Date.now() + (Number(localStorage.getItem('lab-rotation-days') || 0) * 86400000), ${marker}`)

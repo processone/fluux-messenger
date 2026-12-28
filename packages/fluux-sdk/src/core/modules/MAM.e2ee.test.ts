@@ -13,6 +13,7 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { createPresenceReader } from '../presenceReader'
+import { parse } from 'ltx'
 import { xml } from '@xmpp/client'
 import type { Element } from '@xmpp/client'
 import { MAM } from './MAM'
@@ -92,6 +93,7 @@ function makeHarness(options: {
   jid: string
   manager: E2EEManager
   stores?: ModuleDependencies['stores']
+  sendIQ?: ModuleDependencies['sendIQ']
 }): TestHarness {
   const collectors = new Map<string, (stanza: Element) => void>()
   const emitted: { event: string; payload: Record<string, unknown> }[] = []
@@ -105,11 +107,11 @@ function makeHarness(options: {
     stores: options.stores ?? null,
     presence: createPresenceReader(),
     sendStanza: async () => {},
-    sendIQ: () =>
+    sendIQ: options.sendIQ ?? (() =>
       new Promise<Element>((resolve) => {
         pendingResolve = resolve
         pendingReady?.()
-      }),
+      })),
     getCurrentJid: () => options.jid,
     emit: () => {},
     emitSDK: ((event: string, payload: Record<string, unknown>) => {
@@ -228,6 +230,51 @@ describe('MAM E2EE wiring', () => {
   beforeEach(async () => {
     manager = await makeManagerWithDummyPlugin(ME)
     harness = makeHarness({ jid: ME, manager })
+  })
+
+  it('automatically repeats an interrupted forward walk from the durable chat edge', async () => {
+    const peer = await makeManagerWithDummyPlugin(PEER)
+    const stamp = (n: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, n))
+    const archive = await Promise.all([6, 7, 8, 9].map(async n => {
+      const encrypted = await peer.encryptOutbound({ kind: 'direct', peer: ME }, new TextEncoder().encode(`body-${n}`))
+      const el = encrypted!.payload.stanzaElement
+      return buildMAMResult({
+        archiveId: `a${n}`, delayStamp: stamp(n).toISOString(),
+        forwardedMessage: xml('message', { from: PEER, to: ME, type: 'chat', id: `m${n}` },
+          xml('body', {}, '[encrypted]'), xml(el.name, el.attrs, ...(el.children as (string | Element)[]))),
+      }).toString()
+    }))
+    const cursors: string[] = []
+    const cached = [{ timestamp: stamp(5), stanzaId: 'a5' }]
+    for (const interrupt of [true, false]) {
+      const session = makeHarness({
+        jid: ME, manager: await makeManagerWithDummyPlugin(ME),
+        sendIQ: async iq => {
+          const query = iq.getChild('query', 'urn:xmpp:mam:2')!
+          const after = query.getChild('set')!.getChildText('after')!
+          cursors.push(after)
+          const offset = after === 'a5' ? 0 : 2
+          const collector = session.collectors.get(query.attrs.queryid)!
+          for (const raw of archive.slice(offset, offset + 2)) {
+            const row = parse(raw)
+            row.getChild('result')!.attrs.queryid = query.attrs.queryid
+            collector(row)
+            if (interrupt && offset) throw new Error('lost before fin')
+          }
+          return xml('iq', {}, xml('fin', { xmlns: 'urn:xmpp:mam:2', complete: offset ? 'true' : 'false' },
+            xml('set', { xmlns: 'http://jabber.org/protocol/rsm' },
+              xml('first', {}, `a${offset + 6}`), xml('last', {}, `a${offset + 7}`))))
+        },
+      })
+      const catchup = session.mam.catchUpConversationHistory(PEER, cached, { sessionStartTime: stamp(10).getTime() })
+      if (interrupt) await expect(catchup).rejects.toThrow('lost before fin')
+      else await catchup
+      const rows = session.emitted.filter(e => e.event === 'chat:history-messages')
+        .flatMap(e => e.payload.messages as { body: string }[])
+      expect(rows.map(row => row.body)).toEqual(interrupt ? [] : ['body-6', 'body-7', 'body-8', 'body-9'])
+      expect(session.collectors.size).toBe(0)
+    }
+    expect(cursors).toEqual(['a5', 'a7', 'a5', 'a7'])
   })
 
   it('decrypts an incoming encrypted MAM entry and surfaces the plaintext body', async () => {

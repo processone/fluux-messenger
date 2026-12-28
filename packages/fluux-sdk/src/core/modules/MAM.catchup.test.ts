@@ -1065,6 +1065,47 @@ describe('MAM Background Catch-Up', () => {
       expect(calls.map((c) => c.before)).toEqual(['', 'w-bottom'])
     })
 
+    it.each([
+      ['pending encrypted upper boundary', 'ciphertext', 'upper', 'lower'],
+      ['already decrypted history', undefined, 'upper', 'latest'],
+      ['unrelated pending message', 'ciphertext', 'different', 'latest'],
+    ])('selects the recovery cursor for a closed gap with %s', async (_, encryptedPayload, endId, after) => {
+      await connectClient()
+      const start = Date.UTC(2026, 0, 1)
+      const end = start + 3000
+      vi.mocked(mockStores.chat.getConversationGaps!).mockReturnValue([{ start, end, startId: 'lower', endId }])
+      const mam = getInternalSurfaceForTesting(xmppClient).mam
+      const query = vi.spyOn(mam, 'queryArchive').mockResolvedValue({ messages: [], complete: true, page: {} })
+      const cached = [
+        { timestamp: new Date(start), stanzaId: 'lower' },
+        { timestamp: new Date(end), stanzaId: 'upper', encryptedPayload },
+        { timestamp: new Date(end + 1000), stanzaId: 'latest' },
+      ]
+      await mam.catchUpConversationHistory('alice@example.com', cached)
+      expect(query).toHaveBeenCalledTimes(1)
+      expect(query).toHaveBeenCalledWith(expect.objectContaining({
+        after, walkOriginTs: after === 'lower' ? start : end + 1000, maxAutoPages: 3,
+      }))
+    })
+
+    it('starts before both disjoint encrypted gaps and keeps the normal forward budget', async () => {
+      await connectClient()
+      const gaps = [
+        { start: 5, end: 8, startId: 'old', endId: 'decrypted' },
+        { start: 11, end: 13, startId: 'a11', endId: 'a13' },
+        { start: 13, end: 16, startId: 'a13', endId: 'a16' },
+      ]
+      vi.mocked(mockStores.chat.getConversationGaps!).mockReturnValue(gaps)
+      const mam = getInternalSurfaceForTesting(xmppClient).mam
+      const query = vi.spyOn(mam, 'queryArchive').mockResolvedValue({ messages: [], complete: true, page: {} })
+      const cached = [11, 13, 16].map(n => ({
+        timestamp: new Date(n), stanzaId: `a${n}`, encryptedPayload: 'pending',
+      }))
+      await mam.catchUpConversationHistory('alice@example.com', cached)
+      expect(query).toHaveBeenCalledTimes(1)
+      expect(query).toHaveBeenCalledWith(expect.objectContaining({ after: 'a11', walkOriginTs: 11, maxAutoPages: 3 }))
+    })
+
     it('resumes a recorded gap id-exact (after: seam startId)', async () => {
       await connectClient()
       setupChat(undefined)
