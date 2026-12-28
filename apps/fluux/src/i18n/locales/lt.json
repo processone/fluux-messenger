@@ -66,6 +66,8 @@
         "staySignedIn": "(likti prisijungus)",
         "credentialsLoaded": "Prisijungimo duomenys įkelti iš raktų grandinės",
         "keychainSaveFailed": "Slaptažodis neišsaugotas, nes sistemos raktų saugykla užrakinta arba nepasiekiama.",
+        "keychainEarlierErasePending": "Slaptažodis neišsaugotas, nes anksčiau išsaugoto slaptažodžio dar nepavyko pašalinti. Norėdami bandyti dar kartą, atsijunkite, išeikite iš Fluux ir vėl jį atidarykite, tada prisijunkite nepažymėję „Prisiminti mane“ ir leiskite prieigą, jei sistema paprašys. Po to „Prisiminti mane“ vėl veiks.",
+        "keychainEraseNotKept": "Fluux nepavyko įsitikinti, kad išsaugotas slaptažodis pašalintas, todėl jis gali likti šiame įrenginyje. Norėdami bandyti dar kartą, atsijunkite arba prisijunkite nepažymėję „Prisiminti mane“.",
         "savedPasswordNotErased": "Išsaugoto slaptažodžio nepavyko pašalinti iš šio telefono. „Fluux“ jo nenaudos ir bandys dar kartą, kai kitą kartą atsijungsite arba prisijungsite be parinkties „Prisiminti mane“. Kraštutiniu atveju išvalius „Fluux“ saugyklą „Android“ nustatymuose slaptažodis pašalinamas, tačiau kartu ištrinami ir visi „Fluux“ duomenys šiame telefone, įskaitant žinutes, kurias pasirinkote išsaugoti.",
         "connecting": "Jungiamasi...",
         "connect": "Prisijungti",

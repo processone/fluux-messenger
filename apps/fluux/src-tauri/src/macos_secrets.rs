@@ -47,6 +47,16 @@ const RECOVERY_PREFIX: &str = "keychain-recovery:";
 pub(crate) fn recovery_prefix(account: &str) -> String {
     format!("{RECOVERY_PREFIX}{}:{account}:", account.len())
 }
+/// The account whose migration backup, recovery copy or staged restore this
+/// item holds.
+fn copied_account(name: &str) -> Option<String> {
+    if let Some(account) = name.strip_prefix(BACKUP_PREFIX).or_else(|| name.strip_prefix(PENDING_PREFIX)) {
+        return Some(account.to_string());
+    }
+    let (length, rest) = name.strip_prefix(RECOVERY_PREFIX)?.split_once(':')?;
+    let account = rest.get(..length.parse::<usize>().ok()?)?;
+    rest[account.len()..].starts_with(':').then(|| account.to_string())
+}
 /// Preserve platform status independently of localized/display error text.
 #[derive(Debug, Clone)]
 pub struct StoreError {
@@ -122,6 +132,10 @@ pub trait Backend: SecretStore {
     fn mark_fresh_account(&self, _account: &str) -> StoreResult<()> {
         Err("Fresh start is unavailable for this store".into())
     }
+    /// `SecretStore::delete`, keeping the status of a refusal.
+    fn delete_item(&self, account: &str) -> StoreResult<()> {
+        self.delete(account).map_err(StoreError::from)
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -148,6 +162,10 @@ pub struct Secrets<S> {
     // The fresh item is independent of the old one: a refusal of the old items
     // is cached above and never reaches it.
     fresh_cache: Mutex<Option<StoreResult<Bundle>>>,
+    // The user's refusals of deleting an old per-account item, shared for this
+    // launch as a refused read is: one logout asks its erase several times,
+    // and the user is asked once. Only an explicit erase asks again.
+    refused_deletes: Mutex<BTreeMap<String, StoreError>>,
 }
 impl<S: Backend> Secrets<S> {
     pub fn new(store: S) -> Self {
@@ -155,6 +173,7 @@ impl<S: Backend> Secrets<S> {
             store,
             cache: Mutex::new(None),
             fresh_cache: Mutex::new(None),
+            refused_deletes: Mutex::new(BTreeMap::new()),
         }
     }
     fn is_fresh(&self, account: &str) -> StoreResult<bool> {
@@ -344,6 +363,10 @@ impl<S: Backend> SecretStore for Secrets<S> {
                 *cache = None;
             }
         }
+        self.refused_deletes
+            .lock()
+            .map_err(|_| "macOS secrets lock poisoned".to_string())?
+            .clear();
         Ok(())
     }
     fn refused_access(&self, account: &str) -> Result<RefusalState, String> {
@@ -379,6 +402,22 @@ impl<S: Backend> SecretStore for Secrets<S> {
                 .map_err(|error| error.to_string());
         }
         self.set_bundled_slot(account, secret)
+    }
+    fn lists_items(&self) -> bool {
+        true
+    }
+    /// The combined item's slots, the fresh item's, and the per-account items
+    /// a release before the combined item wrote, which startup never imports.
+    /// A copy that `delete` erases with its account is named by that account,
+    /// so an erase that left only the copy finds it again.
+    fn names(&self) -> Result<Vec<String>, String> {
+        let keys = |bundle: &mut Bundle| Ok(bundle.items.keys().cloned().collect::<Vec<_>>());
+        let mut names: Vec<String> = self.access("list", keys).map_err(|error| error.to_string())?;
+        names.extend(self.fresh_access(keys).map_err(|error| error.to_string())?);
+        names.extend(self.store.accounts().map_err(|error| error.to_string())?);
+        let accounts: BTreeSet<String> =
+            names.into_iter().map(|name| copied_account(&name).unwrap_or(name)).collect();
+        Ok(accounts.into_iter().collect())
     }
     fn delete(&self, account: &str) -> Result<(), String> {
         // A restored account keeps a copy in the fresh item and may still have
@@ -497,6 +536,25 @@ impl<S: Backend> Secrets<S> {
         .map_err(|error| error.to_string())
     }
 
+    /// Deletes one old item, unless the user refused that in this launch
+    /// (see `refused_deletes`).
+    fn delete_old_item(&self, name: &str) -> StoreResult<()> {
+        let mut refused = self
+            .refused_deletes
+            .lock()
+            .map_err(|_| StoreError::from("macOS secrets lock poisoned"))?;
+        if let Some(error) = refused.get(name) {
+            return Err(error.clone());
+        }
+        let deleted = self.store.delete_item(name);
+        if let Err(error) = &deleted {
+            if error.user_denial() {
+                refused.insert(name.to_string(), error.clone());
+            }
+        }
+        deleted
+    }
+
     fn delete_old(&self, account: &str) -> Result<(), String> {
         self.access("delete", |bundle| {
             let prefix = recovery_prefix(account);
@@ -528,9 +586,9 @@ impl<S: Backend> Secrets<S> {
                 Err(error) => failure = Some(error),
             }
             for name in copies {
-                if let Err(error) = self.store.delete(&name) {
+                if let Err(error) = self.delete_old_item(&name) {
                     if failure.is_none() {
-                        failure = Some(error.into());
+                        failure = Some(error);
                     }
                 }
             }
@@ -777,6 +835,11 @@ mod native {
         }
 
         fn delete(&self, account: &str) -> Result<(), String> {
+            self.delete_item(account).map_err(|error| error.to_string())
+        }
+    }
+    impl Backend for Keychain {
+        fn delete_item(&self, account: &str) -> StoreResult<()> {
             let _access = super::AccessScope::begin();
             let _revision = if is_bundle(account) {
                 Some(self.begin_write(account)?)
@@ -786,11 +849,9 @@ mod native {
             match self.query(Some(account)).delete() {
                 Ok(()) => Ok(()),
                 Err(e) if e.code() == -25300 => Ok(()),
-                Err(e) => Err(format!("Delete macOS keychain ({}): {e}", e.code())),
+                Err(e) => Err(StoreError::native(e.code(), format!("Delete macOS keychain: {e}"))),
             }
         }
-    }
-    impl Backend for Keychain {
         fn verify_bundle_revision(&self) -> StoreResult<()> {
             let (_lock, _, revision) = self.revision(false)?;
             let observed = self
@@ -1110,7 +1171,7 @@ mod native {
             };
             crate::credentials::save(logical.as_ref(), &credentials).unwrap();
             logical.set("mcp-token", "fixture-rotated-token").unwrap();
-            crate::credentials::delete_macos(logical.as_ref()).unwrap();
+            crate::credentials::delete(logical.as_ref()).unwrap();
             logical.delete("mcp-token").unwrap();
             let storage = crate::openpgp_storage::KeyStorage::for_testing_with_store(
                 home.join("pending-keys"),
@@ -1213,6 +1274,77 @@ mod native {
                 .unwrap();
             raw.set("mcp-token", "test-token").unwrap();
             println!("seeded four legacy items");
+            return;
+        }
+        if action == "remembered-switch" {
+            // FLM-2197: two remembered accounts, then an erase from a process
+            // with an empty cache: keep-data logout and explicit wipe after a
+            // switch, logout after an update (A's entry and pointer in the
+            // earlier layout, plus a third account's own item an earlier
+            // release left, then B saved), and an erase with nothing left.
+            // Another feature's secret beside them stays. Saves and erases
+            // take the ordered path the app's commands take.
+            const SIGN_INS: [&str; 4] = ["alice@example.com", "bob@example.org", "carol@example.net", "last_user"];
+            const KEPT: &str = "openpgp_passphrase:alice@example.com";
+            let reopen = || {
+                Secrets::new(Keychain {
+                    keychain: Some(SecKeychain::open(&path).unwrap()),
+                    ..Keychain::default()
+                })
+            };
+            let present = |store: &Secrets<Keychain>| -> Vec<&str> {
+                let names = store.names().unwrap();
+                SIGN_INS.into_iter().filter(|name| names.iter().any(|listed| listed == name)).collect()
+            };
+            let entry = |jid: &str| format!(r#"{{"jid":"{jid}","password":"fixture-password","server":null}}"#);
+            let changes = crate::credentials::Coordinator::new();
+            let asked = std::cell::Cell::new(0);
+            let ask = || {
+                asked.set(asked.get() + 1);
+                asked.get()
+            };
+            let sign_in = |store: &Secrets<Keychain>, jid: &str| {
+                let credentials = crate::credentials::StoredCredentials {
+                    jid: jid.into(),
+                    password: "fixture-password".into(),
+                    server: None,
+                };
+                assert!(changes.save(store, &credentials, "probe", ask(), &[]).unwrap());
+            };
+            reopen().set(KEPT, "fixture-passphrase").unwrap();
+            for pass in ["logout", "explicit wipe", "logout from what an earlier version left", "logout with nothing saved"] {
+                let store = reopen();
+                let saved: &[&str] = match pass {
+                    "logout with nothing saved" => &[],
+                    "logout from what an earlier version left" => {
+                        store.set("alice@example.com", &entry("alice@example.com")).unwrap();
+                        store.set("last_user", "alice@example.com").unwrap();
+                        raw.set("carol@example.net", &entry("carol@example.net")).unwrap();
+                        sign_in(&store, "bob@example.org");
+                        &SIGN_INS
+                    }
+                    _ => {
+                        sign_in(&store, "alice@example.com");
+                        sign_in(&store, "bob@example.org");
+                        &["alice@example.com", "bob@example.org", "last_user"]
+                    }
+                };
+                let before = reopen();
+                println!("{pass}: before the erase {:?}", present(&before));
+                assert_eq!(present(&before), saved);
+                if !saved.is_empty() {
+                    assert_eq!(crate::credentials::load(&before).unwrap().unwrap().jid, "bob@example.org");
+                }
+                assert!(changes.record(pass == "explicit wipe", &[], "probe".into(), ask(), &[]));
+                changes.erase(&reopen()).unwrap();
+                let after = reopen();
+                println!("{pass}: after the erase {:?}", present(&after));
+                assert!(present(&after).is_empty());
+                assert!(crate::credentials::load(&after).unwrap().is_none());
+                assert_eq!(after.get(KEPT).unwrap().as_deref(), Some("fixture-passphrase"));
+            }
+            reopen().delete(KEPT).unwrap();
+            println!("each erase removed every remembered sign-in and kept {KEPT}");
             return;
         }
         if action == "seed-bundle" {
@@ -1416,7 +1548,7 @@ mod native {
             .unwrap_err()
             .contains("quit and reopen"));
         println!("revision file unavailable: secrets remain readable, only writes refused");
-        crate::credentials::delete_macos(&store).unwrap();
+        crate::credentials::delete(&store).unwrap();
         let store = Secrets::new(store.store);
         assert!(crate::credentials::load(&store).unwrap().is_none());
         assert!(store
@@ -1485,6 +1617,8 @@ mod tests {
         fresh_read_error: Mutex<Option<(StoreError, usize)>>,
         fail_write: Mutex<bool>,
         fail_delete: Mutex<bool>,
+        // Refusals of deletes of one named item, and how many remain.
+        delete_refusals: Mutex<BTreeMap<String, (StoreError, usize)>>,
         fresh: Mutex<Vec<String>>,
         fresh_unreadable: Mutex<bool>,
         // Publish the record, then fail (a directory sync that errors).
@@ -1511,15 +1645,24 @@ mod tests {
             Ok(())
         }
         fn delete(&self, account: &str) -> Result<(), String> {
+            self.delete_item(account).map_err(|error| error.to_string())
+        }
+    }
+    impl Backend for FakeStore {
+        fn delete_item(&self, account: &str) -> StoreResult<()> {
             self.deletes.lock().unwrap().push(account.into());
             if *self.fail_delete.lock().unwrap() {
                 return Err("delete failed".into());
             }
+            if let Some((error, remaining)) = self.delete_refusals.lock().unwrap().get_mut(account) {
+                if *remaining > 0 {
+                    *remaining -= 1;
+                    return Err(error.clone());
+                }
+            }
             self.items.lock().unwrap().remove(account);
             Ok(())
         }
-    }
-    impl Backend for FakeStore {
         fn fresh_accounts(&self) -> StoreResult<Vec<String>> {
             if *self.fresh_unreadable.lock().unwrap() {
                 return Err("marker unreadable".into());
@@ -1695,7 +1838,7 @@ mod tests {
         let original = legacy().items.lock().unwrap().clone();
         assert!(crate::credentials::load(&store).unwrap().is_some());
         store.set("mcp-token", "rotated-token").unwrap();
-        crate::credentials::delete_macos(&store).unwrap();
+        crate::credentials::delete(&store).unwrap();
         for (account, secret) in &original {
             if matches!(account.as_str(), "last_user" | "alice@example.com") {
                 assert!(!store.store.items.lock().unwrap().contains_key(account));
@@ -1713,6 +1856,112 @@ mod tests {
             .get("openpgp_passphrase:bob@example.org")
             .unwrap()
             .is_some());
+    }
+    // FLM-2197: a switch to another remembered account, then logout, erases
+    // both sign-ins and the first account's retained copies.
+    #[test]
+    fn logout_after_an_account_switch_erases_both_sign_ins() {
+        let store = combined();
+        assert!(crate::credentials::load(&store).unwrap().is_some());
+        let bob = crate::credentials::StoredCredentials {
+            jid: "bob@example.org".into(),
+            password: "other-fixture-password".into(),
+            server: None,
+        };
+        crate::credentials::save(&store, &bob).unwrap();
+        crate::credentials::delete(&store).unwrap();
+        let restarted = Secrets::new(store.store);
+        for account in ["alice@example.com", "bob@example.org", "last_user"] {
+            assert!(restarted.get(account).unwrap().is_none(), "{account}");
+        }
+        let items = restarted.store.items.lock().unwrap();
+        assert!(!items.contains_key("alice@example.com"));
+        assert!(!items.contains_key("last_user"));
+    }
+    // FLM-2197: an earlier release kept each account in its own item, which
+    // the combined item never imported; logout erases another account's too
+    // and keeps the secrets of other features.
+    #[test]
+    fn logout_erases_another_accounts_item_an_earlier_release_left() {
+        let store = combined();
+        store
+            .store
+            .set("carol@example.net", r#"{"jid":"carol@example.net","password":"fixture","server":null}"#)
+            .unwrap();
+        crate::credentials::delete(&store).unwrap();
+        let items = store.store.items.lock().unwrap();
+        let mut left: Vec<&str> = items.keys().map(String::as_str).collect();
+        left.sort_unstable();
+        assert_eq!(
+            left,
+            ["mcp-token", "openpgp_passphrase:alice@example.com", "openpgp_passphrase:bob@example.org", "secrets-v1"]
+        );
+    }
+    // FLM-2197: when a copy of a sign-in refuses its erase after the sign-in
+    // and its pointer are gone, the next erase finds the copy again.
+    #[test]
+    fn logout_retries_a_copy_of_a_sign_in_that_refused_its_erase() {
+        let alice = "alice@example.com";
+        for copy in [format!("{BACKUP_PREFIX}{alice}"), format!("{}uuid", recovery_prefix(alice))] {
+            let store = combined();
+            store.store.set(&copy, "Zml4dHVyZQ==").unwrap();
+            store.store.delete_refusals.lock().unwrap().insert(copy.clone(), (StoreError::from("delete refused"), 1));
+
+            assert!(crate::credentials::delete(&store).is_err(), "{copy}");
+            assert!(store.get("last_user").unwrap().is_none(), "{copy}");
+            assert!(store.get(alice).unwrap().is_none(), "{copy}");
+            assert!(store.store.items.lock().unwrap().contains_key(&copy), "{copy}");
+
+            crate::credentials::delete(&store).unwrap();
+            let items = store.store.items.lock().unwrap();
+            assert!(!items.contains_key(&copy), "{copy}");
+            assert!(items.contains_key("openpgp_passphrase:alice@example.com"), "{copy}");
+        }
+    }
+    // FLM-2197 review: one logout asks its erase several times (its record
+    // starts it, then the logout and the login form ask). The user's refusal to
+    // delete an old copy, like a refused read, is asked once in a launch, and
+    // a clear-data logout's explicit erase asks again; a refusal that is not
+    // the user's is tried again by the next erase (above).
+    #[test]
+    fn asks_once_in_a_launch_for_a_delete_the_user_refused() {
+        let alice = "alice@example.com";
+        let copy = format!("{BACKUP_PREFIX}{alice}");
+        let store = combined();
+        store.store.set(&copy, "Zml4dHVyZQ==").unwrap();
+        store.store.delete_refusals.lock().unwrap().insert(copy.clone(), (StoreError::denied(), 2));
+        let asked = || store.store.deletes.lock().unwrap().iter().filter(|name| **name == copy).count();
+
+        for _ in 0..3 {
+            assert!(crate::credentials::delete(&store).is_err());
+        }
+        assert_eq!(asked(), 1);
+        assert!(crate::credentials::delete_explicit(&store).is_err());
+        assert_eq!(asked(), 2);
+        crate::credentials::delete_explicit(&store).unwrap();
+        assert_eq!(asked(), 3);
+        assert!(!store.store.items.lock().unwrap().contains_key(&copy));
+    }
+    // FLM-2197 review: the current layout lists, but cannot read, a pointer
+    // an earlier release kept in its own item, or an old copy of it. Logout
+    // erases that pointer with the sign-ins, on its next try if the copy
+    // refused the first.
+    #[test]
+    fn logout_erases_a_pointer_only_an_earlier_release_or_a_copy_holds() {
+        let store = Secrets::new(legacy());
+        crate::credentials::delete(&store).unwrap();
+        let left: BTreeSet<String> = store.store.items.lock().unwrap().keys().cloned().collect();
+        assert!(!left.contains("last_user") && !left.contains("alice@example.com"), "{left:?}");
+
+        let copy = format!("{BACKUP_PREFIX}last_user");
+        let store = Secrets::new(legacy());
+        store.store.items.lock().unwrap().remove("last_user");
+        store.store.set(&copy, "Zml4dHVyZQ==").unwrap();
+        store.store.delete_refusals.lock().unwrap().insert(copy.clone(), (StoreError::from("delete refused"), 1));
+        assert!(crate::credentials::delete(&store).is_err());
+        assert!(store.store.items.lock().unwrap().contains_key(&copy));
+        crate::credentials::delete(&store).unwrap();
+        assert!(!store.store.items.lock().unwrap().contains_key(&copy));
     }
     fn pending() -> FakeStore {
         let raw = legacy();
@@ -2289,7 +2538,7 @@ mod tests {
         let store = combined();
         assert!(crate::credentials::load(&store).unwrap().is_some());
         *store.store.fail_delete.lock().unwrap() = true;
-        assert!(crate::credentials::delete_macos(&store).is_err());
+        assert!(crate::credentials::delete(&store).is_err());
         assert!(store.get("last_user").unwrap().is_none());
         assert!(store.get("alice@example.com").unwrap().is_none());
         let store = Secrets::new(store.store);
@@ -2321,9 +2570,9 @@ mod tests {
                     if denied_again { 2 } else { 1 },
                 ));
                 assert!(store.get("last_user").is_err());
-                assert!(crate::credentials::delete_macos(&store).is_err());
+                assert!(crate::credentials::delete(&store).is_err());
                 assert_eq!(*store.store.reads.lock().unwrap(), [ACCOUNT]);
-                let erased = crate::credentials::delete_macos_explicit(&store);
+                let erased = crate::credentials::delete_explicit(&store);
                 assert_eq!(*store.store.reads.lock().unwrap(), [ACCOUNT, ACCOUNT]);
                 if denied_again {
                     assert!(erased.is_err());

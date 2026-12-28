@@ -125,10 +125,10 @@ describe('ChangePasswordModal', () => {
   it('saves the new password after a first Remember me save still running when the change is accepted', async () => {
     localStorage.removeItem('xmpp-has-saved-credentials')
     let finishFirstSave = () => {}
-    mockInvoke.mockImplementationOnce(() => new Promise<void>((resolve) => { finishFirstSave = () => resolve() }))
+    mockInvoke.mockImplementationOnce(() => new Promise<boolean>((resolve) => { finishFirstSave = () => resolve(true) }))
     const firstSave = saveCredentials('fixture@example.invalid', 'current-local-secret', CUSTOM_SERVER)
     mockChangePassword.mockResolvedValueOnce(undefined)
-    mockInvoke.mockResolvedValueOnce(undefined)
+    mockInvoke.mockResolvedValueOnce(true)
     const onClose = vi.fn()
 
     submitNewPassword(onClose)
@@ -148,13 +148,15 @@ describe('ChangePasswordModal', () => {
   // dropping it would send a custom-server account to domain discovery.
   it('saves the new password with the server the session signed in with and closes without a message when the keychain update works', async () => {
     mockChangePassword.mockResolvedValueOnce(undefined)
-    mockInvoke.mockResolvedValueOnce(undefined)
+    mockInvoke.mockResolvedValueOnce(true)
     const onClose = vi.fn()
 
     submitNewPassword(onClose)
 
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
-    expect(mockInvoke).toHaveBeenCalledWith('save_credentials', { jid: 'fixture@example.invalid', password: 'new-local-secret', server: CUSTOM_SERVER })
+    expect(mockInvoke).toHaveBeenCalledWith('save_credentials', {
+      page: expect.any(String), seq: expect.any(Number), earlier: [], jid: 'fixture@example.invalid', password: 'new-local-secret', server: CUSTOM_SERVER,
+    })
     expect(useToastStore.getState().toasts).toEqual([])
     expect(standaloneStartupReconnect()).toEqual({ kind: 'keychain' })
   })

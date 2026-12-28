@@ -66,6 +66,8 @@
         "staySignedIn": "(ingelogd blijven)",
         "credentialsLoaded": "Inloggegevens geladen uit Sleutelhanger",
         "keychainSaveFailed": "Je wachtwoord is niet opgeslagen omdat de systeemsleutelbos vergrendeld of niet beschikbaar is.",
+        "keychainEarlierErasePending": "Je wachtwoord is niet opgeslagen omdat een eerder opgeslagen wachtwoord nog niet kon worden verwijderd. Log uit om het opnieuw te proberen, sluit Fluux af en open het opnieuw, log daarna in zonder ‘Onthoud mij’ en sta toegang toe als het systeem erom vraagt. Daarna werkt ‘Onthoud mij’ weer.",
+        "keychainEraseNotKept": "Fluux kon niet controleren of je opgeslagen wachtwoord is verwijderd, dus het kan nog op dit apparaat staan. Log uit om het opnieuw te proberen, of log in zonder ‘Onthoud mij’ aan te vinken.",
         "savedPasswordNotErased": "Je opgeslagen wachtwoord kon niet van deze telefoon worden verwijderd. Fluux gebruikt het niet en probeert het opnieuw wanneer je je de volgende keer afmeldt of aanmeldt zonder ‘Onthoud mij’. Als laatste redmiddel verwijdert het wissen van de opslag van Fluux in de Android-instellingen het wachtwoord, maar daarmee worden ook alle gegevens van Fluux op deze telefoon gewist, inclusief berichten die je wilde bewaren.",
         "connecting": "Verbinden...",
         "connect": "Verbinden",

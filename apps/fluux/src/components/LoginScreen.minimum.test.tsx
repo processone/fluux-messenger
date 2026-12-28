@@ -22,13 +22,15 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: async () => native.levels }))
 const credentials = vi.hoisted(() => ({
   saved: true,
   save: vi.fn(),
-  remove: vi.fn(),
+  remove: vi.fn(async () => true),
+  record: vi.fn(),
 }))
 vi.mock('@/utils/keychain', () => ({
   hasSavedCredentials: () => credentials.saved,
   getCredentials: async () => ({ jid: 'alex@xmpp.fixture.test', password: 'fixture-password', server: 'tls://127.0.0.1:5223' }),
   saveCredentials: credentials.save,
   deleteCredentials: credentials.remove,
+  markCredentialErasePending: credentials.record,
 }))
 
 // A server that refuses every connection: the browser socket reports an error, then closes unclean.
@@ -81,12 +83,12 @@ describe('LoginScreen minimum refusal', () => {
     render(<I18nextProvider i18n={i18n}><XMPPProvider client={client}><LoginScreen /></XMPPProvider></I18nextProvider>)
     await screen.findByText(en.connectionMinimum.refusal.unavailable.title)
     expect(credentials.save).not.toHaveBeenCalled()
-    expect(credentials.remove).not.toHaveBeenCalled()
+    expect(credentials.record).not.toHaveBeenCalled()
     fireEvent.change(screen.getByLabelText(en.login.passwordLabel), { target: { value: 'fixture-corrected-password' } })
     fireEvent.click(screen.getByRole('button', { name: en.login.connect }))
     await waitFor(() => expect(policyRead).toHaveBeenCalledTimes(2))
     expect(credentials.save).not.toHaveBeenCalled()
-    expect(credentials.remove).not.toHaveBeenCalled()
+    expect(credentials.record).not.toHaveBeenCalled()
     expect(readConnectionMinimum('alex@xmpp.fixture.test')).toBe(3)
   })
 

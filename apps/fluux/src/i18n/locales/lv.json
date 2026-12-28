@@ -66,6 +66,8 @@
         "staySignedIn": "(palikt pieslēgtam)",
         "credentialsLoaded": "Akreditācijas dati ielādēti no Keychain",
         "keychainSaveFailed": "Parole netika saglabāta, jo sistēmas atslēgu saišķis ir bloķēts vai nav pieejams.",
+        "keychainEarlierErasePending": "Parole netika saglabāta, jo agrāk saglabātu paroli vēl neizdevās noņemt. Lai mēģinātu vēlreiz, izrakstieties, izejiet no Fluux un atveriet to no jauna, tad pierakstieties bez “Atcerēties mani” un atļaujiet piekļuvi, ja sistēma to prasa. Pēc tam “Atcerēties mani” atkal darbosies.",
+        "keychainEraseNotKept": "Fluux nevarēja pārliecināties, ka saglabātā parole ir noņemta, tāpēc tā var joprojām būt šajā ierīcē. Lai mēģinātu vēlreiz, izrakstieties vai pierakstieties, neatzīmējot “Atcerēties mani”.",
         "savedPasswordNotErased": "Saglabāto paroli neizdevās noņemt no šī tālruņa. Fluux to neizmantos un mēģinās vēlreiz, kad nākamreiz izrakstīsieties vai pierakstīsieties bez opcijas “Atcerēties mani”. Kā pēdējais līdzeklis Fluux krātuves notīrīšana Android iestatījumos noņem paroli, taču izdzēš arī visus Fluux datus šajā tālrunī, tostarp ziņas, kuras izvēlējāties paturēt.",
         "connecting": "Savienojas...",
         "connect": "Savienoties",

@@ -8,7 +8,7 @@ import { clearLocalData } from './clearLocalData'
 // Intent: the approved private journal respects a full wipe and never describes
 // account hydration as a cross-account read transition. Native secrets are not used.
 vi.unmock('@fluux/sdk')
-vi.mock('@/utils/keychain', () => ({ deleteCredentials: vi.fn().mockResolvedValue(undefined) }))
+vi.mock('@/utils/keychain', () => ({ deleteCredentials: vi.fn().mockResolvedValue(undefined), markCredentialErasePending: vi.fn() }))
 beforeEach(() => {
   resetBadgeDiagnosticsForTesting()
   localStorage.clear()
