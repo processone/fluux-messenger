@@ -125,11 +125,13 @@ export interface MessageVirtualizer {
    * behavior: 'auto' (default) = instant; 'smooth' = CSS smooth scroll.
    * releaseGesture: the caller owns the pixels (a history restore after the batch landed), so
    * write now instead of waiting for an iOS drag, fling or bounce to finish.
+   * correction: the write holds the reader's content in place after rows changed size (anchor
+   * preservation), so it lands where the list's own resize corrections do; see writeScroll.
    * Returns a receipt: `applied` with the offset the browser read back, `queued` while the library
    * holds the write for an iOS fling, or `refused` with the reason. `owner` withdraws a held write
    * whose request is no longer the active one.
    */
-  scrollToOffset(offset: number, opts?: { behavior?: 'auto' | 'smooth'; releaseGesture?: boolean; owner?: ScrollWriteOwner }): ScrollWrite
+  scrollToOffset(offset: number, opts?: { behavior?: 'auto' | 'smooth'; releaseGesture?: boolean; owner?: ScrollWriteOwner; correction?: boolean }): ScrollWrite
   /**
    * Scroll so that item at `index` is aligned as requested.
    * align: 'start' | 'center' | 'end' | 'auto' (default = 'auto')

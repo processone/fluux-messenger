@@ -155,7 +155,7 @@ export class AnchorPreservationBrowserAdapter {
       if (Math.abs(scroller.scrollTop - target) > 0.5) {
         const virtualizer = this.options.getVirtualizer()
         if (virtualizer) {
-          const write = virtualizer.scrollToOffset(target, { owner: lease.owner })
+          const write = virtualizer.scrollToOffset(target, { owner: lease.owner, correction: true })
           if (write.outcome().status === 'applied') this.options.recordProgrammaticWrite(request.conversationId)
         } else {
           scroller.scrollTop = target
@@ -169,7 +169,7 @@ export class AnchorPreservationBrowserAdapter {
       messageId: request.desired.messageId,
       fraction: request.desired.placement.fraction,
     }
-    const result = this.options.anchorAdapter.position(anchor, lease.owner)
+    const result = this.options.anchorAdapter.position(anchor, lease.owner, true)
     if (result.kind === 'positioned') this.options.recordProgrammaticWrite(request.conversationId)
     return result
   }

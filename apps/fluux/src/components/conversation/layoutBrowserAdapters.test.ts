@@ -194,10 +194,12 @@ describe('AnchorPreservationBrowserAdapter', () => {
       scrollTop: 1_234,
       reassert: true,
     })
+    // A correction, so WebKit lands the re-pin on the nearest pixel instead of truncating a
+    // target measured 1/32 px under the row's whole-pixel position (unsized images, Ubuntu WebKit).
     expect(scope.position).toHaveBeenCalledWith({
       messageId: 'message-5',
       fraction: 0.25,
-    }, anOwner())
+    }, anOwner(), true)
   })
 
   it('writes for neither a stale lease nor a conversation that has been left', () => {
@@ -249,7 +251,7 @@ describe('AnchorPreservationBrowserAdapter', () => {
     }
     const owned = { ...lease(), owner: currentOwner('room-a', 7) }
     scope.adapter.createExecutor('interaction-anchor').positionFrame(request, owned)
-    expect(virtual.scrollToOffset).toHaveBeenCalledWith(400 + 552.96875 - 551.984375, { owner: owned.owner })
+    expect(virtual.scrollToOffset).toHaveBeenCalledWith(400 + 552.96875 - 551.984375, { owner: owned.owner, correction: true })
     expect(scope.recordProgrammaticWrite).toHaveBeenCalledTimes(status === 'applied' ? 1 : 0)
     expect(viewport.scrollTop).toBe(status === 'applied' ? 400 + 552.96875 - 551.984375 : 400)
   })
