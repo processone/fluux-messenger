@@ -790,7 +790,7 @@ describe('useDesktopNotifications posting + guard', () => {
     setStorageScopeJid(mockJid)
     const peer = 'first@cold.fluux.test'
     const row: Message = {
-      id: 'first-review', type: 'chat', conversationId: peer, from: peer,
+      id: 'first-review', originId: undefined, stanzaId: undefined, type: 'chat', conversationId: peer, from: peer,
       timestamp: new Date('2026-12-28T15:00:00Z'), isOutgoing: false, body: 'The first review is ready.',
     }
     const target = { navType: 'conversation', navTarget: peer, accountId: mockJid, messageId: row.id }
