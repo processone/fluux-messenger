@@ -536,10 +536,25 @@ impl credentials::SecretStore for DesktopKeyring {
         }
     }
 
+    #[cfg(not(windows))]
     fn set(&self, account: &str, secret: &str) -> Result<(), String> {
         self.entry(account)?
             .set_password(secret)
             .map_err(|e| credential_error(&e, "save"))
+    }
+
+    /// Credential Manager can read an entry under a spelling whose write adds
+    /// a second entry beside it (ᾈ for a stored ᾀ), and reads then kept
+    /// answering the earlier secret. A save goes into the entry its name
+    /// reads, under the target it was stored with.
+    #[cfg(windows)]
+    fn set(&self, account: &str, secret: &str) -> Result<(), String> {
+        let entry = match self.stored_target(account)? {
+            Some(target) => Entry::new_with_target(&target, self.0, account)
+                .map_err(|e| format!("Failed to create keyring entry: {e}"))?,
+            None => self.entry(account)?,
+        };
+        entry.set_password(secret).map_err(|e| credential_error(&e, "save"))
     }
 
     #[cfg(not(any(target_os = "linux", windows)))]

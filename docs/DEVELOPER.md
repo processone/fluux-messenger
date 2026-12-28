@@ -815,7 +815,9 @@ finds the same stored target), since the write then replaces it in place; Creden
 names under a case table of its own, which the app does not reproduce, and a failed lookup fails the
 save and keeps the entry. A Windows delete removes each entry a name reaches under the target it was
 stored with, until the name reaches none, since a delete under another spelling left an entry both
-spellings still read; an entry that stays fails the erase. A store that lists its items (`SecretStore::lists_items`) saves to its own slots without
+spellings still read; an entry that stays fails the erase. A Windows save likewise writes into the entry its name reads,
+under the target it was stored with, since a write under another spelling could add a second entry
+while reads kept answering the first. A store that lists its items (`SecretStore::lists_items`) saves to its own slots without
 listing them. A
 sign-in of an account no local data names exactly, such as one an earlier version saved before a
 clear-data logout, stays. A store whose listing fails still erases the account `last_user`
