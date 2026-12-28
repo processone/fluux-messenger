@@ -257,11 +257,12 @@ async function wheelPass(page: Page, phase: string, direction: -1 | 1, isWebKit:
 
 interface Jump { writes: string[]; st: number[]; phase: string; frame: number; jump: number; tracked: string; resized: string[] }
 
-// A frame's scroll writes beside the position that would have kept the tracked row where it was: where
-// the first write started plus how far layout moved the row in content. `req` is what the app asked
-// for and `readBack` where the browser put it, so a write rounded the wrong way shows up here even when
-// the frame's jump stays under its limit. Out of range, the browser clamps the write.
-interface Correction { t: number; phase: string; frame: number; target: number; req: number[]; readBack: number; missPx: number; inRange: boolean }
+// A frame with app scroll writes: how far layout moved the tracked row in content, beside how far the
+// writes moved the list (the sum of each write's read-back minus its start, so the reader's own wheel
+// scroll between writes is left out). `req` is what the app asked for and `readBack` where the browser
+// put each write. Out of range, the browser clamps a write. Whether each write lands on the nearest
+// pixel is the sub-pixel test's to prove; here a frame shows how far its writes missed the layout shift.
+interface Correction { t: number; phase: string; frame: number; layoutShiftPx: number; writtenPx: number; missPx: number; req: number[]; readBack: number[]; inRange: boolean }
 
 function analyse(frames: any[]) {
   const jumps: Jump[] = []
@@ -298,11 +299,10 @@ function analyse(frames: any[]) {
     const p = prev.get(best[0])!
     const jump = (best[1] - p[1]) - b.comp
     if (b.records.length) {
-      const first = b.records[0], last = b.records[b.records.length - 1]
-      const target = first.before + (best[1] - p[1])
       corrections.push({
-        t: +first.t.toFixed(1), phase: b.phase, frame: k, target: +target.toFixed(4), req: b.records.map((w: any) => w.req),
-        readBack: last.after, missPx: +(last.after - target).toFixed(4), inRange: target >= 0 && target <= last.max,
+        t: +b.records[0].t.toFixed(1), phase: b.phase, frame: k, layoutShiftPx: +(best[1] - p[1]).toFixed(4), writtenPx: +b.comp.toFixed(4),
+        missPx: +jump.toFixed(4), req: b.records.map((w: any) => w.req), readBack: b.records.map((w: any) => w.after),
+        inRange: b.records.every((w: any) => w.req >= 0 && w.req <= w.max),
       })
     }
     if (Math.abs(jump) >= 1) {

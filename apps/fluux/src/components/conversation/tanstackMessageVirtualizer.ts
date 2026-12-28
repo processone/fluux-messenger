@@ -162,9 +162,10 @@ function readerOffset(layoutOffset: number, owed: ClampedWrite | null): number {
 }
 
 /**
- * WebKit holds a scroll position in whole CSS pixels and truncates a fractional write toward zero;
- * jsdom and HappyDOM only borrow its user agent. Chromium keeps the fraction its zoom level can show,
- * so an unchanged fractional position written back stays where it is there.
+ * WebKit truncates a fractional scroll write toward zero to a whole CSS pixel, also at 150% and 200%
+ * zoom and at a device pixel ratio of 2, so it has no fractional position to keep; jsdom and HappyDOM
+ * only borrow its user agent. Chromium keeps the fraction its zoom level can show, so an unchanged
+ * fractional position written back stays where it is there.
  */
 const truncatesScrollWrites = typeof navigator !== 'undefined'
   && /AppleWebKit/.test(navigator.userAgent)
