@@ -207,12 +207,14 @@ export function Sidebar({ onMoreBack, savedOpener, mobileRailOnly = false, previ
     const target = sidebarRef.current?.querySelector<HTMLElement>(`button[data-more-row="${row}"], [data-more-row="${row}"] button`)
     target?.focus()
     // The account row's own sheet and tooltip settle after the route change; on iOS that left focus on
-    // the shell. It is applied again once the frame has painted only if focus is still on the shell, so
-    // a control the person or another sheet focused in the meantime keeps it.
+    // the shell: the page itself or ChatLayout's focusable .chrome-shell container. It is applied again
+    // once the frame has painted only if focus is still there, so a control the person or another sheet
+    // focused in the meantime keeps it.
     if (row !== 'account') return
     const frame = requestAnimationFrame(() => {
       const held = document.activeElement
-      if (target?.isConnected && (!held || held === document.body || held === document.documentElement)) target.focus()
+      const onShell = !held || held === document.body || held === document.documentElement || held.classList.contains('chrome-shell')
+      if (target?.isConnected && onShell) target.focus()
     })
     return () => cancelAnimationFrame(frame)
   }, [sidebarView, entryKey, navigationType, previewList])

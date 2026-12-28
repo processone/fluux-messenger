@@ -173,7 +173,9 @@ describe('Sidebar on a phone (FLM-757)', () => {
     const back = () => act(() => { void go(-1) })
     const mountRouted = () => render(
       <MemoryRouter initialEntries={['/more']}>
-        <Sidebar onViewChange={vi.fn()} savedOpener={{ problems: {}, open: vi.fn() }} />
+        <div className="chrome-shell" tabIndex={-1} data-testid="shell">
+          <Sidebar onViewChange={vi.fn()} savedOpener={{ problems: {}, open: vi.fn() }} />
+        </div>
         <Probe />
       </MemoryRouter>
     )
@@ -198,7 +200,7 @@ describe('Sidebar on a phone (FLM-757)', () => {
       expect(screen.getByRole('button', { name: 'Settings row' })).not.toHaveFocus()
     })
 
-    // FLM-760 review: the account retry once refocused the row whenever any other control held focus.
+    // The account row is refocused after the frame only when focus is on the page or the app shell, never over a control.
     describe('account retry after the frame paints', () => {
       let frames: FrameRequestCallback[]
       let rafSpy: ReturnType<typeof vi.spyOn>
@@ -220,6 +222,15 @@ describe('Sidebar on a phone (FLM-757)', () => {
         const account = screen.getByRole('button', { name: 'Account menu' })
         act(() => { account.blur() })
         expect(document.body).toHaveFocus()
+        runFrames()
+        expect(account).toHaveFocus()
+      })
+
+      it('refocuses the account row when focus fell to the app shell', () => {
+        returnFromProfile()
+        const account = screen.getByRole('button', { name: 'Account menu' })
+        act(() => { screen.getByTestId('shell').focus() })
+        expect(screen.getByTestId('shell')).toHaveFocus()
         runFrames()
         expect(account).toHaveFocus()
       })

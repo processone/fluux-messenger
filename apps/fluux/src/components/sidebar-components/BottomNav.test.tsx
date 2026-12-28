@@ -195,7 +195,7 @@ describe('MoreList', () => {
     expect(wrapper.className).toContain('[&_[data-testid=account-row]_[data-presence-indicator]]:size-[12px]')
   })
 
-  // FLM-760 review: the presence size must reach only the indicator the real Avatar draws, not its picture or letter.
+  // The presence size must reach only the indicator the real Avatar draws, not its picture or letter.
   it('class guard: the account wrapper size selector matches the real Avatar presence indicator and nothing else in it', () => {
     renderMore({
       account: (
