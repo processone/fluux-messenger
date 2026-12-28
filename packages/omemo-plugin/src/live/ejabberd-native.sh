@@ -73,6 +73,7 @@ EOF
   if [[ ${OMEMO_ROTATION_PEER:-} = gajim ]]; then touch legacy.transport; fi
   resume=1
   if [[ ${OMEMO_ANDROID:-} = burst-loss ]]; then resume=60; fi
+  if [[ ${OMEMO_ANDROID:-} = mixed-mam-resume ]]; then resume=10; fi
   sed -e '/^listen:/r listener.yml' -e "s/mod_stream_mgmt: {}/mod_stream_mgmt: {resume_timeout: $resume}/" ejabberd.yml > android.yml
   cat >> android.yml <<'EOF'
   mod_http_upload:

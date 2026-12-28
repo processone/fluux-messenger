@@ -74,6 +74,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     async function expectGap(gap) {
       if ((await probe.read()).some(row => matchesId(row, gap))) throw new Error('unexpected gap fill')
     }
+    let lastChecked
     function timeline(completed) {
       const rows = [...document.querySelectorAll('[data-conversation-messages] [data-message-row-id]')]
         .filter(row => mixed.items.some(item => row.dataset.messageId === item.id || row.dataset.originId === item.id))
@@ -83,13 +84,33 @@ window.addEventListener('DOMContentLoaded', async () => {
         mixed.items.findIndex(item => row.innerText.includes(item.body)),
         row.innerText.includes(terminal),
       ])
-      return rows.length === mixed.items.length && rows.every((row, i) => {
-        const item = mixed.items[i]
+      if (!rows.length) return false
+      // The virtual list may never mount the entire batch. Walk forward
+      // in contiguous windows, requiring the same boundary row in both.
+      const start = probe.rendered[0][0]
+      const boundary = (lastChecked?.index ?? 0) - start
+      if (boundary < 0 || boundary >= rows.length) {
+        rows.at(boundary < 0 ? 0 : -1).scrollIntoView({ block: 'center' })
+        return false
+      }
+      if (lastChecked && rows[boundary].dataset.messageRowId !== lastChecked.rowId) return false
+      const valid = rows.every((row, i) => {
+        const item = mixed.items[start + i]
+        if (!item) return false
         const copies = thread.split(item.body).length - 1
         return (row.dataset.messageId === item.id || row.dataset.originId === item.id) &&
           (!completed.includes(item.id) ? copies === 0 : item.expired ? copies === 0 && row.innerText.includes(terminal)
             : copies === 1 && row.innerText.includes(item.body))
       })
+      if (!valid) return false
+      if (start + rows.length === mixed.items.length) {
+        lastChecked = undefined
+        return true
+      }
+      const last = rows.at(-1)
+      lastChecked = { index: start + rows.length - 1, rowId: last.dataset.messageRowId }
+      last.scrollIntoView({ block: 'center' })
+      return false
     }
     if (archive) localStorage.setItem('lab-rotation-days', String(archive.days))
     const recovery = scenario.kind === 'recovery'
@@ -156,8 +177,11 @@ window.addEventListener('DOMContentLoaded', async () => {
       if (mixed?.automatic === 'disjoint') {
         const { query } = await step('watching')
         await wait('received interrupted gap page', () => probe.received.has(query))
+        const expected = mixed.items
+        mixed.items = expected.filter(item => !mixed.missing.some(missing => missing.id === item.id))
         await wait('durable islands', () => durable(mixed.completed))
         for (const missing of mixed.missing) await expectGap(missing)
+        if (!probe.pending.has(query)) throw new Error('archive request already settled')
         const command = await step('partial-page', { ids: [probe.received.get(query),
           ...probe.initialGaps.flatMap(gap => [gap.startId, gap.endId])] })
         if (mixed.duringPage) {
@@ -167,7 +191,12 @@ window.addEventListener('DOMContentLoaded', async () => {
           if (!probe.pending.has(query)) throw new Error('interrupted query ended before live commit')
           await step('live-during-page', { ids: command.live.map(item => item.id) })
         }
-        return
+        if (!mixed.reconnect) return
+        // Stay in Settings so opening the chat cannot trigger a fetch
+        // that masks missing background recovery.
+        mixed.items = expected.concat(command.live ?? [])
+        await wait('automatic catch-up after reconnect', () => durable(mixed.completed))
+        await step('reconnected')
       }
       if (archive) {
         await openPhone()

@@ -14,6 +14,7 @@ export type MixedBacklog = {
   automatic?: 'initial' | 'interrupt' | 'inside' | 'disjoint' | 'resume'
   checkGaps?: boolean
   duringPage?: boolean
+  reconnect?: boolean
   missing?: MixedBacklog['items']
   gap?: MixedBacklog['items'][number]
   completed: string[]
@@ -118,6 +119,7 @@ export async function desktopWindow(root: string, scenario:
       fixture('unlock')
     },
     messageIds: () => ids,
+    processId: () => app.pid,
     async crash() {
       if (failure || !(rotation || (scenario.kind === 'recovery' && ['written', 'submitted'].includes(stage)))) {
         throw failure ?? new Error('Desktop not at crash boundary')

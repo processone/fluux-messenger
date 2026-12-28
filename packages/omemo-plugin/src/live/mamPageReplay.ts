@@ -3,6 +3,8 @@ import { parse } from 'ltx'
 const mam = 'urn:xmpp:mam:2'
 const rsm = 'http://jabber.org/protocol/rsm'
 
+type Walk = 'interrupt' | 'continuous' | 'resume'
+
 type Page = {
   before: string
   after?: string
@@ -24,14 +26,19 @@ export class MamPageReplay {
   pageLimit: 1 | 2 = 2
   interruptNext = false
 
-  private automatic: false | 'interrupt' | 'continuous' = false
+  private automatic: false | Walk = false
+  private paused = false
   interruptedQuery?: string
   private continuation?: string
 
-  startWalk(mode: 'interrupt' | 'continuous') {
+  startWalk(mode: Walk) {
     this.automatic = mode
     this.interruptedQuery = undefined
     this.continuation = undefined
+  }
+
+  resumeDelivery() {
+    this.paused = false
   }
 
   request(frame: string): string {
@@ -57,6 +64,9 @@ export class MamPageReplay {
   }
 
   intercept(frame: string, send: (frame: string) => void): boolean {
+    // XEP-0198 counts a contiguous prefix of all handled stanzas. Drop
+    // everything after the cut and let the server replay the suffix.
+    if (this.paused) return true
     if (!this.queries.size || !frame.includes(mam)) return false
     const stanza = parse(frame)
     const result = stanza.getChild('result', mam)
@@ -65,6 +75,13 @@ export class MamPageReplay {
       if (!query) return false
       const inner = result.getChild('forwarded')!.getChild('message')!
       query.results.push({ id: inner.attrs.id, frame })
+      if (this.automatic === 'resume') {
+        send(frame)
+        if (!this.interruptedQuery && query.after && query.after === this.continuation) {
+          this.interruptedQuery = result.attrs.queryid
+          this.paused = true
+        }
+      }
       return true
     }
     const set = stanza.getChild('fin', mam)?.getChild('set', rsm)
@@ -84,10 +101,15 @@ export class MamPageReplay {
         delivered: [], finished: !this.interruptNext,
       }
       this.interruptNext = false
-      for (const entry of query.results.reverse()) {
-        send(entry.frame)
-        page.delivered.push(entry.id)
-        if (!page.finished) break
+      if (this.automatic === 'resume') {
+        if (query.after && page.last) this.continuation ??= page.last
+        page.delivered = query.results.map(entry => entry.id)
+      } else {
+        for (const entry of query.results.reverse()) {
+          send(entry.frame)
+          page.delivered.push(entry.id)
+          if (!page.finished) break
+        }
       }
       if (page.finished) send(frame)
       this.pages.push(page)

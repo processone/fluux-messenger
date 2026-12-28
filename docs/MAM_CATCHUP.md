@@ -575,6 +575,11 @@ a gap lying entirely below the loaded window gets none until the user scrolls ba
   either boundary or its upper ID and timestamp do not match a cached row awaiting
   decryption. One forward walk starts at the lower ID of the earliest matching gap and
   uses the usual page budget. Other closed gaps stay recorded and heal on demand.
+- XEP-0198 resumes a stream, but the original MAM IQ collector belongs to the old
+  transport. After the bounded replay wait, Fluux retries only interrupted encrypted
+  chat walks with a matching account and a still-recorded lower cursor. It runs at
+  most two at once. The replacement walk uses the same page budget and can itself
+  be interrupted. A fresh session or logout clears the in-memory retry records.
 - Windowed context queries (`preserveGapMarker`) and walks without an origin leave the gaps
   untouched.
 
@@ -641,6 +646,7 @@ Connect / Reconnect
 │  └─ fetchMAMForRoom()                          ← after cache + eligibility checks
 │
 ├─ Successful SM resume
+│  ├─ retry interrupted encrypted chat gaps after replay
 │  └─ trust membership; skip held room archive
 │
 └─ User opens eligible room

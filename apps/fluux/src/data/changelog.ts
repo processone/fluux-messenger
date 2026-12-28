@@ -24,7 +24,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
-        'After a restart, Fluux can fill several gaps in a chat even when newer encrypted messages are already saved and waiting to be decrypted.',
+        'After a restart or a brief connection loss, Fluux can fill several gaps in a chat even when newer encrypted messages are already saved and waiting to be decrypted.',
       ],
     }],
   },

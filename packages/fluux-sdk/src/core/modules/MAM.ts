@@ -380,6 +380,14 @@ export class MAM extends BaseModule {
   readonly correctionReceipts = new CorrectionReceipts(this.deps)
   private correctionQueries = new Map<string, CorrectionReconciliation>()
   private observedArchives = new Map<string, () => boolean>()
+  // The IQ collector belongs to one transport even if XEP-0198 resumes
+  // its stream. Keep only the recorded lower cursor, never a partial page.
+  private encryptedWalks = new Map<string, {
+    start: number
+    startId: string
+    isConnectionCurrent: () => boolean
+    isAccountCurrent: () => boolean
+  }>()
   private enqueueChatReadContext?: (id: string) => void
   private chatReadAnchors = new Map<string, { anchor: ChatReadAnchor; sessionCurrent: () => boolean; retryAt?: number }>()
   private peerMarkerReplays = new Map<string, { isCurrent: () => boolean; task: Promise<void> }>()
@@ -2133,6 +2141,44 @@ export class MAM extends BaseModule {
     logInfo(`Background catch-up for ${conversations.length} conversation(s) — complete`)
   }
 
+  private trackEncryptedWalk(
+    id: string, start: number, startId: string,
+    { isConnectionCurrent, isAccountCurrent }: { isConnectionCurrent: () => boolean; isAccountCurrent: () => boolean },
+  ): () => void {
+    const walk = { start, startId, isConnectionCurrent, isAccountCurrent }
+    this.encryptedWalks.set(id, walk)
+    return () => {
+      // A late completion must not retire a replacement walk. A dropped
+      // transport leaves its cursor available to the next resumed session.
+      if (this.encryptedWalks.get(id) === walk && isConnectionCurrent()) this.encryptedWalks.delete(id)
+    }
+  }
+
+  clearInterruptedCatchUps(): void {
+    this.encryptedWalks.clear()
+  }
+
+  /** After SM replay, retry only abandoned walks whose gap is still recorded. */
+  resumeInterruptedCatchUps(): Promise<void> | undefined {
+    if (!this.encryptedWalks.size) return
+    const session = this.captureQuery()
+    return executeWithConcurrency([...this.encryptedWalks], async ([id, walk]) => {
+      if (!session.isCurrent() || this.encryptedWalks.get(id) !== walk || walk.isConnectionCurrent()) return
+      this.encryptedWalks.delete(id)
+      if (!walk.isAccountCurrent()) return
+      const gaps = this.deps.stores?.chat.getConversationGaps?.(id)
+      if (!gaps?.some(gap => gap.start === walk.start && gap.startId === walk.startId)) return
+      const finish = this.trackEncryptedWalk(id, walk.start, walk.startId, session)
+      try {
+        await this.catchUpConversationHistory(id, [{ timestamp: new Date(walk.start), stanzaId: walk.startId }])
+      } catch {
+        // A failed chat must not prevent the others from recovering.
+      } finally {
+        finish()
+      }
+    }, 2)
+  }
+
   shareChatReadContext(enqueue: (id: string) => void): () => void {
     this.enqueueChatReadContext = enqueue
     return () => { if (this.enqueueChatReadContext === enqueue) this.enqueueChatReadContext = undefined }
@@ -2178,9 +2224,13 @@ export class MAM extends BaseModule {
     const enqueue = options.stitchReadPointer ? this.enqueueChatReadContext : undefined
     const session = this.captureQuery()
     const legacyPositions = new Set<string>()
+    let finishWalk: (() => void) | undefined
     await this.runCatchUpHistory(messages, enqueue ? { ...options, stitchReadPointer: false } : options, {
       label: `...@${getDomain(conversationId) || '*'}`,
       getGaps: () => this.deps.stores?.chat.getConversationGaps?.(conversationId) ?? [],
+      onEncryptedWalk: (start, startId) => {
+        finishWalk = this.trackEncryptedWalk(conversationId, start, startId, session)
+      },
       pendingAtBoundary: (id, timestamp) => messages.some(row =>
         row.stanzaId === id && row.timestamp?.getTime() === timestamp &&
         'encryptedPayload' in row && !!row.encryptedPayload),
@@ -2217,7 +2267,10 @@ export class MAM extends BaseModule {
         if (result.verifiedLegacyMarker) legacyPositions.add(result.verifiedLegacyMarker)
         return result
       },
-    }).finally(() => endUpdate?.())
+    }).finally(() => {
+      finishWalk?.()
+      endUpdate?.()
+    })
     if (session.isCurrent()) await this.confirmArchivedSends(conversationId)
     if (session.isCurrent() && enqueue === this.enqueueChatReadContext) enqueue?.(conversationId)
   }
@@ -2395,6 +2448,7 @@ export class MAM extends BaseModule {
       /** How log lines name the entity: a conversation by its domain only, a room by its JID. */
       label: string
       getGaps: () => GapList
+      onEncryptedWalk?: (start: number, startId: string) => void
       pendingAtBoundary?: (id: string, timestamp: number) => boolean
       getCoverageBottomId: () => string | undefined
       getCoverageUnproven: () => boolean | undefined
@@ -2439,6 +2493,7 @@ export class MAM extends BaseModule {
         !io.pendingAtBoundary?.(gap.endId, gap.end)) break
       recoveryGap = gap
     }
+    if (recoveryGap?.startId) io.onEncryptedWalk?.(recoveryGap.start, recoveryGap.startId)
     const q = selectCatchUpQuery(messages, {
       sessionStartTime,
       resumeGap: findOpenGap(gaps) ?? recoveryGap,
