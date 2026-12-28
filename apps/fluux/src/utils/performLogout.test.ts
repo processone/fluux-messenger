@@ -437,9 +437,8 @@ describe('performLogout', () => {
       keychain.resetKeychainLaunchStateForTesting()
       vi.mocked(markCredentialErasePending).mockImplementationOnce(keychain.markCredentialErasePending)
       nativeInvoke.mockImplementation((command: string) => command === 'begin_credential_page'
-        ? new Promise<number>(() => {})
+        ? new Promise<never>(() => {})
         : Promise.resolve())
-      keychain.beginCredentialPage()
       const disconnect = vi.fn().mockResolvedValue(undefined)
       const asked = Date.now()
 
@@ -449,7 +448,7 @@ describe('performLogout', () => {
       expect(disconnect).toHaveBeenCalledOnce()
       await logout
       const [, record] = nativeInvoke.mock.calls.find(([command]) => command === 'record_credential_erase')!
-      expect(record).toEqual(expect.objectContaining({ seq: 1 }))
+      expect(record).toEqual(expect.objectContaining({ seq: 1, proven: false }))
       expect(record.page).toBeGreaterThanOrEqual(asked)
     } finally { vi.useRealTimers(); restore(); nativeInvoke.mockReset() }
   })
