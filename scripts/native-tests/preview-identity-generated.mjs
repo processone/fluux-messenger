@@ -12,12 +12,14 @@ export function generatedIdentityCorpus() {
     const selected = messages[next() % messages.length]
     const target = next() % 3 ? (next() % 2 ? selected.id : selected.originId) : selected.mamUid ?? selected.stanzaId
     if (next() % 4 === 0) {
-      const uid = 'u-' + next(), reused = token(), mutation = next() % 2 ? 'edit' : 'outerEdit'
+      // The % 4 gate fixes the low bit, and the LCG flips it on each draw.
+      // Use the high bit for both binary choices without shifting later draws.
+      const uid = 'u-' + next(), reused = token(), mutation = next() >>> 31 ? 'edit' : 'outerEdit'
       const original = { uid, id: reused, kind: 'newMessage', body: 'old' }
       const metadata = { uid: 'm-' + next(), id: 'metadata', kind: 'metadata', target: reused }
       const batches = next() % 3 === 0
         ? [[original], [{ ...metadata, mutation, text: "private updated" }], [{ ...metadata, uid: metadata.uid + "-retract", mutation: "retraction" }]]
-        : next() % 2
+        : next() >>> 31
         ? [[{ ...metadata, mutation, text: 'updated' }, original]]
         : [[original], [{ ...metadata, mutation: 'retraction' }], [{ ...original, uid: uid + '-next', body: 'fresh' }]]
       return { messages: [], target: '', batches }

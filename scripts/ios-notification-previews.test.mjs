@@ -31,6 +31,11 @@ test('shared ID ledger lifecycle, metadata and races', { skip: process.platform 
 })
 test('deterministic SDK, Rust and Swift identity differential oracle', { skip: process.platform !== 'darwin' }, () => {
   const corpus = generatedIdentityCorpus()
+  const hasSameBatchEdit = corpus.cases.some(({ batches }) => batches?.some(batch =>
+    batch.some(event => event.kind === 'metadata' && (event.mutation === 'edit' || event.mutation === 'outerEdit') &&
+      batch.some(message => message.kind === 'newMessage' && message.id === event.target)),
+  ))
+  assert.ok(hasSameBatchEdit, 'generated identity corpus must cover an edit in the same batch as its message')
   const scratch = mkdtempSync(join(tmpdir(), 'fluux-identity-oracle-'))
   try {
     // Hand this ~200 KB corpus to children as files, never through execFileSync's `input`: on macOS
