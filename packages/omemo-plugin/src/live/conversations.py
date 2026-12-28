@@ -30,7 +30,11 @@ def check_device():
 
 
 def screen():
-    raw = adb("exec-out", "uiautomator", "dump", "/dev/tty")
+    try:
+        raw = adb("exec-out", "uiautomator", "dump", "/dev/tty")
+    except subprocess.TimeoutExpired:
+        # A cold emulator can stall a snapshot. Retry only the read, never a tap or send.
+        raw = adb("exec-out", "uiautomator", "dump", "/dev/tty")
     end = "</hierarchy>"
     if end not in raw:
         return ET.Element("hierarchy")
@@ -62,6 +66,11 @@ def login_screen():
 def control(name, text=None, *, during_login=False):
     for _ in range(10):
         tree = login_screen() if during_login else (chat_screen() if name == "action_security" else screen())
+        wait = find(tree, "android:id/aerr_wait")
+        if wait is not None and not during_login:
+            check_device()
+            tap(wait)
+            continue
         node = find(tree, PACKAGE + ":id/" + name, text)
         if node is not None:
             return node
@@ -194,7 +203,7 @@ def chat_screen():
     tree = screen()
     # A busy emulator can return to the launcher during recovery. Reopen
     # the existing conversation without repeating a send.
-    recovery = os.environ.get("OMEMO_ANDROID") in ("mixed-mam-overlap", "mixed-mam-live", "mixed-mam", "desktop-rotation-mam", "desktop-rotation", "desktop-mam", "desktop-retry", "desktop-crash", "receipt-restart")
+    recovery = os.environ.get("OMEMO_ANDROID") in ("mixed-mam-disjoint-live", "mixed-mam-disjoint", "mixed-mam-inside", "mixed-mam-auto", "mixed-mam-pages", "mixed-mam-overlap", "mixed-mam-live", "mixed-mam", "desktop-rotation-mam", "desktop-rotation", "desktop-mam", "desktop-retry", "desktop-crash", "receipt-restart")
     if recovery and find(tree, "com.google.android.apps.nexuslauncher:id/launcher") is not None:
         check_device()
         adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.ui.ConversationActivity")
@@ -347,7 +356,7 @@ image.sysdir.1=system-images/android-34/google_apis/arm64-v8a/
 tag.id=google_apis
 disk.dataPartition.size=3G
 """
-    if scenario in ("mixed-mam-overlap", "mixed-mam-live", "mixed-mam", "desktop-rotation", "desktop-rotation-mam"):
+    if scenario in ("mixed-mam-disjoint-live", "mixed-mam-disjoint", "mixed-mam-inside", "mixed-mam-auto", "mixed-mam-pages", "mixed-mam-overlap", "mixed-mam-live", "mixed-mam", "desktop-rotation", "desktop-rotation-mam"):
         # Preserve the logical viewport with fewer pixels for software rendering.
         config = config.replace("width=720", "width=540").replace("height=1280", "height=960").replace("density=280", "density=210")
     (avd / "config.ini").write_text(config)
@@ -361,7 +370,7 @@ disk.dataPartition.size=3G
             sdk / "emulator/emulator", "-avd", AVD, "-port", "5580", "-no-window",
             "-no-snapshot", "-no-audio", "-no-boot-anim", "-gpu", "swiftshader_indirect",
         ], env=dict(os.environ, ANDROID_AVD_HOME=str(root)), stdout=subprocess.DEVNULL)
-        boot_limit = 600 if scenario in ("mixed-mam-overlap", "mixed-mam-live", "mixed-mam", "desktop-rotation", "desktop-rotation-mam") else 240
+        boot_limit = 600 if scenario in ("mixed-mam-disjoint-live", "mixed-mam-disjoint", "mixed-mam-inside", "mixed-mam-auto", "mixed-mam-pages", "mixed-mam-overlap", "mixed-mam-live", "mixed-mam", "desktop-rotation", "desktop-rotation-mam") else 240
         deadline = time.monotonic() + boot_limit
         while time.monotonic() < deadline:
             if server.poll() is not None or emulator.poll() is not None:
@@ -376,7 +385,7 @@ disk.dataPartition.size=3G
         else:
             raise TimeoutError("Android or ejabberd boot timed out")
         check_device()
-        if scenario in ("mixed-mam-overlap", "mixed-mam-live", "mixed-mam", "desktop-rotation-mam", "desktop-rotation", "legacy-rotation", "persistence", "withdrawal", "notifications", "reconnect", "partial-sync", "keychain-unlock", "concurrent", "burst-loss", "burst-expiry", "burst-mam", "dual-recovery", "owner-crash", "owner-reconnect", "competing-takeover", "cascading-crash", "cascading-reconnect", "server-restart", "server-crash", "receipt-restart", "desktop-mam", "desktop-retry", "desktop-crash"):
+        if scenario in ("mixed-mam-disjoint-live", "mixed-mam-disjoint", "mixed-mam-inside", "mixed-mam-auto", "mixed-mam-pages", "mixed-mam-overlap", "mixed-mam-live", "mixed-mam", "desktop-rotation-mam", "desktop-rotation", "legacy-rotation", "persistence", "withdrawal", "notifications", "reconnect", "partial-sync", "keychain-unlock", "concurrent", "burst-loss", "burst-expiry", "burst-mam", "dual-recovery", "owner-crash", "owner-reconnect", "competing-takeover", "cascading-crash", "cascading-reconnect", "server-restart", "server-crash", "receipt-restart", "desktop-mam", "desktop-retry", "desktop-crash"):
             adb("shell", "settings", "put", "system", "screen_off_timeout", "900000")
         for setting in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
             adb("shell", "settings", "put", "global", setting, "0")
@@ -423,6 +432,11 @@ if __name__ == "__main__":
     live.add_argument("apk", type=Path)
     live.add_argument("bottles", type=Path)
     scenarios = live.add_mutually_exclusive_group()
+    scenarios.add_argument("--mixed-mam-disjoint-live", dest="scenario", action="store_const", const="mixed-mam-disjoint-live")
+    scenarios.add_argument("--mixed-mam-disjoint", dest="scenario", action="store_const", const="mixed-mam-disjoint")
+    scenarios.add_argument("--mixed-mam-inside", dest="scenario", action="store_const", const="mixed-mam-inside")
+    scenarios.add_argument("--mixed-mam-auto", dest="scenario", action="store_const", const="mixed-mam-auto")
+    scenarios.add_argument("--mixed-mam-pages", dest="scenario", action="store_const", const="mixed-mam-pages")
     scenarios.add_argument("--mixed-mam-overlap", dest="scenario", action="store_const", const="mixed-mam-overlap")
     scenarios.add_argument("--mixed-mam-live", dest="scenario", action="store_const", const="mixed-mam-live")
     scenarios.add_argument("--mixed-mam", dest="scenario", action="store_const", const="mixed-mam")

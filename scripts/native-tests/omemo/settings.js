@@ -45,7 +45,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     const rotation = scenario.kind === 'rotation'
     const archive = scenario.archive
     const mixed = archive?.mixed
-    const probe = mixed && (window.__mixedArchive = {})
+    const probe = mixed && (window.__mixedArchive = { automatic: mixed.automatic, received: new Map(), pending: new Set() })
     const terminal = '[Encrypted message: could not decrypt]'
     const matchesId = (row, item) => row.id === item.id || row.originId === item.id
     if (mixed) probe.snapshot = async () => (await probe.read()).map(row => ({
@@ -65,10 +65,24 @@ window.addEventListener('DOMContentLoaded', async () => {
         return !row.encryptedPayload && row.body === (item.expired ? terminal : item.body)
       })
     }
+    async function pageCursor() {
+      const anchor = mixed.items.at(-2)
+      const row = (await probe.read()).find(row => matchesId(row, anchor))
+      if (!row?.ownArchiveId || row.ownArchiveBy !== 'sender@localhost') throw new Error('missing archive cursor')
+      return row.ownArchiveId
+    }
+    async function expectGap(gap) {
+      if ((await probe.read()).some(row => matchesId(row, gap))) throw new Error('unexpected gap fill')
+    }
     function timeline(completed) {
       const rows = [...document.querySelectorAll('[data-conversation-messages] [data-message-row-id]')]
         .filter(row => mixed.items.some(item => row.dataset.messageId === item.id || row.dataset.originId === item.id))
       const thread = get('[data-conversation-messages]')?.innerText || ''
+      probe.rendered = rows.map(row => [
+        mixed.items.findIndex(item => row.dataset.messageId === item.id || row.dataset.originId === item.id),
+        mixed.items.findIndex(item => row.innerText.includes(item.body)),
+        row.innerText.includes(terminal),
+      ])
       return rows.length === mixed.items.length && rows.every((row, i) => {
         const item = mixed.items[i]
         const copies = thread.split(item.body).length - 1
@@ -87,10 +101,26 @@ window.addEventListener('DOMContentLoaded', async () => {
       if (get('#remember')?.checked) get('#remember').click()
       if (!get('#server')) await click('advanced', () => get('#login-advanced-mode'))
       await fill('#server', recovery || rotation ? 'ws://127.0.0.1:45285/ws' : 'ws://127.0.0.1:45281/ws')
-      const minimum = await wait('local websocket', () => get('form[name=login] select'))
-      minimum.value = '0'
-      minimum.dispatchEvent(new Event('change', { bubbles: true }))
-      await click('connect', () => get('form[name=login] button[type=submit]'))
+      const level = () => get('form[name=login] select')
+      const minimum = await wait('local websocket', () => visible(level()) && level())
+      if (minimum.value !== '0') {
+        minimum.value = '0'
+        minimum.dispatchEvent(new Event('change', { bubbles: true }))
+        // The native minimum is saved asynchronously. Wait for the controlled
+        // select to reflect that save before submitting the lab login.
+        await sleep(150)
+        await wait('saved websocket setting', () => visible(level()) && level().value === '0')
+      }
+      const submit = () => get('form[name=login] button[type=submit]')
+      await click('connect', submit)
+      if (rotation) {
+        // Retry a failed disposable login once, only on the same idle local form.
+        const retryAt = Date.now() + 5000
+        await wait('desktop login', () => visible(get('[data-nav=settings]')) ||
+          (Date.now() >= retryAt && visible(submit()) && get('#jid')?.value === 'sender@localhost' &&
+            get('#server')?.value === 'ws://127.0.0.1:45285/ws' && level()?.value === '0'))
+        if (!get('[data-nav=settings]')) submit().click()
+      }
     }
     async function openDevices() {
       await click('settings', () => get('[data-nav=settings]'))
@@ -115,13 +145,44 @@ window.addEventListener('DOMContentLoaded', async () => {
     if (rotation && scenario.locked) {
       const ask = () => button('Ask macOS again')
       await wait('keychain refusal', ask)
+      if (mixed?.automatic === 'inside') {
+        // Stay in Settings. Opening the conversation can start another
+        // catch-up before the crash boundary is observed.
+        await wait('saved latest preview', () => durable(mixed.completed))
+        for (const missing of mixed.missing) await expectGap(missing)
+        await step('saved-above-gap')
+        return
+      }
+      if (mixed?.automatic === 'disjoint') {
+        const { query } = await step('watching')
+        await wait('received interrupted gap page', () => probe.received.has(query))
+        await wait('durable islands', () => durable(mixed.completed))
+        for (const missing of mixed.missing) await expectGap(missing)
+        const command = await step('partial-page', { ids: [probe.received.get(query),
+          ...probe.initialGaps.flatMap(gap => [gap.startId, gap.endId])] })
+        if (mixed.duringPage) {
+          mixed.items.push(...command.live)
+          await wait('live rows saved during pagination', () => durable(mixed.completed))
+          for (const missing of mixed.missing) await expectGap(missing)
+          if (!probe.pending.has(query)) throw new Error('interrupted query ended before live commit')
+          await step('live-during-page', { ids: command.live.map(item => item.id) })
+        }
+        return
+      }
       if (archive) {
         await openPhone()
         await click('open locked conversation', () => button('Start Conversation'))
+        if (mixed?.automatic === 'interrupt') {
+          const { query } = await step('watching')
+          await wait('received partial automatic page', () => probe.received.has(query))
+          await step('partial-page', { ids: [probe.received.get(query)] })
+          return
+        }
         if (mixed) {
           const completed = mixed.completed
           await wait('locked timeline', () => timeline(completed))
           await wait('locked durable backlog', () => durable(completed))
+          if (mixed.gap) await expectGap(mixed.gap)
         } else {
           await wait('archived while locked', () => archivedRows().length === 1)
           if (archivedRows()[0].innerText.includes(archive.body)) throw new Error('opened before unlock')
@@ -156,12 +217,36 @@ window.addEventListener('DOMContentLoaded', async () => {
               }
               paused = true
               await wait('durable partial backlog', () => durable(ids))
-              const { live, overlap } = await step('partial', { ids })
+              const { live, overlap, pages } = await step('partial', { ids })
               // Keep the archive retry suspended while normal inbound
               // processing decrypts and commits the new Conversations rows.
               mixed.items.push(...live)
               const completed = ids.concat(live.map(item => item.id))
               await wait('live cache commit', () => durable(completed))
+              if (pages) {
+                const [gap, newest] = pages
+                current = 'latest archive page'
+                await expectGap(gap)
+                await expectGap(newest)
+                mixed.items.splice(-1, 0, newest)
+                completed.push(newest.id)
+                const first = await probe.replay('', 2)
+                await wait('saved latest page', () => durable(completed))
+                const before = await pageCursor()
+                if (first.complete || first.page.first !== before) throw new Error('invalid page boundary')
+                await probe.replay('', 2)
+                await wait('duplicate latest page', () => durable(completed))
+                await expectGap(gap)
+                await step('page-saved', { ids: completed })
+                current = 'interrupted archive page'
+                const stop = probe.onResult(id => {
+                  if (id !== gap.id) return
+                  stop()
+                  void step('partial-page')
+                })
+                await probe.replay(before, 2)
+                throw new Error('interrupted page unexpectedly completed')
+              }
               if (overlap) {
                 const { second } = await step('first-live-saved')
                 mixed.items.push(second)
@@ -302,8 +387,23 @@ window.addEventListener('DOMContentLoaded', async () => {
       await openPhone()
       if (mixed) {
         await click('open mixed conversation', () => button('Start Conversation'))
+        if (mixed.gap) {
+          const known = mixed.items.map(item => item.id)
+          await wait('known rows before pagination', () => durable(known))
+          await expectGap(mixed.gap)
+          const before = await pageCursor()
+          mixed.items.splice(-2, 0, mixed.gap)
+          const all = mixed.items.map(item => item.id)
+          for (const [phase, cursor] of [['resumed', before], ['late latest', ''], ['duplicate older', before]]) {
+            current = phase + ' page'
+            await probe.replay(cursor, 2)
+            await wait(phase + ' ordered cache', () => durable(all))
+            await wait(phase + ' ordered chat', () => timeline(all))
+          }
+        }
         await wait('recovered durable backlog', () => durable(mixed.items.map(item => item.id)))
         await wait('recovered timeline', () => timeline(mixed.items.map(item => item.id)))
+        if (mixed.checkGaps) await wait('closed archive gaps', () => probe.gaps?.().length === 0)
         await step('mixed-checked')
         await openPhone()
       }
@@ -417,6 +517,9 @@ window.addEventListener('DOMContentLoaded', async () => {
     await step('failed', { current, controls: {
       reconnecting: document.body.innerText.includes('Reconnecting'),
       login: !!get('#jid'),
+      submitting: get('form[name=login] button[type=submit]')?.disabled,
+      loopback: get('#server')?.value.startsWith('ws://127.0.0.1:'),
+      websocket: get('form[name=login] select')?.value === '0',
       offline: !!get('textarea[disabled]'),
       unconfirmed: (document.body.innerText.match(/Delivery unconfirmed/g) || []).length,
       retry: [...document.querySelectorAll('button')].filter(el => el.innerText === 'Retry').length,
@@ -427,6 +530,8 @@ window.addEventListener('DOMContentLoaded', async () => {
       devices: document.querySelectorAll('[data-testid=omemo-list-legacy] li').length,
       chats: document.querySelectorAll('.sidebar-row').length,
       thread: !!get('[data-conversation-messages]'),
+      gaps: window.__mixedArchive?.initialGaps?.length,
+      rendered: window.__mixedArchive?.rendered,
       cache: await window.__mixedArchive?.snapshot?.(),
       terminal: document.body.innerText.includes('[Encrypted message: could not decrypt]'),
       unreadable: document.body.innerText.includes('This message could not be read'),

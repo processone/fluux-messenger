@@ -1269,3 +1269,135 @@ blocks further copies on restart. The cache and chat must restore exactly
 the recorded progress, then show all seven rows in order with six readable
 texts and one terminal failure. A final encrypted round trip must reuse the
 existing session.
+
+### Duplicate and out-of-order archive pages during recovery
+
+Use the same isolated macOS keychain, Android emulator and local ejabberd
+setup as the other mixed-backlog tests.
+
+```sh
+bash scripts/native-tests/omemo/build.sh rotation
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --mixed-mam-pages
+```
+
+The desktop crashes after saving two outcomes in the five-message mixed
+backlog. When it saves a third on restart, deferred decryption pauses.
+Conversations sends messages 6, 7 and 8 on its existing session. The proxy
+withholds the direct copies of 6 and 7. Message 8 must be readable before
+either missing row arrives.
+
+The private desktop driver uses the SDK's ordinary MAM query with an RSM
+page size of two. The proxy buffers each selected page and forwards its
+original results in reverse order, keeping the server's page boundaries.
+
+| Query | Delivery to Fluux | Expected result |
+| --- | --- | --- |
+| Latest, twice | 8, 7, then the original fin | One row per ID, with 7 before 8 |
+| Before 7 | 6 only, no fin | Kill Fluux after the SDK observes 6 |
+| Before 7 after restart | 6, 5, then the original fin | Fill the gap and preserve the original order |
+| Latest again, then before 7 again | 8, 7 followed by 6, 5 | Neither replay changes the eight rows |
+
+With the keychain locked, the desktop must restore the committed rows and
+leave 6 absent. After unlock, the driver reads the cursor from 7's own
+archive ID in the cache and requests the interrupted page again. It checks
+the cache and chat after each completed request following restart. The proxy verifies the
+same cursor and server boundaries on retry and blocks incidental redelivery.
+The final eight rows must contain seven readable messages, each once, and
+the expired-key failure in its original position. A live exchange in both
+directions must reuse the session.
+
+The driver initiates each query explicitly. This scenario tests replay and
+recovery through the SDK. It does not assert automatic background gap discovery.
+
+### Automatic archive catch-up after an interrupted page
+
+Use the same isolated lab and rotation build as above.
+
+```sh
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --mixed-mam-auto
+```
+
+After Fluux saves two outcomes from the five-message backlog and crashes,
+Conversations sends four more messages while Fluux is offline. The driver
+opens the chat with the keychain locked. The desktop's manual replay helper
+is disabled for this scenario. Only Fluux chooses when to query the archive
+and which cursor to use.
+
+The proxy caps chat pages at two results and reverses the results within
+each page. Fluux must continue from message 5, receive 7 and 6, then request
+the next page after 7. The proxy forwards 9 and withholds 8 and the final
+IQ. Once the desktop observes 9 on that query, the harness kills Fluux.
+
+On restart, Fluux must request the interrupted page again and restore all
+nine rows in order before unlock. After the Settings retry, the chat and
+IndexedDB must each contain eight readable messages and the expected
+expired-key failure exactly once. A final live round trip checks session
+continuity. This covers a gap at the end of cached history.
+
+### Automatic recovery below newer saved OMEMO messages
+
+With the same rotation build and disposable lab, run
+
+```sh
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --mixed-mam-inside
+```
+
+Conversations sends ten more messages after the first crash. The proxy
+limits chat pages to two results and reverses each page. Fluux exhausts
+its three forward pages after message 11 and fetches the latest two
+messages. The driver checks that 14 and 15 are saved while 12 and 13 are
+absent, then kills the desktop again.
+
+On restart, Fluux must select the recorded cursor after 11 itself. The
+next two pages must supply 12 and 13 and overlap the saved 14 and 15.
+The driver never issues archive queries or writes cache entries. It checks
+the order and uniqueness of all 15 rows in the chat and IndexedDB before
+and after keychain unlock, including the one expected expired-key failure.
+The final live exchange must continue the established session.
+
+### Crash while filling two disjoint gaps in one chat
+
+Use the same signed rotation build, Android emulator and disposable ejabberd.
+
+```sh
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --mixed-mam-disjoint
+```
+
+With a one-result server limit, Fluux saves messages 6–8 and the latest
+preview, 13. After another offline burst, the next launch saves 9–11 and
+16. The driver checks IndexedDB while the chat is closed, then kills the
+app. On the following launch the SDK must read two persisted gaps, bounded
+by 11 and 13, and by 13 and 16. The driver observes those boundaries
+without writing gap metadata or requesting any archive page.
+
+The proxy now allows two results per page. It forwards 13 and 12, then 15
+without 14 or the completion IQ. Once the SDK collector receives 15, the
+driver checks that only the previous durable rows remain and kills Fluux.
+The final launch must repeat the uncommitted walk from 11, retry the
+interrupted page once and reach 16. Both markers must clear. The chat
+and IndexedDB must agree on all 16 rows in order before and after unlock,
+with one expired-key failure and no duplicate messages. A bidirectional
+live exchange verifies the session still works.
+
+### Live encrypted delivery during a second interrupted gap recovery
+
+Use the same rotation build and disposable lab.
+
+```sh
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --mixed-mam-disjoint-live
+```
+
+After the first crash on the page containing 14 and 15, the proxy repeats
+the interruption on a fresh automatic walk. Once the desktop sees 15,
+Conversations sends 17 and 18 over the existing session. The driver
+matches both direct stanza IDs to ejabberd's online delivery log. It
+kills Fluux again only after both encrypted rows are durable, both gaps
+remain unfilled and the same page request is still pending. The lab
+observes the request lifetime without changing its timeout.
+
+With direct redelivery suppressed, the next automatic walk must fill
+both gaps, overlap 17 on the third forward page and fetch 18 and 17
+again in the latest preview. The driver checks all 18 rows in order
+and exactly once in IndexedDB and the rendered chat before and after
+unlock. The expected expired-key failure stays in place. Both gap markers
+must disappear and the final encrypted exchange must reuse the session.

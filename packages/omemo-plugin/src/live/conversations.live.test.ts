@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
 import { liveMessagingFixture, loopbackWebSocket, unlockBurst, type LivePeer } from './messagingFixture'
+import { MamPageReplay } from './mamPageReplay'
 import { desktopWindow, type MixedBacklog } from './desktopWindow'
 import { download, upload } from './conversationsFiles'
 
@@ -1883,10 +1884,20 @@ it.runIf(ws && rotationPeer)(`qualifies legacy signed-prekey replacement against
 }, 300_000)
 
 const overlap = process.env.OMEMO_ANDROID === 'mixed-mam-overlap'
-const mixedLive = overlap || process.env.OMEMO_ANDROID === 'mixed-mam-live'
+const paged = process.env.OMEMO_ANDROID === 'mixed-mam-pages'
+const disjointLive = process.env.OMEMO_ANDROID === 'mixed-mam-disjoint-live'
+const disjoint = disjointLive || process.env.OMEMO_ANDROID === 'mixed-mam-disjoint'
+const inside = process.env.OMEMO_ANDROID === 'mixed-mam-inside'
+const automatic = disjoint || inside || process.env.OMEMO_ANDROID === 'mixed-mam-auto'
+const mixedLive = automatic || paged || overlap || process.env.OMEMO_ANDROID === 'mixed-mam-live'
 const mixedMam = mixedLive || process.env.OMEMO_ANDROID === 'mixed-mam'
 const rotationMam = process.env.OMEMO_ANDROID === 'desktop-rotation-mam'
 it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'desktop-rotation'))(
+  disjointLive ? 'preserves direct encrypted deliveries across another crash during multi-gap recovery' :
+  disjoint ? 'recovers two disjoint encrypted gaps after a crash on the second gap' :
+  inside ? 'automatically recovers an internal gap below saved encrypted messages after restart' :
+  automatic ? 'automatically discovers and resumes a legacy archive gap after a crash mid-page' :
+  paged ? 'recovers a missing legacy message after duplicate reversed MAM pages and an interrupted cursor' :
   overlap ? 'deduplicates saved MAM and live rows during an overlapping recovery query' :
   mixedLive ? 'preserves new live messages across a second crash during mixed MAM recovery' :
   mixedMam ? 'recovers mixed deferred MAM rows in order after killing the desktop' :
@@ -1903,6 +1914,7 @@ it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'deskto
     const forwardedIds: string[] = []
     let suppressReplay = false
     let liveIds: string[] | undefined
+    const pagination = paged || automatic ? new MamPageReplay() : undefined
     let replaying = false
     let heldLive: string | undefined
     const replayOrder: string[] = []
@@ -1934,7 +1946,8 @@ it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'deskto
         source.on('close', () => target.terminate())
       }
       socket.on('message', data => {
-        const frame = data.toString()
+        const raw = data.toString()
+        const frame = pagination?.request(raw) ?? raw
         observe(frame, true)
         if (frame.startsWith('<iq') && frame.includes('signedPreKeyPublic')) {
           const iq = parse(frame)
@@ -1950,6 +1963,10 @@ it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'deskto
       })
       upstream.on('message', data => {
         const frame = data.toString()
+        if (pagination?.intercept(frame, result => {
+          observe(result, false)
+          socket.send(result)
+        })) return
         let releaseLive = false
         if ((delayedId || backlog.size) && frame.startsWith('<message')) {
           const message = parse(frame)
@@ -1969,8 +1986,11 @@ it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'deskto
             archiveFrames.push(frame)
           } else if (delayedId && forwarded?.attrs.id === delayedId) archiveFrames.push(frame)
         }
-        const hold = overlap && liveIds?.length === 1
+        const count = liveIds?.length
+        const hold = overlap && count === 1
         observe(frame, false)
+        // The first two messages must be recovered exclusively from MAM.
+        if (paged && count !== undefined && count < 2 && liveIds?.length !== count) return
         if (hold && liveIds?.length === 2) {
           heldLive = frame
           return
@@ -2043,6 +2063,7 @@ it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'deskto
         const identity = published[0].identity
         await roundTrip(initial, true)
         await initial.crash()
+        await expect.poll(() => proxy.clients.size, { timeout: 15_000 }).toBe(0)
         const rotation = await launch(29)
         expect(await rotation.wait('registered')).toBe(desktop)
         await expect.poll(() => published.at(-1)?.id, { timeout: 20_000 }).toBe(2)
@@ -2086,7 +2107,8 @@ it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'deskto
         }
         expect(backlog.size).toBe(items.length)
         const cut = mixedLive ? 2 : 3
-        const first = await launch(58, { items, cut, byCount: mixedLive, completed: [], interrupt: true })
+        const first = await launch(58, { items, cut, byCount: mixedLive, completed: [], interrupt: true,
+          automatic: automatic ? 'initial' : undefined })
         await first.wait('locked')
         expect(forwardedIds).toEqual([...backlog])
         expect(await ids('mam', 'sender')).toEqual(expect.arrayContaining([...backlog]))
@@ -2111,7 +2133,124 @@ it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'deskto
         }
         await first.crash()
         suppressReplay = true
-        if (mixedLive) {
+        let gap: MixedBacklog['gap']
+        let resumeAt = 0
+        if (automatic && pagination) {
+          const edge = parse(archiveFrames.at(-1)!).getChild('result')!.attrs.id
+          const sendUntil = async (count: number) => {
+            await sleep(2000)
+            while (items.length < count) {
+              const body = nonce('Android')
+              await drive('send', body)
+              await expect.poll(offline, { timeout: 15_000 }).toHaveLength(items.length + 1)
+              const id = (await offline()).at(-1)!
+              expect(backlog.has(id)).toBe(false)
+              backlog.add(id)
+              items.push({ id, body })
+            }
+          }
+          await sendUntil(disjoint ? 13 : inside ? 15 : 9)
+          pagination.startWalk(inside || disjoint ? 'continuous' : 'interrupt')
+          if (disjoint) {
+            pagination.pageLimit = 1
+            const savePreview = async (missing: typeof items) => {
+              const app = await launch(58, {
+                items: items.filter(item => !missing.includes(item)), missing,
+                completed, cut, interrupt: false, automatic: 'inside',
+              })
+              await app.wait('saved-above-gap')
+              await app.crash()
+            }
+            // The first preview saves 13. The next walk advances to 11,
+            // then saves 16, leaving 12 and 14–15 on either side of 13.
+            await savePreview(items.slice(8, 12))
+            await sendUntil(16)
+            const missing = [items[11], items[13], items[14]]
+            await savePreview(missing)
+            const pages = pagination.pages
+            expect(pages.map(page => page.delivered)).toEqual([6, 7, 8, 13, 9, 10, 11, 16].map(n => [items[n - 1].id]))
+            expect(pages[0].after).toBe(edge)
+            pagination.pageLimit = 2
+            const lower = pages[6].last
+            const separator = pages[3].last
+            const upper = pages[7].last
+            for (let attempt = 0; attempt < (disjointLive ? 2 : 1); attempt++) {
+              const duringPage = attempt === 1
+              const start = pages.length
+              pagination.startWalk('interrupt')
+              const filling = await launch(58, {
+                items: items.filter(item => !missing.includes(item)), missing,
+                completed, cut, interrupt: false, automatic: 'disjoint', duringPage,
+              })
+              await filling.wait('watching')
+              await expect.poll(() => pagination.interruptedQuery, { timeout: 20_000 }).toBeTruthy()
+              filling.proceed({ query: pagination.interruptedQuery })
+              await filling.wait('partial-page')
+              // The collector saw 15 without fin. Both persisted gaps were
+              // present at login, including the saved row separating them.
+              expect(pages).toHaveLength(start + 2)
+              expect(filling.messageIds()).toEqual([items[14].id, lower, separator, separator, upper])
+              expect(pages.at(-2)).toMatchObject({ after: lower, delivered: [items[12].id, items[11].id], finished: true })
+              expect(pages.at(-1)).toMatchObject({ after: separator, delivered: [items[14].id], finished: false })
+              if (duringPage) {
+                liveIds = []
+                const before = (await ids('online', 'sender')).length
+                const live: typeof items = []
+                for (let n = 0; n < 2; n++) {
+                  const body = nonce('Android')
+                  await drive('send', body)
+                  await expect.poll(() => liveIds, { timeout: 15_000 }).toHaveLength(n + 1)
+                  const id = liveIds[n]
+                  expect(id).toBeTruthy()
+                  expect(backlog.has(id)).toBe(false)
+                  backlog.add(id)
+                  live.push({ id, body })
+                }
+                expect((await ids('online', 'sender')).slice(before)).toEqual(liveIds)
+                expect(messages.splice(0)).toEqual(live.map(() =>
+                  ({ outgoing: false, sid: phone, rid: desktop, exchange: false })))
+                filling.proceed({ live })
+                await filling.wait('live-during-page')
+                expect(filling.messageIds()).toEqual(liveIds)
+                liveIds = undefined
+                items.push(...live)
+              }
+              await filling.crash()
+            }
+          } else if (inside) {
+            // Exceed the three-page forward budget. The latest preview
+            // saves 14 and 15 above the two missing messages.
+            const middle = await launch(58, {
+              items: [...items.slice(0, 11), ...items.slice(13)], missing: items.slice(11, 13),
+              completed, cut, interrupt: false, automatic: 'inside',
+            })
+            try {
+              await middle.wait('saved-above-gap')
+            } finally {
+              console.info('Cached positions', pagination.pages.map(page =>
+                page.delivered.map(id => items.findIndex(item => item.id === id) + 1)))
+            }
+            const forward = pagination.pages.filter(page => page.after)
+            expect(forward.map(page => page.delivered)).toEqual([6, 8, 10].map(i => [items[i].id, items[i - 1].id]))
+            expect(forward[0].after).toBe(edge)
+            expect(pagination.pages).toContainEqual(expect.objectContaining({
+              before: '', delivered: [items[14].id, items[13].id], finished: true,
+            }))
+            await middle.crash()
+          } else {
+            const middle = await launch(58, { items, completed, cut, interrupt: false, automatic: 'interrupt' })
+            await middle.wait('watching')
+            await expect.poll(() => pagination.interruptedQuery, { timeout: 30_000 }).toBeTruthy()
+            middle.proceed({ query: pagination.interruptedQuery })
+            await middle.wait('partial-page')
+            expect(middle.messageIds()).toEqual([items[8].id])
+            const forward = pagination.pages.filter(page => page.after)
+            expect(forward[0]).toMatchObject({ after: edge, delivered: [items[6].id, items[5].id], finished: true })
+            expect(forward[1]).toMatchObject({ after: forward[0].last, delivered: [items[8].id], finished: false })
+            await middle.crash()
+          }
+          resumeAt = pagination.pages.length
+        } else if (mixedLive) {
           const middle = await launch(58, { items, cut: cut + 1, byCount: true, completed, interrupt: true })
           await middle.wait('locked')
           middle.unlock()
@@ -2127,7 +2266,7 @@ it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'deskto
           const online = () => ids('online', 'sender')
           const before = (await online()).length
           const live: MixedBacklog['items'] = []
-          for (let n = 0; n < 2; n++) {
+          for (let n = 0; n < (pagination ? 3 : 2); n++) {
             const body = nonce('Android')
             await drive('send', body)
             await expect.poll(() => liveIds, { timeout: 15_000 }).toHaveLength(n + 1)
@@ -2144,24 +2283,47 @@ it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'deskto
           expect((await online()).slice(before)).toEqual(liveIds)
           expect(messages.splice(0)).toEqual(live.map(() =>
             ({ outgoing: false, sid: phone, rid: desktop, exchange: false })))
-          if (overlap) {
-            expect(!!heldLive).toBe(true)
-            replaying = true
-            middle.proceed({ second: live[1] })
-          } else middle.proceed({ live })
-          await middle.wait('live-saved')
-          replaying = false
-          completed = middle.messageIds()
-          if (overlap) {
-            expect(replayOrder).toEqual([...backlog, liveIds[0], 'direct', liveIds[1]])
-            expect(completed).toEqual(expect.arrayContaining([...saved, ...liveIds]))
-          } else expect(completed).toEqual([...saved, ...liveIds])
+          if (pagination) {
+            const [missing, anchor, direct] = live
+            gap = missing
+            middle.proceed({ live: [direct], pages: [missing, anchor] })
+            await middle.wait('page-saved')
+            completed = middle.messageIds()
+            expect(completed).toEqual([...saved, direct.id, anchor.id])
+            const [latest] = pagination.pages
+            expect(latest.first).toBeTruthy()
+            expect(latest.last).toBeTruthy()
+            expect(latest.first).not.toBe(latest.last)
+            expect(latest).toMatchObject({ before: '', delivered: [direct.id, anchor.id], finished: true })
+            expect(pagination.pages).toEqual([latest, latest])
+            pagination.interruptNext = true
+            middle.proceed()
+            await middle.wait('partial-page')
+            expect(pagination.pages).toHaveLength(3)
+            expect(pagination.pages[2]).toMatchObject({
+              before: latest.first, delivered: [missing.id], finished: false,
+            })
+          } else {
+            if (overlap) {
+              expect(!!heldLive).toBe(true)
+              replaying = true
+              middle.proceed({ second: live[1] })
+            } else middle.proceed({ live })
+            await middle.wait('live-saved')
+            replaying = false
+            completed = middle.messageIds()
+            if (overlap) {
+              expect(replayOrder).toEqual([...backlog, liveIds[0], 'direct', liveIds[1]])
+              expect(completed).toEqual(expect.arrayContaining([...saved, ...liveIds]))
+            } else expect(completed).toEqual([...saved, ...liveIds])
+          }
           await middle.crash()
           for (const id of liveIds) backlog.add(id)
           liveIds = undefined
-          items.push(...live)
+          items.push(...live.filter(item => item !== gap))
         }
-        const recovered = await launch(58, { items, cut, completed, interrupt: false })
+        const recovered = await launch(58, { items, cut, completed, gap, interrupt: false,
+          checkGaps: disjoint, automatic: automatic ? 'resume' : undefined })
         await recovered.wait('locked')
         recovered.unlock()
         recovered.proceed()
@@ -2169,6 +2331,37 @@ it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'deskto
         await expect.poll(() => published.at(-1)?.id, { timeout: 15_000 }).toBe(3)
         expect(published.at(-1)?.identity).toBe(identity)
         await roundTrip(recovered, false)
+        if (pagination && disjoint) {
+          const resumed = pagination.pages.slice(resumeAt)
+          const [firstPage, partial] = pagination.pages.slice(resumeAt - 2)
+          expect(resumed.filter(page => page.after && page.delivered.length)).toEqual([
+            firstPage,
+            { ...partial, delivered: [items[14].id, items[13].id], finished: true },
+            expect.objectContaining({ after: partial.last, finished: true,
+              delivered: disjointLive ? [items[16].id, items[15].id] : [items[15].id] }),
+          ])
+          if (disjointLive) {
+            expect(resumed).toContainEqual(expect.objectContaining({
+              before: '', delivered: [items[17].id, items[16].id], finished: true,
+            }))
+          }
+        } else if (pagination && inside) {
+          const lower = pagination.pages.slice(0, resumeAt).filter(page => page.after).at(-1)!
+          const resumed = pagination.pages.slice(resumeAt).filter(page => page.after)
+          expect(resumed[0]).toMatchObject({ after: lower.last, delivered: [items[12].id, items[11].id], finished: true })
+          expect(resumed[1]).toMatchObject({ after: resumed[0].last, delivered: [items[14].id, items[13].id], finished: true })
+        } else if (pagination && automatic) {
+          const resumed = pagination.pages.slice(resumeAt)
+          const partial = pagination.pages.find(page => !page.finished)!
+          expect(resumed.filter(page => page.after === partial.after)).toEqual([
+            { ...partial, delivered: [items[8].id, items[7].id], finished: true },
+          ])
+        }
+        if (pagination && gap) {
+          const interrupted = pagination.pages[2]
+          const retried = { ...interrupted, delivered: [gap.id, items[4].id], finished: true }
+          expect(pagination.pages.slice(3)).toEqual([retried, pagination.pages[0], retried])
+        }
         return
       }
       if (rotationMam) {
