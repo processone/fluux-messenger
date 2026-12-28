@@ -70,6 +70,7 @@
         "keychainEraseNotKept": "Fluux nije mogao provjeriti je li spremljena lozinka uklonjena, pa se možda još nalazi na ovom uređaju. Za ponovni pokušaj odjavite se ili se prijavite bez označavanja opcije „Zapamti me”.",
         "keychainEraseNotKeptWindows": "Fluux nije mogao provjeriti je li spremljena lozinka uklonjena, pa se možda još nalazi na ovom uređaju. Za ponovni pokušaj odjavite se ili se prijavite bez označavanja opcije „Zapamti me”. Ponovni pokušaj možda neće pronaći lozinku koju je spremila starija verzija Fluuxa: ako neka ostane, uklonite je u Upravitelju vjerodajnica sustava Windows, gdje joj je naziv točno adresa vašeg računa nakon koje izravno slijedi .com.processone.fluux.",
         "savedPasswordNotErased": "Spremljenu lozinku nije bilo moguće ukloniti s ovog telefona. Fluux je neće koristiti i pokušat će ponovno kada se sljedeći put odjavite ili prijavite bez opcije „Zapamti me”. Kao krajnja mjera, brisanje pohrane aplikacije Fluux u postavkama Androida uklanja lozinku, ali briše i sve podatke aplikacije Fluux na ovom telefonu, uključujući poruke koje ste odlučili zadržati.",
+        "accountChoiceNotSaved": "Fluux se nije prijavio jer na ovaj telefon nije bilo moguće spremiti račun i poslužitelj koje ste odabrali. Pokušajte ponovno.",
         "connecting": "Povezivanje...",
         "connect": "Poveži se",
         "showPassword": "Prikaži lozinku",

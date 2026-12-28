@@ -36,6 +36,7 @@ import { useLoginPrefillStore } from '@/stores/loginPrefillStore'
 import { useLoginPrefillDeepLink } from '@/hooks/useLoginPrefillDeepLink'
 import { useToastStore } from '@/stores/toastStore'
 import { isWebSocketAddress } from '@/utils/webSocketAddress'
+import { persistNativeLocalItems } from '@/utils/nativeLocalStorage'
 
 const STORAGE_KEY_SERVER = 'xmpp-last-server'
 const STORAGE_KEY_REMEMBER = 'xmpp-remember-me'
@@ -487,8 +488,22 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
     // Save JID and server for next time
     // Store the resolved server (not the raw input) so FAST token auto-reconnect
     // can use it even when the server field was left empty (hidden by default).
-    localStorage.setItem(STORAGE_KEY_JID, loginJid)
-    localStorage.setItem(STORAGE_KEY_SERVER, actualServer || server)
+    const lastTarget = { [STORAGE_KEY_JID]: loginJid, [STORAGE_KEY_SERVER]: actualServer || server }
+    if (platform().nativeLocalStorage && Object.entries(lastTarget).some(([key, value]) => localStorage.getItem(key) !== value)) {
+      // On iPhone a plain write reaches the disk later and its failure goes unseen:
+      // startup would then still take the replaced account for the one chosen last
+      // and sign in to it. No sign-in starts before the new choice is on disk.
+      try {
+        await persistNativeLocalItems(localStorage, lastTarget)
+      } catch (error) {
+        console.error('Failed to save the chosen account:', error)
+        if (formStillCurrent()) connectionStore.getState().setError(t('login.accountChoiceNotSaved'), 'unknown')
+        return
+      }
+      if (!formStillCurrent()) return
+    } else {
+      for (const [key, value] of Object.entries(lastTarget)) localStorage.setItem(key, value)
+    }
     // A reload restores this tab's session before it reads the keychain: one
     // another account or server left must not reopen it once the person chose
     // this one, even if this sign-in fails.

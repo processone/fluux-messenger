@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
-import type { ConnectionErrorKind, DiscoveryFailure } from '@fluux/sdk'
+import { connectionStore, type ConnectionErrorKind, type DiscoveryFailure } from '@fluux/sdk'
 import { LoginScreen } from './LoginScreen'
 import { useLoginPrefillStore } from '@/stores/loginPrefillStore'
 import { useAdvancedModeStore } from '@/stores/advancedModeStore'
@@ -9,7 +9,8 @@ import { markLoggedOut } from '@/utils/reconnectIntent'
 import { LAUNCH_LINK_WAIT_MS } from '@/utils/deepLinkRouter'
 import { LAST_LOGIN_JID } from '@/utils/loginMinimum'
 import { savedPasswordKept } from '@/utils/savedPasswordNotice'
-import { storageKeys } from '@/utils/nativeLocalStorage'
+import { installNativeLocalStorage, storageKeys, type StorageChange } from '@/utils/nativeLocalStorage'
+import { storagePair } from '@/test-utils/phoneStorage'
 
 const mockConnect = vi.fn()
 const reviewNative = vi.hoisted(() => ({
@@ -171,16 +172,45 @@ vi.mock('@tauri-apps/api/core', async (original) => {
 
 import { setPlatformForTesting } from '@/platform'
 
+// What the iPhone's native storage does with a write; a test may refuse one.
+const nativeStorageApply = vi.fn(async (_change: StorageChange) => {})
+let restoreStorage: (() => void) | undefined
+
+function storedItems(storage: Storage): Record<string, string> {
+  return Object.fromEntries(storageKeys(storage).map(key => [key, storage.getItem(key)!]))
+}
+
+// The iPhone app routes localStorage through native storage from launch on,
+// starting from what is stored; switching platform keeps the stored items.
+function routeStorageNatively(on: boolean) {
+  restoreStorage?.()
+  restoreStorage = undefined
+  if (!on) return
+  const [storage] = storagePair()
+  const initial = storedItems(localStorage)
+  vi.stubGlobal('localStorage', storage)
+  const installed = installNativeLocalStorage(storage, initial, { load: async () => initial, apply: change => nativeStorageApply(change) })
+  restoreStorage = () => {
+    const items = storedItems(storage)
+    installed.uninstall()
+    vi.unstubAllGlobals()
+    localStorage.clear()
+    for (const [key, value] of Object.entries(items)) localStorage.setItem(key, value)
+  }
+}
+
 // One seam for the platform, shared with the app code under test.
 let restorePlatform: (() => void) | undefined
 function setTestPlatform(shell: 'desktop' | 'web' | 'mobile', os: 'macos' | 'windows' | 'linux' | 'ios' | 'android' = 'macos') {
   restorePlatform?.()
   restorePlatform = setPlatformForTesting({ shell, os })
+  routeStorageNatively(os === 'ios')
 }
 
 afterEach(() => {
   restorePlatform?.()
   restorePlatform = undefined
+  routeStorageNatively(false)
   // A sign-in a test left unfinished must not hear the next test's.
   signInListeners.clear()
 })
@@ -1047,6 +1077,94 @@ describe.each([
 
         expect(field(container, 'jid')).toHaveValue('link@example.com')
         expect(field(container, 'password')).toHaveValue('')
+    })
+})
+
+// Startup reads the account and server entered last to choose what it restores,
+// so on iPhone they are on disk before a sign-in to another one starts; when the
+// phone cannot save them, the form says so instead of signing in.
+describe('LoginScreen account choice on iPhone', () => {
+    const field = (container: HTMLElement, id: 'jid' | 'password') => container.querySelector(`#${id}`) as HTMLInputElement
+    const signIn = (container: HTMLElement, jid: string, password: string) => {
+        fireEvent.change(field(container, 'jid'), { target: { value: jid } })
+        fireEvent.change(field(container, 'password'), { target: { value: password } })
+        fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
+    }
+
+    beforeEach(() => {
+        vi.clearAllMocks()
+        localStorage.clear()
+        useLoginPrefillStore.getState().clearPrefill()
+        mockGetDomainFromJid.mockImplementation((jid: string) => jid.split('@')[1] ?? null)
+        mockGetFallbackWebsocketUrlForDomain.mockReturnValue(null)
+        localStorage.setItem(LAST_LOGIN_JID, 'first@example.com')
+        localStorage.setItem('xmpp-last-server', 'example.com')
+        mockConnect.mockResolvedValue(undefined)
+        mockUseConnection.mockReturnValue({ status: 'offline', error: null, connect: mockConnect })
+        useAdvancedModeStore.setState({ advancedMode: false })
+        connectionStore.getState().setError(null)
+        setTestPlatform('mobile', 'ios')
+    })
+
+    afterEach(() => {
+        setTestPlatform('web')
+        nativeStorageApply.mockImplementation(async () => {})
+        connectionStore.getState().setError(null)
+        localStorage.clear()
+    })
+
+    it('signs in to another account only once the phone has saved it', async () => {
+        let store!: () => void
+        nativeStorageApply.mockImplementation((change) => LAST_LOGIN_JID in change.set
+            ? new Promise<void>((resolve) => { store = resolve })
+            : Promise.resolve())
+        const { container } = render(<LoginScreen />)
+        await waitFor(() => expect(field(container, 'jid')).toHaveValue('first@example.com'))
+
+        signIn(container, 'second@example.com', 'second-secret')
+
+        await waitFor(() => expect(nativeStorageApply).toHaveBeenCalledWith(
+            { clear: false, set: { [LAST_LOGIN_JID]: 'second@example.com', 'xmpp-last-server': 'example.com' }, remove: [] },
+        ))
+        expect(mockConnect).not.toHaveBeenCalled()
+        await act(async () => store())
+        await waitFor(() => expect(mockConnect).toHaveBeenCalledWith(
+            expect.objectContaining({ jid: 'second@example.com', password: 'second-secret', server: 'example.com' }),
+        ))
+        expect(localStorage.getItem(LAST_LOGIN_JID)).toBe('second@example.com')
+    })
+
+    it('does not sign in, and says why, when the phone cannot save another account', async () => {
+        const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+        nativeStorageApply.mockImplementation(async (change) => {
+            if (LAST_LOGIN_JID in change.set) throw new Error('No space left on device')
+        })
+        const { container } = render(<LoginScreen />)
+        await waitFor(() => expect(field(container, 'jid')).toHaveValue('first@example.com'))
+
+        signIn(container, 'second@example.com', 'second-secret')
+
+        await waitFor(() => expect(connectionStore.getState().error).toBe('login.accountChoiceNotSaved'))
+        expect(connectionStore.getState().errorKind).toBe('unknown')
+        expect(mockConnect).not.toHaveBeenCalled()
+        expect(localStorage.getItem(LAST_LOGIN_JID)).toBe('first@example.com')
+        expect(localStorage.getItem('xmpp-last-server')).toBe('example.com')
+        consoleError.mockRestore()
+    })
+
+    it('signs in again to the same account without waiting for the phone to save anything', async () => {
+        const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+        nativeStorageApply.mockImplementation(async () => { throw new Error('No space left on device') })
+        const { container } = render(<LoginScreen />)
+        await waitFor(() => expect(field(container, 'jid')).toHaveValue('first@example.com'))
+
+        signIn(container, 'first@example.com', 'first-secret')
+
+        await waitFor(() => expect(mockConnect).toHaveBeenCalledWith(
+            expect.objectContaining({ jid: 'first@example.com', password: 'first-secret' }),
+        ))
+        expect(connectionStore.getState().error).toBeNull()
+        consoleError.mockRestore()
     })
 })
 

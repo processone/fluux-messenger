@@ -70,6 +70,7 @@
         "keychainEraseNotKept": "Fluux nevarēja pārliecināties, ka saglabātā parole ir noņemta, tāpēc tā var joprojām būt šajā ierīcē. Lai mēģinātu vēlreiz, izrakstieties vai pierakstieties, neatzīmējot “Atcerēties mani”.",
         "keychainEraseNotKeptWindows": "Fluux nevarēja pārliecināties, ka saglabātā parole ir noņemta, tāpēc tā var joprojām būt šajā ierīcē. Lai mēģinātu vēlreiz, izrakstieties vai pierakstieties, neatzīmējot “Atcerēties mani”. Atkārtots mēģinājums var neatrast paroli, ko saglabāja kāda agrāka Fluux versija: ja tāda paliek, noņemiet to Windows akreditācijas datu pārvaldniekā, kur tās nosaukums ir tieši jūsu konta adrese, kam uzreiz seko .com.processone.fluux.",
         "savedPasswordNotErased": "Saglabāto paroli neizdevās noņemt no šī tālruņa. Fluux to neizmantos un mēģinās vēlreiz, kad nākamreiz izrakstīsieties vai pierakstīsieties bez opcijas “Atcerēties mani”. Kā pēdējais līdzeklis Fluux krātuves notīrīšana Android iestatījumos noņem paroli, taču izdzēš arī visus Fluux datus šajā tālrunī, tostarp ziņas, kuras izvēlējāties paturēt.",
+        "accountChoiceNotSaved": "Fluux nepierakstījās, jo šajā tālrunī neizdevās saglabāt jūsu izvēlēto kontu un serveri. Mēģiniet vēlreiz.",
         "connecting": "Savienojas...",
         "connect": "Savienoties",
         "showPassword": "Rādīt paroli",

@@ -70,6 +70,7 @@
         "keychainEraseNotKept": "Fluux gat ekki gengið úr skugga um að vistaða lykilorðið þitt hafi verið fjarlægt, svo það gæti enn verið á þessu tæki. Til að reyna aftur skaltu skrá þig út eða skrá þig inn án þess að haka við „Muna eftir mér“.",
         "keychainEraseNotKeptWindows": "Fluux gat ekki gengið úr skugga um að vistaða lykilorðið þitt hafi verið fjarlægt, svo það gæti enn verið á þessu tæki. Til að reyna aftur skaltu skrá þig út eða skrá þig inn án þess að haka við „Muna eftir mér“. Ný tilraun finnur hugsanlega ekki lykilorð sem eldri útgáfa af Fluux vistaði: ef eitthvert er eftir skaltu fjarlægja það í Credential Manager í Windows, þar sem heiti þess er nákvæmlega vistfang aðgangsins þíns með .com.processone.fluux beint á eftir.",
         "savedPasswordNotErased": "Ekki tókst að fjarlægja vistaða lykilorðið þitt af þessum síma. Fluux mun ekki nota það og reynir aftur næst þegar þú skráir þig út eða skráir þig inn án „Muna eftir mér“. Sem síðasta úrræði fjarlægir það lykilorðið að hreinsa geymslu Fluux í stillingum Android, en það eyðir líka öllum gögnum Fluux á þessum síma, þar á meðal skilaboðum sem þú valdir að halda.",
+        "accountChoiceNotSaved": "Fluux skráði sig ekki inn því ekki tókst að vista reikninginn og netþjóninn sem þú valdir á þessum síma. Reyndu aftur.",
         "connecting": "Tengist...",
         "connect": "Tengjast",
         "showPassword": "Sýna lykilorð",

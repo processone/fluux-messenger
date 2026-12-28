@@ -45,7 +45,7 @@ export function isWebviewOnlyKey(key: string): boolean {
   )
 }
 
-const installed = new WeakMap<Storage, { keys(): string[]; persist(key: string, value: string): Promise<void> }>()
+const installed = new WeakMap<Storage, { keys(): string[]; persist(items: Record<string, string>): Promise<void> }>()
 const failedReads = new WeakSet<Storage>()
 
 export function nativeStorageReadFailed(storage: Storage): boolean {
@@ -56,10 +56,15 @@ export function storageKeys(storage: Storage): string[] {
   return installed.get(storage)?.keys() ?? Array.from({ length: storage.length }, (_, i) => storage.key(i)).filter(key => key !== null)
 }
 
-export async function persistNativeLocalItem(storage: Storage, key: string, value: string): Promise<void> {
+export function persistNativeLocalItem(storage: Storage, key: string, value: string): Promise<void> {
+  return persistNativeLocalItems(storage, { [key]: value })
+}
+
+/** Stores every item on disk in one write, or none of them; reads see them only once stored. */
+export async function persistNativeLocalItems(storage: Storage, items: Record<string, string>): Promise<void> {
   const bridge = installed.get(storage)
-  if (!bridge || isWebviewOnlyKey(key)) throw new Error('Native storage is unavailable')
-  await bridge.persist(key, value)
+  if (!bridge || Object.keys(items).some(isWebviewOnlyKey)) throw new Error('Native storage is unavailable')
+  await bridge.persist(items)
 }
 
 export interface InstalledNativeStorage {
@@ -179,12 +184,12 @@ export function installNativeLocalStorage(
 
   installed.set(target, {
     keys: allKeys,
-    persist(key, value) {
+    persist(items) {
       void send()
       // Policy readers must not see the new preference before the disk write succeeds.
       const saved = chain.then(async () => {
-        await backend.apply({ clear: false, set: { [key]: value }, remove: [] })
-        entries.set(key, value)
+        await backend.apply({ clear: false, set: { ...items }, remove: [] })
+        for (const [key, value] of Object.entries(items)) entries.set(key, value)
       })
       chain = saved.catch(() => undefined)
       return saved

@@ -70,6 +70,7 @@
         "keychainEraseNotKept": "Fluux non è riuscito a verificare che la password salvata sia stata rimossa, quindi potrebbe essere ancora su questo dispositivo. Per riprovare, esci dall'account oppure accedi senza selezionare «Ricordami».",
         "keychainEraseNotKeptWindows": "Fluux non è riuscito a verificare che la password salvata sia stata rimossa, quindi potrebbe essere ancora su questo dispositivo. Per riprovare, esci dall'account oppure accedi senza selezionare «Ricordami». Un nuovo tentativo potrebbe non trovare una password salvata da una versione precedente di Fluux: se ne resta una, rimuovila in Gestione credenziali di Windows, dove il suo nome è esattamente l'indirizzo del tuo account seguito da .com.processone.fluux.",
         "savedPasswordNotErased": "Non è stato possibile rimuovere la password salvata da questo telefono. Fluux non la userà e riproverà la prossima volta che esci o accedi senza «Ricordami». Come ultima risorsa, cancellare la memoria di Fluux nelle impostazioni di Android rimuove la password, ma elimina anche tutti i dati di Fluux su questo telefono, compresi i messaggi che hai scelto di conservare.",
+        "accountChoiceNotSaved": "Fluux non ha effettuato l'accesso perché non è stato possibile salvare su questo telefono l'account e il server che hai scelto. Riprova.",
         "connecting": "Connessione...",
         "connect": "Connetti",
         "showPassword": "Mostra password",

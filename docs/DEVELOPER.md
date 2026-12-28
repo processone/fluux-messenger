@@ -937,7 +937,10 @@ and server. The form leaves the saved password out when a link chooses the accou
 keychain, and empties the password field when the account or server changes, by typing or a link,
 unless the person typed the password. On a keychain platform, a sign-in to another account or server
 than the tab session's also removes that session, which a reload, such as the desktop one after a long
-sleep, would otherwise restore before reading the keychain.
+sleep, would otherwise restore before reading the keychain. On iPhone, where a plain localStorage write
+reaches native storage later and its failure goes unseen, a sign-in to another account or server first
+stores both keys in one confirmed native write (`persistNativeLocalItems`); when that write fails, the
+form shows an error and does not sign in.
 
 The keychain service name stays `com.processone.fluux`. On macOS, `macos_secrets.rs` packs
 remembered credentials, `last_user`, OpenPGP passphrases (including inactive accounts), and the MCP token

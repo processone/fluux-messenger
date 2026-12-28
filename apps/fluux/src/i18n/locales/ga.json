@@ -70,6 +70,7 @@
         "keychainEraseNotKept": "Níorbh fhéidir le Fluux a chinntiú gur baineadh do phasfhocal sábháilte, mar sin d'fhéadfadh sé a bheith fós ar an ngléas seo. Chun triail eile a bhaint as, logáil amach, nó logáil isteach gan “Cuimhnigh orm” a roghnú.",
         "keychainEraseNotKeptWindows": "Níorbh fhéidir le Fluux a chinntiú gur baineadh do phasfhocal sábháilte, mar sin d'fhéadfadh sé a bheith fós ar an ngléas seo. Chun triail eile a bhaint as, logáil amach, nó logáil isteach gan “Cuimhnigh orm” a roghnú. Seans nach n-aimseoidh triail eile pasfhocal a shábháil leagan níos luaithe de Fluux: má tá ceann fágtha, bain é i mBainisteoir Dintiúr Windows, áit arb é a ainm go díreach seoladh do chuntais agus .com.processone.fluux díreach ina dhiaidh.",
         "savedPasswordNotErased": "Níorbh fhéidir do phasfhocal sábháilte a bhaint den fhón seo. Ní úsáidfidh Fluux é, agus déanfaidh sé iarracht arís an chéad uair eile a logálann tú amach nó a logálann tú isteach gan “Cuimhnigh orm”. Mar rogha dheireanach, baintear an pasfhocal má ghlantar stóras Fluux i socruithe Android, ach scriostar sonraí uile Fluux ar an bhfón seo freisin, lena n-áirítear teachtaireachtaí a roghnaigh tú a choinneáil.",
+        "accountChoiceNotSaved": "Níor shínigh Fluux isteach mar níorbh fhéidir an cuntas agus an freastalaí a roghnaigh tú a shábháil ar an bhfón seo. Bain triail eile as.",
         "connecting": "Ag ceangal...",
         "connect": "Ceangail",
         "showPassword": "Taispeáin pasfhocal",
