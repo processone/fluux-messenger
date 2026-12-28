@@ -152,13 +152,13 @@ export function TouchMenu({ open, onClose, anchor, ariaLabel, title, onBack, vie
       }}
       onClick={(event) => event.stopPropagation()}
     >
-      <span
-        ref={sideInsetProbeRef}
-        aria-hidden="true"
-        className="invisible pointer-events-none absolute top-0 left-0"
-        style={{ width: 'var(--fluux-safe-area-left)', height: 'var(--fluux-safe-area-right)' }}
-      />
-      <div aria-hidden="true" onClick={onClose} className="absolute inset-0 bg-black/20" />
+      <div aria-hidden="true" onClick={onClose} className="absolute inset-0 bg-black/20">
+        <span
+          ref={sideInsetProbeRef}
+          className="invisible pointer-events-none absolute top-0 left-0"
+          style={{ width: 'var(--fluux-safe-area-left)', height: 'var(--fluux-safe-area-right)' }}
+        />
+      </div>
       <div
         ref={panelRef}
         role="dialog"
