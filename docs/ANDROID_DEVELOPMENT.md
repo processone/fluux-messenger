@@ -245,12 +245,13 @@ folder so no host debug keystore is used. Tauri embeds the frontend in
 `libfluux_mobile.so`, so neither a bundle listing nor a later look at `dist` can show
 demo files. The overlay's build command therefore runs
 `android-play-aab.py frontend` on `apps/fluux/dist` immediately after the frontend
-build and before Tauri embeds it; it requires `index.html` and refuses `demo/` and
-`demo.html`.
+build and before Tauri embeds it; it requires `index.html` and `emoji-search-notices.txt` and refuses `demo/` and
+`demo.html`. The command is `npm run build:play`, which builds with
+`apps/fluux/vite.play.config.ts`, the only config that sets the Play version.
 `record` prints the bundle SHA-256 and writes a `git archive` of the exact commit
 with its SHA-256: the corresponding AGPL source for that bundle. `readback`
 recomputes both digests and the source archive from the commit you pass, and checks
-the archive holds the `LICENSE`; it fails when the record names another commit.
+the archive holds the `LICENSE` and the shipped `emoji-search-notices.txt`; it fails when the record names another commit.
 
 Signing is a separate step. Play accepts a bundle signed by the dedicated upload
 key, which differs from the application signing key that Play holds and from the

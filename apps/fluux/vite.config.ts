@@ -30,10 +30,6 @@ function getGitCommit(): string {
 
 // Get version from package.json
 function getVersion(): string {
-  // The tagless Google Play build sets this so About, copied version info and diagnostics
-  // report the Play version instead of the checkout's package version.
-  const play = process.env.FLUUX_PLAY_DISPLAY_VERSION
-  if (play && /^\d+\.\d+\.\d+(-(alpha|beta|rc)\.\d+)?$/.test(play)) return play
   try {
     const pkg = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf-8'))
     return pkg.version || '0.0.0'

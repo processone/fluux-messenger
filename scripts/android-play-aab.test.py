@@ -87,7 +87,7 @@ class ConfigureTest(unittest.TestCase):
         self.assertNotIn("debugApplicationIdSuffix", text)
         # Only this overlay gives the frontend the Play version, and the demo guard runs after the frontend build.
         command = json.loads(text)["build"]["beforeBuildCommand"]
-        self.assertIn("FLUUX_PLAY_DISPLAY_VERSION=0.20.0-rc.1 npm run build && ", command)
+        self.assertIn("FLUUX_PLAY_DISPLAY_VERSION=0.20.0-rc.1 npm run build:play && ", command)
         self.assertIn("android-play-aab.py", command)
         self.assertTrue(command.endswith("dist'") or command.endswith("dist"))
 
@@ -125,6 +125,9 @@ class ManifestTest(unittest.TestCase):
                 lane["check_manifest"](text, "0.20.0-rc.1")
 
 
+NOTICES = "emoji-search-notices.txt"
+
+
 class FrontendTest(unittest.TestCase):
     def tree(self, *names):
         directory = tempfile.TemporaryDirectory()
@@ -136,9 +139,10 @@ class FrontendTest(unittest.TestCase):
         return root
 
     def test_production_tree_passes_and_demo_or_missing_build_is_refused(self):
-        lane["check_frontend"](self.tree("index.html", "assets/app.js"))
-        for label, names in {"demo folder": ("index.html", "demo/avatar-ava.webp"),
-                             "demo page": ("index.html", "demo.html"), "not built": ("assets/app.js",)}.items():
+        lane["check_frontend"](self.tree("index.html", NOTICES, "assets/app.js"))
+        for label, names in {"demo folder": ("index.html", NOTICES, "demo/avatar-ava.webp"),
+                             "demo page": ("index.html", NOTICES, "demo.html"), "not built": ("assets/app.js", NOTICES),
+                             "no notices": ("index.html",)}.items():
             with self.subTest(label), self.assertRaises(ValueError):
                 lane["check_frontend"](self.tree(*names))
 
@@ -203,7 +207,7 @@ class SigningTest(unittest.TestCase):
         with ZipFile(self.signed) as source, ZipFile(altered, "w") as target:
             for entry in source.infolist():
                 target.writestr(entry.filename, b"tampered" if entry.filename == "base/dex/classes.dex" else source.read(entry))
-        with self.assertRaisesRegex(ValueError, "signature check failed"):
+        with self.assertRaisesRegex(ValueError, "digest error"):
             lane["verify_signers"](altered, self.fingerprint)
 
 
@@ -245,12 +249,14 @@ class ReadbackTest(unittest.TestCase):
 
     def commit(self, text):
         Path("LICENSE").write_text(text)
-        self.git("add", "LICENSE")
+        Path("apps/fluux/public").mkdir(parents=True, exist_ok=True)
+        Path("apps/fluux/public", NOTICES).write_text(text)
+        self.git("add", "LICENSE", "apps")
         self.git("commit", "-q", "-m", text)
         return self.git("rev-parse", "HEAD")
 
-    def record(self, commit, bundle_path, source):
-        record = Path("r.json")
+    def record(self, commit, bundle_path, source, name="r.json"):
+        record = Path(name)
         record.write_text(json.dumps({
             "package": "net.processone.fluux", "versionName": "0.20.0-rc.1", "versionCode": 2000065, "commit": commit,
             "bundleSha256": lane["sha256"](bundle_path), "sourceArchive": source.name, "sourceArchiveSha256": lane["sha256"](source)}))
@@ -273,12 +279,12 @@ class ReadbackTest(unittest.TestCase):
             lane["readback"]("0.20.0-rc.1", second, record, bundle_path, source)
         other = Path("t.tar")
         lane["archive_commit"](second, other)
-        # Record and archive of another commit that agree with each other: refused for the commit.
-        with self.assertRaisesRegex(ValueError, "commit"):
-            lane["readback"]("0.20.0-rc.1", first, self.record(second, bundle_path, other), bundle_path, other)
+        # Only the recorded commit differs from the selected one; the archive is the selected commit's.
+        with self.assertRaisesRegex(ValueError, "Record commit"):
+            lane["readback"]("0.20.0-rc.1", first, self.record(second, bundle_path, source, "wrong-commit.json"), bundle_path, source)
         # Right commit in the record but an archive of another commit: refused for the source.
         with self.assertRaisesRegex(ValueError, "Source archive is not"):
-            lane["readback"]("0.20.0-rc.1", first, self.record(first, bundle_path, other), bundle_path, other)
+            lane["readback"]("0.20.0-rc.1", first, self.record(first, bundle_path, other, "wrong-source.json"), bundle_path, other)
         # The good record is kept: a changed bundle fails on its digest.
         bundle_path.write_bytes(bundle_path.read_bytes() + b"x")
         with self.assertRaisesRegex(ValueError, "bundleSha256"):

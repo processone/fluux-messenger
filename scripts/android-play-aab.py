@@ -43,6 +43,8 @@ PERMISSIONS = {
     "android.permission.WAKE_LOCK",
     f"{PACKAGE}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
 }
+# Third-party notice the app ships from apps/fluux/public; the AGPL source archive carries it too.
+NOTICES = "emoji-search-notices.txt"
 # Firebase and Google Play services must not reach the bundle through any dependency.
 FORBIDDEN_CLASSES = (b"Lcom/google/firebase/", b"Lcom/google/android/gms/")
 SIGNATURE_ENTRY = re.compile(r"META-INF/(?:MANIFEST\.MF|[^/]+\.(?:SF|RSA|DSA|EC)|SIG-[^/]+)", re.I)
@@ -66,7 +68,7 @@ def configure(display, commit, config, expected_code=None):
     # Only this overlay gives the frontend the Play version, and the demo guard runs right before Tauri embeds dist.
     root = Path.cwd()
     overlay["build"] = {"beforeBuildCommand": (
-        f"cd {shlex.quote(str(root / 'apps/fluux'))} && FLUUX_PLAY_DISPLAY_VERSION={name} npm run build && "
+        f"cd {shlex.quote(str(root / 'apps/fluux'))} && FLUUX_PLAY_DISPLAY_VERSION={name} npm run build:play && "
         f"python3 -B {shlex.quote(str(root / 'scripts/android-play-aab.py'))} frontend {shlex.quote(str(root / 'apps/fluux/dist'))}")}
     with config.open("x", encoding="utf-8") as output:
         json.dump(overlay, output, indent=2)
@@ -135,8 +137,9 @@ def check_config(text):
 def check_frontend(dist):
     """Tauri embeds frontendDist in libfluux_mobile.so, so a bundle cannot show demo files afterwards.
     The Play overlay runs this on the exact tree right after it is built; vite.config.ts strips these from production."""
-    if not (dist / "index.html").is_file():
-        raise ValueError(f"Frontend build is missing: {dist}/index.html")
+    for name in ("index.html", NOTICES):
+        if not (dist / name).is_file():
+            raise ValueError(f"Frontend build is missing: {dist / name}")
     for name in ("demo", "demo.html"):
         if (dist / name).exists():
             raise ValueError(f"Frontend contains demo assets: {dist / name}")
@@ -218,11 +221,8 @@ SIGNERS = Path(__file__).with_name("AabSigners.java")
 
 def verify_signers(bundle, fingerprint):
     """Use the JDK's own jar verification: every payload entry must verify and carry the pinned signer."""
-    result = subprocess.run(["java", str(SIGNERS), str(bundle), fingerprint], text=True, capture_output=True, check=False)
-    if result.returncode:
-        detail = (result.stderr.strip().splitlines() or ["no output"])[0]
-        raise ValueError(f"Bundle signature check failed: {detail}")
-    print(result.stdout.strip())
+    # run() drops the signing passwords: this check needs only the public pin and the signed bytes.
+    print(run("java", SIGNERS, bundle, fingerprint))
 
 
 def verify_signed(tools, jar, display, unsigned, signed, fingerprint):
@@ -294,8 +294,10 @@ def readback(display, commit, record_file, bundle, source):
         if sha256(again) != expected["sourceArchiveSha256"]:
             raise ValueError("Source archive is not the exact commit's archive")
     with tarfile.open(source) as archive:
-        if f"fluux-messenger-{commit[:12]}/LICENSE" not in archive.getnames():
-            raise ValueError("Source archive has no AGPL LICENSE")
+        names = archive.getnames()
+        for required in ("LICENSE", f"apps/fluux/public/{NOTICES}"):
+            if f"fluux-messenger-{commit[:12]}/{required}" not in names:
+                raise ValueError(f"Source archive has no {required}")
     print(f"Read back {name} ({code}) at {commit}: bundle {expected['bundleSha256']}, source {expected['sourceArchiveSha256']}")
 
 
