@@ -56,7 +56,7 @@ export function AvatarLightbox({ avatarUrl, identifier, name, fallbackColor, onC
         type="button"
         onClick={onClose}
         aria-label={t('common.close')}
-        className="viewer-top-controls absolute top-4 edge-top-offset [--edge-top-min:1rem] end-4 z-10 p-2 text-white/70 hover:text-white rounded-full hover:bg-white/10 transition-colors"
+        className="viewer-top-controls absolute top-4 end-4 z-10 p-2 text-white/70 hover:text-white rounded-full hover:bg-white/10 transition-colors"
       >
         <X className="size-6" />
       </button>
