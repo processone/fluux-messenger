@@ -6,7 +6,19 @@ import SQLite3
     // A paired-device reader uses the exact App Group path, not the app's export API.
     static func libraryJournal(root: URL, version: String) throws {
         let files = FileManager.default
+        let account = "juliet@capulet.example"
+        let publication = UUID().uuidString
+        func publishNames(in directory: URL, account: String?, publication: String) throws {
+            var names = ["publication": publication]
+            names["account"] = account
+            try JSONEncoder().encode(names).write(to: directory.appendingPathComponent("NotificationNames.json"))
+            try Data(publication.utf8).write(to: directory.appendingPathComponent("NotificationOwner"))
+        }
+        // If cleanup imported the old journal, its still-current owner would keep the old row alive.
+        try publishNames(in: root, account: account, publication: publication)
         let priorRoot = root.appendingPathComponent("prior-install", isDirectory: true)
+        try files.createDirectory(at: priorRoot, withIntermediateDirectories: false)
+        try publishNames(in: priorRoot, account: account, publication: publication)
         do {
             let prior = try NotificationDiagnostic(root: priorRoot)
             try prior.activate()
@@ -39,13 +51,7 @@ import SQLite3
         precondition(onDiskDecisions().isEmpty, "The old journal must not be copied to the newly readable path")
         precondition(!files.fileExists(atPath: legacy.path), "Launch cleanup must retire the root journal")
 
-        let account = "juliet@capulet.example"
-        let publication = UUID().uuidString
-        let names = root.appendingPathComponent("NotificationNames.json")
-        let owner = root.appendingPathComponent("NotificationOwner")
-        try JSONEncoder().encode(["account": account, "publication": publication]).write(to: names)
-        try Data(publication.utf8).write(to: owner)
-        NotificationDiagnostic.published(root: root, account: account, changed: true)
+        NotificationDiagnostic.published(root: root, account: account, changed: false)
         let record = PreviewTrace.recorder(root: root)
         record(.received, nil)
         record(.droppedQuietRoom, nil)
@@ -57,9 +63,7 @@ import SQLite3
         precondition(!files.fileExists(atPath: legacy.path), "Recording must not recreate the root journal")
         print("Library/NotificationDiagnostic.sqlite (read-only SQLite): \(decisions.joined(separator: ", ")); app export agrees")
 
-        let signedOut = UUID().uuidString
-        try JSONEncoder().encode(["publication": signedOut]).write(to: names)
-        try Data(signedOut.utf8).write(to: owner)
+        try publishNames(in: root, account: nil, publication: UUID().uuidString)
         NotificationDiagnostic.published(root: root, account: nil, changed: true)
         record(.preview, nil)
         let afterLogout = onDiskDecisions()
@@ -74,7 +78,6 @@ import SQLite3
         try FileManager.default.createDirectory(at: libraryFixture, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         try libraryJournal(root: libraryFixture, version: version)
-        if CommandLine.arguments.dropFirst(2).first == "library" { return }
         let store = try NotificationDiagnostic(root: root)
         func check(_ value: Bool) { assert(value) }
         let now = Date().timeIntervalSince1970
