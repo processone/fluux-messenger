@@ -142,6 +142,7 @@ it('erases a password saved after a logout whose erase is still pending', async 
     .filter(([command]) => command.includes('credential'))
     .map(([command, args]) => [command, args?.explicit ?? args?.jid ?? null])
   expect(credentialCalls).toEqual([
+    ['begin_credential_page', null],
     ['record_credential_erase', false],
     ['save_credentials', 'bea@xmpp.fixture.test'],
     ['record_credential_erase', true],

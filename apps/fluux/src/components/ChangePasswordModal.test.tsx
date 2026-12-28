@@ -21,9 +21,13 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }))
 
-// The keychain helpers run for real; only the native credential command is replaced.
+// The keychain helpers run for real; only the native credential commands are
+// replaced. The page number a page's first save asks for is answered as the
+// app gives it once it read every saved sign-in; mockInvoke answers the rest.
 vi.mock('@tauri-apps/api/core', () => ({
-  invoke: (...args: unknown[]) => mockInvoke(...args),
+  invoke: (...args: unknown[]) => args[0] === 'begin_credential_page'
+    ? Promise.resolve({ page: 1_798_000_000_000, proven: true })
+    : mockInvoke(...args),
 }))
 
 // A server address entered in the login form's server field, which the login
