@@ -151,8 +151,9 @@ class SignatureCoverageTest(unittest.TestCase):
     def test_full_and_partial_coverage_differ(self):
         full = self.archive(["a.txt", "b.txt"])
         self.assertEqual(lane["signed_names"](full), lane["payload_names"](full))
-        partial = self.archive(["a.txt"])
-        self.assertNotEqual(lane["signed_names"](partial), lane["payload_names"](partial))
+        lane["check_coverage"](full)
+        with self.assertRaisesRegex(ValueError, "cover every payload entry"):
+            lane["check_coverage"](self.archive(["a.txt"]))
 
     def test_folded_manifest_names_are_joined(self):
         directory = tempfile.TemporaryDirectory()
@@ -172,7 +173,10 @@ class CollectTest(unittest.TestCase):
             debug = Path(lane["BUNDLE_OUTPUTS"], "universalDebug/app-universal-debug.aab")
             debug.parent.mkdir(parents=True)
             debug.write_bytes(b"x")
-            with self.assertRaises(ValueError):
+            # A built frontend isolates the output-path rule: nothing else may refuse this input.
+            Path(lane["FRONTEND"], "").mkdir(parents=True)
+            Path(lane["FRONTEND"], "index.html").write_text("x")
+            with self.assertRaisesRegex(ValueError, "Expected exactly"):
                 lane["collect"](Path("tools"), Path("bundletool.jar"), "0.20.0-rc.1", Path("out.aab"))
 
 
@@ -227,6 +231,11 @@ class ReadbackTest(unittest.TestCase):
         # A record and archive that agree with each other but not with the selected commit are refused.
         with self.assertRaises(ValueError):
             lane["readback"]("0.20.0-rc.1", second, record, bundle_path, source)
+        # A record and archive of another commit that agree with each other must still be refused.
+        other = Path("t.tar")
+        lane["archive_commit"](second, other)
+        with self.assertRaises(ValueError):
+            lane["readback"]("0.20.0-rc.1", first, self.record(second, bundle_path, other), bundle_path, other)
         bundle_path.write_bytes(bundle_path.read_bytes() + b"x")
         with self.assertRaises(ValueError):
             lane["readback"]("0.20.0-rc.1", first, record, bundle_path, source)

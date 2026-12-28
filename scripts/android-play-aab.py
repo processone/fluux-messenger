@@ -230,6 +230,11 @@ def payload_names(bundle):
                 if not entry.is_dir() and not SIGNATURE_ENTRY.fullmatch(entry.filename)}
 
 
+def check_coverage(bundle):
+    if signed_names(bundle) != payload_names(bundle):
+        raise ValueError("Bundle signature does not cover every payload entry")
+
+
 def verify_signed(tools, jar, display, unsigned, signed, fingerprint):
     if not re.fullmatch(r"[0-9a-fA-F]{64}", fingerprint):
         raise ValueError("Expected a SHA-256 certificate fingerprint as 64 hex digits")
@@ -237,8 +242,7 @@ def verify_signed(tools, jar, display, unsigned, signed, fingerprint):
         raise ValueError("Bundle signature does not verify")
     if fingerprints(signed) != [fingerprint.lower()]:
         raise ValueError("Bundle signer does not match the pinned certificate")
-    if signed_names(signed) != payload_names(signed):
-        raise ValueError("Bundle signature does not cover every payload entry")
+    check_coverage(signed)
     print(f"Verified bundle certificate SHA-256: {fingerprint.lower()}")
     verify_content(tools, jar, display, signed)
 
