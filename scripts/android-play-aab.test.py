@@ -14,8 +14,19 @@ lane = runpy.run_path(str(Path(__file__).with_name("android-play-aab.py")))
 ANDROID = 'xmlns:android="http://schemas.android.com/apk/res/android"'
 
 
-def manifest(code="2000065", name="0.20.0-rc.1", target="36", extra="", app=""):
-    permissions = "".join(f'<uses-permission android:name="{p}"/>' for p in sorted(lane["PERMISSIONS"]))
+# Typed from the approved plan and the vendored notification plugin, not read from the verifier.
+EXPECTED_PERMISSIONS = [
+    "android.permission.ACCESS_NETWORK_STATE",
+    "android.permission.INTERNET",
+    "android.permission.POST_NOTIFICATIONS",
+    "android.permission.RECEIVE_BOOT_COMPLETED",
+    "android.permission.WAKE_LOCK",
+    "net.processone.fluux.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+]
+
+
+def manifest(code="2000065", name="0.20.0-rc.1", target="36", extra="", app="", omit=None):
+    permissions = "".join(f'<uses-permission android:name="{p}"/>' for p in EXPECTED_PERMISSIONS if p != omit)
     return (f'<manifest {ANDROID} android:versionCode="{code}" android:versionName="{name}" package="net.processone.fluux">'
             f'<uses-sdk android:minSdkVersion="24" android:targetSdkVersion="{target}"/>{permissions}{extra}'
             f'<application {app}/></manifest>')
@@ -31,14 +42,14 @@ def elf(alignment):
     return bytes(header) + segment
 
 
-def bundle(path, library=elf(16384), dex=b"dex\n035\0Lcom/processone/fluux/Main;", extra=()):
+def bundle(path, library=elf(16384), dex=b"dex\n035\0Lcom/processone/fluux/Main;", extra=(), ordinary=False):
     with ZipFile(path, "w") as archive:
         archive.writestr("BundleConfig.pb", b"")
         archive.writestr("base/manifest/AndroidManifest.xml", b"")
         archive.writestr("base/dex/classes.dex", dex)
         archive.writestr("base/lib/arm64-v8a/libfluux_mobile.so", library)
         for name in extra:
-            archive.writestr(name, elf(16384))
+            archive.writestr(name, b"ordinary data" if ordinary else elf(16384))
 
 
 class VersionTest(unittest.TestCase):
@@ -91,19 +102,78 @@ class ConfigureTest(unittest.TestCase):
 class ManifestTest(unittest.TestCase):
     def test_accepts_the_expected_manifest_and_reports_permissions(self):
         permissions, target = lane["check_manifest"](manifest(), "0.20.0-rc.1")
-        self.assertEqual((permissions, target), (sorted(lane["PERMISSIONS"]), 36))
+        self.assertEqual((permissions, target), (EXPECTED_PERMISSIONS, 36))
 
     def test_each_deviation_is_refused(self):
         for label, text in {
             "target below 36": manifest(target="35"),
             "wrong version code": manifest(code="2000099"),
             "debuggable": manifest(app='android:debuggable="true"'),
+            "missing permission": manifest(omit="android.permission.WAKE_LOCK"),
             "extra permission": manifest(extra='<uses-permission android:name="android.permission.CAMERA"/>'),
             "firebase component": manifest(extra='<uses-library android:name="com.google.firebase.messaging"/>'),
             "other package": manifest().replace("net.processone.fluux\"", "net.example.app\"", 1),
         }.items():
             with self.subTest(label), self.assertRaises(ValueError):
                 lane["check_manifest"](text, "0.20.0-rc.1")
+
+
+class FrontendTest(unittest.TestCase):
+    def tree(self, *names):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        for name in names:
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text("x")
+        return root
+
+    def test_production_tree_passes_and_demo_or_missing_build_is_refused(self):
+        lane["check_frontend"](self.tree("index.html", "assets/app.js"))
+        for label, names in {"demo folder": ("index.html", "demo/avatar-ava.webp"),
+                             "demo page": ("index.html", "demo.html"), "not built": ("assets/app.js",)}.items():
+            with self.subTest(label), self.assertRaises(ValueError):
+                lane["check_frontend"](self.tree(*names))
+
+
+class SignatureCoverageTest(unittest.TestCase):
+    def archive(self, listed):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name, "a.aab")
+        manifest = "Manifest-Version: 1.0\r\n\r\n" + "".join(f"Name: {name}\r\nSHA-256-Digest: x\r\n\r\n" for name in listed)
+        with ZipFile(path, "w") as archive:
+            archive.writestr("META-INF/MANIFEST.MF", manifest)
+            archive.writestr("a.txt", "a")
+            archive.writestr("b.txt", "b")
+        return path
+
+    def test_full_and_partial_coverage_differ(self):
+        full = self.archive(["a.txt", "b.txt"])
+        self.assertEqual(lane["signed_names"](full), lane["payload_names"](full))
+        partial = self.archive(["a.txt"])
+        self.assertNotEqual(lane["signed_names"](partial), lane["payload_names"](partial))
+
+    def test_folded_manifest_names_are_joined(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name, "a.aab")
+        with ZipFile(path, "w") as archive:
+            archive.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\n\r\nName: base/assets/very/lo\r\n ng.txt\r\n\r\n")
+        self.assertEqual(lane["signed_names"](path), {"base/assets/very/long.txt"})
+
+
+class CollectTest(unittest.TestCase):
+    def test_only_the_pinned_release_output_is_accepted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            previous = Path.cwd()
+            os.chdir(directory)
+            self.addCleanup(os.chdir, previous)
+            debug = Path(lane["BUNDLE_OUTPUTS"], "universalDebug/app-universal-debug.aab")
+            debug.parent.mkdir(parents=True)
+            debug.write_bytes(b"x")
+            with self.assertRaises(ValueError):
+                lane["collect"](Path("tools"), Path("bundletool.jar"), "0.20.0-rc.1", Path("out.aab"))
 
 
 class ConfigTest(unittest.TestCase):
@@ -119,27 +189,47 @@ class ConfigTest(unittest.TestCase):
 
 
 class ReadbackTest(unittest.TestCase):
-    def test_source_and_digests_must_match_the_recorded_commit(self):
-        with tempfile.TemporaryDirectory() as directory:
-            os.chdir(directory)
-            self.addCleanup(os.chdir, Path(__file__).resolve().parent)
-            git = lambda *a: subprocess.run(("git", *a), check=True, capture_output=True, text=True).stdout.strip()
-            git("init", "-q")
-            Path("file").write_text("source")
-            git("add", "file")
-            git("-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "x")
-            commit = git("rev-parse", "HEAD")
-            bundle_path, source, record = Path("a.aab"), Path("s.tar"), Path("r.json")
-            bundle(bundle_path)
-            with source.open("xb") as archive:
-                subprocess.run(["git", "archive", "--format=tar", f"--prefix=fluux-messenger-{commit[:12]}/", commit], stdout=archive, check=True)
-            facts = {"package": "net.processone.fluux", "versionName": "0.20.0-rc.1", "versionCode": 2000065, "commit": commit,
-                     "bundleSha256": lane["sha256"](bundle_path), "sourceArchive": "s.tar", "sourceArchiveSha256": lane["sha256"](source)}
-            record.write_text(json.dumps(facts))
-            lane["readback"]("0.20.0-rc.1", record, bundle_path, source)
-            bundle_path.write_bytes(bundle_path.read_bytes() + b"x")
-            with self.assertRaises(ValueError):
-                lane["readback"]("0.20.0-rc.1", record, bundle_path, source)
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        previous = Path.cwd()
+        os.chdir(self.directory.name)
+        self.addCleanup(os.chdir, previous)
+
+    def git(self, *a):
+        return subprocess.run(("git", "-c", "user.name=t", "-c", "user.email=t@example.test", *a), check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, text):
+        Path("LICENSE").write_text(text)
+        self.git("add", "LICENSE")
+        self.git("commit", "-q", "-m", text)
+        return self.git("rev-parse", "HEAD")
+
+    def record(self, commit, bundle_path, source):
+        record = Path("r.json")
+        record.write_text(json.dumps({
+            "package": "net.processone.fluux", "versionName": "0.20.0-rc.1", "versionCode": 2000065, "commit": commit,
+            "bundleSha256": lane["sha256"](bundle_path), "sourceArchive": source.name, "sourceArchiveSha256": lane["sha256"](source)}))
+        return record
+
+    def test_digests_are_independently_known_and_wrong_inputs_are_refused(self):
+        # SHA-256 of the three bytes "abc", from FIPS 180-4.
+        sample = Path("abc")
+        sample.write_bytes(b"abc")
+        self.assertEqual(lane["sha256"](sample), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        self.git("init", "-q")
+        first, second = self.commit("one"), self.commit("two")
+        bundle_path, source = Path("a.aab"), Path("s.tar")
+        bundle(bundle_path)
+        lane["archive_commit"](first, source)
+        record = self.record(first, bundle_path, source)
+        lane["readback"]("0.20.0-rc.1", first, record, bundle_path, source)
+        # A record and archive that agree with each other but not with the selected commit are refused.
+        with self.assertRaises(ValueError):
+            lane["readback"]("0.20.0-rc.1", second, record, bundle_path, source)
+        bundle_path.write_bytes(bundle_path.read_bytes() + b"x")
+        with self.assertRaises(ValueError):
+            lane["readback"]("0.20.0-rc.1", first, record, bundle_path, source)
 
 
 class BundleFilesTest(unittest.TestCase):
@@ -158,11 +248,9 @@ class BundleFilesTest(unittest.TestCase):
             "x86 library": {"extra": ["base/lib/x86_64/libx.so"]},
             "Firebase classes": {"dex": b"Lcom/google/firebase/FirebaseApp;"},
             "Firebase file": {"extra": ["base/root/firebase-config.json"]},
-            "demo asset": {"extra": ["base/assets/demo/avatar-ava.webp"]},
-            "demo page": {"extra": ["base/assets/demo.html"]},
-            "path escape": {"extra": ["base/../evil.so"]},
+            "path escape": {"extra": ["base/assets/../evil.txt"], "ordinary": True},
         }.items():
-            with self.subTest(label), self.assertRaises(ValueError):
+            with self.subTest(label), self.assertRaisesRegex(ValueError, "Unsafe" if "escape" in label else "."):
                 self.check(**options)
 
 

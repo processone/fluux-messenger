@@ -15,6 +15,7 @@ import runpy
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import xml.etree.ElementTree as ET
 from zipfile import BadZipFile, ZipFile
@@ -28,12 +29,18 @@ check_library = APK["check_library"]
 run = APK["run"]
 MIN_TARGET_SDK = 36
 BUNDLE_OUTPUTS = PROJECT / "app/build/outputs/bundle"
+# Where the pinned cargo-mobile2 writes the single release bundle; debug outputs live elsewhere.
+RELEASE_BUNDLE = BUNDLE_OUTPUTS / "universalRelease/app-universal-release.aab"
+FRONTEND = Path("apps/fluux/dist")
 ANDROID = "{http://schemas.android.com/apk/res/android}"
-# The merged manifest must request nothing beyond these; androidx adds the receiver permission.
+# The merged manifest must request exactly these; androidx adds the receiver permission.
 PERMISSIONS = {
     "android.permission.INTERNET",
     "android.permission.ACCESS_NETWORK_STATE",
     "android.permission.POST_NOTIFICATIONS",
+    # The vendored notification plugin's own manifest already contributes these two.
+    "android.permission.RECEIVE_BOOT_COMPLETED",
+    "android.permission.WAKE_LOCK",
     f"{PACKAGE}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
 }
 DISPLAY = re.compile(r"(0|[1-9][0-9]?)\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})(?:-(?:alpha|beta|rc)\.[1-9][0-9]?)?")
@@ -57,21 +64,8 @@ def configure(display, commit, config, expected_code=None):
         raise ValueError("Expected the full release commit SHA")
     if run("git", "rev-parse", "HEAD") != commit:
         raise ValueError("Expected commit and checkout must match")
-    if run("git", "status", "--porcelain") or PROJECT.exists() or PROJECT.is_symlink():
-        raise ValueError("Play packaging requires a clean checkout without a generated Android project")
-    if run("git", "ls-files", "--others", "--ignored", "--exclude-standard", "--",
-           ":(glob).env*", ":(glob)apps/fluux/.env*") or any(
-        key.startswith("VITE_") or key in {"FLUUX_E2E_BUILD", "FLUUX_ANOMALY", "NODE_ENV"}
-        for key in os.environ
-    ):
-        raise ValueError("Play packaging does not accept local frontend environment overrides")
-    overlay = {
-        "productName": LABEL,
-        "identifier": PACKAGE,
-        "version": name,
-        "app": {"windows": [{"title": LABEL, "useHttpsScheme": False}]},
-        "bundle": {"android": {"minSdkVersion": MIN_SDK, "versionCode": code, "autoIncrementVersionCode": False}},
-    }
+    APK["require_clean_checkout"]()
+    overlay = APK["tauri_overlay"](name, code)
     with config.open("x", encoding="utf-8") as output:
         json.dump(overlay, output, indent=2)
         output.write("\n")
@@ -87,7 +81,15 @@ def sha256(path):
 
 
 def bundletool(jar, *arguments):
-    return run("java", "-jar", jar, *arguments)
+    """bundletool signs derived APKs with a debug keystore found through HOME, ANDROID_SDK_HOME or Java's
+    user.home; point all three at an empty folder so verification never reaches host signing material."""
+    with tempfile.TemporaryDirectory(prefix="bundletool-home-") as home:
+        env = {**{k: v for k, v in os.environ.items() if k not in SIGNING_PASSWORDS}, "HOME": home, "ANDROID_SDK_HOME": home}
+        result = subprocess.run(["java", f"-Duser.home={home}", "-jar", str(jar), *map(str, arguments)],
+                                text=True, capture_output=True, check=False, env=env)
+    if result.returncode:
+        raise ValueError(f"bundletool failed: {result.stderr.strip() or result.stdout.strip()}")
+    return result.stdout.strip()
 
 
 def check_manifest(text, display):
@@ -128,6 +130,17 @@ def check_config(text):
         raise ValueError("BundleConfig.pb does not request 16 KiB alignment for uncompressed native libraries")
 
 
+def check_frontend(dist):
+    """Tauri embeds frontendDist in libfluux_mobile.so, so a bundle listing cannot show demo files.
+    Check the tree that gets embedded; vite.config.ts strips these from production builds."""
+    if not (dist / "index.html").is_file():
+        raise ValueError(f"Frontend build is missing: {dist}/index.html")
+    for name in ("demo", "demo.html"):
+        if (dist / name).exists():
+            raise ValueError(f"Frontend contains demo assets: {dist / name}")
+    print(f"Verified the embedded frontend tree {dist}: built, no demo assets")
+
+
 def check_bundle_files(bundle):
     with ZipFile(bundle) as archive:
         entries = archive.infolist()
@@ -137,10 +150,6 @@ def check_bundle_files(bundle):
         for entry in entries:
             if entry.flag_bits & 0x1 or entry.filename.startswith("/") or ".." in entry.filename.split("/"):
                 raise ValueError(f"Unsafe or encrypted bundle entry: {entry.filename}")
-        # vite.config.ts strips these from production frontends; a bundle that has them was built from a demo build.
-        demo = [name for name in names if re.fullmatch(r"base/assets/(?:demo/.*|demo\.html)", name)]
-        if demo:
-            raise ValueError(f"Bundle contains demo assets: {demo[0]}")
         if "base/manifest/AndroidManifest.xml" not in names or "BundleConfig.pb" not in names:
             raise ValueError("Bundle is missing its manifest or BundleConfig.pb")
         libraries = [entry for entry in entries if entry.filename.endswith(".so")]
@@ -165,6 +174,10 @@ def check_bundle_files(bundle):
     print(f"Verified 16 KiB ELF load alignment for {len(libraries)} ARM64 libraries; ARM64 only; no Firebase")
 
 
+def check_aligned(tools, apk):
+    run(tools / "zipalign", "-c", "-P", "16", "4", apk)
+
+
 def check_universal(tools, jar, bundle):
     """Build the universal APK Play would derive and check its ZIP alignment and metadata."""
     with tempfile.TemporaryDirectory(prefix="play-aab-") as temp:
@@ -173,7 +186,7 @@ def check_universal(tools, jar, bundle):
         with ZipFile(apks) as archive:
             archive.extract("universal.apk", temp)
         universal = Path(temp, "universal.apk")
-        run(tools / "zipalign", "-c", "-P", "16", "4", universal)
+        check_aligned(tools, universal)
         badging = run(tools / "aapt2", "dump", "badging", universal)
         if re.search(r"^application-debuggable", badging, re.M) or "native-code: 'arm64-v8a'" not in badging.splitlines():
             raise ValueError("Universal APK is debuggable or not ARM64 only")
@@ -203,6 +216,20 @@ def fingerprints(bundle):
     return [value.replace(":", "").lower() for value in re.findall(r"^\s*SHA256: ([0-9A-F:]{95})$", output, re.M)]
 
 
+def signed_names(bundle):
+    """Entries listed in the JAR manifest; jarsigner -verify succeeds even when entries are outside it."""
+    with ZipFile(bundle) as archive:
+        manifest = archive.read("META-INF/MANIFEST.MF").decode("utf-8")
+    unfolded = re.sub(r"\r?\n ", "", manifest)
+    return set(re.findall(r"^Name: (.+?)\r?$", unfolded, re.M))
+
+
+def payload_names(bundle):
+    with ZipFile(bundle) as archive:
+        return {entry.filename for entry in archive.infolist()
+                if not entry.is_dir() and not SIGNATURE_ENTRY.fullmatch(entry.filename)}
+
+
 def verify_signed(tools, jar, display, unsigned, signed, fingerprint):
     if not re.fullmatch(r"[0-9a-fA-F]{64}", fingerprint):
         raise ValueError("Expected a SHA-256 certificate fingerprint as 64 hex digits")
@@ -210,6 +237,8 @@ def verify_signed(tools, jar, display, unsigned, signed, fingerprint):
         raise ValueError("Bundle signature does not verify")
     if fingerprints(signed) != [fingerprint.lower()]:
         raise ValueError("Bundle signer does not match the pinned certificate")
+    if signed_names(signed) != payload_names(signed):
+        raise ValueError("Bundle signature does not cover every payload entry")
     print(f"Verified bundle certificate SHA-256: {fingerprint.lower()}")
     verify_content(tools, jar, display, signed)
 
@@ -237,10 +266,11 @@ def sign(tools, jar, display, unsigned, signed, keystore, alias, fingerprint):
 
 def collect(tools, jar, display, output):
     bundles = sorted(BUNDLE_OUTPUTS.rglob("*.aab"))
-    if len(bundles) != 1 or bundles[0].is_symlink() or "release" not in bundles[0].relative_to(BUNDLE_OUTPUTS).parts[:-1]:
-        raise ValueError(f"Expected exactly one release AAB, found {bundles}")
-    verify_unsigned(tools, jar, display, bundles[0])
-    with bundles[0].open("rb") as source, output.open("xb") as destination:
+    if bundles != [RELEASE_BUNDLE] or RELEASE_BUNDLE.is_symlink():
+        raise ValueError(f"Expected exactly {RELEASE_BUNDLE}, found {bundles}")
+    check_frontend(FRONTEND)
+    verify_unsigned(tools, jar, display, RELEASE_BUNDLE)
+    with RELEASE_BUNDLE.open("rb") as source, output.open("xb") as destination:
         shutil.copyfileobj(source, destination)
     print(f"Unsigned ARM64 AAB: {output}")
 
@@ -250,9 +280,7 @@ def record(display, commit, bundle, source, certificate):
     name, code = version(display)
     if run("git", "rev-parse", "HEAD") != commit:
         raise ValueError("Expected commit and checkout must match")
-    with source.open("xb") as archive:
-        subprocess.run(["git", "archive", "--format=tar", f"--prefix=fluux-messenger-{commit[:12]}/", commit],
-                       stdout=archive, check=True)
+    archive_commit(commit, source)
     facts = {
         "package": PACKAGE, "versionName": name, "versionCode": code, "commit": commit,
         "bundleSha256": sha256(bundle), "sourceArchive": source.name, "sourceArchiveSha256": sha256(source),
@@ -261,23 +289,32 @@ def record(display, commit, bundle, source, certificate):
     print(json.dumps(facts, indent=2))
 
 
-def readback(display, record_file, bundle, source):
-    """Recompute every digest and the source archive from the commit; never trust the record alone."""
+def readback(display, commit, record_file, bundle, source):
+    """Recompute every digest and the source archive from the independently chosen commit, never from the record."""
     name, code = version(display)
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("Expected the full release commit SHA")
     facts = json.loads(record_file.read_text(encoding="utf-8"))
-    expected = {"package": PACKAGE, "versionName": name, "versionCode": code,
+    expected = {"package": PACKAGE, "versionName": name, "versionCode": code, "commit": commit,
                 "bundleSha256": sha256(bundle), "sourceArchive": source.name, "sourceArchiveSha256": sha256(source)}
     for key, value in expected.items():
         if facts.get(key) != value:
             raise ValueError(f"Record {key} {facts.get(key)!r} differs from {value!r}")
     with tempfile.TemporaryDirectory(prefix="play-source-") as temp:
         again = Path(temp, "source.tar")
-        with again.open("xb") as archive:
-            subprocess.run(["git", "archive", "--format=tar", f"--prefix=fluux-messenger-{facts['commit'][:12]}/", facts["commit"]],
-                           stdout=archive, check=True)
-        if sha256(again) != facts["sourceArchiveSha256"]:
+        archive_commit(commit, again)
+        if sha256(again) != expected["sourceArchiveSha256"]:
             raise ValueError("Source archive is not the exact commit's archive")
-    print(f"Read back {name} ({code}): bundle {expected['bundleSha256']}, source {expected['sourceArchiveSha256']}")
+    with tarfile.open(source) as archive:
+        if f"fluux-messenger-{commit[:12]}/LICENSE" not in archive.getnames():
+            raise ValueError("Source archive has no AGPL LICENSE")
+    print(f"Read back {name} ({code}) at {commit}: bundle {expected['bundleSha256']}, source {expected['sourceArchiveSha256']}")
+
+
+def archive_commit(commit, destination):
+    with destination.open("xb") as archive:
+        subprocess.run(["git", "archive", "--format=tar", f"--prefix=fluux-messenger-{commit[:12]}/", commit],
+                       stdout=archive, check=True)
 
 
 def main():
@@ -310,6 +347,7 @@ def main():
     notes.add_argument("--certificate")
     check = commands.add_parser("readback")
     check.add_argument("version")
+    check.add_argument("commit")
     check.add_argument("record", type=Path)
     check.add_argument("bundle", type=Path)
     check.add_argument("source", type=Path)
@@ -325,7 +363,7 @@ def main():
     elif args.command == "sign":
         sign(args.tools, args.bundletool, args.version, args.unsigned, args.signed, args.keystore, args.alias, args.fingerprint)
     elif args.command == "readback":
-        readback(args.version, args.record, args.bundle, args.source)
+        readback(args.version, args.commit, args.record, args.bundle, args.source)
     else:
         record(args.version, args.commit, args.bundle, args.source, args.certificate)
 
