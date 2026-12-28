@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router'
 import type { ComponentProps } from 'react'
 import { BottomNav, MoreList, useBottomNav } from './BottomNav'
 import { setPlatformForTesting } from '@/platform'
+import { Avatar } from '../Avatar'
 
 const paneMode = vi.hoisted(() => ({ value: 'one' as 'one' | 'two' | 'slide-over' }))
 const LABELS: Record<string, string> = {
@@ -191,7 +192,24 @@ describe('MoreList', () => {
     expect(wrapper.className).toContain('[&_[data-testid=account-row]]:min-h-12')
     expect(wrapper.className).toContain('[&_[data-testid=account-row]>:first-child]:size-[36px]')
     expect(wrapper.className).toContain('[&_[data-testid=account-row]_.truncate]:whitespace-normal')
-    expect(wrapper.className).toContain('[&_[data-testid=account-row]>:first-child_.absolute]:size-[12px]')
+    expect(wrapper.className).toContain('[&_[data-testid=account-row]_[data-presence-indicator]]:size-[12px]')
+  })
+
+  // FLM-760 review: the presence size must reach only the indicator the real Avatar draws, not its picture or letter.
+  it('class guard: the account wrapper size selector matches the real Avatar presence indicator and nothing else in it', () => {
+    renderMore({
+      account: (
+        <button data-testid="account-row">
+          <Avatar identifier="you@example.org" name="you" presence="online" size="header" fallbackColor="#336699" />
+        </button>
+      ),
+    })
+    const wrapper = document.querySelector('[data-more-row="account"]') as HTMLElement
+    const hook = wrapper.className.match(/\[&_\[data-testid=account-row\]_(\[[^\]]+\])\]:size-\[12px\]/)![1]
+    const matched = wrapper.querySelectorAll(`[data-testid=account-row] ${hook}`)
+    expect(matched).toHaveLength(1)
+    expect(matched[0].className).toContain('rounded-full')
+    expect(matched[0].className).toContain('absolute')
   })
 
   it('class guard: Contacts, Settings, Admin labels and the server line carry no truncate class and break long words', () => {

@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, render, screen, fireEvent } from '@testing-library/react'
 import { MemoryRouter, useNavigate, useLocation } from 'react-router'
 
@@ -24,7 +24,7 @@ vi.mock('./sidebar-components', () => ({
   BottomNav: ({ current }: { current?: string }) => <nav data-testid="bar" data-current={current} />,
   useBottomNav: () => true,
   MoreList: ({ onNavigate, account }: { onNavigate: (v: string) => void; account: React.ReactNode }) => (
-    <div>{account}<button type="button" data-more-row="settings" onClick={() => onNavigate('settings')}>Settings row</button></div>
+    <div><div data-more-row="account">{account}</div><button type="button" data-more-row="settings" onClick={() => onNavigate('settings')}>Settings row</button></div>
   ),
   AccountMenu: ({ onOpenProfile }: { onOpenProfile: () => void }) => (
     <>
@@ -196,6 +196,42 @@ describe('Sidebar on a phone (FLM-757)', () => {
       open('/saved')
       back()
       expect(screen.getByRole('button', { name: 'Settings row' })).not.toHaveFocus()
+    })
+
+    // FLM-760 review: the account retry once refocused the row whenever any other control held focus.
+    describe('account retry after the frame paints', () => {
+      let frames: FrameRequestCallback[]
+      let rafSpy: ReturnType<typeof vi.spyOn>
+      beforeEach(() => {
+        frames = []
+        rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => { frames.push(cb); return frames.length })
+      })
+      afterEach(() => rafSpy.mockRestore())
+      const returnFromProfile = () => {
+        mountRouted()
+        fireEvent.click(screen.getByRole('button', { name: 'Profile entry' }))
+        open('/settings')
+        back()
+      }
+      const runFrames = () => act(() => { frames.splice(0).forEach((cb) => cb(0)) })
+
+      it('refocuses the account row when focus fell back to the page', () => {
+        returnFromProfile()
+        const account = screen.getByRole('button', { name: 'Account menu' })
+        act(() => { account.blur() })
+        expect(document.body).toHaveFocus()
+        runFrames()
+        expect(account).toHaveFocus()
+      })
+
+      it('leaves focus on another control that took it before the frame', () => {
+        returnFromProfile()
+        const other = screen.getByRole('button', { name: 'Settings row' })
+        act(() => { other.focus() })
+        runFrames()
+        expect(other).toHaveFocus()
+        expect(screen.getByRole('button', { name: 'Account menu' })).not.toHaveFocus()
+      })
     })
 
     it('ignores an unused opener when More is reached by Back from a page it did not open', () => {

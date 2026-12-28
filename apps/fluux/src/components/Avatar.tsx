@@ -434,6 +434,7 @@ export function Avatar({
         overlay
       ) : presenceColor && (
         <div
+          data-presence-indicator=""
           className={`absolute ${sizeClasses.presence} rounded-full border-2 ${presenceBorderColor} ${presenceColor} transition-colors duration-500 ease-in-out`}
           style={{
             ...presenceBgStyle,

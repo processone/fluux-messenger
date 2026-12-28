@@ -207,9 +207,13 @@ export function Sidebar({ onMoreBack, savedOpener, mobileRailOnly = false, previ
     const target = sidebarRef.current?.querySelector<HTMLElement>(`button[data-more-row="${row}"], [data-more-row="${row}"] button`)
     target?.focus()
     // The account row's own sheet and tooltip settle after the route change; on iOS that left focus on
-    // the shell, so it is applied again once the frame has painted if it did not hold.
+    // the shell. It is applied again once the frame has painted only if focus is still on the shell, so
+    // a control the person or another sheet focused in the meantime keeps it.
     if (row !== 'account') return
-    const frame = requestAnimationFrame(() => { if (target?.isConnected && document.activeElement !== target) target.focus() })
+    const frame = requestAnimationFrame(() => {
+      const held = document.activeElement
+      if (target?.isConnected && (!held || held === document.body || held === document.documentElement)) target.focus()
+    })
     return () => cancelAnimationFrame(frame)
   }, [sidebarView, entryKey, navigationType, previewList])
   const backKey = (location.state as { back?: { key?: string } } | null)?.back?.key

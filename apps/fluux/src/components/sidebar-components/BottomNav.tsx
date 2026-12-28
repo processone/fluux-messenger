@@ -120,7 +120,7 @@ const ACCOUNT_WRAP = [
   '[&_[data-testid=account-row]]:h-auto [&_[data-testid=account-row]]:min-h-12 [&_[data-testid=account-row]]:py-1',
   '[&_[data-testid=account-row]>:first-child]:size-[36px] [&_[data-testid=account-row]>:first-child]:shrink-0',
   '[&_[data-testid=account-row]>svg]:size-[16px]',
-  '[&_[data-testid=account-row]>:first-child_.absolute]:size-[12px]',
+  '[&_[data-testid=account-row]_[data-presence-indicator]]:size-[12px]',
   '[&_[data-testid=account-row]_.truncate]:overflow-visible [&_[data-testid=account-row]_.truncate]:whitespace-normal [&_[data-testid=account-row]_.truncate]:[overflow-wrap:anywhere]',
 ].join(' ')
 
