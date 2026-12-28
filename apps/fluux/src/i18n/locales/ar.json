@@ -108,7 +108,14 @@
         "resizeHint": "اسحب لتغيير الحجم، انقر مرتين لإعادة التعيين",
         "dismiss": "تجاهل",
         "search": "بحث",
-        "saved": "المحفوظة"
+        "saved": "المحفوظة",
+        "chats": "الدردشات",
+        "more": "المزيد",
+        "navigation": "التنقل الرئيسي",
+        "badgeUnread": "{{name}}، رسائل غير مقروءة",
+        "badgeActivity": "{{name}}، نشاط جديد",
+        "badgeMention": "{{name}}، تمت الإشارة إليك",
+        "badgeRequests": "{{name}}، طلبات جهات الاتصال: {{requests}}"
     },
     "newMessage": {
         "title": "رسالة جديدة",

@@ -28,6 +28,13 @@
 import { useCallback, useMemo } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router'
 import type { SidebarView } from '@/components/sidebar-components/types'
+import { parentState } from '@/utils/listOrigin'
+
+/** A push on a phone records the screen it was made from, so Back can return there. */
+function pushOptions(): { state: ReturnType<typeof parentState> } | undefined {
+  const state = parentState()
+  return state ? { state } : undefined
+}
 
 /** Settings route pattern: `/settings`, `/settings/:category`, `/settings/:category/:subPage`. */
 export const SETTINGS_ROUTE_PATH = '/settings/:category?/:subPage?'
@@ -69,6 +76,8 @@ export interface RouteActions {
   navigateToSearch: (options?: NavigateOptions) => void
   /** Navigate to the saved messages view */
   navigateToSaved: (options?: NavigateOptions) => void
+  /** Navigate to the phone More list */
+  navigateToMore: (options?: NavigateOptions) => void
   /** Deterministic "go up" within current tab (detail → list, or list → messages) */
   navigateUp: () => void
 }
@@ -95,6 +104,9 @@ function parseRoute(pathname: string): SidebarView {
   }
   if (pathname.startsWith('/saved')) {
     return 'saved'
+  }
+  if (pathname.startsWith('/more')) {
+    return 'more'
   }
 
   // Default to messages
@@ -215,7 +227,7 @@ export function useRouteSync(): RouteState & RouteActions {
   // Wrapped in useCallback to maintain referential stability across renders,
   // since these functions appear in effect dependency arrays in ChatLayout.
   const navigateToMessages = useCallback((jid?: string, options?: NavigateOptions) => {
-    const opts = options?.replace ? { replace: true } : undefined
+    const opts = options?.replace ? { replace: true } : pushOptions()
     if (jid) {
       void navigate(`/messages/${encodeURIComponent(jid)}`, opts)
     } else {
@@ -224,7 +236,7 @@ export function useRouteSync(): RouteState & RouteActions {
   }, [navigate])
 
   const navigateToRooms = useCallback((jid?: string, options?: NavigateOptions) => {
-    const opts = options?.replace ? { replace: true } : undefined
+    const opts = options?.replace ? { replace: true } : pushOptions()
     if (jid) {
       void navigate(`/rooms/${encodeURIComponent(jid)}`, opts)
     } else {
@@ -233,7 +245,7 @@ export function useRouteSync(): RouteState & RouteActions {
   }, [navigate])
 
   const navigateToContacts = useCallback((jid?: string, options?: NavigateOptions) => {
-    const opts = options?.replace ? { replace: true } : undefined
+    const opts = options?.replace ? { replace: true } : pushOptions()
     if (jid) {
       void navigate(`/contacts/${encodeURIComponent(jid)}`, opts)
     } else {
@@ -242,7 +254,7 @@ export function useRouteSync(): RouteState & RouteActions {
   }, [navigate])
 
   const navigateToAdmin = useCallback((category?: string, options?: NavigateOptions) => {
-    const opts = options?.replace ? { replace: true } : undefined
+    const opts = options?.replace ? { replace: true } : pushOptions()
     if (category) {
       void navigate(`/admin/${encodeURIComponent(category)}`, opts)
     } else {
@@ -251,7 +263,7 @@ export function useRouteSync(): RouteState & RouteActions {
   }, [navigate])
 
   const navigateToSettings = useCallback((category?: string, options?: SettingsNavigateOptions) => {
-    const opts = options?.replace ? { replace: true } : undefined
+    const opts = options?.replace ? { replace: true } : pushOptions()
     if (category) {
       const subPath = options?.subPage ? `/${encodeURIComponent(options.subPage)}` : ''
       void navigate(`/settings/${encodeURIComponent(category)}${subPath}`, opts)
@@ -261,13 +273,18 @@ export function useRouteSync(): RouteState & RouteActions {
   }, [navigate])
 
   const navigateToSearch = useCallback((options?: NavigateOptions) => {
-    const opts = options?.replace ? { replace: true } : undefined
+    const opts = options?.replace ? { replace: true } : pushOptions()
     void navigate('/search', opts)
   }, [navigate])
 
   const navigateToSaved = useCallback((options?: NavigateOptions) => {
-    const opts = options?.replace ? { replace: true } : undefined
+    const opts = options?.replace ? { replace: true } : pushOptions()
     void navigate('/saved', opts)
+  }, [navigate])
+
+  const navigateToMore = useCallback((options?: NavigateOptions) => {
+    const opts = options?.replace ? { replace: true } : pushOptions()
+    void navigate('/more', opts)
   }, [navigate])
 
   // Deterministic "go up" - navigates from detail to list within current tab.
@@ -302,6 +319,7 @@ export function useRouteSync(): RouteState & RouteActions {
     navigateToSettings,
     navigateToSearch,
     navigateToSaved,
+    navigateToMore,
     navigateUp,
   }
 }

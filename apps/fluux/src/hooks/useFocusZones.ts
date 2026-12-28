@@ -131,6 +131,20 @@ export function useFocusZones(refs: FocusZoneRefs, enabled: boolean = true) {
       // Only handle Tab key for zone cycling
       if (e.key !== 'Tab' || e.defaultPrevented) return
 
+      // The phone's bottom navigation is outside the zones: Tab walks its buttons natively, and
+      // leaving the list forward enters it first.
+      // The bar, More's rows and a More page's Back control are plain buttons in page order: Tab walks
+      // them natively in both directions, so the zone cycle stands aside while one is on screen.
+      if (activeElement?.closest('[data-bottom-nav]') || document.querySelector('[data-more-list], [data-zone-free]')) return
+      // Search's docked keyboard hides the bar by CSS while it stays mounted; only a shown bar is a stop.
+      const bar = document.querySelector<HTMLElement>('[data-bottom-nav] button')
+      const barShown = !!bar && bar.getClientRects().length > 0
+      if (bar && barShown && !e.shiftKey && getCurrentZone() === 'sidebarList') {
+        e.preventDefault()
+        bar.focus()
+        return
+      }
+
       // Check if we're in a zone
       const currentZone = getCurrentZone()
 

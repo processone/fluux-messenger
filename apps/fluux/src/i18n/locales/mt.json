@@ -108,7 +108,14 @@
         "resizeHint": "Iġbed biex tibdel id-daqs, ikklikkja darbtejn biex tirrisettja",
         "dismiss": "Warrab",
         "search": "Fittex",
-        "saved": "Imsejvin"
+        "saved": "Imsejvin",
+        "chats": "Chats",
+        "more": "Aktar",
+        "navigation": "Navigazzjoni ewlenija",
+        "badgeUnread": "{{name}}, messaġġi mhux moqrija",
+        "badgeActivity": "{{name}}, attività ġdida",
+        "badgeMention": "{{name}}, ssemmejtu",
+        "badgeRequests": "{{name}}, talbiet tal-kuntatti: {{requests}}"
     },
     "newMessage": {
         "title": "Messaġġ ġdid",

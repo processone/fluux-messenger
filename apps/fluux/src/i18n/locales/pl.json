@@ -108,7 +108,14 @@
         "resizeHint": "Przeciągnij, aby zmienić rozmiar, kliknij dwukrotnie, aby zresetować",
         "dismiss": "Odrzuć",
         "search": "Szukaj",
-        "saved": "Zapisane"
+        "saved": "Zapisane",
+        "chats": "Czaty",
+        "more": "Więcej",
+        "navigation": "Nawigacja główna",
+        "badgeUnread": "{{name}}, nieprzeczytane wiadomości",
+        "badgeActivity": "{{name}}, nowa aktywność",
+        "badgeMention": "{{name}}, wspomniano o Tobie",
+        "badgeRequests": "{{name}}, prośby o kontakt: {{requests}}"
     },
     "newMessage": {
         "title": "Nowa wiadomość",

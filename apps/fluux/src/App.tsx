@@ -536,6 +536,7 @@ function App() {
         <Route path="/events" element={<ChatLayout />} />
         <Route path="/search" element={<ChatLayout />} />
         <Route path="/saved" element={<ChatLayout />} />
+        <Route path="/more" element={<ChatLayout />} />
         <Route path="/admin/*" element={<ChatLayout />} />
         <Route path={SETTINGS_ROUTE_PATH} element={<ChatLayout />} />
         {/* Default redirect to messages */}

@@ -108,7 +108,14 @@
         "resizeHint": "Sleep om te verkleinen, dubbelklik om te herstellen",
         "dismiss": "Sluiten",
         "search": "Zoeken",
-        "saved": "Bewaard"
+        "saved": "Bewaard",
+        "chats": "Chats",
+        "more": "Meer",
+        "navigation": "Hoofdnavigatie",
+        "badgeUnread": "{{name}}, ongelezen berichten",
+        "badgeActivity": "{{name}}, nieuwe activiteit",
+        "badgeMention": "{{name}}, je bent genoemd",
+        "badgeRequests": "{{name}}, contactverzoeken: {{requests}}"
     },
     "newMessage": {
         "title": "Nieuw bericht",

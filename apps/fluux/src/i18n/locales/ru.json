@@ -108,7 +108,14 @@
         "resizeHint": "Потяните для изменения размера, двойной клик для сброса",
         "dismiss": "Скрыть",
         "search": "Поиск",
-        "saved": "Сохранённые"
+        "saved": "Сохранённые",
+        "chats": "Чаты",
+        "more": "Ещё",
+        "navigation": "Основная навигация",
+        "badgeUnread": "{{name}}, непрочитанные сообщения",
+        "badgeActivity": "{{name}}, новая активность",
+        "badgeMention": "{{name}}, вас упомянули",
+        "badgeRequests": "{{name}}, запросы контактов: {{requests}}"
     },
     "newMessage": {
         "title": "Новое сообщение",

@@ -108,7 +108,14 @@
         "resizeHint": "Lohista suuruse muutmiseks, topeltklõps lähtestamiseks",
         "dismiss": "Loobu",
         "search": "Otsing",
-        "saved": "Salvestatud"
+        "saved": "Salvestatud",
+        "chats": "Vestlused",
+        "more": "Veel",
+        "navigation": "Peamine navigeerimine",
+        "badgeUnread": "{{name}}, lugemata sõnumid",
+        "badgeActivity": "{{name}}, uus tegevus",
+        "badgeMention": "{{name}}, teid mainiti",
+        "badgeRequests": "{{name}}, kontaktitaotlused: {{requests}}"
     },
     "newMessage": {
         "title": "Uus sõnum",

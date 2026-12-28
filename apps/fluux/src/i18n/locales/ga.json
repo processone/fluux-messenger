@@ -108,7 +108,14 @@
         "resizeHint": "Tarraing chun méid a athrú, cliceáil faoi dhó chun athshocrú",
         "dismiss": "Díbir",
         "search": "Cuardach",
-        "saved": "Sábháilte"
+        "saved": "Sábháilte",
+        "chats": "Comhráite",
+        "more": "Tuilleadh",
+        "navigation": "Príomhnascleanúint",
+        "badgeUnread": "{{name}}, teachtaireachtaí gan léamh",
+        "badgeActivity": "{{name}}, gníomhaíocht nua",
+        "badgeMention": "{{name}}, luadh thú",
+        "badgeRequests": "{{name}}, iarratais teagmhála: {{requests}}"
     },
     "newMessage": {
         "title": "Teachtaireacht nua",

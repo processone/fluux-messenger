@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { connectionStore, roomStore, getLocalPart, getBareJid, messageRowRef, useXMPPContext, type RoomMessageLink } from '@fluux/sdk'
-import { useNavigateToTarget } from './useNavigateToTarget'
+import { useNavigateToTarget, type FromList } from './useNavigateToTarget'
 import { useToastStore } from '@/stores/toastStore'
 
 /** One pending link survives a deliberate room join, but never an account change. */
@@ -10,7 +10,7 @@ export function useRoomMessageLink() {
   const { navigateToRoom } = useNavigateToTarget()
   const { t } = useTranslation()
   const addToast = useToastStore(state => state.addToast)
-  const pending = useRef<(RoomMessageLink & { account: string; running: boolean; onFailure?: (kind: 'absent' | 'unknown') => void; owns?: () => boolean }) | null>(null)
+  const pending = useRef<(RoomMessageLink & { fromList?: FromList; account: string; running: boolean; onFailure?: (kind: 'absent' | 'unknown') => void; owns?: () => boolean }) | null>(null)
   const mounted = useRef(false)
   const bridges = useRef(new Map<string, Promise<void>>())
   const live = useRef({ client, navigateToRoom, t, addToast })
@@ -34,7 +34,7 @@ export function useRoomMessageLink() {
       if (!current()) return
       if (result.kind === 'found') {
         pending.current = null
-        live.current.navigateToRoom(target.roomJid, messageRowRef(result.message))
+        live.current.navigateToRoom(target.roomJid, messageRowRef(result.message), ...(target.fromList ? [{ fromList: target.fromList }] : []))
         // Only freshly fetched archive context needs a seam walk. A held gap
         // must not make resident/cache hits download the same history again.
         if (result.source === 'archive' && roomStore.getState().roomGaps.get(target.roomJid)?.length) {
@@ -50,7 +50,7 @@ export function useRoomMessageLink() {
         await roomStore.getState().recenterToLatest(target.roomJid)
         if (!current()) return
         pending.current = null
-        live.current.navigateToRoom(target.roomJid)
+        live.current.navigateToRoom(target.roomJid, undefined, ...(target.fromList ? [{ fromList: target.fromList }] : []))
         target.onFailure?.(result.kind)
         live.current.addToast('error', result.kind === 'absent'
           ? live.current.t('chat.linkedMessageUnavailable', 'This message is no longer available')
@@ -60,7 +60,7 @@ export function useRoomMessageLink() {
       if (!current()) return
       pending.current = null
       if (roomStore.getState().activeRoomJid === target.roomJid) roomStore.getState().setTargetMessageId(null)
-      live.current.navigateToRoom(target.roomJid)
+      live.current.navigateToRoom(target.roomJid, undefined, ...(target.fromList ? [{ fromList: target.fromList }] : []))
       target.onFailure?.('unknown')
       live.current.addToast('error', live.current.t('chat.linkedMessageLoadFailed', 'Could not load this message'))
       console.warn('Could not resolve room message link', error)
@@ -81,10 +81,10 @@ export function useRoomMessageLink() {
     return () => { mounted.current = false; unsubscribeRoom(); unsubscribeAccount() }
   }, [resolve])
 
-  return useCallback((link: RoomMessageLink, onFailure?: (kind: 'absent' | 'unknown') => void, owns?: () => boolean) => {
+  return useCallback((link: RoomMessageLink, onFailure?: (kind: 'absent' | 'unknown') => void, owns?: () => boolean, fromList?: FromList) => {
     const account = getBareJid(connectionStore.getState().jid ?? '')
     if (!account) return
-    pending.current = { ...link, account, running: false, onFailure, owns }
+    pending.current = { ...link, fromList, account, running: false, onFailure, owns }
     const rooms = roomStore.getState()
     let room = rooms.rooms.get(link.roomJid)
     if (!room) {
@@ -92,7 +92,7 @@ export function useRoomMessageLink() {
         joined: false, isBookmarked: false, occupants: new Map(), unreadCount: 0, mentionsCount: 0, typingUsers: new Set() }
       rooms.addRoom(room)
     }
-    if (!room.joined) live.current.navigateToRoom(link.roomJid)
+    if (!room.joined) { if (fromList) live.current.navigateToRoom(link.roomJid, undefined, { fromList }); else live.current.navigateToRoom(link.roomJid) }
     void resolve()
   }, [resolve])
 }

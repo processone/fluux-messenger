@@ -108,7 +108,14 @@
         "resizeHint": "Povlecite za spreminjanje velikosti, dvokliknite za ponastavitev",
         "dismiss": "Opusti",
         "search": "Iskanje",
-        "saved": "Shranjeno"
+        "saved": "Shranjeno",
+        "chats": "Klepeti",
+        "more": "Več",
+        "navigation": "Glavna navigacija",
+        "badgeUnread": "{{name}}, neprebrana sporočila",
+        "badgeActivity": "{{name}}, nova dejavnost",
+        "badgeMention": "{{name}}, omenjeni ste bili",
+        "badgeRequests": "{{name}}, prošnje za stik: {{requests}}"
     },
     "newMessage": {
         "title": "Novo sporočilo",

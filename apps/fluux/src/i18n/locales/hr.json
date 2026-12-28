@@ -108,7 +108,14 @@
         "resizeHint": "Povucite za promjenu veličine, dvostruki klik za resetiranje",
         "dismiss": "Odbaci",
         "search": "Traži",
-        "saved": "Spremljeno"
+        "saved": "Spremljeno",
+        "chats": "Razgovori",
+        "more": "Više",
+        "navigation": "Glavna navigacija",
+        "badgeUnread": "{{name}}, nepročitane poruke",
+        "badgeActivity": "{{name}}, nova aktivnost",
+        "badgeMention": "{{name}}, spomenuti ste",
+        "badgeRequests": "{{name}}, zahtjevi za kontakt: {{requests}}"
     },
     "newMessage": {
         "title": "Nova poruka",

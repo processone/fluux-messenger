@@ -10,17 +10,24 @@
  */
 import { roomStore, type MessageRowRef } from '@fluux/sdk'
 import { useRef, useEffect } from 'react'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { useChatStore, useRoomStore } from '@fluux/sdk/react'
 import { dismissNotification } from '@/utils/dismissNotification'
 import { isListFirst } from './usePaneMode'
+import { originFor, isCompactPhone, parentState, parentIs, historyIndex, type ListSource } from '@/utils/listOrigin'
 
 /**
  * Hook that provides navigation functions for switching to conversations and rooms.
  * Uses React Router for URL-based navigation.
  */
+/** The Search or Saved list entry a conversation is opened from (phones), kept in its history entry. */
+export type FromList = ListSource
+export interface OpenOptions { fromList?: FromList }
+
 export function useNavigateToTarget() {
   const navigate = useNavigate()
+  const location = useLocation()
+  const locationRef = useRef(location)
   // NOTE: Use direct store subscriptions instead of useChat()/useRoom() hooks.
   // Those hooks subscribe to conversations/rooms which change during MAM loading,
   // causing unnecessary re-renders. We only need the activation actions here.
@@ -36,9 +43,30 @@ export function useNavigateToTarget() {
 
   useEffect(() => {
     navigateRef.current = navigate
+    locationRef.current = location
     activateConversationRef.current = activateConversation
     activateRoomRef.current = activateRoom
-  }, [navigate, activateConversation, activateRoom])
+  }, [navigate, location, activateConversation, activateRoom])
+
+  // Outside a phone this is a plain push. On a phone every open records its parent, so Back pops
+  // to it; no earlier entry is rewritten. From a Search or Saved list the parent is that list (its
+  // own room-join continuation replaces the join entry); anything else, such as a notification or
+  // deep link, first pushes the matching Chats or Rooms list, so Back lands there, and does nothing
+  // when that thread is already on screen with that list directly below it. The same thread opened
+  // over a Search or Saved parent gets the list pushed above it, leaving that entry as it was.
+  const open = (url: string, fromList?: FromList) => {
+    const here = locationRef.current
+    const origin = originFor(fromList, here, url)
+    if (origin) {
+      void navigateRef.current(url, { replace: here.key !== origin.key, state: { back: origin } })
+      return
+    }
+    if (!isCompactPhone()) { void navigateRef.current(url); return }
+    const root = url.startsWith('/rooms') ? '/rooms' : '/messages'
+    if (here.pathname === url && parentIs(here.state, historyIndex(), root)) return
+    if (here.pathname !== root) void navigateRef.current(root, { state: parentState() })
+    void navigateRef.current(url, { state: parentState() })
+  }
 
   /**
    * Navigate to a 1:1 conversation.
@@ -46,8 +74,8 @@ export function useNavigateToTarget() {
    * Optionally scrolls to a specific message.
    * On Windows, the notification stays until the read is confirmed.
    */
-  const navigateToConversation = (conversationId: string, messageId?: string | MessageRowRef) => {
-    void navigateRef.current(`/messages/${encodeURIComponent(conversationId)}`)
+  const navigateToConversation = (conversationId: string, messageId?: string | MessageRowRef, options?: OpenOptions) => {
+    open(`/messages/${encodeURIComponent(conversationId)}`, options?.fromList)
     if (messageId) void activateConversationRef.current(conversationId, messageId)
     else void activateConversationRef.current(conversationId)
     void dismissNotification('conversation', conversationId)
@@ -95,8 +123,8 @@ export function useNavigateToTarget() {
    * Optionally scrolls to a specific message.
    * On Windows, the notification stays until the read is confirmed.
    */
-  const navigateToRoom = (roomJid: string, messageId?: string | MessageRowRef) => {
-    void navigateRef.current(`/rooms/${encodeURIComponent(roomJid)}`)
+  const navigateToRoom = (roomJid: string, messageId?: string | MessageRowRef, options?: OpenOptions) => {
+    open(`/rooms/${encodeURIComponent(roomJid)}`, options?.fromList)
     if (messageId) void activateRoomRef.current(roomJid, messageId)
     else void activateRoomRef.current(roomJid)
     void dismissNotification('room', roomJid)
