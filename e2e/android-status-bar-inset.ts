@@ -1,8 +1,8 @@
 /**
  * Regression intent: in the Android app held in landscape, the status bar covered the Messages
- * header and the conversation's More actions, and the image and avatar viewers' Close and Save
- * buttons; moving the image viewer's picture down must not push its filename under the gesture
- * handle. Android System WebView 133 fills
+ * header and the conversation's More actions, the image and avatar viewers' Close and Save
+ * buttons, and the top of the account menu and the room actions menu; moving the image viewer's
+ * picture down must not push its filename under the gesture handle. Android System WebView 133 fills
  * env(safe-area-inset-top) from the display cutout alone, and in landscape the cutout is on a side.
  * KeyboardInsetsPlugin.kt publishes the system bars' top inset as --android-system-bars-inset-top.
  * This owns the page's use of that value; its native delivery needs an Android device or emulator.
@@ -209,6 +209,135 @@ test.describe('Android status bar inset in landscape viewers', () => {
     for (const top of await buttonTops([avatarClose])) expect.soft(top).toBeGreaterThanOrEqual(STATUS_BAR)
     await avatarClose.click()
     await expect(avatarViewer).toBeHidden()
+  })
+})
+
+/** MENU_VIEWPORT_PADDING in apps/fluux/src/hooks/useMenuViewportClamp.ts: a menu's margin from the window's edges. */
+const MENU_MARGIN = 8
+
+async function openAccountMenu(page: Page) {
+  await page.getByTestId('account-row').click()
+  const menu = page.getByRole('menu')
+  await expect(menu).toBeVisible()
+  return menu
+}
+
+async function closeAccountMenu(page: Page, menu: Locator) {
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeHidden()
+}
+
+test.describe('Android status bar inset in landscape menus', () => {
+  test.use(androidLandscape(800))
+
+  // The account menu is placed in script against the whole window, outside #root's padding. It is
+  // taller than this window, so it pins to the top margin, which must start below the status bar.
+  test('keeps the account menu below the published status bar, and its items work', async ({ page }) => {
+    // Without the native value, the menu starts at the window's top margin, where the status bar
+    // was drawn over its first item.
+    let menu = await openAccountMenu(page)
+    expect((await menu.boundingBox())!.y).toBe(MENU_MARGIN)
+    await closeAccountMenu(page, menu)
+
+    await publishNativeInset(page, STATUS_BAR)
+    await expect.poll(() => rootPaddingTop(page)).toBe(`${STATUS_BAR}px`)
+    menu = await openAccountMenu(page)
+    const box = (await menu.boundingBox())!
+    expect(box.y).toBe(STATUS_BAR + MENU_MARGIN)
+    expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height - MENU_MARGIN)
+    await menu.getByRole('menuitemradio', { name: 'Away', exact: true }).click()
+    await expect(menu).toBeHidden()
+    await expect(page.getByTestId('account-row')).toContainText('Away')
+  })
+
+  // Chromium only: Emulation.setSafeAreaInsetsOverride is a CDP command; WebKit cannot emulate insets.
+  test('counts the account menu’s top inset once, and the desktop app’s menu keeps ignoring it', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'env() insets can only be emulated through CDP')
+    const cdp = await page.context().newCDPSession(page)
+    const webViewTop = (top: number) => cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top, topMax: top } })
+
+    // A WebView that also reports the status bar describes the same edge: one inset, not two.
+    // A deeper WebView inset, such as a cutout band, wins over the status bar.
+    await publishNativeInset(page, STATUS_BAR)
+    for (const top of [STATUS_BAR, 2 * STATUS_BAR]) {
+      await webViewTop(top)
+      await expect.poll(() => rootPaddingTop(page)).toBe(`${top}px`)
+      const menu = await openAccountMenu(page)
+      expect((await menu.boundingBox())!.y).toBe(top + MENU_MARGIN)
+      await closeAccountMenu(page, menu)
+    }
+
+    // The desktop app marks <html> with data-tauri (main.tsx). macOS's overlay title bar reports a
+    // top inset there, which #root leaves out so the window controls stay aligned; menus do too.
+    await publishNativeInset(page, null)
+    await page.evaluate(() => { document.documentElement.dataset.tauri = 'true' })
+    const macTitleBar = 28
+    await webViewTop(macTitleBar)
+    await expect.poll(() => rootPaddingTop(page)).toBe('0px')
+    const menu = await openAccountMenu(page)
+    expect((await menu.boundingBox())!.y).toBe(MENU_MARGIN)
+    await closeAccountMenu(page, menu)
+    await cdp.detach()
+  })
+})
+
+// Where the pointer is a mouse or trackpad, header menus open as anchored dropdowns rather than
+// touch sheets, placed in script against the whole window like the account menu.
+test.describe('Android status bar inset in landscape menus with a mouse', () => {
+  test.use({ ...androidLandscape(800), hasTouch: false, isMobile: false })
+
+  test('keeps the room actions menu’s Manage room list below the published status bar, and its rows reachable', async ({ page }) => {
+    await page.evaluate(() => {
+      (window as unknown as { __demoClient: DemoClient }).__demoClient.stopAnimation()
+      location.hash = '#/rooms/team%40conference.fluux.chat'
+    })
+    const trigger = page.getByRole('button', { name: 'Room actions', exact: true })
+    const menu = page.getByRole('menu')
+    // Room management is the tallest list an owner can open from the room menu.
+    const openMenu = async () => {
+      await trigger.click()
+      await menu.getByRole('menuitem', { name: 'Manage room', exact: true }).click()
+      await expect(menu).toBeVisible()
+    }
+    // Escape steps out of the submenu first, then closes the menu.
+    const closeMenu = async () => {
+      await page.keyboard.press('Escape')
+      await page.keyboard.press('Escape')
+      await expect(menu).toBeHidden()
+    }
+
+    // Without the native value, the list is taller than the window less its two margins and pins
+    // to the window's top margin, where the status bar was drawn over its first row.
+    await openMenu()
+    expect((await menu.boundingBox())!.y).toBe(MENU_MARGIN)
+    await closeMenu()
+
+    await publishNativeInset(page, STATUS_BAR)
+    await expect.poll(() => rootPaddingTop(page)).toBe(`${STATUS_BAR}px`)
+    await openMenu()
+    const box = (await menu.boundingBox())!
+    expect(box.y).toBe(STATUS_BAR + MENU_MARGIN)
+    expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height - MENU_MARGIN)
+    // The first and last rows are each hit where they are drawn: nothing covers them, and the
+    // shorter list starts with its last row cut off, which the mouse wheel brings into view.
+    const rowIsHit = (row: Locator) => row.evaluate((element) => {
+      const rect = element.getBoundingClientRect()
+      return element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
+    })
+    expect(await rowIsHit(menu.getByRole('menuitem').first())).toBe(true)
+    const lastRow = menu.getByRole('menuitem').last()
+    const cutOff = (await lastRow.boundingBox())!
+    expect(cutOff.y + cutOff.height).toBeGreaterThan(box.y + box.height)
+    const scrollRemaining = () => menu.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)
+    await menu.hover()
+    await page.mouse.wheel(0, box.height)
+    await expect.poll(scrollRemaining).toBeLessThanOrEqual(1)
+    expect(await menu.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+    const lastBox = (await lastRow.boundingBox())!
+    expect(lastBox.y).toBeGreaterThanOrEqual(STATUS_BAR + MENU_MARGIN)
+    expect(lastBox.y + lastBox.height).toBeLessThanOrEqual(box.y + box.height)
+    expect(await rowIsHit(lastRow)).toBe(true)
+    await closeMenu()
   })
 })
 

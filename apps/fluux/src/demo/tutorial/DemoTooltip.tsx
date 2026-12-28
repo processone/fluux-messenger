@@ -17,6 +17,7 @@ interface DemoTooltipProps {
 
 const ARROW_SIZE = 8
 const TOOLTIP_MARGIN = 12
+const BUBBLE_PADDING_Y = 12
 
 export function DemoTooltip({ step, onSkip, onComplete }: DemoTooltipProps) {
   const { t } = useTranslation('tutorial')
@@ -181,8 +182,6 @@ export function DemoTooltip({ step, onSkip, onComplete }: DemoTooltipProps) {
         top: position?.top ?? -9999,
         left: position?.left ?? -9999,
         maxWidth: 340,
-        maxHeight: viewport.top ? Math.max(0, viewport.height - viewport.top - 24) : undefined,
-        overflowY: viewport.top ? 'auto' : undefined,
         opacity: visible && position ? 1 : 0,
         transform: visible && position ? 'translateY(0)' : 'translateY(8px)',
         transition: 'opacity 0.3s ease, transform 0.3s ease',
@@ -194,7 +193,7 @@ export function DemoTooltip({ step, onSkip, onComplete }: DemoTooltipProps) {
           background: 'rgba(0, 0, 0, 0.85)',
           color: '#fff',
           borderRadius: 10,
-          padding: '12px 16px',
+          padding: `${BUBBLE_PADDING_Y}px 16px`,
           fontSize: 13,
           lineHeight: 1.5,
           boxShadow: '0 8px 32px rgba(0,0,0,0.3)',
@@ -202,11 +201,11 @@ export function DemoTooltip({ step, onSkip, onComplete }: DemoTooltipProps) {
         }}
       >
         {/* Arrow */}
-        <div style={{ ...arrowStyle, width: 0, height: 0 }} />
+        <div data-testid="demo-tooltip-arrow" style={{ ...arrowStyle, width: 0, height: 0 }} />
 
         {/* Completion checkmark */}
         {completed && (
-          <div style={{
+          <div data-testid="demo-tooltip-done" style={{
             position: 'absolute', top: -8, right: -8,
             width: 24, height: 24, borderRadius: '50%',
             background: '#22c55e', display: 'flex',
@@ -217,35 +216,45 @@ export function DemoTooltip({ step, onSkip, onComplete }: DemoTooltipProps) {
           </div>
         )}
 
-        {/* Content */}
-        <p style={{ margin: 0 }}>
-          {t(`${step.id}.content`, { defaultValue: step.content ?? '' })}
-        </p>
-        {t(`${step.id}.actionHint`, { defaultValue: '' }) && (
-          <p style={{ margin: '6px 0 0', fontWeight: 600, color: '#60a5fa' }}>
-            {t(`${step.id}.actionHint`, { defaultValue: step.actionHint ?? '' })}
+        {/* The arrow and badge sit outside the bubble's edge, so only this inner part may
+            scroll: a scrolling bubble or frame would clip them. */}
+        <div
+          style={{
+            maxHeight: viewport.top
+              ? Math.max(0, viewport.height - viewport.top - 2 * TOOLTIP_MARGIN - 2 * BUBBLE_PADDING_Y)
+              : undefined,
+            overflowY: viewport.top ? 'auto' : undefined,
+          }}
+        >
+          <p style={{ margin: 0 }}>
+            {t(`${step.id}.content`, { defaultValue: step.content ?? '' })}
           </p>
-        )}
+          {t(`${step.id}.actionHint`, { defaultValue: '' }) && (
+            <p style={{ margin: '6px 0 0', fontWeight: 600, color: '#60a5fa' }}>
+              {t(`${step.id}.actionHint`, { defaultValue: step.actionHint ?? '' })}
+            </p>
+          )}
 
-        {/* Skip button */}
-        {!completed && (
-          <button
-            type="button"
-            onClick={onSkip}
-            style={{
-              marginTop: 8,
-              background: 'rgba(255,255,255,0.15)',
-              border: 'none',
-              color: '#aaa',
-              borderRadius: 6,
-              padding: '4px 12px',
-              fontSize: 12,
-              cursor: 'pointer',
-            }}
-          >
-            {t('skip', { defaultValue: 'Skip' })}
-          </button>
-        )}
+          {/* Skip button */}
+          {!completed && (
+            <button
+              type="button"
+              onClick={onSkip}
+              style={{
+                marginTop: 8,
+                background: 'rgba(255,255,255,0.15)',
+                border: 'none',
+                color: '#aaa',
+                borderRadius: 6,
+                padding: '4px 12px',
+                fontSize: 12,
+                cursor: 'pointer',
+              }}
+            >
+              {t('skip', { defaultValue: 'Skip' })}
+            </button>
+          )}
+        </div>
       </div>
     </div>
   )
