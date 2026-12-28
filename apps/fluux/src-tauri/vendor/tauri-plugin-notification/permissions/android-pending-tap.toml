@@ -1,0 +1,5 @@
+[[permission]]
+identifier = "allow-take-pending-tap"
+description = "Allows the Android app to consume the navigation target of the latest notification tap."
+platforms = ["android"]
+commands.allow = ["take_pending_tap"]

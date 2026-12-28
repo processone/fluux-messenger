@@ -39,6 +39,19 @@ It allows all notification related features.
 <tr>
 <td>
 
+`notification:allow-take-pending-tap`
+
+</td>
+<td>
+
+Allows the Android app to consume the navigation target of the latest notification tap.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `notification:allow-batch`
 
 </td>

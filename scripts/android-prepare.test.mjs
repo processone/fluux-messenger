@@ -54,6 +54,24 @@ class MainActivity : TauriActivity() {
   // Begin Fluux text zoom
   private var currentWebView: android.webkit.WebView? = null
 
+  private fun discardRestoredNotification(savedInstanceState: Bundle?) {
+    // Android can rebuild a task using the tap that originally opened it.
+    if (savedInstanceState == null) return
+    val launch = intent ?: return
+    val notificationId = app.tauri.notification.NOTIFICATION_INTENT_KEY
+    if (!launch.hasExtra(notificationId)) return
+    setIntent(android.content.Intent(launch).apply {
+      removeExtra(notificationId)
+      removeExtra(app.tauri.notification.NOTIFICATION_OBJ_INTENT_KEY)
+    })
+  }
+
+  override fun onNewIntent(intent: android.content.Intent) {
+    // A stopped singleTask activity can receive a new intent before Tauri loads its plugins.
+    setIntent(intent)
+    super.onNewIntent(intent)
+  }
+
   // Tauri's AppPlugin keeps its Back callback and WebView on the first activity, so after a
   // recreation Back must be handled by this activity's own WebView. The callback is enabled
   // only while the WebView can go back, so Back at the root stays with Android's predictive preview.
@@ -97,6 +115,7 @@ class MainActivity : TauriActivity() {
 
 
   override fun onCreate(savedInstanceState: Bundle?) {
+    discardRestoredNotification(savedInstanceState)
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
   }
