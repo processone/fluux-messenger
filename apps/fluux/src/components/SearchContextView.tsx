@@ -386,7 +386,7 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
       </div>
 
       {/* Bottom banner — search preview indicator with Go to message action */}
-      <div className="p-3 border-t border-fluux-hover flex items-center justify-between gap-3">
+      <div className="preview-footer px-3 pt-3 pb-safe-3 border-t border-fluux-hover flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-fluux-muted">
           <Search className="size-4" />
           <span className="text-sm">{t('search.previewBanner')}</span>
