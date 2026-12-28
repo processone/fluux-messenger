@@ -55,7 +55,7 @@ npm run tauri:android:build -- --debug --target aarch64 \
   --config src-tauri/tauri.android-demo.conf.json
 # 2. Create a new phone-shaped AVD (1080 x 1920, 420 dpi, API 36, arm64), install the APK
 #    from apps/fluux/src-tauri/gen/android/app/build/outputs/apk/universal/debug/ with
-#    `adb -s <emulator serial> install` (pass the serial to every adb call so another attached device is never touched). Clean status bar: `adb shell cmd uimode night yes`, then the SystemUI
+#    `adb -s <emulator serial> install` (pass the serial to every adb call so another attached device is never touched). Clean status bar: `adb -s <emulator serial> shell cmd uimode night yes`, then the SystemUI
 #    demo-mode broadcasts (clock 1000, full battery, wifi level 4 fully connected, no
 #    notifications), and grant POST_NOTIFICATIONS so no permission dialog covers the app.
 # 3. Per language (Settings -> Language & Region; set the time format too: 12-hour for
@@ -123,10 +123,12 @@ to a transfer the user directs to a server they chose. Do not pick the narrower
 
 | Flow | Data types | Where it goes | Purpose | Optional? | Deletion |
 | --- | --- | --- | --- | --- | --- |
-| Sign-in and profile | Name and user IDs (XMPP address, display name, avatar) | The server of the account the user types in | App functionality, communications | Required to use the app | Provider deletes the account; the device is cleared by log out, clearing storage or uninstall |
+| Sign-in | User ID (the XMPP address the user types) and the password, sent to authenticate | The server of the account the user types in | App functionality, account management | Required to use the app | Provider deletes the account; the device is cleared by log out, clearing storage or uninstall |
 | Messages and rooms | Other in-app messages | That server and the servers of contacts and rooms | App functionality, communications | Required | Same; ProcessOne cannot delete server copies |
 | Attachments | Photos and videos, audio, files and documents the user picks or shares in | The HTTP upload service the user's server advertises | App functionality | User's choice, per file | Provider; local copies by clearing storage |
-| Contacts and presence | Contact XMPP addresses and nicknames (roster entries the user adds, renames or removes); optional presence status and profile fields | The user's account server, and contacts' servers for presence and profile | App functionality, communications | Roster is part of using the app; presence and profile fields optional | Provider; local copy by clearing storage |
+| Profile | Display name and avatar, if the user sets them | The account server, and contacts and rooms that receive them | App functionality, communications | Optional | Provider; local copy by clearing storage |
+| Presence | Online status, sent automatically on a fresh or resumed session, and any status text the user sets | The account server and contacts and rooms that see presence | App functionality, communications | Automatic while connected; the user can change the status | Provider; not kept by ProcessOne |
+| Contacts | Contact XMPP addresses and nicknames (roster entries the user adds, renames or removes) | The user's account server | App functionality, communications | Roster is part of using the app | Provider; local copy by clearing storage |
 | Received images, avatars, downloads | IP address seen by the host contacted | Hosts named by the server or a message | App functionality | Verify in the build whether the user can switch remote images off | Not applicable |
 | Diagnostics | None sent; logs stay on the device until the user exports them by hand | The user's chosen destination | Not collected by ProcessOne | Optional | Clear storage |
 | Advertising, analytics, crash reporting | None in the source | No destination | None | Not applicable | Not applicable |
@@ -145,9 +147,11 @@ Automatic versus deliberate transfers, for the holder's reading of "share":
   server or a message without a tap; those hosts see the IP address. Treat this row as
   possible sharing with third parties until the draft audit shows otherwise.
 
-**Draft audit, required before the Console form.** Walk `packages/fluux-sdk/src` and
-`apps/fluux/src` for every outbound request (XMPP stanzas, HTTP upload, image, avatar and
-download fetches), list the recipient and whether the user triggered it, and reconcile the
+**Draft audit, required before the Console form.** Walk `packages/fluux-sdk/src`,
+`apps/fluux/src`, the Rust code in `apps/fluux/src-tauri/src` (for example the native
+`download_file` command the Android media path invokes) and the Android project (manifest
+and Kotlin/Java sources) for every outbound request (XMPP stanzas, presence, HTTP upload,
+image, avatar and download fetches), list the recipient and whether the user triggered it, and reconcile the
 table. The separate signed-candidate check must still verify: transit encryption on the
 release network config for every flow, whether remote images can be switched off, that no
 SDK or permission added since this draft sends data, and the final Console answers.
