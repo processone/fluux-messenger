@@ -318,6 +318,13 @@ The in-app sound preference still applies; see the [notification sound
 setting](../README.md#how-do-i-turn-off-notification-sounds).
 
 
+Android preparation preserves Tauri's generated `MainActivity` configuration
+flags and adds `fontScale` and `assetsPaths` so font size and navigation mode
+changes can keep the current page. On configuration changes, `MainActivity`
+updates the current WebView's text zoom to the system font scale × 100. Display
+density, font weight adjustment and layout direction are not added; Android
+can still recreate the activity for those changes.
+
 If using the raw Tauri CLI after initialization, run
 `npm run tauri:android:prepare -w @xmpp/fluux` first. The repository's npm
 `init`, `dev` and `build` commands already run this preparation automatically.

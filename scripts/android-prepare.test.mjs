@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, relative } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { JSDOM } from 'jsdom'
@@ -10,20 +10,69 @@ import { prepareAndroid } from '../apps/fluux/scripts/tauri-android-prepare.mjs'
 const androidAttribute = (element, name) => element.getAttributeNS('http://schemas.android.com/apk/res/android', name)
 const parseXml = text => new JSDOM(text, { contentType: 'application/xml' }).window.document
 
+function generatedMainActivity(main) {
+  const path = join(main, 'java/net/processone/fluux/MainActivity.kt')
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, `package net.processone.fluux
+
+import android.os.Bundle
+import androidx.activity.enableEdgeToEdge
+
+class MainActivity : TauriActivity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    enableEdgeToEdge()
+    super.onCreate(savedInstanceState)
+  }
+}
+`)
+  return path
+}
+
 test('Android preparation emits network and activity configuration and installs native overlays without enabling any push provider, idempotently', () => {
   const project = mkdtempSync(join(tmpdir(), 'fluux-android-'))
   try {
     const main = join(project, 'app/src/main')
     mkdirSync(main, { recursive: true })
     const manifest = join(main, 'AndroidManifest.xml')
+    const activitySource = generatedMainActivity(main)
+    const generatedFlags = 'orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode'
     writeFileSync(manifest, `<manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <application android:label="Fluux" android:usesCleartextTraffic="true">
-      <activity android:name=".MainActivity" />
+      <activity android:name=".MainActivity" android:configChanges="${generatedFlags}" />
     </application>
     </manifest>`)
     prepareAndroid(project)
     const first = readFileSync(manifest, 'utf8')
+    const firstActivity = readFileSync(activitySource, 'utf8')
+    assert.equal(firstActivity, `package net.processone.fluux
+
+import android.os.Bundle
+import androidx.activity.enableEdgeToEdge
+
+class MainActivity : TauriActivity() {
+  // Begin Fluux text zoom
+  private var currentWebView: android.webkit.WebView? = null
+
+  override fun onWebViewCreate(webView: android.webkit.WebView) {
+    super.onWebViewCreate(webView)
+    currentWebView = webView
+  }
+
+  override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+    super.onConfigurationChanged(newConfig)
+    // Keeping the existing WebView skips the font-scale read it does at creation.
+    currentWebView?.settings?.textZoom = Math.round(newConfig.fontScale * 100)
+  }
+  // End Fluux text zoom
+
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    enableEdgeToEdge()
+    super.onCreate(savedInstanceState)
+  }
+}
+`)
     const document = parseXml(first)
     const application = document.querySelector('manifest > application')
     assert.ok(application)
@@ -41,6 +90,11 @@ test('Android preparation emits network and activity configuration and installs 
     assert.equal(activities.length, 3)
     assert.deepEqual(Object.fromEntries(activities.map(activity => [androidAttribute(activity, 'name'), androidAttribute(activity, 'windowSoftInputMode')])), {
       '.MainActivity': 'adjustResize',
+      'com.processone.fluux.push.AndroidPushTapActivity': null,
+      'com.processone.shareinbox.ReceiveShareActivity': null,
+    })
+    assert.deepEqual(Object.fromEntries(activities.map(activity => [androidAttribute(activity, 'name'), androidAttribute(activity, 'configChanges')])), {
+      '.MainActivity': `${generatedFlags}|fontScale|assetsPaths`,
       'com.processone.fluux.push.AndroidPushTapActivity': null,
       'com.processone.shareinbox.ReceiveShareActivity': null,
     })
@@ -91,6 +145,7 @@ test('Android preparation emits network and activity configuration and installs 
     checkOverlays()
     prepareAndroid(project)
     assert.equal(readFileSync(manifest, 'utf8'), first)
+    assert.equal(readFileSync(activitySource, 'utf8'), firstActivity)
     assert.ok(parseXml(readFileSync(policyPath, 'utf8')).documentElement.isEqualNode(policy.documentElement))
     checkOverlays()
   } finally {
@@ -102,7 +157,7 @@ test('Android preparation installs the notification icon as a vector drawable wi
   const project = mkdtempSync(join(tmpdir(), 'fluux-android-'))
   try {
     const main = join(project, 'app/src/main')
-    mkdirSync(main, { recursive: true })
+    generatedMainActivity(main)
     writeFileSync(join(main, 'AndroidManifest.xml'), `<manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application><activity android:name=".MainActivity" /></application>
     </manifest>`)
@@ -121,6 +176,7 @@ test('Android preparation replaces the template launcher icons with the Fluux ic
   const project = mkdtempSync(join(tmpdir(), 'fluux-android-'))
   try {
     const main = join(project, 'app/src/main')
+    generatedMainActivity(main)
     mkdirSync(join(main, 'res/mipmap-mdpi'), { recursive: true })
     writeFileSync(join(main, 'res/mipmap-mdpi/ic_launcher.png'), 'template icon')
     writeFileSync(join(main, 'AndroidManifest.xml'), `<manifest xmlns:android="http://schemas.android.com/apk/res/android">
