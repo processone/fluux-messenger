@@ -12,6 +12,7 @@ const standard = fileURLToPath(new URL('../../../../apps/fluux/src-tauri/target/
 export type MixedBacklog = {
   items: { id: string; body: string; expired?: boolean }[]
   automatic?: 'initial' | 'interrupt' | 'inside' | 'disjoint' | 'resume'
+  saveFailure?: 'abort' | 'recover'
   checkGaps?: boolean
   duringPage?: boolean
   reconnect?: boolean

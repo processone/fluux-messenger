@@ -457,6 +457,66 @@ during recovery. MAM records server acceptance, not a read receipt. An
 unavailable archive, unstable page, missing first ID or gap inside the batch
 leaves delivery uncertain. The normal reconnect path does not opt users in.
 
+### Missing and changed keys during encrypted outbox recovery
+
+Use the same ejabberd and Conversations setup as `--burst-mam`.
+
+```sh
+npm run build:sdk
+npm run build -w @fluux/omemo
+npm run build -w @fluux/omemo-plugin
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --burst-keys
+```
+
+The Fluux SDK sender uses opportunistic encryption and persists eight texts.
+Conversations receives the first three before the stream expires. After the
+driver checks their order on Android, it stops Conversations and connects a
+legacy-only Fluux peer on the same account with the same device ID and a
+different key. This gives the test an independent receiver that can report
+which ciphertexts it decrypted.
+
+Each recovery reads the original outbox and checks MAM before retrying.
+The sender must emit no content while the replacement awaits approval,
+after explicit refusal, or after approval while its bundle is retracted.
+The old session cannot stand in for the missing new key. The test reopens
+the sender between decisions and checks both fingerprints' trust records.
+Restoring the bundle must deliver only the five outstanding IDs, encrypted
+and in order. A final cold reconciliation must send nothing.
+
+### Seeded disconnect and crash stress test
+
+Build the three packages and prepare the native bottles as described at
+the top of this file. The runner starts and stops its own loopback
+ejabberd on port 45381 for each seed. Use `--port` to change it.
+
+```sh
+python3 packages/omemo-plugin/src/live/recovery_stress.py "$LAB/bottles" --runs 16
+# Replay one schedule from the output
+python3 packages/omemo-plugin/src/live/recovery_stress.py "$LAB/bottles" --seed 1734 --runs 1
+```
+
+By default the runner chooses a random starting seed and runs eight
+consecutive seeds. Even seeds use OMEMO 2 and odd seeds use legacy OMEMO.
+Each seed reproduces the failure boundaries. Device keys, stanza IDs,
+message bodies and network timing remain independent. The runner stops
+at the first failure and removes the disposable database and profiles.
+
+Each run uses three Fluux SDK workers, a file-backed sender outbox and
+standard ejabberd MAM and PEP. The sender verifies one receiving device,
+refuses another and keeps opportunistic encryption enabled. The harness
+interrupts an 8–24 message burst after a prefix reaches the recipient.
+After stream expiry it can kill the sender during the MAM read. It also
+terminates the sender worker and cuts the transport at two distinct
+retry boundaries in seeded order. One recovery attempt must send no
+content when the harness makes a device list unavailable.
+
+Every restart reopens the sender's installation. Recovery must read the
+outbox and rediscover the delivered prefix itself. Checks cover persisted
+trust, rejected stale writes, encrypted recipients, archive order, raw
+delivery order, decrypted events, the chat timeline and claim cleanup.
+A final reconciliation must perform zero retries. The live harness tests
+SDK workers. Use the signed desktop lab for native Keychain and UI checks.
+
 ### Concurrent recovery from two Fluux devices
 
 Rebuild the SDK with `npm run build:sdk` and use the same local setup.
@@ -1401,6 +1461,34 @@ again in the latest preview. The driver checks all 18 rows in order
 and exactly once in IndexedDB and the rendered chat before and after
 unlock. The expected expired-key failure stays in place. Both gap markers
 must disappear and the final encrypted exchange must reuse the session.
+
+### Aborted IndexedDB save after an OMEMO session checkpoint
+
+Use the disposable macOS Keychain, ejabberd and Android emulator setup above.
+Rebuild the signed lab to include the checkpoint probe.
+
+```sh
+bash scripts/native-tests/omemo/build.sh rotation
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --mixed-mam-save-failure
+```
+
+Conversations sends three encrypted messages on an established session while
+Fluux is offline. The proxy admits only their MAM copies. With the Keychain
+locked, the driver checks the three pending rows in storage and in the chat.
+On unlock the lab requests an early checkpoint for the middle ciphertext
+only. This exercises the real session write and key retention with a short
+Android exchange. The plugin suite separately tests the production
+250-step checkpoint for legacy OMEMO and OMEMO 2.
+
+After the native write completes and the ratchet changes, the lab aborts
+the middle row's WebKit transaction after the put request succeeds. Both
+neighbors must commit while the middle ciphertext remains pending. Fluux
+is killed with SIGKILL and relaunched against the same profile. The proxy
+blocks further copies. A local digest checks that the new process loaded
+the saved ratchet. Only the middle row may need decryption. The driver
+checks all three messages exactly once in order in IndexedDB and in the
+chat, then verifies encrypted replies in both directions without a new
+key exchange.
 
 ### Connection loss during multi-gap recovery
 

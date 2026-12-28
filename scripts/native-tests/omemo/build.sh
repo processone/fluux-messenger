@@ -20,6 +20,24 @@ await build({ plugins: [{
   name: 'disposable-rotation-clock',
   enforce: 'pre',
   transform(code, id) {
+    if (id.endsWith('/omemo/src/account/OmemoAccount.ts')) {
+      // Only the disposable lab requests an early checkpoint. Keep the real
+      // archive eligibility checks, key retention and native session write.
+      const threshold = 'isArchiveCheckpoint(opened.received.advance)'
+      const saved = 'await this.store.saveSession(sessionKey, sid, packSession(meta, serializeRatchet(next)), senderIdentityKey)'
+      const anchor = 'const received = opts?.archive'
+      for (const token of [threshold, saved, anchor]) {
+        if (code.split(token).length !== 2) throw new Error('Missing archive checkpoint hook')
+      }
+      return code.replace(anchor, `
+        const probe = window.__mixedArchive
+        const target = opts?.archive && probe?.matchesPayload?.(msg.payload)
+        if (target && existing) await probe.loaded(existing.ratchet)
+        ${anchor}`)
+        .replace(threshold, `((target && probe.forceCheckpoint && opened.received.advance > 0) || ${threshold})`)
+        .replace(saved, `${saved}
+          if (target && received) await probe.saved(serializeRatchet(next))`)
+    }
     // Pause only deferred retries, before the SDK starts its decryption timeout.
     if (id.endsWith('/e2ee/deferredDecrypt.ts')) {
       const entry = '): Promise<RetryOutcome> {'
