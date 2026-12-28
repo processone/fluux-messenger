@@ -246,7 +246,8 @@ providers, contact those providers.
 Fluux does not host conversations: your XMPP provider and the operators of the rooms
 you join do, and they set and enforce the rules there. In a one-to-one chat you can
 block a contact from the chat or their profile, and in a room you can ignore a participant, a
-choice saved to your own XMPP account. These controls act on your own account and view. Fluux does not yet offer a
+choice saved to your own XMPP account. These controls act on your own account and view. Blocking is carried out by your XMPP
+server, so it works only if your provider supports and enforces it. Fluux does not yet offer a
 report button, and ProcessOne cannot remove content held by other operators. Report
 abuse to the operator of the room or server, or email
 [privacy@process-one.net](mailto:privacy@process-one.net) to tell ProcessOne about

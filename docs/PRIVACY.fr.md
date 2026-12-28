@@ -288,7 +288,8 @@ opérateurs des salons que vous rejoignez le font, et ils y fixent et appliquent
 les règles. Dans une conversation individuelle, vous pouvez bloquer un contact
 depuis la conversation ou son profil ; dans un salon, vous pouvez ignorer un participant, choix
 enregistré sur votre propre compte XMPP. Ces commandes agissent sur votre
-compte et votre affichage. Fluux ne propose pas encore de bouton de signalement,
+compte et votre affichage. Le blocage est exécuté par votre serveur XMPP : il ne
+fonctionne que si votre fournisseur le prend en charge et l'applique. Fluux ne propose pas encore de bouton de signalement,
 et ProcessOne ne peut pas retirer un contenu hébergé par d'autres opérateurs.
 Signalez un abus à l'opérateur du salon ou du serveur, ou écrivez à
 [privacy@process-one.net](mailto:privacy@process-one.net) pour signaler un usage

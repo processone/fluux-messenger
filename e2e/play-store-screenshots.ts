@@ -7,14 +7,15 @@
  * Each shot is a 360 x 640 CSS px portrait window at 3x, so the PNG is 1080 x 1920: Play's phone
  * screenshot size. The window carries the Pixel 7 user agent and the 24 px status bar and navigation
  * inset that an Android 16 emulator publishes to the page. A browser draws no status bar, so the
- * strip stays the app's background. Files go to docs/store/google-play/screenshots/<locale>/ unless
- * FLUUX_PLAY_SCREENSHOT_DIR names another folder.
+ * strip stays the app's background. Files go to test-results/play-screenshots/<locale>/, never over the
+ * native emulator captures committed in docs/store/google-play/screenshots, unless FLUUX_PLAY_SCREENSHOT_DIR
+ * names another folder. This is a browser fallback for quick checks, not a publishable source.
  */
 import { expect, test, devices, type Page } from '@playwright/test'
 import { mkdirSync } from 'fs'
 import { resolve } from 'path'
 
-const OUTPUT_DIR = resolve(process.env.FLUUX_PLAY_SCREENSHOT_DIR ?? 'docs/store/google-play/screenshots')
+const OUTPUT_DIR = resolve(process.env.FLUUX_PLAY_SCREENSHOT_DIR ?? 'test-results/play-screenshots')
 const LOCALES = [
   { dir: 'en-US', language: 'en' },
   { dir: 'fr-FR', language: 'fr' },

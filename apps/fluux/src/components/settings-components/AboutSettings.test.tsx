@@ -1,4 +1,4 @@
-/** Intent FLM-2287 (captain): the Google Play privacy policy link is public and also reachable in the app. */
+/** Intent (captain): the Google Play privacy policy link is public and also reachable in the app. */
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { AboutSettings } from './AboutSettings'

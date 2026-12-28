@@ -1,4 +1,4 @@
-/** Intent FLM-2287 (captain): PRIVACY.md and PRIVACY.fr.md say the same thing, and both cover Android and Google Play. */
+/** Intent (captain): PRIVACY.md and PRIVACY.fr.md say the same thing, and both cover Android and Google Play. */
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'

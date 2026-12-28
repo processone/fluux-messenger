@@ -3,8 +3,9 @@
 Working file for the first Google Play release of Fluux Messenger (application ID
 `net.processone.fluux`, release series v0.20). Everything here is prepared in the
 repository. Nothing has been entered in Play Console, uploaded, published or sent to
-testers. The Play Console account holder (ProcessOne) enters it and makes every
-declaration in its own name.
+testers. The Play Console account holder (ProcessOne) signs in, makes every declaration
+in its own name and approves what is submitted; after the holder consents, an automated browser session
+types the prepared entries into the Console.
 
 Settled choices: US English default listing with a French translation, free app,
 France as the first public market, internal testing first, adults (18+) as the
@@ -18,7 +19,7 @@ Contents: [listing](#listing-text-and-graphics) ·
 [reviewer access](#reviewer-access) ·
 [account creation and deletion](#account-creation-and-deletion) ·
 [abuse, blocking, reporting and child safety](#abuse-blocking-reporting-and-child-safety) ·
-[testers](#minimal-tester-list) · [open decision](#open-decision-before-a-closed-test-or-production)
+[testers](#minimal-tester-list) · [before a closed test or production](#before-a-closed-test-or-production)
 
 ## Listing text and graphics
 
@@ -44,31 +45,45 @@ chat with an attachment preview. They are native emulator captures of the curate
 data, with the UI in each language; the message texts in that data are English in both.
 
 Regenerate the screenshots on the Android emulator after an interface change. They are
-native captures of the real Android app in demo mode, dark theme, 1080 × 1920:
+native captures of the real Android app in demo mode, dark theme, 1080 × 1920. Run it
+from the repository root, on a fresh disposable emulator, never a personal device:
 
 ```bash
 # 1. Debug APK that opens the showcase demo scene (needs the Android SDK, NDK 27.2, JDK 21)
 npm run tauri:android:init
-cd apps/fluux && npx tauri android build --debug --apk --target aarch64 \
+npm run tauri:android:build -- --debug --apk --target aarch64 \
   --config src-tauri/tauri.android-demo.conf.json
-# 2. Phone-shaped AVD (1080 x 1920, 420 dpi, API 36, arm64), installed with `adb install`.
-#    Clean status bar: `adb shell cmd uimode night yes`, then the SystemUI demo-mode
-#    broadcasts (clock 1000, full battery, wifi level 4 fully connected, no notifications),
-#    and grant POST_NOTIFICATIONS so no permission dialog covers the app.
-# 3. Per language (Settings -> Language & Region), capture with `adb exec-out screencap -p`:
-#    Chats list; Emma Ward chat (opened at the live edge); Rooms -> Launch Crew;
-#    Emma Ward chat scrolled up one screen so the poster is whole.
-docs/store/google-play/graphics/build-graphics.sh   # feature graphics; needs rsvg-convert
+# 2. Create a new phone-shaped AVD (1080 x 1920, 420 dpi, API 36, arm64), install the APK
+#    from apps/fluux/src-tauri/gen/android/app/build/outputs/apk/universal/debug/ with
+#    `adb install`. Clean status bar: `adb shell cmd uimode night yes`, then the SystemUI
+#    demo-mode broadcasts (clock 1000, full battery, wifi level 4 fully connected, no
+#    notifications), and grant POST_NOTIFICATIONS so no permission dialog covers the app.
+# 3. Per language (Settings -> Language & Region; set the time format too: 12-hour for
+#    English, 24-hour for French), capture with `adb exec-out screencap -p`:
+#    Chats list; Emma Ward chat at the live edge; Rooms -> Launch Crew scrolled so the
+#    whole poll and the mention with its quoted reply are visible; Emma Ward chat scrolled
+#    up one screen so the whole poster shows under the date pill.
+# 4. Play rejects screenshots with an alpha channel, and adb writes RGBA. Convert them to
+#    24-bit RGB (the script stops if any pixel is not opaque); the icon needs 32-bit RGBA.
+python3 docs/store/google-play/png-encode.py rgb docs/store/google-play/screenshots/*/*.png
+python3 docs/store/google-play/png-encode.py rgba docs/store/google-play/graphics/icon-512.png
+# 5. Feature graphics (24-bit, no alpha); needs rsvg-convert.
+docs/store/google-play/graphics/build-graphics.sh
 ```
 
-Take each shot where no floating date pill covers text, and check it by eye. The
-`npm run play:screenshots` Chromium capture of the same scenes stays as a quick fallback
-that needs no emulator; it draws no status bar or native WebView, so do not publish it.
+Take each shot where no floating date pill covers text and no Android control is hidden,
+and check it by eye. Known limit: the quote-reply screenshot sits at the live edge of the
+thread, so the poster above it is cut under the header; the attachment screenshot shows
+the poster whole, and the feature graphic uses that one.
+
+`npm run play:screenshots` is a Chromium fallback that needs no emulator. It starts its
+own dev server and writes to `test-results/play-screenshots`, never over these files; it
+draws no status bar or native WebView, so do not publish it.
 
 ## Privacy policy and links
 
 The policy is `docs/PRIVACY.md` (English) and `docs/PRIVACY.fr.md` (French), kept
-aligned by a test. Public, non-PDF URLs that need no sign-in and that the public cannot edit:
+aligned by a structural test (same sections, contacts and cross-links; it does not prove the two texts mean the same, so review both together). Public, non-PDF URLs that need no sign-in and that the public cannot edit:
 
 - English: `https://github.com/processone/fluux-messenger/blob/main/docs/PRIVACY.md`
 - French: `https://github.com/processone/fluux-messenger/blob/main/docs/PRIVACY.fr.md`
@@ -89,7 +104,7 @@ inventory) from the Android build task before they go into the Console.
 | --- | --- | --- |
 | XMPP | Phone connects over TLS to the server of the account the user types in. ProcessOne operates no server for Android. Cleartext is blocked except loopback. | `tauri-android-prepare.mjs` network security config |
 | Messages, profile, contacts, presence | Exchanged with that server and the servers of contacts and rooms. | `docs/PRIVACY.md` |
-| Media | Upload to the HTTP upload service the user's server advertises; downloads, avatars and previews can contact hosts named by the server or message, which see the IP address. Files come from Android's picker; share-in copies one link or file (up to 20 MiB) into private storage until sent or deleted. | `docs/ANDROID_DEVELOPMENT.md` (receive shared content) |
+| Media | Upload to the HTTP upload service the user's server advertises; downloads, avatars and received images can contact hosts named by the server or message, which see the IP address. Files come from Android's picker; share-in copies one link or file (up to 20 MiB) into private storage until sent or deleted. | `docs/ANDROID_DEVELOPMENT.md` (receive shared content) |
 | Local storage | Message history, caches, drafts and the remembered login in private app storage; the login is encrypted with an Android Keystore key and excluded from backups. Logging out clears it; clearing storage or uninstalling deletes everything. | `docs/PRIVACY.md` (data kept on your device) |
 | Diagnostics | Local logs and an XMPP console only; the user exports them by hand. Nothing is sent. | `docs/PRIVACY.md` (analytics) |
 | Push | None in this release: no provider, no Firebase, no closed-app alerts. Local notifications while the app runs. | `docs/ANDROID_DEVELOPMENT.md` (closed-app push bridge) |
@@ -99,19 +114,36 @@ inventory) from the Android build task before they go into the Console.
 
 ## Data safety draft
 
-An internal-only track does not require the Data safety form, but this draft is
-ready for the first closed or production track. The account holder confirms the
-assumption in the first row, which is Google's judgement to make, not ours.
+Google's Data safety form is the account holder's to complete and judge; this draft only
+organises what the repository shows. Whether the form is needed for the internal track is
+for the holder to confirm in the Console; it is needed before a closed or production track.
 
-| Question | Draft answer |
-| --- | --- |
-| Does the app collect or share data, as Google defines it? | Yes. The app sends data off the device to servers the user chooses, not to ProcessOne. Declare it as collected, not shared, and state in the policy that the servers belong to the user's provider. A narrower reading (user-directed transfer, not collection) is possible; do not use it without the holder's agreement. |
-| Data types | Personal info: name and user IDs (XMPP address, display name, avatar). Messages: other in-app messages. Photos and videos, audio files, files and docs: only what the user attaches. Contacts in Google's sense (the address book) are not read; the XMPP roster is stored on the user's server. |
-| Purpose | App functionality and communications. Not analytics, advertising, personalisation or fraud prevention. |
-| Optional or required | Required to use the app, except attachments, which the user chooses. |
-| Encrypted in transit | Yes: all XMPP and upload traffic uses TLS; Android blocks cleartext. *Verify* with a capture on the pilot build. |
-| Deletion | Data on the device: uninstall or clear storage. Data on the server: only the provider can delete it, so the deletion-request question is answered "no way to request deletion from ProcessOne" with a link to the policy section Deleting your data. |
-| Security practices | Independent security review: no. Follows Play Families policy: no (adult audience). |
+The app has no ProcessOne backend, so the answers split by flow. Each row says where the
+data goes, and the holder decides how Google's definitions of "collect" and "share" apply
+to a transfer the user directs to a server they chose. Do not pick the narrower
+"user-directed transfer" reading without the holder's agreement.
+
+| Flow | Data types | Where it goes | Purpose | Optional? | Deletion |
+| --- | --- | --- | --- | --- | --- |
+| Sign-in and profile | Name and user IDs (XMPP address, display name, avatar) | The server of the account the user types in | App functionality, communications | Required to use the app | Provider deletes the account; the device is cleared by log out, clearing storage or uninstall |
+| Messages and rooms | Other in-app messages | That server and the servers of contacts and rooms | App functionality, communications | Required | Same; ProcessOne cannot delete server copies |
+| Attachments | Photos and videos, audio, files and documents the user picks or shares in | The HTTP upload service the user's server advertises | App functionality | User's choice, per file | Provider; local copies by clearing storage |
+| Received images, avatars, downloads | IP address seen by the host contacted | Hosts named by the server or a message | App functionality | Verify in the build whether the user can switch remote images off | Not applicable |
+| Diagnostics | None sent; logs stay on the device until the user exports them by hand | The user's chosen destination | Not collected by ProcessOne | Optional | Clear storage |
+| Advertising, analytics, crash reporting | None in the source | No destination | None | Not applicable | Not applicable |
+
+Contacts in Google's sense (the phone address book) are not read; the XMPP roster lives
+on the user's server.
+
+**Encryption in transit: pending.** The source blocks cleartext except loopback and the
+app connects with TLS, but whether Google's "encrypted in transit" answer is true for
+every flow (links, previews and downloads from third-party hosts may use any scheme the
+host offers, and a server operator may allow weak settings) is not established. Leave
+this answer open until the signed bundle's network security config and a capture on the
+pilot build have been checked; do not answer it from this draft.
+
+Security practices: independent security review, no. Follows Play Families policy, no
+(adult audience).
 
 ## Content rating (IARC) draft
 
@@ -119,7 +151,7 @@ Answers for the questionnaire, as the app stands. Google assigns the rating per 
 
 - Category: Communication, messaging.
 - Users can interact or exchange content: yes. User-generated content: yes. Shares user location: no. Digital purchases: no. Gambling, violence, sexual or drug content produced by the app: none.
-- Unrestricted internet access: links open in the phone's browser; the app has no built-in browser. Previews fetch page metadata.
+- Unrestricted internet access: links open in the phone's browser; the app has no built-in browser. The app does not fetch link-page metadata; it only loads received images and avatars.
 - Because chat and rooms are open to third-party content the app cannot moderate, expect a rating above the lowest tier. Answer honestly rather than aiming for a rating.
 
 ## Target audience and ads
@@ -129,14 +161,27 @@ Answers for the questionnaire, as the app stands. Google assigns the rating per 
 
 ## Reviewer access
 
-Play review of a production release needs working sign-in details because the app needs an account. Internal testing is not reviewed. Prepare, do not create yet:
+Google reviews each new app and update before it is available, including the first
+internal-testing release; that first review is usually quick but is not skipped, so
+complete App content before expecting the internal link to work. Because Fluux needs an
+account to show anything, the App access section must give reviewers working sign-in
+details. Prepare them, do not create anything yet:
 
-1. A disposable XMPP account on a test server the holder controls, with no real contacts or messages, and a second disposable account to exchange messages with.
-2. Credentials kept in Infinitary Secrets or the holder's password manager, never in this repository, an issue or a pull request. Enter them in Play Console → App content → App access.
-3. A note for the reviewer: "Sign in with the XMPP address and password given. Fluux has no sign-up. Send a message to the second account to see a chat."
-4. Delete both accounts after review.
+1. A disposable XMPP account on a test server the holder controls, with no real contacts
+   or messages, and a second disposable account to exchange messages with.
+2. The password lives only in the holder's password manager or Infinitary Secrets, and
+   goes into Play Console → App content → App access, where Google stores it. It never
+   goes in this repository, an issue, a pull request or a story. Give the reviewer the
+   XMPP address, server and password as separate fields, plus any steps.
+3. Instructions for the reviewer: "Fluux has no sign-up. Open the app, enter the XMPP
+   address and password given, and sign in. Send a message to the second account to see
+   a chat." Add that the server is a test server, not operated by ProcessOne.
+4. Keep both accounts alive until Google has finished its review and the pilot is over,
+   then delete them. Deleting early makes review fail on sign-in.
 
-Which test server hosts them is an open choice for the holder; this task created nothing.
+Which test server hosts the accounts is an open choice for the holder; this task created
+nothing. After the holder consents, an automated browser session enters these values in the Console;
+the holder keeps only the sign-in, the declarations and the final approval.
 
 ## Account creation and deletion
 
@@ -148,7 +193,7 @@ Checked in the code and policy on this branch.
 
 | Control | State | Evidence |
 | --- | --- | --- |
-| Block a one-to-one contact | Present: Block in the one-to-one chat header and in the contact's profile sends an XMPP blocking command (XEP-0191) to the server, and the blocklist syncs. | `ChatHeader.tsx`, `ContactProfileView.tsx`, `SUPPORTED_XEPS.md` |
+| Block a one-to-one contact | Present, provider-dependent: Block in the one-to-one chat header and in the contact's profile sends an XMPP blocking command (XEP-0191) to the server, and the blocklist syncs. It works only where the account's server supports XEP-0191 and enforces it; Fluux cannot enforce it on a server that does not, and the policy and the store text must not promise otherwise. | `ChatHeader.tsx`, `ContactProfileView.tsx`, `SUPPORTED_XEPS.md` |
 | Ignore a room participant | Present: hides their messages for you; stored in your own account. | `docs/XEP-IGNORED_USERS.md` |
 | Moderate a room | Moderators can kick and ban from the occupant panel. This is not a report to the developer. | `OccupantPanel.tsx` |
 | In-app report of a user or message | **Absent.** No report action, no XEP-0377 spam report, no feedback address in the message or room menus. The only in-app outbound link is "Report an issue", a public GitHub issue tracker, unsuitable for abuse or child-safety reports. | search of `apps/fluux/src`, `packages/fluux-sdk/src` |
@@ -168,10 +213,10 @@ federated service, and a policy of "ask the server operator" does not give users
 The Windows Store plan reaches the same conclusion for the same code
 ([`MICROSOFT_STORE.md`](MICROSOFT_STORE.md), reporting row).
 
-Result: blocking is met for one-to-one chat. In-app reporting, user-facing rules and a
-confirmed safety contact are **not covered**. Per the plan, no closed test and no
-production request is to be prepared until the holder decides how to close this. Internal
-testing, which does not open the listing, is unaffected.
+Result: blocking is present for one-to-one chat but depends on the user's server supporting it, which the pilot should confirm on the test server. In-app reporting, user-facing rules and a
+confirmed safety contact are **not covered**. No closed test and no production
+request is prepared until they exist. Internal testing, which does not open the listing,
+is unaffected.
 
 ## Minimal tester list
 
@@ -188,16 +233,11 @@ Internal testing allows up to 100 testers; add nobody else for the pilot. If Goo
 requires a closed test for this account, internal testers do not count toward its 12
 testers over 14 days.
 
-## Open decision before a closed test or production
+## Before a closed test or production
 
-Not covered: an in-app report path (and the rules and contact that go with it). Choices
-for the holder:
-
-1. **Standalone fix:** add a Report action to a message and to a user in chats and
-   rooms. It sends the details the user confirms to a reviewed safety address (or an
-   XMPP spam report where the server supports it), plus the rules page and a confirmed
-   contact. Most work; keeps the worldwide scope.
-2. **Narrower scope:** stay on internal testing only, with the listing unpublished,
-   until the report path exists. No Console exposure; no public users.
-3. **Wait:** hold Play work until Fluux has a report feature on all platforms (it is
-   also an open item for the Windows Store).
+Already settled for this release: internal testing first, France as the first public
+market, and a pilot with few testers. In-app reporting, published rules and a staffed
+safety contact are not built. They are the prerequisite before any closed test or
+production request; this file prepares neither. The internal track needs none of them
+because it does not open the listing, and the pilot must not be widened until they exist.
+Reporting is also open for the Windows Store.

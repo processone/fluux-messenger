@@ -9,12 +9,12 @@ export default defineConfig({
   timeout: 120_000,
   fullyParallel: false,
   retries: 0,
-  use: { baseURL: 'http://localhost:5173' },
+  use: { baseURL: 'http://localhost:5199' },
   webServer: {
     cwd: '..',
-    command: 'npm run dev',
-    url: 'http://localhost:5173',
-    reuseExistingServer: true,
+    command: 'npm run dev -w @xmpp/fluux -- --port 5199 --strictPort',
+    url: 'http://localhost:5199',
+    reuseExistingServer: false,
     timeout: 60_000,
   },
 })
