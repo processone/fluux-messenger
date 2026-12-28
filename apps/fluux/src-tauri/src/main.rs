@@ -3256,14 +3256,25 @@ mod tests {
     #[ignore = "writes to the keyring of the account running it; run on a disposable account"]
     fn desktop_keyring_probe() {
         let fail_after = std::env::var("FLUUX_KEYRING_PROBE_FAIL").ok();
-        // Windows reaches these passes' entries as it does once a sweep
-        // succeeded on this PC: by the names the app holds.
         #[cfg(windows)]
-        let keyring = DesktopKeyring {
-            service: PROBE_SERVICE,
-            sweep_mark: None,
-            swept: Box::leak(Box::new(std::sync::atomic::AtomicBool::new(true))),
+        let scratch = ScratchFolder(std::env::temp_dir().join(format!("fluux-keyring-probe-{}", std::process::id())));
+        // A store as the app finds it in a later run once a sweep succeeded
+        // on this PC: its mark says so, so an erase lists nothing and reaches
+        // entries by the names the app holds. Without a mark, its erase
+        // would fail instead, since a sweep then cannot be recorded.
+        #[cfg(windows)]
+        let swept_on_this_pc = |service: &'static str| {
+            let mark = scratch.0.join("swept").join(service).join(CREDENTIAL_SWEEP_FILE);
+            std::fs::create_dir_all(mark.parent().unwrap()).unwrap();
+            std::fs::write(&mark, SWEPT).unwrap();
+            DesktopKeyring {
+                service,
+                sweep_mark: Some(mark),
+                swept: Box::leak(Box::new(std::sync::atomic::AtomicBool::new(false))),
+            }
         };
+        #[cfg(windows)]
+        let keyring = swept_on_this_pc(PROBE_SERVICE);
         #[cfg(not(windows))]
         let keyring = DesktopKeyring { service: PROBE_SERVICE };
         #[cfg(target_os = "linux")]
@@ -3326,18 +3337,13 @@ mod tests {
         {
             use credentials::SecretStore;
             const LOOKALIKE_SERVICE: &str = "other.com.processone.fluux.keyring-probe";
-            let scratch = ScratchFolder(std::env::temp_dir().join(format!("fluux-keyring-probe-{}", std::process::id())));
             let mark = scratch.0.join("local").join(CREDENTIAL_SWEEP_FILE);
             let probe = DesktopKeyring {
                 service: PROBE_SERVICE,
                 sweep_mark: Some(mark.clone()),
                 swept: Box::leak(Box::new(std::sync::atomic::AtomicBool::new(false))),
             };
-            let lookalike = DesktopKeyring {
-                service: LOOKALIKE_SERVICE,
-                sweep_mark: None,
-                swept: Box::leak(Box::new(std::sync::atomic::AtomicBool::new(true))),
-            };
+            let lookalike = swept_on_this_pc(LOOKALIKE_SERVICE);
             for name in PROBE_SIGN_INS.into_iter().chain([PROBE_KEPT]) {
                 assert!(lookalike.get(name).unwrap().is_none(), "{LOOKALIKE_SERVICE} already holds {name}");
             }
