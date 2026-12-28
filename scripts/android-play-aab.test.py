@@ -143,7 +143,13 @@ class FrontendTest(unittest.TestCase):
                 lane["check_frontend"](self.tree(*names))
 
 
-JAVA = shutil.which("java") and shutil.which("keytool") and shutil.which("jarsigner")
+def has_jdk():
+    # macOS ships /usr/bin/java stubs that fail when no JDK is installed.
+    return all(shutil.which(tool) and subprocess.run([tool, *args], capture_output=True).returncode == 0
+               for tool, args in (("java", ["-version"]), ("keytool", ["-help"]), ("jarsigner", ["-help"])))
+
+
+JAVA = has_jdk()
 
 
 @unittest.skipUnless(JAVA, "needs a JDK")
