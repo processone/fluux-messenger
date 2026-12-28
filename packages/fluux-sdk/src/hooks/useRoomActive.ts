@@ -1,6 +1,7 @@
 import { isSpamModerated } from '../utils/moderation'
 import { rowRefOfPointer } from '../stores/shared/readPointer'
 import { getMessageIngressVersion } from '../stores/shared/messageIngress'
+import { sameJumpTarget } from './shared/sameJumpTarget'
 import type { MessageRowRef } from '../utils/messageIdentity'
 import { useCallback, useMemo } from 'react'
 import { roomStore, roomReadStateGeneration } from '../stores/roomStore'
@@ -313,10 +314,6 @@ export function useRoomActive() {
     roomStore.getState().clearAnimation()
   }, [])
 
-  const clearTargetMessageId = useCallback(() => {
-    roomStore.getState().setTargetMessageId(null)
-  }, [])
-
   const setDraft = useCallback((roomJid: string, text: string) => {
     roomStore.getState().setDraft(roomJid, text)
   }, [])
@@ -442,7 +439,6 @@ export function useRoomActive() {
       setRoomNotifyLevel,
       sendEasterEgg,
       clearAnimation,
-      clearTargetMessageId,
       restoreRoomAvatarFromCache,
       setRoomAvatar,
       clearRoomAvatar,
@@ -486,7 +482,6 @@ export function useRoomActive() {
       setRoomNotifyLevel,
       sendEasterEgg,
       clearAnimation,
-      clearTargetMessageId,
       restoreRoomAvatarFromCache,
       setRoomAvatar,
       clearRoomAvatar,
@@ -509,6 +504,14 @@ export function useRoomActive() {
     ]
   )
 
+  // The store can advance before React commits the next list target.
+  const clearTargetMessageId = useCallback(() => {
+    const state = roomStore.getState()
+    if (state.activeRoomJid === activeRoomJid && sameJumpTarget(targetMessageId, state.targetMessageId)) {
+      state.setTargetMessageId(null)
+    }
+  }, [activeRoomJid, targetMessageId])
+
   // Memoize the entire return value to prevent render loops
   return useMemo(
     () => ({
@@ -520,6 +523,7 @@ export function useRoomActive() {
       activeTypingUsers,
       activeAnimation,
       targetMessageId,
+      clearTargetMessageId,
       activeHistoryState,
       firstNewMessageRow: activeFirstNewMessageRow,
       firstNewMessageIsProvisional: activeFirstNewMessageIsProvisional,
@@ -540,6 +544,7 @@ export function useRoomActive() {
       activeTypingUsers,
       activeAnimation,
       targetMessageId,
+      clearTargetMessageId,
       activeHistoryState,
       activeFirstNewMessageRow,
       activeFirstNewMessageIsProvisional,
