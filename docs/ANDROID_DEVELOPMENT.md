@@ -190,6 +190,56 @@ The current Android cells are `session`, `tls`, `resume`, `files`,
 observations with the matching physical-device evidence. Do not mark missing
 cells as passed. No Play Store upload or Android auto-updater is involved.
 
+## Build and verify a Google Play bundle
+
+The Play lane produces an Android App Bundle (AAB) and is separate from the
+GitHub APK lane above: it shares the version-code rule and the same generated
+project, but has its own scripts (`scripts/android-play-aab.py`), build action
+(`.github/actions/build-android-play-aab`) and manual workflow
+(`.github/workflows/android-play-aab.yml`). The input is an exact commit and a
+display version, never a tag, so no tag exists only for Play. The pilot targets
+`0.20.0-rc.1` (version code `2000065`) and the release `0.20.0` (`2000099`),
+after checking those codes against the Play and GitHub history; `--expect-code`
+makes the build refuse any other code.
+
+The build keeps `net.processone.fluux`, ARM64 only, minSdk 24, no debug suffix,
+and adds no Firebase or demo configuration. The workflow runs from `main`, builds
+a commit that is an ancestor of `main`, holds no signing secret and publishes
+nothing. Reproduce it on a disposable checkout (`WORK` is a fresh scratch folder
+outside it, `BUNDLETOOL` the pinned `bundletool-all-1.18.3.jar`, SHA-256
+`a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29`):
+
+```bash
+COMMIT=$(git rev-parse HEAD)
+python3 -B scripts/android-play-aab.py configure 0.20.0-rc.1 "$COMMIT" "$WORK/tauri.conf.json" --expect-code 2000065
+npm ci
+npm run tauri:android:init -w @xmpp/fluux -- --config "$WORK/tauri.conf.json"
+npm run tauri:android:bundle -- --target aarch64 --config "$WORK/tauri.conf.json"
+python3 -B scripts/android-play-aab.py collect "$TOOLS" "$BUNDLETOOL" 0.20.0-rc.1 "$WORK/unsigned.aab"
+python3 -B scripts/android-play-aab.py record 0.20.0-rc.1 "$COMMIT" "$WORK/unsigned.aab" "$WORK/source.tar"
+```
+
+`collect` stops at the first deviation. It checks the package, version name and
+code, minSdk 24, an effective `targetSdkVersion` of at least 36, a
+non-debuggable application, the exact permission set (`INTERNET`,
+`ACCESS_NETWORK_STATE`, `POST_NOTIFICATIONS` and the androidx receiver
+permission), ARM64-only native libraries with 16 KiB ELF load alignment, a
+`BundleConfig.pb` that requests 16 KiB alignment, no Firebase or Google Play
+services classes, and the ZIP alignment of the universal APK that bundletool
+derives from the bundle. `record` prints the bundle SHA-256 and writes an
+`git archive` of the exact commit with its SHA-256: the corresponding AGPL source
+for that bundle.
+
+Signing is a separate step. Play accepts a bundle signed by the dedicated upload
+key, which differs from the application signing key that Play holds and from the
+GitHub APK key. The `sign` and `verify` commands take the keystore path, alias and
+pinned certificate SHA-256 explicitly and read passwords only from
+`FLUUX_ANDROID_KEYSTORE_PASSWORD` and `FLUUX_ANDROID_KEY_PASSWORD`. Qualify them
+with a disposable key. Generating or using the production upload key, or reaching
+existing key material, needs the custodian's exact approval first and runs only
+through the protected signing path. Importing into Play and enrolling or
+transferring the application signing key are outside this lane.
+
 ## Keyboard and composer
 
 `KeyboardInsetsPlugin.kt` reports `data-keyboard-docked` on `<html>` only when the

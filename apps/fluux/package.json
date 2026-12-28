@@ -41,6 +41,8 @@
     "tauri:android:dev": "tauri android dev",
     "pretauri:android:build": "npm run tauri:android:prepare",
     "tauri:android:build": "tauri android build --apk",
+    "pretauri:android:bundle": "npm run tauri:android:prepare",
+    "tauri:android:bundle": "tauri android build --aab",
     "pretauri:ios:init": "node scripts/mobile-share-resources.mjs",
     "lint:compiler": "node scripts/checkReactCompiler.mjs && node --test scripts/checkReactCompiler.test.mjs"
   },

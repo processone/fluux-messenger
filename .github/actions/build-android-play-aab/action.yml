@@ -1,0 +1,59 @@
+name: Build the Fluux Google Play AAB
+description: Build and verify one unsigned ARM64 Android App Bundle from an exact, checked-out commit.
+inputs:
+  version:
+    description: Display version, such as 0.20.0-rc.1. No tag is required.
+    required: true
+  commit:
+    description: Full commit SHA of the checkout.
+    required: true
+  expect-code:
+    description: Version code the Play history was checked against.
+    required: true
+outputs:
+  aab:
+    description: Absolute path to the verified unsigned bundle.
+    value: ${{ steps.collect.outputs.aab }}
+runs:
+  using: composite
+  steps:
+    - name: Configure the exact checkout
+      id: configure
+      shell: bash
+      env:
+        PLAY_VERSION: ${{ inputs.version }}
+        PLAY_COMMIT: ${{ inputs.commit }}
+        PLAY_CODE: ${{ inputs.expect-code }}
+      run: |
+        directory=$(mktemp -d "$RUNNER_TEMP/fluux-play.XXXXXXXX")
+        python3 -B scripts/android-play-aab.py configure "$PLAY_VERSION" "$PLAY_COMMIT" "$directory/tauri.conf.json" --expect-code "$PLAY_CODE"
+        echo "directory=$directory" >> "$GITHUB_OUTPUT"
+    - uses: ./.github/actions/setup-android
+      with:
+        config: ${{ steps.configure.outputs.directory }}/tauri.conf.json
+    - name: Install the pinned bundletool
+      id: bundletool
+      shell: bash
+      env:
+        DIRECTORY: ${{ steps.configure.outputs.directory }}
+      run: |
+        jar="$DIRECTORY/bundletool-all-1.18.3.jar"
+        curl --fail --silent --show-error --location --output "$jar" \
+          https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+        echo 'a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  '"$jar" | sha256sum --check --strict -
+        echo "jar=$jar" >> "$GITHUB_OUTPUT"
+    - name: Build the non-debug ARM64 bundle
+      shell: bash
+      env:
+        TAURI_ANDROID_CONFIG: ${{ steps.configure.outputs.directory }}/tauri.conf.json
+      run: npm run tauri:android:bundle -- --target aarch64 --config "$TAURI_ANDROID_CONFIG"
+    - name: Verify the unsigned bundle
+      id: collect
+      shell: bash
+      env:
+        PLAY_VERSION: ${{ inputs.version }}
+        AAB: ${{ steps.configure.outputs.directory }}/unsigned.aab
+        BUNDLETOOL: ${{ steps.bundletool.outputs.jar }}
+      run: |
+        python3 -B scripts/android-play-aab.py collect "$ANDROID_HOME/build-tools/36.0.0" "$BUNDLETOOL" "$PLAY_VERSION" "$AAB"
+        echo "aab=$AAB" >> "$GITHUB_OUTPUT"
