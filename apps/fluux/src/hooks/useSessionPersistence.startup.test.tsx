@@ -526,6 +526,45 @@ describe('useSessionPersistence — startup owner', () => {
       expect(mockConnect).not.toHaveBeenCalled()
     })
 
+    // On iPhone a reload can land after the form stored another account or
+    // server, before it retired the tab session it replaced: that session must
+    // not reopen the earlier account, and one that fits the stored choice stays.
+    describe('when a reload on iPhone still holds the tab session of an earlier choice', () => {
+      const FIRST = 'first@example.com'
+      beforeEach(() => {
+        setPlatformForTesting({ shell: 'mobile', os: 'ios' })
+        saveSession(FIRST, 'session-pw', 'example.com')
+        mockGetCredentials.mockResolvedValue({ jid: FIRST, password: 'first-pw', server: 'example.com' })
+      })
+
+      it.each([
+        { change: 'account', jid: 'second@example.com', server: 'example.com' },
+        { change: 'server', jid: FIRST, server: 'other.example.net' },
+      ])('does not sign in with it once another $change is stored', async ({ jid, server }) => {
+        seedKeychain(jid, server)
+        const { result, rerender } = renderHook(() => useSessionPersistence())
+        await flush()
+        rerender()
+        await waitFor(() => expect(result.current.startupPending).toBe(false))
+        expect(mockConnect).not.toHaveBeenCalled()
+        expect(getSession()).toBeNull()
+      })
+
+      it('expects no reconnect when nothing else is saved', () => {
+        localStorage.setItem('xmpp-last-jid', 'second@example.com')
+        localStorage.setItem('xmpp-last-server', 'example.com')
+        expect(startupReconnectExpected()).toBe(false)
+      })
+
+      it('signs in with it when it fits the account and server stored', async () => {
+        seedKeychain(FIRST, 'example.com')
+        renderHook(() => useSessionPersistence())
+        await waitFor(() => expect(mockConnect).toHaveBeenCalledTimes(1))
+        expect(mockConnect).toHaveBeenCalledWith(expect.objectContaining({ jid: FIRST, password: 'session-pw' }))
+        expect(mockGetCredentials).not.toHaveBeenCalled()
+      })
+    })
+
     // FLM-2167 review: a save that landed after an unticked Remember me sign-in
     // leaves the saved-password flag set; the saved choice still says no.
     it('does not reopen on Android a saved sign-in once Remember me was unticked', async () => {

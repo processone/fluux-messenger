@@ -943,7 +943,9 @@ stores both keys in one confirmed native write (`persistNativeLocalItems`); when
 form shows why and does not sign in. A sign-in submitted while an earlier one's write is still pending
 first waits for it (`nativeLocalWritesSettled`), so it compares with what that write left on disk, and
 the replaced tab session is removed once the new choice is stored, even when an edit or a link stops
-that sign-in there.
+that sign-in there. A reload can still land between that write and the session's removal, so on a
+keychain platform startup restores a tab session only when it fits the account and server last entered,
+and removes one that does not (`restorableSession` in `useSessionPersistence`).
 
 The keychain service name stays `com.processone.fluux`. On macOS, `macos_secrets.rs` packs
 remembered credentials, `last_user`, OpenPGP passphrases (including inactive accounts), and the MCP token

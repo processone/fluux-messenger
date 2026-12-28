@@ -45,7 +45,22 @@ export interface SessionPersistence {
 export function startupReconnectExpected(): boolean {
   if (!isStartupReconnectAllowed() || isShuttingDown()) return false
   if (useLoginPrefillStore.getState().prefill) return false
-  return getSession() !== null || standaloneStartupReconnect() !== null
+  return restorableSession() !== null || standaloneStartupReconnect() !== null
+}
+
+/**
+ * The tab session a reload may sign in from. Where a password is saved, the
+ * form stores the account and server chosen before it retires a session for
+ * another one, and on iPhone a reload can land between the two: a session
+ * that no longer fits the stored choice is not restored. Web keeps every tab's
+ * session, since another tab may have chosen since.
+ */
+function restorableSession(): SessionData | null {
+  const session = getSession()
+  if (!session || !platform().nativeKeychain) return session
+  const lastJid = localStorage.getItem('xmpp-last-jid')
+  const lastServer = localStorage.getItem('xmpp-last-server') ?? ''
+  return !lastJid || savedSignInFits(session, lastJid, lastServer) ? session : null
 }
 
 /**
@@ -304,11 +319,14 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
         await ensureDeepLinkRouter()
         if (startupObsolete(epoch)) return
       }
-      const session = getSession()
+      const session = restorableSession()
       if (session) {
         await reconnectFromSession(epoch, session)
         return
       }
+      // The form would have retired it; the FAST token and the keychain below
+      // check the stored choice themselves.
+      if (getSession()) clearSession()
       const standalone = standaloneStartupReconnect()
       if (standalone?.kind === 'fast-token') {
         await connectWithFastToken(epoch, standalone.jid, standalone.server)
