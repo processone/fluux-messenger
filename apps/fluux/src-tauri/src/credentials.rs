@@ -31,9 +31,11 @@ pub trait SecretStore {
     fn set(&self, account: &str, secret: &str) -> Result<(), String>;
     /// Succeeds when the item does not exist.
     fn delete(&self, account: &str) -> Result<(), String>;
-    /// Erases every copy `delete` would but the one `get` reads: an erase
-    /// that leaves a later sign-in still removes its older copies (macOS).
-    fn delete_copies(&self, _account: &str) -> Result<(), String> {
+    /// Erases every copy `delete` would but the one `get` reads, which holds
+    /// the save at `keep` (none for the pointer): an erase that leaves a later
+    /// sign-in still removes its older copies (macOS, Linux). A copy not
+    /// proven older stays, and the erase fails, to try again.
+    fn delete_copies(&self, _account: &str, _keep: Option<Order>) -> Result<(), String> {
         Ok(())
     }
     /// The account names of every item in this store, read from item
@@ -111,6 +113,14 @@ pub fn save(store: &impl SecretStore, credentials: &StoredCredentials) -> Result
 /// Every request carries one, and nothing else orders them.
 pub type Order = (u64, u64);
 
+/// A page's number (see [`Coordinator::begin_page`]), and whether it is
+/// proven later than every saved entry an erase on it can find.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct CredentialPage {
+    pub page: u64,
+    pub proven: bool,
+}
+
 /// A saved entry: the sign-in and the place of the save that wrote it, kept
 /// in one item so that neither outlasts the other.
 #[derive(Serialize)]
@@ -134,6 +144,36 @@ pub fn written_order(secret: &str) -> Result<Option<Order>, serde_json::Error> {
     serde_json::from_str::<Stamp>(secret).map(|stamp| stamp.order)
 }
 
+/// Of the copies of one account's entry, for a store that can hold it more
+/// than once (Linux), the copy holding the latest place; one an earlier
+/// version wrote holds none, the earliest. None when a copy's place does not
+/// parse: nothing then tells which copy is the latest.
+#[cfg(any(target_os = "linux", test))]
+pub fn latest_copy(copies: Vec<String>) -> Option<String> {
+    let mut latest: Option<(Option<Order>, String)> = None;
+    for copy in copies {
+        let place = written_order(&copy).ok()?;
+        if latest.as_ref().is_none_or(|(held, _)| place > *held) {
+            latest = Some((place, copy));
+        }
+    }
+    latest.map(|(_, copy)| copy)
+}
+
+/// Whether an erase that keeps the save at `keep` removes this copy of its
+/// account's entry: one proven older, holding no place or an earlier one,
+/// goes, and so does every copy of that save but the first, which `kept`
+/// then marks. None for a copy whose place does not parse or is later:
+/// nothing proves it older, so it stays.
+#[cfg(any(target_os = "linux", test))]
+pub fn erases_copy(copy: &str, keep: Order, kept: &std::cell::Cell<bool>) -> Option<bool> {
+    match written_order(copy).ok()? {
+        Some(place) if place > keep => None,
+        Some(place) if place == keep => Some(kept.replace(true)),
+        _ => Some(true),
+    }
+}
+
 fn write_entry(store: &impl SecretStore, credentials: &StoredCredentials, order: Option<Order>) -> Result<(), String> {
     let json = serde_json::to_string(&Entry { credentials, order })
         .map_err(|e| format!("Failed to serialize credentials: {e}"))?;
@@ -155,14 +195,14 @@ pub fn load(store: &impl SecretStore) -> Result<Option<StoredCredentials>, Strin
 /// `Coordinator::erase` outside `COORDINATOR`, for a fixture.
 #[cfg(test)]
 pub fn delete(store: &impl SecretStore) -> Result<(), String> {
-    erase(store, &[], ALL, &BTreeMap::new()).map(drop)
+    erase(store, &[], ALL, true).map(drop)
 }
 
 /// An explicit `Coordinator::erase` outside `COORDINATOR`, for a fixture.
 #[cfg(test)]
 pub fn delete_explicit(store: &impl SecretStore) -> Result<(), String> {
     store.retry_denied_access(LAST_USER)?;
-    erase(store, &[], ALL, &BTreeMap::new()).map(drop)
+    erase(store, &[], ALL, true).map(drop)
 }
 
 /// An erase asked for after every save, which leaves no sign-in.
@@ -178,18 +218,19 @@ const ALL: Order = (u64::MAX, u64::MAX);
 /// old-copy cleanup failure after it already erased the entry itself.
 ///
 /// An entry a save asked for after `order` wrote stays, as spelled, read from
-/// the entry itself; its older copies go. One the store cannot read, or
-/// whose place does not parse, stays when `saved`, the place of each
-/// account's latest save the app began writing, says it came after `order`
-/// (Linux refuses to read an account it holds twice, though it erases both);
-/// otherwise it goes. The pointer then names the latest entry that stays, or
+/// the entry itself; its older copies go. That place proves the save came
+/// after the erase only when `proven`, the erase's page numbered after every
+/// entry it can find (see [`Coordinator::begin_page`]). An entry the erase
+/// cannot prove older or later stays, and the erase fails, to try again: one
+/// the store cannot read, whose place does not parse, or with a later place
+/// when not `proven`. The pointer then names the latest entry that stays, or
 /// goes with the rest, unless the entry it names failed to go. Answers the
 /// entries that stay, with their places.
 fn erase(
     store: &impl SecretStore,
     known: &[String],
     order: Order,
-    saved: &BTreeMap<String, Order>,
+    proven: bool,
 ) -> Result<BTreeMap<String, Order>, String> {
     let pointer = store.get(LAST_USER);
     let listing = store.names();
@@ -208,29 +249,31 @@ fn erase(
     let mut failed = BTreeSet::new();
     let mut stays: BTreeMap<String, Order> = BTreeMap::new();
     for jid in &accounts {
-        let later = match store.get(jid) {
-            Ok(Some(json)) => written_order(&json).unwrap_or_else(|_| saved.get(jid).copied()),
-            Ok(None) => None,
-            Err(_) => saved.get(jid).copied(),
-        }
-        .filter(|&written| written > order);
-        let erased = match later {
-            Some(written) => {
+        let written = match store.get(jid) {
+            Ok(Some(json)) => written_order(&json).ok(),
+            Ok(None) => Some(None),
+            Err(_) => None,
+        };
+        let erased = match written {
+            Some(Some(written)) if written > order && proven => {
                 stays.insert(jid.clone(), written);
-                store.delete_copies(jid)
+                store.delete_copies(jid, Some(written))
             }
-            None => store.delete(jid).inspect_err(|_| {
-                failed.insert(jid.clone());
-            }),
+            Some(Some(written)) if written > order => Err(unordered(jid)),
+            Some(_) => store.delete(jid),
+            None => Err(unordered(jid)),
         };
         if let Err(error) = erased {
+            if !stays.contains_key(jid) {
+                failed.insert(jid.clone());
+            }
             first_error.get_or_insert(error);
         }
     }
     let latest = stays.iter().max_by_key(|&(_, written)| written).map(|(jid, _)| jid);
     let pointer_stays = match &pointer {
         Ok(Some(jid)) if Some(jid) == latest => {
-            if let Err(error) = store.delete_copies(LAST_USER) {
+            if let Err(error) = store.delete_copies(LAST_USER, None) {
                 first_error.get_or_insert(error);
             }
             true
@@ -264,10 +307,15 @@ fn erase(
     first_error.map_or(Ok(stays), Err)
 }
 
+/// Why an erase leaves an entry it cannot order against itself.
+fn unordered(jid: &str) -> String {
+    format!("The saved sign-in of {jid} could not be read in full, so it was neither erased nor kept")
+}
+
 /// The latest place written into an entry holding credentials that the
-/// store's listing, the pointer or `known` names, and whether every one of
-/// them was read.
-fn latest_written(store: &impl SecretStore, known: &[String]) -> (Option<Order>, bool) {
+/// store's listing, the pointer or `known` names, and, when every one of
+/// them was read, their names.
+fn latest_written(store: &impl SecretStore, known: &BTreeSet<String>) -> (Option<Order>, Option<BTreeSet<String>>) {
     let pointer = store.get(LAST_USER);
     let listing = store.names();
     let mut complete = pointer.is_ok() && listing.is_ok();
@@ -282,7 +330,7 @@ fn latest_written(store: &impl SecretStore, known: &[String]) -> (Option<Order>,
             Err(_) => complete = false,
         }
     }
-    (latest, complete)
+    (latest, complete.then_some(accounts))
 }
 
 /// Whether the store's own listing names the pointer, and so every entry the
@@ -313,7 +361,8 @@ fn same_account(jid: &str) -> String {
 /// one can arrive after a restart; the place alone decides. A save writes its
 /// place into the entry it saves, in one step with it, and writes nothing
 /// once an erase asked for after it was recorded. An erase removes every
-/// entry not written by a save asked for after it, whenever it arrives, and
+/// entry not written by a save asked for after it, whenever it arrives,
+/// leaves one it cannot order for a later run (see [`erase`]), and
 /// recording it touches no store, so logout can record it before the page
 /// goes; the app then starts that erase, and every later save, read or erase
 /// resumes it until it succeeds. A save first runs an erase recorded before
@@ -333,9 +382,9 @@ struct State {
     /// [`same_account`]: an earlier save of the account arriving later writes
     /// nothing, and only the latest save moves the pointer.
     saved_at: BTreeMap<String, Order>,
-    /// Whether this launch read the places in every saved entry it could find
-    /// (see [`Coordinator::begin_page`]).
-    recovered: bool,
+    /// The accounts whose saved entries this launch read the places of,
+    /// once it read every one it looked for (see [`Coordinator::begin_page`]).
+    read: Option<BTreeSet<String>>,
     kept: Kept,
 }
 
@@ -343,15 +392,11 @@ struct State {
 #[derive(Default, Serialize, Deserialize)]
 struct Kept {
     /// Accounts this app saved a sign-in for, as spelled when saved, until an
-    /// erase removes it, with the place of the latest save that wrote it: a
-    /// store that lists nothing (Windows) is erased by these exact names, and
-    /// an entry an erase cannot read stays when its save came after the erase.
-    /// A save keeps its own name, with the place it writes, and the name its
-    /// pointer replaces here before it writes anything: a quit after its write
-    /// leaves the place that spares the entry. A failed write puts back the
-    /// place the entry still holds.
+    /// erase removes it: a store that lists nothing (Windows) is erased by
+    /// these exact names. A save keeps its own name, and the name its pointer
+    /// replaces, here before it writes anything.
     #[serde(default)]
-    saved: BTreeMap<String, Order>,
+    saved: BTreeSet<String>,
     /// The erase asked for and not yet confirmed.
     #[serde(default)]
     erase: Option<PendingErase>,
@@ -386,6 +431,10 @@ struct PendingErase {
     /// The latest place it was asked for at: it leaves the entries saves
     /// asked for after it wrote.
     order: Order,
+    /// Whether that place's page was numbered after every entry this erase
+    /// can find (see [`erase`]).
+    #[serde(default)]
+    proven: bool,
     /// Which recording it holds, so a run leaves one recorded while it ran
     /// pending; 0 for one recorded in an earlier launch.
     #[serde(skip)]
@@ -421,9 +470,9 @@ impl Coordinator {
             state: Mutex::new(State {
                 recorded: 0,
                 saved_at: BTreeMap::new(),
-                recovered: false,
+                read: None,
                 kept: Kept {
-                    saved: BTreeMap::new(),
+                    saved: BTreeSet::new(),
                     erase: None,
                     unknown: false,
                     erased_through: (0, 0),
@@ -480,9 +529,10 @@ impl Coordinator {
         })
     }
 
-    /// The number of a page that begins asking for saves and erases.
-    pub fn begin_page(&self, store: &impl SecretStore) -> u64 {
-        self.begin_page_at(store, clock())
+    /// The number of a page that asks for its first save or erase, `known`
+    /// naming the accounts the page remembers.
+    pub fn begin_page(&self, store: &impl SecretStore, known: &[String]) -> CredentialPage {
+        self.begin_page_at(store, known, clock())
     }
 
     /// The number of a page that begins at `clock` milliseconds: later than
@@ -490,26 +540,37 @@ impl Coordinator {
     /// every saved entry the app finds, and not before the clock. The file
     /// can be lost, unreadable or older than the store, and the clock set
     /// back, so the first page of a launch reads the entries' places, as an
-    /// erase finds the entries, by the store's own listing, the pointer and
-    /// the names the file kept: a store that lists nothing (Windows) is asked
-    /// for no other name. A later page reads them again only while one could
-    /// not be read. No change waits for this read.
-    pub fn begin_page_at(&self, store: &impl SecretStore, clock: u64) -> u64 {
-        let known = {
+    /// erase finds the entries, by the store's own listing, the pointer, the
+    /// names the file kept and `known`: a store that lists nothing (Windows)
+    /// is asked for no other name. A later page reads them again while one
+    /// could not be read, or for an account `known` adds. Only a number given
+    /// once every entry was read is proven: an erase on its page then spares
+    /// an entry with a later place as a later save's (see [`erase`]).
+    pub fn begin_page_at(&self, store: &impl SecretStore, known: &[String], clock: u64) -> CredentialPage {
+        let names = {
             let state = lock(&self.state);
-            (!state.recovered).then(|| state.kept.saved.keys().cloned().collect::<Vec<_>>())
+            let known: BTreeSet<String> = known.iter().filter(|name| holds_credentials(name)).cloned().collect();
+            let unread = state.read.as_ref().is_none_or(|read| !known.is_subset(read));
+            unread.then(|| known.into_iter().chain(state.kept.saved.iter().cloned()).collect::<BTreeSet<_>>())
         };
-        let written = known.map(|known| latest_written(store, &known));
+        let written = names.map(|names| latest_written(store, &names));
         let mut state = lock(&self.state);
-        if let Some((latest, complete)) = written {
-            state.recovered = complete;
-            state.kept.page = state.kept.page.max(latest.map_or(0, |(page, _)| page));
-        }
+        let proven = match written {
+            Some((latest, read)) => {
+                state.kept.page = state.kept.page.max(latest.map_or(0, |(page, _)| page));
+                let proven = read.is_some();
+                if let Some(read) = read {
+                    state.read.get_or_insert_default().extend(read);
+                }
+                proven
+            }
+            None => true,
+        };
         state.kept.page = state.kept.page.saturating_add(1).max(clock);
         // The answer stands either way: the entries' places and the clock
         // still order it without the file.
         let _ = self.persist(&state);
-        state.kept.page
+        CredentialPage { page: state.kept.page, proven }
     }
 
     /// A place later than every one asked for so far, as a page asking now
@@ -547,82 +608,63 @@ impl Coordinator {
             Some(read) => read.ok().flatten(),
             None => None,
         };
-        let held = {
+        {
             let mut state = lock(&self.state);
             if overtaken(&state) {
                 return Ok(false);
             }
             state.kept.page = state.kept.page.max(order.0);
-            // Both names are in the file before anything is written, on every
-            // attempt: after a restart, or a failed write of the file, a store
-            // that lists nothing still finds each entry by its exact name. This
-            // one keeps the place it writes, so an erase that cannot read the
-            // entry after a quit right after the write still leaves it.
-            let held = state.kept.saved.insert(credentials.jid.clone(), order);
             let replaced = replaced.filter(|jid| holds_credentials(jid));
             // Kept only in memory, a replaced name is lost to a restart before
             // the next erase, so such a store writes nothing without the file.
             let loses = replaced.as_ref().is_some_and(|jid| *jid != credentials.jid);
             if loses && self.file.get().is_none() && !lists_pointer(&store.names()) {
-                state.kept.saved.insert(credentials.jid.clone(), held.unwrap_or_default());
                 return Err("Credential changes could not be kept: no file for them".to_string());
             }
-            if let Some(replaced) = replaced {
-                state.kept.saved.entry(replaced).or_default();
-            }
-            if let Err(error) = self.persist(&state) {
-                state.kept.saved.insert(credentials.jid.clone(), held.unwrap_or_default());
-                return Err(error);
-            }
-            held
-        };
-        // Its place goes into the entry, written in one step with it: a failed
-        // write leaves the older entry with its own place, which an erase
-        // asked for before this save still removes, and a quit after it
-        // leaves this one with the place that spares it. Counted only once
-        // written: a later save of the account must not be dropped behind a
-        // save that failed.
-        if let Err(error) = write_entry(store, credentials, Some(order)) {
-            let mut state = lock(&self.state);
-            state.kept.saved.insert(credentials.jid.clone(), held.unwrap_or_default());
-            // The write's error is the answer. A file left naming the newer
-            // place spares the older entry only from an erase that cannot read it.
-            let _ = self.persist(&state);
-            return Err(error);
+            // Both names are in the file before anything is written, on every
+            // attempt: after a restart, or a failed write of the file, a store
+            // that lists nothing still finds each entry by its exact name.
+            state.kept.saved.insert(credentials.jid.clone());
+            state.kept.saved.extend(replaced);
+            self.persist(&state)?;
         }
+        // Its place goes into the entry, written in one step with it: an
+        // erase orders the entry by it alone, and leaves one it cannot read.
+        // Counted only once written: a later save of the account must not be
+        // dropped behind a save that failed.
+        write_entry(store, credentials, Some(order))?;
         let stands = {
             let mut state = lock(&self.state);
             state.saved_at.insert(account, order);
-            state.kept.saved.insert(credentials.jid.clone(), order);
             order > state.kept.erased_through
         };
         let pointed = if latest && stands { store.set(LAST_USER, &credentials.jid) } else { Ok(()) };
-        // The place is kept even when the pointer failed: an erase that
-        // cannot read this entry then still knows it came after it.
         let mut state = lock(&self.state);
         state.kept.unknown &= !(latest && stands && pointed.is_ok());
         let kept = self.persist(&state);
         pointed.and(kept).map(|()| stands)
     }
 
-    /// Records an erase of every saved sign-in, asked for now, without
-    /// touching the store, also with no file to keep it.
+    /// Records an erase of every saved sign-in, asked for now on a proven
+    /// page, without touching the store, also with no file to keep it.
     #[cfg(test)]
     pub fn record_erase(&self, explicit: bool, accounts: &[String]) -> Result<(), String> {
         let order = self.ticket();
-        self.enter(explicit, accounts, order)
+        self.enter(explicit, accounts, order, true)
     }
 
     /// Records an erase of every saved sign-in asked for at `order`, without
     /// touching the store: it removes every entry not written by a save asked
     /// for after it, whenever it arrives, so one arriving again, or late, or
-    /// after a restart, erases no later save. An erase still pending gains its
-    /// accounts and, when it was asked for later, its place and a full wipe's
-    /// retry; one arriving again grants no second retry. An error, though
-    /// recorded for this launch, when no file keeps it: its page keeps its own
-    /// copy then.
-    pub fn record(&self, explicit: bool, accounts: &[String], order: Order) -> Result<(), String> {
-        self.enter(explicit, accounts, order)?;
+    /// after a restart, erases no later save. `proven` says its page's number
+    /// was (see [`CredentialPage`]); naming an account whose entry this
+    /// launch's numbers did not read leaves it unproven. An erase still
+    /// pending gains its accounts and, when it was asked for later, its place,
+    /// whether that is proven, and a full wipe's retry; one arriving again
+    /// grants no second retry. An error, though recorded for this launch, when no file keeps
+    /// it: its page keeps its own copy then.
+    pub fn record(&self, explicit: bool, accounts: &[String], order: Order, proven: bool) -> Result<(), String> {
+        self.enter(explicit, accounts, order, proven)?;
         if self.file.get().is_none() {
             return Err("Credential changes could not be kept: no file for them".to_string());
         }
@@ -630,17 +672,26 @@ impl Coordinator {
     }
 
     /// `record`, answering only whether the file, if any, was written.
-    fn enter(&self, explicit: bool, accounts: &[String], order: Order) -> Result<(), String> {
+    fn enter(&self, explicit: bool, accounts: &[String], order: Order, proven: bool) -> Result<(), String> {
         let mut state = lock(&self.state);
+        let accounts: BTreeSet<String> = accounts.iter().filter(|account| holds_credentials(account)).cloned().collect();
+        // Only this launch's numbers read entries here; one from a page of an
+        // earlier launch comes with the proof that launch gave it.
+        let proven = proven && state.read.as_ref().is_none_or(|read| accounts.is_subset(read));
         state.kept.page = state.kept.page.max(order.0);
         let later = order > state.kept.erased_through;
         state.kept.erased_through = state.kept.erased_through.max(order);
         state.recorded += 1;
         let recording = state.recorded;
-        let erase = state.kept.erase.get_or_insert_with(|| PendingErase { order, ..PendingErase::default() });
+        let erase = state.kept.erase.get_or_insert_with(|| PendingErase { order, proven, ..PendingErase::default() });
         erase.explicit |= explicit && later;
-        erase.accounts.extend(accounts.iter().filter(|account| holds_credentials(account)).cloned());
-        erase.order = erase.order.max(order);
+        erase.accounts.extend(accounts);
+        if order > erase.order {
+            erase.order = order;
+            erase.proven = proven;
+        } else if order == erase.order {
+            erase.proven |= proven;
+        }
         erase.recording = recording;
         self.persist(&state)
     }
@@ -654,9 +705,10 @@ impl Coordinator {
         explicit: bool,
         accounts: &[String],
         order: Order,
+        proven: bool,
         erase: impl FnOnce(&'static Coordinator) -> Result<(), String> + Send + 'static,
     ) -> (Result<(), String>, tauri::async_runtime::JoinHandle<()>) {
-        let recorded = self.record(explicit, accounts, order);
+        let recorded = self.record(explicit, accounts, order, proven);
         let erasing = tauri::async_runtime::spawn_blocking(move || {
             if let Err(e) = erase(self) {
                 tracing::error!("Keychain: erase failed: {e}");
@@ -675,14 +727,14 @@ impl Coordinator {
 
     /// `erase`, with the store already held.
     fn run_erase(&self, store: &impl SecretStore) -> Result<(), String> {
-        let (recording, known, order, retry, saved) = {
+        let (recording, known, order, proven, retry) = {
             let mut state = lock(&self.state);
             let saved = state.kept.saved.clone();
             let Some(pending) = state.kept.erase.as_mut() else {
                 return Ok(());
             };
-            let known: Vec<String> = pending.accounts.iter().cloned().chain(saved.keys().cloned()).collect();
-            (pending.recording, known, pending.order, std::mem::take(&mut pending.explicit), saved)
+            let known: Vec<String> = pending.accounts.iter().cloned().chain(saved).collect();
+            (pending.recording, known, pending.order, pending.proven, std::mem::take(&mut pending.explicit))
         };
         #[cfg(any(target_os = "macos", test))]
         if retry {
@@ -690,7 +742,7 @@ impl Coordinator {
         }
         #[cfg(not(any(target_os = "macos", test)))]
         let _ = retry;
-        let stays = erase(store, &known, order, &saved)?;
+        let stays = erase(store, &known, order, proven)?;
         let mut state = lock(&self.state);
         if state.kept.erase.as_ref().is_none_or(|still| still.recording != recording) {
             return Ok(());
@@ -698,7 +750,7 @@ impl Coordinator {
         // No save writes while this runs: every sign-in it knew of is gone,
         // but for those saves asked for after it wrote.
         state.kept.erase = None;
-        state.kept.saved.retain(|name, _| stays.contains_key(name));
+        state.kept.saved.retain(|name| stays.contains_key(name));
         state.kept.unknown = false;
         self.persist(&state)
     }
@@ -745,7 +797,7 @@ pub fn secret_account(kind: SecretKind, jid: &str) -> Result<String, String> {
 
 #[cfg(target_os = "ios")]
 pub mod commands {
-    use super::{secret_account, SecretKind, SecretStore, StoredCredentials, COORDINATOR};
+    use super::{secret_account, CredentialPage, SecretKind, SecretStore, StoredCredentials, COORDINATOR};
     use crate::ios_keychain::IosKeychain;
 
     async fn blocking<T: Send + 'static>(
@@ -761,10 +813,11 @@ pub mod commands {
         result
     }
 
-    /// The number of a page that begins (see [`super::Coordinator::begin_page`]).
+    /// The number of a page that asks for its first save or erase (see
+    /// [`super::Coordinator::begin_page`]).
     #[tauri::command]
-    pub async fn begin_credential_page() -> Result<u64, String> {
-        blocking("number a page", || Ok(COORDINATOR.begin_page(&IosKeychain))).await
+    pub async fn begin_credential_page(accounts: Vec<String>) -> Result<CredentialPage, String> {
+        blocking("number a page", move || Ok(COORDINATOR.begin_page(&IosKeychain, &accounts))).await
     }
 
     /// Saves at the place `seq` on page `page` (see [`super::Order`]).
@@ -788,9 +841,9 @@ pub mod commands {
     /// Records a logout's erase without waiting for the keychain, then
     /// starts it: a delete that reached the app first found nothing to erase.
     #[tauri::command]
-    pub fn record_credential_erase(explicit: bool, accounts: Vec<String>, page: u64, seq: u64) -> Result<(), String> {
+    pub fn record_credential_erase(explicit: bool, accounts: Vec<String>, page: u64, seq: u64, proven: bool) -> Result<(), String> {
         COORDINATOR
-            .record_and_start(explicit, &accounts, (page, seq), |coordinator| coordinator.erase(&IosKeychain))
+            .record_and_start(explicit, &accounts, (page, seq), proven, |coordinator| coordinator.erase(&IosKeychain))
             .0
     }
 
@@ -830,10 +883,15 @@ mod tests {
         failing_delete: Option<&'static str>,
         failing_set: Option<&'static str>,
         unlisted: bool,
+        /// Accounts a read fails for, as a locked or refused item's does.
+        unreadable: RefCell<BTreeSet<String>>,
     }
 
     impl SecretStore for FakeStore {
         fn get(&self, account: &str) -> Result<Option<String>, String> {
+            if self.unreadable.borrow().contains(account) {
+                return Err("unreadable".to_string());
+            }
             Ok(self.items.borrow().get(account).cloned())
         }
         fn set(&self, account: &str, secret: &str) -> Result<(), String> {
@@ -1127,7 +1185,7 @@ mod tests {
         fn launch(&self, store: &impl SecretStore) -> Coordinator {
             let coordinator = Coordinator::new();
             coordinator.keep_in(self.file());
-            coordinator.begin_page(store);
+            coordinator.begin_page(store, &[]);
             coordinator
         }
     }
@@ -1527,12 +1585,12 @@ mod tests {
         let scratch = Scratch::new("duplicated-pointer-earlier-request");
         let store = Duplicated { store: FakeStore::default(), duplicated: false.into() };
         let coordinator = scratch.launch(&store);
-        let page_1 = coordinator.begin_page(&store);
+        let page_1 = coordinator.begin_page(&store, &[]).page;
         assert!(coordinator.save(&store, &alice(), (page_1, 1)).unwrap());
-        let page_2 = coordinator.begin_page(&store);
+        let page_2 = coordinator.begin_page(&store, &[]).page;
         assert!(coordinator.save(&store, &bob(), (page_2, 1)).unwrap());
         store.duplicated.set(true);
-        coordinator.record(false, &[], (page_1, 2)).unwrap();
+        coordinator.record(false, &[], (page_1, 2), true).unwrap();
         coordinator.erase(&store).unwrap();
         assert_eq!(left(&store.store), ["bob@example.com", "last_user"]);
         assert_eq!(load(&store).unwrap().unwrap().jid, "bob@example.com");
@@ -1725,7 +1783,7 @@ mod tests {
         let store = Refusing { store: FakeStore::default(), retried: 0.into() };
         assert!(saved(&coordinator, &store, &alice()));
         let wipe_1 = coordinator.ticket();
-        coordinator.record(true, &[], wipe_1).unwrap();
+        coordinator.record(true, &[], wipe_1, true).unwrap();
         assert_eq!(coordinator.erase(&store).unwrap_err(), "refused");
         assert_eq!(store.retried.get(), 1);
 
@@ -1733,11 +1791,11 @@ mod tests {
         assert_eq!(store.retried.get(), 1);
 
         // The page sends a request again until it sees it confirmed.
-        coordinator.record(true, &[], wipe_1).unwrap();
+        coordinator.record(true, &[], wipe_1, true).unwrap();
         assert_eq!(coordinator.erase(&store).unwrap_err(), "refused");
         assert_eq!(store.retried.get(), 1);
 
-        coordinator.record(true, &[], coordinator.ticket()).unwrap();
+        coordinator.record(true, &[], coordinator.ticket(), true).unwrap();
         assert_eq!(coordinator.erase(&store).unwrap_err(), "refused");
         assert_eq!(store.retried.get(), 2);
     }
@@ -1753,20 +1811,20 @@ mod tests {
         let first = scratch.launch(&store);
         assert!(saved(&first, &store, &alice()));
         let logout_1 = first.ticket();
-        first.record(false, &[], logout_1).unwrap();
+        first.record(false, &[], logout_1, true).unwrap();
         first.erase(&store).unwrap();
         assert!(saved(&first, &store, &bob()));
 
-        first.record(false, &[], logout_1).unwrap();
+        first.record(false, &[], logout_1, true).unwrap();
         first.erase(&store).unwrap();
         assert_eq!(left(&store), ["bob@example.com", "last_user"]);
         drop(first);
 
         let second = scratch.launch(&store);
-        second.record(false, &[], logout_1).unwrap();
+        second.record(false, &[], logout_1, true).unwrap();
         assert_eq!(second.load(&store).unwrap().unwrap().jid, "bob@example.com");
 
-        second.record(false, &[], second.ticket()).unwrap();
+        second.record(false, &[], second.ticket(), true).unwrap();
         second.erase(&store).unwrap();
         assert!(left(&store).is_empty(), "{:?}", left(&store));
     }
@@ -1781,7 +1839,7 @@ mod tests {
         let coordinator = scratch.launch(&FakeStore::default());
         let store = FakeStore::default();
         let save_a = coordinator.ticket();
-        coordinator.record(false, &[], coordinator.ticket()).unwrap();
+        coordinator.record(false, &[], coordinator.ticket(), true).unwrap();
         coordinator.erase(&store).unwrap();
 
         assert_eq!(coordinator.save(&store, &alice(), save_a), Ok(false));
@@ -1804,7 +1862,7 @@ mod tests {
         let store = FakeStore::default();
         let first = scratch.launch(&store);
         assert!(saved(&first, &store, &alice()));
-        first.record(false, &[], first.ticket()).unwrap();
+        first.record(false, &[], first.ticket(), true).unwrap();
         drop(first);
 
         let second = scratch.launch(&store);
@@ -1822,17 +1880,17 @@ mod tests {
         let first = scratch.launch(&store);
         assert!(saved(&first, &store, &alice()));
         let logout_1 = first.ticket();
-        first.record(false, &[], first.ticket()).unwrap();
+        first.record(false, &[], first.ticket(), true).unwrap();
         first.erase(&store).unwrap();
         assert!(saved(&first, &store, &bob()));
 
-        first.record(false, &[], logout_1).unwrap();
+        first.record(false, &[], logout_1, true).unwrap();
         first.erase(&store).unwrap();
         assert_eq!(left(&store), ["bob@example.com", "last_user"]);
         drop(first);
 
         let second = scratch.launch(&store);
-        second.record(false, &[], logout_1).unwrap();
+        second.record(false, &[], logout_1, true).unwrap();
         assert_eq!(second.load(&store).unwrap().unwrap().jid, "bob@example.com");
     }
 
@@ -1853,12 +1911,12 @@ mod tests {
         assert!(saved(&second, &store, &bob()));
         drop(second);
         let third = scratch.launch(&store);
-        third.record(false, &[], logout_1).unwrap();
+        third.record(false, &[], logout_1, true).unwrap();
         third.erase(&store).unwrap();
         assert_eq!(left(&store), ["bob@example.com", "last_user"]);
         assert_eq!(third.load(&store).unwrap().unwrap().jid, "bob@example.com");
 
-        third.record(false, &[], third.ticket()).unwrap();
+        third.record(false, &[], third.ticket(), true).unwrap();
         third.erase(&store).unwrap();
         assert!(left(&store).is_empty(), "{:?}", left(&store));
 
@@ -1869,7 +1927,7 @@ mod tests {
         drop(first);
         let second = scratch.launch(&store);
         let save_bob = second.ticket();
-        second.record(false, &[], logout_1).unwrap();
+        second.record(false, &[], logout_1, true).unwrap();
         assert!(second.save(&store, &bob(), save_bob).unwrap());
         assert_eq!(second.load(&store).unwrap().unwrap().jid, "bob@example.com");
     }
@@ -1882,18 +1940,18 @@ mod tests {
         let scratch = Scratch::new("kept-request-same-page");
         let store = FakeStore::default();
         let first = scratch.launch(&store);
-        let page = first.begin_page(&store);
+        let page = first.begin_page(&store, &[]).page;
         assert!(first.save(&store, &alice(), (page, 1)).unwrap());
-        first.record(false, &[], (page, 4)).unwrap();
+        first.record(false, &[], (page, 4), true).unwrap();
         assert!(first.save(&store, &bob(), (page, 5)).unwrap());
         drop(first);
         let second = scratch.launch(&store);
-        second.record(false, &[], (page, 2)).unwrap();
+        second.record(false, &[], (page, 2), true).unwrap();
         second.erase(&store).unwrap();
         assert_eq!(left(&store), ["bob@example.com", "last_user"]);
         assert_eq!(second.load(&store).unwrap().unwrap().jid, "bob@example.com");
 
-        second.record(false, &[], (page, 6)).unwrap();
+        second.record(false, &[], (page, 6), true).unwrap();
         second.erase(&store).unwrap();
         assert!(left(&store).is_empty(), "{:?}", left(&store));
     }
@@ -1920,7 +1978,7 @@ mod tests {
             drop(second);
             store.failing_set = None;
             let third = scratch.launch(&store);
-            third.record(false, &[], logout).unwrap();
+            third.record(false, &[], logout, true).unwrap();
             third.erase(&store).unwrap();
             let kept: &[&str] =
                 if erase_before_alice { &["alice@example.com", "bob@example.com", "last_user"] } else { &["bob@example.com", "last_user"] };
@@ -1941,7 +1999,7 @@ mod tests {
         assert!(saved(&coordinator, &store, &older));
         let logout = coordinator.ticket();
         assert!(saved(&coordinator, &store, &alice()));
-        coordinator.record(false, &[], logout).unwrap();
+        coordinator.record(false, &[], logout, true).unwrap();
         coordinator.erase(&store).unwrap();
         assert_eq!(left(&store), ["alice@example.com", "last_user"]);
     }
@@ -1958,10 +2016,10 @@ mod tests {
         let scratch = Scratch::new("file-lost");
         let first = Coordinator::new();
         first.keep_in(scratch.file());
-        assert_eq!(first.begin_page_at(store, 1_000), 1_000);
-        assert_eq!(first.begin_page_at(store, 900), 1_001, "a clock set back");
+        assert_eq!(first.begin_page_at(store, &[], 1_000).page, 1_000);
+        assert_eq!(first.begin_page_at(store, &[], 900).page, 1_001, "a clock set back");
         let older_file = std::fs::read(scratch.file()).unwrap();
-        let page_1 = first.begin_page_at(store, 5_000);
+        let page_1 = first.begin_page_at(store, &[], 5_000).page;
         assert!(first.save(store, &alice(), (page_1, 1)).unwrap());
         drop(first);
         if case.contains("lost") {
@@ -1972,15 +2030,15 @@ mod tests {
 
         let second = Coordinator::new();
         second.keep_in(scratch.file());
-        let page_2 = second.begin_page_at(store, 4_000);
+        let page_2 = second.begin_page_at(store, &[], 4_000).page;
         assert_eq!(page_2, page_1 + 1, "{case}");
         if case.contains("logout") {
-            second.record(false, &[], (page_2, 1)).unwrap();
+            second.record(false, &[], (page_2, 1), true).unwrap();
             second.erase(store).unwrap();
             assert!(left().is_empty(), "{case}: {:?}", left());
         } else {
             assert!(second.save(store, &bob(), (page_2, 1)).unwrap());
-            second.record(false, &[], (page_1, 2)).unwrap();
+            second.record(false, &[], (page_1, 2), true).unwrap();
             second.erase(store).unwrap();
             assert_eq!(left(), ["bob@example.com", "last_user"], "{case}");
             assert_eq!(second.load(store).unwrap().unwrap().jid, "bob@example.com", "{case}");
@@ -1997,81 +2055,153 @@ mod tests {
         }
     }
 
-    // FLM-2197 review: a save writes bob's entry and the app quits before it
-    // keeps anything more, then the entry cannot be read, or its place does
-    // not parse. An erase asked for before that save, arriving after the
-    // restart, leaves bob by the place the file kept before the write, and
-    // still erases alice, saved before the erase, also unreadable. A place
-    // whose write failed spares nothing.
+    // FLM-2197 review: a page numbered without reading every entry, or
+    // before the app knew an account the erase names, can come before an
+    // entry saved ahead of the logout, so its erase must not spare that
+    // entry as a later save's. With alice's entry unreadable while the page
+    // is numbered, the clock numbers it and the logout leaves alice pending
+    // until a page that read her erases her. On Windows, bob's save cut short
+    // before its pointer leaves bob reachable only by name: a page numbered
+    // with bob's name erases him, and one numbered without it leaves him
+    // pending, as does an erase whose order the webview could not read.
     #[test]
-    fn an_earlier_request_leaves_an_unreadable_entry_written_just_before_a_quit() {
-        /// Keeps the file as it stood when `at`'s entry was written, which is
-        /// what a quit right after that write leaves.
-        struct QuitAfter {
-            store: FakeStore,
-            file: PathBuf,
-            at: &'static str,
-            left_file: RefCell<Option<Vec<u8>>>,
-            unreadable: RefCell<BTreeSet<String>>,
-        }
-        impl SecretStore for QuitAfter {
-            fn get(&self, a: &str) -> Result<Option<String>, String> {
-                if self.unreadable.borrow().contains(a) {
-                    return Err("unreadable".into());
-                }
-                self.store.get(a)
-            }
-            fn set(&self, a: &str, v: &str) -> Result<(), String> {
-                self.store.set(a, v)?;
-                if a == self.at && self.left_file.borrow().is_none() {
-                    *self.left_file.borrow_mut() = Some(std::fs::read(&self.file).unwrap());
-                }
-                Ok(())
-            }
-            fn delete(&self, a: &str) -> Result<(), String> {
-                self.unreadable.borrow_mut().remove(a);
-                self.store.delete(a)
-            }
-            fn names(&self) -> Result<Vec<String>, String> {
-                self.store.names()
-            }
-        }
-        for case in ["unreadable", "place that does not parse", "failed write"] {
-            let scratch = Scratch::new("quit-after-write");
-            let mut store = QuitAfter {
-                store: FakeStore::default(),
-                file: scratch.file(),
-                at: "bob@example.com",
-                left_file: RefCell::default(),
-                unreadable: RefCell::default(),
-            };
-            let first = scratch.launch(&store);
-            assert!(saved(&first, &store, &alice()));
-            let logout = first.ticket();
-            if case == "failed write" {
-                store.store.failing_set = Some("alice@example.com");
-                assert!(first.save(&store, &alice(), first.ticket()).is_err());
-                store.store.failing_set = None;
-            } else {
-                assert!(saved(&first, &store, &bob()));
-            }
+    fn spares_no_entry_for_an_erase_on_a_page_that_did_not_read_it() {
+        let scratch = Scratch::new("unproven-page");
+        let store = FakeStore::default();
+        let first = scratch.launch(&store);
+        let page_1 = first.begin_page_at(&store, &[], 5_000).page;
+        assert!(first.save(&store, &alice(), (page_1, 1)).unwrap());
+        drop(first);
+        std::fs::remove_dir_all(&scratch.0).unwrap();
+        let second = Coordinator::new();
+        second.keep_in(scratch.file());
+        store.unreadable.borrow_mut().insert("alice@example.com".to_string());
+        let unproven = second.begin_page_at(&store, &[], 4_000);
+        assert_eq!(unproven, CredentialPage { page: 4_000, proven: false });
+        store.unreadable.borrow_mut().clear();
+        second.record(false, &[], (unproven.page, 1), unproven.proven).unwrap();
+        assert!(second.erase(&store).is_err());
+        assert_eq!(left(&store), ["alice@example.com", "last_user"]);
+        assert!(second.load(&store).is_err());
+        let proven = second.begin_page_at(&store, &[], 4_100);
+        assert_eq!(proven, CredentialPage { page: page_1 + 1, proven: true });
+        second.record(false, &[], (proven.page, 1), proven.proven).unwrap();
+        second.erase(&store).unwrap();
+        assert!(left(&store).is_empty(), "{:?}", left(&store));
+
+        for named in [true, false] {
+            let scratch = Scratch::new("unproven-page-unlisted");
+            let mut store = Unlisted(FakeStore::default());
+            let first = Coordinator::new();
+            first.keep_in(scratch.file());
+            let page_a = first.begin_page_at(&store, &[], 5_000).page;
+            assert!(first.save(&store, &alice(), (page_a, 1)).unwrap());
+            let page_b = first.begin_page_at(&store, &[], 6_000).page;
+            store.0.failing_set = Some("last_user");
+            assert!(first.save(&store, &bob(), (page_b, 1)).is_err());
+            store.0.failing_set = None;
             drop(first);
-            if let Some(left_file) = store.left_file.take() {
-                std::fs::write(scratch.file(), left_file).unwrap();
+            std::fs::remove_dir_all(&scratch.0).unwrap();
+            assert_eq!(left(&store.0), ["alice@example.com", "bob@example.com", "last_user"]);
+
+            let second = Coordinator::new();
+            second.keep_in(scratch.file());
+            let bob_name = ["bob@example.com".to_string()];
+            let known: &[String] = if named { &bob_name } else { &[] };
+            let page = second.begin_page_at(&store, known, 4_000);
+            second.record(false, &bob_name, (page.page, 1), page.proven).unwrap();
+            if named {
+                assert_eq!(page, CredentialPage { page: page_b + 1, proven: true });
+                second.erase(&store).unwrap();
+                assert!(left(&store.0).is_empty(), "{:?}", left(&store.0));
+            } else {
+                assert_eq!(page, CredentialPage { page: page_a + 1, proven: true });
+                assert!(second.erase(&store).is_err());
+                assert!(left(&store.0).contains(&"bob@example.com".to_string()), "{:?}", left(&store.0));
+                let later = second.begin_page_at(&store, &bob_name, 4_100);
+                assert_eq!(later, CredentialPage { page: page_b + 1, proven: true });
+                second.record(false, &bob_name, (later.page, 1), later.proven).unwrap();
+                second.erase(&store).unwrap();
+                assert!(left(&store.0).is_empty(), "{:?}", left(&store.0));
             }
-            let second = scratch.launch(&store);
-            store.unreadable.borrow_mut().insert(alice().jid);
-            match case {
-                "unreadable" => {
-                    store.unreadable.borrow_mut().insert(bob().jid);
+        }
+    }
+
+    // FLM-2197 review: Linux can hold an account's entry more than once.
+    // Reading picks the copy with the latest place, one an earlier version
+    // wrote counting as the earliest, and an erase that keeps a later save
+    // removes only the copies proven older and the duplicates of that save.
+    // A copy whose place does not parse decides nothing: reading reports the
+    // copies ambiguous, and the erase keeps it.
+    #[test]
+    fn orders_the_copies_of_one_entry_only_by_places_that_parse() {
+        let entry = |order: Order| serde_json::to_string(&Entry { credentials: &bob(), order: Some(order) }).unwrap();
+        let earlier_version = serde_json::to_string(&bob()).unwrap();
+        let (older, kept, later) = (entry((5_000, 1)), entry((6_000, 1)), entry((7_000, 1)));
+        let unparsed = kept.replacen(r#""order":["#, r#""order":"["#, 1);
+        assert_eq!(latest_copy(vec![earlier_version.clone(), kept.clone(), older.clone()]), Some(kept.clone()));
+        assert_eq!(latest_copy(vec![earlier_version.clone()]), Some(earlier_version.clone()));
+        assert_eq!(latest_copy(vec![older.clone(), unparsed.clone()]), None);
+
+        let marked = std::cell::Cell::new(false);
+        let erases = |copy: &str| erases_copy(copy, (6_000, 1), &marked);
+        assert_eq!(erases(&older), Some(true));
+        assert_eq!(erases(&earlier_version), Some(true));
+        assert_eq!(erases(&kept), Some(false));
+        assert_eq!(erases(&kept), Some(true), "a duplicate of the kept save");
+        assert_eq!(erases(&later), None);
+        assert_eq!(erases(&unparsed), None);
+    }
+
+    // FLM-2197 review: an erase cannot tell an entry it cannot read, or
+    // whose place does not parse, from a later save's. Neither the file nor a
+    // missing place decides: the entry stays, its pointer too, and the erase
+    // stays pending, so nothing loads and no save goes ahead, until the entry
+    // reads; older entries of other accounts still go. Then the same erase
+    // removes alice's older entry, left by a
+    // replacement cut short before its write, and keeps bob's, written by a
+    // later save just before a quit, with the file kept or lost.
+    #[test]
+    fn leaves_an_entry_it_cannot_read_until_it_reads() {
+        for case in ["older entry, replacement cut short", "later entry, unreadable", "later entry, place that does not parse"] {
+            for file in ["kept", "lost"] {
+                let scratch = Scratch::new("unreadable-entry");
+                let mut store = FakeStore::default();
+                let first = scratch.launch(&store);
+                assert!(saved(&first, &store, &alice()));
+                let logout = first.ticket();
+                let (unreadable, expected): (StoredCredentials, &[&str]) = if case.starts_with("older") {
+                    store.failing_set = Some("alice@example.com");
+                    assert!(first.save(&store, &alice(), first.ticket()).is_err());
+                    store.failing_set = None;
+                    (alice(), &[])
+                } else {
+                    assert!(saved(&first, &store, &bob()));
+                    (bob(), &["bob@example.com", "last_user"])
+                };
+                drop(first);
+                if file == "lost" {
+                    std::fs::remove_dir_all(&scratch.0).unwrap();
                 }
-                "place that does not parse" => store.store.set("bob@example.com", "{").unwrap(),
-                _ => {}
+                let second = scratch.launch(&store);
+                let written = store.get(&unreadable.jid).unwrap().unwrap();
+                if case.ends_with("does not parse") {
+                    store.set(&unreadable.jid, &written.replacen(r#""order":["#, r#""order":"["#, 1)).unwrap();
+                } else {
+                    store.unreadable.borrow_mut().insert(unreadable.jid.clone());
+                }
+                second.record(false, &[], logout, true).unwrap();
+                assert!(second.erase(&store).is_err(), "{case}, file {file}");
+                assert_eq!(left(&store), [unreadable.jid.as_str(), "last_user"], "{case}, file {file}");
+                assert!(second.load(&store).is_err(), "{case}, file {file}");
+                let refused = second.save(&store, &bob(), second.ticket()).unwrap_err();
+                assert!(refused.starts_with(EARLIER_ERASE_PENDING_PREFIX), "{case}, file {file}: {refused}");
+
+                store.unreadable.borrow_mut().clear();
+                store.set(&unreadable.jid, &written).unwrap();
+                second.erase(&store).unwrap();
+                assert_eq!(left(&store), expected, "{case}, file {file}");
             }
-            second.record(false, &[], logout).unwrap();
-            second.erase(&store).unwrap();
-            let kept: &[&str] = if case == "failed write" { &[] } else { &["bob@example.com", "last_user"] };
-            assert_eq!(left(&store.store), kept, "{case}");
         }
     }
 
@@ -2087,73 +2217,23 @@ mod tests {
             let store = FakeStore::default();
             let coordinator = Coordinator::new();
             coordinator.keep_in(scratch.file());
-            let page_1 = coordinator.begin_page_at(&store, 1_000);
+            let page_1 = coordinator.begin_page_at(&store, &[], 1_000).page;
             assert!(coordinator.save(&store, &alice(), (page_1, 1)).unwrap());
             // The next page got no number; its clock read 2_000.
             let logout = (2_000, 1);
             if logout_arrives_first {
-                coordinator.record(false, &[], logout).unwrap();
-                assert_eq!(coordinator.begin_page_at(&store, 1_500), 2_001);
+                coordinator.record(false, &[], logout, true).unwrap();
+                assert_eq!(coordinator.begin_page_at(&store, &[], 1_500).page, 2_001);
             }
-            let page_3 = coordinator.begin_page_at(&store, 2_500);
+            let page_3 = coordinator.begin_page_at(&store, &[], 2_500).page;
             assert!(coordinator.save(&store, &bob(), (page_3, 1)).unwrap(), "{logout_arrives_first}");
             if !logout_arrives_first {
-                coordinator.record(false, &[], logout).unwrap();
+                coordinator.record(false, &[], logout, true).unwrap();
             }
             coordinator.erase(&store).unwrap();
             assert_eq!(left(&store), ["bob@example.com", "last_user"], "{logout_arrives_first}");
             assert_eq!(coordinator.load(&store).unwrap().unwrap().jid, "bob@example.com");
         }
-    }
-
-    // FLM-2197 review: a store may refuse to read an entry it still erases
-    // (on Linux, duplicate items keyring calls ambiguous, all of which its
-    // delete removes). An erase asked for before that entry's save leaves it,
-    // by the place the app kept for the save, and completes; an entry no
-    // later save wrote goes, and a later erase removes the one left, so the
-    // pending erase finishes either way.
-    #[test]
-    fn erases_an_unreadable_entry_only_when_no_later_save_wrote_it() {
-        struct Ambiguous {
-            store: FakeStore,
-            duplicated: RefCell<BTreeSet<String>>,
-        }
-        impl SecretStore for Ambiguous {
-            fn get(&self, a: &str) -> Result<Option<String>, String> {
-                if self.duplicated.borrow().contains(a) {
-                    return Err("ambiguous".into());
-                }
-                self.store.get(a)
-            }
-            fn set(&self, a: &str, v: &str) -> Result<(), String> {
-                self.store.set(a, v)
-            }
-            fn delete(&self, a: &str) -> Result<(), String> {
-                self.duplicated.borrow_mut().remove(a);
-                self.store.delete(a)
-            }
-            fn names(&self) -> Result<Vec<String>, String> {
-                self.store.names()
-            }
-        }
-        let scratch = Scratch::new("unreadable-entry");
-        let store = Ambiguous { store: FakeStore::default(), duplicated: RefCell::default() };
-        let coordinator = scratch.launch(&store);
-        assert!(saved(&coordinator, &store, &alice()));
-        let logout = coordinator.ticket();
-        assert!(saved(&coordinator, &store, &bob()));
-        store.duplicated.borrow_mut().extend([alice().jid, bob().jid]);
-
-        coordinator.record(false, &[], logout).unwrap();
-        coordinator.erase(&store).unwrap();
-        assert_eq!(left(&store.store), ["bob@example.com", "last_user"]);
-        store.duplicated.borrow_mut().clear();
-        assert_eq!(coordinator.load(&store).unwrap().unwrap().jid, "bob@example.com");
-
-        store.duplicated.borrow_mut().insert(bob().jid);
-        coordinator.record(false, &[], coordinator.ticket()).unwrap();
-        coordinator.erase(&store).unwrap();
-        assert!(left(&store.store).is_empty(), "{:?}", left(&store.store));
     }
 
     // FLM-2197 review: without its file, the app cannot keep an erase across
@@ -2167,7 +2247,7 @@ mod tests {
 
         let logout = coordinator.ticket();
         for _ in 0..2 {
-            assert!(coordinator.record(false, &[], logout).unwrap_err().contains("no file"));
+            assert!(coordinator.record(false, &[], logout, true).unwrap_err().contains("no file"));
         }
         coordinator.erase(&store).unwrap();
         assert!(left(&store).is_empty(), "{:?}", left(&store));
@@ -2186,7 +2266,7 @@ mod tests {
 
         let shared = store.clone();
         let (recorded, erasing) =
-            coordinator.record_and_start(false, &[], coordinator.ticket(), move |coordinator| coordinator.erase(&*lock(&shared)));
+            coordinator.record_and_start(false, &[], coordinator.ticket(), true, move |coordinator| coordinator.erase(&*lock(&shared)));
         recorded.unwrap();
         tauri::async_runtime::block_on(erasing).unwrap();
 

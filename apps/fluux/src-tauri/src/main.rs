@@ -508,6 +508,19 @@ impl DesktopKeyring {
     fn entry(&self, account: &str) -> Result<Entry, String> {
         Entry::new(self.0, account).map_err(|e| format!("Failed to create keyring entry: {e}"))
     }
+
+    /// The copy of an account's entry holding the latest place, for an
+    /// account keyring refuses to read as ambiguous because it holds the
+    /// entry twice, as in two collections. Still `ambiguous` when a copy's
+    /// place does not parse: nothing then tells which copy is the latest.
+    #[cfg(target_os = "linux")]
+    fn latest_copy(&self, account: &str, ambiguous: &keyring::Error) -> Result<Option<String>, String> {
+        use keyring::secret_service::{get_item_password, SsCredential};
+        let copies = SsCredential::new_with_no_target(self.0, account)
+            .and_then(|copies| copies.map_matching_items(get_item_password, false))
+            .map_err(|e| credential_error(&e, "read"))?;
+        credentials::latest_copy(copies).map(Some).ok_or_else(|| credential_error(ambiguous, "read"))
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -516,6 +529,8 @@ impl credentials::SecretStore for DesktopKeyring {
         match self.entry(account)?.get_password() {
             Ok(secret) => Ok(Some(secret)),
             Err(keyring::Error::NoEntry) => Ok(None),
+            #[cfg(target_os = "linux")]
+            Err(ambiguous @ keyring::Error::Ambiguous(_)) => self.latest_copy(account, &ambiguous),
             Err(e) => Err(credential_error(&e, "read")),
         }
     }
@@ -545,37 +560,35 @@ impl credentials::SecretStore for DesktopKeyring {
             .map_err(|e| credential_error(&e, "delete"))
     }
 
-    /// Every item `delete` would erase but one holding the latest place
-    /// written into the account's entry: an erase that leaves a later save's
-    /// entry still removes the older copies beside it, which would otherwise
-    /// also make keyring refuse to read the account as ambiguous. Erases
-    /// nothing while a copy cannot be read, or when none holds a place (the
-    /// pointer).
+    /// Every item `delete` would erase that is proven older than the save at
+    /// `keep`, holding no place or an earlier one, and every copy of that save
+    /// but one: an erase that leaves a later save's entry still removes the
+    /// older copies beside it. A copy whose place does not parse, or is later,
+    /// stays, and the erase fails, to try again. The pointer holds no place:
+    /// its copies go with it when an erase deletes it.
     #[cfg(target_os = "linux")]
-    fn delete_copies(&self, account: &str) -> Result<(), String> {
+    fn delete_copies(&self, account: &str, keep: Option<credentials::Order>) -> Result<(), String> {
         use keyring::secret_service::{delete_item, get_item_password, SsCredential};
-        let copies = SsCredential::new_with_no_target(self.0, account).map_err(|e| credential_error(&e, "delete"))?;
-        let places = copies
-            .map_matching_items(|item| get_item_password(item).map(|secret| credentials::written_order(&secret).ok().flatten()), false)
-            .map_err(|e| credential_error(&e, "read"))?;
-        let Some(latest) = places.into_iter().flatten().max() else {
+        let Some(keep) = keep else {
             return Ok(());
         };
         let kept = std::cell::Cell::new(false);
-        copies
-            .map_matching_items(
-                |item| {
-                    let place = get_item_password(item).map(|secret| credentials::written_order(&secret).ok().flatten())?;
-                    if place == Some(latest) && !kept.replace(true) {
-                        Ok(())
-                    } else {
-                        delete_item(item)
-                    }
-                },
-                false,
-            )
-            .map(drop)
-            .map_err(|e| credential_error(&e, "delete"))
+        let left = SsCredential::new_with_no_target(self.0, account)
+            .and_then(|copies| {
+                copies.map_matching_items(
+                    |item| match credentials::erases_copy(&get_item_password(item)?, keep, &kept) {
+                        Some(true) => delete_item(item).map(|()| false),
+                        Some(false) => Ok(false),
+                        None => Ok(true),
+                    },
+                    false,
+                )
+            })
+            .map_err(|e| credential_error(&e, "delete"))?;
+        if left.contains(&true) {
+            return Err(format!("A copy of the saved sign-in of {account} could not be ordered, so it was kept"));
+        }
+        Ok(())
     }
 
     #[cfg(target_os = "linux")]
@@ -628,11 +641,12 @@ async fn keyring_task<T: Send + 'static>(
     result
 }
 
-/// The number of a page that begins (see [`credentials::Coordinator::begin_page`]).
+/// The number of a page that asks for its first save or erase, `accounts`
+/// naming the accounts it remembers (see [`credentials::Coordinator::begin_page`]).
 #[cfg(not(target_os = "macos"))]
 #[tauri::command]
-async fn begin_credential_page() -> Result<u64, String> {
-    keyring_task("number a page", |keyring| Ok(credentials::COORDINATOR.begin_page(keyring))).await
+async fn begin_credential_page(accounts: Vec<String>) -> Result<credentials::CredentialPage, String> {
+    keyring_task("number a page", move |keyring| Ok(credentials::COORDINATOR.begin_page(keyring, &accounts))).await
 }
 
 /// Saves a Remember me sign-in at the place `seq` on page `page` (see
@@ -665,16 +679,16 @@ fn erase_credentials(coordinator: &credentials::Coordinator) -> Result<(), Strin
 /// or a quit right after it cannot lose it, then starts it: a
 /// `delete_credentials` that reached the app first found nothing to erase.
 #[tauri::command]
-fn record_credential_erase(explicit: bool, accounts: Vec<String>, page: u64, seq: u64) -> Result<(), String> {
-    credentials::COORDINATOR.record_and_start(explicit, &accounts, (page, seq), erase_credentials).0
+fn record_credential_erase(explicit: bool, accounts: Vec<String>, page: u64, seq: u64, proven: bool) -> Result<(), String> {
+    credentials::COORDINATOR.record_and_start(explicit, &accounts, (page, seq), proven, erase_credentials).0
 }
 
 // All macOS consumers use the same serialized cache, including prewarm and
 // OpenPGP. The logical layout is shared with iOS without changing its backend.
 #[cfg(target_os = "macos")]
 #[tauri::command]
-async fn begin_credential_page() -> Result<u64, String> {
-    tokio::task::spawn_blocking(|| credentials::COORDINATOR.begin_page(macos_secrets::secrets()))
+async fn begin_credential_page(accounts: Vec<String>) -> Result<credentials::CredentialPage, String> {
+    tokio::task::spawn_blocking(move || credentials::COORDINATOR.begin_page(macos_secrets::secrets(), &accounts))
         .await
         .map_err(|e| format!("Keychain task panicked: {e}"))
 }
@@ -2940,7 +2954,7 @@ mod tests {
     /// Writes an item the way `keyring` lays it out, without replacing a
     /// matching one: a duplicate, or with no target as keyring 1 wrote it.
     #[cfg(target_os = "linux")]
-    fn secret_service_add(service: &str, account: &str, target: Option<&str>) {
+    fn secret_service_add(service: &str, account: &str, target: Option<&str>, secret: &str) {
         use std::collections::HashMap;
         use zbus::blocking::{Connection, Proxy};
         use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
@@ -2955,7 +2969,7 @@ mod tests {
             ("org.freedesktop.Secret.Item.Attributes", Value::from(attributes)),
         ]);
         let secret: (ObjectPath, Vec<u8>, Vec<u8>, &str) =
-            (session.as_ref(), Vec::new(), b"fixture-password".to_vec(), "text/plain");
+            (session.as_ref(), Vec::new(), secret.as_bytes().to_vec(), "text/plain");
         let collection = Proxy::new(&connection, BUS, "/org/freedesktop/secrets/aliases/default", "org.freedesktop.Secret.Collection").unwrap();
         let (_, prompt): (OwnedObjectPath, OwnedObjectPath) =
             collection.call("CreateItem", &(properties, secret, false)).unwrap();
@@ -2992,12 +3006,18 @@ mod tests {
         // service's item under the same account, which stays.
         #[cfg(target_os = "linux")]
         {
+            use credentials::SecretStore as _;
             let other = DesktopKeyring(OTHER_SERVICE);
             let _cleanup = (ProbeCleanup(&keyring), ProbeCleanup(&other));
-            secret_service_add(PROBE_SERVICE, "alice@example.com", Some("default"));
-            secret_service_add(PROBE_SERVICE, "alice@example.com", Some("default"));
-            secret_service_add(PROBE_SERVICE, "carol@example.net", None);
-            secret_service_add(OTHER_SERVICE, "alice@example.com", Some("default"));
+            // An entry as an earlier version saved it, holding no place.
+            let earlier_version = |jid: &str| {
+                let credentials = StoredCredentials { jid: jid.into(), password: "fixture-password".into(), server: None };
+                serde_json::to_string(&credentials).unwrap()
+            };
+            secret_service_add(PROBE_SERVICE, "alice@example.com", Some("default"), &earlier_version("alice@example.com"));
+            secret_service_add(PROBE_SERVICE, "alice@example.com", Some("default"), &earlier_version("alice@example.com"));
+            secret_service_add(PROBE_SERVICE, "carol@example.net", None, &earlier_version("carol@example.net"));
+            secret_service_add(OTHER_SERVICE, "alice@example.com", Some("default"), &earlier_version("alice@example.com"));
             assert_eq!(secret_service_count(PROBE_SERVICE, "alice@example.com"), 2);
             assert_eq!(secret_service_count(PROBE_SERVICE, "carol@example.net"), 1);
             assert_ne!(fail_after.as_deref(), Some("duplicates"), "failure injected after duplicates");
@@ -3023,7 +3043,7 @@ mod tests {
                     assert!(changes.save(&keyring, &credentials, ticket).unwrap());
                 };
                 sign_in("alice@example.com");
-                secret_service_add(PROBE_SERVICE, "last_user", Some("default"));
+                secret_service_add(PROBE_SERVICE, "last_user", Some("default"), "alice@example.com");
                 assert_eq!(secret_service_count(PROBE_SERVICE, "last_user"), 2);
                 changes.record_erase(false, &[]).unwrap();
                 if save_after_logout {
@@ -3054,9 +3074,9 @@ mod tests {
                 let logout = changes.ticket();
                 let bob = StoredCredentials { jid: "bob@example.org".into(), password: "fixture-password".into(), server: None };
                 assert!(changes.save(&keyring, &bob, changes.ticket()).unwrap());
-                secret_service_add(PROBE_SERVICE, "bob@example.org", older_copy);
+                secret_service_add(PROBE_SERVICE, "bob@example.org", older_copy, &earlier_version("bob@example.org"));
                 assert_eq!(secret_service_count(PROBE_SERVICE, "bob@example.org"), 2);
-                changes.record(false, &[], logout).unwrap();
+                changes.record(false, &[], logout, true).unwrap();
                 changes.erase(&keyring).unwrap();
                 assert_eq!(secret_service_count(PROBE_SERVICE, "bob@example.org"), 1);
                 assert_eq!(secret_service_count(PROBE_SERVICE, "last_user"), 1);
@@ -3064,6 +3084,42 @@ mod tests {
                 erase_all();
                 assert_eq!(secret_service_count(PROBE_SERVICE, "bob@example.org"), 0);
                 println!("older copy of a later sign-in, target {older_copy:?}: removed, the sign-in kept and loading");
+            }
+            // A later sign-in's entry whose place does not parse decides
+            // nothing: the logout's erase keeps it and the older stamped copy
+            // beside it, with no target or as a duplicate keyring refuses to
+            // read as ambiguous, and fails, to try again. Once the entry
+            // reads again, the same erase removes the older copy and keeps
+            // the sign-in.
+            for older_copy in [None, Some("default")] {
+                let _ = std::fs::remove_dir_all(&folder);
+                let changes = credentials::Coordinator::new();
+                changes.keep_in(folder.join(credentials::COORDINATOR_FILE_NAME));
+                let logout = changes.ticket();
+                let bob = StoredCredentials { jid: "bob@example.org".into(), password: "fixture-password".into(), server: None };
+                assert!(changes.save(&keyring, &bob, changes.ticket()).unwrap());
+                let entry = keyring.get("bob@example.org").unwrap().unwrap();
+                let mut older: serde_json::Value = serde_json::from_str(&entry).unwrap();
+                older["order"] = serde_json::json!([1, 1]);
+                let mut unordered = older.clone();
+                unordered["order"] = serde_json::json!("unreadable");
+                keyring.set("bob@example.org", &unordered.to_string()).unwrap();
+                secret_service_add(PROBE_SERVICE, "bob@example.org", older_copy, &older.to_string());
+                changes.record(false, &[], logout, true).unwrap();
+                assert!(changes.erase(&keyring).is_err());
+                assert_eq!(secret_service_count(PROBE_SERVICE, "bob@example.org"), 2);
+                assert_eq!(secret_service_count(PROBE_SERVICE, "last_user"), 1);
+                if older_copy.is_none() {
+                    keyring.set("bob@example.org", &entry).unwrap();
+                    changes.erase(&keyring).unwrap();
+                    assert_eq!(secret_service_count(PROBE_SERVICE, "bob@example.org"), 1);
+                    assert_eq!(credentials::load(&keyring).unwrap().unwrap().jid, "bob@example.org");
+                } else {
+                    keyring.delete("bob@example.org").unwrap();
+                }
+                erase_all();
+                assert_eq!(secret_service_count(PROBE_SERVICE, "bob@example.org"), 0);
+                println!("later sign-in with an unordered place beside an older copy, target {older_copy:?}: both kept until it reads");
             }
             let _ = std::fs::remove_dir_all(&folder);
         }

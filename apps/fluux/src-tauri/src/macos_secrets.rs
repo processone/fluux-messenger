@@ -451,8 +451,10 @@ impl<S: Backend> SecretStore for Secrets<S> {
         }
     }
     /// What `delete` erases but the slot `get` reads: the combined item's
-    /// slot stays unless the account was restored into the fresh item.
-    fn delete_copies(&self, account: &str) -> Result<(), String> {
+    /// slot stays unless the account was restored into the fresh item. The
+    /// copies are the earlier layout's items, a staged restore and a restored
+    /// account's old items, each older than that slot.
+    fn delete_copies(&self, account: &str, _keep: Option<crate::credentials::Order>) -> Result<(), String> {
         let restored = self.is_fresh(account).map_err(|e| e.to_string())?;
         self.fresh_access(|bundle| {
             let mut updated = bundle.clone();
@@ -1904,7 +1906,7 @@ mod tests {
         store.store.set(&backup, "older-copy").unwrap();
         let alice = crate::credentials::load(&store).unwrap().unwrap();
         assert!(coordinator.save(&store, &alice, (2, 1)).unwrap());
-        coordinator.record(false, &[], (1, 1)).unwrap();
+        coordinator.record(false, &[], (1, 1), true).unwrap();
         let erased = coordinator.erase(&store);
         let _ = std::fs::remove_dir_all(&dir);
         erased.unwrap();
