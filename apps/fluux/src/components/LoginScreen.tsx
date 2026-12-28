@@ -47,6 +47,13 @@ function usesAndroidSavedSignIn(): boolean {
   return host.shell === 'mobile' && host.os === 'android'
 }
 
+// Windows lists credentials once to find the passwords earlier versions
+// saved, so trying again may not reach one of them: its notice says where to
+// remove it by hand.
+function eraseNotKeptKey() {
+  return platform().os === 'windows' ? 'login.keychainEraseNotKeptWindows' : 'login.keychainEraseNotKept'
+}
+
 /**
  * Display label for a link-supplied custom server, shown in the calm note.
  * Returns the URL host when parseable (e.g. `tls://chat.example.com:5223` ->
@@ -501,7 +508,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
           const erased = await deleteCredentials({ recorded })
           setLoadedFromKeychain(false)
           // This form is gone once online, so the chat view's toasts say so.
-          if (!erased) useToastStore.getState().addToast('error', { text: t('login.keychainEraseNotKept'), wrap: true }, 0)
+          if (!erased) useToastStore.getState().addToast('error', { text: t(eraseNotKeptKey()), wrap: true }, 0)
         } catch (err) {
           console.error('Failed to delete credentials from keychain:', err)
         }
@@ -786,7 +793,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
           {eraseNotKept && (
             <div role="status" className="flex items-start gap-2 text-xs text-fluux-error">
               <AlertTriangle className="size-3 mt-0.5 shrink-0" />
-              {t('login.keychainEraseNotKept')}
+              {t(eraseNotKeptKey())}
             </div>
           )}
 

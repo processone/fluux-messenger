@@ -68,6 +68,7 @@
         "keychainSaveFailed": "系统密钥串已锁定或不可用，因此未保存您的密码。",
         "keychainEarlierErasePending": "之前保存的密码尚未能删除，因此未保存您的密码。要重试，请退出登录，退出 Fluux 并重新打开，然后不勾选“记住我”登录，并在系统询问时允许访问。之后“记住我”即可重新使用。",
         "keychainEraseNotKept": "Fluux 无法确认已删除保存的密码，因此它可能仍在此设备上。要重试，请退出登录，或在不勾选“记住我”的情况下登录。",
+        "keychainEraseNotKeptWindows": "Fluux 无法确认已删除保存的密码，因此它可能仍在此设备上。要重试，请退出登录，或在不勾选“记住我”的情况下登录。重试可能找不到旧版 Fluux 保存的密码：如果仍有残留，请在 Windows 凭据管理器中删除名称以 com.processone.fluux 结尾的项。",
         "savedPasswordNotErased": "无法从此手机中移除已保存的密码。Fluux 不会使用它，并会在您下次退出登录或不勾选“记住我”登录时再次尝试移除。万不得已时，可在 Android 设置中清除 Fluux 的存储空间来移除密码，但这也会删除此手机上 Fluux 的所有数据，包括您选择保留的消息。",
         "connecting": "正在连接…",
         "connect": "连接",

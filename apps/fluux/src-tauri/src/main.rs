@@ -528,10 +528,15 @@ static CREDENTIALS_SWEPT: std::sync::atomic::AtomicBool = std::sync::atomic::Ato
 const CREDENTIAL_SWEEP_FILE: &str = "earlier-sign-ins-swept";
 
 /// What the sweep mark holds once a sweep succeeded. A mark written before
-/// the listing holds nothing until the sweep records how it ended: a failed
-/// sweep removes it, so the next one lists again.
+/// the listing holds nothing until the sweep records how it ended.
 #[cfg(any(windows, test))]
 const SWEPT: &[u8] = b"swept";
+
+/// What the sweep mark holds once a sweep failed, so the next one lists
+/// again. Written rather than removing the mark, which Windows can refuse
+/// while it lets the mark be written.
+#[cfg(any(windows, test))]
+const SWEEP_FAILED: &[u8] = b"failed";
 
 /// Sweeps the sign-ins `listing` finds among every credential of this
 /// Windows user unless `mark` or `swept` records a sweep that succeeded:
@@ -560,6 +565,7 @@ fn sweep_once(
     if !swept.load(Ordering::Acquire) {
         match std::fs::read(mark) {
             Ok(state) if state == SWEPT => return Ok(()),
+            Ok(state) if state == SWEEP_FAILED => {}
             Ok(_) => {
                 return Err(match std::fs::write(mark, SWEPT) {
                     Ok(()) => "Keychain: an earlier sweep of earlier sign-ins did not record how it ended, so none was made again; a saved password may remain".into(),
@@ -588,8 +594,8 @@ fn sweep_once(
             Err(error) => first_error = Some(error),
         }
         if let Some(error) = first_error {
-            if let Err(e) = std::fs::remove_file(mark) {
-                tracing::error!("Keychain: the failed sweep of earlier sign-ins could not clear its record; the next logout reports it without listing: {e}");
+            if let Err(e) = std::fs::write(mark, SWEEP_FAILED).or_else(|_| std::fs::remove_file(mark)) {
+                tracing::error!("Keychain: the failed sweep of earlier sign-ins could not record its failure; the next logout reports it without listing: {e}");
             }
             return Err(error);
         }
@@ -3659,25 +3665,40 @@ mod tests {
     }
 
     // FLM-2206 review: a sweep whose listing or a delete failed is not
-    // recorded and clears the record it wrote before listing, so the next
-    // logout lists again.
+    // recorded but records its failure, so the next logout lists again, also
+    // where its record can be written but no longer removed: here its folder
+    // turns read-only while it lists.
     #[test]
     fn records_no_sweep_when_its_listing_or_a_delete_fails() {
         use std::sync::atomic::{AtomicBool, Ordering};
         let scratch = ScratchFolder(std::env::temp_dir().join(format!("fluux-sweep-failed-{}", std::process::id())));
-        let mark = scratch.0.join(CREDENTIAL_SWEEP_FILE);
+        let folder = scratch.0.join("local");
+        let mark = folder.join(CREDENTIAL_SWEEP_FILE);
+        let set_folder_mode = |_mode: u32| {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(_mode)).unwrap();
+            }
+        };
         let rows = [("carol@example.net.com.processone.fluux", "carol@example.net")];
         let swept = AtomicBool::new(false);
         let recorded = || swept.load(Ordering::Acquire) || std::fs::read(&mark).is_ok_and(|state| state == b"swept");
-        let failed_listing =
-            sweep_once(Some(&mark), &swept, "com.processone.fluux", |_: Accept| Err("listing failed".into()), |_, _| Ok(()));
-        assert_eq!(failed_listing, Err("listing failed".into()));
-        assert!(!recorded());
+        let failed_listing = sweep_once(Some(&mark), &swept, "com.processone.fluux", |_: Accept| {
+            set_folder_mode(0o500);
+            Err("listing failed".into())
+        }, |_, _| Ok(()));
+        let failed_listing_recorded = recorded();
         let failed_delete =
             sweep_once(Some(&mark), &swept, "com.processone.fluux", listed(&rows), |_, _| Err("denied".into()));
+        let failed_delete_recorded = recorded();
+        let next_logout = sweep_once(Some(&mark), &swept, "com.processone.fluux", listed(&rows), |_, _| Ok(()));
+        set_folder_mode(0o700);
+        assert_eq!(failed_listing, Err("listing failed".into()));
+        assert!(!failed_listing_recorded);
         assert_eq!(failed_delete, Err("denied".into()));
-        assert!(!recorded());
-        sweep_once(Some(&mark), &swept, "com.processone.fluux", listed(&rows), |_, _| Ok(())).unwrap();
+        assert!(!failed_delete_recorded);
+        assert_eq!(next_logout, Ok(()));
         assert!(recorded());
     }
 

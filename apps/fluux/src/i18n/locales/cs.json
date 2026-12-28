@@ -68,6 +68,7 @@
         "keychainSaveFailed": "Heslo nebylo uloženo, protože systémová klíčenka je zamčená nebo nedostupná.",
         "keychainEarlierErasePending": "Heslo nebylo uloženo, protože dříve uložené heslo se zatím nepodařilo odstranit. Chcete-li to zkusit znovu, odhlaste se, ukončete a znovu otevřete Fluux, přihlaste se bez volby „Zapamatovat si mě“ a povolte přístup, pokud o něj systém požádá. Potom bude „Zapamatovat si mě“ opět fungovat.",
         "keychainEraseNotKept": "Fluux nemohl ověřit, že bylo uložené heslo odstraněno, takže může v tomto zařízení zůstat. Chcete-li to zkusit znovu, odhlaste se nebo se přihlaste bez zaškrtnutí „Zapamatovat si mě“.",
+        "keychainEraseNotKeptWindows": "Fluux nemohl ověřit, že bylo uložené heslo odstraněno, takže může v tomto zařízení zůstat. Chcete-li to zkusit znovu, odhlaste se nebo se přihlaste bez zaškrtnutí „Zapamatovat si mě“. Opakovaný pokus nemusí najít heslo uložené starší verzí Fluux: pokud nějaké zůstane, odstraňte ho ve Správci pověření systému Windows, kde jeho název končí na com.processone.fluux.",
         "savedPasswordNotErased": "Uložené heslo se z tohoto telefonu nepodařilo odstranit. Fluux ho nebude používat a zkusí to znovu, až se příště odhlásíte nebo přihlásíte bez volby „Zapamatovat si mě“. Krajním řešením je vymazat úložiště aplikace Fluux v nastavení Androidu, což heslo odstraní, ale smaže také všechna data aplikace Fluux v tomto telefonu, včetně zpráv, které jste se rozhodli ponechat.",
         "connecting": "Připojování...",
         "connect": "Připojit",

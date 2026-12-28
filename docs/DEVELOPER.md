@@ -816,9 +816,12 @@ sweep for the rest of its run, and each later sweep writes the record again with
 sweep writes the record empty before it lists. An empty record that a later run of the app finds
 belongs to a sweep that never recorded how it ended, such as one that succeeded before the app
 quit with its record unsaved: that sweep may have succeeded, so nothing is listed again, and the
-sweep fails once and then records itself done. A failed listing or delete removes the record, so
-the next such erase lists again, and while the record cannot be read or written, nothing is
-listed: either way the sweep fails, and each later run of that erase fails with it, so
+sweep fails once and then records itself done; on Windows the notice that a saved password may
+remain (`login.keychainEraseNotKeptWindows`) says that trying again may not find a password an
+earlier version saved, and to remove one in Credential Manager. A failed listing or delete writes
+`failed` into the record, or removes it should that write fail, so the next such erase lists
+again, and while the record cannot be read or written, nothing is listed: either way the sweep
+fails, and each later run of that erase fails with it, so
 the logout's notice shows it and no save goes through, until the next such erase sweeps again. A
 later run of the same erase, such as before a save or a read, the full wipe `--clear-storage` asks for at startup, and
 startup, which reads only `last_user` and its entry, never list. Besides what that sweep finds, the
